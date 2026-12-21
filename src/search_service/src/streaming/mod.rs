@@ -267,7 +267,8 @@ impl<'a> PartitionedSearch<'a> {
         sort_unordered_chunk(res, self.input.fallback_order_by_col.as_deref());
 
         let was_partial = res.is_partial;
-        if self.pagination.cap(res, asked, streaming_aggs) && !was_partial {
+        self.pagination.cap(res, asked, streaming_aggs);
+        if res.is_partial && !was_partial {
             add_partial_error_message(res);
         }
 

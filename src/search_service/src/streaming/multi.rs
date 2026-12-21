@@ -351,22 +351,16 @@ fn run_post_vrl(
         .map(|res| std::mem::take(&mut res.hits))
         .collect();
     // `split_queries` keeps only a `#ResultArray#` VRL as the post-search one.
-    let query_num = hits.len();
-    let (transformed, errors) = match post_vrl_result_array(org_id, &resolver, &hits) {
-        (Some(rows), error) => {
-            let groups = rows.len();
-            (rows, vec![error; groups])
+    let (transformed, error) = post_vrl_result_array(org_id, &resolver, &hits);
+    let transformed = transformed.unwrap_or_else(|| {
+        // Partial, so an alert does not judge rows the VRL never shaped.
+        for res in &mut responses {
+            res.is_partial = true;
         }
-        (None, error) => {
-            // Partial, so an alert does not judge rows the VRL never shaped.
-            for res in &mut responses {
-                res.is_partial = true;
-            }
-            (hits, vec![error; query_num])
-        }
-    };
+        hits
+    });
 
-    for msg in errors.iter().flatten() {
+    if let Some(msg) = &error {
         log::error!("[trace_id {trace_id}] Error applying vrl function in multi_stream: {msg}");
     }
 
@@ -377,9 +371,9 @@ fn run_post_vrl(
         responses.push(res);
     }
 
-    for ((res, rows), error) in responses.iter_mut().zip(transformed).zip(errors) {
+    for (res, rows) in responses.iter_mut().zip(transformed) {
         res.hits = rows;
-        res.function_error.extend(error);
+        res.function_error.extend(error.clone());
     }
     (responses, true)
 }

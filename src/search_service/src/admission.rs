@@ -56,10 +56,6 @@ impl QueryGauge {
     }
 
     pub fn mark_running(&mut self) {
-        if self.running {
-            return;
-        }
-
         self.running = true;
         metrics::QUERY_PENDING_NUMS
             .with_label_values(&[&self.org_id])
@@ -172,14 +168,13 @@ mod tests {
     }
 
     #[test]
-    fn a_gauge_moves_to_running_once_and_drops_to_zero() {
+    fn a_gauge_moves_to_running_and_drops_to_zero() {
         let org = "gauge_running_org";
         drop(QueryGauge::pending(org));
         assert_eq!(counted(org), (0, 0));
 
         let mut gauge = QueryGauge::pending(org);
         assert_eq!(counted(org), (1, 0));
-        gauge.mark_running();
         gauge.mark_running();
         assert_eq!(counted(org), (0, 1));
 

@@ -16,6 +16,7 @@
 use std::sync::Arc;
 
 use config::{
+    QUERY_WITH_NO_LIMIT, get_config,
     meta::{
         search::{Request, Response, SearchEventType},
         sql::{TableReferenceExt, resolve_stream_names},
@@ -23,7 +24,7 @@ use config::{
     utils::sql::{is_eligible_for_histogram, is_explain_query},
 };
 
-use super::{apply_range_warning, page::default_page};
+use super::apply_range_warning;
 use crate::{
     input::SearchInput, query_range::apply_range_limit, raw_streams::resolve_input, sql::Sql,
     vrl::SearchVrl,
@@ -120,14 +121,15 @@ async fn resolve_sql(input: &mut SearchInput) -> Result<Sql, infra::errors::Erro
 /// Turns a request that asked for no size into a page of the default limit plus one row, which
 /// shows that more rows exist; true when it did.
 fn resolve_default_page(req: &mut Request) -> bool {
-    if is_explain_query(&req.query.sql) {
+    let size = req.query.size;
+    let default_limit = get_config().limit.query_default_limit;
+    // A size at or below `QUERY_WITH_NO_LIMIT` asks for no limit at all.
+    let asked_none = size <= 0 && size > QUERY_WITH_NO_LIMIT;
+    if !asked_none || default_limit <= 0 || is_explain_query(&req.query.sql) {
         return false;
     }
-    let Some(page) = default_page(req.query.size) else {
-        return false;
-    };
 
-    req.query.size = page + 1;
+    req.query.size = default_limit + 1;
     true
 }
 
