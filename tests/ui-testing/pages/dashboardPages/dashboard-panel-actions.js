@@ -362,29 +362,29 @@ export default class DashboardactionPage {
 
   //Apply dashboard button
   async applyDashboardBtn() {
-    // Wait for the apply button to exist and be visible. If a stale picker
-    // overlay (e.g. still-closing date-time portal) intercepts the click,
-    // press Escape and retry — and fall back to a programmatic click that
-    // ignores overlay interception entirely.
-    // Enterprise builds swap Apply for dashboard-cancel while a query runs; OSS never renders it, so this returns at once.
-    await this.page
-      .locator('[data-test="dashboard-cancel"]')
-      .waitFor({ state: "hidden", timeout: 60000 });
-    await this.applyDashboard.waitFor({ state: "visible", timeout: 15000 });
-    try {
-      await this.applyDashboard.click({ timeout: 5000 });
-    } catch {
-      // Try to dismiss any lingering portal that's blocking the click.
-      await this.page.keyboard.press("Escape").catch(() => {});
-      await this.page.waitForTimeout(300);
+    // Enterprise swaps Apply for Cancel on the same button while a query runs, and Auto Run can start one just before the click.
+    await expect(async () => {
+      await this.page.locator('[data-test="dashboard-cancel"]').waitFor({ state: "hidden", timeout: 60000 });
+      await this.applyDashboard.waitFor({ state: "visible", timeout: 15000 });
       try {
-        await this.applyDashboard.click({ timeout: 5000 });
+        await this.applyDashboard.click({ trial: true, timeout: 5000 });
       } catch {
-        // Last resort — fire the click via the DOM. The handler is bound on
-        // the button itself, so dispatching the event directly is safe.
-        await this.applyDashboard.evaluate((el) => el.click());
+        // A still-closing picker portal can cover the button; the DOM click below ignores it.
+        await this.page.keyboard.press("Escape").catch(() => {});
       }
-    }
+      // Focus first, as a mouse click would, so an open editor commits its text on blur.
+      await this.applyDashboard.focus({ timeout: 5000 });
+      const clicked = await this.applyDashboard.evaluate(
+        (el) => {
+          if (el.getAttribute("data-test") !== "dashboard-apply" || el.disabled) return false;
+          el.click();
+          return true;
+        },
+        undefined,
+        { timeout: 5000 }
+      );
+      expect(clicked, "Apply turned into Cancel before the click").toBe(true);
+    }).toPass({ timeout: 90000, intervals: [250, 500, 1000] });
   }
 
   // Wait for the apply button to be visible
