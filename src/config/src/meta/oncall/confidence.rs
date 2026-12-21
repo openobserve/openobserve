@@ -1746,6 +1746,7 @@ mod tests {
                     strength: Strength::Decisive,
                     observation: String::new(),
                     first_cited_seq: 1,
+                    claim_scope: None,
                 })
                 .map(|r| r.call_id.as_str())
         };
@@ -1774,6 +1775,7 @@ mod tests {
             strength: Strength::Decisive,
             observation: String::new(),
             first_cited_seq: 1,
+            claim_scope: None,
         };
         assert_eq!(calls.verify(&item), Err(UnverifiedReason::NotRun));
         // A ref two calls share stays ambiguous when one of them is an `execute` call, whichever

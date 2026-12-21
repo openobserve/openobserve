@@ -1089,6 +1089,7 @@ pub(crate) mod tests {
                     strength: Strength::Decisive,
                     observation: String::new(),
                     first_cited_seq: 1,
+                    claim_scope: None,
                 })
                 .map(|r| r.call_id.as_str())
         };
@@ -1196,6 +1197,7 @@ pub(crate) mod tests {
                 strength: Strength::Decisive,
                 observation: String::new(),
                 first_cited_seq: 1,
+                claim_scope: None,
             })
             .map(|r| r.call_id.clone())
     }
