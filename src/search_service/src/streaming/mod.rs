@@ -24,7 +24,7 @@ mod progress;
 mod resolve;
 pub mod sorting;
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use config::{
     cluster::LOCAL_NODE,
@@ -41,6 +41,7 @@ use usage_reporting::report_request_usage_stats;
 
 pub use self::multi::{QueryError, stream_multi_search};
 use self::{
+    collect::merge_chunk,
     emit::Emitter,
     page::Pagination,
     progress::TimeProgress,
@@ -64,6 +65,8 @@ use crate::{
 
 /// Events buffered between a search and whoever reads its events.
 pub const EVENT_CHANNEL_SIZE: usize = 100;
+/// The longest a streaming aggs search goes without sending the answer so far.
+const MAX_ANSWER_GAP: Duration = Duration::from_secs(5);
 
 /// What one streaming search carries from partition to partition.
 struct PartitionedSearch<'a> {
@@ -147,6 +150,9 @@ impl<'a> PartitionedSearch<'a> {
         );
 
         let partition_num = partitions.len();
+        let mut answered_at = Instant::now();
+        // Chunks of slices that sent no answer; their cost goes out with the next answer.
+        let mut unsent: Option<Response> = None;
         for (idx, part) in partitions.iter().enumerate() {
             let [start_time, end_time] = part.range;
             let last = idx + 1 == partition_num;
@@ -161,23 +167,31 @@ impl<'a> PartitionedSearch<'a> {
                 format!("{trace_id}-{idx}")
             };
 
+            // Each answer re-reads every earlier window, so only a few slices send one.
+            let answers = !streaming_aggs || sends_answer(idx, last, answered_at.elapsed());
             let streaming = self
                 .streaming
                 .as_ref()
-                .map(|run| run.slice(idx, folded && !last));
-            let (mut res, cache_hit_at) = self
+                .map(|run| run.slice(idx, !last && (folded || !answers)));
+            let (res, cache_hit_at) = self
                 .fetch_partition(part, &part_trace_id, &part_req, streaming)
                 .await?;
 
-            self.cut_to_page(&mut res)?;
-            if let Some(started_at) = cache_hit_at
-                && self.usage_report().reports(part_req.search_type)
-            {
-                let streams = &self.finish.all_streams;
-                report_cache_hit(input, streams, &part_trace_id, &part_req, &res, started_at).await;
-            }
-            if !self.send_chunk(res, (start_time, end_time), last).await {
-                break;
+            merge_chunk(&mut unsent, res, true);
+            if folded || answers {
+                let mut res = unsent.take().unwrap_or_default();
+                self.cut_to_page(&mut res)?;
+                if let Some(started_at) = cache_hit_at
+                    && self.usage_report().reports(part_req.search_type)
+                {
+                    let streams = &self.finish.all_streams;
+                    report_cache_hit(input, streams, &part_trace_id, &part_req, &res, started_at)
+                        .await;
+                }
+                if !self.send_chunk(res, (start_time, end_time), last).await {
+                    break;
+                }
+                answered_at = Instant::now();
             }
 
             let percent = self.progress.advance(start_time, end_time);
@@ -470,6 +484,20 @@ async fn report_cache_hit(
     .await;
 }
 
+/// Whether streaming aggs slice `idx` merges every earlier window and sends the answer so far:
+/// the last slice, a Fibonacci-numbered one, or one after `MAX_ANSWER_GAP` without an answer.
+fn sends_answer(idx: usize, last: bool, since_answer: Duration) -> bool {
+    last || is_fibonacci(idx + 1) || since_answer >= MAX_ANSWER_GAP
+}
+
+fn is_fibonacci(n: usize) -> bool {
+    let (mut a, mut b) = (1, 2);
+    while a < n {
+        (a, b) = (b, a + b);
+    }
+    a == n
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -485,7 +513,7 @@ mod tests {
     use super::{
         CAPPED_RESULTS_MSG, ChunkFinish, Emitter, PARTIAL_ERROR_RESPONSE_MESSAGE,
         PartitionedSearch, ResolvedSearch, SearchInput, SearchVrl, StreamingAggsRun,
-        add_partial_error_message, apply_range_warning, apply_row_cap, stream_search,
+        add_partial_error_message, apply_range_warning, apply_row_cap, sends_answer, stream_search,
     };
     use crate::datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsState;
 
@@ -499,6 +527,18 @@ mod tests {
             vrl,
             row_cap,
         }
+    }
+
+    #[test]
+    fn test_only_fibonacci_and_late_slices_send_an_answer() {
+        use std::time::Duration;
+
+        let answers = (0..120)
+            .filter(|&idx| sends_answer(idx, idx == 119, Duration::ZERO))
+            .map(|idx| idx + 1)
+            .collect::<Vec<_>>();
+        assert_eq!(answers, [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 120]);
+        assert!(sends_answer(3, false, Duration::from_secs(5)));
     }
 
     #[test]
