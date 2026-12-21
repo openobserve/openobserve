@@ -36282,6 +36282,7 @@
         "exists": "Already added as {name} in folder {folder}.",
         "existsFailed": "Couldn't read your alerts, so AutoObserve can't tell whether this one was already added. Reopen the review to try again.",
         "noMatch": "No row in {stream} names {service} in 7 days, so an alert for it could never fire.",
+        "noValues": "No row sets {field} in the last day, so it can't fire.",
         "noField": {
           "service": "Stream {stream} has no service field, so this alert can't be limited to {value}.",
           "cluster": "Stream {stream} has no cluster field, so this alert can't be limited to cluster {value}.",
@@ -36299,7 +36300,7 @@
       "existsAll": "This alert was already added, so there's nothing to add. | All {count} alerts in this list were already added, so there's nothing to add.",
       "existsSome": "{count} was already added and is left out. | {count} were already added and are left out.",
       "skipped": "{count} already existed and was skipped. | {count} already existed and were skipped.",
-      "create": "Add alerts",
+      "createCount": "Add {count} alert | Add {count} alerts",
       "cancel": "Cancel",
       "close": "Close",
       "status": {
@@ -36333,7 +36334,8 @@
       "waiting": {
         "measuring": "Measuring {waiting} of {count} alert… | Measuring {waiting} of {count} alerts…",
         "checking": "Checking {waiting} of {count} alert… | Checking {waiting} of {count} alerts…",
-        "both": "Checking {checking} and measuring {measuring} of {count} alerts…"
+        "both": "Checking {checking} and measuring {measuring} of {count} alerts…",
+        "skip": "Add now to skip it. | Add now to skip them."
       }
     },
     "decisions": {

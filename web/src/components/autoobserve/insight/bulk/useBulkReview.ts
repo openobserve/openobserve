@@ -19,8 +19,13 @@ import { raw } from "@/types/i18n";
 import type { AlertPrefill } from "@/ts/interfaces/alertPrefill";
 import commonService from "@/services/common";
 import autoobserveFolders from "@/services/autoobserveFolders";
-import { baselineSql, errorFieldOf } from "@/utils/alerts/prefill/fromAutoObserve";
-import { measureBaseline, type BaselineRequest } from "../targets/baseline";
+import { baselineSql, baselineWhere, errorFieldOf } from "@/utils/alerts/prefill/fromAutoObserve";
+import {
+  hasFieldValues,
+  measureBaseline,
+  type BaselineRequest,
+  type ValuesProbe,
+} from "../targets/baseline";
 import { draftThreshold, measuredThreshold, usableThreshold } from "../targets/thresholds";
 import { loadOwnedAlerts, notifyOf, teamOf } from "../targets/ownership";
 import { checkScopeMatch, scopeIdOf, type ScopeMatch } from "../targets/scopeMatch";
@@ -51,6 +56,8 @@ const OPEN_GROUPS = 2;
 const SCHEMA_READS = 4;
 // A busy traces stream's 7-day read can run past a minute; past this the user types the threshold instead.
 export const MEASURE_TIMEOUT_MS = 20_000;
+// The check's two values reads each get the server's 30s; a check past both measures the week as before.
+const VALUES_TIMEOUT_MS = 60_000;
 
 export type BulkKind = "no_data" | "errors" | "latency" | "source";
 export type GroupBy = "team" | "folder" | "cluster";
@@ -61,6 +68,7 @@ export type RowBlock =
   | { code: "measuring" }
   | { code: "schemaFailed" }
   | { code: "noBaseline"; kind: "errors" | "latency" }
+  | { code: "noValues"; field: string }
   | { code: "noField"; part: "service" | "cluster" | "namespace"; value: string }
   | { code: "exists"; alert: ExistingAlert }
   | { code: "existsFailed" }
@@ -75,8 +83,8 @@ export type ScopeMatches = Record<string, ScopeMatch | null>;
 /** Stream fields by `type/name`; null when they could not be read. */
 export type StreamSchemas = Record<string, string[] | null>;
 
-/** Each errors or latency row's usual level measured over 7 days by row key; null when the week showed none, "timedOut" when the read was given up. */
-export type RowBaselines = Record<string, number | null | "timedOut">;
+/** Each errors or latency row's usual level measured over 7 days by row key; null when the week showed none, "timedOut" when the read was given up, "noValues" when its error field held no value to count. */
+export type RowBaselines = Record<string, number | null | "timedOut" | "noValues">;
 
 /** Each stream's field data types by `type/name`, read with its fields. */
 export type StreamTypes = Record<string, Record<string, string>>;
@@ -352,6 +360,10 @@ const checkedPrefill = (kind: BulkKind, row: BulkRow, ctx: RowContext): Checked 
   if (kind === "errors" && !errorField && scope.stream.type !== "traces") {
     return { prefill: null, block: null, ...none };
   }
+  // An errors alert on a field the service never sets could never fire.
+  if (kind === "errors" && errorField && ctx.baselines[row.key] === "noValues") {
+    return { prefill: null, block: { code: "noValues", field: errorField.name }, ...none };
+  }
   // Without a threshold the alert would return its one row on every run and never fire.
   if (level && levels.threshold === null) {
     const wait: RowBlock = level.measured
@@ -383,6 +395,20 @@ export const cantBuild = (row: BulkRow, fields: StreamFields | null): boolean =>
   );
 };
 
+/** The row's scope with its stream's fields as read, which the baseline query scopes by. */
+const scopedOf = (scope: ServiceScope, ctx: RowContext): ServiceScope => {
+  const key = streamKeyOf(scope.stream);
+  return {
+    ...scope,
+    schema: scope.schema ?? ctx.schemas[key] ?? undefined,
+    fieldTypes: scope.fieldTypes ?? ctx.types[key],
+  };
+};
+
+const errorPickOf = (row: BulkRow, scoped: ServiceScope): FieldPick | null =>
+  row.inputs?.errorField ??
+  errorFieldOf(scoped.stream.type, scoped.schema ?? [], scoped.fieldTypes);
+
 /** The query that measures one waiting row's usual level on its stream's fields; null when it can't be scoped. */
 const baselineRequestOf = (
   kind: BulkKind,
@@ -391,19 +417,22 @@ const baselineRequestOf = (
 ): BaselineRequest | null => {
   const scope = row.scope;
   if (isSource(scope) || (kind !== "errors" && kind !== "latency")) return null;
-  const key = streamKeyOf(scope.stream);
-  const schema = scope.schema ?? ctx.schemas[key] ?? undefined;
-  const fieldTypes = scope.fieldTypes ?? ctx.types[key];
-  const scoped = { ...scope, schema, fieldTypes };
+  const scoped = scopedOf(scope, ctx);
   const sql =
     kind === "errors"
-      ? baselineSql(scoped, {
-          kind,
-          errorField:
-            row.inputs?.errorField ?? errorFieldOf(scope.stream.type, schema ?? [], fieldTypes),
-        })
+      ? baselineSql(scoped, { kind, errorField: errorPickOf(row, scoped) })
       : baselineSql(scoped, { kind, durationField: row.inputs?.durationField ?? "duration" });
   return sql ? { kind, stream: scope.stream, sql } : null;
+};
+
+/** The error field an errors row's baseline counts, under the same filter; null for any other row. */
+const valuesProbeOf = (kind: BulkKind, row: BulkRow, ctx: RowContext): ValuesProbe | null => {
+  const scope = row.scope;
+  if (isSource(scope) || kind !== "errors") return null;
+  const scoped = scopedOf(scope, ctx);
+  const field = errorPickOf(row, scoped);
+  const where = field ? baselineWhere(scoped) : null;
+  return field && where ? { stream: scope.stream, field: field.name, where } : null;
 };
 
 /** An alert the org already has wins over every other reason; until the list is read a buildable row waits for it. */
@@ -817,8 +846,7 @@ const measureRows = async (org: string, load: number, signal: AbortSignal): Prom
   for (let i = 0; i < rows.length; i += SCHEMA_READS) {
     await Promise.all(
       rows.slice(i, i + SCHEMA_READS).map(async (row) => {
-        const query = baselineRequestOf(row.kind ?? request.kind, row, ctx());
-        const value = query ? await measureWithin(org, query, signal) : null;
+        const value = await measureRow(org, row.kind ?? request.kind, row, ctx(), signal);
         if (load !== contextLoad) return;
         state.baselines[row.key] = value;
         const now = reviewRows.value.find((r) => r.key === row.key);
@@ -829,23 +857,43 @@ const measureRows = async (org: string, load: number, signal: AbortSignal): Prom
   }
 };
 
-/** One row's measurement, given up and its query cancelled once it runs past MEASURE_TIMEOUT_MS. */
-const measureWithin = (
+/** One row's usual level, or "noValues" when its error field holds none to count; a failed check measures anyway. */
+const measureRow = async (
   org: string,
-  query: BaselineRequest,
+  kind: BulkKind,
+  row: BulkRow,
+  ctx: RowContext,
   signal: AbortSignal,
-): Promise<number | null | "timedOut"> => {
-  const row = new AbortController();
-  const stop = () => row.abort();
+): Promise<RowBaselines[string]> => {
+  const probe = valuesProbeOf(kind, row, ctx);
+  if (probe) {
+    const found = await within(VALUES_TIMEOUT_MS, signal, (s) =>
+      hasFieldValues(org, probe, s),
+    ).catch(() => null);
+    if (found === false) return "noValues";
+  }
+  const query = baselineRequestOf(kind, row, ctx);
+  if (!query || signal.aborted) return null;
+  return within(MEASURE_TIMEOUT_MS, signal, (s) => measureBaseline(org, query, s));
+};
+
+/** One read on its own abort, given up and cancelled once it runs past `ms` or the review stops. */
+const within = <T>(
+  ms: number,
+  signal: AbortSignal,
+  read: (signal: AbortSignal) => Promise<T>,
+): Promise<T | "timedOut"> => {
+  const own = new AbortController();
+  const stop = () => own.abort();
   signal.addEventListener("abort", stop, { once: true });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const cap = new Promise<"timedOut">((resolve) => {
     timer = setTimeout(() => {
       resolve("timedOut");
-      row.abort();
-    }, MEASURE_TIMEOUT_MS);
+      own.abort();
+    }, ms);
   });
-  return Promise.race([measureBaseline(org, query, row.signal), cap]).finally(() => {
+  return Promise.race([Promise.resolve().then(() => read(own.signal)), cap]).finally(() => {
     clearTimeout(timer);
     signal.removeEventListener("abort", stop);
   });
@@ -953,9 +1001,5 @@ export const useBulkReview = () => ({
     reviewRows.value.filter(
       (r) => state.ticked.has(r.key) && isCreatable(r) && !r.destinations.length,
     ),
-  ),
-  /** A ticked row still waits for its stream fields, so Create would leave it out. */
-  checking: computed(() =>
-    reviewRows.value.some((r) => waiting(r.block) && state.ticked.has(r.key)),
   ),
 });
