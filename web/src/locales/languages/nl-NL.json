@@ -42159,6 +42159,7 @@
       "period": "Geteld over het uur vanaf {start} in {files} geïndexeerd bestand. | Geteld over het uur vanaf {start} in {files} geïndexeerde bestanden.",
       "notCounted": "Niet geteld.",
       "now": "Nu",
+      "after": "Daarna",
       "saved": "Bespaarde reeksen",
       "noneSaved": "Geen reeksen bespaard",
       "madeOf": "Elke reeks is één combinatie van deze labelwaarden",

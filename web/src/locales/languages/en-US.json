@@ -42163,6 +42163,7 @@
       "period": "Counted over the hour from {start} in {files} indexed file. | Counted over the hour from {start} in {files} indexed files.",
       "notCounted": "Not counted.",
       "now": "Now",
+      "after": "After",
       "saved": "Series saved",
       "noneSaved": "No series saved",
       "madeOf": "Each series is one combination of these label values",

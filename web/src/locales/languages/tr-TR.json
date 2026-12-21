@@ -42159,6 +42159,7 @@
       "period": "{start} saatinden başlayan saat boyunca {files} dizinlenmiş dosyada sayıldı. | {start} saatinden başlayan saat boyunca {files} dizinlenmiş dosyada sayıldı.",
       "notCounted": "Sayılmadı.",
       "now": "Şu an",
+      "after": "Sonra",
       "saved": "Kazanılan seri",
       "noneSaved": "Kazanılan seri yok",
       "madeOf": "Her seri, bu etiket değerlerinin tek bir kombinasyonudur",

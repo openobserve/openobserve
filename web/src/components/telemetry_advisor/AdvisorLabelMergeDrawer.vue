@@ -47,7 +47,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :key="row.key"
               class="flex items-baseline gap-4 max-md:flex-wrap max-md:gap-y-1"
             >
-              <span class="text-text-secondary w-28 shrink-0 text-sm max-md:w-auto max-md:flex-1">
+              <span class="text-text-secondary w-20 shrink-0 text-sm max-md:w-auto max-md:flex-1">
                 {{ row.label }}
               </span>
               <code
@@ -56,23 +56,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 {{ row.formula }}
               </code>
               <span
-                class="text-text-heading shrink-0 text-end text-xl leading-none font-semibold tabular-nums"
+                class="text-text-heading shrink-0 text-end text-sm font-medium tabular-nums"
                 :data-test="`telemetry-advisor-merge-series-${row.key}`"
               >
                 {{ row.value }}
               </span>
             </div>
             <div class="border-border-default border-t" />
-            <div class="flex items-center gap-2">
-              <OText variant="body-strong" as="span">{{ savedLabel }}</OText>
-              <OTag v-if="saved" variant="success-soft" size="sm">{{ saved.change }}</OTag>
-              <span
-                v-if="saved"
-                class="text-text-heading ms-auto shrink-0 text-2xl leading-none font-semibold tabular-nums"
-                data-test="telemetry-advisor-merge-series-saved"
-              >
-                {{ saved.value }}
-              </span>
+            <div class="flex items-baseline gap-4">
+              <OText variant="body-strong" as="span" class="min-w-0 flex-1">{{ savedLabel }}</OText>
+              <template v-if="saved">
+                <span
+                  class="text-text-heading shrink-0 text-sm font-semibold tabular-nums"
+                  data-test="telemetry-advisor-merge-series-saved"
+                >
+                  {{ saved.value }}
+                </span>
+                <span class="text-status-success-text shrink-0 text-sm font-medium tabular-nums">
+                  {{ saved.change }}
+                </span>
+              </template>
             </div>
           </div>
           <template v-if="breakdown.length">
@@ -234,7 +237,7 @@ const seriesRows = computed(() => {
     },
     {
       key: "after",
-      label: t("telemetryAdvisor.merge.state"),
+      label: t("telemetryAdvisor.merge.after"),
       formula: uniq(rows.filter((row) => !row.merged)),
       value: formatCount(e.after),
     },

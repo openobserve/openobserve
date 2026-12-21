@@ -42159,6 +42159,7 @@
       "period": "Policzono w ciągu godziny od {start} w {files} zindeksowanym pliku. | Policzono w ciągu godziny od {start} w {files} zindeksowanych plikach.",
       "notCounted": "Nie policzono.",
       "now": "Teraz",
+      "after": "Potem",
       "saved": "Zaoszczędzone serie",
       "noneSaved": "Brak zaoszczędzonych serii",
       "madeOf": "Każda seria to jedna kombinacja tych wartości etykiet",

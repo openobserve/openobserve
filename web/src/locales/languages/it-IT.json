@@ -42159,6 +42159,7 @@
       "period": "Conteggio sull'ora a partire da {start} in {files} file indicizzato. | Conteggio sull'ora a partire da {start} in {files} file indicizzati.",
       "notCounted": "Non conteggiato.",
       "now": "Ora",
+      "after": "Dopo",
       "saved": "Serie risparmiate",
       "noneSaved": "Nessuna serie risparmiata",
       "madeOf": "Ogni serie è una combinazione di questi valori delle etichette",

@@ -42159,6 +42159,7 @@
       "period": "Contado durante a hora a partir de {start} em {files} ficheiro indexado. | Contado durante a hora a partir de {start} em {files} ficheiros indexados.",
       "notCounted": "Não contado.",
       "now": "Agora",
+      "after": "Depois",
       "saved": "Séries poupadas",
       "noneSaved": "Nenhuma série poupada",
       "madeOf": "Cada série é uma combinação destes valores de etiqueta",
