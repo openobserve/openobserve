@@ -2007,6 +2007,17 @@ mod tests {
     /// Floors, bases, high conditions, caps, min(claimed, graded), same class once.
     #[test]
     fn the_grade_follows_the_table() {
+        // (case, calls, verdict, graded, band, reasons, decisive classes)
+        type GradeCase<'a> = (
+            &'a str,
+            Vec<LedgerCall>,
+            SubmittedVerdict,
+            Confidence,
+            Confidence,
+            Vec<GradeReason>,
+            Vec<SignalClass>,
+        );
+
         use Confidence::*;
         use GradeReason::*;
         let h = Confidence::High;
@@ -2051,16 +2062,6 @@ mod tests {
             "No change history",
         ));
 
-        // (case, calls, verdict, graded, band, reasons, decisive classes)
-        type GradeCase<'a> = (
-            &'a str,
-            Vec<LedgerCall>,
-            SubmittedVerdict,
-            Confidence,
-            Confidence,
-            Vec<GradeReason>,
-            Vec<SignalClass>,
-        );
         let cases: Vec<GradeCase> = vec![
             (
                 "cause unknown",
@@ -2345,6 +2346,18 @@ mod tests {
     /// Each root cause is graded on its own evidence; the run takes the lowest cause band.
     #[test]
     fn several_root_causes_are_graded_one_by_one() {
+        // (case, calls, run graded, run reasons, run classes, causes, evidence reason, next)
+        type SeveralCase<'a> = (
+            &'a str,
+            Vec<LedgerCall>,
+            Confidence,
+            Vec<GradeReason>,
+            Vec<SignalClass>,
+            Vec<CauseGrade>,
+            &'a str,
+            Option<&'a str>,
+        );
+
         use Confidence::*;
         use SignalClass as S;
         let ruled_out = hyp(
@@ -2365,17 +2378,6 @@ mod tests {
             graded,
             decisive_classes: classes,
         };
-        // (case, calls, run graded, run reasons, run classes, causes, evidence reason, next)
-        type SeveralCase<'a> = (
-            &'a str,
-            Vec<LedgerCall>,
-            Confidence,
-            Vec<GradeReason>,
-            Vec<SignalClass>,
-            Vec<CauseGrade>,
-            &'a str,
-            Option<&'a str>,
-        );
         let cases: Vec<SeveralCase> = vec![
             (
                 "high and medium",

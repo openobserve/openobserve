@@ -246,7 +246,7 @@
       "excludeFailed": "No se pudo quitar {name} de Seguridad",
       "hunt": {
         "title": "Buscar en todas las fuentes de seguridad a la vez",
-        "hint": "Escriba una dirección IP, un usuario o un host. Cada fuente se busca con sus propias columnas, y cada fila indica de qué fuente procede.",
+        "hint": "Escribe una dirección IP o una red, un usuario o un host. Una IP se compara como origen, destino y en el texto del mensaje o la ruta. Cada fila indica de qué fuente procede.",
         "noMatches": "Sin coincidencias en este intervalo",
         "noMatchesHint": "Amplíe el intervalo de tiempo o busque en cualquier campo en lugar de un solo tipo.",
         "noFields": "Los campos difieren según la fuente. Elija una fuente para explorar sus campos.",
@@ -263,7 +263,7 @@
         "placeholder": {
           "any": "Dirección IP, usuario, host o texto",
           "user": "dave, ACME\\dave o dave{'@'}acme.io",
-          "ip": "185.220.101.47",
+          "ip": "185.220.101.47 o 185.220.101.0/24",
           "host": "Nombre de host"
         },
         "column": {
@@ -271,10 +271,12 @@
           "source": "Origen",
           "user": "Usuario",
           "ip": "IP de origen",
+          "dstIp": "IP de destino",
           "host": "Host",
           "action": "Acción",
           "outcome": "Resultado",
-          "message": "Mensaje"
+          "message": "Mensaje",
+          "url": "URL o ruta"
         }
       }
     },
@@ -747,7 +749,8 @@
         "showingAll": "Mostrando todas las filas, incluida {n} sobre otras entidades | Mostrando todas las filas, incluidas {n} sobre otras entidades",
         "showAll": "Mostrar todas las filas",
         "onlyEntity": "Solo las entidades de este caso",
-        "noneForEntity": "Ninguna fila de esta activación menciona las entidades de este caso"
+        "noneForEntity": "Ninguna fila de esta activación menciona las entidades de este caso",
+        "noneInCase": "No hay eventos dentro del intervalo de tiempo de este caso"
       },
       "entityCount": {
         "ip": "{n} IP de origen | {n} IP de origen",
@@ -1773,7 +1776,9 @@
         "done": "Se quitó {indicator} | Se quitaron {n} filas que contenían {indicator}",
         "failed": "No se pudo quitar el indicador",
         "tooLarge": "{table} tiene {n} filas, más de las que esta página puede leer, por lo que no se puede reescribir de forma segura. Edítala en la página Tablas de enriquecimiento.",
+        "unverified": "No se pudo leer {table} por completo, así que no se puede reescribir de forma segura. Inténtalo de nuevo o edítala en la página de Tablas de enriquecimiento.",
         "feedHint": "Esta lista se actualiza desde un feed; quita el indicador en el feed.",
+        "feedUnknown": "No se pudo comprobar si esta lista se carga desde una URL. Recarga la página para quitar los indicadores.",
         "notFound": "{indicator} ya no está en {table}; es posible que ya se haya quitado."
       },
       "form": {
@@ -1812,6 +1817,7 @@
         "defaultSeverity": "Gravedad para las filas que no la tengan",
         "append": "Añadir a la lista en lugar de reemplazarla",
         "noIndicatorColumn": "El archivo no tiene una columna de indicadores",
+        "notVerified": "No se pudo comprobar {table} por completo, por lo que aún no se puede añadir nada. Recarga la página e inténtalo de nuevo.",
         "noValidRows": "Ninguna fila del archivo es un indicador reconocido",
         "feedTitle": "Suscribirse a un feed",
         "feedSubtitle": "El servidor obtiene el CSV en segundo plano y mantiene la lista sincronizada con él.",
@@ -1833,6 +1839,8 @@
       },
       "importCsv": "Importar un CSV",
       "unreadTables": "No se pudo leer {lists}; sus indicadores no se muestran ni se rastrean. | No se pudieron leer {lists}; sus indicadores no se muestran ni se rastrean.",
+      "listsNotLoaded": "Las listas no se han cargado, por lo que aún no se puede añadir ni importar nada. Recarga la página e inténtalo de nuevo.",
+      "incompleteTables": "{lists} se leyó solo en parte; es posible que falten algunos de sus indicadores aquí y en el barrido. | {lists} se leyeron solo en parte; es posible que falten algunos de sus indicadores aquí y en el barrido.",
       "noIndicatorColumn": "{lists} no tiene columna de indicador, así que no se usa ninguna de sus filas. | {lists} no tienen columna de indicador, así que no se usa ninguna de sus filas.",
       "skippedRows": "Se omitieron las filas que no son indicadores reconocibles: {detail}.",
       "unreadStreams": "No se pudo leer el esquema de {streams}, así que no se buscó en él. | No se pudieron leer los esquemas de {streams}, así que no se buscó en ellos.",

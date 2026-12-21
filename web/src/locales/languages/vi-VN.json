@@ -10625,6 +10625,7 @@
       "configValueOutOfRange": "{setting} phải nằm trong khoảng từ {min} đến {max}",
       "configValueAbove": "{setting} phải lớn hơn {min}",
       "configValueNotNumeric": "{setting} phải là một số",
+      "seriesOverrideDecimalsOutOfRange": "Ghi đè chuỗi \"{series}\": số thập phân phải nằm trong khoảng từ 0 đến {max}",
       "yAxisHardRangeInverted": "Giá trị tối thiểu cố định trục Y phải nhỏ hơn giá trị tối đa cố định",
       "yAxisLogMinInvalid": "Trục Y logarit cần giá trị tối thiểu mềm trục Y lớn hơn 0",
       "markAreaIncomplete": "Vùng đánh dấu {index} cần một trục, giá trị bắt đầu và giá trị kết thúc",
@@ -10649,6 +10650,7 @@
       "hostmapBelow": "Dưới {value}",
       "hostmapAtLeast": "{value} trở lên",
       "hostmapTooManyGroups": "Bản đồ máy chủ chỉ có thể nhóm theo tối đa {count} trường",
+      "customQueryColumnMissing": "'{column}' không phải là cột trong kết quả truy vấn. Hãy xóa nó hoặc chọn một cột từ Trường truy vấn.",
       "treemapTooManyLevels": "Biểu đồ dạng cây lồng tối đa {count} cấp",
       "treemapOneQuery": "Treemap hiển thị một thước đo nên chỉ nhận một truy vấn hiển thị. Hãy xóa hoặc ẩn các truy vấn khác.",
       "funnelOneQuery": "Phễu xây dựng tất cả các giai đoạn của nó từ một truy vấn. Hãy xóa hoặc ẩn các truy vấn khác.",
@@ -12505,6 +12507,12 @@
       "deleteWarning": "{count} AutoResolve bắt đầu từ cảnh báo này: {names}. Nó vẫn được lưu và vẫn giữ các cảnh báo khác. Nó sẽ không còn được bắt đầu từ cảnh báo này nữa. | {count} AutoResolve bắt đầu từ cảnh báo này: {names}. Chúng vẫn được lưu và vẫn giữ các cảnh báo khác. Chúng sẽ không còn được bắt đầu từ cảnh báo này nữa.",
       "cloneNote": "Các AutoResolve không được sao chép. Bản sao bắt đầu mà không có AutoResolve nào. Hãy đính kèm một AutoResolve sau khi bản sao được lưu.",
       "saveFirst": "Chọn một AutoResolve trong mục Đích. Sau khi cảnh báo được lưu, bạn có thể chỉnh sửa hoặc hoán đổi nó tại đây.",
+      "triage": "Phân loại với AutoResolve",
+      "triageGoal": "Tìm lý do cảnh báo \"{name}\" đã kích hoạt và khắc phục nguyên nhân.",
+      "runs": {
+        "title": "Các lần chạy trên cảnh báo này",
+        "empty": "Chưa có lần chạy nào trên cảnh báo này."
+      },
       "destinations": {
         "count": "{count} AutoResolve | {count} AutoResolve",
         "attachedAgain": "Người khác đã gắn lại {name} vào cảnh báo này, nên nó đã được giữ lại",
@@ -12513,6 +12521,7 @@
       },
       "drawer": {
         "title": "AutoResolve cho {alert}",
+        "triageTitle": "Phân loại {alert} với AutoResolve",
         "subtitle": "Thay đổi tại đây được lưu ngay lập tức",
         "forAlert": "cho {alert}",
         "swapTitle": "Hoán đổi {name}",
@@ -18452,6 +18461,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "Khóa mã hóa cho các trường nhạy cảm",
+      "notEnabledTitle": "Khóa mã hóa chưa được bật trên instance này",
+      "notEnabledDescription": "Hãy yêu cầu quản trị viên bật khóa mã hóa cho instance này.",
       "delete": "Xóa",
       "deleteCipherKeyTitle": "Xóa Khóa Mã hóa",
       "deleteCipherKeyMessage": "Bạn có chắc chắn muốn xóa khóa mã hóa {name} không?",
@@ -38007,6 +38018,8 @@
       "deleteMessage": "Trình kích hoạt của nó sẽ dừng và nó không thể chạy được nữa. Các lần chạy trước đây vẫn được giữ lại.",
       "deleted": "Đã xóa AutoResolve",
       "deleteFailed": "Không thể xóa AutoResolve. Hãy thử lại.",
+      "deleteNeedsMcps": "Để xóa mục này, bạn cần quyền thực hiện thay đổi thông qua {mcps}.",
+      "deleteNeedsAlerts": "Để xóa mục này, bạn cần quyền cập nhật mọi cảnh báo mà nó bắt nguồn từ đó.",
       "runFailed": "Không thể khởi chạy AutoResolve. Hãy thử lại.",
       "saveFailed": "Không thể lưu AutoResolve. Hãy thử lại.",
       "notFoundHint": "Có thể nó đã bị xóa.",
@@ -38191,7 +38204,11 @@
       "startsOnHidden": "Bắt đầu từ một cảnh báo bạn không thể xem",
       "run": "Lượt chạy",
       "runLocked": "{run} là lượt chạy trực tiếp của sự cố này. Có thể bắt đầu lượt chạy mới khi lượt này kết thúc.",
-      "empty": "Chưa có AutoResolve nào chạy trên sự cố này và không có AutoResolve nào được lưu cho các cảnh báo của sự cố."
+      "empty": "Chưa có AutoResolve nào chạy trên sự cố này và không có AutoResolve nào được lưu cho các cảnh báo của sự cố.",
+      "triage": "Phân loại với AutoResolve",
+      "viewRun": "Xem lần chạy AutoResolve",
+      "fromAnalysis": "Lần chạy này bắt đầu từ phân tích của sự cố.",
+      "noAnalysis": "Chưa có phân tích hoàn chỉnh. Lần chạy này sẽ tự điều tra."
     },
     "response": {
       "case": {

@@ -300,7 +300,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{ t("autoresolve.incident.empty") }}
       </p>
 
-      <div v-if="composing" class="flex flex-col gap-2" data-test="incident-autoresolve-composer">
+      <div
+        v-if="composing"
+        ref="composer"
+        class="flex flex-col gap-2"
+        data-test="incident-autoresolve-composer"
+      >
         <OInlineNotice
           v-if="mcps.isError.value"
           variant="error"
@@ -322,6 +327,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @edit="startError = null"
           @cancel="composing = false"
         />
+        <p
+          v-if="connections.length"
+          class="text-text-secondary m-0 text-xs"
+          data-test="incident-autoresolve-analysis"
+        >
+          {{
+            incident.data.value?.prior_analysis
+              ? t("autoresolve.incident.fromAnalysis")
+              : t("autoresolve.incident.noAnalysis")
+          }}
+        </p>
       </div>
     </div>
     <AlertAutoResolveDrawer
@@ -334,11 +350,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref, useId } from "vue";
+import { computed, nextTick, ref, useId, watch } from "vue";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import { RouterLink, useRouter } from "vue-router";
-import { useStore } from "vuex";
-import config from "@/aws-exports";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -352,6 +366,7 @@ import AutoResolveGoalBox from "@/components/autoresolve/AutoResolveGoalBox.vue"
 import AutoResolveResponseBody from "@/components/autoresolve/AutoResolveResponseBody.vue";
 import AutoResolveStandingBanner from "@/components/autoresolve/AutoResolveStandingBanner.vue";
 import AlertAutoResolveDrawer from "@/components/alerts/AlertAutoResolveDrawer.vue";
+import { useAutoResolveEnabled } from "@/composables/useAutoResolveAccess";
 import {
   autoresolveErrorMessage,
   autoresolveErrorStatus,
@@ -385,20 +400,19 @@ const props = withDefaults(
     entityCount?: number | null;
     /** The case's detections, offered in its empty state. */
     detections?: readonly { id: string; name: string }[];
+    /** The page asks to open the new-run box; it stays asked until `composed`. */
+    compose?: boolean;
   }>(),
-  { record: "incident", entityCount: null, detections: () => [] },
+  { record: "incident", entityCount: null, detections: () => [], compose: false },
 );
+const emit = defineEmits<{ composed: [] }>();
 
 const { t } = useI18nTyped();
-const store = useStore();
 const router = useRouter();
 const headingId = useId();
 const relatedId = useId();
 
-// The MCP form's gate: `autoresolve_enabled` already folds in the licence and the deployment flag.
-const enabled = computed(
-  () => config.isEnterprise == "true" && store.state.zoConfig?.autoresolve_enabled === true,
-);
+const enabled = useAutoResolveEnabled();
 
 const incident = useQuery(() =>
   Object.assign(autoresolveIncidentQuery(props.orgId, props.incidentId), {
@@ -513,7 +527,9 @@ const refused = (error: unknown) => {
   }
 };
 
-const runSaved = useMutation(() => runAutoResolveSavedMutation(props.orgId, props.incidentId));
+const runSaved = useMutation(() =>
+  runAutoResolveSavedMutation(props.orgId, { incident_id: props.incidentId }),
+);
 const runningId = computed(() => (runSaved.isPending.value ? runSaved.variables.value : null));
 const runRelated = (id: string) => {
   startError.value = null;
@@ -526,6 +542,23 @@ const openComposer = () => {
   startError.value = null;
   composing.value = true;
 };
+
+// A request can come before the incident is read, so it waits for the read; a live run refuses it.
+// It is read on mount too: the section remounts when the analysis arrives after the request.
+const composer = ref<HTMLElement | null>(null);
+watch(
+  [() => props.compose, () => incident.data.value],
+  async ([asked, data]) => {
+    if (!asked || !data) return;
+    emit("composed");
+    if (live.value) return;
+    openComposer();
+    await nextTick();
+    // To the top: the box grows once its MCPs load, and it must stay in view down to Start.
+    composer.value?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+  },
+  { immediate: true },
+);
 
 const onStart = (v: { goal: string; connectionIds: string[] }) => {
   startError.value = null;

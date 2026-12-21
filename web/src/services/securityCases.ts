@@ -178,6 +178,13 @@ export interface BulkCaseResult {
   results?: { id: string; outcome: BulkOutcome; priority?: CasePriority; error?: string }[];
 }
 
+/** A person a case can be assigned to. */
+export interface CaseAssignee {
+  email: string;
+  first_name: string;
+  last_name: string;
+}
+
 export interface CaseMerge {
   target_id: string;
   source_ids: string[];
@@ -260,6 +267,7 @@ const securityCases = {
       ...body,
       ids: body.ids.slice(0, MAX_BULK_IDS),
     }),
+  listAssignees: (org: string) => http().get<CaseAssignee[]>(`/api/${org}/security/assignees`),
   mergeCases: (org: string, body: CaseMerge) =>
     http().post<Incident>(`/api/${org}/security/cases/merge`, body),
   suppress: (org: string, body: SuppressFromCase) =>

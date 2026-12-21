@@ -695,6 +695,16 @@ export function usePanelEditor(options: UsePanelEditorOptions) {
     return copy;
   };
 
+  // Sync, so errors reported in the same tick right after the type change are kept. Warnings
+  // stay: they mirror renderer state that is re-emitted only when it changes.
+  watch(
+    () => dashboardPanelData.data.type,
+    () => {
+      errorData.errors.splice(0);
+    },
+    { flush: "sync" },
+  );
+
   // Watch for chart type changes - update chartData
   watch(
     () => dashboardPanelData.data.type,

@@ -82,11 +82,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </section>
 
+    <slot name="runs" />
+
     <section
       v-if="canAct"
       :class="[
         'flex flex-col gap-3',
-        rows.length || notAttached ? 'border-border-subtle border-t pt-4' : '',
+        rows.length || notAttached || $slots.runs ? 'border-border-subtle border-t pt-4' : '',
       ]"
     >
       <h3

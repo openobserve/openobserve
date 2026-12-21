@@ -76,6 +76,16 @@ vi.mock("@/services/alerts", async (importOriginal) => {
   return overlayServiceMock(await importOriginal(), { default: {} });
 });
 
+vi.mock("@/services/autoresolve", async (importOriginal) => {
+  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
+  return overlayServiceMock(await importOriginal(), { default: { getIncident: vi.fn() } });
+});
+
+vi.mock("@/services/ai_toolsets", async (importOriginal) => {
+  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
+  return overlayServiceMock(await importOriginal(), { default: { list: vi.fn() } });
+});
+
 // Mock incidents service
 vi.mock("@/services/incidents", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
@@ -156,6 +166,10 @@ import awsConfig from "@/aws-exports";
 import { formatToReadable } from "@/utils/date";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import alertsService from "@/services/alerts";
+import autoresolveService from "@/services/autoresolve";
+import aiToolsetsService from "@/services/ai_toolsets";
+import { axiosReply } from "@/test/unit/helpers/mockService";
+import { autoresolveSummary } from "@/test/unit/helpers/alertAutoResolve";
 import { firingAlertsQuery } from "@/services/alerts.queries";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
@@ -2935,6 +2949,129 @@ describe("IncidentDetailDrawer.vue", () => {
       store.state.zoConfig.features = { traces: "locked" };
       await mountIncident();
       expect(tabNames()).not.toContain("serviceGraph");
+    });
+  });
+
+  describe("Triage with AutoResolve", () => {
+    const BUTTON = '[data-test="incident-autoresolve-triage"]';
+    const COMPOSER = '[data-test="incident-autoresolve-composer"]';
+    const zoConfig = store.state.zoConfig as Record<string, unknown>;
+    const autoresolve = vi.mocked(autoresolveService);
+    const answer = (run: Record<string, unknown> | null = null) =>
+      axiosReply({
+        incident_id: "1",
+        run,
+        related: [],
+        suggested_goal: "Roll back checkout",
+        prior_analysis: true,
+      });
+
+    // The flag is set in the same tick as the mount, so each read answers with the case's mock.
+    const openIncident = async (enabled = true, query: Record<string, string> = {}) => {
+      zoConfig.autoresolve_enabled = enabled;
+      router.currentRoute.value.query = query;
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      await flushPromises();
+    };
+
+    beforeEach(() => {
+      queryClient.clear();
+      autoresolve.getIncident.mockResolvedValue(answer());
+      autoresolve.listRuns.mockResolvedValue(axiosReply({ runs: [], total: 0 }));
+      autoresolve.getSummary.mockResolvedValue(axiosReply(autoresolveSummary()));
+      vi.mocked(aiToolsetsService.list).mockResolvedValue(
+        axiosReply({ toolsets: [{ id: "c1", name: "Cluster" }] }),
+      );
+    });
+    afterEach(() => {
+      delete zoConfig.autoresolve_enabled;
+      router.currentRoute.value.query = {};
+      queryClient.clear();
+    });
+
+    it("is not drawn when AutoResolve is off", async () => {
+      await openIncident(false);
+
+      expect(autoresolve.getIncident).not.toHaveBeenCalled();
+      expect(wrapper.find(BUTTON).exists()).toBe(false);
+    });
+
+    it("is not drawn for someone AutoResolve refuses", async () => {
+      autoresolve.getIncident.mockRejectedValue(
+        Object.assign(new Error("refused"), { response: { status: 403 } }),
+      );
+      await openIncident();
+
+      expect(wrapper.find(BUTTON).exists()).toBe(false);
+    });
+
+    it("opens the Analysis tab on the new-run box, from one read of the incident's AutoResolve", async () => {
+      await openIncident();
+      wrapper.vm.activeTab = "overview";
+      await flushPromises();
+      expect(wrapper.find(BUTTON).text()).toBe("Triage with AutoResolve");
+      expect(wrapper.find(COMPOSER).exists()).toBe(false);
+
+      await wrapper.find(BUTTON).trigger("click");
+      await flushPromises();
+      await flushPromises();
+
+      expect(wrapper.vm.activeTab).toBe("incidentAnalysis");
+      expect(wrapper.find(COMPOSER).exists()).toBe(true);
+      const goal = wrapper.find('[data-test="autoresolve-goal-box-input"] textarea');
+      expect((goal.element as HTMLTextAreaElement).value).toBe("Roll back checkout");
+      expect(autoresolve.getIncident.mock.calls).toEqual([["default", "1"]]);
+    });
+
+    it("says View AutoResolve run while the incident's run is live, and opens that run", async () => {
+      autoresolve.getIncident.mockResolvedValue(
+        answer({
+          run_id: "run-7",
+          state: "investigating",
+          live: true,
+          autoresolve_id: null,
+          name: null,
+          goal: "Find why checkout fails",
+          trigger: { kind: "person", label: "Started by ana@example.com" },
+          created_at_us: 1,
+          ended_at_us: null,
+        }),
+      );
+      const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+      await openIncident();
+      wrapper.vm.activeTab = "overview";
+      await flushPromises();
+
+      expect(wrapper.find(BUTTON).text()).toBe("View AutoResolve run");
+      await wrapper.find(BUTTON).trigger("click");
+      await flushPromises();
+
+      expect(push).toHaveBeenCalledWith({
+        name: "autoresolveRun",
+        params: { id: "run-7" },
+        query: { org_identifier: "default" },
+      });
+      expect(wrapper.vm.activeTab).toBe("overview");
+      push.mockRestore();
+    });
+
+    it("?autoresolve=new opens the new-run box once and leaves the URL", async () => {
+      const replace = vi.spyOn(router, "replace").mockResolvedValue(undefined);
+      await openIncident(true, { tab: "incidentAnalysis", autoresolve: "new", page: "3" });
+
+      expect(replace.mock.calls).toEqual([[{ query: { page: "3" } }]]);
+      expect(wrapper.vm.activeTab).toBe("incidentAnalysis");
+      expect(wrapper.find(COMPOSER).exists()).toBe(true);
+
+      // Leaving the tab and coming back does not ask again.
+      wrapper.vm.activeTab = "overview";
+      await flushPromises();
+      wrapper.vm.activeTab = "incidentAnalysis";
+      await flushPromises();
+      expect(wrapper.find('[data-test="incident-autoresolve"]').exists()).toBe(true);
+      expect(wrapper.find(COMPOSER).exists()).toBe(false);
+      replace.mockRestore();
     });
   });
 });

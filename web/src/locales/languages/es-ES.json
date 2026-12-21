@@ -10625,6 +10625,7 @@
       "configValueOutOfRange": "{setting} debe estar entre {min} y {max}",
       "configValueAbove": "{setting} debe ser mayor que {min}",
       "configValueNotNumeric": "{setting} debe ser un número",
+      "seriesOverrideDecimalsOutOfRange": "Anulación de serie \"{series}\": los decimales deben estar entre 0 y {max}",
       "yAxisHardRangeInverted": "El mínimo fijo del eje Y debe ser menor que el máximo fijo",
       "yAxisLogMinInvalid": "Un eje Y logarítmico necesita un mínimo flexible del eje Y mayor que 0",
       "markAreaIncomplete": "El área marcada {index} necesita un eje, un valor desde y un valor hasta",
@@ -10649,6 +10650,7 @@
       "hostmapBelow": "Por debajo de {value}",
       "hostmapAtLeast": "{value} o más",
       "hostmapTooManyGroups": "El mapa de hosts puede agrupar por un máximo de {count} campos",
+      "customQueryColumnMissing": "'{column}' no es una columna del resultado de la consulta. Quítalo o elige una columna de Campos de consulta.",
       "treemapTooManyLevels": "El mapa de árbol admite como máximo {count} niveles",
       "treemapOneQuery": "Un treemap muestra una sola medida, por lo que admite una sola consulta visible. Elimine u oculte las demás consultas.",
       "funnelOneQuery": "El embudo crea todas sus etapas a partir de una consulta. Elimina u oculta las demás consultas.",
@@ -12505,6 +12507,12 @@
       "deleteWarning": "{count} AutoResolve se inicia desde esta alerta: {names}. Permanece guardado y conserva sus otras alertas. Nada lo volverá a iniciar desde esta alerta. | {count} AutoResolve se inician desde esta alerta: {names}. Permanecen guardados y conservan sus otras alertas. Nada los volverá a iniciar desde esta alerta.",
       "cloneNote": "Los AutoResolve no se copian. El clon empieza sin ninguno. Vincula uno después de guardarlo.",
       "saveFirst": "Elige un AutoResolve en Destinos. Una vez guardada la alerta, puedes editarlo o cambiarlo aquí.",
+      "triage": "Triaje con AutoResolve",
+      "triageGoal": "Averigua por qué se disparó la alerta \"{name}\" y corrige la causa.",
+      "runs": {
+        "title": "Ejecuciones en esta alerta",
+        "empty": "Aún no hay ejecuciones en esta alerta."
+      },
       "destinations": {
         "count": "{count} AutoResolve | {count} AutoResolve",
         "attachedAgain": "Otra persona volvió a adjuntar {name} a esta alerta, así que se mantuvo",
@@ -12513,6 +12521,7 @@
       },
       "drawer": {
         "title": "AutoResolve para {alert}",
+        "triageTitle": "Triaje de {alert} con AutoResolve",
         "subtitle": "Los cambios aquí se guardan al instante",
         "forAlert": "para {alert}",
         "swapTitle": "Sustituir {name}",
@@ -18452,6 +18461,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "Claves que cifran y descifran valores de campos sensibles",
+      "notEnabledTitle": "Las claves de cifrado no están habilitadas en esta instancia",
+      "notEnabledDescription": "Pide a un administrador que habilite las claves de cifrado en esta instancia.",
       "delete": "Eliminar",
       "deleteCipherKeyTitle": "Eliminar clave de cifrado",
       "deleteCipherKeyMessage": "¿Seguro que quieres eliminar la clave de cifrado {name}?",
@@ -38007,6 +38018,8 @@
       "deleteMessage": "Su desencadenante se detiene y ya no se puede ejecutar. Sus ejecuciones anteriores se conservan.",
       "deleted": "AutoResolve eliminado",
       "deleteFailed": "No se eliminó el AutoResolve. Inténtalo de nuevo.",
+      "deleteNeedsMcps": "Para eliminar esto, necesitas permiso para hacer cambios mediante {mcps}.",
+      "deleteNeedsAlerts": "Para eliminar esto, necesitas permiso para actualizar cada alerta desde la que se inicia.",
       "runFailed": "No se pudo iniciar el AutoResolve. Inténtalo de nuevo.",
       "saveFailed": "No se guardó el AutoResolve. Inténtalo de nuevo.",
       "notFoundHint": "Es posible que se haya eliminado.",
@@ -38191,7 +38204,11 @@
       "startsOnHidden": "Se inicia en una alerta que no puedes ver",
       "run": "Ejecución",
       "runLocked": "{run} es la ejecución en tiempo real de este incidente. Se puede iniciar una nueva ejecución cuando termine.",
-      "empty": "Ningún AutoResolve se ha ejecutado en este incidente, y no hay ninguno guardado para sus alertas."
+      "empty": "Ningún AutoResolve se ha ejecutado en este incidente, y no hay ninguno guardado para sus alertas.",
+      "triage": "Triaje con AutoResolve",
+      "viewRun": "Ver ejecución de AutoResolve",
+      "fromAnalysis": "Esta ejecución parte del análisis del incidente.",
+      "noAnalysis": "Aún no hay ningún análisis finalizado. Esta ejecución investigará por su cuenta."
     },
     "response": {
       "case": {

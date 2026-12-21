@@ -389,6 +389,22 @@ describe("OverrideConfigPopup in chart mode", () => {
     expect(wrapper.emitted("save")).toHaveLength(1);
   });
 
+  it("blocks Save on a line panel while a stored Decimals is above 100, and shows why", async () => {
+    await mountChart({ entries: [series("cart", [{ type: "decimals", value: 500 }])] });
+    expect($('[data-test="dashboard-series-format-decimals-error"]')).not.toBeNull();
+    await save();
+    expect(wrapper.emitted("save")).toBeUndefined();
+  });
+
+  it("saves a state timeline whose stored Decimals is above 100, as it hides that field", async () => {
+    await mountChart({
+      chartType: "state-timeline",
+      entries: [series("cart", [{ type: "decimals", value: 500 }])],
+    });
+    await save();
+    expect(wrapper.emitted("save")).toHaveLength(1);
+  });
+
   it("keeps unit, decimals and colour and has no value mappings on a line panel", async () => {
     await mountChart({ entries: [series("cart")] });
     expect($('[data-test="dashboard-series-format-value-mappings"]')).toBeNull();

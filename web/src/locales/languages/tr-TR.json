@@ -10625,6 +10625,7 @@
       "configValueOutOfRange": "{setting} {min} ile {max} arasında olmalıdır",
       "configValueAbove": "{setting}, {min} değerinden büyük olmalıdır",
       "configValueNotNumeric": "{setting} bir sayı olmalıdır",
+      "seriesOverrideDecimalsOutOfRange": "Seri geçersiz kılma \"{series}\": ondalık sayılar 0 ile {max} arasında olmalıdır",
       "yAxisHardRangeInverted": "Y ekseni sabit min, sabit maks değerinden küçük olmalıdır",
       "yAxisLogMinInvalid": "Logaritmik Y ekseni için Y ekseni esnek min 0'dan büyük olmalıdır",
       "markAreaIncomplete": "İşaret alanı {index} için bir eksen, başlangıç ve bitiş değeri gerekir",
@@ -10649,6 +10650,7 @@
       "hostmapBelow": "{value} altında",
       "hostmapAtLeast": "{value} veya daha fazla",
       "hostmapTooManyGroups": "Ana bilgisayar haritası en fazla {count} alana göre gruplandırabilir",
+      "customQueryColumnMissing": "'{column}' sorgu sonucunda bir sütun değil. Kaldırın veya Sorgu Alanları'ndan bir sütun seçin.",
       "treemapTooManyLevels": "Ağaç haritası en fazla {count} düzey iç içe olabilir",
       "treemapOneQuery": "Treemap tek bir ölçü gösterir, bu yüzden yalnızca bir görünür sorgu alır. Diğer sorguları kaldırın veya gizleyin.",
       "funnelOneQuery": "Huni tüm aşamalarını tek bir sorgudan oluşturur. Diğer sorguları kaldırın veya gizleyin.",
@@ -12505,6 +12507,12 @@
       "deleteWarning": "{count} AutoResolve bu uyarıdan başlar: {names}. Kayıtlı kalır ve diğer uyarılarını korur. Artık hiçbir şey onu bu uyarıdan başlatmaz. | {count} AutoResolve bu uyarıdan başlar: {names}. Kayıtlı kalır ve diğer uyarılarını korur. Artık hiçbir şey onu bu uyarıdan başlatmaz.",
       "cloneNote": "AutoResolve'lar kopyalanmaz. Kopya hiçbiri olmadan başlar. Kaydedildikten sonra bir tane bağlayın.",
       "saveFirst": "Hedefler içinden bir AutoResolve seçin. Uyarı kaydedildikten sonra buradan düzenleyebilir veya değiştirebilirsiniz.",
+      "triage": "AutoResolve ile triyaj",
+      "triageGoal": "\"{name}\" uyarısının neden tetiklendiğini bulun ve nedeni düzeltin.",
+      "runs": {
+        "title": "Bu uyarıdaki çalıştırmalar",
+        "empty": "Bu uyarıda henüz çalıştırma yok."
+      },
       "destinations": {
         "count": "{count} AutoResolve | {count} AutoResolve",
         "attachedAgain": "Başka biri {name} öğesini bu uyarıya yeniden ekledi, bu yüzden korundu",
@@ -12513,6 +12521,7 @@
       },
       "drawer": {
         "title": "{alert} için AutoResolve",
+        "triageTitle": "{alert} için AutoResolve ile triyaj",
         "subtitle": "Buradaki değişiklikler hemen kaydedilir",
         "forAlert": "{alert} için",
         "swapTitle": "Değiştir: {name}",
@@ -18452,6 +18461,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "Hassas alan değerlerini şifreleyen ve şifresini çözen anahtarlar",
+      "notEnabledTitle": "Şifreleme anahtarları bu örnekte etkin değil",
+      "notEnabledDescription": "Bu örnekte şifreleme anahtarlarını etkinleştirmesi için bir yöneticiye başvurun.",
       "delete": "Sil",
       "deleteCipherKeyTitle": "Şifreleme Anahtarını Sil",
       "deleteCipherKeyMessage": "{name} şifreleme anahtarını silmek istediğinizden emin misiniz?",
@@ -38007,6 +38018,8 @@
       "deleteMessage": "Tetikleyicisi durur ve artık çalıştırılamaz. Geçmiş çalışmaları kalır.",
       "deleted": "AutoResolve silindi",
       "deleteFailed": "AutoResolve silinmedi. Tekrar deneyin.",
+      "deleteNeedsMcps": "Bunu silmek için {mcps} aracılığıyla değişiklik yapma iznine ihtiyacınız var.",
+      "deleteNeedsAlerts": "Bunu silmek için, başladığı her uyarıyı güncelleme iznine ihtiyacınız var.",
       "runFailed": "AutoResolve başlatılamadı. Tekrar deneyin.",
       "saveFailed": "AutoResolve kaydedilmedi. Tekrar deneyin.",
       "notFoundHint": "Silinmiş olabilir.",
@@ -38191,7 +38204,11 @@
       "startsOnHidden": "Göremediğiniz bir uyarıda başlar",
       "run": "Çalıştırma",
       "runLocked": "{run}, bu vakanın canlı çalıştırmasıdır. Bittiğinde yeni bir çalıştırma başlayabilir.",
-      "empty": "Bu vakada hiçbir AutoResolve çalıştırılmadı ve uyarıları için kaydedilmiş hiçbir AutoResolve yok."
+      "empty": "Bu vakada hiçbir AutoResolve çalıştırılmadı ve uyarıları için kaydedilmiş hiçbir AutoResolve yok.",
+      "triage": "AutoResolve ile triyaj",
+      "viewRun": "AutoResolve çalıştırmasını görüntüle",
+      "fromAnalysis": "Bu çalıştırma, vakanın analizinden başlar.",
+      "noAnalysis": "Henüz tamamlanmış bir analiz yok. Bu çalıştırma kendi başına inceleme yapacak."
     },
     "response": {
       "case": {

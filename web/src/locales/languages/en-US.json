@@ -2280,6 +2280,16 @@
     "setupIngestion": "Set up profiles ingestion",
     "setupIngestionDesc": "Connect a profiling data source",
     "noSeries": "No data",
+    "topTraces": "Top traces",
+    "topTracesHint": "Traces with the most samples in this run",
+    "topTracesEmpty": "No traces are linked to these samples in this time range.",
+    "topTracesIncomplete": "The list is incomplete because part of the search failed. Try again.",
+    "topTracesRangeLimit": "Choose a shorter time range to list top traces.",
+    "copyTraceId": "Copy trace ID {id}",
+    "openTrace": "Open trace",
+    "openTraceFor": "Open trace {id}",
+    "allServices": "All services",
+    "traceWindowHint": "Profiles are stored in 60-second windows, so results for a trace also include up to 2 minutes before and 1 minute after the time range.",
     "noResults": "No profiles found",
     "noProfilesFound": "No profiles found",
     "noProfilesFoundDesc": "Your time window doesn't contain any profile data from this stream. Try a wider time range or a different service.",
@@ -10623,6 +10633,7 @@
       "configValueOutOfRange": "{setting} must be between {min} and {max}",
       "configValueAbove": "{setting} must be greater than {min}",
       "configValueNotNumeric": "{setting} must be a number",
+      "seriesOverrideDecimalsOutOfRange": "Series override \"{series}\": Decimals must be between 0 and {max}",
       "yAxisHardRangeInverted": "Y-axis hard min must be less than hard max",
       "yAxisLogMinInvalid": "A log Y-axis needs a Y-axis soft min above 0",
       "markAreaIncomplete": "Mark area {index} needs an axis, a from value and a to value",
@@ -10647,6 +10658,7 @@
       "hostmapBelow": "Below {value}",
       "hostmapAtLeast": "{value} or more",
       "hostmapTooManyGroups": "Host map can group by at most {count} fields",
+      "customQueryColumnMissing": "'{column}' is not a column in the query result. Remove it or pick a column from Query Fields.",
       "treemapTooManyLevels": "Treemap can nest at most {count} levels",
       "treemapOneQuery": "Treemap draws one measure, so it takes one visible query. Remove or hide the other queries.",
       "funnelOneQuery": "Funnel builds all its stages from one query. Remove or hide the other queries.",
@@ -12503,6 +12515,12 @@
       "deleteWarning": "{count} AutoResolve starts from this alert: {names}. It stays saved and keeps its other alerts. Nothing starts it from this alert again. | {count} AutoResolves start from this alert: {names}. They stay saved and keep their other alerts. Nothing starts them from this alert again.",
       "cloneNote": "AutoResolves are not copied. The clone starts with none. Attach one after it is saved.",
       "saveFirst": "Pick an AutoResolve in Destinations. Once the alert is saved, you can edit or swap it here.",
+      "triage": "Triage with AutoResolve",
+      "triageGoal": "Find why the alert \"{name}\" fired and fix the cause.",
+      "runs": {
+        "title": "Runs on this alert",
+        "empty": "No runs on this alert yet."
+      },
       "destinations": {
         "count": "{count} AutoResolve | {count} AutoResolves",
         "attachedAgain": "Someone else attached {name} to this alert again, so it was kept",
@@ -12511,6 +12529,7 @@
       },
       "drawer": {
         "title": "AutoResolve for {alert}",
+        "triageTitle": "Triage {alert} with AutoResolve",
         "subtitle": "Changes here save at once",
         "forAlert": "for {alert}",
         "swapTitle": "Swap {name}",
@@ -18450,6 +18469,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "Keys that encrypt and decrypt sensitive field values",
+      "notEnabledTitle": "Cipher keys are not enabled on this instance",
+      "notEnabledDescription": "Ask an administrator to turn on cipher keys for this instance.",
       "delete": "Delete",
       "deleteCipherKeyTitle": "Delete Cipher Key",
       "deleteCipherKeyMessage": "Are you sure you want to delete the {name} cipher key?",
@@ -29863,6 +29884,10 @@
         "description": "This chart reads samples from {stream}, which a database receiver creates. Traces alone cannot fill it.",
         "action": "Set up a database receiver"
       },
+      "serverFieldMissing": {
+        "title": "No samples for this chart yet",
+        "description": "No record in {stream} has carried {field} yet. The chart fills once a database receiver delivers it."
+      },
       "byDims": {
         "query": "by query",
         "database": "by database",
@@ -38005,6 +38030,8 @@
       "deleteMessage": "Its trigger stops and it can no longer be run. Its past runs stay.",
       "deleted": "AutoResolve deleted",
       "deleteFailed": "The AutoResolve was not deleted. Try again.",
+      "deleteNeedsMcps": "To delete this, you need permission to make changes through {mcps}.",
+      "deleteNeedsAlerts": "To delete this, you need permission to update every alert it starts from.",
       "runFailed": "The AutoResolve could not start. Try again.",
       "saveFailed": "The AutoResolve was not saved. Try again.",
       "notFoundHint": "It may have been deleted.",
@@ -38189,7 +38216,11 @@
       "startsOnHidden": "Starts on an alert you cannot see",
       "run": "Run",
       "runLocked": "{run} is this incident's live run. A new run can start when it ends.",
-      "empty": "No AutoResolve has run on this incident, and none is saved for its alerts."
+      "empty": "No AutoResolve has run on this incident, and none is saved for its alerts.",
+      "triage": "Triage with AutoResolve",
+      "viewRun": "View AutoResolve run",
+      "fromAnalysis": "This run starts from the incident's analysis.",
+      "noAnalysis": "No finished analysis yet. This run will investigate on its own."
     },
     "response": {
       "case": {

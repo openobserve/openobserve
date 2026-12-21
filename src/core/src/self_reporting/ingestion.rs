@@ -986,16 +986,17 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn failed_destination_is_retried_alone() {
-        let (meta_usage, a_usage) = (stream(META_ORG_ID, USAGE_STREAM), stream("a", USAGE_STREAM));
-        let (meta_triggers, a_triggers) = (
-            stream(META_ORG_ID, TRIGGERS_STREAM),
-            stream("a", TRIGGERS_STREAM),
-        );
         type Case<'a> = (
             &'a str,
             fn() -> Vec<PendingWrite>,
             &'a Destination,
             &'a [(&'a Destination, usize)],
+        );
+
+        let (meta_usage, a_usage) = (stream(META_ORG_ID, USAGE_STREAM), stream("a", USAGE_STREAM));
+        let (meta_triggers, a_triggers) = (
+            stream(META_ORG_ID, TRIGGERS_STREAM),
+            stream("a", TRIGGERS_STREAM),
         );
         let remote = Destination::Remote;
         let usage_rows = [(&remote, 2), (&meta_usage, 2), (&a_usage, 1)];

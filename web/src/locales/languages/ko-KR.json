@@ -10625,6 +10625,7 @@
       "configValueOutOfRange": "{setting}은(는) {min}에서 {max} 사이여야 합니다",
       "configValueAbove": "{setting}은(는) {min}보다 커야 합니다",
       "configValueNotNumeric": "{setting}은(는) 숫자여야 합니다",
+      "seriesOverrideDecimalsOutOfRange": "시리즈 오버라이드 \"{series}\": 소수는 0에서 {max} 사이여야 합니다",
       "yAxisHardRangeInverted": "Y축 하드 최소값은 하드 최대값보다 작아야 합니다",
       "yAxisLogMinInvalid": "로그 Y축에는 0보다 큰 Y축 소프트 최소값이 필요합니다",
       "markAreaIncomplete": "표시 영역 {index}에는 축, 시작 값, 끝 값이 필요합니다",
@@ -10649,6 +10650,7 @@
       "hostmapBelow": "{value} 미만",
       "hostmapAtLeast": "{value} 이상",
       "hostmapTooManyGroups": "호스트 맵은 최대 {count}개 필드로 그룹화할 수 있습니다",
+      "customQueryColumnMissing": "'{column}'은(는) 쿼리 결과의 열이 아닙니다. 제거하거나 쿼리 필드에서 열을 선택하세요.",
       "treemapTooManyLevels": "트리맵은 최대 {count}개 수준까지 중첩할 수 있습니다",
       "treemapOneQuery": "트리맵은 하나의 측정값을 표시하므로 표시되는 쿼리는 하나만 사용할 수 있습니다. 다른 쿼리를 제거하거나 숨기세요.",
       "funnelOneQuery": "퍼널은 하나의 쿼리로 모든 단계를 구성합니다. 다른 쿼리를 제거하거나 숨기세요.",
@@ -12505,6 +12507,12 @@
       "deleteWarning": "이 알림에서 시작되는 AutoResolve {count}개: {names}. 저장된 상태로 유지되며 다른 알림은 그대로 유지됩니다. 이 알림에서는 더 이상 시작되지 않습니다. | 이 알림에서 시작되는 AutoResolve {count}개: {names}. 저장된 상태로 유지되며 다른 알림은 그대로 유지됩니다. 이 알림에서는 더 이상 시작되지 않습니다.",
       "cloneNote": "AutoResolve는 복사되지 않습니다. 복제본은 아무것도 연결되지 않은 상태로 시작합니다. 저장한 후 하나를 연결하세요.",
       "saveFirst": "대상에서 AutoResolve를 선택하세요. 알림이 저장되면 여기에서 편집하거나 교체할 수 있습니다.",
+      "triage": "AutoResolve로 트리아지",
+      "triageGoal": "알림 \"{name}\"이 발생한 원인을 찾아 해결합니다.",
+      "runs": {
+        "title": "이 알림의 실행",
+        "empty": "이 알림에 대한 실행이 아직 없습니다."
+      },
       "destinations": {
         "count": "{count} AutoResolve | {count} AutoResolve",
         "attachedAgain": "다른 사람이 {name}을(를) 이 알림에 다시 연결했으므로 유지되었습니다.",
@@ -12513,6 +12521,7 @@
       },
       "drawer": {
         "title": "{alert}용 AutoResolve",
+        "triageTitle": "AutoResolve로 {alert} 트리아지",
         "subtitle": "여기서 변경한 내용은 즉시 저장됩니다.",
         "forAlert": "{alert}용",
         "swapTitle": "{name} 교체",
@@ -18452,6 +18461,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "민감한 필드용 암호화 키",
+      "notEnabledTitle": "이 인스턴스에서는 암호화 키가 활성화되어 있지 않습니다",
+      "notEnabledDescription": "이 인스턴스의 암호화 키를 활성화하도록 관리자에게 요청하세요.",
       "delete": "삭제",
       "deleteCipherKeyTitle": "암호화 키 삭제",
       "deleteCipherKeyMessage": "{name} 암호화 키를 삭제하시겠습니까?",
@@ -38007,6 +38018,8 @@
       "deleteMessage": "트리거가 중지되고 더 이상 실행할 수 없습니다. 지난 실행은 유지됩니다.",
       "deleted": "AutoResolve가 삭제되었습니다",
       "deleteFailed": "AutoResolve가 삭제되지 않았습니다. 다시 시도하세요.",
+      "deleteNeedsMcps": "삭제하려면 {mcps}을(를) 통해 변경할 권한이 필요합니다.",
+      "deleteNeedsAlerts": "삭제하려면 이 기능이 시작되는 모든 알림을 업데이트할 권한이 필요합니다.",
       "runFailed": "AutoResolve를 시작할 수 없습니다. 다시 시도하세요.",
       "saveFailed": "AutoResolve가 저장되지 않았습니다. 다시 시도하세요.",
       "notFoundHint": "삭제되었을 수 있습니다.",
@@ -38191,7 +38204,11 @@
       "startsOnHidden": "볼 수 없는 알림에서 시작됨",
       "run": "실행",
       "runLocked": "{run}은(는) 이 인시던트의 실시간 실행입니다. 실행이 끝나면 새 실행을 시작할 수 있습니다.",
-      "empty": "이 인시던트에서는 AutoResolve가 실행된 적이 없으며, 해당 알림에 대해 저장된 AutoResolve도 없습니다."
+      "empty": "이 인시던트에서는 AutoResolve가 실행된 적이 없으며, 해당 알림에 대해 저장된 AutoResolve도 없습니다.",
+      "triage": "AutoResolve로 트리아지",
+      "viewRun": "AutoResolve 실행 보기",
+      "fromAnalysis": "이 실행은 인시던트의 분석에서 시작됩니다.",
+      "noAnalysis": "완료된 분석이 아직 없습니다. 이 실행은 자체적으로 조사합니다."
     },
     "response": {
       "case": {

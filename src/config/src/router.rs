@@ -115,7 +115,7 @@ const PUBLIC_DASHBOARD_SLUG_LEN: usize = 22;
 #[inline]
 pub fn is_querier_route(path: &str) -> bool {
     let path = remove_base_uri(path);
-    if is_public_dashboard_querier_route(path) {
+    if is_public_dashboard_querier_route(path) || is_detection_evidence_route(path) {
         return true;
     }
     QUERIER_ROUTES.iter().any(|(route, skip_segments)| {
@@ -203,6 +203,18 @@ fn is_org_overview_route(path: &str) -> bool {
         .filter(|s| !s.is_empty())
         .collect();
     matches!(segments.as_slice(), ["api", _, "overview"])
+}
+
+/// `/api/{org_id}/security/detections/{alert_id}/evidence`, which searches the detection's stream.
+fn is_detection_evidence_route(path: &str) -> bool {
+    let segments: Vec<&str> = extract_path_without_query(path)
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
+    matches!(
+        segments.as_slice(),
+        ["api", _, "security", "detections", _, "evidence"]
+    )
 }
 
 /// The public routes, and the status calls that answer from the querier owning a link's files.
@@ -429,6 +441,25 @@ mod tests {
             "/overview",
         ] {
             assert!(!is_org_overview_route(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn test_detection_evidence_is_led_by_a_querier() {
+        assert!(is_querier_route(
+            "/api/org1/security/detections/3Nb5fZvz/evidence"
+        ));
+        assert!(is_querier_route(
+            "/api/org1/security/detections/3Nb5fZvz/evidence?firing_time=1&start_time=0&end_time=2"
+        ));
+        for path in [
+            "/api/org1/security/detections/3Nb5fZvz",
+            "/api/org1/security/detections/3Nb5fZvz/exceptions",
+            "/api/org1/security/detections/3Nb5fZvz/evidence/extra",
+            "/api/org1/evidence",
+            "/api/acme/prompts/p1/labels/evidence",
+        ] {
+            assert!(!is_querier_route(path), "{path}");
         }
     }
 

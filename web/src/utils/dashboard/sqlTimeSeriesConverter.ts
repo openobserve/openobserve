@@ -33,6 +33,7 @@ import { escapeHtml } from "@/utils/html";
 import { createSeriesOverrideLookup } from "./seriesOverrides";
 import { sortTooltipParams } from "./tooltipSort";
 import { stackTotalRows } from "./stackTotals";
+import { isTrellisActive } from "./chartTypeGroups";
 import {
   histogramKeyToChartDate,
   histogramReferenceMs,
@@ -204,7 +205,7 @@ export const applyAutoSQLTimeSeries = (
       const snapped = crosshairSnaps(panelSchema);
 
       // Trellis has multiple x axis
-      if (panelSchema.config.trellis?.layout) {
+      if (isTrellisActive(panelSchema)) {
         options.xAxis.forEach((axis: any) => {
           axis.type = "time";
           // For time-based x-axis, reset axis label rotation and truncation
@@ -458,7 +459,7 @@ export const applyCustomSQLTimeSeries = (
       const snapped = crosshairSnaps(panelSchema);
 
       // Trellis has multiple x axis
-      if (panelSchema.config.trellis?.layout) {
+      if (isTrellisActive(panelSchema)) {
         options.xAxis.forEach((axis: any) => {
           axis.type = "time";
           // For time-based x-axis, reset axis label rotation and truncation

@@ -71,18 +71,19 @@ import securityCases, {
   type BulkCaseResult,
   type BulkCaseUpdate,
   type CasePriority,
+  type CaseAssignee,
   type CaseRow,
   type CaseSearchFilters,
 } from "@/services/securityCases";
 import {
   bulkUpdateCasesMutation,
+  caseAssigneesQuery,
   caseMatchIdsQuery,
   caseSearchQuery,
   caseSettingsQuery,
   mergeCasesMutation,
   suppressFromCaseMutation,
 } from "@/services/securityCases.queries";
-import { orgUsersQuery } from "@/services/users.queries";
 import { useOrgUserNames } from "@/composables/useOrgUserNames";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
 import incidentsService, { type IncidentWithAlerts } from "@/services/incidents";
@@ -111,6 +112,7 @@ import {
 } from "@/utils/incidents/rcaSummary";
 import type { RcaFiringScope } from "@/components/alerts/rca/rcaLight";
 import { useSiemDetections } from "@/composables/security/useSiemDetections";
+import { runPool } from "@/composables/security/useSecurityStreamPlans";
 import { isForbiddenError, useSecurityAccess } from "@/composables/security/useSecurityAccess";
 import {
   CASE_STATUSES,
@@ -479,6 +481,26 @@ function fetchTotals() {
   if (autoresolveOn.value) void responseTotal.refetch();
 }
 
+// The org's people are listed only to those who may assign a case.
+const assignees = useQuery(() =>
+  Object.assign(caseAssigneesQuery(orgId.value), {
+    enabled: !!orgId.value && canTriage.value,
+  }),
+);
+const assigneeList = computed<CaseAssignee[]>(() => assignees.data.value ?? []);
+const { optionOf } = useOrgUserNames();
+/** A person by the name the assignee list carries; the org user list may not know them. */
+function assigneeOption(u: CaseAssignee) {
+  const name = [u.first_name, u.last_name].filter(Boolean).join(" ").trim();
+  if (!name) return optionOf(u.email);
+  return {
+    label: raw(name),
+    value: u.email,
+    subLabel: raw(u.email),
+    searchText: `${name} ${u.email}`.toLowerCase(),
+  };
+}
+
 function refetchCases() {
   void list.refetch();
 }
@@ -486,6 +508,7 @@ function refetchCases() {
 function refresh() {
   refetchCases();
   fetchTotals();
+  if (canTriage.value) void assignees.refetch();
   if (caseSettings.isError.value) void caseSettings.refetch();
 }
 
@@ -657,10 +680,20 @@ const detectionOptions = computed(() => {
     .map(([id, row]) => ({ label: raw(row.meta.title || row.alert.name), value: id }))
     .sort((a, b) => a.label.localeCompare(b.label));
 });
-const assigneeFilterOptions = computed(() => [
-  { label: t("siem.cases.unassigned"), value: "none" },
-  ...((orgUsers.data.value ?? []) as Array<{ email: string }>).map((u) => optionOf(u.email)),
-]);
+// A reader cannot list the org's people, so the filter offers the owners the loaded cases name.
+const assigneeFilterOptions = computed(() => {
+  const owners = [
+    ...new Set(
+      [...cases.value.map((c) => c.assigned_to), assigneeFilter.value]
+        .filter((email): email is string => !!email && email !== "none")
+        .sort(),
+    ),
+  ];
+  return [
+    { label: t("siem.cases.unassigned"), value: "none" },
+    ...(canTriage.value ? assigneeList.value.map(assigneeOption) : owners.map((e) => optionOf(e))),
+  ];
+});
 
 /** Cases seen on any loaded page, so the dialogs can name selections from other pages. */
 const seenCases = reactive(new Map<string, CaseRow>());
@@ -943,11 +976,24 @@ const mergeCandidates = computed(() =>
       title: c?.title ?? undefined,
       entity: primaryEntity(c) || undefined,
       priority: c?.severity,
+      status: c?.status,
       createdAt: c?.created_at,
       alertCount: c?.alert_count,
     };
   }),
 );
+/** Reads the selected cases no loaded page showed, so the kept case is ranked on all of them. */
+async function openMerge() {
+  if (mergeBlocked.value) return;
+  const missing = selectedIds.value.filter((id) => !seenCases.has(id));
+  const read = await runPool(missing.map((id) => () => incidentsService.get(orgId.value, id)));
+  for (const r of read) {
+    if (r.status === "fulfilled" && r.value.data?.id) {
+      seenCases.set(r.value.data.id, r.value.data as CaseRow);
+    }
+  }
+  mergeOpen.value = true;
+}
 async function mergeSelected(targetId: string, sourceIds: string[], reason: string) {
   try {
     const target = await mergeMutation.mutateAsync({
@@ -1011,6 +1057,15 @@ let timelineSeq = 0;
 const summary = computed<CaseRow | IncidentWithAlerts | null>(
   () => detail.value ?? cases.value.find((c) => c.id === selectedId.value) ?? null,
 );
+// A case built from attached firings spans their firing times, not their events, so it bounds
+// nothing; only a span the scheduler took from the events scopes the evidence.
+const caseSpan = computed<[number, number] | undefined>(() => {
+  const c = summary.value;
+  const span: [number, number] = [Number(c?.first_alert_at), Number(c?.last_alert_at)];
+  const fired = new Set((detail.value?.triggers ?? []).map((t) => Number(t.alert_fired_at)));
+  const firingTimes = span.every((at) => fired.has(at));
+  return span.every((at) => at > 0) && !firingTimes ? span : undefined;
+});
 const selectedIndex = computed(() => {
   const i = cases.value.findIndex((c) => c.id === selectedId.value);
   return i === -1 ? null : i;
@@ -1663,21 +1718,20 @@ async function closeCase(form: CaseCloseForm): Promise<boolean> {
   }
 }
 
-// Readers filter by assignee too, so the user list is not gated on triage.
-const orgUsers = useQuery(() =>
-  Object.assign(orgUsersQuery(orgId.value), { enabled: !!orgId.value }),
-);
-const { optionOf } = useOrgUserNames();
 // OSelect reads "" as no selection and renders a blank trigger, so "nobody" is the null option.
 const assigneeOptions = computed(() => [
   { label: t("siem.cases.unassigned"), value: null },
-  ...((orgUsers.data.value ?? []) as Array<{ email: string }>).map((u) => optionOf(u.email)),
+  ...assigneeList.value.map(assigneeOption),
 ]);
 const bulkAssignees = computed<BulkAssignee[]>(() => [
   { label: t("siem.cases.unassigned"), value: "" },
-  ...((orgUsers.data.value ?? []) as Array<{ email: string }>).map((u) => {
-    const o = optionOf(u.email);
-    return { label: o.label, value: o.value };
+  ...assigneeList.value.map((u) => {
+    const o = assigneeOption(u);
+    // The bulk menu shows one line, so a name keeps its email to tell namesakes apart.
+    const label = o.subLabel
+      ? t("oncall.personNameWithEmail", { name: o.label, email: o.subLabel })
+      : o.label;
+    return { label, value: o.value };
   }),
 ]);
 async function setAssignee(value: unknown) {
@@ -1998,7 +2052,7 @@ onMounted(() => {
             @close-suppress="openBulkClose(true)"
             @assign="bulkAssign"
             @priority="bulkPriority"
-            @merge="mergeOpen = true"
+            @merge="openMerge"
             @clear="clearSelection"
           />
         </template>
@@ -2678,6 +2732,7 @@ onMounted(() => {
               :period-minutes="byId.get(String(a.alert_id))?.alert.trigger_condition?.period"
               :source-type="byId.get(String(a.alert_id))?.meta.sourceType"
               :entities="shownEntities"
+              :case-span="caseSpan"
               :data-test="`security-cases-drawer-evidence-${i}`"
             />
           </OCollapsible>

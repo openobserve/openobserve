@@ -10625,6 +10625,7 @@
       "configValueOutOfRange": "{setting} は {min} から {max} の範囲で指定してください",
       "configValueAbove": "{setting} は {min} より大きくする必要があります",
       "configValueNotNumeric": "{setting} は数値で指定してください",
+      "seriesOverrideDecimalsOutOfRange": "シリーズのオーバーライド「{series}」: 小数点数は 0 から {max} の範囲で指定してください",
       "yAxisHardRangeInverted": "Y 軸のハード最小値はハード最大値より小さくする必要があります",
       "yAxisLogMinInvalid": "対数 Y 軸には 0 より大きい Y 軸のソフト最小値が必要です",
       "markAreaIncomplete": "マークエリア {index} には軸、開始値、終了値が必要です",
@@ -10649,6 +10650,7 @@
       "hostmapBelow": "{value} 未満",
       "hostmapAtLeast": "{value} 以上",
       "hostmapTooManyGroups": "ホストマップでグループ化できるフィールドは最大 {count} 個です",
+      "customQueryColumnMissing": "'{column}' はクエリ結果の列ではありません。削除するか、クエリフィールドから列を選択してください。",
       "treemapTooManyLevels": "ツリーマップの階層は最大 {count} までです",
       "treemapOneQuery": "ツリーマップは 1 つの指標を表示するため、表示できるクエリは 1 つだけです。他のクエリを削除するか非表示にしてください。",
       "funnelOneQuery": "ファネルは 1 つのクエリからすべてのステージを構築します。他のクエリを削除するか非表示にしてください。",
@@ -12505,6 +12507,12 @@
       "deleteWarning": "{count} 件の AutoResolve がこのアラートから開始します: {names}。保存されたまま残り、他のアラートは保持されます。このアラートから再び開始されることはなくなります。 | {count} 件の AutoResolve がこのアラートから開始します: {names}。保存されたまま残り、他のアラートは保持されます。このアラートから再び開始されることはなくなります。",
       "cloneNote": "AutoResolve はコピーされません。クローンには何もアタッチされていません。保存後に1つアタッチしてください。",
       "saveFirst": "宛先で AutoResolve を選択してください。アラートを保存すると、ここで編集または差し替えができます。",
+      "triage": "AutoResolve でトリアージ",
+      "triageGoal": "アラート \"{name}\" が発火した原因を特定し、修正します。",
+      "runs": {
+        "title": "このアラートの実行",
+        "empty": "このアラートにはまだ実行がありません。"
+      },
       "destinations": {
         "count": "{count} AutoResolve | {count} AutoResolve",
         "attachedAgain": "{name} が別のユーザーによってこのアラートに再び関連付けられたため、保持されました",
@@ -12513,6 +12521,7 @@
       },
       "drawer": {
         "title": "{alert} の AutoResolve",
+        "triageTitle": "{alert} を AutoResolve でトリアージ",
         "subtitle": "ここでの変更は即座に保存されます",
         "forAlert": "{alert} 用",
         "swapTitle": "{name} を差し替え",
@@ -18452,6 +18461,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "機密フィールドの暗号化キー",
+      "notEnabledTitle": "このインスタンスでは暗号化キーが有効になっていません",
+      "notEnabledDescription": "このインスタンスで暗号化キーを有効にするよう管理者に依頼してください。",
       "delete": "削除",
       "deleteCipherKeyTitle": "暗号化キーを削除",
       "deleteCipherKeyMessage": "{name} 暗号鍵を削除してもよろしいですか？",
@@ -38007,6 +38018,8 @@
       "deleteMessage": "トリガーが停止し、実行できなくなります。過去の実行は残ります。",
       "deleted": "AutoResolve を削除しました",
       "deleteFailed": "AutoResolve を削除できませんでした。もう一度お試しください。",
+      "deleteNeedsMcps": "これを削除するには、{mcps} を通じて変更を行う権限が必要です。",
+      "deleteNeedsAlerts": "これを削除するには、起点となるすべてのアラートを更新する権限が必要です。",
       "runFailed": "AutoResolve を開始できませんでした。もう一度お試しください。",
       "saveFailed": "AutoResolve を保存できませんでした。もう一度お試しください。",
       "notFoundHint": "削除された可能性があります。",
@@ -38191,7 +38204,11 @@
       "startsOnHidden": "閲覧できないアラートで開始します",
       "run": "実行",
       "runLocked": "{run} はこのインシデントのライブ実行です。終了すると新しい実行を開始できます。",
-      "empty": "このインシデントでは AutoResolve は実行されておらず、そのアラートに対しても保存されていません。"
+      "empty": "このインシデントでは AutoResolve は実行されておらず、そのアラートに対しても保存されていません。",
+      "triage": "AutoResolve でトリアージ",
+      "viewRun": "AutoResolve の実行を表示",
+      "fromAnalysis": "この実行はインシデントの分析から開始されます。",
+      "noAnalysis": "完了した分析はまだありません。この実行は独自に調査します。"
     },
     "response": {
       "case": {

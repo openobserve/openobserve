@@ -306,6 +306,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               ><OIcon name="restart-alt" size="sm" /><OTooltip
                 :content="t('alerts.incidents.reopen')"
             /></OButton>
+            <OButton
+              v-if="autoResolveShown"
+              variant="ghost"
+              size="icon-xs-sq"
+              :aria-label="t('autoresolve.incident.triage')"
+              class="max-md:hidden"
+              @click.stop="viewIncident(row, 'incidentAnalysis', 'new')"
+              data-test="incident-autoresolve-triage-btn"
+              ><OIcon name="build" size="sm" aria-hidden="true" /><OTooltip
+                :content="t('autoresolve.incident.triage')"
+            /></OButton>
             <ODropdown side="bottom" align="end">
               <template #trigger>
                 <OButton
@@ -345,6 +356,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >
                 <span>{{ t("alerts.incidents.reopen") }}</span>
               </ODropdownItem>
+              <ODropdownItem
+                v-if="autoResolveShown"
+                icon-left="build"
+                class="md:hidden"
+                data-test="incident-autoresolve-triage-btn-menu"
+                @select="viewIncident(row, 'incidentAnalysis', 'new')"
+              >
+                <span>{{ t("autoresolve.incident.triage") }}</span>
+              </ODropdownItem>
             </ODropdown>
           </div>
         </template>
@@ -370,6 +390,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import { useDowntimeLookup } from "@/composables/downtimes/useDowntimeLookup";
 import { useOrgId } from "@/composables/query/useOrgId";
+import { useAutoResolveAccess } from "@/composables/useAutoResolveAccess";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import { incidentsQuery, updateIncidentStatusMutation } from "@/services/incidents.queries";
 import { incidentRefusalToast, incidentStatusToast } from "@/utils/alerts/ackState";
@@ -573,7 +594,7 @@ export default defineComponent({
       if (!isRestoringState.value) resetPage();
     });
 
-    const columns: OTableColumnDef[] = [
+    const baseColumns: OTableColumnDef[] = [
       {
         id: "title",
         header: t("alerts.incidents.title_field"),
@@ -648,6 +669,15 @@ export default defineComponent({
         meta: { align: "center", actionCount: 2 },
       },
     ];
+    const { shown: autoResolveShown } = useAutoResolveAccess();
+    // The actions column is sized by its button count, and the triage button adds one.
+    const columns = computed<OTableColumnDef[]>(() =>
+      autoResolveShown.value
+        ? baseColumns.map((col) =>
+            col.id === "actions" ? { ...col, meta: { ...col.meta, actionCount: 3 } } : col,
+          )
+        : baseColumns,
+    );
 
     // Frontend search filter function
     const applyFrontendSearch = (incidentsList: Incident[], query: string) => {
@@ -862,8 +892,9 @@ export default defineComponent({
       if (force) await incidentsList.refetch();
     };
 
-    // `tab` selects the incident page's tab (e.g. "incidentAnalysis" from the AI analysis cell).
-    const viewIncident = (incident: Incident, tab?: string) => {
+    // `tab` selects the incident page's tab (e.g. "incidentAnalysis" from the AI analysis cell);
+    // `autoresolve` asks that page for the AutoResolve new-run box.
+    const viewIncident = (incident: Incident, tab?: string, autoresolve?: "new") => {
       store.dispatch("incidents/setIncidents", {
         searchQuery: searchQuery.value,
         statusFilter: statusFilter.value,
@@ -879,6 +910,7 @@ export default defineComponent({
           ...route.query,
           org_identifier: store.state.selectedOrganization.identifier,
           ...(tab ? { tab } : {}),
+          ...(autoresolve ? { autoresolve } : {}),
         },
       });
     };
@@ -1219,6 +1251,7 @@ export default defineComponent({
       loadIncidents,
       refreshIncidents,
       viewIncident,
+      autoResolveShown,
       acknowledgeIncident,
       resolveIncident,
       reopenIncident,

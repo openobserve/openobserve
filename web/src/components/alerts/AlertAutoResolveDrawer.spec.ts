@@ -21,6 +21,7 @@ import { axiosReply } from "@/test/unit/helpers/mockService";
 import { dropdownStubs } from "@/test/unit/helpers/dropdownStubs";
 import {
   autoresolveRefusal,
+  autoresolveRunRow,
   autoresolveSummary,
   makeAutoResolveRouter,
   overlayStubs,
@@ -43,6 +44,7 @@ vi.mock("@/services/alerts", async (importOriginal) => {
 });
 
 import autoresolve, {
+  type AutoResolveRunRow,
   type AutoResolveSaved,
   type AutoResolveSummary,
 } from "@/services/autoresolve";
@@ -77,13 +79,19 @@ let wrapper: VueWrapper | undefined;
 // What the server holds: a write changes these, and the next read answers with them.
 let attached: AutoResolveSaved[] = [];
 let saved: AutoResolveSaved[] = [];
+// The runs on the alert, newest first, as a read without `autoresolve_id` lists them.
+let alertRuns: AutoResolveRunRow[] = [];
 
 const mountDrawer = async (
   alert: { id: string; name: string; creates_incident?: boolean } = ALERT,
   summary: Partial<AutoResolveSummary> = {},
+  props: { start?: "list" | "triage"; canAct?: boolean } = {},
 ) => {
   service.getSummary.mockResolvedValue(axiosReply(autoresolveSummary(summary)));
-  service.listRuns.mockResolvedValue(axiosReply({ runs: [], total: 0 }));
+  service.listRuns.mockImplementation(async (_org, query) => {
+    const runs = query.autoresolve_id ? [] : alertRuns.slice(0, query.page_size);
+    return axiosReply({ runs, total: runs.length });
+  });
   service.listSaved.mockImplementation(async (_org, filter) =>
     axiosReply({ autoresolve: filter?.alertId ? attached : saved }),
   );
@@ -91,7 +99,7 @@ const mountDrawer = async (
     axiosReply({ toolsets: [CLUSTER, { id: "c2", name: "github" }], can_create: false }),
   );
   wrapper = mount(AlertAutoResolveDrawer, {
-    props: { open: true, alert },
+    props: { open: true, alert, ...props },
     attachTo: document.body,
     global: {
       plugins: [i18n, store, router],
@@ -109,6 +117,7 @@ afterEach(() => {
   vi.clearAllMocks();
   attached = [];
   saved = [];
+  alertRuns = [];
 });
 
 describe("AlertAutoResolveDrawer", () => {
@@ -588,5 +597,164 @@ describe("AlertAutoResolveDrawer", () => {
     expect(w.find(row("s1")).exists()).toBe(true);
     expect(w.find('[data-test="alert-autoresolve-add"]').exists()).toBe(false);
     expect(w.find(ADD).exists()).toBe(false);
+  });
+
+  describe("runs on the alert", () => {
+    const runRow = (id: string) => `[data-test="autoresolve-run-list-row-${id}"]`;
+    const EMPTY = '[data-test="autoresolve-run-list-empty"]';
+
+    it("lists the alert's runs of any age, whoever started them, and opens one", async () => {
+      alertRuns = [
+        autoresolveRunRow({
+          id: "r-2",
+          goal: "Find why Gateway 5xx fired",
+          state: "investigating",
+        }),
+        autoresolveRunRow({
+          id: "r-1",
+          trigger: {
+            kind: "person",
+            label: "Started by ana@example.com",
+            by: "ana@example.com",
+            alert_id: null,
+          },
+        }),
+      ];
+      const push = vi.spyOn(router, "push");
+      const w = await mountDrawer();
+
+      expect(service.listRuns).toHaveBeenCalledWith("default", {
+        alert_id: "a-5xx",
+        from_us: 0,
+        page: 1,
+        page_size: 5,
+      });
+      expect(w.find('[data-test="autoresolve-run-list"] h4').text()).toBe("Runs on this alert");
+      expect(w.find(runRow("r-2")).text()).toContain("Investigating");
+      expect(w.find(runRow("r-2")).text()).toContain("Find why Gateway 5xx fired");
+      expect(w.find(runRow("r-2")).text()).toContain("Started by the alert Gateway 5xx");
+      expect(w.find(runRow("r-1")).text()).toContain("Started by ana@example.com");
+      expect(w.find(EMPTY).exists()).toBe(false);
+
+      await w.find('[data-test="autoresolve-run-list-open-r-1"]').trigger("click");
+      expect(push).toHaveBeenCalledWith({
+        name: "autoresolveRun",
+        params: { id: "r-1" },
+        query: { org_identifier: "default" },
+      });
+    });
+
+    it("says so when the alert has no runs", async () => {
+      const w = await mountDrawer();
+
+      expect(w.find(EMPTY).text()).toBe("No runs on this alert yet.");
+    });
+  });
+
+  describe("triage", () => {
+    const TRIAGE = '[data-test="alert-autoresolve-drawer-triage"]';
+    const GOAL = '[data-test="autoresolve-goal-box-input"] textarea';
+    const START = '[data-test="autoresolve-goal-box-start"]';
+    const PREFILLED = 'Find why the alert "Gateway 5xx" fired and fix the cause.';
+    const goalText = (w: VueWrapper) => (w.find(GOAL).element as HTMLTextAreaElement).value;
+
+    it("opens on the goal box with the alert's goal and the newest run's MCPs that still exist", async () => {
+      alertRuns = [
+        autoresolveRunRow({
+          id: "r-new",
+          connections: [
+            { id: "c2", name: "github" },
+            { id: "c-gone", name: "Old cluster" },
+          ],
+        }),
+        autoresolveRunRow({ id: "r-old", connections: [CLUSTER] }),
+      ];
+      const w = await mountDrawer(ALERT, {}, { start: "triage" });
+
+      expect(w.find(TITLE).text()).toBe("Triage Gateway 5xx with AutoResolve");
+      expect(w.find(SUBTITLE).text()).toBe("");
+      expect(service.listRuns).toHaveBeenCalledWith("default", {
+        alert_id: "a-5xx",
+        from_us: 0,
+        page_size: 1,
+      });
+      expect(goalText(w)).toBe(PREFILLED);
+      expect(w.findAllComponents(OSelect).at(-1)?.props("modelValue")).toEqual(["c2"]);
+      expect(w.find(START).text()).toBe("Start");
+      expect(w.find(ADD).exists()).toBe(false);
+    });
+
+    it("Start runs the goal on the alert, closes the drawer and opens the run", async () => {
+      alertRuns = [autoresolveRunRow({ connections: [CLUSTER] })];
+      service.startRun.mockResolvedValue(axiosReply({ run_id: "r-9" }));
+      const push = vi.spyOn(router, "push");
+      const w = await mountDrawer(ALERT, {}, { start: "triage" });
+
+      await w.find(START).trigger("click");
+      await flushPromises();
+
+      expect(service.startRun.mock.calls).toEqual([
+        ["default", { goal: PREFILLED, connection_ids: ["c1"], alert_id: "a-5xx" }],
+      ]);
+      expect(w.emitted("update:open")).toEqual([[false]]);
+      expect(push).toHaveBeenCalledWith({
+        name: "autoresolveRun",
+        params: { id: "r-9" },
+        query: { org_identifier: "default" },
+      });
+    });
+
+    it("a refused start stays open with the server's sentence under the box", async () => {
+      alertRuns = [autoresolveRunRow({ connections: [CLUSTER] })];
+      service.startRun.mockRejectedValue(autoresolveRefusal(404, "Alert not found."));
+      const push = vi.spyOn(router, "push");
+      const w = await mountDrawer(ALERT, {}, { start: "triage" });
+
+      await w.find(START).trigger("click");
+      await flushPromises();
+
+      expect(w.find('[data-test="autoresolve-goal-box-error"]').text()).toBe("Alert not found.");
+      expect(w.find(TITLE).text()).toBe("Triage Gateway 5xx with AutoResolve");
+      expect(w.emitted("update:open")).toBeUndefined();
+      expect(push).not.toHaveBeenCalled();
+    });
+
+    it("the list's Triage button opens the box, and Cancel returns with the draft kept", async () => {
+      const w = await mountDrawer();
+      expect(w.find(TITLE).text()).toBe("AutoResolve for Gateway 5xx");
+
+      await w.find(TRIAGE).trigger("click");
+      await flushPromises();
+      expect(goalText(w)).toBe(PREFILLED);
+      await w.find(GOAL).setValue("Roll back the gateway");
+
+      await w.find('[data-test="autoresolve-goal-box-cancel"]').trigger("click");
+      expect(w.find(TITLE).text()).toBe("AutoResolve for Gateway 5xx");
+      expect(w.find(GOAL).exists()).toBe(false);
+
+      await w.find(TRIAGE).trigger("click");
+      await flushPromises();
+      expect(goalText(w)).toBe("Roll back the gateway");
+    });
+
+    it("closing drops the draft, and it opens again on what it was asked for", async () => {
+      const w = await mountDrawer(ALERT, {}, { start: "triage" });
+      await w.find(GOAL).setValue("Roll back the gateway");
+
+      await w.setProps({ open: false });
+      await w.setProps({ open: true });
+      await flushPromises();
+
+      expect(w.find(TITLE).text()).toBe("Triage Gateway 5xx with AutoResolve");
+      expect(goalText(w)).toBe(PREFILLED);
+    });
+
+    it("someone who may not change the alert is not offered Triage", async () => {
+      alertRuns = [autoresolveRunRow()];
+      const w = await mountDrawer(ALERT, {}, { canAct: false });
+
+      expect(w.find('[data-test="autoresolve-run-list-row-r-1"]').exists()).toBe(true);
+      expect(w.find(TRIAGE).exists()).toBe(false);
+    });
   });
 });

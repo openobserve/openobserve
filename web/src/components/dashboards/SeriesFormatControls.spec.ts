@@ -125,3 +125,32 @@ describe("SeriesFormatControls series style", () => {
     expect(line.text()).toContain("Matches 2 of 2: count, count (Query 2)");
   });
 });
+
+describe("SeriesFormatControls decimals", () => {
+  it("caps typed decimals at 100 and at 0, and shows the capped value in the field", async () => {
+    const wrapper = mount(SeriesFormatControls, {
+      attachTo: document.body,
+      props: {
+        override: emptySeriesOverrideDraft("name", "api"),
+        chartType: "line",
+        seriesNames: ["api"],
+      },
+      global: { plugins: [i18n, store] },
+    });
+    const field = wrapper.find('[data-test="dashboard-series-format-decimals-field"]');
+    for (const [typed, kept] of [
+      ["500", "100"],
+      ["101", "100"],
+      ["-3", "0"],
+      ["7", "7"],
+      ["", ""],
+    ]) {
+      await field.setValue(typed);
+      await flushPromises();
+      expect((wrapper.emitted("update")!.at(-1)![0] as any).decimals).toBe(kept);
+      expect((field.element as HTMLInputElement).value).toBe(kept);
+    }
+    wrapper.unmount();
+    document.body.innerHTML = "";
+  });
+});

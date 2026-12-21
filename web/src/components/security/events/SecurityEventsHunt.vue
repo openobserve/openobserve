@@ -157,7 +157,13 @@ function onPage({ page: p, size }: { page: number; size: number }) {
 }
 
 function onSort({ column, order }: { column: string; order: "asc" | "desc" }) {
-  sort.value = { column: column as HuntColumn, order };
+  // OTable clears a descending column with an empty one; on Time that must cycle to oldest first.
+  if (HUNT_COLUMNS.includes(column as HuntColumn)) {
+    sort.value = { column: column as HuntColumn, order };
+  } else {
+    const timeDesc = sort.value.column === "time" && sort.value.order === "desc";
+    sort.value = { column: "time", order: timeDesc ? "asc" : "desc" };
+  }
   page.value = 1;
   void run({ recount: false });
 }
@@ -187,8 +193,10 @@ const COLUMN_SIZE: Partial<Record<HuntColumn, number>> = {
   time: 170,
   source: 160,
   ip: 140,
+  dstIp: 140,
   outcome: 100,
   message: 360,
+  url: 260,
 };
 const columns = computed<OTableColumnDef<HuntRow>[]>(() =>
   HUNT_COLUMNS.map((col) => ({
@@ -329,6 +337,12 @@ function onRow(row: HuntRow) {
     </template>
     <template #cell-ip="{ row }">
       <span class="truncate font-mono text-xs">{{ row.ip || "—" }}</span>
+    </template>
+    <template #cell-dstIp="{ row }">
+      <span class="truncate font-mono text-xs">{{ row.dstIp || "—" }}</span>
+    </template>
+    <template #cell-url="{ row }">
+      <span class="truncate font-mono text-xs">{{ row.url || "—" }}</span>
     </template>
 
     <template #empty>

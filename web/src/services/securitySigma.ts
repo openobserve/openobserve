@@ -93,6 +93,9 @@ export interface EvidenceParams {
   firing_time: number;
   start_time: number;
   end_time: number;
+  /** The case's first and last event, so a run's other cases' evidence stays out. */
+  case_first?: number;
+  case_last?: number;
 }
 
 export interface CompiledCorrelation {

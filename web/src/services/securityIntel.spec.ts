@@ -51,7 +51,12 @@ describe("securityIntel", () => {
     post.mockResolvedValue({
       data: { values: [null], parsed: null, max_indicators: 5000, room: 5000 },
     });
-    expect(await classifyValues("org", ["???"])).toEqual([null]);
-    expect(post).toHaveBeenCalledWith("/api/org/security/intel/validate", { values: ["???"] });
+    const { signal } = new AbortController();
+    expect(await classifyValues("org", ["???"], signal)).toEqual([null]);
+    expect(post).toHaveBeenCalledWith(
+      "/api/org/security/intel/validate",
+      { values: ["???"] },
+      { signal },
+    );
   });
 });

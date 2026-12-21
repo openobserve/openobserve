@@ -20,6 +20,7 @@ import {
   getLegendSeriesNames,
   getSeriesMatchNames,
   getSeriesOverrideEntries,
+  isDecimalsOutOfRange,
   isSeriesOverrideEntry,
   parseDecimals,
   readOriginalNames,
@@ -122,8 +123,27 @@ describe("parseDecimals", () => {
     ["2", 2],
     ["2.7", 2],
     [0, 0],
+    ["100", 100],
+    ["500", 100],
   ])("parses %j as %j", (input, expected) => {
     expect(parseDecimals(input as any)).toBe(expected);
+  });
+});
+
+describe("isDecimalsOutOfRange", () => {
+  it.each([
+    ["", false],
+    [null, false],
+    [undefined, false],
+    ["0", false],
+    [2, false],
+    ["100", false],
+    ["101", true],
+    [500, true],
+    ["-1", true],
+    ["abc", true],
+  ])("flags %j as %j", (input, expected) => {
+    expect(isDecimalsOutOfRange(input as any)).toBe(expected);
   });
 });
 

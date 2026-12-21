@@ -10625,6 +10625,7 @@
       "configValueOutOfRange": "يجب أن تكون قيمة {setting} بين {min} و{max}",
       "configValueAbove": "يجب أن يكون {setting} أكبر من {min}",
       "configValueNotNumeric": "يجب أن تكون قيمة {setting} رقمًا",
+      "seriesOverrideDecimalsOutOfRange": "تجاوز السلسلة \"{series}\": يجب أن تكون الأعداد العشرية بين 0 و{max}",
       "yAxisHardRangeInverted": "يجب أن يكون الحد الأدنى الثابت لمحور Y أقل من الحد الأقصى الثابت",
       "yAxisLogMinInvalid": "يحتاج محور Y اللوغاريتمي إلى حد أدنى مرن أكبر من 0",
       "markAreaIncomplete": "تحتاج منطقة التمييز {index} إلى محور وقيمة بداية وقيمة نهاية",
@@ -10649,6 +10650,7 @@
       "hostmapBelow": "أقل من {value}",
       "hostmapAtLeast": "{value} أو أكثر",
       "hostmapTooManyGroups": "يمكن لخريطة المضيفين التجميع حسب {count} حقول كحد أقصى",
+      "customQueryColumnMissing": "'{column}' ليس عمودًا في نتيجة الاستعلام. أزله أو اختر عمودًا من حقول الاستعلام.",
       "treemapTooManyLevels": "يمكن للمخطط الشجري أن يتداخل حتى {count} مستويات كحد أقصى",
       "treemapOneQuery": "يعرض مخطط الشجرة مقياسًا واحدًا، لذا يقبل استعلامًا مرئيًا واحدًا فقط. احذف الاستعلامات الأخرى أو أخفها.",
       "funnelOneQuery": "يبني القمع جميع مراحله من استعلام واحد. أزل الاستعلامات الأخرى أو أخفِها.",
@@ -12505,6 +12507,12 @@
       "deleteWarning": "يبدأ {count} AutoResolve من هذا التنبيه: {names}. يبقى محفوظًا ويحتفظ بتنبي�اته الأخرى. لن يبدأه أي شيء من هذا التنبيه مرة أخرى. | تبدأ {count} AutoResolve من هذا التنبيه: {names}. تبقى محفوظة وتحتفظ بتنبي�اتها الأخرى. لن يبدأها أي شيء من هذا التنبيه مرة أخرى.",
       "cloneNote": "لا تُنسخ عمليات AutoResolve. تبدأ النسخة المستنسخة بدون أي منها. أرفق واحدة بعد حفظها.",
       "saveFirst": "اختر AutoResolve في الوجهات. بعد حفظ التنبيه، يمكنك تعديله أو تبديله هنا.",
+      "triage": "الفرز باستخدام AutoResolve",
+      "triageGoal": "ابحث عن سبب إطلاق التنبيه \"{name}\" وأصلح السبب.",
+      "runs": {
+        "title": "عمليات التشغيل على هذا التنبيه",
+        "empty": "لا توجد عمليات تشغيل على هذا التنبيه بعد."
+      },
       "destinations": {
         "count": "{count} AutoResolve | {count} AutoResolve",
         "attachedAgain": "قام شخص آخر بربط {name} بهذا التنبيه مرة أخرى، لذا تم الاحتفاظ به.",
@@ -12513,6 +12521,7 @@
       },
       "drawer": {
         "title": "AutoResolve للتنبيه {alert}",
+        "triageTitle": "فرز {alert} باستخدام AutoResolve",
         "subtitle": "تُحفظ التغييرات هنا فورًا",
         "forAlert": "للتنبيه {alert}",
         "swapTitle": "استبدال {name}",
@@ -18452,6 +18461,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "مفاتيح تشفّر قيم الحقول الحساسة وتفك تشفيرها",
+      "notEnabledTitle": "مفاتيح التشفير غير مفعّلة على هذا المثيل",
+      "notEnabledDescription": "اطلب من مسؤول تفعيل مفاتيح التشفير لهذا المثيل.",
       "delete": "حذف",
       "deleteCipherKeyTitle": "حذف مفتاح التشفير",
       "deleteCipherKeyMessage": "هل أنت متأكد من أنك تريد حذف مفتاح التشفير {name}؟",
@@ -38007,6 +38018,8 @@
       "deleteMessage": "سيتوقف مُشغِّله ولن يعود قابلاً للتشغيل. تبقى عمليات التشغيل السابقة.",
       "deleted": "تم حذف AutoResolve",
       "deleteFailed": "لم يتم حذف AutoResolve. حاول مرة أخرى.",
+      "deleteNeedsMcps": "لحذف هذا، تحتاج إلى إذن لإجراء تغييرات عبر {mcps}.",
+      "deleteNeedsAlerts": "لحذف هذا، تحتاج إلى إذن لتحديث كل تنبيه يبدأ منه.",
       "runFailed": "تعذّر بدء AutoResolve. حاول مرة أخرى.",
       "saveFailed": "لم يتم حفظ AutoResolve. حاول مرة أخرى.",
       "notFoundHint": "ربما تم حذفه.",
@@ -38191,7 +38204,11 @@
       "startsOnHidden": "تبدأ عند تنبيه لا يمكنك رؤيته",
       "run": "التشغيل",
       "runLocked": "{run} هو التشغيل المباشر لهذا الحادث. يمكن بدء تشغيل جديد عند انتهائه.",
-      "empty": "لم يتم تشغيل أي AutoResolve على هذا الحادث، ولم يُحفظ أي منها لتنبيهاته."
+      "empty": "لم يتم تشغيل أي AutoResolve على هذا الحادث، ولم يُحفظ أي منها لتنبيهاته.",
+      "triage": "الفرز باستخدام AutoResolve",
+      "viewRun": "عرض تشغيل AutoResolve",
+      "fromAnalysis": "يبدأ هذا التشغيل من تحليل الحادث.",
+      "noAnalysis": "لا يوجد تحليل مكتمل بعد. ستُجري عملية التشغيل هذه التحقيق بنفسها."
     },
     "response": {
       "case": {

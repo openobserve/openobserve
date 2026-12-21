@@ -10620,6 +10620,7 @@
       "configValueOutOfRange": "{setting} 必須介於 {min} 和 {max} 之間",
       "configValueAbove": "{setting} 必須大於 {min}",
       "configValueNotNumeric": "{setting} 必須是數字",
+      "seriesOverrideDecimalsOutOfRange": "系列覆寫 \"{series}\"：小數位數必須介於 0 到 {max} 之間",
       "yAxisHardRangeInverted": "Y 軸硬最小值必須小於硬最大值",
       "yAxisLogMinInvalid": "對數 Y 軸需要大於 0 的 Y 軸軟最小值",
       "markAreaIncomplete": "標記區域 {index} 需要軸、起點值和終點值",
@@ -10644,6 +10645,7 @@
       "hostmapBelow": "低於 {value}",
       "hostmapAtLeast": "{value} 或以上",
       "hostmapTooManyGroups": "主機地圖最多只能依 {count} 個欄位分組",
+      "customQueryColumnMissing": "'{column}' 不是查詢結果中的欄位。請將其移除，或從查詢欄位中選擇一個欄位。",
       "treemapTooManyLevels": "矩形樹狀圖最多可巢狀 {count} 層",
       "treemapOneQuery": "矩形樹狀圖只顯示一個度量，因此只能有一個可見查詢。請刪除或隱藏其他查詢。",
       "funnelOneQuery": "漏斗的所有階段都來自同一個查詢。請移除或隱藏其他查詢。",
@@ -12500,6 +12502,12 @@
       "deleteWarning": "此警示會啟動 {count} 個 AutoResolve：{names}。它會保持儲存狀態並保留其他警示。此警示之後不會再啟動它。 | 此警示會啟動 {count} 個 AutoResolve：{names}。它會保持儲存狀態並保留其他警示。此警示之後不會再啟動它。",
       "cloneNote": "AutoResolve 不會被複製。複本最初不含任何 AutoResolve。儲存後再附加一個。",
       "saveFirst": "在「目標」中選擇一個 AutoResolve。警示儲存後，您即可在此編輯或更換。",
+      "triage": "使用 AutoResolve 分流處理",
+      "triageGoal": "找出警示 \"{name}\" 觸發的原因並修正根本原因。",
+      "runs": {
+        "title": "此警示的執行紀錄",
+        "empty": "此警示尚無執行紀錄。"
+      },
       "destinations": {
         "count": "{count} 個 AutoResolve | {count} 個 AutoResolve",
         "attachedAgain": "其他人又將 {name} 附加到這則警示，因此予以保留",
@@ -12508,6 +12516,7 @@
       },
       "drawer": {
         "title": "{alert} 的 AutoResolve",
+        "triageTitle": "使用 AutoResolve 分流 {alert}",
         "subtitle": "此處的變更會立即儲存",
         "forAlert": "適用於 {alert}",
         "swapTitle": "替換 {name}",
@@ -18447,6 +18456,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "敏感欄位的加密金鑰",
+      "notEnabledTitle": "此執行個體未啟用加密金鑰",
+      "notEnabledDescription": "請聯絡管理員為此執行個體啟用加密金鑰。",
       "delete": "刪除",
       "deleteCipherKeyTitle": "刪除加密金鑰",
       "deleteCipherKeyMessage": "您確定要刪除加密金鑰 {name} 嗎？",
@@ -38002,6 +38013,8 @@
       "deleteMessage": "其觸發器會停止，且無法再執行。過去的執行記錄會保留。",
       "deleted": "AutoResolve 已刪除",
       "deleteFailed": "AutoResolve 未被刪除。請再試一次。",
+      "deleteNeedsMcps": "若要刪除此項目，您需要透過 {mcps} 進行變更的權限。",
+      "deleteNeedsAlerts": "若要刪除此項目，您需要更新其所依據的每個警示的權限。",
       "runFailed": "AutoResolve 無法啟動。請再試一次。",
       "saveFailed": "AutoResolve 未儲存。請再試一次。",
       "notFoundHint": "它可能已被刪除。",
@@ -38186,7 +38199,11 @@
       "startsOnHidden": "始於您無法查看的警示",
       "run": "執行",
       "runLocked": "{run} 是此事件的即時執行。結束後即可開始新的執行。",
-      "empty": "此事件尚未執行任何 AutoResolve，其警示也沒有儲存任何 AutoResolve。"
+      "empty": "此事件尚未執行任何 AutoResolve，其警示也沒有儲存任何 AutoResolve。",
+      "triage": "使用 AutoResolve 分流處理",
+      "viewRun": "查看 AutoResolve 執行",
+      "fromAnalysis": "此執行以事件的分析結果為起點。",
+      "noAnalysis": "尚無完成的分析。此執行將自行調查。"
     },
     "response": {
       "case": {

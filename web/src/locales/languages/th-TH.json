@@ -10623,6 +10623,7 @@
       "configValueOutOfRange": "{setting} ต้องอยู่ระหว่าง {min} และ {max}",
       "configValueAbove": "{setting} ต้องมากกว่า {min}",
       "configValueNotNumeric": "{setting} ต้องเป็นตัวเลข",
+      "seriesOverrideDecimalsOutOfRange": "การแทนที่ซีรีส์ \"{series}\": ทศนิยมต้องอยู่ระหว่าง 0 และ {max}",
       "yAxisHardRangeInverted": "ค่าต่ำสุดแบบตายตัวของแกน Y ต้องน้อยกว่าค่าสูงสุดแบบตายตัว",
       "yAxisLogMinInvalid": "แกน Y แบบลอการิทึมต้องมีค่าต่ำสุดแบบไม่ตายตัวของแกน Y ที่มากกว่า 0",
       "markAreaIncomplete": "พื้นที่ทำเครื่องหมาย {index} ต้องมีแกน ค่าเริ่ม และค่าสิ้นสุด",
@@ -10647,6 +10648,7 @@
       "hostmapBelow": "Below {value}",
       "hostmapAtLeast": "{value} or more",
       "hostmapTooManyGroups": "Host map can group by at most {count} fields",
+      "customQueryColumnMissing": "'{column}' ไม่ใช่คอลัมน์ในผลลัพธ์ของคิวรี ลบออกหรือเลือกคอลัมน์จาก Query Fields",
       "treemapTooManyLevels": "Treemap ซ้อนได้สูงสุด {count} ระดับ",
       "treemapOneQuery": "Treemap แสดงค่าวัดเพียงค่าเดียว จึงรับได้เพียงหนึ่งคิวรีที่มองเห็น ลบหรือซ่อนคิวรีอื่น",
       "funnelOneQuery": "ฟันเนลจะสร้างทุกขั้นจากคิวรีเดียว โปรดลบหรือซ่อนคิวรีอื่น",
@@ -12503,6 +12505,12 @@
       "deleteWarning": "AutoResolve {count} รายการเริ่มทำงานจากการแจ้งเตือนนี้: {names} โดยยังคงบันทึกไว้และคงการแจ้งเตือนอื่นไว้ จะไม่มีการเริ่ม AutoResolve นี้จากการแจ้งเตือนนี้อีก | AutoResolve {count} รายการเริ่มทำงานจากการแจ้งเตือนนี้: {names} โดยยังคงบันทึกไว้และคงการแจ้งเตือนอื่นไว้ จะไม่มีการเริ่ม AutoResolve นี้จากการแจ้งเตือนนี้อีก",
       "cloneNote": "AutoResolve จะไม่ถูกคัดลอก สำเนาจะเริ่มต้นโดยไม่มี AutoResolve แนบอยู่ ให้แนบหนึ่งรายการหลังจากบันทึกแล้ว",
       "saveFirst": "เลือก AutoResolve ในปลายทาง เมื่อบันทึกการแจ้งเตือนแล้ว คุณสามารถแก้ไขหรือสลับได้ที่นี่",
+      "triage": "คัดแยกด้วย AutoResolve",
+      "triageGoal": "ค้นหาสาเหตุที่การแจ้งเตือน \"{name}\" กำลังแจ้งเตือน และแก้ไขต้นเหตุ",
+      "runs": {
+        "title": "การทำงานบนการแจ้งเตือนนี้",
+        "empty": "ยังไม่มีการทำงานบนการแจ้งเตือนนี้"
+      },
       "destinations": {
         "count": "{count} AutoResolve | {count} AutoResolve",
         "attachedAgain": "มีบุคคลอื่นผูก {name} กับการแจ้งเตือนนี้อีกครั้ง จึงคงไว้",
@@ -12511,6 +12519,7 @@
       },
       "drawer": {
         "title": "AutoResolve สำหรับ {alert}",
+        "triageTitle": "คัดแยก {alert} ด้วย AutoResolve",
         "subtitle": "การเปลี่ยนแปลงที่นี่จะบันทึกทันที",
         "forAlert": "สำหรับ {alert}",
         "swapTitle": "สลับ {name}",
@@ -18450,6 +18459,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "Encryption keys for sensitive fields",
+      "notEnabledTitle": "ไม่ได้เปิดใช้งานคีย์เข้ารหัสบนอินสแตนซ์นี้",
+      "notEnabledDescription": "ขอให้ผู้ดูแลระบบเปิดใช้งานคีย์เข้ารหัสสำหรับอินสแตนซ์นี้",
       "delete": "ลบ",
       "deleteCipherKeyTitle": "Delete Cipher Key",
       "deleteCipherKeyMessage": "Are you sure you want to delete the {name} cipher key?",
@@ -38005,6 +38016,8 @@
       "deleteMessage": "ทริกเกอร์ของมันจะหยุดและไม่สามารถเรียกใช้ได้อีก การทำงานที่ผ่านมาจะยังคงอยู่",
       "deleted": "ลบ AutoResolve แล้ว",
       "deleteFailed": "AutoResolve ไม่ได้ถูกลบ ลองอีกครั้ง",
+      "deleteNeedsMcps": "หากต้องการลบรายการนี้ คุณต้องมีสิทธิ์ในการเปลี่ยนแปลงผ่าน {mcps}",
+      "deleteNeedsAlerts": "หากต้องการลบรายการนี้ คุณต้องมีสิทธิ์ในการอัปเดตการแจ้งเตือนทุกตัวที่รายการนี้เริ่มต้นจาก",
       "runFailed": "AutoResolve ไม่สามารถเริ่มได้ ลองอีกครั้ง",
       "saveFailed": "AutoResolve ไม่ได้ถูกบันทึก ลองอีกครั้ง",
       "notFoundHint": "อาจถูกลบไปแล้ว",
@@ -38189,7 +38202,11 @@
       "startsOnHidden": "เริ่มจากการแจ้งเตือนที่คุณมองไม่เห็น",
       "run": "การทำงาน",
       "runLocked": "{run} คือการทำงานเรียลไทม์ของเหตุการณ์ขัดข้องนี้ การทำงานใหม่จะเริ่มได้เมื่อสิ้นสุด",
-      "empty": "ยังไม่มี AutoResolve ทำงานกับเหตุการณ์ขัดข้องนี้ และไม่มีรายการใดถูกบันทึกไว้สำหรับการแจ้งเตือนของเหตุการณ์นี้"
+      "empty": "ยังไม่มี AutoResolve ทำงานกับเหตุการณ์ขัดข้องนี้ และไม่มีรายการใดถูกบันทึกไว้สำหรับการแจ้งเตือนของเหตุการณ์นี้",
+      "triage": "คัดแยกด้วย AutoResolve",
+      "viewRun": "ดูการทำงานของ AutoResolve",
+      "fromAnalysis": "การทำงานนี้เริ่มต้นจากการวิเคราะห์ของเหตุการณ์ขัดข้อง",
+      "noAnalysis": "ยังไม่มีการวิเคราะห์ที่เสร็จสิ้น การทำงานนี้จะตรวจสอบด้วยตนเอง"
     },
     "response": {
       "case": {
