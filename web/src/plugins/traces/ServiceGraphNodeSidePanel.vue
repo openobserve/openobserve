@@ -1490,7 +1490,9 @@ export default defineComponent({
     );
     onBeforeUnmount(() => containerObserver?.disconnect());
     const panelWidthPct = computed(() =>
-      containerWidth.value > 0 ? Math.min(100, Math.max(60, (PANEL_MIN_PX / containerWidth.value) * 100)) : 60,
+      containerWidth.value > 0
+        ? Math.min(100, Math.max(60, (PANEL_MIN_PX / containerWidth.value) * 100))
+        : 60,
     );
 
     // The selection card's door: the service with its inbound and outbound calls over the window.

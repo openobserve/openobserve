@@ -124,7 +124,6 @@ describe("EvalJobList status chips", () => {
   });
 });
 
-
 describe("EvalJobList cancelled first load", () => {
   const mountEmpty = (cancelled: boolean) =>
     mount(EvalJobList, {
