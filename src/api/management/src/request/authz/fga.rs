@@ -100,6 +100,12 @@ pub async fn create_role(
     {
         return MetaHttpResponse::bad_request("Invalid role name");
     }
+    // The write ignores a duplicate tuple, so only a read can tell the role already exists.
+    match o2_openfga::authorizer::roles::role_exists(&org_id, &role_name).await {
+        Ok(false) => {}
+        Ok(true) => return MetaHttpResponse::bad_request("Role already exists"),
+        Err(e) => return failure_response(&e, "Failed to create role"),
+    }
 
     match o2_openfga::authorizer::roles::create_role(&role_name, &org_id).await {
         Ok(_) => MetaHttpResponse::ok("Role created successfully"),
@@ -439,7 +445,8 @@ pub async fn get_roles(
     request_body(content = inline(RoleRequest), description = "RoleRequest", content_type = "application/json"),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-        (status = 400, description = "Invalid role name, permission or user id; nothing is applied if any entry is invalid", content_type = "application/json", body = ()),
+        (status = 400, description = "Invalid or standard role name, or invalid permission or user id; nothing is applied if any entry is invalid", content_type = "application/json", body = ()),
+        (status = 404, description = "Role not found; nothing is applied", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -460,6 +467,14 @@ pub async fn update_role(
         update_role.remove_users.as_ref(),
     ) {
         return MetaHttpResponse::bad_request(msg);
+    }
+    if crate::common::meta::user::is_standard_role(&role_id) {
+        return MetaHttpResponse::bad_request("Standard roles cannot be modified");
+    }
+    match o2_openfga::authorizer::roles::role_exists(&org_id, &role_id).await {
+        Ok(true) => {}
+        Ok(false) => return MetaHttpResponse::not_found("Role not found"),
+        Err(e) => return failure_response(&e, "Failed to update role"),
     }
     match o2_openfga::authorizer::roles::update_role(
         &org_id,
@@ -919,7 +934,7 @@ pub async fn get_groups_for_user(Path(_path): Path<(String, String)>) -> Respons
     request_body(content = inline(UserGroup), description = "UserGroup", content_type = "application/json"),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-        (status = 400, description = "Invalid group name, user id or role name", content_type = "application/json", body = ()),
+        (status = 400, description = "Invalid group name or user id, or a role that does not exist", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -952,6 +967,11 @@ pub async fn create_group(
         .all(|role| o2_openfga::authorizer::org_scoped_object("role", &org_id, role).is_some())
     {
         return MetaHttpResponse::bad_request("Invalid role name in group roles");
+    }
+    match first_missing_role(&org_id, &roles).await {
+        Ok(None) => {}
+        Ok(Some(role)) => return MetaHttpResponse::bad_request(format!("Role not found: {role}")),
+        Err(e) => return failure_response(&e, "Failed to create group"),
     }
 
     match o2_openfga::authorizer::groups::create_group(&org_id, &user_grp.name, users, roles).await
@@ -1010,7 +1030,8 @@ pub async fn create_group(Path(_org_id): Path<String>) -> Response {
     request_body(content = inline(UserGroupRequest), description = "UserGroupRequest", content_type = "application/json"),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-        (status = 400, description = "Invalid group name, user id or role name", content_type = "application/json", body = ()),
+        (status = 400, description = "Invalid group name or user id, or a role that does not exist", content_type = "application/json", body = ()),
+        (status = 404, description = "Group not found; nothing is applied", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -1044,6 +1065,16 @@ pub async fn update_group(
         .all(|role| o2_openfga::authorizer::org_scoped_object("role", &org_id, role).is_some())
     {
         return MetaHttpResponse::bad_request("Invalid role name in group roles");
+    }
+    match o2_openfga::authorizer::groups::group_exists(&org_id, &group_name).await {
+        Ok(true) => {}
+        Ok(false) => return MetaHttpResponse::not_found("Group not found"),
+        Err(e) => return failure_response(&e, "Failed to update group"),
+    }
+    match first_missing_role(&org_id, user_grp.add_roles.iter().flatten()).await {
+        Ok(None) => {}
+        Ok(Some(role)) => return MetaHttpResponse::bad_request(format!("Role not found: {role}")),
+        Err(e) => return failure_response(&e, "Failed to update group"),
     }
 
     match o2_openfga::authorizer::groups::update_group(
@@ -1570,6 +1601,19 @@ fn failure_response(e: &anyhow::Error, failure: &str) -> Response {
     // The authorizer's error carries raw OpenFGA text, which stays in the server log.
     log::error!("{failure}: {e}");
     MetaHttpResponse::internal_error(failure)
+}
+
+#[cfg(feature = "enterprise")]
+async fn first_missing_role<'a>(
+    org_id: &str,
+    roles: impl IntoIterator<Item = &'a String>,
+) -> Result<Option<&'a String>, anyhow::Error> {
+    for role in roles {
+        if !o2_openfga::authorizer::roles::role_exists(org_id, role).await? {
+            return Ok(Some(role));
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(feature = "enterprise")]
