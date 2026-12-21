@@ -629,6 +629,18 @@ async fn guard_start_history(
                 run.run_id
             );
             *fork = None;
+            // The incident launcher skipped this read because it expected to reuse the fork.
+            if let RunSubject::Incident(id) = &run.subject
+                && let Some(bundle) = crate::autoobserve::next_step::evidence_for_incident(
+                    &run.org_id,
+                    id,
+                    &run.run_id,
+                )
+                .await
+            {
+                run.context["evidence"] = serde_json::to_value(bundle)
+                    .map_err(|e| RcaTurnError::Other(format!("cannot encode evidence: {e}")))?;
+            }
         }
         return Ok(None);
     }
@@ -905,6 +917,7 @@ fn spawn_finalize(run: RcaTurnRun, turn_id: String, end: TurnEnd) {
             end.clone(),
             Some(run.clone()),
             Writer::Reported,
+            None,
         ));
         task
     }));
@@ -928,7 +941,7 @@ where
 
 /// A committed report wins; cancellation permits only stats updates.
 pub async fn finalize_rca_run(org_id: String, run_id: String, turn_id: String, end: TurnEnd) {
-    finalize(org_id, run_id, turn_id, end, None, Writer::Reported).await;
+    finalize(org_id, run_id, turn_id, end, None, Writer::Reported, None).await;
 }
 
 /// [finalize_rca_run]; `true` when this call ended the run.
@@ -939,6 +952,7 @@ async fn finalize(
     end: TurnEnd,
     resume: Option<RcaTurnRun>,
     writer: Writer,
+    swept_continuations: Option<i16>,
 ) -> bool {
     let run = match runs_table::get_rw(&org_id, &run_id).await {
         Ok(Some(run)) => run,
@@ -951,6 +965,10 @@ async fn finalize(
             return false;
         }
     };
+    // The claim precedes admission, so the next turn may not yet be visible in the session.
+    if swept_continuations.is_some_and(|seen| seen != run.continuations) {
+        return false;
+    }
     let item = runs_table::to_item(&run);
 
     let (events, turns) = match read_session(&org_id, run.session_id.as_deref()).await {
@@ -973,6 +991,14 @@ async fn finalize(
     // A later turn of the session (a continuation) owns the run now.
     if turns.last().is_some_and(|turn| turn.turn_id != turn_id) {
         log::info!("[RCA_TURN] turn {turn_id} of run {run_id} was followed by another one");
+        return false;
+    }
+
+    // A retried callback can arrive after the claim but before the new turn exists.
+    if turns
+        .last()
+        .is_some_and(|turn| continuation_pending(turn, &run))
+    {
         return false;
     }
 
@@ -1077,7 +1103,7 @@ struct RunEnd {
 }
 
 impl RunEnd {
-    async fn end(&self, result: TurnResult, turn_id: &str, resume: Option<RcaTurnRun>) -> bool {
+    async fn end(mut self, result: TurnResult, turn_id: &str, resume: Option<RcaTurnRun>) -> bool {
         if self.item.state.is_terminal() {
             // Counts only.
             self.write_final_stats().await;
@@ -1090,7 +1116,7 @@ impl RunEnd {
     }
 
     async fn end_live(
-        &self,
+        &mut self,
         result: TurnResult,
         turn_id: &str,
         resume: Option<RcaTurnRun>,
@@ -1145,7 +1171,7 @@ impl RunEnd {
             return ended.then_some(RunState::Failed);
         }
         if let Some(saved_by) = saved_by(result, self.turn_error.is_some())
-            && let Some(transcript) = transcript
+            && let Some(transcript) = self.transcript.as_ref()
             && let Some((ledger, eligibility)) = self.ledger_view(transcript)
         {
             let submit = saved_submit(&self.run.subject_id, saved_by, &ledger, &eligibility);
@@ -1307,8 +1333,12 @@ impl RunEnd {
 
     /// The final stats and summary counts, written with the run's end.
     fn counts(&self) -> RunUpdate {
+        let guarded = RunUpdate {
+            expected_continuations: Some(self.run.continuations),
+            ..Default::default()
+        };
         let Some(thread) = self.thread.as_ref() else {
-            return RunUpdate::default();
+            return guarded;
         };
         RunUpdate {
             stats: Some(RunStats {
@@ -1325,7 +1355,7 @@ impl RunEnd {
                 reusable_steps: self.reusable_steps,
                 ..Default::default()
             }),
-            ..Default::default()
+            ..guarded
         }
     }
 
@@ -1648,7 +1678,7 @@ impl RunEnd {
         }
     }
 
-    async fn resume(&self, run: RcaTurnRun, turn_id: &str) -> Option<bool> {
+    async fn resume(&mut self, run: RcaTurnRun, turn_id: &str) -> Option<bool> {
         self.resume_with(
             run,
             turn_id,
@@ -1660,7 +1690,7 @@ impl RunEnd {
 
     /// [Self::resume] with the turn start and the "an agent client exists" check given.
     async fn resume_with<S, F>(
-        &self,
+        &mut self,
         run: RcaTurnRun,
         turn_id: &str,
         start: S,
@@ -1672,7 +1702,7 @@ impl RunEnd {
     {
         let patch = continuation_claim(self.run.continuations, self.counts());
         match rca_runs::update_run(&self.org_id, &self.run.run_id, patch).await {
-            Ok(true) => {}
+            Ok(true) => self.run.continuations += 1,
             Ok(false) if self.claimed_elsewhere().await => {
                 log::info!(
                     "[RCA_TURN] run {}: another node continues turn {turn_id}",
@@ -2946,7 +2976,7 @@ async fn sweep_run(run: RunRow, now: i64, timeout_secs: u64) -> anyhow::Result<b
         let turns = ai_chat_turns::list_for_session(&run.org_id, &session_id).await?;
         // Allow the resumed turn its admission grace period before applying lost-turn rules.
         if let Some(turn) = turns.last()
-            && !resumed_after(turn, run.updated_at)
+            && !resumed_after(turn, &run)
         {
             let Some(result) = lost_turn_result(turn, now, timeout_secs) else {
                 if turn.status == ai_chat_turns::TURN_RUNNING {
@@ -2979,13 +3009,14 @@ async fn sweep_run(run: RunRow, now: i64, timeout_secs: u64) -> anyhow::Result<b
         unfenced: false,
         usage: RunUsage::default(),
     };
-    if !rca_runs::fail_run(
+    if !rca_runs::fail_run_with(
         &ending.org_id,
         &ending.run.run_id,
         ending.item.trigger,
         runs_table::STALE_ERROR_CODE,
         runs_table::STALE_ERROR_REASON,
         None,
+        ending.counts(),
     )
     .await?
     {
@@ -3011,7 +3042,7 @@ async fn end_lost_turn(
     now: i64,
 ) -> anyhow::Result<bool> {
     if turn.status == ai_chat_turns::TURN_RUNNING
-        && let Err(e) = ai_chat_turns::finish(
+        && !ai_chat_turns::finish(
             &run.org_id,
             session_id,
             &turn.turn_id,
@@ -3021,13 +3052,9 @@ async fn end_lost_turn(
             turn.end_seq,
             now,
         )
-        .await
+        .await?
     {
-        log::warn!(
-            "[RCA_TURN] could not close the dead turn {} of run {}: {e}",
-            turn.turn_id,
-            run.run_id
-        );
+        return Ok(false);
     }
     // A writer past its grace may still be committing; only a moved epoch proves it can't.
     let fence = fence_session(&run.org_id, session_id, now).await;
@@ -3075,6 +3102,7 @@ async fn end_lost_turn(
         end,
         resume,
         writer,
+        Some(run.continuations),
     )
     .await)
 }
@@ -3135,6 +3163,7 @@ async fn end_orphaned_turn(
         end,
         resume,
         Writer::Gone,
+        Some(run.continuations),
     )
     .await)
 }
@@ -3199,12 +3228,21 @@ async fn free_turn_lease(org_id: &str, session_id: &str) -> Option<TurnLease> {
     }
 }
 
-fn resumed_after(turn: &ai_chat_turns::Model, run_updated_at: i64) -> bool {
+fn continuation_pending(turn: &ai_chat_turns::Model, run: &RunRow) -> bool {
+    turn.status == ai_chat_turns::TURN_INTERRUPTED
+        && run.continuations > 0
+        && turn.ended_at.is_some_and(|end| run.updated_at > end)
+}
+
+fn resumed_after(turn: &ai_chat_turns::Model, run: &RunRow) -> bool {
+    if continuation_pending(turn, run) {
+        return true;
+    }
     let grace_us = i64::try_from(STALE_GRACE_SECS)
         .unwrap_or(i64::MAX)
         .saturating_mul(1_000_000);
     turn.status != ai_chat_turns::TURN_RUNNING
-        && run_updated_at
+        && run.updated_at
             > turn
                 .ended_at
                 .unwrap_or(turn.started_at)
@@ -5666,7 +5704,7 @@ mod tests {
         let run_id = start(&org, &inc, RunTrigger::Manual).await;
         let attempts: Arc<Mutex<Vec<Instant>>> = Arc::default();
         let log = attempts.clone();
-        let ending = ending(&org, &run_id, &without_report(rca_session())).await;
+        let mut ending = ending(&org, &run_id, &without_report(rca_session())).await;
 
         let ended = ending
             .resume_with(
@@ -5709,7 +5747,7 @@ mod tests {
         let run_id = start(&org, &inc, RunTrigger::Manual).await;
         let attempts = Arc::new(Mutex::new(0));
         let count = attempts.clone();
-        let ending = ending(&org, &run_id, &without_report(rca_session())).await;
+        let mut ending = ending(&org, &run_id, &without_report(rca_session())).await;
         let (cancel_org, cancel_run) = (org.clone(), run_id.clone());
 
         let ended = ending
@@ -5757,7 +5795,7 @@ mod tests {
         ];
         let starts = Arc::new(Mutex::new(0));
 
-        for node in nodes {
+        for mut node in nodes {
             let count = starts.clone();
             let ended = node
                 .resume_with(
@@ -5797,7 +5835,7 @@ mod tests {
             let run_id = start(&org, &inc, RunTrigger::Manual).await;
             let attempts = Arc::new(Mutex::new(0));
             let count = attempts.clone();
-            let ending = ending(&org, &run_id, &without_report(rca_session())).await;
+            let mut ending = ending(&org, &run_id, &without_report(rca_session())).await;
             let began = Instant::now();
 
             let ended = ending
@@ -6795,6 +6833,61 @@ mod tests {
         assert!(sweep_run(run, now, timeout).await.unwrap());
         let row = runs_table::get_rw(&org, &run_id).await.unwrap().unwrap();
         assert_eq!(row.continuations, 1, "the run tried its one continuation");
+    }
+
+    #[tokio::test]
+    async fn a_claim_protects_the_run_until_the_next_turn_is_admitted() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let timeout = get_o2_config().incidents.rca_timeout_secs;
+        let now = now_micros();
+        with_session(&org, &run_id, "ses-claimed").await;
+        crate::alerts::rca_runs::tests::age(&org, &inc, &run_id, 300).await;
+        add_turn(
+            &org,
+            turn(
+                "ses-claimed",
+                "t1",
+                ai_chat_turns::TURN_INTERRUPTED,
+                now - 300_000_000,
+                Some(now - 200_000_000),
+                Some(STREAM_INTERRUPTED),
+            ),
+        )
+        .await;
+
+        let selected = runs_table::get_rw(&org, &run_id).await.unwrap().unwrap();
+        let stale_end = ending(&org, &run_id, &without_report(rca_session())).await;
+        let claim = continuation_claim(0, RunUpdate::default());
+        assert!(rca_runs::update_run(&org, &run_id, claim).await.unwrap());
+        let claimed = runs_table::get_rw(&org, &run_id).await.unwrap().unwrap();
+
+        // The other node can be before selection, before the primary reload, or before the write.
+        assert!(!sweep_run(claimed.clone(), now, timeout).await.unwrap());
+        assert!(!sweep_run(selected, now, timeout).await.unwrap());
+        finalize_rca_run(
+            org.clone(),
+            run_id.clone(),
+            "t1".to_string(),
+            TurnEnd {
+                result: TurnResult::Interrupted,
+                committed_seq: ai_chat_sessions::NO_SEQ,
+                error_message: None,
+                settled: true,
+            },
+        )
+        .await;
+        assert!(
+            !stale_end
+                .end(TurnResult::PersistenceFailed, "t1", None)
+                .await
+        );
+        let current = runs_table::get_rw(&org, &run_id).await.unwrap().unwrap();
+        assert_eq!(current.state, RunState::Running.as_str());
+        assert_eq!(current.updated_at, claimed.updated_at);
+        assert_eq!(current.result, claimed.result);
+        assert!(failures(&timeline(&org, &inc).await).is_empty());
     }
 
     /// The superseded-turn guard: a turn followed by a continuation no longer ends the run.

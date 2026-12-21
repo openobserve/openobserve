@@ -944,7 +944,7 @@ async fn final_stats_with<C: TransactionTrait>(
             .await?;
     }
 
-    let Some((stored_stats, stored_result, state)) = locked(
+    let Some((stored_stats, stored_result, state, _)) = locked(
         &txn,
         rca_runs::Entity::find_by_id(run_id)
             .filter(rca_runs::Column::OrgId.eq(org_id))
@@ -953,12 +953,16 @@ async fn final_stats_with<C: TransactionTrait>(
                 rca_runs::Column::Stats,
                 rca_runs::Column::Result,
                 rca_runs::Column::State,
+                rca_runs::Column::Continuations,
             ]),
     )
-    .into_tuple::<(Option<String>, Option<String>, String)>()
+    .into_tuple::<(Option<String>, Option<String>, String, i16)>()
     .one(&txn)
     .await?
-    else {
+    .filter(|(_, _, _, count)| {
+        upd.expected_continuations
+            .is_none_or(|expected| expected == *count)
+    }) else {
         txn.rollback().await?;
         return Ok(false);
     };
