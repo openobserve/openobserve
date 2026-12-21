@@ -19,7 +19,7 @@ use std::{
     cmp::max,
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock as Lazy},
+    sync::{Arc, LazyLock as Lazy, atomic::AtomicBool},
 };
 
 use arc_swap::ArcSwap;
@@ -221,7 +221,8 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 205: add mobile_sessions.expiry_reminded_for, the expiry already emailed a reminder.
 // 206: add push_relay_registration.relay_min_protocol, set while the relay refuses our revision.
 // 207: drop the Workflows tables, alert workflows columns, folders, trigger secrets and keys.
-pub const DB_SCHEMA_VERSION: u64 = 207;
+// 208: secret store integration: synthetics_probe_tokens.location_id and secret_ref_validations.
+pub const DB_SCHEMA_VERSION: u64 = 208;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -857,61 +858,76 @@ async fn init_chrome_launch_options() -> Option<BrowserConfig> {
     }
 }
 
-pub static SMTP_CLIENT: Lazy<Option<AsyncSmtpTransport<Tokio1Executor>>> = Lazy::new(|| {
-    let cfg = get_config();
-    if !cfg.smtp.smtp_enabled {
-        None
-    } else {
-        let tls_parameters = TlsParameters::new(cfg.smtp.smtp_host.clone()).unwrap();
-        let mut transport_builder =
-            AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&cfg.smtp.smtp_host)
-                .port(cfg.smtp.smtp_port);
+pub static SMTP_CLIENT: Lazy<Option<AsyncSmtpTransport<Tokio1Executor>>> =
+    Lazy::new(|| match smtp_client(&get_config().smtp) {
+        Ok(client) => client,
+        Err(e) => {
+            log::error!("[SMTP] the SMTP TLS settings cannot be built, mail stays off: {e}");
+            None
+        }
+    });
 
-        // Resolve effective TLS mode:
-        // 1. If ZO_SMTP_ENCRYPTION is unset/auto, derive from port (465=ssltls, 587=starttls).
-        // 2. If explicitly set, validate it against the port convention. If mismatched, log a
-        //    warning and fall back to the port-derived value so the connection still works.
-        let port_derived = match cfg.smtp.smtp_port {
-            465 => "ssltls",
-            587 | 2587 => "starttls",
-            _ => "",
-        };
-        let effective_encryption = match cfg.smtp.smtp_encryption.as_str() {
-            "" | "auto" => port_derived,
-            explicit => {
-                let mismatch = matches!(
-                    (explicit, cfg.smtp.smtp_port),
-                    ("ssltls", 587) | ("ssltls", 2587) | ("starttls", 465)
+/// Set by `core::mail` once mail can be sent, for readers in this crate, which cannot call it.
+pub static MAIL_READY: AtomicBool = AtomicBool::new(false);
+
+/// `None` when SMTP is off or the password is a secret ref, so ref text is never sent as one;
+/// an error when the TLS settings cannot be built.
+pub fn smtp_client(
+    smtp: &Smtp,
+) -> Result<Option<AsyncSmtpTransport<Tokio1Executor>>, lettre::transport::smtp::Error> {
+    if !smtp.smtp_enabled || crate::meta::secret_refs::has_ref_marker(&smtp.smtp_password) {
+        return Ok(None);
+    }
+    let tls_parameters = || TlsParameters::new(smtp.smtp_host.clone());
+    let mut transport_builder =
+        AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&smtp.smtp_host)
+            .port(smtp.smtp_port);
+    transport_builder = match smtp_encryption(smtp) {
+        "starttls" => transport_builder.tls(Tls::Required(tls_parameters()?)),
+        "ssltls" => transport_builder.tls(Tls::Wrapper(tls_parameters()?)),
+        _ => transport_builder,
+    };
+    if !smtp.smtp_username.is_empty() && !smtp.smtp_password.is_empty() {
+        transport_builder = transport_builder.credentials(Credentials::new(
+            smtp.smtp_username.clone(),
+            smtp.smtp_password.clone(),
+        ));
+    }
+    Ok(Some(transport_builder.build()))
+}
+
+/// `starttls`, `ssltls` or `""` (plain). Unset or `auto` follows the port (465 ssltls, 587
+/// starttls); an explicit value that conflicts with the port falls back to the port's.
+pub fn smtp_encryption(smtp: &Smtp) -> &'static str {
+    let port_derived = match smtp.smtp_port {
+        465 => "ssltls",
+        587 | 2587 => "starttls",
+        _ => "",
+    };
+    match smtp.smtp_encryption.as_str() {
+        "" | "auto" => port_derived,
+        explicit => {
+            let mismatch = matches!(
+                (explicit, smtp.smtp_port),
+                ("ssltls", 587) | ("ssltls", 2587) | ("starttls", 465)
+            );
+            if mismatch {
+                log::warn!(
+                    "[SMTP] ZO_SMTP_ENCRYPTION={explicit} conflicts with port {}; \
+                     falling back to port-derived value '{port_derived}'",
+                    smtp.smtp_port
                 );
-                if mismatch {
-                    log::warn!(
-                        "[SMTP] ZO_SMTP_ENCRYPTION={explicit} conflicts with port {}; \
-                         falling back to port-derived value '{port_derived}'",
-                        cfg.smtp.smtp_port
-                    );
-                    port_derived
-                } else {
-                    explicit
+                port_derived
+            } else {
+                match explicit {
+                    "starttls" => "starttls",
+                    "ssltls" => "ssltls",
+                    _ => "",
                 }
             }
-        };
-        transport_builder = if effective_encryption == "starttls" {
-            transport_builder.tls(Tls::Required(tls_parameters))
-        } else if effective_encryption == "ssltls" {
-            transport_builder.tls(Tls::Wrapper(tls_parameters))
-        } else {
-            transport_builder
-        };
-
-        if !cfg.smtp.smtp_username.is_empty() && !cfg.smtp.smtp_password.is_empty() {
-            transport_builder = transport_builder.credentials(Credentials::new(
-                cfg.smtp.smtp_username.clone(),
-                cfg.smtp.smtp_password.clone(),
-            ));
         }
-        Some(transport_builder.build())
     }
-});
+}
 
 static SNS_CLIENT: tokio::sync::OnceCell<aws_sdk_sns::Client> = tokio::sync::OnceCell::const_new();
 
@@ -1447,6 +1463,7 @@ pub struct SelfProfiles {
         help = "Empty = in-process ingest; set to POST OTLP Profiles protobuf to a remote URL"
     )]
     pub url: String,
+    #[serde(skip_serializing)]
     #[env_config(
         name = "ZO_SELF_PROFILES_AUTH_HEADER",
         default = "",
@@ -1949,6 +1966,7 @@ pub struct ReportServer {
     pub enable_report_server: bool,
     #[env_config(name = "ZO_REPORT_USER_EMAIL", default = "")]
     pub user_email: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_REPORT_USER_PASSWORD", default = "")]
     pub user_password: String,
     #[env_config(name = "ZO_REPORT_SERVER_HTTP_PORT", default = 5082)]
@@ -2009,6 +2027,7 @@ pub struct Smtp {
     pub smtp_port: u16,
     #[env_config(name = "ZO_SMTP_USER_NAME", default = "")]
     pub smtp_username: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_SMTP_PASSWORD", default = "")]
     pub smtp_password: String,
     #[env_config(name = "ZO_SMTP_REPLY_TO", default = "")]
@@ -2023,10 +2042,13 @@ pub struct Smtp {
 pub struct Auth {
     #[env_config(name = "ZO_ROOT_USER_EMAIL")]
     pub root_user_email: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_ROOT_USER_PASSWORD")]
     pub root_user_password: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_ROOT_USER_TOKEN")]
     pub root_user_token: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_CLI_USER_COOKIE")]
     pub cli_user_cookie: String,
     #[env_config(name = "ZO_COOKIE_MAX_AGE", default = 2592000)] // seconds, 30 days
@@ -2149,6 +2171,7 @@ pub struct Grpc {
     pub org_header_key: String,
     #[env_config(name = "ZO_GRPC_STREAM_HEADER_KEY", default = "stream-name")]
     pub stream_header_key: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_INTERNAL_GRPC_TOKEN", default = "")]
     pub internal_grpc_token: String,
     #[env_config(
@@ -2377,6 +2400,7 @@ pub struct Common {
     pub queue_store: String,
     #[env_config(name = "ZO_META_STORE", default = "")]
     pub meta_store: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_META_POSTGRES_DSN", default = "")]
     pub meta_postgres_dsn: String, // postgres://postgres:12345678@localhost:5432/openobserve
     #[env_config(name = "ZO_META_POSTGRES_RO_DSN", default = "")]
@@ -2390,6 +2414,7 @@ pub struct Common {
     pub meta_postgres_port: u16,
     #[env_config(name = "ZO_META_POSTGRES_USER", default = "")]
     pub meta_postgres_user: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_META_POSTGRES_PASSWORD", default = "")]
     pub meta_postgres_password: String,
     #[env_config(name = "ZO_META_POSTGRES_DBNAME", default = "")]
@@ -2686,6 +2711,7 @@ pub struct Common {
         help = "Where remote usage reporting posts when enabled."
     )]
     pub usage_reporting_url: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_USAGE_REPORTING_CREDS", default = "")]
     pub usage_reporting_creds: String,
     #[env_config(
@@ -2785,6 +2811,7 @@ pub struct Common {
     pub blocked_streams: String,
     #[env_config(name = "ZO_REPORT_USER_NAME", default = "")]
     pub report_user_name: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_REPORT_USER_PASSWORD", default = "")]
     pub report_user_password: String,
     #[env_config(name = "ZO_REPORT_SERVER_URL", default = "http://localhost:5082")]
@@ -3818,6 +3845,7 @@ pub struct Nats {
     pub prefix: String,
     #[env_config(name = "ZO_NATS_USER", default = "")]
     pub user: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_NATS_PASSWORD", default = "")]
     pub password: String,
     #[env_config(
@@ -3923,7 +3951,7 @@ impl std::fmt::Debug for Nats {
     }
 }
 
-#[derive(Serialize, Debug, Default, EnvConfig)]
+#[derive(Serialize, Default, EnvConfig)]
 pub struct S3 {
     #[env_config(
         name = "ZO_S3_ACCOUNTS",
@@ -3943,8 +3971,10 @@ pub struct S3 {
     pub server_url: String,
     #[env_config(name = "ZO_S3_REGION_NAME", default = "")]
     pub region_name: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_S3_ACCESS_KEY", default = "")]
     pub access_key: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_S3_SECRET_KEY", default = "")]
     pub secret_key: String,
     #[env_config(name = "ZO_S3_BUCKET_NAME", default = "")]
@@ -3984,6 +4014,44 @@ pub struct S3 {
         help = "The size of the file will switch to multi-part upload in MB"
     )]
     pub multi_part_upload_size: usize,
+}
+
+/// The keys print as `[REDACTED]`, so a `{:?}` of the storage config never shows them.
+impl std::fmt::Debug for S3 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("S3")
+            .field("access_key", &"[REDACTED]")
+            .field("secret_key", &"[REDACTED]")
+            .field("accounts", &self.accounts)
+            .field("stream_strategy", &self.stream_strategy)
+            .field("provider", &self.provider)
+            .field("server_url", &self.server_url)
+            .field("region_name", &self.region_name)
+            .field("bucket_name", &self.bucket_name)
+            .field("bucket_prefix", &self.bucket_prefix)
+            .field("connect_timeout", &self.connect_timeout)
+            .field("request_timeout", &self.request_timeout)
+            .field(
+                "feature_force_hosted_style",
+                &self.feature_force_hosted_style,
+            )
+            .field("feature_http1_only", &self.feature_http1_only)
+            .field("feature_http2_only", &self.feature_http2_only)
+            .field("feature_bulk_delete", &self.feature_bulk_delete)
+            .field(
+                "allow_invalid_certificates",
+                &self.allow_invalid_certificates,
+            )
+            .field(
+                "feature_force_infrequent_access",
+                &self.feature_force_infrequent_access,
+            )
+            .field("max_retries", &self.max_retries)
+            .field("max_idle_per_host", &self.max_idle_per_host)
+            .field("keepalive_timeout", &self.keepalive_timeout)
+            .field("multi_part_upload_size", &self.multi_part_upload_size)
+            .finish()
+    }
 }
 
 #[derive(Serialize, Debug, EnvConfig, Default)]
@@ -5551,6 +5619,65 @@ pub fn ensure_not_empty(s: &str, name: &str) -> Result<(), anyhow::Error> {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn an_smtp_password_holding_a_ref_builds_no_client() {
+        let smtp = |password: &str| super::Smtp {
+            smtp_enabled: true,
+            smtp_host: "mail.example.com".into(),
+            smtp_port: 587,
+            smtp_username: "ops".into(),
+            smtp_password: password.into(),
+            ..Default::default()
+        };
+        assert!(
+            super::smtp_client(&smtp("{{secrets.SMTP}}"))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            super::smtp_client(&smtp("x{{secrets.SMTP}}"))
+                .unwrap()
+                .is_none()
+        );
+        assert!(super::smtp_client(&smtp("literal-pw")).unwrap().is_some());
+        let off = super::Smtp {
+            smtp_enabled: false,
+            ..smtp("literal-pw")
+        };
+        assert!(super::smtp_client(&off).unwrap().is_none());
+        assert_eq!(super::smtp_encryption(&smtp("x")), "starttls");
+    }
+
+    #[test]
+    fn config_output_never_shows_credentials() {
+        let s3 = super::S3 {
+            access_key: "AKIAEXAMPLEKEY".into(),
+            secret_key: "s3-secret-value".into(),
+            bucket_name: "b".into(),
+            ..Default::default()
+        };
+        let mut cfg = super::Config::default();
+        cfg.smtp.smtp_password = "smtp-secret-value".into();
+        cfg.auth.root_user_password = "root-secret-value".into();
+        cfg.grpc.internal_grpc_token = "grpc-secret-value".into();
+        cfg.common.meta_postgres_password = "pg-secret-value".into();
+        cfg.common.report_user_password = "report-secret-value".into();
+        cfg.s3.secret_key = "s3-secret-value".into();
+        let shown = [format!("{s3:?}"), serde_json::to_string(&cfg).unwrap()].join("\n");
+        for secret in [
+            "AKIAEXAMPLEKEY",
+            "s3-secret-value",
+            "smtp-secret-value",
+            "root-secret-value",
+            "grpc-secret-value",
+            "pg-secret-value",
+            "report-secret-value",
+        ] {
+            assert!(!shown.contains(secret), "{secret}");
+        }
+        assert!(shown.contains("bucket_name"));
+    }
+
     /// Every `#[env_config]` default must parse.
     ///
     /// The macro reads defaults from a **string literal**, so a Rust digit

@@ -257,6 +257,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :form="form"
                     :rows="headers"
                     :keepable="!keepRefused.headers"
+                    :destination-url="mcpValues.url"
                   />
                   <fieldset
                     v-if="showOauth"
@@ -334,21 +335,34 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       autocomplete="off"
                       data-test="ai-toolset-client-id"
                     />
-                    <OFormSecretInput
-                      v-if="ownApp"
-                      name="mcp.auth.secret.value"
-                      :state="clientSecret.state"
-                      :label="t('aiToolset.clientSecret')"
-                      :unchanged-label="t('assistant.toolsets.secret.unchanged')"
-                      :replace-label="t('assistant.toolsets.secret.replace')"
-                      :keep-label="t('assistant.toolsets.secret.keep')"
-                      :will-replace-label="t('assistant.toolsets.secret.willReplace')"
-                      :show-label="t('assistant.toolsets.secret.show')"
-                      :hide-label="t('assistant.toolsets.secret.hide')"
-                      :keepable="!keepRefused.auth"
-                      data-test="ai-toolset-client-secret"
-                      @update:state="(state) => form.setFieldValue('mcp.auth.secret.state', state)"
-                    />
+                    <div v-if="ownApp" class="flex items-start gap-2">
+                      <div class="min-w-0 flex-1">
+                        <OFormSecretInput
+                          name="mcp.auth.secret.value"
+                          :state="clientSecret.state"
+                          :label="t('aiToolset.clientSecret')"
+                          :unchanged-label="t('assistant.toolsets.secret.unchanged')"
+                          :replace-label="t('assistant.toolsets.secret.replace')"
+                          :keep-label="t('assistant.toolsets.secret.keep')"
+                          :will-replace-label="t('assistant.toolsets.secret.willReplace')"
+                          :show-label="t('assistant.toolsets.secret.show')"
+                          :hide-label="t('assistant.toolsets.secret.hide')"
+                          :keepable="!keepRefused.auth"
+                          data-test="ai-toolset-client-secret"
+                          @update:state="
+                            (state) => form.setFieldValue('mcp.auth.secret.state', state)
+                          "
+                        />
+                      </div>
+                      <div v-if="config.isEnterprise === 'true'" class="mt-5">
+                        <SecretPicker
+                          :destination-url="mcpValues.auth.token_url"
+                          :suggested-name="suggestSecretName(agentName || 'mcp', 'client_secret')"
+                          data-test="ai-toolset-client-secret-picker"
+                          @pick="pickClientSecret"
+                        />
+                      </div>
+                    </div>
                     <OFormInput
                       v-if="ownApp"
                       name="mcp.auth.scope"
@@ -364,6 +378,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :add-label="t('aiToolset.addExtraParam')"
                       :help="t('aiToolset.extraParamsHelp')"
                       :keepable="!keepRefused.auth"
+                      :destination-url="mcpValues.auth.token_url"
                       test-id="ai-toolset-extra-param"
                     />
                   </fieldset>
@@ -412,6 +427,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :legend="t('autoresolve.connection.writeCredential')"
                       :add-label="t('autoresolve.connection.addWriteHeader')"
                       :keepable="!keepRefused.writeHeaders"
+                      :destination-url="mcpValues.url"
                       test-id="ai-toolset-write-header"
                     />
                   </div>
@@ -594,6 +610,9 @@ import {
 import AssistantToolsetOAuthApp, { type OAuthAppMode } from "./AssistantToolsetOAuthApp.vue";
 import AssistantToolsetOAuthConnection from "./AssistantToolsetOAuthConnection.vue";
 import AssistantToolsetSecretRows from "./AssistantToolsetSecretRows.vue";
+import SecretPicker from "@/components/secrets/SecretPicker.vue";
+import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
+import { secretRef } from "@/components/secrets/secretRefs";
 import {
   draftFieldName,
   draftRedactedLabels,
@@ -838,6 +857,12 @@ const canConnect = computed(
     !oauthConnect.connecting.value &&
     !disconnecting.value,
 );
+
+function pickClientSecret(name: string) {
+  if (clientSecret.value.state === "unchanged")
+    form.setFieldValue("mcp.auth.secret.state", "replacing");
+  form.setFieldValue("mcp.auth.secret.value", secretRef(name));
+}
 
 const presetList = useQuery(computed(() => aiToolsetPresetsQuery(org)));
 const mcpPresets = computed<Preset[]>(() =>
@@ -1441,7 +1466,8 @@ function keptVerifiedAt(mcp: ToolsetFormValues["mcp"]): number | undefined {
 /** A 403 is already toasted by the transport; a refused kept secret and a named field get their own message. */
 async function showSaveError(err: unknown, values: ToolsetFormValues) {
   const res = (err as { response?: { status?: number; data?: Record<string, unknown> } })?.response;
-  if (res?.status === 403) {
+  // A secret the store refused is a 403 too, but the caller still manages toolsets.
+  if (res?.status === 403 && typeof res.data?.secret_error !== "string") {
     await refuseWrite();
     return;
   }

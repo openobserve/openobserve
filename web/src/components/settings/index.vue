@@ -74,6 +74,7 @@ import { useStore } from "vuex";
 import { useRouter, useRoute } from "vue-router";
 import config from "@/aws-exports";
 import useIsMetaOrg from "@/composables/useIsMetaOrg";
+import { isOrgAdmin } from "@/utils/orgAdmin";
 import {
   checkFeatureAccess,
   buildFeatureGateContext,
@@ -309,11 +310,12 @@ export default defineComponent({
         },
         {
           key: "secrets",
-          label: t("secrets.title"),
-          description: t("secrets.navDesc"),
+          label: meta ? t("secrets.platform.title") : t("secrets.title"),
+          description: meta ? t("secrets.platform.navDesc") : t("secrets.navDesc"),
           icon: "lock",
           to: { name: "secrets", query: { org_identifier: org } },
-          visible: config.isEnterprise == "true",
+          // Visibility only: the server refuses non-admins in _meta, and the page shows that 403.
+          visible: config.isEnterprise == "true" && (!meta || isOrgAdmin(store.state)),
           dataTest: "management-secrets-tab",
           group: "Access & Security",
         },

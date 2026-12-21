@@ -323,59 +323,57 @@ pub async fn delete(org_id: &str, name: &str) -> Result<(), infra::errors::Error
 pub async fn save_url_job(
     job: &config::meta::enrichment_table::EnrichmentTableUrlJob,
 ) -> Result<(), infra::errors::Error> {
-    let record = enrichment_table_urls::EnrichmentTableUrlRecord {
-        id: job.id.clone(),
-        org: job.org_id.clone(),
-        name: job.table_name.clone(),
-        url: job.url.clone(),
-        status: (&job.status).into(),
-        error_message: job.error_message.clone(),
-        created_at: job.created_at,
-        updated_at: job.updated_at,
-        total_bytes_fetched: job.total_bytes_fetched as i64,
-        total_records_processed: job.total_records_processed,
-        retry_count: job.retry_count as i32,
-        append_data: job.append_data,
-        last_byte_position: job.last_byte_position as i64,
-        supports_range: job.supports_range,
-        is_local_region: true, // This job was created in the current region
-    };
+    let record = url_job_record(job);
     enrichment_table_urls::put(record.clone()).await?;
+    publish_url_job_put(&record).await;
+    Ok(())
+}
 
+/// Writes `jobs` of one table on `user`'s request, removing the table's other jobs first when
+/// `replace`; a refused secret ref writes nothing, so the old jobs stay.
+pub async fn save_url_jobs_as(
+    user: &str,
+    org_id: &str,
+    table_name: &str,
+    jobs: &[config::meta::enrichment_table::EnrichmentTableUrlJob],
+    replace: bool,
+) -> Result<(), anyhow::Error> {
+    let records: Vec<_> = jobs.iter().map(url_job_record).collect();
     #[cfg(feature = "enterprise")]
-    if o2_enterprise::enterprise::common::config::get_config()
-        .super_cluster
-        .enabled
+    o2_enterprise::enterprise::secret_refs::enrichment_url::save_jobs(
+        org_id,
+        user,
+        table_name,
+        records.clone(),
+        replace,
+    )
+    .await?;
+    #[cfg(not(feature = "enterprise"))]
     {
-        let key = format!(
-            "{ENRICHMENT_TABLE_URL_JOB_KEY}/{}/{}",
-            job.org_id, job.table_name
-        );
-        match config::utils::json::to_vec(&record) {
-            Err(e) => {
-                log::error!(
-                    "[Enrichment::Url] error serializing enrichment table {}/{} for super_cluster event: {e}",
-                    job.org_id,
-                    job.table_name
-                );
-            }
-            Ok(value_vec) => {
-                if let Err(e) = o2_enterprise::enterprise::super_cluster::queue::enrichment_url_put(
-                    &key,
-                    value_vec.into(),
-                )
-                .await
-                {
-                    log::error!(
-                        "[Enrichment::Url] error sending enrichment table {}/{} for super_cluster event: {e}",
-                        job.org_id,
-                        job.table_name
-                    );
-                }
-            }
-        };
-    }
+        use sea_orm::TransactionTrait;
 
+        let _ = user;
+        if records
+            .iter()
+            .any(|r| config::meta::secret_refs::mentions_secrets(&r.url))
+        {
+            anyhow::bail!("a {{{{secrets.NAME}}}} reference in a URL needs the secret store");
+        }
+        let txn = infra_db::get_orm_client_rw().await.begin().await?;
+        if replace {
+            enrichment_table_urls::delete_all_for_table_on(&txn, org_id, table_name).await?;
+        }
+        for record in records.iter().cloned() {
+            enrichment_table_urls::put_on(&txn, record).await?;
+        }
+        txn.commit().await?;
+    }
+    if replace {
+        publish_url_job_delete(org_id, table_name).await;
+    }
+    for record in &records {
+        publish_url_job_put(record).await;
+    }
     Ok(())
 }
 
@@ -456,6 +454,16 @@ pub async fn get_url_jobs_for_table(
         .collect();
 
     Ok(jobs)
+}
+
+/// [`get_url_jobs_for_table`] without the rows another region replayed here, which only their
+/// own region fetches.
+pub async fn get_local_url_jobs_for_table(
+    org_id: &str,
+    table_name: &str,
+) -> Result<Vec<config::meta::enrichment_table::EnrichmentTableUrlJob>, infra::errors::Error> {
+    let records = enrichment_table_urls::get_local_for_table(org_id, table_name).await?;
+    Ok(records.into_iter().map(url_job_of).collect())
 }
 
 /// Get a specific URL job by its ID
@@ -586,6 +594,87 @@ pub async fn claim_stale_url_jobs(
 }
 
 // write test for convert_to_vrl
+
+fn url_job_record(
+    job: &config::meta::enrichment_table::EnrichmentTableUrlJob,
+) -> enrichment_table_urls::EnrichmentTableUrlRecord {
+    enrichment_table_urls::EnrichmentTableUrlRecord {
+        id: job.id.clone(),
+        org: job.org_id.clone(),
+        name: job.table_name.clone(),
+        url: job.url.clone(),
+        status: (&job.status).into(),
+        error_message: job.error_message.clone(),
+        created_at: job.created_at,
+        updated_at: job.updated_at,
+        total_bytes_fetched: job.total_bytes_fetched as i64,
+        total_records_processed: job.total_records_processed,
+        retry_count: job.retry_count as i32,
+        append_data: job.append_data,
+        last_byte_position: job.last_byte_position as i64,
+        supports_range: job.supports_range,
+        is_local_region: true, // This job was created in the current region
+    }
+}
+
+async fn publish_url_job_put(record: &enrichment_table_urls::EnrichmentTableUrlRecord) {
+    #[cfg(feature = "enterprise")]
+    if o2_enterprise::enterprise::common::config::get_config()
+        .super_cluster
+        .enabled
+    {
+        let key = format!(
+            "{ENRICHMENT_TABLE_URL_JOB_KEY}/{}/{}",
+            record.org, record.name
+        );
+        match config::utils::json::to_vec(record) {
+            Err(e) => {
+                log::error!(
+                    "[Enrichment::Url] error serializing enrichment table {}/{} for super_cluster event: {e}",
+                    record.org,
+                    record.name
+                );
+            }
+            Ok(value_vec) => {
+                if let Err(e) = o2_enterprise::enterprise::super_cluster::queue::enrichment_url_put(
+                    &key,
+                    value_vec.into(),
+                )
+                .await
+                {
+                    log::error!(
+                        "[Enrichment::Url] error sending enrichment table {}/{} for super_cluster event: {e}",
+                        record.org,
+                        record.name
+                    );
+                }
+            }
+        };
+    }
+    #[cfg(not(feature = "enterprise"))]
+    let _ = record;
+}
+
+fn url_job_of(
+    record: enrichment_table_urls::EnrichmentTableUrlRecord,
+) -> config::meta::enrichment_table::EnrichmentTableUrlJob {
+    config::meta::enrichment_table::EnrichmentTableUrlJob {
+        id: record.id,
+        org_id: record.org,
+        table_name: record.name,
+        url: record.url,
+        status: record.status.into(),
+        error_message: record.error_message,
+        created_at: record.created_at,
+        updated_at: record.updated_at,
+        total_bytes_fetched: record.total_bytes_fetched as u64,
+        total_records_processed: record.total_records_processed,
+        retry_count: record.retry_count as u32,
+        append_data: record.append_data,
+        last_byte_position: record.last_byte_position as u64,
+        supports_range: record.supports_range,
+    }
+}
 
 #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 async fn publish_url_job_delete(org_id: &str, table_name: &str) {
