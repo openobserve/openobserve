@@ -5302,7 +5302,7 @@ mod tests {
             (ANALYST, tool_call.clone()),
         ] {
             let case = types(read(user, "case", &headers).await).await;
-            assert!(case.contains(&"Comment".to_string()));
+            assert!(case.iter().any(|t| t == "Comment"));
             assert!(!case.iter().any(|t| t.starts_with("ai_analysis")), "{user}");
         }
         for (user, name, headers) in [
@@ -5311,7 +5311,7 @@ mod tests {
             (ANALYST, "case", HeaderMap::new()),
         ] {
             let events = types(read(user, name, &headers).await).await;
-            assert!(events.contains(&"ai_analysis_needs_input".to_string()));
+            assert!(events.iter().any(|t| t == "ai_analysis_needs_input"));
         }
 
         steering_run(conn, &org, "case_run", "case", "completed").await;
