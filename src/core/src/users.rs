@@ -135,6 +135,19 @@ fn existing_sso_account_added() -> Response {
     })
 }
 
+/// Whether the caller may edit the target record; passwords and lockouts still require admin.
+fn can_update_user(
+    update_mode: &UserUpdateMode,
+    target_role: &UserRole,
+    is_admin_caller: bool,
+    rbac_on: bool,
+) -> bool {
+    match update_mode {
+        UserUpdateMode::CliUpdate => true,
+        UserUpdateMode::SelfUpdate => !target_role.is_service_account(),
+        UserUpdateMode::OtherUpdate => is_admin_caller || rbac_on,
+    }
+}
 fn redact_token(token: &str) -> String {
     if token.is_empty() {
         return String::new();
@@ -455,6 +468,15 @@ pub async fn update_user(
         return Ok(MetaHttpResponse::bad_request(
             "Only root user can update its details",
         ));
+    }
+
+    if !can_update_user(
+        &update_mode,
+        &local_user.role,
+        allow_password_update,
+        crate::authz::rbac_on(),
+    ) {
+        return Ok(MetaHttpResponse::unauthorized("Not Allowed"));
     }
 
     // Clearing a lockout hands the account back its remaining guesses, so it answers to the same
@@ -3735,5 +3757,191 @@ mod tests {
             let refusal = service_account_refusal(email, existing, controls);
             assert_eq!(refusal.is_none(), allowed, "{email}: {refusal:?}");
         }
+    }
+    #[test]
+    fn can_update_user_table() {
+        use UserRole::*;
+        use UserUpdateMode::*;
+
+        let cases = [
+            (CliUpdate, Root, false, false, true),
+            (CliUpdate, ServiceAccount, false, false, true),
+            (SelfUpdate, Root, false, false, true),
+            (SelfUpdate, Admin, false, false, true),
+            (SelfUpdate, Editor, false, false, true),
+            (SelfUpdate, Viewer, false, false, true),
+            (SelfUpdate, User, false, false, true),
+            (SelfUpdate, ServiceAccount, false, false, false),
+            (SelfUpdate, ServiceAccount, false, true, false),
+            (SelfUpdate, SreAgent, false, false, false),
+            (OtherUpdate, Admin, false, false, false),
+            (OtherUpdate, ServiceAccount, false, false, false),
+            (OtherUpdate, Viewer, false, false, false),
+            (OtherUpdate, Admin, true, false, true),
+            (OtherUpdate, ServiceAccount, true, false, true),
+            (OtherUpdate, Viewer, false, true, true),
+            (OtherUpdate, ServiceAccount, false, true, true),
+        ];
+        for (mode, target_role, is_admin, rbac_on, want) in cases {
+            assert_eq!(
+                can_update_user(&mode, &target_role, is_admin, rbac_on),
+                want,
+                "{mode:?} target={target_role:?} admin={is_admin} rbac={rbac_on}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn non_admin_and_service_account_cannot_update_other_members_or_self_service_account() {
+        let _guard = set_up().await;
+        let org = "dummy";
+        let admin = "org-admin@ghsa-pm8g.test";
+        let sa_attacker = "sa-attacker@ghsa-pm8g.test";
+        let sa_victim = "sa-victim@ghsa-pm8g.test";
+        let viewer = "viewer@ghsa-pm8g.test";
+        create_member(admin, &[(org, UserRole::Admin)]).await;
+        create_member(sa_attacker, &[(org, UserRole::ServiceAccount)]).await;
+        create_member(sa_victim, &[(org, UserRole::ServiceAccount)]).await;
+        create_member(viewer, &[(org, UserRole::Viewer)]).await;
+
+        let rename_admin = update_user(
+            org,
+            admin,
+            UserUpdateMode::OtherUpdate,
+            sa_attacker,
+            UpdateUser {
+                first_name: Some("Attacker".to_string()),
+                last_name: Some("Renamed".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(rename_admin.status(), 403, "SA must not rename org admin");
+        let admin_after = db::user::get(Some(org), admin).await.unwrap().unwrap();
+        assert_eq!(admin_after.first_name, "Member");
+        assert_eq!(admin_after.last_name, "User");
+
+        let re_role_sa = update_user(
+            org,
+            sa_victim,
+            UserUpdateMode::OtherUpdate,
+            sa_attacker,
+            UpdateUser {
+                role: Some(common::meta::user::UserRoleRequest {
+                    role: UserRole::Admin.to_string(),
+                    custom: None,
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            re_role_sa.status(),
+            403,
+            "SA must not change another SA's role"
+        );
+        let victim_after = db::user::get(Some(org), sa_victim).await.unwrap().unwrap();
+        assert_eq!(victim_after.role, UserRole::ServiceAccount);
+
+        let rename_sa = update_user(
+            org,
+            sa_victim,
+            UserUpdateMode::OtherUpdate,
+            sa_attacker,
+            UpdateUser {
+                first_name: Some("Hijacked".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(rename_sa.status(), 403, "SA must not rename another SA");
+        let victim_after = db::user::get(Some(org), sa_victim).await.unwrap().unwrap();
+        assert_eq!(victim_after.first_name, "Member");
+
+        let sa_before = db::user::get(Some(org), sa_attacker)
+            .await
+            .unwrap()
+            .unwrap();
+        let sa_self_update = update_user(
+            org,
+            sa_attacker,
+            UserUpdateMode::SelfUpdate,
+            sa_attacker,
+            UpdateUser {
+                first_name: Some("SelfRenamed".to_string()),
+                token: Some("chosen-token".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            sa_self_update.status(),
+            403,
+            "SA must not self-update its name or token"
+        );
+        let sa_after = db::user::get(Some(org), sa_attacker)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(sa_after.first_name, "Member");
+        assert_eq!(sa_after.token, sa_before.token);
+
+        let viewer_updates_other = update_user(
+            org,
+            admin,
+            UserUpdateMode::OtherUpdate,
+            viewer,
+            UpdateUser {
+                first_name: Some("ViewerEdit".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            viewer_updates_other.status(),
+            403,
+            "viewer must not update another member when RBAC is off"
+        );
+
+        let viewer_self_rename = update_user(
+            org,
+            viewer,
+            UserUpdateMode::SelfUpdate,
+            viewer,
+            UpdateUser {
+                first_name: Some("ViewerSelf".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            viewer_self_rename.status(),
+            200,
+            "viewer may still self-update its own name"
+        );
+        let viewer_after = db::user::get(Some(org), viewer).await.unwrap().unwrap();
+        assert_eq!(viewer_after.first_name, "ViewerSelf");
+
+        let admin_updates_sa = update_user(
+            org,
+            sa_victim,
+            UserUpdateMode::OtherUpdate,
+            admin,
+            UpdateUser {
+                first_name: Some("RenamedByAdmin".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(admin_updates_sa.status(), 200, "org admin may update SA");
+        let victim_after = db::user::get(Some(org), sa_victim).await.unwrap().unwrap();
+        assert_eq!(victim_after.first_name, "RenamedByAdmin");
     }
 }
