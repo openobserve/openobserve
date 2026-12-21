@@ -33,7 +33,9 @@ describe("AssistantToolsetStatus", () => {
     expect(shown({ state: "ok", connection: "retrying" })).toBe(
       "Failed refresh - retrying with backoff",
     );
-    expect(shown({ state: "failing", since: 5, connection: "failed" })).toBe("Failed");
+    expect(shown({ state: "failing", since: 5, connection: "failed" })).toBe(
+      "Failed due to api refusal, check API auth",
+    );
   });
 
   it("labels a missing sign-in over the health the list would show", () => {
