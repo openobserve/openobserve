@@ -59,6 +59,8 @@ pub enum LinkKind {
 #[serde(rename_all = "snake_case")]
 pub enum EvidenceKind {
     Errors,
+    PortsDown,
+    CutOff,
 }
 
 /// What one edge shows; times are microseconds. A flat struct, because serde's tagged enums
@@ -84,14 +86,54 @@ impl LinkEvidence {
             ratio: failed as f64 / total.max(1) as f64,
         }
     }
+
+    /// Ports down on the cables between two devices.
+    pub fn ports_down(failed: u64, total: u64, since: i64) -> Self {
+        Self {
+            kind: EvidenceKind::PortsDown,
+            ..Self::errors(failed, total, since)
+        }
+    }
+
+    /// Ports down on the cables of a device that was cut off the network.
+    pub fn cut_off(failed: u64, total: u64, since: i64) -> Self {
+        Self {
+            kind: EvidenceKind::CutOff,
+            ..Self::errors(failed, total, since)
+        }
+    }
 }
 
-/// One call edge a link follows, with the scope it was read in and the evidence found on it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkPathKind {
+    #[default]
+    Call,
+    Cable,
+}
+
+impl LinkPathKind {
+    fn is_call(&self) -> bool {
+        *self == Self::Call
+    }
+}
+
+/// One hop a link follows, with the scope it was read in and the evidence found on it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct LinkPathEdge {
+    #[serde(default, skip_serializing_if = "LinkPathKind::is_call")]
+    pub kind: LinkPathKind,
     pub client: String,
     pub server: String,
     pub trace_stream: String,
+    /// The metric streams a cable hop read, which a viewer must be able to read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub metric_streams: Vec<String>,
+    /// The node ids of a cable hop's two ends, which the map draws.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_node: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_node: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub agent_env: String,
     /// An end at an incident came from its firing labels or addresses, so only a viewer with
@@ -135,9 +177,19 @@ impl IncidentLinkView {
         })
     }
 
-    /// The trace streams the link's evidence was read from.
+    /// The trace streams the link's call evidence was read from; a cable hop names none.
     pub fn trace_streams(&self) -> impl Iterator<Item = &str> {
-        self.path.iter().map(|edge| edge.trace_stream.as_str())
+        self.path
+            .iter()
+            .filter(|edge| edge.kind == LinkPathKind::Call)
+            .map(|edge| edge.trace_stream.as_str())
+    }
+
+    /// The metric streams the link's cable evidence was read from.
+    pub fn metric_streams(&self) -> impl Iterator<Item = &str> {
+        self.path
+            .iter()
+            .flat_map(|edge| edge.metric_streams.iter().map(String::as_str))
     }
 }
 
@@ -591,6 +643,55 @@ mod tests {
             ..view.path[0].clone()
         };
         assert_eq!(serde_json::to_value(anchored).unwrap()["anchored"], true);
+    }
+
+    fn cable_path() -> String {
+        serde_json::json!([{
+            "kind": "cable", "client": "leaf-1", "server": "spine-2", "trace_stream": "",
+            "metric_streams": ["gnmi_interface_oper_status", "gnmi_interface_admin_status"],
+            "client_node": "net:aa:01", "server_node": "net:aa:02", "anchored": true,
+            "evidence": [{"type": "ports_down", "failed": 1, "total": 4, "ratio": 0.25, "since": 9}]
+        }])
+        .to_string()
+    }
+
+    #[test]
+    fn an_old_path_without_kind_parses_as_a_call_and_stores_without_the_new_fields() {
+        let view = IncidentLinkView::from_stored(("a", "b"), "a_to_b", &path(), 5).unwrap();
+        let hop = &view.path[0];
+        assert_eq!(hop.kind, LinkPathKind::Call);
+        assert!(hop.metric_streams.is_empty());
+        assert_eq!((&hop.client_node, &hop.server_node), (&None, &None));
+        let json = serde_json::to_value(hop).unwrap();
+        for absent in ["kind", "metric_streams", "client_node", "server_node"] {
+            assert!(json.get(absent).is_none(), "{absent}");
+        }
+    }
+
+    #[test]
+    fn a_cable_hop_keeps_its_ends_streams_and_evidence_and_names_no_trace_stream() {
+        let view = IncidentLinkView::from_stored(("a", "b"), "a_to_b", &cable_path(), 5).unwrap();
+        let hop = &view.path[0];
+        assert_eq!(hop.kind, LinkPathKind::Cable);
+        assert_eq!(hop.client_node.as_deref(), Some("net:aa:01"));
+        assert_eq!(hop.evidence[0].kind, EvidenceKind::PortsDown);
+        assert_eq!(view.trace_streams().count(), 0);
+        let json = serde_json::to_value(&view).unwrap();
+        assert_eq!(json["path"][0]["kind"], "cable");
+        assert_eq!(json["path"][0]["evidence"][0]["type"], "ports_down");
+        let mixed = format!(
+            "[{}, {}]",
+            &path()[1..path().len() - 1],
+            &cable_path()[1..cable_path().len() - 1]
+        );
+        let both = IncidentLinkView::from_stored(("a", "b"), "none", &mixed, 5).unwrap();
+        assert_eq!(both.trace_streams().collect::<Vec<_>>(), ["default"]);
+        let cut = LinkEvidence::cut_off(2, 4, 11);
+        assert_eq!(
+            (cut.kind, cut.failed, cut.total, cut.since),
+            (EvidenceKind::CutOff, 2, 4, 11)
+        );
+        assert_eq!(serde_json::to_value(cut.kind).unwrap(), "cut_off");
     }
 
     #[test]

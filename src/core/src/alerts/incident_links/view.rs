@@ -14,15 +14,18 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 //! The links as a viewer sees them: on an incident's detail and among the map's incidents. A
-//! link rests on trace data, so a viewer sees it only if they can read every stream it names.
+//! link rests on trace and metric data, so a viewer sees it only if they can read every stream it
+//! names.
 
 use std::{collections::HashSet, future::Future};
 
 use config::meta::alerts::incident_links::DetailLink;
 use infra::table::alert_incident_links::{self, IncidentSummary};
 use o2_enterprise::enterprise::alerts::incident_links::view::{
-    Listed, map_incident, other_end, relation_rank, service_of, visible,
+    Listed, map_incident, metric_stream_names, other_end, relation_rank, service_of, visible,
 };
+
+use crate::traces::service_graph::api::viewer_metric_streams;
 
 /// The newest incidents the map lists; the rest are counted.
 const OVERLAY_MAX: u64 = 500;
@@ -83,15 +86,16 @@ pub async fn listed_with_subject(
 }
 
 /// The links of one incident with the incidents on their other end, for a viewer who may read
-/// `readable` trace streams.
+/// `readable` trace streams and the metric streams their cable hops name.
 pub async fn detail_links(
-    org: &str,
+    (org, user_id): (&str, &str),
     incident_id: &str,
     readable: Option<&[String]>,
 ) -> anyhow::Result<Vec<DetailLink>> {
     let stored = alert_incident_links::of_incident(org, incident_id).await?;
+    let metrics = viewer_metric_streams(org, user_id, metric_stream_names(&stored)).await;
     // The detail route already requires incident GET.
-    let views = visible(&stored, readable, true);
+    let views = visible(&stored, (readable, metrics.as_deref()), true);
     let others: Vec<String> = views
         .iter()
         .map(|view| other_end(view, incident_id).to_string())
