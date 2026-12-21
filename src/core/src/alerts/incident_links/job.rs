@@ -552,6 +552,24 @@ mod tests {
     const NOW: i64 = 1_800_000_000_000_000;
     const MIN: i64 = MICROS_PER_MINUTE;
 
+    const SPINE: [(&str, &str); 3] = [
+        ("chassis_id", "bb:1"),
+        ("hostname", "spine-1"),
+        ("source", "10.0.1.1"),
+    ];
+    const LEAF_1: [(&str, &str); 3] = [
+        ("chassis_id", "aa:1"),
+        ("hostname", "leaf-1"),
+        ("source", "10.0.0.1"),
+    ];
+    const LEAF_2: [(&str, &str); 3] = [
+        ("chassis_id", "aa:2"),
+        ("hostname", "leaf-2"),
+        ("source", "10.0.0.2"),
+    ];
+
+    type Asked = Mutex<Vec<Vec<String>>>;
+
     fn incident(id: &str, service: &str, ago_min: i64) -> LinkIncident {
         LinkIncident {
             id: id.to_string(),
@@ -832,22 +850,6 @@ mod tests {
         }
     }
 
-    const SPINE: [(&str, &str); 3] = [
-        ("chassis_id", "bb:1"),
-        ("hostname", "spine-1"),
-        ("source", "10.0.1.1"),
-    ];
-    const LEAF_1: [(&str, &str); 3] = [
-        ("chassis_id", "aa:1"),
-        ("hostname", "leaf-1"),
-        ("source", "10.0.0.1"),
-    ];
-    const LEAF_2: [(&str, &str); 3] = [
-        ("chassis_id", "aa:2"),
-        ("hostname", "leaf-2"),
-        ("source", "10.0.0.2"),
-    ];
-
     fn port(device: &[(&str, &str); 3], name: &str, far: &str) -> Vec<(String, String)> {
         let mut pairs: Vec<(String, String)> = device
             .iter()
@@ -992,8 +994,6 @@ mod tests {
     fn ids(ids: &[&str]) -> Vec<String> {
         ids.iter().map(|id| id.to_string()).collect()
     }
-
-    type Asked = Mutex<Vec<Vec<String>>>;
 
     fn slices_of(grid: Grid, calls: &[(&str, &str)]) -> Fetched<EdgeSlices> {
         use config::meta::service_graph::slices::{EdgeKey, EdgeSeries};

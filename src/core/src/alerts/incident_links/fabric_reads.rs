@@ -163,6 +163,14 @@ pub(super) async fn run_range(
     Ok(fetched.value)
 }
 
+/// The linker's fabric reads have a budget of their own; a request's share the request's.
+pub(super) fn fabric_budget<'a>(scope: &ReadScope<'a>, own: &'a Budget) -> &'a Budget {
+    match scope.reader {
+        Reader::Linker => own,
+        Reader::Request => scope.budget,
+    }
+}
+
 /// The identity rows of the neighbours, and the wiring rows that name the devices cabled to a seed.
 async fn read_second<I, Fut>(
     instant: &I,
@@ -244,14 +252,6 @@ where
 /// A read's error, logged once with the read's name; the read is incomplete without it.
 fn dropped<T>(read: &str, result: Result<T, String>) -> Result<T, ()> {
     result.map_err(|e| log::warn!("[INCIDENT_MAP] fabric {read} read dropped: {e}"))
-}
-
-/// The linker's fabric reads have a budget of their own; a request's share the request's.
-pub(super) fn fabric_budget<'a>(scope: &ReadScope<'a>, own: &'a Budget) -> &'a Budget {
-    match scope.reader {
-        Reader::Linker => own,
-        Reader::Request => scope.budget,
-    }
 }
 
 fn caller_of(reader: Reader) -> CallerKind {
