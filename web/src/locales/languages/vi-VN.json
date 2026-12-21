@@ -42163,6 +42163,8 @@
       "saved": "Số chuỗi tiết kiệm được",
       "noneSaved": "Không tiết kiệm được chuỗi nào",
       "madeOf": "Mỗi chuỗi là một tổ hợp các giá trị nhãn này",
+      "showAllLabels": "Hiện tất cả {count} nhãn",
+      "showFewerLabels": "Hiện ít nhãn hơn",
       "notProduct": "Chỉ những tổ hợp thực sự có trong dữ liệu mới được tính, nên số chuỗi không phải là tích của các giá trị này.",
       "values": "Số giá trị",
       "state": "Sau khi gộp",

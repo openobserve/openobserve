@@ -42158,6 +42158,8 @@
       "saved": "節省的序列",
       "noneSaved": "沒有節省任何序列",
       "madeOf": "每條序列是這些標籤取值的一種組合",
+      "showAllLabels": "顯示全部 {count} 個標籤",
+      "showFewerLabels": "收合標籤",
       "notProduct": "只統計資料中實際出現的組合，所以序列數不等於這些取值數相乘。",
       "values": "取值數",
       "state": "合併後",

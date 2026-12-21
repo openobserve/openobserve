@@ -42163,6 +42163,8 @@
       "saved": "줄어드는 시리즈",
       "noneSaved": "줄어드는 시리즈 없음",
       "madeOf": "각 시리즈는 이 레이블 값들의 한 가지 조합입니다",
+      "showAllLabels": "레이블 {count}개 모두 보기",
+      "showFewerLabels": "레이블 적게 보기",
       "notProduct": "데이터에 실제로 나타나는 조합만 세므로 시리즈 수는 이 값들의 곱이 아닙니다.",
       "values": "값 수",
       "state": "병합 후",

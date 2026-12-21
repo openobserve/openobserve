@@ -42163,6 +42163,8 @@
       "saved": "Zaoszczędzone serie",
       "noneSaved": "Brak zaoszczędzonych serii",
       "madeOf": "Każda seria to jedna kombinacja tych wartości etykiet",
+      "showAllLabels": "Pokaż wszystkie etykiety: {count}",
+      "showFewerLabels": "Pokaż mniej etykiet",
       "notProduct": "Liczą się tylko kombinacje występujące w danych, więc liczba serii nie jest iloczynem tych wartości.",
       "values": "Wartości",
       "state": "Po scaleniu",

@@ -42163,6 +42163,8 @@
       "saved": "Séries économisées",
       "noneSaved": "Aucune série économisée",
       "madeOf": "Chaque série est une combinaison de ces valeurs de libellés",
+      "showAllLabels": "Afficher les {count} libellés",
+      "showFewerLabels": "Afficher moins de libellés",
       "notProduct": "Seules les combinaisons présentes dans les données comptent : le nombre de séries n’est donc pas le produit de ces valeurs.",
       "values": "Valeurs",
       "state": "Après fusion",

@@ -42163,6 +42163,8 @@
       "saved": "Eingesparte Zeitreihen",
       "noneSaved": "Keine Zeitreihen eingespart",
       "madeOf": "Jede Zeitreihe ist eine Kombination dieser Labelwerte",
+      "showAllLabels": "Alle {count} Labels anzeigen",
+      "showFewerLabels": "Weniger Labels anzeigen",
       "notProduct": "Nur Kombinationen, die in den Daten vorkommen, zählen; die Zahl der Zeitreihen ist daher nicht das Produkt dieser Werte.",
       "values": "Werte",
       "state": "Nach dem Zusammenführen",

@@ -42163,6 +42163,8 @@
       "saved": "Bespaarde reeksen",
       "noneSaved": "Geen reeksen bespaard",
       "madeOf": "Elke reeks is één combinatie van deze labelwaarden",
+      "showAllLabels": "Alle {count} labels tonen",
+      "showFewerLabels": "Minder labels tonen",
       "notProduct": "Alleen combinaties die in de data voorkomen tellen, dus het aantal reeksen is niet het product van deze waarden.",
       "values": "Waarden",
       "state": "Na samenvoegen",

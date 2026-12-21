@@ -42163,6 +42163,8 @@
       "saved": "Séries poupadas",
       "noneSaved": "Nenhuma série poupada",
       "madeOf": "Cada série é uma combinação destes valores de etiqueta",
+      "showAllLabels": "Mostrar todas as {count} etiquetas",
+      "showFewerLabels": "Mostrar menos etiquetas",
       "notProduct": "Só contam as combinações que ocorrem nos dados, por isso o número de séries não é o produto destes valores.",
       "values": "Valores",
       "state": "Após a fusão",

@@ -42167,6 +42167,8 @@
       "saved": "Series saved",
       "noneSaved": "No series saved",
       "madeOf": "Each series is one combination of these label values",
+      "showAllLabels": "Show all {count} labels",
+      "showFewerLabels": "Show fewer labels",
       "notProduct": "Only combinations that occur in the data count, so the series count is not the product of these values.",
       "values": "Values",
       "state": "After merging",

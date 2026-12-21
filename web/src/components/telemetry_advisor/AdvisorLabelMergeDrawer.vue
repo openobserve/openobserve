@@ -82,7 +82,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <template v-if="breakdown.length">
             <OText variant="label" as="h4">{{ t("telemetryAdvisor.merge.madeOf") }}</OText>
             <OTable
-              :data="breakdown"
+              :data="shownBreakdown"
               :columns="breakdownColumns"
               row-key="label"
               :fill-height="false"
@@ -101,6 +101,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 }}</OTag>
               </template>
             </OTable>
+            <div v-if="breakdown.length > BREAKDOWN_ROWS">
+              <OButton
+                variant="ghost"
+                size="sm"
+                data-test="telemetry-advisor-merge-breakdown-toggle"
+                @click="expanded = !expanded"
+              >
+                {{
+                  expanded
+                    ? t("telemetryAdvisor.merge.showFewerLabels")
+                    : t("telemetryAdvisor.merge.showAllLabels", { count: breakdown.length })
+                }}
+              </OButton>
+            </div>
             <OText variant="meta" as="p" data-test="telemetry-advisor-merge-not-product">
               {{ t("telemetryAdvisor.merge.notProduct") }}
             </OText>
@@ -167,9 +181,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import { useQuery } from "@tanstack/vue-query";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
+import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -184,6 +199,8 @@ import { serverMessage, type CoverageGap, type LabelMergeView } from "@/services
 import { advisorLabelMergeQuery } from "@/services/telemetry_advisor.queries";
 import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
 import { isObjectKind, mergeChange } from "./advisorFormat";
+
+const BREAKDOWN_ROWS = 10;
 
 type AffectedObject = LabelMergeView["objects"][number];
 
@@ -223,6 +240,15 @@ const breakdown = computed<BreakdownRow[]>(() => {
       Number(b.merged) - Number(a.merged) || b.values - a.values || a.label.localeCompare(b.label),
   );
 });
+
+const expanded = ref(false);
+watch(
+  () => props.labels,
+  () => (expanded.value = false),
+);
+const shownBreakdown = computed(() =>
+  expanded.value ? breakdown.value : breakdown.value.slice(0, BREAKDOWN_ROWS),
+);
 
 const seriesRows = computed(() => {
   const e = estimate.value;

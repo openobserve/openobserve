@@ -42163,6 +42163,8 @@
       "saved": "Kazanılan seri",
       "noneSaved": "Kazanılan seri yok",
       "madeOf": "Her seri, bu etiket değerlerinin tek bir kombinasyonudur",
+      "showAllLabels": "{count} etiketin tümünü göster",
+      "showFewerLabels": "Daha az etiket göster",
       "notProduct": "Yalnızca verilerde görülen kombinasyonlar sayılır; bu yüzden seri sayısı bu değerlerin çarpımı değildir.",
       "values": "Değerler",
       "state": "Birleştirmeden sonra",
