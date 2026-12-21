@@ -13,10 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::future::Future;
-
 use config::meta::search::SearchEventContext;
-use infra::errors::Result;
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::search::{QueryManager, TaskStatus};
 #[cfg(feature = "enterprise")]
@@ -165,21 +162,6 @@ impl QueryTracker {
     pub fn query_id(&self) -> &str {
         &self.query_id
     }
-}
-
-/// Resolves when the running query is cancelled; errs when it was cancelled already.
-#[cfg(feature = "enterprise")]
-pub fn abort_signal(query_tracker: &QueryTracker) -> Result<impl Future<Output = ()> + Send> {
-    let receiver = query_tracker.abort_receiver(QueryPhase::Running)?;
-    Ok(async move {
-        let _ = receiver.await;
-    })
-}
-
-/// Without enterprise a query cannot be cancelled, so the signal never fires.
-#[cfg(not(feature = "enterprise"))]
-pub fn abort_signal(_query_tracker: &QueryTracker) -> Result<impl Future<Output = ()> + Send> {
-    Ok(std::future::pending())
 }
 
 #[cfg(test)]

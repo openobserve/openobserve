@@ -36,7 +36,7 @@ use tracing::{Instrument, info_span};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use crate::{
-    QueryTracker,
+    QueryPhase, QueryTracker,
     admission::QueryGauge,
     cluster::SearchResult,
     datafusion::{
@@ -47,7 +47,6 @@ use crate::{
         request::PartitionRequest,
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    searcher::abort_signal,
     sql::Sql,
     utils::ScanStatsVisitor,
 };
@@ -88,12 +87,15 @@ pub async fn search(
     );
 
     let gauge = QueryGauge::running(&sql.org_id);
-    let Ok(abort) = abort_signal(query_tracker) else {
-        let msg = format!(
+    let Ok(abort_receiver) = query_tracker.abort_receiver(QueryPhase::Running) else {
+        log::info!(
             "[trace_id {trace_id}] super cluster leader: search canceled before execution plan"
         );
-        log::info!("{msg}");
-        return Err(Error::ErrorCode(ErrorCodes::SearchCancelQuery(msg)));
+        return Err(Error::ErrorCode(
+            infra::errors::ErrorCodes::SearchCancelQuery(format!(
+                "[trace_id {trace_id}] super cluster leader: search canceled before execution plan"
+            )),
+        ));
     };
 
     let work_group = if sql.is_complex {
@@ -129,7 +131,7 @@ pub async fn search(
             log::error!("[trace_id {trace_id}] super cluster leader: search timeout");
             Err(Error::ErrorCode(ErrorCodes::SearchTimeout("super cluster leader: search timeout".to_string())))
         },
-        _ = abort => {
+        _ = abort_receiver => {
             query_task.abort();
             log::info!("[trace_id {trace_id}] super cluster leader: search canceled");
             Err(Error::ErrorCode(ErrorCodes::SearchCancelQuery("super cluster leader: search canceled".to_string())))

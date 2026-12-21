@@ -19,8 +19,6 @@ use std::{
 };
 
 use async_recursion::async_recursion;
-#[cfg(feature = "enterprise")]
-use config::meta::search::ScanStats;
 use config::{
     cluster::LOCAL_NODE,
     get_config,
@@ -45,6 +43,8 @@ use infra::{
 use itertools::Itertools;
 use tracing::{Instrument, info_span};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
+#[cfg(feature = "enterprise")]
+use {crate::QueryPhase, config::meta::search::ScanStats};
 
 use crate::{
     QueryTracker,
@@ -58,7 +58,6 @@ use crate::{
         request::PartitionRequest,
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    searcher::abort_signal,
     sql::Sql,
     utils::ScanStatsVisitor,
 };
@@ -206,7 +205,8 @@ pub async fn search(
     #[cfg(feature = "enterprise")]
     query_tracker.add_file_stats(&scan_stats);
 
-    let Ok(abort) = abort_signal(query_tracker) else {
+    #[cfg(feature = "enterprise")]
+    let Ok(abort_receiver) = query_tracker.abort_receiver(QueryPhase::Running) else {
         log::info!(
             "[trace_id {trace_id}] flight->search: search canceled before call flight->search"
         );
@@ -255,7 +255,12 @@ pub async fn search(
             log::error!("[trace_id {trace_id}] flight->search: search timeout");
             Err(Error::ErrorCode(ErrorCodes::SearchTimeout("flight->search: search timeout".to_string())))
         },
-        _ = abort => {
+        _ = async {
+            #[cfg(feature = "enterprise")]
+            let _ = abort_receiver.await;
+            #[cfg(not(feature = "enterprise"))]
+            futures::future::pending::<()>().await;
+        } => {
             query_task.abort();
             log::info!("[trace_id {trace_id}] flight->search: search canceled");
             Err(Error::ErrorCode(ErrorCodes::SearchCancelQuery("flight->search: search canceled".to_string())))
