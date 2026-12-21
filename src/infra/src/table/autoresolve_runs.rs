@@ -1092,6 +1092,10 @@ mod tests {
     #[tokio::test]
     async fn set_state_with_only_moves_from_the_given_states() {
         for (backend, db, schema) in backends().await {
+            fn unique<T>(r: &Result<T, Error>) -> bool {
+                matches!(r, Err(Error::DbError(DbError::UniqueViolation)))
+            }
+
             let of_flow = |id: &str| NewRun {
                 autoresolve_id: Some("f1".into()),
                 ..new_run(id)
@@ -1101,9 +1105,6 @@ mod tests {
                 id: "r2".into(),
                 ..new_run("r1")
             };
-            fn unique<T>(r: &Result<T, Error>) -> bool {
-                matches!(r, Err(Error::DbError(DbError::UniqueViolation)))
-            }
             let taken = insert_with(&db, same_key).await;
             assert!(unique(&taken), "{backend}: {taken:?}");
             let second_live = insert_with(&db, of_flow("r3")).await;

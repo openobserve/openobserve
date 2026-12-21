@@ -108,13 +108,14 @@ mod tests {
 
     #[test]
     fn test_fmt_for_explain() {
-        let node = DeduplicationLogicalNode::new(empty_plan(), vec![]);
         struct Wrap<'a>(&'a DeduplicationLogicalNode);
         impl std::fmt::Display for Wrap<'_> {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 self.0.fmt_for_explain(f)
             }
         }
+
+        let node = DeduplicationLogicalNode::new(empty_plan(), vec![]);
         assert_eq!(format!("{}", Wrap(&node)), "Deduplication");
     }
 
