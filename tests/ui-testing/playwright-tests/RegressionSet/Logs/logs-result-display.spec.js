@@ -18,8 +18,10 @@ test.describe("Logs Result Display Regression", () => {
 
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
-    await navigateToBase(page);
     pm = new PageManager(page);
+    // Alpha has auto-run on, and the search it starts on stream selection races the test's own run.
+    await pm.logsPage.setAutoRunBeforeLoad(false);
+    await navigateToBase(page);
     try {
       await ingestTestData(page);
     } catch (error) {
