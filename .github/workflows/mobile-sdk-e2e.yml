@@ -661,6 +661,13 @@ jobs:
           name: blob-report-android-coexist
           path: tests/mobile-testing/blob-report-coexist
           if-no-files-found: ignore
+      - name: Upload device screenshots of failed flows
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maestro-debug-android
+          path: ~/.maestro/tests
+          if-no-files-found: ignore
 
   # -------------------------------------------------------------------------------------------
   # iOS — own OpenObserve built FROM SOURCE on the runner (no macOS release binary exists + no Docker
@@ -886,6 +893,13 @@ jobs:
         with:
           name: blob-report-ios-coexist
           path: tests/mobile-testing/blob-report-coexist
+          if-no-files-found: ignore
+      - name: Upload device screenshots of failed flows
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maestro-debug-ios
+          path: ~/.maestro/tests
           if-no-files-found: ignore
 
   # -------------------------------------------------------------------------------------------

@@ -34,6 +34,9 @@ real local target.
 
 - **Android emulator** can't see the host's `localhost`; it reaches the host at **`10.0.2.2`**. So the
   app posts to `http://10.0.2.2:5080` while the suite's API/UI checks (on the host) use `localhost:5080`.
+- **Every Android flow fails at its first "is visible" step** (16 failed, 2 passed) while `_rumdata` still gets
+  events: a system "isn't responding" pop-up can cover the app. `scripts/clear-android-popups.sh` closes it
+  before the suites. Failed runs upload the device screenshots as `maestro-debug-android` / `maestro-debug-ios`.
 - **iOS simulator** shares the host network → app and suite both use `localhost:5080`.
 - Cleartext HTTP to the local instance: Android manifests set `usesCleartextTraffic="true"`; the RN
   iOS build adds an ATS `NSAllowsLocalNetworking` key at build time (committed source stays HTTPS).

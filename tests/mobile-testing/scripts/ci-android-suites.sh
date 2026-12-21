@@ -3,6 +3,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
+bash scripts/clear-android-popups.sh
+
 status=0
 BLOB_REPORT_NAME=report-android.zip npx playwright test --project=rn-android --project=android-native || status=1
 
