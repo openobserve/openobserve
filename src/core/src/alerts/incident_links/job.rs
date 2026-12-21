@@ -251,12 +251,13 @@ async fn run_org(org: &str, now: i64) -> anyhow::Result<Summary> {
     }
     let graph = typed_edges_fetched(org, (now, CallerKind::Background), SLICE_READ.timeout_secs);
     let graph = whole(graph.await?, "graph")?;
-    let anchors = async |labels: &[IncidentLabels<'_>], proves: bool| {
-        read_anchored(org, now, labels, proves).await
+    let anchors = async |ids: Vec<String>, proves: bool| {
+        let labels = labels_of(&rows, &ids);
+        read_anchored(org, now, &labels, proves).await
     };
-    let slices = async |grid: Grid, services: &[String]| {
+    let slices = async |grid: Grid, services: Vec<String>| {
         let filter = v4::read::ReadFilter::default();
-        v4::read::fetch_edge_slices(org, &filter, services, grid, SLICE_READ).await
+        v4::read::fetch_edge_slices(org, &filter, &services, grid, SLICE_READ).await
     };
     let (pairs, desired) = desired_links(
         (org, now),
@@ -284,15 +285,17 @@ async fn run_org(org: &str, now: i64) -> anyhow::Result<Summary> {
 
 /// The link each pair the pass can judge should have, or none; the pairs it counts. A pair with an
 /// unresolved incident is left out, so its stored link stays.
-async fn desired_links<A, S>(
+async fn desired_links<A, AF, S, SF>(
     (org, now): (&str, i64),
     (pool, rows): (&mut [LinkIncident], &[IncidentSummary]),
     (cohort_ids, stored): (&[String], &[link_rows::Model]),
     (graph, (read_anchored, fetch_slices)): (Vec<TypedEdge>, (&A, &S)),
 ) -> anyhow::Result<(usize, BTreeMap<Pair, Option<PairLink>>)>
 where
-    A: AsyncFn(&[IncidentLabels<'_>], bool) -> Anchored,
-    S: AsyncFn(Grid, &[String]) -> anyhow::Result<Fetched<EdgeSlices>>,
+    A: Fn(Vec<String>, bool) -> AF,
+    AF: Future<Output = Anchored>,
+    S: Fn(Grid, Vec<String>) -> SF,
+    SF: Future<Output = anyhow::Result<Fetched<EdgeSlices>>>,
 {
     let linked = linked_to(cohort_ids, stored);
     let kinds = Kinds::of(&graph);
@@ -340,14 +343,15 @@ async fn write_published(
 
 /// Judges each pair: the graph's call edges for those whose incidents both name graph nodes,
 /// the fabric's cables for those on the fabric, and both pooled for those that are both.
-async fn judge<S>(
+async fn judge<S, SF>(
     (org, pool): (&str, &[LinkIncident]),
     pairs: &BTreeSet<Pair>,
     (latest_cohort_onset, now): (i64, i64),
     (hub_edges, fabric, fetch_slices): (Vec<GraphEdge>, &FabricFacts, &S),
 ) -> anyhow::Result<BTreeMap<Pair, Option<PairLink>>>
 where
-    S: AsyncFn(Grid, &[String]) -> anyhow::Result<Fetched<EdgeSlices>>,
+    S: Fn(Grid, Vec<String>) -> SF,
+    SF: Future<Output = anyhow::Result<Fetched<EdgeSlices>>>,
 {
     let (mut desired, live) = prescreen(pairs.clone(), pool);
     let (graph_pairs, fabric_pairs) = split_pairs(live, pool);
@@ -362,7 +366,7 @@ where
     }
     let end = now.min(latest_cohort_onset + EVIDENCE_PAD);
     let slices = match read_grid(&known, end) {
-        Some(grid) => Some(whole(fetch_slices(grid, &services).await?, "edge slice")?),
+        Some(grid) => Some(whole(fetch_slices(grid, services).await?, "edge slice")?),
         None => None,
     };
     let on_fabric: Vec<Tried<'_>> = fabric_pairs
@@ -387,13 +391,14 @@ where
 /// Sets each incident's nodes: a service the graph holds, else the dependencies its firings'
 /// addresses reached, and the devices and hosts its firings name. Returns the ones it could not
 /// resolve, whose pairs stay as they are, and what the fabric reads found.
-async fn place_pool<R>(
+async fn place_pool<R, RF>(
     (pool, rows): (&mut [LinkIncident], &[IncidentSummary]),
     (linked, kinds): (&HashSet<String>, &Kinds),
     read_anchored: &R,
 ) -> (HashSet<String>, FabricFacts)
 where
-    R: AsyncFn(&[IncidentLabels<'_>], bool) -> Anchored,
+    R: Fn(Vec<String>, bool) -> RF,
+    RF: Future<Output = Anchored>,
 {
     let targets = place_services(pool, linked, kinds);
     if targets.is_empty() {
@@ -402,16 +407,12 @@ where
             FabricFacts::default(),
         );
     }
-    let labels: Vec<IncidentLabels> = rows
+    let ids: Vec<String> = rows
         .iter()
         .filter(|r| targets.contains(&r.id))
-        .map(|r| IncidentLabels {
-            id: &r.id,
-            group_values: &r.group_values,
-            opened_at: r.first_alert_at,
-        })
+        .map(|r| r.id.clone())
         .collect();
-    let mut anchored = read_anchored(&labels, kinds.can_prove()).await;
+    let mut anchored = read_anchored(ids, kinds.can_prove()).await;
     let found = match kinds.can_prove() {
         true => resolve_nodes(&anchored.facts, kinds),
         false => HashMap::new(),
@@ -419,6 +420,18 @@ where
     let places = place_fabric(&anchored.facts);
     let unresolved = settle_targets(pool, &targets, found, places);
     (unresolved, std::mem::take(&mut anchored.facts.fabric))
+}
+
+/// The labels of the rows named by `ids`.
+fn labels_of<'a>(rows: &'a [IncidentSummary], ids: &[String]) -> Vec<IncidentLabels<'a>> {
+    rows.iter()
+        .filter(|r| ids.contains(&r.id))
+        .map(|r| IncidentLabels {
+            id: &r.id,
+            group_values: &r.group_values,
+            opened_at: r.first_alert_at,
+        })
+        .collect()
 }
 
 /// What the reads find of `labels`' incidents: their firing labels, the callers' addresses over
@@ -739,7 +752,7 @@ mod tests {
         prod.environment = Some("prod".to_string());
         let pool = [stage, prod];
         let pairs = BTreeSet::from([pair("prod", "stage")]);
-        let fetch = async |_: Grid, _: &[String]| -> anyhow::Result<Fetched<EdgeSlices>> {
+        let fetch = async |_: Grid, _: Vec<String>| -> anyhow::Result<Fetched<EdgeSlices>> {
             anyhow::bail!("no slice is read for a pair in two places")
         };
         let facts = FabricFacts::default();
@@ -793,7 +806,7 @@ mod tests {
         ];
         let kinds = Kinds::of(&[typed("checkout", "billing")]);
         let proves = Mutex::new(Vec::new());
-        let read = async |_: &[IncidentLabels<'_>], graph_proves: bool| {
+        let read = async |_: Vec<String>, graph_proves: bool| {
             proves.lock().unwrap().push(graph_proves);
             Anchored::default()
         };
@@ -1021,13 +1034,13 @@ mod tests {
         let found = found.await;
         let anchors = Mutex::new(Some(found));
         let proves = Mutex::new(Vec::new());
-        let read = async |_: &[IncidentLabels<'_>], graph_proves: bool| {
+        let read = async |_: Vec<String>, graph_proves: bool| {
             proves.lock().unwrap().push(graph_proves);
             anchors.lock().unwrap().take().unwrap()
         };
         let asked = Asked::default();
-        let fetch = async |grid: Grid, services: &[String]| {
-            asked.lock().unwrap().push(services.to_vec());
+        let fetch = async |grid: Grid, services: Vec<String>| {
+            asked.lock().unwrap().push(services);
             Ok(slices_of(grid, &[]))
         };
         let (pairs, desired) = desired_links(
@@ -1082,11 +1095,10 @@ mod tests {
             true,
         );
         let anchors = Mutex::new(Some(found.await));
-        let read =
-            async |_: &[IncidentLabels<'_>], _: bool| anchors.lock().unwrap().take().unwrap();
+        let read = async |_: Vec<String>, _: bool| anchors.lock().unwrap().take().unwrap();
         let asked = Asked::default();
-        let fetch = async |grid: Grid, services: &[String]| {
-            asked.lock().unwrap().push(services.to_vec());
+        let fetch = async |grid: Grid, services: Vec<String>| {
+            asked.lock().unwrap().push(services);
             Ok(slices_of(grid, &[("a", "b"), ("checkout", "payments")]))
         };
         let graph = vec![typed("a", "b"), typed("checkout", "payments")];
@@ -1119,9 +1131,8 @@ mod tests {
         let mut pool: Vec<LinkIncident> = rows.iter().map(LinkIncident::new).collect();
         let stored = vec![link_row("p-inc", "s-inc", "b_to_a", "[]")];
         let anchors = Mutex::new(Some(found));
-        let read =
-            async |_: &[IncidentLabels<'_>], _: bool| anchors.lock().unwrap().take().unwrap();
-        let fetch = async |_: Grid, _: &[String]| -> anyhow::Result<Fetched<EdgeSlices>> {
+        let read = async |_: Vec<String>, _: bool| anchors.lock().unwrap().take().unwrap();
+        let fetch = async |_: Grid, _: Vec<String>| -> anyhow::Result<Fetched<EdgeSlices>> {
             anyhow::bail!("no slice is read for a fabric pair")
         };
         let (pairs, desired) = desired_links(
