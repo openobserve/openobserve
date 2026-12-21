@@ -100,13 +100,20 @@ async function waitForSearch(request, sql, { expected, message, pick = (result) 
 }
 
 /** Gate a one-shot page load on freshly ingested rows: wait until `stream` (optionally one trace) returns `expected` rows. */
-async function waitForStreamRows(request, stream, expected, { traceId, message, ...searchOpts } = {}) {
-  const where = traceId ? ` WHERE trace_id = '${traceId}'` : '';
+async function waitForStreamRows(request, stream, expected, { traceId, traceIdField = 'trace_id', message, ...searchOpts } = {}) {
+  const where = traceId ? ` WHERE ${traceIdField} = '${traceId}'` : '';
   return await waitForSearch(request, `SELECT * FROM "${stream}"${where}`, {
     expected,
     message: message || `Precondition: ${expected} ingested rows must be searchable in ${stream}`,
     ...searchOpts,
   });
+}
+
+/** The org's trace-id field name, which trace-to-logs links filter on; the server default when unset. */
+async function orgTraceIdField(request, { org = orgId() } = {}) {
+  const response = await request.get(`${apiBaseUrl()}/api/${org}/settings`, { headers: getAuthHeaders() });
+  expect(response.status(), 'Precondition: org settings must be readable').toBe(200);
+  return (await response.json()).data?.trace_id_field_name || 'trace_id';
 }
 
 /** Field names in a stream's schema, or [] when the schema cannot be read. */
@@ -181,6 +188,7 @@ module.exports = {
   searchStream,
   waitForSearch,
   waitForStreamRows,
+  orgTraceIdField,
   streamFieldNames,
   deleteStream,
   createEmptyStream,

@@ -139,6 +139,7 @@ export class RumProductAnalyticsPage {
         this.funnelEntryStart0 = page.locator('[data-test="rum-analytics-funnel-entry-start-0"]');
         this.funnelEntriesFailed = page.locator('[data-test="rum-analytics-funnel-entries-failed"]');
         this.funnelSavedName = page.locator('[data-test="rum-analytics-funnel-saved-name"]');
+        this.funnelSavedMissing = page.locator('[data-test="rum-analytics-funnel-saved-missing"]');
         this.funnelSaveBtn = page.locator('[data-test="rum-analytics-funnel-save-btn"]');
         this.funnelSaveBtnHolder = page.locator('span:has(> [data-test="rum-analytics-funnel-save-btn"])');
         this.tooltipBubble = page.locator('[data-test="o-tooltip-content"]');
@@ -572,13 +573,13 @@ export class RumProductAnalyticsPage {
     }
 
     async expectTopRankedRow(table, key, sessions) {
-        await expect(this.rankedRow(table, 0, 'key')).toHaveText(key, { timeout: 30000 });
-        await expect(this.rankedRow(table, 0, 'sessions')).toHaveText(String(sessions), { timeout: 30000 });
+        await expect(this.rankedRow(table, 0, 'key')).toHaveText(key, { timeout: PA_LOAD_TIMEOUT });
+        await expect(this.rankedRow(table, 0, 'sessions')).toHaveText(String(sessions), { timeout: PA_LOAD_TIMEOUT });
     }
 
     async expectRankedSessions(table, key, sessions) {
         const i = await this.rowIndexOf(table, key);
-        await expect(this.rankedRow(table, i, 'sessions')).toHaveText(String(sessions), { timeout: 30000 });
+        await expect(this.rankedRow(table, i, 'sessions')).toHaveText(String(sessions), { timeout: PA_LOAD_TIMEOUT });
     }
 
     trendSeries(i) {

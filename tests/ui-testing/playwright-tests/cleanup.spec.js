@@ -542,6 +542,13 @@ test.describe("Pre-Test Cleanup", () => {
     // Fleet management leftovers (Fleet/*.spec.js); enterprise-only, quiet on OSS.
     await pm.apiCleanup.cleanupFleetArtifacts(['fl_auto_'], ['fl-auto-']);
 
+    // A settings-form-validation run killed before its restore leaves *_fv_ trace/span id fields that break every trace-to-logs query in the org.
+    try {
+      await pm.settingsFormValidation.restoreOrgIdFields(await pm.settingsFormValidation.readOrgIdFieldsToRestore());
+    } catch (e) {
+      testLogger.warn(`Resetting org trace/span id fields failed: ${e.message}`);
+    }
+
     testLogger.info('Pre-test cleanup completed successfully');
   });
 

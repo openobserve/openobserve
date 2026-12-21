@@ -3,6 +3,7 @@ const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
 const { getHeaders, getIngestionUrl, waitForStreamData } = require('../../utils/data-ingestion.js');
 const { getOrgIdentifier } = require('../../utils/cloud-auth.js');
+const { ingestWithRetry } = require('../../utils/ingest-retry.js');
 
 const REPORTED_ID = '646586703926004764';
 const LARGE_IDS = {
@@ -32,10 +33,11 @@ test.describe("Logs int64 precision (#14376)", () => {
     pm = new PageManager(page);
 
     stream = 'e2e_14376_' + Math.random().toString(36).slice(2, 7);
-    const ingest = await page.request.post(getIngestionUrl(getOrgIdentifier() || 'default', stream), {
+    // A resend after a stored write would show 10 rows, which the 5-row check below catches.
+    const ingest = await ingestWithRetry(() => page.request.post(getIngestionUrl(getOrgIdentifier() || 'default', stream), {
       headers: getHeaders(),
       data: PAYLOAD,
-    });
+    }), { label: `ingest ${stream}`, resendDropped: true });
     expect(ingest.status(), 'Precondition: int64 records must ingest').toBe(200);
     await waitForStreamData(page, stream, 5);
 

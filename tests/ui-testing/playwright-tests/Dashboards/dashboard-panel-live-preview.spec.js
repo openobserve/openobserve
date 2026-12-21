@@ -195,6 +195,7 @@ test.describe('Dashboard panel editor live preview', { tag: ['@dashboards', '@pa
 
   test('Auto Run off: the time picker has no Apply of its own and a new range waits for the panel Apply', { tag: ['@P2'] }, async ({ page }) => {
     await lp.openNewPanelOn(STREAM, { autoRun: 'false' });
+    await lp.expectBuilderQueryOn(STREAM);
     await lp.clickApply();
     await lp.waitForRuns(STREAM, 1);
     await lp.expectApplyIdle();

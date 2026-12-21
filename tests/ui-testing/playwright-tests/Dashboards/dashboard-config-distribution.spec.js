@@ -19,6 +19,8 @@ const { deleteDashboardsTitled } = require("../utils/dashboard-seed-api.js");
 // Feature: distribution panel type (PR #15920) — a histogram of raw values with
 // bucket count, bucket size and bucket offset options.
 
+// The stream configPanelHelpers' buildPanel selects.
+const PANEL_STREAM = "e2e_automate";
 // Numeric column of the e2e_automate fixture (HTTP status codes), so the histogram has real values to bucket.
 const NUMERIC_FIELD = "code";
 const BREAKDOWN_FIELD = "kubernetes_namespace_name";
@@ -50,6 +52,8 @@ test.describe("ConfigPanel — Distribution Settings", () => {
   test.beforeEach(async ({ page }) => {
     await navigateToBase(page);
     await ingestion(page);
+    // A new panel otherwise opens on the org's freshest stream, which other workers keep changing in a shared org.
+    await new PageManager(page).dashboardLivePreview.rememberPanelStream(PANEL_STREAM);
   });
 
   test(

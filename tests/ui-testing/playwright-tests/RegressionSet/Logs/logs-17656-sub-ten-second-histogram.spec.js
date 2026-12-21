@@ -2,7 +2,9 @@
 const { test, expect, navigateToBase } = require("../../utils/enhanced-baseFixtures.js");
 const testLogger = require("../../utils/test-logger.js");
 const { LogsHistogramPage } = require("../../../pages/logsPages/logsHistogramPage.js");
-const { ingestRows, waitForSearchable, deleteStreamOrFail } = require("../../utils/auto-run-helpers.js");
+const { waitForSearchable, deleteStreamOrFail } = require("../../utils/auto-run-helpers.js");
+const { getHeaders, getIngestionUrl } = require("../../utils/data-ingestion.js");
+const { ingestWithRetry } = require("../../utils/ingest-retry.js");
 const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
 const { uniqueSuffix } = require("../../utils/unique-suffix.js");
 
@@ -20,7 +22,12 @@ test.describe("Logs histogram under ten seconds (#17656)", () => {
 
   test.beforeAll(async ({ request }) => {
     const rows = [EARLY + 2000, EARLY + 6000, HOUR_END + 52000, HOUR_END + 57000].map((ms, i) => ({ _timestamp: ms * 1000, seq: i }));
-    await ingestRows(request, ORG, STREAM, rows);
+    // A duplicated row only deepens a bar that is already non-zero, so a resend cannot change what these tests assert.
+    const ingest = await ingestWithRetry(() => request.post(getIngestionUrl(ORG, STREAM), { headers: getHeaders(), data: rows }), {
+      label: `ingest ${STREAM}`,
+      resendDropped: true,
+    });
+    expect(ingest.status(), "Precondition: the rows must ingest").toBe(200);
     await waitForSearchable(request, ORG, STREAM, 2);
   });
 

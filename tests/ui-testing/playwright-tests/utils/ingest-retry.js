@@ -8,9 +8,11 @@ const INGEST_OUTAGE_BUDGET_MS = 3 * 60 * 1000;
 // Only answers that prove nothing was stored: a 502/504 or a dropped connection may follow a write, and a resend would double the rows.
 const RETRY_STATUSES = new Set([429, 503]);
 const NOT_SENT_ERROR = /ECONNREFUSED|EAI_AGAIN/;
+// A proxy closing an idle keep-alive socket fails the next call this way; opt-in, as a write may have landed before the drop.
+const DROPPED_ERROR = /socket hang up|ECONNRESET|ETIMEDOUT/;
 
-/** Re-sends an ingest request on 429/503 or a refused connection and returns the last response unread; a finite `deadline` (epoch ms) shares one budget across calls and keeps retrying at the last backoff until it passes. */
-async function ingestWithRetry(send, { label = 'ingest', deadline = Infinity } = {}) {
+/** Re-sends an ingest request on 429/503, a refused connection or, with `resendDropped`, a dropped socket, and returns the last response unread; a finite `deadline` (epoch ms) shares one budget across calls and keeps retrying at the last backoff until it passes. */
+async function ingestWithRetry(send, { label = 'ingest', deadline = Infinity, resendDropped = false } = {}) {
   for (let attempt = 1; ; attempt++) {
     const waitMs = BACKOFF_MS[attempt - 1] ?? (Number.isFinite(deadline) ? BACKOFF_MS.at(-1) : undefined);
     const canRetry = () => waitMs !== undefined && Date.now() + waitMs <= deadline;
@@ -21,7 +23,9 @@ async function ingestWithRetry(send, { label = 'ingest', deadline = Infinity } =
       const message = String(error && error.message ? error.message : error);
       // Node's fetch reports only "fetch failed" and keeps the socket error code on `cause`.
       const cause = String(error?.cause?.code ?? error?.cause?.message ?? '');
-      if (!canRetry() || !NOT_SENT_ERROR.test(`${message} ${cause}`)) throw error;
+      const text = `${message} ${cause}`;
+      const retryable = NOT_SENT_ERROR.test(text) || (resendDropped && DROPPED_ERROR.test(text));
+      if (!canRetry() || !retryable) throw error;
       testLogger.warn('Ingest request failed, retrying', { label, attempt, waitMs, error: message.slice(0, 200) });
       await new Promise((resolve) => setTimeout(resolve, waitMs));
       continue;

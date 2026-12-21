@@ -20,6 +20,7 @@ const {
 } = require("../utils/enhanced-baseFixtures.js");
 const { trackSearches, ingestRows } = require("../utils/auto-run-helpers.js");
 const { getAuthHeaders, getOrgIdentifier } = require("../utils/cloud-auth.js");
+const { ingestWithRetry } = require("../utils/ingest-retry.js");
 const PageManager = require("../../pages/page-manager.js");
 
 const ORG = getOrgIdentifier() || "default";
@@ -57,21 +58,23 @@ function fromOf(request) {
 
 async function apiTotal(request) {
   const now = Date.now() * 1000;
-  const response = await request.post(
-    `${process.env.ZO_BASE_URL}/api/${ORG}/_search?type=logs`,
-    {
-      headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
-      data: {
-        query: {
-          sql: `SELECT * FROM "${STREAM}"`,
-          start_time: now - 3600e6,
-          end_time: now,
-          from: 0,
-          size: 0,
-          track_total_hits: true,
+  // A count search is read-only, so resending it after a dropped socket is safe.
+  const response = await ingestWithRetry(
+    () =>
+      request.post(`${process.env.ZO_BASE_URL}/api/${ORG}/_search?type=logs`, {
+        headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
+        data: {
+          query: {
+            sql: `SELECT * FROM "${STREAM}"`,
+            start_time: now - 3600e6,
+            end_time: now,
+            from: 0,
+            size: 0,
+            track_total_hits: true,
+          },
         },
-      },
-    },
+      }),
+    { label: `count ${STREAM}`, resendDropped: true },
   );
   expect(response.ok(), await response.text()).toBe(true);
   return Number((await response.json()).hits?.[0]?.zo_sql_num ?? 0);

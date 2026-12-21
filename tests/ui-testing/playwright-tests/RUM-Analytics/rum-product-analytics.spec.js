@@ -289,13 +289,11 @@ test.describe('RUM Product Analytics', () => {
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
     await pa.goto('overview', { app: facts.appId, ...FACTS_RANGE });
-    await expect(pa.rankedRow('pages', 0, 'key')).toBeVisible({ timeout: 30000 });
-    await page.locator('[data-test="rum-analytics-overview-pages-view-entry"]').click();
-    await expect(pa.rankedRow('pages', 0, 'key')).toHaveText('/web/a', { timeout: 30000 });
-    await expect(pa.rankedRow('pages', 0, 'sessions')).toHaveText('6');
-    await page.locator('[data-test="rum-analytics-overview-pages-view-exit"]').click();
-    await expect(pa.rankedRow('pages', 0, 'key')).toHaveText('/web/c', { timeout: 30000 });
-    await expect(pa.rankedRow('pages', 0, 'sessions')).toHaveText('4');
+    await expect(pa.rankedRow('pages', 0, 'key')).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
+    await pa.showPagesView('entry');
+    await pa.expectTopRankedRow('pages', '/web/a', 6);
+    await pa.showPagesView('exit');
+    await pa.expectTopRankedRow('pages', '/web/c', 4);
   });
 
   test('Trends chart shows sessions and one series per trended key (AC-48)', {
@@ -304,8 +302,8 @@ test.describe('RUM Product Analytics', () => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
     await pa.goto('overview', { app: facts.appId, ...FACTS_RANGE });
     await expect(pa.trends).toBeVisible({ timeout: 30000 });
-    await expect(pa.trends.locator('canvas').first()).toBeVisible({ timeout: 30000 });
-    await expect(pa.rankedRow('pages', 0, 'trend-btn')).toHaveAttribute('aria-pressed', 'false');
+    await expect(pa.trends.locator('canvas').first()).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
+    await expect(pa.rankedRow('pages', 0, 'trend-btn')).toHaveAttribute('aria-pressed', 'false', { timeout: PA_LOAD_TIMEOUT });
     await pa.rowAction('pages', 0, 'trend-btn');
     await expect(pa.rankedRow('pages', 0, 'trend-btn')).toHaveAttribute('aria-pressed', 'true');
     await expect(pa.trends).toBeInViewport();
@@ -488,7 +486,7 @@ test.describe('RUM Product Analytics', () => {
     tag: PA_TAGS('@P1'),
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
-    await pa.goto('retention', { app: viewsOnlyApp, period: '7d' });
+    await pa.goto('retention', { app: viewsOnlyApp, ...recentRange() });
     await expect(pa.retentionUnlock).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
     await expect(page.locator('[data-test="rum-analytics-retention-unlock-snippet"]')).toContainText('setUser');
     await expect(page.locator('[data-test="rum-analytics-retention-unlock-docs-link"]')).toBeVisible();
@@ -500,7 +498,7 @@ test.describe('RUM Product Analytics', () => {
     tag: PA_TAGS('@P1'),
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
-    await pa.goto('retention', { app: placeholderApp.appId, period: '7d' });
+    await pa.goto('retention', { app: placeholderApp.appId, ...recentRange() });
     await expect(pa.retentionUnlock).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
     await expect(pa.retentionUnlock).toContainText(/placeholder or a constant setUser call/);
     await expect(pa.retentionUnlock).toContainText('usr_email');
@@ -683,7 +681,8 @@ test.describe('RUM Product Analytics', () => {
       await reader.goto('funnels', { app: facts.appId, ...FUNNEL_RANGE, sf });
       // A list link naming a funnel forwards to the builder.
       await expect(fresh).toHaveURL(/\/product-analytics\/funnels\/build/, { timeout: 30000 });
-      await expect(fresh.locator('[data-test="rum-analytics-funnel-saved-name"]')).toHaveText(name, { timeout: 30000 });
+      // The link resolves only after the shell's scope searches answer, which take PA_LOAD_TIMEOUT on Cloud.
+      await expect(reader.funnelSavedName).toHaveText(name, { timeout: PA_LOAD_TIMEOUT });
       await reader.expectFunnelCounts([6, 3]);
 
       await pa.pickBreakdown('browser');
@@ -726,7 +725,7 @@ test.describe('RUM Product Analytics', () => {
 
       // The deleted funnel's link falls back to the steps it carried, and says so.
       await fresh.goto(sfLink);
-      await expect(fresh.locator('[data-test="rum-analytics-funnel-saved-missing"]')).toBeVisible({ timeout: 30000 });
+      await expect(reader.funnelSavedMissing).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
       await reader.expectFunnelCounts([6, 3]);
       await expect.poll(() => reader.query().get('sf')).toBeNull();
     } finally {
