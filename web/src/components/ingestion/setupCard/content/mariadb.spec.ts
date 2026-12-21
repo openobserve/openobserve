@@ -177,7 +177,7 @@ describe("the config runs MariaDB's own receivers, never MySQL's", () => {
       expect(c).not.toContain("'mysql_lock_waits'");
       expect(c).toContain('set(attributes["db.system.name"], "mariadb")');
       expect(c).toContain(
-        "receivers: [mysql, sqlquery/mysql_limits]\n      processors: [memory_limiter, resource/mariadb_engine, batch]",
+        "receivers: [mysql, sqlquery/mysql_limits]\n      processors: [memory_limiter, resource/mariadb_engine]",
       );
       expect(c).toContain(
         "      - key: db.system.name\n        value: mariadb\n        action: upsert",
