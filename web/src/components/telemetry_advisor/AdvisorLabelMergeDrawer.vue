@@ -66,14 +66,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <div class="flex items-baseline gap-4">
               <OText variant="body-strong" as="span" class="min-w-0 flex-1">{{ savedLabel }}</OText>
               <template v-if="saved">
+                <span class="text-status-success-text shrink-0 text-sm font-medium tabular-nums">
+                  {{ saved.change }}
+                </span>
                 <span
                   class="text-text-heading shrink-0 text-sm font-semibold tabular-nums"
                   data-test="telemetry-advisor-merge-series-saved"
                 >
                   {{ saved.value }}
-                </span>
-                <span class="text-status-success-text shrink-0 text-sm font-medium tabular-nums">
-                  {{ saved.change }}
                 </span>
               </template>
             </div>
