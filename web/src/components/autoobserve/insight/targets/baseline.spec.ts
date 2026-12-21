@@ -169,16 +169,34 @@ describe("hasFieldValues: an errors row's field must hold a value before its wee
     ["only ever empty", [values(null), values(null, "")], false, [QUICK, VALUES_LOOKBACK_US]],
     ["set earlier in the day", [values(null), values("warn")], true, [QUICK, VALUES_LOOKBACK_US]],
     ["unreadable", ["fail", "fail"], null, [QUICK, VALUES_LOOKBACK_US]],
+    ["cut short before any value", ["cut", "cut"], null, [QUICK, VALUES_LOOKBACK_US]],
+    ["shortened by the server", ["short", "short"], null, [QUICK, VALUES_LOOKBACK_US]],
+    ["marked partial on its metadata", ["meta", "meta"], null, [QUICK, VALUES_LOOKBACK_US]],
   ])("%s", async (_case, reads, expected, windows) => {
     let read = 0;
     api.fetch.mockImplementation((_req: unknown, handlers: any) => {
       const results = reads[read++];
       if (results === "fail") return handlers.error();
-      handlers.data(null, { type: "search_response_hits", content: { results } });
-      handlers.complete();
+      const cut = results === "cut";
+      const short = results === "short";
+      if (results === "meta") {
+        handlers.data(null, {
+          type: "search_response_metadata",
+          content: { results: { is_partial: true } },
+        });
+      }
+      handlers.data(null, {
+        type: "search_response_hits",
+        content: {
+          results: typeof results === "string" ? { ...values(null), is_partial: short } : results,
+        },
+      });
+      handlers.complete(null, { type: "end", traceId: "t", partial: cut });
     });
     expect(await hasFieldValues("demo-org", PROBE)).toBe(expected);
     const reqs = api.fetch.mock.calls.map((call) => call[0] as any);
+    await hasFieldValues("demo-org", PROBE);
+    expect(api.fetch.mock.calls.length > reqs.length).toBe(expected === null);
     expect(reqs.map((r) => r.queryReq.end_time - r.queryReq.start_time)).toEqual(windows);
     for (const r of reqs) {
       expect(r.type).toBe("values");

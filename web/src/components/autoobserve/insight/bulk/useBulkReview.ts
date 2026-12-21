@@ -68,7 +68,6 @@ export type RowBlock =
   | { code: "measuring" }
   | { code: "schemaFailed" }
   | { code: "noBaseline"; kind: "errors" | "latency" }
-  | { code: "noValues"; field: string }
   | { code: "noField"; part: "service" | "cluster" | "namespace"; value: string }
   | { code: "exists"; alert: ExistingAlert }
   | { code: "existsFailed" }
@@ -83,8 +82,8 @@ export type ScopeMatches = Record<string, ScopeMatch | null>;
 /** Stream fields by `type/name`; null when they could not be read. */
 export type StreamSchemas = Record<string, string[] | null>;
 
-/** Each errors or latency row's usual level measured over 7 days by row key; null when the week showed none, "timedOut" when the read was given up, "noValues" when its error field held no value to count. */
-export type RowBaselines = Record<string, number | null | "timedOut" | "noValues">;
+/** Each errors or latency row's 7-day usual level by key; null: the week showed none, "timedOut": read given up, "quietDay": none in a day, week unread. */
+export type RowBaselines = Record<string, number | null | "timedOut" | "quietDay">;
 
 /** Each stream's field data types by `type/name`, read with its fields. */
 export type StreamTypes = Record<string, Record<string, string>>;
@@ -152,6 +151,8 @@ export interface ReviewRow {
   threshold: number | null;
   /** The 7-day read ran past MEASURE_TIMEOUT_MS, so the usual level is unknown rather than none. */
   timedOut: boolean;
+  /** The error field held no value in the last day, so the week was not read and the usual level is unknown. */
+  quietDay: boolean;
 }
 
 export interface ReviewGroup {
@@ -316,8 +317,9 @@ const levelOf = (
   if (usual) return { usual, threshold: measuredThreshold(kind, usual), measured: true };
   const measured = row.key in ctx.baselines;
   const typed = ctx.thresholds[row.key];
-  // The any-error default needs a week that showed none; an unfinished read may yet have found errors.
-  const none = measured && ctx.baselines[row.key] !== "timedOut";
+  // The any-error default needs a week that showed none; an unfinished or skipped read may yet have found errors.
+  const seen = ctx.baselines[row.key];
+  const none = measured && seen !== "timedOut" && seen !== "quietDay";
   return {
     usual: null,
     threshold: none ? draftThreshold(kind, null, typed) : usableThreshold(kind, typed),
@@ -359,10 +361,6 @@ const checkedPrefill = (kind: BulkKind, row: BulkRow, ctx: RowContext): Checked 
       : row.inputs?.errorField;
   if (kind === "errors" && !errorField && scope.stream.type !== "traces") {
     return { prefill: null, block: null, ...none };
-  }
-  // An errors alert on a field the service never sets could never fire.
-  if (kind === "errors" && errorField && ctx.baselines[row.key] === "noValues") {
-    return { prefill: null, block: { code: "noValues", field: errorField.name }, ...none };
   }
   // Without a threshold the alert would return its one row on every run and never fire.
   if (level && levels.threshold === null) {
@@ -518,6 +516,7 @@ export const reviewRowsOf = (
       usual,
       threshold,
       timedOut: ctx.baselines?.[row.key] === "timedOut",
+      quietDay: ctx.baselines?.[row.key] === "quietDay",
     };
   });
 
@@ -857,7 +856,7 @@ const measureRows = async (org: string, load: number, signal: AbortSignal): Prom
   }
 };
 
-/** One row's usual level, or "noValues" when its error field holds none to count; a failed check measures anyway. */
+/** One row's usual level; an error field unset all day skips the week scan as a quiet day, a failed check measures anyway. */
 const measureRow = async (
   org: string,
   kind: BulkKind,
@@ -870,7 +869,7 @@ const measureRow = async (
     const found = await within(VALUES_TIMEOUT_MS, signal, (s) =>
       hasFieldValues(org, probe, s),
     ).catch(() => null);
-    if (found === false) return "noValues";
+    if (found === false) return "quietDay";
   }
   const query = baselineRequestOf(kind, row, ctx);
   if (!query || signal.aborted) return null;

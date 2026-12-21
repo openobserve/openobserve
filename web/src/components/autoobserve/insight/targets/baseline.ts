@@ -13,9 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import useHttpStreaming from "@/composables/useStreamingSearch";
+import useHttpStreaming, { type StreamEnd } from "@/composables/useStreamingSearch";
 import { buildFieldValuesRequest } from "@/components/common/fieldPanel/fieldValuesRequest";
 import { b64EncodeUnicode, generateTraceContext } from "@/utils/zincutils";
+import { searchFailed } from "@/utils/searchComplete";
 
 /** The window a usual level is measured over. */
 export const BASELINE_LOOKBACK_US = 7 * 24 * 3_600_000_000;
@@ -194,10 +195,15 @@ const readValues = (
       where: probe.where,
     });
     let found = false;
+    let cut = false;
     void fetchQueryDataWithHttpStream(
       { queryReq, type: "values", traceId, org_id: org, meta: queryReq },
       {
         data: (_payload: unknown, res: any) => {
+          // The server can mark a read partial on its metadata event as well as on its hits.
+          if (res?.type === "search_response_metadata" || res?.type === "search_response_hits") {
+            cut ||= searchFailed(res.content?.results);
+          }
           if (res?.type !== "search_response_hits") return;
           const hits: any[] = res.content?.results?.hits ?? [];
           found ||= hits.some((hit) =>
@@ -205,7 +211,9 @@ const readValues = (
           );
         },
         error: () => resolve(null),
-        complete: () => resolve(found),
+        // A read cut short by the server or the wire may have dropped the value, so only a whole one says none.
+        complete: (_payload: unknown, end?: StreamEnd) =>
+          resolve(found || (end?.partial !== true && !cut) ? found : null),
       },
     );
   });

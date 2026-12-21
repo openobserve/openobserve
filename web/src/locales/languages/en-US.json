@@ -36282,7 +36282,6 @@
         "exists": "Already added as {name} in folder {folder}.",
         "existsFailed": "Couldn't read your alerts, so AutoObserve can't tell whether this one was already added. Reopen the review to try again.",
         "noMatch": "No row in {stream} names {service} in 7 days, so an alert for it could never fire.",
-        "noValues": "No row sets {field} in the last day, so it can't fire.",
         "noField": {
           "service": "Stream {stream} has no service field, so this alert can't be limited to {value}.",
           "cluster": "Stream {stream} has no cluster field, so this alert can't be limited to cluster {value}.",
@@ -36717,8 +36716,10 @@
       "latencyReason": "AutoObserve found no usual latency for {service} over the last 7 days. Set a threshold to add this alert.",
       "measuring": "Measuring the usual level over 7 days…",
       "noUsual": "None in 7 days",
+      "noUsualDay": "None in 1 day",
       "notMeasured": "Not measured",
       "timedOut": "Measuring took too long. Set a threshold.",
+      "quietDay": "No errors in the last day. Set a threshold.",
       "placeholder": "Set a threshold",
       "placeholderShort": "Set value",
       "required": "Set a threshold",

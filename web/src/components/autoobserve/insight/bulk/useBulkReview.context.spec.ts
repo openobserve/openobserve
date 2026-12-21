@@ -290,10 +290,10 @@ describe("useBulkReview — a threshold is measured over 7 days, else asked for 
   it.each([
     ["has values: the week is measured", async () => true, 1, null, true],
     [
-      "has none: no scan, unticked with why",
+      "has none: no scan, unticked until a threshold is set",
       async () => false,
       0,
-      { code: "noValues", field: "level" },
+      { code: "noBaseline", kind: "errors" },
       false,
     ],
     [
@@ -324,6 +324,9 @@ describe("useBulkReview — a threshold is measured over 7 days, else asked for 
       expect(measureBaseline).toHaveBeenCalledTimes(scans);
       expect(rowOf("a").block).toEqual(block);
       expect(review.state.ticked.has("a")).toBe(ticked);
+      expect(rowOf("a").quietDay).toBe(!scans);
+      setRowThreshold("a", 40);
+      expect(review.state.ticked.has("a")).toBe(true);
     },
   );
 });

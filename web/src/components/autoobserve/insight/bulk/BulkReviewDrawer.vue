@@ -312,9 +312,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-else-if="asksThreshold(row)"
             class="text-text-secondary"
             :data-test="`bulk-review-no-usual-${row.key}`"
-            >{{
-              row.timedOut ? t("insight.threshold.notMeasured") : t("insight.threshold.noUsual")
-            }}</span
+            >{{ noUsualOf(row) }}</span
           >
           <span v-else class="text-text-body tabular-nums">{{
             usuallyOf(t, locale, row, kind)
@@ -593,7 +591,12 @@ const measuring = (row: ReviewRow) => row.block?.code === "measuring";
 const waits = (row: ReviewRow) => measuring(row) || row.block?.code === "checking";
 
 const waitNote = (row: ReviewRow) =>
-  waits(row) || (row.timedOut && row.block?.code === "noBaseline");
+  waits(row) || ((row.timedOut || row.quietDay) && row.block?.code === "noBaseline");
+
+const noUsualOf = (row: ReviewRow) => {
+  if (row.timedOut) return t("insight.threshold.notMeasured");
+  return row.quietDay ? t("insight.threshold.noUsualDay") : t("insight.threshold.noUsual");
+};
 
 // A no-data row's Usually is the service's traffic, known before any wait ends.
 const measuresLevel = (row: ReviewRow) =>

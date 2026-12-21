@@ -138,9 +138,9 @@ export const blockLine = (t: TranslateFn, row: ReviewRow, all: ReviewRow[] = [ro
     return t("insight.bulk.block.schemaFailed", { stream: row.stream.name });
   }
   if (block.code === "noMatch") return noMatchLine(t, row.stream.name, serviceLabel(t, row, all));
-  if (block.code === "noValues") return t("insight.bulk.block.noValues", { field: block.field });
   if (block.code === "noBaseline") {
     if (row.timedOut) return t("insight.threshold.timedOut");
+    if (row.quietDay) return t("insight.threshold.quietDay");
     return t(`insight.threshold.${block.kind}Reason`, { service: serviceLabel(t, row, all) });
   }
   return t(`insight.bulk.block.noField.${block.part}`, {
