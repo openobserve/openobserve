@@ -130,6 +130,9 @@ test.describe("Pre-Test Cleanup", () => {
       ['test_folder_a_', 'test_folder_b_', 'test_special_chars_', 'test_folder_sched_', 'bulk_test_folder_', 'cancel_folder_']
     ).catch(e => testLogger.warn(`Report folder cleanup incomplete: ${e.message}`));
 
+    // Public links outlive a deleted dashboard and count toward the org's link limit, so they go first.
+    await pm.apiCleanup.cleanupPublicLinks([/^e2e_pl_/]); // dashboard-public-links.spec.js
+
     // Clean up all dashboards owned by automation user
     // This includes: Joins_Test_* (dashboard joins parallel tests), and other test dashboards
     await pm.apiCleanup.cleanupDashboards();
@@ -355,6 +358,7 @@ test.describe("Pre-Test Cleanup", () => {
     await pm.apiCleanup.cleanupStreams(
       [
         /^e2e_slo_14269_/,             // slo-error-messages.spec.js (#14269) seeded stream
+        /^e2e_public_links$/,          // dashboard-public-links.spec.js seed stream (re-seeded each run)
         /^cloud_api_smoke$/,           // Cloud/cloudApiSmoke.spec.js seed stream (re-seeded each run)
         /^e2e_13354_/,                 // logs-field-value-rendering.spec.js (#13354)
         /^e2e_13896_/,                 // logs-result-display.spec.js (#13896)
