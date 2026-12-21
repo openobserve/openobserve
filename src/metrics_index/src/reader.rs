@@ -72,6 +72,27 @@ pub(super) async fn load_metrics_index_file(
     index_size: i64,
     labels: IndexLabels,
 ) -> Result<MetricsIndexData> {
+    let index = cached_index(
+        account,
+        data_path,
+        path,
+        parent,
+        index_size,
+        &labels.requested,
+    )
+    .await?;
+    tokio::task::spawn_blocking(move || metrics_block_index_data(&index, &labels.flat)).await?
+}
+
+/// The sidecar of `data_path` with `labels` decoded, kept in the shared index cache.
+pub async fn cached_index(
+    account: &str,
+    data_path: &str,
+    path: &str,
+    parent: crate::block::ParentMetadata,
+    index_size: i64,
+    labels: &[String],
+) -> Result<crate::block::Index> {
     let key = CacheKey {
         account: account.to_owned(),
         parent: ParentIdentity {
@@ -86,20 +107,17 @@ pub(super) async fn load_metrics_index_file(
         cache.trim(limit);
         cache.lookup(&key)
     };
-    let (cached, complete) = lookup.classify(&labels.requested)?;
+    let (cached, complete) = lookup.classify(labels)?;
     let entry = if complete {
         cached.unwrap()
     } else {
-        let loaded =
-            fetch_parsed_index(account, path, parent, index_size, &labels.requested, cached)
-                .await?;
+        let loaded = fetch_parsed_index(account, path, parent, index_size, labels, cached).await?;
         INDEX_CACHE
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(key, loaded, limit)?
     };
-    let index = entry.index.project(&labels.requested)?;
-    tokio::task::spawn_blocking(move || metrics_block_index_data(&index, &labels.flat)).await?
+    entry.index.project(labels)
 }
 
 /// Evaluate `filter` over the run rows and collect the selected physical row

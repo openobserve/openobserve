@@ -42152,6 +42152,42 @@
       "matched": "최근 7일 동안 이 조건에 맞는 행 {count}개 (스트림의 {share}) | 최근 7일 동안 이 조건에 맞는 행 {count}개 (스트림의 {share})",
       "dayValue": "{count}개 행 | {count}개 행",
       "estimate": "≈ {count}"
+    },
+    "merge": {
+      "open": "병합 분석",
+      "title": "레이블 병합",
+      "analysisOnly": "분석 전용: 메트릭과 해당 컬렉터에는 아무 변경도 없습니다.",
+      "series": "활성 시계열",
+      "before": "현재",
+      "after": "병합 후",
+      "change": "변화",
+      "period": "{start}부터 1시간, 인덱싱된 파일 {files}개 기준으로 집계. | {start}부터 1시간, 인덱싱된 파일 {files}개 기준으로 집계.",
+      "noChange": "이 레이블을 병합해도 시계열이 줄지 않습니다. 다른 레이블이 시계열을 계속 구분합니다.",
+      "notCounted": "집계되지 않았습니다.",
+      "queries": "결과가 달라지는 쿼리",
+      "searchesChanged": "쿼리 기록 {days}일 동안 검색 {total}건 중 {count}건. | 쿼리 기록 {days}일 동안 검색 {total}건 중 {count}건.",
+      "searchesWhy": "{naming}은(는) 병합되는 레이블을 지정하고, {keeping}은(는) 전체 시계열을 반환하거나 비교하며, sum이 아닌 방식으로 결합합니다.",
+      "why": "이유",
+      "namesLabels": "{labels} 사용",
+      "keepsAllLabels": "모든 레이블 유지",
+      "hiddenObjects": "저장된 객체 {count}개가 더 변경되지만 열 권한이 없습니다. | 저장된 객체 {count}개가 더 변경되지만 열 권한이 없습니다.",
+      "unaffectedObjects": "확인된 다른 저장된 객체 중 이 메트릭을 읽는 것은 없습니다. | 다른 저장된 객체 {count}개가 이 메트릭을 읽으며 결과는 유지됩니다. | 다른 저장된 객체 {count}개가 이 메트릭을 읽으며 결과는 유지됩니다.",
+      "gaps": "이 분석에서 확인하지 못한 내용",
+      "gap": {
+        "noIndexedHour": "시계열이 집계되지 않았습니다: 최근 24시간의 파일 중 시계열 인덱스가 있는 파일이 없습니다.",
+        "filesWithoutIndex": "집계한 1시간의 파일 {files}개에 시계열 인덱스가 없어 해당 행 {rows}개는 집계되지 않았습니다. | 집계한 1시간의 파일 {files}개에 시계열 인덱스가 없어 해당 행 {rows}개는 집계되지 않았습니다.",
+        "estimateStopped": "시계열 집계가 중단되었습니다: {reason}",
+        "historyDays": "쿼리 기록의 레이블은 {expected}일 중 {days}일분을 읽었습니다.",
+        "unparsedSearches": "이 메트릭의 검색 {count}건을 파싱할 수 없었습니다. | 이 메트릭의 검색 {count}건을 파싱할 수 없었습니다.",
+        "searchesNotRead": "일일 읽기 한도를 넘은 검색 {count}건은 읽지 않았습니다. | 일일 읽기 한도를 넘은 검색 {count}건은 읽지 않았습니다.",
+        "objectsUnknown": "저장된 객체 {count}개가 레이블을 읽을 수 없는 쿼리에서 이 메트릭을 읽습니다. | 저장된 객체 {count}개가 레이블을 읽을 수 없는 쿼리에서 이 메트릭을 읽습니다.",
+        "objectsNotScanned": "완료된 실행 중 저장된 객체를 스캔한 것이 아직 없습니다.",
+        "runErrors": "마지막 실행이 오류와 함께 끝났으므로 일부 정보가 누락되었을 수 있습니다: {error}",
+        "objectsNotChecked": "다음 종류의 저장된 객체는 확인하지 않습니다: {kinds}.",
+        "labelLookups": "Prometheus API를 통한 레이블 및 시계열 조회는 기록되지 않습니다.",
+        "attributeMapping": "각 레이블이 어떤 컬렉터 속성에서 오는지는 확인되지 않았습니다.",
+        "notACounter": "누적 카운터만 집계됩니다. 이 메트릭은 {type}입니다."
+      }
     }
   },
   "secrets": {

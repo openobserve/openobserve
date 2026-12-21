@@ -42152,6 +42152,42 @@
       "matched": "{count} rij voldoet aan deze voorwaarde in de laatste 7 dagen ({share} van de stream) | {count} rijen voldoen aan deze voorwaarde in de laatste 7 dagen ({share} van de stream)",
       "dayValue": "{count} rij | {count} rijen",
       "estimate": "≈ {count}"
+    },
+    "merge": {
+      "open": "Samenvoeging analyseren",
+      "title": "Labels samenvoegen",
+      "analysisOnly": "Alleen analyse: er verandert niets aan de metriek of de bijbehorende collectors.",
+      "series": "Actieve reeksen",
+      "before": "Nu",
+      "after": "Na samenvoegen",
+      "change": "Wijziging",
+      "period": "Uur vanaf {start}, geteld uit {files} geïndexeerd bestand. | Uur vanaf {start}, geteld uit {files} geïndexeerde bestanden.",
+      "noChange": "Het samenvoegen van deze labels verwijdert geen reeksen: een ander label onderscheidt de reeksen nog steeds.",
+      "notCounted": "Niet geteld.",
+      "queries": "Queries waarvan het resultaat zou veranderen",
+      "searchesChanged": "{count} van {total} zoekopdrachten over {days} dag querygeschiedenis. | {count} van {total} zoekopdrachten over {days} dagen querygeschiedenis.",
+      "searchesWhy": "{naming} noemen een samengevoegd label; {keeping} geven hele reeksen terug of vergelijken ze, of combineren ze anders dan met sum.",
+      "why": "Waarom",
+      "namesLabels": "Gebruikt {labels}",
+      "keepsAllLabels": "Behoudt elk label",
+      "hiddenObjects": "{count} ander opgeslagen object zou veranderen; u hebt geen toestemming om het te openen. | {count} andere opgeslagen objecten zouden veranderen; u hebt geen toestemming om ze te openen.",
+      "unaffectedObjects": "Geen enkel ander gecontroleerd opgeslagen object leest deze metriek. | {count} ander opgeslagen object leest deze metriek en behoudt zijn resultaat. | {count} andere opgeslagen objecten lezen deze metriek en behouden hun resultaat.",
+      "gaps": "Wat deze analyse niet kon zien",
+      "gap": {
+        "noIndexedHour": "Reeksen worden niet geteld: geen enkel bestand van de laatste 24 uur heeft een reeksindex.",
+        "filesWithoutIndex": "{files} bestand van het getelde uur heeft geen reeksindex; de {rows} rijen ervan worden niet geteld. | {files} bestanden van het getelde uur hebben geen reeksindex; de {rows} rijen ervan worden niet geteld.",
+        "estimateStopped": "Het tellen van reeksen is gestopt: {reason}",
+        "historyDays": "De querygeschiedenis is op labels gelezen voor {days} van {expected} dagen.",
+        "unparsedSearches": "{count} zoekopdracht van deze metriek kon niet worden geparsed. | {count} zoekopdrachten van deze metriek konden niet worden geparsed.",
+        "searchesNotRead": "{count} zoekopdracht boven de dagelijkse leeslimiet is niet gelezen. | {count} zoekopdrachten boven de dagelijkse leeslimiet zijn niet gelezen.",
+        "objectsUnknown": "{count} opgeslagen object leest deze metriek in een query die niet op labels kon worden gelezen. | {count} opgeslagen objecten lezen deze metriek in queries die niet op labels konden worden gelezen.",
+        "objectsNotScanned": "Nog geen voltooide run heeft de opgeslagen objecten gescand.",
+        "runErrors": "De laatste run is met fouten afgerond, dus sommige gegevens kunnen ontbreken: {error}",
+        "objectsNotChecked": "Deze soorten opgeslagen objecten worden niet gecontroleerd: {kinds}.",
+        "labelLookups": "Label- en reeksopzoekingen via de Prometheus API worden niet vastgelegd.",
+        "attributeMapping": "Van welk collector-attribuut elk label afkomstig is, is niet bevestigd.",
+        "notACounter": "Alleen cumulatieve tellers worden geaggregeerd; deze metriek is een {type}."
+      }
     }
   },
   "secrets": {

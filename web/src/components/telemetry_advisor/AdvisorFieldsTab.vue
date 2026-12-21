@@ -57,6 +57,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :loading-reset-key="`${flag}/${sortBy}/${sortOrder}`"
         :error="loadError"
         :row-actions="rowActions"
+        :selection="labels ? 'multiple' : 'none'"
+        v-model:selected-ids="selectedLabels"
+        :is-row-selectable="canMerge"
         :persist-columns="true"
         :table-id="labels ? 'telemetry-advisor-labels' : 'telemetry-advisor-fields'"
         @pagination-change="onPageChange"
@@ -114,6 +117,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OText variant="meta" as="p">{{ periodLine }}</OText>
           </AdvisorAboutButton>
         </template>
+        <template v-if="labels" #selection-actions>
+          <OButton
+            variant="outline"
+            size="sm"
+            data-test="telemetry-advisor-labels-merge"
+            @click="mergeOpen = true"
+          >
+            {{ t("telemetryAdvisor.merge.open") }}
+          </OButton>
+        </template>
         <template #cell-name="{ row }">
           <span class="inline-flex min-w-0 items-center gap-1.5">
             <OText variant="mono" truncate>{{ row.name }}</OText>
@@ -144,6 +157,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
       </OTable>
     </div>
+    <AdvisorLabelMergeDrawer
+      v-if="labels"
+      v-model:open="mergeOpen"
+      :stream="stream"
+      :labels="selectedLabels"
+    />
   </div>
 </template>
 
@@ -175,8 +194,9 @@ import { advisorFieldsQuery } from "@/services/telemetry_advisor.queries";
 import { useStreamSample } from "@/composables/telemetryAdvisor/useStreamSample";
 import AdvisorAboutButton from "./AdvisorAboutButton.vue";
 import AdvisorNotAnalysed from "./AdvisorNotAnalysed.vue";
+import AdvisorLabelMergeDrawer from "./AdvisorLabelMergeDrawer.vue";
 import { openDrop } from "./advisorRule";
-import { formatShare } from "./advisorFormat";
+import { PROTECTED_LABELS, formatShare } from "./advisorFormat";
 import { useAdvisorSort } from "./useAdvisorSort";
 
 const PAGE_SIZES = [20, 50, 100];
@@ -192,6 +212,9 @@ const q = ref("");
 const page = ref(1);
 const pageSize = ref(20);
 const { sortBy, sortOrder, onSortChange } = useAdvisorSort<FieldSort>(page, "size", "desc");
+const selectedLabels = ref<string[]>([]);
+const mergeOpen = ref(false);
+const canMerge = (row: FieldView) => !PROTECTED_LABELS.includes(row.name);
 let timer: ReturnType<typeof setTimeout> | undefined;
 watch(search, (value) => {
   clearTimeout(timer);

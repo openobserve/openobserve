@@ -150,6 +150,9 @@ export interface ObjectRef {
   fields: string;
   parsed: boolean;
   stream_only: boolean;
+  /** For a metric: whether a result keeps every label but `all_labels_except`. */
+  all_labels?: boolean;
+  all_labels_except?: string;
 }
 
 export interface UsageView {
@@ -245,6 +248,56 @@ export interface PatternsView {
   sample: StreamSample | null;
   total: CountQuery | null;
   patterns: PatternView[];
+}
+
+/** Why a query's result changes when labels are merged away. */
+export type LabelImpact = { reason: "names"; labels: string[] } | { reason: "keeps_all_labels" };
+
+export interface SeriesEstimate {
+  period_start: number;
+  period_end: number;
+  before: number;
+  after: number;
+  coverage: {
+    indexed_files: number;
+    indexed_rows: number;
+    other_files: number;
+    other_rows: number;
+  };
+}
+
+export type CoverageGap =
+  | { kind: "no_indexed_hour" }
+  | { kind: "files_without_index"; files: number; rows: number }
+  | { kind: "estimate_stopped"; reason: string }
+  | { kind: "history_days"; days: number; expected_days: number }
+  | { kind: "unparsed_searches"; searches: number }
+  | { kind: "searches_not_read"; searches: number }
+  | { kind: "objects_unknown"; objects: number }
+  | { kind: "objects_not_scanned" }
+  | { kind: "run_errors"; error: string }
+  | { kind: "objects_not_checked"; kinds: string[] }
+  | { kind: "label_lookups_not_recorded" }
+  | { kind: "attribute_mapping_unconfirmed" }
+  | { kind: "not_a_counter"; metric_type: string };
+
+export interface LabelMergeView {
+  labels: string[];
+  metric_type: string;
+  window_days: number;
+  history_days: number;
+  estimate: SeriesEstimate | null;
+  searches: { total: number; naming: number; keeping_all_labels: number };
+  objects: {
+    object_kind: string;
+    object_id: string;
+    object_name: string;
+    folder_id: string;
+    impact: LabelImpact;
+  }[];
+  hidden_objects: number;
+  unaffected_objects: number;
+  gaps: CoverageGap[];
 }
 
 export interface IgnoreRecord {
@@ -573,6 +626,11 @@ const telemetryAdvisor = {
     http().get<ValueFieldsView>(`${streamPath(org, type, stream)}/value-fields`, { signal }),
   patterns: (org: string, stream: string, signal?: AbortSignal) =>
     http().get<PatternsView>(`${streamPath(org, "logs", stream)}/patterns`, { signal }),
+  labelMerge: (org: string, stream: string, labels: string[], signal?: AbortSignal) =>
+    http().get<LabelMergeView>(`${streamPath(org, "metrics", stream)}/label-merge`, {
+      params: { labels: labels.join(",") },
+      signal,
+    }),
   analyse: (org: string, type: AdvisorStreamType, stream: string) =>
     http().post<{ status: string }>(`${streamPath(org, type, stream)}/analyse`),
   ignores: (org: string, signal?: AbortSignal) =>

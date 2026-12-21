@@ -42156,6 +42156,42 @@
       "matched": "{count} row matches this condition in the last 7 days ({share} of the stream) | {count} rows match this condition in the last 7 days ({share} of the stream)",
       "dayValue": "{count} row | {count} rows",
       "estimate": "≈ {count}"
+    },
+    "merge": {
+      "open": "Analyse merge",
+      "title": "Merge labels",
+      "analysisOnly": "Analysis only: nothing changes on the metric or its collectors.",
+      "series": "Active series",
+      "before": "Now",
+      "after": "After merging",
+      "change": "Change",
+      "period": "Hour from {start}, counted from {files} indexed file. | Hour from {start}, counted from {files} indexed files.",
+      "noChange": "Merging these labels removes no series: another label still tells the series apart.",
+      "notCounted": "Not counted.",
+      "queries": "Queries whose result would change",
+      "searchesChanged": "{count} of {total} searches over {days} day of query history. | {count} of {total} searches over {days} days of query history.",
+      "searchesWhy": "{naming} name a merged label; {keeping} return or compare whole series, or combine them other than by sum.",
+      "why": "Why",
+      "namesLabels": "Uses {labels}",
+      "keepsAllLabels": "Keeps every label",
+      "hiddenObjects": "{count} more saved object would change; you have no permission to open it. | {count} more saved objects would change; you have no permission to open them.",
+      "unaffectedObjects": "No other checked saved object reads this metric. | {count} other saved object reads this metric and keeps its result. | {count} other saved objects read this metric and keep their result.",
+      "gaps": "What this analysis could not see",
+      "gap": {
+        "noIndexedHour": "Series are not counted: no file of the last 24 hours has a series index.",
+        "filesWithoutIndex": "{files} file of the counted hour has no series index; its {rows} rows are not counted. | {files} files of the counted hour have no series index; their {rows} rows are not counted.",
+        "estimateStopped": "Series counting stopped: {reason}",
+        "historyDays": "Query history was read for labels on {days} of {expected} days.",
+        "unparsedSearches": "{count} search of this metric could not be parsed. | {count} searches of this metric could not be parsed.",
+        "searchesNotRead": "{count} search past the daily read limit was not read. | {count} searches past the daily read limit were not read.",
+        "objectsUnknown": "{count} saved object reads this metric in a query that could not be read for labels. | {count} saved objects read this metric in queries that could not be read for labels.",
+        "objectsNotScanned": "No finished run has scanned the saved objects yet.",
+        "runErrors": "The last run finished with errors, so some facts may be missing: {error}",
+        "objectsNotChecked": "These kinds of saved object are not checked: {kinds}.",
+        "labelLookups": "Label and series lookups through the Prometheus API are not recorded.",
+        "attributeMapping": "Which collector attribute each label comes from is not confirmed.",
+        "notACounter": "Only cumulative counters are aggregated; this metric is a {type}."
+      }
     }
   },
   "secrets": {

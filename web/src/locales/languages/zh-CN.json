@@ -42152,6 +42152,42 @@
       "matched": "最近 7 天有 {count} 行匹配此条件（占数据流的 {share}） | 最近 7 天有 {count} 行匹配此条件（占数据流的 {share}）",
       "dayValue": "{count} 行 | {count} 行",
       "estimate": "≈ {count}"
+    },
+    "merge": {
+      "open": "分析合并",
+      "title": "合并标签",
+      "analysisOnly": "仅分析：不会更改指标或其收集器。",
+      "series": "活跃序列",
+      "before": "当前",
+      "after": "合并后",
+      "change": "变化",
+      "period": "自 {start} 起的一小时，按 {files} 个已索引文件统计。 | 自 {start} 起的一小时，按 {files} 个已索引文件统计。",
+      "noChange": "合并这些标签不会减少序列：仍有其他标签可以区分这些序列。",
+      "notCounted": "未统计。",
+      "queries": "结果会变化的查询",
+      "searchesChanged": "在 {days} 天的查询历史中，{total} 次搜索里有 {count} 次。 | 在 {days} 天的查询历史中，{total} 次搜索里有 {count} 次。",
+      "searchesWhy": "{naming} 引用了被合并的标签；{keeping} 返回或比较完整序列，或以 sum 以外的方式组合它们。",
+      "why": "原因",
+      "namesLabels": "使用 {labels}",
+      "keepsAllLabels": "保留所有标签",
+      "hiddenObjects": "还有 {count} 个已保存对象会发生变化；你没有打开它的权限。 | 还有 {count} 个已保存对象会发生变化；你没有打开它们的权限。",
+      "unaffectedObjects": "其他已检查的已保存对象均未读取此指标。 | 另有 {count} 个已保存对象读取此指标，且结果保持不变。 | 另有 {count} 个已保存对象读取此指标，且结果保持不变。",
+      "gaps": "此分析未能看到的内容",
+      "gap": {
+        "noIndexedHour": "未统计序列：最近 24 小时内没有文件带有序列索引。",
+        "filesWithoutIndex": "所统计小时内有 {files} 个文件没有序列索引；其 {rows} 行未被统计。 | 所统计小时内有 {files} 个文件没有序列索引；其 {rows} 行未被统计。",
+        "estimateStopped": "序列统计已停止：{reason}",
+        "historyDays": "已按标签读取 {expected} 天中 {days} 天的查询历史。",
+        "unparsedSearches": "此指标有 {count} 次搜索无法解析。 | 此指标有 {count} 次搜索无法解析。",
+        "searchesNotRead": "超出每日读取上限的 {count} 次搜索未被读取。 | 超出每日读取上限的 {count} 次搜索未被读取。",
+        "objectsUnknown": "有 {count} 个已保存对象在无法读取标签的查询中读取此指标。 | 有 {count} 个已保存对象在无法读取标签的查询中读取此指标。",
+        "objectsNotScanned": "尚无已完成的运行扫描过已保存对象。",
+        "runErrors": "上次运行以错误结束，因此可能缺少部分信息：{error}",
+        "objectsNotChecked": "不会检查以下类型的已保存对象：{kinds}。",
+        "labelLookups": "通过 Prometheus API 进行的标签和序列查找不会被记录。",
+        "attributeMapping": "尚未确认每个标签来自哪个收集器属性。",
+        "notACounter": "仅聚合累积计数器；此指标是 {type}。"
+      }
     }
   },
   "secrets": {

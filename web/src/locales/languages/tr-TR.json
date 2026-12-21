@@ -42152,6 +42152,42 @@
       "matched": "Son 7 günde {count} satır bu koşula uyuyor (akışın {share} kadarı) | Son 7 günde {count} satır bu koşula uyuyor (akışın {share} kadarı)",
       "dayValue": "{count} satır | {count} satır",
       "estimate": "≈ {count}"
+    },
+    "merge": {
+      "open": "Birleştirmeyi analiz et",
+      "title": "Etiketleri birleştir",
+      "analysisOnly": "Yalnızca analiz: metrikte ve toplayıcılarında hiçbir şey değişmez.",
+      "series": "Etkin seriler",
+      "before": "Şimdi",
+      "after": "Birleştirdikten sonra",
+      "change": "Değişim",
+      "period": "{start} saatinden itibaren bir saat, {files} dizinlenmiş dosyadan sayıldı. | {start} saatinden itibaren bir saat, {files} dizinlenmiş dosyadan sayıldı.",
+      "noChange": "Bu etiketleri birleştirmek hiçbir seriyi kaldırmaz: serileri başka bir etiket hâlâ birbirinden ayırır.",
+      "notCounted": "Sayılmadı.",
+      "queries": "Sonucu değişecek sorgular",
+      "searchesChanged": "{days} günlük sorgu geçmişinde {total} aramanın {count} tanesi. | {days} günlük sorgu geçmişinde {total} aramanın {count} tanesi.",
+      "searchesWhy": "{naming} birleştirilen bir etiketi adlandırır; {keeping} serilerin tamamını döndürür veya karşılaştırır ya da sum dışında bir yolla birleştirir.",
+      "why": "Neden",
+      "namesLabels": "{labels} kullanır",
+      "keepsAllLabels": "Her etiketi korur",
+      "hiddenObjects": "{count} kayıtlı nesne daha değişir; açma izniniz yok. | {count} kayıtlı nesne daha değişir; açma izniniz yok.",
+      "unaffectedObjects": "Denetlenen başka hiçbir kayıtlı nesne bu metriği okumuyor. | {count} başka kayıtlı nesne bu metriği okuyor ve sonucunu koruyor. | {count} başka kayıtlı nesne bu metriği okuyor ve sonuçlarını koruyor.",
+      "gaps": "Bu analizin göremediği şeyler",
+      "gap": {
+        "noIndexedHour": "Seriler sayılmadı: son 24 saatteki hiçbir dosyada seri dizini yok.",
+        "filesWithoutIndex": "Sayılan saatin {files} dosyasında seri dizini yok; {rows} satırı sayılmadı. | Sayılan saatin {files} dosyasında seri dizini yok; {rows} satırı sayılmadı.",
+        "estimateStopped": "Seri sayımı durdu: {reason}",
+        "historyDays": "Sorgu geçmişi, beklenen {expected} günün {days} günü için etiketler açısından okundu.",
+        "unparsedSearches": "Bu metriğe ait {count} arama ayrıştırılamadı. | Bu metriğe ait {count} arama ayrıştırılamadı.",
+        "searchesNotRead": "Günlük okuma sınırını aşan {count} arama okunmadı. | Günlük okuma sınırını aşan {count} arama okunmadı.",
+        "objectsUnknown": "{count} kayıtlı nesne bu metriği etiketleri okunamayan bir sorguda okuyor. | {count} kayıtlı nesne bu metriği etiketleri okunamayan sorgularda okuyor.",
+        "objectsNotScanned": "Tamamlanmış hiçbir çalıştırma kayıtlı nesneleri henüz taramadı.",
+        "runErrors": "Son çalıştırma hatalarla bitti, bu yüzden bazı bilgiler eksik olabilir: {error}",
+        "objectsNotChecked": "Bu tür kayıtlı nesneler denetlenmez: {kinds}.",
+        "labelLookups": "Prometheus API üzerinden yapılan etiket ve seri aramaları kaydedilmez.",
+        "attributeMapping": "Her etiketin hangi toplayıcı özniteliğinden geldiği doğrulanmadı.",
+        "notACounter": "Yalnızca kümülatif sayaçlar toplanır; bu metrik bir {type}."
+      }
     }
   },
   "secrets": {

@@ -8415,6 +8415,7 @@ dependencies = [
  "log",
  "lru 0.16.4",
  "md5",
+ "metrics_index",
  "multer",
  "o2_dex",
  "o2_enterprise",

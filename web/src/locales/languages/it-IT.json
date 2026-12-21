@@ -42152,6 +42152,42 @@
       "matched": "{count} riga soddisfa questa condizione negli ultimi 7 giorni ({share} dello stream) | {count} righe soddisfano questa condizione negli ultimi 7 giorni ({share} dello stream)",
       "dayValue": "{count} riga | {count} righe",
       "estimate": "≈ {count}"
+    },
+    "merge": {
+      "open": "Analizza l'unione",
+      "title": "Unisci le etichette",
+      "analysisOnly": "Solo analisi: nulla cambia sulla metrica o sui suoi collector.",
+      "series": "Serie attive",
+      "before": "Ora",
+      "after": "Dopo l'unione",
+      "change": "Variazione",
+      "period": "Ora a partire da {start}, contata da {files} file indicizzato. | Ora a partire da {start}, contata da {files} file indicizzati.",
+      "noChange": "L'unione di queste etichette non rimuove alcuna serie: un'altra etichetta distingue ancora le serie.",
+      "notCounted": "Non conteggiato.",
+      "queries": "Query il cui risultato cambierebbe",
+      "searchesChanged": "{count} ricerca su {total} in {days} giorno di cronologia delle query. | {count} ricerche su {total} in {days} giorni di cronologia delle query.",
+      "searchesWhy": "{naming} citano un'etichetta unita; {keeping} restituiscono o confrontano serie intere, oppure le combinano in modo diverso da sum.",
+      "why": "Perché",
+      "namesLabels": "Usa {labels}",
+      "keepsAllLabels": "Mantiene tutte le etichette",
+      "hiddenObjects": "Cambierebbe {count} altro oggetto salvato; non hai il permesso di aprirlo. | Cambierebbero {count} altri oggetti salvati; non hai il permesso di aprirli.",
+      "unaffectedObjects": "Nessun altro oggetto salvato verificato legge questa metrica. | {count} altro oggetto salvato legge questa metrica e mantiene il suo risultato. | {count} altri oggetti salvati leggono questa metrica e mantengono il loro risultato.",
+      "gaps": "Ciò che questa analisi non ha potuto vedere",
+      "gap": {
+        "noIndexedHour": "Le serie non vengono conteggiate: nessun file delle ultime 24 ore ha un indice delle serie.",
+        "filesWithoutIndex": "{files} file dell'ora conteggiata non ha un indice delle serie; le sue {rows} righe non vengono conteggiate. | {files} file dell'ora conteggiata non hanno un indice delle serie; le loro {rows} righe non vengono conteggiate.",
+        "estimateStopped": "Il conteggio delle serie si è interrotto: {reason}",
+        "historyDays": "La cronologia delle query è stata letta per le etichette per {days} giorni su {expected}.",
+        "unparsedSearches": "{count} ricerca di questa metrica non ha potuto essere analizzata. | {count} ricerche di questa metrica non hanno potuto essere analizzate.",
+        "searchesNotRead": "{count} ricerca oltre il limite di lettura giornaliero non è stata letta. | {count} ricerche oltre il limite di lettura giornaliero non sono state lette.",
+        "objectsUnknown": "{count} oggetto salvato legge questa metrica in una query di cui non è stato possibile leggere le etichette. | {count} oggetti salvati leggono questa metrica in query di cui non è stato possibile leggere le etichette.",
+        "objectsNotScanned": "Nessuna esecuzione completata ha ancora analizzato gli oggetti salvati.",
+        "runErrors": "L'ultima esecuzione si è conclusa con errori, quindi alcuni dati potrebbero mancare: {error}",
+        "objectsNotChecked": "Questi tipi di oggetto salvato non vengono verificati: {kinds}.",
+        "labelLookups": "Le ricerche di etichette e serie tramite la Prometheus API non vengono registrate.",
+        "attributeMapping": "Non è confermato da quale attributo del collector derivi ciascuna etichetta.",
+        "notACounter": "Solo i contatori cumulativi vengono aggregati; questa metrica è di tipo {type}."
+      }
     }
   },
   "secrets": {

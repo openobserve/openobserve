@@ -42152,6 +42152,42 @@
       "matched": "{count} wiersz spełnia ten warunek w ostatnich 7 dniach ({share} strumienia) | {count} wierszy spełnia ten warunek w ostatnich 7 dniach ({share} strumienia)",
       "dayValue": "{count} wiersz | {count} wierszy",
       "estimate": "≈ {count}"
+    },
+    "merge": {
+      "open": "Analizuj scalenie",
+      "title": "Scal etykiety",
+      "analysisOnly": "Tylko analiza: nic się nie zmienia w metryce ani w jej kolektorach.",
+      "series": "Aktywne szeregi",
+      "before": "Teraz",
+      "after": "Po scaleniu",
+      "change": "Zmiana",
+      "period": "Godzina od {start}, policzona z {files} zaindeksowanego pliku. | Godzina od {start}, policzona z {files} zaindeksowanych plików.",
+      "noChange": "Scalenie tych etykiet nie usuwa żadnych szeregów: inna etykieta nadal je rozróżnia.",
+      "notCounted": "Nie policzono.",
+      "queries": "Zapytania, których wynik by się zmienił",
+      "searchesChanged": "{count} z {total} wyszukiwań w {days} dniu historii zapytań. | {count} z {total} wyszukiwań w {days} dniach historii zapytań.",
+      "searchesWhy": "{naming} wymieniają scaloną etykietę; {keeping} zwracają lub porównują całe szeregi albo łączą je inaczej niż przez sum.",
+      "why": "Dlaczego",
+      "namesLabels": "Używa {labels}",
+      "keepsAllLabels": "Zachowuje każdą etykietę",
+      "hiddenObjects": "Zmieniłby się jeszcze {count} zapisany obiekt; nie masz uprawnień, aby go otworzyć. | Zmieniłoby się jeszcze {count} zapisanych obiektów; nie masz uprawnień, aby je otworzyć.",
+      "unaffectedObjects": "Żaden inny sprawdzony zapisany obiekt nie odczytuje tej metryki. | {count} inny zapisany obiekt odczytuje tę metrykę i zachowuje swój wynik. | {count} innych zapisanych obiektów odczytuje tę metrykę i zachowuje swój wynik.",
+      "gaps": "Czego ta analiza nie mogła zobaczyć",
+      "gap": {
+        "noIndexedHour": "Szeregi nie są liczone: żaden plik z ostatnich 24 godzin nie ma indeksu szeregów.",
+        "filesWithoutIndex": "{files} plik policzonej godziny nie ma indeksu szeregów; jego {rows} wierszy nie policzono. | {files} plików policzonej godziny nie ma indeksu szeregów; ich {rows} wierszy nie policzono.",
+        "estimateStopped": "Liczenie szeregów zatrzymano: {reason}",
+        "historyDays": "Historię zapytań odczytano pod kątem etykiet z {days} z {expected} dni.",
+        "unparsedSearches": "{count} wyszukiwania tej metryki nie udało się przeanalizować. | {count} wyszukiwań tej metryki nie udało się przeanalizować.",
+        "searchesNotRead": "{count} wyszukiwania ponad dzienny limit odczytu nie odczytano. | {count} wyszukiwań ponad dzienny limit odczytu nie odczytano.",
+        "objectsUnknown": "{count} zapisany obiekt odczytuje tę metrykę w zapytaniu, z którego nie udało się odczytać etykiet. | {count} zapisanych obiektów odczytuje tę metrykę w zapytaniach, z których nie udało się odczytać etykiet.",
+        "objectsNotScanned": "Żadne zakończone uruchomienie nie przeskanowało jeszcze zapisanych obiektów.",
+        "runErrors": "Ostatnie uruchomienie zakończyło się błędami, więc mogą brakować niektórych danych: {error}",
+        "objectsNotChecked": "Te rodzaje zapisanych obiektów nie są sprawdzane: {kinds}.",
+        "labelLookups": "Wyszukiwania etykiet i szeregów przez Prometheus API nie są rejestrowane.",
+        "attributeMapping": "Nie potwierdzono, z którego atrybutu kolektora pochodzi każda etykieta.",
+        "notACounter": "Agregowane są tylko liczniki kumulatywne; ta metryka to {type}."
+      }
     }
   },
   "secrets": {

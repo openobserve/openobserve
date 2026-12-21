@@ -42152,6 +42152,42 @@
       "matched": "{count} ligne correspond à cette condition sur les 7 derniers jours ({share} du flux) | {count} lignes correspondent à cette condition sur les 7 derniers jours ({share} du flux)",
       "dayValue": "{count} ligne | {count} lignes",
       "estimate": "≈ {count}"
+    },
+    "merge": {
+      "open": "Analyser la fusion",
+      "title": "Fusionner les libellés",
+      "analysisOnly": "Analyse uniquement : rien ne change sur la métrique ni sur ses collecteurs.",
+      "series": "Séries actives",
+      "before": "Maintenant",
+      "after": "Après la fusion",
+      "change": "Variation",
+      "period": "Heure à partir de {start}, comptée à partir de {files} fichier indexé. | Heure à partir de {start}, comptée à partir de {files} fichiers indexés.",
+      "noChange": "La fusion de ces libellés ne supprime aucune série : un autre libellé distingue toujours les séries.",
+      "notCounted": "Non compté.",
+      "queries": "Requêtes dont le résultat changerait",
+      "searchesChanged": "{count} recherche sur {total} sur {days} jour d'historique de requêtes. | {count} recherches sur {total} sur {days} jours d'historique de requêtes.",
+      "searchesWhy": "{naming} citent un libellé fusionné ; {keeping} renvoient ou comparent des séries entières, ou les combinent autrement que par sum.",
+      "why": "Pourquoi",
+      "namesLabels": "Utilise {labels}",
+      "keepsAllLabels": "Conserve tous les libellés",
+      "hiddenObjects": "{count} autre objet enregistré changerait ; vous n'avez pas l'autorisation de l'ouvrir. | {count} autres objets enregistrés changeraient ; vous n'avez pas l'autorisation de les ouvrir.",
+      "unaffectedObjects": "Aucun autre objet enregistré vérifié ne lit cette métrique. | {count} autre objet enregistré lit cette métrique et conserve son résultat. | {count} autres objets enregistrés lisent cette métrique et conservent leur résultat.",
+      "gaps": "Ce que cette analyse n'a pas pu voir",
+      "gap": {
+        "noIndexedHour": "Les séries ne sont pas comptées : aucun fichier des dernières 24 heures n'a d'index de séries.",
+        "filesWithoutIndex": "{files} fichier de l'heure comptée n'a pas d'index de séries ; ses {rows} lignes ne sont pas comptées. | {files} fichiers de l'heure comptée n'ont pas d'index de séries ; leurs {rows} lignes ne sont pas comptées.",
+        "estimateStopped": "Le comptage des séries s'est arrêté : {reason}",
+        "historyDays": "L'historique des requêtes a été lu pour les libellés sur {days} jours sur {expected}.",
+        "unparsedSearches": "{count} recherche de cette métrique n'a pas pu être analysée. | {count} recherches de cette métrique n'ont pas pu être analysées.",
+        "searchesNotRead": "{count} recherche au-delà de la limite de lecture quotidienne n'a pas été lue. | {count} recherches au-delà de la limite de lecture quotidienne n'ont pas été lues.",
+        "objectsUnknown": "{count} objet enregistré lit cette métrique dans une requête dont les libellés n'ont pas pu être lus. | {count} objets enregistrés lisent cette métrique dans des requêtes dont les libellés n'ont pas pu être lus.",
+        "objectsNotScanned": "Aucune exécution terminée n'a encore analysé les objets enregistrés.",
+        "runErrors": "La dernière exécution s'est terminée avec des erreurs ; certaines informations peuvent donc manquer : {error}",
+        "objectsNotChecked": "Ces types d'objets enregistrés ne sont pas vérifiés : {kinds}.",
+        "labelLookups": "Les recherches de libellés et de séries via la Prometheus API ne sont pas enregistrées.",
+        "attributeMapping": "L'attribut du collecteur dont provient chaque libellé n'est pas confirmé.",
+        "notACounter": "Seuls les compteurs cumulatifs sont agrégés ; cette métrique est de type {type}."
+      }
     }
   },
   "secrets": {

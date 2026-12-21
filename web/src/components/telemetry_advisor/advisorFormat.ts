@@ -26,6 +26,9 @@ export const OBJECT_KINDS = [
 ] as const;
 export type ObjectKind = (typeof OBJECT_KINDS)[number];
 
+/** Never merged: the series name, and the bucket and quantile labels a distribution needs. */
+export const PROTECTED_LABELS: readonly string[] = ["__name__", "le", "quantile"];
+
 /** One group of a live Advisor search; the `other` row holds every group past the cut. */
 export interface LiveGroup {
   key: string | null;
@@ -104,4 +107,12 @@ export const groupTotal = (groups: LiveGroup[]) => groups.reduce((sum, g) => sum
 
 export function isObjectKind(kind: string): kind is ObjectKind {
   return (OBJECT_KINDS as readonly string[]).includes(kind);
+}
+
+/** The change in series a merge makes, as a whole percentage of the series before it. */
+export function mergeChange(before: number, after: number): string {
+  if (!before) return "—";
+  const pct = Math.round(((after - before) / before) * 100);
+  if (pct === 0) return "0%";
+  return `${pct > 0 ? "+" : "−"}${Math.abs(pct)}%`;
 }

@@ -42152,6 +42152,42 @@
       "matched": "{count} linha corresponde a esta condição nos últimos 7 dias ({share} do stream) | {count} linhas correspondem a esta condição nos últimos 7 dias ({share} do stream)",
       "dayValue": "{count} linha | {count} linhas",
       "estimate": "≈ {count}"
+    },
+    "merge": {
+      "open": "Analisar a fusão",
+      "title": "Fundir etiquetas",
+      "analysisOnly": "Apenas análise: nada muda na métrica nem nos seus coletores.",
+      "series": "Séries ativas",
+      "before": "Agora",
+      "after": "Após a fusão",
+      "change": "Alteração",
+      "period": "Hora a partir de {start}, contada a partir de {files} ficheiro indexado. | Hora a partir de {start}, contada a partir de {files} ficheiros indexados.",
+      "noChange": "Fundir estas etiquetas não remove nenhuma série: outra etiqueta continua a distinguir as séries.",
+      "notCounted": "Não contado.",
+      "queries": "Consultas cujo resultado mudaria",
+      "searchesChanged": "{count} de {total} pesquisas em {days} dia de histórico de consultas. | {count} de {total} pesquisas em {days} dias de histórico de consultas.",
+      "searchesWhy": "{naming} nomeiam uma etiqueta fundida; {keeping} devolvem ou comparam séries completas, ou combinam-nas de outra forma que não sum.",
+      "why": "Porquê",
+      "namesLabels": "Usa {labels}",
+      "keepsAllLabels": "Mantém todas as etiquetas",
+      "hiddenObjects": "Mais {count} objeto guardado mudaria; não tem permissão para o abrir. | Mais {count} objetos guardados mudariam; não tem permissão para os abrir.",
+      "unaffectedObjects": "Nenhum outro objeto guardado verificado lê esta métrica. | {count} outro objeto guardado lê esta métrica e mantém o seu resultado. | {count} outros objetos guardados leem esta métrica e mantêm o seu resultado.",
+      "gaps": "O que esta análise não conseguiu ver",
+      "gap": {
+        "noIndexedHour": "As séries não são contadas: nenhum ficheiro das últimas 24 horas tem um índice de séries.",
+        "filesWithoutIndex": "{files} ficheiro da hora contada não tem índice de séries; as suas {rows} linhas não são contadas. | {files} ficheiros da hora contada não têm índice de séries; as suas {rows} linhas não são contadas.",
+        "estimateStopped": "A contagem de séries parou: {reason}",
+        "historyDays": "O histórico de consultas foi lido para etiquetas em {days} de {expected} dias.",
+        "unparsedSearches": "{count} pesquisa desta métrica não pôde ser analisada. | {count} pesquisas desta métrica não puderam ser analisadas.",
+        "searchesNotRead": "{count} pesquisa acima do limite diário de leitura não foi lida. | {count} pesquisas acima do limite diário de leitura não foram lidas.",
+        "objectsUnknown": "{count} objeto guardado lê esta métrica numa consulta cujas etiquetas não puderam ser lidas. | {count} objetos guardados leem esta métrica em consultas cujas etiquetas não puderam ser lidas.",
+        "objectsNotScanned": "Nenhuma execução concluída analisou ainda os objetos guardados.",
+        "runErrors": "A última execução terminou com erros, pelo que podem faltar alguns dados: {error}",
+        "objectsNotChecked": "Estes tipos de objeto guardado não são verificados: {kinds}.",
+        "labelLookups": "As consultas de etiquetas e séries através da Prometheus API não são registadas.",
+        "attributeMapping": "Não está confirmado de que atributo do coletor provém cada etiqueta.",
+        "notACounter": "Só os contadores cumulativos são agregados; esta métrica é do tipo {type}."
+      }
     }
   },
   "secrets": {

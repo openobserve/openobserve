@@ -42152,6 +42152,42 @@
       "matched": "{count} hàng khớp với điều kiện này trong 7 ngày qua ({share} của luồng) | {count} hàng khớp với điều kiện này trong 7 ngày qua ({share} của luồng)",
       "dayValue": "{count} hàng | {count} hàng",
       "estimate": "≈ {count}"
+    },
+    "merge": {
+      "open": "Phân tích việc gộp",
+      "title": "Gộp nhãn",
+      "analysisOnly": "Chỉ phân tích: không có gì thay đổi trên chỉ số hoặc các collector của nó.",
+      "series": "Chuỗi đang hoạt động",
+      "before": "Hiện tại",
+      "after": "Sau khi gộp",
+      "change": "Thay đổi",
+      "period": "Giờ bắt đầu từ {start}, được đếm từ {files} tệp đã lập chỉ mục. | Giờ bắt đầu từ {start}, được đếm từ {files} tệp đã lập chỉ mục.",
+      "noChange": "Việc gộp các nhãn này không loại bỏ chuỗi nào: vẫn còn một nhãn khác phân biệt các chuỗi.",
+      "notCounted": "Chưa được đếm.",
+      "queries": "Các truy vấn có kết quả sẽ thay đổi",
+      "searchesChanged": "{count} trên {total} lượt tìm kiếm trong {days} ngày lịch sử truy vấn. | {count} trên {total} lượt tìm kiếm trong {days} ngày lịch sử truy vấn.",
+      "searchesWhy": "{naming} nêu tên một nhãn bị gộp; {keeping} trả về hoặc so sánh toàn bộ chuỗi, hoặc kết hợp chúng theo cách khác ngoài sum.",
+      "why": "Lý do",
+      "namesLabels": "Dùng {labels}",
+      "keepsAllLabels": "Giữ mọi nhãn",
+      "hiddenObjects": "Có thêm {count} đối tượng đã lưu sẽ thay đổi; bạn không có quyền mở nó. | Có thêm {count} đối tượng đã lưu sẽ thay đổi; bạn không có quyền mở chúng.",
+      "unaffectedObjects": "Không có đối tượng đã lưu nào khác được kiểm tra đọc chỉ số này. | {count} đối tượng đã lưu khác đọc chỉ số này và giữ nguyên kết quả. | {count} đối tượng đã lưu khác đọc chỉ số này và giữ nguyên kết quả.",
+      "gaps": "Những gì phân tích này không thể thấy",
+      "gap": {
+        "noIndexedHour": "Chuỗi không được đếm: không có tệp nào trong 24 giờ qua có chỉ mục chuỗi.",
+        "filesWithoutIndex": "{files} tệp của giờ được đếm không có chỉ mục chuỗi; {rows} dòng của nó không được đếm. | {files} tệp của giờ được đếm không có chỉ mục chuỗi; {rows} dòng của chúng không được đếm.",
+        "estimateStopped": "Việc đếm chuỗi đã dừng: {reason}",
+        "historyDays": "Lịch sử truy vấn đã được đọc để tìm nhãn trong {days} trên {expected} ngày.",
+        "unparsedSearches": "{count} lượt tìm kiếm chỉ số này không thể phân tích cú pháp. | {count} lượt tìm kiếm chỉ số này không thể phân tích cú pháp.",
+        "searchesNotRead": "{count} lượt tìm kiếm vượt giới hạn đọc hằng ngày đã không được đọc. | {count} lượt tìm kiếm vượt giới hạn đọc hằng ngày đã không được đọc.",
+        "objectsUnknown": "{count} đối tượng đã lưu đọc chỉ số này trong một truy vấn không thể đọc nhãn. | {count} đối tượng đã lưu đọc chỉ số này trong các truy vấn không thể đọc nhãn.",
+        "objectsNotScanned": "Chưa có lần chạy nào hoàn tất đã quét các đối tượng đã lưu.",
+        "runErrors": "Lần chạy gần nhất kết thúc với lỗi nên có thể thiếu một số dữ liệu: {error}",
+        "objectsNotChecked": "Các loại đối tượng đã lưu này không được kiểm tra: {kinds}.",
+        "labelLookups": "Các tra cứu nhãn và chuỗi qua Prometheus API không được ghi lại.",
+        "attributeMapping": "Chưa xác nhận mỗi nhãn đến từ thuộc tính collector nào.",
+        "notACounter": "Chỉ các bộ đếm tích lũy được tổng hợp; chỉ số này là {type}."
+      }
     }
   },
   "secrets": {

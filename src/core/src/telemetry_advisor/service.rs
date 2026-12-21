@@ -727,10 +727,12 @@ async fn pattern_view(
     }))
 }
 
-/// A metric's series hash, sample value and exemplars are not labels.
+/// A metric's series hash, sample value and per-point columns are not labels.
 fn is_internal_column(stream_type: StreamType, name: &str) -> bool {
     use config::meta::promql::{EXEMPLARS_LABEL, HASH_LABEL, VALUE_LABEL};
-    stream_type == StreamType::Metrics && [HASH_LABEL, VALUE_LABEL, EXEMPLARS_LABEL].contains(&name)
+    stream_type == StreamType::Metrics
+        && ([HASH_LABEL, VALUE_LABEL, EXEMPLARS_LABEL].contains(&name)
+            || metrics_index::block::NON_IDENTITY.contains(&name))
 }
 
 fn stream_set(rows: &[Value]) -> StreamSet {
