@@ -469,8 +469,12 @@ async function runBulk(
       const ok: string[] = (res.data?.successful ?? ids).map(String);
       done.push(...ok);
       failed += ids.length - ok.length;
-    } catch {
-      failed += ids.length;
+    } catch (error: any) {
+      // A 503 mid-batch still lists the alerts it deleted.
+      const partial = error?.response?.data?.successful;
+      const ok: string[] = Array.isArray(partial) ? partial.map(String) : [];
+      done.push(...ok);
+      failed += ids.length - ok.length;
     }
   }
   return { done, failed };

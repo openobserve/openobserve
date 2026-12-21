@@ -719,6 +719,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_subject_is_an_ops_incident_of_the_requests_org_only() {
+        let db = incidents_db().await;
+        seed(&db, open("mine", 10)).await;
+        seed(
+            &db,
+            Seed {
+                case: true,
+                ..open("case", 20)
+            },
+        )
+        .await;
+        seed(
+            &db,
+            Seed {
+                org: "other",
+                ..open("theirs", 30)
+            },
+        )
+        .await;
+        let found =
+            async |org: &str, id: &str| ops_by_ids_with(&db, org, &[id.to_string()]).await.unwrap();
+        assert_eq!(ids(found("acme", "mine").await), ["mine"]);
+        assert!(found("acme", "case").await.is_empty());
+        assert!(found("acme", "theirs").await.is_empty());
+        assert_eq!(ids(found("other", "theirs").await), ["theirs"]);
+    }
+
+    #[tokio::test]
     async fn the_overlay_lists_incidents_active_in_the_window_the_list_would_show() {
         let db = incidents_db().await;
         // window [100, 200]

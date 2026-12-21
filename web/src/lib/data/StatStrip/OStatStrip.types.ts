@@ -73,6 +73,8 @@ export interface StatItem {
   selectable?: boolean;
   /** What a filter chip counts; leads its tooltip, above what clicking it does. */
   description?: I18nText;
+  /** A selected filter chip shows a ✕ to say a second click clears it. */
+  clearable?: boolean;
   /** data-test hook for the tile root. */
   dataTest?: string;
 }

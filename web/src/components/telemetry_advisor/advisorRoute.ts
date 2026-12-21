@@ -21,7 +21,7 @@ import { b64EncodeUnicode } from "@/utils/zincutils";
 export type AdvisorTab =
   "overview" | "logs" | "metrics" | "traces" | "sensitive" | "applied" | "ignored";
 export type StreamSubTab =
-  "usage" | "fields" | "labels" | "values" | "index" | "sensitive" | "services";
+  "usage" | "fields" | "labels" | "values" | "patterns" | "index" | "sensitive" | "services";
 
 const TABS: AdvisorTab[] = [
   "overview",
@@ -38,7 +38,9 @@ export const STREAM_TYPES: AdvisorStreamType[] = ["logs", "metrics", "traces"];
 export function subTabsOf(type: AdvisorStreamType, unused: boolean): StreamSubTab[] {
   if (type === "metrics") return ["usage", "labels"];
   if (type === "traces") return ["usage", "services"];
-  return unused ? ["usage", "sensitive"] : ["usage", "fields", "values", "index", "sensitive"];
+  return unused
+    ? ["usage", "sensitive"]
+    : ["usage", "fields", "values", "patterns", "index", "sensitive"];
 }
 
 export const resolveTab = (query: LocationQuery): AdvisorTab =>
@@ -119,15 +121,15 @@ export function streamSettingsLocation(
 
 const DAY_MS = 86_400_000;
 
-/** The Logs page on one stream over the last 24 hours, with `where` as its filter. */
-export function logsLocation(org: string, stream: string, where = ""): RouteLocationRaw {
+/** The Logs page on one stream over the last `days` days, with `where` as its filter. */
+export function logsLocation(org: string, stream: string, where = "", days = 1): RouteLocationRaw {
   const to = Date.now() * 1000;
   return {
     name: "logs",
     query: {
       stream_type: "logs",
       stream,
-      from: String(to - DAY_MS * 1000),
+      from: String(to - days * DAY_MS * 1000),
       to: String(to),
       sql_mode: "false",
       query: b64EncodeUnicode(where) ?? "",

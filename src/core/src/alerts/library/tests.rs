@@ -354,6 +354,13 @@ fn already_set_up_needs_the_same_query_and_condition_and_ranks_last() {
         (1, 2),
         "limit caps rows, not counts"
     );
+    capped.existing = vec![ExistingAlert::of(&sql(oom, GreaterThanEquals, 1))];
+    let ids: Vec<_> = library_ids(&suggest_with(&lib, &capped))
+        .into_iter()
+        .map(|(id, ..)| id)
+        .collect();
+    assert_eq!(ids.len(), 2, "a set-up row outlives the limit");
+    assert_eq!(ids[1], "k8s/oom_killing_events");
 }
 
 #[test]

@@ -186,10 +186,23 @@
                 :key="chartKey"
                 render-type="svg"
                 class="h-full"
+                :class="{ invisible: !filteredGraphData.nodes.length }"
                 @click="handleNodeClick"
               />
 
+              <!-- Laid over the chart: the hover handlers are bound to its instance. -->
+              <OEmptyState
+                v-if="!filteredGraphData.nodes.length"
+                size="hero"
+                filtered
+                :title="t('emptyState.noServicesCatalog.title')"
+                class="absolute! inset-0"
+                data-test="service-graph-filter-empty"
+                @action="clearFilters"
+              />
+
               <ChartZoomControls
+                v-if="filteredGraphData.nodes.length"
                 data-test-prefix="service-graph"
                 @zoom-in="zoomIn"
                 @zoom-out="zoomOut"
@@ -197,6 +210,7 @@
               />
 
               <div
+                v-if="filteredGraphData.nodes.length"
                 data-test="service-graph-legend"
                 class="rounded-default border-border-default bg-surface-panel text-text-secondary pointer-events-none absolute start-3 bottom-3 z-10 flex flex-col gap-1 border px-2 py-1.5 text-xs"
               >
@@ -225,7 +239,7 @@
               <ServiceGraphSidePanel
                 v-if="selectedNode"
                 :selected-node="selectedNode"
-                :graph-data="graphData"
+                :graph-data="callGraphData"
                 :time-range="sidePanelTimeRange"
                 :visible="showSidePanel"
                 :stream-filter="selectedStreamFilter"
@@ -334,12 +348,18 @@ import {
   searchMatches,
 } from "@/utils/traces/serviceGraphHealthFilter";
 import { mapTopologyResponse, type TopologyResponse } from "@/utils/traces/serviceGraphTopology";
-import { overlayView, type IncidentOverlay } from "@/utils/incidents/incidentMap";
+import {
+  findFocusNode,
+  incidentProtectedIds,
+  overlayView,
+  type IncidentOverlay,
+} from "@/utils/incidents/incidentMap";
 import { foldAnchors, foldIncidentNeighbours, isFoldId } from "@/utils/incidents/incidentFold";
 import IncidentMapNodeIncidents from "@/components/alerts/incidentMap/IncidentMapNodeIncidents.vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import ServiceGraphNoDataState from "./ServiceGraphNoDataState.vue";
 import ChartZoomControls from "@/components/traces/ChartZoomControls.vue";
 import useChartZoom from "@/composables/traces/useChartZoom";
@@ -371,6 +391,7 @@ export default defineComponent({
     OCheckbox,
     OToggleGroup,
     OToggleGroupItem,
+    OEmptyState,
     ServiceGraphNoDataState,
     IncidentMapNodeIncidents,
   },
@@ -468,12 +489,17 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    // With `incidents`: the incident whose Service map tab this is.
+    subject: {
+      type: String as PropType<string | null>,
+      default: null,
+    },
     // Reads only edges that touch these services (an incident's Service map tab).
     around: {
       type: Array as PropType<string[]>,
       default: () => [],
     },
-    // A service to centre on with its side panel open, e.g. a deep-linked incident's node.
+    // A node to centre on; a service opens its side panel, an entity opens none.
     focusNode: {
       type: String as PropType<string | null>,
       default: null,
@@ -594,6 +620,16 @@ export default defineComponent({
       edges: [],
     });
 
+    // The panel lists callers and callees, so entity edges stay out of it.
+    const callGraphData = computed(() =>
+      props.incidents
+        ? {
+            nodes: graphData.value.nodes,
+            edges: graphData.value.edges.filter((e: any) => !e.edge_kind),
+          }
+        : graphData.value,
+    );
+
     const filteredGraphData = shallowRef<any>({
       nodes: [],
       edges: [],
@@ -612,8 +648,9 @@ export default defineComponent({
           showSidePanel.value = false;
           return;
         }
-        const node = panelRoute.find(nodes);
-        if (node && (!showSidePanel.value || selectedNode.value?.id !== node.id)) {
+        const node = panelRoute.find<any>(nodes);
+        // An entity has no panel, whatever the link names.
+        if (node && !node.entity && (!showSidePanel.value || selectedNode.value?.id !== node.id)) {
           selectedNode.value = node;
           showSidePanel.value = true;
         }
@@ -628,10 +665,15 @@ export default defineComponent({
       [() => props.focusNode, () => graphData.value.nodes],
       ([focus, nodes]) => {
         if (!focus || focus === focusedFor) return;
-        const node = nodes.find((n: any) => n.id === focus || n.label === focus);
+        const node = findFocusNode(nodes, focus);
         if (!node) return;
         const refocused = focusedFor !== null;
         focusedFor = focus;
+        if (node.entity) {
+          // The panel an earlier focus opened would show a node the map no longer centres on.
+          if (refocused && showSidePanel.value) handleCloseSidePanel();
+          return;
+        }
         // A panel already in the URL at load is the user's own; the sync watcher above opens it.
         if (panelRoute.state.value.open && !refocused) return;
         selectedNode.value = node;
@@ -693,15 +735,16 @@ export default defineComponent({
     // Counts the raw topology, so a boundary node never counts as one entity and collapse state never changes the totals.
     const kindCounts = computed(() => countNodesByKind(graphData.value.nodes || []));
 
-    const entityCountLabel = computed(() =>
-      lastRunAt.value === null
-        ? t("traces.serviceGraph.entityCount", { count: "—" }, 2)
-        : t(
-            "traces.serviceGraph.entityCount",
-            { count: kindCounts.value.total },
-            kindCounts.value.total,
-          ),
-    );
+    const shownEntityCount = ref(0);
+
+    const entityCountLabel = computed(() => {
+      if (lastRunAt.value === null) return t("traces.serviceGraph.entityCount", { count: "—" }, 2);
+      const total = kindCounts.value.total;
+      const count = isFiltered.value
+        ? t("common.countOfTotal", { count: shownEntityCount.value, total })
+        : total;
+      return t("traces.serviceGraph.entityCount", { count }, total);
+    });
 
     const healthCounts = computed(() => countNodesByHealth(graphData.value.nodes || []));
     const healthFilters = ref<ServiceHealthStatus[]>([]);
@@ -786,11 +829,60 @@ export default defineComponent({
         count: kindCounts.value.model,
         toggleable: true,
       },
+      // Entities exist only where the incident overlay reads them.
+      ...(props.incidents
+        ? [
+            {
+              key: "workload",
+              label: t("traces.serviceGraph.kind.workload"),
+              count: kindCounts.value.workload,
+              toggleable: true,
+            },
+            {
+              key: "pod",
+              label: t("traces.serviceGraph.kind.pod"),
+              count: kindCounts.value.pod,
+              toggleable: true,
+            },
+            {
+              key: "k8s_node",
+              label: t("traces.serviceGraph.kind.k8s_node"),
+              count: kindCounts.value.k8s_node,
+              toggleable: true,
+            },
+            {
+              key: "host",
+              label: t("traces.serviceGraph.kind.host"),
+              count: kindCounts.value.host,
+              toggleable: true,
+            },
+            {
+              key: "managed_db",
+              label: t("traces.serviceGraph.kind.managed_db"),
+              count: kindCounts.value.managed_db,
+              toggleable: true,
+            },
+          ]
+        : []),
     ]);
 
     // How many entity types the user has hidden. Non-zero means the graph is
     // filtered — the "Show types" button reflects this (active state + count).
     const activeFilterCount = computed(() => hiddenKinds.value.size);
+
+    const isFiltered = computed(
+      () =>
+        !!searchFilter.value?.trim() ||
+        healthFilters.value.length > 0 ||
+        hiddenKinds.value.size > 0,
+    );
+    const clearFilters = () => {
+      searchFilter.value = "";
+      healthFilters.value = [];
+      hiddenKinds.value = new Set();
+      lastChartOptions = null;
+      applyFilters();
+    };
 
     const { chartKey, zoomIn, zoomOut, fitToScreen } = useChartZoom(
       () => chartRendererRef.value?.chart,
@@ -836,10 +928,16 @@ export default defineComponent({
 
     // A focus view opens its side panel, so the graph is laid out in the width beside it and drawn
     // there at full size; a redraw keeps it there with no pan or zoom.
+    const focusOpensPanel = () => {
+      const focus = props.focusNode;
+      if (!focus) return false;
+      const node = findFocusNode(graphData.value.nodes, focus);
+      return !node?.entity;
+    };
     const networkCanvas = () => {
       const chartWidth = containerWidth.value || 1200;
       return {
-        width: props.focusNode ? chartWidth * (1 - sidePanelWidth.value / 100) : chartWidth,
+        width: focusOpensPanel() ? chartWidth * (1 - sidePanelWidth.value / 100) : chartWidth,
         height: graphContainerRef.value?.clientHeight || 700,
         chartWidth,
       };
@@ -1016,6 +1114,17 @@ export default defineComponent({
       return hoverEdges;
     };
 
+    // A merge replaces each link's style, so an infra edge keeps the bend it was drawn with.
+    const drawnBends = computed(() => {
+      const bends = new Map<string, number>();
+      if (!overlayDraw.value) return bends;
+      for (const link of chartData.value.options?.series?.[0]?.links ?? []) {
+        const bend = link.lineStyle?.curveness;
+        if (bend && !link.is_incident_link) bends.set(`${link.source}|||${link.target}`, bend);
+      }
+      return bends;
+    });
+
     const applyEdgeStylesForHover = (hoveredNodeId: string | null) => {
       const chart = chartRendererRef.value?.chart;
       if (!chart) return false;
@@ -1025,8 +1134,12 @@ export default defineComponent({
       if (resolvedVizType.value !== "graph") return false;
 
       const badges = overlayDraw.value?.badges;
-      const links: unknown[] = hoverLinks(dedupedHoverEdges(), hoveredNodeId, (edge) =>
-        restingEdgeOpacity(badges, edge.from, edge.to),
+      const bends = drawnBends.value;
+      const links: unknown[] = hoverLinks(
+        dedupedHoverEdges(),
+        hoveredNodeId,
+        (edge) => restingEdgeOpacity(badges, edge.from, edge.to),
+        (edge) => bends.get(`${edge.from}|||${edge.to}`) ?? 0,
       );
       // A merge replaces the whole links array, so the incident arrows must ride along.
       if (overlayDraw.value?.links.length) {
@@ -1346,7 +1459,8 @@ export default defineComponent({
               )
             : undefined;
         const edge = drawnEdge ?? findIncomingEdgeForNode(childName, parentName, edges);
-        if (!edge) {
+        // An entity edge carries no calls, so it has no numbers to show.
+        if (!edge || edge.edge_kind) {
           tooltipEl.style.display = "none";
           return;
         }
@@ -1722,6 +1836,7 @@ export default defineComponent({
         props.around.join(","),
         props.incidents,
         props.aroundIncidents,
+        props.subject,
       ]);
     };
     // Inputs of the last load that returned a graph, so a picker re-stamping the same window does not fetch twice.
@@ -1765,6 +1880,7 @@ export default defineComponent({
           around: props.around,
           incidents: props.incidents,
           aroundIncidents: props.incidents && props.aroundIncidents,
+          subject: props.incidents ? (props.subject ?? undefined) : undefined,
           signal: controller.signal,
         });
         const raw: TopologyResponse = response?.data ?? {};
@@ -1849,6 +1965,10 @@ export default defineComponent({
         tiers: healthFilters.value,
       });
 
+      shownEntityCount.value = countNodesByKind(
+        nodes.filter((n) => !hiddenKinds.value.has(n.service_type ?? "")),
+      ).total;
+
       // Adaptive collapse: fold large dependency fan-outs into boundary nodes,
       // drop hidden kinds, honoring the current mode/expand/hide state.
       const collapsed = applyGraphCollapse(
@@ -1859,18 +1979,30 @@ export default defineComponent({
           expandedGroups: expandedGroups.value,
           hiddenKinds: hiddenKinds.value,
           threshold: collapseThreshold.value,
+          protectedIds: protectedForCollapse(),
         },
       );
       filteredGraphData.value = foldAroundIncidents(collapsed);
+    };
+
+    // What an incident sits on or walks through must stay a node of its own, not a collapsed dependency.
+    const protectedForCollapse = () => {
+      const overlay = incidentOverlay.value;
+      if (!props.incidents || !overlay) return undefined;
+      const focus = props.focusNode
+        ? findFocusNode(graphData.value.nodes, props.focusNode)
+        : undefined;
+      const protectedIds = incidentProtectedIds(overlay, graphData.value);
+      if (focus) protectedIds.add(focus.id);
+      return protectedIds;
     };
 
     // The nodes a fold must leave in place: the focus, the open panel's node and search matches.
     const foldKeep = () => {
       const keep = searchMatches(graphData.value.nodes, searchFilter.value ?? "");
       const focus = props.focusNode;
-      for (const n of focus ? graphData.value.nodes : []) {
-        if (n.id === focus || n.label === focus) keep.add(n.id);
-      }
+      const node = focus ? findFocusNode(graphData.value.nodes, focus) : undefined;
+      if (node) keep.add(node.id);
       if (selectedNode.value?.id) keep.add(selectedNode.value.id);
       return keep;
     };
@@ -1949,7 +2081,12 @@ export default defineComponent({
 
     // Primitive sources: an array getter would fire on every new `around` identity.
     watch(
-      [() => props.around.join(","), () => props.incidents, () => props.aroundIncidents],
+      [
+        () => props.around.join(","),
+        () => props.incidents,
+        () => props.aroundIncidents,
+        () => props.subject,
+      ],
       () => {
         loadServiceGraph();
       },
@@ -2000,6 +2137,7 @@ export default defineComponent({
       // A collapsed boundary node: clicking it expands/collapses that kind
       // instead of opening the side panel.
       const d = params?.data;
+      if (d?.is_entity) return;
       const clickedId: string | undefined = d?.id ?? d?.name;
       if (d?.is_group || clickedId?.startsWith?.(GROUP_PREFIX)) {
         // Boundary id is `__group_<kind>__<caller>`. Toggle THIS specific group
@@ -2096,11 +2234,13 @@ export default defineComponent({
       lastRunAt,
       error,
       graphData,
+      callGraphData,
       filteredGraphData,
       kindCounts,
       entityCountLabel,
       kindRows,
       activeFilterCount,
+      clearFilters,
       healthStats,
       healthFilters,
       healthRanges,

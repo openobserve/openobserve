@@ -146,6 +146,8 @@ const props = withDefaults(
     permissionOk: true,
     enabled: true,
     traceCount: null,
+    // Without this default Vue casts an omitted Boolean prop to false, a failed check.
+    hasDbSpans: undefined,
     neverAggregated: false,
     filtered: false,
     size: "hero",

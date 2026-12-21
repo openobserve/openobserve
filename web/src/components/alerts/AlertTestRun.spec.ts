@@ -15,7 +15,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
-import { nextTick } from "vue";
+import { computed, nextTick } from "vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import grouped from "@/test/fixtures/alerts/evaluate-grouped-fired.json";
@@ -23,6 +23,7 @@ import noSeries from "@/test/fixtures/alerts/evaluate-promql-no-series.json";
 import { ALERT_TEST_RUN_KEY, createAlertTestRun } from "@/composables/alerts/useAlertTestRun";
 import { testRunKey } from "@/utils/alerts/alertTestRun";
 import AlertTestRun from "./AlertTestRun.vue";
+import { ALERT_FORM_CONTEXT_KEY } from "./alertFormContext";
 
 const evaluate = vi.fn();
 const testSend = vi.fn();
@@ -98,6 +99,25 @@ describe("AlertTestRun", () => {
 
     await wrapper.find('[data-test="alert-test-run-rerun"]').trigger("click");
     expect(evaluate).toHaveBeenCalledTimes(2);
+  });
+
+  it("counts an AutoResolve picked in Destinations as somewhere the alert goes", async () => {
+    evaluate.mockResolvedValue({ data: grouped });
+    const run = createAlertTestRun();
+    run.currentKey.value = testRunKey(BODY);
+    const wrapper = mount(AlertTestRun, {
+      props: { body: BODY, folder: "f1", destinations: [] },
+      global: {
+        plugins: [i18n, store],
+        provide: {
+          [ALERT_TEST_RUN_KEY]: run,
+          [ALERT_FORM_CONTEXT_KEY]: { autoResolves: computed(() => ["s-scale"]) },
+        },
+      },
+    });
+    await flushPromises();
+
+    expect(text(wrapper, "summary")).not.toContain("no destination chosen");
   });
 
   it.each([

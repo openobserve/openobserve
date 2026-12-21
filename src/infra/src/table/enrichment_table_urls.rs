@@ -13,7 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect, Set, entity::prelude::*};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, Set, entity::prelude::*,
+};
 use serde::{Deserialize, Serialize};
 
 // Status constants for enrichment table URL jobs
@@ -76,8 +78,14 @@ impl From<Model> for EnrichmentTableUrlRecord {
 /// # Returns
 /// * `Result<(), errors::Error>` - Success or error
 pub async fn put(record: EnrichmentTableUrlRecord) -> Result<(), errors::Error> {
-    let client = get_orm_client_rw().await;
+    put_on(get_orm_client_rw().await, record).await
+}
 
+/// [`put`] on the caller's connection, so a secret ref check and the write share one transaction.
+pub async fn put_on<C: ConnectionTrait>(
+    client: &C,
+    record: EnrichmentTableUrlRecord,
+) -> Result<(), errors::Error> {
     // Try to find existing record by ID
     let existing = Entity::find()
         .filter(Column::Id.eq(&record.id))
@@ -180,6 +188,62 @@ pub async fn list_by_org(org: &str) -> Result<Vec<EnrichmentTableUrlRecord>, err
         .all(client)
         .await?;
 
+    Ok(records.into_iter().map(|model| model.into()).collect())
+}
+
+/// [`list_by_org`] on the caller's connection.
+pub async fn list_on<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+) -> Result<Vec<EnrichmentTableUrlRecord>, errors::Error> {
+    let records = Entity::find().filter(Column::Org.eq(org)).all(conn).await?;
+    Ok(records.into_iter().map(|model| model.into()).collect())
+}
+
+/// The table's jobs, locked until the caller's transaction ends, so a secret ref check cannot
+/// read jobs another save is about to replace.
+pub async fn get_for_update_on<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    table_name: &str,
+) -> Result<Vec<EnrichmentTableUrlRecord>, errors::Error> {
+    let records = Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::Name.eq(table_name))
+        .lock_exclusive()
+        .all(conn)
+        .await?;
+    Ok(records.into_iter().map(|model| model.into()).collect())
+}
+
+/// [`delete_all_for_table`] on the caller's connection.
+pub async fn delete_all_for_table_on<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    table_name: &str,
+) -> Result<(), errors::Error> {
+    Entity::delete_many()
+        .filter(Column::Org.eq(org))
+        .filter(Column::Name.eq(table_name))
+        .exec(conn)
+        .await?;
+    Ok(())
+}
+
+/// The table's jobs this region created; a row replayed from another region is fetched there.
+pub async fn get_local_for_table(
+    org: &str,
+    table_name: &str,
+) -> Result<Vec<EnrichmentTableUrlRecord>, errors::Error> {
+    use sea_orm::QueryOrder;
+
+    let records = Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::Name.eq(table_name))
+        .filter(Column::IsLocalRegion.eq(true))
+        .order_by_desc(Column::CreatedAt)
+        .all(get_orm_client_ro().await)
+        .await?;
     Ok(records.into_iter().map(|model| model.into()).collect())
 }
 
@@ -334,7 +398,7 @@ pub async fn claim_stale_jobs(
     pending_status: i16,
     limit: usize,
 ) -> Result<Vec<EnrichmentTableUrlRecord>, errors::Error> {
-    use sea_orm::{ConnectionTrait, Statement};
+    use sea_orm::Statement;
 
     let client = get_orm_client_rw().await;
     let backend = client.get_database_backend();

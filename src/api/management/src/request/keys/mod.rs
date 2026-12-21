@@ -20,11 +20,21 @@ use {
     crate::request::{BulkDeleteRequest, BulkDeleteResponse},
     axum::{Json, http::StatusCode, response::IntoResponse},
     common::meta::authz::Authz,
-    config::utils::time::now_micros,
+    config::{
+        meta::audit::{ChangeAction, ObjectType},
+        utils::time::now_micros,
+    },
     db::authz::{remove_ownership, set_ownership},
     infra::table::cipher::CipherEntry,
-    o2_enterprise::enterprise::cipher::{Cipher, CipherData, http_repr::merge_updates},
-    openobserve_api_common::extractors::Headers,
+    o2_enterprise::enterprise::{
+        cipher::{
+            Cipher, CipherData, CipherError,
+            http_repr::merge_updates,
+            secret_refs::{self, holds_ref},
+        },
+        secret_store::SecretError,
+    },
+    openobserve_api_common::{extractors::Headers, request::bulk_change},
     openobserve_cipher::enterprise::{KeyAddRequest, KeyGetResponse, KeyInfo, KeyListResponse},
     openobserve_core::{
         auth::{UserEmail, try_check_permissions},
@@ -87,18 +97,11 @@ pub async fn save(
         Ok(v) => v,
         Err(e) => return MetaHttpResponse::bad_request(e),
     };
-
-    match cd.get_key().await {
-        // here we are just checking that the key can encrypt a string, i.e.
-        // it is set up correctly. We don't care what the actual encrypted string is.
-        Ok(mut k) => match k.encrypt("hello world") {
-            Ok(_) => {}
-            Err(e) => return MetaHttpResponse::bad_request(e),
-        },
-        Err(e) => return MetaHttpResponse::bad_request(e),
+    if let Err(refused) = test_build(&org_id, &user_id, &req.name, &cd).await {
+        return refused;
     }
 
-    match db::keys::add(CipherEntry {
+    let entry = CipherEntry {
         org: org_id.to_string(),
         created_at: now_micros(),
         created_by: user_id.to_string(),
@@ -106,9 +109,13 @@ pub async fn save(
         data: serde_json::to_string(&cd).unwrap(),
         kind: infra::table::cipher::EntryKind::CipherKey,
         is_system: false,
-    })
-    .await
-    {
+    };
+    let saved = if holds_ref(&cd) {
+        save_with_ref(&user_id, entry, false).await
+    } else {
+        db::keys::add(entry).await
+    };
+    match saved {
         Ok(_) => {
             set_ownership(&org_id, "cipher_keys", Authz::new(&req.name)).await;
             (
@@ -120,7 +127,7 @@ pub async fn save(
             )
                 .into_response()
         }
-        Err(e) => MetaHttpResponse::bad_request(e),
+        Err(e) => refused_or_bad_request(e),
     }
 }
 
@@ -434,11 +441,14 @@ pub async fn delete_bulk(
             }
         }
     }
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = successful.iter().map(|id| (ObjectType::CipherKey, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 #[cfg(feature = "enterprise")]
@@ -529,17 +539,11 @@ pub async fn update(
         Err(e) => return MetaHttpResponse::bad_request(e),
     };
 
-    match cd.get_key().await {
-        // here we are just checking that the key can encrypt a string, i.e.
-        // it is set up correctly. We don't care what the actual encrypted string is.
-        Ok(mut k) => match k.encrypt("hello world") {
-            Ok(_) => {}
-            Err(e) => return MetaHttpResponse::bad_request(e),
-        },
-        Err(e) => return MetaHttpResponse::bad_request(e),
+    if let Err(refused) = test_build(&org_id, &user_id, &req.name, &cd).await {
+        return refused;
     }
 
-    match db::keys::update(CipherEntry {
+    let entry = CipherEntry {
         org: org_id.to_string(),
         created_at: now_micros(),
         created_by: user_id.to_string(),
@@ -547,9 +551,13 @@ pub async fn update(
         data: serde_json::to_string(&cd).unwrap(),
         kind: infra::table::cipher::EntryKind::CipherKey,
         is_system: false,
-    })
-    .await
-    {
+    };
+    let saved = if holds_ref(&cd) {
+        save_with_ref(&user_id, entry, true).await
+    } else {
+        db::keys::update(entry).await.map_err(anyhow::Error::from)
+    };
+    match saved {
         Ok(_) => (
             StatusCode::OK,
             Json(MetaHttpResponse::message(
@@ -558,7 +566,7 @@ pub async fn update(
             )),
         )
             .into_response(),
-        Err(e) => MetaHttpResponse::bad_request(e),
+        Err(e) => refused_or_bad_request(e),
     }
 }
 
@@ -588,6 +596,53 @@ pub async fn update(
 )]
 pub async fn update(Path(_path): Path<(String, String)>) -> Response {
     MetaHttpResponse::forbidden("not supported")
+}
+
+#[cfg(feature = "enterprise")]
+/// Builds the key once and encrypts with it; a login ref needs the caller's use right first.
+async fn test_build(org: &str, user: &str, name: &str, cd: &CipherData) -> Result<(), Response> {
+    if let Err(code) = secret_refs::validate_unsaved(org, user, name, cd).await {
+        return Err(secret_ref_refused(code));
+    }
+    match cd.build_key(org, name).await {
+        Ok(mut k) => match k.encrypt("hello world") {
+            Ok(_) => Ok(()),
+            Err(e) => Err(MetaHttpResponse::bad_request(e)),
+        },
+        Err(CipherError::SecretRef(code)) => Err(secret_ref_refused(code)),
+        Err(e) => Err(MetaHttpResponse::bad_request(e)),
+    }
+}
+
+#[cfg(feature = "enterprise")]
+/// Writes a key whose login is a ref with its ref check in one transaction, then tells every
+/// node; the store is off in a super cluster, so no other region holds such a key.
+async fn save_with_ref(user: &str, entry: CipherEntry, update: bool) -> Result<(), anyhow::Error> {
+    let event = format!(
+        "{}{}/{}",
+        db::keys::CIPHER_KEY_PREFIX,
+        entry.org,
+        entry.name
+    );
+    secret_refs::save(user, entry, update).await?;
+    infra::coordinator::get_coordinator()
+        .await
+        .put(&event, bytes::Bytes::new(), true, None)
+        .await?;
+    Ok(())
+}
+
+#[cfg(feature = "enterprise")]
+fn refused_or_bad_request(e: anyhow::Error) -> Response {
+    match e.downcast_ref::<SecretError>() {
+        Some(code) => secret_ref_refused(*code),
+        None => MetaHttpResponse::bad_request(e),
+    }
+}
+
+#[cfg(feature = "enterprise")]
+fn secret_ref_refused(code: SecretError) -> Response {
+    openobserve_core::http::secret_ref_response(code.as_str(), &code.to_string())
 }
 
 /// Cipher key management answers 403 unless `O2_CIPHER_KEYS_ENABLED` turns it on.

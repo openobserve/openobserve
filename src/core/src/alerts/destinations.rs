@@ -24,6 +24,7 @@ use db::{
     org_users, user,
 };
 use infra::table::templates::NAME_MAX_CHARS;
+use sea_orm::TransactionTrait;
 
 use crate::{auth::is_ofga_unsupported, common::meta::authz::Authz};
 
@@ -188,6 +189,64 @@ async fn check_jira_conversion(
     }
 }
 
+/// Writes the row in one transaction with the check of its refs, so a refused ref leaves the
+/// stored row as it was; the cluster hears of it only after the commit.
+async fn put_checked(
+    destination: Destination,
+    by: &str,
+    if_match: Option<&str>,
+) -> Result<Destination, DestinationError> {
+    let txn = infra::db::get_orm_client_rw()
+        .await
+        .begin()
+        .await
+        .map_err(infra::errors::Error::from)?;
+    if let Some(expected) = if_match.map(etag_value).filter(|tag| !tag.is_empty()) {
+        check_revision_locked(&txn, &destination, expected).await?;
+    }
+    #[cfg(feature = "enterprise")]
+    o2_enterprise::enterprise::alerts::destination_refs::validate_saved(
+        &txn,
+        &destination.org_id,
+        by,
+        &destination,
+    )
+    .await
+    .map_err(|e| DestinationError::SecretRef(e.as_str()))?;
+    #[cfg(not(feature = "enterprise"))]
+    let _ = by;
+    let saved = infra::table::destinations::put_in(&txn, destination).await?;
+    txn.commit().await.map_err(infra::errors::Error::from)?;
+    db::alerts::destinations::announce(&saved).await?;
+    Ok(saved)
+}
+
+/// Refuses the save unless the stored row still has the `expected` revision; the lock holds
+/// until the write commits, so another save cannot land between the check and the write.
+async fn check_revision_locked<C: sea_orm::ConnectionTrait>(
+    txn: &C,
+    destination: &Destination,
+    expected: &str,
+) -> Result<(), DestinationError> {
+    let (org_id, name) = (&destination.org_id, &destination.name);
+    infra::table::destinations::get_for_update_on(txn, org_id, name)
+        .await?
+        .ok_or(DestinationError::NotFound)?;
+    let stored = infra::table::destinations::get_on(txn, org_id, name)
+        .await?
+        .ok_or(DestinationError::NotFound)?;
+    if expected != "*" && stored.revision() != expected {
+        return Err(DestinationError::Stale);
+    }
+    Ok(())
+}
+
+/// The tag of an `If-Match` value: quotes and a weak prefix dropped. [pure]
+fn etag_value(header: &str) -> &str {
+    let tag = header.trim();
+    tag.strip_prefix("W/").unwrap_or(tag).trim_matches('"')
+}
+
 pub async fn save(
     name: &str,
     destination: Destination,
@@ -209,6 +268,25 @@ pub async fn save_by(
         destination,
         create,
         by,
+        None,
+    )
+    .await
+}
+
+/// An update of `name` by `by`; a sent `If-Match` must name the stored revision, else 412.
+pub async fn update_if_match(
+    name: &str,
+    destination: Destination,
+    by: &str,
+    if_match: Option<&str>,
+) -> Result<Destination, DestinationError> {
+    save_in(
+        &super::slack_destination::LiveEnv,
+        name,
+        destination,
+        false,
+        by,
+        if_match,
     )
     .await
 }
@@ -220,6 +298,7 @@ pub async fn save_in(
     mut destination: Destination,
     create: bool,
     by: &str,
+    if_match: Option<&str>,
 ) -> Result<Destination, DestinationError> {
     // First validate the `destination` according to its `destination_type`
     match &mut destination.module {
@@ -245,6 +324,9 @@ pub async fn save_in(
                 if endpoint.url.is_empty() {
                     return Err(DestinationError::EmptyUrl);
                 }
+                if config::meta::secret_refs::has_encoded_ref(&endpoint.url) {
+                    return Err(DestinationError::SecretRef("ref_typo"));
+                }
                 // Validate the URL (incl. DNS) before saving, so a fire never reaches an
                 // internal service through a destination saved with a malicious URL.
                 if let Err(e) =
@@ -268,6 +350,9 @@ pub async fn save_in(
         Module::Pipeline { endpoint, .. } => {
             if endpoint.url.is_empty() {
                 return Err(DestinationError::EmptyUrl);
+            }
+            if config::meta::secret_refs::has_encoded_ref(&endpoint.url) {
+                return Err(DestinationError::SecretRef("ref_typo"));
             }
             if let Err(e) =
                 common::utils::ssrf_guard::SsrfGuard::validate_destination_url_with_config_async(
@@ -366,7 +451,7 @@ pub async fn save_in(
         }
     }
 
-    let saved = db::alerts::destinations::set(destination).await?;
+    let saved = put_checked(destination, by, if_match).await?;
     if name.is_empty() {
         set_ownership(&saved.org_id, "destinations", Authz::new(&saved.name)).await;
     }
@@ -544,6 +629,9 @@ mod tests {
     use config::meta::destinations::{DestinationType, Endpoint, HTTPType, Module};
 
     use super::*;
+
+    const PLAIN_URL: &str = "http://127.0.0.1:9/hook?token=plain-value";
+    const EDITED_URL: &str = "http://127.0.0.1:9/hook?token={{secrets.hook_token}}";
 
     fn addrs(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -1009,6 +1097,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "enterprise"))]
     #[test]
     fn a_saved_secret_reference_header_goes_out_as_literal_bytes() {
         crate::ssrf_test_support::isolated(
@@ -1261,5 +1350,328 @@ mod tests {
             msg.contains("ingest-pipe"),
             "should name the pipeline: {msg}"
         );
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn webhook(org_id: &str, url: &str, headers: &[(&str, &str)]) -> Destination {
+        let headers = headers
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        Destination {
+            id: None,
+            org_id: org_id.to_string(),
+            name: "hook".to_string(),
+            module: Module::Alert {
+                template: None,
+                destination_type: DestinationType::Http(Endpoint {
+                    url: url.to_string(),
+                    method: HTTPType::POST,
+                    headers: Some(headers),
+                    ..Default::default()
+                }),
+            },
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_header_ref_saves_only_when_the_saver_may_use_it_and_a_refusal_writes_nothing() {
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_admin, as_member, licensed, local_secret,
+        };
+        if !o2_enterprise::enterprise::secret_store::test_utils::meta_store().await {
+            return;
+        }
+        let org = format!("dr_{}", config::ider::ksuid().to_lowercase());
+        local_secret(&org, "HOOK_KEY", "key-1234").await;
+        local_secret(&org, "OTHER_KEY", "other-5678").await;
+        let url = "https://example.com/hook";
+        let dest = |text: &str| webhook(&org, url, &[("X-Api-Key", text), ("X-Team", "ops")]);
+        let stored = || infra::table::destinations::get(&org, "hook");
+        let key = "{{secrets.HOOK_KEY}}";
+
+        let denied = licensed(as_member(save_by("", dest(key), true, "u"))).await;
+        let response = crate::http::destination_error_response(denied.unwrap_err());
+        assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["secret_error"], "use_denied");
+        assert!(stored().await.unwrap().is_none(), "rolled back");
+
+        licensed(as_admin(save_by("", dest(key), true, "u")))
+            .await
+            .unwrap();
+        // A kept ref needs no use right; a new one does, and its refusal keeps the saved row.
+        licensed(as_member(save_by("hook", dest(key), false, "u")))
+            .await
+            .unwrap();
+        let added = licensed(as_member(save_by(
+            "hook",
+            dest("{{secrets.OTHER_KEY}}"),
+            false,
+            "u",
+        )))
+        .await;
+        assert!(matches!(
+            added,
+            Err(DestinationError::SecretRef("use_denied"))
+        ));
+        let mut insecure = dest(key);
+        if let Module::Alert {
+            destination_type: DestinationType::Http(endpoint),
+            ..
+        } = &mut insecure.module
+        {
+            endpoint.skip_tls_verify = true;
+        }
+        let refused = licensed(as_admin(save_by("hook", insecure, false, "u"))).await;
+        let response = crate::http::destination_error_response(refused.unwrap_err());
+        assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
+        let Some(Destination {
+            module:
+                Module::Alert {
+                    destination_type: DestinationType::Http(saved),
+                    ..
+                },
+            ..
+        }) = stored().await.unwrap()
+        else {
+            panic!("the saved webhook");
+        };
+        assert!(!saved.skip_tls_verify);
+        assert_eq!(saved.headers.unwrap()["X-Api-Key"], key);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_send_resolves_each_header_ref_once_hides_its_echo_and_fails_closed_unlicensed() {
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_admin, as_member, fetch_audits, licensed, local_secret,
+        };
+
+        use crate::alerts::notifications::{notify, secret_headers, test_send};
+        if !o2_enterprise::enterprise::secret_store::test_utils::meta_store().await {
+            return;
+        }
+        let org = format!("ds_{}", config::ider::ksuid().to_lowercase());
+        local_secret(&org, "HOOK_KEY", "key-1234").await;
+        let dest = webhook(
+            &org,
+            "https://example.com/hook",
+            &[
+                ("Authorization", "Bearer {{secrets.HOOK_KEY}}"),
+                ("X-Team", "ops"),
+            ],
+        );
+        let saved = licensed(as_admin(save_by("", dest, true, "u")))
+            .await
+            .unwrap();
+        let Module::Alert {
+            destination_type, ..
+        } = saved.module
+        else {
+            panic!("an alert destination");
+        };
+
+        let seen = std::sync::Mutex::new(Vec::new());
+        let send = secret_headers::send_resolved(&org, "hook", &destination_type, async |sent| {
+            let DestinationType::Http(endpoint) = sent else {
+                panic!("an HTTP destination");
+            };
+            let headers = endpoint.headers.clone().unwrap();
+            seen.lock().unwrap().push(headers["X-Team"].clone());
+            let logged = secret_headers::loggable(&headers["Authorization"]);
+            seen.lock().unwrap().push(logged.into_owned());
+            Err(anyhow::anyhow!(
+                "401: {} rejected",
+                headers["Authorization"]
+            ))
+        });
+        let (sent, audits) = licensed(fetch_audits(send)).await;
+        assert_eq!(audits.len(), 1, "one fetch per ref per send: {audits:?}");
+        assert_eq!(audits[0]["consumer"], "destination");
+        assert_eq!(audits[0]["object_id"], "hook");
+        assert_eq!(audits[0]["slot"], "headers.Authorization");
+        assert_eq!(*seen.lock().unwrap(), ["ops", "[REDACTED]"]);
+        let echoed = format!("{:#}", sent.unwrap_err());
+        assert!(!echoed.contains("key-1234"), "{echoed}");
+        assert!(echoed.contains("[REDACTED]"), "{echoed}");
+
+        // Without the store a send with a ref stops before it reaches the receiver.
+        let mut ctx = crate::alerts::notifications::NotificationContext::default();
+        let off = notify::notify(&org, "hook", &[], None, &mut ctx).await;
+        let Err(notify::NotifyError::Blocked(why)) = off else {
+            panic!("an unlicensed send fails closed: {off:?}");
+        };
+        assert!(why.contains("store_disabled"), "{why}");
+
+        // A test-send by a member of a ref they never saved is refused before any fetch (D3).
+        let spec = config::meta::alerts::content_spec::ContentSpec {
+            title: "t".into(),
+            body: "b".into(),
+            ..Default::default()
+        };
+        let kind = config::meta::alerts::notification_kind::NotificationKind::Alert;
+        let tested = test_send(&org, "u", "", &destination_type, &spec, kind);
+        let (tested, audits) = licensed(fetch_audits(as_member(tested))).await;
+        assert!(
+            matches!(
+                tested,
+                Err(test_send::TestSendError::SecretRef(
+                    secret_headers::SecretRefused("use_denied")
+                ))
+            ),
+            "{tested:?}"
+        );
+        assert!(audits.is_empty(), "{audits:?}");
+    }
+
+    fn http_destination(org_id: &str, name: &str, url: &str) -> Destination {
+        Destination {
+            id: None,
+            org_id: org_id.to_string(),
+            name: name.to_string(),
+            module: Module::Alert {
+                template: None,
+                destination_type: DestinationType::Http(Endpoint {
+                    url: url.to_string(),
+                    method: HTTPType::POST,
+                    ..Default::default()
+                }),
+            },
+        }
+    }
+
+    fn stored_url(destination: &Destination) -> String {
+        match &destination.module {
+            Module::Alert {
+                destination_type: DestinationType::Http(endpoint),
+                ..
+            } => endpoint.url.clone(),
+            other => panic!("not an HTTP destination: {other:?}"),
+        }
+    }
+
+    async fn stored(org_id: &str, name: &str) -> Destination {
+        db::alerts::destinations::get_stored(org_id, name)
+            .await
+            .expect("stored row")
+    }
+
+    /// Writes the row the way another tab's save does: the literal replaced by a ref.
+    async fn edited_row(org_id: &str, name: &str) -> Destination {
+        let row = http_destination(org_id, name, EDITED_URL);
+        infra::table::destinations::put(row)
+            .await
+            .expect("edited row")
+    }
+
+    /// B6.1: a form read before another edit saves with its old ETag; the save is refused and the
+    /// stored ref stays, while the current ETag and a save without If-Match still update.
+    #[test]
+    fn a_stale_if_match_is_refused_and_the_newer_ref_is_kept() {
+        crate::ssrf_test_support::isolated(
+            concat!(
+                module_path!(),
+                "::a_stale_if_match_is_refused_and_the_newer_ref_is_kept"
+            ),
+            &[("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32")],
+            || async {
+                meta_store().await;
+                let (org_id, name) = ("test_org_if_match", "if_match_hook");
+                let _ = db::alerts::destinations::delete(org_id, name).await;
+                save("", http_destination(org_id, name, PLAIN_URL), true)
+                    .await
+                    .expect("create");
+                let read = format!("\"{}\"", stored(org_id, name).await.revision());
+                edited_row(org_id, name).await;
+
+                let form = http_destination(org_id, "", PLAIN_URL);
+                let err = update_if_match(name, form.clone(), "u", Some(&read))
+                    .await
+                    .unwrap_err();
+                assert!(matches!(err, DestinationError::Stale), "{err:?}");
+                assert_eq!(stored_url(&stored(org_id, name).await), EDITED_URL);
+                let status = crate::http::destination_error_response(err).status();
+                assert_eq!(status, axum::http::StatusCode::PRECONDITION_FAILED);
+
+                let fresh = format!("W/\"{}\"", stored(org_id, name).await.revision());
+                let edited = http_destination(org_id, "", "http://127.0.0.1:9/edited");
+                update_if_match(name, edited, "u", Some(&fresh))
+                    .await
+                    .expect("the current ETag saves");
+                assert_eq!(
+                    stored_url(&stored(org_id, name).await),
+                    "http://127.0.0.1:9/edited"
+                );
+
+                update_if_match(name, form, "u", None)
+                    .await
+                    .expect("no If-Match saves as before");
+                assert_eq!(stored_url(&stored(org_id, name).await), PLAIN_URL);
+
+                // B8.10: a ref an editor percent-encoded would send to the wrong URL.
+                let encoded = "http://127.0.0.1:9/hook/%7B%7Bsecrets.PATH%7D%7D";
+                let err = update_if_match(name, http_destination(org_id, "", encoded), "u", None)
+                    .await
+                    .unwrap_err();
+                assert!(
+                    matches!(err, DestinationError::SecretRef("ref_typo")),
+                    "{err:?}"
+                );
+                assert_eq!(stored_url(&stored(org_id, name).await), PLAIN_URL);
+                let _ = db::alerts::destinations::delete(org_id, name).await;
+            },
+        );
+    }
+
+    /// Two writes from the same read race under the row lock: exactly one commits and the other
+    /// is refused, whichever order they take.
+    #[test]
+    fn concurrent_saves_from_one_read_commit_only_one() {
+        crate::ssrf_test_support::isolated(
+            concat!(
+                module_path!(),
+                "::concurrent_saves_from_one_read_commit_only_one"
+            ),
+            &[("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32")],
+            || async {
+                meta_store().await;
+                let (org_id, name) = ("test_org_if_match_race", "if_match_race");
+                let _ = db::alerts::destinations::delete(org_id, name).await;
+                save("", http_destination(org_id, name, PLAIN_URL), true)
+                    .await
+                    .expect("create");
+                let read = stored(org_id, name).await.revision();
+                let mover = http_destination(org_id, "", "http://127.0.0.1:9/moved");
+                let editor = http_destination(org_id, "", "http://127.0.0.1:9/edited");
+                let (moved, edited) = tokio::join!(
+                    update_if_match(name, mover, "u", Some(&read)),
+                    update_if_match(name, editor, "u", Some(&read)),
+                );
+                let url = stored_url(&stored(org_id, name).await);
+                match (&moved, &edited) {
+                    (Ok(_), Err(DestinationError::Stale)) => {
+                        assert_eq!(url, "http://127.0.0.1:9/moved");
+                    }
+                    (Err(DestinationError::Stale), Ok(_)) => {
+                        assert_eq!(url, "http://127.0.0.1:9/edited");
+                    }
+                    other => panic!("exactly one write must commit: {other:?}"),
+                }
+                let _ = db::alerts::destinations::delete(org_id, name).await;
+            },
+        );
+    }
+
+    #[test]
+    fn etag_value_drops_quotes_and_the_weak_prefix() {
+        assert_eq!(etag_value("\"abc\""), "abc");
+        assert_eq!(etag_value(" W/\"abc\" "), "abc");
+        assert_eq!(etag_value("abc"), "abc");
+        assert_eq!(etag_value("\"\""), "");
     }
 }

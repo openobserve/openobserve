@@ -183,6 +183,7 @@
       "dashboard-create-alert.spec.js",
       "dashboard-general-setting.spec.js",
       "dashboard-layout-edit-mode.spec.js",
+      "dashboard-panel-data-view.spec.js",
       "dashboard-panel-live-preview.spec.js",
       "dashboard-panel-unsaved-changes.spec.js",
       "dashboard-print-layout.spec.js",
@@ -401,6 +402,7 @@
     "run_files": [
       "iam-form-validation.spec.js",
       "serviceAccount.spec.js",
+      "serviceAccountRemoveAccess.spec.js",
       "users.spec.js",
       "settings-form-validation.spec.js",
       "theme.spec.js",

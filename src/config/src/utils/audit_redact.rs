@@ -48,6 +48,45 @@ pub fn redact_secret_fields(value: &mut Value) {
     }
 }
 
+/// A form body with its credential fields masked and its URL fields cut to their origin.
+pub fn redact_form_fields(body: &[u8]) -> String {
+    let mut out = url::form_urlencoded::Serializer::new(String::new());
+    for (name, value) in url::form_urlencoded::parse(body) {
+        append_redacted(&mut out, &name, &value);
+    }
+    out.finish()
+}
+
+/// A query string under the body's name rules; one with no such field is kept byte for byte.
+pub fn redact_query(query: &str) -> String {
+    let has_secret =
+        url::form_urlencoded::parse(query.as_bytes()).any(|(name, _)| is_secret_field(&name));
+    if has_secret {
+        redact_form_fields(query.as_bytes())
+    } else {
+        query.to_owned()
+    }
+}
+
+/// [redact_query] for pairs a handler already decoded: joined as text first, a `&` inside a
+/// secret value would split it and leave its tail stored as a field of its own.
+pub fn redact_query_pairs<K: AsRef<str>, V: AsRef<str>>(
+    pairs: impl IntoIterator<Item = (K, V)>,
+) -> String {
+    let pairs: Vec<(K, V)> = pairs.into_iter().collect();
+    if !pairs.iter().any(|(name, _)| is_secret_field(name.as_ref())) {
+        let joined = pairs
+            .iter()
+            .map(|(name, value)| format!("{}={}", name.as_ref(), value.as_ref()));
+        return joined.collect::<Vec<_>>().join("&");
+    }
+    let mut out = url::form_urlencoded::Serializer::new(String::new());
+    for (name, value) in &pairs {
+        append_redacted(&mut out, name.as_ref(), value.as_ref());
+    }
+    out.finish()
+}
+
 /// An outbound URL field: its origin says where the server went, the rest can hold the secret.
 pub fn is_url_field(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
@@ -56,7 +95,7 @@ pub fn is_url_field(name: &str) -> bool {
 
 /// Whether a field holds a credential; `url`, `endpoint` and headers carry webhook secrets.
 pub fn is_secret_field(name: &str) -> bool {
-    const SECRET_KEYS: [&str; 8] = [
+    const SECRET_KEYS: [&str; 9] = [
         "apikey",
         "accesskey",
         "privatekey",
@@ -65,11 +104,12 @@ pub fn is_secret_field(name: &str) -> bool {
         "signingkey",
         "accountkey",
         "encryptionkey",
+        "payloadkey",
     ];
     let name = name.to_ascii_lowercase().replace(['-', '_'], "");
     matches!(
         name.as_str(),
-        "url" | "endpoint" | "auth" | "authorization" | "cookie" | "passcode"
+        "url" | "endpoint" | "auth" | "authorization" | "cookie" | "passcode" | "pairingcode"
     ) || name.ends_with("headers")
         || name.ends_with("token")
         || name.ends_with("proof")
@@ -77,4 +117,40 @@ pub fn is_secret_field(name: &str) -> bool {
         || ["password", "secret", "credential"]
             .iter()
             .any(|word| name.contains(word))
+}
+
+fn append_redacted(
+    out: &mut url::form_urlencoded::Serializer<'_, String>,
+    name: &str,
+    value: &str,
+) {
+    if is_url_field(name) {
+        out.append_pair(name, &url_origin_or_redacted(value));
+    } else if is_secret_field(name) {
+        out.append_pair(name, "[REDACTED]");
+    } else {
+        out.append_pair(name, value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decoded_query_pairs_never_leak_the_tail_of_a_secret_value() {
+        for (pairs, want) in [
+            (vec![("type", "logs"), ("q", "a b&c")], "type=logs&q=a b&c"),
+            (
+                vec![("token", "abc&secretvalue"), ("type", "logs")],
+                "token=%5BREDACTED%5D&type=logs",
+            ),
+            (
+                vec![("password", "p=1&api_key=k"), ("q", "a b&c")],
+                "password=%5BREDACTED%5D&q=a+b%26c",
+            ),
+        ] {
+            assert_eq!(redact_query_pairs(pairs.clone()), want, "{pairs:?}");
+        }
+    }
 }

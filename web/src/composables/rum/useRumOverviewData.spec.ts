@@ -337,6 +337,42 @@ describe("useRumOverviewData", () => {
     expect(sqls().find((q) => q.includes("in_cur = 1"))).toContain("version IN ('2.0','1.0')");
   });
 
+  it("compares two versions of one service when Service is All, and scopes the details to it", async () => {
+    const seen = 1_700_000_000_000_000;
+    const row = (service: string, version: string, at: number, sessions: number) => ({
+      w: 1,
+      gv: 0,
+      service,
+      version,
+      first_seen: seen + at * HOUR_MS * 1000,
+      sessions,
+      err_sessions: 1,
+    });
+    responder = (sql) =>
+      isKpi(sql)
+        ? [
+            { w: 1, gv: 1, sessions: 300 },
+            { w: 0, gv: 1, sessions: 200 },
+            row("app_a", "1.5.0", 2, 100),
+            row("app_a", "1.6.0", 3, 120),
+            row("app_b", "2.0.0", 4, 20),
+            row("app_b", "2.1.0", 5, 30),
+          ]
+        : sql.includes("in_cur = 1")
+          ? [{ new_errors: 1 }]
+          : healthy(sql);
+    const d = await setup();
+
+    expect(d.release.value?.cur.version).toBe("1.6.0");
+    expect(d.release.value?.prev.version).toBe("1.5.0");
+    expect(d.release.value?.service).toBe("app_a");
+    const details = sqls().filter((q) => q.includes("version IN ('1.6.0','1.5.0')"));
+    expect(details.length).toBeGreaterThan(0);
+    for (const q of [...details, sqls().find((x) => x.includes("in_cur = 1"))!]) {
+      expect(q).toContain("service IN ('app_a')");
+    }
+  });
+
   it("queries release sessions separately when a version filter narrows the KPIs", async () => {
     responder = (sql) =>
       sql.includes("MIN(_timestamp) AS first_seen")

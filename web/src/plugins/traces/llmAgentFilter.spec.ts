@@ -61,6 +61,32 @@ describe("llmAgentFilter", () => {
     );
   });
 
+  it("selects a named agent together with its subagents when the stream stores the root agent", () => {
+    const agent = { ...agentWithId, id: null, tracks_subagents: true };
+    const byName =
+      "(gen_ai_agent_name = 'support-agent' OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') " +
+      "AND gen_ai_agent_id = 'support-agent'))";
+    const rolledUp = `(gen_ai_root_agent_name = 'support-agent' OR (gen_ai_root_agent_name IS NULL AND ${byName}))`;
+    expect(buildAgentTraceFilter(agent, "default")).toBe(`${rolledUp} AND ${ENV_LESS}`);
+    // Each optional column is tracked on its own: no owner column drops only the name fallback.
+    expect(buildAgentTraceFilter({ ...agent, has_owner_column: false }, "default")).toBe(
+      `gen_ai_root_agent_name = 'support-agent' AND ${ENV_LESS}`,
+    );
+    // No env column drops only the env-less clause and keeps the legacy name fallback.
+    expect(buildAgentTraceFilter({ ...agent, has_env_column: false }, "default")).toBe(rolledUp);
+    // Neither column: the root alone.
+    expect(
+      buildAgentTraceFilter(
+        { ...agent, has_owner_column: false, has_env_column: false },
+        "default",
+      ),
+    ).toBe("gen_ai_root_agent_name = 'support-agent'");
+    // Agents scope by name, so one with an id rolls up the same way.
+    expect(buildAgentTraceFilter({ ...agentWithId, tracks_subagents: true }, "default")).toBe(
+      `${rolledUp} AND ${ENV_LESS}`,
+    );
+  });
+
   it("escapes single quotes in the agent value", () => {
     expect(
       buildAgentTraceFilter({ ...agentWithId, id: null, name: "o'brien" }, "default"),
@@ -71,6 +97,12 @@ describe("llmAgentFilter", () => {
     const where = buildAgentTraceFilter({ ...agentWithId, version: "1.3.0" }, "default");
     expect(where).toContain("gen_ai_agent_name = 'support-agent'");
     expect(where).toContain("gen_ai_agent_version = '1.3.0'");
+  });
+
+  it("leaves env open when the agent is scoped to All envs", () => {
+    const where = buildAgentTraceFilter({ ...agentWithId, env: ALL_AGENTS_VALUE }, "default");
+    expect(where).toContain("gen_ai_agent_name = 'support-agent'");
+    expect(where).not.toContain("gen_ai_agent_env");
   });
 
   it("adds an env predicate when the agent has an env", () => {

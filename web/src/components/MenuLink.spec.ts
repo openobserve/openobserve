@@ -434,13 +434,13 @@ describe("MenuLink", async () => {
   describe("license-locked tile", () => {
     it("keeps a real link to the page and adds a lock badge", () => {
       const w = mount(MenuLink, {
-        props: { title: "Workflows", link: "/workflows", licenseLocked: true },
+        props: { title: "Incidents", link: "/incidents", licenseLocked: true },
         global: { plugins: [i18n, mockRouter], provide: { store } },
       });
-      const tile = w.get('[data-test="menu-link-/workflows-item"]');
+      const tile = w.get('[data-test="menu-link-/incidents-item"]');
       expect(tile.element.tagName).toBe("A");
-      expect(tile.attributes("href")).toContain("/workflows");
-      expect(w.find('[data-test="menu-link-/workflows-license-lock"]').exists()).toBe(true);
+      expect(tile.attributes("href")).toContain("/incidents");
+      expect(w.find('[data-test="menu-link-/incidents-license-lock"]').exists()).toBe(true);
       w.unmount();
     });
   });
@@ -449,15 +449,15 @@ describe("MenuLink", async () => {
     it("names the lock with the supplied label and paints it gold", () => {
       const w = mount(MenuLink, {
         props: {
-          title: "Workflows",
-          link: "/workflows",
+          title: "Incidents",
+          link: "/incidents",
           licenseLocked: true,
-          licenseLockedLabel: "Locked: needs Workflows",
+          licenseLockedLabel: "Locked: needs Incidents",
         },
         global: { plugins: [i18n, mockRouter], provide: { store } },
       });
-      const badge = w.get('[data-test="menu-link-/workflows-license-lock"]');
-      expect(badge.get(".sr-only").text()).toBe("Locked: needs Workflows");
+      const badge = w.get('[data-test="menu-link-/incidents-license-lock"]');
+      expect(badge.get(".sr-only").text()).toBe("Locked: needs Incidents");
       expect(badge.find(".text-icon-locked").exists()).toBe(true);
       w.unmount();
     });

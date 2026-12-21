@@ -17,6 +17,7 @@ import metrics from "./metrics.json";
 import { convertDashboardSchemaVersion } from "@/utils/dashboard/convertDashboardSchemaVersion";
 import { SERIES_OVERRIDE_MATCH_BY } from "@/utils/dashboard/seriesOverrides";
 import { deepCopy } from "@/utils/zincutils";
+import type { I18nKey } from "@/types/i18n";
 
 export type TracesRedChart = "rate" | "errors" | "duration";
 
@@ -39,6 +40,16 @@ const CHART_TITLES: Record<TracesRedChart, string> = {
   duration: "Duration",
 };
 const PERCENTILES = [0.5, 0.95, 0.99];
+
+/** The metrics.json titles identify the panels, so the title a user reads comes from these keys. */
+export const RED_CHART_TITLE_KEYS: Record<"rate" | "errors", I18nKey> = {
+  rate: "traces.redCharts.rate",
+  errors: "traces.redCharts.errors",
+};
+export const RED_CHART_BY_TITLE: Record<string, "rate" | "errors"> = {
+  Rate: "rate",
+  Errors: "errors",
+};
 const ERROR_ONLY = "span_status = 'ERROR'";
 
 export const tracesPanelTitle = (chart: string, filterText: string, streamName: string): string =>

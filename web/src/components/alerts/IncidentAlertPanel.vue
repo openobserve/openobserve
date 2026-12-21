@@ -944,15 +944,11 @@ const weekError = computed(() => {
   return busy ? t("alerts.incidents.panel.weekBusy") : t("alerts.incidents.panel.weekError");
 });
 
-// An alert also delivers to its on-call team and workflows, with or without a destination.
+// An alert also delivers to its on-call team, with or without a destination.
 const notifyTargets = computed(() => {
   const def = definitionData.value;
   const targets: I18nText[] = (def?.destinations ?? []).map(raw);
   if (def?.oncall_team?.trim()) targets.push(t("alerts.alertSettings.oncallTeamTarget"));
-  const workflows = def?.workflows?.length ?? 0;
-  if (workflows) {
-    targets.push(t("alert_dependencies.countWorkflow", { count: n(workflows) }, workflows));
-  }
   return targets;
 });
 const notifiesText = computed(() => {

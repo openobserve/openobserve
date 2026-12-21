@@ -44,9 +44,9 @@ use o2_enterprise::enterprise::autoobserve::{
     job::MODULE_KEY,
     names::streams::STREAM_PRESENCE,
     ports::{
-        AiPermit, AiUsagePort, ContextReadPort, DbmColumns, DbmPort, HourRecords, KvWritePort,
-        OssSource, Ports, QueryRejected, SearchPage, SearchPort, StreamHistory, StreamSinkPort,
-        StreamStat, StreamStatsPort, TriggerPort, stats_refresh_us,
+        AiPermit, AiUsagePort, ContextReadPort, DbmColumns, DbmEvent, DbmPort, DbmProbes,
+        HourRecords, KvWritePort, OssSource, Ports, QueryRejected, SearchPage, SearchPort,
+        StreamHistory, StreamSinkPort, StreamStat, StreamStatsPort, TriggerPort, stats_refresh_us,
     },
     stream_silence::PRESENCE_RETENTION_DAYS,
 };
@@ -603,24 +603,55 @@ impl DbmPort for DbmViews {
         views::build_dbm_instances_sql_at(stream, None, &cols.canonical, anchor_us)
     }
 
-    fn deadlock_sql(&self, stream: &str, cols: &DbmColumns) -> Vec<String> {
-        let raw = views::RawDeadlockFallback {
+    fn probes_sql(&self, stream: &str, cols: &DbmColumns) -> Option<DbmProbes> {
+        // A stream written before canonicalization has no kind column to name.
+        let canonical = |kind: &str| {
+            cols.canonical
+                .contains(server_vantage::O2_DBM_KIND)
+                .then(|| views::canonical_kind_predicate(kind))
+        };
+        let deadlock = views::RawDeadlockFallback {
             present: cols.raw_deadlock.clone(),
         };
-        canonical_probe(stream, cols, server_vantage::KIND_DEADLOCK)
-            .into_iter()
-            .chain(views::build_raw_deadlock_minutes_sql(stream, &raw))
-            .collect()
-    }
-
-    fn blocking_sql(&self, stream: &str, cols: &DbmColumns) -> Vec<String> {
-        let raw = views::RawBlockingFallback {
+        let blocking = views::RawBlockingFallback {
             present: cols.raw_blocking.clone(),
         };
-        canonical_probe(stream, cols, server_vantage::KIND_BLOCKING)
-            .into_iter()
-            .chain(views::build_raw_blocking_minutes_sql(stream, &raw))
-            .collect()
+        let probes: Vec<(String, String, DbmEvent)> = [
+            (
+                "deadlock_canonical",
+                canonical(server_vantage::KIND_DEADLOCK),
+                DbmEvent::Deadlock,
+            ),
+            (
+                "deadlock_raw",
+                views::raw_deadlock_predicate(&deadlock),
+                DbmEvent::Deadlock,
+            ),
+            (
+                "blocking_canonical",
+                canonical(server_vantage::KIND_BLOCKING),
+                DbmEvent::Blocking,
+            ),
+            (
+                "blocking_raw",
+                views::raw_blocking_predicate(&blocking),
+                DbmEvent::Blocking,
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(column, predicate, event)| Some((column.to_string(), predicate?, event)))
+        .collect();
+        let pairs: Vec<(String, String)> = probes
+            .iter()
+            .map(|(column, predicate, _)| (column.clone(), predicate.clone()))
+            .collect();
+        Some(DbmProbes {
+            sql: views::build_probe_minutes_sql(stream, &pairs)?,
+            counts: probes
+                .into_iter()
+                .map(|(column, _, e)| (column, e))
+                .collect(),
+        })
     }
 
     fn table_health_sql(&self, stream: &str, cols: &DbmColumns, limit: usize) -> Option<String> {
@@ -799,13 +830,6 @@ fn stream_type_of(s: &str) -> anyhow::Result<StreamType> {
         .into_iter()
         .find(|t| t.as_str() == s)
         .ok_or_else(|| QueryRejected(format!("unknown stream type {s}")).into())
-}
-
-/// The kind column is canonical, so a stream written before canonicalization cannot name it.
-fn canonical_probe(stream: &str, cols: &DbmColumns, kind: &str) -> Option<String> {
-    cols.canonical
-        .contains(server_vantage::O2_DBM_KIND)
-        .then(|| views::build_canonical_minutes_sql(stream, kind))
 }
 
 /// Leaves an operator's explicit retention and partitions alone; returns whether it changed any.

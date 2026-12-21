@@ -1,6 +1,6 @@
 use config::meta::synthetics::ReferenceState;
 use infra::db::{get_orm_client_ro, get_orm_client_rw};
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, TransactionTrait};
 
 use super::{composition, composition_lock, *};
 
@@ -184,6 +184,7 @@ pub async fn update_synthetic(
     org_id: &str,
     id: &str,
     mut body: Synthetic,
+    updated_by: &str,
 ) -> anyhow::Result<Synthetic> {
     let conn = get_orm_client_rw().await;
     let stored_type = keep_stored_type(conn, org_id, id, &mut body).await?;
@@ -197,10 +198,10 @@ pub async fn update_synthetic(
     validate_against_capabilities(org_id, id, &body, false).await?;
 
     let locked = stored_type.as_ref().is_some_and(needs_composition_lock);
-    let (org, check_id) = (org_id.to_owned(), id.to_owned());
+    let (org, check_id, by) = (org_id.to_owned(), id.to_owned(), updated_by.to_owned());
     let (old_folder_pk, new_folder_pk, mut check) =
         run_composition_mutation(org_id, locked, async move {
-            update_synthetic_under_lock(conn, &org, &check_id, body).await
+            update_synthetic_under_lock(conn, &org, &check_id, body, &by).await
         })
         .await?;
 
@@ -262,8 +263,8 @@ pub async fn update_synthetic(
             .unwrap_or_else(|| new_pk.clone());
         let syntype = get_ofga_type("synthetics");
         let foltype = get_ofga_type("synthetic_folder");
-        set_parent_relation(id, &syntype, &new_slug, &foltype).await;
-        remove_parent_relation(id, &syntype, &old_slug, &foltype).await;
+        set_parent_relation(org_id, id, &syntype, &new_slug, &foltype).await;
+        remove_parent_relation(org_id, id, &syntype, &old_slug, &foltype).await;
     }
 
     // Translate stored KSUID PK back to public slug for the API response.
@@ -606,8 +607,8 @@ pub async fn move_synthetics(
                     .await
                     .unwrap_or(None)
                     .unwrap_or_else(|| old_pk.clone());
-                set_parent_relation(id, &syntype, &dst_slug, &foltype).await;
-                remove_parent_relation(id, &syntype, old_slug.as_str(), &foltype).await;
+                set_parent_relation(org_id, id, &syntype, &dst_slug, &foltype).await;
+                remove_parent_relation(org_id, id, &syntype, old_slug.as_str(), &foltype).await;
             }
         }
     }
@@ -748,13 +749,26 @@ async fn create_synthetic_under_lock(
         .await
         .map_err(anyhow::Error::new)?;
 
-    // Encrypt credential fields before persisting.
-    body = encrypt_synthetic_auth(org_id, body).await?;
-    body.owner = Some(created_by.to_owned());
+    let id = new_check_id(&mut body);
+    refuse_refs_at_private_locations(&body).await?;
+    // Sealed before the transaction: a cold DEK read on SQLite's one writer would wait on it.
+    let mut sealed = encrypt_synthetic_auth(org_id, body.clone()).await?;
+    sealed.owner = Some(created_by.to_owned());
 
-    synthetics_checks::create(conn, org_id, body, false)
+    let txn = conn.begin().await?;
+    validate_secret_refs(&txn, org_id, created_by, &id, &body).await?;
+    let created = synthetics_checks::insert_row(&txn, org_id, &id, &sealed)
         .await
-        .map_err(|e| anyhow::anyhow!(e.to_string()))
+        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    txn.commit().await?;
+    synthetics_checks::publish_saved(&created).await;
+    Ok(created)
+}
+
+/// A created check never takes the client's id: the ref check would read another check's refs.
+fn new_check_id(body: &mut Synthetic) -> String {
+    body.id = config::ider::ksuid();
+    body.id.clone()
 }
 
 /// Returns the old and new folder PKs, so the caller handles a move after the lock is released.
@@ -763,6 +777,7 @@ async fn update_synthetic_under_lock(
     org_id: &str,
     id: &str,
     mut body: Synthetic,
+    updated_by: &str,
 ) -> anyhow::Result<(Option<String>, Option<String>, Synthetic)> {
     // On the RW connection: a lagging read replica would reopen the race the lock closes.
     composition::validate_for_save(conn, org_id, Some(id), &body)
@@ -789,14 +804,64 @@ async fn update_synthetic_under_lock(
         None
     };
 
-    // Encrypt credential fields before persisting.
-    body = encrypt_synthetic_auth(org_id, body).await?;
+    refuse_refs_at_private_locations(&body).await?;
+    // Sealed before the transaction: a cold DEK read on SQLite's one writer would wait on it.
+    let sealed = encrypt_synthetic_auth(org_id, body.clone()).await?;
 
-    let check = synthetics_checks::update(conn, org_id, id, body)
+    let txn = conn.begin().await?;
+    validate_secret_refs(&txn, org_id, updated_by, id, &body).await?;
+    let check = synthetics_checks::update_row(&txn, org_id, id, &sealed)
         .await
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    txn.commit().await?;
+    synthetics_checks::publish_saved(&check).await;
 
     Ok((old_folder_pk, new_folder_pk, check))
+}
+
+/// The store's check of the refs `body` holds, on the transaction that writes it; a build without
+/// the store refuses every ref.
+async fn validate_secret_refs<C: sea_orm::ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    user: &str,
+    id: &str,
+    body: &Synthetic,
+) -> anyhow::Result<()> {
+    if config::meta::synthetics::secret_ref_slots(body).is_empty() {
+        return Ok(());
+    }
+    #[cfg(feature = "enterprise")]
+    {
+        o2_enterprise::enterprise::synthetics::secret_refs::validate(conn, org_id, user, id, body)
+            .await
+            .map_err(anyhow::Error::new)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (conn, org_id, user, id);
+        anyhow::bail!("validation: secret refs need the secret store (store_disabled)")
+    }
+}
+
+/// A private agent runs outside this cluster, so a check that runs at one may hold no ref; a failed
+/// lookup refuses, since it cannot prove the location is hosted.
+async fn refuse_refs_at_private_locations(body: &Synthetic) -> anyhow::Result<()> {
+    if config::meta::synthetics::secret_ref_slots(body).is_empty() {
+        return Ok(());
+    }
+    for location in &body.locations {
+        let found = infra::table::synthetics_locations::get(location)
+            .await
+            .map_err(|e| anyhow::anyhow!("location lookup failed: {e}"))?;
+        if found.is_some_and(|l| l.kind == infra::table::synthetics_locations::KIND_PRIVATE) {
+            anyhow::bail!(
+                "validation: a check that runs at a private location cannot use secret refs ({})",
+                config::meta::synthetics::SECRET_PRIVATE_LOCATION
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Refuses a still-referenced check, then drains and deletes it.
@@ -905,13 +970,14 @@ mod tests {
         },
     };
 
-    use config::meta::synthetics::{ReferenceState, Synthetic, SyntheticType};
+    use config::meta::synthetics::{ReferenceState, Synthetic, SyntheticAuth, SyntheticType};
     use infra::table::{synthetics_checks, synthetics_refs};
 
     use super::{
         ChildFacts, composition_fields, create_synthetic_under_lock, delete_synthetic_under_lock,
         delete_synthetics_bulk_under_lock, holds_browser_check, keep_stored_settings,
-        keep_stored_type, needs_composition_lock, run_composition_mutation,
+        keep_stored_type, needs_composition_lock, new_check_id, run_composition_mutation,
+        update_synthetic_under_lock,
     };
     use crate::service::{
         composition::{CompositionError, tests::db_with_synthetics_defaults, validate_for_save},
@@ -936,6 +1002,66 @@ mod tests {
             config: serde_json::json!({ "steps": [] }),
             ..Synthetic::default()
         }
+    }
+
+    #[test]
+    fn a_created_check_is_validated_under_the_id_it_is_stored_with() {
+        let mut body = check("victim-check", SyntheticType::Http);
+        let id = new_check_id(&mut body);
+        assert_ne!(id, "victim-check");
+        assert_eq!(body.id, id);
+    }
+
+    /// B8.9: on SQLite's one writer, a save that seals auth inside its transaction waits on its
+    /// own transaction for a cold org key until the pool times out.
+    #[tokio::test]
+    async fn a_check_with_auth_saves_on_one_sqlite_writer_with_a_cold_key_cache() {
+        use sea_orm::ConnectionTrait;
+        infra::db_init().await.unwrap();
+        infra::table::migrate().await.unwrap();
+        let key = infra::table::cipher::MasterKeyMode::Aes(vec![7; 64]);
+        let _ = infra::table::cipher::install_master_key(Ok(key));
+        let conn = infra::db::get_orm_client_rw().await;
+        if conn.get_database_backend() != sea_orm::DbBackend::Sqlite {
+            return;
+        }
+        let org = format!("org-b89-{}", config::ider::ksuid().to_lowercase());
+        let other = format!("{org}-u");
+        let folder = |org: String| async move {
+            let folder = config::meta::folder::Folder {
+                folder_id: "default".into(),
+                name: "default".into(),
+                description: "default".into(),
+                icon: None,
+            };
+            let kind = config::meta::folder::FolderType::Synthetics;
+            let (id, ..) = infra::table::folders::get_or_create(&org, folder, kind)
+                .await
+                .unwrap();
+            id.to_string()
+        };
+        let (folder_c, folder_u) = (folder(org.clone()).await, folder(other.clone()).await);
+        let plain = |id: &str, folder_id: &str| Synthetic {
+            folder_id: folder_id.to_string(),
+            ..check(id, SyntheticType::Http)
+        };
+        let sealed = |id: &str, folder_id: &str| Synthetic {
+            auth: Some(SyntheticAuth::Bearer {
+                token: "t-1234".into(),
+            }),
+            ..plain(id, folder_id)
+        };
+        let wait = std::time::Duration::from_secs(10);
+        let create = create_synthetic_under_lock(conn, &org, sealed("c", &folder_c), "u@x");
+        let created = tokio::time::timeout(wait, create).await;
+        created.expect("create waited on the org key").unwrap();
+
+        synthetics_checks::create(conn, &other, plain("u", &folder_u), true)
+            .await
+            .unwrap();
+        let update = update_synthetic_under_lock(conn, &other, "u", sealed("u", &folder_u), "u@x");
+        let updated = tokio::time::timeout(wait, update).await;
+        updated.expect("update waited on the org key").unwrap();
     }
 
     #[tokio::test]

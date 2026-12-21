@@ -99,6 +99,7 @@ const makeMinimalCtx = () => ({
   convertedTimeStampToDataFormat: "",
   getAnnotationMarkLine: vi.fn(() => null),
   getSeriesMarkArea: vi.fn(() => null),
+  fitTrellisTimeLabels: vi.fn(),
   panelSchema: {
     type: "bar",
     config: { trellis: { layout: null } },

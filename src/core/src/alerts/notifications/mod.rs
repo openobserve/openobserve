@@ -37,6 +37,7 @@ pub mod platform;
 pub mod preview;
 pub mod render;
 pub mod resolve;
+pub mod secret_headers;
 pub mod send;
 pub mod test_send;
 

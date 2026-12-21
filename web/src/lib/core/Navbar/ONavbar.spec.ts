@@ -199,7 +199,7 @@ describe("ONavbar", () => {
         "logstreams,pipelines,functionList,enrichmentTables,telemetryAdvisor,fleet",
       );
       // The children `requires` removed still reach the group.
-      expect(data.attributes("data-filtered")).toBe("workflows,ingestion");
+      expect(data.attributes("data-filtered")).toBe("ingestion");
     });
 
     it("collapses Alerts into Reliability and leaves Reports a separate link", () => {

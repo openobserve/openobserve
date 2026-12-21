@@ -186,6 +186,7 @@ interface SearchObj {
       hasParentColumn: boolean;
       sqlFieldFilter: { field: string; values: string[]; exclude: boolean } | null;
       sqlFieldConditions: Record<string, { text: string; values: string[]; exclude: boolean }>;
+      refusedSqlPicks: number;
     };
   };
 }
@@ -221,6 +222,7 @@ const makeSearchObj = (): SearchObj =>
         hasParentColumn: false,
         sqlFieldFilter: null,
         sqlFieldConditions: {},
+        refusedSqlPicks: 0,
       },
     },
   });
@@ -975,6 +977,36 @@ describe("useTracesFieldSource", () => {
         exclude: true,
       });
       expect(harness.searchObj.data.stream.addToFilter).toBe("");
+    });
+
+    it("says the counts cover the whole stream when the values request cannot apply the filter", () => {
+      const caption = () =>
+        harness.source.valuesCaption?.(fieldByName(harness.source, "service_name"));
+      const spans = "Counts are spans with this value, in the current range";
+      const whole = "Counts ignore your filters and cover the whole stream in the current range";
+      sqlSource(`SELECT * FROM "default" WHERE k8s_ns = '1'`);
+      expect(caption()?.text).toBe(spans);
+      for (const sql of [
+        `SELECT a.trace_id FROM "default" a JOIN "default" b ON a.trace_id = b.trace_id`,
+        `WITH s AS (SELECT * FROM "default") SELECT * FROM s`,
+        `SELECT * FROM (SELECT * FROM "default" WHERE k8s_ns = '1') t WHERE service_name = 'a'`,
+        `SELECT * FROM "default" WHERE trace_id IN (SELECT trace_id FROM "default" WHERE k8s_ns = '1')`,
+      ]) {
+        harness.searchObj.data.editorValue = sql;
+        expect(caption()?.text, sql).toBe(whole);
+      }
+      harness.searchObj.meta.sqlMode = false;
+      harness.searchObj.data.editorValue = `trace_id IN (SELECT trace_id FROM "default")`;
+      expect(caption()?.text).toBe(whole);
+      harness.searchObj.data.editorValue = "k8s_ns = '1'";
+      expect(caption()?.text).toBe(spans);
+    });
+
+    it("tells the panel each time the search bar refuses a tick", () => {
+      sqlSource(`SELECT * FROM "default" a JOIN "default" b ON a.trace_id = b.trace_id`);
+      expect(harness.source.refusedPicks?.value).toBe(0);
+      harness.searchObj.data.stream.refusedSqlPicks += 1;
+      expect(harness.source.refusedPicks?.value).toBe(1);
     });
 
     it("ticks values only from the conditions the panel wrote into the SQL", () => {

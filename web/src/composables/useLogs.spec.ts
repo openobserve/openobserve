@@ -419,6 +419,73 @@ describe("Use Logs Composable", () => {
       expect(wrapper.vm.searchObj.meta.freeTextScan).toEqual({});
     });
 
+    it("restores a standard-base64 query whose + arrived as a space", async () => {
+      const { restoreUrlQueryParams } = wrapper.vm;
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        query: "c3RyX21hdGNoKG1lc3NhZ2UsICc Picp",
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.data.query).toBe("str_match(message, '>>')");
+      expect(wrapper.vm.searchObj.data.editorValue).toBe("str_match(message, '>>')");
+    });
+
+    it("opens the stream with an empty editor when the link repeats the query parameter", async () => {
+      const { restoreUrlQueryParams } = wrapper.vm;
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        query: ["Zm9v", "YmFy"],
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.data.query).toBe("");
+    });
+
+    it("turns SQL mode off and warns when a sql_mode link's query cannot be decoded, and stays silent for a readable one", async () => {
+      const { restoreUrlQueryParams } = wrapper.vm;
+      const warned = () =>
+        vi.mocked(toast).mock.calls.some(([opts]: any) => opts?.variant === "warning");
+      vi.mocked(toast).mockClear();
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        sql_mode: "true",
+        query: btoa('SELECT * FROM "stream1"'),
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.meta.sqlMode).toBe(true);
+      expect(warned()).toBe(false);
+
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        sql_mode: "true",
+        query: "!!!not-base64!!!",
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.meta.sqlMode).toBe(false);
+      expect(warned()).toBe(true);
+    });
+
+    it("opens the stream with an empty editor when the link's query cannot be decoded", async () => {
+      const { restoreUrlQueryParams } = wrapper.vm;
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        query: "!!!not-base64!!!",
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.data.query).toBe("");
+      expect(wrapper.vm.searchObj.data.editorValue).toBe("");
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          variant: "warning",
+          message: t("search.invalidQueryInLink"),
+        }),
+      );
+    });
+
     it("restores the Drill down filter set from drilldown_dims and clears it when the link has none", async () => {
       const { restoreUrlQueryParams } = wrapper.vm;
       wrapper.vm.router.currentRoute.value.query = {

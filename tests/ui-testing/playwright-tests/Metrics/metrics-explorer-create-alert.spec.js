@@ -34,6 +34,8 @@ test.describe('Metrics Explorer create alert', () => {
   test('Grid card: right-click → Alert when above opens the form on the card metric', {
     tag: ['@metrics', '@metrics-explorer', '@alerts', '@alertsForm', '@P1', '@all'],
   }, async ({ page }, testInfo) => {
+    // The alert form loads its destination list once on mount, so DEST must exist before it opens.
+    await seedAlertFixturesOnce(page);
     const explorer = await openGrid(page, testInfo);
 
     await explorer.createAlertAboveFromChart(explorer.cardChart(DETAIL_METRIC));
@@ -41,7 +43,6 @@ test.describe('Metrics Explorer create alert', () => {
     await explorer.expectAlertFormStream(DETAIL_METRIC);
 
     // The prefilled form must also save: the explorer hands over a PromQL query on the card metric.
-    await seedAlertFixturesOnce(page);
     const afs = new PageManager(page).alertFormSections;
     const name = fx.afsName('from_explorer');
     await afs.nameAlert(name);

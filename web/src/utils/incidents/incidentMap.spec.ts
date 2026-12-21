@@ -19,16 +19,20 @@ import { gt } from "@/types/i18n";
 import { applyGraphCollapse } from "@/utils/traces/applyGraphCollapse";
 import {
   aroundServices,
+  findFocusNode,
+  focusTarget,
   groupByRelation,
   highestSeverity,
   incidentLabel,
   incidentMapWindow,
+  incidentNodeIds,
   incidentsOnNode,
   linkEvidenceText,
   linksOfIncident,
   MAP_WINDOW_US,
   mapIncidentOf,
   overlayView,
+  serviceNodeIds,
   type IncidentLinkView,
   type IncidentOverlay,
   type MapIncident,
@@ -94,6 +98,108 @@ describe("incidentsOnNode", () => {
       "a",
     ]);
     expect(incidentsOnNode(o, { id: "inventory" })).toEqual([]);
+  });
+});
+
+describe("incidentsOnNode with anchors", () => {
+  it("places an incident on its anchors, not on a service it also names", () => {
+    const o = overlay({
+      incidents: [incident("db", "orders", { anchors: ["host:db-1", "dep:pg"] })],
+    });
+
+    expect(incidentsOnNode(o, node("host:db-1")).map((i) => i.id)).toEqual(["db"]);
+    expect(incidentsOnNode(o, node("dep:pg")).map((i) => i.id)).toEqual(["db"]);
+    expect(incidentsOnNode(o, node("orders"))).toEqual([]);
+  });
+
+  it("never matches an entity's label to a service name", () => {
+    const o = overlay({ incidents: [incident("a", "orders")] });
+    const host = { id: "host:orders", label: "orders", entity: {} };
+
+    expect(incidentsOnNode(o, host)).toEqual([]);
+    expect(incidentsOnNode(o, node("orders")).map((i) => i.id)).toEqual(["a"]);
+  });
+
+  it("places an incident with empty or no anchors on its service", () => {
+    const o = overlay({
+      incidents: [incident("a", "orders", { anchors: [] }), incident("b", "orders")],
+    });
+
+    expect(incidentsOnNode(o, node("orders")).map((i) => i.id)).toEqual(["a", "b"]);
+  });
+});
+
+describe("serviceNodeIds and incidentNodeIds", () => {
+  const entity = { id: "host:orders", label: "orders", service_type: "host", entity: {} };
+
+  it("keeps a host named like a service from taking the service's name", () => {
+    const nodeFor = serviceNodeIds({ nodes: [entity, node("orders")] });
+
+    expect(nodeFor.get("orders")).toBe("orders");
+    expect(nodeFor.get("host:orders")).toBe("host:orders");
+  });
+
+  it("resolves anchors by node id and a service by name, dropping what is not drawn", () => {
+    const nodeFor = serviceNodeIds({ nodes: [entity, node("orders"), node("pg", "database")] });
+
+    expect(
+      incidentNodeIds({ service: "orders", anchors: ["host:orders", "pg", "gone"] }, nodeFor),
+    ).toEqual(["host:orders", "pg"]);
+    expect(incidentNodeIds({ service: "orders" }, nodeFor)).toEqual(["orders"]);
+    expect(incidentNodeIds({ service: undefined, anchors: [] }, nodeFor)).toEqual([]);
+  });
+});
+
+describe("findFocusNode", () => {
+  const host = { id: "host:orders", label: "orders", service_type: "host", entity: {} };
+  const nodes = [host, node("orders"), node("pg")];
+
+  it("finds a service by name even when a host of that name sorts first", () => {
+    expect(findFocusNode(nodes, "orders")).toBe(nodes[1]);
+  });
+
+  it("finds an entity by its id, and nothing by an entity's label alone", () => {
+    expect(findFocusNode(nodes, "host:orders")).toBe(host);
+    expect(findFocusNode([host], "orders")).toBeUndefined();
+  });
+
+  it("prefers an id match over a label match", () => {
+    const byLabel = { id: "a", label: "pg" };
+    const byId = { id: "pg", label: "other" };
+    expect(findFocusNode([byLabel, byId], "pg")).toBe(byId);
+  });
+});
+
+describe("focusTarget", () => {
+  const subject = { id: "db", service: undefined };
+
+  it("is the service when the incident sits on one", () => {
+    const o = overlay({ incidents: [incident("db", "orders")] });
+
+    expect(focusTarget(o, { id: "db", service: "orders" })).toBe("orders");
+    expect(
+      focusTarget(overlay({ incidents: [incident("db", "orders", { anchors: [] })] }), subject),
+    ).toBe("orders");
+  });
+
+  it("is the first anchor when the incident sits on infrastructure", () => {
+    const o = overlay({
+      incidents: [incident("db", undefined, { anchors: ["host:db-1", "host:db-2"] })],
+    });
+
+    expect(focusTarget(o, subject)).toBe("host:db-1");
+  });
+
+  it("is the first anchor even when the incident's own service was not drawn", () => {
+    const o = overlay({ incidents: [incident("db", "ghost", { anchors: ["host:db-1"] })] });
+
+    expect(focusTarget(o, { id: "db", service: "ghost" })).toBe("host:db-1");
+  });
+
+  it("falls back to the service before the overlay loads, and to nothing without one", () => {
+    expect(focusTarget(null, { id: "db", service: "orders" })).toBe("orders");
+    expect(focusTarget(null, subject)).toBeNull();
+    expect(focusTarget(overlay({ incidents: [incident("other", "x")] }), subject)).toBeNull();
   });
 });
 
@@ -245,6 +351,40 @@ describe("overlayView", () => {
     );
     return { full, shown };
   };
+
+  it("badges the entity an incident is anchored on, and draws links between anchors", () => {
+    const o = overlay({
+      incidents: [
+        incident("disk", undefined, { severity: "P1", anchors: ["host:db-1"] }),
+        incident("slow", "orders"),
+      ],
+      links: [link("disk", "slow")],
+    });
+    const graph = {
+      nodes: [node("orders"), { id: "host:db-1", label: "db-1", service_type: "host", entity: {} }],
+      edges: [edge("orders", "host:db-1")],
+    };
+
+    const { badges, links } = overlayView(o, graph, graph);
+
+    expect(badges.get("host:db-1")).toEqual({ count: 1, severity: "P1" });
+    expect(badges.get("orders")).toEqual({ count: 1, severity: "P3" });
+    expect(links).toEqual([{ source: "host:db-1", target: "orders", kind: "likely_cause" }]);
+  });
+
+  it("badges a dependency a level-6 anchor names, and each node of an incident with two anchors", () => {
+    const o = overlay({
+      incidents: [incident("db", undefined, { anchors: ["pg", "pg-replica"] })],
+    });
+    const graph = {
+      nodes: [node("pg", "database"), node("pg-replica", "database")],
+      edges: [],
+    };
+
+    const { badges } = overlayView(o, graph, graph);
+
+    expect([...badges.keys()].sort()).toEqual(["pg", "pg-replica"]);
+  });
 
   it("counts incidents per node and shows the highest severity", () => {
     const o = overlay({

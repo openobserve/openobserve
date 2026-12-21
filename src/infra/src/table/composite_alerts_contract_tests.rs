@@ -47,7 +47,6 @@ fn definition(id: &str, org: &str, name: &str) -> alert_composites::ActiveModel 
         enabled: Set(true),
         silence_seconds: Set(0),
         creates_incident: Set(false),
-        workflows: Set(serde_json::json!([])),
         priority: Set(None),
         tags: Set(None),
         owner: Set(None),
@@ -157,7 +156,6 @@ async fn migration_creates_only_v1_tables_indexes_and_claim_epoch() {
         "enabled",
         "silence_seconds",
         "creates_incident",
-        "workflows",
         "priority",
         "tags",
         "owner",
@@ -574,7 +572,6 @@ fn replicated(
             expression: "normalized-expression".to_string(),
             destinations: serde_json::json!(["pager"]),
             enabled: true,
-            workflows: serde_json::json!([]),
             updated_at,
             evaluation_generation,
             ..Default::default()

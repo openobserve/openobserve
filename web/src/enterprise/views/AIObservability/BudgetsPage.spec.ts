@@ -132,3 +132,31 @@ describe("BudgetsPage unpriced warning", () => {
     expect(warning()).toBe(true);
   });
 });
+
+describe("BudgetsPage spent bar", () => {
+  it.each([
+    [0, 0],
+    [0.03, 0.003],
+    [5, 0.5],
+    [25, 1],
+  ])("draws a spend of %s USD on the 10 USD limit as %s of the bar", async (spent, fraction) => {
+    executeQuery.mockImplementation(async (sql: string) =>
+      sql.includes("'unpriced'") ? [] : [{ spent }],
+    );
+    const w = shallowMount(BudgetsPage, {
+      global: {
+        stubs: {
+          AiPageShell: { template: "<div><slot /></div>" },
+          AiCancelGate: { template: "<div><slot /></div>" },
+          OTable: {
+            props: ["data"],
+            template:
+              '<div><div v-for="row in data" :key="row.alertId"><slot name="cell-spent" :row="row" /></div></div>',
+          },
+        },
+      },
+    });
+    await flushPromises();
+    expect(w.findComponent({ name: "OProgressBar" }).props("value")).toBeCloseTo(fraction, 6);
+  });
+});

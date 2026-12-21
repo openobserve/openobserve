@@ -43,7 +43,7 @@ import { useIntentState } from "@/composables/alerts/useIntentState";
 import autoresolveService from "@/services/autoresolve";
 import { queryClient } from "@/composables/query/queryClient";
 import { axiosReply } from "@/test/unit/helpers/mockService";
-import { autoresolveSummary } from "@/test/unit/helpers/alertAutoResolve";
+import { autoresolveRefusal, autoresolveSummary } from "@/test/unit/helpers/alertAutoResolve";
 import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
 
 // Shared so the SQL → stream-name sync tests can parse a FROM clause and fail a
@@ -1089,58 +1089,6 @@ describe("AddAlert (OForm owner)", () => {
     });
   });
 
-  // ── Workflows link (enterprise/cloud) ──────────────────────────────────────
-  // REGRESSION GUARD. The zod migration made `formData` a READ-ONLY view of the
-  // form (form.useStore), so the pre-migration `formData.value.workflows = x`
-  // became a silent no-op — the write vanished and the link never reached the
-  // payload. Every other setter goes through setF(); updateWorkflows must too.
-  // This merged CLEANLY (the two sides never touched the same lines), so nothing
-  // but a test can catch it.
-  describe("workflows link survives to the payload (read-view write guard)", () => {
-    it("updateWorkflows WRITES THROUGH to the form (not to the read-view)", async () => {
-      wrapper = mountAlert();
-      await flushPromises();
-      const form = wrapper.vm.form;
-
-      wrapper.vm.updateWorkflows(["wf-1", "wf-2"]);
-      await flushPromises();
-
-      // Read back off the FORM, which is the single source of truth. A write to
-      // the read-view would leave this at [].
-      expect(form.state.values.workflows).toEqual(["wf-1", "wf-2"]);
-    });
-
-    it("ships the linked workflows in the create payload", async () => {
-      wrapper = mountAlert();
-      await flushPromises();
-      const form = wrapper.vm.form;
-      seedValidScheduled(form);
-
-      wrapper.vm.updateWorkflows(["wf-1"]);
-      await flushPromises();
-
-      await form.handleSubmit();
-      await flushPromises();
-
-      expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(1);
-      const [, payload] = (alertsService.create_by_alert_id as any).mock.calls[0];
-      expect(payload.workflows).toEqual(["wf-1"]);
-    });
-
-    it("defaults to [] so OSS alerts ship the field empty, never undefined", async () => {
-      wrapper = mountAlert();
-      await flushPromises();
-      const form = wrapper.vm.form;
-      seedValidScheduled(form);
-
-      await form.handleSubmit();
-      await flushPromises();
-
-      const [, payload] = (alertsService.create_by_alert_id as any).mock.calls[0];
-      expect(payload.workflows).toEqual([]);
-    });
-  });
-
   describe("create save path (payload parity — Rule ④)", () => {
     it("creates an alert with the EXACT payload (keys + types + conditions {version:2})", async () => {
       wrapper = mountAlert();
@@ -1169,12 +1117,6 @@ describe("AddAlert (OForm owner)", () => {
       // already exist (folder_id/createdAt/owner/lastTriggeredAt/lastEditedBy).
       // If this fails, do NOT just add the key — check whether it BELONGS on the
       // wire or needs stripping in getAlertPayload.
-      //
-      // `workflows` was checked against that rule and BELONGS: the alerts table
-      // has a `workflows` column (infra/src/table/entity/alerts.rs:52), it is
-      // written on save and read back on load (table/alerts/mod.rs:678/732), so
-      // it is a real backend field, not a form-only leak. Enterprise/cloud link
-      // alerts to workflows through it; in OSS it ships as [].
       //
       // `notify_on_recovery` / `keep_firing_for` / `recovery_destinations` were
       // checked against the same rule and BELONG: all three are columns on the
@@ -1205,7 +1147,6 @@ describe("AddAlert (OForm owner)", () => {
           "template",
           "trigger_condition",
           "updatedAt",
-          "workflows",
           "pending_period_sec",
           "notify_on_recovery",
           "recovery_destinations",
@@ -1322,9 +1263,8 @@ describe("AddAlert (OForm owner)", () => {
             timezone: "UTC",
           },
           destinations: [],
-          workflows: ["wf1"],
           oncall_team: "tm_sre",
-          locked_target_names: { wf1: "Restart pods", tm_sre: "Platform SRE" },
+          locked_target_names: { tm_sre: "Platform SRE" },
           context_attributes: {},
           description: "",
           row_template: "",
@@ -1336,15 +1276,11 @@ describe("AddAlert (OForm owner)", () => {
       await flushPromises();
 
       const values = wrapper.vm.form.state.values;
-      expect(values._ui.lockedTargetNames).toEqual({
-        wf1: "Restart pods",
-        tm_sre: "Platform SRE",
-      });
+      expect(values._ui.lockedTargetNames).toEqual({ tm_sre: "Platform SRE" });
       expect(values.locked_target_names).toBeUndefined();
       const payload = wrapper.vm.getAlertPayload();
       expect(payload.locked_target_names).toBeUndefined();
       expect(payload._ui).toBeUndefined();
-      expect(payload.workflows).toEqual(["wf1"]);
       expect(payload.oncall_team).toBe("tm_sre");
     });
 
@@ -2836,6 +2772,23 @@ describe("AddAlert (OForm owner)", () => {
         expect(leaves()).toEqual([["level", "error"]]);
       });
 
+      it("a chip that has its filter does not wait for fields that never loaded", async () => {
+        await openLogs();
+        const slots = { field: "level", values: ["error"] };
+        Object.assign(useIntentState(wrapper.vm.form).slots, slots);
+        const fill = buildEventFill("countWhere", slots, { stream: "app_logs", id: () => "g1" });
+        await wrapper.vm.applyIntent({ fill, label: "Count" });
+        await flushPromises();
+        getStreamMock.mockImplementation(() => new Promise(() => {}));
+        onTestFinished(() => {
+          getStreamMock.mockReset();
+          getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+        });
+        await pickType("true");
+        expect(wrapper.vm.pendingIntent).toBeNull();
+        expect(leaves()).toEqual([["level", "error"]]);
+      });
+
       it("a pressed Each event sets Realtime at once, before a value is picked", async () => {
         await openLogs();
         await wrapper.vm.onIntentPending({ intent: "anyEvent" });
@@ -2988,6 +2941,191 @@ describe("AddAlert (OForm owner)", () => {
         set("stream_name", "app_logs");
         await flushPromises();
         expect(sql()).toContain('FROM "third_logs" WHERE a = 1');
+      });
+
+      describe("another stream keeps the picked chip", () => {
+        const pickStream = async (stream: string) => {
+          wrapper
+            .findAllComponents({ name: "OSelect" })
+            .find((c: any) => c.vm.$attrs["data-test"] === "add-alert-stream-name-select-dropdown")!
+            .vm.$emit("update:modelValue", stream);
+          await flushPromises();
+        };
+        const pressed = (id: string) =>
+          wrapper.find(`[data-test="add-alert-intent-${id}"]`).attributes("aria-pressed");
+        const query = () => wrapper.vm.form.state.values.query_condition;
+
+        it.each([
+          ["percentile", { measure: "field2" }],
+          ["countWhere", { field: "field1", values: ["error"], groups: ["field2"] }],
+          ["compareLastWeek", { field: "field1", values: ["error"] }],
+          ["anyEvent", { field: "field1", values: ["error"] }],
+        ])("%s on logs", async (id, slots) => {
+          await open();
+          await apply(event(id, slots));
+          await pickStream("other_logs");
+          expect(wrapper.vm.form.state.values.stream_name).toBe("other_logs");
+          await vi.waitFor(() => expect(wrapper.vm.intentActive).toBe(id));
+          expect(pressed(id)).toBe("true");
+          expect(wrapper.vm.showsSentence).toBe(true);
+        });
+
+        it.each([
+          ["percentile", {}],
+          ["metricAbove", { agg: "max" }],
+          ["ratio", { label: "status", values: ["500"] }],
+        ])("%s on a metric", async (id: any, slots) => {
+          await open("metrics");
+          wrapper.vm.schemaList = ["cpu", "mem"].map((name) => ({
+            name,
+            metrics_meta: { metric_type: "gauge" },
+          }));
+          await apply(buildMetricFill(id, { metric: "cpu", ...slots }, { periodMinutes: 10 }));
+          await pickStream("mem");
+          await vi.waitFor(() => expect(wrapper.vm.intentActive).toBe(id));
+          expect(pressed(id)).toBe("true");
+        });
+
+        it("reads a histogram's percentile from its buckets, once its fields have loaded", async () => {
+          await open("metrics");
+          await apply(buildMetricFill("percentile", { metric: "cpu" }, { periodMinutes: 10 }));
+          const waiting: ((stream: unknown) => void)[] = [];
+          getStreamMock.mockImplementation(() => new Promise((resolve) => waiting.push(resolve)));
+          onTestFinished(() => {
+            getStreamMock.mockReset();
+            getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+          });
+          await pickStream("latency_bucket");
+          expect(pressed("percentile")).toBe("true");
+          expect(wrapper.vm.appliedIntent).toBeNull();
+          waiting.forEach((answer) => answer({ schema: [{ name: "le", type: "Utf8" }] }));
+          await vi.waitFor(() =>
+            expect(query().promql).toContain("histogram_quantile(0.95, sum by (le)"),
+          );
+          expect(query().promql).toContain("latency_bucket");
+        });
+
+        it("a stream whose fields fail to load is not read with the last stream's fields", async () => {
+          await open("metrics");
+          getStreamMock.mockResolvedValue({ schema: [{ name: "le", type: "Utf8" }] });
+          onTestFinished(() => {
+            getStreamMock.mockReset();
+            getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+          });
+          await pickStream("latency_bucket");
+          await apply(
+            buildMetricFill(
+              "percentile",
+              { metric: "latency_bucket", bucket: true },
+              { periodMinutes: 10 },
+            ),
+          );
+          getStreamMock.mockImplementation(() => Promise.reject(new Error("down")));
+          set("stream_name", "mem");
+          await wrapper.vm.onStreamPick("mem").catch(() => undefined);
+          await flushPromises();
+          // Whether it is a histogram is unknown, so the chip waits and nothing can be saved for it.
+          expect(pressed("percentile")).toBe("true");
+          expect(wrapper.vm.appliedIntent).toBeNull();
+          expect(wrapper.vm.pendingIntent).toBe("percentile");
+          await wrapper.get('[data-test="add-alert-submit-btn"]').trigger("click");
+          await flushPromises();
+          expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+          expect(wrapper.find('[data-test="add-alert-preview-intent-pending"]').text()).toContain(
+            "Could not load the labels of mem",
+          );
+          // A press while the fields still fail writes nothing, and neither does a pick in the sentence.
+          const press = async () => {
+            await wrapper.get('[data-test="add-alert-intent-percentile"]').trigger("click");
+            await flushPromises();
+          };
+          await press();
+          wrapper
+            .findComponent('[data-test="add-alert-intent-slot-group"]')
+            .vm.$emit("update:modelValue", ["host"]);
+          await flushPromises();
+          expect(wrapper.vm.appliedIntent).toBeNull();
+          expect(wrapper.vm.pendingIntent).toBe("percentile");
+          // Once they load, the same press reads the metric as the histogram it is.
+          getStreamMock.mockResolvedValue({ schema: [{ name: "le", type: "Utf8" }] });
+          await press();
+          await vi.waitFor(() => expect(wrapper.vm.appliedIntent?.fill.intent).toBe("percentile"));
+          expect(query().promql).toContain("histogram_quantile(0.95");
+          expect(wrapper.vm.pendingIntent).toBeNull();
+        });
+
+        it.each([
+          ["its fields load", true],
+          ["its fields fail", false],
+        ])(
+          "a gauge's percentile survives the counter default of a histogram when %s",
+          async (_, loads) => {
+            await open("metrics");
+            const meta = (name: string, metric_type: string) => ({
+              name,
+              metrics_meta: { metric_type },
+            });
+            wrapper.vm.schemaList = [meta("cpu", "gauge"), meta("latency_bucket", "counter")];
+            await apply(buildMetricFill("percentile", { metric: "cpu" }, { periodMinutes: 10 }));
+            onTestFinished(() => {
+              getStreamMock.mockReset();
+              getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+            });
+            getStreamMock.mockImplementation(
+              async (name: string, _type: string, schema: boolean) => {
+                if (!schema) return meta(name, "counter");
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                if (!loads) throw new Error("down");
+                return { ...meta(name, "counter"), schema: [{ name: "le", type: "Utf8" }] };
+              },
+            );
+            set("stream_name", "latency_bucket");
+            await wrapper.vm.onStreamPick("latency_bucket").catch(() => undefined);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            await flushPromises();
+            expect(pressed("percentile")).toBe("true");
+            if (loads) expect(query().promql).toContain("histogram_quantile(0.95");
+            else expect(wrapper.vm.pendingIntent).toBe("percentile");
+          },
+        );
+
+        it("an applied chip whose fields fail on a reload loads them again when pressed", async () => {
+          await open("metrics");
+          await apply(buildMetricFill("percentile", { metric: "cpu" }, { periodMinutes: 10 }));
+          onTestFinished(() => {
+            getStreamMock.mockReset();
+            getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+          });
+          const before = query().promql;
+          getStreamMock.mockRejectedValue(new Error("down"));
+          await wrapper.vm.updateStreamFields("cpu").catch(() => undefined);
+          await flushPromises();
+          expect(wrapper.vm.intentStartRef.needsChoice).toBe(true);
+          getStreamMock.mockReset();
+          getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+          await wrapper.get('[data-test="add-alert-intent-percentile"]').trigger("click");
+          await flushPromises();
+          expect(wrapper.vm.intentStartRef.needsChoice).toBe(false);
+          expect(query().promql).toBe(before);
+        });
+
+        it("Build It Myself stays picked", async () => {
+          await open();
+          await scratch();
+          await pickStream("other_logs");
+          expect(wrapper.vm.builtByHand).toBe(true);
+          expect(wrapper.vm.intentActive).toBeNull();
+        });
+
+        it("a query the user wrote over the chip's is left alone", async () => {
+          await open();
+          await apply(event("percentile", { measure: "field2" }));
+          set("query_condition.type", "sql");
+          set("query_condition.sql", "SELECT 1");
+          await flushPromises();
+          await pickStream("other_logs");
+          expect(query()).toMatchObject({ type: "sql", sql: "SELECT 1" });
+        });
       });
 
       it("a default count waits for its filter in words, and saves with no red message", async () => {
@@ -4013,7 +4151,7 @@ describe("AddAlert (OForm owner)", () => {
         ],
       };
       const warning =
-        "This alert's workflow will not run: Workflows is not included in your license.";
+        "This alert's on-call team will not be paged: On-Call is not included in your license.";
       (alertsService.update_by_alert_id as any).mockResolvedValueOnce({
         data: { code: 200, message: "Alert Updated", warnings: [warning] },
       });
@@ -4945,9 +5083,10 @@ describe("AddAlert (OForm owner)", () => {
       expect(find("add-alert-sql-preview-empty")).toBeNull();
     });
 
-    it("shows on a new alert's Count events sentence too", async () => {
+    it("shows on a new alert's Count events sentence too, once a stream is picked", async () => {
       wrapper = mountAlert({}, { attachTo: document.body });
       await flushPromises();
+      expect(find("add-alert-show-sql-toggle")).toBeNull();
       wrapper.vm.form.setFieldValue("stream_name", "payments");
       await flushPromises();
       expect(wrapper.vm.showsSentence).toBe(true);
@@ -5102,6 +5241,243 @@ describe("AddAlert (OForm owner)", () => {
       expect(row.find('[data-test="alert-autoresolve-row-starts"]').text()).toContain(
         "Starts after the incident analysis",
       );
+    });
+
+    describe("picked in Destinations", () => {
+      const scale = autoresolveSaved({ id: "s-scale", name: "Scale checkout workers" });
+      // AlertSettings is stubbed here; the picks it is handed are what its Destinations field drives.
+      const picks = () =>
+        wrapper.findComponent({ name: "AlertSettings" }).props("autoResolvePicks");
+
+      beforeEach(() => {
+        vi.spyOn(autoresolveService, "listSaved").mockImplementation(async (_org, filter) =>
+          axiosReply({ autoresolve: filter?.alertId ? [] : [scale] }),
+        );
+        vi.spyOn(autoresolveService, "addSavedTrigger").mockResolvedValue(axiosReply(scale));
+      });
+
+      it("saves a new alert whose only target is an AutoResolve, then links it before leaving", async () => {
+        vi.mocked(alertsService.create_by_alert_id).mockResolvedValueOnce({
+          data: { code: 200, message: "Alert saved", id: "a-new" },
+        } as any);
+        wrapper = mountAlert();
+        await flushPromises();
+        const form = wrapper.vm.form;
+        seedValidScheduled(form);
+        form.setFieldValue("destinations", []);
+        expect(picks().options).toEqual([
+          { label: "Scale checkout workers", value: "s-scale", detail: scale.goal },
+        ]);
+        picks().pick(["s-scale"]);
+        await flushPromises();
+
+        await form.handleSubmit();
+        await flushPromises();
+
+        expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(autoresolveService.addSavedTrigger).mock.calls).toEqual([
+          ["default", "s-scale", { alert_id: "a-new", kind: "alert" }],
+        ]);
+        expect(toast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            variant: "success",
+            message: i18n.global.t("alerts.messages.alertSaved"),
+          }),
+        );
+        expect(wrapper.emitted("update:list")).toBeTruthy();
+      });
+
+      it("names a picked AutoResolve in the summary of what the alert sends to", async () => {
+        wrapper = mountAlert();
+        await flushPromises();
+        wrapper.vm.form.setFieldValue("destinations", []);
+        expect(wrapper.vm.saveDefaults.targets).toBeNull();
+
+        picks().pick(["s-scale"]);
+        await flushPromises();
+
+        expect(wrapper.vm.saveDefaults.targets).toBe("Scale checkout workers");
+      });
+
+      it("a JSON save links the picked AutoResolve and does not say the alert notifies nobody", async () => {
+        vi.mocked(alertsService.create_by_alert_id).mockResolvedValueOnce({
+          data: { code: 200, message: "Alert saved", id: "a-new" },
+        } as any);
+        wrapper = mountAlert();
+        await flushPromises();
+        seedValidScheduled(wrapper.vm.form);
+        picks().pick(["s-scale"]);
+        await flushPromises();
+        wrapper.vm.streams.logs = [{ name: "_rundata" }];
+
+        await wrapper.vm.saveAlertJson(
+          JSON.stringify({ ...wrapper.vm.jsonEditorData, destinations: [] }),
+        );
+        await flushPromises();
+
+        expect(wrapper.vm.validationErrors).toEqual([]);
+        expect(vi.mocked(autoresolveService.addSavedTrigger).mock.calls).toEqual([
+          ["default", "s-scale", { alert_id: "a-new", kind: "alert" }],
+        ]);
+        expect(toast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            variant: "success",
+            message: i18n.global.t("toastMessages.alerts.alertSavedSuccessfully"),
+          }),
+        );
+      });
+
+      describe("on a saved alert holding two", () => {
+        const link = (id: string) =>
+          autoresolveSavedTrigger({ id, alert_id: "a1", alert_name: "saved_alert" });
+        const both = [
+          autoresolveSaved({ triggers: [link("t-restart")] }),
+          { ...scale, triggers: [link("t-scale")] },
+        ];
+        const loadSaved = async () => {
+          vi.spyOn(autoresolveService, "listSaved").mockResolvedValue(
+            axiosReply({ autoresolve: both }),
+          );
+          vi.spyOn(autoresolveService, "removeSavedTrigger").mockResolvedValue(axiosReply(both[1]));
+          wrapper = mountAlert({
+            isUpdated: true,
+            modelValue: {
+              id: "a1",
+              name: "saved_alert",
+              stream_type: "logs",
+              stream_name: "_rundata",
+              is_real_time: false,
+              query_condition: { type: "custom", conditions: [], sql: "", promql: "" },
+              trigger_condition: {
+                period: 10,
+                operator: ">=",
+                frequency: 10,
+                threshold: 3,
+                silence: 10,
+                frequency_type: "minutes",
+                timezone: "UTC",
+              },
+              destinations: ["dest1"],
+              description: "",
+            },
+          });
+          await flushPromises();
+          expect(picks().selected).toEqual(["s1", "s-scale"]);
+        };
+        const mountSaved = async () => {
+          await loadSaved();
+          seedValidScheduled(wrapper.vm.form);
+          wrapper.vm.form.setFieldValue("creates_incident", true);
+          await flushPromises();
+          picks().pick(["s1"]);
+          await flushPromises();
+        };
+
+        it("counts a dropped pick as one unsaved change that trips the leave guard", async () => {
+          await loadSaved();
+          document.dispatchEvent(new Event("pointerdown"));
+          expect(wrapper.vm.unsavedChanges).toEqual([]);
+          expect(wrapper.vm.alertDraft.hasUnsavedChanges()).toBe(false);
+
+          picks().pick(["s1"]);
+          await flushPromises();
+
+          expect(wrapper.vm.unsavedChanges).toEqual([
+            {
+              path: "autoresolves",
+              before: ["Restart payments pods", "Scale checkout workers"],
+              after: ["Restart payments pods"],
+            },
+          ]);
+          expect(wrapper.find('[data-test="add-alert-unsaved-count"]').text()).toBe(
+            "1 unsaved change",
+          );
+          expect(wrapper.vm.alertDraft.hasUnsavedChanges()).toBe(true);
+
+          await wrapper.find('[data-test="add-alert-cancel-btn"]').trigger("click");
+          await flushPromises();
+          expect(wrapper.vm.alertDraft.state.leaveOpen).toBe(true);
+          expect(wrapper.emitted("cancel:hideform")).toBeFalsy();
+        });
+
+        it("Discard puts the linked AutoResolves back", async () => {
+          await loadSaved();
+          document.dispatchEvent(new Event("pointerdown"));
+          picks().pick(["s1"]);
+          await flushPromises();
+
+          await wrapper.vm.discardChanges();
+          await flushPromises();
+
+          expect(picks().selected).toEqual(["s1", "s-scale"]);
+          expect(wrapper.vm.unsavedChanges).toEqual([]);
+          expect(wrapper.vm.alertDraft.hasUnsavedChanges()).toBe(false);
+        });
+
+        it("unlinks the dropped one before the update, so turning on incidents can save", async () => {
+          vi.mocked(alertsService.update_by_alert_id).mockResolvedValueOnce({
+            data: { code: 200, message: "Alert updated" },
+          } as any);
+          await mountSaved();
+
+          await wrapper.vm.form.handleSubmit();
+          await flushPromises();
+
+          expect(vi.mocked(autoresolveService.removeSavedTrigger).mock.calls).toEqual([
+            ["default", "s-scale", "t-scale"],
+          ]);
+          expect(
+            vi.mocked(autoresolveService.removeSavedTrigger).mock.invocationCallOrder[0],
+          ).toBeLessThan(vi.mocked(alertsService.update_by_alert_id).mock.invocationCallOrder[0]);
+          expect(autoresolveService.addSavedTrigger).not.toHaveBeenCalled();
+          expect(wrapper.emitted("update:list")).toBeTruthy();
+        });
+
+        it("changes no link when the update of an alert opening no incidents is refused", async () => {
+          vi.mocked(alertsService.update_by_alert_id).mockRejectedValueOnce({
+            response: { status: 400, data: { message: "Refused." } },
+          });
+          await loadSaved();
+          seedValidScheduled(wrapper.vm.form);
+          picks().pick(["s1"]);
+          await flushPromises();
+
+          await wrapper.vm.form.handleSubmit();
+          await flushPromises();
+
+          expect(autoresolveService.removeSavedTrigger).not.toHaveBeenCalled();
+          expect(autoresolveService.addSavedTrigger).not.toHaveBeenCalled();
+          expect(wrapper.emitted("update:list")).toBeFalsy();
+          expect(picks().changed).toBe(true);
+        });
+      });
+
+      it("keeps a refused link from passing silently: the alert saves and the toast names it", async () => {
+        vi.mocked(alertsService.create_by_alert_id).mockResolvedValueOnce({
+          data: { code: 200, message: "Alert saved", id: "a-new" },
+        } as any);
+        vi.mocked(autoresolveService.addSavedTrigger).mockRejectedValue(
+          autoresolveRefusal(403, "You cannot update this alert."),
+        );
+        wrapper = mountAlert();
+        await flushPromises();
+        const form = wrapper.vm.form;
+        seedValidScheduled(form);
+        picks().pick(["s-scale"]);
+        await flushPromises();
+
+        await form.handleSubmit();
+        await flushPromises();
+
+        expect(wrapper.emitted("update:list")).toBeTruthy();
+        expect(toast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            variant: "error",
+            title: "Scale checkout workers was not attached to this alert",
+            message: "You cannot update this alert.",
+          }),
+        );
+      });
     });
   });
 });

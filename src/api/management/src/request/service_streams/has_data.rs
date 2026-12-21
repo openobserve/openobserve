@@ -202,9 +202,7 @@ impl<'a> LiveProbe<'a> {
             sql,
             Some(self.user_id),
         )
-        .await
-        .inspect_err(|e| self.note_outage(e))
-        .ok()?;
+        .await;
         let req = SearchRequest::new(sql, start_time, end_time)
             .with_size(size as i64)
             .with_timeout(BUDGET.as_secs().max(1) as i64);

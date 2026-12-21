@@ -332,6 +332,7 @@ export class LogsPage {
         // the hidden one and fail Playwright's visibility actionability check.
         this.fieldListSearchInput = '[data-test="logs-build-query-page"] [data-test="o-field-list-search-field"]';
         this.fieldListSearchInputWrapper = '[data-test="logs-build-query-page"] [data-test="o-field-list-search"]';
+        this.buildFieldRow = (name) => `[data-test="logs-build-query-page"] [data-test="o-field-list-row-${name}"]`;
         // Builder filter conditions — each a chip of the shared filter builder, data-test="dashboard-filter-builder-chip-{field}"
         this.filterConditionLabelItems = '[data-test^="dashboard-filter-builder-chip-"]:has([data-test$="-field"])';
 
@@ -456,6 +457,10 @@ export class LogsPage {
         this.drillDownStripPlot = '[data-test="logs-drilldown-strip-plot"]';
         this.drillDownSelectedChip = '[data-test="logs-drilldown-selected-chip"]';
         this.drillDownBaselineChip = '[data-test="logs-drilldown-baseline-chip"]';
+        this.drillDownStripClear = '[data-test="logs-drilldown-strip-clear"]';
+        this.drillDownStripCanvas = 'canvas';
+        this.drillDownChipsRow = '[data-test="logs-drilldown-chips"]';
+        this.drillDownRailSeparator = '[data-test="logs-drilldown"] .field-list-separator';
         this.drillDownPresetButton = '[data-test="logs-drilldown-preset"]';
         this.drillDownPresetOption = (preset) => `[data-test="logs-drilldown-preset-${preset}"]`;
         this.drillDownCardFor = (field) => `[data-test="logs-drilldown-card"][data-field="${field}"]`;
@@ -7938,6 +7943,75 @@ export class LogsPage {
         testLogger.info(`Brushed Drill down strip ${startRatio}–${endRatio}`);
     }
 
+    /** Widths, in px, of the Drill down strip's plot box and of the canvas drawn in it. */
+    async getDrillDownStripWidths() {
+        const plot = this.page.locator(this.drillDownStripPlot);
+        const plotBox = await plot.boundingBox();
+        const canvasBox = await plot.locator(this.drillDownStripCanvas).first().boundingBox();
+        return { plot: Math.round(plotBox?.width ?? 0), canvas: Math.round(canvasBox?.width ?? 0) };
+    }
+
+    /** Whether the histogram canvas is as wide as its strip, within `tolerance` px. */
+    async isDrillDownCanvasFittingStrip(tolerance = 2) {
+        const { plot, canvas } = await this.getDrillDownStripWidths();
+        return Math.abs(plot - canvas) <= tolerance;
+    }
+
+    async expectDrillDownCanvasFitsStrip(message, timeout = 15000) {
+        await expect.poll(() => this.isDrillDownCanvasFittingStrip(), { message, timeout }).toBe(true);
+    }
+
+    async expectDrillDownChipsVisible() {
+        await expect(this.page.locator(this.drillDownSelectedChip), 'the brushed selection is kept').toBeVisible();
+        await expect(this.page.locator(this.drillDownBaselineChip)).toBeVisible();
+    }
+
+    async expectDrillDownStripClearVisible() {
+        await expect(this.page.locator(this.drillDownSelectedChip).locator(this.drillDownStripClear)).toBeVisible();
+    }
+
+    /** Drags the field rail's edge right until the rail's own width limit stops it. */
+    async widenDrillDownRailToMax() {
+        const box = await this.page.locator(this.drillDownRailSeparator).boundingBox();
+        expect(box, 'Precondition: the Drill down field rail edge is shown').toBeTruthy();
+        // Released low and inside the window, so the mouse-up never lands on the histogram strip.
+        const y = box.y + box.height * 0.8;
+        const viewportWidth = this.page.viewportSize()?.width ?? 1280;
+        await this.page.mouse.move(box.x + box.width / 2, y);
+        await this.page.mouse.down();
+        await this.page.mouse.move(viewportWidth - 40, y, { steps: 20 });
+        await this.page.mouse.up();
+    }
+
+    /** Width of the toolbar that holds the chips row, which wraps below 45rem. */
+    async getDrillDownToolbarWidth() {
+        return await this.page.locator(this.drillDownChipsRow).evaluate(
+            (row) => Math.round(row.parentElement.getBoundingClientRect().width),
+        );
+    }
+
+    /** Cut parts of the Selected and Baseline chips: overflowing content, a child past the edge, or clipped text. */
+    async getDrillDownCutChipParts() {
+        return await this.page.locator(`${this.drillDownSelectedChip}, ${this.drillDownBaselineChip}`).evaluateAll((chips) => {
+            const cut = [];
+            for (const chip of chips) {
+                const name = chip.getAttribute('data-test');
+                const box = chip.getBoundingClientRect();
+                if (chip.scrollWidth > chip.clientWidth + 1) cut.push(`${name}: content ${chip.scrollWidth}px in ${chip.clientWidth}px`);
+                for (const child of chip.children) {
+                    const r = child.getBoundingClientRect();
+                    if (r.width > 0 && (r.right > box.right + 1 || r.left < box.left - 1))
+                        cut.push(`${name}: "${child.textContent.trim() || child.getAttribute('data-test')}" past the chip edge`);
+                }
+                for (const el of chip.querySelectorAll('*')) {
+                    if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1)
+                        cut.push(`${name}: "${el.textContent.trim()}" truncated`);
+                }
+            }
+            return cut;
+        });
+    }
+
     /**
      * Check if Drill down has field charts rendered
      * @returns {Promise<boolean>}
@@ -10631,6 +10705,14 @@ export class LogsPage {
         await expect(
             this.page.locator('[data-test="logs-build-query-page"] [data-test^="o-field-list-row-"]').first()
         ).toBeVisible({ timeout: 20000 });
+    }
+
+    /** A named row in the Build tab field list is visible (e.g. a custom-query alias once extraction finishes). */
+    async expectBuildFieldRowVisible(name, timeout = 15000) {
+        await expect(
+            this.page.locator(this.buildFieldRow(name)).first()
+        ).toBeVisible({ timeout });
+        testLogger.info(`Build field row visible: ${name}`);
     }
 
     async openBuildStreamDropdown() {

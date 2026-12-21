@@ -449,6 +449,29 @@ describe("OnCallEscalationLadder", () => {
     ]);
   });
 
+  /// Mobile app shows in a priority's channels only while this deployment sends push.
+  it.each([
+    [true, "Email, Mobile app, SMS · 1 step", ["email", "push", "sms"]],
+    [false, "Email, SMS · 1 step", ["email", "sms"]],
+    [undefined, "Email, SMS · 1 step", ["email", "sms"]],
+  ])("with oncall_push_on %s names %s", (pushOn, summary, icons) => {
+    store.state.zoConfig.oncall_push_on = pushOn;
+    try {
+      const wrapper = render({
+        priorities: [{ ...priorities[0], channels: ["email", "push", "sms"] }, priorities[1]],
+      });
+      expect(wrapper.find('[data-test="oncall-ladder-priority-p1"]').text()).toContain(summary);
+      expect(
+        wrapper
+          .find('[data-test="oncall-ladder-header"]')
+          .findAll('[data-test^="oncall-channel-icon-"]')
+          .map((icon) => icon.attributes("data-test")),
+      ).toEqual(icons.map((c) => `oncall-channel-icon-${c}`));
+    } finally {
+      delete store.state.zoConfig.oncall_push_on;
+    }
+  });
+
   /// Two priorities that both wake nobody are one finding, and the policy is
   /// not needed to know it.
   it("folds the silent priorities together", () => {
