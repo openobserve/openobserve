@@ -2,7 +2,7 @@
  * Utility functions for dashboard panel configuration conditions
  */
 
-import { isRowTimeline } from "./chartTypeGroups";
+import { isRowTimeline, isTrellisActive } from "./chartTypeGroups";
 import { isTimeXField } from "./chartPointExplore";
 import { PROMQL_MODULAR_CHART_TYPES } from "./promql/shared/types";
 
@@ -40,6 +40,16 @@ interface PanelTimeXState {
   };
 }
 
+// The preview converts only the shown queries, so a hidden query must not decide the trellis here.
+const isShownTrellisActive = (dashboardPanelData: any): boolean => {
+  const hidden: number[] = dashboardPanelData.layout?.hiddenQueries ?? [];
+  const queries: unknown[] = dashboardPanelData.data.queries ?? [];
+  return isTrellisActive({
+    ...dashboardPanelData.data,
+    queries: queries.filter((_, index) => !hidden.includes(index)),
+  });
+};
+
 /**
  * Check that chart align option should be applied
  * @param dashboardPanelData - The dashboard panel data
@@ -53,7 +63,7 @@ export const shouldApplyChartAlign = (dashboardPanelData: any): boolean => {
     (dashboardPanelData.data.config.legends_type === "plain" ||
       dashboardPanelData.data.config.legends_type === "scroll" ||
       dashboardPanelData.data.config.legends_type === null) &&
-    dashboardPanelData.data.config.trellis?.layout === null
+    !isShownTrellisActive(dashboardPanelData)
   );
 };
 
@@ -108,7 +118,7 @@ export const shouldShowLegendsToggle = (dashboardPanelData: any): boolean => {
     dashboardPanelData.data.type !== "sankey" &&
     dashboardPanelData.data.type !== "maps" &&
     !NO_LEGEND_TYPES.includes(dashboardPanelData.data.type) &&
-    dashboardPanelData.data.config.trellis?.layout === null
+    !isShownTrellisActive(dashboardPanelData)
   );
 };
 
@@ -129,7 +139,7 @@ export const shouldShowLegendPosition = (dashboardPanelData: any): boolean => {
     dashboardPanelData.data.type !== "maps" &&
     dashboardPanelData.data.type !== "state-timeline" &&
     !OWN_LAYOUT_TYPES.includes(dashboardPanelData.data.type) &&
-    dashboardPanelData.data.config.trellis?.layout === null
+    !isShownTrellisActive(dashboardPanelData)
   );
 };
 
@@ -150,7 +160,7 @@ export const shouldShowLegendType = (dashboardPanelData: any): boolean => {
     dashboardPanelData.data.type !== "maps" &&
     dashboardPanelData.data.type !== "state-timeline" &&
     !OWN_LAYOUT_TYPES.includes(dashboardPanelData.data.type) &&
-    dashboardPanelData.data.config.trellis?.layout === null
+    !isShownTrellisActive(dashboardPanelData)
   );
 };
 /**
@@ -172,7 +182,7 @@ export const shouldShowLegendWidth = (dashboardPanelData: any): boolean => {
     dashboardPanelData.data.type !== "maps" &&
     dashboardPanelData.data.type !== "state-timeline" &&
     !OWN_LAYOUT_TYPES.includes(dashboardPanelData.data.type) &&
-    dashboardPanelData.data.config.trellis?.layout === null
+    !isShownTrellisActive(dashboardPanelData)
   );
 };
 
@@ -196,7 +206,7 @@ export const shouldShowLegendHeight = (dashboardPanelData: any): boolean => {
     dashboardPanelData.data.type !== "maps" &&
     dashboardPanelData.data.type !== "state-timeline" &&
     !OWN_LAYOUT_TYPES.includes(dashboardPanelData.data.type) &&
-    dashboardPanelData.data.config.trellis?.layout === null
+    !isShownTrellisActive(dashboardPanelData)
   );
 };
 
