@@ -27,9 +27,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     primary-button-data-test="alert-autoresolve-drawer-add"
     :primary-button-disabled="!block?.canAdd"
     :primary-button-loading="block?.adding"
+    :close-guard="() => !busy"
     data-test="alert-autoresolve-drawer"
-    @update:open="(value) => emit('update:open', value)"
-    @click:secondary="emit('update:open', false)"
+    @update:open="setOpen"
+    @click:secondary="setOpen(false)"
     @click:primary="block?.add()"
   >
     <div v-if="!target" class="flex flex-col gap-2" data-test="alert-autoresolve-drawer-loading">
@@ -76,11 +77,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-if="mode === 'pick'"
         :alert="target"
         :swapping="swapping"
-        :busy="remove.isPending.value || attach.isPending.value"
+        :busy="locked"
         :refusal="pickRefusal"
         @attach="onAttach"
-        @cancel="toList"
-        @back="toList"
+        @cancel="leave"
+        @back="leave"
       />
       <AutoResolveSavedForm
         v-else-if="mode === 'edit' && editing"
@@ -144,6 +145,7 @@ import OInput from "@/lib/forms/Input/OInput.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import AlertAutoResolveBlock from "@/components/alerts/AlertAutoResolveBlock.vue";
 import AlertAutoResolvePicker from "@/components/alerts/AlertAutoResolvePicker.vue";
+import { useAlertAutoResolveAttach } from "@/components/alerts/useAlertAutoResolveAttach";
 import AutoResolveGoalBox from "@/components/autoresolve/AutoResolveGoalBox.vue";
 import AutoResolveRunList from "@/components/autoresolve/AutoResolveRunList.vue";
 import AutoResolveSavedForm from "@/components/autoresolve/AutoResolveSavedForm.vue";
@@ -155,25 +157,16 @@ import {
   autoresolveErrorStatus,
   autoresolveForbiddenMessage,
   DEFAULT_MAX_CONNECTIONS,
-  type AutoResolveSaved,
 } from "@/services/autoresolve";
 import {
-  addAutoResolveSavedTriggerMutation,
   autoresolveRunsQuery,
   autoresolveSummaryQuery,
-  removeAutoResolveSavedTriggerMutation,
   startAutoResolveRunMutation,
 } from "@/services/autoresolve.queries";
 import productAnalytics from "@/services/product_analytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import {
-  linkedAlerts,
-  linkForAlert,
-  type AlertAutoResolveNotAttached,
-  type AlertAutoResolveTarget,
-  type LinkedAlerts,
-} from "@/utils/autoresolve/alertAutoResolve";
-import { alertsList, savedRefusal } from "@/utils/autoresolve/autoresolveText";
+import type { AlertAutoResolveTarget } from "@/utils/autoresolve/alertAutoResolve";
+import { alertsList } from "@/utils/autoresolve/autoresolveText";
 
 const props = withDefaults(
   defineProps<{
@@ -192,8 +185,6 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{ "update:open": [value: boolean] }>();
-
-type Mode = "list" | "pick" | "edit" | "triage";
 
 const { t } = useI18nTyped();
 const router = useRouter();
@@ -227,18 +218,29 @@ const maxConnections = computed(
   () => summary.data.value?.max_connections || DEFAULT_MAX_CONNECTIONS,
 );
 
-const mode = ref<Mode>("list");
-const swapping = ref<AutoResolveSaved | null>(null);
-const editing = ref<AutoResolveSaved | null>(null);
-const pickRefusal = ref<I18nText | null>(null);
-const notAttached = ref<AlertAutoResolveNotAttached | null>(null);
+const {
+  mode,
+  swapping,
+  editing,
+  pickRefusal,
+  notAttached,
+  busy,
+  locked,
+  editingAlerts,
+  title: pickTitle,
+  subTitle: pickSubTitle,
+  attach,
+  toList,
+  leave,
+  openPicker,
+  openEdit,
+  onAttach,
+  retry,
+} = useAlertAutoResolveAttach(() => props.alert);
 const block = ref<InstanceType<typeof AlertAutoResolveBlock> | null>(null);
-
-const toList = () => {
-  mode.value = "list";
-  swapping.value = null;
-  editing.value = null;
-  pickRefusal.value = null;
+// Closing mid-write would let the late failure show on, and retry onto, the next alert opened.
+const setOpen = (open: boolean) => {
+  if (open || !busy.value) emit("update:open", open);
 };
 
 const runsOn = computed(() => ({ alert_id: props.alert.id }));
@@ -281,11 +283,11 @@ const openTriage = () => {
   mode.value = "triage";
 };
 
+// A failed swap's Retry is kept per alert, so opening or closing leaves it in place.
 watch(
   () => [props.open, props.alert.id, props.start],
   () => {
     toList();
-    notAttached.value = null;
     goal.value = "";
     connectionIds.value = [];
     offered.value = false;
@@ -320,96 +322,17 @@ const onStart = (v: { goal: string; connectionIds: string[] }) => {
   );
 };
 
-const openPicker = (old: AutoResolveSaved | null) => {
-  pickRefusal.value = null;
-  swapping.value = old;
-  mode.value = "pick";
-};
-
-const openEdit = (saved: AutoResolveSaved) => {
-  editing.value = saved;
-  mode.value = "edit";
-};
-
-const editingAlerts = computed<LinkedAlerts>(() => {
-  if (!editing.value) return { names: [], hidden: 0 };
-  const here = linkForAlert(editing.value, props.alert.id)?.alert_name ?? props.alert.name;
-  const others = linkedAlerts(editing.value, props.alert.id);
-  return { names: [here, ...others.names], hidden: others.hidden };
-});
-
 const title = computed<I18nText>(() => {
-  if (mode.value === "edit" && editing.value) {
-    return t("alerts.autoresolve.drawer.editTitle", { name: raw(editing.value.name) });
-  }
-  if (mode.value === "pick") {
-    return swapping.value
-      ? t("alerts.autoresolve.drawer.swapTitle", { name: raw(swapping.value.name) })
-      : t("alerts.autoresolve.add.useSaved");
-  }
   if (mode.value === "triage") {
     return t("alerts.autoresolve.drawer.triageTitle", { alert: raw(props.alert.name) });
   }
-  return t("alerts.autoresolve.drawer.title", { alert: raw(props.alert.name) });
+  return mode.value === "list"
+    ? t("alerts.autoresolve.drawer.title", { alert: raw(props.alert.name) })
+    : pickTitle.value;
 });
 const subTitle = computed<I18nText | undefined>(() => {
   // Its title already names the alert, and nothing is saved from it.
   if (mode.value === "triage") return undefined;
-  if (mode.value === "edit") {
-    const count = editingAlerts.value.names.length + editingAlerts.value.hidden;
-    return t("alerts.autoresolve.drawer.editSubtitle", { count }, count);
-  }
-  return mode.value === "pick"
-    ? t("alerts.autoresolve.drawer.forAlert", { alert: raw(props.alert.name) })
-    : t("alerts.autoresolve.drawer.subtitle");
+  return mode.value === "list" ? t("alerts.autoresolve.drawer.subtitle") : pickSubTitle.value;
 });
-
-const attach = useMutation(() => addAutoResolveSavedTriggerMutation(orgId.value));
-const remove = useMutation(() => removeAutoResolveSavedTriggerMutation(orgId.value));
-
-const onAttach = async (pick: AutoResolveSaved, old: AutoResolveSaved | null) => {
-  pickRefusal.value = null;
-  const oldLink = old ? linkForAlert(old, props.alert.id) : null;
-  if (old && oldLink) {
-    try {
-      await remove.mutateAsync({ id: old.id, triggerId: oldLink.id });
-    } catch (err) {
-      pickRefusal.value = savedRefusal(err, t);
-      return;
-    }
-  }
-  try {
-    await attach.mutateAsync({ id: pick.id, alertId: props.alert.id, kind: "alert" });
-    notAttached.value = null;
-  } catch (err) {
-    const refusal = savedRefusal(err, t);
-    if (old && oldLink) {
-      // The old link is already gone: put it back so the alert keeps an AutoResolve.
-      const back = { id: old.id, alertId: props.alert.id, kind: "alert" as const };
-      const restored = await attach.mutateAsync(back).catch(() => null);
-      if (!restored) {
-        notAttached.value = { saved: pick, refusal };
-        toList();
-        return;
-      }
-      // The link came back under a new id, which the next swap has to remove.
-      if (swapping.value) swapping.value = restored;
-    }
-    // Nothing changed for the alert, so the picker says why.
-    pickRefusal.value = refusal;
-    return;
-  }
-  toList();
-};
-
-const retry = async () => {
-  const failed = notAttached.value;
-  if (!failed) return;
-  try {
-    await attach.mutateAsync({ id: failed.saved.id, alertId: props.alert.id, kind: "alert" });
-    notAttached.value = null;
-  } catch (err) {
-    notAttached.value = { saved: failed.saved, refusal: savedRefusal(err, t) };
-  }
-};
 </script>
