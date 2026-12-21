@@ -111,7 +111,6 @@ impl MonitorStream {
             self.schema.clone(),
             records,
             self.state.overwrite_cache,
-            persistent,
         );
         log::info!(
             "[streaming_id: {}] cache_record_batches_to_disk time: {} ms",

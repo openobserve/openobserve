@@ -77,14 +77,13 @@ async fn load_record_batches_file_to_disk_cache(
     Ok(())
 }
 
-/// Writes a window's states to `file_key`; only a persistent window joins the disk cache index.
+/// Writes a window's states to `file_key` and registers the file with the disk cache.
 pub fn cache_record_batches_to_disk(
     streaming_id: &str,
     file_key: &str,
     schema: SchemaRef,
     records: Vec<Arc<RecordBatch>>,
     overwrite_cache: bool,
-    persistent: bool,
 ) -> Result<(), std::io::Error> {
     let start = std::time::Instant::now();
     let Some(file_path) = disk::get_file_path(file_key) else {
@@ -125,10 +124,8 @@ pub fn cache_record_batches_to_disk(
                 start.elapsed().as_millis()
             );
 
-            // The search deletes a query-local window itself, so indexing it would leak its size.
-            if persistent
-                && let Err(e) = CACHE_QUEUE.send((streaming_id.to_string(), file_key.to_string()))
-            {
+            // Registering the size is async, so a background task does it.
+            if let Err(e) = CACHE_QUEUE.send((streaming_id.to_string(), file_key.to_string())) {
                 log::error!(
                     "[streaming_id: {streaming_id}] Failed to queue cache file to disk: {file_path}, error: {e:?}",
                 );
