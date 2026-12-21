@@ -38,7 +38,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <section class="flex flex-col gap-2" data-test="telemetry-advisor-merge-series">
         <AdvisorSectionTitle>{{ t("telemetryAdvisor.merge.saves") }}</AdvisorSectionTitle>
         <template v-if="estimate">
-          <OText variant="body" as="p" data-test="telemetry-advisor-merge-series-line">
+          <OText variant="body-strong" as="p" data-test="telemetry-advisor-merge-series-line">
             {{ seriesLine }}
           </OText>
           <OText v-if="whyLine" variant="body" as="p" data-test="telemetry-advisor-merge-why">
@@ -84,16 +84,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <AdvisorSectionTitle>{{
           t("telemetryAdvisor.merge.changes", { days: view.history_days }, view.history_days)
         }}</AdvisorSectionTitle>
-        <OBanner
-          v-if="affected"
-          variant="warning"
-          dense
-          data-test="telemetry-advisor-merge-changes-warning"
-        >
-          {{ t("telemetryAdvisor.merge.changesWarning") }}
-        </OBanner>
-        <OText v-else variant="body" as="p" data-test="telemetry-advisor-merge-changes-none">
-          {{ t("telemetryAdvisor.merge.changesNone") }}
+        <OText variant="body" as="p" data-test="telemetry-advisor-merge-changes">
+          {{
+            affected
+              ? t("telemetryAdvisor.merge.changesWarning")
+              : t("telemetryAdvisor.merge.changesNone")
+          }}
         </OText>
         <OTable
           v-if="view.objects.length"
@@ -144,7 +140,6 @@ import OText from "@/lib/core/Typography/OText.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
-import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useOrgId } from "@/composables/query";
