@@ -454,6 +454,89 @@ struct FiringGroup {
     count: usize,
 }
 
+/// Keeps at most `room` new sets, newest group first; `total` counts every distinct set read,
+/// one more for each group no read reached and one for each group whose other rows went unread.
+struct Expansion {
+    rank: Rank,
+    room: usize,
+    kept: usize,
+    known: HashMap<String, HashSet<Option<String>>>,
+    reached: HashMap<String, Reached>,
+}
+
+impl Expansion {
+    fn new(rank: Rank, room: usize) -> Self {
+        Self {
+            rank,
+            room,
+            kept: 0,
+            known: HashMap::new(),
+            reached: HashMap::new(),
+        }
+    }
+
+    fn add(&mut self, found: &mut FiringEvidence, group: FiringGroup) {
+        let own = found.read.entry(group.incident_id.clone()).or_default();
+        let seen = self
+            .known
+            .entry(group.incident_id.clone())
+            .or_insert_with(|| own.sets.iter().map(|set| set.labels.clone()).collect());
+        let stored = group.row_labels.as_deref().and_then(RowLabels::parse);
+        if group.row_labels.is_some() && stored.is_none() {
+            log::warn!(
+                "[INCIDENTS] unreadable row_labels on a firing of incident {}",
+                group.incident_id
+            );
+            own.fabric_cut = true;
+        }
+        own.fabric_cut |= stored.as_ref().is_some_and(|rows| rows.cut);
+        let others = stored
+            .into_iter()
+            .flat_map(|rows| rows.sets)
+            .filter_map(|set| serde_json::to_string(&set).ok().map(Some));
+        let sets = std::iter::once(group.labels.clone()).chain(others);
+        for (n, labels) in sets.enumerate() {
+            if !seen.insert(labels.clone()) {
+                continue;
+            }
+            let wanted = match self.rank {
+                Rank::First => n == 0,
+                Rank::Rest => true,
+            };
+            if wanted && self.kept < self.room {
+                self.kept += 1;
+                own.sets.push(FiringLabels {
+                    incident_id: group.incident_id.clone(),
+                    fired_at: group.fired_at,
+                    labels,
+                });
+            }
+        }
+        let reached = self.reached.entry(group.incident_id).or_default();
+        reached.rank = reached.rank.max(group.rank);
+        reached.count = group.count;
+        reached.unread = usize::from(group.has_rows && group.row_labels.is_none());
+    }
+
+    /// Sets each touched incident's `total`; returns the sets kept.
+    fn finish(self, found: &mut FiringEvidence) -> usize {
+        for (id, reached) in self.reached {
+            if let Some(own) = found.read.get_mut(&id) {
+                let missed = reached.count.saturating_sub(reached.rank);
+                own.total = self.known[&id].len() + missed + reached.unread;
+            }
+        }
+        self.kept
+    }
+}
+
+#[derive(Default)]
+struct Reached {
+    rank: usize,
+    count: usize,
+    unread: usize,
+}
+
 /// A statement under construction, with a placeholder per value in the backend's own form.
 struct Sql {
     backend: sea_orm::DbBackend,
@@ -713,89 +796,6 @@ fn group_of(row: &sea_orm::QueryResult) -> Result<FiringGroup, sea_orm::DbErr> {
         rank: row.try_get::<i64>("", "rn")? as usize,
         count: row.try_get::<i64>("", "total")? as usize,
     })
-}
-
-/// Keeps at most `room` new sets, newest group first; `total` counts every distinct set read,
-/// one more for each group no read reached and one for each group whose other rows went unread.
-struct Expansion {
-    rank: Rank,
-    room: usize,
-    kept: usize,
-    known: HashMap<String, HashSet<Option<String>>>,
-    reached: HashMap<String, Reached>,
-}
-
-#[derive(Default)]
-struct Reached {
-    rank: usize,
-    count: usize,
-    unread: usize,
-}
-
-impl Expansion {
-    fn new(rank: Rank, room: usize) -> Self {
-        Self {
-            rank,
-            room,
-            kept: 0,
-            known: HashMap::new(),
-            reached: HashMap::new(),
-        }
-    }
-
-    fn add(&mut self, found: &mut FiringEvidence, group: FiringGroup) {
-        let own = found.read.entry(group.incident_id.clone()).or_default();
-        let seen = self
-            .known
-            .entry(group.incident_id.clone())
-            .or_insert_with(|| own.sets.iter().map(|set| set.labels.clone()).collect());
-        let stored = group.row_labels.as_deref().and_then(RowLabels::parse);
-        if group.row_labels.is_some() && stored.is_none() {
-            log::warn!(
-                "[INCIDENTS] unreadable row_labels on a firing of incident {}",
-                group.incident_id
-            );
-            own.fabric_cut = true;
-        }
-        own.fabric_cut |= stored.as_ref().is_some_and(|rows| rows.cut);
-        let others = stored
-            .into_iter()
-            .flat_map(|rows| rows.sets)
-            .filter_map(|set| serde_json::to_string(&set).ok().map(Some));
-        let sets = std::iter::once(group.labels.clone()).chain(others);
-        for (n, labels) in sets.enumerate() {
-            if !seen.insert(labels.clone()) {
-                continue;
-            }
-            let wanted = match self.rank {
-                Rank::First => n == 0,
-                Rank::Rest => true,
-            };
-            if wanted && self.kept < self.room {
-                self.kept += 1;
-                own.sets.push(FiringLabels {
-                    incident_id: group.incident_id.clone(),
-                    fired_at: group.fired_at,
-                    labels,
-                });
-            }
-        }
-        let reached = self.reached.entry(group.incident_id).or_default();
-        reached.rank = reached.rank.max(group.rank);
-        reached.count = group.count;
-        reached.unread = usize::from(group.has_rows && group.row_labels.is_none());
-    }
-
-    /// Sets each touched incident's `total`; returns the sets kept.
-    fn finish(self, found: &mut FiringEvidence) -> usize {
-        for (id, reached) in self.reached {
-            if let Some(own) = found.read.get_mut(&id) {
-                let missed = reached.count.saturating_sub(reached.rank);
-                own.total = self.known[&id].len() + missed + reached.unread;
-            }
-        }
-        self.kept
-    }
 }
 
 /// The statement for [read_sets] in `backend`'s own placeholder form.
