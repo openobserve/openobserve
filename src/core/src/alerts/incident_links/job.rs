@@ -44,7 +44,7 @@ use o2_enterprise::enterprise::{
         },
         incident_map::{
             fabric_layer::FabricFacts,
-            nodes::{Kinds, TypedEdge, place_fabric, resolve_nodes},
+            nodes::{GraphNodes, Kinds, TypedEdge, place_fabric, resolve_nodes},
             reads::{
                 Allowed, Anchored, Budget, FIRING_LABEL_SETS_MAX, IncidentLabels, ReadScope,
                 Reader, Rows, STREAMS_IN_FLIGHT, Windows,
@@ -102,7 +102,7 @@ struct Summary {
 /// The pairs a pass can judge, the node names to read for them, and the names a metrics
 /// selector cannot name, whose pairs stay as they are.
 struct Askable<'a> {
-    known: Vec<(&'a Pair, &'a LinkIncident, &'a LinkIncident)>,
+    known: Vec<Tried<'a>>,
     services: Vec<String>,
     skipped: Vec<String>,
 }
@@ -402,7 +402,7 @@ where
     let targets = place_services(pool, linked, kinds);
     if targets.is_empty() {
         return (
-            settle_targets(pool, &targets, HashMap::new(), Default::default()),
+            settle_targets(pool, &targets, GraphNodes::default(), Default::default()),
             FabricFacts::default(),
         );
     }
@@ -414,7 +414,7 @@ where
     let mut anchored = read_anchored(ids, kinds.can_prove()).await;
     let found = match kinds.can_prove() {
         true => resolve_nodes(&anchored.facts, kinds),
-        false => HashMap::new(),
+        false => GraphNodes::default(),
     };
     let places = place_fabric(&anchored.facts);
     let unresolved = settle_targets(pool, &targets, found, places);
@@ -909,6 +909,7 @@ mod tests {
             seeds: Seeds {
                 values: ["spine-1", "leaf-1", "leaf-2"].map(String::from).to_vec(),
                 cut: false,
+                ..Default::default()
             },
             window: linker_window(NOW),
         };

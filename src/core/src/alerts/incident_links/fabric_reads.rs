@@ -301,6 +301,7 @@ mod tests {
             seeds: Seeds {
                 values: seeds.iter().map(|s| s.to_string()).collect(),
                 cut: false,
+                ..Default::default()
             },
             window,
         }
