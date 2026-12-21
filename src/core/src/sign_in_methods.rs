@@ -1698,6 +1698,10 @@ async fn domain_is_verified(domain: &str) -> anyhow::Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    use BindingState::Bound;
+    use MethodState::*;
+    use RefusedReason::*;
+
     use super::*;
 
     const ADMIN: &str = "admin@corp.example";
@@ -2025,7 +2029,6 @@ mod tests {
             assert_eq!(lifts_lock(&held, "id-a@acme.io", &scope), want, "{name}");
         }
 
-        use RefusedReason::*;
         #[rustfmt::skip]
         let allows = [
             ("other method, no email link", OtherMethod, Fix::Allow, true),
@@ -2078,7 +2081,6 @@ mod tests {
                 (p.email.as_str(), p.member, p.locked, methods)
             })
             .collect();
-        use MethodState::*;
         assert_eq!(
             shown,
             vec![
@@ -2411,12 +2413,11 @@ mod tests {
         }
         let account_id = infra::table::users::get_id_by_email(&a).await.unwrap();
         let upper_b = b.to_uppercase();
-        use BindingState::{Bound, Retired};
         #[rustfmt::skip]
         let rows = [
             ("an admin moves a bound identity", Bound, false, Some(upper_b.as_str()), false, Some(&b)),
-            ("an admin reinstates a retired identity", Retired, false, None, true, Some(&a)),
-            ("a move that leaves the identity retired", Retired, false, Some(b.as_str()), false, None),
+            ("an admin reinstates a retired identity", BindingState::Retired, false, None, true, Some(&a)),
+            ("a move that leaves the identity retired", BindingState::Retired, false, Some(b.as_str()), false, None),
             ("a reinstate of a bound identity", Bound, false, None, true, None),
             ("retirement racing reinstatement: retired after the handler read it", Bound, true, None, true, Some(&a)),
         ];
@@ -2434,7 +2435,7 @@ mod tests {
                     .unwrap()
                     .unwrap();
                 let retired = Binding {
-                    state: Retired,
+                    state: BindingState::Retired,
                     ..held
                 };
                 db::sso_binding::commit(&retired, Some(revision), EmailGuard::Latest)

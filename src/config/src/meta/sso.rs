@@ -519,6 +519,8 @@ mod tests {
 
     #[test]
     fn email_links_need_a_working_smtp_setup() {
+        const MIN: i64 = 60 * 1_000_000;
+
         const FROM: &str = "o2@x.io";
         for (name, flag, built, from, delivering, want) in [
             (
@@ -561,7 +563,6 @@ mod tests {
                 "{name}"
             );
         }
-        const MIN: i64 = 60 * 1_000_000;
         let backoffs: Vec<i64> = [1, 2, 3, 4, 5, 6, 40].map(retry_backoff).into();
         assert_eq!(backoffs, [5, 10, 20, 40, 60, 60, 60].map(|m| m * MIN));
         let t0 = 1_000 * MIN;

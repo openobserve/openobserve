@@ -12505,6 +12505,12 @@
       "deleteWarning": "{count} AutoResolve si avvia da questo avviso: {names}. Resta salvato e mantiene i suoi altri avvisi. Nulla lo avvia più da questo avviso. | {count} AutoResolve si avviano da questo avviso: {names}. Restano salvati e mantengono i loro altri avvisi. Nulla li avvia più da questo avviso.",
       "cloneNote": "Gli AutoResolve non vengono copiati. Il clone inizia senza nessuno. Collegane uno dopo averlo salvato.",
       "saveFirst": "Scegli un AutoResolve nella sezione Destinazioni. Una volta salvato l'avviso, puoi modificarlo o sostituirlo qui.",
+      "triage": "Triage con AutoResolve",
+      "triageGoal": "Scopri perché l'avviso \"{name}\" è stato attivato e correggi la causa.",
+      "runs": {
+        "title": "Esecuzioni su questo avviso",
+        "empty": "Ancora nessuna esecuzione su questo avviso."
+      },
       "destinations": {
         "count": "{count} AutoResolve | {count} AutoResolve",
         "attachedAgain": "Qualcun altro ha collegato di nuovo {name} a questo avviso, quindi è stato mantenuto",
@@ -12513,6 +12519,7 @@
       },
       "drawer": {
         "title": "AutoResolve per {alert}",
+        "triageTitle": "Triage di {alert} con AutoResolve",
         "subtitle": "Le modifiche qui vengono salvate subito",
         "forAlert": "per {alert}",
         "swapTitle": "Sostituisci {name}",
@@ -38007,6 +38014,8 @@
       "deleteMessage": "Il suo trigger si interrompe e non può più essere eseguito. Le esecuzioni precedenti restano.",
       "deleted": "AutoResolve eliminato",
       "deleteFailed": "AutoResolve non è stato eliminato. Riprova.",
+      "deleteNeedsMcps": "Per eliminarlo, hai bisogno dell'autorizzazione per apportare modifiche tramite {mcps}.",
+      "deleteNeedsAlerts": "Per eliminarlo, hai bisogno dell'autorizzazione per aggiornare ogni avviso da cui parte.",
       "runFailed": "Non è stato possibile avviare AutoResolve. Riprova.",
       "saveFailed": "AutoResolve non è stato salvato. Riprova.",
       "notFoundHint": "Potrebbe essere stato eliminato.",
@@ -38191,7 +38200,11 @@
       "startsOnHidden": "Si avvia su un avviso che non puoi vedere",
       "run": "Esecuzione",
       "runLocked": "{run} è l'esecuzione live di questo incidente. Una nuova esecuzione può iniziare quando termina.",
-      "empty": "Nessun AutoResolve è stato eseguito su questo incidente e nessuno è salvato per i suoi avvisi."
+      "empty": "Nessun AutoResolve è stato eseguito su questo incidente e nessuno è salvato per i suoi avvisi.",
+      "triage": "Triage con AutoResolve",
+      "viewRun": "Visualizza esecuzione AutoResolve",
+      "fromAnalysis": "Questa esecuzione parte dall'analisi dell'incidente.",
+      "noAnalysis": "Nessuna analisi completata. Questa esecuzione indagherà autonomamente."
     },
     "response": {
       "case": {

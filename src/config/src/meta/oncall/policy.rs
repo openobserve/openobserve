@@ -859,6 +859,8 @@ impl std::error::Error for PolicyError {}
 
 #[cfg(test)]
 mod tests {
+    use Admission::{Probe, Refuse, Send};
+
     use super::{super::rotation::MICROS_PER_HOUR, *};
 
     const MIN: i64 = MICROS_PER_MINUTE;
@@ -1665,7 +1667,6 @@ mod tests {
             b.record(half_open, delivered);
             b
         };
-        use Admission::{Probe, Refuse, Send};
         let cases: [(&str, ChannelBreaker, i64, Admission); 9] = [
             ("closed", ChannelBreaker::new(), 0, Send),
             ("open, inside the cool-down", open(0), half_open - 1, Refuse),

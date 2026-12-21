@@ -236,6 +236,7 @@ fn same_list(fields: &[ContentField], list: &[(&str, &str)]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use NotificationKind::*;
     use config::meta::alerts::{level::AlertLevel, notification_kind::NotificationKind};
 
     use super::*;
@@ -412,7 +413,6 @@ mod tests {
             assert!(content.unknown_variables.is_empty(), "{kind:?}");
             content.fields.into_iter().map(|(label, _)| label).collect()
         };
-        use NotificationKind::*;
         let want: [(NotificationKind, &[&str]); 6] = [
             (
                 Alert,

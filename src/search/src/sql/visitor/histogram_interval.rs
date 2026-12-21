@@ -88,12 +88,6 @@ macro_rules! intervals {
 }
 
 pub fn generate_histogram_interval(time_range: (i64, i64)) -> &'static str {
-    let (start, end) = time_range;
-    if (start, end).eq(&(0, 0)) {
-        return "1 hour";
-    }
-    let duration = end - start;
-
     const INTERVALS: [(i64, &str); 10] = intervals![
         (h, 24 * 60, "1 day"),
         (h, 24 * 30, "12 hour"),
@@ -106,6 +100,12 @@ pub fn generate_histogram_interval(time_range: (i64, i64)) -> &'static str {
         (m, 30, "15 second"),
         (s, 10, "10 second"),
     ];
+
+    let (start, end) = time_range;
+    if (start, end).eq(&(0, 0)) {
+        return "1 hour";
+    }
+    let duration = end - start;
 
     for (time, interval) in INTERVALS.iter() {
         if duration >= *time {
@@ -439,6 +439,8 @@ mod tests {
 
     #[test]
     fn test_validate_and_adjust_histogram_interval_24_hour_division() {
+        const TWENTY_FOUR_HOURS: i64 = 24 * 60 * 60; // 86400 seconds
+
         // Test that all returned intervals can divide 24 hours evenly
         let test_intervals = [
             18000, // 5 hours (should become 6 hours)
@@ -454,8 +456,6 @@ mod tests {
             8,     // 8 seconds (should become 10 seconds)
             3,     // 3 seconds (should become 5 seconds)
         ];
-
-        const TWENTY_FOUR_HOURS: i64 = 24 * 60 * 60; // 86400 seconds
 
         for &interval in &test_intervals {
             let adjusted = validate_and_adjust_histogram_interval(interval, (0, 0));

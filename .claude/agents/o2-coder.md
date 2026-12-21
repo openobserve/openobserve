@@ -25,7 +25,7 @@ When the brief names a checkout path, every file you read or edit and every comm
 3. Run the gates in order and fix until they pass: formatter, linter with the repo's CI flags, then the tests that cover the changed code (name them explicitly). For openobserve:
    ```bash
    cargo fmt --all
-   cargo clippy --workspace --all-targets -- -W clippy::too_many_lines -W clippy::cognitive_complexity -W clippy::excessive_nesting -D warnings
+   cargo clippy --workspace --all-targets -- -W clippy::too_many_lines -W clippy::cognitive_complexity -W clippy::excessive_nesting -W clippy::items_after_statements -D warnings
    ```
    If the change touches `#[cfg(feature = "enterprise")]` code, follow `AGENTS.md`'s enterprise verification rule or say in the evidence that it was not checked.
 4. Write `<ledger>/round-1/evidence.md`: the exact commands, pass or fail, test names, tails of any failure output, and anything skipped.

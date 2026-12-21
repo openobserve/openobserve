@@ -1795,6 +1795,8 @@ mod tests {
     /// run that never had them. Uses the real `DueCheck::try_from`.
     #[tokio::test]
     async fn a_journey_edited_mid_flight_does_not_move_the_frozen_ceiling() {
+        const RETRIES: i32 = 1;
+
         use crate::table::synthetics_checks::{
             DueCheck,
             tests::{make_model, with_steps},
@@ -1820,7 +1822,6 @@ mod tests {
             "the in-flight job must keep the count it was enqueued with"
         );
 
-        const RETRIES: i32 = 1;
         assert_eq!(
             row.steps_configured * (RETRIES + 1),
             28,

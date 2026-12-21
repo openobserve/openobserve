@@ -554,6 +554,7 @@ pub fn summary_legacy(run_id: &str, state: RunState, state_version: String) -> R
 
 #[cfg(test)]
 mod tests {
+    use TimelineView::{Confirmed, Unverified};
     use serde_json::json;
 
     use super::*;
@@ -1039,7 +1040,6 @@ mod tests {
             };
             timeline_view(&[entry], &evidence, &unverified, &log)[0].status
         };
-        use TimelineView::{Confirmed, Unverified};
         assert_eq!(status(15 * MIN, &["e1"]), Confirmed);
         assert_eq!(status(21 * MIN, &["e1"]), Confirmed, "within a minute");
         assert_eq!(status(22 * MIN, &["e1"]), Unverified);
