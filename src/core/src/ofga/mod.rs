@@ -758,6 +758,11 @@ where
     let mut ran = false;
     let waits = std::iter::once(Duration::ZERO).chain(delays.iter().copied());
     for (number, wait) in (1..).zip(waits) {
+        if number > 1 {
+            log::info!(
+                "[OFGA:Local] default folder sweep retries {pending:?} as attempt {number} in {wait:?}"
+            );
+        }
         tokio::time::sleep(wait).await;
         match attempt(pending.clone(), number).await {
             None if !ran => return vec![],
@@ -781,7 +786,12 @@ async fn sweep_default_folders_once(
 ) -> Option<Vec<&'static str>> {
     let locker = match dist_lock::try_lock("/ofga/default_folders/").await {
         Ok(dist_lock::TryLock::Acquired(locker)) => locker,
-        Ok(dist_lock::TryLock::Held) => return None,
+        Ok(dist_lock::TryLock::Held) => {
+            log::info!(
+                "[OFGA:Local] default folder sweep attempt {attempt} skipped: another node holds the lock"
+            );
+            return None;
+        }
         Err(e) => {
             log::error!(
                 "[OFGA:Local] default folder sweep of {folder_types:?}, attempt {attempt}: lock failed: {e}"
@@ -809,6 +819,10 @@ async fn default_folder_pass(folder_types: Vec<&'static str>, attempt: usize) ->
             return folder_types;
         }
     };
+    log::info!(
+        "[OFGA:Local] default folder sweep attempt {attempt} started: {folder_types:?} over {} orgs",
+        orgs.len()
+    );
     let passes = match o2_openfga::authorizer::authz::sweep_default_folders(&folder_types, &orgs)
         .await
     {
@@ -837,6 +851,7 @@ async fn default_folder_pass(folder_types: Vec<&'static str>, attempt: usize) ->
             }
         }
     }
+    log::info!("[OFGA:Local] default folder sweep attempt {attempt} done, failed: {failed:?}");
     failed
 }
 
