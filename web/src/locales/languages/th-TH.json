@@ -14850,6 +14850,7 @@
       "alertUpdatedNoDestination": "Alert updated without a destination.",
       "editConflict": "การแจ้งเตือนนี้ถูกเปลี่ยนแปลงตั้งแต่คุณเปิดมัน โปรดโหลดใหม่เพื่อดูเวอร์ชันล่าสุด การแก้ไขที่ยังไม่ได้บันทึกของคุณจะสูญหาย",
       "reloadAlert": "โหลดใหม่",
+      "saveFailedNoResponse": "ไม่สามารถบันทึกการแจ้งเตือนได้ ตรวจสอบการเชื่อมต่อของคุณแล้วลองอีกครั้ง",
       "alertSaved": "Alert saved successfully.",
       "alertSavedNoDestination": "Alert saved without a destination.",
       "cloneAnomalyFailed": "Failed to clone anomaly detection",

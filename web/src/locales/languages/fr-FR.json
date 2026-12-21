@@ -14852,6 +14852,7 @@
       "alertUpdatedNoDestination": "Alerte mise à jour sans destination.",
       "editConflict": "Cette alerte a été modifiée depuis que vous l'avez ouverte. Rechargez pour voir la dernière version ; vos modifications non enregistrées ici seront perdues.",
       "reloadAlert": "Recharger",
+      "saveFailedNoResponse": "Impossible d'enregistrer l'alerte. Vérifiez votre connexion et réessayez.",
       "alertSaved": "Alerte enregistrée avec succès.",
       "alertSavedNoDestination": "Alerte enregistrée sans destination.",
       "cloneAnomalyFailed": "Échec du clonage de la détection d'anomalies",

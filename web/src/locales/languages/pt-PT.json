@@ -14852,6 +14852,7 @@
       "alertUpdatedNoDestination": "Alerta atualizado sem um destino.",
       "editConflict": "Este alerta foi alterado desde que o abriu. Recarregue para ver a versão mais recente; as suas edições não guardadas aqui serão perdidas.",
       "reloadAlert": "Recarregar",
+      "saveFailedNoResponse": "Não foi possível guardar o alerta. Verifique a sua ligação e tente novamente.",
       "alertSaved": "Alerta guardado com sucesso.",
       "alertSavedNoDestination": "Alerta guardado sem um destino.",
       "cloneAnomalyFailed": "Falha ao clonar a deteção de anomalias",

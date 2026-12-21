@@ -14852,6 +14852,7 @@
       "alertUpdatedNoDestination": "Uyarı hedef olmadan güncellendi.",
       "editConflict": "Bu uyarı siz açtıktan sonra değiştirildi. En son sürümü görmek için yeniden yükleyin; buradaki kaydedilmemiş düzenlemeleriniz kaybolacak.",
       "reloadAlert": "Yeniden yükle",
+      "saveFailedNoResponse": "Uyarı kaydedilemedi. Bağlantınızı kontrol edip tekrar deneyin.",
       "alertSaved": "Uyarı başarıyla kaydedildi.",
       "alertSavedNoDestination": "Uyarı hedef olmadan kaydedildi.",
       "cloneAnomalyFailed": "Anomali algılama klonlanamadı",

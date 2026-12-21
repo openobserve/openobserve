@@ -14852,6 +14852,7 @@
       "alertUpdatedNoDestination": "Đã cập nhật cảnh báo mà không có đích.",
       "editConflict": "Cảnh báo này đã bị thay đổi kể từ khi bạn mở nó. Tải lại để xem phiên bản mới nhất; các chỉnh sửa chưa lưu của bạn ở đây sẽ bị mất.",
       "reloadAlert": "Tải lại",
+      "saveFailedNoResponse": "Không thể lưu cảnh báo. Kiểm tra kết nối của bạn và thử lại.",
       "alertSaved": "Cảnh báo đã được lưu thành công.",
       "alertSavedNoDestination": "Đã lưu cảnh báo mà không có đích.",
       "cloneAnomalyFailed": "Không thể sao chép phát hiện bất thường",
