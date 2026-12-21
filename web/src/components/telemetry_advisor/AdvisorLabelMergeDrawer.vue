@@ -39,7 +39,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <AdvisorSectionTitle>{{ t("telemetryAdvisor.merge.saves") }}</AdvisorSectionTitle>
         <template v-if="estimate">
           <div
-            class="border-border-default rounded-surface flex flex-col gap-3 border p-4"
+            class="border-border-default rounded-surface flex flex-col gap-2 border p-4"
             data-test="telemetry-advisor-merge-combinations"
           >
             <div
@@ -47,7 +47,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :key="row.key"
               class="flex items-baseline gap-4 max-md:flex-wrap max-md:gap-y-1"
             >
-              <span class="text-text-secondary w-32 shrink-0 text-sm max-md:w-auto max-md:flex-1">
+              <span class="text-text-secondary w-28 shrink-0 text-sm max-md:w-auto max-md:flex-1">
                 {{ row.label }}
               </span>
               <code
@@ -56,27 +56,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 {{ row.formula }}
               </code>
               <span
-                class="text-text-heading w-16 shrink-0 text-end text-xl leading-none font-semibold tabular-nums"
+                class="text-text-heading shrink-0 text-end text-xl leading-none font-semibold tabular-nums"
                 :data-test="`telemetry-advisor-merge-series-${row.key}`"
               >
                 {{ row.value }}
               </span>
-              <span class="w-14 shrink-0" />
             </div>
             <div class="border-border-default border-t" />
-            <div class="flex items-baseline gap-4">
-              <OText variant="body-strong" as="span" class="min-w-0 flex-1">{{ savedLabel }}</OText>
-              <template v-if="saved">
-                <span
-                  class="text-text-heading w-16 shrink-0 text-end text-2xl leading-none font-semibold tabular-nums"
-                  data-test="telemetry-advisor-merge-series-saved"
-                >
-                  {{ saved.value }}
-                </span>
-                <span class="w-14 shrink-0">
-                  <OTag variant="success-soft" size="sm">{{ saved.change }}</OTag>
-                </span>
-              </template>
+            <div class="flex items-center gap-2">
+              <OText variant="body-strong" as="span">{{ savedLabel }}</OText>
+              <OTag v-if="saved" variant="success-soft" size="sm">{{ saved.change }}</OTag>
+              <span
+                v-if="saved"
+                class="text-text-heading ms-auto shrink-0 text-2xl leading-none font-semibold tabular-nums"
+                data-test="telemetry-advisor-merge-series-saved"
+              >
+                {{ saved.value }}
+              </span>
             </div>
           </div>
           <template v-if="breakdown.length">
