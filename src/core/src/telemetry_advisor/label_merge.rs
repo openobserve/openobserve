@@ -159,8 +159,10 @@ pub async fn label_merge(
     let schema = schema.schema();
     let mut identity = metrics_index::block::identity_label_columns(schema)
         .map_err(|_| ReadError::Invalid("this stream has no series labels".to_string()))?;
-    identity.sort_unstable();
     let merged = merge_labels(&params.labels, &identity)?;
+    // The metric name is the same on every series of a stream, so it changes no count.
+    identity.retain(|name| name != config::meta::promql::NAME_LABEL);
+    identity.sort_unstable();
     let window_days = window_days(org).await?;
     let now = now_micros();
     let since = window_start(window_days, now);

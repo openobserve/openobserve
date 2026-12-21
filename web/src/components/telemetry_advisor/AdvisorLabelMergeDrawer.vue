@@ -66,6 +66,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 }}</OTag>
               </template>
             </OTable>
+            <OText variant="meta" as="p" data-test="telemetry-advisor-merge-not-product">
+              {{ t("telemetryAdvisor.merge.notProduct") }}
+            </OText>
           </template>
           <OText
             v-else

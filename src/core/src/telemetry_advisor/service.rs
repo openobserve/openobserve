@@ -727,11 +727,11 @@ async fn pattern_view(
     }))
 }
 
-/// A metric's series hash, sample value and per-point columns are not labels.
+/// A metric's name, series hash, sample value and per-point columns are not labels to act on.
 fn is_internal_column(stream_type: StreamType, name: &str) -> bool {
-    use config::meta::promql::{EXEMPLARS_LABEL, HASH_LABEL, VALUE_LABEL};
+    use config::meta::promql::{EXEMPLARS_LABEL, HASH_LABEL, NAME_LABEL, VALUE_LABEL};
     stream_type == StreamType::Metrics
-        && ([HASH_LABEL, VALUE_LABEL, EXEMPLARS_LABEL].contains(&name)
+        && ([NAME_LABEL, HASH_LABEL, VALUE_LABEL, EXEMPLARS_LABEL].contains(&name)
             || metrics_index::block::NON_IDENTITY.contains(&name))
 }
 
@@ -776,12 +776,11 @@ mod tests {
     }
 
     #[test]
-    fn only_a_metric_drops_its_internal_columns() {
-        for name in ["__hash__", "value", "exemplars"] {
+    fn only_a_metric_drops_its_name_and_internal_columns() {
+        for name in ["__name__", "__hash__", "value", "exemplars"] {
             assert!(is_internal_column(StreamType::Metrics, name), "{name}");
             assert!(!is_internal_column(StreamType::Logs, name), "{name}");
         }
-        assert!(!is_internal_column(StreamType::Metrics, "__name__"));
         assert!(!is_internal_column(StreamType::Metrics, "host"));
     }
 }

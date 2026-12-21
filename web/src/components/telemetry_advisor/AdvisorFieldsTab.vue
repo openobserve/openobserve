@@ -251,7 +251,6 @@ const loadError = computed(() =>
 
 const dash = "—";
 const bytes = (n: number | null) => (n == null ? dash : formatBytes(n));
-const count = (n: number | null) => (n == null ? dash : formatCount(n));
 
 const columns = computed<OTableColumnDef<FieldView>[]>(() => {
   const num = { align: "right" as const };
@@ -300,16 +299,7 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
       meta: num,
     },
   );
-  if (labels.value) {
-    cols.push({
-      id: "distinct",
-      header: t("telemetryAdvisor.columns.distinct"),
-      accessorFn: (r) => count(r.distinct_in_sample),
-      size: 130,
-      sortable: true,
-      meta: { ...num, headerTooltip: t("telemetryAdvisor.columns.distinctHelp") },
-    });
-  } else {
+  if (!labels.value) {
     cols.push(
       {
         id: "avg",
