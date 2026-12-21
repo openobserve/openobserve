@@ -45,6 +45,10 @@ const RELATED_IDS_KEY: &str = "related_incident_ids";
 const LINKED_CASE_IDS_KEY: &str = "linked_case_ids";
 /// Incident ids read per query by [firing_labels].
 const FIRING_LABELS_IDS_CHUNK: usize = 500;
+/// Groups one page of the rest pass reads.
+const FIRING_GROUPS_PAGE: usize = 64;
+/// `row_labels` bytes one rest pass reads before it stops.
+const FIRING_ROW_LABELS_READ_MAX_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, sea_orm::FromQueryResult)]
 pub struct CorrelationCandidate {
@@ -659,7 +663,7 @@ async fn link_firing<C: ConnectionTrait>(
 }
 
 /// Adds the new distinct sets of `query`'s groups to `found`, at most `room`; says whether the
-/// groups were cut. A firing without labels is a set that names nothing.
+/// groups were cut. The rest pass reads pages until `room` is filled or the bytes cap is passed.
 async fn read_sets<C: ConnectionTrait>(
     conn: &C,
     (incident_ids, subject): (&[String], Option<&str>),
@@ -669,8 +673,37 @@ async fn read_sets<C: ConnectionTrait>(
     if incident_ids.is_empty() || room == 0 {
         return Ok((0, room == 0 && !incident_ids.is_empty()));
     }
+    let ids = (incident_ids, subject);
+    if let Rank::First = rank {
+        let mut groups = fetch_groups(conn, ids, (query, rank), (room + 1, 0)).await?;
+        let cut = groups.len() > room;
+        groups.truncate(room);
+        return Ok((expand_groups(found, groups, (rank, room)), cut));
+    }
+    let (mut kept, mut bytes, mut offset) = (0, 0, 0);
+    loop {
+        let page = fetch_groups(conn, ids, (query, rank), (FIRING_GROUPS_PAGE, offset)).await?;
+        let short = page.len() < FIRING_GROUPS_PAGE;
+        bytes += page
+            .iter()
+            .map(|g| g.row_labels.as_ref().map_or(0, String::len))
+            .sum::<usize>();
+        kept += expand_groups(found, page, (rank, room - kept));
+        offset += FIRING_GROUPS_PAGE;
+        if kept >= room || short || bytes > FIRING_ROW_LABELS_READ_MAX_BYTES {
+            return Ok((kept, false));
+        }
+    }
+}
+
+async fn fetch_groups<C: ConnectionTrait>(
+    conn: &C,
+    ids: (&[String], Option<&str>),
+    (query, rank): (FiringQuery, Rank),
+    page: (usize, usize),
+) -> Result<Vec<FiringGroup>, errors::Error> {
     let backend = conn.get_database_backend();
-    let statement = firing_statement(backend, (incident_ids, subject), (query, rank, room));
+    let statement = firing_statement(backend, ids, (query, rank, page));
     let mut groups = Vec::new();
     for row in conn.query_all(statement).await? {
         groups.push(FiringGroup {
@@ -682,9 +715,7 @@ async fn read_sets<C: ConnectionTrait>(
             count: row.try_get::<i64>("", "total")? as usize,
         });
     }
-    let cut = groups.len() > room;
-    groups.truncate(room);
-    Ok((expand_groups(found, groups, (rank, room)), cut))
+    Ok(groups)
 }
 
 /// Keeps at most `room` new sets, newest group first; `total` counts every distinct set read
@@ -702,21 +733,19 @@ fn expand_groups(
         let seen = known
             .entry(group.incident_id.clone())
             .or_insert_with(|| own.sets.iter().map(|set| set.labels.clone()).collect());
-        let stored = group.row_labels.as_deref().and_then(|json| {
-            let parsed = RowLabels::parse(json);
-            if parsed.is_none() {
-                log::warn!(
-                    "[INCIDENTS] unreadable row_labels on a firing of incident {}",
-                    group.incident_id
-                );
-            }
-            parsed
-        });
+        let stored = group.row_labels.as_deref().and_then(RowLabels::parse);
+        if group.row_labels.is_some() && stored.is_none() {
+            log::warn!(
+                "[INCIDENTS] unreadable row_labels on a firing of incident {}",
+                group.incident_id
+            );
+            own.fabric_cut = true;
+        }
         own.fabric_cut |= stored.as_ref().is_some_and(|rows| rows.cut);
         let others = stored
             .into_iter()
             .flat_map(|rows| rows.sets)
-            .map(|set| Some(labels_json(set)));
+            .filter_map(|set| serde_json::to_string(&set).ok().map(Some));
         let sets = std::iter::once(group.labels.clone()).chain(others);
         for (n, labels) in sets.enumerate() {
             if !seen.insert(labels.clone()) {
@@ -746,19 +775,11 @@ fn expand_groups(
     kept
 }
 
-/// A set as the sorted JSON object string a firing's `labels` hold.
-fn labels_json(set: std::collections::BTreeMap<String, String>) -> String {
-    let fields = set
-        .into_iter()
-        .map(|(key, value)| (key, serde_json::Value::String(value)));
-    serde_json::Value::Object(fields.collect()).to_string()
-}
-
 /// The statement for [read_sets] in `backend`'s own placeholder form.
 fn firing_statement(
     backend: sea_orm::DbBackend,
     (incident_ids, subject): (&[String], Option<&str>),
-    (query, rank, room): (FiringQuery, Rank, usize),
+    (query, rank, (limit, offset)): (FiringQuery, Rank, (usize, usize)),
 ) -> sea_orm::Statement {
     let mut sql = Sql {
         backend,
@@ -780,16 +801,14 @@ fn firing_statement(
             )
         }
     };
-    let (subject, limit) = (
-        sql.bind(subject.unwrap_or_default()),
-        sql.bind(room as i64 + 1),
-    );
+    let subject = sql.bind(subject.unwrap_or_default());
+    let (limit, offset) = (sql.bind(limit as i64), sql.bind(offset as i64));
     let wanted = match rank {
         Rank::First => "rn = 1",
         Rank::Rest => "(rn > 1 OR row_labels IS NOT NULL)",
     };
     sql.text = format!(
-        "{sets}, r AS (SELECT incident_id, labels, row_labels, t, ROW_NUMBER() OVER (PARTITION BY incident_id ORDER BY t DESC, labels, row_labels) AS rn, COUNT(*) OVER (PARTITION BY incident_id) AS total FROM g) SELECT incident_id, labels, row_labels, t, rn, total FROM r WHERE {wanted} ORDER BY CASE WHEN incident_id = {subject} THEN 0 ELSE 1 END, rn, incident_id LIMIT {limit}"
+        "{sets}, r AS (SELECT incident_id, labels, row_labels, t, ROW_NUMBER() OVER (PARTITION BY incident_id ORDER BY t DESC, labels, row_labels) AS rn, COUNT(*) OVER (PARTITION BY incident_id) AS total FROM g) SELECT incident_id, labels, row_labels, t, rn, total FROM r WHERE {wanted} ORDER BY CASE WHEN incident_id = {subject} THEN 0 ELSE 1 END, rn, incident_id LIMIT {limit} OFFSET {offset}"
     );
     sea_orm::Statement::from_sql_and_values(sql.backend, sql.text, sql.values)
 }
@@ -4731,7 +4750,6 @@ mod tests {
         format!(r#"{{"sets":[{}],"cut":{cut}}}"#, sets.join(","))
     }
 
-    /// The same checks run on SQLite here and on PostgreSQL when `ZO_TEST_PG_DSN` is set.
     pub(super) async fn check_row_label_sets<C: ConnectionTrait>(db: &C) {
         let (a, b) = (rows(&["a"], false), rows(&["b"], false));
         firing_rows(db, "i", 100, (host("first").as_deref(), Some(&a))).await;
@@ -4739,14 +4757,12 @@ mod tests {
         let read = firing_labels_with(db, &ids(&["i"]), None, (0, 300), 100)
             .await
             .unwrap();
-        // two firings with one first row and other rows that differ both count
         assert_eq!(
             sets_of(&read, "i"),
             [(200, host("first")), (200, host("b")), (100, host("a"))]
         );
         assert_eq!(read.read["i"].total, 3);
         assert!(!read.read["i"].fabric_cut);
-        // the allowance counts expanded sets, and the total still counts what it left out
         let short = firing_labels_with(db, &ids(&["i"]), None, (0, 300), 2)
             .await
             .unwrap();
@@ -4755,7 +4771,6 @@ mod tests {
             [(200, host("first")), (200, host("b"))]
         );
         assert_eq!(short.read["i"].total, 3);
-        // a set two firings share is one set, kept at its newest firing
         firing_rows(
             db,
             "j",
@@ -4802,10 +4817,53 @@ mod tests {
             .unwrap();
         assert!(read.read["cut"].fabric_cut);
         assert_eq!(read.read["cut"].sets.len(), 2);
-        // other rows nobody can read leave the first row's set, as a firing without them
-        assert!(!read.read["bad"].fabric_cut);
+        assert!(read.read["bad"].fabric_cut);
         assert_eq!(sets_of(&read, "bad"), [(100, host("f"))]);
         assert!(!read.read["plain"].fabric_cut);
+    }
+
+    pub(super) async fn check_paged_groups<C: ConnectionTrait>(db: &C) {
+        let (b, c) = (rows(&["b"], false), rows(&["c"], false));
+        let a_row = rows(&["a"], false);
+        firing_rows(db, "overlap", 300, (host("a").as_deref(), Some(&b))).await;
+        firing_rows(db, "overlap", 200, (host("b").as_deref(), Some(&a_row))).await;
+        firing_rows(db, "overlap", 100, (host("a").as_deref(), Some(&c))).await;
+        let read = firing_labels_with(db, &ids(&["overlap"]), None, (0, 400), 3)
+            .await
+            .unwrap();
+        let mut hosts: Vec<_> = sets_of(&read, "overlap").into_iter().map(|s| s.1).collect();
+        hosts.sort();
+        assert_eq!(hosts, [host("a"), host("b"), host("c")]);
+        assert_eq!(read.read["overlap"].total, 3);
+
+        for n in 0..70 {
+            firing_with(db, "many", 100 + n, host(&format!("h{n:02}")).as_deref()).await;
+        }
+        let read = firing_labels_with(db, &ids(&["many"]), None, (0, 1_000), 1_000)
+            .await
+            .unwrap();
+        assert_eq!(
+            (read.read["many"].sets.len(), read.read["many"].total),
+            (70, 70)
+        );
+
+        let big = |n: usize| {
+            let set = format!(r#"{{"host":"{n:02}{}"}}"#, "x".repeat(100_000));
+            format!(r#"{{"sets":[{set}],"cut":false}}"#)
+        };
+        for n in 0..70 {
+            let own = host(&format!("g{n:02}"));
+            firing_rows(db, "big", 100 + n as i64, (own.as_deref(), Some(&big(n)))).await;
+        }
+        let read = firing_labels_with(db, &ids(&["big"]), None, (0, 1_000), 1_000)
+            .await
+            .unwrap();
+        assert!(read.read["big"].sets.len() < read.read["big"].total);
+    }
+
+    #[tokio::test]
+    async fn the_rest_pass_reads_overlapping_groups_in_pages_and_stops_at_the_byte_cap() {
+        check_paged_groups(&firings_db().await).await;
     }
 
     #[tokio::test]
@@ -4915,21 +4973,21 @@ mod tests {
             let postgres = firing_statement(
                 sea_orm::DbBackend::Postgres,
                 (&ids, subject),
-                (query.0, query.1, 7),
+                (query.0, query.1, (7, 0)),
             );
             let numbered = (1..=postgres.values.as_ref().map_or(0, |v| v.0.len()))
                 .all(|n| postgres.sql.contains(&format!("${n}")));
             assert!(numbered && !postgres.sql.contains('?'), "{}", postgres.sql);
             let count = postgres.values.as_ref().map_or(0, |v| v.0.len());
             assert!(
-                postgres.sql.ends_with(&format!("LIMIT ${count}")),
+                postgres.sql.ends_with(&format!("OFFSET ${count}")),
                 "{}",
                 postgres.sql
             );
             let sqlite = firing_statement(
                 sea_orm::DbBackend::Sqlite,
                 (&ids, subject),
-                (query.0, query.1, 7),
+                (query.0, query.1, (7, 0)),
             );
             assert!(
                 sqlite.sql.contains('?') && !sqlite.sql.contains('$'),
@@ -4965,6 +5023,7 @@ mod tests {
         check_every_incident_gets_a_set(&db).await;
         check_row_label_sets(&db).await;
         check_fabric_cut(&db).await;
+        check_paged_groups(&db).await;
         db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
             .await
             .unwrap();

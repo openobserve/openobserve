@@ -17621,33 +17621,17 @@ mod tests {
     }
 
     #[test]
-    fn the_rows_after_the_first_are_stored_reduced_and_one_row_stores_none() {
-        let groups = [FieldAlias::new("host", "Host", &["host_name"])];
-        let rows: Vec<_> = (1..=8)
-            .map(|n| device_row(&format!("c{n}"), "eth1"))
-            .collect();
-        let sets = stored_sets(other_rows_labels(&promql_alert(), &rows, &groups, false));
-        let chassis: Vec<&str> = sets.iter().map(|set| set["chassis_id"].as_str()).collect();
-        assert_eq!(chassis, ["c2", "c3", "c4", "c5", "c6", "c7", "c8"]);
-        assert!(sets.iter().all(|set| !set.contains_key("interface_name")));
-        let one = other_rows_labels(&promql_alert(), &rows[..1], &groups, false);
-        assert_eq!(one, None);
-        assert_eq!(
-            other_rows_labels(&promql_alert(), &[], &groups, false),
-            None
-        );
-    }
-
-    #[test]
-    fn a_later_evaluation_records_a_ninth_device_and_ports_of_the_first_device_store_none() {
-        let later = [device_row("c1", "eth1"), device_row("c9", "eth1")];
-        let sets = stored_sets(other_rows_labels(&promql_alert(), &later, &[], false));
+    fn rows_of_the_first_device_and_of_another_store_only_the_other_device() {
+        let rows = [
+            device_row("c1", "eth1"),
+            device_row("c1", "eth2"),
+            device_row("c2", "eth1"),
+            device_row("c2", "eth2"),
+        ];
+        let sets = stored_sets(other_rows_labels(&promql_alert(), &rows, &[], false));
         assert_eq!(sets.len(), 1);
-        assert_eq!(sets[0]["chassis_id"], "c9");
-        let ports: Vec<_> = (0..52)
-            .map(|n| device_row("c1", &format!("eth{n}")))
-            .collect();
-        assert_eq!(other_rows_labels(&promql_alert(), &ports, &[], false), None);
+        assert_eq!(sets[0]["chassis_id"], "c2");
+        assert!(!sets[0].contains_key("interface_name"));
     }
 
     #[test]

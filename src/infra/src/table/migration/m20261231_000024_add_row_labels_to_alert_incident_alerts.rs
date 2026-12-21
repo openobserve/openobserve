@@ -23,12 +23,6 @@ const COLUMN: &str = "row_labels";
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
-#[derive(DeriveIden, Clone)]
-enum AlertIncidentAlerts {
-    Table,
-    RowLabels,
-}
-
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
@@ -44,6 +38,12 @@ impl MigrationTrait for Migration {
         }
         manager.alter_table(drop_column_stmt()).await
     }
+}
+
+#[derive(DeriveIden, Clone)]
+enum AlertIncidentAlerts {
+    Table,
+    RowLabels,
 }
 
 /// Nullable: rows written before it, and firings of one row, hold none.
