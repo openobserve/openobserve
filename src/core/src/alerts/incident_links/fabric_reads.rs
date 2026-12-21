@@ -25,7 +25,7 @@ use o2_enterprise::enterprise::alerts::incident_map::{
     fabric_layer::FabricFacts,
     fabric_reads::{
         Asks, FirstPart, ROWS_MAX, Reads, assemble, parse_identity, parse_wiring, pieces, q_dark,
-        q_down, q_identity, q_wiring,
+        q_down, q_identity, q_wiring_around, q_wiring_naming,
     },
     reads::{FabricLookup, ReadScope, Reader},
 };
@@ -59,7 +59,7 @@ where
         instant(query, end).await
     };
     let wiring = async {
-        let query = q_wiring(seeds, secs, true)?;
+        let query = q_wiring_around(seeds, secs)?;
         instant(query, end).await
     };
     let (identity, wiring) = tokio::join!(identity, wiring);
@@ -100,7 +100,13 @@ where
             false => None,
         }
     };
-    let (second, faults) = tokio::join!(read_second(instant, lookup, (&asks, rows)), faults);
+    let second = async {
+        match rows > ROWS_MAX {
+            true => None,
+            false => read_second(instant, lookup, (&asks, rows)).await,
+        }
+    };
+    let (second, faults) = tokio::join!(second, faults);
     let reads = Reads {
         first: part,
         asks,
@@ -164,10 +170,11 @@ where
         instant(q_identity(&asks.neighbours, secs)?, end).await
     };
     let wiring = async {
-        if asks.peers.is_empty() {
+        let names = asks.second_wiring_names();
+        if names.is_empty() {
             return Ok(Vec::new());
         }
-        instant(q_wiring(&asks.peers, secs, false)?, end).await
+        instant(q_wiring_naming(&names, secs)?, end).await
     };
     let (identity, wiring) = tokio::join!(identity, wiring);
     let (identity, wiring) = (
@@ -197,8 +204,8 @@ where
         return Some((DownRuns::default(), Dark::default()));
     }
     let dark = async {
-        let query = dropped("dark", q_dark(names, SERIES_MAX))?;
-        let rows = dropped("dark", instant(query, start).await)?;
+        let query = dropped("dark", q_dark(names, SERIES_MAX, (end - start) / 1_000_000))?;
+        let rows = dropped("dark", instant(query, end).await)?;
         (rows.len() <= SERIES_MAX).then(|| Dark::from_rows(&rows))
     };
     let down = async {
@@ -275,7 +282,10 @@ mod tests {
         promql::value::{Label, Sample},
     };
     use o2_enterprise::enterprise::alerts::incident_map::{
-        fabric_health::faults, fabric_reads::Seeds, reads::Budget,
+        fabric::{DeviceKeys, WiringRow},
+        fabric_health::faults,
+        fabric_reads::Seeds,
+        reads::Budget,
     };
 
     use super::*;
@@ -389,11 +399,11 @@ mod tests {
         assert_eq!(facts.health.devices["aa:1"].state, InfraState::Ok);
         let queries = asked.lock().unwrap().clone();
         assert!(queries[0].starts_with(&format!("{END}:limitk(10001, count by (chassis_id")));
-        assert!(
-            queries
-                .iter()
-                .any(|q| q.starts_with(&format!("{}:", END - HOUR)))
-        );
+        let dark = queries
+            .iter()
+            .find(|q| q.contains("min_over_time"))
+            .unwrap();
+        assert!(dark.starts_with(&format!("{END}:")) && dark.contains("offset 3600s"));
     }
 
     #[tokio::test]
@@ -441,7 +451,7 @@ mod tests {
         assert!(
             queries
                 .iter()
-                .any(|q| q.starts_with(&format!("{}:", window.0)) && q.contains("min_over_time"))
+                .any(|q| q.starts_with(&format!("{}:", window.1)) && q.contains("min_over_time"))
         );
     }
 
@@ -493,6 +503,29 @@ mod tests {
         let first = read_fabric_first(&failing, &look).await;
         let (facts, notes) = read_fabric_rest((&failing, &range), &look, first).await;
         assert_eq!(*asked_ranges.lock().unwrap(), 0);
+        assert_eq!(notes, ["infra:fabric_partial"]);
+        assert!(!facts.complete);
+    }
+
+    #[tokio::test]
+    async fn a_first_part_past_the_row_cap_skips_the_second_part_and_the_faults() {
+        let many: Vec<InstantValue> = (0..=ROWS_MAX)
+            .map(|n| instant(&[("hostname", &format!("sw-{n}"))], 1.0))
+            .collect();
+        let asked = Asked::default();
+        let big = instants(&asked, vec![("identity", many)]);
+        let ranged = Arc::new(Mutex::new(0usize));
+        let counter = ranged.clone();
+        let range = move |_: String, _: (i64, i64, i64)| {
+            *counter.lock().unwrap() += 1;
+            std::future::ready(Ok(Vec::new()))
+        };
+        let look = lookup(&["leaf-1"], (END - HOUR, END));
+        let first = read_fabric_first(&big, &look).await;
+        let before = asked.lock().unwrap().len();
+        let (facts, notes) = read_fabric_rest((&big, &range), &look, first).await;
+        assert_eq!(asked.lock().unwrap().len(), before);
+        assert_eq!(*ranged.lock().unwrap(), 0);
         assert_eq!(notes, ["infra:fabric_partial"]);
         assert!(!facts.complete);
     }
@@ -570,13 +603,14 @@ mod tests {
 
         const T0: i64 = 1_700_000_000_000_000;
         const MINUTE: i64 = 60_000_000;
-        const LABELS: [&str; 6] = [
+        const LABELS: [&str; 7] = [
             "chassis_id",
             "hostname",
             "source",
             "name",
             "neighbor_system_name",
             "neighbor_chassis_id",
+            "neighbor_port_id",
         ];
 
         /// One sample of a series: `(sample time, value)`.
@@ -584,7 +618,7 @@ mod tests {
 
         struct Series {
             metric: &'static str,
-            labels: [&'static str; 6],
+            labels: [&'static str; 7],
             samples: Vec<Sampled>,
         }
 
@@ -596,7 +630,7 @@ mod tests {
         ) -> Series {
             Series {
                 metric,
-                labels: ["", "Leaf-1", "10.0.0.1", port, far, ""],
+                labels: ["", "Leaf-1", "10.0.0.1", port, far, "", ""],
                 samples,
             }
         }
@@ -813,27 +847,39 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn dark_series_have_samples_in_the_hour_before_and_none_up() {
+        async fn dark_series_have_samples_before_the_window_none_up_and_still_report() {
             let hour_before = T0 - 60 * MINUTE;
-            let dark = series(
-                OPER,
-                "dark",
-                "spine-1",
-                every_minute(hour_before + MINUTE, 55, 2.0),
-            );
-            let mut flapped = every_minute(hour_before + MINUTE, 55, 2.0);
+            let before = || every_minute(hour_before + MINUTE, 55, 2.0);
+            let inside = |from: i64| every_minute(T0 + from * MINUTE, 3, 2.0);
+            let dark = series(OPER, "dark", "spine-1", [before(), inside(1)].concat());
+            let left = series(OPER, "left", "spine-1", before());
+            let mut flapped = [before(), inside(1)].concat();
             flapped.push((hour_before + 20 * MINUTE + 30_000_000, 1.0));
             flapped.sort_by_key(|s| s.0);
             let blip = series(OPER, "blip", "spine-1", flapped);
-            let newer = series(OPER, "new", "spine-1", every_minute(T0 + MINUTE, 3, 2.0));
+            let newer = series(OPER, "new", "spine-1", inside(1));
+            let mut replacement = series(OPER, "left", "spine-1", inside(2));
+            replacement.labels[6] = "other";
             let names = vec!["leaf-1".to_string()];
-            let query = q_dark(&names, 5_000).unwrap();
-            let value = run(&[dark, blip, newer], &query, (T0, T0, MINUTE)).await;
+            let window = 10 * 60;
+            let query = q_dark(&names, 5_000, window).unwrap();
+            let end = T0 + 10 * MINUTE;
+            let data = [dark, left, blip, newer, replacement];
+            let value = run(&data, &query, (end, end, MINUTE)).await;
             let Value::Vector(rows) = value else {
                 panic!("expected a vector");
             };
             let ports: Vec<String> = rows.iter().map(|r| r.labels.get_value("name")).collect();
             assert_eq!(ports, ["dark"]);
+            let dark = Dark::from_rows(&rows);
+            let row = |port: &str| WiringRow {
+                device: DeviceKeys::new(None, Some("leaf-1"), Some("10.0.0.1")),
+                port: port.to_string(),
+                neighbour: DeviceKeys::new(None, Some("spine-1"), None),
+                series: 1,
+            };
+            assert!(dark.covers(&row("dark")));
+            assert!(!dark.covers(&row("left")));
         }
     }
 }
