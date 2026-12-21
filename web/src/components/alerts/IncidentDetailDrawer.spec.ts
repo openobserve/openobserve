@@ -3419,6 +3419,19 @@ describe("IncidentDetailDrawer.vue", () => {
       push.mockRestore();
     });
 
+    it("consumes a compose request added to the open Analysis tab", async () => {
+      await openIncident(true, { tab: "incidentAnalysis", page: "3" });
+      expect(wrapper.find(COMPOSER).exists()).toBe(false);
+      const replace = vi.spyOn(router, "replace").mockResolvedValue(undefined);
+      const route = router.currentRoute.value;
+      router.currentRoute.value = { ...route, query: { ...route.query, autoresolve: "new" } };
+      await flushPromises();
+
+      expect(wrapper.find(COMPOSER).exists()).toBe(true);
+      expect(replace.mock.calls).toEqual([[{ query: { page: "3", tab: "incidentAnalysis" } }]]);
+      replace.mockRestore();
+    });
+
     it("?autoresolve=new opens the new-run box once and leaves the URL", async () => {
       const replace = vi.spyOn(router, "replace").mockResolvedValue(undefined);
       await openIncident(true, { tab: "incidentAnalysis", autoresolve: "new", page: "3" });

@@ -2780,13 +2780,16 @@ export default defineComponent({
         () => router.currentRoute.value.params.id,
         () => router.currentRoute.value.query.tab,
         () => router.currentRoute.value.query.run,
+        () => router.currentRoute.value.query.autoresolve,
       ],
-      ([incidentId, tab, run], [previousId, previousTab, previousRun]) => {
+      ([incidentId, tab, run, autoresolve], [previousId, previousTab, previousRun]) => {
         const changedIncident = incidentId !== previousId;
         // An intermediate replace may land while a newer page write is still in flight.
         if (
           !changedIncident &&
-          [...requestedQueries].some((query) => query.tab === tab && query.run === run)
+          [...requestedQueries].some(
+            (query) => query.tab === tab && query.run === run && query.autoresolve === autoresolve,
+          )
         ) {
           return;
         }
@@ -2823,7 +2826,6 @@ export default defineComponent({
           }
         }
         // `?autoresolve=new` asks for the AutoResolve new-run box; it is consumed once, like `tab`.
-        const { autoresolve } = router.currentRoute.value.query;
         if (autoresolve === "new") autoResolveComposeAsked.value = true;
         if (autoresolve !== undefined) changes.autoresolve = null;
         if (Object.keys(changes).length > 0) replaceQuery(changes);
