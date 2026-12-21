@@ -12505,6 +12505,12 @@
       "deleteWarning": "{count} AutoResolve startet bei diesem Alarm: {names}. Es bleibt gespeichert und behält seine anderen Alarme. Nichts startet es wieder bei diesem Alarm. | {count} AutoResolves starten bei diesem Alarm: {names}. Sie bleiben gespeichert und behalten ihre anderen Alarme. Nichts startet sie wieder bei diesem Alarm.",
       "cloneNote": "AutoResolves werden nicht kopiert. Der Klon startet ohne. Verknüpfen Sie eines, nachdem er gespeichert wurde.",
       "saveFirst": "Wählen Sie unter Ziele ein AutoResolve aus. Sobald der Alarm gespeichert ist, können Sie es hier bearbeiten oder austauschen.",
+      "triage": "Mit AutoResolve triagieren",
+      "triageGoal": "Herausfinden, warum der Alarm \"{name}\" ausgelöst wurde, und die Ursache beheben.",
+      "runs": {
+        "title": "Läufe für diesen Alarm",
+        "empty": "Noch keine Läufe für diesen Alarm."
+      },
       "destinations": {
         "count": "{count} AutoResolve | {count} AutoResolve",
         "attachedAgain": "Jemand anderes hat {name} erneut an diesen Alarm angehängt, daher wurde es beibehalten",
@@ -12513,6 +12519,7 @@
       },
       "drawer": {
         "title": "AutoResolve für {alert}",
+        "triageTitle": "{alert} mit AutoResolve triagieren",
         "subtitle": "Änderungen hier werden sofort gespeichert",
         "forAlert": "für {alert}",
         "swapTitle": "{name} tauschen",
@@ -38007,6 +38014,8 @@
       "deleteMessage": "Sein Trigger wird gestoppt und es kann nicht mehr ausgeführt werden. Seine bisherigen Läufe bleiben erhalten.",
       "deleted": "AutoResolve gelöscht",
       "deleteFailed": "Das AutoResolve wurde nicht gelöscht. Versuchen Sie es erneut.",
+      "deleteNeedsMcps": "Zum Löschen benötigen Sie die Berechtigung, Änderungen über {mcps} vorzunehmen.",
+      "deleteNeedsAlerts": "Zum Löschen benötigen Sie die Berechtigung, jeden Alarm zu aktualisieren, von dem es ausgeht.",
       "runFailed": "Das AutoResolve konnte nicht gestartet werden. Versuchen Sie es erneut.",
       "saveFailed": "Das AutoResolve wurde nicht gespeichert. Versuchen Sie es erneut.",
       "notFoundHint": "Möglicherweise wurde es gelöscht.",
@@ -38191,7 +38200,11 @@
       "startsOnHidden": "Startet bei einem Alarm, den Sie nicht sehen können",
       "run": "Lauf",
       "runLocked": "{run} ist der Live-Lauf dieses Vorfalls. Ein neuer Lauf kann beginnen, wenn er endet.",
-      "empty": "Für diesen Vorfall wurde kein AutoResolve ausgeführt, und für seine Alarme ist keines gespeichert."
+      "empty": "Für diesen Vorfall wurde kein AutoResolve ausgeführt, und für seine Alarme ist keines gespeichert.",
+      "triage": "Mit AutoResolve triagieren",
+      "viewRun": "AutoResolve-Lauf anzeigen",
+      "fromAnalysis": "Dieser Lauf basiert auf der Analyse des Vorfalls.",
+      "noAnalysis": "Noch keine abgeschlossene Analyse. Dieser Lauf wird eigenständig eine Untersuchung durchführen."
     },
     "response": {
       "case": {
