@@ -23,7 +23,12 @@ import {
 } from "@/utils/dashboard/cartesianOptions";
 import { TOOLTIP_SORT_VALUES } from "@/utils/dashboard/tooltipSort";
 import { TOOLTIP_TIME_FORMAT_VALUES } from "@/utils/dashboard/dateTimeUtils";
-import { isOneQueryChart, type OneQueryType } from "@/utils/dashboard/chartTypeGroups";
+import {
+  isOneQueryChart,
+  isRowTimeline,
+  type OneQueryType,
+} from "@/utils/dashboard/chartTypeGroups";
+import { SERIES_OVERRIDE_CHART_TYPES } from "@/composables/dashboard/useConfigPanel";
 import { isAdditiveSizeField, SUNBURST_MAX_LEVELS } from "@/utils/dashboard/convertSunburstData";
 import { STAT_TEXT_MODES } from "@/utils/dashboard/metricOptions";
 import {
@@ -33,6 +38,8 @@ import {
 } from "@/utils/dashboard/panelTypeOptions";
 import { TABLE_DENSITIES, TABLE_FOOTER_CALCS } from "@/utils/dashboard/tableOptions";
 import { SPECIAL_VALUE_MATCHES } from "@/utils/dashboard/tableConfigUtils";
+import { MAX_DECIMALS } from "@/utils/dashboard/convertDataIntoUnitValue";
+import { SERIES_OVERRIDE_MATCH_BY } from "@/utils/dashboard/seriesOverrides";
 import {
   BAR_GAUGE_MODES,
   BAR_GAUGE_ORIENTATIONS,
@@ -1611,6 +1618,48 @@ const validateSpecialMappings = (t: TranslateFn, panel: any, errors: string[]) =
   });
 };
 
+const isDecimalsInRange = (value: unknown): boolean => {
+  if (!isSetValue(value)) return true;
+  const numeric = asFiniteNumber(value);
+  return numeric !== null && numeric >= 0 && numeric <= MAX_DECIMALS;
+};
+
+// These editors show no Decimals field, so an error about it could not be fixed; rendering clamps it anyway.
+const NO_DECIMALS_FIELD_TYPES = ["state-timeline", "logs", "alert-list", "html", "markdown"];
+
+/** Decimals outside 0–100 make every toFixed() on the panel throw, for the panel and each series override. */
+const validateDecimals = (t: TranslateFn, panel: any, errors: string[]) => {
+  if (NO_DECIMALS_FIELD_TYPES.includes(panel.type)) return;
+  if (!isDecimalsInRange(panel.config.decimals)) {
+    errors.push(
+      t("dashboard.utils.configValueOutOfRange", {
+        setting: t("dashboard.decimals"),
+        min: "0",
+        max: String(MAX_DECIMALS),
+      }),
+    );
+  }
+  // Series overrides survive a chart type change, but only these editors show their Decimals.
+  const showsSeriesDecimals =
+    SERIES_OVERRIDE_CHART_TYPES.includes(panel.type) && !isRowTimeline(panel.type);
+  if (!showsSeriesDecimals) return;
+  const overrides = Array.isArray(panel.config.override_config) ? panel.config.override_config : [];
+  const seriesMatches: unknown[] = Object.values(SERIES_OVERRIDE_MATCH_BY);
+  for (const entry of overrides) {
+    if (!seriesMatches.includes(entry?.field?.matchBy)) continue;
+    const items = Array.isArray(entry.config) ? entry.config : [];
+    const decimals = items.find((item: any) => item?.type === "decimals")?.value;
+    if (!isDecimalsInRange(decimals)) {
+      errors.push(
+        t("dashboard.utils.seriesOverrideDecimalsOutOfRange", {
+          series: String(entry.field.value ?? ""),
+          max: String(MAX_DECIMALS),
+        }),
+      );
+    }
+  }
+};
+
 /** Chart-specific settings the renderer would silently ignore or misread. */
 const validatePanelTypeConfig = (t: TranslateFn, panelData: any, errors: string[]) => {
   const panel = panelData?.data;
@@ -1618,6 +1667,7 @@ const validatePanelTypeConfig = (t: TranslateFn, panelData: any, errors: string[
   validatePanelTypeChoices(t, panel, errors);
   validatePanelTypeRanges(t, panel, errors);
   validateSpecialMappings(t, panel, errors);
+  validateDecimals(t, panel, errors);
 };
 
 /**
@@ -1940,6 +1990,7 @@ export const validateImportedDashboardJson = (t: TranslateFn, dashboardJson: any
     // Unknown single choices still import, as a newer version may add one; list entries do not.
     const panelErrors: string[] = unknownChoiceErrors(t, unknownPanelTypeListEntries(panel), []);
     validatePanelTypeRanges(t, panel, panelErrors);
+    validateDecimals(t, panel, panelErrors);
     for (const error of panelErrors) {
       errors.push(t("dashboard.utils.panelErrorPrefix", { id: panel?.id || "unknown", error }));
     }
