@@ -330,6 +330,7 @@ const wrapperClasses = computed(() => [
         class="cursor-help"
         ><slot name="tooltip"
       /></OIcon>
+      <slot name="label-end" />
     </label>
 
     <!-- Input row -->

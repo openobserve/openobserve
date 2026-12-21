@@ -72,11 +72,6 @@ pub async fn get_for_org(org_id: &str) -> Result<Option<OrgStorageProvider>, any
     Ok(ret)
 }
 
-pub async fn list_all() -> Result<Vec<OrgStorageProvider>, anyhow::Error> {
-    let ret = infra::table::org_storage_providers::list_all().await?;
-    Ok(ret)
-}
-
 pub async fn remove_cached_entry(org_id: &str) {
     CACHE.write().await.remove(org_id);
 }

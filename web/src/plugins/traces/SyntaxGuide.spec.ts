@@ -32,6 +32,7 @@ describe("SyntaxGuide", () => {
       attachTo: "#app",
       props: {
         sqlmode: false,
+        stream: "otel_demo",
       },
       global: {
         provide: {
@@ -127,13 +128,12 @@ describe("SyntaxGuide", () => {
       const listItems = document.querySelectorAll('[data-test="syntax-guide-menu"] ul li');
       expect(listItems.length).toBeGreaterThan(0);
 
-      // Check for specific normal mode content
       const text = document.body.textContent || "";
-      expect(text).toContain("match_all('error') in query editor");
-      expect(text).toContain("str_match(fieldname, 'error')");
-      expect(text).toContain("str_match_ignore_case(fieldname, 'Error')");
-      expect(text).toContain("code=200");
-      expect(text).toContain("stream='stderr'");
+      expect(text).toContain("service_name = 'checkout'");
+      expect(text).toContain("duration >= '200ms'");
+      expect(text).toContain("span_status = 'ERROR'");
+      for (const logSample of ["match_all('error')", "code=200", "stream='stderr'"])
+        expect(text).not.toContain(logSample);
     });
 
     it("should contain link to documentation", async () => {
@@ -179,13 +179,22 @@ describe("SyntaxGuide", () => {
       const listItems = document.querySelectorAll('[data-test="syntax-guide-menu"] ul li');
       expect(listItems.length).toBeGreaterThan(0);
 
-      // Check for specific SQL mode content
-      const text = document.body.textContent || "";
-      expect(text).toContain("SELECT * FROM stream WHERE match_all('error')");
-      expect(text).toContain("SELECT * FROM stream WHERE str_match(fieldname, 'error')");
-      expect(text).toContain("SELECT * FROM stream WHERE code=200");
-      expect(text).toContain("SELECT * FROM stream WHERE stream='stderr'");
-      expect(text).toContain("SELECT extract_ip(log) FROM stream WHERE code=200");
+      const text = (document.body.textContent || "").replace(/\s+/g, " ");
+      expect(text).toContain(`SELECT * FROM "otel_demo" WHERE service_name = 'checkout'`);
+      expect(text).toContain(`SELECT * FROM "otel_demo" WHERE duration >= 1000000`);
+      expect(text).toContain(`SELECT * FROM "otel_demo" WHERE span_status = 'ERROR'`);
+      expect(text).toContain(
+        `SELECT service_name, count(*) AS spans FROM "otel_demo" GROUP BY service_name`,
+      );
+      for (const logSample of ["match_all('error')", "code=200", "stream='stderr'", "extract_ip"])
+        expect(text).not.toContain(logSample);
+    });
+
+    it("quotes a stream name the way the SQL it runs does", async () => {
+      await wrapper.setProps({ stream: 'my "odd" stream' });
+      await wrapper.find('[data-cy="syntax-guide-button"]').trigger("click");
+      await flushPromises();
+      expect(document.body.textContent).toContain(`FROM "my ""odd"" stream" WHERE`);
     });
 
     it("should contain link to documentation in SQL mode", async () => {
@@ -337,52 +346,27 @@ describe("SyntaxGuide", () => {
     });
   });
 
-  describe("str_match_ignore_case only in normal mode", () => {
-    it("should contain str_match_ignore_case example only in normal mode", async () => {
-      await wrapper.setProps({ sqlmode: false });
-      const button = wrapper.find('[data-cy="syntax-guide-button"]');
-      await button.trigger("click");
+  describe("without a stream, as RUM mounts it", () => {
+    const openGuide = async (sqlmode: boolean) => {
+      await wrapper.setProps({ stream: "", sqlmode });
+      await wrapper.find('[data-cy="syntax-guide-button"]').trigger("click");
       await flushPromises();
+      return (document.body.textContent || "").replace(/\s+/g, " ");
+    };
 
-      const text = document.body.textContent || "";
-      expect(text).toContain("str_match_ignore_case");
+    it("keeps the general filter examples", async () => {
+      const text = await openGuide(false);
+      expect(text).toContain("match_all('error') in query editor");
+      expect(text).toContain("str_match_ignore_case(fieldname, 'Error')");
+      expect(text).toContain("stream='stderr'");
+      expect(text).not.toContain("service_name = 'checkout'");
     });
 
-    it("should NOT contain str_match_ignore_case in SQL mode", async () => {
-      await wrapper.setProps({ sqlmode: true });
-      const button = wrapper.find('[data-cy="syntax-guide-button"]');
-      await button.trigger("click");
-      await flushPromises();
-
-      const text = document.body.textContent || "";
-      expect(text).not.toContain("str_match_ignore_case");
-    });
-  });
-
-  describe("extract_ip query function example only in SQL mode", () => {
-    afterEach(() => {
-      document.querySelectorAll('[data-test="syntax-guide-menu"]').forEach((m) => m.remove());
-      document.querySelectorAll("[data-reka-popper-content-wrapper]").forEach((m) => m.remove());
-    });
-
-    it("should contain extract_ip example in SQL mode", async () => {
-      await wrapper.setProps({ sqlmode: true });
-      const button = wrapper.find('[data-cy="syntax-guide-button"]');
-      await button.trigger("click");
-      await flushPromises();
-
-      const text = document.body.textContent || "";
-      expect(text).toContain("extract_ip");
-    });
-
-    it("should NOT contain extract_ip example in normal mode", async () => {
-      await wrapper.setProps({ sqlmode: false });
-      const button = wrapper.find('[data-cy="syntax-guide-button"]');
-      await button.trigger("click");
-      await flushPromises();
-
-      const text = document.body.textContent || "";
-      expect(text).not.toContain("extract_ip");
+    it("keeps the general SQL examples", async () => {
+      const text = await openGuide(true);
+      expect(text).toContain("SELECT * FROM stream WHERE match_all('error')");
+      expect(text).toContain("SELECT extract_ip(log) FROM stream WHERE code=200");
+      expect(text).not.toContain("span_status = 'ERROR'");
     });
   });
 

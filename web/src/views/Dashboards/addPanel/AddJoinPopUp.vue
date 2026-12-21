@@ -199,13 +199,25 @@
 import OButton from "@/lib/core/Button/OButton.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import { defineComponent, watch, onMounted, inject, ref, computed, markRaw, PropType } from "vue";
+import {
+  defineComponent,
+  watch,
+  onMounted,
+  onBeforeUnmount,
+  inject,
+  ref,
+  computed,
+  markRaw,
+  toRaw,
+  PropType,
+} from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import type { SelectModelValue } from "@/lib/forms/Select/OSelect.types";
 import { useStore } from "vuex";
 import useStreams from "@/composables/useStreams";
 import useDashboardPanelData from "@/composables/dashboard/useDashboardPanel";
 import { joinStreamTypeOf } from "@/utils/dashboard/dashboardAutoQueryBuilder";
+import { dropJoinAliasFields } from "@/utils/dashboard/joinFieldRefs";
 import StreamFieldSelect from "@/components/dashboards/addPanel/StreamFieldSelect.vue";
 import LeftJoinSvg from "@/components/icons/LeftJoinSvg.vue";
 import LeftJoinTypeSvg from "@/components/icons/LeftJoinTypeSvg.vue";
@@ -569,9 +581,24 @@ export default defineComponent({
       loadInitialStreams();
     });
 
+    // A list landing after the popup closed would switch the join unseen, with no watcher left to clear its clauses.
+    onBeforeUnmount(() => streamsRequest++);
+
     watch(joinStreamType, (streamType) => {
       if (streamType && streamType !== listType.value) switchStreamType(streamType);
     });
+
+    // Chart and clause fields name this stream by alias and may read columns the new one lacks.
+    // Its schema lands only after this change, so they all go, as when the join is removed.
+    watch(
+      () => [toRaw(props.modelValue), props.modelValue.stream, joinStreamType.value] as const,
+      ([join], [previousJoin]) => {
+        const alias = props.modelValue.streamAlias;
+        if (join !== previousJoin || !alias) return;
+        const query = dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex];
+        dropJoinAliasFields(query, alias);
+      },
+    );
 
     return {
       t,

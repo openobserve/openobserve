@@ -106,6 +106,7 @@ import AddDestination from "@/components/alerts/AddDestination.vue";
 import destinationService from "@/services/alert_destination";
 import usersService from "@/services/users";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
+import SecretRefFormInput from "@/components/secrets/SecretRefFormInput.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import config from "@/aws-exports";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -119,9 +120,17 @@ afterEach(() => {
   config.isEnterprise = "false";
   hoisted.mockTestInProgress = false;
   vi.restoreAllMocks();
+  vi.mocked(destinationService.getWithRevision).mockReset();
 });
 
 function mountComp(props: Record<string, any> = {}) {
+  // An edit builds its form from the stored copy, so specs that don't care read back the prop.
+  const read = vi.mocked(destinationService.getWithRevision);
+  if (props.destination?.name && !read.getMockImplementation())
+    read.mockResolvedValue({
+      destination: props.destination,
+      revision: '"r0"',
+    });
   return mount(AddDestination, {
     props: { templates: [], destination: null, isAlerts: true, ...props },
     global: {
@@ -412,6 +421,161 @@ describe("AddDestination - refused save", () => {
   });
 });
 
+describe("AddDestination - stored copy and ETag", () => {
+  const saved = {
+    name: "hook",
+    url: "https://example.com/webhook",
+    method: "post",
+    type: "http",
+    template: "tmpl1",
+    headers: { Authorization: "Bearer plain-token" },
+  };
+  const service = () => destinationService as unknown as Record<string, ReturnType<typeof vi.fn>>;
+  const sentRevision = () => service().update.mock.calls.at(-1)?.[0]?.revision;
+  const staleCopy =
+    "Someone saved this destination after you opened it, so your changes were not saved. The saved destination is now loaded; make your changes again.";
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it("shows no form and no Save until the stored copy loads", async () => {
+    let answer!: (v: { destination: unknown; revision: string }) => void;
+    vi.spyOn(destinationService, "getWithRevision").mockReturnValue(
+      new Promise((resolve) => (answer = resolve)) as never,
+    );
+    wrapper = mountComp({ isAlerts: true, destination: saved });
+    await flushPromises();
+    expect(wrapper.find('[data-test="add-destination-saved-loading"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="add-destination-submit-btn"]').exists()).toBe(false);
+
+    answer({ destination: saved, revision: '"r1"' });
+    await flushPromises();
+    expect(wrapper.find('[data-test="add-destination-saved-loading"]').exists()).toBe(false);
+    const save = wrapper.find('[data-test="add-destination-submit-btn"]');
+    expect(save.exists()).toBe(true);
+    expect(save.attributes("disabled")).toBeUndefined();
+  });
+
+  it("says so and shows no form when the stored copy can't be read", async () => {
+    vi.spyOn(destinationService, "getWithRevision").mockRejectedValue(new Error("down"));
+    wrapper = mountComp({ isAlerts: true, destination: saved });
+    await flushPromises();
+    expect(wrapper.find('[data-test="add-destination-saved-loading"]').text()).toBe(
+      "Couldn't read the saved destination.",
+    );
+    expect(wrapper.find('[data-test="add-destination-submit-btn"]').exists()).toBe(false);
+  });
+
+  it("builds the form and its metadata from the stored copy, not the list copy", async () => {
+    const stored = {
+      ...saved,
+      headers: { Authorization: "Bearer {{secrets.HOOK_TOKEN}}" },
+      metadata: { team: "ops" },
+    };
+    vi.spyOn(destinationService, "getWithRevision").mockResolvedValue({
+      destination: stored,
+      revision: '"r2"',
+    });
+    wrapper = mountComp({ isAlerts: true, destination: { ...saved, metadata: { team: "old" } } });
+    await flushPromises();
+
+    await getForm(wrapper).handleSubmit();
+    await flushPromises();
+    const sent = service().update.mock.calls.at(-1)?.[0];
+    expect(sent?.revision).toBe('"r2"');
+    expect(sent?.data.headers).toEqual(stored.headers);
+    expect(sent?.data.metadata).toEqual({ team: "ops" });
+  });
+
+  it("sends the ETag it loaded as If-Match, not a newer one a refetch reads", async () => {
+    vi.spyOn(destinationService, "getWithRevision")
+      .mockResolvedValueOnce({ destination: saved, revision: '"r1"' })
+      .mockResolvedValue({ destination: saved, revision: '"r2"' });
+    wrapper = mountComp({ isAlerts: true, destination: saved });
+    await flushPromises();
+    await (wrapper.vm as any).$.setupState.savedRead.refetch();
+    await flushPromises();
+
+    await getForm(wrapper).handleSubmit();
+    await flushPromises();
+    expect(service().update).toHaveBeenCalledTimes(1);
+    expect(sentRevision()).toBe('"r1"');
+  });
+
+  it("sends an ETag on a pipeline destination edit too", async () => {
+    vi.spyOn(destinationService, "getWithRevision").mockResolvedValue({
+      destination: { ...saved, output_format: "json" },
+      revision: '"p1"',
+    });
+    wrapper = mountComp({ isAlerts: false, destination: { ...saved, output_format: "json" } });
+    await flushPromises();
+    await getForm(wrapper).handleSubmit();
+    await flushPromises();
+    expect(sentRevision()).toBe('"p1"');
+  });
+
+  it("on a 412 says the destination changed and reloads the stored copy and its ETag", async () => {
+    const changed = { ...saved, headers: { Authorization: "Bearer {{secrets.HOOK_TOKEN}}" } };
+    vi.spyOn(destinationService, "getWithRevision")
+      .mockResolvedValueOnce({ destination: saved, revision: '"r1"' })
+      .mockResolvedValue({ destination: changed, revision: '"r2"' });
+    service().update.mockRejectedValueOnce({
+      response: { status: 412, data: { code: 412, message: "changed" } },
+    });
+    wrapper = mountComp({ isAlerts: true, destination: saved });
+    await flushPromises();
+    const form = getForm(wrapper);
+    form.setFieldValue("method", "put");
+
+    await form.handleSubmit();
+    await flushPromises();
+    expect(sentRevision()).toBe('"r1"');
+    expect(vi.mocked(toast).mock.calls.map((c) => c[0].message)).toContain(staleCopy);
+    expect(form.state.values.method).toBe("post");
+    expect(form.state.values.apiHeaders).toEqual([
+      { key: "Authorization", value: "Bearer {{secrets.HOOK_TOKEN}}" },
+    ]);
+
+    await form.handleSubmit();
+    await flushPromises();
+    expect(sentRevision()).toBe('"r2"');
+  });
+
+  it("reloads after a 412 on a prebuilt save as well", async () => {
+    vi.spyOn(destinationService, "getWithRevision").mockResolvedValue({
+      destination: saved,
+      revision: '"r1"',
+    });
+    hoisted.mockUpdatePrebuilt.mockRejectedValueOnce({ response: { status: 412 } });
+    wrapper = mountComp({ isAlerts: true, destination: saved });
+    await flushPromises();
+    await (wrapper.vm as any).$.setupState.handlePrebuiltSave({
+      ...getForm(wrapper).state.values,
+      destination_type: "slack",
+    });
+    await flushPromises();
+    expect(hoisted.mockUpdatePrebuilt.mock.calls.at(-1)?.at(-1)).toBe('"r1"');
+    expect(vi.mocked(toast).mock.calls.map((c) => c[0].message)).toContain(staleCopy);
+    expect(destinationService.getWithRevision).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the use-denied copy when a save is refused for a referenced secret", async () => {
+    vi.spyOn(destinationService, "getWithRevision").mockResolvedValue({
+      destination: saved,
+      revision: "",
+    });
+    service().update.mockRejectedValueOnce({
+      response: { status: 403, data: { code: 403, secret_error: "use_denied" } },
+    });
+    wrapper = mountComp({ isAlerts: true, destination: saved });
+    await flushPromises();
+    await getForm(wrapper).handleSubmit();
+    await flushPromises();
+    expect(vi.mocked(toast).mock.calls.map((c) => c[0].message)).toContain(
+      "You don't have permission to use a referenced secret. Ask an admin for access.",
+    );
+  });
+});
+
 describe("AddDestination - pipeline (!isAlerts) branch", () => {
   beforeEach(() => vi.clearAllMocks());
 
@@ -492,8 +656,11 @@ describe("AddDestination - apiHeaders field array (Rule ①)", () => {
       .findAllComponents(OFormInput)
       .filter((c: any) => /^apiHeaders\[\d+\]\.key$/.test(String(c.props("name"))))
       .map((c: any) => c.findComponent(OInput).props("modelValue"));
-    const renderedValues = wrapper
-      .findAllComponents(OFormInput)
+    // Alert header values are ref-aware inputs; pipeline ones stay plain.
+    const renderedValues = [
+      ...wrapper.findAllComponents(OFormInput),
+      ...wrapper.findAllComponents(SecretRefFormInput),
+    ]
       .filter((c: any) => /^apiHeaders\[\d+\]\.value$/.test(String(c.props("name"))))
       .map((c: any) => c.findComponent(OInput).props("modelValue"));
 
@@ -847,6 +1014,7 @@ describe("AddDestination - prebuilt (single form, no nested <form>)", () => {
         slack_team_name: "Acme",
         slack_channel_id: "B000",
       },
+      '"r0"', // the ETag the stored copy was read with
     );
     expect(hoisted.mockCreatePrebuilt).not.toHaveBeenCalled();
   });
@@ -1393,6 +1561,7 @@ describe("AddDestination - Slack setup flow", () => {
       false,
       "prebuilt_slack",
       { setup_method: "webhook" },
+      '"r0"', // the ETag the stored copy was read with
     );
   });
 
@@ -1460,6 +1629,7 @@ describe("AddDestination - Slack setup flow", () => {
         setup_method: "manifest",
         slack_app_name: "Operations Alerts",
       },
+      '"r0"', // the ETag the stored copy was read with
     );
   });
 
@@ -1500,6 +1670,7 @@ describe("AddDestination - Slack setup flow", () => {
       false,
       "prebuilt_slack",
       { setup_method: "webhook" },
+      '"r0"', // the ETag the stored copy was read with
     );
   });
 
@@ -1537,6 +1708,7 @@ describe("AddDestination - Slack setup flow", () => {
       false,
       "prebuilt_slack",
       { setup_method: "webhook" },
+      '"r0"', // the ETag the stored copy was read with
     );
   });
 

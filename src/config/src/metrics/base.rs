@@ -1839,19 +1839,6 @@ pub static PIPELINE_EXEC_BATCH_SIZE: Lazy<HistogramVec> = Lazy::new(|| {
     .expect("Metric created")
 });
 
-pub static QUERY_AGGREGATION_CACHE_ITEMS: Lazy<IntGaugeVec> = Lazy::new(|| {
-    IntGaugeVec::new(
-        Opts::new(
-            "query_aggregation_cache_items",
-            "Total number of aggregation cache items",
-        )
-        .namespace(NAMESPACE)
-        .const_labels(create_const_labels()),
-        &[],
-    )
-    .expect("Metric created")
-});
-
 // metrics for tantivy result cache
 pub static TANTIVY_RESULT_CACHE_MEMORY_USAGE: Lazy<IntGaugeVec> = Lazy::new(|| {
     IntGaugeVec::new(
@@ -1910,19 +1897,6 @@ pub static TANTIVY_RESULT_CACHE_REREAD_MISS_TOTAL: Lazy<IntCounterVec> = Lazy::n
         Opts::new(
             "tantivy_result_cache_reread_miss_total",
             "Total number of misses of tantivy result cache on keys it evicted earlier",
-        )
-        .namespace(NAMESPACE)
-        .const_labels(create_const_labels()),
-        &[],
-    )
-    .expect("Metric created")
-});
-
-pub static QUERY_AGGREGATION_CACHE_BYTES: Lazy<IntGaugeVec> = Lazy::new(|| {
-    IntGaugeVec::new(
-        Opts::new(
-            "query_aggregation_cache_bytes",
-            "Total number of aggregation cache bytes",
         )
         .namespace(NAMESPACE)
         .const_labels(create_const_labels()),
@@ -3433,22 +3407,6 @@ pub static PUBLIC_DASHBOARD_LINKS: Lazy<IntGaugeVec> = Lazy::new(|| {
     .expect("Metric created")
 });
 
-/// HTTP trigger snapshots this region failed to apply; each failure is left for redelivery.
-pub static WORKFLOW_HOOK_SNAPSHOT_APPLY_FAILURES: Lazy<IntCounterVec> = Lazy::new(|| {
-    IntCounterVec::new(
-        Opts::new(
-            "workflow_hook_snapshot_apply_failures_total",
-            "Workflow HTTP trigger snapshots that failed to apply and will be redelivered"
-                .to_owned()
-                + HELP_SUFFIX,
-        )
-        .namespace(NAMESPACE)
-        .const_labels(create_const_labels()),
-        &["origin_cluster"],
-    )
-    .expect("Metric created")
-});
-
 pub(crate) fn register(registry: &Registry) {
     // http latency
     registry
@@ -3478,9 +3436,6 @@ pub(crate) fn register(registry: &Registry) {
         .expect("Metric registered");
     registry
         .register(Box::new(INGEST_RECORDS_DROPPED.clone()))
-        .expect("Metric registered");
-    registry
-        .register(Box::new(WORKFLOW_HOOK_SNAPSHOT_APPLY_FAILURES.clone()))
         .expect("Metric registered");
 
     // ingester stats
@@ -3900,12 +3855,6 @@ pub(crate) fn register(registry: &Registry) {
     registry
         .register(Box::new(PIPELINE_EXEC_BATCH_SIZE.clone()))
         .expect("Metric registered");
-    registry
-        .register(Box::new(QUERY_AGGREGATION_CACHE_ITEMS.clone()))
-        .expect("Metric registered");
-    registry
-        .register(Box::new(QUERY_AGGREGATION_CACHE_BYTES.clone()))
-        .expect("Metric registered");
 
     // metrics for tantivy result cache
     registry
@@ -4193,26 +4142,6 @@ mod tests {
     }
 
     #[test]
-    fn workflow_hook_snapshot_apply_failures_is_registered_under_its_name() {
-        let registry = Registry::new();
-        register(&registry);
-        WORKFLOW_HOOK_SNAPSHOT_APPLY_FAILURES
-            .with_label_values(&["r1"])
-            .inc();
-        let names: Vec<String> = registry
-            .gather()
-            .iter()
-            .map(|family| family.name().to_string())
-            .collect();
-        assert!(
-            names.contains(&format!(
-                "{NAMESPACE}_workflow_hook_snapshot_apply_failures_total"
-            )),
-            "{names:?}"
-        );
-    }
-
-    #[test]
     fn test_statics_hec() {
         let _ = HEC_AUTH_TOTAL.clone();
         let _ = HEC_REQUESTS_TOTAL.clone();
@@ -4295,8 +4224,6 @@ mod tests {
         let _ = QUERY_PARQUET_METADATA_CACHE_GC_TIME.clone();
         let _ = QUERY_DISK_CACHE_HIT_COUNT.clone();
         let _ = QUERY_DISK_CACHE_MISS_COUNT.clone();
-        let _ = QUERY_AGGREGATION_CACHE_ITEMS.clone();
-        let _ = QUERY_AGGREGATION_CACHE_BYTES.clone();
     }
 
     #[test]

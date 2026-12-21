@@ -25,7 +25,7 @@ use config::{
     utils::json,
 };
 
-use crate::traces::otel::attributes::GenAiAttributes;
+use crate::traces::otel::{attributes::GenAiAttributes, emitter::EmitterAgent};
 
 /// Standard (spec) environment attribute — current OTel semconv.
 const STANDARD_ENV_FIELD: &str = "deployment.environment.name";
@@ -38,6 +38,31 @@ pub struct AgentIdentity {
     pub id: Option<String>,
     pub env: Option<String>,
     pub version: Option<String>,
+    /// The top-level agent the span's usage rolls up to; a flat agent is its own root.
+    pub root: Option<String>,
+    /// The root agent's stable id: `gen_ai.main_agent.id`, else a flat agent's own id.
+    pub root_id: Option<String>,
+}
+
+impl AgentIdentity {
+    /// Applies the emitter's own agent rule; a span naming no main agent rolls up to its own.
+    pub fn with_emitter_agent(mut self, own: Option<EmitterAgent>) -> Self {
+        if let Some(own) = own {
+            // A per-run id reaches `id` through the generic `agent_id` fallback field.
+            if own.run_id.is_some() && self.id == own.run_id {
+                self.id = None;
+            }
+            self.name = self.name.or(own.name);
+            self.root = self.root.or(Some(own.root));
+        }
+        // No main agent named by the producer or its emitter: the span's agent is its own
+        // root, id included. A named root has only the id its producer gave it.
+        if self.root.is_none() && self.name.is_some() {
+            self.root = self.name.clone();
+            self.root_id = self.id.clone();
+        }
+        self
+    }
 }
 
 impl AgentExtractor {
@@ -55,6 +80,11 @@ impl AgentExtractor {
                 first_non_empty_resource_string(resource_attributes, standard, built_in, configured)
             })
         };
+        let main_agent = |field: &str| {
+            attribute_string(attributes, field)
+                .or_else(|| resource_attribute_string(resource_attributes, field))
+        };
+        let root_id = main_agent(GenAiAttributes::MAIN_AGENT_ID);
         AgentIdentity {
             name: resolve(
                 GenAiAttributes::AGENT_NAME,
@@ -72,6 +102,9 @@ impl AgentExtractor {
                 BUILTIN_VERSION_FIELDS,
                 &config.version_fields,
             ),
+            // The entity's name is optional: a main agent sent without one is named by its id.
+            root: main_agent(GenAiAttributes::MAIN_AGENT_NAME).or_else(|| root_id.clone()),
+            root_id,
         }
     }
 }
@@ -303,5 +336,119 @@ mod tests {
 
         assert_eq!(identity.name, Some("span-agent".to_string()));
         assert_eq!(identity.id, Some("span-id".to_string()));
+    }
+
+    #[test]
+    fn test_root_is_the_main_agent_else_the_span_own_agent() {
+        let extractor = AgentExtractor;
+        let config = GenAiAgentMappingConfig::default();
+        let root = |attrs: &HashMap<String, json::Value>,
+                    resource: &HashMap<String, json::Value>| {
+            let identity = extractor
+                .extract(attrs, resource, &config)
+                .with_emitter_agent(None);
+            (identity.name, identity.root)
+        };
+        let researcher = make_attributes(vec![("gen_ai.agent.name", json::json!("researcher"))]);
+        let main_agent = make_attributes(vec![(
+            "service_gen_ai.main_agent.name",
+            json::json!("orchestrator"),
+        )]);
+        let named = |name: &str| Some(name.to_string());
+
+        // A flat agent is its own root; a subagent rolls up to the process's main agent.
+        assert_eq!(
+            root(&researcher, &HashMap::new()),
+            (named("researcher"), named("researcher"))
+        );
+        assert_eq!(
+            root(&researcher, &main_agent),
+            (named("researcher"), named("orchestrator"))
+        );
+        assert_eq!(root(&HashMap::new(), &HashMap::new()), (None, None));
+
+        // An emitter's per-run id is dropped only when it is what the fallback picked up.
+        let own = |run_id: &str| EmitterAgent {
+            name: named("general-purpose"),
+            root: "claude-code".to_string(),
+            run_id: named(run_id),
+        };
+        let span = make_attributes(vec![("agent_id", json::json!("a3f2"))]);
+        let identity = extractor
+            .extract(&span, &HashMap::new(), &config)
+            .with_emitter_agent(Some(own("a3f2")));
+        assert_eq!(identity.id, None);
+        assert_eq!(identity.name, named("general-purpose"));
+        assert_eq!(identity.root, named("claude-code"));
+        let stable = make_attributes(vec![
+            ("agent_id", json::json!("a3f2")),
+            ("gen_ai.agent.id", json::json!("asst_1")),
+        ]);
+        let identity = extractor
+            .extract(&stable, &HashMap::new(), &config)
+            .with_emitter_agent(Some(own("a3f2")));
+        assert_eq!(identity.id, named("asst_1"));
+        // A subagent's own stable id is not its main agent's.
+        assert_eq!(identity.root_id, None);
+    }
+
+    #[test]
+    fn test_root_id_is_the_main_agent_id_else_a_flat_agents_own_id() {
+        let extractor = AgentExtractor;
+        let config = GenAiAgentMappingConfig::default();
+        let root = |attrs: &HashMap<String, json::Value>,
+                    resource: &HashMap<String, json::Value>| {
+            let identity = extractor
+                .extract(attrs, resource, &config)
+                .with_emitter_agent(None);
+            (identity.id, identity.root, identity.root_id)
+        };
+        let named = |name: &str| Some(name.to_string());
+        let researcher = make_attributes(vec![
+            ("gen_ai.agent.name", json::json!("researcher")),
+            ("gen_ai.agent.id", json::json!("asst_r")),
+        ]);
+
+        // A flat agent is its own root, so its id is the root's.
+        assert_eq!(
+            root(&researcher, &HashMap::new()),
+            (named("asst_r"), named("researcher"), named("asst_r"))
+        );
+        // A subagent keeps its own id and takes the root's from the main agent entity.
+        let main_agent = make_attributes(vec![
+            (
+                "service_gen_ai.main_agent.name",
+                json::json!("orchestrator"),
+            ),
+            ("service_gen_ai.main_agent.id", json::json!("asst_main")),
+        ]);
+        assert_eq!(
+            root(&researcher, &main_agent),
+            (named("asst_r"), named("orchestrator"), named("asst_main"))
+        );
+        // A main agent named without an id has none: the span's own id is not the root's.
+        let name_only = make_attributes(vec![(
+            "service_gen_ai.main_agent.name",
+            json::json!("orchestrator"),
+        )]);
+        assert_eq!(
+            root(&researcher, &name_only),
+            (named("asst_r"), named("orchestrator"), None)
+        );
+        // The entity's name is optional; its id then names the root.
+        let id_only = make_attributes(vec![(
+            "service_gen_ai.main_agent.id",
+            json::json!("asst_main"),
+        )]);
+        assert_eq!(
+            root(&researcher, &id_only),
+            (named("asst_r"), named("asst_main"), named("asst_main"))
+        );
+        // An agent known by id alone has no root name to roll up to.
+        let unnamed = make_attributes(vec![("gen_ai.agent.id", json::json!("asst_r"))]);
+        assert_eq!(
+            root(&unnamed, &HashMap::new()),
+            (named("asst_r"), None, None)
+        );
     }
 }

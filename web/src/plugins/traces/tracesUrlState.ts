@@ -38,7 +38,16 @@ export const TRACES_LIST_URL_KEYS = [
   "view",
   "group_by",
   "group_sort",
+  "sort_by",
+  "sort_order",
 ] as const;
+
+export interface TracesListSort {
+  by: string;
+  order: "asc" | "desc";
+}
+
+export const DEFAULT_TRACES_SORT: Readonly<TracesListSort> = { by: "start_time", order: "desc" };
 
 export interface TracesListState {
   columns: string[];
@@ -51,6 +60,7 @@ export interface TracesListState {
   /** The Spans view's Group by field; empty shows the span list. */
   groupBy: string;
   groupsSort: GroupsSort;
+  sort: TracesListSort;
 }
 
 export interface DecodedTracesListState {
@@ -61,6 +71,7 @@ export interface DecodedTracesListState {
   scope: TracesScope | null;
   groupBy: string | null;
   groupsSort: GroupsSort | null;
+  sort: TracesListSort | null;
 }
 
 const sameList = (a: string[], b: string[]) =>
@@ -71,9 +82,14 @@ export function encodeTracesListState(
   state: TracesListState,
 ): Record<string, string | number | boolean> {
   const query: Record<string, string | number | boolean> = {};
+  const sorted =
+    (state.sort.by !== DEFAULT_TRACES_SORT.by || state.sort.order !== DEFAULT_TRACES_SORT.order) &&
+    showsColumn(state.sort.by, state.columns);
   // An empty list means the columns are not loaded yet, not that the user hid them all.
-  if (state.columns.length && !sameList(state.columns, state.defaultColumns)) {
+  if (state.columns.length && (sorted || !sameList(state.columns, state.defaultColumns))) {
     query.columns = encodeColumns(state.columns);
+    // Columns go with a sort, so whoever opens the link sees the column it is sorted by.
+    if (sorted) Object.assign(query, { sort_by: state.sort.by, sort_order: state.sort.order });
   }
   if (state.rowsPerPage !== TRACES_DEFAULT_ROWS_PER_PAGE) query.rows = state.rowsPerPage;
   if (state.currentPage > 0) query.page = state.currentPage + 1;
@@ -86,6 +102,15 @@ export function encodeTracesListState(
       query.group_sort = encodeGroupsSort(state.groupsSort);
   }
   return query;
+}
+
+// The time column is always shown.
+export const showsColumn = (column: string, columns: string[] | null) =>
+  column === DEFAULT_TRACES_SORT.by || !!columns?.includes(column);
+
+function decodeSort(by: unknown, order: unknown, columns: string[] | null): TracesListSort | null {
+  if (typeof by !== "string" || (order !== "asc" && order !== "desc")) return null;
+  return showsColumn(by, columns) ? { by, order } : null;
 }
 
 /** Reads the list-view keys; null means the link does not carry that value. */
@@ -102,5 +127,6 @@ export function decodeTracesListState(query: Record<string, unknown>): DecodedTr
     scope: isTracesScope(query.scope) ? query.scope : null,
     groupBy: grouped ? (query.group_by as string) : null,
     groupsSort: grouped ? decodeGroupsSort(query.group_sort) : null,
+    sort: decodeSort(query.sort_by, query.sort_order, columns),
   };
 }

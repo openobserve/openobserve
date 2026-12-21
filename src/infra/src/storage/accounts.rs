@@ -188,12 +188,15 @@ impl StorageClientFactory {
     }
 
     /// Get the client for the given name.
-    /// If the name is not found, return the default client.
+    /// If the name is not found, return the default client; an org's own account never does.
     fn get_client_by_name(&self, name: &str) -> Arc<Account> {
         if !name.is_empty()
             && let Some(client) = self.accounts.load().get(name).cloned()
         {
             return client;
+        }
+        if let Some(org_id) = org_of_account(name) {
+            return Arc::new(Account::new(Box::new(UnavailableStore::new(org_id))));
         }
         self.accounts
             .load()
@@ -249,6 +252,72 @@ impl Account {
             client,
             suffix_unsupported: AtomicBool::new(false),
         }
+    }
+}
+
+/// The account of an org whose own storage cannot be built: every call fails, so nothing of
+/// the org is read from or written to node storage.
+#[derive(Debug)]
+pub struct UnavailableStore {
+    org_id: String,
+}
+
+impl UnavailableStore {
+    pub fn new(org_id: &str) -> Self {
+        Self {
+            org_id: org_id.to_string(),
+        }
+    }
+
+    fn error(&self) -> object_store::Error {
+        object_store::Error::Generic {
+            store: "org_storage",
+            source: format!("org storage unavailable for org {}", self.org_id).into(),
+        }
+    }
+}
+
+impl std::fmt::Display for UnavailableStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "UnavailableStore({})", self.org_id)
+    }
+}
+
+#[async_trait]
+impl ObjectStore for UnavailableStore {
+    async fn put_opts(&self, _: &Path, _: PutPayload, _: PutOptions) -> Result<PutResult> {
+        Err(self.error())
+    }
+
+    async fn put_multipart_opts(
+        &self,
+        _: &Path,
+        _: PutMultipartOptions,
+    ) -> Result<Box<dyn MultipartUpload>> {
+        Err(self.error())
+    }
+
+    async fn get_opts(&self, _: &Path, _: GetOptions) -> Result<GetResult> {
+        Err(self.error())
+    }
+
+    fn delete_stream(
+        &self,
+        _: BoxStream<'static, Result<Path>>,
+    ) -> BoxStream<'static, Result<Path>> {
+        Box::pin(futures::stream::once(std::future::ready(Err(self.error()))))
+    }
+
+    fn list(&self, _: Option<&Path>) -> BoxStream<'static, Result<ObjectMeta>> {
+        Box::pin(futures::stream::once(std::future::ready(Err(self.error()))))
+    }
+
+    async fn list_with_delimiter(&self, _: Option<&Path>) -> Result<ListResult> {
+        Err(self.error())
+    }
+
+    async fn copy_opts(&self, _: &Path, _: &Path, _: object_store::CopyOptions) -> Result<()> {
+        Err(self.error())
     }
 }
 
@@ -351,6 +420,12 @@ fn first_account_name(config: &config::S3) -> Option<String> {
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .map(str::to_string)
+}
+
+/// The org of an org's own account name (`{org}:default`), which never resolves to another
+/// account.
+fn org_of_account(name: &str) -> Option<&str> {
+    name.strip_suffix(":default").filter(|org| !org.is_empty())
 }
 
 fn get_value_by_idx(values: &[&str], index: usize) -> String {
@@ -701,6 +776,55 @@ mod tests {
 
     fn account_for(factory: &StorageClientFactory, file: &str) -> Option<String> {
         factory.get_name_by_path("acme", &file.into())
+    }
+
+    #[tokio::test]
+    async fn an_org_account_never_falls_back_to_node_storage() {
+        let factory = StorageClientFactory::new_with_config(&base_s3_config(), true);
+        let node = InMemory::new();
+        let path = Path::from(DATA_FILE);
+        node.put(&path, Bytes::from_static(b"node").into())
+            .await
+            .unwrap();
+        factory
+            .add_account(DEFAULT_ACCOUNT.to_string(), Box::new(node))
+            .await;
+        let unavailable = |r: Result<GetResult>| {
+            r.err()
+                .is_some_and(|e| e.to_string().contains("org storage unavailable"))
+        };
+
+        assert!(
+            unavailable(ObjectStoreExt::get(&factory, "acme:default", &path).await),
+            "a missing org account read node storage"
+        );
+        let put = ObjectStoreExt::put(
+            &factory,
+            "acme:default",
+            &Path::from("files/acme/new.parquet"),
+            Bytes::from_static(b"x").into(),
+        )
+        .await;
+        assert!(put.is_err(), "a write of an org without an account landed");
+        let landed = ObjectStoreExt::head(
+            &factory,
+            DEFAULT_ACCOUNT,
+            &Path::from("files/acme/new.parquet"),
+        )
+        .await;
+        assert!(landed.is_err(), "the org's write landed in node storage");
+
+        factory
+            .add_account(
+                "acme:default".to_string(),
+                Box::new(UnavailableStore::new("acme")),
+            )
+            .await;
+        assert!(unavailable(
+            ObjectStoreExt::get(&factory, "acme:default", &path).await
+        ));
+        assert!(ObjectStoreExt::get(&factory, "", &path).await.is_ok());
+        assert!(ObjectStoreExt::get(&factory, "gone", &path).await.is_ok());
     }
 
     #[test]

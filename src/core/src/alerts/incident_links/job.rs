@@ -16,29 +16,47 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     future::Future,
+    sync::Arc,
 };
 
-use config::meta::alerts::incident_links::LinkDirection;
+use config::meta::{feature::Feature, stream::StreamType};
 use infra::{
     dist_lock::{self, TryLock},
     table::{
-        alert_incident_links::{self, IncidentSummary, WITHDRAWN},
+        alert_incident_links::{self, IncidentSummary},
         entity::alert_incident_links as link_rows,
     },
 };
-use o2_enterprise::enterprise::super_cluster::queue::{IncidentLinkMessage, incident_link};
-use promql_service::search::CallerKind;
-
-use super::{
-    linker::{Linker, PairLink},
-    rules::{DAY, LinkIncident, MICROS_PER_MINUTE, RESOLVED_GRACE, baseline_end, candidates},
+use o2_enterprise::enterprise::{
+    alerts::{
+        incident_links::{
+            EVIDENCE_PAD, FOUR_HOURS, LinkIncident, LinkNode, MICROS_PER_MINUTE, RESOLVED_GRACE,
+            linker::PairLink,
+            pass::{
+                Pair, changes, distinct, judgeable, latest_onset, link_pairs, linked_to,
+                place_services, prescreen, read_grid, settle_targets, slices_fill, tried_pairs,
+            },
+        },
+        incident_map::{
+            nodes::{Kinds, resolve_nodes},
+            reads::{
+                Allowed, Budget, FIRING_LABEL_SETS_MAX, IncidentLabels, ReadScope, Reader, Rows,
+                STREAMS_IN_FLIGHT, Windows,
+            },
+        },
+        incident_membership::evidence::{GraphEdge, GroupFields},
+    },
+    super_cluster::queue::{IncidentLinkMessage, incident_link},
 };
+use promql_service::search::CallerKind;
+use tokio::sync::Semaphore;
+
+use super::read_anchors;
 use crate::{
-    alerts::membership_provider::graph_edges_fetched,
+    alerts::membership_provider::typed_edges_fetched,
     traces::service_graph::v4::{
         self,
         read::{Fetched, ReadBudget},
-        slices::{Grid, SLICE_MICROS},
     },
 };
 
@@ -46,21 +64,16 @@ use crate::{
 const COHORT_WINDOW: i64 = 60 * MICROS_PER_MINUTE;
 const COHORT_MAX: u64 = 200;
 /// Candidates open up to four hours before the oldest of the cohort.
-const CANDIDATE_LOOKBACK: i64 = 240 * MICROS_PER_MINUTE;
-const EVIDENCE_PAD: i64 = 30 * MICROS_PER_MINUTE;
+const CANDIDATE_LOOKBACK: i64 = FOUR_HOURS;
 /// The pass interval; each org runs at most once in it across all scheduler nodes.
 pub const LINK_INTERVAL_SECS: u64 = 300;
 const LAST_PASS_PREFIX: &str = "/incident_links/last_pass/";
-/// Bounds the pass's slice read, and its timeout the hub read; past a limit the pass fails and
-/// its stored links stay as they are.
+/// Bounds the pass's slice read, and its timeout the 24-hour typed graph read; past a limit the
+/// pass fails and its stored links stay as they are.
 const SLICE_READ: ReadBudget = ReadBudget {
     max_series: 3_000,
     timeout_secs: 30,
 };
-/// The slice read reaches back at most this far before its end, for the oldest baseline day.
-const MAX_READ_SPAN: i64 = 2 * DAY;
-
-type Pair = (String, String);
 
 /// How a pass over one org ended.
 #[derive(Debug, PartialEq, Eq)]
@@ -80,7 +93,7 @@ struct Summary {
     written: usize,
 }
 
-/// The pairs a pass can judge, the services to read for them, and the services a metrics
+/// The pairs a pass can judge, the node names to read for them, and the names a metrics
 /// selector cannot name, whose pairs stay as they are.
 struct Askable<'a> {
     known: Vec<(&'a Pair, &'a LinkIncident, &'a LinkIncident)>,
@@ -151,11 +164,6 @@ where
         }
     }
     Ok(())
-}
-
-/// A slice's `increase` needs two rollup samples in it; with fewer every slice reads 0.
-fn slices_fill(flush_secs: u64) -> bool {
-    i64::try_from(flush_secs).is_ok_and(|secs| secs.saturating_mul(2_000_000) <= SLICE_MICROS)
 }
 
 /// An org pending deletion, or already past it, gets no new links.
@@ -230,14 +238,26 @@ async fn run_org(org: &str, now: i64) -> anyhow::Result<Summary> {
         .cloned()
         .collect();
     rows.extend(alert_incident_links::ops_by_ids(org, &partners).await?);
-    let pool = distinct(rows);
-
-    let pairs = tried_pairs(&cohort_ids, &pool, &stored, now);
+    let rows = distinct(rows);
+    let mut pool: Vec<LinkIncident> = rows.iter().map(LinkIncident::new).collect();
+    if pool.len() < 2 {
+        return Ok(Summary::default());
+    }
+    let graph = typed_edges_fetched(org, (now, CallerKind::Background), SLICE_READ.timeout_secs);
+    let graph = whole(graph.await?, "graph")?;
+    let linked = linked_to(&cohort_ids, &stored);
+    let unresolved = place_pool(org, now, (&mut pool, &rows), (&linked, &Kinds::of(&graph))).await;
+    let pairs = judgeable(
+        tried_pairs(&cohort_ids, &pool, &stored, now),
+        &pool,
+        &unresolved,
+    );
     if pairs.is_empty() {
         return Ok(Summary::default());
     }
     let newest = latest_onset(&pool, &cohort_ids);
-    let desired = judge(org, &pool, &pairs, newest, now).await?;
+    let hub_edges: Vec<GraphEdge> = graph.into_iter().map(|t| t.edge).collect();
+    let desired = judge(org, &pool, &pairs, (newest, now), hub_edges).await?;
     let held: HashMap<Pair, link_rows::Model> = stored
         .into_iter()
         .map(|l| ((l.incident_a.clone(), l.incident_b.clone()), l))
@@ -275,38 +295,101 @@ async fn write_published(
     Ok(written)
 }
 
-/// Reads the calls of the services these pairs touch and judges each pair.
+/// Reads the calls of the nodes these pairs touch and judges each pair; `hub_edges` are the
+/// edges of the 24-hour graph.
 async fn judge(
     org: &str,
     pool: &[LinkIncident],
     pairs: &BTreeSet<Pair>,
-    latest_cohort_onset: i64,
-    now: i64,
+    (latest_cohort_onset, now): (i64, i64),
+    hub_edges: Vec<GraphEdge>,
 ) -> anyhow::Result<BTreeMap<Pair, Option<PairLink>>> {
+    let (mut desired, pairs) = prescreen(pairs.clone(), pool);
     let by_id: HashMap<&str, &LinkIncident> = pool.iter().map(|i| (i.id.as_str(), i)).collect();
     let Askable {
         known,
         services,
         skipped,
-    } = askable(pairs, &by_id);
+    } = askable(&pairs, &by_id);
     if !skipped.is_empty() {
         log::warn!("[INCIDENT_LINKS] {org}: services {skipped:?} cannot be named in a query");
     }
     let end = now.min(latest_cohort_onset + EVIDENCE_PAD);
     let Some(grid) = read_grid(&known, end) else {
-        return Ok(BTreeMap::new());
+        return Ok(desired);
     };
     let filter = v4::read::ReadFilter::default();
     let slices = v4::read::fetch_edge_slices(org, &filter, &services, grid, SLICE_READ).await?;
     let slices = whole(slices, "edge slice")?;
-    let hub_read = (now, CallerKind::Background);
-    let hub_edges = graph_edges_fetched(org, hub_read, SLICE_READ.timeout_secs, true).await?;
-    let hub_edges = whole(hub_edges, "hub")?;
-    let mut linker = Linker::new(slices, hub_edges);
-    Ok(known
+    desired.extend(link_pairs(known, slices, hub_edges));
+    Ok(desired)
+}
+
+/// Sets each incident's nodes: a service the graph holds, else the dependencies its firings'
+/// addresses reached. Returns the ones it could not resolve, whose pairs stay as they are.
+async fn place_pool(
+    org: &str,
+    now: i64,
+    (pool, rows): (&mut [LinkIncident], &[IncidentSummary]),
+    (linked, kinds): (&HashSet<String>, &Kinds),
+) -> HashSet<String> {
+    let targets = place_services(pool, linked, kinds);
+    if targets.is_empty() || !kinds.can_prove() {
+        return settle_targets(pool, &targets, HashMap::new());
+    }
+    let labels: Vec<IncidentLabels> = rows
+        .iter()
+        .filter(|r| targets.contains(&r.id))
+        .map(|r| IncidentLabels {
+            id: &r.id,
+            group_values: &r.group_values,
+        })
+        .collect();
+    let found = read_nodes(org, now, &labels, kinds).await;
+    settle_targets(pool, &targets, found)
+}
+
+/// The nodes each of `labels`' incidents sits on, from its firing labels and the callers'
+/// addresses over the hour before the pass; one it could not read whole has none.
+async fn read_nodes(
+    org: &str,
+    now: i64,
+    labels: &[IncidentLabels<'_>],
+    kinds: &Kinds,
+) -> HashMap<String, Vec<LinkNode>> {
+    let placeholder = &config::get_config().common.dashboard_placeholder;
+    let streams: Vec<String> = crate::db::schema::list_streams_from_cache(org, StreamType::Traces)
+        .await
         .into_iter()
-        .map(|(pair, x, y)| (pair.clone(), linker.link(x, y)))
-        .collect())
+        .filter(|stream| stream != placeholder)
+        .collect();
+    let budget = Budget::default();
+    let scope = ReadScope {
+        org,
+        trace_streams: &streams,
+        windows: Windows::trailing_hour(now),
+        allowed: Allowed {
+            traces: o2_enterprise::enterprise::license::check_features(&[Feature::Traces]),
+            host_metrics: false,
+            kubernetes: false,
+            flows: false,
+        },
+        budget: &budget,
+        limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
+        rows: &Rows::default(),
+        subject: None,
+        reader: Reader::Linker,
+    };
+    let groups = crate::db::system_settings::get_semantic_field_groups(org).await;
+    let fields = Arc::new(GroupFields::new(&groups));
+    let health = scope.windows.health;
+    let firings = async |ids: Vec<String>| {
+        let read =
+            infra::table::alert_incidents::firing_labels(&ids, None, health, FIRING_LABEL_SETS_MAX);
+        read.await.map_err(|e| e.to_string())
+    };
+    let anchored = read_anchors(&scope, labels, (true, &fields), firings).await;
+    resolve_nodes(&anchored.facts, kinds)
 }
 
 fn askable<'a>(pairs: &'a BTreeSet<Pair>, by_id: &HashMap<&str, &'a LinkIncident>) -> Askable<'a> {
@@ -317,7 +400,7 @@ fn askable<'a>(pairs: &'a BTreeSet<Pair>, by_id: &HashMap<&str, &'a LinkIncident
         let (Some(x), Some(y)) = (by_id.get(pair.0.as_str()), by_id.get(pair.1.as_str())) else {
             continue;
         };
-        let named: Vec<&str> = [x, y].iter().filter_map(|i| i.service.as_deref()).collect();
+        let named: Vec<&str> = x.names_with(y).into_iter().chain(y.names_with(x)).collect();
         let unnamable: Vec<&str> = named
             .iter()
             .copied()
@@ -337,16 +420,6 @@ fn askable<'a>(pairs: &'a BTreeSet<Pair>, by_id: &HashMap<&str, &'a LinkIncident
     }
 }
 
-/// From the oldest baseline day to `end`, reaching back at most [MAX_READ_SPAN]; a pair's window
-/// and dependency day start after its baseline day. None without pairs.
-fn read_grid(known: &[(&Pair, &LinkIncident, &LinkIncident)], end: i64) -> Option<Grid> {
-    let oldest = known
-        .iter()
-        .map(|(_, x, y)| baseline_end(x, y) - DAY)
-        .min()?;
-    Some(Grid::spanning(oldest.max(end - MAX_READ_SPAN), end))
-}
-
 /// A partial read fails the pass, so the org's stored verdicts stay as they are.
 fn whole<T>(fetched: Fetched<T>, what: &str) -> anyhow::Result<T> {
     anyhow::ensure!(
@@ -355,102 +428,6 @@ fn whole<T>(fetched: Fetched<T>, what: &str) -> anyhow::Result<T> {
         fetched.warnings
     );
     Ok(fetched.value)
-}
-
-fn latest_onset(pool: &[LinkIncident], cohort_ids: &[String]) -> i64 {
-    pool.iter()
-        .filter(|i| cohort_ids.contains(&i.id))
-        .map(|i| i.onset)
-        .max()
-        .unwrap_or_default()
-}
-
-fn distinct(rows: Vec<IncidentSummary>) -> Vec<LinkIncident> {
-    let mut seen = HashSet::new();
-    rows.iter()
-        .filter(|r| seen.insert(r.id.clone()))
-        .map(LinkIncident::new)
-        .collect()
-}
-
-/// Every pair the cohort tries: each cohort incident against its candidates, and against the
-/// incidents it is linked to, whatever their state; a pair of two cohort incidents once.
-fn tried_pairs(
-    cohort_ids: &[String],
-    pool: &[LinkIncident],
-    stored: &[link_rows::Model],
-    now: i64,
-) -> BTreeSet<Pair> {
-    let mut pairs = BTreeSet::new();
-    for n in pool.iter().filter(|i| cohort_ids.contains(&i.id)) {
-        let linked: HashSet<String> = stored
-            .iter()
-            .filter(|l| l.direction != WITHDRAWN)
-            .filter_map(|l| match (l.incident_a == n.id, l.incident_b == n.id) {
-                (true, _) => Some(l.incident_b.clone()),
-                (_, true) => Some(l.incident_a.clone()),
-                _ => None,
-            })
-            .collect();
-        for m in candidates(n, pool, &linked, now) {
-            pairs.insert(alert_incident_links::pair_key(&n.id, &m.id));
-        }
-    }
-    pairs
-}
-
-/// The rows a pass writes: a link that is new or differs from the stored one, and a stored
-/// link the rules no longer give as withdrawn; unchanged links are left alone.
-fn changes(
-    org: &str,
-    desired: &BTreeMap<Pair, Option<PairLink>>,
-    held: &HashMap<Pair, link_rows::Model>,
-    now: i64,
-) -> Vec<link_rows::Model> {
-    let mut changed = Vec::new();
-    for (pair, want) in desired {
-        let stored = held.get(pair);
-        match (want, stored) {
-            (Some(link), _) => {
-                let row = row_of(org, pair, link, stored, now);
-                let same =
-                    stored.is_some_and(|s| (&s.direction, &s.path) == (&row.direction, &row.path));
-                if !same {
-                    changed.push(row);
-                }
-            }
-            (None, Some(s)) if s.direction != WITHDRAWN => changed.push(link_rows::Model {
-                direction: WITHDRAWN.to_string(),
-                updated_at: now,
-                ..s.clone()
-            }),
-            (None, _) => {}
-        }
-    }
-    changed
-}
-
-fn row_of(
-    org: &str,
-    (a, b): &Pair,
-    link: &PairLink,
-    stored: Option<&link_rows::Model>,
-    now: i64,
-) -> link_rows::Model {
-    let direction = match &link.cause {
-        Some(cause) if cause == a => LinkDirection::AToB,
-        Some(_) => LinkDirection::BToA,
-        None => LinkDirection::None,
-    };
-    link_rows::Model {
-        org_id: org.to_string(),
-        incident_a: a.clone(),
-        incident_b: b.clone(),
-        direction: direction.as_str().to_string(),
-        path: serde_json::to_string(&link.path).unwrap_or_else(|_| "[]".to_string()),
-        created_at: stored.map_or(now, |s| s.created_at),
-        updated_at: now,
-    }
 }
 
 /// Only the scheduler region computes links; the others take them from the queue.
@@ -469,7 +446,7 @@ async fn publish(row: &link_rows::Model) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::alerts::incident_links::LinkPathEdge;
+    use o2_enterprise::enterprise::alerts::incident_links::Basis;
 
     use super::*;
 
@@ -486,6 +463,8 @@ mod tests {
             cluster: None,
             namespace: None,
             environment: None,
+            nodes: vec![LinkNode::held(service)],
+            basis: Basis::Service,
         }
     }
 
@@ -501,51 +480,8 @@ mod tests {
         }
     }
 
-    fn edge() -> LinkPathEdge {
-        LinkPathEdge {
-            client: "checkout".to_string(),
-            server: "payments".to_string(),
-            trace_stream: "default".to_string(),
-            agent_env: String::new(),
-            evidence: vec![],
-        }
-    }
-
-    fn found(cause: Option<&str>) -> Option<PairLink> {
-        Some(PairLink {
-            cause: cause.map(str::to_string),
-            path: vec![edge()],
-        })
-    }
-
     fn pair(a: &str, b: &str) -> Pair {
         (a.to_string(), b.to_string())
-    }
-
-    #[test]
-    fn a_flush_slower_than_half_a_slice_skips_the_pass() {
-        assert!(slices_fill(15));
-        assert!(slices_fill(150));
-        assert!(!slices_fill(151));
-        assert!(!slices_fill(600));
-        assert!(!slices_fill(u64::MAX));
-    }
-
-    #[test]
-    fn the_read_starts_at_the_oldest_baseline_day_but_at_most_two_days_back() {
-        let ab = pair("a", "b");
-        let (a, b) = (incident("a", "checkout", 50), incident("b", "payments", 20));
-        let old = incident("old", "ledger", 30 * 60);
-        assert!(read_grid(&[], NOW).is_none());
-        let recent = read_grid(&[(&ab, &a, &b)], NOW).unwrap();
-        assert_eq!(recent.start, NOW - 80 * MIN - DAY);
-        assert_eq!(recent.end(), NOW);
-        let bounded = read_grid(&[(&ab, &a, &b), (&ab, &old, &b)], NOW).unwrap();
-        assert_eq!(bounded.start, NOW - MAX_READ_SPAN);
-    }
-
-    fn desired(entries: Vec<(Pair, Option<PairLink>)>) -> BTreeMap<Pair, Option<PairLink>> {
-        entries.into_iter().collect()
     }
 
     #[test]
@@ -578,140 +514,6 @@ mod tests {
             warnings: vec![],
         };
         assert_eq!(whole(complete, "hub").unwrap(), vec![1]);
-    }
-
-    #[test]
-    fn a_new_link_is_written_with_its_direction_from_the_smaller_id() {
-        let want = desired(vec![
-            (pair("a", "b"), found(Some("a"))),
-            (pair("c", "d"), found(Some("d"))),
-            (pair("e", "f"), found(None)),
-        ]);
-        let rows = changes("acme", &want, &HashMap::new(), NOW);
-        let got: Vec<(&str, &str, i64, i64)> = rows
-            .iter()
-            .map(|r| {
-                (
-                    r.incident_a.as_str(),
-                    r.direction.as_str(),
-                    r.created_at,
-                    r.updated_at,
-                )
-            })
-            .collect();
-        assert_eq!(
-            got,
-            [
-                ("a", "a_to_b", NOW, NOW),
-                ("c", "b_to_a", NOW, NOW),
-                ("e", "none", NOW, NOW)
-            ]
-        );
-        assert_eq!(rows[0].path, serde_json::to_string(&vec![edge()]).unwrap());
-    }
-
-    #[test]
-    fn a_link_that_did_not_change_is_not_written() {
-        let path = serde_json::to_string(&vec![edge()]).unwrap();
-        let held = HashMap::from([(pair("a", "b"), link_row("a", "b", "a_to_b", &path))]);
-        let same = desired(vec![(pair("a", "b"), found(Some("a")))]);
-        assert!(changes("acme", &same, &held, NOW).is_empty());
-    }
-
-    #[test]
-    fn a_changed_link_keeps_its_creation_time_and_takes_a_new_update_time() {
-        let path = serde_json::to_string(&vec![edge()]).unwrap();
-        let held = HashMap::from([(pair("a", "b"), link_row("a", "b", "none", &path))]);
-        let upgraded = desired(vec![(pair("a", "b"), found(Some("b")))]);
-        let rows = changes("acme", &upgraded, &held, NOW);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(
-            (
-                rows[0].direction.as_str(),
-                rows[0].created_at,
-                rows[0].updated_at
-            ),
-            ("b_to_a", 7, NOW)
-        );
-    }
-
-    #[test]
-    fn a_dropped_link_becomes_withdrawn_once() {
-        let held = HashMap::from([
-            (pair("a", "b"), link_row("a", "b", "a_to_b", "[]")),
-            (pair("c", "d"), link_row("c", "d", WITHDRAWN, "[]")),
-        ]);
-        let none = desired(vec![
-            (pair("a", "b"), None),
-            (pair("c", "d"), None),
-            (pair("e", "f"), None),
-        ]);
-        let rows = changes("acme", &none, &held, NOW);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(
-            (
-                rows[0].incident_a.as_str(),
-                rows[0].direction.as_str(),
-                rows[0].updated_at
-            ),
-            ("a", WITHDRAWN, NOW)
-        );
-    }
-
-    #[test]
-    fn a_withdrawn_link_that_the_rules_give_again_is_written_again() {
-        let held = HashMap::from([(pair("a", "b"), link_row("a", "b", WITHDRAWN, "[]"))]);
-        let again = desired(vec![(pair("a", "b"), found(None))]);
-        let rows = changes("acme", &again, &held, NOW);
-        assert_eq!(rows[0].direction, "none");
-    }
-
-    #[test]
-    fn the_cohort_tries_each_pair_once_and_every_link_it_holds() {
-        let pool = vec![
-            incident("a", "checkout", 10),
-            incident("b", "payments", 20),
-            incident("z", "db", 30),
-            {
-                let mut closed = incident("closed", "ledger", 400);
-                closed.unresolved = false;
-                closed.resolved_at = Some(NOW - 300 * MIN);
-                closed
-            },
-        ];
-        let cohort = vec!["a".to_string(), "b".to_string()];
-        let stored = vec![
-            link_row("a", "closed", "none", "[]"),
-            link_row("a", "z", WITHDRAWN, "[]"),
-        ];
-        let pairs = tried_pairs(&cohort, &pool, &stored, NOW);
-        let want: BTreeSet<Pair> = [
-            pair("a", "b"),
-            pair("a", "z"),
-            pair("b", "z"),
-            pair("a", "closed"),
-        ]
-        .into();
-        assert_eq!(pairs, want);
-    }
-
-    #[test]
-    fn rows_are_read_once_per_incident() {
-        let row = |id: &str| IncidentSummary {
-            id: id.to_string(),
-            status: "open".to_string(),
-            severity: "P2".to_string(),
-            title: None,
-            group_values: serde_json::json!({"service": "s"}),
-            first_alert_at: 1,
-            last_alert_at: 2,
-            resolved_at: None,
-        };
-        let pool = distinct(vec![row("a"), row("b"), row("a")]);
-        assert_eq!(
-            pool.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
-            ["a", "b"]
-        );
     }
 
     #[tokio::test]
@@ -813,5 +615,80 @@ mod tests {
         let lost = || async { false };
         let ran = run_org_locked("acme", NOW, &lost).await.unwrap();
         assert_eq!(ran, Ran::ClaimMoved);
+    }
+
+    #[test]
+    fn the_read_list_holds_only_the_names_the_pair_can_use() {
+        use o2_enterprise::enterprise::alerts::incident_links::NodeProof;
+        let proof = |calls: (i64, i64)| NodeProof {
+            stream: "default".to_string(),
+            calls,
+        };
+        let node = |name: &str, calls: (i64, i64)| LinkNode {
+            name: name.to_string(),
+            proofs: vec![proof(calls)],
+        };
+        let mut disk = incident("disk", "x", 20);
+        disk.service = None;
+        disk.nodes = vec![
+            node("orders", (NOW - 55 * MIN, NOW - 10 * MIN)),
+            node("late", (NOW - 5 * MIN, NOW)),
+        ];
+        disk.basis = Basis::Firings;
+        let pool = [disk, incident("checkout", "checkout", 30)];
+        let by_id: HashMap<&str, &LinkIncident> = pool.iter().map(|i| (i.id.as_str(), i)).collect();
+        let pairs = BTreeSet::from([pair("checkout", "disk")]);
+        let found = askable(&pairs, &by_id);
+        assert_eq!(found.services, ["checkout", "orders"]);
+    }
+
+    #[tokio::test]
+    async fn a_pair_in_two_places_is_settled_as_no_link_with_no_read_and_no_names_asked() {
+        let mut stage = incident("stage", "ledger", 40);
+        stage.environment = Some("stage".to_string());
+        let mut prod = incident("prod", "bad\tname", 30);
+        prod.environment = Some("prod".to_string());
+        let pool = [stage, prod];
+        let pairs = BTreeSet::from([pair("prod", "stage")]);
+        let desired = judge("acme", &pool, &pairs, (NOW, NOW), vec![])
+            .await
+            .unwrap();
+        assert_eq!(desired, BTreeMap::from([(pair("prod", "stage"), None)]));
+        let by_id: HashMap<&str, &LinkIncident> = pool.iter().map(|i| (i.id.as_str(), i)).collect();
+        let (_, live) = prescreen(pairs, &pool);
+        assert!(askable(&live, &by_id).services.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_graph_with_no_dependency_edge_leaves_every_target_unresolved_without_a_read() {
+        use o2_enterprise::enterprise::alerts::incident_map::nodes::TypedEdge;
+        let row = IncidentSummary {
+            id: "disk".to_string(),
+            status: "open".to_string(),
+            severity: "P2".to_string(),
+            title: None,
+            group_values: serde_json::json!({}),
+            first_alert_at: NOW - 20 * MIN,
+            last_alert_at: NOW,
+            resolved_at: None,
+        };
+        let mut pool = vec![
+            LinkIncident::new(&row),
+            incident("checkout", "checkout", 30),
+        ];
+        let edge = TypedEdge {
+            edge: GraphEdge {
+                env: String::new(),
+                stream: "default".to_string(),
+                client: "checkout".to_string(),
+                server: "billing".to_string(),
+            },
+            client_type: String::new(),
+            connection_type: String::new(),
+        };
+        let kinds = Kinds::of(&[edge]);
+        let unresolved =
+            place_pool("acme", NOW, (&mut pool, &[row]), (&HashSet::new(), &kinds)).await;
+        assert_eq!(unresolved, HashSet::from(["disk".to_string()]));
     }
 }

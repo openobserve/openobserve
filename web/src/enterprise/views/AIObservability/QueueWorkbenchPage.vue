@@ -693,19 +693,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </OButton>
         </div>
 
-        <OTagInput
-          v-model="distillTags"
-          :label="t('aiObservability.datasets.create.tagsLabel')"
-          :placeholder="t('aiObservability.datasets.create.tagsPlaceholder')"
-          data-test="ai-queue-workbench-distill-tags"
-        />
+        <div class="flex flex-col gap-1">
+          <label
+            :id="distillTagsLabelId"
+            class="text-compact text-input-label-text leading-tight font-medium"
+            >{{ t("aiObservability.datasets.create.tagsLabel") }}</label
+          >
+          <OTagInput
+            v-model="distillTags"
+            :aria-labelledby="distillTagsLabelId"
+            :placeholder="t('aiObservability.datasets.create.tagsPlaceholder')"
+            data-test="ai-queue-workbench-distill-tags"
+          />
+        </div>
       </div>
     </ODrawer>
   </OPageLayout>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, useId } from "vue";
 import { formatDistanceToNowStrict } from "date-fns";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
@@ -1159,6 +1166,7 @@ const distilling = ref(false);
 const distillDatasetId = ref("");
 const distillExpected = ref("");
 const distillTags = ref<string[]>([]);
+const distillTagsLabelId = useId();
 const datasets = ref<{ id: string; name: string }[]>([]);
 const datasetsLoading = ref(false);
 

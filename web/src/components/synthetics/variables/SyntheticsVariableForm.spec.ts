@@ -39,8 +39,9 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: vi.fn() }));
 import { nextTick } from "vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import SyntheticsVariableForm from "./SyntheticsVariableForm.vue";
+import { makeSyntheticsVariableFormSchema } from "./SyntheticsVariableForm.schema";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
-import OFormInput from "@/lib/forms/Input/OFormInput.vue";
+import SecretValueFormInput from "@/components/secrets/SecretValueFormInput.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 
 function mountForm(props: Record<string, unknown> = {}) {
@@ -68,6 +69,11 @@ function mountFormWithInputs(props: Record<string, unknown> = {}) {
         ODrawer: { template: "<div><slot /></div>" },
         OFormSelect: { template: "<div />", props: ["name", "options", "disabled", "hint"] },
         OBanner: { template: "<div><slot /></div>", props: ["variant"] },
+        SecretPicker: {
+          props: ["destinationUrl", "suggestedName", "dataTest"],
+          emits: ["pick"],
+          template: `<button type="button" :data-test="dataTest + '-btn'" @click="$emit('pick', 'api_token')" />`,
+        },
       },
     },
   }) as VueWrapper;
@@ -188,8 +194,11 @@ describe("SyntheticsVariableForm — value field", () => {
     wrapper?.unmount();
   });
 
+  // Shallow-mounted, so the value field is the stubbed SecretValueFormInput; `masked` drives its type.
   const valueInput = () =>
-    wrapper.findAllComponents(OFormInput).find((input) => input.props("name") === "value");
+    wrapper
+      .findAllComponents(SecretValueFormInput)
+      .find((input) => input.props("name") === "value");
   const defaults = () => (wrapper.vm as unknown as { defaults: { value: string } }).defaults;
 
   it("prefills a plain variable's current value on edit", () => {
@@ -200,7 +209,7 @@ describe("SyntheticsVariableForm — value field", () => {
     });
 
     expect(defaults().value).toBe("https://a.test");
-    expect(valueInput()?.props("type")).toBe("text");
+    expect(valueInput()?.props("masked")).toBe(false);
   });
 
   it("never prefills a secret", () => {
@@ -215,12 +224,12 @@ describe("SyntheticsVariableForm — value field", () => {
 
   it("masks the value once a new variable is switched to secret", async () => {
     wrapper = mountForm({ environment: "staging" });
-    expect(valueInput()?.props("type")).toBe("text");
+    expect(valueInput()?.props("masked")).toBe(false);
 
     wrapper.findComponent(OFormSelect).vm.$emit("update:model-value", "secret");
     await nextTick();
 
-    expect(valueInput()?.props("type")).toBe("password");
+    expect(valueInput()?.props("masked")).toBe(true);
   });
 });
 
@@ -476,5 +485,72 @@ describe("SyntheticsVariableForm — captions explain the locked Kind and the wr
     });
 
     expect(wrapper.text()).not.toContain("SENTINEL_WRITE_ONLY");
+  });
+});
+
+describe("SyntheticsVariableForm — a variable value refuses store refs", () => {
+  let wrapper: VueWrapper;
+
+  beforeEach(() => vi.clearAllMocks());
+  afterEach(() => {
+    wrapper?.unmount();
+  });
+
+  const picker = () => wrapper.find('[data-test="synthetics-variable-value-picker-btn"]');
+  const valueField = () => wrapper.find('[data-test="synthetics-variable-value-input"] input');
+
+  async function asSecret() {
+    wrapper = mountFormWithInputs({ environment: "staging" });
+    await flushPromises();
+    (wrapper.vm as any).formRef.form.setFieldValue("kind", "secret");
+    wrapper.findComponent(OFormSelect).vm.$emit("update:model-value", "secret");
+    await flushPromises();
+  }
+
+  it("offers no picker on a plain variable", async () => {
+    wrapper = mountFormWithInputs({ environment: "staging" });
+    await flushPromises();
+    expect(picker().exists()).toBe(false);
+  });
+
+  it("offers no picker on a secret variable either", async () => {
+    await asSecret();
+    expect(picker().exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("This field can't hold a secret.");
+  });
+
+  it("notes a typed ref is refused", async () => {
+    await asSecret();
+    await valueField().setValue("{{secrets.api_token}}");
+    await flushPromises();
+    expect(wrapper.text()).toContain("This field can't hold a secret.");
+  });
+
+  it("refuses to save a value holding a ref, plain or secret", () => {
+    const schema = makeSyntheticsVariableFormSchema((k) => k, false);
+    for (const kind of ["plain", "secret"] as const) {
+      const result = schema.safeParse({ name: "K", kind, value: "a {{secrets.api_token}}" });
+      expect(result.success).toBe(false);
+      expect(result.error?.issues).toContainEqual(
+        expect.objectContaining({ path: ["value"], message: "secrets.ref.error.fieldRefused" }),
+      );
+    }
+    expect(schema.safeParse({ name: "K", kind: "plain", value: "https://a.test" }).success).toBe(
+      true,
+    );
+  });
+
+  it("shows the store's refusal when the server rejects the ref", async () => {
+    createEnvVar.mockRejectedValueOnce({
+      response: { status: 403, data: { message: "no", secret_error: "use_denied" } },
+    });
+    wrapper = mountForm({ environment: "staging" });
+    await (wrapper.vm as any).save({ name: "K", kind: "secret", value: "{{secrets.x}}" });
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variant: "error",
+        message: expect.stringContaining("permission to use a referenced secret"),
+      }),
+    );
   });
 });

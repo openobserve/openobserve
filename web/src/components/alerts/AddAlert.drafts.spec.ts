@@ -165,7 +165,6 @@ const savedAlert = {
   last_satisfied_at: 1793108452309917,
   owner: "example@gmail.com",
   last_edited_by: "example@gmail.com",
-  workflows: [],
   pending_period_sec: 0,
   recovery_destinations: [],
 };
@@ -798,6 +797,27 @@ describe("AddAlert drafts", () => {
       wrapper = null;
 
       await mountEditor("/alerts/anomaly/add");
+      expect(byTest("editor-draft-restore-dialog")).not.toBeNull();
+    });
+  });
+
+  describe("new alert from a prefill source", () => {
+    const reopen = async (path: string) => {
+      wrapper!.unmount();
+      wrapper = null;
+      await mountEditor(path);
+    };
+
+    it("offers a draft only to the source it was made from, never to another one's prefill", async () => {
+      await mountEditor("/alerts?action=add&prefill=logs");
+      await edit("name", "from_logs");
+      window.dispatchEvent(new Event("pagehide"));
+
+      await reopen("/alerts?action=add&prefill=panel");
+      expect(byTest("editor-draft-restore-dialog")).toBeNull();
+      await reopen("/alerts?action=add");
+      expect(byTest("editor-draft-restore-dialog")).toBeNull();
+      await reopen("/alerts?action=add&prefill=logs");
       expect(byTest("editor-draft-restore-dialog")).not.toBeNull();
     });
   });

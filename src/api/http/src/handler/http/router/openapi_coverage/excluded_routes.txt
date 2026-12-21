@@ -5,8 +5,16 @@
 GET /.well-known/oauth-authorization-server | OAuth discovery document for MCP agents, not an API
 GET /.well-known/oauth-protected-resource | OAuth discovery document for MCP agents, not an API
 GET /.well-known/oauth-protected-resource/{*resource_path} | OAuth discovery document for MCP agents, not an API
+GET /api/_meta/support_sessions | backend of the staff root-session pages, not a public API
+POST /api/_meta/support_sessions | backend of the staff root-session pages, not a public API
+DELETE /api/_meta/support_sessions/{id} | backend of the staff root-session pages, not a public API
+POST /api/_meta/support_sessions/{id}/approve | backend of the staff root-session pages, not a public API
+POST /api/_meta/support_sessions/{id}/start | backend of the staff root-session pages, not a public API
 GET /api/invites | backend of the cloud org invitation and member pages, not a public API
 DELETE /api/invites/{token} | backend of the cloud org invitation and member pages, not a public API
+ANY /api/v1/mobile | 404 fallback for unknown mobile app paths
+ANY /api/v1/mobile/ | 404 fallback for unknown mobile app paths
+ANY /api/v1/mobile/{*rest} | 404 fallback for unknown mobile app paths
 GET /api/public/ai_chats/{token} | backend of the anonymous shared-chat browser page
 GET /api/public_dashboards/{slug} | backend of the anonymous browser dashboard page
 GET /api/public_dashboards/{slug}/data | backend of the anonymous browser dashboard page
@@ -38,8 +46,6 @@ POST /api/v2/{org_id}/downtimes/{downtime_id}/test | test notification button of
 GET /api/v2/{org_id}/oncall/ack | browser-only HTML page behind an emailed link
 POST /api/v2/{org_id}/oncall/ack | browser-only form post of the HTML ack page
 POST /api/v2/{org_id}/oncall/ack/voice/{token} | third-party voice provider callback
-POST /api/v2/{org_id}/workflows/hooks/{trigger_id} | third-party callback authenticated by a workflow endpoint credential
-GET /api/v2/{org_id}/workflows/hooks/{trigger_id}/runs/{run_id} | run status for that third-party callback, same credential
 GET /api/{org_id}/ | wire-compatibility handshake used by log shipper agents
 HEAD /api/{org_id}/ | wire-compatibility handshake used by log shipper agents
 GET /api/{org_id}/_data_stream/{name} | wire-compatibility handshake used by log shipper agents
@@ -77,6 +83,7 @@ POST /api/{org_id}/advisor/run | backend of the Telemetry Advisor UI, not a publ
 GET /api/{org_id}/advisor/streams | backend of the Telemetry Advisor UI, not a public API
 POST /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/analyse | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/fields | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/patterns | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/usage | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/value-fields | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/summary | backend of the Telemetry Advisor UI, not a public API
@@ -124,12 +131,19 @@ PATCH /api/{org_id}/ai/shares/{share_id} | backend of the AI assistant pages and
 DELETE /api/{org_id}/ai/shares/{share_id} | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/_discover | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/_resync | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/toolsets/oauth/redirect_uri | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/toolsets/shared_apps/available | backend of the AI assistant pages and chat panel, not a public API
+PUT /api/{org_id}/ai/toolsets/shared_apps/{preset_id} | backend of the AI assistant pages and chat panel, not a public API
+DELETE /api/{org_id}/ai/toolsets/shared_apps/{preset_id} | backend of the AI assistant pages and chat panel, not a public API
 PUT /api/{org_id}/ai/toolsets/{id}/memory | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/{id}/memory/revert | backend of the AI assistant pages and chat panel, not a public API
 GET /api/{org_id}/ai/toolsets/{id}/memory/revisions | backend of the AI assistant pages and chat panel, not a public API
 GET /api/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id} | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/accept | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/discard | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/toolsets/{id}/oauth/disconnect | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/toolsets/{id}/oauth/exchange | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/toolsets/{id}/oauth/start | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/{id}/test | backend of the AI assistant pages and chat panel, not a public API
 GET /api/{org_id}/ai_factory/attribution | hidden single-customer feature (AI Factory), not a public API
 GET /api/{org_id}/ai_factory/dashboards/{name} | hidden single-customer feature (AI Factory), not a public API
@@ -363,15 +377,7 @@ GET /api/{org_id}/traces/service_graph/edge/history | service graph edge trend r
 GET /api/{org_id}/v1/opamp | OpAMP agent protocol
 POST /api/{org_id}/v1/opamp | OpAMP agent protocol
 POST /api/{org_id}/v1development/profiles | second mount of POST /api/{org_id}/v1/profiles
-DELETE /api/{org_id}/workflows/{id}/http_trigger | backend of the HTTP trigger settings of the workflow editor
-GET /api/{org_id}/workflows/{id}/http_trigger | backend of the HTTP trigger settings of the workflow editor
-PUT /api/{org_id}/workflows/{id}/http_trigger | backend of the HTTP trigger settings of the workflow editor
-POST /api/{org_id}/workflows/{id}/http_trigger/credentials | backend of the HTTP trigger settings of the workflow editor
-DELETE /api/{org_id}/workflows/{id}/http_trigger/credentials/{cred_id} | backend of the HTTP trigger settings of the workflow editor
-GET /api/{org_id}/workflows/{id}/http_trigger/credentials/{cred_id}/secret | backend of the HTTP trigger settings of the workflow editor
-POST /api/{org_id}/workflows/{id}/http_trigger/test | backend of the HTTP trigger settings of the workflow editor
 GET /auth/login | browser-only login redirect
-GET /auth/presigned-url | presigned login link of the sign-in flow, not an API
 GET /config/ | unauthenticated bootstrap of the browser login page
 GET /config/dex_login | browser-only SSO redirect
 GET /config/dex_refresh | browser-only SSO token refresh

@@ -186,8 +186,8 @@ export interface DomainInstallationListener {
   private_peers_only: boolean;
 }
 
-// Root only. One shape in every state: unless `enabled` with `tls: "built_in"`, every other
-// field is null and `listeners` is empty. Times are microseconds.
+// Unless `enabled` with `tls: "built_in"`, other fields are null and `listeners` is empty; times
+// are µs. `can_act: false` blanks listener `node`/`address` and CA error `message`, nulls `lease`.
 export interface DomainInstallation {
   enabled: boolean;
   tls: "built_in" | "proxy";
@@ -203,6 +203,8 @@ export interface DomainInstallation {
   last_validation_at: number | null;
   last_ca_error: { at: number; message: string } | null;
   visitor_addresses_visible: boolean | null;
+  // Absent from servers older than the reduced view, which answered admins only.
+  can_act?: boolean;
   probe_mode: string | null;
   next_check_at: number | null;
 }
@@ -330,7 +332,8 @@ const statusPagesService = {
         return res;
       }),
 
-  // Root only: the 403 every other user gets is the answer, not an access refusal to report.
+  // Users who may not create status pages in the org get 403: the answer, not an access refusal
+  // to report.
   getDomainInstallation: (orgIdentifier: string) =>
     http().get<DomainInstallation>(`/api/${orgIdentifier}/status_pages/domains/installation`, {
       silentForbidden: true,

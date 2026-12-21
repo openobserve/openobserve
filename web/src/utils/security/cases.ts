@@ -7,6 +7,8 @@ import { securityTime } from "@/utils/security/time";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import type { SeverityTone } from "./severity";
 import { NO_FURTHER_ACTIVITY_REASON, visibleEvents } from "./caseGrouping";
+import { responseEvent } from "@/utils/autoresolve/responseText";
+import type { AutoResolveEntityRef } from "@/services/autoresolve";
 
 export type CaseStatus = "open" | "acknowledged" | "resolved";
 
@@ -74,9 +76,11 @@ export interface TimelineEntry {
     | "analysis"
     | "link"
     | "warning"
+    | "response"
+    | "responseDone"
     | "other";
   icon: IconName;
-  /** i18n key under siem.cases.event and its params. */
+  /** i18n key under siem.cases.event and its params; a full key for a `response` entry. */
   key: string;
   params: Record<string, string | number>;
   /** Free text written by a person (comments), shown as-is. */
@@ -86,7 +90,20 @@ export interface TimelineEntry {
   /** The alert a firing or Overflow line is about; a deleted detection's name can be reused. */
   alertId?: string;
   actor?: string;
+  /** Written by an AutoResolve response; `key` is then a full key. */
+  response?: boolean;
+  /** A response entry's run and the entities it covers, for its second line. */
+  runId?: string;
+  entities?: AutoResolveEntityRef[];
 }
+
+/** A response's tone as a timeline kind: failed red, waiting amber, approved and done blue, the rest muted. */
+const RESPONSE_KIND = {
+  error: "alert",
+  warning: "warning",
+  success: "responseDone",
+  neutral: "response",
+} as const satisfies Record<string, TimelineEntry["kind"]>;
 
 const LINK_EVENT_KEY: Record<string, string> = {
   ContinuationOf: "continues",
@@ -306,6 +323,23 @@ export function toTimelineEntry(event: IncidentEventRaw): TimelineEntry {
       };
     case "ai_analysis_cancelled":
       return { ...base, kind: "analysis", icon: "cancel", key: "analysisCancelled" };
+    case "autoresolve_proposed":
+    case "autoresolve_decided":
+    case "autoresolve_ended": {
+      const r = responseEvent(event);
+      const kind = RESPONSE_KIND[r.tone];
+      return {
+        ...base,
+        kind,
+        icon: r.icon,
+        key: r.key,
+        params: r.params,
+        response: true,
+        runId: r.runId,
+        entities: r.entities,
+        ...(r.reason ? { body: r.reason } : {}),
+      };
+    }
     default:
       return {
         ...base,

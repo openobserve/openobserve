@@ -31,7 +31,10 @@ use infra::table::{
     autoresolve_steps::{self, ConsumePins, NewStep},
     entity::{autoresolve_runs::Model as RunRow, autoresolve_steps::Model as StepRow},
 };
-use o2_enterprise::enterprise::ai::toolsets::{AutoResolveConnection, push::normalize_tool_name};
+use o2_enterprise::enterprise::{
+    ai::toolsets::{AutoResolveConnection, secrets::resolve_write_headers},
+    secret_store::SecretError,
+};
 use sea_orm::{DatabaseTransaction, TransactionTrait};
 use serde_json::Value;
 
@@ -52,6 +55,8 @@ const ALREADY_RAN: &str = "This step already ran.";
 const PIN_MOVED: &str = "The MCP or tool changed since approval.";
 const NOT_AVAILABLE: &str = "That MCP is not available to this run.";
 const HELD: &str = "Not run: this call was not approved. The run is waiting for a new approval.";
+const SECRET_FAILED: &str = "A secret the MCP's write headers name could not be used.";
+const MOVED_ON: &str = "The run moved on while this call was checked; make the call again.";
 
 /// What a consume decided under the run's lock; its side effects follow the commit.
 enum Decision {
@@ -66,6 +71,7 @@ struct Lookups {
     caller: Option<AutoResolveConnection>,
     caller_allowed: bool,
     by_id: HashMap<String, Option<AutoResolveConnection>>,
+    write_headers: Option<WriteHeaders>,
 }
 
 impl Lookups {
@@ -73,8 +79,9 @@ impl Lookups {
         seams: &Seams<'_>,
         run: &RunRow,
         steps: &[StepRow],
-        key: &str,
+        req: &ConsumeRequest,
     ) -> Result<Self, AutoResolveError> {
+        let key = req.connection.as_str();
         let source = seams.connections;
         let mut by_id = HashMap::new();
         for step in chosen_steps(run, steps) {
@@ -97,20 +104,64 @@ impl Lookups {
                 );
                 None
             })
-            .filter(|c| normalize_tool_name(&c.name) == key);
+            .filter(|c| c.key == key);
         let caller_allowed = match &caller {
             Some(c) => run_connection_ids(run)?.contains(&c.id),
             None => false,
         };
-        Ok(Self {
+        let mut lookups = Self {
             caller,
             caller_allowed,
             by_id,
-        })
+            write_headers: None,
+        };
+        lookups.write_headers = WriteHeaders::resolve(run, steps, &lookups, req).await;
+        Ok(lookups)
     }
 
     fn caller_id(&self) -> Option<&str> {
         self.caller.as_ref().map(|c| c.id.as_str())
+    }
+}
+
+/// The write headers of the call's step, resolved before the lock because resolving opens its own
+/// meta store transaction; under the lock they count only for the same step and connection.
+struct WriteHeaders {
+    step_id: String,
+    fingerprint: String,
+    headers: Result<HashMap<String, String>, SecretError>,
+}
+
+impl WriteHeaders {
+    async fn resolve(
+        run: &RunRow,
+        steps: &[StepRow],
+        lookups: &Lookups,
+        req: &ConsumeRequest,
+    ) -> Option<Self> {
+        let chosen = chosen_steps(run, steps);
+        if chosen
+            .iter()
+            .any(|s| s.state == StepState::Running.as_str())
+        {
+            return None;
+        }
+        let next = chosen
+            .into_iter()
+            .find(|s| s.state == StepState::Approved.as_str())
+            .filter(|next| same_call(next, lookups.caller_id(), req))?;
+        let conn = lookups.by_id.get(&next.connection_id)?.as_ref()?;
+        let headers =
+            resolve_write_headers(&run.org, &conn.id, &conn.url, &conn.write_headers).await;
+        Some(Self {
+            step_id: next.id.clone(),
+            fingerprint: conn.fingerprint.clone(),
+            headers,
+        })
+    }
+
+    fn of(&self, step: &StepRow, conn: &AutoResolveConnection) -> bool {
+        self.step_id == step.id && self.fingerprint == conn.fingerprint
     }
 }
 
@@ -147,7 +198,7 @@ pub(crate) async fn consume_with(
         return Ok(refuse(NOT_PROCEEDING));
     };
     let steps = autoresolve_steps::list_for_run_with(seams.db, org, run_id).await?;
-    let lookups = Lookups::fetch(seams, &seen, &steps, &req.connection).await?;
+    let lookups = Lookups::fetch(seams, &seen, &steps, &req).await?;
 
     let txn = seams.db.begin().await?;
     // A hold or a sweep between the reads above and the lock would leave `lookups` stale.
@@ -270,13 +321,12 @@ async fn decide(
         return fail_step(txn, run, &chosen, next, removed).await;
     };
     // The model still calls the key it was given, which a rename moved off the approved connection.
-    if req.connection == next.connection_name
-        && normalize_tool_name(&conn.name) != next.connection_name
-    {
+    if req.connection == next.connection_name && conn.key != next.connection_name {
         return fail_step(txn, run, &chosen, next, PIN_MOVED.to_string()).await;
     }
     if same_call(next, caller_id, req) {
-        return run_next(txn, run, &chosen, next, &conn, req).await;
+        let headers = lookups.write_headers.as_ref().filter(|w| w.of(next, &conn));
+        return run_next(txn, run, &chosen, next, &conn, req, headers).await;
     }
     // Steps that differ only at reference paths share a hash, so a replay is matched after next.
     let replay = chosen.iter().any(|s| {
@@ -306,6 +356,7 @@ async fn run_next(
     next: &StepRow,
     conn: &AutoResolveConnection,
     req: &ConsumeRequest,
+    write_headers: Option<&WriteHeaders>,
 ) -> Result<Decision, AutoResolveError> {
     let pinned = req.upstream_url == conn.url
         && next.connection_fingerprint.as_deref() == Some(conn.fingerprint.as_str());
@@ -331,6 +382,15 @@ async fn run_next(
             return fail_step(txn, run, chosen, next, message).await;
         }
     };
+    // On a failed fetch the step fails here, before it is consumed, so it is never sent.
+    let headers = match write_headers.map(|w| &w.headers) {
+        Some(Ok(headers)) => headers.clone(),
+        Some(Err(e)) => {
+            log::warn!("[autoresolve] run {} step {}: {e}", run.id, next.id);
+            return fail_step(txn, run, chosen, next, SECRET_FAILED.to_string()).await;
+        }
+        None => return Ok(answer(MOVED_ON)),
+    };
     let pins = ConsumePins {
         args_hash: next.args_hash.clone(),
         tool: next.tool.clone(),
@@ -344,7 +404,7 @@ async fn run_next(
     Ok(Decision::Answer(ConsumeResponse::Run {
         step_id: next.id.clone(),
         arguments: resolved,
-        headers: conn.write_headers.clone(),
+        headers,
     }))
 }
 
@@ -453,7 +513,7 @@ fn held_step(
         seq,
         kind: StepKind::Change.as_str().to_string(),
         connection_id: caller.id.clone(),
-        connection_name: normalize_tool_name(&caller.name),
+        connection_name: caller.key.clone(),
         tool: req.tool.clone(),
         arguments: req.arguments.to_string(),
         refs: "[]".to_string(),
@@ -675,8 +735,8 @@ mod tests {
     use super::*;
     use crate::autoresolve::{
         ConnectionSource,
-        approve::{ApproverFacts, Holders, approve_with},
-        test_support::{ORG, RecordingTurns, memory_db, new_run},
+        approve::approve_with,
+        test_support::{Admins, ORG, RecordingTurns, memory_db, new_run},
     };
 
     const RUN: &str = "run1";
@@ -695,44 +755,6 @@ mod tests {
             key: &str,
         ) -> anyhow::Result<Option<AutoResolveConnection>> {
             Ok(self.0.clone().filter(|c| c.id == key || c.name == key))
-        }
-    }
-
-    /// Everyone is an org admin.
-    struct Admins;
-
-    #[async_trait::async_trait]
-    impl ApproverFacts for Admins {
-        async fn is_root(&self, _email: &str) -> bool {
-            false
-        }
-
-        async fn is_org_admin(&self, _org: &str, _email: &str) -> bool {
-            true
-        }
-
-        fn openfga_on(&self) -> bool {
-            true
-        }
-
-        fn checks_bypassed(&self) -> bool {
-            false
-        }
-
-        async fn holds(&self, _org: &str, _email: &str, _conn: &str) -> anyhow::Result<bool> {
-            Ok(false)
-        }
-
-        async fn has_module_access(&self, _org: &str, _email: &str) -> anyhow::Result<bool> {
-            Ok(true)
-        }
-
-        async fn may_edit_module(&self, _org: &str, _email: &str) -> anyhow::Result<bool> {
-            Ok(true)
-        }
-
-        async fn holders(&self, _org: &str, _ids: &[String]) -> anyhow::Result<Holders> {
-            Ok(Holders::default())
         }
     }
 
@@ -848,11 +870,25 @@ mod tests {
         Github(Some(AutoResolveConnection {
             id: "c1".into(),
             name: "github".into(),
+            key: "github".into(),
             url: URL.into(),
             read_headers: HashMap::from([("Authorization".into(), "R".into())]),
             write_headers: HashMap::from([("Authorization".into(), "W".into())]),
             fingerprint: fingerprint.into(),
         }))
+    }
+
+    /// Records connection c1's write header as an admin's save would; only recorded text resolves.
+    async fn record_write_header(header: &str) {
+        use o2_enterprise::enterprise::{
+            ai::toolsets::secrets::validate_saved, secret_store::test_utils,
+        };
+        let data = json!({"url": URL, "write_headers": {"Authorization": header}}).to_string();
+        let conn = infra::db::get_orm_client_rw().await;
+        let saved = validate_saved(conn, ORG, "owner@example.com", "c1", "mcp", Some(&data));
+        test_utils::licensed(test_utils::as_admin(saved))
+            .await
+            .unwrap();
     }
 
     fn step(tool: &str, arguments: Value, refs: Vec<StepRef>) -> StepInput {
@@ -1052,15 +1088,36 @@ mod tests {
 
     #[tokio::test]
     async fn consume_refuses_when_a_pin_moved() {
+        use o2_enterprise::enterprise::secret_store::test_utils;
         let moved = "The MCP or tool changed since approval.";
         let removed = "The github MCP was removed after approval.";
         let unreachable = "The github MCP could not be reached.";
         let get_head = || call("get_head", json!({"repo": "x"}));
         let renamed = Github(github(FP).0.map(|c| AutoResolveConnection {
             name: "github-prod".into(),
+            key: "github-prod".into(),
+            ..c
+        }));
+        // Unrecorded ref text goes out literally, so the ref is recorded and then fails: the store
+        // is off in tests. Without a meta store the record read itself fails closed.
+        let mut header = "{{secrets.W}}".to_string();
+        if test_utils::meta_store().await {
+            let name = format!("W_{}", config::ider::ksuid());
+            test_utils::local_secret(ORG, &name, "write-1234").await;
+            header = format!("{{{{secrets.{name}}}}}");
+            record_write_header(&header).await;
+        }
+        let secret_ref = Github(github(FP).0.map(|c| AutoResolveConnection {
+            write_headers: HashMap::from([("Authorization".into(), header)]),
             ..c
         }));
         let cases = [
+            (
+                "write_header_secret_fails",
+                secret_ref,
+                get_head(),
+                SECRET_FAILED,
+            ),
             (
                 "connection_edited",
                 github("conn-fp-c1-edited"),
@@ -1115,6 +1172,37 @@ mod tests {
             assert!(run.ended_at_us.is_some(), "{case}");
             assert_eq!(h.cancels(), 1, "{case}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_approved_step_is_sent_with_its_write_header_ref_resolved_once() {
+        use o2_enterprise::enterprise::secret_store::test_utils;
+        if !test_utils::meta_store().await {
+            return;
+        }
+        let name = format!("W_{}", config::ider::ksuid());
+        test_utils::local_secret(ORG, &name, "write-5678").await;
+        let header = format!("Bearer {{{{secrets.{name}}}}}");
+        record_write_header(&header).await;
+        let with_ref = Github(github(FP).0.map(|c| AutoResolveConnection {
+            write_headers: HashMap::from([("Authorization".into(), header)]),
+            ..c
+        }));
+        let h = Harness::new(head_then_tag(), with_ref).await;
+        let get_head = call("get_head", json!({"repo": "x"}));
+        let consumed = test_utils::fetch_audits(h.consume(get_head));
+        let (answer, audits) = test_utils::licensed(consumed).await;
+        assert_eq!(
+            answer,
+            ConsumeResponse::Run {
+                step_id: "s1".into(),
+                arguments: json!({"repo": "x"}),
+                headers: HashMap::from([("Authorization".into(), "Bearer write-5678".into())]),
+            }
+        );
+        assert_eq!(audits.len(), 1, "{audits:?}");
+        assert_eq!(audits[0]["slot"], "write_headers.Authorization");
+        assert_eq!(h.states(1).await[0], state("running", None));
     }
 
     #[tokio::test]
@@ -1310,9 +1398,16 @@ mod tests {
         let done: Vec<(String, Option<String>)> = h.states(2).await;
         assert_eq!(done[0], state("done", None));
         let fingerprint = h.run().await.plan_fingerprint.unwrap();
-        approve_with(&h.seams(), ORG, RUN, "ada@example.com", "A", &fingerprint)
-            .await
-            .unwrap();
+        approve_with(
+            &h.seams(),
+            ORG,
+            RUN,
+            "ada@example.com",
+            ("A", &fingerprint),
+            false,
+        )
+        .await
+        .unwrap();
         let steps = h.steps().await;
         let id_of = |seq: i32| {
             let s = steps

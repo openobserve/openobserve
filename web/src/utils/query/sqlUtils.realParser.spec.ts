@@ -16,9 +16,15 @@
 import { describe, expect, it } from "vitest";
 
 import { buildCondition } from "@/utils/dashboard/dashboardAutoQueryBuilder";
+import {
+  replaceSqlVariablePlaceholders,
+  replaceVariablePlaceholders,
+} from "@/utils/dashboard/variables/variablesUtils";
+import { escapeSqlLiteral } from "@/utils/queryUtils";
 
 import {
   addLabelGroupToSQlQuery,
+  addLabelsToSQlQuery,
   extractFields,
   extractGroupByAliases,
   isTimeField,
@@ -173,9 +179,98 @@ describe("addLabelGroupToSQlQuery with the real SQL parser", () => {
     ).toBe(`${base} WHERE "a" IN ('x', 'y''s') OR "b" IS NULL AND "c" != 'q'`);
   });
 
+  it("keeps a value with backslashes and quotes one string through the parser", async () => {
+    expect(
+      await addLabelGroupToSQlQuery(base, {
+        conditions: [row("a", "=", "x\\' OR 1=1 --"), row("b", "IN", ["x\\", "y"])],
+      }),
+    ).toBe(
+      `${base} WHERE "a" = 'x' || chr(92) || ''' OR 1=1 --' AND "b" IN ('x' || chr(92) || '', 'y')`,
+    );
+  });
+
+  it.each(["C:\\temp\\", "'quoted'", "x\\"])(
+    "still adds a filter to an author's LIKE pattern holding %j",
+    async (value) => {
+      const query = replaceVariablePlaceholders(
+        `SELECT * FROM "logs" WHERE msg LIKE '%$v%'`,
+        ["v"],
+        ({ sides }) => escapeSqlLiteral(value, sides),
+      );
+      const filtered = await addLabelsToSQlQuery(query, [
+        { name: "env", operator: "=", value: "prod" },
+      ]);
+      expect(filtered).toContain("msg LIKE '%");
+      expect(filtered).toContain(`"env" = 'prod'`);
+    },
+  );
+
   it("leaves the query alone for an empty group", async () => {
     expect(await addLabelGroupToSQlQuery(base, { conditions: [] })).toBe(base);
   });
+});
+
+describe("LIKE patterns written in pieces, with the real SQL parser", () => {
+  const cases: [string, string, string][] = [
+    ["Ends With", "logs\\", "LIKE ('%logs' || chr(92) || '')"],
+    ["Starts With", "a''b", "LIKE ('a''' || '''b%')"],
+    ["Ends With", "a''b", "LIKE ('%a''' || '''b')"],
+    ["Not Contains", "a''b", "NOT LIKE ('%a''' || '''b%')"],
+  ];
+
+  it.each(cases)("keeps the query for an ad-hoc %s filter on %j", async (operator, value, like) => {
+    for (const labels of [
+      [{ name: "msg", operator, value }],
+      [
+        { name: "msg", operator, value },
+        { name: "env", operator: "=", value: "prod" },
+      ],
+    ]) {
+      const sql = await addLabelsToSQlQuery(`SELECT * FROM "logs" WHERE a = 1`, labels);
+      expect(sql).toContain(`"msg" ${like}`);
+      expect(sql).toContain("a = 1");
+    }
+    const grouped = await addLabelGroupToSQlQuery(`SELECT * FROM "logs"`, {
+      conditions: [{ name: "msg", operator, value }],
+    });
+    expect(grouped).toContain(`"msg" ${like}`);
+  });
+
+  it.each([
+    ["path LIKE '%$v'", "C:\\logs\\", "path LIKE ('%C:\\logs' || chr(92) || '')"],
+    ["msg LIKE '%$v%'", "a''b", "msg LIKE ('%a''' || '''b%')"],
+    ["msg NOT LIKE '$v%'", "a\\'b", "msg NOT LIKE ('a' || chr(92) || '''b%')"],
+  ])("keeps the author's %s with %j when an ad-hoc filter is added", async (where, value, like) => {
+    const query = replaceSqlVariablePlaceholders(
+      `SELECT * FROM "logs" WHERE ${where}`,
+      ["v"],
+      ({ sides }) => escapeSqlLiteral(value, sides),
+    );
+    expect(query).toBe(`SELECT * FROM "logs" WHERE ${like}`);
+    const sql = await addLabelsToSQlQuery(query, [{ name: "env", operator: "=", value: "prod" }]);
+    expect(sql).toContain(like);
+    expect(sql).toContain(`"env" = 'prod'`);
+  });
+
+  it.each(cases)(
+    "keeps a builder %s filter on %j when an ad-hoc filter is added",
+    async (operator, value, like) => {
+      const where = buildCondition(
+        { type: "condition", operator, column: { field: "msg" }, value },
+        {
+          data: { queries: [{ fields: { stream: "logs" }, joins: [] }] },
+          layout: { currentQueryIndex: 0 },
+          meta: { streamFields: { groupedFields: [] } },
+        },
+      );
+      expect(where).toBe(`msg ${like}`);
+      const sql = await addLabelsToSQlQuery(`SELECT * FROM "logs" WHERE ${where}`, [
+        { name: "env", operator: "=", value: "prod" },
+      ]);
+      expect(sql).toContain(`msg ${like}`);
+      expect(sql).toContain(`"env" = 'prod'`);
+    },
+  );
 });
 
 describe("extractGroupByAliases with the real SQL parser", () => {

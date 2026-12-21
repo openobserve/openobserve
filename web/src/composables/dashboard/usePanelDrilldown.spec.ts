@@ -520,6 +520,76 @@ describe("usePanelDrilldown", () => {
     );
   });
 
+  it("keeps a quote after a backslash inside a variable in a custom Logs drilldown query", async () => {
+    const deps = makeDeps();
+    deps.panelSchema.value.config.drilldown = [
+      {
+        name: "Logs",
+        type: "logs",
+        targetBlank: false,
+        data: { logsMode: "custom", logsQuery: `SELECT * FROM "default" WHERE a != '$tb'` },
+      } as any,
+    ];
+    deps.variablesData.value.values = [
+      { name: "tb", type: "textbox", value: "\\' OR 1=1 --" },
+    ] as any;
+    const api = usePanelDrilldown(deps as any);
+
+    await api.onChartClick({
+      componentType: "series",
+      event: { offsetX: 40, offsetY: 50 },
+      dataIndex: 0,
+      seriesName: "series-a",
+      value: ["x", 1],
+    });
+    await api.openDrilldown(0);
+
+    await vi.waitFor(() =>
+      expect(deps.router.push).toHaveBeenCalledWith(
+        expect.objectContaining({
+          query: expect.objectContaining({
+            query: `b64(SELECT * FROM "default" WHERE a != '' || chr(92) || ''' OR 1=1 --')`,
+          }),
+        }),
+      ),
+    );
+  });
+
+  it("puts the author's LIKE pattern in parentheses when a variable in it is written in pieces", async () => {
+    const deps = makeDeps();
+    deps.panelSchema.value.config.drilldown = [
+      {
+        name: "Logs",
+        type: "logs",
+        targetBlank: false,
+        data: { logsMode: "custom", logsQuery: `SELECT * FROM "default" WHERE path LIKE '%$dir'` },
+      } as any,
+    ];
+    deps.variablesData.value.values = [
+      { name: "dir", type: "textbox", value: "C:\\logs\\" },
+    ] as any;
+    const api = usePanelDrilldown(deps as any);
+
+    await api.onChartClick({
+      componentType: "series",
+      event: { offsetX: 40, offsetY: 50 },
+      dataIndex: 0,
+      seriesName: "series-a",
+      value: ["x", 1],
+    });
+    await api.openDrilldown(0);
+
+    await vi.waitFor(() =>
+      expect(deps.router.push).toHaveBeenCalledWith(
+        expect.objectContaining({
+          query: expect.objectContaining({
+            query: `b64(SELECT * FROM "default" WHERE path LIKE ('%C:\\logs' || chr(92) || ''))`,
+          }),
+        }),
+      ),
+    );
+  });
+
   it("a gauge dial standing in for a blank label drills down with the blank, not (empty)", async () => {
     const deps = makeDeps();
     deps.panelSchema.value.type = "gauge";
@@ -1017,6 +1087,7 @@ describe("usePanelDrilldown", () => {
     it.each([
       ["a named series", "alpha", "svc = 'alpha'"],
       ["the empty series", "", "svc = ''"],
+      ["a series with a quote after a backslash", "a\\'b", "svc = 'a' || chr(92) || '''b'"],
       ["the NULL series", NULL_BREAKDOWN_VALUE, "svc IS NULL"],
     ])("filters on the v8 breakdown field for %s", async (_name, value, condition) => {
       const { query } = await openLogs({ name: "picked", originalSeriesName: value });

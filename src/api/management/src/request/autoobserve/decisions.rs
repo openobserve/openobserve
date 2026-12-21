@@ -54,7 +54,7 @@ use openobserve_core::{
     },
     authz::{
         list::AuthzLatch,
-        unavailable::{AuthzUnavailable, authz_unavailable_response},
+        unavailable::{AuthzUnavailable, Site, authz_unavailable_response, unavailable},
     },
     background_access::rbac_enforced,
     users,
@@ -83,8 +83,10 @@ use crate::{
 const DISABLED_MESSAGE: &str =
     "AutoObserve decisions are disabled (O2_AUTOOBSERVE_DECISIONS_ENABLED=false)";
 const OWNERS_SHOWN: usize = 10;
+const SITE_DECISION_NOTES: Site = "autoobserve_decision_notes";
 
-/// The ENT `Access` answers are plain bools, so an outage is latched and the route answers 503.
+/// The ENT `Access` answers are plain bools, so an outage is latched and the route answers 503;
+/// only the optional note check hides instead.
 struct LiveAccess<'a> {
     org_id: &'a str,
     user_id: &'a str,
@@ -95,6 +97,14 @@ impl LiveAccess<'_> {
     fn latched(&self, answer: Result<bool, AuthzUnavailable>) -> bool {
         answer.unwrap_or_else(|err| {
             self.latch.record(err);
+            false
+        })
+    }
+
+    /// A note is optional, so an outage hides it and leaves the response a 200.
+    fn noted(&self, answer: Result<bool, AuthzUnavailable>) -> bool {
+        answer.unwrap_or_else(|err| {
+            unavailable(SITE_DECISION_NOTES, err);
             false
         })
     }
@@ -135,11 +145,11 @@ impl Access for LiveAccess<'_> {
 
     async fn reads_notes(&self, family: Family) -> bool {
         match family {
-            Family::AlertFinding => self.latched(may_dismiss(self.org_id, self.user_id).await),
+            Family::AlertFinding => self.noted(may_dismiss(self.org_id, self.user_id).await),
             Family::Suggestion | Family::Issue | Family::Fix => {
                 !rbac_enforced().await
                     || changes_every_mark(|resource, method| async move {
-                        self.latched(
+                        self.noted(
                             try_org_wide_allows(self.org_id, self.user_id, resource, method).await,
                         )
                     })
@@ -482,7 +492,7 @@ pub async fn list_decisions(
 }
 
 pub(crate) fn decision_source(delegated: Option<&DelegatedCaller>, headers: &HeaderMap) -> Source {
-    match ack_source(delegated, headers) {
+    match ack_source(delegated, None, headers) {
         AckSource::Slack => Source::Slack,
         AckSource::Ui => Source::Ui,
         _ => Source::Api,
@@ -1137,6 +1147,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_note_check_outage_hides_the_note_and_leaves_the_response_unlatched() {
+        let latch = AuthzLatch::default();
+        let access = LiveAccess {
+            org_id: "demo-org",
+            user_id: "u@example.com",
+            latch: &latch,
+        };
+        let outage = AuthzUnavailable {
+            reason: openobserve_core::authz::unavailable::UnavailableReason::Timeout,
+        };
+        assert!(!access.noted(Err(outage)));
+        assert!(access.noted(Ok(true)) && !access.noted(Ok(false)));
+        assert_eq!(latch.failure(), None);
+        assert!(!access.unavailable());
+    }
+
     #[tokio::test]
     async fn a_subject_is_titled_by_its_named_dims_never_its_entity_id() {
         let service = EntityRef::new(
@@ -1247,6 +1274,10 @@ mod tests {
                 target: &EntityRef,
             ) -> Permission {
                 self.live.may_apply_fix(user_id, kind, target).await
+            }
+
+            fn unavailable(&self) -> bool {
+                self.live.unavailable()
             }
         }
 

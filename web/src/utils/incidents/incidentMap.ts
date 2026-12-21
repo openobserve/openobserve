@@ -25,6 +25,8 @@ export interface MapIncident {
   status: "open" | "acknowledged" | "resolved";
   severity: IncidentSeverity;
   service?: string;
+  /** Entity ids, or a dependency's graph node id; empty or absent when the incident sits on a service. */
+  anchors?: string[];
   /** Microseconds, like every timestamp the API sends. */
   first_alert_at: number;
   last_alert_at: number;
@@ -58,11 +60,52 @@ export interface IncidentLinkView {
   updated_at: number;
 }
 
-export type NotOnGraphReason = "no_service" | "not_in_graph";
+export type NotOnGraphReason = "no_service" | "not_in_graph" | "not_drawn";
 
 export interface NotOnGraphIncident {
   incident: MapIncident;
   reason: NotOnGraphReason;
+}
+
+export type InfraKind = "host" | "managed_db" | "pod" | "workload" | "k8s_node";
+
+export type InfraState = "failing" | "warning" | "ok" | "unknown";
+
+/** `flow` is undirected: UDP flows have no direction. */
+export type InfraEdgeKind = "runs_on" | "served_by" | "member" | "flow";
+
+export interface InfraNode {
+  id: string;
+  kind: InfraKind;
+  label: string;
+  /** Pods, workloads and Kubernetes nodes carry a cluster; pods and workloads a namespace. */
+  cluster?: string;
+  namespace?: string;
+  /** Workloads: `deployment`, `statefulset`, `daemonset` or `job`. */
+  controller?: string;
+  /** Managed databases: `aws_rds`, and `instance` or `cluster`. */
+  provider?: string;
+  role?: string;
+  region?: string;
+  state?: InfraState;
+  suspect: boolean;
+  /** Machine strings such as `waiting:CrashLoopBackOff` or `host:inactive`. */
+  reasons: string[];
+  /** Workloads: unhealthy or anchored pods the cap left out. */
+  more?: number;
+}
+
+export interface InfraEdge {
+  from: string;
+  to: string;
+  kind: InfraEdgeKind;
+}
+
+export interface InfraOverlay {
+  nodes: InfraNode[];
+  edges: InfraEdge[];
+  /** Incident ids that name each entity, whether or not they sit on it. */
+  named: Record<string, string[]>;
 }
 
 /** The `incidents` block of the topology response. */
@@ -71,6 +114,10 @@ export interface IncidentOverlay {
   more: number;
   links: IncidentLinkView[];
   not_on_graph: NotOnGraphIncident[];
+  /** Present when any infrastructure entity is drawn. */
+  infra?: InfraOverlay;
+  /** Graph nodes the impact walk added on an incident's tab. */
+  walk?: string[];
 }
 
 export type LinkRelation = "caused_by" | "causing" | "related";
@@ -101,6 +148,8 @@ interface GraphNodeRef {
   is_group?: boolean;
   /** On a boundary node: the nodes folded into it. */
   member_ids?: string[];
+  /** Set on an infrastructure entity, which no service name can stand for. */
+  entity?: unknown;
 }
 
 const SEVERITY_RANK: Record<IncidentSeverity, number> = { P1: 1, P2: 2, P3: 3, P4: 4 };
@@ -113,13 +162,17 @@ export const MAP_WINDOW_US = 15 * 60 * 1_000_000;
 export const highestSeverity = (severities: IncidentSeverity[]): IncidentSeverity =>
   severities.reduce((best, s) => (SEVERITY_RANK[s] < SEVERITY_RANK[best] ? s : best), "P4");
 
-/** The graph merges nodes by name, so an incident sits on the node whose name is its service. */
+/** The graph merges nodes by name, so an incident sits on the node whose name is its service, or on its anchors. */
 export function incidentsOnNode(
   overlay: Pick<IncidentOverlay, "incidents">,
   node: GraphNodeRef,
 ): MapIncident[] {
   const names = new Set([node.id, node.label, node.name].filter(Boolean));
-  return overlay.incidents.filter((i) => !!i.service && names.has(i.service));
+  return overlay.incidents.filter((i) =>
+    i.anchors?.length
+      ? i.anchors.includes(node.id)
+      : !!i.service && !node.entity && names.has(i.service),
+  );
 }
 
 /** The links that touch one incident, each seen from that incident's side. */
@@ -218,6 +271,18 @@ export function aroundServices(service: string | undefined, related: readonly Re
   return [...new Set(names.filter((name): name is string => !!name))];
 }
 
+/** What a map centres on for an incident: its first anchor when it has any, else its service. */
+export function focusTarget(
+  overlay: Pick<IncidentOverlay, "incidents"> | null,
+  incident: Pick<MapIncident, "id" | "service">,
+): string | null {
+  const placed = overlay?.incidents.find((i) => i.id === incident.id);
+  return placed ? placedFocus(placed) : (incident.service ?? null);
+}
+
+export const placedFocus = (placed: Pick<MapIncident, "service" | "anchors">): string | null =>
+  placed.anchors?.length ? placed.anchors[0] : (placed.service ?? null);
+
 export const recentMapWindow = (nowUs: number) => ({
   startTime: nowUs - MAP_WINDOW_US,
   endTime: nowUs,
@@ -239,10 +304,43 @@ export function serviceNodeIds(full: { nodes: GraphNodeRef[] }): Map<string, str
   for (const n of full.nodes) {
     if (n.is_group) continue;
     const name = String(n.label || n.name || n.id);
-    if (!nodeForService.has(name)) nodeForService.set(name, n.id);
+    // A host named like a service must not take that service's incidents.
+    if (!n.entity && !nodeForService.has(name)) nodeForService.set(name, n.id);
     if (!nodeForService.has(n.id)) nodeForService.set(n.id, n.id);
   }
   return nodeForService;
+}
+
+/** The node a focus names: by id, else by label among non-entities, so a host never takes a service's name. */
+export function findFocusNode<N extends GraphNodeRef>(
+  nodes: readonly N[],
+  focus: string,
+): N | undefined {
+  return nodes.find((n) => n.id === focus) ?? nodes.find((n) => !n.entity && n.label === focus);
+}
+
+/** Nodes of anchored incidents and the impact walk: the adaptive collapse must leave them drawn. */
+export function incidentProtectedIds(
+  overlay: Pick<IncidentOverlay, "incidents" | "walk">,
+  full: { nodes: GraphNodeRef[] },
+): Set<string> {
+  const nodeFor = serviceNodeIds(full);
+  const anchored = overlay.incidents.filter((i) => i.anchors?.length);
+  return new Set([
+    ...anchored.flatMap((i) => incidentNodeIds(i, nodeFor)),
+    ...(overlay.walk ?? []).flatMap((id) => (nodeFor.has(id) ? [nodeFor.get(id)!] : [])),
+  ]);
+}
+
+/** The nodes an incident sits on: its anchors when it has any, else its service's node. */
+export function incidentNodeIds(
+  incident: Pick<MapIncident, "service" | "anchors">,
+  nodeFor: ReadonlyMap<string, string>,
+): string[] {
+  const names = incident.anchors?.length ? incident.anchors : [incident.service];
+  return [
+    ...new Set(names.flatMap((name) => (name && nodeFor.has(name) ? [nodeFor.get(name)!] : []))),
+  ];
 }
 
 // Badges and arrows for the nodes left after filtering and collapsing: each boundary takes those
@@ -266,8 +364,9 @@ export function overlayView(
   const incidentNodes = new Map<string, string[]>();
   const severities = new Map<string, IncidentSeverity[]>();
   for (const incident of overlay.incidents) {
-    const nodeId = incident.service ? nodeForService.get(incident.service) : undefined;
-    const visible = nodeId ? visibleFor(nodeId) : [];
+    const visible = [
+      ...new Set(incidentNodeIds(incident, nodeForService).flatMap((id) => visibleFor(id))),
+    ];
     if (!visible.length) continue;
     incidentNodes.set(incident.id, visible);
     for (const id of visible)

@@ -146,25 +146,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
             </template>
           </OTable>
-          <section
-            class="border-border-default flex flex-col gap-2 border-t pt-3"
-            data-test="telemetry-advisor-values-condition"
-          >
-            <OText variant="label" as="h3">{{ t("telemetryAdvisor.rule.writeCondition") }}</OText>
-            <OText variant="meta" as="p">{{ t("telemetryAdvisor.rule.writeConditionHelp") }}</OText>
-            <AdvisorConditionEditor v-model="terms" :fields="valueFields.map((f) => f.field)" />
-            <div>
-              <OButton
-                variant="outline"
-                size="sm"
-                :disabled="!terms.every(isComplete)"
-                data-test="telemetry-advisor-values-condition-drop"
-                @click="dropCondition"
-              >
-                {{ t("telemetryAdvisor.actions.drop") }}
-              </OButton>
-            </div>
-          </section>
         </div>
       </div>
     </template>
@@ -194,8 +175,7 @@ import {
 } from "@/composables/telemetryAdvisor/useAdvisorLiveSearch";
 import AdvisorAboutButton from "./AdvisorAboutButton.vue";
 import AdvisorNotAnalysed from "./AdvisorNotAnalysed.vue";
-import AdvisorConditionEditor from "./AdvisorConditionEditor.vue";
-import { isComplete, openDrop, toCondition, valueTarget, type EditableTerm } from "./advisorRule";
+import { openDrop, valueTarget } from "./advisorRule";
 import { formatShare, groupTotal } from "./advisorFormat";
 import { logsLocation, valueWhere } from "./advisorRoute";
 
@@ -264,15 +244,6 @@ const valueColumns = computed<OTableColumnDef<LiveGroup>[]>(() => [
   },
   { id: "actions", header: raw(""), isAction: true, meta: { actionCount: 2 } },
 ]);
-
-const terms = ref<EditableTerm[]>([{ column: "", operator: "=", value: "" }]);
-const dropCondition = () =>
-  openDrop({
-    kind: "rows",
-    stream_type: "logs",
-    stream_name: props.stream,
-    condition: toCondition(terms.value),
-  });
 
 const openLogs = (value: string | null) =>
   router.push(logsLocation(orgId.value, props.stream, valueWhere(selected.value, value)));

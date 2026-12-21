@@ -64,7 +64,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div class="flex min-w-0 items-center gap-1.5 text-xs">
           <OIcon name="person" size="sm" />
           <OTruncatedText>{{
-            sessionDetails.user_email || t("common.unknownUser")
+            sessionDetails.user_label || t("common.unknownUser")
           }}</OTruncatedText>
         </div>
         <div class="flex min-w-0 items-center gap-1.5 text-xs">
@@ -73,7 +73,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
         <div class="flex min-w-0 items-center gap-1.5 text-xs">
           <OIcon name="settings" size="sm" />
-          <OTruncatedText>{{ sessionDetails.browser }}, {{ sessionDetails.os }}</OTruncatedText>
+          <OTruncatedText data-test="session-viewer-browser-os">{{ browserOs }}</OTruncatedText>
         </div>
         <div
           v-if="frustrationCount > 0"
@@ -98,6 +98,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </template>
     <template v-if="!sessionNotFound" #actions>
+      <SessionCrossLinks
+        field-name="session_id"
+        :field-value="sessionId"
+        :range="sessionLinkRange"
+      />
       <OButton
         variant="outline"
         size="sm"
@@ -308,7 +313,9 @@ import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import searchService from "@/services/search";
 import useQuery from "@/composables/useQuery";
-import useSessionsReplay from "@/composables/useSessionReplay";
+import useSessionsReplay, {
+  createEmptySessionReplaySelection,
+} from "@/composables/useSessionReplay";
 import usePerformance from "@/composables/rum/usePerformance";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
@@ -320,9 +327,11 @@ import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import useStreams from "@/composables/useStreams";
+import { browserOsLabel } from "@/utils/rum/browserOs";
 import { sessionEventsProbeSql, type StepKind } from "@/utils/rum/productAnalyticsQueries";
 import { MAX_KEY_LENGTH } from "@/utils/rum/productAnalyticsModel";
 import ShareButton from "@/components/common/ShareButton.vue";
+import SessionCrossLinks from "@/components/rum/SessionCrossLinks.vue";
 import useRum from "@/composables/rum/useRum";
 import useSessionHeatmap from "@/composables/rum/useSessionHeatmap";
 import analytics from "@/services/product_analytics";
@@ -335,6 +344,11 @@ import {
   getUUID,
 } from "@/utils/zincutils";
 import { sqlEquals, sqlIn } from "@/utils/query/sqlFilterBuilder";
+import {
+  firstRumEventIdentity,
+  resolveRumSessionUserLabel,
+  type RumSessionUserIdentity,
+} from "@/utils/rum/sessionUserIdentity";
 import { collapseViewDocuments } from "@/utils/rum/viewDocuments";
 import { RUM_CORRELATION_TRACES_STREAM, normalizeTraceId, rumField } from "@/utils/rum/fields";
 import useCorrelatedTracesStream, {
@@ -643,17 +657,41 @@ const forwardToEventTime = computed(() => {
   return relativeTime;
 });
 
-const sessionDetails = ref({
+const sessionMetadata = ref({
   date: "",
   duration: "",
   browser: "",
   os: "",
   ip: "",
-  user_email: "",
   city: "",
   country: "",
   id: "",
 });
+const eventIdentity = shallowRef<RumSessionUserIdentity>({});
+const organizationIdentifier = computed(() => store.state.selectedOrganization.identifier);
+const selectedSessionInScope = () => {
+  const selected = sessionState.data.selectedSession;
+  if (
+    selected?.session_id === sessionId.value &&
+    selected.identity_org === organizationIdentifier.value
+  ) {
+    return selected;
+  }
+  return undefined;
+};
+const sessionDetails = computed(() => {
+  const identity = sessionMetadata.value.id ? selectedSessionInScope() : undefined;
+  return {
+    ...sessionMetadata.value,
+    user_label: identity
+      ? (resolveRumSessionUserLabel(identity) ?? resolveRumSessionUserLabel(eventIdentity.value))
+      : null,
+  };
+});
+
+const browserOs = computed(() =>
+  browserOsLabel(sessionDetails.value.browser, sessionDetails.value.os, t("common.unknown")),
+);
 
 // The metadata bounds come first; the manifest's first start and last end stand in when they are missing.
 const sessionStartMs = computed(
@@ -843,20 +881,36 @@ async function ensureReplaySchema(): Promise<StreamLookup> {
   return readStreamSchema("_sessionreplay");
 }
 
-async function rumColumns(): Promise<Record<string, boolean>> {
-  if (!performanceState.data.streams?._rumdata?.schema) await readStreamSchema("_rumdata");
-  const fields = performanceState.data.streams?._rumdata?.schema ?? {};
-  return Object.fromEntries(Object.keys(fields).map((f) => [f, true]));
+let viewerColumns: Promise<Record<string, boolean>> | undefined;
+
+function rumColumns(): Promise<Record<string, boolean>> {
+  viewerColumns ??= getStream("_rumdata", "logs", true)
+    .then((stream) =>
+      Object.fromEntries((stream?.schema ?? []).map(({ name }: { name: string }) => [name, true])),
+    )
+    .catch(() => {
+      viewerColumns = undefined;
+      return {};
+    });
+  return viewerColumns;
 }
 
+const readUserIdentity = (hit: RumSessionUserIdentity) => ({
+  user_name: hit.user_name ?? null,
+  user_email: hit.user_email ?? null,
+  user_id: hit.user_id ?? null,
+});
+
 async function loadEventsOnlySession(): Promise<"found" | "missing" | "failed"> {
+  const org = organizationIdentifier.value;
   const schema = await rumColumns();
+  if (cancelled || organizationIdentifier.value !== org) return "missing";
   const range = routeRangeUs();
   isLoading.value.push(true);
   try {
     const res = await searchService.search(
       {
-        org_identifier: store.state.selectedOrganization.identifier,
+        org_identifier: org,
         query: {
           query: {
             sql: sessionEventsProbeSql(String(getSessionId.value), schema),
@@ -870,19 +924,25 @@ async function loadEventsOnlySession(): Promise<"found" | "missing" | "failed"> 
       },
       "RUM",
     );
+    if (cancelled || organizationIdentifier.value !== org) return "missing";
     const hit = res?.data?.hits?.[0];
     if (!hit || hit.start_time === null || hit.start_time === undefined) return "missing";
-    const stored = sessionState.data.selectedSession;
-    const existingSpent =
-      stored?.session_id === String(getSessionId.value) ? Number(stored?.time_spent) : 0;
+    const stored = selectedSessionInScope();
+    const existingSpent = Number(stored?.time_spent) || 0;
     sessionState.data.selectedSession = {
-      ...sessionState.data.selectedSession,
-      session_id: String(getSessionId.value),
+      ...(stored ?? createEmptySessionReplaySelection()),
+      session_id: sessionId.value,
+      identity_org: org,
       start_time: Number(hit.start_time),
       end_time: Number(hit.end_time),
       time_spent: existingSpent > 0 ? existingSpent : Number(hit.end_time) - Number(hit.start_time),
-      user_email: hit.user_email,
+      ...(stored && resolveRumSessionUserLabel(stored) ? {} : readUserIdentity(hit)),
       source: hit.source,
+      browser: hit.browser,
+      os: hit.os,
+      ip: hit.ip,
+      city: hit.city,
+      country: hit.country,
       replay_start: null,
     };
     getSessionDetails();
@@ -903,12 +963,16 @@ const failSessionLoad = () => {
 };
 
 async function openSession(): Promise<void> {
+  const org = organizationIdentifier.value;
+  const isCurrent = () => !cancelled && organizationIdentifier.value === org;
   const replay = await ensureReplaySchema();
+  if (!isCurrent()) return;
   if (replay === "failed") return failSessionLoad();
   if (replay === "present") await getSession();
-  if (sessionLoadFailed.value) return;
+  if (!isCurrent() || sessionLoadFailed.value) return;
   if (replay === "missing" || sessionNotFound.value) {
     const found = await loadEventsOnlySession();
+    if (!isCurrent()) return;
     if (found === "failed") return failSessionLoad();
     segmentsLoading.value = false;
     if (found === "missing") {
@@ -922,7 +986,7 @@ async function openSession(): Promise<void> {
     return;
   }
   // The events' window, so the Traces tab lists the calls the breadcrumbs show.
-  rumWindowUs.value = serverWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US);
+  rumWindowUs.value = eventsWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US);
   openEventSeek();
   getSessionSegments();
   getSessionEvents();
@@ -934,13 +998,12 @@ onBeforeMount(async () => {
 });
 
 const getSessionDetails = () => {
-  sessionDetails.value = {
+  sessionMetadata.value = {
     date: getFormattedDate(sessionState.data.selectedSession?.start_time),
     duration: formatSessionDuration(Number(sessionState.data.selectedSession?.time_spent)),
     browser: sessionState.data.selectedSession?.browser,
     os: sessionState.data.selectedSession?.os,
     ip: sessionState.data.selectedSession?.ip,
-    user_email: sessionState.data.selectedSession?.user_email || t("common.unknownUser"),
     city: sessionState.data.selectedSession?.city || t("common.unknown"),
     country: sessionState.data.selectedSession?.country || t("common.unknown"),
     id: sessionState.data.selectedSession?.session_id,
@@ -961,6 +1024,28 @@ const serverWindowUs = (headUs: number, tailUs: number) => {
   const minTs = Number(sessionState.data.selectedSession?.min_ts);
   if (minTs > 0 && upperTs > 0) return { start: minTs - headUs, end: upperTs + tailUs };
   return routeRangeUs();
+};
+
+// A replay that reached the server late leaves its events before the arrival bounds; the reach is capped so a wrong device clock cannot widen the scan.
+const EVENTS_REACH_US = DEFAULT_LOOKUP_US;
+const eventsWindowUs = (headUs: number, tailUs: number) => {
+  const arrival = serverWindowUs(headUs, tailUs);
+  const session = sessionState.data.selectedSession;
+  const startUs = Number(session?.start_time) * 1000;
+  const endUs = Number(session?.end_time) * 1000;
+  if (!(startUs > 0 && endUs > 0) || !(Number(session?.min_ts) > 0 && upperTs > 0)) return arrival;
+  return {
+    start: Math.max(arrival.start - EVENTS_REACH_US, Math.min(arrival.start, startUs - headUs)),
+    end: Math.min(arrival.end + EVENTS_REACH_US, Math.max(arrival.end, endUs + tailUs)),
+  };
+};
+
+// Never ends before the latest event or log the player has loaded (0 until one is) plus the tail.
+const sessionLinkRange = () => {
+  const { start, end } = isLive.value
+    ? liveWindowUs(0, EVENTS_TAIL_US, eventsWindowUs)
+    : eventsWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US);
+  return { start, end: Math.max(end, lastEventsTs + EVENTS_TAIL_US, lastLogsTs + EVENTS_TAIL_US) };
 };
 
 const retryOptions = () => ({
@@ -986,6 +1071,7 @@ const searchWithRetry = (req: any, options: RetryOptions = { isCancelled: () => 
 
 const getSession = async () => {
   let geoFields = "";
+  const org = organizationIdentifier.value;
 
   if (performanceState.data.streams["_sessionreplay"]["schema"]["geo_info_city"]) {
     geoFields += "min(geo_info_city) as city,";
@@ -1022,6 +1108,7 @@ const getSession = async () => {
   isLoading.value.push(true);
   try {
     const res: any = await searchWithRetry(req, retryOptions());
+    if (cancelled || organizationIdentifier.value !== org) return;
     sessionLoadFailed.value = false;
     if (res.data.hits.length === 0) {
       sessionNotFound.value = true;
@@ -1031,9 +1118,11 @@ const getSession = async () => {
     }
 
     const hit = res.data.hits[0];
+    const stored = selectedSessionInScope();
     sessionState.data.selectedSession = {
-      ...sessionState.data.selectedSession,
+      ...(stored ?? createEmptySessionReplaySelection()),
       ...hit,
+      identity_org: org,
       type: hit.source,
       time_spent: hit.end_time - hit.start_time,
       timestamp: hit.zo_sql_timestamp,
@@ -1369,7 +1458,7 @@ const extendSessionEnd = (endMs: number) => {
   if (!session || !(endMs > (Number(session.end_time) || 0))) return;
   session.end_time = endMs;
   session.time_spent = endMs - Number(session.start_time);
-  sessionDetails.value.duration = formatSessionDuration(Number(session.time_spent));
+  sessionMetadata.value.duration = formatSessionDuration(Number(session.time_spent));
 };
 
 // A body is kept only if its id is in the manifest and not stored yet, so ties and duplicate rows are dropped.
@@ -1663,9 +1752,13 @@ const runLivePoll = async () => {
 };
 
 // Polls look a minute behind the bound so a row that arrived late is still found; the dedup drops what was already seen.
-const liveWindowUs = (cursorUs: number, headUs: number): QueryWindow => {
+const liveWindowUs = (
+  cursorUs: number,
+  headUs: number,
+  openingWindow = serverWindowUs,
+): QueryWindow => {
   const nowUs = Date.now() * 1000;
-  const from = cursorUs > 0 ? cursorUs - LIVE_OVERLAP_US : serverWindowUs(headUs, 0).start;
+  const from = cursorUs > 0 ? cursorUs - LIVE_OVERLAP_US : openingWindow(headUs, 0).start;
   return { start: from, end: Math.max(nowUs, upperTs) + LIVE_OVERLAP_US };
 };
 
@@ -1689,11 +1782,16 @@ const pollManifest = async () => {
 };
 
 const pollEvents = async () => {
-  const hits = await fetchEventPages(rumEventsSql(), liveWindowUs(lastEventsTs, EVENTS_TAIL_US));
+  const hits = await fetchEventPages(
+    rumEventsSql(),
+    liveWindowUs(lastEventsTs, EVENTS_TAIL_US, eventsWindowUs),
+  );
   if (cancelled) return;
-  const failed = await fetchFailedRequests(liveWindowUs(lastEventsTs, EVENTS_TAIL_US));
+  const failed = await fetchFailedRequests(
+    liveWindowUs(lastEventsTs, EVENTS_TAIL_US, eventsWindowUs),
+  );
   if (cancelled) return;
-  const logs = await fetchErrorLogPages(liveWindowUs(lastLogsTs, EVENTS_TAIL_US));
+  const logs = await fetchErrorLogPages(liveWindowUs(lastLogsTs, EVENTS_TAIL_US, eventsWindowUs));
   if (cancelled) return;
   const changed = addRumEvents([...hits, ...failed]);
   if (addErrorLogs(logs) || changed) publishEvents();
@@ -2099,6 +2197,10 @@ const isNewerRumEvent = (key: string, hit: any, field: string) => {
 
 // A re-sent view merges into the stored one (latest document, earliest date), because a view is updated under the same view_id; other rows are kept once.
 const addRumEvents = (hits: any[]) => {
+  const selected = selectedSessionInScope();
+  if (!cancelled && selected && !resolveRumSessionUserLabel(selected)) {
+    eventIdentity.value = firstRumEventIdentity(hits, eventIdentity.value);
+  }
   const start = Number(sessionState.data.selectedSession?.start_time);
   const field = timestampField();
   let changed = false;
@@ -2150,16 +2252,10 @@ const getSessionEvents = () => {
   isLoading.value.push(true);
   eventsLoading.value = true;
   Promise.all([
-    fetchEventPages(rumEventsSql(), serverWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US)),
-    fetchFailedRequests(serverWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US)),
+    fetchEventPages(rumEventsSql(), eventsWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US)),
+    fetchFailedRequests(eventsWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US)),
   ])
     .then(([hits, failed]: [any[], any[]]) => {
-      // Test the SOURCE field, not the rendered value: user_email is filled with
-      // t("common.unknownUser") when absent, so comparing it to the English
-      // literal stopped this backfill firing in every non-English locale.
-      if (!sessionState.data.selectedSession?.user_email)
-        sessionDetails.value.user_email = hits[0]?.usr_email;
-
       addRumEvents([...hits, ...failed]);
       publishEvents();
       void refreshServerStatuses();
@@ -2176,7 +2272,7 @@ const getSessionEvents = () => {
 
 const getSessionErrorLogs = () => {
   isLoading.value.push(true);
-  fetchErrorLogPages(serverWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US))
+  fetchErrorLogPages(eventsWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US))
     .then((hits: any[]) => {
       addErrorLogs(hits);
       publishEvents();

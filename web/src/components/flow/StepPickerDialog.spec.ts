@@ -13,8 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// StepPickerDialog is the SHARED searchable "add next step" picker (Pipelines +
-// Workflows). It is fully prop-driven: `items` in, `pick`/`close` out.
+// StepPickerDialog is the pipeline's searchable "add next step" picker. It is
+// fully prop-driven: `items` in, `pick`/`close` out.
 
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { mount } from "@vue/test-utils";
@@ -98,8 +98,8 @@ describe("StepPickerDialog", () => {
     });
 
     it("data-test on the dialog honours a custom testPrefix", () => {
-      wrapper = mountPicker({ testPrefix: "workflow-step" });
-      expect(wrapper.find('[data-test="workflow-step-dialog"]').exists()).toBe(true);
+      wrapper = mountPicker({ testPrefix: "pipeline-step" });
+      expect(wrapper.find('[data-test="pipeline-step-dialog"]').exists()).toBe(true);
     });
   });
 
@@ -116,10 +116,10 @@ describe("StepPickerDialog", () => {
     });
 
     it("stamps `${testPrefix}-${item.key}` on each card", () => {
-      wrapper = mountPicker({ testPrefix: "workflow-step" });
-      expect(wrapper.find('[data-test="workflow-step-condition"]').exists()).toBe(true);
-      expect(wrapper.find('[data-test="workflow-step-function"]').exists()).toBe(true);
-      expect(wrapper.find('[data-test="workflow-step-destination"]').exists()).toBe(true);
+      wrapper = mountPicker({ testPrefix: "pipeline-step" });
+      expect(wrapper.find('[data-test="pipeline-step-condition"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="pipeline-step-function"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="pipeline-step-destination"]').exists()).toBe(true);
     });
 
     it("renders the title and description of each item", () => {
@@ -307,30 +307,5 @@ describe("StepPickerDialog", () => {
       expect(cards(wrapper)).toHaveLength(0);
       expect(wrapper.text()).toContain("No matches");
     });
-  });
-});
-
-describe("StepPickerDialog footnote", () => {
-  it("renders the footnote under the cards when set", () => {
-    const w = mount(StepPickerDialog, {
-      props: {
-        items,
-        testPrefix: "workflow-step",
-        footnote: "Any workflow…",
-        footnoteIcon: "webhook",
-        footnoteTestId: "workflow-step-picker-http-cue",
-      },
-      global: globalConfig,
-    });
-    expect(w.find('[data-test="workflow-step-picker-http-cue"]').text()).toContain("Any workflow…");
-  });
-
-  it("renders nothing extra without one (the pipeline editor is unchanged)", () => {
-    const w = mount(StepPickerDialog, {
-      props: { items, testPrefix: "workflow-step" },
-      global: globalConfig,
-    });
-    expect(w.find('[data-test="workflow-step-picker-http-cue"]').exists()).toBe(false);
-    expect(w.find('[data-test$="-footnote"]').exists()).toBe(false);
   });
 });

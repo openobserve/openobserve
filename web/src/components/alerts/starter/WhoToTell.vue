@@ -60,8 +60,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             wrap
             tooltip=""
             :destinations="modelValue"
-            :workflows="[]"
-            :supports-workflows="false"
             :destination-options="destinationNames"
             :destination-details="destinationDetails"
             :placeholder="t('alerts.summary.noDestination')"

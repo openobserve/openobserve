@@ -23,7 +23,15 @@ use std::{
 
 use anyhow::{Result, anyhow};
 use common::infra::config::MAXMIND_DB_CLIENT;
-use config::utils::json;
+use config::{
+    cluster::LOCAL_NODE,
+    meta::secret_refs::{Zeroizing, has_ref_marker},
+    utils::{
+        json,
+        ssrf_guard::{RedirectMode, build_secret_bearing_client},
+    },
+};
+use ingestion_common::{IngestUser, SystemJobType};
 use o2_enterprise::enterprise::common::{
     auditor::{self, AuditMessage, Pending},
     config::get_config as get_o2_config,
@@ -33,6 +41,8 @@ use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use tokio::task::JoinSet;
 
 const AUDIT_REPORTING_TIMEOUT: Duration = Duration::from_secs(30);
+const CREDS_ENV: &str = "O2_AUDIT_REPORTING_CREDS";
+const SECRET_FETCH_PATH: &str = "secret.fetch";
 
 static REMOTE_POSTS: LazyLock<Mutex<JoinSet<()>>> = LazyLock::new(|| Mutex::new(JoinSet::new()));
 
@@ -106,13 +116,16 @@ where
     }
 
     // Never return Err below: each failed destination requeues only for itself.
-    let body = request.data.as_ref().map(|data| data.data.clone());
+    let body = request
+        .data
+        .as_ref()
+        .and_then(|data| without_creds_fetches(&data.data));
     if pending != Pending::Local
-        && let Some(body) = body.as_deref()
+        && let Some(body) = body
         && !settings.url.is_empty()
         && !settings.creds.is_empty()
     {
-        spawn_remote_post(settings.clone(), body.to_vec());
+        spawn_remote_post(settings.clone(), body);
     }
 
     // This cluster's readers need its change rows, wherever the request rows go.
@@ -157,18 +170,23 @@ fn lock_remote_posts() -> std::sync::MutexGuard<'static, JoinSet<()>> {
 }
 
 async fn post_remote(settings: &ReportingSettings, body: Vec<u8>) -> Result<()> {
-    let url = url::Url::parse(&settings.url).unwrap();
-    let creds = if settings.creds.starts_with("Basic") {
-        settings.creds.to_string()
+    let url = url::Url::parse(&settings.url)?;
+    let value = crate::platform_secrets::resolve(CREDS_ENV, &settings.creds, &url).await?;
+    let creds = if value.starts_with("Basic") {
+        value
     } else {
-        format!("Basic {}", settings.creds)
+        Zeroizing::new(format!("Basic {}", value.as_str()))
     };
-    let resp = reqwest::Client::builder()
-        .timeout(settings.timeout)
-        .build()?
+    let builder = reqwest::Client::builder().timeout(settings.timeout);
+    let client = if has_ref_marker(&settings.creds) {
+        build_secret_bearing_client(builder.referer(false), RedirectMode::Deny)?
+    } else {
+        builder.build()?
+    };
+    let resp = client
         .post(url)
         .header(CONTENT_TYPE, "application/json")
-        .header(AUTHORIZATION, creds)
+        .header(AUTHORIZATION, creds.as_str())
         .body(body)
         .send()
         .await?;
@@ -180,7 +198,19 @@ async fn post_remote(settings: &ReportingSettings, body: Vec<u8>) -> Result<()> 
                 .unwrap_or_else(|_| resp_status.to_string())
         ));
     }
+    // The other rows landed, so a retry would duplicate them: warn and keep the batch delivered.
+    let rejected = rejected_rows(&resp.text().await.unwrap_or_default());
+    if rejected > 0 {
+        log::warn!("[AUDIT-REPORTING] remote ingest rejected some audit rows: {rejected}");
+    }
     Ok(())
+}
+
+/// The rows a 2xx remote reply says it rejected; a body that is not an ingest reply counts none.
+fn rejected_rows(body: &str) -> usize {
+    json::from_str::<ingestion_common::IngestionResponse>(body)
+        .map(|resp| super::ingestion::failed_rows(&resp))
+        .unwrap_or(0)
 }
 
 /// A 200 or 207 delivered the batch; any other reply lost it, and so did an `Err`.
@@ -205,13 +235,42 @@ fn succeeded(result: Result<IngestionResponse>) -> Result<IngestionResponse> {
     }
 }
 
-/// The batch cut to its change rows, or `None` when it holds none; the client that made a change
-/// stays with the remote, while body and query stay local for AutoObserve's change causes.
+/// The rows the remote gets: all but the fetches of its own creds, `None` when no other is left.
+/// Each POST resolves the creds and audits that fetch, so posting the fetch would post forever.
+fn without_creds_fetches(body: &[u8]) -> Option<Vec<u8>> {
+    let Ok(rows) = json::from_slice::<Vec<json::Value>>(body) else {
+        return Some(body.to_vec());
+    };
+    let total = rows.len();
+    let kept: Vec<json::Value> = rows
+        .into_iter()
+        .filter(|row| !is_creds_fetch(row))
+        .collect();
+    match kept.len() {
+        0 => None,
+        n if n == total => Some(body.to_vec()),
+        _ => json::to_vec(&kept).ok(),
+    }
+}
+
+fn is_creds_fetch(row: &json::Value) -> bool {
+    row.get("http_path").and_then(json::Value::as_str) == Some(SECRET_FETCH_PATH)
+        && row
+            .get("http_body")
+            .and_then(json::Value::as_str)
+            .and_then(|body| json::from_str::<json::Value>(body).ok())
+            .is_some_and(|body| body.get("slot").and_then(json::Value::as_str) == Some(CREDS_ENV))
+}
+
+/// The batch cut to its change rows and creds fetches, or `None` when it holds none; the client
+/// that made a change stays with the remote, while body and query stay local for AutoObserve.
 fn change_rows_only(mut request: IngestionRequest) -> Option<IngestionRequest> {
     let rows: Vec<json::Value> = json::from_slice(&request.data.as_ref()?.data).ok()?;
     let changes: Vec<json::Value> = rows
         .into_iter()
-        .filter(|row| row.get("action").is_some_and(|action| !action.is_null()))
+        .filter(|row| {
+            row.get("action").is_some_and(|action| !action.is_null()) || is_creds_fetch(row)
+        })
         .map(without_client)
         .collect();
     if changes.is_empty() {
@@ -259,9 +318,43 @@ fn stamp_geo_info(rows: &mut [json::Value], mut lookup: impl FnMut(IpAddr) -> Op
 }
 
 async fn ingest_locally(request: IngestionRequest) -> Result<IngestionResponse> {
+    // An ingester writes its own rows: once shutdown sets the node offline, gRPC finds no ingester.
+    if LOCAL_NODE.is_ingester() {
+        let rows = bytes::Bytes::from(request.data.unwrap_or_default().data);
+        let written = crate::logs::ingest::ingest(
+            0,
+            &request.org_id,
+            &request.stream_name,
+            ingestion_common::IngestionRequest::Usage(rows),
+            IngestUser::SystemJob(SystemJobType::SelfReporting),
+            None,
+            false,
+        )
+        .await;
+        return direct_write_reply(written.map_err(|error| anyhow!(error.to_string()))?);
+    }
     crate::ingestion::ingestion_service::ingest(request)
         .await
         .map_err(|error| anyhow!(error.to_string()))
+}
+
+/// A direct write as the gRPC reply `succeeded` reads: 207 when rows were dropped, and `Err` when
+/// storage failed, which the write itself answers with a 200.
+fn direct_write_reply(resp: ingestion_common::IngestionResponse) -> Result<IngestionResponse> {
+    if resp.code != 200 || resp.write_failed {
+        let reason = resp.error;
+        return Err(anyhow!(
+            reason.unwrap_or_else(|| "write to storage failed".to_string())
+        ));
+    }
+    let (status_code, message) = match super::ingestion::dropped(&resp) {
+        Some(dropped) => (207, dropped),
+        None => (200, "OK".to_string()),
+    };
+    Ok(IngestionResponse {
+        status_code,
+        message,
+    })
 }
 
 #[cfg(test)]
@@ -397,6 +490,7 @@ mod tests {
                 trace_id: None,
             },
             delegated: None,
+            mobile: None,
             fleet_id: None,
             target: None,
             v2: Default::default(),
@@ -553,6 +647,69 @@ mod tests {
         assert!(hits[0].headers.contains("authorization: basic abc"));
     }
 
+    fn creds_fetch(i: i64) -> AuditMessage {
+        let mut fetch = row(i);
+        fetch.user_email = "system".to_string();
+        fetch.response_meta.http_path = SECRET_FETCH_PATH.to_string();
+        fetch.response_meta.http_body =
+            json::json!({"consumer": "platform", "slot": CREDS_ENV, "outcome": "ok"}).to_string();
+        fetch
+    }
+
+    #[tokio::test]
+    async fn a_creds_fetch_is_written_locally_and_never_posted_so_publishing_goes_idle() {
+        let _guard = BUFFER_LOCK.lock().await;
+        drain_buffer().await;
+        let stub = Stub::start(200).await;
+        for mode in ["remote", "both"] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let resp = publish_with(
+                &settings(mode, &stub.url, "abc"),
+                request(&[creds_fetch(1)]),
+                Pending::All,
+                local_writer(&calls, true),
+            )
+            .await
+            .unwrap();
+            wait_for_remote_posts().await;
+            assert_eq!(resp.status_code, 200, "{mode}");
+            assert_eq!(calls.load(Ordering::SeqCst), 1, "{mode}: kept locally");
+        }
+        assert_eq!(stub.hit_count(), 0, "a fetch alone never triggers a POST");
+
+        let mut other_fetch = creds_fetch(2);
+        other_fetch.response_meta.http_body = json::json!({"slot": "headers.X"}).to_string();
+        let batch = [row(1), creds_fetch(3), other_fetch.clone()];
+        let calls = Arc::new(AtomicUsize::new(0));
+        publish_with(
+            &settings("remote", &stub.url, "abc"),
+            request(&batch),
+            Pending::All,
+            local_writer(&calls, true),
+        )
+        .await
+        .unwrap();
+        wait_for_remote_posts().await;
+        let posted: Vec<AuditMessage> =
+            json::from_slice(&stub.hits.lock().unwrap()[0].body).unwrap();
+        assert_eq!(posted, [row(1), other_fetch]);
+        assert!(drain_buffer().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_creds_ref_is_never_sent_as_text() {
+        let stub = Stub::start(200).await;
+        let sent = post_remote(
+            &settings("remote", &stub.url, "{{secrets.AUDIT}}"),
+            b"[]".to_vec(),
+        )
+        .await;
+        assert!(sent.is_err());
+        assert!(!format!("{sent:?}").contains("{{"), "{sent:?}");
+        let hits = stub.hits.lock().unwrap();
+        assert!(hits.iter().all(|h| !h.headers.contains("secrets")));
+    }
+
     #[tokio::test]
     async fn creds_that_already_carry_basic_are_not_prefixed_again() {
         let _guard = BUFFER_LOCK.lock().await;
@@ -572,6 +729,54 @@ mod tests {
         let hits = stub.hits.lock().unwrap();
         assert!(hits[0].headers.contains("authorization: basic xyz"));
         assert!(!hits[0].headers.contains("basic basic"));
+    }
+
+    #[tokio::test]
+    async fn a_remote_reply_counts_its_rejected_rows_and_a_bad_url_is_an_error() {
+        let reply = |failed: &[u32]| {
+            let status = failed.iter().map(|failed| {
+                let mut stream = ingestion_common::StreamStatus::new("audit");
+                stream.status.failed = *failed;
+                stream
+            });
+            json::to_string(&ingestion_common::IngestionResponse::new(
+                200,
+                status.collect(),
+            ))
+            .unwrap()
+        };
+        for (name, body, want) in [
+            ("all rows landed", reply(&[0]), 0),
+            ("some rows rejected", reply(&[2, 3]), 5),
+            ("not an ingest reply", "ok".to_string(), 0),
+            ("empty body", String::new(), 0),
+        ] {
+            assert_eq!(rejected_rows(&body), want, "{name}");
+        }
+
+        let posted = post_remote(&settings("remote", "not a url", "abc"), Vec::new()).await;
+        assert!(posted.is_err());
+    }
+
+    #[test]
+    fn a_direct_write_is_delivered_only_when_storage_took_the_rows() {
+        let written = |failed: u32, write_failed: bool| {
+            let mut stream = ingestion_common::StreamStatus::new("audit");
+            stream.status.failed = failed;
+            let mut resp = ingestion_common::IngestionResponse::new(200, vec![stream]);
+            resp.write_failed = write_failed;
+            direct_write_reply(resp).map(|reply| reply.status_code)
+        };
+        assert_eq!(written(0, false).ok(), Some(200));
+        assert_eq!(
+            written(2, false).ok(),
+            Some(207),
+            "dropped rows are not resent"
+        );
+        assert!(
+            written(0, true).is_err(),
+            "a failed storage write is retried"
+        );
     }
 
     #[tokio::test]
@@ -844,14 +1049,14 @@ mod tests {
             );
         }
         assert_eq!(stub.hit_count(), 3, "the remote gets every row");
-        let posted = stub.hits.lock().unwrap();
         assert!(
-            posted
+            stub.hits
+                .lock()
+                .unwrap()
                 .iter()
                 .all(|hit| String::from_utf8_lossy(&hit.body).contains("folder=f1")),
             "the remote gets the request whole"
         );
-        drop(posted);
         let local = settings("local", "", "");
         let refused = publish_with(&local, request(&batch), Pending::All, |_| reply(500)).await;
         assert!(refused.is_err(), "a 500 reply is a failed publish");

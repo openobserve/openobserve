@@ -833,7 +833,6 @@ async function createSloBurnAlert(page, { name, sloId, destinations, critical = 
     description: '',
     enabled: true,
     destinations,
-    workflows: [],
     is_real_time: false,
     stream_name: '',
     stream_type: 'logs',

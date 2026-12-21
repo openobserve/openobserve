@@ -171,6 +171,8 @@ export const convertSQLChartData = async (
     isTimeSeriesFlag = true;
   }
 
+  if (isTimeSeriesFlag) ctx.fitTrellisTimeLabels();
+
   // stacked chart sort by y axis
   // ignore if time series chart
   if (
