@@ -1571,6 +1571,58 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_service_account_cannot_update_members_through_users_route() {
+        let org = config::DEFAULT_ORG;
+        let sa = "sa@user-update-authz.test";
+        let admin = "admin@user-update-authz.test";
+        let victim_sa = "sa-victim@user-update-authz.test";
+        join(org, sa, UserRole::ServiceAccount);
+        join(org, admin, UserRole::Admin);
+        join(org, victim_sa, UserRole::ServiceAccount);
+
+        let sa_caller = || {
+            Headers(UserEmail {
+                user_id: sa.to_string(),
+            })
+        };
+        let cases = [
+            (
+                "rename admin",
+                admin,
+                UpdateUser {
+                    first_name: Some("Attacker".to_string()),
+                    ..Default::default()
+                },
+            ),
+            (
+                "re-role another service account",
+                victim_sa,
+                UpdateUser {
+                    role: Some(UserRoleRequest {
+                        role: UserRole::Admin.to_string(),
+                        custom: None,
+                    }),
+                    ..Default::default()
+                },
+            ),
+            (
+                "self-update service account",
+                sa,
+                UpdateUser {
+                    first_name: Some("SelfEdit".to_string()),
+                    token: Some("chosen-token".to_string()),
+                    ..Default::default()
+                },
+            ),
+        ];
+        for (name, target, body) in cases {
+            let path = Path((org.to_string(), target.to_string()));
+            let resp = update(path, sa_caller(), axum::Json(body)).await;
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{name}");
+        }
+    }
+
     #[cfg(feature = "cloud")]
     fn caller() -> Headers<UserEmail> {
         Headers(UserEmail {
@@ -1765,7 +1817,6 @@ mod tests {
     /// Seeds the caches a running node fills from the coordinator watcher. Nothing watches under
     /// test, and every allow path below is answered from these two alone — a miss would reach for
     /// the database.
-    #[cfg(feature = "enterprise")]
     fn join(org_id: &str, email: &str, role: UserRole) {
         common::infra::config::USERS.insert(
             email.to_string(),
