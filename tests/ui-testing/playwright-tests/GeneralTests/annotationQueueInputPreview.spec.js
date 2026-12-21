@@ -16,11 +16,7 @@ test.describe("LLM Annotation Queue Input Preview testcases", { tag: '@enterpris
         testLogger.testStart(testInfo.title, testInfo.file);
         await navigateToBase(page);
         pm = new PageManager(page);
-        if (buildType === undefined) {
-            const res = await page.request.get(`${process.env['ZO_BASE_URL'].replace(/\/+$/, '')}/config`);
-            expect(res.ok(), `GET /config answered HTTP ${res.status()}`).toBe(true);
-            buildType = (await res.json()).build_type;
-        }
+        if (buildType === undefined) buildType = await pm.alertLibraryPage.detectBuildType();
         test.skip(buildType === 'opensource', WORKBENCH_ENT_ONLY);
         testLogger.info('Test setup completed');
     });

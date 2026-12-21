@@ -10,7 +10,6 @@ const {
   waitForSearchable,
   deleteStreamOrFail,
   serviceCountRows,
-  chartTotal,
 } = require("../../utils/auto-run-helpers.js");
 const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
 
@@ -18,25 +17,12 @@ const ORG = getOrgIdentifier() || "default";
 const STREAM = `e2e_16987_viz_${Math.random().toString(36).slice(2, 8)}`;
 const COUNTS = { api: 200, web: 150, db: 130, auth: 100 };
 const MINUTE_US = 60e6;
-// Visualize charts search as "dashboards"; an auto-run logs search with the same SQL must not stand in for one.
-const isChartSearch = (r) => !r.histogram && r.searchType !== "ui";
 
 // The toolbar's "Visualize" tab is the Build page; the timechart tab behind timechart_enabled is off by default.
 test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)", () => {
   test.describe.configure({ mode: "serial" });
   const rows = serviceCountRows(COUNTS);
   let pm;
-  // Chrome may flag an answered chart stream as aborted and drop its body, so the rows the chart holds are read instead.
-  const chartState = async (...keys) => {
-    const state = await pm.logsPage.getVisualizeChartState();
-    const held = state?.rows ?? [];
-    const all = {
-      loading: state?.loading ?? true,
-      bars: held.length,
-      total: chartTotal(held),
-    };
-    return Object.fromEntries(keys.map((k) => [k, all[k]]));
-  };
 
   test.beforeAll(async ({ request }) => {
     await ingestRows(request, ORG, STREAM, rows);
@@ -71,14 +57,14 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
       const sent = pm.logsPage.trackSearchRequests({ stream: STREAM });
       await pm.logsPage.clickBuildToggle();
       await expect
-        .poll(() => sent.filter(isChartSearch).length, {
+        .poll(() => pm.logsPage.chartSearches(sent).length, {
           timeout: 30000,
           message: "the Build tab must send its chart query",
         })
         .toBeGreaterThan(0);
       await pm.logsPage.expectTrackedSearchesSettled(sent);
 
-      const charts = sent.filter(isChartSearch);
+      const charts = pm.logsPage.chartSearches(sent);
       expect(
         charts
           .map((r) => r.sql)
@@ -86,7 +72,7 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
         "no chart query may drop the HAVING clause",
       ).toEqual([]);
       await expect
-        .poll(() => chartState("loading", "bars"), {
+        .poll(() => pm.logsPage.getVisualizeChartSummary("loading", "bars"), {
           timeout: 30000,
           message: "the chart holds one bar per kept service",
         })
@@ -112,20 +98,20 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
       const sent = pm.logsPage.trackSearchRequests({ stream: STREAM });
       await pm.logsPage.clickBuildToggle();
       await expect
-        .poll(() => sent.filter(isChartSearch).length, {
+        .poll(() => pm.logsPage.chartSearches(sent).length, {
           timeout: 30000,
           message: "the Build tab must send its chart query",
         })
         .toBeGreaterThan(0);
       await pm.logsPage.expectTrackedSearchesSettled(sent);
 
-      const charts = sent.filter(isChartSearch);
+      const charts = pm.logsPage.chartSearches(sent);
       expect(
         charts.map((r) => r.sql).filter((sql) => !/\bLIMIT\s+2\b/i.test(sql)),
         "no chart query may drop the LIMIT clause",
       ).toEqual([]);
       await expect
-        .poll(() => chartState("loading", "bars", "total"), {
+        .poll(() => pm.logsPage.getVisualizeChartSummary("loading", "bars", "total"), {
           timeout: 30000,
           message:
             "the chart holds 2 bars, the two largest services (api 200 + web 150)",
@@ -148,14 +134,14 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
       const sent = pm.logsPage.trackSearchRequests({ stream: STREAM });
       await pm.logsPage.clickBuildToggle();
       await expect
-        .poll(() => sent.filter(isChartSearch).length, {
+        .poll(() => pm.logsPage.chartSearches(sent).length, {
           timeout: 30000,
           message: "the Build tab must send its chart query",
         })
         .toBeGreaterThan(0);
       await pm.logsPage.expectTrackedSearchesSettled(sent);
 
-      const charts = sent.filter(isChartSearch);
+      const charts = pm.logsPage.chartSearches(sent);
       expect(
         charts
           .map((r) => r.sql)
@@ -163,7 +149,7 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
         "no chart query may drop DISTINCT from the count",
       ).toEqual([]);
       await expect
-        .poll(() => chartState("loading", "total"), {
+        .poll(() => pm.logsPage.getVisualizeChartSummary("loading", "total"), {
           timeout: 30000,
           message:
             "the chart value is the 4 distinct services, not the row count",
@@ -186,7 +172,7 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
       const sent = pm.logsPage.trackSearchRequests({ stream: STREAM });
       await pm.logsPage.clickBuildToggle();
       await expect
-        .poll(() => sent.filter(isChartSearch).length, {
+        .poll(() => pm.logsPage.chartSearches(sent).length, {
           timeout: 30000,
           message: "Visualize must chart the query",
         })
@@ -204,9 +190,8 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
 
       const beforeRun = sent.length;
       await pm.logsPage.clickVisualizeRefresh();
-      const reruns = () => sent.slice(beforeRun).filter(isChartSearch);
       await expect
-        .poll(() => reruns().length, {
+        .poll(() => pm.logsPage.chartSearches(sent.slice(beforeRun)).length, {
           timeout: 30000,
           message: "Run must re-chart",
         })
@@ -214,7 +199,7 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
       await pm.logsPage.expectTrackedSearchesSettled(sent);
       await pm.logsPage.expectVisualizeRunPending(false);
 
-      const chart = reruns().at(-1);
+      const chart = pm.logsPage.chartSearches(sent.slice(beforeRun)).at(-1);
       const windowUs = chart.endTime - chart.startTime;
       expect(
         Math.abs(windowUs - 15 * MINUTE_US),
@@ -228,7 +213,7 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
         "Precondition: the new window holds fewer rows than the old one",
       ).toBeLessThan(rows.length);
       await expect
-        .poll(() => chartState("loading", "total"), {
+        .poll(() => pm.logsPage.getVisualizeChartSummary("loading", "total"), {
           timeout: 30000,
           message: "the chart totals are the new window's",
         })

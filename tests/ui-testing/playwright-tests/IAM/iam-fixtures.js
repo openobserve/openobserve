@@ -8,6 +8,8 @@
 
 const { randomUUID } = require('crypto');
 const { getAuthHeaders, getOrgIdentifier } = require('../utils/cloud-auth.js');
+const { ingestBase } = require('../utils/ingest-url.js');
+const { ingestWithRetry, INGEST_OUTAGE_BUDGET_MS } = require('../utils/ingest-retry.js');
 
 const PREFIX = 'ui_auto';
 
@@ -347,6 +349,15 @@ const sweepUsers = async (page, prefix) => {
     return removed;
 };
 
+/** Ingest `rows` into a logs stream, riding out an ingest outage; throws unless it answers 200. */
+const seedLogStream = async (page, stream, rows) => {
+    const resp = await ingestWithRetry(() => page.request.post(
+        `${ingestBase(process.env.ZO_BASE_URL)}/api/${org()}/${stream}/_json`,
+        { headers: getAuthHeaders(), data: rows },
+    ), { label: `ingest ${stream}`, deadline: Date.now() + INGEST_OUTAGE_BUDGET_MS });
+    if (resp.status() !== 200) throw new Error(`seed ingest into ${stream}: ${resp.status()} ${await resp.text()}`);
+};
+
 // ---------- dashboard folders, for the folder-scoped grant shapes ----------
 //
 // Folders are the only grant shape whose object carries two ids
@@ -477,6 +488,6 @@ module.exports = {
     listRoles, listGroups, getGroup, listUsers, getPerms, listServiceAccounts, listMemberRoles,
     createRole, setRolePerms, clearRolePerms, addRoleMembers, createServiceAccount,
     setGroup, createGroupApi, sweepRoles, makeTracker,
-    createDashboardFolder, createDashboardIn, listDashboardFolders, sweepDashboardFolders,
+    seedLogStream, createDashboardFolder, createDashboardIn, listDashboardFolders, sweepDashboardFolders,
     reqV2, dashboardIdOf,
 };

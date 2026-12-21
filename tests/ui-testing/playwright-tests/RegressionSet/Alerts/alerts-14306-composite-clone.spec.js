@@ -18,7 +18,7 @@ const testLogger = require('../../utils/test-logger.js');
 const { getOrgIdentifier } = require('../../utils/cloud-auth.js');
 const {
   uniq, simpleAlert, compositeAlert,
-  createAlert, listAlerts, findAlertId, findAlertIdInFolder, getAlert, getCompositeReferences,
+  createAlert, listAlerts, findAlertId, findAlertIdInFolder, getAlert, getCompositeReferences, untrackedCompositeReferences,
   deleteAlertInFolder, deleteAlertFolder, seedAlertFixtures, createAlertFolder,
 } = require('../../utils/alerts-api-helpers.js');
 
@@ -45,7 +45,7 @@ test.describe('Clone Composite Alerts testcases', {
   test.afterEach(async ({ page }) => {
     // A clone made before the test failed is untracked yet still holds the children, so it goes first.
     const tracked = new Set(created.map(({ id }) => id));
-    for (const ref of await untrackedReferences(page, tracked)) {
+    for (const ref of await untrackedCompositeReferences(page, tracked)) {
       await deleteAlertInFolder(page, ref.alert_id, ref.folder_id);
     }
     for (const { id, folderId } of [...created].reverse()) {
@@ -55,24 +55,6 @@ test.describe('Clone Composite Alerts testcases', {
       await deleteAlertFolder(page, folderId);
     }
   });
-
-  /** Composites referencing a tracked alert that this test never registered, i.e. clones. */
-  async function untrackedReferences(page, tracked) {
-    const refs = [];
-    for (const id of tracked) {
-      const response = await getCompositeReferences(page, id).catch((error) => {
-        testLogger.warn('Composite reference lookup failed during cleanup', { id, error: error.message });
-        return null;
-      });
-      if (!response?.ok()) continue;
-      const body = await response.json().catch((error) => {
-        testLogger.warn('Composite reference body did not parse during cleanup', { id, error: error.message });
-        return {};
-      });
-      refs.push(...(body.references || []).filter((ref) => !tracked.has(ref.alert_id)));
-    }
-    return refs;
-  }
 
   async function createChild(page, name) {
     const response = await createAlert(page, simpleAlert(name));

@@ -168,6 +168,13 @@ async function getDashboardJson(dashboardId) {
   return res.json();
 }
 
+/** Panel titles across all tabs of a dashboard; [] when the answer carries no dashboard. */
+async function listPanelTitles(dashboardId) {
+  const saved = await getDashboardJson(dashboardId);
+  const dash = saved[`v${saved.version}`] || saved;
+  return (dash.tabs || []).flatMap((tab) => tab.panels || []).map((p) => p.title);
+}
+
 /** Ids of the default folder's dashboards whose title contains `title`, as the list endpoint returns them. */
 async function listDashboardIds(title) {
   const res = await sessionFetch(`${BASE}/api/${ORG()}/dashboards?folder=default&title=${encodeURIComponent(title)}`, { headers: getAuthHeaders() });
@@ -215,6 +222,7 @@ module.exports = {
   panel,
   createExemplarDashboard,
   getDashboardJson,
+  listPanelTitles,
   listDashboardIds,
   deleteDashboard,
   deleteRunStreams,

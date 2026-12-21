@@ -1,9 +1,8 @@
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
-const { getAuthHeaders, getOrgIdentifier } = require('../utils/cloud-auth.js');
-
-const baseUrl = () => process.env.ZO_BASE_URL.replace(/\/$/, '');
+const { ensureEnabledIngestionToken, setIngestionTokenEnabled } = require('../../pages/iamPages/ingestionTokensPage.js');
+const { getOrgIdentifier } = require('../utils/cloud-auth.js');
 
 test.describe('Code block token link opens the header token picker', () => {
     test.describe.configure({ mode: 'serial' });
@@ -12,36 +11,12 @@ test.describe('Code block token link opens the header token picker', () => {
     let tokenValue = '';
 
     test.beforeAll(async ({ request }) => {
-        const orgId = getOrgIdentifier();
-        const tokensUrl = `${baseUrl()}/api/${orgId}/ingestion-tokens`;
-        const res = await request.post(tokensUrl, {
-            headers: getAuthHeaders(),
-            data: { name: tokenName, description: 'token picker e2e' },
-        });
-        if (res.ok()) {
-            tokenValue = (await res.json())?.data?.token ?? '';
-        } else {
-            const createBody = await res.text();
-            expect(createBody, `create ${tokenName} answered HTTP ${res.status()}`).toMatch(/already exists/);
-            const enable = await request.patch(`${tokensUrl}/${encodeURIComponent(tokenName)}`, {
-                headers: getAuthHeaders(),
-                data: { enabled: true },
-            });
-            expect(enable.ok(), `re-enable ${tokenName} answered HTTP ${enable.status()}`).toBeTruthy();
-            const list = await request.get(tokensUrl, { headers: getAuthHeaders() });
-            expect(list.ok(), `list ingestion tokens answered HTTP ${list.status()}`).toBeTruthy();
-            const tokens = (await list.json())?.data ?? [];
-            tokenValue = tokens.find((t) => t?.name === tokenName)?.token ?? '';
-        }
+        tokenValue = await ensureEnabledIngestionToken(request, tokenName, 'token picker e2e');
         expect(tokenValue).not.toBe('');
     });
 
     test.afterAll(async ({ request }) => {
-        const orgId = getOrgIdentifier();
-        await request.patch(`${baseUrl()}/api/${orgId}/ingestion-tokens/${encodeURIComponent(tokenName)}`, {
-            headers: getAuthHeaders(),
-            data: { enabled: false },
-        }).catch(() => {});
+        await setIngestionTokenEnabled(request, tokenName, false).catch(() => {});
     });
 
     test('switching the token updates name, mask and copied token without reload', {

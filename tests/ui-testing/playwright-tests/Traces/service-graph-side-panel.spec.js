@@ -4,33 +4,11 @@ const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 const { generateHexId } = require('../utils/trace-ingestion.js');
-const { stringAttr, ingestOtlpTraces, waitForSearch, deleteStream } = require('../utils/traces-api.js');
+const { ingestOtlpTraces, waitForSearch, deleteStream } = require('../utils/traces-api.js');
+const { operationsPerServicePayload } = require('../../pages/tracesPages/tracesFixtures.js');
 
-// Each service gets distinct operations so the panel's Operations table has rows to show.
-function catalogPayload(services) {
-  const nowNs = BigInt(Date.now()) * 1000000n;
-  return {
-    resourceSpans: services.map((service) => ({
-      resource: { attributes: [stringAttr('service.name', service)] },
-      scopeSpans: [{
-        scope: { name: 'e2e-sg-side-panel' },
-        spans: ['GET /orders', 'POST /orders', 'GET /health'].map((name, j) => {
-          const start = nowNs - BigInt(j + 1) * 1000000000n;
-          return {
-            traceId: generateHexId(16),
-            spanId: generateHexId(8),
-            name,
-            kind: 2,
-            startTimeUnixNano: String(start),
-            endTimeUnixNano: String(start + 20000000n),
-            attributes: [],
-            status: { code: 1 },
-          };
-        }),
-      }],
-    })),
-  };
-}
+// The panel's Operations table needs several operations per service to have rows to show.
+const OPERATIONS = ['GET /orders', 'POST /orders', 'GET /health'];
 
 test.describe("Service Graph Side Panel (non-modal drawer) testcases", () => {
   test.describe.configure({ mode: 'parallel' });
@@ -41,7 +19,7 @@ test.describe("Service Graph Side Panel (non-modal drawer) testcases", () => {
 
   // The spec seeds its own two-service stream so it never depends on shared traces or skips on an empty org.
   test.beforeAll(async ({ request }) => {
-    await ingestOtlpTraces(request, stream, catalogPayload(services), { message: 'Precondition: side-panel services must ingest' });
+    await ingestOtlpTraces(request, stream, operationsPerServicePayload(services, OPERATIONS, 'e2e-sg-side-panel'), { message: 'Precondition: side-panel services must ingest' });
     await waitForSearch(request, `SELECT COUNT(DISTINCT service_name) AS services FROM "${stream}"`, {
       size: 1,
       pick: (search) => (search.hits[0] || {}).services,

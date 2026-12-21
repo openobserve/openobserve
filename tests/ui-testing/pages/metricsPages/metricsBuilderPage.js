@@ -123,6 +123,7 @@ export class MetricsBuilderPage {
         this.dashboardDropdownOptions = page.locator('[data-test="dashboard-dropdown-dashboard-selection-option"]');
 
         this.tabDropdown = page.locator('[data-test="dashboard-dropdown-tab-selection"]');
+        this.tabSelectionTrigger = page.locator('[data-test="dashboard-dropdown-tab-selection-trigger"]');
         this.tabDropdownPopover = page.locator('[data-test="dashboard-dropdown-tab-selection-popover"]');
         this.tabDropdownOptions = page.locator('[data-test="dashboard-dropdown-tab-selection-option"]');
 
@@ -1014,6 +1015,8 @@ export class MetricsBuilderPage {
      */
     async clickDashboardAdd() {
         if (!await this.dashboardAddBtn.isVisible({ timeout: 3000 })) return false;
+        // Add is refused, with the dialog left open, until the picked dashboard's tabs have loaded.
+        await expect(this.tabSelectionTrigger).toHaveAttribute('data-test-selected-value', /.+/, { timeout: 30000 });
         // Add-to-Dashboard primary button is disabled until folder + dashboard
         // + tab are picked; poll until the disabled state clears, otherwise the
         // click is a no-op and the drawer never closes.
@@ -1359,11 +1362,13 @@ export class MetricsBuilderPage {
             await this.folderDropdown.click();
             await this.folderPopover.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
             const option = this.page.locator(`[data-test="index-dropdown-stream_type-option"][data-test-value="${folderName}"]`).first();
-            if (await option.isVisible({ timeout: 3000 }).catch(() => false)) {
+            // The folder list can still be loading when the menu opens, and a menu left open covers the dashboard dropdown.
+            if (await option.waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false)) {
                 await option.click();
                 await this.folderPopover.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
                 return true;
             }
+            await this.page.keyboard.press('Escape');
         }
         return false;
     }
@@ -1418,8 +1423,8 @@ export class MetricsBuilderPage {
         // Now click the tab dropdown normally
         await this.tabDropdown.click();
         await this.tabDropdownPopover.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
-        const option = this.page.locator(`[data-test="dashboard-dropdown-tab-selection-option"][data-test-value="${tabName}"]`).first();
-        if (await option.isVisible({ timeout: 3000 }).catch(() => false)) {
+        const option = this.tabDropdownOptions.filter({ hasText: tabName }).first();
+        if (await option.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false)) {
             await option.click();
             await this.tabDropdownPopover.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
             return true;

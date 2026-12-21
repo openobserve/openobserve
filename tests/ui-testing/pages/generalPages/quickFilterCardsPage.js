@@ -1,6 +1,7 @@
 // Copyright 2026 OpenObserve Inc.
 
 import { expect } from '@playwright/test';
+import { isCloudEnvironment } from '../cloudPages/cloud-env.js';
 
 const ORG = () => process.env.ORGNAME || 'default';
 // Default page size of all three lists; a row count is only the full answer within one page.
@@ -97,13 +98,13 @@ export class QuickFilterCardsPage {
     return counts;
   }
 
-  /** Each card in `keys` equals `readExpected()`'s count; a mismatch refetches the list and retries, since other shards write to the same org. */
+  /** Each card in `keys` equals `readExpected()`'s count; only on cloud, where other shards write to the same org, does a mismatch refetch the list. */
   async expectCardsMatch(list, keys, readExpected, timeout = 60000) {
     await expect.poll(async () => {
       const expected = await readExpected();
       const shown = await this.readCardCounts(list, keys);
       const mismatches = keys.filter((key) => shown[key] !== expected[key]).map((key) => `${key}: card ${shown[key]}, API ${expected[key]}`);
-      if (mismatches.length) await this.page.locator(LISTS[list].refresh).click();
+      if (mismatches.length && isCloudEnvironment()) await this.page.locator(LISTS[list].refresh).click();
       return mismatches;
     }, { message: `${list} cards match the API counts`, timeout, intervals: [2000, 3000, 5000] }).toEqual([]);
   }

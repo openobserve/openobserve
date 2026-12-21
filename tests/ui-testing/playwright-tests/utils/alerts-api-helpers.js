@@ -162,6 +162,24 @@ async function getCompositeReferences(page, alertId) {
   return api(page, 'get', `${urls().v2}/alerts/${encodeURIComponent(alertId)}/composite-references`);
 }
 
+/** Composites referencing an alert id in the Set `tracked` that are not in it themselves, i.e. clones a test never registered. */
+async function untrackedCompositeReferences(page, tracked) {
+  const refs = [];
+  for (const id of tracked) {
+    const response = await getCompositeReferences(page, id).catch((error) => {
+      testLogger.warn('Composite reference lookup failed during cleanup', { id, error: error.message });
+      return null;
+    });
+    if (!response?.ok()) continue;
+    const body = await response.json().catch((error) => {
+      testLogger.warn('Composite reference body did not parse during cleanup', { id, error: error.message });
+      return {};
+    });
+    refs.push(...(body.references || []).filter((ref) => !tracked.has(ref.alert_id)));
+  }
+  return refs;
+}
+
 /**
  * Create `count` plain scheduled alerts in one go and return [{id, name}].
  *
@@ -495,7 +513,7 @@ module.exports = {
   uniq, urls, api,
   simpleAlert, sqlAlert, multiAlert, groupedSimpleAlert, realtimeAlert, cronAlert,
   cityConditionAlert, firstRunFiringAlert, requireAlertId, createAlertForId,
-  compositeAlert, validateComposite, getCompositeReferences,
+  compositeAlert, validateComposite, getCompositeReferences, untrackedCompositeReferences,
   createChildAlerts, createCompositeAlert, deleteAlertsCascade,
   createAlert, listAlerts, findAlertId, getAlert, deleteAlerts,
   seedAlertFixtures, seedAlertFixturesOnce,

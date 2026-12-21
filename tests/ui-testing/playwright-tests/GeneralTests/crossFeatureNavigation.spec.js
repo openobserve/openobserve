@@ -185,8 +185,8 @@ test.describe('Cross-feature navigation', () => {
     await rail.expectOrg();
     await rail.openDrawer();
     await rail.clickDrawerGroupChild(group, child);
-    // Prefix match: cloud's IAM lands on its first tab (/iam/users).
-    await expect.poll(() => rail.pathOf()).toMatch(new RegExp(`^${NAV_ROUTES[child].path}(/|$)`));
+    // IAM, the cloud pick, lands on its first tab (/iam/users); Reports must land on its exact path.
+    await expect.poll(() => rail.pathOf()).toMatch(new RegExp(`^${NAV_ROUTES[child].path}${NO_DASHBOARDS_GROUP ? '(/|$)' : '$'}`));
     await expect(rail.indicator(NAV_ROUTES[child])).toBeVisible({ timeout: 30000 });
     await expect(rail.drawerNav).toBeHidden();
     await rail.expectOrg();

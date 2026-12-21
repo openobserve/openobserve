@@ -5,6 +5,7 @@ const {
 } = require("../../utils/enhanced-baseFixtures.js");
 const testLogger = require("../../utils/test-logger.js");
 const PageManager = require("../../../pages/page-manager.js");
+const { decodeSearchSql } = require("../../utils/auto-run-helpers.js");
 
 const ORG = process.env.ORGNAME || "default";
 const SUFFIX = Date.now().toString(36);
@@ -77,7 +78,7 @@ test.describe("Regression: IN (subquery) filter keeps the total to the matching 
         if (
           req.url().includes("_search") &&
           req.url().includes("is_ui_histogram=true") &&
-          (req.postData() || "").includes(INNER)
+          decodeSearchSql(req.postDataJSON()).includes(INNER)
         )
           histogramRequests.push(req.url());
       });

@@ -2,9 +2,7 @@
 const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
 const { PromptPlaygroundPage } = require('../../../pages/onlineEvalsPages/promptPlaygroundPage.js');
-const { orgIdentifier, isEnterpriseBuild, findPromptByName, archivePrompt } = require('../../utils/ai-obs-seed-api.js');
-
-const promptId = (p) => p && (p.entityId || p.entity_id || p.id);
+const { orgIdentifier, isEnterpriseBuild, findPromptByName, promptEntityId, archivePrompt } = require('../../utils/ai-obs-seed-api.js');
 
 test.describe('Save as Prompt appends a version (ENT#3241)', { tag: ['@aiObservability', '@regression', '@P1', '@enterprise'] }, () => {
   test.beforeEach(async ({ page }, testInfo) => {
@@ -35,7 +33,7 @@ test.describe('Save as Prompt appends a version (ENT#3241)', { tag: ['@aiObserva
       await expect(dialog).toBeHidden({ timeout: 15000 });
       const v1 = await findPromptByName(name);
       expect(v1, 'v1 stored').toBeTruthy();
-      entityId = promptId(v1);
+      entityId = promptEntityId(v1);
       expect(v1.latestVersion ?? v1.latest_version).toBe(1);
 
       await userMsg.fill(`second draft ${name}`);
@@ -57,7 +55,7 @@ test.describe('Save as Prompt appends a version (ENT#3241)', { tag: ['@aiObserva
       await expect.poll(async () => { const p = await findPromptByName(name); return p?.latestVersion ?? p?.latest_version; }, { timeout: 15000 }).toBe(2);
     } finally {
       // A failure between the create and the lookup above leaves entityId unset, so find the prompt by name.
-      const id = entityId || promptId(await findPromptByName(name).catch(() => null));
+      const id = entityId || promptEntityId(await findPromptByName(name).catch(() => null));
       if (id) await archivePrompt(id).catch((e) => testLogger.warn('Prompt cleanup failed', { name, error: e.message }));
     }
   });

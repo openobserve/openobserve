@@ -11,43 +11,14 @@ const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
 const { ingestTestData } = require('../../utils/data-ingestion.js');
 const { getOrgIdentifier, isCloudEnvironment } = require('../../utils/cloud-auth.js');
-const { stringAttr, ingestOtlpTraces, waitForStreamRows, deleteStream } = require('../../utils/traces-api.js');
+const { deleteStream } = require('../../utils/traces-api.js');
 const { ensureOrg, otherMemberOrg } = require('../../utils/regression-seed-api.js');
-const { hexId, uniqueTraceStream } = require('../../../pages/tracesPages/tracesFixtures.js');
+const { uniqueTraceStream, seedRootSpans } = require('../../../pages/tracesPages/tracesFixtures.js');
 
 // Self-hosted has no org delete, so the second org the other org-switch specs use is reused; Cloud never creates one.
 const OTHER_ORG_NAME = 'e2e_live_mode_org_switch';
 // Entry (time) order, both text orders and both numeric orders all differ, so neither a string sort nor an unsorted list can pass.
 const SORT_DURATIONS_MS = [80, 700, 9, 60];
-
-/** One single-span trace per entry of `durationsMs`, named `${prefix}-<ms>ms`, a second apart so the default newest-first order is the entry order. */
-function rootSpansPayload(prefix, durationsMs) {
-  const lastEndMs = Date.now() - 60000;
-  const spans = durationsMs.map((ms, i) => {
-    const endNs = BigInt(lastEndMs - i * 1000) * 1000000n;
-    return {
-      traceId: hexId(16),
-      spanId: hexId(8),
-      name: `${prefix}-${ms}ms`,
-      kind: 2,
-      startTimeUnixNano: String(endNs - BigInt(ms) * 1000000n),
-      endTimeUnixNano: String(endNs),
-      attributes: [],
-      status: {},
-    };
-  });
-  return {
-    resourceSpans: [{
-      resource: { attributes: [stringAttr('service.name', `${prefix}-svc`)] },
-      scopeSpans: [{ scope: { name: 'e2e' }, spans }],
-    }],
-  };
-}
-
-async function seedRootSpans(request, stream, prefix, durationsMs) {
-  await ingestOtlpTraces(request, stream, rootSpansPayload(prefix, durationsMs));
-  await waitForStreamRows(request, stream, durationsMs.length);
-}
 
 test.describe("Traces Regression Bugs — Batch 1", () => {
   test.describe.configure({ mode: 'parallel' });
@@ -276,17 +247,11 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
     await pm.tracesPage.navigateToTracesUrlWithStream(ownStream);
     await pm.tracesPage.switchToTracesModeAndSettle();
 
-    const listRequests = [];
-    let lastSent = Date.now();
-    page.on('request', (request) => {
-      if (!new URL(request.url()).pathname.endsWith(`/${ownStream}/traces/latest_stream`)) return;
-      listRequests.push(request.url());
-      lastSent = Date.now();
-    });
+    const listRequests = pm.tracesPage.trackTraceListRequests(ownStream);
     await pm.tracesPage.runTraceSearch();
-    await expect.poll(() => Date.now() - lastSent, { timeout: 30000 }).toBeGreaterThan(3000);
+    await expect.poll(() => Date.now() - listRequests.lastSentAt, { timeout: 30000 }).toBeGreaterThan(3000);
 
-    expect(listRequests, 'Bug #11816: one Run query must send the trace list request exactly once').toHaveLength(1);
+    expect(listRequests.urls, 'Bug #11816: one Run query must send the trace list request exactly once').toHaveLength(1);
     testLogger.info('Bug #11816 verification complete');
   });
 
@@ -451,18 +416,17 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
     ownStream = uniqueTraceStream('tb11384');
     const prefix = `t11384-${ownStream.slice(-6)}`;
     await seedRootSpans(page.request, ownStream, prefix, [10, 20]);
-    const seededRows = async () => (await pm.tracesPage.getResultOperationNames()).filter((name) => name.startsWith(prefix)).length;
 
     await pm.tracesPage.navigateToTracesUrlWithStream(ownStream);
     await pm.tracesPage.searchUntilTraceResultVisible();
-    await expect.poll(seededRows, { timeout: 30000, message: 'Precondition: the seeded rows show before the switch' }).toBe(2);
+    await expect.poll(() => pm.tracesPage.countResultOperationsStartingWith(prefix), { timeout: 30000, message: 'Precondition: the seeded rows show before the switch' }).toBe(2);
 
     const otherOrgStreams = pm.tracesPage.waitForOrgStreamList(otherOrg);
     await pm.logsAutoRefreshPage.switchOrg(otherOrg);
     await otherOrgStreams;
     await expect(pm.tracesPage.getSearchBarElement(), 'the new org\'s Traces page has rendered').toBeVisible({ timeout: 30000 });
     await pm.tracesPage.expectResultAreaSettled();
-    expect(await seededRows(), 'Bug #11384: the previous org\'s trace results must be cleared after the switch').toBe(0);
+    expect(await pm.tracesPage.countResultOperationsStartingWith(prefix), 'Bug #11384: the previous org\'s trace results must be cleared after the switch').toBe(0);
 
     testLogger.info('Bug #11384 verification complete');
   });
@@ -596,23 +560,17 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
     await pm.tracesPage.navigateToTracesUrlWithStream(ownStream);
     await pm.tracesPage.switchToTracesModeAndSettle();
 
-    const sortedListRequest = (order) => page.waitForRequest((request) => {
-      const url = new URL(request.url());
-      return url.pathname.endsWith(`/${ownStream}/traces/latest_stream`)
-        && url.searchParams.get('sort_by') === 'duration'
-        && (!order || url.searchParams.get('sort_order') === order);
-    }, { timeout: 30000 });
     const durationHeader = pm.tracesPage.getListHeaderCell('duration').first();
     const ariaSort = { asc: 'ascending', desc: 'descending' };
 
-    const firstRequest = sortedListRequest();
+    const firstRequest = pm.tracesPage.waitForSortedTraceListRequest(ownStream, 'duration');
     await pm.tracesPage.clickResultColumnHeader('duration');
     const firstOrder = new URL((await firstRequest).url()).searchParams.get('sort_order');
     expect(Object.keys(ariaSort), 'Bug #2887: the duration sort must request a direction').toContain(firstOrder);
     await expect(durationHeader, 'Bug #2887: the Duration header must show the active sort').toHaveAttribute('aria-sort', ariaSort[firstOrder], { timeout: 15000 });
 
     const secondOrder = firstOrder === 'asc' ? 'desc' : 'asc';
-    const secondRequest = sortedListRequest(secondOrder);
+    const secondRequest = pm.tracesPage.waitForSortedTraceListRequest(ownStream, 'duration', secondOrder);
     await pm.tracesPage.clickResultColumnHeader('duration');
     await secondRequest;
     await expect(durationHeader, 'Bug #2887: a second click must reverse the duration sort').toHaveAttribute('aria-sort', ariaSort[secondOrder], { timeout: 15000 });

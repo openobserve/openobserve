@@ -162,6 +162,8 @@ async function findPromptByName(name) {
   return (body.list || body.prompts || body || []).find?.((p) => p.name === name) || null;
 }
 
+const promptEntityId = (prompt) => prompt && (prompt.entityId || prompt.entity_id || prompt.id);
+
 // Prompts have no DELETE route; archive is the only way to remove one.
 async function archivePrompt(entityId) {
   const res = await sessionFetch(`${BASE}/api/${orgIdentifier()}/prompts/${entityId}/archive`, { method: 'POST', headers: getAuthHeaders() });
@@ -180,5 +182,6 @@ module.exports = {
   decodeSearchSql,
   genAiAgentRecord,
   findPromptByName,
+  promptEntityId,
   archivePrompt,
 };

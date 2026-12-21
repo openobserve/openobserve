@@ -28,6 +28,7 @@ const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const { getAuthHeaders, getOrgIdentifier, isCloudEnvironment, authedRequest, sessionFetch } = require('../../playwright-tests/utils/cloud-auth.js');
 const MonacoEditorHelper = require('../../playwright-tests/utils/MonacoEditorHelper.js');
 const { decodeSql } = require('../../playwright-tests/utils/dashboard-auto-run-fixtures.js');
+const { chartTotal } = require('../../playwright-tests/utils/auto-run-helpers.js');
 const { FilterBuilderDriver } = require('../generalPages/filterBuilderPage.js');
 
 export class LogsPage {
@@ -13966,6 +13967,12 @@ export class LogsPage {
         return sent.filter((r) => r.searchType === 'ui' && !r.histogram && r.size !== 0).map((r) => r.sql);
     }
 
+    // Visualize charts search as "dashboards"; an auto-run logs search with the same SQL must not stand in for one.
+    /** The Visualize chart searches among trackSearchRequests() entries. */
+    chartSearches(sent) {
+        return sent.filter((r) => !r.histogram && r.searchType !== 'ui');
+    }
+
     async expectTrackedSearchesSettled(sent, timeout = 60000) {
         await expect
             .poll(() => sent.filter((r) => !r.done).length, { timeout, message: 'every tracked search must finish' })
@@ -13995,6 +14002,15 @@ export class LogsPage {
             if (!found) return null;
             return { loading: !!found.loading, rows: JSON.parse(JSON.stringify(found.data?.[0] ?? [])) };
         });
+    }
+
+    // Chrome may flag an answered chart stream as aborted and drop its body, so the rows the chart holds are read instead.
+    /** The asked-for `keys` of `{ loading, bars, total }` for the visible Visualize chart; it counts as loading before it mounts. */
+    async getVisualizeChartSummary(...keys) {
+        const state = await this.getVisualizeChartState();
+        const held = state?.rows ?? [];
+        const all = { loading: state?.loading ?? true, bars: held.length, total: chartTotal(held) };
+        return Object.fromEntries(keys.map((k) => [k, all[k]]));
     }
 
     /** Polls until the grid shows exactly `count` rows and every one contains `text`. */
