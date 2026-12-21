@@ -957,7 +957,7 @@ mod tests {
         let found = read_anchors(&scope, &incidents, (false, &fields), never_called).await;
         assert!(!found.facts.calls_complete);
         assert!(found.notes.iter().any(|n| n == "infra:addresses_partial"));
-        assert!(resolve_nodes(&found.facts, &Kinds::default()).is_empty());
+        assert!(resolve_nodes(&found.facts, &Kinds::default()).found.is_empty());
     }
 
     fn orders_on_a_workload() -> Facts {
