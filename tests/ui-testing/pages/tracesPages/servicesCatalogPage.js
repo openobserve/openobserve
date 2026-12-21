@@ -201,12 +201,11 @@ export class ServicesCatalogPage {
       .catch(() => {});
     // Wait for loading spinner to disappear
     await this.loading.waitFor({ state: 'hidden', timeout: 15000 }).catch(() => {});
-    // Wait for the data to be ready: either at least one row rendered, or the empty state.
-    // The table data-test renders even while loading with 0 rows — waiting on it alone races the data.
-    await Promise.race([
-      this.firstServiceLink.waitFor({ state: 'attached', timeout: 30000 }),
-      this.emptyState.waitFor({ state: 'visible', timeout: 30000 }),
-    ]).catch(() => {});
+    // The table renders with 0 rows while loading, so giving up here would make callers skip as "no data".
+    await expect(
+      this.firstServiceLink.or(this.emptyState).first(),
+      'Service Catalog must show services or its empty state',
+    ).toBeAttached({ timeout: 90000 });
   }
 
   // =========================================================================
