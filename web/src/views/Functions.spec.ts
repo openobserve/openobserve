@@ -1,5 +1,5 @@
 // Copyright 2026 OpenObserve Inc.
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createStore } from "vuex";
 import { createRouter, createWebHistory } from "vue-router";
@@ -9,6 +9,7 @@ import { writeEditorDraft } from "@/utils/drafts/editorDraftStore";
 import Functions from "./Functions.vue";
 import { http, HttpResponse } from "msw";
 import { queryClient } from "@/composables/query/queryClient";
+import pipelineService from "@/services/pipelines";
 
 // Mock heavy child components that are not under test
 vi.mock("@/lib/core/PageHeader/OPageHeader.vue", () => ({
@@ -102,6 +103,16 @@ describe("Functions.vue", () => {
             enrichmentTables: "Enrichment Tables",
           },
           menu: { pipeline: "Pipeline" },
+          iam: { list: "List" },
+          accessBoundary: {
+            resourcesInline: { pipelines: "pipelines" },
+            denied: {
+              create: "You can't create {resource}",
+              missing: "Your role is missing the {permission} permission on {resource}.",
+              askAdmin: "Ask your administrator for access.",
+              gatedAction: "{action}. {reason} {askAdmin}",
+            },
+          },
           pipeline: {
             subtitle: "Manage pipelines",
             addPipeline: "Add Pipeline",
@@ -405,6 +416,13 @@ describe("Functions.vue", () => {
 
   describe("pipeline create access", () => {
     const gated = () => wrapper.findAllComponents({ name: "AccessGatedButton" });
+    const useNarrowWindow = () => {
+      const before = window.innerWidth;
+      Object.defineProperty(window, "innerWidth", { value: 1000, writable: true });
+      onTestFinished(() => {
+        Object.defineProperty(window, "innerWidth", { value: before, writable: true });
+      });
+    };
 
     it("gates Add and Import when the pipelines list is refused", async () => {
       queryClient.clear();
@@ -413,6 +431,46 @@ describe("Functions.vue", () => {
       );
       wrapper = await createWrapper({}, "pipelines");
       await flushPromises();
+      expect(gated().length).toBeGreaterThanOrEqual(2);
+      gated().forEach((b: any) => expect(b.props("forbidden")).toBe(true));
+    });
+
+    it("keeps the narrow-width Import item focusable and says why it is unavailable", async () => {
+      useNarrowWindow();
+      queryClient.clear();
+      (global as any).server.use(
+        http.get("*/api/:org/pipelines", () => HttpResponse.json({}, { status: 403 })),
+      );
+      wrapper = await createWrapper({}, "pipelines");
+      await flushPromises();
+      const item = wrapper.findComponent('[data-test="pipeline-list-menu-import-btn"]');
+
+      expect(item.attributes("disabled")).toBeDefined();
+      expect(item.attributes("focusable-unavailable")).toBeDefined();
+      expect(item.attributes("description")).toBe(
+        "You can't create pipelines. Your role is missing the List permission on pipelines. Ask your administrator for access.",
+      );
+    });
+
+    it("gives the narrow-width Import item no reason while the list loads", async () => {
+      useNarrowWindow();
+      queryClient.clear();
+      (global as any).server.use(
+        http.get("*/api/:org/pipelines", () => HttpResponse.json({ list: [] })),
+      );
+      wrapper = await createWrapper({}, "pipelines");
+      await flushPromises();
+      const item = wrapper.findComponent('[data-test="pipeline-list-menu-import-btn"]');
+
+      expect(item.attributes("description")).toBeUndefined();
+    });
+
+    it("gates Add and Import on a refusal that carries only status 403", async () => {
+      queryClient.clear();
+      const read = vi.spyOn(pipelineService, "getPipelines").mockRejectedValue({ status: 403 });
+      wrapper = await createWrapper({}, "pipelines");
+      await flushPromises();
+      read.mockRestore();
       expect(gated().length).toBeGreaterThanOrEqual(2);
       gated().forEach((b: any) => expect(b.props("forbidden")).toBe(true));
     });

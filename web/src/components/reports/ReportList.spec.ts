@@ -937,6 +937,7 @@ describe("ReportList create access", () => {
     const gated = wrapper.findAllComponents({ name: "AccessGatedButton" });
     expect(gated.length).toBeGreaterThanOrEqual(1);
     gated.forEach((b) => expect(b.props("forbidden")).toBe(true));
+    gated.forEach((b) => expect(b.props("readResource")).toBe("reportFolders"));
   });
 
   it("leaves the add button enabled when only one folder's reports are refused", async () => {

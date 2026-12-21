@@ -1,5 +1,5 @@
 import { resetListViewState, useListViewState } from "@/composables/useListViewState";
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, onTestFinished, vi } from "vitest";
 import { mount, flushPromises, enableAutoUnmount, type VueWrapper } from "@vue/test-utils";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
@@ -59,6 +59,11 @@ import { getRoles, deleteRole, bulkDeleteRoles, getRoleUsers, updateRole } from 
 import users from "@/services/users";
 import serviceAccounts from "@/services/service_accounts";
 import { queryClient } from "@/composables/query/queryClient";
+import {
+  clearForbiddenReads,
+  isForbiddenRead,
+  rememberForbiddenRead,
+} from "@/utils/forbiddenReads";
 import { readEditorDraft, writeEditorDraft } from "@/utils/drafts/editorDraftStore";
 import { clickIn } from "@/test/unit/helpers/draftDom";
 
@@ -165,6 +170,22 @@ describe("AppRoles - create access", () => {
     const add = wrapper.find('[data-test="iam-roles-add-role-btn"]');
     expect(add.attributes("aria-disabled")).toBe("true");
     expect(add.text()).toContain("You can't create roles");
+  });
+});
+
+describe("AppRoles - refresh after a grant", () => {
+  it("forgets this org's remembered refusals so the server is asked again", async () => {
+    const org = store.state.selectedOrganization.identifier;
+    onTestFinished(() => clearForbiddenReads());
+    rememberForbiddenRead(`${org}/roles`);
+    rememberForbiddenRead("other-org/roles");
+    const wrapper = await mountAppRoles();
+
+    await wrapper.find('[data-test="iam-roles-refresh-btn"]').trigger("click");
+    await flushPromises();
+
+    expect(isForbiddenRead(`${org}/roles`)).toBe(false);
+    expect(isForbiddenRead("other-org/roles")).toBe(true);
   });
 });
 

@@ -28,13 +28,8 @@ import { computed } from "vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { ForbiddenState } from "@/utils/featureGate";
-import { useI18nTyped, type I18nKey } from "@/types/i18n";
-
-type InlineResource = I18nKey extends infer K
-  ? K extends `accessBoundary.resourcesInline.${infer N}`
-    ? N
-    : never
-  : never;
+import { useI18nTyped } from "@/types/i18n";
+import { gatedCreateReason, type InlineResource } from "./gatedCreateReason";
 
 const props = withDefaults(
   defineProps<{
@@ -42,16 +37,14 @@ const props = withDefaults(
     forbidden?: ForbiddenState;
     /** Names what the role cannot create, in the `accessBoundary.resourcesInline` wording. */
     resource: InlineResource;
+    /** The resource whose list was refused, when it is not the one being created (e.g. the folders). */
+    readResource?: InlineResource;
     disabled?: boolean;
   }>(),
-  { forbidden: false, disabled: false },
+  { forbidden: false, readResource: undefined, disabled: false },
 );
 
 const { t } = useI18nTyped();
 const denied = computed(() => props.forbidden === true);
-const reason = computed(() =>
-  t("accessBoundary.denied.create", {
-    resource: t(`accessBoundary.resourcesInline.${props.resource}`),
-  }),
-);
+const reason = computed(() => gatedCreateReason(t, props.resource, props.readResource));
 </script>

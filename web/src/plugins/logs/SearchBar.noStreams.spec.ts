@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, afterEach, onTestFinished, vi } from "vitest";
 import { flushPromises, mount, VueWrapper } from "@vue/test-utils";
 import { nextTick } from "vue";
 import i18n from "@/locales";
@@ -114,16 +114,25 @@ describe("SearchBar — query actions before any stream exists", () => {
   });
 
   it("does not tell a role that cannot list streams to select one", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => vi.useRealTimers());
     wrapper = mountSearchBar({ noStreamsInOrg: true });
-    wrapper.vm.searchObj.data.stream.selectedStream = [];
-    wrapper.vm.searchObj.data.streamListDenied = true;
+    const { searchObj } = wrapper.vm;
+    searchObj.data.editorValue = "";
+    searchObj.meta.queryEditorPlaceholderFlag = true;
+    searchObj.data.stream.selectedStream = [];
+    searchObj.data.streamListDenied = true;
     await nextTick();
+    const typed = async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+      return wrapper!.find('[data-test="logs-search-bar-query-placeholder"]').text();
+    };
 
-    expect(wrapper.vm.editorExamples).toEqual(["You can't view streams"]);
+    expect(await typed()).toBe("You can't view streams");
 
-    wrapper.vm.searchObj.data.streamListDenied = false;
+    searchObj.data.streamListDenied = false;
     await nextTick();
-    expect(wrapper.vm.editorExamples).toEqual(["Select a stream first"]);
+    expect(await typed()).toBe("Select a stream first");
   });
 
   it("adds the missing permission under the title on the disabled Run query tooltip", async () => {

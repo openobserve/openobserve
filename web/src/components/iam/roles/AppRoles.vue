@@ -140,6 +140,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
+import { clearForbiddenReads } from "@/utils/forbiddenReads";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import RoleTable from "./RoleTable.vue";
@@ -459,7 +460,10 @@ const applyRoleUserCounts = () => {
 // an "added" event means the server has something new to show.
 // Named handler: binding setupRoles straight to @click puts the MouseEvent
 // in `force`.
-const refreshRoles = () => setupRoles(true);
+const refreshRoles = () => {
+  clearForbiddenReads(store.state.selectedOrganization.identifier);
+  return setupRoles(true);
+};
 
 const applyRoles = (res: any) => {
   rolesState.roles = res.map((role: string) => ({
@@ -649,7 +653,7 @@ useShortcuts([
   {
     id: "iamRolesRefresh",
     handler: () => {
-      if (!isInputFocused()) setupRoles(true);
+      if (!isInputFocused()) refreshRoles();
     },
   },
   {

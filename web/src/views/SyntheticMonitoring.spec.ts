@@ -759,6 +759,7 @@ describe("SyntheticMonitoring", () => {
       const gated = wrapper.findAllComponents({ name: "AccessGatedButton" });
       expect(gated.length).toBe(1);
       expect(gated[0].props("forbidden")).toBe(true);
+      expect(gated[0].props("readResource")).toBe("syntheticFolders");
     });
 
     it("keeps New check enabled when only one folder's checks are refused", async () => {

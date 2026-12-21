@@ -811,6 +811,7 @@
       "showLess": "Show less",
       "actions": "{count} action on this page is blocked | {count} actions on this page are blocked",
       "askAdmin": "Ask your administrator for access.",
+      "gatedAction": "{action}. {reason} {askAdmin}",
       "resources": "{count} resource | {count} resources"
     },
     "chip": {

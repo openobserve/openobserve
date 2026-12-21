@@ -471,6 +471,7 @@ import AddStream from "@/components/logstream/AddStream.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
+import { clearForbiddenReads } from "@/utils/forbiddenReads";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
@@ -1025,6 +1026,7 @@ export default defineComponent({
 
     // Refresh = rows + footprint. Pagination / sorting only re-fetch the rows.
     const refreshStreams = () => {
+      clearForbiddenReads(store.state.selectedOrganization.identifier);
       getLogStream(true);
       getStreamSummary(true);
     };

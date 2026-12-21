@@ -569,7 +569,7 @@ import { deleteEditorDraftsFor } from "@/utils/drafts/editorDraftStore";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { focusSearchInput, isInputFocused } from "@/utils/keyboardShortcuts";
-import { forbiddenState } from "@/utils/featureGate";
+import { listForbiddenState } from "@/utils/featureGate";
 import { COL } from "@/lib/core/Table/OTable.types";
 import { normalizeNodeTypes } from "@/utils/validatePipeline";
 import { matchesAnyKey, readFilterKeys } from "@/utils/filterKeys";
@@ -1123,10 +1123,7 @@ const loading = pipelinesList.isPending;
 // spinner. `loading` stays for the skeleton, which only a cold read wants.
 const fetching = pipelinesList.isFetching;
 // A 403 lands in the query's error rather than a loader's catch, so derive the no-access state from it.
-const forbidden = computed(() => {
-  const e: any = pipelinesList.error.value;
-  return forbiddenState(e) || e?.status === 403;
-});
+const forbidden = computed(() => listForbiddenState(pipelinesList.error.value));
 // Epoch ms of the last successful read — drives the button's "1m ago" label.
 const lastUpdatedAt = pipelinesList.dataUpdatedAt;
 // Bound to the refresh button: always hits the server.
@@ -1596,13 +1593,13 @@ useShortcuts([
   {
     id: "pipelinesAdd",
     handler: () => {
-      if (!isInputFocused()) goToCreatePipeline();
+      if (!isInputFocused() && forbidden.value !== true) goToCreatePipeline();
     },
   },
   {
     id: "pipelinesImport",
     handler: () => {
-      if (!isInputFocused()) goToImportPipeline();
+      if (!isInputFocused() && forbidden.value !== true) goToImportPipeline();
     },
   },
   {

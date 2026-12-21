@@ -50,6 +50,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #actions>
         <AccessGatedButton
           resource="reports"
+          read-resource="reportFolders"
           :forbidden="foldersForbidden"
           data-test="report-list-add-report-btn"
           variant="primary"

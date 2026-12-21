@@ -511,6 +511,84 @@ describe("Dashboards.vue", () => {
 
       expect(gated()).toHaveLength(2);
       gated().forEach((button: any) => expect(button.props("forbidden")).toBe(true));
+      gated().forEach((button: any) =>
+        expect(button.props("readResource")).toBe("dashboardFolders"),
+      );
+    });
+
+    describe("entry points other than the header buttons", () => {
+      const refuseFolders = () =>
+        vi.mocked(commons.getFoldersList).mockRejectedValueOnce(
+          Object.assign(new Error("Request failed with status code 403"), {
+            response: { status: 403 },
+          }),
+        );
+
+      it.each([
+        ["n", false],
+        ["n", true],
+        ["i", false],
+        ["i", true],
+      ])("key %s with the folder list refused=%s", async (key, refused) => {
+        if (refused) refuseFolders();
+        await mountWithActions();
+        wrapper.vm.showAddDashboardDialog = false;
+        const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+
+        window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+        await flushPromises();
+
+        const acted = key === "n" ? wrapper.vm.showAddDashboardDialog : push.mock.calls.length > 0;
+        expect(acted).toBe(!refused);
+      });
+
+      it.each([
+        ["add", false],
+        ["add", true],
+      ])(
+        "opens no create dialog from a %s intent when the folder list refused=%s",
+        async (action, refused) => {
+          if (refused) refuseFolders();
+          await mountWithActions();
+          wrapper.vm.showAddDashboardDialog = false;
+
+          await router.push({ path: "/dashboards", query: { action, palette_intent: "p1" } });
+          await flushPromises();
+
+          expect(wrapper.vm.showAddDashboardDialog).toBe(!refused);
+          expect(router.currentRoute.value.query.palette_intent).toBeUndefined();
+        },
+      );
+
+      it.each([["add"], ["import"], ["templates"]])(
+        "runs the empty-state %s action only while the folder list is readable",
+        async (id) => {
+          await mountWithActions();
+          const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+          wrapper.vm.onEmptyStateAction(id);
+          const ran = () =>
+            wrapper.vm.showAddDashboardDialog ||
+            wrapper.vm.showAddDashboardFromGitHub ||
+            push.mock.calls.length > 0;
+          expect(ran()).toBe(true);
+
+          wrapper.vm.showAddDashboardDialog = false;
+          wrapper.vm.showAddDashboardFromGitHub = false;
+          push.mockClear();
+          wrapper.vm.listForbidden = true;
+          wrapper.vm.onEmptyStateAction(id);
+          expect(ran()).toBe(false);
+        },
+      );
+
+      it("still clears the search from the empty state when the folder list is refused", async () => {
+        await mountWithActions();
+        wrapper.vm.listForbidden = true;
+        wrapper.vm.dynamicQueryModel = "cpu";
+        wrapper.vm.onEmptyStateAction("clear-filters");
+
+        expect(wrapper.vm.dynamicQueryModel).toBe("");
+      });
     });
 
     it("keeps New dashboard and Import enabled when only one folder is refused", async () => {

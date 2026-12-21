@@ -643,7 +643,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             preset="load-error"
             :description="raw(grid.loadError.value)"
             data-test="metrics-explorer-load-error"
-            @action="grid.loadStreams(true)"
+            @action="retryStreams"
           />
 
           <OAccessLock
@@ -949,6 +949,7 @@ import { useSettledValue } from "@/composables/useSettledValue";
 import { useDelayedFlag } from "@/composables/shared/useDelayedFlag";
 import { STALE_DIM, STALE_DIM_DELAY_MS } from "@/lib/styles/motion";
 import { formatRangeLength, formatRefreshFailed } from "@/utils/formatters";
+import { clearForbiddenReads } from "@/utils/forbiddenReads";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import FirstDataPanel from "@/components/ingestion/FirstDataPanel.vue";
 import AnomalyOriginBanner from "@/components/alerts/AnomalyOriginBanner.vue";
@@ -1139,6 +1140,11 @@ export default defineComponent({
     ]);
 
     const refreshing = ref(false);
+    // Refresh and Retry are a person's call, so a refusal remembered before a grant must not answer them.
+    const retryStreams = () => {
+      clearForbiddenReads(store.state.selectedOrganization.identifier);
+      return grid.loadStreams(true);
+    };
     // Swapping the grid for the spinner during a refresh's stream reload unmounts every card, emptying `onScreen` before the re-query runs.
     const showLoading = computed(() => grid.loading.value && !refreshing.value);
     const streamListDenials = computed(() => [
@@ -2588,7 +2594,7 @@ export default defineComponent({
       const manual = opts?.manual !== false;
       try {
         if (manual) {
-          await grid.loadStreams(true);
+          await retryStreams();
           grid.refreshFacetCounts();
         }
         dateTimePickerRef.value?.refresh?.();
@@ -2860,6 +2866,7 @@ export default defineComponent({
       t,
       store,
       grid,
+      retryStreams,
       scrollRef,
       dateTimePickerRef,
       selectedDate,

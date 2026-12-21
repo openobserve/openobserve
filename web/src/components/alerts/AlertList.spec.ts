@@ -25,6 +25,22 @@ vi.mock("@/composables/assistant", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   openAssistant,
 }));
+const compactToolbar = vi.hoisted(() => ({ on: false }));
+vi.mock("@/composables/assistant/pure", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/composables/assistant/pure")>();
+  const { computed } = await import("vue");
+  return {
+    ...actual,
+    useAssistantPanelWidth: () =>
+      compactToolbar.on
+        ? {
+            ...actual.useAssistantPanelWidth(),
+            panelWidthRem: computed(() => 20),
+            mainWidthPx: computed(() => 400),
+          }
+        : actual.useAssistantPanelWidth(),
+  };
+});
 vi.mock("@/aws-exports", () => ({
   default: {
     isCloud: "false",
@@ -598,9 +614,32 @@ describe("AlertList - create and import access", () => {
     await flushPromises();
 
     expect(add(wrapper).attributes("aria-disabled")).toBe("true");
-    expect(add(wrapper).text()).toContain("You can't create alerts");
+    expect(add(wrapper).text()).toContain(
+      "You can't create alerts. Your role is missing the List permission on alert folders.",
+    );
     expect(importBtn(wrapper).attributes("aria-disabled")).toBe("true");
   });
+
+  it.each([true, false])(
+    "keeps Import named by its label while the folder list is refused (compact toolbar=%s)",
+    async (compact) => {
+      compactToolbar.on = compact;
+      onTestFinished(() => {
+        compactToolbar.on = false;
+      });
+      const wrapper = await mountAlertList();
+      await waitData(wrapper);
+      wrapper.vm.showAddAlertDialog = false;
+      wrapper.findComponent('[data-test="stub-folder-list"]').vm.$emit("folders-refused", true);
+      await flushPromises();
+
+      expect(wrapper.vm.isCompactToolbar).toBe(compact);
+      expect(importBtn(wrapper).attributes("aria-disabled")).toBe("true");
+      if (compact) expect(importBtn(wrapper).attributes("aria-label")).toBe("Import");
+      else expect(importBtn(wrapper).attributes("aria-label")).toBeUndefined();
+      expect(importBtn(wrapper).text()).toContain("You can't create alerts");
+    },
+  );
 
   it("keeps New alert and Import enabled when only one folder's alerts are refused", async () => {
     (alertsSvc.listByFolderId as any).mockRejectedValue({ response: { status: 403 } });
@@ -1520,6 +1559,28 @@ describe("AlertList - router query behaviors", () => {
     await flushPromises();
     await wrapper.vm.$nextTick();
     expect(wrapper.vm.showImportAlertDialog).toBe(true);
+  });
+
+  it.each([
+    ["add", false],
+    ["add", true],
+    ["import", false],
+    ["import", true],
+  ])("a %s link with the folder list refused=%s", async (action, refused) => {
+    const wrapper: any = await mountAlertList();
+    await waitData(wrapper);
+    wrapper.vm.showAddAlertDialog = false;
+    wrapper.vm.showImportAlertDialog = false;
+    wrapper.vm.foldersForbidden = refused;
+    await flushPromises();
+
+    const push = vi.spyOn(router, "push");
+    await wrapper.vm.handleActionQuery(action);
+    await flushPromises();
+
+    const startedAdd = push.mock.calls.some(([to]: any) => to?.query?.action === "add");
+    const opened = action === "add" ? startedAdd : wrapper.vm.showImportAlertDialog;
+    expect(opened).toBe(!refused);
   });
 
   it("when action=add, opens AddAlert dialog after fetch", async () => {

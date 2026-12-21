@@ -14,6 +14,11 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
+import {
+  clearForbiddenReads,
+  isForbiddenRead,
+  rememberForbiddenRead,
+} from "@/utils/forbiddenReads";
 import { mount, flushPromises } from "@vue/test-utils";
 import { reactive, computed, ref, nextTick } from "vue";
 import {
@@ -370,6 +375,26 @@ describe("MetricsExplorer wiring", () => {
     } finally {
       grid.loadDenied.value = false;
     }
+  });
+
+  it("forgets this org's remembered refusals when the load error's Retry is pressed", async () => {
+    const org = storeState.selectedOrganization.identifier;
+    onTestFinished(() => clearForbiddenReads());
+    rememberForbiddenRead(`${org}/streams/metrics`);
+    rememberForbiddenRead("other-org/streams/metrics");
+    grid.loadError.value = "boom";
+    onTestFinished(() => {
+      grid.loadError.value = "";
+    });
+    const wrapper = mountExplorer();
+    await nextTick();
+
+    wrapper.findComponent('[data-test="metrics-explorer-load-error"]').vm.$emit("action");
+    await nextTick();
+
+    expect(isForbiddenRead(`${org}/streams/metrics`)).toBe(false);
+    expect(isForbiddenRead("other-org/streams/metrics")).toBe(true);
+    expect(grid.loadStreams).toHaveBeenCalledWith(true);
   });
 
   it("keeps the filter bar at least the shared toolbar-row height the AI side panel's header uses", () => {

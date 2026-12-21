@@ -5524,7 +5524,7 @@ export default defineComponent({
         !showFilterBuilder.value &&
         !recentFocusOpen.value,
     );
-    const { placeholder: editorPlaceholder, examples: editorExamples } = useQueryPlaceholder(
+    const { placeholder: editorPlaceholder } = useQueryPlaceholder(
       _streamFields,
       _fieldValues,
       _sqlMode,
@@ -5822,7 +5822,6 @@ export default defineComponent({
       runQueryTooltip,
       aiQueryPlaceholder,
       editorPlaceholder,
-      editorExamples,
       showEditorPlaceholder,
       vrlPlaceholder,
       patternsState,

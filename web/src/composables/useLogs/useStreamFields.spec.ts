@@ -193,6 +193,37 @@ describe("useStreamFields Composable", () => {
         expect((searchObj.data as any).streamListFailed).toBe(false);
       });
 
+      it.each([500, 503, undefined])(
+        "swaps an earlier refusal for the retry state when a later load fails with %s",
+        async (status) => {
+          const { searchObj } = searchState();
+          fetchQuery.mockRejectedValueOnce(forbidden());
+          await wrapper.vm.getStreamList(true, { fromUrl: true });
+          expect((searchObj.data as any).streamListDenied).toBe(true);
+
+          fetchQuery.mockRejectedValueOnce(
+            Object.assign(new Error("boom"), { response: { status } }),
+          );
+          await wrapper.vm.getStreamList(true, { fromUrl: true });
+
+          expect((searchObj.data as any).streamListFailed).toBe(true);
+          expect((searchObj.data as any).streamListDenied).toBe(false);
+        },
+      );
+
+      it("keeps an earlier refusal when only a background reload fails", async () => {
+        const { searchObj } = searchState();
+        (searchObj.data as any).streamListDenied = true;
+        fetchQuery.mockRejectedValueOnce(
+          Object.assign(new Error("boom"), { response: { status: 500 } }),
+        );
+
+        await wrapper.vm.getStreamList(false, { force: true, background: true });
+
+        expect((searchObj.data as any).streamListDenied).toBe(true);
+        expect((searchObj.data as any).streamListFailed).toBe(false);
+      });
+
       it.each([500, 503, undefined])("does not call a %s failure a refusal", async (status) => {
         fetchQuery.mockRejectedValue(Object.assign(new Error("boom"), { response: { status } }));
         const { searchObj } = searchState();

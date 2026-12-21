@@ -32,6 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         variant="primary"
         size="sm"
         resource="dashboards"
+        read-resource="dashboardFolders"
         :forbidden="listForbidden"
         data-test="dashboard-new"
         @click="addDashboard"
@@ -61,6 +62,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         variant="outline"
         size="sm"
         resource="dashboards"
+        read-resource="dashboardFolders"
         forbidden
         data-test="dashboard-import"
         icon-left="file-import"
@@ -430,30 +432,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         ? t('dashboard.noFavoritesMessage')
                         : undefined
                     "
-                    :hide-action="showFavoritesOnly && !dynamicQueryModel"
-                    :filtered="!!dynamicQueryModel"
-                    @action="
-                      (id) =>
-                        id === 'clear-filters'
-                          ? (dynamicQueryModel = '')
-                          : id === 'import'
-                            ? importDashboard()
-                            : id === 'templates'
-                              ? (showAddDashboardFromGitHub = true)
-                              : addDashboard()
+                    :hide-action="
+                      (showFavoritesOnly && !dynamicQueryModel) || listForbidden === true
                     "
+                    :filtered="!!dynamicQueryModel"
+                    @action="onEmptyStateAction"
                   />
                   <!-- Gated on the URL folder — correct on FIRST render, unlike the async activeFolderId. -->
-                  <TemplateSuggestionCards
-                    v-if="($route.query.folder ?? 'default') === 'default'"
-                    class="w-full max-w-3xl"
-                    :active-folder-id="
-                      showFavoritesOnly ? '__favorites__' : (activeFolderId ?? 'default')
-                    "
-                    :filter-query="dynamicQueryModel"
-                    @open-drawer="showAddDashboardFromGitHub = true"
-                    @imported="refreshDashboards"
-                  />
+                  <div v-show="listForbidden !== true" class="contents">
+                    <TemplateSuggestionCards
+                      v-if="($route.query.folder ?? 'default') === 'default'"
+                      class="w-full max-w-3xl"
+                      :active-folder-id="
+                        showFavoritesOnly ? '__favorites__' : (activeFolderId ?? 'default')
+                      "
+                      :filter-query="dynamicQueryModel"
+                      @open-drawer="showAddDashboardFromGitHub = true"
+                      @imported="refreshDashboards"
+                    />
+                  </div>
                 </div>
               </template>
               <template #selection-actions>
@@ -612,6 +609,7 @@ import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
+import { clearForbiddenReads } from "@/utils/forbiddenReads";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -1285,6 +1283,7 @@ export default defineComponent({
     });
 
     const addDashboard = () => {
+      if (listForbidden.value === true) return;
       showAddDashboardDialog.value = true;
       track("Button Click", {
         button: "Add Dashboard",
@@ -1324,6 +1323,7 @@ export default defineComponent({
       });
     };
     const importDashboard = () => {
+      if (listForbidden.value === true) return;
       router.push({
         path: "/dashboards/import",
         query: {
@@ -1331,6 +1331,14 @@ export default defineComponent({
           folder: newDashboardFolderId.value ?? "default",
         },
       });
+    };
+
+    const onEmptyStateAction = (id?: string) => {
+      if (id === "clear-filters") dynamicQueryModel.value = "";
+      else if (listForbidden.value === true) return;
+      else if (id === "import") importDashboard();
+      else if (id === "templates") showAddDashboardFromGitHub.value = true;
+      else addDashboard();
     };
 
     const migrationOptions = [
@@ -1450,7 +1458,10 @@ export default defineComponent({
     // Bound to the refresh button and post-write reloads: both must reach the
     // server. Without `force` this read was a cache hit, so the Refresh button
     // issued no request at all inside the tier's staleTime.
-    const refreshDashboards = () => getDashboards(true);
+    const refreshDashboards = () => {
+      clearForbiddenReads(store.state.selectedOrganization.identifier);
+      return getDashboards(true);
+    };
 
     const getDashboards = async (force = false) => {
       if (showPublicLinks.value) return;
@@ -2165,6 +2176,7 @@ export default defineComponent({
       showAddDashboardFromGitHub,
       addDashboard,
       importDashboard,
+      onEmptyStateAction,
       migrationOptions,
       openMigration,
       routeToViewD,

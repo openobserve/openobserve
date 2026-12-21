@@ -15,7 +15,12 @@
 
 import { queryClient } from "@/composables/query/queryClient";
 import { functionKeys } from "@/services/jstransform.querykeys";
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
+import {
+  clearForbiddenReads,
+  isForbiddenRead,
+  rememberForbiddenRead,
+} from "@/utils/forbiddenReads";
 import { resetListViewState, useListViewState } from "@/composables/useListViewState";
 import { mount, flushPromises } from "@vue/test-utils";
 import { nextTick } from "vue";
@@ -237,11 +242,64 @@ describe("FunctionList", () => {
       expect(add(wrapper).text()).toContain("You can't create functions");
     });
 
+    it("forgets this org's remembered refusals when Refresh is pressed", async () => {
+      onTestFinished(() => clearForbiddenReads());
+      rememberForbiddenRead("test-org/functions");
+      rememberForbiddenRead("other-org/functions");
+      const wrapper = await mountList();
+
+      await wrapper.find('[data-test="functions-list-refresh-btn"]').trigger("click");
+      await flushPromises();
+
+      expect(isForbiddenRead("test-org/functions")).toBe(false);
+      expect(isForbiddenRead("other-org/functions")).toBe(true);
+    });
+
     it("keeps them enabled after a failure that is not a role refusal", async () => {
       mockJsTransformList.mockRejectedValue({ response: { status: 500 } });
       const wrapper = await mountList();
 
       expect(add(wrapper).attributes("aria-disabled")).toBeUndefined();
+    });
+
+    it.each([
+      ["n", false, 1],
+      ["n", true, 0],
+      ["i", false, 1],
+      ["i", true, 0],
+    ])("key %s with the list refused=%s acts %i times", async (key, refused, acted) => {
+      mockJsTransformList.mockImplementation(() =>
+        refused ? Promise.reject({ response: { status: 403 } }) : Promise.resolve(mockFunctionData),
+      );
+      const wrapper = await mountList();
+      const vm = wrapper.vm as any;
+      vm.showAddJSTransformDialog = false;
+      router.push = vi.fn();
+
+      window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      await flushPromises();
+
+      const opened = key === "n" ? vm.showAddJSTransformDialog : router.push.mock.calls.length > 0;
+      expect(opened).toBe(acted === 1);
+      wrapper.unmount();
+    });
+
+    it("does not open the create form from a palette intent once a refresh is refused", async () => {
+      const wrapper = await mountList();
+      const vm = wrapper.vm as any;
+      mockJsTransformList.mockRejectedValue({ response: { status: 403 } });
+      await vm.refreshJSTransforms();
+      await flushPromises();
+      expect(vm.forbidden).toBe(true);
+
+      await router.push({
+        name: "functionList",
+        query: { action: "add", palette_intent: "denied", org_identifier: "test-org" },
+      });
+      await flushPromises();
+
+      expect(vm.showAddJSTransformDialog).toBe(false);
+      wrapper.unmount();
     });
   });
 

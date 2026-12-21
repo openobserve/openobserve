@@ -369,11 +369,12 @@ import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import PipelineSectionTabs from "@/components/pipeline/PipelineSectionTabs.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
+import { clearForbiddenReads } from "@/utils/forbiddenReads";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { focusSearchInput, isInputFocused } from "@/utils/keyboardShortcuts";
 import { downloadFile } from "@/utils/dom";
-import { forbiddenState } from "@/utils/featureGate";
+import { listForbiddenState } from "@/utils/featureGate";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import {
   bulkDeleteFunctionsMutation,
@@ -507,10 +508,7 @@ export default defineComponent({
     // is any request in flight, including one with rows already on screen.
     const loading = functions.isPending;
     // A 403 lands in the query's error rather than a loader's catch, so derive the no-access state from it.
-    const forbidden = computed(() => {
-      const e: any = functions.error.value;
-      return forbiddenState(e) || e?.status === 403;
-    });
+    const forbidden = computed(() => listForbiddenState(functions.error.value));
     const fetching = functions.isFetching;
     // Epoch ms of the last successful read — drives the button's "1m ago" label.
     const lastUpdatedAt = functions.dataUpdatedAt;
@@ -552,7 +550,10 @@ export default defineComponent({
     watch(jsTransforms, (rows) => (searchObj.data.transforms = rows), { immediate: true });
 
     // Bound to the refresh button: always reaches the server.
-    const refreshJSTransforms = () => functions.refetch();
+    const refreshJSTransforms = () => {
+      clearForbiddenReads(orgId.value);
+      return functions.refetch();
+    };
 
     const pageSize = ref(viewState.pageSize);
     const sortBy = ref(viewState.sortBy);
@@ -667,7 +668,7 @@ export default defineComponent({
         if (key === handledFunctionIntent) return;
         if (action === "add") {
           handledFunctionIntent = key;
-          showAddUpdateFn({});
+          if (forbidden.value !== true) showAddUpdateFn({});
           if (typeof palette_intent === "string") {
             const query = { ...router.currentRoute.value.query };
             delete query.action;

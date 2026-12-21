@@ -56,6 +56,28 @@ describe("AccessGatedButton", () => {
     expect(button.text()).toContain("You can't create functions");
   });
 
+  it("names what is blocked, the missing read and who to ask, in the tooltip and the screen-reader reason", () => {
+    const { button } = mountButton({ forbidden: true });
+    const sentence =
+      "You can't create functions. Your role is missing the List permission on functions. Ask your administrator for access.";
+
+    expect(button.text()).toContain(sentence);
+    const reasonId = button.attributes("aria-describedby") as string;
+    expect(document.getElementById(reasonId)?.textContent).toBe(sentence);
+  });
+
+  it("names the read that was refused when it is not the resource created", () => {
+    const { button } = mountButton({
+      forbidden: true,
+      resource: "dashboards",
+      readResource: "dashboardFolders",
+    });
+
+    expect(button.text()).toContain(
+      "You can't create dashboards. Your role is missing the List permission on dashboard folders.",
+    );
+  });
+
   it("names the resource it was given", () => {
     const { button } = mountButton({ forbidden: true, resource: "enrichmentTables" });
     expect(button.text()).toContain("You can't create enrichment tables");

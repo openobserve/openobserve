@@ -108,6 +108,10 @@ export type ForbiddenState = boolean | string[];
 export const forbiddenState = (error: unknown): ForbiddenState =>
   licenseDeniedFeatures(error) ?? (error as RejectedResponse | undefined)?.response?.status === 403;
 
+/** A list query's refusal: `forbiddenState`, plus a bare `{ status: 403 }` that a query function may throw. */
+export const listForbiddenState = (error: unknown): ForbiddenState =>
+  forbiddenState(error) || (error as { status?: number } | undefined)?.status === 403;
+
 /** The 403 a cipher keys request gets when the instance has the feature switched off, not a permission refusal. */
 export const cipherKeysNotEnabled = (error: unknown): boolean => {
   const response = (error as RejectedResponse | undefined)?.response;

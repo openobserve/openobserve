@@ -26,6 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <template #actions>
       <AccessGatedButton
         resource="syntheticChecks"
+        read-resource="syntheticFolders"
         :forbidden="foldersForbidden"
         v-if="activeSection === 'checks'"
         size="sm"

@@ -190,6 +190,7 @@ import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
+import { clearForbiddenReads } from "@/utils/forbiddenReads";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef, OTableRowAction } from "@/lib/core/Table/OTable.types";
@@ -464,7 +465,10 @@ const forbidden = computed(() => {
 // an "added" event means the server has something new to show.
 // Named handler: binding setupGroups straight to @click puts the MouseEvent
 // in `force`.
-const refreshGroups = () => setupGroups(true);
+const refreshGroups = () => {
+  clearForbiddenReads(store.state.selectedOrganization.identifier);
+  return setupGroups(true);
+};
 
 const applyGroups = (res: any) => {
   groupsState.groups = res.map((group: string) => ({
@@ -633,7 +637,7 @@ useShortcuts([
   {
     id: "iamGroupsRefresh",
     handler: () => {
-      if (!isInputFocused()) setupGroups(true);
+      if (!isInputFocused()) refreshGroups();
     },
   },
   {

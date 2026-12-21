@@ -73,7 +73,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="outline"
           size="sm"
           resource="alerts"
+          read-resource="alertFolders"
           :forbidden="foldersForbidden"
+          :aria-label="isCompactToolbar ? t('dashboard.import') : undefined"
           @click="importAlert"
           data-test="alert-import"
           icon-left="file-import"
@@ -276,7 +278,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :spinner="!tableKeepsRows"
                   shortcut-id="alertsRefresh"
                   data-test="alert-list-refresh-btn"
-                  @click="refreshAlerts"
+                  @click="retryAlerts"
                 />
               </template>
 
@@ -1038,7 +1040,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       icon-left="refresh"
                       :loading="fetching"
                       data-test="alert-list-empty-status-retry"
-                      @click="refreshAlerts"
+                      @click="retryAlerts"
                     >
                       {{ t("common.retry") }}
                     </OButton>
@@ -1256,7 +1258,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     size="xs"
                     :loading="fetching"
                     data-test="alert-list-status-unavailable-retry"
-                    @click="refreshAlerts"
+                    @click="retryAlerts"
                   >
                     {{ t("common.retry") }}
                   </OButton>
@@ -1661,6 +1663,8 @@ import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { forbiddenState, type ForbiddenState } from "@/utils/featureGate";
+import { gatedCreateReason } from "@/components/access/gatedCreateReason";
+import { clearForbiddenReads } from "@/utils/forbiddenReads";
 import { isAuthzOutageError } from "@/utils/authzOutage";
 import { useFeatureLock, useLicenseLock } from "@/composables/useFeatureLock";
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
@@ -2895,11 +2899,7 @@ export default defineComponent({
     const { locked: pageLicenseLocked } = useFeatureLock();
     const createDenied = computed(() => foldersForbidden.value === true);
     const newAlertUnavailableReason = computed(() => {
-      if (createDenied.value) {
-        return t("accessBoundary.denied.create", {
-          resource: t("accessBoundary.resourcesInline.alerts"),
-        });
-      }
+      if (createDenied.value) return gatedCreateReason(t, "alerts", "alertFolders");
       return newAlertNeedsTemplate.value ? t("alerts.noTemplatesMsg") : undefined;
     });
     // A license lock on the page or the Anomaly tab disables New alert too; then the template is not the reason.
@@ -3618,6 +3618,11 @@ export default defineComponent({
     };
 
     // Keeps the rows, page and selection, dimming the rows like any other list refetch.
+    // A person pressing Refresh or Retry may have been granted access since the refusal was remembered.
+    const retryAlerts = () => {
+      clearForbiddenReads(store.state.selectedOrganization.identifier);
+      return refreshAlerts();
+    };
     const refreshAlerts = async () => {
       refreshing.value = true;
       try {
@@ -3823,12 +3828,12 @@ export default defineComponent({
       }
 
       // Handle add action
-      if (action === "add") {
+      if (action === "add" && !createDenied.value) {
         showAddUpdateFn({ row: undefined });
       }
 
       // Handle import action
-      if (action === "import") {
+      if (action === "import" && !createDenied.value) {
         showImportAlertDialog.value = true;
       }
     };
@@ -5529,7 +5534,7 @@ export default defineComponent({
         id: "alertsRefresh",
         handler: () => {
           if (isInputFocused()) return;
-          refreshAlerts();
+          retryAlerts();
         },
       },
       {
@@ -5757,6 +5762,7 @@ export default defineComponent({
       rowAnomalyLocked,
       anomalyRowLocked,
       refreshAlerts,
+      retryAlerts,
       onAlertTabChange,
       referenceDrawerOpen,
       referenceAlertId,

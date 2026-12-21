@@ -1049,4 +1049,37 @@ describe("PipelinesList", () => {
       expect(readEditorDraft(draftScope("pipeline2"))).not.toBeNull();
     });
   });
+  describe("create shortcuts when the list read is refused", () => {
+    const press = async (key: string) => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      await flushPromises();
+    };
+    const mountRefused = async (error: unknown) => {
+      wrapper.unmount();
+      queryClient.clear();
+      (pipelineService.getPipelines as MockedFunction<any>).mockRejectedValue(error);
+      wrapper = createWrapper();
+      await flushPromises();
+      mockRouter.push.mockClear();
+    };
+
+    it.each([
+      ["n", "createPipeline"],
+      ["i", "importPipeline"],
+    ])("opens the %s page while the list is readable", async (key, name) => {
+      mockRouter.push.mockClear();
+      await press(key);
+      expect(mockRouter.push).toHaveBeenCalledWith(expect.objectContaining({ name }));
+    });
+
+    it.each([
+      ["axios 403", { response: { status: 403, data: {} } }],
+      ["bare 403", { status: 403 }],
+    ])("ignores the add and import keys on a %s", async (_label, error) => {
+      await mountRefused(error);
+      await press("n");
+      await press("i");
+      expect(mockRouter.push).not.toHaveBeenCalled();
+    });
+  });
 });

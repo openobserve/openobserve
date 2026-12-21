@@ -146,6 +146,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <ODropdownItem
                 data-test="pipeline-list-menu-import-btn"
                 :disabled="pipelinesForbidden === true"
+                focusable-unavailable
+                :description="pipelinesForbidden === true ? importDeniedReason : undefined"
                 @select="goToImportPipeline"
               >
                 {{ t("pipeline.import") }}
@@ -191,7 +193,8 @@ import config from "@/aws-exports";
 import { useQuery } from "@tanstack/vue-query";
 import { useOrgId } from "@/composables/query/useOrgId";
 import { pipelinesQuery } from "@/services/pipelines.queries";
-import { forbiddenState } from "@/utils/featureGate";
+import { listForbiddenState } from "@/utils/featureGate";
+import { gatedCreateReason } from "@/components/access/gatedCreateReason";
 import { useEditorDraftIds } from "@/composables/useEditorDraft";
 import EditorDraftDot from "@/components/common/drafts/EditorDraftDot.vue";
 
@@ -276,7 +279,8 @@ export default defineComponent({
         enabled: showPipelineActions.value && !!listOrgId.value,
       }),
     );
-    const pipelinesForbidden = computed(() => forbiddenState(pipelinesList.error.value));
+    const pipelinesForbidden = computed(() => listForbiddenState(pipelinesList.error.value));
+    const importDeniedReason = computed(() => gatedCreateReason(t, "pipelines"));
 
     // Sections that render their OWN OPageLayout header (Functions, Enrichment
     // Tables). They're rendered directly instead of nested inside the shell's
@@ -341,6 +345,7 @@ export default defineComponent({
       detailBack,
       showPipelineActions,
       pipelinesForbidden,
+      importDeniedReason,
       sectionOwnsHeader,
       shouldCollapseActions,
       goToAddPipeline,

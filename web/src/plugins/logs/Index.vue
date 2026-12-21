@@ -1100,6 +1100,7 @@ import type {
   DrillDownStreamField,
 } from "@/plugins/logs/drilldown/types";
 import type { HistogramData } from "@/composables/useLogs/searchState";
+import { clearForbiddenReads } from "@/utils/forbiddenReads";
 import { detectErrorPredicate, selectionInRange } from "@/plugins/logs/drilldown/drilldownSql";
 import {
   buildValueSelection,
@@ -2521,6 +2522,7 @@ export default defineComponent({
     ]);
 
     const retryStreamList = async () => {
+      clearForbiddenReads(store.state.selectedOrganization.identifier);
       searchObj.data.streamListFailed = false;
       await getStreamList(true, { force: true });
     };

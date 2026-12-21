@@ -21,6 +21,7 @@ import {
   featureLockedPath,
   featureState,
   forbiddenState,
+  listForbiddenState,
   licenseDeniedFeatures,
   licenseKeyLosses,
   licenseRequestUrl,
@@ -173,6 +174,18 @@ describe("forbiddenState", () => {
     expect(forbiddenState(forbidden({ code: 403, message: "Unauthorized Access" }))).toBe(true);
     expect(forbiddenState({ response: { status: 500, data: {} } })).toBe(false);
     expect(forbiddenState(undefined)).toBe(false);
+  });
+});
+
+describe("listForbiddenState", () => {
+  it("also reads a bare status 403 and otherwise matches forbiddenState", () => {
+    expect(listForbiddenState({ status: 403 })).toBe(true);
+    expect(listForbiddenState(forbidden({ code: 403 }))).toBe(true);
+    expect(listForbiddenState(forbidden({ code: 40001, error_detail: "pipelines" }))).toEqual([
+      "pipelines",
+    ]);
+    expect(listForbiddenState({ status: 500 })).toBe(false);
+    expect(listForbiddenState(undefined)).toBe(false);
   });
 });
 

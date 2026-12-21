@@ -655,8 +655,10 @@ export const useStreamFields = () => {
     } catch (e: any) {
       if (e instanceof CancelledError) return;
       console.error("Error while getting stream list", e);
-      if (!options.background && (!options.isCurrent || options.isCurrent()))
+      if (!options.background && (!options.isCurrent || options.isCurrent())) {
         searchObj.data.streamListFailed = true;
+        searchObj.data.streamListDenied = false;
+      }
     }
   };
 

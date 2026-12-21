@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it, beforeEach, vi, afterEach } from "vitest";
+import { describe, expect, it, beforeEach, vi, afterEach, onTestFinished } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 
 import Index from "@/plugins/logs/Index.vue";
@@ -25,6 +25,11 @@ vi.mock("@/stores", async () => {
 });
 import router from "@/test/unit/helpers/router";
 import { queryClient } from "@/composables/query/queryClient";
+import {
+  clearForbiddenReads,
+  isForbiddenRead,
+  rememberForbiddenRead,
+} from "@/utils/forbiddenReads";
 
 vi.mock("@/components/ingestion/FirstDataPanel.vue", () => ({
   __esModule: true,
@@ -129,6 +134,21 @@ describe("Logs Index: a role that cannot list log streams", { timeout: 30000 }, 
 
     expect(fetchQuery).toHaveBeenCalled();
     expect(wrapper.vm.searchObj.data.streamListFailed).toBe(false);
+  });
+
+  it("forgets this org's remembered refusals when Retry is pressed, so the server is asked again", async () => {
+    const org = (store.state as any).selectedOrganization.identifier;
+    onTestFinished(() => clearForbiddenReads());
+    rememberForbiddenRead(`${org}/streams/logs`);
+    rememberForbiddenRead("other-org/streams/logs");
+    await settle(wrapper, { streams: [], denied: false, failed: true });
+    vi.spyOn(queryClient, "fetchQuery").mockResolvedValue([] as never);
+
+    await wrapper.find(FAILED).find('[data-test="o2-empty-state-action-retry"]').trigger("click");
+    await flushPromises();
+
+    expect(isForbiddenRead(`${org}/streams/logs`)).toBe(false);
+    expect(isForbiddenRead("other-org/streams/logs")).toBe(true);
   });
 
   it("replaces the pick-a-stream hint in the field pane with a short denial", async () => {
