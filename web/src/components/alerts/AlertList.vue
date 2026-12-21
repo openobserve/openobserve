@@ -1650,6 +1650,7 @@ import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { forbiddenState, type ForbiddenState } from "@/utils/featureGate";
+import { isAuthzOutageError } from "@/utils/authzOutage";
 import { useFeatureLock, useLicenseLock } from "@/composables/useFeatureLock";
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import { announcePolite } from "@/lib/feedback/RegionStatus/announcer";
@@ -3329,7 +3330,8 @@ export default defineComponent({
             filteredResults.value = [];
           }
         }
-        if (!forbidden.value) {
+        // An outage already raised the shared outage toast; a second toast would only repeat it.
+        if (!forbidden.value && !isAuthzOutageError(error)) {
           toast({
             variant: "error",
             message: t("toastMessages.alerts.errorWhilePullingAlerts"),
@@ -3386,9 +3388,6 @@ export default defineComponent({
         timeout: 0,
       });
       try {
-        // Cached for the editor-open path only. The read-modify-write in
-        // WorkflowLinkAlertsDialog deliberately still goes straight to the
-        // service — a stale alert there would overwrite someone else's edit.
         const org = store.state.selectedOrganization.identifier;
         const data = await fetchAlertRead(queryClient, org, alertDetailQuery(org, id, folderId));
         dismiss();
@@ -3856,7 +3855,7 @@ export default defineComponent({
         })
         .catch((err: { response?: { status?: number } }) => {
           destinationsRead.value = false;
-          if (err?.response?.status === 403) return;
+          if (err?.response?.status === 403 || isAuthzOutageError(err)) return;
           toast({
             variant: "error",
             message: t("toastMessages.alerts.errorWhileFetchingDestinations"),
@@ -3884,7 +3883,7 @@ export default defineComponent({
         })
         .catch((err: { response?: { status?: number } }) => {
           templatesRead.value = false;
-          if (err?.response?.status === 403) return;
+          if (err?.response?.status === 403 || isAuthzOutageError(err)) return;
           toast({
             variant: "error",
             message: t("toastMessages.alerts.errorWhileFetchingTemplates"),

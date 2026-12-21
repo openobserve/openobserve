@@ -51,18 +51,18 @@ describe("license denials", () => {
   });
 
   it("warns again after navigation and ignores requests the old page started", () => {
-    addLicenseDeniedError(["workflows"]);
+    addLicenseDeniedError(["synthetics"]);
     vi.setSystemTime(Date.now() + 1);
     clearLicenseDenials();
     addLicenseDeniedError(["oncall"], Date.now() - 1);
     expect(toast).toHaveBeenCalledTimes(1);
-    addLicenseDeniedError(["workflows"]);
+    addLicenseDeniedError(["synthetics"]);
     expect(toast).toHaveBeenCalledTimes(2);
   });
 
   it("stays silent on a locked page", () => {
     vi.mocked(isPageLocked).mockReturnValue(true);
-    addLicenseDeniedError(["workflows"]);
+    addLicenseDeniedError(["synthetics"]);
     expect(toast).not.toHaveBeenCalled();
   });
 });

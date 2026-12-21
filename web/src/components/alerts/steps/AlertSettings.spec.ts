@@ -62,20 +62,6 @@ vi.mock("vue-router", () => ({
   useRouter: () => ({ resolve: () => ({ href: "" }) }),
 }));
 
-// AlertSettings self-fetches the workflow options on mount (enterprise/cloud
-// only). Stub the service so the mount is deterministic and offline.
-const listWorkflowsMock = vi.fn(async () => ({
-  data: { list: [{ id: "wf-1", name: "Escalate to PagerDuty" }] },
-}));
-vi.mock("@/services/workflows", async (importOriginal) => {
-  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
-  return overlayServiceMock(await importOriginal(), {
-    default: {
-      listWorkflows: (...args: any[]) => listWorkflowsMock(...args),
-    },
-  });
-});
-
 function makeStore(zoConfig: Record<string, any> = {}) {
   return createStore({
     state: {
@@ -699,6 +685,80 @@ describe("AlertSettings — Notify on recovery with nowhere to send", () => {
   });
 });
 
+// A picked AutoResolve is somewhere a firing goes, but it gets no recovery message.
+describe("AlertSettings — an AutoResolve as the only target", () => {
+  const SWITCH = '[data-test="alert-notify-on-recovery-toggle-btn"]';
+  const mountWithPick = (selected: string[], reaching = selected) => {
+    const picks = {
+      shown: true,
+      options: [{ label: "Restart payments pods", value: "s1" }],
+      selected,
+      reaching,
+      pick: vi.fn(),
+    };
+    const host = mount(
+      defineComponent({
+        components: { OForm, AlertSettings },
+        setup: () => ({
+          schema: parentSchema,
+          defaultValues: {
+            trigger_condition: { silence: 10, period: 10 },
+            destinations: [] as string[],
+            creates_incident: false,
+            notify_on_recovery: false,
+          },
+          formData: makeFormData({ notify_on_recovery: false }),
+          picks,
+        }),
+        template: `
+          <OForm :schema="schema" :default-values="defaultValues" @submit="() => {}">
+            <AlertSettings
+              :form-data="formData"
+              is-real-time="false"
+              :destinations="[]"
+              :formatted-destinations="['dest-a']"
+              :auto-resolve-picks="picks"
+            />
+          </OForm>`,
+      }),
+      { global: { plugins: [makeStore(), i18n] } },
+    );
+    return { host, picks };
+  };
+  const field = (host: any) =>
+    host
+      .findAllComponents({ name: "AlertDestinationsField" })
+      .find((f: any) => f.props("label") === undefined);
+
+  it("does not say the alert notifies nobody", () => {
+    const { host } = mountWithPick(["s1"]);
+    expect(host.find('[data-test="alert-settings-destinations-note"]').exists()).toBe(false);
+    expect(host.find('[data-test="alert-settings-destinations-status"]').text()).toBe(
+      t("alerts.alertSettings.sendsToStatus", { targets: "Restart payments pods" }),
+    );
+  });
+
+  it("says the alert notifies nobody when its only AutoResolve is paused", () => {
+    const { host } = mountWithPick(["s1"], []);
+    expect(host.find('[data-test="alert-settings-destinations-note"]').text()).toContain(
+      NO_DESTINATION_NOTE,
+    );
+  });
+
+  it("keeps recovery off, which needs a destination or an on-call team", () => {
+    const { host } = mountWithPick(["s1"]);
+    expect(host.find(SWITCH).attributes("disabled")).toBeDefined();
+    expect(host.find('[data-test="alert-notify-on-recovery-disabled-reason"]').exists()).toBe(true);
+  });
+
+  it("offers the AutoResolve group in Destinations and hands picks to the parent's picks", () => {
+    const { host, picks } = mountWithPick([]);
+    expect(field(host).props("autoResolveOptions")).toEqual(picks.options);
+    field(host).vm.$emit("update:autoResolves", ["s1"]);
+    expect(picks.pick).toHaveBeenCalledWith(["s1"]);
+  });
+});
+
 // Jira keeps one ticket per alert, so its recovery is a comment there, not a new message.
 describe("AlertSettings — Notify on recovery summary for Jira", () => {
   const destinationObjects = [
@@ -950,10 +1010,9 @@ describe("AlertSettings.schema — destinations are optional", () => {
   };
 
   it.each([
-    ["no destination and no workflow", { destinations: [], workflows: [] }],
-    ["both keys absent", {}],
+    ["no destination", { destinations: [] }],
+    ["the key absent", {}],
     ["a destination", { destinations: ["email"] }],
-    ["a workflow and no destination", { destinations: [], workflows: ["wf-1"] }],
   ])("ACCEPTS %s", (_case, targets) => {
     expect(schema.safeParse({ ...base, ...targets }).success).toBe(true);
   });
@@ -963,14 +1022,10 @@ describe("AlertSettings.schema — destinations are optional", () => {
   });
 });
 
-// ── Workflows target wiring (enterprise/cloud) ───────────────────────────────
-// The zod migration replaced the destinations control with a name=-bound
-// OFormSelect; this branch replaces it again with AlertTargetsSelect, ONE control
-// covering destinations + workflows. Because one control writes TWO form fields
-// it cannot be name=-bound, so it is props-in / events-out and the ancestor
-// AddAlert does the setFieldValue. These pin that wiring — it is exactly what the
-// merge had to reconstruct on top of main's rewrite.
-describe("AlertSettings — combined destinations + workflows target control", () => {
+// ── Destinations control wiring ──────────────────────────────────────────────
+// AlertTargetsSelect is props-in / events-out and the ancestor AddAlert does the
+// setFieldValue. These pin that wiring.
+describe("AlertSettings — destinations control", () => {
   const findTargets = (host: any) => host.findComponent({ name: "AlertTargetsSelect" });
 
   it("renders AlertTargetsSelect instead of a name=-bound destinations select", () => {
@@ -996,11 +1051,10 @@ describe("AlertSettings — combined destinations + workflows target control", (
     expect(host.find('[data-test="warning-alert-destinations-select"]').exists()).toBe(true);
   });
 
-  it("forwards the destinations + workflows props down to the control", () => {
+  it("forwards the destinations props down to the control", () => {
     const host = mountDescendant();
     const targets = findTargets(host);
     expect(targets.props("destinations")).toEqual([]);
-    expect(targets.props("workflows")).toEqual([]);
     expect(targets.props("destinationOptions")).toEqual(["dest-a", "dest-b"]);
   });
 
@@ -1027,20 +1081,8 @@ describe("AlertSettings — combined destinations + workflows target control", (
     });
   });
 
-  it("re-emits the child's update:workflows so the ancestor can setFieldValue", async () => {
-    const host = mountDescendant();
-    const step = host.findComponent(AlertSettings);
-
-    await findTargets(host).vm.$emit("update:workflows", ["wf-1"]);
-    await nextTick();
-
-    // The step does NOT write the form itself — it bubbles, matching how
-    // destinations already worked (AddAlert owns the single write).
-    expect(step.emitted("update:workflows")).toBeTruthy();
-    expect(step.emitted("update:workflows")![0]).toEqual([["wf-1"]]);
-  });
-
-  it("re-emits update:destinations from the same control", async () => {
+  // The step does NOT write the form itself — it bubbles (AddAlert owns the single write).
+  it("re-emits update:destinations from the control", async () => {
     const host = mountDescendant();
     const step = host.findComponent(AlertSettings);
 
@@ -1050,18 +1092,14 @@ describe("AlertSettings — combined destinations + workflows target control", (
     expect(step.emitted("update:destinations")![0]).toEqual([["dest-a"]]);
   });
 
-  it("refresh reloads BOTH lists — bubbles refresh:destinations and refetches workflows", async () => {
+  it("refresh bubbles refresh:destinations", async () => {
     const host = mountDescendant();
     const step = host.findComponent(AlertSettings);
-    listWorkflowsMock.mockClear();
 
     await findTargets(host).vm.$emit("refresh");
     await flushPromises();
 
     expect(step.emitted("refresh:destinations")).toBeTruthy();
-    if (findTargets(host).props("workflowsEnabled") as boolean) {
-      expect(listWorkflowsMock).toHaveBeenCalled();
-    }
   });
 
   it("shows the no-destination note under the control before any submit", () => {

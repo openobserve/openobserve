@@ -16,16 +16,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <OPageLayout
-    :title="t('secrets.title')"
-    :subtitle="t('secrets.subtitle')"
+    :title="isMetaOrg ? t('secrets.platform.title') : t('secrets.title')"
+    :subtitle="
+      isMetaOrg
+        ? t('secrets.platform.subtitle', { example: raw(PLATFORM_EXAMPLE) })
+        : t('secrets.subtitle')
+    "
     icon="lock"
     title-data-test="secrets-page-title"
-    :tabs-below="!storeDisabled"
+    :tabs-below="!storeDisabled && !metaForbidden"
     bleed
   >
-    <template v-if="!storeDisabled" #header-tabs>
+    <template v-if="!storeDisabled && !metaForbidden" #header-tabs>
       <OTabs v-model="tab" align="left" data-test="secrets-tabs">
-        <OTab name="secrets" data-test="secrets-tab-secrets">{{ t("secrets.tabSecrets") }}</OTab>
+        <OTab name="secrets" data-test="secrets-tab-secrets">{{
+          isMetaOrg ? t("secrets.platform.title") : t("secrets.tabSecrets")
+        }}</OTab>
         <OTab name="backends" data-test="secrets-tab-backends">{{ t("secrets.tabBackends") }}</OTab>
       </OTabs>
     </template>
@@ -37,6 +43,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :title="t('secrets.storeDisabledTitle')"
       :description="t('secrets.storeDisabledDesc')"
       data-test="secrets-store-disabled"
+    />
+    <OEmptyState
+      v-else-if="metaForbidden"
+      size="hero"
+      preset="no-access"
+      :title="t('secrets.platform.forbiddenTitle')"
+      :description="t('secrets.platform.forbiddenDesc')"
+      data-test="secrets-platform-forbidden"
     />
     <div v-else class="bg-card-glass-bg h-full min-h-0 overflow-hidden">
       <SecretsTable
@@ -137,6 +151,7 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import { useOrgId } from "@/composables/query/useOrgId";
+import useIsMetaOrg from "@/composables/useIsMetaOrg";
 import type { SecretBackend, SecretItem } from "@/services/secrets";
 import {
   secretBackendsQuery,
@@ -158,8 +173,12 @@ import {
   storeFailure,
 } from "./secretStore";
 
+// One line an admin copies into a node's environment; it is code, so it never enters the catalogue.
+const PLATFORM_EXAMPLE = "ZO_SMTP_PASSWORD={{secrets.smtp_password}}";
+
 const { t } = useI18nTyped();
 const orgId = useOrgId();
+const { isMetaOrg } = useIsMetaOrg();
 const tab = ref<"secrets" | "backends">("secrets");
 
 const secrets = useQuery(() =>
@@ -174,6 +193,8 @@ const storeDisabled = computed(
   () => isStoreDisabled(secrets.error.value) || isStoreDisabled(backends.error.value),
 );
 const backendManage = computed(() => !isForbidden(backends.error.value));
+// In _meta the list is admin-only, so its 403 closes the whole page rather than one tab.
+const metaForbidden = computed(() => isMetaOrg.value && isForbidden(secrets.error.value));
 // A refetch that turns 403 keeps the old data; the tables show no-access only with no rows.
 const secretRows = computed(() =>
   isForbidden(secrets.error.value) ? [] : (secrets.data.value ?? []),

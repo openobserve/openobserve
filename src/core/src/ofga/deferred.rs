@@ -106,6 +106,15 @@ pub fn reconcile_memberships_of(subject: &str, user_tuple: bool) {
     let _ = HELD.try_with(|held| lock(held).reconcile = Some((subject.to_string(), user_tuple)));
 }
 
+/// As [`reconcile_memberships_of`] without the orgs-list tuple, keeping a reconcile already asked.
+pub fn reconcile_memberships_kept(subject: &str) {
+    let _ = HELD.try_with(|held| {
+        lock(held)
+            .reconcile
+            .get_or_insert_with(|| (subject.to_string(), false));
+    });
+}
+
 async fn defer<F, Fut>(write: F, membership: bool) -> anyhow::Result<()>
 where
     F: FnOnce() -> Fut + Send + 'static,

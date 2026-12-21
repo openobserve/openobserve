@@ -15,31 +15,43 @@
 
 #![cfg(feature = "enterprise")]
 
-use infra::table::org_storage_providers::{
-    AwsCredentials, AwsRoleArn, AzureCredentials, GcpCredentials, OrgStorageProvider, ProviderType,
-};
-use object_store::ObjectStore;
-
-use crate::utils::_merge_aws_role_arn;
 mod aws_role_utils;
 mod checks;
 mod db;
 mod utils;
 pub mod watch;
 
+use std::{collections::HashMap, sync::LazyLock};
+
 pub use checks::{StorageProviderPolicy, enforce_checks};
+use config::meta::secret_refs::mentions_secrets;
+use db::OSP_PREFIX;
 pub use db::get_for_org;
-use utils::{
-    _merge_aws_credentials, _merge_azure_credentials, _merge_gcp_credentials, get_aws, get_azure,
-    get_gcp, test_provider,
+use infra::{
+    storage::accounts::UnavailableStore,
+    table::org_storage_providers::{
+        AwsCredentials, AwsRoleArn, AzureCredentials, GcpCredentials, OrgStorageProvider,
+        ProviderType,
+    },
 };
+use o2_enterprise::enterprise::secret_refs::org_storage as refs;
+use object_store::ObjectStore;
+use utils::{get_aws, get_azure, get_gcp, get_with_refs, test_provider};
+
+const BUILD_CONCURRENCY: usize = 16;
+
+/// Orgs serving an `UnavailableStore`, with the `updated_at` of the row whose build failed.
+static UNAVAILABLE: LazyLock<tokio::sync::Mutex<HashMap<String, i64>>> =
+    LazyLock::new(Default::default);
 
 pub(crate) async fn get_provider(
-    org_id: &str,
-    typ: ProviderType,
-    data: &str,
+    provider: &OrgStorageProvider,
 ) -> Result<Box<dyn ObjectStore>, anyhow::Error> {
-    let ret: Box<dyn ObjectStore> = match typ {
+    if let Some(store) = get_with_refs(provider).await? {
+        return Ok(store);
+    }
+    let (org_id, data) = (provider.org_id.as_str(), provider.data.as_str());
+    let ret: Box<dyn ObjectStore> = match provider.provider_type {
         ProviderType::AwsCredentials => {
             let creds: AwsCredentials = serde_json::from_str(data)?;
             let store = get_aws(creds)?;
@@ -64,105 +76,220 @@ pub(crate) async fn get_provider(
     Ok(ret)
 }
 
-pub async fn get_provider_list() -> Result<Vec<(String, Box<dyn ObjectStore>)>, anyhow::Error> {
-    let list = db::list_all()
-        .await
-        .inspect_err(|e| log::error!("error listing object store providers from db : {e}"))?;
-
+/// One account per row of [`list_all_rows`](infra::table::org_storage_providers::list_all_rows);
+/// an org whose provider cannot be built gets an account that fails every call, never node storage.
+pub async fn get_provider_list(
+    list: Vec<OrgStorageProvider>,
+) -> Result<Vec<(String, Box<dyn ObjectStore>)>, anyhow::Error> {
     let mut ret: Vec<(String, Box<dyn ObjectStore>)> = Vec::with_capacity(list.len());
-
+    // a build may resolve refs, one store fetch each; boot waits for the slowest, not the sum
+    let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(BUILD_CONCURRENCY));
+    let mut builds = tokio::task::JoinSet::new();
     for provider in list {
-        match get_provider(&provider.org_id, provider.provider_type, &provider.data).await {
-            Ok(v) => ret.push((provider.org_id, Box::new(v))),
-            Err(e) => {
-                log::error!(
-                    "error in getting storage provider for org {}, skipping : {e}",
-                    provider.org_id
-                );
-                continue;
-            }
-        }
+        let gate = gate.clone();
+        builds.spawn(async move {
+            let _permit = gate.acquire_owned().await;
+            let store = build_or_unavailable(&provider).await;
+            (provider.org_id, store)
+        });
     }
-
+    while let Some(built) = builds.join_next().await {
+        ret.push(built?);
+    }
     Ok(ret)
 }
 
-#[inline]
-fn redact(v: &str) -> String {
-    let s = v.len();
-    let e1 = s.min(3);
-    let e2 = s.saturating_sub(3);
-    format!(
-        "{}***{}",
-        v.get(0..e1).unwrap_or_default(),
-        v.get(e2..s).unwrap_or_default()
-    )
+/// The org's store, or one whose every call fails when the provider cannot be built; such an org
+/// is retried by [`recover_unavailable`].
+pub(crate) async fn build_or_unavailable(provider: &OrgStorageProvider) -> Box<dyn ObjectStore> {
+    let built = get_provider(provider).await;
+    let mut unavailable = UNAVAILABLE.lock().await;
+    match built {
+        Ok(store) => {
+            unavailable.remove(&provider.org_id);
+            store
+        }
+        Err(e) => {
+            log::error!(
+                "[org_storage] org {}: its storage provider cannot be built, so its reads and writes fail: {e}",
+                provider.org_id
+            );
+            unavailable.insert(provider.org_id.clone(), provider.updated_at);
+            Box::new(UnavailableStore::new(&provider.org_id))
+        }
+    }
 }
 
-// NOTE : what we redact here matters for updating the creds in merge_configs, as that
-// uses response from this for baseline. Be careful when redacting new things
+/// Rebuilds each org left on an `UnavailableStore` from its unchanged row, so a transient failure
+/// heals without a restart; a changed row is the watch's to rebuild. Returns the orgs recovered.
+pub async fn recover_unavailable() -> Vec<String> {
+    recover_with(
+        |org| async move {
+            let conn = infra::db::get_orm_client_rw().await;
+            infra::table::org_storage_providers::get_on(conn, &org).await
+        },
+        |row| async move { get_provider(&row).await },
+        |org, store| async move { infra::storage::add_account(&org, store).await },
+    )
+    .await
+}
+
+/// The org's provider config with no part of any stored key.
 pub async fn get_redacted_config(
     org_id: &str,
 ) -> Result<Option<OrgStorageProvider>, anyhow::Error> {
     let mut provider = db::get_for_org(org_id).await?;
-
     if let Some(config) = provider.as_mut() {
-        match config.provider_type {
-            ProviderType::AwsCredentials => {
-                let mut creds: AwsCredentials = serde_json::from_str(&config.data)?;
-                creds.access_key = redact(&creds.access_key);
-                creds.secret_key = redact(&creds.secret_key);
-                config.data = serde_json::to_string(&creds).unwrap();
-            }
-            ProviderType::AwsRoleArn => {
-                // nothing to redact here
-            }
-            ProviderType::GcpCredentials => {
-                let mut creds: GcpCredentials = serde_json::from_str(&config.data)?;
-                creds.access_key = redact(&creds.access_key);
-                config.data = serde_json::to_string(&creds).unwrap();
-            }
-            ProviderType::AzureCredentials => {
-                let mut creds: AzureCredentials = serde_json::from_str(&config.data)?;
-                creds.secret_key = redact(&creds.secret_key);
-                config.data = serde_json::to_string(&creds).unwrap();
-            }
-        }
-    };
+        config.data = config.provider_type.redact(&config.data)?;
+    }
     Ok(provider)
 }
 
+/// Saves the org's provider on `user`'s request once a test write through it succeeds. A key
+/// ref needs the caller's use right, checked before the test and again in the write's transaction.
 pub async fn set_storage(
     org_id: &str,
+    user: &str,
     provider_data: OrgStorageProvider,
 ) -> Result<(), anyhow::Error> {
-    let provider = get_provider(org_id, provider_data.provider_type, &provider_data.data).await?;
+    refs::validate_unsaved(org_id, user, &provider_data).await?;
+    let provider = get_provider(&provider_data).await?;
 
     test_provider(&provider).await?;
 
-    db::add(provider_data.clone()).await?;
-
-    infra::table::org_storage_providers::update_cache(org_id, provider_data);
+    if mentions_secrets(&provider_data.data) {
+        refs::save(user, &provider_data).await?;
+        db::update_cached_entry(provider_data.clone()).await;
+        infra::coordinator::get_coordinator()
+            .await
+            .put(
+                OSP_PREFIX,
+                serde_json::to_vec(&provider_data)?.into(),
+                true,
+                None,
+            )
+            .await?;
+    } else {
+        db::add(provider_data.clone()).await?;
+        infra::table::org_storage_providers::update_cache(org_id, provider_data);
+    }
+    UNAVAILABLE.lock().await.remove(org_id);
     infra::storage::add_account(org_id, provider).await;
     Ok(())
 }
 
 pub async fn validate_provider(provider: &OrgStorageProvider) -> Result<(), anyhow::Error> {
-    let provider = get_provider(&provider.org_id, provider.provider_type, &provider.data).await?;
+    let provider = get_provider(provider).await?;
     test_provider(&provider).await?;
     Ok(())
 }
 
-// what is redacted in get_redacted_config above matters, as we use its response here as existing
+/// `new` over the stored `existing` config; a blank or masked key keeps the stored one.
 pub fn merge_configs(
     provider_type: ProviderType,
     existing: &str,
     new: &str,
 ) -> Result<String, anyhow::Error> {
-    match provider_type {
-        ProviderType::AwsCredentials => _merge_aws_credentials(existing, new),
-        ProviderType::GcpCredentials => _merge_gcp_credentials(existing, new),
-        ProviderType::AzureCredentials => _merge_azure_credentials(existing, new),
-        ProviderType::AwsRoleArn => _merge_aws_role_arn(existing, new),
+    Ok(provider_type.merge(existing, new)?)
+}
+
+/// Installs only while the org still waits on the same row, under the lock a watch rebuild takes,
+/// so a newer build is never replaced by this one.
+async fn recover_with<R, RF, B, BF, I, IF>(read: R, build: B, install: I) -> Vec<String>
+where
+    R: Fn(String) -> RF,
+    RF: Future<Output = Result<Option<OrgStorageProvider>, infra::errors::Error>>,
+    B: Fn(OrgStorageProvider) -> BF,
+    BF: Future<Output = Result<Box<dyn ObjectStore>, anyhow::Error>>,
+    I: Fn(String, Box<dyn ObjectStore>) -> IF,
+    IF: Future<Output = ()>,
+{
+    let waiting: Vec<(String, i64)> = UNAVAILABLE
+        .lock()
+        .await
+        .iter()
+        .map(|(org, at)| (org.clone(), *at))
+        .collect();
+    let mut recovered = Vec::new();
+    for (org, failed_at) in waiting {
+        let row = match read(org.clone()).await {
+            Ok(Some(row)) if row.updated_at == failed_at => row,
+            Ok(Some(_)) => continue,
+            Ok(None) => {
+                let mut unavailable = UNAVAILABLE.lock().await;
+                if unavailable.get(&org) == Some(&failed_at) {
+                    unavailable.remove(&org);
+                }
+                continue;
+            }
+            Err(e) => {
+                log::warn!("[org_storage] org {org}: provider re-read failed: {e}");
+                continue;
+            }
+        };
+        let store = match build(row).await {
+            Ok(store) => store,
+            Err(e) => {
+                log::warn!("[org_storage] org {org}: storage provider still cannot be built: {e}");
+                continue;
+            }
+        };
+        let mut unavailable = UNAVAILABLE.lock().await;
+        if unavailable.get(&org) == Some(&failed_at) {
+            install(org.clone(), store).await;
+            unavailable.remove(&org);
+            log::info!("[org_storage] org {org}: storage provider recovered");
+            recovered.push(org);
+        }
+    }
+    recovered
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{future::ready, sync::Mutex};
+
+    use infra::table::org_storage_providers::ProviderType;
+    use object_store::memory::InMemory;
+
+    use super::*;
+
+    fn row(org: &str, updated_at: i64) -> OrgStorageProvider {
+        OrgStorageProvider {
+            org_id: org.to_string(),
+            provider_type: ProviderType::AwsCredentials,
+            created_at: 1,
+            updated_at,
+            data: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_build_heals_from_its_unchanged_row_without_a_restart() {
+        let org = format!("osp_recover_{}", config::ider::ksuid());
+        UNAVAILABLE.lock().await.insert(org.clone(), 7);
+        let installed = Mutex::new(Vec::new());
+        let install = |o: String, _: Box<dyn ObjectStore>| {
+            installed.lock().unwrap().push(o);
+            ready(())
+        };
+        let ours = |orgs: Vec<String>| orgs.contains(&org);
+        let built = || ready(Ok(Box::new(InMemory::new()) as Box<dyn ObjectStore>));
+
+        let still_down = recover_with(
+            |o| ready(Ok(Some(row(&o, 7)))),
+            |_| ready(Err(anyhow::anyhow!("backend blip"))),
+            install,
+        )
+        .await;
+        assert!(!ours(still_down));
+        let changed = recover_with(|o| ready(Ok(Some(row(&o, 8)))), |_| built(), install).await;
+        assert!(!ours(changed), "a changed row is the watch's to rebuild");
+        assert!(UNAVAILABLE.lock().await.contains_key(&org));
+
+        let healed = recover_with(|o| ready(Ok(Some(row(&o, 7)))), |_| built(), install).await;
+        assert!(ours(healed));
+        assert!(installed.lock().unwrap().contains(&org));
+        assert!(!UNAVAILABLE.lock().await.contains_key(&org));
     }
 }

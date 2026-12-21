@@ -56,6 +56,7 @@ pub mod kv;
 #[cfg(feature = "enterprise")]
 pub mod llm_evaluations;
 pub mod logs;
+pub mod mail;
 pub mod mcp_oauth;
 pub mod metrics;
 #[cfg(feature = "enterprise")]
@@ -65,6 +66,7 @@ pub mod org_cleanup;
 pub mod organization;
 pub mod overview;
 pub mod pipeline;
+pub mod platform_secrets;
 pub mod profiles;
 pub mod prompts;
 #[cfg(feature = "enterprise")]
@@ -100,8 +102,6 @@ pub mod traces;
 #[cfg(feature = "cloud")]
 pub mod trial_quota;
 pub mod users;
-#[cfg(feature = "enterprise")]
-pub mod workflows;
 
 #[cfg(feature = "cloud")]
 pub mod org_domain_ownership;

@@ -44,4 +44,5 @@ export const destinationKeys = {
       includeUsage ? "with-usage" : "plain",
       ...(excludeTypes?.length ? [{ excludeTypes }] : []),
     ),
+  revision: (org: string, name: string) => orgKey(org, "alerts", "destinations", "revision", name),
 };

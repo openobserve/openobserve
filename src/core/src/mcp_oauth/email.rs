@@ -15,8 +15,8 @@
 
 //! The two emails consent and redeem send to the person (§7 "Email"); never to org admins.
 
-use config::{SMTP_CLIENT, get_config};
-use lettre::{AsyncTransport, Message, message::SinglePart};
+use config::get_config;
+use lettre::{Message, message::SinglePart};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoticeKind {
@@ -49,13 +49,13 @@ impl Notice {
 /// `web_base` is this region's `{web_url}{base_uri}`. Without SMTP the email is skipped and logged.
 pub async fn send(notice: Notice, web_base: String) {
     let cfg = get_config();
-    let Some(client) = SMTP_CLIENT.as_ref().filter(|_| cfg.smtp.smtp_enabled) else {
+    if !crate::mail::configured() {
         log::info!(
             "[MCP_OAUTH] {} email skipped: SMTP is not configured",
             notice.event()
         );
         return;
-    };
+    }
     let org_name = crate::organization::get_org(&notice.org)
         .await
         .map_or_else(|| notice.org.clone(), |org| org.name);
@@ -70,8 +70,7 @@ pub async fn send(notice: Notice, web_base: String) {
         Ok(email.singlepart(SinglePart::html(body(&notice, &org_name, &web_base)))?)
     })();
     let sent = match built {
-        Ok(email) => client
-            .send(email)
+        Ok(email) => crate::mail::send(email)
             .await
             .map(|_| ())
             .map_err(anyhow::Error::from),

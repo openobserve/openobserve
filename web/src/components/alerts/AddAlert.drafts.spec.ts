@@ -165,7 +165,6 @@ const savedAlert = {
   last_satisfied_at: 1793108452309917,
   owner: "example@gmail.com",
   last_edited_by: "example@gmail.com",
-  workflows: [],
   pending_period_sec: 0,
   recovery_destinations: [],
 };

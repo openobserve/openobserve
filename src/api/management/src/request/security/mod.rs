@@ -1314,7 +1314,6 @@ pub(crate) mod tests {
                     operands.join(" && ")
                 },
                 destinations: serde_json::json!([]),
-                workflows: serde_json::json!([]),
                 context_attributes: siem.then(|| serde_json::json!({ (SIEM_ATTRIBUTE): "true" })),
                 tags: Some(serde_json::json!([if siem {
                     "tag_siem_composite"

@@ -69,7 +69,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <div></div>
             <ConditionBuilder
               ref="builder"
-              profile="pipeline"
               :fields="filteredColumns"
               :load-values="valueLoader"
               :initial-conditions="initialConditions"

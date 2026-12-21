@@ -18,6 +18,7 @@ import { DOMWrapper, flushPromises, mount } from "@vue/test-utils";
 import i18n from "@/locales";
 import slack from "@/services/slack";
 import SlackCredentialsDialog from "./SlackCredentialsDialog.vue";
+import SecretPicker from "@/components/secrets/SecretPicker.vue";
 import {
   FAKE_APP_TOKEN,
   FAKE_CONFIG_REFRESH_TOKEN,
@@ -130,5 +131,40 @@ describe("SlackCredentialsDialog (row 8)", () => {
     await body().find("form").trigger("submit");
     await vi.waitFor(() => expect(body().text()).toContain("Enter at least one credential"));
     expect(slack.updateCredentials).not.toHaveBeenCalled();
+  });
+});
+
+describe("SlackCredentialsDialog secret refs", () => {
+  const pickers = (w: ReturnType<typeof mountDialog>) =>
+    w.findAllComponents(SecretPicker).map((p) => p.props("dataTest"));
+
+  it("offers the picker only on the client secret", async () => {
+    const wrapper = mountDialog();
+    await flushPromises();
+    expect(pickers(wrapper)).toEqual(["slack-credentials-client_secret-picker"]);
+    wrapper.unmount();
+  });
+
+  it("saves a picked client secret as a reference", async () => {
+    const wrapper = mountDialog();
+    await flushPromises();
+    wrapper.findComponent(SecretPicker).vm.$emit("pick", "SLACK_CLIENT");
+    await flushPromises();
+    await body().find("form").trigger("submit");
+    await vi.waitFor(() =>
+      expect(slack.updateCredentials).toHaveBeenCalledWith("acme", "inst-1", {
+        client_secret: "{{secrets.SLACK_CLIENT}}",
+      }),
+    );
+    wrapper.unmount();
+  });
+
+  it("refuses a reference typed into the app token", async () => {
+    const wrapper = mountDialog();
+    await flushPromises();
+    await body().find('[data-test="slack-credentials-app_token"] input').setValue("{{secrets.X}}");
+    await flushPromises();
+    expect(body().text()).toContain("This field can't hold a secret.");
+    wrapper.unmount();
   });
 });

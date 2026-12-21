@@ -11,6 +11,7 @@
 //   • AwsRoleArn      → bucket_name, region, role_arn, external_id
 
 import { z } from "zod";
+import { hasRef, REFUSED_FIELD_KEY } from "@/components/secrets/secretRefs";
 
 export const makeOrgStorageEditorSchema = (t: (_key: string) => string) =>
   z
@@ -38,6 +39,15 @@ export const makeOrgStorageEditorSchema = (t: (_key: string) => string) =>
           });
         }
       };
+
+      // The custom endpoint is the host credentials are sent to, so it stays literal.
+      if (hasRef(val.server_url)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["server_url"],
+          message: t(REFUSED_FIELD_KEY),
+        });
+      }
 
       switch (val.selectedProvider) {
         case "AwsCredentials":

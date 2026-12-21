@@ -118,7 +118,6 @@ mod tests {
         check_id: String,
         integration_id: String,
         anomaly_id: String,
-        workflow_id: String,
         probe_token: String,
         agent_id: String,
         location_id: String,
@@ -1201,7 +1200,6 @@ mod tests {
         seed_status_page_rows(org, &check_id).await;
         let integration_id = seed_incident_rows(org).await;
         let (probe_token, agent_id, location_id) = seed_synthetics_registry_rows(org).await;
-        let workflow_id = seed_workflow_rows(org).await;
         let anomaly_id = seed_anomaly_rows(org).await;
         let artifact = format!("synthetics/{org}/{check_id}/run1/screenshot.png");
         infra::storage::put("", &artifact, Bytes::from_static(b"png"))
@@ -1215,7 +1213,6 @@ mod tests {
             check_id,
             integration_id,
             anomaly_id,
-            workflow_id,
             probe_token,
             agent_id,
             location_id,
@@ -1916,6 +1913,7 @@ mod tests {
             created_by: "root@example.com".to_string(),
             created_at: now,
             updated_at: now,
+            location_id: None,
         };
         synthetics_probe_tokens::add(&token).await.unwrap();
         let conn = infra::db::get_orm_client_rw().await;
@@ -1967,75 +1965,6 @@ mod tests {
         .await
         .unwrap();
         (token.token, agent_id, location_id)
-    }
-
-    async fn seed_workflow_rows(org: &str) -> String {
-        use config::meta::folder::{Folder, FolderType};
-        use infra::table::workflows;
-
-        let folder = Folder {
-            folder_id: "default".to_string(),
-            name: "default".to_string(),
-            ..Default::default()
-        };
-        let (folder_pk, ..) =
-            infra::table::folders::get_or_create(org, folder, FolderType::Workflows)
-                .await
-                .unwrap();
-        let now = Utc::now().timestamp_micros();
-        let workflow = |id: &str| workflows::Workflow {
-            id: id.to_string(),
-            org_id: org.to_string(),
-            folder_id: folder_pk.to_string(),
-            created_at: now,
-            updated_at: now,
-            created_by: "root@example.com".to_string(),
-            enabled: false,
-            name: format!("orgdel {id}"),
-            description: String::new(),
-            nodes: vec![],
-            edges: vec![],
-        };
-        let id = config::ider::generate();
-        workflows::save_workflow(workflow(&id)).await.unwrap();
-        workflows::save_draft(workflow(&config::ider::generate()))
-            .await
-            .unwrap();
-        let run_id = config::ider::generate();
-        workflows::save_workflow_errors(workflows::WorkflowRunErrors {
-            id: 0,
-            cluster: "local".to_string(),
-            org_id: org.to_string(),
-            workflow_id: id.clone(),
-            run_id: run_id.clone(),
-            ran_at: now,
-            data: vec![],
-            input_data: None,
-        })
-        .await
-        .unwrap();
-        workflows::save_workflow_run_data(workflows::WorkflowRunData {
-            id: 0,
-            org_id: org.to_string(),
-            workflow_id: id.clone(),
-            run_id,
-            triggered_at: now,
-            data: "{}".to_string(),
-        })
-        .await
-        .unwrap();
-        workflows::add_workflow_association(workflows::WorkflowAssociation {
-            id: 0,
-            org_id: org.to_string(),
-            entity_id: "orgdel-alert".to_string(),
-            entity_type: "alert".to_string(),
-            workflow_id: id.clone(),
-            trigger_type: "manual".to_string(),
-            created_at: now,
-        })
-        .await
-        .unwrap();
-        id
     }
 
     async fn seed_anomaly_rows(org: &str) -> String {
@@ -2108,11 +2037,6 @@ mod tests {
             "synthetics_environments",
             "synthetics_locations",
             "synthetics_agents",
-            "workflows",
-            "workflow_drafts",
-            "workflow_associations",
-            "workflow_errors",
-            "workflow_run_data",
             "anomaly_detection_config",
             "llm_annotation_queue_bindings",
             "llm_annotation_queue_items",
@@ -2192,8 +2116,6 @@ mod tests {
         for (table, n) in coverage_counts(org, rows).await {
             assert_eq!(n > 0, present, "{table} holds {n} rows of {org}");
         }
-        let workflow = infra::table::workflows::get_by_org_wid(org, &rows.workflow_id).await;
-        assert_eq!(workflow.unwrap().is_some(), present, "{}", rows.workflow_id);
         assert_eq!(
             object_exists(&rows.artifact).await,
             present,
@@ -2226,11 +2148,6 @@ mod tests {
         assert!(location.unwrap().is_some());
         let agent = synthetics_agents::get_cached(&rows.agent_id).await;
         assert!(agent.unwrap().is_some());
-        #[cfg(feature = "enterprise")]
-        {
-            let workflow = db::workflows::get_workflow(org, &rows.workflow_id).await;
-            assert!(workflow.unwrap().is_some());
-        }
         warm_llm_and_oncall_caches(org, rows).await;
     }
 
@@ -2314,11 +2231,6 @@ mod tests {
             agent.unwrap().is_none(),
             "AGENT_CACHE kept {org} ({since:?})"
         );
-        #[cfg(feature = "enterprise")]
-        {
-            let workflow = db::workflows::get_workflow(org, &rows.workflow_id).await;
-            assert!(workflow.unwrap().is_none(), "workflows CACHE kept {org}");
-        }
         assert_llm_and_oncall_caches_evicted(org, rows, since).await;
     }
 
@@ -2388,7 +2300,7 @@ mod tests {
         use infra::table::{
             anomaly_detection, external_alerts, folders, incident_integrations, status_pages,
             synthetics_agents, synthetics_checks, synthetics_environments, synthetics_locations,
-            synthetics_probe_tokens, synthetics_variables, workflows,
+            synthetics_probe_tokens, synthetics_variables,
         };
 
         let conn = infra::db::get_orm_client_rw().await;
@@ -2408,9 +2320,6 @@ mod tests {
         infra::storage::del_org_prefix_strict(org, &format!("synthetics/{org}/"))
             .await
             .unwrap();
-        workflows::delete_children_by_org(org).await.unwrap();
-        workflows::delete_drafts_by_org(org).await.unwrap();
-        workflows::delete_by_org(org).await.unwrap();
         anomaly_detection::models::delete_by_org(conn, org)
             .await
             .unwrap();
@@ -2974,25 +2883,6 @@ mod tests {
         assert_kv_and_cache_rows(org, false).await;
     }
 
-    /// A cached workflow whose row is gone, as after a crash between row delete and eviction.
-    #[cfg(feature = "enterprise")]
-    async fn strand_cached_workflow(org: &str, like: &str) -> String {
-        let mut workflow = infra::table::workflows::get_by_org_wid(org, like)
-            .await
-            .unwrap()
-            .unwrap();
-        workflow.id = config::ider::generate();
-        infra::table::workflows::save_workflow(workflow.clone())
-            .await
-            .unwrap();
-        let cached = db::workflows::get_workflow(org, &workflow.id).await;
-        assert!(cached.unwrap().is_some());
-        infra::table::workflows::delete_workflow(&workflow.id)
-            .await
-            .unwrap();
-        workflow.id
-    }
-
     async fn drive_cleanup_until_step_done(org: &str, step: &str, max_rounds: usize) {
         let cleanup: Arc<dyn openobserve_core::org_cleanup::StreamDataCleanup> =
             Arc::new(openobserve_jobs::job::CompactionStreamDataCleanup);
@@ -3440,14 +3330,6 @@ mod tests {
         seed_kv_and_cache_rows(&kept).await;
         assert_kv_and_cache_rows(&org, true).await;
         assert_kv_caches(&org, true).await;
-        #[cfg(feature = "enterprise")]
-        let stranded = strand_cached_workflow(&org, &gone_rows.workflow_id).await;
-        #[cfg(feature = "enterprise")]
-        let mut org_evictions = infra::coordinator::get_coordinator()
-            .await
-            .watch(&format!("/workflows/org/{org}"))
-            .await
-            .unwrap();
         warm_coverage_caches(&org, &gone_rows).await;
         let warmed = std::time::Instant::now();
         let snapshots = seed_service_graph_snapshots(&org, &kept);
@@ -3502,23 +3384,6 @@ mod tests {
             "{files_dir} survived the deletion"
         );
         assert_coverage_caches_evicted(&org, &gone_rows, warmed).await;
-        #[cfg(feature = "enterprise")]
-        {
-            let cached = db::workflows::get_workflow(&org, &stranded).await;
-            assert!(
-                cached.unwrap().is_none(),
-                "the stranded workflow stayed cached"
-            );
-            let event = tokio::time::timeout(
-                tokio::time::Duration::from_secs(5),
-                Arc::get_mut(&mut org_evictions).unwrap().recv(),
-            )
-            .await;
-            assert!(
-                matches!(event, Ok(Some(infra::db::Event::Delete(_)))),
-                "no org-scoped workflow eviction reached the watchers: {event:?}"
-            );
-        }
         assert_coverage(&org, &gone_rows, false).await;
         assert_coverage(&kept, &kept_rows, true).await;
         drop_coverage_rows(&kept, &kept_rows).await;

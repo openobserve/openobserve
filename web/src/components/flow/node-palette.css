@@ -14,8 +14,8 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 /* ─────────────────────────────────────────────────────────────────────────────
- * NodePalette — the ONE token-driven source for the flow palette (Pipelines +
- * Workflows). Kept OUT of the SFC so NodePalette.vue carries no style block of
+ * NodePalette — the ONE token-driven source for the pipeline palette.
+ * Kept OUT of the SFC so NodePalette.vue carries no style block of
  * its own, matching flow-canvas.css for the canvas.
  *
  * WHY THIS IS NOT SCOPED (the house rule prefers utilities / no in-component

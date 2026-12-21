@@ -205,21 +205,22 @@ processors:
   memory_limiter:
     check_interval: 1s
     limit_mib: 256
-${identity}  batch:
-    timeout: 10s
-
+${identity}
 exporters:
   otlphttp/openobserve:
     endpoint: {url}/api/{org}
     headers:
       Authorization: Basic {token}
       stream-name: default
+    sending_queue:
+      batch:
+        flush_timeout: 10s
 
 service:
   pipelines:
     metrics:
       receivers: [prometheus/clickhouse]
-      processors: [memory_limiter, ${o.cloud ? "resource/identity, " : ""}batch]
+      processors: [memory_limiter${o.cloud ? ", resource/identity" : ""}]
       exporters: [otlphttp/openobserve]`;
 }
 

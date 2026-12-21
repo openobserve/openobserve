@@ -69,6 +69,9 @@ pub struct ProviderResponseBody {
     pub available_models: Vec<String>,
     /// API key / auth config is masked in responses.
     pub auth_config_masked: bool,
+    /// The API key's text when it holds a `{{secrets.NAME}}` ref; a literal key is never returned.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_key_ref: Option<String>,
     #[schema(value_type = Option<Object>)]
     pub rate_limits: Option<ProviderRateLimits>,
     pub is_default: bool,
@@ -105,6 +108,13 @@ impl From<ProviderRequestBody> for infra::table::providers::Provider {
 impl From<infra::table::providers::Provider> for ProviderResponseBody {
     fn from(value: infra::table::providers::Provider) -> Self {
         let resolved_endpoint = resolved_endpoint_of(&value);
+        let api_key_ref = value
+            .auth_config
+            .get("api_key")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|key| config::meta::secret_refs::holds_only_refs(key))
+            .map(str::to_string);
         Self {
             id: value.id,
             org_id: value.org_id,
@@ -115,6 +125,7 @@ impl From<infra::table::providers::Provider> for ProviderResponseBody {
             default_model: value.default_model,
             available_models: value.available_models,
             auth_config_masked: true,
+            api_key_ref,
             rate_limits: value.rate_limits,
             is_default: value.is_default,
             created_at: value.created_at,
@@ -166,9 +177,26 @@ mod tests {
             created_at: 1000,
             updated_at: 2000,
         };
-        let resp = ProviderResponseBody::from(provider);
+        let resp = ProviderResponseBody::from(provider.clone());
         assert!(resp.auth_config_masked);
         assert_eq!(resp.name, "OpenAI");
+        assert_eq!(resp.api_key_ref, None, "a literal key is never returned");
+        assert!(!serde_json::to_string(&resp).unwrap().contains("secret"));
+
+        let with_ref = infra::table::providers::Provider {
+            auth_config: serde_json::json!({"api_key": " {{secrets.LLM_KEY}} "}),
+            ..provider
+        };
+        let resp = ProviderResponseBody::from(with_ref.clone());
+        assert_eq!(resp.api_key_ref.as_deref(), Some("{{secrets.LLM_KEY}}"));
+
+        let mixed = infra::table::providers::Provider {
+            auth_config: serde_json::json!({"api_key": "sk-literal {{secrets.LLM_KEY}}"}),
+            ..with_ref
+        };
+        let resp = ProviderResponseBody::from(mixed);
+        assert_eq!(resp.api_key_ref, None, "mixed text holds a literal part");
+        assert!(!serde_json::to_string(&resp).unwrap().contains("sk-literal"));
     }
 
     #[test]

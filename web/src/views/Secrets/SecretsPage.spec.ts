@@ -81,7 +81,11 @@ async function openDrawer(wrapper: VueWrapper, row: ReturnType<typeof secretItem
 }
 
 describe("SecretsPage", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // The shared test store selects its meta org; these cases are an ordinary org's page.
+    store.state.zoConfig.meta_org = "_meta";
+  });
   afterEach(() => {
     mounted.forEach((w) => w.unmount());
     mounted = [];
@@ -89,7 +93,7 @@ describe("SecretsPage", () => {
   });
 
   describe("page states", () => {
-    it("lists secrets with source, hosts and an add button", async () => {
+    it("lists secrets with source and an add button", async () => {
       await render();
       expect(text("secrets-row-pagerduty_routing_key")).toBe("pagerduty_routing_key");
       expect(text("secrets-row-pagerduty_routing_key-source")).toBe("Local");
@@ -167,8 +171,7 @@ describe("SecretsPage", () => {
           secretItem({
             id: "s2",
             name: "slack_token",
-            description: "",
-            allowed_hosts: ["hooks.slack.com", "a.example.com", "b.example.com"],
+            description: "Chat alerts",
           }),
         ],
       });
@@ -182,7 +185,7 @@ describe("SecretsPage", () => {
       await search(wrapper, "SLACK");
       expect(q("secrets-row-pagerduty_routing_key")).toBeNull();
       expect(q("secrets-row-slack_token")).not.toBeNull();
-      await search(wrapper, "a.example.com");
+      await search(wrapper, "chat");
       expect(q("secrets-row-slack_token")).not.toBeNull();
       await search(wrapper, "nothing-matches");
       expect(q("secrets-empty-add")).toBeNull();
@@ -204,12 +207,6 @@ describe("SecretsPage", () => {
       const headers = text("secrets-table");
       expect(headers).toContain(i18n.global.t("common.actions"));
       expect(headers).not.toContain(i18n.global.t("secrets.colUsedBy"));
-    });
-
-    it("shows the first host and the rest behind +N", async () => {
-      await render(two());
-      expect(text("secrets-row-slack_token-more-hosts")).toBe("+2");
-      expect(q("secrets-row-pagerduty_routing_key-more-hosts")).toBeNull();
     });
 
     it("opens Edit from the name link", async () => {
@@ -297,14 +294,14 @@ describe("SecretsPage", () => {
       const drawer = await openDrawer(wrapper, null);
       api.create.mockResolvedValue(ok({}));
       drawer.form.setFieldValue("name", "slack_token");
+      await flushPromises();
+      expect(drawer.form.state.values.name).toBe("SLACK_TOKEN");
       drawer.form.setFieldValue("value", "xoxb-1234");
-      drawer.form.setFieldValue("allowed_hosts", ["hooks.slack.com"]);
       await drawer.form.handleSubmit();
       await flushPromises();
       expect(api.create).toHaveBeenCalledWith(expect.any(String), {
-        name: "slack_token",
+        name: "SLACK_TOKEN",
         description: "",
-        allowed_hosts: ["hooks.slack.com"],
         local: { value: "xoxb-1234" },
       });
       expect(vi.mocked(toast).mock.calls[0][0]).toMatchObject({ variant: "success" });
@@ -335,49 +332,6 @@ describe("SecretsPage", () => {
       });
     });
 
-    it("asks for the value when a host is added to a local secret", async () => {
-      const s = secretItem();
-      const wrapper = await render(ok({ secrets: [s] }));
-      const drawer = await openDrawer(wrapper, s);
-      drawer.form.setFieldValue("allowed_hosts", [...s.allowed_hosts, "other.example.com"]);
-      await flushPromises();
-      expect(drawer.valueState).toBe("replacing");
-      await drawer.form.handleSubmit();
-      await flushPromises();
-      expect(api.update).not.toHaveBeenCalled();
-    });
-
-    it.each([
-      ["bare", ["hooks.slack.com", "api.example.com:8443", "*.pagerduty.com"]],
-      ["legacy", ["https://hooks.slack.com:443", "https://api.example.com:8443"]],
-    ])("saves a description-only edit of a secret with %s saved hosts", async (_, hosts) => {
-      const s = secretItem({ allowed_hosts: hosts });
-      const wrapper = await render(ok({ secrets: [s] }));
-      const drawer = await openDrawer(wrapper, s);
-      api.update.mockResolvedValue(ok({}));
-      drawer.form.setFieldValue("description", "Rotated");
-      await drawer.form.handleSubmit();
-      await flushPromises();
-      expect(api.update).toHaveBeenCalledWith(expect.any(String), "s1", {
-        description: "Rotated",
-      });
-    });
-
-    it("does not ask for the value when a legacy host is retyped bare", async () => {
-      const s = secretItem({ allowed_hosts: ["https://hooks.slack.com:443"] });
-      const wrapper = await render(ok({ secrets: [s] }));
-      const drawer = await openDrawer(wrapper, s);
-      api.update.mockResolvedValue(ok({}));
-      drawer.form.setFieldValue("allowed_hosts", ["Hooks.Slack.com"]);
-      await flushPromises();
-      expect(drawer.valueState).toBe("unchanged");
-      await drawer.form.handleSubmit();
-      await flushPromises();
-      expect(api.update).toHaveBeenCalledWith(expect.any(String), "s1", {
-        allowed_hosts: ["Hooks.Slack.com"],
-      });
-    });
-
     it("refuses an empty value after Replace instead of reporting it saved", async () => {
       const s = secretItem();
       const wrapper = await render(ok({ secrets: [s] }));
@@ -391,29 +345,12 @@ describe("SecretsPage", () => {
       expect(q("secret-drawer")).not.toBeNull();
     });
 
-    it("adds every host of a comma-separated paste", async () => {
-      const wrapper = await render();
-      const drawer = await openDrawer(wrapper, null);
-      const input = document.querySelector<HTMLInputElement>(
-        '[data-test="secret-drawer-hosts-input"] [data-test="tag-input-field"]',
-      )!;
-      input.value = "a.example.com, b.example.com, c.example.com,";
-      input.dispatchEvent(new Event("input"));
-      await flushPromises();
-      expect(drawer.form.state.values.allowed_hosts).toEqual([
-        "a.example.com",
-        "b.example.com",
-        "c.example.com",
-      ]);
-    });
-
     it("keeps no value in the mutation cache after a failed save", async () => {
       const wrapper = await render();
       const drawer = await openDrawer(wrapper, null);
       api.create.mockRejectedValue(failure(500, ""));
       drawer.form.setFieldValue("name", "slack_token");
       drawer.form.setFieldValue("value", "xoxb-1234");
-      drawer.form.setFieldValue("allowed_hosts", ["hooks.slack.com"]);
       await drawer.form.handleSubmit();
       await flushPromises();
       expect(q("secret-drawer-error")).not.toBeNull();
@@ -432,7 +369,6 @@ describe("SecretsPage", () => {
       api.create.mockRejectedValue(failure(403, ""));
       drawer.form.setFieldValue("name", "slack_token");
       drawer.form.setFieldValue("value", "xoxb-1234");
-      drawer.form.setFieldValue("allowed_hosts", ["hooks.slack.com"]);
       await drawer.form.handleSubmit();
       await flushPromises();
       expect(text("secret-drawer-error")).toContain(i18n.global.t("secrets.errors.forbiddenLead"));
@@ -444,7 +380,6 @@ describe("SecretsPage", () => {
       api.create.mockRejectedValue(failure(409, { code: "secret_name_taken", message: "" }));
       drawer.form.setFieldValue("name", "slack_token");
       drawer.form.setFieldValue("value", "xoxb-1234");
-      drawer.form.setFieldValue("allowed_hosts", ["hooks.slack.com"]);
       await drawer.form.handleSubmit();
       await flushPromises();
       expect(document.body.textContent).toContain(i18n.global.t("secrets.errors.nameTaken"));
@@ -604,6 +539,34 @@ describe("SecretsPage", () => {
       await flushPromises();
       expect(text("secret-delete-used-by")).toBe("cpu_alert");
       expect(q("secret-delete-used-by-others")).not.toBeNull();
+    });
+  });
+
+  describe("_meta organization", () => {
+    beforeEach(() => {
+      store.state.zoConfig.meta_org = store.state.selectedOrganization.identifier;
+    });
+
+    it("relabels the same page Platform secrets, with the env line to set", async () => {
+      await render();
+      expect(text("secrets-page-title")).toBe("Platform secrets");
+      expect(text("secrets-tab-secrets")).toBe("Platform secrets");
+      expect(document.body.textContent).toContain("ZO_SMTP_PASSWORD={{secrets.smtp_password}}");
+      expect(q("secrets-tab-backends")).not.toBeNull();
+    });
+
+    it("closes the whole page on the list's 403", async () => {
+      await render(failure(403, ""));
+      expect(q("secrets-platform-forbidden")).not.toBeNull();
+      expect(q("secrets-tabs")).toBeNull();
+    });
+
+    it("warns that env-var uses are not tracked before a delete", async () => {
+      const s = secretItem();
+      const wrapper = await render(ok({ secrets: [s] }));
+      (wrapper.vm as any).$.setupState.deletingSecret = s;
+      await flushPromises();
+      expect(q("secret-delete-platform-note")).not.toBeNull();
     });
   });
 });

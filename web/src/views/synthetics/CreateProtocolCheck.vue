@@ -48,6 +48,7 @@ import { selectSyntheticsFolder, withCheckFolder } from "@/utils/synthetics/sele
 import { syntheticsListRoute } from "@/utils/synthetics/routes";
 import syntheticsService from "@/services/synthetics";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import { hasRef, refusedFieldText } from "@/components/secrets/secretRefs";
 import { templateBindingError } from "@/utils/alerts/templateBindingError";
 import { useEditorDraft } from "@/composables/useEditorDraft";
 import { deleteEditorDraftsFor } from "@/utils/drafts/editorDraftStore";
@@ -436,6 +437,11 @@ onMounted(async () => {
 async function persistCheck(): Promise<"saved" | "missing" | "failed"> {
   if (checkDraft.pendingReentries().length) {
     toast({ variant: "error", message: t("common.editorDraft.reenterBeforeSave") });
+    return "failed";
+  }
+  // The runner pins no SSH host key yet, so the server refuses a ref in the password or key.
+  if (check.value.checkType === "ssh" && hasRef(check.value.ssh?.secret ?? "")) {
+    toast({ variant: "error", message: refusedFieldText(t) });
     return "failed";
   }
   isSaving.value = true;
