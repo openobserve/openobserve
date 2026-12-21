@@ -420,6 +420,7 @@ import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { COL } from "@/lib/core/Table/OTable.types";
 import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
+import useIsMetaOrg from "@/composables/useIsMetaOrg";
 import { adminOrgsQuery } from "@/services/organizations.queries";
 import AppTabs from "@/components/common/AppTabs.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
@@ -483,7 +484,9 @@ export default defineComponent({
     const selectedOrganization = ref<any>(null);
     const store = useStore();
     const { isDark } = useTheme();
-    const directory = useQuery(adminOrgsQuery("_meta"));
+    const { isMetaOrg } = useIsMetaOrg();
+    // The IAM shell redirects other orgs away only after this mounts, so no _meta read may start first.
+    const directory = useQuery(() => ({ ...adminOrgsQuery("_meta"), enabled: isMetaOrg.value }));
     const organizations = computed(() =>
       directory.isError.value
         ? []
@@ -1252,7 +1255,7 @@ export default defineComponent({
     watch(
       [() => router.currentRoute.value.query.quota_org, organizations],
       async ([requested, options]) => {
-        if (directory.isPending.value) return;
+        if (!isMetaOrg.value || directory.isPending.value) return;
         if (requested === GLOBAL_RULES) activeTab.value = "api-limits";
         const val = requested ?? options[0]?.value;
         const target = organizationToDisplay.value.find((org) => org.value === val);

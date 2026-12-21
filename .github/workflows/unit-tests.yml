@@ -156,7 +156,7 @@ jobs:
           fi
 
       - name: Run clippy
-        run: cargo --config net.git-fetch-with-cli=true clippy --workspace --all-targets -- -W clippy::too_many_lines -W clippy::cognitive_complexity -W clippy::excessive_nesting -D warnings
+        run: cargo --config net.git-fetch-with-cli=true clippy --workspace --all-targets -- -W clippy::too_many_lines -W clippy::cognitive_complexity -W clippy::excessive_nesting -W clippy::items_after_statements -D warnings
 
   backend_unit_tests_postgres:
     needs: [check_changes]
@@ -384,7 +384,8 @@ jobs:
             mapfile -t specs < ../ui-picked-specs/picked.txt
             [ "${#specs[@]}" -gt 0 ] || { echo "No spec reaches this change."; exit 0; }
           fi
-          npx vitest run "${specs[@]}" --coverage --shard="${{ matrix.shard }}/$SHARDS" --reporter=default --reporter=blob \
+          # Seven forks on eight CPUs overrun the runner's memory and get it evicted; four peak about 4 GiB lower.
+          npx vitest run "${specs[@]}" --maxWorkers=4 --coverage --shard="${{ matrix.shard }}/$SHARDS" --reporter=default --reporter=blob \
             --coverage.reportOnFailure --coverage.reporter=json \
             --coverage.thresholds.lines=0 --coverage.thresholds.functions=0 \
             --coverage.thresholds.branches=0 --coverage.thresholds.statements=0

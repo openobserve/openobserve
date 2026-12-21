@@ -217,7 +217,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :size="toolbarToggleIconOnly ? 'sm' : 'md'"
               @click.stop="setSqlMode(!searchObj.meta.sqlMode)"
             />
-            <OIcon name="code" :size="toolbarToggleIconOnly ? 'xs' : 'sm'" class="shrink-0" />
+            <SqlIcon class="size-4 shrink-0" />
             <OTooltip :content="t('search.sqlModeLabel')" />
           </OButton>
 
@@ -342,7 +342,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <span
                   class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
                 >
-                  <OIcon name="code" size="sm" />
+                  <SqlIcon class="size-4" />
                 </span>
               </template>
               {{ t("search.sqlModeLabel") }}
@@ -1805,7 +1805,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-model="confirmOverwrite"
     />
     <!-- Query Plan Dialog -->
-    <QueryPlanDialog v-model="showExplainDialog" :searchObj="searchObj" />
+    <!-- Mounts closed on first Explain, then opens: its open watcher sends the plan request. -->
+    <QueryPlanDialog
+      v-if="queryPlanMounted"
+      ref="queryPlanDialogRef"
+      :model-value="showExplainDialog && !!queryPlanDialogRef"
+      :searchObj="searchObj"
+      @update:model-value="showExplainDialog = $event"
+    />
   </div>
 </template>
 
@@ -1897,8 +1904,6 @@ import { toFilterFields } from "@/utils/query/filterBar";
 import { getConsumableRelativeTime } from "@/utils/date";
 import useSqlSuggestions from "@/composables/useSuggestions";
 import { pageValuesSetting, pageValuesWindow } from "@/composables/fieldValueStore";
-import { json2csv } from "json-2-csv";
-import QueryPlanDialog from "@/components/QueryPlanDialog.vue";
 import {
   mergeDeep,
   b64DecodeUnicode,
@@ -1975,6 +1980,7 @@ import { buildSavedViewPayload } from "@/utils/logs/savedViewPayload";
 import { useSearchStream } from "@/composables/useLogs/useSearchStream";
 import useStreamFields from "@/composables/useLogs/useStreamFields";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import SqlIcon from "@/components/icons/SqlIcon.vue";
 import OButtonGroup from "@/lib/core/Button/OButtonGroup.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
@@ -2026,9 +2032,18 @@ const defaultValue: any = () => {
   };
 };
 
+// One request for the dialog chunk, shared by the async component and the Explain handler that watches it fail.
+let queryPlanChunk: Promise<typeof import("@/components/QueryPlanDialog.vue")> | null = null;
+const loadQueryPlanDialog = () =>
+  (queryPlanChunk ??= import("@/components/QueryPlanDialog.vue").catch((error) => {
+    queryPlanChunk = null;
+    throw error;
+  }));
+
 export default defineComponent({
   name: "ComponentSearchSearchBar",
   components: {
+    SqlIcon,
     AssistantSpark,
     OPageHeaderStatus,
     CreateAlertAction,
@@ -2051,7 +2066,7 @@ export default defineComponent({
     ConfirmDialog,
     FunctionSelector,
     UnifiedQueryEditor,
-    QueryPlanDialog,
+    QueryPlanDialog: defineAsyncComponent(loadQueryPlanDialog),
     OIcon,
     OToggleGroup,
     OToggleGroupItem,
@@ -2681,6 +2696,9 @@ export default defineComponent({
       savedViewSelectedName: "",
     }));
     const showExplainDialog = ref(false);
+    const queryPlanMounted = ref(false);
+    const queryPlanDialogRef = ref(null);
+    onBeforeUnmount(() => (queryPlanMounted.value = false));
     const confirmDelete = ref(false);
     const confirmOverwrite = ref(false);
     const overwriteViewId = ref("");
@@ -3521,6 +3539,8 @@ export default defineComponent({
 
         if (format === "csv") {
           filename += ".csv";
+          // The CSV library loads on the first CSV download; a failed load lands in the catch below.
+          const { json2csv } = await import("json-2-csv");
           dataobj = "\uFEFF" + (await json2csv(data, options));
         } else {
           filename += ".json";
@@ -5446,7 +5466,21 @@ export default defineComponent({
     // [START] explain query functionality
     const openExplainDialog = () => {
       if (searchObj.data.query && searchObj.data.query.trim() !== "") {
+        queryPlanMounted.value = true;
         showExplainDialog.value = true;
+        // A failed chunk closes the dialog state and refocuses the menu once Vue has reported it; the next Explain retries.
+        loadQueryPlanDialog().catch(() =>
+          setTimeout(() => {
+            // A second click, or leaving the page, already dealt with this failure.
+            if (!queryPlanMounted.value) return;
+            showExplainDialog.value = false;
+            queryPlanMounted.value = false;
+            showErrorNotification(t("emptyState.loadError.reloadPage"));
+            document
+              .querySelector<HTMLElement>('[data-test="logs-search-bar-more-options-btn"]')
+              ?.focus();
+          }),
+        );
       }
     };
     // Refocusing the menu trigger opens its tooltip over the dialog, eating the first click.
@@ -5725,6 +5759,8 @@ export default defineComponent({
       buildStreamQuery,
       updateEditorWidth,
       showExplainDialog,
+      queryPlanMounted,
+      queryPlanDialogRef,
       isExplainQuery,
       openExplainDialog,
       keepFocusInExplainDialog,

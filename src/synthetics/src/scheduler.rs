@@ -1117,7 +1117,7 @@ fn quota_trigger_record(
     }
 }
 
-/// Posts one record and logs what ingest said.
+/// Posts one record and logs what ingest said; true when ingest accepted it.
 /// A non-2xx is checked explicitly: `send()` resolves to `Ok` for a 401 as
 /// readily as for a 200, so treating the transport error as the only failure
 /// drops every record from a mis-scoped token and logs nothing.
@@ -1127,7 +1127,7 @@ pub(crate) async fn post_json(
     token: &str,
     body: &serde_json::Value,
     synthetics_id: &str,
-) {
+) -> bool {
     match client
         .post(url)
         .basic_auth("ingest", Some(token))
@@ -1135,7 +1135,7 @@ pub(crate) async fn post_json(
         .send()
         .await
     {
-        Ok(resp) if resp.status().is_success() => {}
+        Ok(resp) if resp.status().is_success() => true,
         Ok(resp) => {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
@@ -1146,6 +1146,7 @@ pub(crate) async fn post_json(
                 "[synthetics scheduler] dead-letter write rejected: {}",
                 body.chars().take(512).collect::<String>()
             );
+            false
         }
         Err(e) => {
             tracing::error!(
@@ -1153,6 +1154,7 @@ pub(crate) async fn post_json(
                 url = %url,
                 "[synthetics scheduler] dead-letter write failed: {e}"
             );
+            false
         }
     }
 }

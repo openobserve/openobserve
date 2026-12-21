@@ -74,24 +74,6 @@ const privateLocationRouteGuard = withFeatureGate(
   },
 );
 
-// Workflows routes are gated on the backend /config flag `workflows_enabled`
-// (enterprise O2_WORKFLOWS_ENABLED); `withFeatureGate("workflows", ...)` at
-// each route below checks the edition separately.
-//
-// Checks `=== false`, NOT `!== true`, and that is deliberate: /config is fetched
-// without await, so the flag is briefly undefined at startup. Redirecting on
-// "not yet known" would bounce a bookmarked /workflows to home on a cold load.
-// The sidebar entry takes the opposite stance (it requires `=== true`, so it
-// never flashes in) — the two are not meant to match. Same split as
-// syntheticsRouteGuard above.
-const workflowsRouteGuard = (to: any, from: any, next: any) => {
-  if (!isLicenseLocked("workflows") && store.state.zoConfig?.workflows_enabled === false) {
-    next("/");
-    return;
-  }
-  routeGuard(to, from, next);
-};
-
 // Same query entry as MainLayout's full-config load, so the guard's fetch is not repeated.
 const zoConfigSource = (org: string | undefined): ConfigSource => ({
   read: () => store.state.zoConfig,
@@ -99,7 +81,7 @@ const zoConfigSource = (org: string | undefined): ConfigSource => ({
   fetchFull: () => (org ? queryClient.fetchQuery(configFullQuery(org)) : Promise.resolve(null)),
 });
 
-// Same `=== false` stance as workflowsRouteGuard: /config is fetched without await.
+// Same `=== false` stance as syntheticsRouteGuard: /config is fetched without await.
 const autoresolveRouteGuard = (to: any, from: any, next: any) => {
   if (store.state.zoConfig?.autoresolve_enabled === false) {
     next("/");
@@ -138,12 +120,6 @@ const Invitations = () => import("@/views/Invitations.vue");
 const Users = () => import("@/views/User.vue");
 
 const IncidentList = () => import("@/components/alerts/IncidentList.vue");
-
-const WorkflowsList = () => import("@/components/workflows/WorkflowsList.vue");
-
-const WorkflowEditor = () => import("@/components/workflows/WorkflowEditor.vue");
-
-const WorkflowRuns = () => import("@/components/workflows/WorkflowRuns.vue");
 
 const useEnterpriseRoutes = () => {
   const routes: any = [
@@ -324,7 +300,7 @@ const useEnterpriseRoutes = () => {
   //the below are the routes that we support for enterprise and cloud
   //the above are the routes that we support for oss including both enterprise and cloud
 
-  // On-call, Incidents, Workflows, RBAC (groups/roles/quota) are always
+  // On-call, Incidents, RBAC (groups/roles/quota) are always
   // registered now — a direct URL redirects to the shared locked page (see
   // `withFeatureGate`) when the edition doesn't unlock them, instead of
   // landing on the real page or a 404.
@@ -626,45 +602,6 @@ const useEnterpriseRoutes = () => {
     );
   }
 
-  // Workflows — enterprise/cloud only (FD3). List is the parent; the editor
-  // renders in its <router-view> for add/edit.
-  routes.push(
-    withLicenseFeature("workflows", {
-      path: "workflows",
-      name: "workflows",
-      component: WorkflowsList,
-      meta: {
-        titleKey: "menu.workflows",
-      },
-      beforeEnter: withFeatureGate("workflows", workflowsRouteGuard),
-      children: [
-        {
-          path: "add",
-          name: "createWorkflow",
-          component: WorkflowEditor,
-          meta: { titleKey: "workflow.create" },
-          beforeEnter: withFeatureGate("workflows", workflowsRouteGuard),
-        },
-        {
-          path: "edit",
-          name: "workflowEditor",
-          component: WorkflowEditor,
-          meta: { titleKey: "workflow.editMode", accessScopeQuery: ["id"] },
-          beforeEnter: withFeatureGate("workflows", workflowsRouteGuard),
-        },
-        {
-          // Dedicated READ-ONLY run-inspection surface (master-detail). Separate
-          // from the editor so viewing a past run never drops the user into the
-          // builder; deep-linkable by ?run_id.
-          path: "runs",
-          name: "workflowRuns",
-          component: WorkflowRuns,
-          meta: { titleKey: "workflow.runs.title", accessScopeQuery: ["id"] },
-          beforeEnter: withFeatureGate("workflows", workflowsRouteGuard),
-        },
-      ],
-    }),
-  );
   routes[0].children.push(
     ...[
       {

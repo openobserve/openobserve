@@ -93,9 +93,7 @@ const mountLayout = async (path: string) => {
 };
 
 const verify = (wrapper: VueWrapper) =>
-  (
-    wrapper.vm as unknown as { verifyStreamExist: (org: unknown) => Promise<void> }
-  ).verifyStreamExist(store.state.selectedOrganization);
+  (wrapper.vm as unknown as { verifyStreamExist: () => Promise<void> }).verifyStreamExist();
 
 describe("MainLayout — empty-data check", () => {
   let wrapper: VueWrapper | undefined;
@@ -155,6 +153,50 @@ describe("MainLayout — empty-data check", () => {
       expect(mounted.router.currentRoute.value.path).toBe("/alerts");
     } finally {
       store.state.zoConfig.restricted_routes_on_empty_data = flag;
+      store.state.selectedOrganization = selected;
+    }
+  });
+
+  it("keeps the org label the store holds once the stream list answers", async () => {
+    const selected = store.state.selectedOrganization;
+    getStreams.mockResolvedValue({ list: [{ name: "default", stream_type: "logs" }] });
+    try {
+      const mounted = await mountLayout("/logs");
+      wrapper = mounted.wrapper;
+      await flushPromises();
+      store.state.selectedOrganization = { identifier: "label_org", label: "Label Org" };
+      await (
+        wrapper.vm as unknown as { verifyStreamExist: () => Promise<void> }
+      ).verifyStreamExist();
+      await flushPromises();
+      expect(store.state.selectedOrganization).toEqual({
+        identifier: "label_org",
+        label: "Label Org",
+      });
+    } finally {
+      store.state.selectedOrganization = selected;
+    }
+  });
+
+  it("never writes the old org back over one picked while the list was loading", async () => {
+    const selected = store.state.selectedOrganization;
+    let answer: (v: unknown) => void = () => {};
+    getStreams.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    try {
+      const mounted = await mountLayout("/logs");
+      wrapper = mounted.wrapper;
+      await flushPromises();
+      const old = { identifier: "old_org", label: "Old" };
+      store.state.selectedOrganization = old;
+      const pending = (
+        wrapper.vm as unknown as { verifyStreamExist: () => Promise<void> }
+      ).verifyStreamExist();
+      store.state.selectedOrganization = { identifier: "new_org", label: "New" };
+      answer({ list: [] });
+      await pending;
+      await flushPromises();
+      expect(store.state.selectedOrganization.identifier).toBe("new_org");
+    } finally {
       store.state.selectedOrganization = selected;
     }
   });

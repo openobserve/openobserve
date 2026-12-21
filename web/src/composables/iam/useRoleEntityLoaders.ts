@@ -34,7 +34,6 @@ import commonService from "@/services/common";
 import syntheticsService from "@/services/synthetics";
 import downtimesService from "@/services/downtimes";
 import type { SyntheticsEnvironment } from "@/types/synthetics";
-import workflowService from "@/services/workflows";
 import fleetService from "@/services/fleet";
 import onlineEvalsService from "@/services/online-evals.service";
 import llmQueuesService from "@/services/llm-queues.service";
@@ -144,8 +143,6 @@ export const useRoleEntityLoaders = (deps: LoaderDeps) => {
       downtime_folder: getDowntimeFolders,
       downtime: getDowntimes,
       synthetic_environment: getSyntheticEnvironments,
-      workflow_folder: getWorkflowFolders,
-      workflows: getWorkflows,
       fleets: getFleets,
       re_patterns: getRePatterns,
       provider: getProviders,
@@ -393,45 +390,6 @@ export const useRoleEntityLoaders = (deps: LoaderDeps) => {
     }));
     updateResourceEntities("synthetic_environment", ["fgaKey"], keyed, false, "name");
     return true;
-  };
-  const getWorkflowFolders = async () => {
-    const folders: any = await commonService.list_Folders(
-      store.state.selectedOrganization.identifier,
-      "workflows",
-    );
-
-    let isDefaultPresent = folders.data.list.find((folder: any) => folder.folderId === "default");
-
-    if (!isDefaultPresent) {
-      folders.data.list.unshift({ folderId: "default", name: "default" });
-    }
-
-    updateResourceEntities(
-      "workflow_folder",
-      ["folderId"],
-      [...folders.data.list],
-      true,
-      "name",
-      "workflows",
-    );
-    return new Promise((resolve) => {
-      resolve(true);
-    });
-  };
-  const getWorkflows = async (resource: Entity | Resource) => {
-    // Plain workflow ids, no folder prefix — matches the objects set_ownership
-    // writes, same as synthetics.
-    const res: any = await workflowService.listWorkflows(
-      store.state.selectedOrganization.identifier,
-      resource.name,
-    );
-
-    const workflowRows = Array.isArray(res.data) ? res.data : (res.data?.list ?? []);
-    updateEntityEntities(resource, ["id"], [...workflowRows], false, "name");
-
-    return new Promise((resolve) => {
-      resolve(true);
-    });
   };
   // Collectors are not FGA objects, so a fleet has no child entities to expand.
   // Fleets have their own API; the folders API no longer exposes them.
@@ -863,8 +821,6 @@ export const useRoleEntityLoaders = (deps: LoaderDeps) => {
     getDowntimeFolders,
     getDowntimes,
     getSyntheticEnvironments,
-    getWorkflowFolders,
-    getWorkflows,
     getFleets,
     getAiToolsets,
     getSecrets,

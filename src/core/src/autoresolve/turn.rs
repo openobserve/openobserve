@@ -94,10 +94,14 @@ pub(super) const TURN_TIMED_OUT: &str = "The AI model did not answer in time.";
 const MODEL_SUBJECT: &str = "The AI model";
 /// The end of [unreachable_note]'s sentence, which [is_unreachable_note] reads back.
 const UNREACHABLE_TAIL: &str = "did not answer when the investigation started.";
+/// [unreachable_note]'s sentence for turned-off MCPs ends with it and "it." or "them.".
+const TURNED_OFF_TAIL: &str = "turned off, so the investigation went without";
+/// The start of [investigation_timed_out]'s sentence, which [is_investigation_timeout] reads back.
+const INVESTIGATION_TIMED_OUT_HEAD: &str = "The investigation took longer than";
 const CHECK_NOT_STARTED: &str = "the AI service could not start the check";
 /// How many earlier corrections a planning turn reads.
 const CONTEXT_CORRECTIONS: usize = 5;
-/// How far back a run no alert started looks from its start.
+/// How far back a run on no alert looks from its start.
 const RUN_LOOK_BACK_MINUTES: i64 = 30;
 /// An alert run looks back twice the alert's period, within these bounds.
 const ALERT_LOOK_BACK_MINUTES: (i64, i64) = (15, 120);
@@ -184,11 +188,11 @@ pub(crate) struct LiveTurns;
 #[async_trait::async_trait]
 impl TurnLauncher for LiveTurns {
     async fn planning(&self, run: &RunRow, note: Option<&str>) -> Result<(), AutoResolveError> {
-        spawn_planning_turn(run, note, false).await
+        spawn_planning_turn(run, note, false, None).await
     }
 
     async fn first_planning(&self, run: &RunRow) -> Result<(), AutoResolveError> {
-        spawn_planning_turn(run, None, true).await
+        spawn_planning_turn(run, None, true, None).await
     }
 
     async fn execute(&self, run: &RunRow, steps: &[StepRow]) -> Result<(), AutoResolveError> {
@@ -205,13 +209,15 @@ impl TurnLauncher for LiveTurns {
 }
 
 /// The turn that proposes a plan; `note` is the person's replan request, and `first_start`
-/// is true only for the run's first turn, which a person can still retry.
+/// is true only for the run's first turn, which a person can still retry. `loaded` are the
+/// run's tools when the caller already read them, so their secrets are not fetched again.
 pub(crate) async fn spawn_planning_turn(
     run: &RunRow,
     note: Option<&str>,
     first_start: bool,
+    loaded: Option<Vec<McpEntry>>,
 ) -> Result<(), AutoResolveError> {
-    spawn_turn(run, Phase::Plan, note, &[], first_start).await
+    spawn_turn(run, Phase::Plan, note, &[], first_start, loaded).await
 }
 
 /// The turn that makes the approved calls, in order, through the consume check.
@@ -219,7 +225,7 @@ pub(crate) async fn spawn_execute_turn(
     run: &RunRow,
     steps: &[StepRow],
 ) -> Result<(), AutoResolveError> {
-    spawn_turn(run, Phase::Execute, None, steps, false).await
+    spawn_turn(run, Phase::Execute, None, steps, false, None).await
 }
 
 /// The retried check: it reads what the approved steps did and reports the outcome.
@@ -227,7 +233,7 @@ pub(crate) async fn spawn_check_turn(
     run: &RunRow,
     steps: &[StepRow],
 ) -> Result<(), AutoResolveError> {
-    spawn_turn(run, Phase::Check, None, steps, false).await
+    spawn_turn(run, Phase::Check, None, steps, false, None).await
 }
 
 /// The MCP tools of the run's chosen connections that still exist;
@@ -338,7 +344,12 @@ fn investigation_timed_out(limit_secs: u64) -> String {
         60 => "1 minute".to_string(),
         s => format!("{s} seconds"),
     };
-    format!("The investigation took longer than {limit} and was stopped.")
+    format!("{INVESTIGATION_TIMED_OUT_HEAD} {limit} and was stopped.")
+}
+
+/// Whether a run's error opens with [investigation_timed_out]'s sentence.
+pub(crate) fn is_investigation_timeout(error: &str) -> bool {
+    error.starts_with(INVESTIGATION_TIMED_OUT_HEAD)
 }
 
 /// Why a run ended `outcome_unknown`, wherever that is decided.
@@ -352,8 +363,8 @@ pub(super) fn check_unfinished(reason: &str) -> String {
     format!("The steps ran. The check could not finish: {reason}{stop}")
 }
 
-/// The run's MCPs that could not be connected since its turn launched, as one sentence; `None`
-/// when each answered. o2-ai reports them at turn start and the chat turn stores it as health.
+/// The run's turned-off MCPs and those that failed to connect since its turn launched, a sentence
+/// each; `None` for none. o2-ai reports the latter and the chat turn stores it as health.
 pub(super) async fn unreachable_note<C: ConnectionTrait>(conn: &C, run: &RunRow) -> Option<String> {
     let since = run.turn_started_at_us?;
     let ids = run_connection_ids(run).ok()?;
@@ -365,7 +376,30 @@ pub(super) async fn unreachable_note<C: ConnectionTrait>(conn: &C, run: &RunRow)
         }
     };
     rows.sort_by_key(|r| ids.iter().position(|id| *id == r.id));
-    unreachable_text(&unreachable_names(&rows, since))
+    left_out_text(&rows, since)
+}
+
+/// [unreachable_note] of the run's toolset rows: turned-off MCPs first, as a turn never gets them.
+fn left_out_text(rows: &[ToolsetHealth], since_us: i64) -> Option<String> {
+    let off: Vec<String> = rows
+        .iter()
+        .filter(|r| !r.enabled)
+        .map(|r| r.name.clone())
+        .collect();
+    let off = (!off.is_empty()).then(|| {
+        let (verb, them) = if off.len() == 1 {
+            ("is", "it")
+        } else {
+            ("are", "them")
+        };
+        let named = capitalized(&named_mcps(&off));
+        format!("{named} {verb} {TURNED_OFF_TAIL} {them}.")
+    });
+    let unreachable = unreachable_text(&unreachable_names(rows, since_us));
+    match (off, unreachable) {
+        (Some(off), Some(unreachable)) => Some(format!("{off} {unreachable}")),
+        (off, unreachable) => off.or(unreachable),
+    }
 }
 
 /// "The k8s MCP did not answer when the investigation started."; `None` for no names.
@@ -384,9 +418,14 @@ pub(super) async fn with_unreachable_note<C: ConnectionTrait>(
     with_unreachable(message, generic, unreachable_note(conn, run).await)
 }
 
-/// Whether a run's error is [unreachable_note]'s sentence.
+/// Whether a run's error ends with [unreachable_note]'s sentences.
 pub(crate) fn is_unreachable_note(error: &str) -> bool {
-    error.ends_with(UNREACHABLE_TAIL)
+    let turned_off = [" it.", " them."].iter().any(|end| {
+        error
+            .strip_suffix(end)
+            .is_some_and(|e| e.ends_with(TURNED_OFF_TAIL))
+    });
+    error.ends_with(UNREACHABLE_TAIL) || turned_off
 }
 
 /// The state a run moves to when a turn of `phase` ended in `state`, with the failure text;
@@ -524,7 +563,7 @@ async fn load_listed(
             chosen.push(toolset);
         }
     }
-    tools_of(org, keys, chosen, permitted)
+    tools_of(org, keys, chosen, permitted).await
 }
 
 /// The run's tools and the context extras, read once per turn; a planning turn also records
@@ -532,20 +571,26 @@ async fn load_listed(
 async fn turn_inputs(
     run: &RunRow,
     phase: Phase,
+    loaded: Option<Vec<McpEntry>>,
 ) -> Result<(Vec<McpEntry>, TurnExtras), AutoResolveError> {
     let run_ids = run_connection_ids(run)?;
     let listed = org_ai_toolsets::list_described(&run.org, MCP_KIND).await?;
     let keys = connection_keys(&run.org, listed.iter().map(|(id, ..)| id)).await?;
     // Each turn rechecks the run identity's GET, so a revoked grant drops its connection.
     let grants = crate::ai_chat::grants::turn_grants(&run.org, &run.turn_identity).await;
-    let mcps = load_listed(
-        &run.org,
-        &listed,
-        &keys,
-        &run_ids,
-        grants.toolsets.as_deref(),
-    )
-    .await?;
+    let mcps = match loaded {
+        Some(mcps) if grants.toolsets.is_none() => mcps,
+        _ => {
+            load_listed(
+                &run.org,
+                &listed,
+                &keys,
+                &run_ids,
+                grants.toolsets.as_deref(),
+            )
+            .await?
+        }
+    };
     let permitted = planner_listable(run).await;
     let this_run = autoresolve_corrections::for_run(&run.org, &run.id).await?;
     let active = match &run.autoresolve_id {
@@ -623,8 +668,9 @@ async fn spawn_turn(
     note: Option<&str>,
     steps: &[StepRow],
     first_start: bool,
+    loaded: Option<Vec<McpEntry>>,
 ) -> Result<(), AutoResolveError> {
-    let (mcps, mut extras) = turn_inputs(run, phase).await?;
+    let (mcps, mut extras) = turn_inputs(run, phase, loaded).await?;
     if let Some(since) = steps.iter().map(|s| s.created_at_us).min() {
         extras.changed = super::changed_since(run, since).await.unwrap_or_else(|e| {
             log::warn!(
@@ -729,17 +775,20 @@ async fn admit(run: &RunRow, phase: Phase, trace_id: &str) -> Result<AdmittedTur
     }
 }
 
-fn tools_of(
+async fn tools_of(
     org: &str,
     mcp_keys: &HashMap<String, String>,
     chosen: Vec<OrgToolset>,
     permitted: Option<&[String]>,
 ) -> Result<Vec<McpEntry>, AutoResolveError> {
-    let mcps = autoresolve_entries(org, mcp_keys, chosen, |id| {
+    let (mcps, refused) = autoresolve_entries(org, mcp_keys, chosen, |id| {
         crate::ai_chat::grants::is_toolset_permitted(org, id, permitted)
-    });
+    })
+    .await;
     if mcps.is_empty() {
-        return Err(AutoResolveError::NoConnections);
+        return Err(refused.map_or(AutoResolveError::NoConnections, |e| {
+            AutoResolveError::SecretRefused(e.as_str())
+        }));
     }
     Ok(mcps)
 }
@@ -833,12 +882,12 @@ fn autoresolve_context(
     context
 }
 
-/// Where the turn looks for evidence: back from the alert's fire time, else from the run's start.
+/// Where the turn looks for evidence: back from the alert's fire time or, on a person's run on a
+/// case, its newest firing, else from the run's start; a run on an alert looks back by its period.
 fn turn_window(run: &RunRow) -> Value {
     let context = run.trigger_context.as_deref().map(json_or_text);
-    let alert = context
-        .as_ref()
-        .filter(|_| run.trigger_kind == TriggerKind::Alert.as_str());
+    let alert = context.as_ref().filter(|c| c["subject_type"] == "alert");
+    let person = run.trigger_kind == TriggerKind::Person.as_str();
     let look_back = match alert {
         Some(c) => {
             let period = c["condition"]["period_minutes"].as_i64().unwrap_or(0);
@@ -847,7 +896,9 @@ fn turn_window(run: &RunRow) -> Value {
         }
         None => RUN_LOOK_BACK_MINUTES,
     };
-    let fired = alert
+    let fired = context
+        .as_ref()
+        .filter(|_| alert.is_some() || person)
         .and_then(|c| c["fired_at_us"].as_i64())
         .filter(|at| *at > 0);
     let (anchor, anchor_us) = match fired {
@@ -1247,6 +1298,7 @@ fn redact_word(word: &str) -> (String, bool) {
 /// Toolsets whose last use since `since_us` failed to connect; a failed call is not that.
 fn unreachable_names(rows: &[ToolsetHealth], since_us: i64) -> Vec<String> {
     rows.iter()
+        .filter(|r| r.enabled)
         .filter(|r| r.status_state.as_deref() == Some(org_ai_toolsets::STATE_FAILING))
         .filter(|r| r.last_error.as_deref() != Some(CALL_FAILED))
         .filter(|r| r.last_used_at.is_some_and(|at| at >= since_us))
@@ -1367,21 +1419,26 @@ mod tests {
     }
 
     #[test]
-    fn an_mcp_that_failed_to_connect_since_the_turn_launched_is_named() {
+    fn an_mcp_that_is_turned_off_or_failed_to_connect_since_the_turn_launched_is_named() {
         let since = 1_000;
         let mcp =
             |name: &str, state: Option<&str>, error: Option<&str>, at: Option<i64>| ToolsetHealth {
                 id: format!("id-{name}"),
                 name: name.into(),
+                enabled: true,
                 status_state: state.map(str::to_string),
                 last_error: error.map(str::to_string),
                 last_used_at: at,
             };
+        let off = |name: &str, state: Option<&str>| ToolsetHealth {
+            enabled: false,
+            ..mcp(name, state, Some("could not be connected"), Some(since + 1))
+        };
         let failing = Some(org_ai_toolsets::STATE_FAILING);
         let ok = Some(org_ai_toolsets::STATE_OK);
         let refused = Some("could not be connected");
         #[rustfmt::skip]
-        let cases: [(&str, Vec<ToolsetHealth>, Option<&str>); 7] = [
+        let cases: [(&str, Vec<ToolsetHealth>, Option<&str>); 10] = [
             ("one_failed", vec![mcp("hang", failing, refused, Some(since))], Some("The hang MCP did not answer when the investigation started.")),
             ("two_failed", vec![mcp("a", failing, refused, Some(since + 1)), mcp("b", failing, refused, Some(since + 2))], Some("The a and b MCPs did not answer")),
             ("healthy", vec![mcp("k8s", ok, None, Some(since + 1))], None),
@@ -1389,9 +1446,12 @@ mod tests {
             ("failed_before_the_turn", vec![mcp("old", failing, refused, Some(since - 1))], None),
             ("a_call_failed_not_the_connection", vec![mcp("k8s", failing, Some(CALL_FAILED), Some(since + 1))], None),
             ("only_the_failed_one", vec![mcp("k8s", ok, None, Some(since + 1)), mcp("hang", failing, refused, Some(since + 1))], Some("The hang MCP did not answer")),
+            ("turned_off", vec![mcp("k8s", ok, None, Some(since + 1)), off("pager", ok)], Some("The pager MCP is turned off, so the investigation went without it.")),
+            ("two_turned_off", vec![off("a", None), off("b", failing)], Some("The a and b MCPs are turned off, so the investigation went without them.")),
+            ("turned_off_then_failed", vec![off("pager", failing), mcp("hang", failing, refused, Some(since))], Some("The pager MCP is turned off, so the investigation went without it. The hang MCP did not answer when the investigation started.")),
         ];
         for (case, rows, want) in cases {
-            let got = unreachable_text(&unreachable_names(&rows, since));
+            let got = left_out_text(&rows, since);
             match want {
                 Some(want) => {
                     let got = got.unwrap_or_default();
@@ -1501,8 +1561,8 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn a_numbered_connection_is_offered_and_loaded_by_its_numbered_key() {
+    #[tokio::test]
+    async fn a_numbered_connection_is_offered_and_loaded_by_its_numbered_key() {
         use o2_enterprise::enterprise::ai::toolsets::push::agent_names;
         let mcp = |id: &str, name: &str| OrgToolset {
             id: id.into(),
@@ -1537,12 +1597,14 @@ mod tests {
             .map(|(key, _)| key)
             .collect();
         assert_eq!(offered, ["postgres", "postgres-type-1"]);
-        let loaded = tools_of(ORG, &keys, vec![org[2].clone()], None).unwrap();
+        let loaded = tools_of(ORG, &keys, vec![org[2].clone()], None)
+            .await
+            .unwrap();
         assert_eq!(loaded[0].name, "postgres-type-1");
     }
 
-    #[test]
-    fn a_turn_loads_only_the_run_connections_that_still_exist() {
+    #[tokio::test]
+    async fn a_turn_loads_only_the_run_connections_that_still_exist() {
         let mcp = |id: &str, name: &str| OrgToolset {
             id: id.into(),
             org: ORG.into(),
@@ -1580,7 +1642,7 @@ mod tests {
                 .filter(|t| ids.contains(&t.id))
                 .cloned()
                 .collect();
-            let got = tools_of(ORG, &keys, chosen, None);
+            let got = tools_of(ORG, &keys, chosen, None).await;
             let names = got
                 .as_ref()
                 .ok()
@@ -1595,11 +1657,120 @@ mod tests {
         }
     }
 
+    fn mcp_row(org: &str, id: &str, name: &str, data: Value) -> OrgToolset {
+        OrgToolset {
+            id: id.into(),
+            org: org.into(),
+            name: name.into(),
+            kind: "mcp".into(),
+            description: None,
+            data: Some(data.to_string()),
+            created_by: "rita@example.com".into(),
+            created_at: 0,
+            updated_at: 0,
+            enabled: true,
+            status_state: None,
+            status_since: None,
+            last_error: None,
+            last_used_at: None,
+            region_only: false,
+            origin_region: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_turn_whose_every_mcp_fails_its_secret_names_the_store_code() {
+        use o2_enterprise::enterprise::secret_store::test_utils;
+        if !test_utils::meta_store().await {
+            return;
+        }
+        let org = format!("ar_{}", config::ider::ksuid().to_lowercase());
+        test_utils::local_secret(&org, "K", "key-1234").await;
+        let data = json!({"url": "https://code.example/mcp", "headers": {"K": "{{secrets.K}}"}});
+        // Recorded as an admin's save would; unrecorded ref text goes out literally.
+        let text = data.to_string();
+        let saved = o2_enterprise::enterprise::ai::toolsets::secrets::validate_saved(
+            infra::db::get_orm_client_rw().await,
+            &org,
+            "owner@example.com",
+            "c1",
+            "mcp",
+            Some(&text),
+        );
+        test_utils::licensed(test_utils::as_admin(saved))
+            .await
+            .unwrap();
+        let row = mcp_row(&org, "c1", "code-host", data);
+        let keys = HashMap::from([("c1".to_string(), "code-host".to_string())]);
+        let got = tools_of(&org, &keys, vec![row], None).await;
+        // The store is off in tests.
+        assert!(matches!(
+            &got,
+            Err(AutoResolveError::SecretRefused("store_disabled"))
+        ));
+        assert_eq!(
+            got.unwrap_err().to_string(),
+            "A secret the run's MCPs name could not be used (store_disabled)."
+        );
+    }
+
+    #[tokio::test]
+    async fn the_first_planning_turn_reuses_the_tools_the_start_resolved() {
+        use o2_enterprise::enterprise::secret_store::test_utils;
+        if !test_utils::meta_store().await {
+            return;
+        }
+        let org = format!("ar_{}", config::ider::ksuid().to_lowercase());
+        test_utils::local_secret(&org, "READ_KEY", "read-1234").await;
+        let id = config::ider::ksuid();
+        let data = json!({"url": "https://code.example/mcp", "headers": {"X-Key": "{{secrets.READ_KEY}}"}});
+        // Recorded as an admin's save would; unrecorded ref text goes out literally.
+        let text = data.to_string();
+        let saved = o2_enterprise::enterprise::ai::toolsets::secrets::validate_saved(
+            infra::db::get_orm_client_rw().await,
+            &org,
+            "owner@example.com",
+            &id,
+            "mcp",
+            Some(&text),
+        );
+        test_utils::licensed(test_utils::as_admin(saved))
+            .await
+            .unwrap();
+        org_ai_toolsets::add(mcp_row(&org, &id, "code-host", data))
+            .await
+            .unwrap();
+
+        let ids = vec![id.clone()];
+        let load = test_utils::fetch_audits(load_tools(&org, &ids));
+        let (loaded, audits) = test_utils::licensed(load).await;
+        let loaded = loaded.unwrap();
+        assert_eq!(loaded[0].headers["X-Key"], "read-1234");
+        assert_eq!(audits.len(), 1, "the start reads each ref once");
+
+        let db = memory_db().await;
+        let new = NewRun {
+            org: org.clone(),
+            connection_ids: serde_json::to_string(&ids).unwrap(),
+            trigger_kind: TriggerKind::Alert,
+            ..new_run("r-reuse")
+        };
+        runs_table::insert_with(&db, new).await.unwrap();
+        let run = runs_table::get_with(&db, &org, "r-reuse")
+            .await
+            .unwrap()
+            .unwrap();
+        let inputs = test_utils::fetch_audits(turn_inputs(&run, Phase::Plan, Some(loaded)));
+        let (inputs, audits) = test_utils::licensed(inputs).await;
+        assert_eq!(inputs.unwrap().0[0].headers["X-Key"], "read-1234");
+        assert!(audits.is_empty(), "the planning turn fetches nothing again");
+    }
+
     #[tokio::test]
     async fn a_turn_looks_back_from_the_alert_fire_or_the_run_start() {
         use TriggerKind::{Alert as A, Incident, Person};
         let alert = |period: i64, fired: Option<i64>| {
-            let mut c = json!({"condition": {"period_minutes": period}});
+            let mut c = json!({"subject_type": "alert", "condition": {"period_minutes": period}});
             if let Some(at) = fired {
                 c["fired_at_us"] = at.into();
             }
@@ -1608,12 +1779,14 @@ mod tests {
         let (started, fired) = (9_000_000, Some(7_000));
         type Case = (&'static str, TriggerKind, Option<Value>, Option<i64>, i64);
         #[rustfmt::skip]
-        let cases: [Case; 6] = [
+        let cases: [Case; 8] = [
             ("short period", A, alert(5, fired), fired, 15),
             ("twice the period", A, alert(30, fired), fired, 60),
             ("long period", A, alert(90, fired), fired, 120),
             ("missing fired_at", A, alert(10, None), None, 20),
             ("person run", Person, None, None, 30),
+            ("person run on an alert", Person, alert(30, None), None, 60),
+            ("person run on a case", Person, Some(json!({"fired_at_us": 7_000})), fired, 30),
             ("incident run", Incident, Some(json!({"subject_type": "incident"})), None, 30),
         ];
         let db = memory_db().await;

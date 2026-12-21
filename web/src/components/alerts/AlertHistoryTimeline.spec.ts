@@ -13,10 +13,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// Guards the firingLabel/okLabel parameterization of the shared timeline.
-// Alerts keep the default "Firing"/"Ok"; workflows pass "Failed"/"Success".
-// (This survived the main merge, which had migrated/de-prefixed the same file.)
-
 import { describe, it, expect } from "vitest";
 import { mount } from "@vue/test-utils";
 import AlertHistoryTimeline from "./AlertHistoryTimeline.vue";
@@ -32,20 +28,10 @@ const history = [
 ];
 
 describe("AlertHistoryTimeline — legend labels", () => {
-  it("defaults to alert wording (Firing / Ok)", () => {
+  it("uses alert wording (Firing / Ok)", () => {
     const w = mount(AlertHistoryTimeline, { props: { history } });
     expect(w.text()).toContain("Firing");
     expect(w.text()).toContain("Ok");
-  });
-
-  it("uses provided labels for workflows (Failed / Success)", () => {
-    const w = mount(AlertHistoryTimeline, {
-      props: { history, firingLabel: "Failed", okLabel: "Success" },
-    });
-    const text = w.text();
-    expect(text).toContain("Failed");
-    expect(text).toContain("Success");
-    expect(text).not.toContain("Firing");
   });
 });
 
@@ -71,18 +57,5 @@ describe("AlertHistoryTimeline — error bucket", () => {
     const text = mount(AlertHistoryTimeline, { props: { history: onlyError } }).text();
     expect(text).toContain("1 Error");
     expect(text).not.toContain("Firing");
-  });
-
-  it("allows the error label to be overridden alongside firing/ok", () => {
-    const text = mount(AlertHistoryTimeline, {
-      props: {
-        history: withError,
-        firingLabel: "Failed",
-        okLabel: "Success",
-        errorLabel: "Broken",
-      },
-    }).text();
-    expect(text).toContain("1 Broken");
-    expect(text).not.toContain("Error");
   });
 });

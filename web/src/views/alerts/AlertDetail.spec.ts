@@ -44,6 +44,11 @@ vi.mock("@/services/anomaly_detection", async (importOriginal) => {
   return overlayServiceMock(await importOriginal(), { default: { get: vi.fn() } });
 });
 
+vi.mock("@/services/autoresolve", async (importOriginal) => {
+  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
+  return overlayServiceMock(await importOriginal(), { default: { listSaved: vi.fn() } });
+});
+
 // The view reads its identity from the route; a hermetic route beats standing
 // up the whole app router with its guards.
 const mockRouterPush = vi.fn();
@@ -75,6 +80,8 @@ import store from "@/test/unit/helpers/store";
 import alertsService from "@/services/alerts";
 import { recordResourceVisit } from "@/components/commandPalette/useRecentlyViewed";
 import anomalyService from "@/services/anomaly_detection";
+import autoresolveService from "@/services/autoresolve";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import downtimes from "@/services/downtimes";
 import appConfig from "@/aws-exports";
 import { axiosReply } from "@/test/unit/helpers/mockService";
@@ -1181,6 +1188,108 @@ describe("AlertDetail — runbook link in the header", () => {
   ])("shows nothing with %s", async (_case, url) => {
     wrapper = await mountView({ alert: { ...makeSimpleAlert(), runbook_url: url } });
     expect(runbook().exists()).toBe(false);
+  });
+});
+
+describe("AlertDetail — Triage with AutoResolve in the header", () => {
+  let wrapper: VueWrapper;
+  const enterprise = appConfig.isEnterprise;
+  const triage = () => wrapper.find('[data-test="alerts-alertdetail-autoresolve-triage"]');
+  const drawer = () => wrapper.findComponent({ name: "AlertAutoResolveDrawer" });
+  // The flag is set here, in the same tick as the mount: every read of AutoResolve then
+  // answers with the mock the case chose.
+  const mountTriage = (options: Parameters<typeof mountView>[0] = {}, enabled = true) => {
+    store.state.zoConfig.autoresolve_enabled = enabled;
+    return mountView({
+      ...options,
+      stubs: {
+        AlertAutoResolveDrawer: {
+          name: "AlertAutoResolveDrawer",
+          props: ["open", "alert", "canAct", "start"],
+          template: "<div />",
+        },
+      },
+    });
+  };
+  const blockedBy = (reason: string) =>
+    wrapper
+      .findAllComponents(OTooltip)
+      .some((tip) => tip.props("content") === reason && tip.props("disabled") === false);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    queryClient.clear();
+    appConfig.isEnterprise = "true";
+    vi.mocked(autoresolveService.listSaved).mockResolvedValue(axiosReply({ autoresolve: [] }));
+  });
+  afterEach(() => {
+    wrapper?.unmount();
+    appConfig.isEnterprise = enterprise;
+    delete store.state.zoConfig.autoresolve_enabled;
+    delete store.state.zoConfig.features;
+    queryClient.clear();
+  });
+
+  it("opens the alert's AutoResolve drawer on the triage box", async () => {
+    wrapper = await mountTriage();
+    expect(triage().text()).toContain("Triage with AutoResolve");
+    expect(triage().attributes("disabled")).toBeUndefined();
+    expect(drawer().exists()).toBe(false);
+
+    await triage().trigger("click");
+
+    expect(drawer().props()).toMatchObject({
+      open: true,
+      alert: { id: "alert-1", name: "cpu-high", unsupported: false },
+      canAct: true,
+      start: "triage",
+    });
+  });
+
+  it("is hidden when AutoResolve is off", async () => {
+    wrapper = await mountTriage({}, false);
+
+    expect(autoresolveService.listSaved).not.toHaveBeenCalled();
+    expect(triage().exists()).toBe(false);
+    expect(wrapper.find('[data-test="alerts-alertdetail-edit"]').exists()).toBe(true);
+  });
+
+  it("is hidden for someone AutoResolve refuses", async () => {
+    vi.mocked(autoresolveService.listSaved).mockRejectedValue(
+      Object.assign(new Error("refused"), { response: { status: 403 } }),
+    );
+    wrapper = await mountTriage();
+
+    expect(triage().exists()).toBe(false);
+  });
+
+  it("is hidden when the alert could not be loaded", async () => {
+    wrapper = await mountTriage({
+      alertRequest: Promise.reject(
+        Object.assign(new Error("request failed"), { response: { status: 404 } }),
+      ),
+    });
+
+    expect(triage().exists()).toBe(false);
+  });
+
+  it.each([
+    ["a real-time alert", { ...makeSimpleAlert(), is_real_time: true }],
+    ["a composite alert", makeCompositeAlert()],
+  ])("is disabled on %s, with the reason", async (_case, alert) => {
+    wrapper = await mountTriage({ alert });
+
+    expect(triage().attributes("disabled")).toBeDefined();
+    expect(blockedBy("AutoResolve starts from scheduled alerts.")).toBe(true);
+  });
+
+  it("is locked where the page's Edit is locked", async () => {
+    store.state.zoConfig.features = { anomaly_detection: "locked" };
+    wrapper = await mountTriage({ alert: makeAnomalyAlert() });
+
+    expect(wrapper.find('[data-test="alerts-alertdetail-edit"]').attributes("disabled")).toBe("");
+    expect(triage().attributes("disabled")).toBeDefined();
+    expect(blockedBy("AutoResolve starts from scheduled alerts.")).toBe(false);
   });
 });
 

@@ -191,6 +191,9 @@ export function initShownSearchFromUrl(query: LocationQuery | Record<string, unk
     ? { type: "relative", period }
     : { type: "absolute", startUs: from ?? 0, endUs: to ?? 0 };
   const encodedQuery = firstString(query.query);
+  const decodedQuery = encodedQuery
+    ? b64DecodeUnicodeSafe(encodedQuery.replace(/ /g, "+"), "")
+    : "";
   const fn = firstString(query.functionContent);
   const page = parseSharedPage(query.page);
   shownSearch.logs = {
@@ -198,8 +201,9 @@ export function initShownSearchFromUrl(query: LocationQuery | Record<string, unk
     inputs: {
       streams: stream ? stream.split(",") : [],
       streamType: firstString(query.stream_type) || "logs",
-      query: encodedQuery ? b64DecodeUnicodeSafe(encodedQuery, "").trim() : "",
-      sqlMode: firstString(query.sql_mode) === "true",
+      query: decodedQuery.trim(),
+      // The restore turns SQL mode off for a query it cannot read; the snapshot must agree.
+      sqlMode: firstString(query.sql_mode) === "true" && !(encodedQuery && decodedQuery === ""),
       functionContent: fn ? b64DecodeUnicodeSafe(fn, "") || null : null,
       quickMode: firstString(query.quick_mode) !== "false",
       regions: (firstString(query.regions) ?? "").split(",").filter(Boolean),

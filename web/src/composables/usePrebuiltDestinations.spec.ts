@@ -331,6 +331,45 @@ describe("usePrebuiltDestinations", () => {
       expect(picked.genericSample).toBe(false);
     });
 
+    it("fills credential_priority in the opsgenie test body", async () => {
+      mockGetByName.mockResolvedValue({
+        data: { body: '{"message": "{alert_name}", "priority": "{credential_priority}"}' },
+      });
+      mockDestTest.mockResolvedValue({ data: { success: true, statusCode: 202 } });
+
+      const { testDestination } = usePrebuiltDestinations();
+      await testDestination("opsgenie", { apiKey: "x".repeat(40), priority: "P1" });
+
+      const body = JSON.parse(mockDestTest.mock.calls[0][0].data.body);
+      expect(body.priority).toBe("P1");
+    });
+
+    it("defaults an omitted opsgenie priority to P3 in the test body", async () => {
+      mockGetByName.mockResolvedValue({
+        data: { body: '{"priority": "{credential_priority}"}' },
+      });
+      mockDestTest.mockResolvedValue({ data: { success: true, statusCode: 202 } });
+
+      const { testDestination } = usePrebuiltDestinations();
+      await testDestination("opsgenie", { apiKey: "x".repeat(40) });
+
+      const body = JSON.parse(mockDestTest.mock.calls[0][0].data.body);
+      expect(body.priority).toBe("P3");
+    });
+
+    it("defaults a blank opsgenie priority to P3 in the test body", async () => {
+      mockGetByName.mockResolvedValue({
+        data: { body: '{"priority": "{credential_priority}"}' },
+      });
+      mockDestTest.mockResolvedValue({ data: { success: true, statusCode: 202 } });
+
+      const { testDestination } = usePrebuiltDestinations();
+      await testDestination("opsgenie", { apiKey: "x".repeat(40), priority: "  " });
+
+      const body = JSON.parse(mockDestTest.mock.calls[0][0].data.body);
+      expect(body.priority).toBe("P3");
+    });
+
     describe("with a picked template", () => {
       const contentTemplate = () =>
         mockGetByName.mockResolvedValue({
@@ -1147,6 +1186,35 @@ describe("usePrebuiltDestinations", () => {
     });
   });
 
+  describe("update on 412", () => {
+    it("sends the form's ETag and rethrows a 412 for the form to reload, with no toast", async () => {
+      const stale = { response: { status: 412, data: { message: "changed" } } };
+      mockDestUpdate.mockRejectedValue(stale);
+      const inst = usePrebuiltDestinations();
+
+      await expect(
+        inst.updateDestination(
+          "slack",
+          "s",
+          "s",
+          makeSlackCredentials(),
+          {},
+          false,
+          undefined,
+          undefined,
+          '"r1"',
+        ),
+      ).rejects.toBe(stale);
+
+      expect(mockDestUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({ destination_name: "s", revision: '"r1"' }),
+      );
+      expect(vi.mocked(toast)).not.toHaveBeenCalledWith(
+        expect.objectContaining({ variant: "error" }),
+      );
+    });
+  });
+
   // The http interceptor already shows "Access Required" on a 403.
   describe("save on 403", () => {
     const forbidden = { response: { status: 403, data: { message: "Forbidden" } } };
@@ -1219,6 +1287,47 @@ describe("usePrebuiltDestinations", () => {
       const preview = await generatePreview("slack", makeSlackCredentials());
       // Should return a string (fallback template), not throw
       expect(typeof preview).toBe("string");
+    });
+
+    it("fills the default priority in the fallback opsgenie template", async () => {
+      mockGetByName.mockRejectedValue(new Error("not found"));
+
+      const { generatePreview } = usePrebuiltDestinations();
+      const preview = await generatePreview("opsgenie", { apiKey: "x".repeat(40) });
+
+      expect(JSON.parse(preview).priority).toBe("P3");
+    });
+
+    it("fills server metadata placeholders for persisted credentials", async () => {
+      mockGetByName.mockResolvedValue({
+        data: {
+          body: '{"assignment_group": "{credential_assignmentGroup}", "resolution_code": "{credential_resolutionCode}"}',
+        },
+      });
+
+      const { generatePreview } = usePrebuiltDestinations();
+      const preview = await generatePreview("servicenow", {
+        assignmentGroup: "Platform",
+        resolutionCode: "Solved",
+      });
+
+      expect(JSON.parse(preview)).toEqual({
+        assignment_group: "Platform",
+        resolution_code: "Solved",
+      });
+    });
+
+    it("inserts credential values literally even when they contain $ patterns", async () => {
+      mockGetByName.mockResolvedValue({
+        data: { body: '{"assignment_group": "{credential_assignmentGroup}"}' },
+      });
+
+      const { generatePreview } = usePrebuiltDestinations();
+      const preview = await generatePreview("servicenow", {
+        assignmentGroup: "Ops $& Team $' $$ $1",
+      });
+
+      expect(JSON.parse(preview)).toEqual({ assignment_group: "Ops $& Team $' $$ $1" });
     });
   });
 

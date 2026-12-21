@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { formatUnitValue, getUnitValue } from "./convertDataIntoUnitValue";
+import { clampDecimals, formatUnitValue, getUnitValue } from "./convertDataIntoUnitValue";
 
 const AXIS_TICK_EXTRA_DECIMALS = 3;
 // toFixed and Intl.NumberFormat reject more than 100 fraction digits, and Decimals allows up to 100.
@@ -73,7 +73,7 @@ export const formatAxisTickValue = (
   decimals?: number | null,
   axisStep?: number | null,
 ) => {
-  const configured = decimals ?? 2;
+  const configured = clampDecimals(decimals);
   const capped = configured + AXIS_TICK_EXTRA_DECIMALS;
   const step =
     typeof axisStep === "number" && axisStep > 0 && Number.isFinite(axisStep) ? axisStep : null;

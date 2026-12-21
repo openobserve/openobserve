@@ -69,6 +69,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <keep-alive :include="CACHED_RUM_VIEWS">
             <component
               :is="Component"
+              :key="viewerKey"
               :isRumEnabled="isRumEnabled"
               :isSessionReplayEnabled="isSessionReplayEnabled"
             />
@@ -217,6 +218,12 @@ const isRumEnabled = ref<boolean>(false);
 const isSessionReplayEnabled = ref<boolean>(false);
 
 const routeName = computed(() => router.currentRoute.value.name);
+// The viewer initializes its playback state only on mount, even when just the ID changes.
+const viewerKey = computed(() =>
+  routeName.value === "SessionViewer"
+    ? `${store.state.selectedOrganization.identifier}:${router.currentRoute.value.params.id}`
+    : undefined,
+);
 
 onMounted(async () => {
   isLoading.value.push(true);

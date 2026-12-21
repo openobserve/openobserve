@@ -45,6 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <OButtonGroup
           class="axis-field border-border-default border-s-badge-indigo-ol-border bg-surface-panel my-0.5 me-2 overflow-hidden border border-s-2 [&>*:not(:first-child)]:!border-s"
+          :class="{ '!border-input-border-error': getCustomQueryFieldErrorByKey('name') }"
           radius="sm"
           :divided="true"
           v-if="
@@ -82,6 +83,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :data-test="`dashboard-name-item-${nameLabel}`"
               >
                 <AxisFieldChipLabel :label="nameLabel" />
+                <OTooltip
+                  v-if="getCustomQueryFieldErrorByKey('name')"
+                  :content="getCustomQueryFieldErrorByKey('name')"
+                />
                 <template #icon-right><OIcon name="arrow-drop-down" size="sm" /></template>
               </OButton>
             </template>
@@ -172,6 +177,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <OButtonGroup
           class="axis-field border-border-default border-s-badge-success-ol-border bg-surface-panel my-0.5 me-2 overflow-hidden border border-s-2 [&>*:not(:first-child)]:!border-s"
+          :class="{ '!border-input-border-error': getCustomQueryFieldErrorByKey('value_for_maps') }"
           radius="sm"
           :divided="true"
           v-if="
@@ -209,6 +215,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :data-test="`dashboard-value_for_maps-item-${valueLabel}`"
               >
                 <AxisFieldChipLabel :label="valueLabel" />
+                <OTooltip
+                  v-if="getCustomQueryFieldErrorByKey('value_for_maps')"
+                  :content="getCustomQueryFieldErrorByKey('value_for_maps')"
+                />
                 <template #icon-right><OIcon name="arrow-drop-down" size="sm" /></template>
               </OButton>
             </template>
@@ -327,6 +337,7 @@ export default defineComponent({
 
     const {
       dashboardPanelData,
+      getCustomQueryFieldErrorByKey,
       addMapName,
       addMapValue,
       addFilteredItem,
@@ -536,6 +547,7 @@ export default defineComponent({
     });
 
     return {
+      getCustomQueryFieldErrorByKey,
       t,
       dashboardPanelData,
       showJoinsAndFilters,

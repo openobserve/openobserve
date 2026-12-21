@@ -166,6 +166,20 @@ If you already have 2 open PRs, wait for one to be merged or close one before op
 1. Create a PR
 1. Make sure that the automatic CI checks pass for your PR.
 
+## Open an issue first
+
+Before you open a PR, open an issue and wait until a maintainer confirms it. This way you know that we want the change before you spend time on it.
+
+1. Open an issue with the **Report a bug (community)** or **Feature Request** form, or pick an existing issue. For a bug, the form asks how a user hits it, with steps and a screenshot, video or output.
+1. A maintainer reproduces the bug or accepts the feature, and adds the `confirmed` label.
+1. Open your PR and add `Fixes #<issue number>` to the description.
+
+The `Linked Issue Check` passes when the PR links a confirmed issue. If you open the PR before the issue is confirmed, the check waits, and it runs again by itself when the issue gets the `confirmed` label.
+
+Small changes such as typo or documentation fixes can skip the issue: a maintainer marks the PR as not needing one.
+
+Report security problems privately, as [SECURITY.md](SECURITY.md) describes. Do not open a public issue for them.
+
 ## PR title should meet following criteria:
 
 1. build: Changes that affect the build system or external dependencies (example scopes: gulp, broccoli, npm)

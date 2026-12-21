@@ -584,9 +584,8 @@ describe("AddFunction.vue Branch Coverage", () => {
 
   // The placeholder is the only affordance telling a user what to write in an
   // empty function editor. It must not be suppressed whenever `forcedLanguage`
-  // is set: BOTH flow hosts force a language, so the pipeline Function node
-  // (forces vrl, seeds no code) would render a blank editor with no hint.
-  // Workflows seed `defaultCode`, which fills the editor.
+  // is set: the pipeline Function node forces vrl and seeds no code, so it
+  // would render a blank editor with no hint.
   describe("editor placeholder with a host-forced language", () => {
     const PlaceholderEditorStub = {
       name: "UnifiedQueryEditor",
@@ -606,7 +605,7 @@ describe("AddFunction.vue Branch Coverage", () => {
       return wrapper.find(".uqe-stub").attributes("data-placeholder");
     };
 
-    it("🔑 still shows for a forced language when no defaultCode is seeded", async () => {
+    it("🔑 still shows for a forced language", async () => {
       // the pipeline Function node's exact props
       expect(await placeholder({ ...defaultProps, forcedLanguage: "vrl" })).toBeTruthy();
     });
@@ -616,60 +615,8 @@ describe("AddFunction.vue Branch Coverage", () => {
       expect(await placeholder({ ...defaultProps, forcedLanguage: "javascript" })).toBeTruthy();
     });
 
-    it("is hidden once a host seeds defaultCode (the workflow case)", async () => {
-      // `!formData.function` — not `!forcedLanguage` — is what suppresses it.
-      (config as any).isEnterprise = "true";
-      expect(
-        await placeholder({
-          ...defaultProps,
-          forcedLanguage: "javascript",
-          defaultCode: "// do something\n",
-        }),
-      ).toBeUndefined();
-    });
-
     it("shows with no forced language at all (unchanged behaviour)", async () => {
       expect(await placeholder(defaultProps)).toBeTruthy();
-    });
-  });
-
-  // getCode() is the workflow disk-save's source of truth. formData.function only
-  // catches up 500ms (editor debounce) after the last keystroke, so reading it at
-  // click time silently saved the stale seed instead of the typed code.
-  describe("getCode reads the LIVE editor buffer", () => {
-    const EditorStub = {
-      name: "UnifiedQueryEditor",
-      template: "<div class='uqe-stub' />",
-      setup(_props: any, { expose }: any) {
-        // Trailing whitespace: the debounced path always trimmed, so getCode must too.
-        expose({ getValue: () => "  row.meta.enriched = true;\n\n" });
-      },
-    };
-
-    it("🔑 returns the buffer even before the debounced update:query lands", async () => {
-      const wrapper = mount(AddFunction, {
-        props: { ...defaultProps, forcedLanguage: "javascript", defaultCode: "// seed\n" },
-        global: {
-          plugins: [mockI18n, mockRouter],
-          provide: { store: mockStore },
-          stubs: { ...stubs, UnifiedQueryEditor: EditorStub },
-        },
-      });
-      await flushPromises();
-      expect((wrapper.vm.$ as any).exposed.getCode()).toBe("row.meta.enriched = true;");
-    });
-
-    it("falls back to formData while the editor has not mounted", async () => {
-      const wrapper = mount(AddFunction, {
-        props: { ...defaultProps, forcedLanguage: "javascript", defaultCode: "// seed\n" },
-        global: {
-          plugins: [mockI18n, mockRouter],
-          provide: { store: mockStore },
-          stubs: { ...stubs, UnifiedQueryEditor: true },
-        },
-      });
-      await flushPromises();
-      expect((wrapper.vm.$ as any).exposed.getCode()).toBe("// seed");
     });
   });
 });

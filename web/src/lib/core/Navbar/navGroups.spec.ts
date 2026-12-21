@@ -241,35 +241,6 @@ describe("groupNavLinks", () => {
     ]);
   });
 
-  // Workflows moved off the rail and under Data, next to Pipelines. Its visibility
-  // still rides on the top-level entry MainLayout adds/removes from the
-  // `workflows_enabled` flag, so the two tests below are the whole contract.
-  it("absorbs workflows into Data, next to Pipelines", () => {
-    const entries = groupNavLinks([
-      link("home"),
-      link("streams"),
-      link("pipeline"),
-      link("workflows"),
-      link("ingestion"),
-    ]);
-    expect(keysOf(entries)).not.toContain("link:workflows");
-    expect(dataGroup(entries)?.children.map((c) => c.name)).toEqual([
-      "logstreams",
-      "pipelines",
-      "workflows",
-      "functionList",
-      "enrichmentTables",
-      "ingestion",
-      "telemetryAdvisor",
-      "fleet",
-    ]);
-  });
-
-  it("omits Workflows from Data when the feature flag left it off the rail", () => {
-    const entries = groupNavLinks([link("home"), link("streams"), link("pipeline")]);
-    expect(dataGroup(entries)?.children.map((c) => c.name)).not.toContain("workflows");
-  });
-
   it("collapses Alerts into Reliability; Reports stays a link when Dashboards is absent", () => {
     const entries = groupNavLinks([link("home"), link("alertList"), link("reports")]);
     // Destinations/Templates ride on alertList, so Alerts alone is already a
@@ -1171,7 +1142,6 @@ describe("flyout children of an OSS build", () => {
     "onCallTeams",
     "onCallRouting",
     "onCallMine",
-    "workflows",
   ];
 
   it("leaves no Enterprise-only child, not even a locked one", () => {
@@ -1180,13 +1150,12 @@ describe("flyout children of an OSS build", () => {
   });
 
   it("keeps only the named children, none locked, when the OSS backend locks its license features", () => {
-    // What a true OSS /config reports for the five license-gated features.
+    // What a true OSS /config reports for the four license-gated features.
     const ossLicense = {
       ai_assistant: "locked",
       ai_observability: "locked",
       incidents: "locked",
       oncall: "locked",
-      workflows: "locked",
     } as const;
     const openOnOss: Record<string, string> = {
       alertList: "alerting ships in OSS",

@@ -29,6 +29,10 @@ const props = defineProps<{
   existingKeys: Record<string, string[]>;
   /** Stored columns per list; an append must use exactly these. */
   tableColumns: Record<string, string[]>;
+  /** Lists whose stored rows or feed status the page could not confirm; nothing may be appended. */
+  unwritableTables: string[];
+  /** The page's list inventory is loaded; until then nothing about the target is known. */
+  ready: boolean;
 }>();
 const emit = defineEmits<{ "update:open": [open: boolean]; saved: [table: string] }>();
 
@@ -65,6 +69,15 @@ async function onSubmit(value: IntelAddForm) {
   const existing = props.tables.find((tb) => tb.name === table);
   if (existing?.feed) {
     toast({ variant: "error", message: t("siem.intel.form.feedReadOnly", { table }) });
+    return;
+  }
+  if (!props.ready) {
+    toast({ variant: "error", message: t("siem.intel.listsNotLoaded") });
+    return;
+  }
+  // An append needs the list's columns, current indicators and feed status, all confirmed.
+  if (props.unwritableTables.includes(table)) {
+    toast({ variant: "error", message: t("siem.intel.form.notVerified", { table }) });
     return;
   }
   const already = new Set(props.existingKeys[table] ?? []);
@@ -127,6 +140,11 @@ async function onSubmit(value: IntelAddForm) {
         max: checked.max_indicators,
       }),
     });
+    return;
+  }
+  // A refresh during validation can find the list no longer confirmed, or the lists unloaded.
+  if (!props.ready || props.unwritableTables.includes(table)) {
+    toast({ variant: "error", message: t("siem.intel.form.notVerified", { table }) });
     return;
   }
   const now = new Date();

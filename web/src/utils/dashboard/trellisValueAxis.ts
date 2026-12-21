@@ -56,6 +56,7 @@ export interface TrellisValueAxis {
   axisLabel?: Record<string, unknown>;
   axisTick?: { length?: number };
   splitLine?: Record<string, unknown>;
+  zlevel?: number;
 }
 
 // Room for one row of value labels under an h-bar cell: font size plus label margin.

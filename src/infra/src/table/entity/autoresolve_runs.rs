@@ -84,7 +84,7 @@ pub struct Model {
     pub declined_by: Option<String>,
     /// The incident analysis a `waiting_analysis` run starts after.
     pub analysis_run_id: Option<String>,
-    /// The alert whose firing started the run; null for a run a person started.
+    /// The alert the run works on: its firing started the run, or a person started it on it.
     pub alert_id: Option<String>,
 }
 

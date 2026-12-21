@@ -4,7 +4,7 @@
 
 import { ref, shallowRef } from "vue";
 
-import useHttpStreaming from "@/composables/useStreamingSearch";
+import useHttpStreaming, { type StreamEnd } from "@/composables/useStreamingSearch";
 import store from "@/stores";
 import streamService from "@/services/stream";
 import securitySources from "@/services/securitySources";
@@ -186,12 +186,13 @@ export function runSql(
           error.response = { status: body.status, data: body };
           reject(error);
         },
-        complete: () => {
+        complete: (_payload: unknown, end?: StreamEnd) => {
           done();
           resolve({
             hits: hits.length ? hits : metadataHits,
             total,
-            partial,
+            // A body that ended without the server's completion marker was cut short.
+            partial: partial || end?.partial === true,
             functionError,
           });
         },

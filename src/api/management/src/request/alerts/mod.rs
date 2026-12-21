@@ -105,10 +105,6 @@ pub mod rca_runs_org;
 pub mod slack_oauth;
 pub mod templates;
 
-/// Save warning for an alert that keeps a workflow the license does not grant.
-const WORKFLOWS_LOCKED_WARNING: &str =
-    "This alert's workflow will not run: Workflows is not included in your license.";
-
 /// Save warning for an alert that keeps an on-call team the license does not grant.
 const ONCALL_LOCKED_WARNING: &str =
     "This alert will not page its on-call team: On-Call is not included in your license.";
@@ -194,21 +190,6 @@ async fn validate_oncall_team(org_id: &str, team_id: Option<&str>) -> Result<(),
     }
 }
 
-/// Operator-off is not locked: it hides the feature, and nothing was taken from this license.
-fn workflows_locked() -> bool {
-    #[cfg(feature = "enterprise")]
-    {
-        o2_enterprise::enterprise::common::config::get_config()
-            .common
-            .workflows_enabled
-            && !o2_enterprise::enterprise::license::check_features(&[
-                config::meta::feature::Feature::Workflows,
-            ])
-    }
-    #[cfg(not(feature = "enterprise"))]
-    false
-}
-
 fn oncall_locked() -> bool {
     #[cfg(feature = "enterprise")]
     {
@@ -218,40 +199,17 @@ fn oncall_locked() -> bool {
     false
 }
 
-fn locked_target_warnings(
-    has_workflows: bool,
-    has_oncall_team: bool,
-    workflows_locked: bool,
-    oncall_locked: bool,
-) -> Vec<String> {
-    [
-        (has_workflows && workflows_locked).then_some(WORKFLOWS_LOCKED_WARNING),
-        (has_oncall_team && oncall_locked).then_some(ONCALL_LOCKED_WARNING),
-    ]
-    .into_iter()
-    .flatten()
-    .map(str::to_string)
-    .collect()
-}
-
 /// Warnings, not refusals, for a save that succeeded; an explicit team gets no routing advice.
-async fn save_warnings(
-    _org_id: &str,
-    alert: &MetaAlert,
-    workflows_locked: bool,
-    oncall_locked: bool,
-) -> Vec<String> {
+async fn save_warnings(_org_id: &str, alert: &MetaAlert, oncall_locked: bool) -> Vec<String> {
     let has_oncall_team = alert
         .oncall_team
         .as_deref()
         .is_some_and(|t| !t.trim().is_empty());
     #[cfg_attr(not(feature = "enterprise"), allow(unused_mut))]
-    let mut warnings = locked_target_warnings(
-        !alert.workflows.is_empty(),
-        has_oncall_team,
-        workflows_locked,
-        oncall_locked,
-    );
+    let mut warnings: Vec<String> = (has_oncall_team && oncall_locked)
+        .then(|| ONCALL_LOCKED_WARNING.to_string())
+        .into_iter()
+        .collect();
     #[cfg(feature = "enterprise")]
     {
         if has_oncall_team {
@@ -277,82 +235,28 @@ async fn save_warnings(
     warnings
 }
 
-/// Which of these targets need a name from us; a blank team id is no team.
-fn locked_target_ids<'a>(
-    workflows: &'a [String],
-    oncall_team: Option<&'a str>,
-    workflows_unusable: bool,
-    oncall_locked: bool,
-) -> (&'a [String], Option<&'a str>) {
-    (
-        if workflows_unusable { workflows } else { &[] },
-        oncall_team.filter(|team| oncall_locked && !team.trim().is_empty()),
-    )
+/// The team that needs a name from us; a blank team id is no team.
+fn locked_team_id(oncall_team: Option<&str>, oncall_locked: bool) -> Option<&str> {
+    oncall_team.filter(|team| oncall_locked && !team.trim().is_empty())
 }
 
-/// A target with no readable name stays out, so the form shows its fallback label.
-fn known_target_names(
-    read: Vec<(String, Option<String>)>,
-) -> std::collections::HashMap<String, String> {
-    read.into_iter()
-        .filter_map(|(id, name)| Some((id, name?)))
-        .collect()
-}
-
-/// Operator-off counts too: the form skips its workflow fetch then, yet shows the chip by name.
-fn workflows_unusable() -> bool {
-    #[cfg(feature = "enterprise")]
-    {
-        workflows_locked()
-            || !o2_enterprise::enterprise::common::config::get_config()
-                .common
-                .workflows_enabled
-    }
-    #[cfg(not(feature = "enterprise"))]
-    false
-}
-
-#[cfg(feature = "enterprise")]
-async fn workflow_name(org_id: &str, id: &str) -> Option<String> {
-    openobserve_core::workflows::get_workflow_by_id(org_id, id)
-        .await
-        .inspect_err(|e| log::warn!("[alerts] reading workflow {id} for its name: {e}"))
-        .ok()
-        .flatten()
-        .map(|workflow| workflow.name)
-}
-
-#[cfg(not(feature = "enterprise"))]
-async fn workflow_name(_org_id: &str, _id: &str) -> Option<String> {
-    None
-}
-
-/// The names the edit form cannot fetch itself, because a locked target's own routes refuse it.
+/// The name the edit form cannot fetch itself, because a locked team's own routes refuse it.
+/// A team with no readable name stays out, so the form shows its fallback label.
 async fn locked_target_names(
     org_id: &str,
-    workflows: &[String],
     oncall_team: Option<&str>,
 ) -> std::collections::HashMap<String, String> {
-    let (workflows, oncall_team) = locked_target_ids(
-        workflows,
-        oncall_team,
-        workflows_unusable(),
-        oncall_locked(),
-    );
-    let mut read = Vec::with_capacity(workflows.len() + 1);
-    for id in workflows {
-        read.push((id.clone(), workflow_name(org_id, id).await));
-    }
-    if let Some(id) = oncall_team {
-        let name = infra::table::oncall_teams::get(org_id, id)
-            .await
-            .inspect_err(|e| log::warn!("[alerts] reading on-call team {id} for its name: {e}"))
-            .ok()
-            .flatten()
-            .map(|team| team.name);
-        read.push((id.to_string(), name));
-    }
-    known_target_names(read)
+    let Some(id) = locked_team_id(oncall_team, oncall_locked()) else {
+        return Default::default();
+    };
+    infra::table::oncall_teams::get(org_id, id)
+        .await
+        .inspect_err(|e| log::warn!("[alerts] reading on-call team {id} for its name: {e}"))
+        .ok()
+        .flatten()
+        .map(|team| (id.to_string(), team.name))
+        .into_iter()
+        .collect()
 }
 
 /// Reject a `runbook_url` that is not a link.
@@ -509,7 +413,7 @@ pub async fn create_alert(
     };
     match created {
         Ok(v) => {
-            let warnings = save_warnings(&org_id, &v, workflows_locked(), oncall_locked()).await;
+            let warnings = save_warnings(&org_id, &v, oncall_locked()).await;
             let id = v.id.map(|id| id.to_string()).unwrap_or_default();
             AuditChange::created(ObjectType::Alert, &id).attach(MetaHttpResponse::json(
                 MetaHttpResponse::message(StatusCode::OK, "Alert saved")
@@ -563,13 +467,8 @@ async fn create_composite_alert(
     let input = composite_input(None, org_id, folder_id, user_id, req.alert, condition);
     match openobserve_core::alerts::composite::create_composite(input).await {
         Ok(definition) => {
-            let warnings = composite_save_warnings(&definition, workflows_locked());
             let change = AuditChange::created(ObjectType::CompositeAlert, &definition.id);
-            change.attach(composite_created_response(
-                definition.id,
-                definition.name,
-                warnings,
-            ))
+            change.attach(composite_created_response(definition.id, definition.name))
         }
         Err(error) => composite_error_response(error),
     }
@@ -650,28 +549,16 @@ async fn update_composite_alert(
         input.owner = updated_owner(named_owner, stored);
     }
     match openobserve_core::alerts::composite::update_composite(id, input).await {
-        Ok(definition) => composite_change(id).attach(composite_updated_response(
-            composite_save_warnings(&definition, workflows_locked()),
-        )),
+        Ok(_) => composite_change(id).attach(composite_updated_response()),
         Err(error) => composite_error_response(error),
     }
 }
 
-/// Composites have no on-call team of their own, so a locked workflow is their one warning.
-fn composite_save_warnings(
-    definition: &infra::table::entity::alert_composites::Model,
-    workflows_locked: bool,
-) -> Vec<String> {
-    let alert = openobserve_core::alerts::composite::notification_alert(definition);
-    locked_target_warnings(!alert.workflows.is_empty(), false, workflows_locked, false)
-}
-
-fn composite_created_response(id: String, name: String, warnings: Vec<String>) -> Response {
+fn composite_created_response(id: String, name: String) -> Response {
     MetaHttpResponse::json(
         MetaHttpResponse::message(StatusCode::OK, "Alert saved")
             .with_id(id)
-            .with_name(name)
-            .with_warnings(warnings),
+            .with_name(name),
     )
 }
 
@@ -684,10 +571,8 @@ fn composite_change(id: &str) -> AuditChange {
     }
 }
 
-fn composite_updated_response(warnings: Vec<String>) -> Response {
-    MetaHttpResponse::json(
-        MetaHttpResponse::message(StatusCode::OK, "Alert Updated").with_warnings(warnings),
-    )
+fn composite_updated_response() -> Response {
+    MetaHttpResponse::json(MetaHttpResponse::message(StatusCode::OK, "Alert Updated"))
 }
 
 /// Only a named owner moves ownership; an omitted or empty one keeps `stored`.
@@ -800,7 +685,6 @@ fn composite_input(
         enabled: alert.enabled,
         silence_seconds: alert.trigger_condition.silence_minutes * 60,
         creates_incident: alert.creates_incident,
-        workflows: alert.workflows,
         priority: alert.priority.map(|value| value.to_i32()),
         tags: alert.tags,
         owner: alert.owner.or_else(|| Some(user_id.clone())),
@@ -829,12 +713,6 @@ async fn composite_detail_response(
     {
         return resp;
     }
-    let locked_names = locked_target_names(
-        &definition.org,
-        &openobserve_core::alerts::composite::notification_alert(&definition).workflows,
-        None,
-    )
-    .await;
     let scheduler_job_present = infra::scheduler::get(
         &definition.org,
         TriggerModule::CompositeAlert,
@@ -972,7 +850,7 @@ async fn composite_detail_response(
             "evaluated_at": composite_state.and_then(|state| state.level_at),
         })
     });
-    let mut detail = serde_json::json!({
+    let detail = serde_json::json!({
         "id": definition.id,
         "alert_type": "composite",
         "folderId": definition.folder_id,
@@ -984,7 +862,6 @@ async fn composite_detail_response(
         "context_attributes": definition.context_attributes,
         "trigger_condition": { "silence": definition.silence_seconds / 60 },
         "creates_incident": definition.creates_incident,
-        "workflows": definition.workflows,
         "priority": definition.priority,
         "tags": definition.tags,
         "scheduler_job_present": scheduler_job_present,
@@ -998,9 +875,6 @@ async fn composite_detail_response(
         "pending_period_sec": definition.pending_period_sec,
         "incident_title_template": definition.incident_title_template,
     });
-    if !locked_names.is_empty() {
-        detail["locked_target_names"] = serde_json::json!(locked_names);
-    }
     MetaHttpResponse::json(detail)
 }
 
@@ -2174,8 +2048,7 @@ pub async fn get_alert(
             let scheduled_job = scheduler::get(&org_id, TriggerModule::Alert, &key)
                 .await
                 .ok();
-            let locked_names =
-                locked_target_names(&org_id, &alert.workflows, alert.oncall_team.as_deref()).await;
+            let locked_names = locked_target_names(&org_id, alert.oncall_team.as_deref()).await;
             let mut resp_body: GetAlertResponseBody = (alert, scheduled_job).into();
             resp_body.locked_target_names = locked_names;
             resp_body.folder_id = Some(folder.folder_id);
@@ -2739,20 +2612,19 @@ pub async fn update_alert(
     let saved = match expected_us {
         Some(us) => alert::update_if_unchanged(client, &org_id, alert, us)
             .await
-            .map(|(v, version)| (v, Some(version))),
+            .map(|(v, version, change)| (v, Some(version), change)),
         None => alert::update(client, &org_id, None, alert)
             .await
-            .map(|v| (v, None)),
+            .map(|(v, change)| (v, None, change)),
     };
     match saved {
-        Ok((v, version)) => with_etag(
+        Ok((v, version, change)) => AuditChange::saved(change).attach(with_etag(
             MetaHttpResponse::json(
-                MetaHttpResponse::message(StatusCode::OK, "Alert Updated").with_warnings(
-                    save_warnings(&org_id, &v, workflows_locked(), oncall_locked()).await,
-                ),
+                MetaHttpResponse::message(StatusCode::OK, "Alert Updated")
+                    .with_warnings(save_warnings(&org_id, &v, oncall_locked()).await),
             ),
             version,
-        ),
+        )),
         Err(AlertError::AlertNotFound) => {
             #[cfg(not(feature = "enterprise"))]
             {
@@ -3424,15 +3296,16 @@ pub async fn list_alert_tags(
     Query(query): Query<ListAlertTagsQuery>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
 ) -> Response {
+    // Bounded (PT-8b): 1,000 alerts x 64 tags is 64,000 values, so "return
+    // everything" is not an option the response size can afford.
+    const DEFAULT_LIMIT: usize = 100;
+    const MAX_LIMIT: usize = 1000;
+
     #[cfg(not(feature = "enterprise"))]
     let user_id = None;
     #[cfg(feature = "enterprise")]
     let user_id = Some(user_email.user_id.as_str());
 
-    // Bounded (PT-8b): 1,000 alerts x 64 tags is 64,000 values, so "return
-    // everything" is not an option the response size can afford.
-    const DEFAULT_LIMIT: usize = 100;
-    const MAX_LIMIT: usize = 1000;
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
 
     // Resolve the caller's VISIBLE alerts through the same permission path the
@@ -4450,11 +4323,12 @@ pub async fn enable_alert(
     let toggled =
         |object_type| AuditChange::toggled(object_type, alert_id.to_string(), should_enable);
     match alert::enable_by_id(client, &org_id, alert_id, should_enable).await {
-        Ok(_) => {
+        Ok(flipped) => {
             let resp_body = EnableAlertResponseBody {
                 enabled: should_enable,
             };
-            toggled(ObjectType::Alert).attach(MetaHttpResponse::json(resp_body))
+            let change = toggled(ObjectType::Alert).if_changed(flipped);
+            change.attach(MetaHttpResponse::json(resp_body))
         }
         Err(AlertError::AlertNotFound) => {
             if let Some(_composite) =
@@ -4629,8 +4503,10 @@ pub async fn enable_alert_bulk(
             continue;
         }
         match alert::enable_by_id(client, &org_id, id, should_enable).await {
-            Ok(_) => {
-                toggled.push((ObjectType::Alert, id.to_string()));
+            Ok(flipped) => {
+                if flipped {
+                    toggled.push((ObjectType::Alert, id.to_string()));
+                }
                 successful.push(id);
             }
             Err(AlertError::AlertNotFound) => {
@@ -4737,7 +4613,6 @@ pub async fn enable_alert_bulk(
     ),
     responses(
         (status = 200, description = "Success; for an anomaly alert, the detection result (see description)", content_type = "application/json", body = Object),
-        (status = 403, description = "Workflows is not in the license and the alert reached nobody else; `code` is 40001 and `error_detail` names the feature", content_type = "application/json", body = ()),
         (status = 404, description = "NotFound", content_type = "application/json", body = ()),
         (status = 500, description = "Failure",  content_type = "application/json", body = ()),
     ),
@@ -5321,10 +5196,8 @@ mod tests {
     use super::{
         BulkDeleteRequest, GetAlertResponseBody, HashMap, Headers, Json, Ksuid,
         ListAlertsResponseBodyItem, MetaAlert, ONCALL_LOCKED_WARNING, Path, Query, UserEmail,
-        WORKFLOWS_LOCKED_WARNING, anomaly_row_visible, composite_created_response,
-        composite_save_warnings, composite_updated_response, delete_alert_bulk, in_listable_folder,
-        known_target_names, locked_target_ids, locked_target_warnings, resolve_generate_sql,
-        save_warnings, visible_alert,
+        anomaly_row_visible, delete_alert_bulk, in_listable_folder, locked_team_id,
+        resolve_generate_sql, save_warnings, visible_alert,
     };
 
     #[cfg(not(feature = "enterprise"))]
@@ -5456,154 +5329,22 @@ mod tests {
         Response::from(err).status()
     }
 
-    async fn body_json(response: Response) -> serde_json::Value {
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        serde_json::from_slice(&bytes).unwrap()
-    }
-
-    fn composite_definition(
-        workflows: serde_json::Value,
-    ) -> infra::table::entity::alert_composites::Model {
-        infra::table::entity::alert_composites::Model {
-            id: "c1".to_string(),
-            org: "org".to_string(),
-            folder_id: "default".to_string(),
-            name: "c1".to_string(),
-            description: None,
-            expression: "a".to_string(),
-            warning_counts_as_firing: false,
-            stale_child_policy: 0,
-            destinations: serde_json::json!([]),
-            template: None,
-            context_attributes: None,
-            enabled: true,
-            silence_seconds: 0,
-            creates_incident: false,
-            workflows,
-            priority: None,
-            tags: None,
-            owner: None,
-            last_edited_by: None,
-            updated_at: None,
-            evaluation_generation: 0,
-            pending_period_sec: 0,
-            incident_title_template: None,
-        }
-    }
-
-    #[tokio::test]
-    async fn a_license_denied_trigger_answers_403_with_the_license_code() {
-        let denied = AlertError::FeatureNotLicensed("workflows".to_string());
-        let response = Response::from(denied);
-        assert_eq!(response.status(), StatusCode::FORBIDDEN);
-        let body = body_json(response).await;
-        assert_eq!(body["code"], 40001);
-        assert_eq!(body["error_detail"], "workflows");
-    }
-
-    #[test]
-    fn locked_target_warnings_name_only_what_is_locked_and_kept() {
-        let workflow = WORKFLOWS_LOCKED_WARNING;
-        let team = ONCALL_LOCKED_WARNING;
-        for (has_workflows, has_team, workflows_locked, oncall_locked, expected) in [
-            (true, true, true, true, vec![workflow, team]),
-            (true, false, true, true, vec![workflow]),
-            (false, true, true, true, vec![team]),
-            (true, true, false, false, vec![]),
-            (true, true, false, true, vec![team]),
-            (true, true, true, false, vec![workflow]),
-            (false, false, true, true, vec![]),
-        ] {
-            assert_eq!(
-                locked_target_warnings(has_workflows, has_team, workflows_locked, oncall_locked),
-                expected
-            );
-        }
-    }
-
     #[tokio::test]
     async fn an_explicit_team_still_gets_its_lock_warning_before_routing_returns_early() {
         let mut alert = MetaAlert::default();
         alert.oncall_team = Some("tm_sre".to_string());
         assert_eq!(
-            save_warnings("org", &alert, false, true).await,
+            save_warnings("org", &alert, true).await,
             vec![ONCALL_LOCKED_WARNING]
         );
-        alert.workflows = vec!["wf".to_string()];
-        assert_eq!(
-            save_warnings("org", &alert, true, true).await,
-            vec![WORKFLOWS_LOCKED_WARNING, ONCALL_LOCKED_WARNING]
-        );
     }
 
     #[test]
-    fn a_composite_warns_only_for_a_stored_workflow_while_locked() {
-        let with_workflow = composite_definition(serde_json::json!(["wf"]));
-        assert_eq!(
-            composite_save_warnings(&with_workflow, true),
-            vec![WORKFLOWS_LOCKED_WARNING]
-        );
-        assert!(composite_save_warnings(&with_workflow, false).is_empty());
-        let without = composite_definition(serde_json::json!([]));
-        assert!(composite_save_warnings(&without, true).is_empty());
-    }
-
-    #[tokio::test]
-    async fn both_composite_save_responses_carry_warnings() {
-        let warnings = vec![WORKFLOWS_LOCKED_WARNING.to_string()];
-        let created = body_json(composite_created_response(
-            "c1".to_string(),
-            "name".to_string(),
-            warnings.clone(),
-        ))
-        .await;
-        assert_eq!(created["warnings"][0], WORKFLOWS_LOCKED_WARNING);
-        assert_eq!(created["id"], "c1");
-        assert_eq!(created["message"], "Alert saved");
-
-        let updated = body_json(composite_updated_response(warnings)).await;
-        assert_eq!(updated["warnings"][0], WORKFLOWS_LOCKED_WARNING);
-        assert_eq!(updated["message"], "Alert Updated");
-
-        let clean = body_json(composite_updated_response(Vec::new())).await;
-        assert!(clean.get("warnings").is_none());
-    }
-
-    #[test]
-    fn only_locked_targets_ask_for_a_name() {
-        let workflows = vec!["wf".to_string()];
-        let none: &[String] = &[];
-        assert_eq!(
-            locked_target_ids(&workflows, Some("tm"), true, true),
-            (workflows.as_slice(), Some("tm"))
-        );
-        assert_eq!(
-            locked_target_ids(&workflows, Some("tm"), false, false),
-            (none, None)
-        );
-        assert_eq!(
-            locked_target_ids(&workflows, Some("tm"), false, true),
-            (none, Some("tm"))
-        );
-        assert_eq!(
-            locked_target_ids(&workflows, Some("  "), true, true),
-            (workflows.as_slice(), None)
-        );
-    }
-
-    #[test]
-    fn a_deleted_target_is_left_out_of_the_names() {
-        let names = known_target_names(vec![
-            ("wf-live".to_string(), Some("Restart pods".to_string())),
-            ("wf-deleted".to_string(), None),
-            ("tm".to_string(), Some("Platform SRE".to_string())),
-        ]);
-        assert_eq!(names.len(), 2);
-        assert_eq!(names["wf-live"], "Restart pods");
-        assert_eq!(names["tm"], "Platform SRE");
-        assert!(!names.contains_key("wf-deleted"));
+    fn only_a_locked_named_team_asks_for_a_name() {
+        assert_eq!(locked_team_id(Some("tm"), true), Some("tm"));
+        assert_eq!(locked_team_id(Some("tm"), false), None);
+        assert_eq!(locked_team_id(Some("  "), true), None);
+        assert_eq!(locked_team_id(None, true), None);
     }
 
     #[test]
@@ -5614,13 +5355,13 @@ mod tests {
         assert!(bare.get("locked_target_names").is_none());
 
         body.locked_target_names
-            .insert("wf".to_string(), "Restart pods".to_string());
+            .insert("tm".to_string(), "Platform SRE".to_string());
         let named = serde_json::to_value(&body).unwrap();
-        assert_eq!(named["locked_target_names"]["wf"], "Restart pods");
+        assert_eq!(named["locked_target_names"]["tm"], "Platform SRE");
         assert_eq!(named["name"], bare["name"]);
 
         let parsed: GetAlertResponseBody = serde_json::from_value(named).unwrap();
-        assert_eq!(parsed.locked_target_names["wf"], "Restart pods");
+        assert_eq!(parsed.locked_target_names["tm"], "Platform SRE");
         assert_eq!(parsed.alert.name, body.alert.name);
     }
 

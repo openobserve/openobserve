@@ -589,6 +589,23 @@ describe("General", () => {
       );
     });
 
+    it("toasts the server's reason instead of the Axios status text", async () => {
+      mockOrganizations.post_organization_settings.mockRejectedValue({
+        message: "Request failed with status code 400",
+        response: { data: { message: "scrape_interval should be a positive value" } },
+      });
+
+      const wrapper = createWrapper();
+      const form = wrapper.findComponent({ name: "OForm" });
+      await form.vm.form.handleSubmit();
+      await nextTick();
+
+      expect(mockToast).toHaveBeenCalledWith({
+        variant: "error",
+        message: "scrape_interval should be a positive value",
+      });
+    });
+
     it("tracks org_general_settings_saved once the save succeeds", async () => {
       const wrapper = createWrapper();
       const form = wrapper.findComponent({ name: "OForm" });
@@ -1147,7 +1164,7 @@ describe("General", () => {
       expect(mockOrganizations.post_organization_settings).not.toHaveBeenCalled();
     });
 
-    it("allows a scrape interval of 0", async () => {
+    it("blocks submit when scrape interval is 0, as the server rejects it", async () => {
       const wrapper = createWrapper();
       const form = wrapper.findComponent({ name: "OForm" });
       form.vm.form.setFieldValue("scrape_interval", 0);
@@ -1155,7 +1172,8 @@ describe("General", () => {
       await form.vm.form.handleSubmit();
       await nextTick();
 
-      expect(mockOrganizations.post_organization_settings).toHaveBeenCalled();
+      expect(form.vm.form.state.isValid).toBe(false);
+      expect(mockOrganizations.post_organization_settings).not.toHaveBeenCalled();
     });
 
     it("blocks submit when max series per query is below 1000 (restored optional range rule)", async () => {

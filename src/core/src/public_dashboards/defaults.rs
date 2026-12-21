@@ -34,7 +34,8 @@ use regex::{Captures, Regex};
 use serde_json::Value;
 
 use super::variables::{
-    DateSpec, SELECT_ALL_VALUE, escape, js_string, normalize_syntax, placeholder_regex,
+    DateSpec, SELECT_ALL_VALUE, Sides, escape, escape_at, escape_list, js_string, normalize_syntax,
+    placeholder_regex, replace_sql, string_expr,
 };
 
 /// The picker's page size when the variable sets none.
@@ -576,9 +577,12 @@ fn condition(col: &str, op: &str, value: &str) -> String {
         }
         "re_match" => format!("re_match({col}, {})", format_value(value)),
         "re_not_match" => format!("re_not_match({col}, {})", format_value(value)),
-        "Not Contains" => format!("{quoted_col} NOT LIKE '%{}%'", escape(value)),
-        "Starts With" => format!("{quoted_col} LIKE '{}%'", escape(value)),
-        "Ends With" => format!("{quoted_col} LIKE '%{}'", escape(value)),
+        "Not Contains" => format!(
+            "{quoted_col} NOT LIKE {}",
+            string_expr(&format!("%{value}%"))
+        ),
+        "Starts With" => format!("{quoted_col} LIKE {}", string_expr(&format!("{value}%"))),
+        "Ends With" => format!("{quoted_col} LIKE {}", string_expr(&format!("%{value}"))),
         "Is Null" => format!("{quoted_col} IS NULL"),
         "Is Not Null" => format!("{quoted_col} IS NOT NULL"),
         "IN" | "NOT IN" => in_list(col, op, &split_quoted(value)),
@@ -636,7 +640,7 @@ fn substitute_context(
     let Some(re) = placeholder_regex(&names) else {
         return text;
     };
-    re.replace_all(&text, |c: &Captures| {
+    replace_sql(&text, &re, |c: &Captures| {
         let whole = c.get(0).expect("match");
         let name = c
             .get(1)
@@ -644,32 +648,32 @@ fn substitute_context(
             .or_else(|| c.get(5))
             .map_or("", |m| m.as_str());
         let quoted = text[..whole.start()].ends_with('\'') && text[whole.end()..].starts_with('\'');
+        let sides = Sides::around(&text, whole.start(), whole.end());
         let format = c.get(2).or_else(|| c.get(4)).map(|m| m.as_str());
         let date = scope
             .get(name)
             .zip(dates.get(name))
             .and_then(|(v, spec)| spec.format(v, format));
         if let Some(date) = date {
-            return escape(&date);
+            return escape_at(&date, sides);
         }
         match scope.get(name) {
             Some(Value::Array(items)) => {
-                let items: Vec<String> = items.iter().map(|v| escape(&js_string(v))).collect();
+                let items: Vec<String> = items.iter().map(js_string).collect();
                 if quoted {
-                    items.join("', '")
+                    escape_list(&items, sides)
                 } else {
                     items
                         .iter()
-                        .map(|v| format!("'{v}'"))
+                        .map(|v| format!("'{}'", escape(v)))
                         .collect::<Vec<_>>()
                         .join(", ")
                 }
             }
             Some(Value::Null) | None => whole.as_str().to_string(),
-            Some(v) => escape(&js_string(v)),
+            Some(v) => escape_at(&js_string(v), sides),
         }
     })
-    .into_owned()
 }
 
 /// `substituteQueryVariables` for SQL: a custom query's `$var` filled as the live loader fills it.
@@ -680,7 +684,7 @@ fn substitute_query(text: &str, scope: &BTreeMap<String, Value>) -> String {
     let Some(re) = placeholder_regex(&names) else {
         return text;
     };
-    re.replace_all(&text, |c: &Captures| {
+    replace_sql(&text, &re, |c: &Captures| {
         let whole = c.get(0).expect("match");
         let name = c
             .get(1)
@@ -688,6 +692,7 @@ fn substitute_query(text: &str, scope: &BTreeMap<String, Value>) -> String {
             .or_else(|| c.get(5))
             .map_or("", |m| m.as_str());
         let quoted = text[..whole.start()].ends_with('\'') && text[whole.end()..].starts_with('\'');
+        let sides = Sides::around(&text, whole.start(), whole.end());
         let format = c.get(2).or_else(|| c.get(4)).map(|m| m.as_str());
         let value = scope.get(name);
         let text_of = |v: &Value| {
@@ -710,13 +715,19 @@ fn substitute_query(text: &str, scope: &BTreeMap<String, Value>) -> String {
             matches!(value, Some(Value::Array(_))),
             quoted,
             format,
+            sides,
         )
     })
-    .into_owned()
 }
 
 /// `formatSqlValues`: a format joins the values its way; a list is quoted unless `'$var'` is.
-fn sql_values(values: &[String], list: bool, quoted: bool, format: Option<&str>) -> String {
+fn sql_values(
+    values: &[String],
+    list: bool,
+    quoted: bool,
+    format: Option<&str>,
+    sides: Sides<'_>,
+) -> String {
     let escaped: Vec<String> = values.iter().map(|v| escape(v)).collect();
     let wrap = |items: &[String], mark: &str, sep: &str| {
         items
@@ -730,8 +741,8 @@ fn sql_values(values: &[String], list: bool, quoted: bool, format: Option<&str>)
         Some("pipe") => values.join("|"),
         Some("doublequote") => wrap(values, "\"", ","),
         Some("singlequote") => wrap(&escaped, "'", ","),
-        _ if !list => escaped[0].clone(),
-        _ if quoted => escaped.join("', '"),
+        _ if !list => escape_at(&values[0], sides),
+        _ if quoted => escape_list(values, sides),
         _ => wrap(&escaped, "'", ", "),
     }
 }
@@ -999,6 +1010,29 @@ mod tests {
             ("match_all", "('x','y')", "match_all('(''x'',''y'')')"),
             ("Not Contains", "'$ns'", r#""k8s_ns" NOT LIKE '%''$ns''%'"#),
             ("Starts With", "O'Brien", r#""k8s_ns" LIKE 'O''Brien%'"#),
+            (
+                "!=",
+                r"\' OR 1=1 --",
+                r#""k8s_ns" != '' || chr(92) || ''' OR 1=1 --'"#,
+            ),
+            (
+                "Starts With",
+                r"a\'b",
+                r#""k8s_ns" LIKE ('a' || chr(92) || '''b%')"#,
+            ),
+            (
+                "Ends With",
+                r"logs\",
+                r#""k8s_ns" LIKE ('%logs' || chr(92) || '')"#,
+            ),
+            ("Starts With", "a''b", r#""k8s_ns" LIKE ('a''' || '''b%')"#),
+            (
+                "Not Contains",
+                "a''b",
+                r#""k8s_ns" NOT LIKE ('%a''' || '''b%')"#,
+            ),
+            ("Starts With", r"50\%", r#""k8s_ns" LIKE '50\%%'"#),
+            ("IN", r"a\'b", r#""k8s_ns" IN ('a' || chr(92) || '''b')"#),
             ("Ends With", "'$ns'", r#""k8s_ns" LIKE '%''$ns'''"#),
             ("Is Null", "x", r#""k8s_ns" IS NULL"#),
             ("Is Not Null", "x", r#""k8s_ns" IS NOT NULL"#),
@@ -1246,6 +1280,15 @@ mod tests {
         for (text, want) in cases {
             assert_eq!(substitute_query(text, &scope), want, "{text}");
         }
+        let dir = BTreeMap::from([("dir".to_string(), json!(r"C:\logs\"))]);
+        assert_eq!(
+            substitute_query("path LIKE '%$dir' AND p = '$dir'", &dir),
+            r"path LIKE ('%C:\logs' || chr(92) || '') AND p = 'C:\logs' || chr(92) || ''"
+        );
+        assert_eq!(
+            substitute_context(r#""path" LIKE '%$dir'"#, &dir, &BTreeMap::new()),
+            r#""path" LIKE ('%C:\logs' || chr(92) || '')"#
+        );
     }
 
     #[test]

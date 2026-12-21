@@ -17,8 +17,8 @@ use std::str::FromStr;
 
 use config::{META_ORG_ID, ider, meta::destinations, utils::json};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::NotSet, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    EntityTrait, ModelTrait, QueryFilter, QueryOrder, QuerySelect, Set, TryIntoModel,
+    ActiveModelTrait, ActiveValue::NotSet, ColumnTrait, ConnectionTrait, EntityTrait, ModelTrait,
+    QueryFilter, QueryOrder, QuerySelect, Set, TryIntoModel,
 };
 
 use crate::{
@@ -159,6 +159,22 @@ pub async fn get_on<C: ConnectionTrait>(
         .and_then(|row| decode_models(vec![row]).pop()))
 }
 
+/// [`get_on`] with the row locked until the caller's transaction ends, so a check its write
+/// depends on cannot read a row another save is about to replace.
+pub async fn get_for_update_on<C: ConnectionTrait>(
+    db: &C,
+    org_id: &str,
+    name: &str,
+) -> Result<Option<destinations::Destination>, Error> {
+    let row = Entity::find()
+        .filter(Column::Org.eq(org_id))
+        .filter(Column::Name.eq(name))
+        .lock_exclusive()
+        .one(db)
+        .await?;
+    Ok(row.and_then(|model| decode_models(vec![(model, None)]).pop()))
+}
+
 /// Whether a row exists under this name, decodable by this binary or not.
 pub async fn exists_row(org_id: &str, name: &str) -> Result<bool, Error> {
     exists_row_on(get_orm_client_ro().await, org_id, name).await
@@ -185,6 +201,14 @@ pub async fn list(
     Ok(decode_models(
         list_models(client, Some(org_id), module).await?,
     ))
+}
+
+/// The org's rows on `db`, so a caller's transaction sees its own writes.
+pub async fn list_on<C: ConnectionTrait>(
+    db: &C,
+    org_id: &str,
+) -> Result<Vec<destinations::Destination>, Error> {
+    Ok(decode_models(list_models(db, Some(org_id), None).await?))
 }
 
 pub async fn list_all() -> Result<Vec<destinations::Destination>, Error> {
@@ -279,8 +303,8 @@ async fn get_model_and_template<C: ConnectionTrait>(
         .map(|(dest, temp)| (dest, temp.map(|t| t.name))))
 }
 
-async fn list_models(
-    db: &DatabaseConnection,
+async fn list_models<C: ConnectionTrait>(
+    db: &C,
     org_id: Option<&str>,
     module: Option<&str>,
 ) -> Result<Vec<(Model, Option<String>)>, sea_orm::DbErr> {
@@ -303,7 +327,7 @@ async fn list_models(
 
 #[cfg(test)]
 mod tests {
-    use sea_orm::{ConnectionTrait, Database, Schema, TransactionTrait};
+    use sea_orm::{ConnectionTrait, Database, DatabaseConnection, Schema, TransactionTrait};
     use svix_ksuid::KsuidLike as _;
 
     use super::*;
@@ -457,7 +481,7 @@ mod tests {
         assert!(!exists_row_on(&db, "myorg", "no-such").await.unwrap());
         let good = get_on(&db, "myorg", "my-dest").await.unwrap().unwrap();
         assert_eq!(good.name, "my-dest");
-        let listed = decode_models(list_models(&db, Some("myorg"), None).await.unwrap());
+        let listed = list_on(&db, "myorg").await.unwrap();
         assert_eq!(
             listed.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
             ["my-dest"]

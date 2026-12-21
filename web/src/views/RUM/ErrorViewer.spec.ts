@@ -26,8 +26,8 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mount, VueWrapper } from "@vue/test-utils";
-import { nextTick } from "vue";
+import { flushPromises, mount, VueWrapper } from "@vue/test-utils";
+import { defineComponent, h, KeepAlive, nextTick, ref } from "vue";
 import { createStore } from "vuex";
 import { createRouter, createWebHistory } from "vue-router";
 import i18n from "@/locales";
@@ -646,6 +646,86 @@ describe("ErrorViewer.vue", () => {
       wrapper.vm.errorDetails = mockErrorData;
       expect(wrapper.vm.errorDetails.error_id).toBe("test-error-id-123");
       expect(wrapper.vm.errorDetails.type).toBe("error");
+    });
+  });
+
+  describe("Error lookup by route id", () => {
+    const lookupSql = async (params: Record<string, string> | undefined) => {
+      mockSearchService.search.mockResolvedValue({ data: { hits: [mockErrorData] } });
+      wrapper = mountComponent();
+      vi.spyOn(router, "currentRoute", "get").mockReturnValue({
+        value: { query: { timestamp: "1640995200000000" }, params },
+      });
+      mockSearchService.search.mockClear();
+      await (wrapper.vm as unknown as { getError: () => Promise<unknown> }).getError();
+      return mockSearchService.search.mock.calls[0][0].query.query.sql as string;
+    };
+
+    it("adds the escaped route error id so a shared timestamp opens the linked error", async () => {
+      const sql = await lookupSql({ id: "e'2" });
+      expect(sql).toContain("_timestamp=1640995200000000");
+      expect(sql).toContain("and error_id='e''2'");
+    });
+
+    it("keeps the timestamp-only lookup when the route has no id", async () => {
+      expect(await lookupSql(undefined)).not.toContain("error_id");
+    });
+  });
+
+  describe("A link to another error while the page is open", () => {
+    it("reloads the error when the route id changes on the open page", async () => {
+      mockSearchService.search.mockResolvedValue({ data: { hits: [mockErrorData] } });
+      const current = ref({
+        name: "ErrorViewer",
+        params: { id: "e1" } as Record<string, string>,
+        query: { timestamp: "1640995200000000" } as Record<string, string>,
+      });
+      vi.spyOn(router, "currentRoute", "get").mockReturnValue(current as any);
+      const Host = defineComponent({ setup: () => () => h(KeepAlive, null, [h(ErrorViewer)]) });
+      wrapper = mount(Host, { global: { plugins: [store, router, i18n] } });
+      await flushPromises();
+      mockSearchService.search.mockClear();
+      current.value = { ...current.value, params: { id: "e2" } };
+      await flushPromises();
+      const sqls = mockSearchService.search.mock.calls.map(
+        (call: any[]) => call[0].query.query.sql,
+      );
+      expect(sqls.some((sql: string) => sql.includes("error_id='e2'"))).toBe(true);
+    });
+  });
+
+  describe("Responses that arrive out of order", () => {
+    it("keeps the newer error when the older lookup answers last", async () => {
+      let answerOld: (value: unknown) => void = () => {};
+      mockSearchService.search.mockImplementation((args: any) => {
+        const sql = String(args?.query?.query?.sql ?? "");
+        if (sql.includes("error_id='e1'")) {
+          return new Promise((resolve) => {
+            answerOld = resolve;
+          });
+        }
+        if (sql.includes("error_id='e2'")) {
+          return Promise.resolve({ data: { hits: [{ ...mockErrorData, error_id: "e2" }] } });
+        }
+        return Promise.resolve({ data: { hits: [] } });
+      });
+      const current = ref({
+        name: "ErrorViewer",
+        params: { id: "e1" } as Record<string, string>,
+        query: { timestamp: "1640995200000000" } as Record<string, string>,
+      });
+      vi.spyOn(router, "currentRoute", "get").mockReturnValue(current as any);
+      const Host = defineComponent({ setup: () => () => h(KeepAlive, null, [h(ErrorViewer)]) });
+      wrapper = mount(Host, { global: { plugins: [store, router, i18n] } });
+      await flushPromises();
+      current.value = { ...current.value, params: { id: "e2" } };
+      await flushPromises();
+      answerOld({ data: { hits: [{ ...mockErrorData, error_id: "e1" }] } });
+      await flushPromises();
+      const viewer = wrapper.findComponent(ErrorViewer).vm as unknown as {
+        errorDetails: { error_id?: string };
+      };
+      expect(viewer.errorDetails.error_id).toBe("e2");
     });
   });
 

@@ -309,6 +309,77 @@ describe("CipherKeys", () => {
     });
   });
 
+  describe("Feature not enabled", () => {
+    const rejectWith = (message: string) =>
+      mockCipherKeysService.list.mockRejectedValue({
+        status: 403,
+        response: { status: 403, data: { code: 403, message } },
+      });
+
+    it("shows the not-enabled state and disables the add button", async () => {
+      rejectWith("Cipher keys are not enabled");
+      const wrapper: any = await createWrapperAndWait();
+      await flushPromises();
+
+      expect(wrapper.vm.notEnabled).toBe(true);
+      expect(wrapper.vm.forbidden).toBe(false);
+      expect(wrapper.text()).toContain("Cipher keys are not enabled on this instance");
+      expect(wrapper.text()).not.toContain("You don't have access");
+      const add = wrapper.find('[data-test="cipher-keys-add-btn"]');
+      expect(add.attributes("disabled")).toBeDefined();
+      wrapper.unmount();
+    });
+
+    it("does not open the add dialog from an action=add link when the feature is not enabled", async () => {
+      rejectWith("Cipher keys are not enabled");
+      router.currentRoute.value.query = { action: "add" };
+      const wrapper: any = await createWrapperAndWait();
+      await flushPromises();
+
+      expect(wrapper.vm.notEnabled).toBe(true);
+      expect(wrapper.vm.showAddDialog).toBe(false);
+      expect(wrapper.find('[data-test-stub="add-cipher-key"]').exists()).toBe(false);
+      wrapper.unmount();
+    });
+
+    it("keeps the add dialog closed when the action query changes after the feature is found off", async () => {
+      rejectWith("Cipher keys are not enabled");
+      const wrapper: any = await createWrapperAndWait();
+      await flushPromises();
+
+      router.currentRoute.value.query = { action: "edit" };
+      await router.push({ query: { action: "add" } });
+      await flushPromises();
+
+      expect(wrapper.vm.notEnabled).toBe(true);
+      expect(wrapper.vm.showAddDialog).toBe(false);
+      wrapper.unmount();
+    });
+
+    it("still opens the add dialog from an action=add link when the keys load normally", async () => {
+      router.currentRoute.value.query = { action: "add" };
+      const wrapper: any = await createWrapperAndWait();
+      await flushPromises();
+
+      expect(wrapper.vm.notEnabled).toBe(false);
+      expect(wrapper.vm.showAddDialog).toBe(true);
+      wrapper.unmount();
+    });
+
+    it("keeps the no-access state and an enabled add button for a real permission 403", async () => {
+      rejectWith("Unauthorized Access");
+      const wrapper: any = await createWrapperAndWait();
+      await flushPromises();
+
+      expect(wrapper.vm.notEnabled).toBe(false);
+      expect(wrapper.vm.forbidden).toBe(true);
+      expect(wrapper.text()).not.toContain("Cipher keys are not enabled on this instance");
+      const add = wrapper.find('[data-test="cipher-keys-add-btn"]');
+      expect(add.attributes("disabled")).toBeUndefined();
+      wrapper.unmount();
+    });
+  });
+
   describe("Search functionality", () => {
     it("should filter table data based on search query", async () => {
       const wrapper = await createWrapperAndWait();

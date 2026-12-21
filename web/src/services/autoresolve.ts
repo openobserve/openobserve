@@ -64,7 +64,7 @@ export interface AutoResolveTrigger {
   label: string;
   /** Who or what started it, for a slot already labelled "Started by": "the alert X". */
   by: string;
-  /** The alert that started the run; null for a person-started run. */
+  /** The alert the run works on, or whose incident started it; null otherwise. */
   alert_id: string | null;
 }
 
@@ -106,8 +106,10 @@ export interface AutoResolveRunRow {
 export interface AutoResolveRunQuery {
   /** Only the runs of this saved AutoResolve. */
   autoresolve_id?: string;
-  /** Only the runs this alert started. */
+  /** Every run on this alert, whoever started it. */
   alert_id?: string;
+  /** Every run on this incident, whoever started it. */
+  incident_id?: string;
   /** Any of these states; sent as one comma list. */
   state?: AutoResolveRunState[];
   requester?: string;
@@ -312,9 +314,9 @@ export interface AutoResolveCorrection {
   created_at_us: number;
   /** When the run the correction came from started. */
   run_started_at_us: number | null;
-  /** The alert that started that run; null when a person started it. */
+  /** The alert of that run; null when it was on no alert. */
   alert_id: string | null;
-  /** Null when a person started the run, when the alert was deleted, and when it is hidden. */
+  /** Null when the run was on no alert, when the alert was deleted, and when it is hidden. */
   alert_name: string | null;
   /** The viewer may not read the alert, so it has no name here. */
   alert_hidden: boolean;
@@ -338,8 +340,12 @@ export interface AutoResolveOutcome {
   explanation: string | null;
   /** The run's own error, kept apart from the model's explanation. */
   error?: string | null;
-  /** `error` names MCPs that did not answer when the investigation started. */
+  /** An MCP of the run did not answer: `mcp_unreachable_note` names it, else `error` does. */
   mcp_unreachable?: boolean;
+  /** From the run's own calls: the MCPs whose every call failed, or all when it called none. */
+  mcp_unreachable_note?: string | null;
+  /** The investigation ran into its time limit and was stopped. */
+  investigation_timed_out?: boolean;
 }
 
 /** Who may approve: an IAM role, a group holding such a role, or org admins. */
@@ -447,7 +453,13 @@ export interface AutoResolveStartInput {
   connection_ids: string[];
   /** Makes it the incident's run; refused with 409 while the incident has a live run. */
   incident_id?: string;
+  /** Makes it a run on this alert; never sent with `incident_id`. */
+  alert_id?: string;
 }
+
+/** What a run of a saved AutoResolve is on: one alert or one incident, never both. */
+export type AutoResolveRunOn =
+  { alert_id: string; incident_id?: never } | { incident_id: string; alert_id?: never };
 
 /** The run `GET /incidents/{id}` shows: the incident's live run, else its latest. */
 export interface AutoResolveIncidentRun {
@@ -488,7 +500,8 @@ export interface AutoResolveResponseRun {
   live: boolean;
   name: string | null;
   goal: string;
-  trigger: Pick<AutoResolveTrigger, "kind" | "label">;
+  trigger: Pick<AutoResolveTrigger, "kind" | "label"> &
+    Partial<Pick<AutoResolveTrigger, "alert_id">>;
   created_at_us: number;
   ended_at_us: number | null;
   approval_deadline_us: number | null;
@@ -554,6 +567,8 @@ export interface AutoResolveIncident {
   related: AutoResolveIncidentRelated[];
   /** The RCA's probable cause, once the RCA finished. */
   suggested_goal: string | null;
+  /** A run started here gets a finished analysis to start from. */
+  prior_analysis: boolean;
   /** The case whose response this incident shows, when the case's escalation opened it. */
   home_incident_id: string | null;
   /** The response's runs, newest first, at most 20. */
@@ -870,13 +885,9 @@ const autoresolve = {
     http().delete<AutoResolveSaved>(savedTriggerPath(org, id, triggerId), rendersForbidden),
 
   /** 409 while a run no alert started is live for it; an alert's live run does not refuse it.
-   *  With `incidentId` the run becomes the incident's run; 409 while that incident has a live one. */
-  runSaved: (org: string, id: string, incidentId?: string) =>
-    http().post<{ run_id: string }>(
-      `${savedPath(org, id)}/run`,
-      incidentId ? { incident_id: incidentId } : undefined,
-      rendersForbidden,
-    ),
+   *  With `on` the run is on that alert or incident; 409 while that incident has a live one. */
+  runSaved: (org: string, id: string, on?: AutoResolveRunOn) =>
+    http().post<{ run_id: string }>(`${savedPath(org, id)}/run`, on, rendersForbidden),
 
   // The incident page hides the section on a 403, so the access toast stays quiet.
   getIncident: (org: string, incidentId: string) =>

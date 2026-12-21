@@ -14,10 +14,9 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// Shared edge factory for the flow canvases (Pipelines + Workflows). Produces a
-// VueFlow edge with the arrowhead marker, curved custom edge type, and the
-// standard stroke/animation. `sourceHandle` is optional (workflows may route
-// from a specific handle; pipelines don't).
+// Edge factory for the pipeline canvas. Produces a VueFlow edge with the
+// arrowhead marker, curved custom edge type, and the standard stroke/animation.
+// `sourceHandle` is optional: a saved pipeline edge may name the handle it leaves from.
 import { MarkerType } from "@vue-flow/core";
 
 // Resting edge colour — the shared grey token. var() resolves for both the edge

@@ -27,6 +27,8 @@ export interface RemoteTaskAuthView {
   type: RemoteTaskAuthType;
   usesSecret: boolean;
   headerName?: string;
+  /** Only for the `authorization` type: its `{{secrets.NAME}}` text, never a resolved value. */
+  value?: string;
 }
 
 export interface RemoteTaskSigningView {
@@ -158,7 +160,8 @@ export type CreateRemoteTaskAuthPayload =
       type: "api_key_header";
       headerName: string;
       secret: RemoteTaskSecretMaterial;
-    };
+    }
+  | { type: "authorization"; value: string };
 
 export interface CreateRemoteTaskHeaderPayload {
   key: string;
