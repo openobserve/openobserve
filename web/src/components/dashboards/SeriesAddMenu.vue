@@ -15,7 +15,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <ODropdown v-model:open="open" align="start" content-class="min-w-(--reka-popper-anchor-width)!">
+  <ODropdown
+    v-model:open="open"
+    align="start"
+    content-class="min-w-(--reka-popper-anchor-width)!"
+    @close-auto-focus="onCloseAutoFocus"
+  >
     <template #trigger>
       <!-- Native button: no OButton variant matches the column dialog's dashed Add field trigger. -->
       <button
@@ -40,7 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :data-test="`${dataTest}-search`"
         />
       </div>
-      <ODropdownItem icon-left="code" :data-test="`${dataTest}-regex`" @select="emit('add-regex')">
+      <ODropdownItem icon-left="code" :data-test="`${dataTest}-regex`" @select="addRegex">
         {{ t("dashboard.seriesFormattingMatchByRegex") }}
       </ODropdownItem>
       <ODropdownSeparator />
@@ -87,12 +92,15 @@ const props = withDefaults(
     usedNames?: string[];
     variant?: "dashed" | "primary";
     dataTest?: string;
+    /** Whether the panel's query has run, so an empty name list means it returned none. */
+    queryRan?: boolean;
   }>(),
   {
     names: () => [],
     usedNames: () => [],
     variant: "dashed",
     dataTest: "dashboard-series-format-add",
+    queryRan: false,
   },
 );
 
@@ -101,6 +109,7 @@ const emit = defineEmits<{ "add-name": [name: string]; "add-regex": [] }>();
 const { t } = useI18nTyped();
 const open = ref(false);
 const search = ref("");
+let keepFocusAway = false;
 const searchRef = ref<{ $el?: HTMLElement } | null>(null);
 
 const availableNames = computed(() => {
@@ -116,10 +125,25 @@ const visibleNames = computed(() => {
 });
 
 const emptyText = computed(() => {
-  if (!props.names.length) return t("dashboard.seriesFormattingNoSeries");
+  if (!props.names.length) {
+    return props.queryRan
+      ? t("dashboard.seriesFormattingQueryNoSeries")
+      : t("dashboard.seriesFormattingNoSeries");
+  }
   if (!availableNames.value.length) return t("dashboard.seriesFormattingAllAdded");
   return t("dashboard.seriesFormattingNoMatchingSeries");
 });
+
+// The new regex rule takes focus for its pattern, so closing the menu must not hand it back to the trigger.
+const addRegex = () => {
+  keepFocusAway = true;
+  emit("add-regex");
+};
+
+const onCloseAutoFocus = (event: Event) => {
+  if (keepFocusAway) event.preventDefault();
+  keepFocusAway = false;
+};
 
 watch(open, async (isOpen) => {
   if (!isOpen) {
