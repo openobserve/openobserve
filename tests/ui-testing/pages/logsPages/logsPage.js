@@ -13972,12 +13972,29 @@ export class LogsPage {
             .toBe(0);
     }
 
-    /** Last completed trackSearchRequests() entry with its body; the browser keeps no body for a search aborted mid-stream. */
-    async lastCompletedTrackedSearch(entries) {
-        const completed = entries.filter((r) => r.done && !r.failed);
-        expect(completed.length, 'a tracked search must complete without being aborted').toBeGreaterThan(0);
-        const entry = completed.at(-1);
-        return { entry, body: await (await entry.req.response()).text() };
+    /** Rows the visible Visualize chart holds and whether it is still loading, read from its PanelSchemaRenderer; null before it mounts. */
+    async getVisualizeChartState() {
+        return await this.page.evaluate(() => {
+            const visited = new Set();
+            const stack = [document.querySelector('#app')?._vnode];
+            let found = null;
+            while (stack.length && !found) {
+                const node = stack.pop();
+                if (!node || typeof node !== 'object' || visited.has(node)) continue;
+                visited.add(node);
+                const inst = node.component;
+                // The logs histogram keeps its own hidden PanelSchemaRenderer mounted while Visualize is open.
+                if (inst?.type?.name === 'PanelSchemaRenderer' && inst.subTree?.el?.getClientRects?.().length) {
+                    found = inst.setupState;
+                    continue;
+                }
+                if (inst) stack.push(inst.subTree);
+                if (node.suspense) stack.push(node.suspense.activeBranch);
+                if (Array.isArray(node.children)) stack.push(...node.children);
+            }
+            if (!found) return null;
+            return { loading: !!found.loading, rows: JSON.parse(JSON.stringify(found.data?.[0] ?? [])) };
+        });
     }
 
     /** Polls until the grid shows exactly `count` rows and every one contains `text`. */

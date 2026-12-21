@@ -66,14 +66,14 @@ function trackSearches(page) {
   };
 }
 
-async function ingestRows(request, org, stream, rows) {
+async function ingestRows(request, org, stream, rows, { resendDropped = false } = {}) {
   const headers = { ...getAuthHeaders(), 'Content-Type': 'application/json' };
   const retryDeadline = Date.now() + INGEST_RETRY_BUDGET_MS;
   for (let i = 0; i < rows.length; i += 2000) {
     const response = await ingestWithRetry(() => request.post(`${ingestBase(apiBase())}/api/${org}/${stream}/_json`, {
       headers,
       data: rows.slice(i, i + 2000),
-    }), { label: `ingest ${stream}`, deadline: retryDeadline });
+    }), { label: `ingest ${stream}`, deadline: retryDeadline, resendDropped });
     if (!response.ok()) throw new Error(`ingest failed: ${response.status()} ${await response.text()}`);
   }
 }

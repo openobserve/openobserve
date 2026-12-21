@@ -26,6 +26,17 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
   test.describe.configure({ mode: "serial" });
   const rows = serviceCountRows(COUNTS);
   let pm;
+  // Chrome may flag an answered chart stream as aborted and drop its body, so the rows the chart holds are read instead.
+  const chartState = async (...keys) => {
+    const state = await pm.logsPage.getVisualizeChartState();
+    const held = state?.rows ?? [];
+    const all = {
+      loading: state?.loading ?? true,
+      bars: held.length,
+      total: chartTotal(held),
+    };
+    return Object.fromEntries(keys.map((k) => [k, all[k]]));
+  };
 
   test.beforeAll(async ({ request }) => {
     await ingestRows(request, ORG, STREAM, rows);
@@ -74,9 +85,12 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
           .filter((sql) => !/HAVING\b.*>\s*120/i.test(sql)),
         "no chart query may drop the HAVING clause",
       ).toEqual([]);
-      const { body } = await pm.logsPage.lastCompletedTrackedSearch(charts);
-      const bars = pm.logsPage.parseStreamedHits(body);
-      expect(bars.length, "the chart holds one bar per kept service").toBe(3);
+      await expect
+        .poll(() => chartState("loading", "bars"), {
+          timeout: 30000,
+          message: "the chart holds one bar per kept service",
+        })
+        .toEqual({ loading: false, bars: 3 });
     },
   );
 
@@ -110,13 +124,13 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
         charts.map((r) => r.sql).filter((sql) => !/\bLIMIT\s+2\b/i.test(sql)),
         "no chart query may drop the LIMIT clause",
       ).toEqual([]);
-      const { body } = await pm.logsPage.lastCompletedTrackedSearch(charts);
-      const bars = pm.logsPage.parseStreamedHits(body);
-      expect(bars.length, "the chart holds one bar per kept service").toBe(2);
-      expect(
-        chartTotal(bars),
-        "the bars are the two largest services (api 200 + web 150)",
-      ).toBe(COUNTS.api + COUNTS.web);
+      await expect
+        .poll(() => chartState("loading", "bars", "total"), {
+          timeout: 30000,
+          message:
+            "the chart holds 2 bars, the two largest services (api 200 + web 150)",
+        })
+        .toEqual({ loading: false, bars: 2, total: COUNTS.api + COUNTS.web });
     },
   );
 
@@ -148,12 +162,13 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
           .filter((sql) => !/count\s*\(\s*distinct\b/i.test(sql)),
         "no chart query may drop DISTINCT from the count",
       ).toEqual([]);
-      const { body } = await pm.logsPage.lastCompletedTrackedSearch(charts);
-      const bars = pm.logsPage.parseStreamedHits(body);
-      expect(
-        chartTotal(bars),
-        "the chart value is the 4 distinct services, not the row count",
-      ).toBe(Object.keys(COUNTS).length);
+      await expect
+        .poll(() => chartState("loading", "total"), {
+          timeout: 30000,
+          message:
+            "the chart value is the 4 distinct services, not the row count",
+        })
+        .toEqual({ loading: false, total: Object.keys(COUNTS).length });
     },
   );
 
@@ -191,7 +206,7 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
       await pm.logsPage.clickVisualizeRefresh();
       const reruns = () => sent.slice(beforeRun).filter(isChartSearch);
       await expect
-        .poll(() => reruns().filter((r) => r.done && !r.failed).length, {
+        .poll(() => reruns().length, {
           timeout: 30000,
           message: "Run must re-chart",
         })
@@ -199,8 +214,7 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
       await pm.logsPage.expectTrackedSearchesSettled(sent);
       await pm.logsPage.expectVisualizeRunPending(false);
 
-      const { entry: chart, body } =
-        await pm.logsPage.lastCompletedTrackedSearch(reruns());
+      const chart = reruns().at(-1);
       const windowUs = chart.endTime - chart.startTime;
       expect(
         Math.abs(windowUs - 15 * MINUTE_US),
@@ -213,10 +227,12 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
         inWindow,
         "Precondition: the new window holds fewer rows than the old one",
       ).toBeLessThan(rows.length);
-      const bars = pm.logsPage.parseStreamedHits(body);
-      expect(chartTotal(bars), "the chart totals are the new window's").toBe(
-        inWindow,
-      );
+      await expect
+        .poll(() => chartState("loading", "total"), {
+          timeout: 30000,
+          message: "the chart totals are the new window's",
+        })
+        .toEqual({ loading: false, total: inWindow });
     },
   );
 });

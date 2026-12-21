@@ -87,8 +87,8 @@ export async function ingestSpansAndWait(request, stream, spansByService) {
 }
 
 /** Posts JSON rows to the logs stream `stream` and waits until all of them are searchable over the last 6 hours. */
-export async function ingestLogsAndWait(request, stream, rows) {
-  await ingestRows(request, orgId(), stream, rows);
+export async function ingestLogsAndWait(request, stream, rows, { resendDropped = false } = {}) {
+  await ingestRows(request, orgId(), stream, rows, { resendDropped });
   const endUs = Date.now() * 1000 + 60e6;
   await waitForSearch(request, `SELECT count(*) AS n FROM "${stream}"`, {
     type: "logs",
