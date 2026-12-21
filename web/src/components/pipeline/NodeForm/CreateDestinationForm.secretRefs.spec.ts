@@ -41,7 +41,6 @@ type Vm = {
     state: { values: Record<string, unknown> };
     setFieldValue: (name: string, value: unknown) => void;
   };
-  step: number;
   createDestination: () => Promise<void> | undefined;
 };
 
@@ -51,11 +50,15 @@ let mounted: VueWrapper[] = [];
 async function render(type: string, destination?: Record<string, unknown>) {
   const store = createStore({ state: { selectedOrganization: { identifier: "test-org" } } });
   const wrapper = mount(CreateDestinationForm, {
-    props: { forcedType: type, destination },
+    props: { destination },
     global: { plugins: [store, i18n, withQueryClient(createTestQueryClient())] },
     attachTo: document.body,
   });
   mounted.push(wrapper);
+  if (!destination) {
+    await wrapper.get(`[data-test="destination-type-card-${type}"]`).trigger("click");
+    await wrapper.get('[data-test="step1-continue-btn"]').trigger("click");
+  }
   await flushPromises();
   return { wrapper, vm: wrapper.vm as unknown as Vm };
 }
