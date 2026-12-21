@@ -324,7 +324,9 @@ mod tests {
     use datafusion::common::TableReference;
 
     use super::*;
-    use crate::datafusion::physical_plan::streaming_aggs_exec::state::WindowFile;
+    use crate::{
+        datafusion::physical_plan::streaming_aggs_exec::state::WindowFile, partition::PartitionPlan,
+    };
 
     #[test]
     fn a_cheap_aggregation_skips_the_cache_only_within_two_days() {
@@ -357,11 +359,13 @@ mod tests {
 
         let answering = |folded| {
             let slices = vec![([0, 1], SliceSource::Run(WindowFile::QueryLocal)); 120];
-            let run = StreamingAggsRun::new(state(), slices, folded);
-            (0..120)
-                .filter(|&idx| run.answers(idx))
-                .map(|idx| idx + 1)
-                .collect::<Vec<_>>()
+            let plan = PartitionPlan::Aggregate(StreamingAggsRun::new(state(), slices, folded));
+            let partitions = plan.partitions();
+            assert_eq!(
+                partitions.iter().map(|steps| steps.len()).sum::<usize>(),
+                120
+            );
+            partitions.iter().map(|steps| steps.end).collect::<Vec<_>>()
         };
         assert_eq!(answering(false), [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 120]);
         assert_eq!(answering(true), [120]);

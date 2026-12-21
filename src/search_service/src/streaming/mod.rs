@@ -24,7 +24,7 @@ mod progress;
 mod resolve;
 pub mod sorting;
 
-use std::time::Instant;
+use std::{ops::Range, time::Instant};
 
 use config::{
     cluster::LOCAL_NODE,
@@ -54,7 +54,7 @@ use crate::{
     datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsSlice,
     input::{SearchInput, SearchMode, Usage},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    partition::{self, PartitionPlan, PartitionSource},
+    partition::{self, PartitionPlan, StepSource},
     vrl::SearchVrl,
 };
 
@@ -110,35 +110,29 @@ impl<'a> PartitionedSearch<'a> {
     async fn run_partitions(&mut self) -> Result<(), infra::errors::Error> {
         let trace_id = &self.input.trace_id;
         self.plan = partition::plan_partitions(self.input).await?;
-        let count = self.plan.len();
+        let ranges = self.plan.ranges();
+        let count = ranges.len();
+        let partitions = self.plan.partitions();
         log::info!(
-            "[SEARCH_STREAM trace_id {trace_id}] Found {count} partitions: {:?}, streaming aggs: {}",
-            self.plan.ranges(),
+            "[SEARCH_STREAM trace_id {trace_id}] Found {count} steps in {} partitions: {ranges:?}, streaming aggs: {}",
+            partitions.len(),
             self.plan.streaming_aggs().is_some(),
         );
 
-        // Results of partitions that sent nothing; their cost goes out with the next sent one.
-        let mut unsent: Option<Response> = None;
-        for idx in 0..count {
-            let part = self.plan.partition(idx);
-            let (part_trace_id, part_req) = self.partition_request(idx, count, part.range);
-            let (res, cache_hit_at) = self
-                .fetch_partition(part.source, &part_trace_id, &part_req)
-                .await?;
+        for steps in partitions {
+            let idx = steps.end - 1;
+            let Some((res, cache_hit_at)) = self.fetch_partition(steps, &ranges).await? else {
+                break;
+            };
 
-            merge_chunk(&mut unsent, res, true);
-            if part.answers {
-                let res = unsent.take().unwrap_or_default();
-                let last = idx + 1 == count;
-                let req = (part_trace_id.as_str(), &part_req);
-                if !self.answer(res, req, cache_hit_at, last).await? {
-                    break;
-                }
-            }
-
-            let [start_time, end_time] = part.range;
-            let percent = self.progress.advance(start_time, end_time);
-            if !self.emit.progress(percent).await || self.page_is_full() {
+            let (part_trace_id, part_req) = self.partition_request(idx, count, ranges[idx]);
+            let req = (part_trace_id.as_str(), &part_req);
+            if !self
+                .answer(res, req, cache_hit_at, idx + 1 == count)
+                .await?
+                || !self.advance(ranges[idx]).await
+                || self.page_is_full()
+            {
                 break;
             }
         }
@@ -146,7 +140,39 @@ impl<'a> PartitionedSearch<'a> {
         Ok(())
     }
 
-    /// The trace id and request of partition `idx` of `count` over `range`.
+    /// Searches a partition's steps in order and merges them into the chunk it sends; `None`
+    /// once the client has left. A cell read from the row cache also returns when its read
+    /// started, for its usage row.
+    async fn fetch_partition(
+        &mut self,
+        steps: Range<usize>,
+        ranges: &[[i64; 2]],
+    ) -> Result<Option<(Response, Option<i64>)>, infra::errors::Error> {
+        let streaming_aggs = self.plan.streaming_aggs().is_some();
+        let mut merged = None;
+        let mut cache_hit_at = None;
+        for idx in steps.clone() {
+            let (trace_id, req) = self.partition_request(idx, ranges.len(), ranges[idx]);
+            let source = self.plan.step_source(idx);
+            let (res, hit_at) = self.fetch_step(source, &trace_id, &req).await?;
+            cache_hit_at = hit_at;
+            merge_chunk(&mut merged, res, streaming_aggs);
+
+            // The sent step's progress follows its chunk.
+            if idx + 1 < steps.end && !self.advance(ranges[idx]).await {
+                return Ok(None);
+            }
+        }
+        Ok(merged.map(|res| (res, cache_hit_at)))
+    }
+
+    /// Counts `range` as searched and sends the progress; false once the client has left.
+    async fn advance(&mut self, [start_time, end_time]: [i64; 2]) -> bool {
+        let percent = self.progress.advance(start_time, end_time);
+        self.emit.progress(percent).await
+    }
+
+    /// The trace id and request of step `idx` of `count` over `range`.
     fn partition_request(&self, idx: usize, count: usize, range: [i64; 2]) -> (String, Request) {
         let trace_id = &self.input.trace_id;
         let part_trace_id = if count == 1 {
@@ -164,19 +190,19 @@ impl<'a> PartitionedSearch<'a> {
         (part_trace_id, req)
     }
 
-    /// Searches a partition, or reads its cached cells and else caches it when it is whole
-    /// cells; a cell read from the cache also returns when its read started, for its usage row.
-    async fn fetch_partition(
+    /// Searches a step, or reads its cached cells and else caches it when it is whole cells; a
+    /// cell read from the cache also returns when its read started, for its usage row.
+    async fn fetch_step(
         &self,
-        source: PartitionSource,
+        source: StepSource,
         trace_id: &str,
         req: &Request,
     ) -> Result<(Response, Option<i64>), infra::errors::Error> {
         let key = match source {
-            PartitionSource::Search(slice) => {
+            StepSource::Search(slice) => {
                 return Ok((self.search(trace_id, req, slice).await?, None));
             }
-            PartitionSource::CachedRows(key, cells) => {
+            StepSource::CachedRows(key, cells) => {
                 let started_at = now_micros();
                 let start = Instant::now();
                 if let Some(mut res) = key.read_cells(&cells, req.query.size).await {
@@ -186,7 +212,7 @@ impl<'a> PartitionedSearch<'a> {
                 }
                 key
             }
-            PartitionSource::RowsCell(key) => key,
+            StepSource::RowsCell(key) => key,
         };
 
         // Cached cells that miss are searched again as one cell that supersedes them.

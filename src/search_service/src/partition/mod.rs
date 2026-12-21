@@ -20,6 +20,8 @@ pub mod sql_context;
 pub mod stream_files;
 pub mod ts_order;
 
+use std::ops::Range;
+
 use config::{get_config, meta::cluster::RoleGroup};
 use infra::errors::Error;
 
@@ -51,14 +53,7 @@ pub(crate) enum PartitionPlan {
 }
 
 impl PartitionPlan {
-    pub(crate) fn len(&self) -> usize {
-        match self {
-            Self::Whole(_) => 1,
-            Self::ByTime { parts, .. } => parts.len(),
-            Self::Aggregate(run) => run.slices.len(),
-        }
-    }
-
+    /// The range of each step, in read order; a step is one search.
     pub(crate) fn ranges(&self) -> Vec<[i64; 2]> {
         match self {
             Self::Whole(range) => vec![*range],
@@ -67,30 +62,37 @@ impl PartitionPlan {
         }
     }
 
-    /// Partition `idx`. Call it in read order: a streaming aggs slice registers its cached
-    /// windows, which it and every later slice read.
-    pub(crate) fn partition(&self, idx: usize) -> Partition {
+    /// The steps of each partition, in read order; a partition's steps are merged into the one
+    /// chunk it sends.
+    pub(crate) fn partitions(&self) -> Vec<Range<usize>> {
+        let count = self.ranges().len();
+        let ends = (0..count).filter(|&idx| match self {
+            Self::Aggregate(run) => run.answers(idx),
+            Self::Whole(_) | Self::ByTime { .. } => true,
+        });
+
+        let mut start = 0;
+        ends.map(|idx| {
+            let steps = start..idx + 1;
+            start = idx + 1;
+            steps
+        })
+        .collect()
+    }
+
+    /// Where step `idx`'s result comes from. Call it in read order: a streaming aggs slice
+    /// registers its cached windows, which it and every later slice read.
+    pub(crate) fn step_source(&self, idx: usize) -> StepSource {
         match self {
-            Self::Whole(range) => Partition::searched(*range, None, true),
-            Self::ByTime { parts, rows_cache } => {
-                let part = &parts[idx];
-                let source = match (rows_cache, &part.source) {
-                    (Some(key), RowsSource::Cached(cells)) => {
-                        PartitionSource::CachedRows(key.clone(), cells.clone())
-                    }
-                    (Some(key), RowsSource::Cell) => PartitionSource::RowsCell(key.clone()),
-                    _ => PartitionSource::Search(None),
-                };
-                Partition {
-                    range: part.range,
-                    source,
-                    answers: true,
+            Self::Whole(_) => StepSource::Search(None),
+            Self::ByTime { parts, rows_cache } => match (rows_cache, &parts[idx].source) {
+                (Some(key), RowsSource::Cached(cells)) => {
+                    StepSource::CachedRows(key.clone(), cells.clone())
                 }
-            }
-            Self::Aggregate(run) => {
-                let (range, _) = run.slices[idx];
-                Partition::searched(range, Some(run.slice(idx)), run.answers(idx))
-            }
+                (Some(key), RowsSource::Cell) => StepSource::RowsCell(key.clone()),
+                _ => StepSource::Search(None),
+            },
+            Self::Aggregate(run) => StepSource::Search(Some(run.slice(idx))),
         }
     }
 
@@ -103,26 +105,8 @@ impl PartitionPlan {
     }
 }
 
-/// One partition of a plan.
-pub(crate) struct Partition {
-    pub(crate) range: [i64; 2],
-    pub(crate) source: PartitionSource,
-    /// Whether its result is sent; an unsent result's cost goes out with the next sent one.
-    pub(crate) answers: bool,
-}
-
-impl Partition {
-    fn searched(range: [i64; 2], slice: Option<StreamingAggsSlice>, answers: bool) -> Self {
-        Self {
-            range,
-            source: PartitionSource::Search(slice),
-            answers,
-        }
-    }
-}
-
-/// Where a partition's result comes from.
-pub(crate) enum PartitionSource {
+/// Where a step's result comes from.
+pub(crate) enum StepSource {
     /// A search; a streaming aggs slice also carries its window state.
     Search(Option<StreamingAggsSlice>),
     /// Cells the row cache holds, oldest first; a miss searches them again as one cell.
