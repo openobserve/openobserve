@@ -147,6 +147,7 @@ impl From<AlertError> for Response {
             | AlertError::StreamNotFound { .. } => MetaHttpResponse::not_found(value),
             AlertError::DecodeVrl(err) => MetaHttpResponse::bad_request(err),
             AlertError::ParseCron(err) => MetaHttpResponse::bad_request(err),
+            AlertError::InvalidCronFieldCount => MetaHttpResponse::bad_request(value),
             AlertError::SendNotificationError { .. } | AlertError::ResolveStreamNameError(_) => {
                 MetaHttpResponse::internal_error(value)
             }

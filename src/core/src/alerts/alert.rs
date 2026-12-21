@@ -220,6 +220,11 @@ pub enum AlertError {
     #[error(transparent)]
     ParseCron(#[from] cron::error::Error),
 
+    #[error(
+        "Cron expression needs 6 fields: second, minute, hour, day of month, month, day of week (or 7 with a year)"
+    )]
+    InvalidCronFieldCount,
+
     #[error("Realtime alert should use Custom query type")]
     RealtimeMissingCustomQuery,
 
@@ -1013,6 +1018,10 @@ async fn prepare_alert(
     }
 
     if alert.trigger_condition.frequency_type == FrequencyType::Cron {
+        // Validate the field count first, before the rewrite hides a malformed expression.
+        if !is_server_cron_expression(&alert.trigger_condition.cron) {
+            return Err(AlertError::InvalidCronFieldCount);
+        }
         let now = Utc::now().second();
         alert.trigger_condition.cron = update_cron_expression(&alert.trigger_condition.cron, now);
         // Check the cron expression
@@ -1421,6 +1430,27 @@ fn check_schedule(stored: Option<&Alert>, alert: &Alert) -> Result<(), AlertErro
         return Err(AlertError::ToleranceOutOfRange);
     }
     Ok(())
+}
+
+fn is_server_cron_expression(cron_exp: &str) -> bool {
+    const SHORTHANDS: [&str; 5] = ["@yearly", "@monthly", "@weekly", "@daily", "@hourly"];
+    let cron_exp = cron_exp.trim();
+    SHORTHANDS.contains(&cron_exp) || matches!(cron_field_count(cron_exp), 6 | 7)
+}
+
+fn cron_field_count(cron_exp: &str) -> usize {
+    const SEPARATORS: [char; 3] = [',', '-', '/'];
+    let mut count = 0;
+    let mut previous_ends_with_separator = false;
+    for token in cron_exp.split_whitespace() {
+        let starts_with_separator = token.starts_with(SEPARATORS);
+        // Whitespace around list, range, and step separators is not a field boundary.
+        if !previous_ends_with_separator && !starts_with_separator {
+            count += 1;
+        }
+        previous_ends_with_separator = token.ends_with(SEPARATORS);
+    }
+    count
 }
 
 fn same_schedule(a: &Alert, b: &Alert) -> bool {
@@ -10184,6 +10214,46 @@ mod tests {
         edited.trigger_condition.frequency -= 1;
         let err = check_schedule(Some(&stored), &edited).unwrap_err();
         assert!(matches!(err, AlertError::TzOffsetOutOfRange), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn prepare_alert_rejects_a_cron_with_the_wrong_number_of_fields() {
+        for cron in [
+            "*/5 * * * *",
+            "0 */5 * * *",
+            "0 0 0 * * * * *",
+            "0 0, 15 * * *",
+        ] {
+            let err = prepare_schedule(|a| {
+                a.trigger_condition.frequency_type = FrequencyType::Cron;
+                a.trigger_condition.cron = cron.to_string();
+            })
+            .await;
+            assert!(
+                matches!(err, AlertError::InvalidCronFieldCount),
+                "{cron}: {err:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn prepare_alert_accepts_valid_cron_expressions() {
+        for cron in [
+            "0 0 * * * *",
+            "0 0 0 * * * *",
+            "0 0, 15, 30 * * * *",
+            "0 0 , 15 * * * *",
+            "0 0 - 15 * * * *",
+            "0 */ 5 * * * *",
+            "@hourly",
+        ] {
+            let err = prepare_schedule(|a| {
+                a.trigger_condition.frequency_type = FrequencyType::Cron;
+                a.trigger_condition.cron = cron.to_string();
+            })
+            .await;
+            assert!(reached_the_schema_lookup(&err), "{cron}: {err:?}");
+        }
     }
 
     #[tokio::test]
