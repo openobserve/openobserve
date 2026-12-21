@@ -344,6 +344,46 @@ describe("JsonPreview Component", () => {
   });
 
   describe("Tab Functionality", () => {
+    describe("Original tab spinner", () => {
+      const spinner = () => wrapper.find("o-spinner-stub");
+
+      it("renders the spinner only while loading", async () => {
+        wrapper.vm.activeTab = "unflattened";
+        await flushPromises();
+        wrapper.vm.loading = false;
+        await nextTick();
+        expect(spinner().exists()).toBe(false);
+
+        wrapper.vm.loading = true;
+        await nextTick();
+        expect(spinner().exists()).toBe(true);
+      });
+
+      it("removes the spinner once getOriginalData resolves", async () => {
+        const mockSearch = await import("@/services/search");
+        let resolveSearch: (v: any) => void = () => {};
+        vi.mocked(mockSearch.default.search).mockReturnValue(
+          new Promise((resolve) => {
+            resolveSearch = resolve;
+          }) as any,
+        );
+        await wrapper.setProps({
+          value: { ...mockValue, _o2_id: "spinner-test-id" },
+        });
+        wrapper.vm.activeTab = "unflattened";
+
+        const pending = wrapper.vm.getOriginalData();
+        await nextTick();
+        expect(spinner().exists()).toBe(true);
+
+        resolveSearch({ data: { hits: [{ _original: '{"a": 1}' }] } });
+        await pending;
+        await nextTick();
+        expect(spinner().exists()).toBe(false);
+        expect(wrapper.vm.unflattendData).toContain('"a": 1');
+      });
+    });
+
     it("should handle tab change to unflattened", async () => {
       const mockSearch = await import("@/services/search");
       vi.mocked(mockSearch.default.search).mockResolvedValue({
