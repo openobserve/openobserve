@@ -18461,6 +18461,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "Versleutelingssleutels voor gevoelige velden",
+      "notEnabledTitle": "Cipher keys zijn niet ingeschakeld op deze instantie",
+      "notEnabledDescription": "Vraag een beheerder om cipher keys in te schakelen voor deze instantie.",
       "delete": "Verwijderen",
       "deleteCipherKeyTitle": "Cipher key verwijderen",
       "deleteCipherKeyMessage": "Weet je zeker dat je de versleutelingssleutel {name} wilt verwijderen?",

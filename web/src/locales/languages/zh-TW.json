@@ -18456,6 +18456,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "敏感欄位的加密金鑰",
+      "notEnabledTitle": "此執行個體未啟用加密金鑰",
+      "notEnabledDescription": "請聯絡管理員為此執行個體啟用加密金鑰。",
       "delete": "刪除",
       "deleteCipherKeyTitle": "刪除加密金鑰",
       "deleteCipherKeyMessage": "您確定要刪除加密金鑰 {name} 嗎？",

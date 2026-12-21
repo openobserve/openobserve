@@ -18461,6 +18461,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "用于加密和解密敏感字段值的密钥",
+      "notEnabledTitle": "此实例未启用加密密钥",
+      "notEnabledDescription": "请联系管理员为此实例启用加密密钥。",
       "delete": "删除",
       "deleteCipherKeyTitle": "删除加密密钥",
       "deleteCipherKeyMessage": "您确定要删除加密密钥 {name} 吗？",

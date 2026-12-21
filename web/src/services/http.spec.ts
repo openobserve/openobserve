@@ -375,6 +375,20 @@ describe("403 handling", () => {
     await expect(onRejected(refused)).rejects.toBe(refused);
     expect(recordForbidden).not.toHaveBeenCalled();
   });
+
+  it("does not record the 403 of a feature that is switched off", async () => {
+    (config as any).isEnterprise = "true";
+    const off = {
+      ...forbidden({}),
+      response: {
+        status: 403,
+        data: { code: 403, message: "Cipher keys are not enabled" },
+      },
+    };
+
+    await expect(onRejected(off)).rejects.toBe(off);
+    expect(recordForbidden).not.toHaveBeenCalled();
+  });
 });
 
 describe("401 handling", () => {

@@ -16,6 +16,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  cipherKeysNotEnabled,
   effectiveLimitGb,
   featureLockedPath,
   featureState,
@@ -144,6 +145,23 @@ describe("licenseDeniedFeatures", () => {
       }),
     ).toBeNull();
     expect(licenseDeniedFeatures(undefined)).toBeNull();
+  });
+});
+
+describe("cipherKeysNotEnabled", () => {
+  it("is true only for the 403 that says the feature is off", () => {
+    expect(
+      cipherKeysNotEnabled(forbidden({ code: 403, message: "Cipher keys are not enabled" })),
+    ).toBe(true);
+    expect(cipherKeysNotEnabled(forbidden({ code: 403, message: "Unauthorized Access" }))).toBe(
+      false,
+    );
+    expect(
+      cipherKeysNotEnabled({
+        response: { status: 500, data: { message: "Cipher keys are not enabled" } },
+      }),
+    ).toBe(false);
+    expect(cipherKeysNotEnabled(undefined)).toBe(false);
   });
 });
 

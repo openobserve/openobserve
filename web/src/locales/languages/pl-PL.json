@@ -18461,6 +18461,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "Klucze szyfrowania dla pól wrażliwych",
+      "notEnabledTitle": "Klucze szyfrowania nie są włączone w tej instancji",
+      "notEnabledDescription": "Poproś administratora o włączenie kluczy szyfrowania w tej instancji.",
       "delete": "Usuń",
       "deleteCipherKeyTitle": "Usuń klucz szyfrowania",
       "deleteCipherKeyMessage": "Czy na pewno chcesz usunąć klucz szyfrowania {name}?",

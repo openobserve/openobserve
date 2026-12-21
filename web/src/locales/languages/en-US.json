@@ -18469,6 +18469,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "Keys that encrypt and decrypt sensitive field values",
+      "notEnabledTitle": "Cipher keys are not enabled on this instance",
+      "notEnabledDescription": "Ask an administrator to turn on cipher keys for this instance.",
       "delete": "Delete",
       "deleteCipherKeyTitle": "Delete Cipher Key",
       "deleteCipherKeyMessage": "Are you sure you want to delete the {name} cipher key?",

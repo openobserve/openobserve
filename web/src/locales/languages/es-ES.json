@@ -18461,6 +18461,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "Claves que cifran y descifran valores de campos sensibles",
+      "notEnabledTitle": "Las claves de cifrado no están habilitadas en esta instancia",
+      "notEnabledDescription": "Pide a un administrador que habilite las claves de cifrado en esta instancia.",
       "delete": "Eliminar",
       "deleteCipherKeyTitle": "Eliminar clave de cifrado",
       "deleteCipherKeyMessage": "¿Seguro que quieres eliminar la clave de cifrado {name}?",

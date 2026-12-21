@@ -18461,6 +18461,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "Hassas alan değerlerini şifreleyen ve şifresini çözen anahtarlar",
+      "notEnabledTitle": "Şifreleme anahtarları bu örnekte etkin değil",
+      "notEnabledDescription": "Bu örnekte şifreleme anahtarlarını etkinleştirmesi için bir yöneticiye başvurun.",
       "delete": "Sil",
       "deleteCipherKeyTitle": "Şifreleme Anahtarını Sil",
       "deleteCipherKeyMessage": "{name} şifreleme anahtarını silmek istediğinizden emin misiniz?",

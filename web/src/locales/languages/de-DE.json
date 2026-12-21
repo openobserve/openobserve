@@ -18461,6 +18461,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "Schlüssel, die sensible Feldwerte verschlüsseln und entschlüsseln",
+      "notEnabledTitle": "Verschlüsselungsschlüssel sind auf dieser Instanz nicht aktiviert",
+      "notEnabledDescription": "Bitten Sie einen Administrator, die Verschlüsselungsschlüssel für diese Instanz zu aktivieren.",
       "delete": "Löschen",
       "deleteCipherKeyTitle": "Cipher-Schlüssel löschen",
       "deleteCipherKeyMessage": "Möchten Sie den Verschlüsselungsschlüssel {name} wirklich löschen?",

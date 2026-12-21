@@ -18459,6 +18459,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "Encryption keys for sensitive fields",
+      "notEnabledTitle": "ไม่ได้เปิดใช้งานคีย์เข้ารหัสบนอินสแตนซ์นี้",
+      "notEnabledDescription": "ขอให้ผู้ดูแลระบบเปิดใช้งานคีย์เข้ารหัสสำหรับอินสแตนซ์นี้",
       "delete": "ลบ",
       "deleteCipherKeyTitle": "Delete Cipher Key",
       "deleteCipherKeyMessage": "Are you sure you want to delete the {name} cipher key?",
