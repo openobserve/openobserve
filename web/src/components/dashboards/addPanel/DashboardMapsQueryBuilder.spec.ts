@@ -890,6 +890,51 @@ describe("DashboardMapsQueryBuilder", () => {
     });
   });
 
+  describe("a custom query field whose column is not in the query result", () => {
+    const MISSING = "'name_col' is not a column in the query result.";
+    const customField = (alias: string) => ({ type: "custom", alias, column: alias, label: alias });
+
+    beforeEach(() => {
+      mockUseDashboardPanelData.getCustomQueryFieldErrorByKey.mockImplementation((key?: string) =>
+        key === "name" ? MISSING : "",
+      );
+      mockDashboardPanelData.data.queries[0].customQuery = true;
+      mockDashboardPanelData.data.queries[0].fields = {
+        stream: "default",
+        name: customField("name_col"),
+        value_for_maps: customField("value_for_maps_col"),
+      } as any;
+      wrapper = createWrapper();
+    });
+
+    afterEach(() => {
+      mockUseDashboardPanelData.getCustomQueryFieldErrorByKey.mockImplementation(() => "");
+      mockDashboardPanelData.data.queries[0].customQuery = false;
+    });
+
+    const chipGroup = (dataTest: string) =>
+      wrapper.find(`[data-test="${dataTest}"]`).element.closest(".axis-field") as HTMLElement;
+
+    it("gives only that chip the error border", () => {
+      expect(chipGroup("dashboard-name-item-name_col").className).toContain(
+        "!border-input-border-error",
+      );
+      expect(chipGroup("dashboard-value_for_maps-item-value_for_maps_col").className).not.toContain(
+        "!border-input-border-error",
+      );
+    });
+
+    it("explains the error in a tooltip on that chip only", () => {
+      const errorTooltips = (dataTest: string) =>
+        wrapper
+          .find(`[data-test="${dataTest}"]`)
+          .findAllComponents({ name: "OTooltip" })
+          .filter((tooltip: any) => tooltip.props("content") === MISSING);
+      expect(errorTooltips("dashboard-name-item-name_col")).toHaveLength(1);
+      expect(errorTooltips("dashboard-value_for_maps-item-value_for_maps_col")).toHaveLength(0);
+    });
+  });
+
   describe("Integration Tests", () => {
     it("should handle complete field workflow", () => {
       wrapper = createWrapper();
