@@ -7,4 +7,8 @@ RUN apt-get update && \
     update-ca-certificates
 COPY ./bin/openobserve /
 RUN ["/openobserve", "init-dir", "-p", "/data/"]
+# Prevent mimalloc v3 eager 1 GiB arena commit and 1s purge delay from inflating query RSS.
+ENV MIMALLOC_ARENA_EAGER_COMMIT=0 \
+    MIMALLOC_PURGE_DELAY=10 \
+    MIMALLOC_PURGE_DECOMMITS=1
 CMD ["/openobserve"]

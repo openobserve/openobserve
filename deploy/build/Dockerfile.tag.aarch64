@@ -33,4 +33,8 @@ COPY --from=builder /lib/aarch64-linux-gnu/liblzma.so.5 /lib/aarch64-linux-gnu/l
 COPY --from=builder /lib/aarch64-linux-gnu/libz.so.1 /lib/aarch64-linux-gnu/libz.so.1
 COPY --from=builder /lib/aarch64-linux-gnu/libbz2.so.1.0 /lib/aarch64-linux-gnu/libbz2.so.1.0
 RUN ["/openobserve", "init-dir", "-p", "/data/"]
+# Prevent mimalloc v3 eager 1 GiB arena commit and 1s purge delay from inflating query RSS.
+ENV MIMALLOC_ARENA_EAGER_COMMIT=0 \
+    MIMALLOC_PURGE_DELAY=10 \
+    MIMALLOC_PURGE_DECOMMITS=1
 CMD ["/openobserve"]
