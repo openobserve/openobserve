@@ -66,8 +66,8 @@ where
     let complete = [&identity, &wiring]
         .iter()
         .all(|r| r.as_ref().is_ok_and(|rows| rows.len() <= ROWS_MAX));
-    let identity = identity.unwrap_or_default();
-    let wiring = wiring.unwrap_or_default();
+    let identity = dropped("first identity", identity).unwrap_or_default();
+    let wiring = dropped("first wiring", wiring).unwrap_or_default();
     FirstRead {
         rows: identity.len() + wiring.len(),
         part: FirstPart {
@@ -110,84 +110,6 @@ where
     assemble(&lookup.seeds, reads)
 }
 
-/// The identity rows of the neighbours, and the wiring rows that name the devices cabled to a seed.
-async fn read_second<I, Fut>(
-    instant: &I,
-    lookup: &FabricLookup,
-    (asks, rows_before): (&Asks, usize),
-) -> Option<(Vec<DeviceKeys>, Vec<WiringRow>)>
-where
-    I: Fn(String, i64) -> Fut,
-    Fut: Future<Output = Result<Vec<InstantValue>, String>>,
-{
-    let (start, end) = lookup.window;
-    let secs = (end - start) / 1_000_000;
-    let identity = async {
-        if asks.neighbours.is_empty() {
-            return Ok(Vec::new());
-        }
-        instant(q_identity(&asks.neighbours, secs)?, end).await
-    };
-    let wiring = async {
-        if asks.peers.is_empty() {
-            return Ok(Vec::new());
-        }
-        instant(q_wiring(&asks.peers, secs, false)?, end).await
-    };
-    let (identity, wiring) = tokio::join!(identity, wiring);
-    let (identity, wiring) = (identity.ok()?, wiring.ok()?);
-    if rows_before + identity.len() + wiring.len() > ROWS_MAX {
-        return None;
-    }
-    Some((parse_identity(&identity), parse_wiring(&wiring)))
-}
-
-/// F2: the down steps hour by hour, reduced to runs as they come, and the dark series; `None`
-/// when a read failed or passed a bound.
-async fn read_faults<I, R, IFut, RFut>(
-    (instant, range): (&I, &R),
-    (start, end): (i64, i64),
-    names: &[String],
-) -> Option<(DownRuns, Dark)>
-where
-    I: Fn(String, i64) -> IFut,
-    IFut: Future<Output = Result<Vec<InstantValue>, String>>,
-    R: Fn(String, (i64, i64, i64)) -> RFut,
-    RFut: Future<Output = Result<Vec<RangeValue>, String>>,
-{
-    if names.is_empty() {
-        return Some((DownRuns::default(), Dark::default()));
-    }
-    let dark = async {
-        let rows = instant(q_dark(names, SERIES_MAX).ok()?, start).await.ok()?;
-        (rows.len() <= SERIES_MAX).then(|| Dark::from_rows(&rows))
-    };
-    let down = async {
-        let query = q_down(names, SERIES_MAX).ok()?;
-        let mut runs = DownRuns::default();
-        for (from, to) in pieces((start, end)) {
-            let rows = range(query.clone(), (from, to, STEP_MICROS)).await.ok()?;
-            if rows.len() > SERIES_MAX {
-                return None;
-            }
-            runs.add_piece(&rows);
-            if runs.is_cut() {
-                return None;
-            }
-        }
-        Some(runs)
-    };
-    let (dark, runs) = tokio::join!(dark, down);
-    Some((runs?, dark?))
-}
-
-fn caller_of(reader: Reader) -> CallerKind {
-    match reader {
-        Reader::Request => CallerKind::Interactive,
-        Reader::Linker => CallerKind::Background,
-    }
-}
-
 /// One instant read of the scope's reader; a warning or a spent budget fails it.
 pub(super) async fn run_instant(
     scope: &ReadScope<'_>,
@@ -221,6 +143,98 @@ pub(super) async fn run_range(
         .sum();
     take(scope, bytes)?;
     Ok(fetched.value)
+}
+
+/// The identity rows of the neighbours, and the wiring rows that name the devices cabled to a seed.
+async fn read_second<I, Fut>(
+    instant: &I,
+    lookup: &FabricLookup,
+    (asks, rows_before): (&Asks, usize),
+) -> Option<(Vec<DeviceKeys>, Vec<WiringRow>)>
+where
+    I: Fn(String, i64) -> Fut,
+    Fut: Future<Output = Result<Vec<InstantValue>, String>>,
+{
+    let (start, end) = lookup.window;
+    let secs = (end - start) / 1_000_000;
+    let identity = async {
+        if asks.neighbours.is_empty() {
+            return Ok(Vec::new());
+        }
+        instant(q_identity(&asks.neighbours, secs)?, end).await
+    };
+    let wiring = async {
+        if asks.peers.is_empty() {
+            return Ok(Vec::new());
+        }
+        instant(q_wiring(&asks.peers, secs, false)?, end).await
+    };
+    let (identity, wiring) = tokio::join!(identity, wiring);
+    let (identity, wiring) = (
+        dropped("second identity", identity)?,
+        dropped("second wiring", wiring)?,
+    );
+    if rows_before + identity.len() + wiring.len() > ROWS_MAX {
+        return None;
+    }
+    Some((parse_identity(&identity), parse_wiring(&wiring)))
+}
+
+/// F2: the down steps hour by hour, reduced to runs as they come, and the dark series; `None`
+/// when a read failed or passed a bound.
+async fn read_faults<I, R, IFut, RFut>(
+    (instant, range): (&I, &R),
+    (start, end): (i64, i64),
+    names: &[String],
+) -> Option<(DownRuns, Dark)>
+where
+    I: Fn(String, i64) -> IFut,
+    IFut: Future<Output = Result<Vec<InstantValue>, String>>,
+    R: Fn(String, (i64, i64, i64)) -> RFut,
+    RFut: Future<Output = Result<Vec<RangeValue>, String>>,
+{
+    if names.is_empty() {
+        return Some((DownRuns::default(), Dark::default()));
+    }
+    let dark = async {
+        let query = dropped("dark", q_dark(names, SERIES_MAX))?;
+        let rows = dropped("dark", instant(query, start).await)?;
+        (rows.len() <= SERIES_MAX).then(|| Dark::from_rows(&rows))
+    };
+    let down = async {
+        let query = dropped("down", q_down(names, SERIES_MAX))?;
+        let mut runs = DownRuns::default();
+        for (from, to) in pieces((start, end)) {
+            let rows = dropped(
+                "down piece",
+                range(query.clone(), (from, to, STEP_MICROS)).await,
+            )?;
+            if rows.len() > SERIES_MAX {
+                return None;
+            }
+            runs.add_piece(&rows);
+            if runs.is_cut() {
+                return None;
+            }
+        }
+        Some(runs)
+    };
+    let (dark, runs) = tokio::join!(dark, down);
+    Some((runs?, dark?))
+}
+
+/// A read's error, logged once with the read's name; the read is incomplete without it.
+fn dropped<T>(read: &str, result: Result<T, String>) -> Option<T> {
+    result
+        .inspect_err(|e| log::warn!("[INCIDENT_MAP] fabric {read} read dropped: {e}"))
+        .ok()
+}
+
+fn caller_of(reader: Reader) -> CallerKind {
+    match reader {
+        Reader::Request => CallerKind::Interactive,
+        Reader::Linker => CallerKind::Background,
+    }
 }
 
 async fn bounded<T>(

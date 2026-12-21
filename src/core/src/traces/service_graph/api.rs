@@ -257,20 +257,6 @@ pub async fn get_current_topology(
     incident_response(&viewer, &query, (listed, (window, now)), reads).await
 }
 
-/// The 403 the router answers when the licence lacks `Traces`.
-#[cfg(feature = "enterprise")]
-fn traces_denial() -> HttpResponse {
-    use axum::response::IntoResponse;
-
-    let feature: &str = Feature::Traces.into();
-    let err = infra::errors::ErrorCodes::LicenseFeatureNotEntitled(feature.to_string());
-    (
-        axum::http::StatusCode::FORBIDDEN,
-        axum::Json(MetaHttpResponse::error_code(err)),
-    )
-        .into_response()
-}
-
 #[cfg(any(feature = "enterprise", test))]
 pub fn trace_stream_query<'a>(org_id: &'a str, user_id: &'a str) -> ObjectsQuery<'a> {
     ObjectsQuery {
@@ -483,6 +469,20 @@ pub async fn viewer_trace_streams(
     user_id: &str,
 ) -> Result<Option<Vec<String>>, AuthzUnavailable> {
     readable_trace_streams(org_id, user_id, None, &Scope::every()).await
+}
+
+/// The 403 the router answers when the licence lacks `Traces`.
+#[cfg(feature = "enterprise")]
+fn traces_denial() -> HttpResponse {
+    use axum::response::IntoResponse;
+
+    let feature: &str = Feature::Traces.into();
+    let err = infra::errors::ErrorCodes::LicenseFeatureNotEntitled(feature.to_string());
+    (
+        axum::http::StatusCode::FORBIDDEN,
+        axum::Json(MetaHttpResponse::error_code(err)),
+    )
+        .into_response()
 }
 
 /// The incidents the overlay lists when asked for; a viewer who may not list incidents is
