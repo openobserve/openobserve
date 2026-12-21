@@ -360,8 +360,9 @@ mod tests {
 
     #[test]
     fn test_members_to_send() {
-        let to = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         type Expected = Result<Vec<String>, String>;
+
+        let to = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let cases: Vec<(Vec<String>, Vec<String>, Expected)> = vec![
             (to(&["a@x.com"]), vec![], Ok(to(&["a@x.com"]))),
             (to(&["a@x.com"]), to(&["gone@x.com"]), Ok(to(&["a@x.com"]))),

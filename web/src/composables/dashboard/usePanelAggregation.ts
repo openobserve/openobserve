@@ -20,7 +20,11 @@ import {
   buildDefaultBuilderFields,
   keepRawValueFields,
 } from "@/utils/dashboard/defaultFields";
-import { isCustomSqlPanel, isRowTimeline } from "@/utils/dashboard/chartTypeGroups";
+import {
+  isCustomSqlPanel,
+  isRowTimeline,
+  supportsTrellis,
+} from "@/utils/dashboard/chartTypeGroups";
 import {
   DEFAULT_LOGS_ORDER,
   LOGS_ORDERS,
@@ -280,6 +284,9 @@ export const usePanelAggregation = ({
     leftType = undefined;
     dropFunnelConfig(dashboardPanelData.data);
     if (left === "hostmap") restoreColorAfterHostmap(dashboardPanelData);
+    // The trellis setting is hidden on other types, so a layout left on would have no way to be turned off.
+    const trellis = dashboardPanelData.data.config?.trellis;
+    if (trellis && !supportsTrellis(dashboardPanelData.data.type)) trellis.layout = null;
     // Skip resetting fields for PromQL mode to preserve the query
     if (dashboardPanelData.data.queryType === "promql") {
       // A state timeline has no comparison window; a shift left over from another type must not run.

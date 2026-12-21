@@ -1141,13 +1141,14 @@ mod tests {
 
     #[test]
     fn b9_r8_r9_r10_plan_boot() {
+        type Expected = Result<(usize, String, usize), KeyProblem>;
+
         let k = aes(1);
         let good = row("o", "good", sealed(&k, "a"));
         let bad = row("o", "bad", sealed(&aes(2), "b"));
         let old1 = row("o", "old1", legacy("c"));
         let old2 = row("p", DEFAULT_DEK_NAME, legacy("d"));
         let junk = row("o", "junk", "not base64!".to_string());
-        type Expected = Result<(usize, String, usize), KeyProblem>;
         let cases: Vec<(&MasterKeyMode, Vec<Model>, Expected)> = vec![
             (
                 &MasterKeyMode::None,

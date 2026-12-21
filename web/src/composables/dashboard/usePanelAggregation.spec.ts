@@ -74,6 +74,26 @@ describe("usePanelAggregation", () => {
       expect(panelData.data.htmlContent).toBe("some html");
     });
 
+    describe("trellis layout", () => {
+      it.each([
+        ["pie", "sql"],
+        ["stacked", "sql"],
+        ["donut", "promql"],
+      ])("turns trellis off when switching to %s (%s)", (type, queryType) => {
+        const panelData: any = makePanelData(type, queryType);
+        panelData.data.config = { trellis: { layout: "auto", num_of_columns: 2 } };
+        makeAggregation(panelData).resetAggregationFunction();
+        expect(panelData.data.config.trellis).toEqual({ layout: null, num_of_columns: 2 });
+      });
+
+      it("keeps trellis on when switching between trellis types", () => {
+        const panelData: any = makePanelData("line");
+        panelData.data.config = { trellis: { layout: "auto" } };
+        makeAggregation(panelData).resetAggregationFunction();
+        expect(panelData.data.config.trellis.layout).toBe("auto");
+      });
+    });
+
     describe("state-timeline chart type", () => {
       it("drops a count y and keeps only the first other y, read with max", () => {
         const panelData = makePanelData("state-timeline");

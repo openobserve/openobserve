@@ -15,10 +15,12 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import type { AxiosResponse } from "axios";
 import i18n from "@/locales";
 import router from "@/test/unit/helpers/router";
 import store from "@/test/unit/helpers/store";
 import { axiosReply } from "@/test/unit/helpers/mockService";
+import { autoresolveSummary } from "@/test/unit/helpers/alertAutoResolve";
 import { queryClient } from "@/composables/query/queryClient";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 
@@ -30,7 +32,12 @@ vi.mock("@/aws-exports", async (importOriginal) => {
 vi.mock("@/services/autoresolve", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
   return overlayServiceMock(await importOriginal(), {
-    default: { getIncident: vi.fn(), runSaved: vi.fn(), startRun: vi.fn(), getSummary: vi.fn() },
+    default: {
+      getIncident: vi.fn(),
+      runSaved: vi.fn(),
+      startRun: vi.fn(),
+      getSummary: vi.fn(),
+    },
   });
 });
 
@@ -103,6 +110,14 @@ const mountSection = async () => {
   return wrapper;
 };
 
+/** What the new-run box reads once it opens: the summary and one MCP. */
+const mockComposerReads = () => {
+  service.getSummary.mockResolvedValue(axiosReply(autoresolveSummary()));
+  vi.mocked(aiToolsets.list).mockResolvedValue(
+    axiosReply({ toolsets: [{ id: "c1", name: "GitHub" }] }),
+  );
+};
+
 const runPage = (id: string) => ({
   name: "autoresolveRun",
   params: { id },
@@ -170,7 +185,7 @@ describe("IncidentAutoResolve", () => {
 
     await w.find(sel("run-af-2")).trigger("click");
     await flushPromises();
-    expect(service.runSaved).toHaveBeenCalledWith("default", "af-2", "inc-1");
+    expect(service.runSaved).toHaveBeenCalledWith("default", "af-2", { incident_id: "inc-1" });
     expect(push).toHaveBeenCalledWith(runPage("run-9"));
   });
 
@@ -242,6 +257,73 @@ describe("IncidentAutoResolve", () => {
       incident_id: "inc-1",
     });
     expect(push).toHaveBeenCalledWith(runPage("run-7"));
+  });
+
+  it.each([
+    [true, "This run starts from the incident's analysis."],
+    [false, "No finished analysis yet. This run will investigate on its own."],
+  ])(
+    "the new-run box says what the run starts from when prior_analysis is %s",
+    async (prior, line) => {
+      service.getIncident.mockResolvedValue(incident({ prior_analysis: prior }));
+      mockComposerReads();
+      const w = await mountSection();
+      expect(w.find(sel("analysis")).exists()).toBe(false);
+
+      await w.find(sel("new-run")).trigger("click");
+      await flushPromises();
+
+      expect(w.find(sel("analysis")).text()).toBe(line);
+      expect(w.find('[data-test="autoresolve-goal-box-start"]').text()).toBe("Start");
+    },
+  );
+
+  it("the page's request opens the new-run box, also when it comes before the incident is read", async () => {
+    const read = Promise.withResolvers<AxiosResponse<never>>();
+    service.getIncident.mockReturnValue(read.promise);
+    mockComposerReads();
+    const w = await mountSection();
+
+    await w.setProps({ compose: true });
+    expect(w.find(sel("composer")).exists()).toBe(false);
+    expect(w.emitted("composed")).toBeUndefined();
+    read.resolve(incident({ suggested_goal: "Roll back checkout" }));
+    await flushPromises();
+
+    const input = w.find('[data-test="autoresolve-goal-box-input"] textarea');
+    expect((input.element as HTMLTextAreaElement).value).toBe("Roll back checkout");
+    expect(w.emitted("composed")).toHaveLength(1);
+
+    await w.find('[data-test="autoresolve-goal-box-cancel"]').trigger("click");
+    await w.setProps({ compose: false });
+    await w.setProps({ compose: true });
+    await flushPromises();
+    expect(w.find(sel("composer")).exists()).toBe(true);
+  });
+
+  it("a section that mounts while the page's request is pending opens the new-run box", async () => {
+    service.getIncident.mockResolvedValue(incident());
+    mockComposerReads();
+    wrapper = mount(IncidentAutoResolve, {
+      props: { orgId: "default", incidentId: "inc-1", compose: true },
+      global: { plugins: [i18n, store, router], provide: { store } },
+    });
+    await flushPromises();
+
+    expect(wrapper.find(sel("composer")).exists()).toBe(true);
+    expect(wrapper.emitted("composed")).toHaveLength(1);
+  });
+
+  it("the page's request does nothing while the incident's run is live", async () => {
+    service.getIncident.mockResolvedValue(incident({ run: LIVE_RUN }));
+    const w = await mountSection();
+
+    await w.setProps({ compose: true });
+    await flushPromises();
+
+    expect(w.find(sel("composer")).exists()).toBe(false);
+    expect(w.emitted("composed")).toHaveLength(1);
+    expect(aiToolsets.list).not.toHaveBeenCalled();
   });
 
   it("with no run and nothing saved for its alerts, says so and offers a new run", async () => {

@@ -12505,6 +12505,12 @@
       "deleteWarning": "{count} AutoResolve démarre depuis cette alerte : {names}. Il reste enregistré et conserve ses autres alertes. Plus rien ne le démarre depuis cette alerte. | {count} AutoResolve démarrent depuis cette alerte : {names}. Ils restent enregistrés et conservent leurs autres alertes. Plus rien ne les démarre depuis cette alerte.",
       "cloneNote": "Les AutoResolve ne sont pas copiés. Le clone démarre sans aucun. Attachez-en un après l’avoir enregistré.",
       "saveFirst": "Choisissez un AutoResolve dans Destinations. Une fois l'alerte enregistrée, vous pouvez le modifier ou le remplacer ici.",
+      "triage": "Triage avec AutoResolve",
+      "triageGoal": "Trouvez pourquoi l'alerte \"{name}\" s'est déclenchée et corrigez la cause.",
+      "runs": {
+        "title": "Exécutions sur cette alerte",
+        "empty": "Aucune exécution sur cette alerte pour le moment."
+      },
       "destinations": {
         "count": "{count} AutoResolve | {count} AutoResolve",
         "attachedAgain": "Quelqu'un d'autre a de nouveau associé {name} à cette alerte, il a donc été conservé.",
@@ -12513,6 +12519,7 @@
       },
       "drawer": {
         "title": "AutoResolve pour {alert}",
+        "triageTitle": "Triage de {alert} avec AutoResolve",
         "subtitle": "Les modifications ici sont enregistrées immédiatement",
         "forAlert": "pour {alert}",
         "swapTitle": "Remplacer {name}",
@@ -38007,6 +38014,8 @@
       "deleteMessage": "Son déclencheur s'arrête et il ne peut plus être exécuté. Ses exécutions passées sont conservées.",
       "deleted": "AutoResolve supprimé",
       "deleteFailed": "L'AutoResolve n'a pas été supprimé. Réessayez.",
+      "deleteNeedsMcps": "Pour supprimer ceci, vous devez disposer de l'autorisation d'effectuer des modifications via {mcps}.",
+      "deleteNeedsAlerts": "Pour supprimer ceci, vous devez disposer de l'autorisation de mettre à jour chaque alerte à partir de laquelle il démarre.",
       "runFailed": "L'AutoResolve n'a pas pu démarrer. Réessayez.",
       "saveFailed": "L'AutoResolve n'a pas été enregistré. Réessayez.",
       "notFoundHint": "Il a peut-être été supprimé.",
@@ -38191,7 +38200,11 @@
       "startsOnHidden": "Démarre sur une alerte que vous ne pouvez pas voir",
       "run": "Exécuter",
       "runLocked": "{run} est l'exécution active de cet incident. Une nouvelle exécution pourra démarrer une fois celle-ci terminée.",
-      "empty": "Aucune exécution d'AutoResolve n'a eu lieu sur cet incident, et aucune n'est enregistrée pour ses alertes."
+      "empty": "Aucune exécution d'AutoResolve n'a eu lieu sur cet incident, et aucune n'est enregistrée pour ses alertes.",
+      "triage": "Triage avec AutoResolve",
+      "viewRun": "Voir l'exécution AutoResolve",
+      "fromAnalysis": "Cette exécution part de l'analyse de l'incident.",
+      "noAnalysis": "Aucune analyse terminée pour le moment. Cette exécution mènera sa propre investigation."
     },
     "response": {
       "case": {

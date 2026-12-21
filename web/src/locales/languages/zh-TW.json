@@ -12500,6 +12500,12 @@
       "deleteWarning": "此警示會啟動 {count} 個 AutoResolve：{names}。它會保持儲存狀態並保留其他警示。此警示之後不會再啟動它。 | 此警示會啟動 {count} 個 AutoResolve：{names}。它會保持儲存狀態並保留其他警示。此警示之後不會再啟動它。",
       "cloneNote": "AutoResolve 不會被複製。複本最初不含任何 AutoResolve。儲存後再附加一個。",
       "saveFirst": "在「目標」中選擇一個 AutoResolve。警示儲存後，您即可在此編輯或更換。",
+      "triage": "使用 AutoResolve 分流處理",
+      "triageGoal": "找出警示 \"{name}\" 觸發的原因並修正根本原因。",
+      "runs": {
+        "title": "此警示的執行紀錄",
+        "empty": "此警示尚無執行紀錄。"
+      },
       "destinations": {
         "count": "{count} 個 AutoResolve | {count} 個 AutoResolve",
         "attachedAgain": "其他人又將 {name} 附加到這則警示，因此予以保留",
@@ -12508,6 +12514,7 @@
       },
       "drawer": {
         "title": "{alert} 的 AutoResolve",
+        "triageTitle": "使用 AutoResolve 分流 {alert}",
         "subtitle": "此處的變更會立即儲存",
         "forAlert": "適用於 {alert}",
         "swapTitle": "替換 {name}",
@@ -38002,6 +38009,8 @@
       "deleteMessage": "其觸發器會停止，且無法再執行。過去的執行記錄會保留。",
       "deleted": "AutoResolve 已刪除",
       "deleteFailed": "AutoResolve 未被刪除。請再試一次。",
+      "deleteNeedsMcps": "若要刪除此項目，您需要透過 {mcps} 進行變更的權限。",
+      "deleteNeedsAlerts": "若要刪除此項目，您需要更新其所依據的每個警示的權限。",
       "runFailed": "AutoResolve 無法啟動。請再試一次。",
       "saveFailed": "AutoResolve 未儲存。請再試一次。",
       "notFoundHint": "它可能已被刪除。",
@@ -38186,7 +38195,11 @@
       "startsOnHidden": "始於您無法查看的警示",
       "run": "執行",
       "runLocked": "{run} 是此事件的即時執行。結束後即可開始新的執行。",
-      "empty": "此事件尚未執行任何 AutoResolve，其警示也沒有儲存任何 AutoResolve。"
+      "empty": "此事件尚未執行任何 AutoResolve，其警示也沒有儲存任何 AutoResolve。",
+      "triage": "使用 AutoResolve 分流處理",
+      "viewRun": "查看 AutoResolve 執行",
+      "fromAnalysis": "此執行以事件的分析結果為起點。",
+      "noAnalysis": "尚無完成的分析。此執行將自行調查。"
     },
     "response": {
       "case": {

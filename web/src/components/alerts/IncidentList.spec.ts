@@ -36,6 +36,11 @@ vi.mock("@/services/downtimes", async (importOriginal) => {
   return overlayServiceMock(await importOriginal(), { default: { list: vi.fn() } });
 });
 
+vi.mock("@/services/autoresolve", async (importOriginal) => {
+  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
+  return overlayServiceMock(await importOriginal(), { default: { listSaved: vi.fn() } });
+});
+
 vi.mock("@/utils/date", () => ({
   formatToReadable: vi.fn((ts: number) => `ts-${ts}`),
   formatDate: vi.fn((ts: number) => `date-${ts}`),
@@ -62,11 +67,14 @@ vi.mock("@/composables/useConfirmDialog", () => ({
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { resetListViewState, useListViewState } from "@/composables/useListViewState";
 import { mount, flushPromises, VueWrapper } from "@vue/test-utils";
-import { nextTick } from "vue";
+import { nextTick, type Component } from "vue";
 import IncidentList from "./IncidentList.vue";
 import ODimensionChip from "@/lib/core/Badge/ODimensionChip.vue";
 import incidentsService from "@/services/incidents";
 import downtimesService from "@/services/downtimes";
+import autoresolveService from "@/services/autoresolve";
+import { axiosReply } from "@/test/unit/helpers/mockService";
+import { dropdownStubs } from "@/test/unit/helpers/dropdownStubs";
 import { queryClient } from "@/composables/query/queryClient";
 import { oncallKeys } from "@/services/oncall.querykeys";
 import type { Incident } from "@/services/incidents";
@@ -128,11 +136,12 @@ const createIncident = (overrides: Partial<Incident> = {}): Incident => ({
 
 // ── mount helper ───────────────────────────────────────────────────────────────
 
-function createWrapper() {
+function createWrapper(moreStubs: Record<string, Component> = {}) {
   return mount(IncidentList, {
     global: {
       plugins: [i18n, store, router],
       stubs: {
+        ...moreStubs,
         OTable: OTableStub,
         NoData: { template: '<div data-test="no-data-stub" />' },
         OEmptyState: {
@@ -1403,6 +1412,73 @@ describe("IncidentList.vue", () => {
         "case-c",
       ]);
       push.mockRestore();
+    });
+  });
+
+  describe("Triage with AutoResolve", () => {
+    const BUTTON = '[data-test="incident-autoresolve-triage-btn"]';
+    const ITEM = '[data-test="incident-autoresolve-triage-btn-menu"]';
+    const zoConfig = store.state.zoConfig as Record<string, unknown>;
+
+    // The flag is set in the same tick as the mount, so the one read answers with the case's mock.
+    const mountWithAutoResolve = async (enabled: boolean) => {
+      zoConfig.autoresolve_enabled = enabled;
+      wrapper = createWrapper(dropdownStubs);
+      await flushPromises();
+    };
+
+    beforeEach(() => {
+      queryClient.clear();
+      vi.mocked(autoresolveService.listSaved).mockResolvedValue(axiosReply({ autoresolve: [] }));
+    });
+    afterEach(() => {
+      delete zoConfig.autoresolve_enabled;
+      queryClient.clear();
+    });
+
+    it("opens the incident on the Analysis tab and asks for the new-run box", async () => {
+      const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+      await mountWithAutoResolve(true);
+      const row = wrapper.find('[data-test="row-2"]');
+      const asked = {
+        name: "incidentDetail",
+        params: { id: "2" },
+        query: expect.objectContaining({ tab: "incidentAnalysis", autoresolve: "new" }),
+      };
+
+      expect(vi.mocked(autoresolveService.listSaved).mock.calls).toEqual([
+        ["default", undefined, true],
+      ]);
+      expect(row.find(BUTTON).attributes("aria-label")).toBe("Triage with AutoResolve");
+      expect(row.find(BUTTON).classes()).toContain("max-md:hidden");
+      await row.find(BUTTON).trigger("click");
+      // One push: the button does not also open the row.
+      expect(push.mock.calls).toEqual([[expect.objectContaining(asked)]]);
+
+      expect(row.find(ITEM).text()).toBe("Triage with AutoResolve");
+      expect(row.find(ITEM).classes()).toContain("md:hidden");
+      await row.find(ITEM).trigger("click");
+      expect(push.mock.calls[1]).toEqual([expect.objectContaining(asked)]);
+      push.mockRestore();
+    });
+
+    it("is not offered when AutoResolve is off", async () => {
+      await mountWithAutoResolve(false);
+
+      expect(autoresolveService.listSaved).not.toHaveBeenCalled();
+      expect(wrapper.find(BUTTON).exists()).toBe(false);
+      expect(wrapper.find(ITEM).exists()).toBe(false);
+      expect(wrapper.find('[data-test="incident-ack-btn"]').exists()).toBe(true);
+    });
+
+    it("is not offered to someone AutoResolve refuses", async () => {
+      vi.mocked(autoresolveService.listSaved).mockRejectedValue(
+        Object.assign(new Error("refused"), { response: { status: 403 } }),
+      );
+      await mountWithAutoResolve(true);
+
+      expect(wrapper.find(BUTTON).exists()).toBe(false);
+      expect(wrapper.find(ITEM).exists()).toBe(false);
     });
   });
 });

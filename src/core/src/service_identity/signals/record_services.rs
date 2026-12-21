@@ -1365,14 +1365,6 @@ mod tests {
     /// A service seen in several clusters, whose record names none of them.
     #[tokio::test]
     async fn the_one_place_that_holds_the_records_values_is_its_place() {
-        /// How the searches end: an answer, an error, or a page too full to show every place.
-        #[derive(Clone, Copy, PartialEq)]
-        enum Search {
-            Answers,
-            Fails,
-            FullPage,
-        }
-        let shared = ["usage"].as_slice();
         // (case, record dims, streams of c1 and of c2, how the search ends, want, streams searched)
         type Row = (
             &'static str,
@@ -1382,6 +1374,15 @@ mod tests {
             Option<&'static str>,
             Vec<&'static str>,
         );
+
+        /// How the searches end: an answer, an error, or a page too full to show every place.
+        #[derive(Clone, Copy, PartialEq)]
+        enum Search {
+            Answers,
+            Fails,
+            FullPage,
+        }
+        let shared = ["usage"].as_slice();
         let rows: Vec<Row> = vec![
             (
                 "one place holds the value, answered as the stream spells it",

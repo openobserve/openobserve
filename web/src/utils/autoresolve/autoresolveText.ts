@@ -831,6 +831,20 @@ export function investigationSummary(run: InvestigatedRun): InvestigationSummary
   };
 }
 
+/** The investigation got no answer: it was stopped at its time limit, or every call it made failed. */
+export function investigationFailed(
+  run: Pick<AutoResolveRun, "outcome">,
+  investigation: Pick<InvestigationSummary, "passes">,
+): boolean {
+  if (run.outcome?.investigation_timed_out) return true;
+  // A change the planning guard held never reached its MCP, so it is no failed call.
+  const calls = investigation.passes
+    .flatMap((pass) => pass.steps)
+    .flatMap((step) => step.tool_calls)
+    .filter((call) => !isHeldCall(call));
+  return calls.length > 0 && calls.every((call) => call.status === "error");
+}
+
 // A replan's turn starts at its own prompt; without `planned_at_us` only the first turn is known.
 function heldInCurrentPlan(
   run: InvestigatedRun,
