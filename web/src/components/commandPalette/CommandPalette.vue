@@ -143,7 +143,8 @@ const pages = computed<PalettePage[]>(() => {
       adminKnown: isOrgAdmin(store.state),
       metaOrg: meta,
       metaOrgAdmin: meta
-        ? orgAdminFlag({ ...store.state, selectedOrganization: { identifier: meta } }) !== false
+        ? (orgAdminFlag({ ...store.state, selectedOrganization: { identifier: meta } }) ??
+          isOrgAdmin(store.state))
         : undefined,
       metaAdminKnown: meta
         ? isOrgAdmin({ ...store.state, selectedOrganization: { identifier: meta } })

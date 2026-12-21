@@ -1177,10 +1177,12 @@ describe("Command K pages table and create rows", () => {
   describe("pages only the meta org shows", () => {
     const metaRows = ["license", "nodes", "quota"];
     const hostsWithBanner = [...railNames, ...hostRoutes, "announcementBannerEditor"];
+    let admin: boolean | undefined = true;
     const memberOf = (...identifiers: string[]) => {
       store.state.organizations = identifiers.map((identifier) => ({
         identifier,
         name: identifier,
+        is_org_admin: identifier === "acme" ? admin : undefined,
       }));
     };
     const row = (name: string) =>
@@ -1191,6 +1193,20 @@ describe("Command K pages table and create rows", () => {
     });
     afterEach(() => {
       delete store.state.organizations;
+      admin = true;
+    });
+
+    it("hides the IAM pages the meta org opens from a member who is not known to be an admin", async () => {
+      for (const role of [false, undefined]) {
+        admin = role;
+        memberOf("acme", "_meta");
+        await setupRail(hostsWithBanner);
+        await search("quota");
+        expect(row("quota"), String(role)).toBeNull();
+        await search("license");
+        expect(row("license"), String(role)).not.toBeNull();
+        wrappers.splice(0).forEach((w) => w.unmount());
+      }
     });
 
     it("lists them for a meta-org member in another org, with the hint and a meta-org link", async () => {
