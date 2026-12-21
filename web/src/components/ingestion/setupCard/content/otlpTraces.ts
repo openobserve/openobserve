@@ -192,7 +192,6 @@ export default function otlpTracesCard(subs: CardSubstitutions, t: TranslateFn):
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [batch]
       exporters: [otlphttp/openobserve]   # <- must be listed here`,
       troubleshooting: [
         {

@@ -105,14 +105,6 @@ describe("buildRoleModules - grouping", () => {
     });
   });
 
-  it("groups workflows with pipelines", () => {
-    const modules = buildRoleModules([
-      { key: "workflows", parent: "workflow_folder", has_entities: true },
-    ]);
-    expect(modules[0].group).toBe("pipelines");
-    expect(modules[0].icon).toBe("schema");
-  });
-
   // Synthetic Environments arrived after the group map was written; unmapped, it would sit under Other.
   it("groups prompt protected labels with LLM observability", () => {
     const modules = buildRoleModules([{ key: "prompt_label", parent: "", has_entities: false }]);

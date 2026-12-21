@@ -127,7 +127,6 @@ const savedAlert = {
   tz_offset: 0,
   owner: "example@gmail.com",
   last_edited_by: "example@gmail.com",
-  workflows: [],
   pending_period_sec: 0,
   recovery_destinations: [],
 };

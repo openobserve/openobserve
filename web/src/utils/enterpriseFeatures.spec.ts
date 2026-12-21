@@ -112,21 +112,21 @@ describe("enterpriseFeatures", () => {
   });
 
   describe("checkFeatureAccess — isEnterprise-or-isCloud keys", () => {
-    it.each(["incidents", "workflows", "oncall"] as const)("locks %s in OSS", (key) => {
+    it.each(["incidents", "oncall"] as const)("locks %s in OSS", (key) => {
       expect(checkFeatureAccess(key, buildFeatureGateContext()).allowed).toBe(false);
     });
 
-    it("unlocks workflows in a pure cloud build", () => {
+    it("unlocks incidents in a pure cloud build", () => {
       config.isCloud = "true";
-      expect(checkFeatureAccess("workflows", buildFeatureGateContext()).allowed).toBe(true);
+      expect(checkFeatureAccess("incidents", buildFeatureGateContext()).allowed).toBe(true);
     });
 
-    it("unlocks workflows in a self-hosted enterprise build", () => {
+    it("unlocks incidents in a self-hosted enterprise build", () => {
       config.isEnterprise = "true";
-      expect(checkFeatureAccess("workflows", buildFeatureGateContext()).allowed).toBe(true);
+      expect(checkFeatureAccess("incidents", buildFeatureGateContext()).allowed).toBe(true);
     });
 
-    it.each(["incidents", "workflows", "oncall", "rbac"] as const)("hides %s on OSS", (key) => {
+    it.each(["incidents", "oncall", "rbac"] as const)("hides %s on OSS", (key) => {
       const result = checkFeatureAccess(key, buildFeatureGateContext({ rbac_enabled: true }));
       expect(result.allowed).toBe(false);
       expect(result.visible).toBe(false);

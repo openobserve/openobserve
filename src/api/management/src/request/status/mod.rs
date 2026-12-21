@@ -305,7 +305,7 @@ struct ConfigResponse<'a> {
     oncall_enabled: bool,
     /// Whether the mobile app can be paged here; the web shows no mobile-app element while false.
     oncall_push_on: bool,
-    /// Not `SMTP_CLIENT.is_some()`: same value, and building it here panics on a bad host.
+    /// Set once at startup: building the SMTP client here panics on a bad host.
     smtp_enabled: bool,
     /// Per org: an incident-only alert reaches a person, so on-call is on and the org has a team.
     incidents_page_oncall: bool,
@@ -340,9 +340,6 @@ struct ConfigResponse<'a> {
     org_storage_region: String,
     #[cfg(feature = "cloud")]
     billing_group_allowed_orgs: String,
-    #[cfg(feature = "enterprise")]
-    workflows_enabled: bool,
-    workflow_hooks_enabled: bool,
     cipher_keys_enabled: bool,
     #[cfg(feature = "enterprise")]
     feature_revision: u32,
@@ -735,12 +732,6 @@ pub async fn zo_config(
     #[cfg(feature = "cloud")]
     let billing_group_allowed_orgs = o2cfg.cloud.billing_group_allowed_orgs.clone();
 
-    #[cfg(feature = "enterprise")]
-    let workflows_enabled = o2cfg.common.workflows_enabled && check_features(&[Feature::Workflows]);
-    #[cfg(feature = "enterprise")]
-    let workflow_hooks_enabled = openobserve_core::workflows::http_trigger::hooks_enabled();
-    #[cfg(not(feature = "enterprise"))]
-    let workflow_hooks_enabled = false;
     let cipher_keys_enabled = enterprise_value!(false, o2cfg.common.cipher_keys_enabled);
 
     #[cfg(feature = "enterprise")]
@@ -751,7 +742,6 @@ pub async fn zo_config(
                 Feature::AiAssistant => o2cfg.ai.enabled,
                 Feature::Incidents => o2cfg.incidents.enabled,
                 Feature::Oncall => o2cfg.oncall.enabled,
-                Feature::Workflows => o2cfg.common.workflows_enabled,
                 _ => true,
             };
             let entitled = check_features(&[variant]);
@@ -777,7 +767,6 @@ pub async fn zo_config(
         Feature::AiObservability,
         Feature::Incidents,
         Feature::Oncall,
-        Feature::Workflows,
     ]
     .into_iter()
     .map(|variant| (variant, FeatureState::Locked))
@@ -902,7 +891,7 @@ pub async fn zo_config(
         public_dashboard_min_refresh_secs: cfg.public_dashboards.min_refresh_secs,
         oncall_enabled,
         oncall_push_on,
-        smtp_enabled: cfg.smtp.smtp_enabled,
+        smtp_enabled: config::MAIL_READY.load(std::sync::atomic::Ordering::Relaxed),
         incidents_page_oncall,
         slack_enabled: slack_disabled_reason.is_none(),
         slack_disabled_reason,
@@ -927,9 +916,6 @@ pub async fn zo_config(
         org_storage_region,
         #[cfg(feature = "cloud")]
         billing_group_allowed_orgs,
-        #[cfg(feature = "enterprise")]
-        workflows_enabled,
-        workflow_hooks_enabled,
         cipher_keys_enabled,
         #[cfg(feature = "enterprise")]
         feature_revision: runtime_definition().feature_revision,
@@ -3571,8 +3557,13 @@ mod tests {
 
     #[tokio::test]
     async fn test_zo_config_serves_smtp_enabled_and_no_other_smtp_detail() {
+        use std::sync::atomic::Ordering;
+        // One test owns MAIL_READY; cargo test runs tests of a binary in parallel threads.
+        config::MAIL_READY.store(true, Ordering::Relaxed);
         let json = zo_config_json().await;
-        assert_eq!(json["smtp_enabled"], get_config().smtp.smtp_enabled);
+        config::MAIL_READY.store(false, Ordering::Relaxed);
+        assert_eq!(json["smtp_enabled"], true);
+        assert_eq!(zo_config_json().await["smtp_enabled"], false);
         let smtp_keys: Vec<&String> = json
             .as_object()
             .unwrap()

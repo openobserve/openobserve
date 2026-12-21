@@ -50,7 +50,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         autocomplete="off"
         :label="t('secrets.drawer.name')"
         :placeholder="
-          t('secrets.drawer.namePlaceholder', { example: raw('pagerduty_routing_key') })
+          t('secrets.drawer.namePlaceholder', { example: raw('PAGERDUTY_ROUTING_KEY') })
         "
         :help-text="t('secrets.drawer.nameHelp')"
         data-test="secret-drawer-name-input"
@@ -118,7 +118,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :show-label="t('secrets.drawer.showValue')"
         :hide-label="t('secrets.drawer.hideValue')"
         :required="valueState !== 'unchanged'"
-        :keepable="!hostAdded"
         data-test="secret-drawer-value-input"
         @update:state="(s: SecretInputState) => (valueState = s)"
       />
@@ -170,16 +169,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
         </div>
       </template>
-
-      <OFormTagInput
-        name="allowed_hosts"
-        :required="!pointerLocked"
-        :disabled="pointerLocked"
-        :label="t('secrets.drawer.hosts')"
-        :placeholder="t('secrets.drawer.hostsPlaceholder')"
-        :help-text="pointerLocked ? undefined : t('secrets.drawer.hostsHelp')"
-        data-test="secret-drawer-hosts-input"
-      />
     </OForm>
   </ODrawer>
 </template>
@@ -199,20 +188,18 @@ import OInput from "@/lib/forms/Input/OInput.vue";
 import OFormSecretInput from "@/lib/forms/SecretInput/OFormSecretInput.vue";
 import type { SecretInputState } from "@/lib/forms/SecretInput/OSecretInput.types";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
-import OFormTagInput from "@/lib/forms/TagInput/OFormTagInput.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import { useOrgId } from "@/composables/query/useOrgId";
 import type { CreateSecretRequest, SecretBackend, SecretItem } from "@/services/secrets";
 import { createSecretMutation, updateSecretMutation } from "@/services/secrets.queries";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import {
-  addedHosts,
   makeSecretSchema,
   secretDefaults,
   secretUpdateBody,
   type SecretForm,
 } from "./SecretDrawer.schema";
-import { providerProduct, storeFailure } from "./secretStore";
+import { foldSecretName, providerProduct, storeFailure } from "./secretStore";
 
 const FORM_ID = "secret-drawer-form";
 
@@ -250,19 +237,14 @@ const form = useOForm<SecretForm>({
 });
 
 const source = form.useStore((s) => s.values.source);
-const hosts = form.useStore((s) => s.values.allowed_hosts);
 const backendId = form.useStore((s) => s.values.backend_id);
+const nameVal = form.useStore((s) => s.values.name);
 
 const pointerLocked = computed(() => source.value === "pointer" && !backendManage.value);
-const hostAdded = computed(
-  () =>
-    !!props.secret &&
-    props.secret.source === "local" &&
-    addedHosts(props.secret.allowed_hosts, hosts.value ?? []).length > 0,
-);
-// The server refuses a new host on a kept value (design §7.4), so ask for the value up front.
-watch(hostAdded, (added) => {
-  if (added && valueState.value === "unchanged") valueState.value = "replacing";
+// The server stores names upper-cased, so the field shows the name that will be saved.
+watch(nameVal, (name) => {
+  const folded = foldSecretName(name ?? "");
+  if (folded !== name) form.setFieldValue("name", folded);
 });
 
 const sourceHelp = computed<I18nText>(() => {
@@ -307,9 +289,8 @@ const versionHelp = computed<I18nText | undefined>(() => {
 
 function createBody(v: SecretForm): CreateSecretRequest {
   const body: CreateSecretRequest = {
-    name: v.name.trim(),
+    name: foldSecretName(v.name.trim()),
     description: v.description.trim(),
-    allowed_hosts: v.allowed_hosts.map((h) => h.trim()).filter(Boolean),
   };
   if (v.source === "local") body.local = { value: v.value ?? "" };
   else
@@ -333,11 +314,6 @@ function showFailure(err: unknown) {
       return field("name", t("secrets.errors.nameReferenced"));
     case "value_too_short":
       return field("value", t("secrets.errors.valueTooShort"));
-    case "value_required":
-      valueState.value = "replacing";
-      return field("value", t("secrets.errors.valueRequired"));
-    case "host_not_allowed":
-      return field("allowed_hosts", t("secrets.errors.hostNotAllowed"));
     case "secret_not_found":
       refusal.value = { lead: t("secrets.errors.notFound") };
       return;
@@ -370,7 +346,9 @@ async function submit(v: SecretForm) {
     }
     toast({
       variant: "success",
-      message: t("secrets.saved", { name: raw(props.secret?.name ?? v.name.trim()) }),
+      message: t("secrets.saved", {
+        name: raw(props.secret?.name ?? foldSecretName(v.name.trim())),
+      }),
     });
     emit("update:open", false);
   } catch (err) {

@@ -19,15 +19,19 @@ import type { I18nText, TranslateFn } from "@/types/i18n";
 /** Where an alert sends; an absent or null list and a blank on-call team count as none. */
 export interface DeliveryTargets {
   destinations?: readonly string[] | null;
-  workflows?: readonly string[] | null;
   oncall_team?: string | null;
+  /** Ids of the AutoResolves the alert starts, picked or linked. */
+  autoresolves?: readonly string[] | null;
 }
 
-/** Whether an alert names a destination, or (enterprise) a workflow or on-call team, to notify. */
-export const hasDeliveryTarget = (alert: DeliveryTargets): boolean =>
+/** Whether an alert names a destination, or (enterprise) an on-call team, to notify. */
+export const hasNotificationTarget = (alert: DeliveryTargets): boolean =>
   (alert.destinations?.length ?? 0) > 0 ||
-  ((config.isEnterprise === "true" || config.isCloud === "true") &&
-    ((alert.workflows?.length ?? 0) > 0 || !!alert.oncall_team?.trim()));
+  ((config.isEnterprise === "true" || config.isCloud === "true") && !!alert.oncall_team?.trim());
+
+/** Whether a firing goes anywhere: a notification target, or an AutoResolve it starts. */
+export const hasDeliveryTarget = (alert: DeliveryTargets): boolean =>
+  hasNotificationTarget(alert) || (alert.autoresolves?.length ?? 0) > 0;
 
 /** The org config fields that decide whether an incident pages anyone. */
 export interface IncidentReachConfig {
