@@ -13,9 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! The links as a viewer sees them: on an incident's detail and among the map's incidents. A
-//! link rests on trace and metric data, so a viewer sees it only if they can read every stream it
-//! names.
+//! The links as a viewer sees them, on an incident's detail and on the map; a viewer sees a link
+//! only if they can read every trace and metric stream it names.
 
 use std::{collections::HashSet, future::Future};
 

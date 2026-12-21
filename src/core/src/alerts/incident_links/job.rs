@@ -388,9 +388,8 @@ where
     Ok(desired)
 }
 
-/// Sets each incident's nodes: a service the graph holds, else the dependencies its firings'
-/// addresses reached, and the devices and hosts its firings name. Returns the ones it could not
-/// resolve, whose pairs stay as they are, and what the fabric reads found.
+/// Places each incident on graph nodes and on the devices and hosts its firings name. Returns
+/// those left unresolved, whose pairs stay as they are, and what the fabric reads found.
 async fn place_pool<R, RF>(
     (pool, rows): (&mut [LinkIncident], &[IncidentSummary]),
     (linked, kinds): (&HashSet<String>, &Kinds),
