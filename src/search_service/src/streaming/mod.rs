@@ -97,7 +97,7 @@ impl<'a> PartitionedSearch<'a> {
     /// Searches the whole window at once and sends the result as the search shaped it.
     async fn run_whole_window(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
-        let mut res = self.search_once(&input.trace_id, &input.req, None).await?;
+        let mut res = self.search(&input.trace_id, &input.req, None).await?;
         self.run_vrl(&mut res)?;
 
         let window = (input.req.query.start_time, input.req.query.end_time);
@@ -174,7 +174,7 @@ impl<'a> PartitionedSearch<'a> {
     ) -> Result<(Response, Option<i64>), infra::errors::Error> {
         let key = match source {
             PartitionSource::Search(slice) => {
-                return Ok((self.search_once(trace_id, req, slice).await?, None));
+                return Ok((self.search(trace_id, req, slice).await?, None));
             }
             PartitionSource::CachedRows(key, cells) => {
                 let started_at = now_micros();
@@ -193,7 +193,7 @@ impl<'a> PartitionedSearch<'a> {
         let need = req.query.size;
         let mut cell_req = req.clone();
         cell_req.query.size = key.cell_rows();
-        let mut res = self.search_once(trace_id, &cell_req, None).await?;
+        let mut res = self.search(trace_id, &cell_req, None).await?;
         key.write([req.query.start_time, req.query.end_time], &res);
         key.fit(&mut res, need);
         Ok((res, None))
@@ -246,7 +246,7 @@ impl<'a> PartitionedSearch<'a> {
     }
 
     /// Searches one partition; the search writes its usage row.
-    async fn search_once(
+    async fn search(
         &self,
         trace_id: &str,
         req: &Request,
