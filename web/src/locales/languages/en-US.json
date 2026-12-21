@@ -12504,6 +12504,12 @@
       "deleteWarning": "{count} AutoResolve starts from this alert: {names}. It stays saved and keeps its other alerts. Nothing starts it from this alert again. | {count} AutoResolves start from this alert: {names}. They stay saved and keep their other alerts. Nothing starts them from this alert again.",
       "cloneNote": "AutoResolves are not copied. The clone starts with none. Attach one after it is saved.",
       "saveFirst": "Pick an AutoResolve in Destinations. Once the alert is saved, you can edit or swap it here.",
+      "triage": "Triage with AutoResolve",
+      "triageGoal": "Find why the alert \"{name}\" fired and fix the cause.",
+      "runs": {
+        "title": "Runs on this alert",
+        "empty": "No runs on this alert yet."
+      },
       "destinations": {
         "count": "{count} AutoResolve | {count} AutoResolves",
         "attachedAgain": "Someone else attached {name} to this alert again, so it was kept",
@@ -12512,6 +12518,7 @@
       },
       "drawer": {
         "title": "AutoResolve for {alert}",
+        "triageTitle": "Triage {alert} with AutoResolve",
         "subtitle": "Changes here save at once",
         "forAlert": "for {alert}",
         "swapTitle": "Swap {name}",
@@ -38006,6 +38013,8 @@
       "deleteMessage": "Its trigger stops and it can no longer be run. Its past runs stay.",
       "deleted": "AutoResolve deleted",
       "deleteFailed": "The AutoResolve was not deleted. Try again.",
+      "deleteNeedsMcps": "To delete this, you need permission to make changes through {mcps}.",
+      "deleteNeedsAlerts": "To delete this, you need permission to update every alert it starts from.",
       "runFailed": "The AutoResolve could not start. Try again.",
       "saveFailed": "The AutoResolve was not saved. Try again.",
       "notFoundHint": "It may have been deleted.",
@@ -38190,7 +38199,11 @@
       "startsOnHidden": "Starts on an alert you cannot see",
       "run": "Run",
       "runLocked": "{run} is this incident's live run. A new run can start when it ends.",
-      "empty": "No AutoResolve has run on this incident, and none is saved for its alerts."
+      "empty": "No AutoResolve has run on this incident, and none is saved for its alerts.",
+      "triage": "Triage with AutoResolve",
+      "viewRun": "View AutoResolve run",
+      "fromAnalysis": "This run starts from the incident's analysis.",
+      "noAnalysis": "No finished analysis yet. This run will investigate on its own."
     },
     "response": {
       "case": {

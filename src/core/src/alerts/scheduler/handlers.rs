@@ -546,6 +546,8 @@ async fn load_tracked_group_states(
 
 /// What [`dispatch_per_group`] actually did, per group.
 struct GroupDispatchOutcome {
+    /// Groups whose send reached a destination or workflow.
+    delivered: usize,
     failed: usize,
     /// Groups that fired this evaluation, whether or not anything was sent for them.
     fired: usize,
@@ -570,6 +572,11 @@ struct GroupDispatchOutcome {
 }
 
 impl GroupDispatchOutcome {
+    /// Every send failed, so no group's silence opened and the next evaluation only retries them.
+    fn reached_nobody(&self) -> bool {
+        self.failed > 0 && self.delivered == 0
+    }
+
     /// Any muted group names its downtime or ack; only a run with every group muted is Suppressed.
     fn record_downtime(&self, row: &mut TriggerData) {
         if self.downtime_id.is_none() && self.acked_by.is_none() {
@@ -685,6 +692,7 @@ async fn dispatch_per_group(
              skipping per-group dispatch this evaluation"
         );
         return Some(GroupDispatchOutcome {
+            delivered: 0,
             failed: 0,
             fired: 0,
             pending: 0,
@@ -705,6 +713,7 @@ async fn dispatch_per_group(
             // The plan's closes already committed, so their recoveries are owed regardless.
             crate::alerts::recovery::dispatch_group_recoveries(alert, recoveries).await;
             return Some(GroupDispatchOutcome {
+                delivered: 0,
                 failed: 0,
                 fired: 0,
                 pending: 0,
@@ -935,6 +944,7 @@ async fn dispatch_per_group(
         plan.items.len()
     );
     Some(GroupDispatchOutcome {
+        delivered,
         failed,
         fired: plan.not_withheld(),
         pending: plan.pending,
@@ -3479,6 +3489,12 @@ fn failed_cycle_delivered(incident_delivered: bool, delivered_before: &[String])
     incident_delivered || !delivered_before.is_empty()
 }
 
+/// Whether a failed send leaves its firing owed, so the next firing only retries it: another
+/// attempt follows, or the cycle gave up having reached nobody.
+fn firing_still_owed(retry_follows: bool, reached_someone: bool) -> bool {
+    retry_follows || !reached_someone
+}
+
 /// A pending run of an alert with silence stores no end time, as when silence was decided first.
 fn pending_stores_end_time(
     should_store_last_end_time: bool,
@@ -3822,6 +3838,7 @@ async fn handle_alert_triggers(
             backfill_job: None,
             notified_destinations: vec![],
             notified_destinations_level: None,
+            retrying_delivery: false,
             written_destinations: None,
             chart_id: None,
             #[cfg(feature = "enterprise")]
@@ -4102,6 +4119,11 @@ async fn handle_alert_triggers(
 
         return Err(err);
     }
+
+    // Taken once the query has answered, so a failed evaluation leaves it stored; every exit below
+    // stores it cleared unless its send reached nobody. AutoResolve starts no run on such a retry.
+    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
+    let retries_delivery = trigger_data.take_retrying_delivery();
 
     #[cfg_attr(not(feature = "enterprise"), allow(unused_mut))]
     let mut trigger_results = result.unwrap();
@@ -4561,7 +4583,9 @@ async fn handle_alert_triggers(
         };
 
         #[cfg(feature = "enterprise")]
-        if !crate::autoresolve::siem_followup::on_siem_fired(&alert, triggered_at, &siem_cases) {
+        if !crate::autoresolve::siem_followup::on_siem_fired(&alert, triggered_at, &siem_cases)
+            && !retries_delivery
+        {
             crate::autoresolve::triggers::on_alert_fired(&alert, triggered_at, fired_into);
         }
 
@@ -4709,6 +4733,7 @@ async fn handle_alert_triggers(
             }
             record_delivery(&mut trigger_data);
             episode_delivered = true;
+            trigger_data.retrying_delivery = dispatch.reached_nobody();
             trigger_data.period_end_time = if should_store_last_end_time {
                 Some(trigger_results.end_time)
             } else {
@@ -4818,6 +4843,8 @@ async fn handle_alert_triggers(
                         // reachable from the evaluation-error path, so that
                         // safety valve does NOT trip for delivery failures.
                         trigger_data_stream.status = RunOutcome::NotifyFailed;
+                        trigger_data.retrying_delivery =
+                            firing_still_owed(true, !succeeded.is_empty());
                         #[cfg(feature = "enterprise")]
                         super::siem::SiemRun::restore(siem_run.as_ref(), &mut trigger_data);
                         let retry_data = json::to_string(&trigger_data).unwrap();
@@ -4903,6 +4930,7 @@ async fn handle_alert_triggers(
                             record_delivery(&mut trigger_data);
                             episode_delivered = true;
                         }
+                        trigger_data.retrying_delivery = firing_still_owed(false, delivered);
                         // D6: nothing landed, so no silence window opens.
                         if !delivered && new_trigger.is_silenced {
                             new_trigger.next_run_at = alert
@@ -4919,6 +4947,7 @@ async fn handle_alert_triggers(
                         trigger_data_stream.next_run_at = new_trigger.next_run_at;
                         db::scheduler::update_trigger(new_trigger, true, &query_trace_id).await?;
                     } else {
+                        trigger_data.retrying_delivery = firing_still_owed(true, false);
                         #[cfg(feature = "enterprise")]
                         super::siem::SiemRun::restore(siem_run.as_ref(), &mut trigger_data);
                         let trigger_data = json::to_string(&trigger_data).unwrap();
@@ -8321,6 +8350,7 @@ mod tests {
         errors: &[&str],
     ) -> GroupDispatchOutcome {
         GroupDispatchOutcome {
+            delivered,
             failed,
             fired: delivered + failed,
             pending,
@@ -10016,6 +10046,33 @@ mod tests {
         );
         assert!(!starts_silence_window(false, false, 10, false));
         assert!(!starts_silence_window(true, false, 10, true));
+    }
+
+    #[test]
+    fn a_failed_send_leaves_the_next_firing_a_retry_until_someone_is_reached() {
+        assert!(
+            firing_still_owed(true, false),
+            "every send failed and another attempt follows"
+        );
+        assert!(
+            firing_still_owed(true, true),
+            "a partial failure is retried before its cycle ends"
+        );
+        assert!(
+            firing_still_owed(false, false),
+            "the cycle gave up with nobody reached: no silence window, so the next run fires again"
+        );
+        assert!(
+            !firing_still_owed(false, true),
+            "someone was reached, so the next firing is a new one"
+        );
+        // A multi-alert has no retry cycle: a group whose send failed is sent again next run.
+        assert!(dispatch_counts(0, 2, 0, &["group a: boom"]).reached_nobody());
+        assert!(!dispatch_counts(1, 1, 0, &["group a: boom"]).reached_nobody());
+        assert!(
+            !dispatch_counts(0, 0, 1, &[]).reached_nobody(),
+            "nothing was sent"
+        );
     }
 
     #[test]

@@ -33,7 +33,8 @@ const mountAction = (props: Record<string, unknown> = {}) => {
     global: {
       plugins: [i18n],
       // The item is read here, not opened: outside a menu the real one has no context.
-      stubs: props.menu ? { ODropdownItem: true } : {},
+      stubs: props.menu || props.triage ? { ODropdownItem: true } : {},
+      renderStubDefaultSlot: true,
     },
   });
   return wrapper;
@@ -80,5 +81,27 @@ describe("AlertListAutoResolveAction", () => {
     const blocked = mountAction({ menu: true, unsupported: true }).findComponent(ODropdownItem);
     expect(blocked.props("disabled")).toBe(true);
     expect(blocked.props("description")).toBe(SCHEDULED_ONLY);
+  });
+
+  it("is the ⋮ menu's Triage item at every width, which opens on a select", () => {
+    const w = mountAction({ triage: true });
+    const item = w.findComponent(ODropdownItem);
+
+    expect(w.text()).toBe("Triage with AutoResolve");
+    expect(item.attributes("data-test")).toBe("alert-list-Gateway 5xx-autoresolve-triage");
+    expect(item.classes()).not.toContain("md:hidden");
+    expect(item.props("disabled")).toBe(false);
+    item.vm.$emit("select");
+    expect(w.emitted("open")).toHaveLength(1);
+  });
+
+  it.each([
+    ["a row that cannot start one", { unsupported: true }, SCHEDULED_ONLY],
+    ["a row whose Edit is locked", { lockedReason: LOCKED }, LOCKED],
+  ])("the Triage item is disabled with the reason on %s", (_case, props, reason) => {
+    const item = mountAction({ triage: true, ...props }).findComponent(ODropdownItem);
+
+    expect(item.props("disabled")).toBe(true);
+    expect(item.props("description")).toBe(reason);
   });
 });

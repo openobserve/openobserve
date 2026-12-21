@@ -277,7 +277,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OCollapsible v-model="threadOpen" trigger-class="px-4 py-2">
               <template #trigger="{ open }">
                 <span class="flex min-w-0 flex-1 items-center gap-2">
-                  <OIcon name="check-circle" size="sm" class="text-status-positive shrink-0" />
+                  <OIcon
+                    :name="investigationGotNoAnswer ? 'error' : 'check-circle'"
+                    size="sm"
+                    class="shrink-0"
+                    :class="
+                      investigationGotNoAnswer ? 'text-status-negative' : 'text-status-positive'
+                    "
+                    :data-status="investigationGotNoAnswer ? 'failed' : 'ok'"
+                    data-test="autoresolve-run-investigated-icon"
+                  />
                   <span class="text-text-heading shrink-0 text-sm font-semibold">
                     {{ t("autoresolve.run.investigated") }}
                   </span>
@@ -558,6 +567,7 @@ import {
   checkRan,
   CORRECTION_KIND_KEY,
   deadlineText,
+  investigationFailed,
   investigationSummary,
   isCancelledWait,
   namesSentence,
@@ -652,6 +662,9 @@ watch(
 );
 
 const investigation = computed(() => (run.value ? investigationSummary(run.value) : null));
+const investigationGotNoAnswer = computed(
+  () => !!run.value && !!investigation.value && investigationFailed(run.value, investigation.value),
+);
 // A later pass is headed by who asked again: the newest correction between the two plans.
 const investigatedPasses = computed(() => {
   const passes = investigation.value?.passes ?? [];
@@ -791,9 +804,18 @@ const cancelledWait = computed(() => !!run.value && isCancelledWait(run.value));
 const stateNotice = computed<{ variant: InlineNoticeVariant; text: I18nText } | null>(() => {
   const current = run.value;
   if (!current) return null;
-  const detail = current.outcome?.error?.trim() || current.outcome?.explanation?.trim();
   // The server's sentence can lead the notice, so it needs its own full stop.
-  const reason = detail ? raw(/[.!?…]$/.test(detail) ? detail : `${detail}.`) : null;
+  const sentence = (text?: string | null) => {
+    const said = text?.trim();
+    return said ? (/[.!?…]$/.test(said) ? said : `${said}.`) : null;
+  };
+  // With a verdict the outcome card leads with the MCP that answered no call.
+  const unanswered = current.outcome?.verdict ? null : current.outcome?.mcp_unreachable_note;
+  const detail = [
+    sentence(current.outcome?.error) ?? sentence(current.outcome?.explanation),
+    sentence(unanswered),
+  ].filter(Boolean);
+  const reason = detail.length ? raw(detail.join(" ")) : null;
   switch (current.state) {
     case "step_failed": {
       const failed = current.steps.find((s) => s.state === "failed");
