@@ -224,3 +224,28 @@ describe("useRoleSave network failure", () => {
     });
   });
 });
+
+describe("useRoleSave server refusals", () => {
+  const failedToast = async (response: unknown) => {
+    vi.mocked(toast).mockClear();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    await useRoleSave(makeDeps(() => Promise.reject({ response }))).saveRole();
+    await flushPromises();
+    return vi.mocked(toast).mock.calls.map(([arg]) => arg);
+  };
+
+  it.each([
+    [404, "Role not found"],
+    [400, "Standard roles cannot be modified"],
+  ])("shows the server's reason for a %s", async (status, message) => {
+    expect(await failedToast({ status, data: { code: status, message } })).toEqual([
+      { variant: "error", message },
+    ]);
+  });
+
+  it("keeps the generic toast for a 500", async () => {
+    expect(await failedToast({ status: 500, data: { message: "boom" } })).toEqual([
+      { variant: "error", message: i18n.global.t("iam.editRole.updateError") },
+    ]);
+  });
+});

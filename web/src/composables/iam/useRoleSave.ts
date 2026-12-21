@@ -140,10 +140,13 @@ export const useRoleSave = (deps: SaveDeps) => {
         return true;
       })
       .catch((err) => {
-        if (err?.response?.status != 403) {
+        const status = err?.response?.status;
+        if (status != 403) {
+          // 400 and 404 carry the reason (unknown or standard role) the generic text would hide.
+          const reason = status === 400 || status === 404 ? err.response.data?.message : "";
           toast({
             variant: "error",
-            message: t("iam.editRole.updateError"),
+            message: reason || t("iam.editRole.updateError"),
           });
         }
         console.log(err);

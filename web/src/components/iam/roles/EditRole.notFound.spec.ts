@@ -22,6 +22,7 @@ import store from "@/test/unit/helpers/store";
 import { queryClient } from "@/composables/query/queryClient";
 import { getAllRolePermissions, getRoles, getRoleUsers, updateRole } from "@/services/iam";
 import { byTest, click } from "@/test/unit/helpers/draftDom";
+import { hasEditorDraft, writeEditorDraft } from "@/utils/drafts/editorDraftStore";
 import EditRole from "./EditRole.vue";
 
 vi.setConfig({ testTimeout: 20000 });
@@ -132,6 +133,21 @@ describe("EditRole for a role name that is not in the org", () => {
     expect(getRoleUsers).not.toHaveBeenCalled();
     expect(updateRole).not.toHaveBeenCalled();
     expect(Object.keys(localStorage).filter((key) => key.includes("ghost"))).toEqual([]);
+  });
+
+  it("drops the saved edit draft of the missing role", async () => {
+    const scope = {
+      kind: "iam_role" as const,
+      org: "default",
+      entityId: "ghost",
+      userEmail: "example@gmail.com",
+    };
+    writeEditorDraft(scope, { data: { added: [], removed: [] }, baseHash: "x" });
+    expect(hasEditorDraft(scope)).toBe(true);
+
+    await mountEditor("ghost");
+
+    expect(hasEditorDraft(scope)).toBe(false);
   });
 
   it("the button goes back to the roles list", async () => {

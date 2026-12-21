@@ -1,4 +1,3 @@
-// #4141: the role editor URL for a name that is not a role shows "Role not found", not a savable editor.
 const {
   test,
   expect,
@@ -19,7 +18,7 @@ test.describe("Edit role with an unknown name regression", () => {
     test.skip(!(await rbacEnabled(page)), "RBAC is off (OSS build)");
   });
 
-  test("an unknown role name shows not-found with no Save and a way back to the roles list @bug-4141 @P2 @regression @iam", async ({
+  test("an unknown role name shows not-found with no Save and a way back to the roles list @P2 @regression @iam", async ({
     page,
   }) => {
     await pm.rolesPage.gotoEditRoleUrl(unknownRole);

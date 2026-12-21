@@ -631,7 +631,8 @@ const updateActiveTab = (tab: string) => {
   activeTab.value = tab;
 };
 
-// Only a list that omits the role proves it missing; a failed lookup answers "exists" and the PUT's 404 is the backstop.
+// Only a list that omits the role proves it missing; a failed lookup answers "exists".
+// The PUT's 404 is the backstop.
 const roleExists = (org: string): Promise<boolean> =>
   queryClient
     .fetchQuery({ ...rolesQuery(org), staleTime: 0 })
@@ -648,6 +649,11 @@ const getRoleDetails = () => {
       if (!(await lookup)) {
         roleNotFound.value = true;
         isFetchingInitialRoles.value = false;
+        deleteEditorDraftsFor({
+          kind: "iam_role",
+          org: store.state.selectedOrganization.identifier,
+          entityId: editingRole.value,
+        });
         return;
       }
 
