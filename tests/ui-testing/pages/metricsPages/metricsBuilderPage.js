@@ -1371,22 +1371,23 @@ export class MetricsBuilderPage {
     /**
      * Select a dashboard from the dashboard dropdown in Add to Dashboard dialog
      * @param {string} dashboardName - option value, i.e. the dashboard id
-     * @param {string} [searchText] - text typed into the search box; options filter by title
+     * @param {string} [searchText] - dashboard title to type into the search box; omitted means no search
      */
-    async selectDashboardInDialog(dashboardName, searchText = dashboardName) {
-        if (await this.dashboardDropdown.isVisible({ timeout: 5000 }).catch(() => false)) {
+    async selectDashboardInDialog(dashboardName, searchText) {
+        const dropdownShown = await this.dashboardDropdown.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false);
+        if (dropdownShown) {
             await this.dashboardSelectionTrigger.click();
             await this.dashboardDropdownPopover.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
 
-            // OSelect popover search: Ctrl+A → Backspace → fill
-            if (await this.dashboardDropdownFieldInput.isVisible({ timeout: 1500 }).catch(() => false)) {
+            // OSelect filters by label, not by the id in data-test-value, so only a title may be typed.
+            if (searchText && await this.dashboardDropdownFieldInput.waitFor({ state: 'visible', timeout: 1500 }).then(() => true, () => false)) {
                 await this.dashboardDropdownFieldInput.press('ControlOrMeta+a').catch(() => {});
                 await this.dashboardDropdownFieldInput.press('Backspace').catch(() => {});
                 await this.dashboardDropdownFieldInput.fill(searchText);
             }
 
             const option = this.page.locator(`[data-test="dashboard-dropdown-dashboard-selection-option"][data-test-value="${dashboardName}"]`).first();
-            if (await option.isVisible({ timeout: 3000 }).catch(() => false)) {
+            if (await expect(option).toBeVisible({ timeout: 10000 }).then(() => true, () => false)) {
                 await option.click();
                 await this.dashboardDropdownPopover.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
                 return true;
