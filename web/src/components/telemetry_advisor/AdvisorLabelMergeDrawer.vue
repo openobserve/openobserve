@@ -47,7 +47,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :key="row.key"
               class="flex items-baseline gap-4 max-md:flex-wrap max-md:gap-y-1"
             >
-              <span class="text-text-secondary w-20 shrink-0 text-sm max-md:w-auto max-md:flex-1">
+              <span class="text-text-secondary w-12 shrink-0 text-sm max-md:w-auto max-md:flex-1">
                 {{ row.label }}
               </span>
               <OTruncatedText
