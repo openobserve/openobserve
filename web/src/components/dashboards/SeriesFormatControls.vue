@@ -53,7 +53,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-state="no-series"
         >
           <OIcon name="info-outline" size="xs" class="shrink-0" />
-          <span>{{ t("dashboard.seriesFormattingNoSeries") }}</span>
+          <span>{{
+            queryRan
+              ? t("dashboard.seriesFormattingQueryNoSeries")
+              : t("dashboard.seriesFormattingNoSeries")
+          }}</span>
         </div>
         <div
           v-else-if="matchState === 'none'"
@@ -195,33 +199,45 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="dashboard-series-format-line-row"
       >
         <span :class="[LABEL_CLASS, 'min-h-8']">{{ t("dashboard.seriesStyleLine") }}</span>
-        <div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
-          <div class="min-w-0 flex-[1_1_8rem]">
-            <OSelect
-              :model-value="override.style.lineStyle"
-              :options="lineStyleOptions"
-              :aria-label="t('dashboard.seriesStyleLineStyle')"
-              data-test="dashboard-series-format-line-style"
-              @update:model-value="patchStyle({ lineStyle: ($event as any) ?? null })"
-            />
-          </div>
-          <div class="flex min-w-0 items-center gap-2">
-            <label :for="lineWidthId" :class="INLINE_LABEL_CLASS">{{
-              t("dashboard.seriesStyleLineWidth")
-            }}</label>
-            <div class="w-20 min-w-12 shrink">
-              <OInput
-                :id="lineWidthId"
-                type="number"
-                :min="0"
-                :max="20"
-                :model-value="override.style.lineWidth"
-                :placeholder="lineWidthPlaceholder"
-                data-test="dashboard-series-format-line-width"
-                @update:model-value="patchStyle({ lineWidth: String($event ?? '') })"
+        <div class="flex min-w-0 flex-1 flex-col gap-1.5">
+          <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+            <div class="min-w-0 flex-[1_1_8rem]">
+              <OSelect
+                :model-value="override.style.lineStyle"
+                :options="lineStyleOptions"
+                :aria-label="t('dashboard.seriesStyleLineStyle')"
+                data-test="dashboard-series-format-line-style"
+                @update:model-value="patchStyle({ lineStyle: ($event as any) ?? null })"
               />
             </div>
+            <div class="flex min-w-0 items-center gap-2">
+              <label :for="lineWidthId" :class="INLINE_LABEL_CLASS">{{
+                t("dashboard.seriesStyleLineWidth")
+              }}</label>
+              <div class="w-20 min-w-12 shrink">
+                <OInput
+                  :id="lineWidthId"
+                  type="number"
+                  :min="0"
+                  :max="MAX_SERIES_LINE_WIDTH"
+                  :model-value="override.style.lineWidth"
+                  :placeholder="lineWidthPlaceholder"
+                  :error="styleErrors.lineWidth"
+                  :aria-describedby="styleErrors.lineWidth ? lineWidthErrorId : undefined"
+                  data-test="dashboard-series-format-line-width"
+                  @update:model-value="patchStyle({ lineWidth: String($event ?? '') })"
+                />
+              </div>
+            </div>
           </div>
+          <span
+            v-if="styleErrors.lineWidth"
+            :id="lineWidthErrorId"
+            class="text-input-error-text text-xs leading-snug"
+            role="alert"
+            data-test="dashboard-series-format-line-width-error"
+            >{{ t("dashboard.seriesStyleLineWidthRange", { max: MAX_SERIES_LINE_WIDTH }) }}</span
+          >
         </div>
       </div>
 
@@ -229,28 +245,40 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <label :for="fillOpacityId" :class="[LABEL_CLASS, 'min-h-8']">{{
           t("dashboard.seriesStyleFillOpacity")
         }}</label>
-        <div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
-          <div class="w-24 min-w-12 shrink">
-            <OInput
-              :id="fillOpacityId"
-              type="number"
-              :min="0"
-              :max="100"
-              :model-value="override.style.fillOpacity"
-              :placeholder="t('dashboard.seriesStylePanelDefault')"
-              data-test="dashboard-series-format-fill-opacity"
-              @update:model-value="patchStyle({ fillOpacity: String($event ?? '') })"
-            />
+        <div class="flex min-w-0 flex-1 flex-col gap-1.5">
+          <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+            <div class="w-28 min-w-12 shrink">
+              <OInput
+                :id="fillOpacityId"
+                type="number"
+                :min="0"
+                :max="100"
+                :model-value="override.style.fillOpacity"
+                :placeholder="t('dashboard.default')"
+                :error="styleErrors.fillOpacity"
+                :aria-describedby="styleErrors.fillOpacity ? fillOpacityErrorId : undefined"
+                data-test="dashboard-series-format-fill-opacity"
+                @update:model-value="patchStyle({ fillOpacity: String($event ?? '') })"
+              />
+            </div>
+            <div v-if="drawsLine" class="min-w-0 flex-[1_1_8rem]">
+              <OSelect
+                :model-value="showPointsValue"
+                :options="showPointsOptions"
+                :aria-label="t('dashboard.seriesStyleShowPoints')"
+                data-test="dashboard-series-format-show-points"
+                @update:model-value="onShowPoints"
+              />
+            </div>
           </div>
-          <div v-if="drawsLine" class="min-w-0 flex-[1_1_8rem]">
-            <OSelect
-              :model-value="showPointsValue"
-              :options="showPointsOptions"
-              :aria-label="t('dashboard.seriesStyleShowPoints')"
-              data-test="dashboard-series-format-show-points"
-              @update:model-value="onShowPoints"
-            />
-          </div>
+          <span
+            v-if="styleErrors.fillOpacity"
+            :id="fillOpacityErrorId"
+            class="text-input-error-text text-xs leading-snug"
+            role="alert"
+            data-test="dashboard-series-format-fill-opacity-error"
+            >{{ t("dashboard.seriesStyleFillOpacityRange") }}</span
+          >
         </div>
       </div>
 
@@ -399,10 +427,13 @@ import { getUnitOptions, type UnitOption } from "@/composables/dashboard/useColu
 import { THRESHOLD_CHART_TYPES } from "@/composables/dashboard/useConfigPanel";
 import { isRowTimeline } from "@/utils/dashboard/chartTypeGroups";
 import {
+  MAX_SERIES_LINE_WIDTH,
+  drawsSeriesLine,
   isDecimalsOutOfRange,
   showClampedInputText,
   parseDecimals,
   seriesPatternError,
+  seriesStyleErrors,
   type SeriesOverrideDraft,
   type SeriesStyleDraft,
 } from "@/composables/dashboard/useSeriesFormatting";
@@ -420,6 +451,8 @@ const props = withDefaults(
     /** The panel's line width, shown as the line width placeholder. */
     panelLineWidth?: number | null;
     hasColouredValueMappings?: boolean;
+    /** Whether the panel's query has run, so an empty series list means it returned none. */
+    queryRan?: boolean;
   }>(),
   {
     seriesNames: () => [],
@@ -430,6 +463,7 @@ const props = withDefaults(
     panelDecimals: null,
     panelLineWidth: null,
     hasColouredValueMappings: false,
+    queryRan: false,
   },
 );
 
@@ -450,7 +484,6 @@ const AXIS_CHART_TYPES = [
 const INLINE_LABEL_CLASS =
   "o-input-label text-compact text-input-label-text leading-tight font-medium";
 const HIDE_TARGETS = ["chart", "legend", "tooltip"] as const;
-const BAR_CHART_TYPES = ["bar", "h-bar", "stacked", "h-stacked"];
 const DEFAULT_LINE_WIDTH = 1.5;
 const PALETTE_SWATCHES = 8;
 const DEFAULT_DECIMALS = 2;
@@ -461,6 +494,8 @@ const displayNameId = useId();
 const decimalsId = useId();
 const lineWidthId = useId();
 const fillOpacityId = useId();
+const lineWidthErrorId = useId();
+const fillOpacityErrorId = useId();
 const stackGroupId = useId();
 
 const patch = (changes: Partial<SeriesOverrideDraft>) => emit("update", changes);
@@ -470,11 +505,8 @@ const patchStyle = (changes: Partial<SeriesStyleDraft>) =>
 
 const showStyle = computed(() => SERIES_STYLE_CHART_TYPES.has(props.chartType));
 const isHorizontal = computed(() => props.chartType === "h-bar" || props.chartType === "h-stacked");
-// Bar panels draw bars unless an override draws the series as a line.
-const drawsLine = computed(() => {
-  const draw = props.override.style.drawStyle;
-  return draw ? draw === "line" : !BAR_CHART_TYPES.includes(props.chartType);
-});
+const drawsLine = computed(() => drawsSeriesLine(props.chartType, props.override.style.drawStyle));
+const styleErrors = computed(() => seriesStyleErrors(props.override, props.chartType));
 
 const panelDefaultOption = () => ({ label: t("dashboard.seriesStylePanelDefault"), value: null });
 
