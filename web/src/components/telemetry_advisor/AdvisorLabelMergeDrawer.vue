@@ -101,19 +101,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 }}</OTag>
               </template>
             </OTable>
-            <div v-if="breakdown.length > BREAKDOWN_ROWS">
+            <div v-if="breakdown.length > BREAKDOWN_ROWS" class="flex justify-center">
               <OButton
                 variant="ghost"
-                size="sm"
+                size="icon-sm"
+                :icon-left="expanded ? 'keyboard-double-arrow-up' : 'keyboard-double-arrow-down'"
+                :aria-label="toggleLabel"
+                :title="toggleLabel"
                 data-test="telemetry-advisor-merge-breakdown-toggle"
                 @click="expanded = !expanded"
-              >
-                {{
-                  expanded
-                    ? t("telemetryAdvisor.merge.showFewerLabels")
-                    : t("telemetryAdvisor.merge.showAllLabels", { count: breakdown.length })
-                }}
-              </OButton>
+              />
             </div>
             <OText variant="meta" as="p" data-test="telemetry-advisor-merge-not-product">
               {{ t("telemetryAdvisor.merge.notProduct") }}
@@ -245,6 +242,11 @@ const expanded = ref(false);
 watch(
   () => props.labels,
   () => (expanded.value = false),
+);
+const toggleLabel = computed(() =>
+  expanded.value
+    ? t("telemetryAdvisor.merge.showFewerLabels")
+    : t("telemetryAdvisor.merge.showAllLabels", { count: breakdown.value.length }),
 );
 const shownBreakdown = computed(() =>
   expanded.value ? breakdown.value : breakdown.value.slice(0, BREAKDOWN_ROWS),
