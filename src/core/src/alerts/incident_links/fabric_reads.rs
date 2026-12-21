@@ -93,10 +93,14 @@ where
     let FirstRead { part, rows } = first;
     let asks = Asks::of(&part, &lookup.seeds);
     let names = asks.f2_names(&lookup.seeds);
-    let (second, faults) = tokio::join!(
-        read_second(instant, lookup, (&asks, rows)),
-        read_faults((instant, range), lookup.window, &names)
-    );
+    // An incomplete first part makes `assemble` drop every fault, so they are not read.
+    let faults = async {
+        match part.complete {
+            true => read_faults((instant, range), lookup.window, &names).await,
+            false => None,
+        }
+    };
+    let (second, faults) = tokio::join!(read_second(instant, lookup, (&asks, rows)), faults);
     let reads = Reads {
         first: part,
         asks,
@@ -459,6 +463,24 @@ mod tests {
                 .values()
                 .all(|d| d.state == InfraState::Unknown)
         );
+    }
+
+    #[tokio::test]
+    async fn an_incomplete_first_part_skips_the_fault_reads_and_stays_partial() {
+        let failing =
+            |_: String, _: i64| std::future::ready(Err::<Vec<InstantValue>, _>("boom".to_string()));
+        let asked_ranges = Arc::new(Mutex::new(0usize));
+        let counter = asked_ranges.clone();
+        let range = move |_: String, _: (i64, i64, i64)| {
+            *counter.lock().unwrap() += 1;
+            std::future::ready(Ok(Vec::new()))
+        };
+        let look = lookup(&["leaf-1"], (END - 6 * HOUR, END));
+        let first = read_fabric_first(&failing, &look).await;
+        let (facts, notes) = read_fabric_rest((&failing, &range), &look, first).await;
+        assert_eq!(*asked_ranges.lock().unwrap(), 0);
+        assert_eq!(notes, ["infra:fabric_partial"]);
+        assert!(!facts.complete);
     }
 
     #[tokio::test]
