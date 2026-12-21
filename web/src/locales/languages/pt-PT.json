@@ -17441,7 +17441,8 @@
     "preview": "Pré-visualização",
     "test": "Teste",
     "saved": "Destino guardado com sucesso",
-    "staleSave": "Alguém guardou este destino depois de o abrir, pelo que as suas alterações não foram guardadas. O destino guardado está agora carregado; faça novamente as suas alterações.",
+    "staleSave": "Não guardado: alterado por outra pessoa. Recarregado; repita.",
+    "readOnlySave": "Pode ver este destino, mas não alterá-lo.",
     "customWebhook": "Personalizado (Webhook)",
     "customEmail": "Personalizado (e-mail)",
     "custom": "Personalizado",
@@ -42342,6 +42343,7 @@
       "nameReferenced": "Algo já referencia este nome. Escolha outro.",
       "valueTooShort": "Utilize pelo menos 4 caracteres.",
       "backendRequired": "Escolha um cofre externo.",
+      "locatorRequired": "Indique onde o segredo está guardado no cofre.",
       "notFound": "Este segredo ou cofre externo já não existe.",
       "forbiddenLead": "Não tem permissão para alterar este segredo.",
       "forbiddenDetail": "Contacte o seu administrador se acredita que deve ter acesso.",
@@ -42454,6 +42456,8 @@
       "createPersists": "O segredo é criado agora, mesmo que saia deste formulário sem guardar.",
       "valueHelp": "Apenas escrita. Ninguém o pode ler.",
       "uses": "Usado por {names}.",
+      "usesNoRedirect": "Usa {names}. Os redirecionamentos não são seguidos.",
+      "noRedirect": "Os redirecionamentos não são seguidos.",
       "row": {
         "noUse": "Não pode usar este segredo",
         "insecure": "Enviado apenas por https"

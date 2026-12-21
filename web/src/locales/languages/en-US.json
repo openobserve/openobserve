@@ -17439,7 +17439,8 @@
     "preview": "Preview",
     "test": "Test",
     "saved": "Destination saved successfully",
-    "staleSave": "Someone saved this destination after you opened it, so your changes were not saved. The saved destination is now loaded; make your changes again.",
+    "staleSave": "Not saved: changed by someone else. Reloaded; redo your changes.",
+    "readOnlySave": "You can view this destination but not change it.",
     "customWebhook": "Custom (Webhook)",
     "customEmail": "Custom (Email)",
     "custom": "Custom",
@@ -42346,6 +42347,7 @@
       "nameReferenced": "Something already references this name. Pick another.",
       "valueTooShort": "Use at least 4 characters.",
       "backendRequired": "Pick an external vault.",
+      "locatorRequired": "Enter where the secret is stored in the vault.",
       "notFound": "This secret or external vault no longer exists.",
       "forbiddenLead": "You don't have permission to change this secret.",
       "forbiddenDetail": "Contact your administrator if you believe you should have access.",
@@ -42458,6 +42460,8 @@
       "createPersists": "The secret is created now, even if you leave this form without saving.",
       "valueHelp": "Write-only. Nobody can read it back.",
       "uses": "Uses {names}.",
+      "usesNoRedirect": "Uses {names}. Redirects are not followed.",
+      "noRedirect": "Redirects are not followed.",
       "row": {
         "noUse": "You can't use this secret",
         "insecure": "Sent only over https"

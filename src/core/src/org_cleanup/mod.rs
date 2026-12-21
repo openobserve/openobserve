@@ -653,6 +653,7 @@ async fn execute_step(
         }
         if step == "drain_deleted_files_final" {
             delete_org_storage_providers(org_id).await?;
+            delete_org_secret_store(org_id).await?;
             // Last: the provider rows are encrypted under the org DEK, and a node may load them.
             delete_org_cipher_keys(org_id)
                 .await
@@ -893,6 +894,21 @@ async fn delete_org_storage_providers(org_id: &str) -> Result<(), anyhow::Error>
     crate::db::org_storage::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("drain_deleted_files_final/org_storage_providers: {e}"))
+}
+
+/// After the providers: a provider key ref resolves through these rows until its last drain ends.
+async fn delete_org_secret_store(org_id: &str) -> Result<(), anyhow::Error> {
+    use infra::table::{org_secret_backends, org_secrets, secret_ref_validations};
+    org_secrets::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("drain_deleted_files_final/org_secrets: {e}"))?;
+    secret_ref_validations::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("drain_deleted_files_final/secret_ref_validations: {e}"))?;
+    org_secret_backends::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("drain_deleted_files_final/org_secret_backends: {e}"))?;
+    Ok(())
 }
 
 /// Delete every downtime through the db layer, so caches, regions and OpenFGA tuples drop it.
@@ -1227,12 +1243,6 @@ async fn delete_scorers_and_eval_jobs(org_id: &str) -> Result<(), anyhow::Error>
     Ok(())
 }
 
-async fn delete_secret_ref_validations(org_id: &str) -> Result<(), anyhow::Error> {
-    infra::table::secret_ref_validations::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/secret_ref_validations: {e}"))
-}
-
 async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     #[cfg(feature = "cloud")]
     use infra::table::trial_quota_usage;
@@ -1240,11 +1250,11 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
         ai_memory, alert_acks, alert_calibration, alert_incidents, alert_leases, anomaly_detection,
         autoresolve, compactor_manual_jobs, distinct_values, external_alerts, gen_ai_agents,
         incident_events, incident_integrations, llm_eval, llm_prompts, llm_secrets, oncall_teams,
-        org_ai_toolsets, org_secret_backends, org_secrets, org_telephony, providers, query_history,
-        ratelimit, rca_runs, rca_steering, re_pattern, re_pattern_stream_map, rum_pa,
-        score_configs, search_queue, slack_alert_messages, slo, slo_backfill_jobs, slo_budget,
-        slos, status_pages, synthetics_agents, synthetics_checks, synthetics_environments,
-        synthetics_locations, synthetics_probe_tokens, synthetics_variables, timed_annotations,
+        org_ai_toolsets, org_telephony, providers, query_history, ratelimit, rca_runs,
+        rca_steering, re_pattern, re_pattern_stream_map, rum_pa, score_configs, search_queue,
+        slack_alert_messages, slo, slo_backfill_jobs, slo_budget, slos, status_pages,
+        synthetics_agents, synthetics_checks, synthetics_environments, synthetics_locations,
+        synthetics_probe_tokens, synthetics_variables, timed_annotations,
     };
 
     // FK-constrained children must be deleted before their parents.
@@ -1357,13 +1367,6 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     synthetics_probe_tokens::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/synthetics_probe_tokens: {e}"))?;
-    org_secrets::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/org_secrets: {e}"))?;
-    delete_secret_ref_validations(org_id).await?;
-    org_secret_backends::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/org_secret_backends: {e}"))?;
     llm_secrets::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/llm_secrets: {e}"))?;
@@ -5821,8 +5824,6 @@ mod tests {
             "ai_memory::delete_by_org(org_id)",
             "llm_secrets::delete_by_org(org_id)",
             "org_ai_toolsets::delete_by_org(org_id)",
-            "org_secret_backends::delete_by_org(org_id)",
-            "org_secrets::delete_by_org(org_id)",
             "providers::delete_all_by_org(org_id)",
             "synthetics_checks::delete_by_org(org_id)",
             "synthetics_variables::delete_by_org(",
@@ -5846,6 +5847,17 @@ mod tests {
             .find("delete_org_cipher_keys(org_id)")
             .expect("step 850 deletes the cipher keys");
         assert!(providers < keys, "the keys went before the provider rows");
+        let secrets = final_drain
+            .find("delete_org_secret_store(org_id)")
+            .expect("step 850 deletes the secret store rows");
+        assert!(
+            providers < secrets && secrets < keys,
+            "the secrets must outlive the providers and go before the DEK they are sealed under"
+        );
+        assert!(
+            !db_resources_step().contains("org_secrets::delete_by_org("),
+            "step 300 deletes the secrets a provider key ref needs for the final drain"
+        );
         const { assert!(ORDER_DELETE_DB_RESOURCES < ORDER_DRAIN_DELETED_FILES_FINAL) };
     }
 
@@ -6132,7 +6144,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_db_resources_step_clears_both_secret_store_tables() {
+    async fn test_secret_store_rows_outlive_a_restart_between_step_300_and_the_final_drain() {
         use infra::table::{org_secret_backends, org_secrets};
         use sea_orm::ConnectionTrait;
         if !meta_store().await {
@@ -6156,13 +6168,50 @@ mod tests {
         ] {
             conn.execute_unprepared(&sql).await.unwrap();
         }
+        let rows = || async {
+            (
+                org_secrets::list(conn, &org).await.unwrap().len(),
+                org_secret_backends::list(conn, &org).await.unwrap().len(),
+            )
+        };
+        let step = "drain_deleted_files_final";
+        let waiting = DrainPass {
+            pending: true,
+            ..Default::default()
+        };
+        let before_restart = PendingRowsCleanup {
+            passes: std::sync::Mutex::new(vec![waiting]),
+        };
+        let after_restart = PendingRowsCleanup {
+            passes: std::sync::Mutex::new(vec![]),
+        };
+
         run_db_resources_step(&org).await;
-        assert!(org_secrets::list(conn, &org).await.unwrap().is_empty());
-        assert!(
-            org_secret_backends::list(conn, &org)
-                .await
-                .unwrap()
-                .is_empty()
+        let after_300 = rows().await;
+        let first = execute_step(&org, &org, step, &before_restart)
+            .await
+            .unwrap();
+        let while_draining = rows().await;
+        let resumed = execute_step(&org, &org, step, &after_restart)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            after_300,
+            (1, 1),
+            "step 300 deleted the secrets the drain needs"
+        );
+        assert_eq!(first, StepOutcome::Retry(waiting));
+        assert_eq!(
+            while_draining,
+            (1, 1),
+            "a secret went while objects were queued"
+        );
+        assert_eq!(resumed, StepOutcome::Done);
+        assert_eq!(
+            rows().await,
+            (0, 0),
+            "step 850 left secret store rows behind"
         );
     }
 

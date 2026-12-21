@@ -46,7 +46,9 @@ impl Destination {
 
     /// An opaque tag of the stored content, served as the `ETag`; equal content gives an equal tag.
     pub fn revision(&self) -> String {
-        let value = serde_json::to_value(self).map_or(Value::Null, sorted);
+        let mut value = serde_json::to_value(self).unwrap_or(Value::Null);
+        // Header and metadata maps iterate at random.
+        value.sort_all_objects();
         let digest = Sha256::digest(value.to_string().as_bytes());
         hex::encode(&digest[..16])
     }
@@ -424,19 +426,6 @@ impl Destination {
     pub fn prebuilt_destinations() -> Vec<Self> {
         // Load from config file instead of embedded code
         crate::prebuilt_loader::load_prebuilt_destinations()
-    }
-}
-
-/// `value` with every object's keys in order, since header and metadata maps iterate at random.
-fn sorted(value: Value) -> Value {
-    match value {
-        Value::Object(map) => {
-            let mut entries: Vec<_> = map.into_iter().collect();
-            entries.sort_by(|a, b| a.0.cmp(&b.0));
-            Value::Object(entries.into_iter().map(|(k, v)| (k, sorted(v))).collect())
-        }
-        Value::Array(items) => Value::Array(items.into_iter().map(sorted).collect()),
-        other => other,
     }
 }
 

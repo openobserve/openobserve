@@ -28,6 +28,7 @@ import {
 } from "@/utils/drafts/editorDraftStore";
 import { byTest, click, clickLeave, clickRestore, pressEscape } from "@/test/unit/helpers/draftDom";
 import { fillField } from "@/test/unit/helpers/fillField";
+import { queryClient } from "@/composables/query/queryClient";
 import AddDestination from "./AddDestination.vue";
 
 vi.mock("@/services/alert_destination", async (importOriginal) => {
@@ -97,11 +98,11 @@ const EditorRoute = defineComponent({
   },
 });
 
-const mountEditor = async (props: Record<string, unknown> = {}) => {
+const mountEditor = async (props: Record<string, unknown> = {}, revision = '"r0"') => {
   editorProps = props;
   vi.mocked(destinationService.getWithRevision).mockResolvedValue({
     destination: props.destination as Record<string, unknown>,
-    revision: '"r0"',
+    revision,
   });
   router = createRouter({
     history: createMemoryHistory(),
@@ -133,10 +134,11 @@ const mountEditor = async (props: Record<string, unknown> = {}) => {
   await flushPromises();
 };
 
-const remount = async (props: Record<string, unknown> = {}) => {
+const remount = async (props: Record<string, unknown> = {}, revision?: string) => {
   wrapper?.unmount();
   wrapper = null;
-  await mountEditor(props);
+  queryClient.clear();
+  await mountEditor(props, revision);
 };
 
 const form = () =>
@@ -383,6 +385,22 @@ describe("AddDestination drafts", () => {
     const values = form().state.values;
     expect(values.credentials).toMatchObject({ password: "hunter2", assignmentGroup: "sre" });
     expect(values.apiHeaders).toEqual([{ key: "X-Region", value: "eu-west" }]);
+  });
+
+  it("a continued edit draft saves with the ETag it was written against", async () => {
+    await mountEditor({ destination: { ...serviceNow } });
+    await edit({ apiHeaders: [{ key: "X-Region", value: "us-east" }] });
+    window.dispatchEvent(new Event("pagehide"));
+    expect(readEditorDraft(editScope)?.revision).toBe('"r0"');
+
+    await remount({ destination: { ...serviceNow } }, '"r1"');
+    const editor = wrapper!.findComponent(AddDestination).vm as unknown as {
+      revisionToSend: () => string | undefined;
+    };
+    expect(editor.revisionToSend()).toBe('"r1"');
+    click("editor-draft-continue");
+    await flushPromises();
+    expect(editor.revisionToSend()).toBe('"r0"');
   });
 
   it("drafts a name filled with no key or pointer event, and Cancel asks", async () => {

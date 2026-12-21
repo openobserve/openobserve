@@ -203,12 +203,22 @@ pub async fn list(
     ))
 }
 
-/// The org's rows on `db`, so a caller's transaction sees its own writes.
+/// The org's rows on `db`, so a caller's transaction sees its own writes. Fails on a row this
+/// binary cannot decode: the secret used-by scan must not miss a ref held by a newer type.
 pub async fn list_on<C: ConnectionTrait>(
     db: &C,
     org_id: &str,
 ) -> Result<Vec<destinations::Destination>, Error> {
-    Ok(decode_models(list_models(db, Some(org_id), None).await?))
+    list_models(db, Some(org_id), None)
+        .await?
+        .into_iter()
+        .map(|(model, template)| {
+            let (org, name) = (model.org.clone(), model.name.clone());
+            model.try_into(template).map_err(|_| {
+                Error::Message(format!("undecodable destination, org: {org}, name: {name}"))
+            })
+        })
+        .collect()
 }
 
 pub async fn list_all() -> Result<Vec<destinations::Destination>, Error> {
@@ -481,6 +491,18 @@ mod tests {
         assert!(!exists_row_on(&db, "myorg", "no-such").await.unwrap());
         let good = get_on(&db, "myorg", "my-dest").await.unwrap().unwrap();
         assert_eq!(good.name, "my-dest");
+    }
+
+    #[tokio::test]
+    async fn the_used_by_list_fails_on_an_undecodable_row() {
+        let db = db_with_rows().await;
+        assert!(
+            list_on(&db, "myorg").await.is_err(),
+            "a skipped row could hide a secret ref from the delete scan"
+        );
+        db.execute_unprepared("DELETE FROM destinations WHERE name='slack-dest'")
+            .await
+            .unwrap();
         let listed = list_on(&db, "myorg").await.unwrap();
         assert_eq!(
             listed.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),

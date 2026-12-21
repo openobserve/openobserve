@@ -17441,7 +17441,8 @@
     "preview": "Önizleme",
     "test": "Test et",
     "saved": "Hedef başarıyla kaydedildi",
-    "staleSave": "Siz bu hedefi açtıktan sonra başka biri bu hedefi kaydetti, bu yüzden değişiklikleriniz kaydedilmedi. Kaydedilen hedef şimdi yüklendi; değişikliklerinizi yeniden yapın.",
+    "staleSave": "Kaydedilmedi: başkası değiştirdi. Yeniden yüklendi; tekrar yapın.",
+    "readOnlySave": "Bu hedefi görüntüleyebilirsiniz ancak değiştiremezsiniz.",
     "customWebhook": "Özel (Webhook)",
     "customEmail": "Özel (E-posta)",
     "custom": "Özel",
@@ -42342,6 +42343,7 @@
       "nameReferenced": "Bu ad zaten başka bir yerde kullanılıyor. Başka bir ad seçin.",
       "valueTooShort": "En az 4 karakter kullanın.",
       "backendRequired": "Bir harici kasa seçin.",
+      "locatorRequired": "Gizli bilginin kasada nerede saklandığını girin.",
       "notFound": "Bu gizli bilgi veya harici kasa artık mevcut değil.",
       "forbiddenLead": "Bu gizli bilgiyi değiştirme izniniz yok.",
       "forbiddenDetail": "Erişiminiz olması gerektiğini düşünüyorsanız yöneticinizle iletişime geçin.",
@@ -42454,6 +42456,8 @@
       "createPersists": "Gizli bilgi, bu formdan kaydetmeden ayrılsanız bile şimdi oluşturulur.",
       "valueHelp": "Yalnızca yazılabilir. Kimse geri okuyamaz.",
       "uses": "{names} tarafından kullanılıyor.",
+      "usesNoRedirect": "{names} kullanır. Yönlendirmeler izlenmez.",
+      "noRedirect": "Yönlendirmeler izlenmez.",
       "row": {
         "noUse": "Bu gizli bilgiyi kullanamazsınız",
         "insecure": "Yalnızca https üzerinden gönderilir"

@@ -756,8 +756,9 @@ pub async fn promote_check_variable(
     owner: &str,
 ) -> anyhow::Result<SyntheticsVariableView> {
     let conn = get_orm_client_rw().await;
+    let dek = synthetics_dek(org_id).await?;
     let (record, check) =
-        promote_check_variable_in(conn, org_id, check_id, name, env, owner).await?;
+        promote_check_variable_in(conn, org_id, check_id, name, env, owner, &dek).await?;
     synthetics_variables::invalidate_and_publish(org_id).await;
     synthetics_checks::publish_saved(&check).await;
     publish_batch(org_id, &[env], std::slice::from_ref(&record), &[]).await;
@@ -940,6 +941,7 @@ async fn promote_check_variable_in<C: sea_orm::ConnectionTrait + TransactionTrai
     name: &str,
     env: &SyntheticsEnvironmentRecord,
     owner: &str,
+    dek: &[u8],
 ) -> anyhow::Result<(SyntheticsVariableRecord, Synthetic)> {
     let mut check = synthetics_checks::get(conn, org_id, check_id)
         .await
@@ -958,6 +960,7 @@ async fn promote_check_variable_in<C: sea_orm::ConnectionTrait + TransactionTrai
     if let Some(refusal) = promote_refusal(&source, env, &check.environments) {
         anyhow::bail!(refusal);
     }
+    refuse_promoted_ref(&source, dek)?;
     if env.is_global {
         let shared = synthetics_variables::list(conn, org_id)
             .await
@@ -1722,6 +1725,19 @@ fn shadowing_environment_refusal(
         "environment '{env}' defines its own '{name}', which would replace this check's value \
          there once it moves to global; promote it to '{env}' or rename one of them first"
     ))
+}
+
+/// A shared variable has no single destination to bind a ref to, so a ref never moves into one.
+fn refuse_promoted_ref(source: &SyntheticVariable, dek: &[u8]) -> anyhow::Result<()> {
+    let value = if source.value.starts_with("AESenc:") {
+        decrypt_secret(dek, &source.value)?
+    } else {
+        source.value.clone()
+    };
+    if config::meta::secret_refs::mentions_secrets(&value) {
+        anyhow::bail!("validation: a shared variable cannot hold a secret ref (ref_not_allowed)");
+    }
+    Ok(())
 }
 
 /// A `secure` check variable stays write-only once shared.
@@ -3077,16 +3093,31 @@ mod tests {
         };
         stored_check(&db, org, "c1", check).await;
 
-        let err = promote_check_variable_in(&db, org, "c1", "API_HOST", &global, "asha@acme.com")
-            .await
-            .unwrap_err()
-            .to_string();
+        let err = promote_check_variable_in(
+            &db,
+            org,
+            "c1",
+            "API_HOST",
+            &global,
+            "asha@acme.com",
+            &[7u8; 64],
+        )
+        .await
+        .unwrap_err()
+        .to_string();
         assert!(err.contains("no variable named"), "{err}");
 
-        let (record, check) =
-            promote_check_variable_in(&db, org, "c1", "  api_host ", &global, "asha@acme.com")
-                .await
-                .unwrap();
+        let (record, check) = promote_check_variable_in(
+            &db,
+            org,
+            "c1",
+            "  api_host ",
+            &global,
+            "asha@acme.com",
+            &[7u8; 64],
+        )
+        .await
+        .unwrap();
         assert_eq!(record.env, global.id);
         assert_eq!(record.name, "api_host");
         assert_eq!(record.value, "y");
@@ -3112,12 +3143,60 @@ mod tests {
         };
         stored_check(&db, org, "c1", check).await;
 
-        let err =
-            promote_check_variable_in(&db, org, "c1", "_auth_token", &global, "asha@acme.com")
+        let err = promote_check_variable_in(
+            &db,
+            org,
+            "c1",
+            "_auth_token",
+            &global,
+            "asha@acme.com",
+            &[7u8; 64],
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("reserved"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_promote_of_a_variable_holding_a_secret_ref_is_refused() {
+        let db = variables_db().await;
+        let org = "b830-promote-ref";
+        let global = stored_env(&db, org, GLOBAL_ENVIRONMENT_NAME).await;
+        let staging = stored_env(&db, org, "staging").await;
+        let dek = [7u8; 64];
+        let sealed = SyntheticVariable {
+            value: encrypt_secret(&dek, "Bearer {{secrets.API_KEY}}").unwrap(),
+            ..check_var("TOKEN")
+        };
+        let plain = SyntheticVariable {
+            value: "{{secrets.HOST}}".into(),
+            ..plain_check_var("HOST")
+        };
+        let check = Synthetic {
+            variables: vec![sealed, plain],
+            ..synthetic("Login", "https://a.test/login", &[&staging.id], &[])
+        };
+        stored_check(&db, org, "c1", check).await;
+
+        for (name, env) in [("TOKEN", &staging), ("HOST", &global)] {
+            let err = promote_check_variable_in(&db, org, "c1", name, env, "asha@acme.com", &dek)
                 .await
                 .unwrap_err()
                 .to_string();
-        assert!(err.contains("reserved"), "{err}");
+            assert!(err.contains("ref_not_allowed"), "{name}: {err}");
+        }
+        assert!(
+            synthetics_variables::list(&db, org)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let reread = synthetics_checks::get(&db, org, "c1")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(reread.variables.len(), 2, "the check keeps both values");
     }
 
     #[tokio::test]
@@ -3133,10 +3212,18 @@ mod tests {
         };
         stored_check(&db, org, "c1", check).await;
 
-        let err = promote_check_variable_in(&db, org, "c1", "API_HOST", &global, "asha@acme.com")
-            .await
-            .unwrap_err()
-            .to_string();
+        let err = promote_check_variable_in(
+            &db,
+            org,
+            "c1",
+            "API_HOST",
+            &global,
+            "asha@acme.com",
+            &[7u8; 64],
+        )
+        .await
+        .unwrap_err()
+        .to_string();
         assert!(err.contains("'staging'"), "{err}");
         let reread = synthetics_checks::get(&db, org, "c1")
             .await

@@ -17441,7 +17441,8 @@
     "preview": "预览",
     "test": "测试",
     "saved": "目标已成功保存",
-    "staleSave": "在您打开此目标后，有人保存了此目标，因此您的更改未保存。现已加载已保存的目标；请重新进行更改。",
+    "staleSave": "未保存：其他人已更改。已重新加载；请重新进行更改。",
+    "readOnlySave": "您可以查看此目标，但不能更改。",
     "customWebhook": "自定义（Webhook）",
     "customEmail": "自定义（电子邮件）",
     "custom": "自定义",
@@ -42342,6 +42343,7 @@
       "nameReferenced": "已有内容引用此名称。请选择其他名称。",
       "valueTooShort": "至少使用 4 个字符。",
       "backendRequired": "请选择外部保管库。",
+      "locatorRequired": "请输入密钥在保管库中的存储位置。",
       "notFound": "此密钥或外部保管库已不存在。",
       "forbiddenLead": "您无权更改此密钥。",
       "forbiddenDetail": "如果您认为应有访问权限，请联系管理员。",
@@ -42454,6 +42456,8 @@
       "createPersists": "密钥现已创建，即使您未保存就离开此表单也是如此。",
       "valueHelp": "只写。任何人都无法读回。",
       "uses": "用于 {names}。",
+      "usesNoRedirect": "使用 {names}。不跟随重定向。",
+      "noRedirect": "不跟随重定向。",
       "row": {
         "noUse": "您无法使用此密钥",
         "insecure": "仅通过 https 发送"

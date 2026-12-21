@@ -17441,7 +17441,8 @@
     "preview": "Vorschau",
     "test": "Testen",
     "saved": "Ziel erfolgreich gespeichert",
-    "staleSave": "Jemand hat dieses Ziel gespeichert, nachdem Sie es geöffnet haben, daher wurden Ihre Änderungen nicht gespeichert. Das gespeicherte Ziel ist jetzt geladen; nehmen Sie Ihre Änderungen erneut vor.",
+    "staleSave": "Nicht gespeichert: von jemand anderem geändert. Neu geladen.",
+    "readOnlySave": "Sie können dieses Ziel ansehen, aber nicht ändern.",
     "customWebhook": "Benutzerdefiniert (Webhook)",
     "customEmail": "Benutzerdefiniert (E-Mail)",
     "custom": "Benutzerdefiniert",
@@ -42342,6 +42343,7 @@
       "nameReferenced": "Etwas verweist bereits auf diesen Namen. Anderen Namen wählen.",
       "valueTooShort": "Mindestens 4 Zeichen verwenden.",
       "backendRequired": "Externen Vault auswählen.",
+      "locatorRequired": "Geben Sie an, wo das Secret im Tresor gespeichert ist.",
       "notFound": "Dieses Secret oder dieser externe Vault existiert nicht mehr.",
       "forbiddenLead": "Sie haben keine Berechtigung, dieses Secret zu ändern.",
       "forbiddenDetail": "Wenden Sie sich an Ihren Administrator, wenn Sie glauben, Zugriff haben zu sollen.",
@@ -42454,6 +42456,8 @@
       "createPersists": "Das Secret wird jetzt erstellt, auch wenn Sie dieses Formular ohne Speichern verlassen.",
       "valueHelp": "Nur schreibbar. Niemand kann es zurücklesen.",
       "uses": "Wird von {names} verwendet.",
+      "usesNoRedirect": "Verwendet {names}. Weiterleitungen werden nicht befolgt.",
+      "noRedirect": "Weiterleitungen werden nicht befolgt.",
       "row": {
         "noUse": "Sie können dieses Secret nicht verwenden",
         "insecure": "Wird nur über https gesendet"

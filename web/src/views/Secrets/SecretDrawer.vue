@@ -234,6 +234,8 @@ const form = useOForm<SecretForm>({
     backendManage: backendManage.value,
   }),
   onSubmit: submit,
+  // A source switch or the name's upper-casing must not put errors on fields the user has not left.
+  validateOn: "leave",
 });
 
 const source = form.useStore((s) => s.values.source);

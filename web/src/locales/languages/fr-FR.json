@@ -17441,7 +17441,8 @@
     "preview": "Aperçu",
     "test": "Tester",
     "saved": "Destination enregistrée avec succès",
-    "staleSave": "Quelqu'un a enregistré cette destination après que vous l'avez ouverte, vos modifications n'ont donc pas été enregistrées. La destination enregistrée est maintenant chargée ; refaites vos modifications.",
+    "staleSave": "Non enregistré : modifié par un autre. Rechargé ; refaites-le.",
+    "readOnlySave": "Vous pouvez voir cette destination, mais pas la modifier.",
     "customWebhook": "Personnalisé (Webhook)",
     "customEmail": "Personnalisé (e-mail)",
     "custom": "Personnalisé",
@@ -42342,6 +42343,7 @@
       "nameReferenced": "Un élément référence déjà ce nom. Choisissez-en un autre.",
       "valueTooShort": "Utilisez au moins 4 caractères.",
       "backendRequired": "Sélectionnez un coffre-fort externe.",
+      "locatorRequired": "Indiquez où le secret est stocké dans le coffre.",
       "notFound": "Ce secret ou coffre-fort externe n'existe plus.",
       "forbiddenLead": "Vous n'avez pas l'autorisation de modifier ce secret.",
       "forbiddenDetail": "Contactez votre administrateur si vous pensez devoir y avoir accès.",
@@ -42454,6 +42456,8 @@
       "createPersists": "Le secret est créé maintenant, même si vous quittez ce formulaire sans enregistrer.",
       "valueHelp": "Écriture seule. Personne ne peut le relire.",
       "uses": "Utilisé par {names}.",
+      "usesNoRedirect": "Utilise {names}. Les redirections ne sont pas suivies.",
+      "noRedirect": "Les redirections ne sont pas suivies.",
       "row": {
         "noUse": "Vous ne pouvez pas utiliser ce secret",
         "insecure": "Envoyé uniquement via https"

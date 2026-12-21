@@ -17441,7 +17441,8 @@
     "preview": "Vista previa",
     "test": "Prueba",
     "saved": "Destino guardado correctamente",
-    "staleSave": "Alguien guardó este destino después de que lo abrieras, así que tus cambios no se guardaron. El destino guardado ya está cargado; vuelve a hacer tus cambios.",
+    "staleSave": "No guardado: otra persona lo cambió. Recargado; rehaz tus cambios.",
+    "readOnlySave": "Puedes ver este destino, pero no cambiarlo.",
     "customWebhook": "Personalizado (Webhook)",
     "customEmail": "Personalizado (correo electrónico)",
     "custom": "Personalizado",
@@ -42342,6 +42343,7 @@
       "nameReferenced": "Algo ya hace referencia a este nombre. Elige otro.",
       "valueTooShort": "Usa al menos 4 caracteres.",
       "backendRequired": "Elige una bóveda externa.",
+      "locatorRequired": "Indica dónde se guarda el secreto en el almacén.",
       "notFound": "Este secreto o bóveda externa ya no existe.",
       "forbiddenLead": "No tienes permiso para cambiar este secreto.",
       "forbiddenDetail": "Ponte en contacto con tu administrador si crees que deberías tener acceso.",
@@ -42454,6 +42456,8 @@
       "createPersists": "El secreto se crea ahora, aunque salgas de este formulario sin guardar.",
       "valueHelp": "Solo escritura. Nadie puede volver a leerlo.",
       "uses": "Se usa en {names}.",
+      "usesNoRedirect": "Usa {names}. No se siguen redirecciones.",
+      "noRedirect": "No se siguen redirecciones.",
       "row": {
         "noUse": "No puedes usar este secreto",
         "insecure": "Se envía solo por https"

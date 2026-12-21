@@ -17436,7 +17436,8 @@
     "preview": "預覽",
     "test": "測試",
     "saved": "目標已成功儲存",
-    "staleSave": "有人在你開啟此目標之後儲存了它，因此你的變更未被儲存。已儲存的目標現已載入；請重新進行變更。",
+    "staleSave": "未儲存：其他人已變更。已重新載入；請重新進行變更。",
+    "readOnlySave": "您可以檢視此目標，但不能變更。",
     "customWebhook": "自訂 (Webhook)",
     "customEmail": "自訂 (電子郵件)",
     "custom": "自訂",
@@ -42337,6 +42338,7 @@
       "nameReferenced": "已有其他項目參照此名稱。請選擇其他名稱。",
       "valueTooShort": "至少使用 4 個字元。",
       "backendRequired": "請選擇外部保存庫。",
+      "locatorRequired": "請輸入密鑰在保管庫中的儲存位置。",
       "notFound": "此密鑰或外部保存庫已不存在。",
       "forbiddenLead": "您沒有變更此密鑰的權限。",
       "forbiddenDetail": "若您認為應有存取權，請聯絡您的管理員。",
@@ -42354,7 +42356,7 @@
     "backends": {
       "emptyTitle": "尚無外部保存庫",
       "emptyDesc": "外部保存庫是 OpenObserve 讀取密鑰的單一雲端帳戶。它只會讀取，絕不寫入。",
-      "emptyActionDesc": "{first}, {second} or {third}",
+      "emptyActionDesc": "{first}、{second} 或 {third}",
       "search": "搜尋外部保存庫",
       "forbiddenDesc": "管理外部保存庫需要專屬權限。若您認為應有存取權，請聯絡您的管理員。",
       "colName": "名稱",
@@ -42449,6 +42451,8 @@
       "createPersists": "密鑰現在就會建立，即使你未儲存就離開此表單。",
       "valueHelp": "僅限寫入。任何人都無法讀回。",
       "uses": "使用於 {names}。",
+      "usesNoRedirect": "使用 {names}。不追蹤重新導向。",
+      "noRedirect": "不追蹤重新導向。",
       "row": {
         "noUse": "你無法使用此密鑰",
         "insecure": "僅透過 https 傳送"

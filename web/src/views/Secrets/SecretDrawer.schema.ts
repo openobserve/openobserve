@@ -62,7 +62,7 @@ export const makeSecretSchema = (t: TranslateFn, ctx: SecretFormContext) =>
           add("value", t("secrets.errors.valueTooShort"));
       } else if (!pointerLocked) {
         if (creating && !v.backend_id) add("backend_id", t("secrets.errors.backendRequired"));
-        if (!v.locator.trim()) add("locator", t("common.required"));
+        if (!v.locator.trim()) add("locator", t("secrets.errors.locatorRequired"));
       }
     });
 
