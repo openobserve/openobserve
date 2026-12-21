@@ -46,8 +46,7 @@ follow-ups) · **⚠** blocked by dashboard bug o2-enterprise#2289.
 
 One app must be able to hold our SDK and the Datadog SDK. With the 0.1.0 SDKs it could not, because both
 used the same Objective-C class names and Android storage folder (openobserve/openobserve#18148). `apps/o2-coexist-android` and `apps/o2-coexist-ios` link both SDKs; the
-Datadog side reports to `utils/datadogIntake.js` on the test host, never to Datadog. **The iOS column is
-written but has not passed in CI yet.**
+Datadog side reports to `utils/datadogIntake.js` on the test host, never to Datadog.
 
 | Check | Android | iOS |
 |---|---|---|
