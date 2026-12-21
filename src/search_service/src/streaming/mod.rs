@@ -118,6 +118,9 @@ impl<'a> PartitionedSearch<'a> {
 
         self.plan = partition::plan_partitions(input, self.sql.clone()).await?;
         let streaming_aggs = self.plan.streaming_aggs().is_some();
+        if streaming_aggs {
+            self.usage.set_streaming_aggs();
+        }
         let ranges = self.plan.ranges();
         log::info!(
             "[SEARCH_STREAM trace_id {trace_id}] Found {} partitions: {ranges:?}, streaming aggs: {streaming_aggs}",

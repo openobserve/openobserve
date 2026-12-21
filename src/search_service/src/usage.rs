@@ -44,6 +44,8 @@ pub(crate) struct SearchUsage {
     cached_ratio: usize,
     /// Each searched partition's cached ratio times the bytes it scanned.
     cached_ratio_by_size: u128,
+    /// Set for streaming aggs, where each partition returns every row so far.
+    streaming_aggs: bool,
 }
 
 impl SearchUsage {
@@ -74,7 +76,13 @@ impl SearchUsage {
             searched: 0,
             cached_ratio: 0,
             cached_ratio_by_size: 0,
+            streaming_aggs: false,
         }
+    }
+
+    /// Counts each later partition's rows as the whole result so far, not on top of it.
+    pub(crate) fn set_streaming_aggs(&mut self) {
+        self.streaming_aggs = true;
     }
 
     /// Counts a partition over `range` that the cluster searched, as the search returned it.
@@ -107,7 +115,12 @@ impl SearchUsage {
         let Some(stats) = &mut self.stats else {
             return;
         };
-        stats.records += res.hits.len() as i64;
+        let rows = res.hits.len() as i64;
+        stats.records = if self.streaming_aggs {
+            rows
+        } else {
+            stats.records + rows
+        };
         stats.min_ts = Some(stats.min_ts.map_or(start, |t| t.min(start)));
         stats.max_ts = Some(stats.max_ts.map_or(end, |t| t.max(end)));
     }
@@ -310,6 +323,16 @@ mod tests {
         usage.add_searched((100, 400), &partition(1, 10, 0, "short"));
         assert!(row(&mut usage).is_some());
         assert_eq!(row(&mut usage), None);
+    }
+
+    #[test]
+    fn a_streaming_aggs_search_counts_the_rows_of_its_last_partition() {
+        let mut usage = usage(None);
+        usage.set_streaming_aggs();
+        usage.add_searched((100, 200), &partition(2, 10, 0, "short"));
+        usage.add_searched((200, 300), &partition(3, 10, 0, "short"));
+
+        assert_eq!(usage.take_row().expect("a usage row").0.records, 3);
     }
 
     #[test]
