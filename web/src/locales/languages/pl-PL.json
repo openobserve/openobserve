@@ -10649,6 +10649,7 @@
       "hostmapBelow": "Poniżej {value}",
       "hostmapAtLeast": "{value} lub więcej",
       "hostmapTooManyGroups": "Mapa hostów może grupować według co najwyżej {count} pól",
+      "customQueryColumnMissing": "'{column}' nie jest kolumną w wyniku zapytania. Usuń to pole lub wybierz kolumnę z Pól zapytania.",
       "treemapTooManyLevels": "Mapa drzewa może zagnieżdżać najwyżej {count} poziomów",
       "treemapOneQuery": "Treemap pokazuje jedną miarę, więc przyjmuje tylko jedno widoczne zapytanie. Usuń lub ukryj pozostałe zapytania.",
       "funnelOneQuery": "Lej buduje wszystkie swoje etapy z jednego zapytania. Usuń lub ukryj pozostałe zapytania.",

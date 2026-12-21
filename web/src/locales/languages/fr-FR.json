@@ -10649,6 +10649,7 @@
       "hostmapBelow": "Inférieur à {value}",
       "hostmapAtLeast": "{value} ou plus",
       "hostmapTooManyGroups": "La carte des hôtes peut regrouper au maximum {count} champs",
+      "customQueryColumnMissing": "'{column}' n'est pas une colonne du résultat de la requête. Supprimez-le ou choisissez une colonne dans Champs de requête.",
       "treemapTooManyLevels": "Le treemap peut imbriquer au plus {count} niveaux",
       "treemapOneQuery": "Un treemap affiche une seule mesure et n'accepte donc qu'une requête visible. Supprimez ou masquez les autres requêtes.",
       "funnelOneQuery": "L'entonnoir construit toutes ses étapes à partir d'une seule requête. Supprimez ou masquez les autres requêtes.",

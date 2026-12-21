@@ -10647,6 +10647,7 @@
       "hostmapBelow": "Below {value}",
       "hostmapAtLeast": "{value} or more",
       "hostmapTooManyGroups": "Host map can group by at most {count} fields",
+      "customQueryColumnMissing": "'{column}' is not a column in the query result. Remove it or pick a column from Query Fields.",
       "treemapTooManyLevels": "Treemap can nest at most {count} levels",
       "treemapOneQuery": "Treemap draws one measure, so it takes one visible query. Remove or hide the other queries.",
       "funnelOneQuery": "Funnel builds all its stages from one query. Remove or hide the other queries.",

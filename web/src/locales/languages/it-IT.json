@@ -10649,6 +10649,7 @@
       "hostmapBelow": "Sotto {value}",
       "hostmapAtLeast": "{value} o più",
       "hostmapTooManyGroups": "La mappa host può raggruppare per un massimo di {count} campi",
+      "customQueryColumnMissing": "'{column}' non è una colonna del risultato della query. Rimuovilo o scegli una colonna da Campi di query.",
       "treemapTooManyLevels": "La treemap può annidare al massimo {count} livelli",
       "treemapOneQuery": "Una treemap mostra una sola misura, quindi accetta una sola query visibile. Rimuovi o nascondi le altre query.",
       "funnelOneQuery": "Il funnel costruisce tutte le sue fasi da un'unica query. Rimuovi o nascondi le altre query.",

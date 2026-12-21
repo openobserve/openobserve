@@ -10644,6 +10644,7 @@
       "hostmapBelow": "低於 {value}",
       "hostmapAtLeast": "{value} 或以上",
       "hostmapTooManyGroups": "主機地圖最多只能依 {count} 個欄位分組",
+      "customQueryColumnMissing": "'{column}' 不是查詢結果中的欄位。請將其移除，或從查詢欄位中選擇一個欄位。",
       "treemapTooManyLevels": "矩形樹狀圖最多可巢狀 {count} 層",
       "treemapOneQuery": "矩形樹狀圖只顯示一個度量，因此只能有一個可見查詢。請刪除或隱藏其他查詢。",
       "funnelOneQuery": "漏斗的所有階段都來自同一個查詢。請移除或隱藏其他查詢。",

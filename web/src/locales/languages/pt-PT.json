@@ -10649,6 +10649,7 @@
       "hostmapBelow": "Abaixo de {value}",
       "hostmapAtLeast": "{value} ou mais",
       "hostmapTooManyGroups": "O mapa de hosts pode agrupar por, no máximo, {count} campos",
+      "customQueryColumnMissing": "'{column}' não é uma coluna do resultado da consulta. Remova-o ou escolha uma coluna em Campos de consulta.",
       "treemapTooManyLevels": "O mapa de árvore pode aninhar no máximo {count} níveis",
       "treemapOneQuery": "Um treemap mostra uma única medida, por isso aceita apenas uma consulta visível. Remova ou oculte as outras consultas.",
       "funnelOneQuery": "O funil constrói todas as suas etapas a partir de uma única consulta. Remova ou oculte as outras consultas.",

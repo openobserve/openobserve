@@ -86,6 +86,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 radius="sm"
                 :divided="true"
                 :draggable="isDragArmed('x-' + index)"
+                :class="{ '!border-input-border-error': getCustomQueryColumnError(itemX) }"
                 @dragstart="onFieldDragStart($event, itemX, 'x', Number(index))"
                 @drop="onDrop($event, 'x', Number(index))"
                 @dragenter="onDragEnter($event, 'x', index)"
@@ -111,6 +112,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :data-test="`dashboard-x-item-${itemX?.alias}`"
                     >
                       <AxisFieldChipLabel :label="xLabel[index]" />
+                      <OTooltip
+                        v-if="getCustomQueryColumnError(itemX)"
+                        :content="getCustomQueryColumnError(itemX)"
+                      />
                       <template #icon-right><OIcon name="arrow-drop-down" size="sm" /></template>
                     </OButton>
                   </template>
@@ -278,6 +283,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 radius="sm"
                 :divided="true"
                 :draggable="isDragArmed('breakdown-' + index)"
+                :class="{ '!border-input-border-error': getCustomQueryColumnError(itemB) }"
                 @dragstart="onFieldDragStart($event, itemB, 'breakdown', Number(index))"
                 @drop="onDrop($event, 'breakdown', Number(index))"
                 @dragenter="onDragEnter($event, 'breakdown', index)"
@@ -303,6 +309,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :data-test="`dashboard-b-item-${itemB?.alias}`"
                     >
                       <AxisFieldChipLabel :label="bLabel[index]" />
+                      <OTooltip
+                        v-if="getCustomQueryColumnError(itemB)"
+                        :content="getCustomQueryColumnError(itemB)"
+                      />
                       <template #icon-right><OIcon name="arrow-drop-down" size="sm" /></template>
                     </OButton>
                   </template>
@@ -415,6 +425,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             radius="sm"
             :divided="true"
             :draggable="isDragArmed('y-' + index)"
+            :class="{ '!border-input-border-error': getCustomQueryColumnError(itemY) }"
             @dragstart="onFieldDragStart($event, itemY, 'y', Number(index))"
             @drop="onDrop($event, 'y', Number(index))"
             @dragenter="onDragEnter($event, 'y', index)"
@@ -440,6 +451,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :data-test="`dashboard-y-item-${itemY?.alias}`"
                 >
                   <AxisFieldChipLabel :label="yLabel[index]" />
+                  <OTooltip
+                    v-if="getCustomQueryColumnError(itemY)"
+                    :content="getCustomQueryColumnError(itemY)"
+                  />
                   <template #icon-right><OIcon name="arrow-drop-down" size="sm" /></template>
                 </OButton>
               </template>
@@ -553,6 +568,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               radius="sm"
               :divided="true"
               :draggable="isDragArmed('z-' + index)"
+              :class="{ '!border-input-border-error': getCustomQueryColumnError(itemZ) }"
               @dragstart="onFieldDragStart($event, itemZ, 'z', Number(index))"
               @drop="onDrop($event, 'z', Number(index))"
               @dragenter="onDragEnter($event, 'z', index)"
@@ -578,6 +594,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :data-test="`dashboard-z-item-${itemZ?.alias}`"
                   >
                     <AxisFieldChipLabel :label="zLabel[index]" />
+                    <OTooltip
+                      v-if="getCustomQueryColumnError(itemZ)"
+                      :content="getCustomQueryColumnError(itemZ)"
+                    />
                     <template #icon-right><OIcon name="arrow-drop-down" size="sm" /></template>
                   </OButton>
                 </template>
@@ -764,6 +784,7 @@ export default defineComponent({
     const store = useStore();
     const {
       dashboardPanelData,
+      getCustomQueryColumnError,
       addXAxisItem,
       addYAxisItem,
       addZAxisItem,
@@ -1600,6 +1621,7 @@ export default defineComponent({
     );
 
     return {
+      getCustomQueryColumnError,
       shouldShowPromQLQueryType,
       showXAxis,
       isFlowChart,

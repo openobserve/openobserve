@@ -10649,6 +10649,7 @@
       "hostmapBelow": "Unter {value}",
       "hostmapAtLeast": "{value} oder mehr",
       "hostmapTooManyGroups": "Die Host-Map kann nach höchstens {count} Feldern gruppieren",
+      "customQueryColumnMissing": "'{column}' ist keine Spalte im Abfrageergebnis. Entfernen Sie das Feld oder wählen Sie eine Spalte aus den Abfragefeldern.",
       "treemapTooManyLevels": "Die Treemap kann höchstens {count} Ebenen verschachteln",
       "treemapOneQuery": "Eine Treemap zeigt eine Kennzahl und nimmt daher nur eine sichtbare Abfrage an. Entfernen oder verbergen Sie die anderen Abfragen.",
       "funnelOneQuery": "Funnel erstellt alle seine Stufen aus einer Abfrage. Entfernen oder blenden Sie die anderen Abfragen aus.",
