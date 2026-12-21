@@ -208,8 +208,7 @@ pub fn get_record_batches(
             .map_err(|e| {
                 std::io::Error::other(format!("cached file does not match the schema: {e}"))
             })?;
-        let mut options = RecordBatchOptions::new();
-        options = options.with_row_count(Some(batch.num_rows()));
+        let options = RecordBatchOptions::new().with_row_count(Some(batch.num_rows()));
         let batch = RecordBatch::try_new_with_options(schema.clone(), new_columns, &options)
             .map_err(|e| {
                 std::io::Error::other(format!("cached file does not match the schema: {e}"))
@@ -269,8 +268,6 @@ pub fn create_aggregation_cache_file_path(
     if org_id.is_empty() || stream_type.is_empty() || stream_name.is_empty() {
         return "".to_string();
     }
-    // eg: /org_id/stream_type/stream_name/12345678
-    // Note: interval is NOT included in the path anymore - all intervals share the same directory
     format!("{org_id}/{stream_type}/{stream_name}/{hashed_query}")
 }
 
