@@ -258,7 +258,7 @@ export interface SeriesEstimate {
   period_end: number;
   before: number;
   after: number;
-  labels: LabelAlone[];
+  label_values: LabelValues[] | null;
   coverage: {
     indexed_files: number;
     indexed_rows: number;
@@ -267,11 +267,9 @@ export interface SeriesEstimate {
   };
 }
 
-export interface LabelAlone {
+export interface LabelValues {
   label: string;
-  after: number;
-  one_value: boolean;
-  implied_by: string[] | null;
+  values: number;
 }
 
 export type CoverageGap =

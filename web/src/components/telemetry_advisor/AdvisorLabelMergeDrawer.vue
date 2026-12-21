@@ -41,24 +41,39 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OText variant="body" as="p" data-test="telemetry-advisor-merge-series-line">
             {{ seriesLine }}
           </OText>
-          <template v-if="explainEach">
-            <OText variant="label" as="h4">{{ t("telemetryAdvisor.merge.each") }}</OText>
+          <OText v-if="whyLine" variant="body" as="p" data-test="telemetry-advisor-merge-why">
+            {{ whyLine }}
+          </OText>
+          <template v-if="breakdown.length">
+            <OText variant="label" as="h4">{{ t("telemetryAdvisor.merge.madeOf") }}</OText>
             <OTable
-              :data="estimate.labels"
-              :columns="aloneColumns"
+              :data="breakdown"
+              :columns="breakdownColumns"
               row-key="label"
               :fill-height="false"
               pagination="none"
               :show-global-filter="false"
-              data-test="telemetry-advisor-merge-alone"
+              data-test="telemetry-advisor-merge-breakdown"
             >
               <template #cell-label="{ row }">
                 <OText variant="mono">{{ row.label }}</OText>
               </template>
+              <template #cell-state="{ row }">
+                <OTag :variant="row.merged ? 'primary-soft' : 'default-soft'">{{
+                  row.merged
+                    ? t("telemetryAdvisor.merge.merged")
+                    : t("telemetryAdvisor.merge.stays")
+                }}</OTag>
+              </template>
             </OTable>
           </template>
-          <OText v-if="explainEach" variant="meta" as="p" data-test="telemetry-advisor-merge-rule">
-            {{ t("telemetryAdvisor.merge.rule") }}
+          <OText
+            v-else
+            variant="meta"
+            as="p"
+            data-test="telemetry-advisor-merge-values-not-counted"
+          >
+            {{ t("telemetryAdvisor.merge.valuesNotCounted") }}
           </OText>
           <OText variant="meta" as="p">{{ periodLine }}</OText>
         </template>
@@ -135,12 +150,7 @@ import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatCount, formatOrgTime } from "@/utils/formatters";
-import {
-  serverMessage,
-  type CoverageGap,
-  type LabelAlone,
-  type LabelMergeView,
-} from "@/services/telemetry_advisor";
+import { serverMessage, type CoverageGap, type LabelMergeView } from "@/services/telemetry_advisor";
 import { advisorLabelMergeQuery } from "@/services/telemetry_advisor.queries";
 import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
 import { isObjectKind, mergeChange } from "./advisorFormat";
@@ -179,33 +189,51 @@ const seriesLine = computed(() => {
   return t("telemetryAdvisor.merge.seriesSame", { before: raw(formatCount(e.before)) });
 });
 
-const explainEach = computed(() => {
-  const e = estimate.value;
-  return !!e && (e.labels.length > 1 || e.after >= e.before);
+interface BreakdownRow {
+  label: string;
+  values: number;
+  merged: boolean;
+}
+
+const breakdown = computed<BreakdownRow[]>(() => {
+  const merged = new Set(view.value?.labels ?? []);
+  const rows = (estimate.value?.label_values ?? []).map((row) => ({
+    ...row,
+    merged: merged.has(row.label),
+  }));
+  return rows.sort(
+    (a, b) =>
+      Number(b.merged) - Number(a.merged) || b.values - a.values || a.label.localeCompare(b.label),
+  );
 });
 
-const reasonText = (alone: LabelAlone): I18nText => {
-  if (alone.after < (estimate.value?.before ?? 0)) return t("telemetryAdvisor.merge.reason.joins");
-  if (alone.one_value) return t("telemetryAdvisor.merge.reason.oneValue");
-  if (!alone.implied_by) return t("telemetryAdvisor.merge.reason.unknown");
-  if (!alone.implied_by.length) return t("telemetryAdvisor.merge.reason.together");
-  return t(
-    "telemetryAdvisor.merge.reason.implied",
-    { labels: raw(alone.implied_by.join(", ")) },
-    alone.implied_by.length,
-  );
-};
+const whyLine = computed(() => {
+  const e = estimate.value;
+  if (!e) return null;
+  if (e.after < e.before) {
+    return t("telemetryAdvisor.merge.whyJoins", { after: raw(formatCount(e.after)) }, e.after);
+  }
+  const holder = breakdown.value.find((row) => !row.merged && row.values === e.before);
+  if (holder) {
+    return t(
+      "telemetryAdvisor.merge.whyHolder",
+      { label: raw(holder.label), values: raw(formatCount(holder.values)) },
+      holder.values,
+    );
+  }
+  return t("telemetryAdvisor.merge.whyCombinations", { after: raw(formatCount(e.after)) }, e.after);
+});
 
-const aloneColumns = computed<OTableColumnDef<LabelAlone>[]>(() => [
-  { id: "label", header: t("telemetryAdvisor.columns.label"), accessorKey: "label", size: 160 },
+const breakdownColumns = computed<OTableColumnDef<BreakdownRow>[]>(() => [
+  { id: "label", header: t("telemetryAdvisor.columns.label"), accessorKey: "label", size: 200 },
   {
-    id: "series",
-    header: t("telemetryAdvisor.merge.seriesAlone"),
-    accessorFn: (row) =>
-      raw(`${formatCount(estimate.value?.before ?? 0)} → ${formatCount(row.after)}`),
+    id: "values",
+    header: t("telemetryAdvisor.merge.values"),
+    accessorFn: (row) => raw(formatCount(row.values)),
     size: 120,
+    meta: { align: "right" },
   },
-  { id: "why", header: t("telemetryAdvisor.merge.why"), accessorFn: reasonText, size: 340 },
+  { id: "state", header: t("telemetryAdvisor.merge.state"), size: 140 },
 ]);
 
 const periodLine = computed(() => {

@@ -16,7 +16,7 @@
 //! A metric's active series before and after labels are merged, counted from `.midx` sidecars.
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
 };
 
@@ -28,11 +28,8 @@ pub const HOUR: i64 = 3_600_000_000;
 pub const LOOKBACK_HOURS: i64 = 24;
 /// A set entry takes at most ~2.3 buckets of 9 bytes, and both tables exist while one grows.
 pub const BYTES_PER_SERIES: usize = 32;
-/// A map entry takes at most ~2.3 buckets of 17 bytes, and both tables exist while one grows.
-pub const BYTES_PER_PAIR: usize = 64;
 /// Memory is held ahead for this many series at a time.
 const CHUNK: usize = 1024;
-const ABSENT: u64 = 0;
 
 /// One stored file of the metric, as the estimate sees it.
 #[derive(Clone, Debug, PartialEq)]
@@ -51,19 +48,15 @@ pub struct SeriesEstimate {
     pub period_end: i64,
     pub before: u64,
     pub after: u64,
-    /// Each merged label on its own, in name order.
-    pub labels: Vec<LabelAlone>,
+    /// Distinct values of each label in the hour, in name order; absent when memory ran short.
+    pub label_values: Option<Vec<LabelValues>>,
     pub coverage: PeriodCoverage,
 }
 
-/// One merged label: the series left if only it were merged, and what else tells them apart.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
-pub struct LabelAlone {
+pub struct LabelValues {
     pub label: String,
-    pub after: u64,
-    pub one_value: bool,
-    /// Labels whose value fixes this label's value; absent when memory ran short.
-    pub implied_by: Option<Vec<String>>,
+    pub values: u64,
 }
 
 /// Files of the period with and without a sidecar, and their rows.
@@ -75,47 +68,28 @@ pub struct PeriodCoverage {
     pub other_rows: u64,
 }
 
-/// Distinct series seen so far, with every label, without the merged ones and without each one.
+/// Distinct series seen so far, with every label and without the merged ones, and each label's
+/// values.
 #[derive(Debug, Default)]
 pub struct SeriesCount {
     names: Vec<String>,
+    merged: Vec<usize>,
     before: HashSet<u64>,
     after: HashSet<u64>,
-    labels: Vec<MergedLabel>,
-    /// Pairs not yet contradicted; dropped first when memory runs short.
-    implied: Option<Vec<Implied>>,
+    /// Dropped first when memory runs short; the series counts do not need it.
+    values: Option<Vec<HashSet<u64>>>,
 }
 
 impl SeriesCount {
     /// `names` must be sorted and the same for every series added.
     pub fn new(names: Vec<String>, merged: &BTreeSet<String>) -> Self {
-        let at: Vec<usize> = (0..names.len())
+        let merged = (0..names.len())
             .filter(|&i| merged.contains(&names[i]))
             .collect();
-        let labels = at
-            .iter()
-            .map(|&at| MergedLabel {
-                at,
-                alone: (merged.len() > 1).then(HashSet::new),
-                first: None,
-                many: false,
-            })
-            .collect();
-        let mut implied = Vec::new();
-        for (label, &label_at) in at.iter().enumerate() {
-            for by in (0..names.len()).filter(|&by| by != label_at) {
-                implied.push(Implied {
-                    label,
-                    label_at,
-                    by,
-                    map: HashMap::new(),
-                });
-            }
-        }
         Self {
+            values: Some(vec![HashSet::new(); names.len()]),
             names,
-            labels,
-            implied: Some(implied),
+            merged,
             ..Default::default()
         }
     }
@@ -127,25 +101,14 @@ impl SeriesCount {
             .iter()
             .map(|value| value.filter(|value| !value.is_empty()).map(hash_value))
             .collect();
-        let merged: Vec<usize> = self.labels.iter().map(|label| label.at).collect();
         self.before.insert(series_hash(&hashes, &[]));
-        self.after.insert(series_hash(&hashes, &merged));
-        for label in &mut self.labels {
-            if let Some(alone) = &mut label.alone {
-                alone.insert(series_hash(&hashes, &[label.at]));
+        self.after.insert(series_hash(&hashes, &self.merged));
+        if let Some(sets) = &mut self.values {
+            for (set, hash) in sets.iter_mut().zip(&hashes) {
+                if let Some(hash) = hash {
+                    set.insert(*hash);
+                }
             }
-            let value = hashes[label.at].unwrap_or(ABSENT);
-            match label.first {
-                None => label.first = Some(value),
-                Some(first) => label.many |= first != value,
-            }
-        }
-        if let Some(pairs) = &mut self.implied {
-            pairs.retain_mut(|pair| {
-                let value = hashes[pair.label_at].unwrap_or(ABSENT);
-                let by = hashes[pair.by].unwrap_or(ABSENT);
-                *pair.map.entry(by).or_insert(value) == value
-            });
         }
     }
 
@@ -187,73 +150,38 @@ impl SeriesCount {
         self.after.len() as u64
     }
 
-    pub fn labels(&self) -> Vec<LabelAlone> {
-        self.labels
-            .iter()
-            .enumerate()
-            .map(|(i, label)| LabelAlone {
-                label: self.names[label.at].clone(),
-                after: label
-                    .alone
-                    .as_ref()
-                    .map_or(self.after(), |alone| alone.len() as u64),
-                one_value: !label.many,
-                implied_by: self.implied.as_ref().map(|pairs| {
-                    pairs
-                        .iter()
-                        .filter(|pair| pair.label == i)
-                        .map(|pair| self.names[pair.by].clone())
-                        .collect()
-                }),
-            })
-            .collect()
+    pub fn label_values(&self) -> Option<Vec<LabelValues>> {
+        let sets = self.values.as_ref()?;
+        let counts = self.names.iter().zip(sets).map(|(label, set)| LabelValues {
+            label: label.clone(),
+            values: set.len() as u64,
+        });
+        Some(counts.collect())
     }
 
-    /// Bytes the sets and maps may hold once `more` series are added.
+    /// Bytes the sets may hold once `more` series are added.
     pub fn bytes_with(&self, more: usize) -> usize {
-        let alone = self.labels.iter().filter_map(|label| label.alone.as_ref());
-        let sets = 2 + alone.clone().count();
-        let entries = self.before.len() + self.after.len() + alone.map(HashSet::len).sum::<usize>();
-        let pairs = self.implied.as_ref().map_or(0, |pairs| {
-            pairs
-                .iter()
-                .map(|pair| pair.map.len() + more)
-                .sum::<usize>()
-        });
-        (entries + sets * more)
+        let (mut entries, mut sets) = (self.before.len() + self.after.len(), 2);
+        if let Some(values) = &self.values {
+            entries += values.iter().map(HashSet::len).sum::<usize>();
+            sets += values.len();
+        }
+        entries
+            .saturating_add(sets.saturating_mul(more))
             .saturating_mul(BYTES_PER_SERIES)
-            .saturating_add(pairs.saturating_mul(BYTES_PER_PAIR))
     }
 
     fn hold_for(&mut self, more: usize, hold: &mut dyn FnMut(usize) -> bool) -> anyhow::Result<()> {
         if hold(self.bytes_with(more)) {
             return Ok(());
         }
-        if self.implied.take().is_some() && hold(self.bytes_with(more)) {
+        if self.values.take().is_some() && hold(self.bytes_with(more)) {
             return Ok(());
         }
         anyhow::bail!(
             "this node's Advisor sample memory is in use or too small for the metric's series"
         )
     }
-}
-
-#[derive(Debug)]
-struct MergedLabel {
-    at: usize,
-    /// Series without only this label, kept when more than one label is merged.
-    alone: Option<HashSet<u64>>,
-    first: Option<u64>,
-    many: bool,
-}
-
-/// Whether the value of label `by` fixes the value of merged label `label`.
-#[derive(Debug)]
-struct Implied {
-    label: usize,
-    label_at: usize,
-    by: usize,
-    map: HashMap<u64, u64>,
 }
 
 /// Counts one metric's series in the latest indexed hour of the last day, `names` sorted.
@@ -340,7 +268,7 @@ pub async fn estimate_series(
         period_end: end,
         before: count.before(),
         after: count.after(),
-        labels: count.labels(),
+        label_values: count.label_values(),
         coverage: period_coverage(&views, start, end),
     }))
 }
@@ -423,18 +351,6 @@ mod tests {
         count
     }
 
-    fn alone(count: &SeriesCount, label: &str) -> LabelAlone {
-        let labels = count.labels();
-        labels
-            .into_iter()
-            .find(|alone| alone.label == label)
-            .unwrap()
-    }
-
-    fn implied(names: &[&str]) -> Option<Vec<String>> {
-        Some(names.iter().map(|name| name.to_string()).collect())
-    }
-
     fn always(_: usize) -> bool {
         true
     }
@@ -452,22 +368,16 @@ mod tests {
     }
 
     #[test]
-    fn each_merged_label_alone_names_the_labels_that_still_tell_its_series_apart() {
-        let count = pods(&["pod", "pod_uid"]);
-        let pod = alone(&count, "pod");
-        assert_eq!((pod.after, pod.one_value), (4, false));
-        assert_eq!(pod.implied_by, implied(&["pod_uid"]));
-        assert_eq!(alone(&count, "pod_uid").implied_by, implied(&["pod"]));
-
-        let service = alone(&pods(&["service"]), "service");
-        assert_eq!(service.after, 4);
-        assert_eq!(service.implied_by, implied(&["pod", "pod_uid"]));
-    }
-
-    #[test]
-    fn a_label_with_one_value_merges_nothing_and_says_so() {
-        let namespace = alone(&pods(&["namespace"]), "namespace");
-        assert_eq!((namespace.after, namespace.one_value), (4, true));
+    fn every_label_counts_its_distinct_values_in_the_hour() {
+        let values = pods(&["pod", "pod_uid"]).label_values().unwrap();
+        let counts: Vec<(&str, u64)> = values
+            .iter()
+            .map(|v| (v.label.as_str(), v.values))
+            .collect();
+        assert_eq!(
+            counts,
+            [("namespace", 1), ("pod", 4), ("pod_uid", 4), ("service", 2)]
+        );
     }
 
     #[test]
@@ -479,13 +389,13 @@ mod tests {
     }
 
     #[test]
-    fn short_memory_drops_the_label_pairs_first_and_then_refuses() {
+    fn short_memory_drops_the_label_values_first_and_then_refuses() {
         let names = NAMES.map(String::from).to_vec();
         let mut count = SeriesCount::new(names.clone(), &merged(&["pod"]));
-        let sets_only = count.bytes_with(CHUNK) - 3 * CHUNK * BYTES_PER_PAIR;
-        let mut fits = |bytes: usize| bytes <= sets_only;
+        let series_only = count.bytes_with(CHUNK) - NAMES.len() * CHUNK * BYTES_PER_SERIES;
+        let mut fits = |bytes: usize| bytes <= series_only;
         count.hold_for(CHUNK, &mut fits).unwrap();
-        assert_eq!(count.labels()[0].implied_by, None);
+        assert_eq!(count.label_values(), None);
 
         let mut count = SeriesCount::new(names, &merged(&["pod"]));
         assert!(count.hold_for(1, &mut |_| false).is_err());
