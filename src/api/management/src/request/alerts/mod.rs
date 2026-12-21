@@ -2612,19 +2612,19 @@ pub async fn update_alert(
     let saved = match expected_us {
         Some(us) => alert::update_if_unchanged(client, &org_id, alert, us)
             .await
-            .map(|(v, version)| (v, Some(version))),
+            .map(|(v, version, change)| (v, Some(version), change)),
         None => alert::update(client, &org_id, None, alert)
             .await
-            .map(|v| (v, None)),
+            .map(|(v, change)| (v, None, change)),
     };
     match saved {
-        Ok((v, version)) => with_etag(
+        Ok((v, version, change)) => AuditChange::saved(change).attach(with_etag(
             MetaHttpResponse::json(
                 MetaHttpResponse::message(StatusCode::OK, "Alert Updated")
                     .with_warnings(save_warnings(&org_id, &v, oncall_locked()).await),
             ),
             version,
-        ),
+        )),
         Err(AlertError::AlertNotFound) => {
             #[cfg(not(feature = "enterprise"))]
             {
@@ -4323,11 +4323,12 @@ pub async fn enable_alert(
     let toggled =
         |object_type| AuditChange::toggled(object_type, alert_id.to_string(), should_enable);
     match alert::enable_by_id(client, &org_id, alert_id, should_enable).await {
-        Ok(_) => {
+        Ok(flipped) => {
             let resp_body = EnableAlertResponseBody {
                 enabled: should_enable,
             };
-            toggled(ObjectType::Alert).attach(MetaHttpResponse::json(resp_body))
+            let change = toggled(ObjectType::Alert).if_changed(flipped);
+            change.attach(MetaHttpResponse::json(resp_body))
         }
         Err(AlertError::AlertNotFound) => {
             if let Some(_composite) =
@@ -4502,8 +4503,10 @@ pub async fn enable_alert_bulk(
             continue;
         }
         match alert::enable_by_id(client, &org_id, id, should_enable).await {
-            Ok(_) => {
-                toggled.push((ObjectType::Alert, id.to_string()));
+            Ok(flipped) => {
+                if flipped {
+                    toggled.push((ObjectType::Alert, id.to_string()));
+                }
                 successful.push(id);
             }
             Err(AlertError::AlertNotFound) => {

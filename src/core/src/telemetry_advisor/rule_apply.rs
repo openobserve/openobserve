@@ -590,6 +590,7 @@ async fn write_pipeline(
             pipeline.name = current.name;
             crate::pipeline::update_user_pipeline(org, pipeline)
                 .await
+                .map(|_| ())
                 .map_err(pipeline_error)
         }
     }

@@ -27,6 +27,7 @@ use config::{
             FrequencyType, Operator, QueryType, TriggerEvalResults,
             alert::{Alert, AlertListFilter, ListAlertsParams, RowTemplateType},
         },
+        audit::ChangeAction,
         destinations::{
             AwsSns, DestinationType, Email, Endpoint, HTTPType, Module, Template, TemplateKind,
         },
@@ -1682,7 +1683,7 @@ pub async fn move_to_folder<C: ConnectionTrait + TransactionTrait>(
     Ok(())
 }
 
-/// Updates the alert.
+/// Updates the alert, and the change it made: None when it stored the same alert.
 ///
 /// Updates the alert's parent folder if a `folder_id` is given.
 pub async fn update<C: ConnectionTrait + TransactionTrait>(
@@ -1690,24 +1691,24 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
     org_id: &str,
     folder_id: Option<(&str, &str)>,
     alert: Alert,
-) -> Result<Alert, AlertError> {
+) -> Result<(Alert, Option<ChangeAction>), AlertError> {
     update_where(conn, org_id, folder_id, alert, None, None)
         .await?
         .ok_or(AlertError::AlertNotFound)
 }
 
 /// A user save that lands only while the alert is still at `expected_us`, the version its editor
-/// read; returns the saved alert and the version it wrote.
+/// read; returns the saved alert, the version it wrote and the change it made, as [`update`].
 pub async fn update_if_unchanged<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     alert: Alert,
     expected_us: i64,
-) -> Result<(Alert, i64), AlertError> {
+) -> Result<(Alert, i64, Option<ChangeAction>), AlertError> {
     let unchanged = unchanged_guard(expected_us, config::utils::time::now_micros());
     let writes_us = unchanged.writes_us.unwrap_or_default();
     match update_where(conn, org_id, None, alert, None, Some(unchanged)).await? {
-        Some(alert) => Ok((alert, writes_us)),
+        Some((alert, change)) => Ok((alert, writes_us, change)),
         None => Err(AlertError::EditConflict),
     }
 }
@@ -1730,7 +1731,7 @@ pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
     mut alert: Alert,
     guard: Option<infra::table::alerts::WriteGuard>,
     unchanged: Option<infra::table::alerts::WriteGuard>,
-) -> Result<Option<Alert>, AlertError> {
+) -> Result<Option<(Alert, Option<ChangeAction>)>, AlertError> {
     let mut dst_folder_id_info = None;
     let _folder_info = if let Some((curr_folder_id, dst_folder_id)) = folder_id {
         // Ensure that the destination folder exists.
@@ -1752,13 +1753,16 @@ pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
 
     let slo_effect =
         prepare_alert(org_id, &stream_name, &alert_name, &mut alert, false, false).await?;
+    // From the row, not the cache: a cache another node has not refreshed hides a recent save.
     let stored = match alert.id {
-        Some(id) => get_by_id(conn, org_id, id).await.ok().map(|(_, a)| a),
+        Some(id) => table::alerts::get_by_id(conn, org_id, id)
+            .await?
+            .map(|(_, a)| a),
         None => None,
     };
     #[cfg(feature = "enterprise")]
     crate::autoresolve::alert_edit::check(conn, org_id, stored.as_ref(), &alert).await?;
-    let was_enabled = stored.map(|a| a.enabled);
+    let was_enabled = stored.as_ref().map(|a| a.enabled);
     // Checked before the side effects below too, so a lost save changes nothing.
     if let (Some(id), Some(expected)) = (alert.id, unchanged.as_ref())
         && edit_version(conn, org_id, id).await? != expected.written_us
@@ -1776,6 +1780,13 @@ pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
     let saved = table::alerts::update_where(conn, org_id, dst_folder_id_info, alert, guard);
     let Some(alert) = saved.await? else {
         return Ok(None);
+    };
+    let change = match &stored {
+        Some(stored) if !edited(stored, &alert) => None,
+        _ => Some(ChangeAction::edit(
+            was_enabled.unwrap_or(alert.enabled),
+            alert.enabled,
+        )),
     };
     let alert = db::alerts::alert::announce_update(org_id, dst_folder_id_info, alert).await?;
     slo_effect.apply().await;
@@ -1814,7 +1825,7 @@ pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
         )
         .await;
     }
-    Ok(Some(alert))
+    Ok(Some((alert, change)))
 }
 
 /// Gets the alert by its KSUID primary key.
@@ -2319,6 +2330,25 @@ fn name_list<'a>(names: impl Iterator<Item = &'a str>) -> String {
         .join(", ")
 }
 
+/// Whether a save changed the alert, ignoring the fields every write stamps for itself.
+fn edited(stored: &Alert, saved: &Alert) -> bool {
+    let user_set = |alert: &Alert| {
+        let mut value = serde_json::to_value(alert).unwrap_or_default();
+        if let Some(fields) = value.as_object_mut() {
+            for stamped in [
+                "updated_at",
+                "last_edited_by",
+                "last_triggered_at",
+                "last_satisfied_at",
+            ] {
+                fields.remove(stamped);
+            }
+        }
+        value
+    };
+    user_set(stored) != user_set(saved)
+}
+
 #[cfg(test)]
 mod slo_source_guard_tests {
     use config::meta::{
@@ -2715,20 +2745,20 @@ mod slo_source_guard_tests {
     }
 }
 
-/// Enables an alert.
+/// Enables an alert; returns whether it was in the other state.
 pub async fn enable_by_id<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     alert_id: Ksuid,
     should_enable: bool,
-) -> Result<(), AlertError> {
+) -> Result<bool, AlertError> {
     // The row, not the cache: a cache behind a just-made change would write its old fields back.
     let Some((_, mut alert)) = table::alerts::get_by_id(conn, org_id, alert_id).await? else {
         return Err(AlertError::AlertNotFound);
     };
     alert.enabled = should_enable;
-    update(conn, org_id, None, alert).await?;
-    Ok(())
+    let (_, change) = update(conn, org_id, None, alert).await?;
+    Ok(change.is_some())
 }
 
 pub async fn enable_by_name(
@@ -6418,19 +6448,19 @@ mod tests {
         assert_eq!(unstamped.writes_us, Some(500));
     }
 
-    #[tokio::test]
-    async fn a_save_from_a_stale_editor_is_refused_and_keeps_the_other_save() {
+    /// A stored alert in a new org, or None without the meta store CI configures.
+    async fn stored_alert(prefix: &str) -> Option<(String, Alert)> {
         use config::meta::alerts::{QueryCondition, TriggerCondition};
         use svix_ksuid::KsuidLike;
 
         if std::env::var("ZO_META_STORE").is_err() {
             eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
-            return;
+            return None;
         }
         std::fs::create_dir_all(&config::get_config().common.data_db_dir).expect("db dir");
         infra::db_init().await.expect("meta store");
         infra::table::migrate().await.expect("migrations");
-        let org = format!("edit_conflict_{}", config::utils::time::now_micros());
+        let org = format!("{prefix}_{}", config::utils::time::now_micros());
         create_default_alerts_folder(&org).await.unwrap();
         let field = arrow_schema::Field::new("level", DataType::Utf8, true);
         infra::schema::STREAM_SCHEMAS_LATEST.write().await.insert(
@@ -6458,6 +6488,15 @@ mod tests {
         let opened = infra::table::alerts::create(conn, &org, "default", alert, false)
             .await
             .unwrap();
+        Some((org, opened))
+    }
+
+    #[tokio::test]
+    async fn a_save_from_a_stale_editor_is_refused_and_keeps_the_other_save() {
+        let Some((org, opened)) = stored_alert("edit_conflict").await else {
+            return;
+        };
+        let conn = infra::db::get_orm_client_rw().await;
         let id = opened.id.unwrap();
         // Rows untouched since the 2024 migration hold no `updated_at` at all.
         {
@@ -6475,7 +6514,7 @@ mod tests {
 
         let mut first = opened.clone();
         first.trigger_condition.silence = 33;
-        let (_, after_first) = update_if_unchanged(conn, &org, first, read).await.unwrap();
+        let (_, after_first, _) = update_if_unchanged(conn, &org, first, read).await.unwrap();
         let mut second = opened.clone();
         second.trigger_condition.threshold = 999;
         let lost = update_if_unchanged(conn, &org, second.clone(), read).await;
@@ -6491,11 +6530,59 @@ mod tests {
             Some(after_first)
         );
 
-        let (_, after_second) = update_if_unchanged(conn, &org, second, after_first)
+        let (_, after_second, _) = update_if_unchanged(conn, &org, second, after_first)
             .await
             .unwrap();
         assert!(after_second > after_first, "a reloaded editor saves");
         update(conn, &org, None, kept).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_save_of_the_same_alert_changes_nothing_and_one_that_disables_it_is_a_pause() {
+        use config::meta::audit::ChangeAction::{Pause, Update};
+
+        let Some((org, mut alert)) = stored_alert("resave").await else {
+            return;
+        };
+        let conn = infra::db::get_orm_client_rw().await;
+        let mut changes = Vec::new();
+        for (i, enabled) in [false, true, true, false].into_iter().enumerate() {
+            alert.enabled = enabled;
+            alert.last_edited_by = Some(format!("editor{i}@example.com"));
+            let (saved, change) = update(conn, &org, None, alert).await.unwrap();
+            changes.push(change);
+            alert = saved;
+        }
+        // This node's cache still holds the submitted alert after another save changed the row.
+        let id = alert.id.unwrap();
+        let mut other = alert.clone();
+        other.trigger_condition.silence += 1;
+        infra::table::alerts::update(conn, &org, None, other)
+            .await
+            .unwrap();
+        let (folder, _) = infra::table::alerts::get_by_id(conn, &org, id)
+            .await
+            .unwrap()
+            .unwrap();
+        common::infra::config::ALERTS.write().await.insert(
+            db::alerts::alert::cache_alert_key(&org, &id.to_string()),
+            (folder, std::sync::Arc::new(alert.clone())),
+        );
+        let (_, change) = update(conn, &org, None, alert).await.unwrap();
+        changes.push(change);
+        assert_eq!(
+            changes,
+            [None, Some(Update), None, Some(Pause), Some(Update)]
+        );
+        let mut flipped = Vec::new();
+        for enable in [false, true] {
+            flipped.push(enable_by_id(conn, &org, id, enable).await.unwrap());
+        }
+        assert_eq!(
+            flipped,
+            [false, true],
+            "an alert already disabled is not toggled"
+        );
     }
 
     #[test]
