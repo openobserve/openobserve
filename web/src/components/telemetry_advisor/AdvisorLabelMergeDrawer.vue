@@ -39,23 +39,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <AdvisorSectionTitle>{{ t("telemetryAdvisor.merge.saves") }}</AdvisorSectionTitle>
         <template v-if="estimate">
           <div
-            class="grid grid-cols-2 gap-3 max-md:grid-cols-1"
+            class="border-border-default rounded-surface divide-border-default flex flex-col divide-y border"
             data-test="telemetry-advisor-merge-combinations"
           >
             <div
               v-for="card in seriesCards"
               :key="card.key"
-              class="border-border-default rounded-surface flex min-w-0 flex-col items-start gap-2 border p-4"
+              class="flex items-center gap-4 p-4 max-md:flex-col max-md:items-start max-md:gap-2"
               :data-test="`telemetry-advisor-merge-series-${card.key}`"
             >
-              <OText variant="label" as="h4">{{ card.label }}</OText>
-              <div class="flex items-baseline gap-2">
-                <span class="text-text-heading text-3xl leading-none font-semibold tabular-nums">
-                  {{ card.value }}
-                </span>
-                <OTag v-if="card.change" :variant="card.tone" size="sm">{{ card.change }}</OTag>
+              <div class="flex w-40 shrink-0 flex-col gap-2 max-md:w-auto">
+                <OText variant="label" as="h4">{{ card.label }}</OText>
+                <div class="flex items-baseline gap-2">
+                  <span class="text-text-heading text-3xl leading-none font-semibold tabular-nums">
+                    {{ card.value }}
+                  </span>
+                  <OTag v-if="card.change" :variant="card.tone" size="sm">{{ card.change }}</OTag>
+                </div>
               </div>
-              <code v-if="card.formula" class="text-text-body font-mono text-sm wrap-break-word">
+              <code
+                v-if="card.formula"
+                class="text-text-body min-w-0 flex-1 font-mono text-sm wrap-break-word"
+              >
                 {{ card.formula }}
               </code>
             </div>
