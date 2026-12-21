@@ -924,9 +924,7 @@ mod tests {
         }
     }
 
-    /// What the reads give for the incidents they are asked about: each with the devices its
-    /// firings name, and whether one of them was cut; the fabric facts are those of
-    /// [fabric_of_dead_spine].
+    /// Each incident with the devices its firings name, and whether one firing was cut.
     async fn anchored_on(named: &[(&str, &[&str], bool)], faults_read: bool) -> Anchored {
         let firings = |ids: Vec<String>| {
             let read = ids
