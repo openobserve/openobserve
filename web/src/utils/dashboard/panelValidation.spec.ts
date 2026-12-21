@@ -1260,6 +1260,32 @@ describe("validateImportedDashboardJson panel settings", () => {
     );
   });
 
+  it("refuses Decimals outside 0–100 on the panel and on a series override", () => {
+    const panelError = (error: string) =>
+      gt("dashboard.utils.panelErrorPrefix", { id: "p-line", error });
+    expect(importErrors({ decimals: 101 }, "line", "p-line")).toEqual([
+      panelError(
+        gt("dashboard.utils.configValueOutOfRange", {
+          setting: gt("dashboard.decimals"),
+          min: "0",
+          max: "100",
+        }),
+      ),
+    ]);
+    const seriesOverride = {
+      override_config: [
+        { field: { matchBy: "series", value: "cpu" }, config: [{ type: "decimals", value: 500 }] },
+      ],
+    };
+    expect(importErrors(seriesOverride, "line", "p-line")).toEqual([
+      panelError(
+        gt("dashboard.utils.seriesOverrideDecimalsOutOfRange", { series: "cpu", max: "100" }),
+      ),
+    ]);
+    const timelineErrors = importErrors({ decimals: 101, ...seriesOverride }, "state-timeline");
+    expect(timelineErrors.filter((e) => String(e).includes("Decimals"))).toEqual([]);
+  });
+
   it("accepts in-range values and an unknown single choice, which a newer version may add", () => {
     expect(
       importErrors({ alert_list_max: 5, alert_list_state: ["firing"], alert_list_sort: "bogus" }),

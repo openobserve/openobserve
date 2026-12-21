@@ -1876,6 +1876,7 @@ export const validateImportedDashboardJson = (t: TranslateFn, dashboardJson: any
     // Unknown single choices still import, as a newer version may add one; list entries do not.
     const panelErrors: string[] = unknownChoiceErrors(t, unknownPanelTypeListEntries(panel), []);
     validatePanelTypeRanges(t, panel, panelErrors);
+    validateDecimals(t, panel, panelErrors);
     for (const error of panelErrors) {
       errors.push(t("dashboard.utils.panelErrorPrefix", { id: panel?.id || "unknown", error }));
     }
