@@ -304,6 +304,8 @@ function getPanelQuery(wrapper: VueWrapper<any>, title: string): string {
   return panel?.queries?.[0]?.query ?? "";
 }
 
+const PANEL_IDS = { Rate: "Panel_ID8254010", Errors: "Panel_ID2185010" } as const;
+
 function getPanel(wrapper: VueWrapper<any>, title: string): any {
   const panels: any[] = wrapper.vm.dashboardData?.tabs?.[0]?.panels ?? [];
   return panels.find((p: any) => p.title === title);
@@ -480,6 +482,49 @@ describe("TracesMetricsDashboard", () => {
         },
       ]);
       expect(html).toContain("12.00traces/s");
+    });
+
+    it.each([
+      ["Rate", "max_rate"],
+      ["Errors", "error_rate"],
+    ])("draws the %s panel's empty buckets as 0 across the whole range", async (title, column) => {
+      await wrapper.vm.loadDashboard();
+      await flushPromises();
+      const panel = getPanel(wrapper, title);
+      const yColumn = panel.queries[0].fields.y[0].alias;
+      expect(yColumn).toBe(column);
+      const result: any = await convertMultiSQLData(
+        panel,
+        [[{ time_bucket: "2024-01-01T00:00:30", [column]: 7 }]],
+        {
+          state: {
+            theme: "light",
+            timezone: "UTC",
+            zoConfig: { timestamp_column: "_timestamp", max_dashboard_series: 1000 },
+            selectedOrganization: { identifier: "default" },
+          },
+        },
+        { value: { offsetWidth: 800, offsetHeight: 400 } },
+        { value: null },
+        { value: [[{ histogram_interval: 15 }]] },
+        {
+          queries: [
+            {
+              query: "SELECT 1",
+              startTime: 1704067200000000,
+              endTime: 1704067260000000,
+              timeRangeGap: { seconds: 0, periodAsStr: "" },
+              panelQueryIndex: 0,
+            },
+          ],
+        },
+        { height: "400px" },
+        { value: [] },
+        false,
+      );
+      const series = result.options.series[0];
+      expect(series.data.map((point: any[]) => point[1])).toEqual([0, 0, 7, 0, 0]);
+      expect(series.connectNulls).toBe(false);
     });
 
     it("leaves the Errors panel header and units untouched", async () => {
@@ -769,6 +814,14 @@ describe("TracesMetricsDashboard", () => {
       });
     });
 
+    it("gives Duration the inset box GridStack gives Rate and Errors", () => {
+      const box = wrapper.find('[data-test="traces-latency-heatmap"]').element.parentElement!;
+      expect([...box.classList]).toEqual(
+        expect.arrayContaining(["h-37", "md:h-[9.5625rem]", "md:pt-1.5", "md:pb-0.5"]),
+      );
+      expect(box.classList).not.toContain("md:h-auto");
+    });
+
     it("marks the page's refresh failed when the heatmap keeps its grid after a failed refresh", async () => {
       const meta = mockSearchObj.meta as any;
       meta.refreshFailedAt = null;
@@ -924,7 +977,11 @@ describe("TracesMetricsDashboard", () => {
 
     it("moves only the picker on a brush in SQL mode", async () => {
       mockSearchObj.meta.sqlMode = true;
-      wrapper.vm.onDataZoom({ start: 1_000, end: 2_000, data: { id: "p", title: "Rate" } });
+      wrapper.vm.onDataZoom({
+        start: 1_000,
+        end: 2_000,
+        data: { id: "Panel_ID8254010", title: "Rate" },
+      });
       await flushPromises();
       expect(wrapper.emitted("time-range-selected")![0][0]).toEqual({ start: 1_000, end: 2_000 });
       expect(wrapper.emitted("drill-down-active")).toBeUndefined();
@@ -1119,7 +1176,7 @@ describe("TracesMetricsDashboard", () => {
     });
 
     const brush = (title: "Rate" | "Errors", start = 1_000, end = 2_000) =>
-      wrapper.vm.onDataZoom({ start, end, data: { id: `panel-${title}`, title } });
+      wrapper.vm.onDataZoom({ start, end, data: { id: PANEL_IDS[title], title } });
     const entryOf = (title: string) =>
       [...mockMetricsRangeFilters.values()].find((f: any) => f.panelTitle === title);
 
@@ -1197,7 +1254,7 @@ describe("TracesMetricsDashboard", () => {
         durationHiUs: 500_000,
       });
     const brush = (title: "Rate" | "Errors") =>
-      wrapper.vm.onDataZoom({ start: 1_000, end: 2_000, data: { id: `panel-${title}`, title } });
+      wrapper.vm.onDataZoom({ start: 1_000, end: 2_000, data: { id: PANEL_IDS[title], title } });
     const showSelection = () => {
       mockSearchObj.data.editorValue = wrapper.emitted("editor-filter-set")!.at(-1)![0] as string;
     };
@@ -2066,6 +2123,27 @@ describe("TracesMetricsDashboard", () => {
       expect(createAlertMock.mock.calls).toEqual([["rate"], ["errors"]]);
     });
 
+    it("shows the Rate and Errors titles in the user's language, and still acts on them", async () => {
+      i18n.global.setLocaleMessage("de", {
+        traces: { redCharts: { rate: "Durchsatz", errors: "Fehler" } },
+      });
+      (i18n.global.locale as unknown as { value: string }).value = "de";
+      try {
+        await wrapper.vm.loadDashboard();
+        await flushPromises();
+        expect(getPanel(wrapper, "Durchsatz")?.id).toBe("Panel_ID8254010");
+        expect(getPanel(wrapper, "Fehler")?.id).toBe("Panel_ID2185010");
+        charts().vm.$emit("exploreCreateAlert", getPanel(wrapper, "Fehler"));
+        await flushPromises();
+        expect(createAlertMock.mock.calls).toEqual([["errors"]]);
+        wrapper.vm.onDataZoom({ start: 1_000, end: 2_000, data: getPanel(wrapper, "Durchsatz") });
+        await flushPromises();
+        expect(wrapper.emitted("drill-down-active")!.at(-1)).toEqual([true]);
+      } finally {
+        (i18n.global.locale as unknown as { value: string }).value = "en-us";
+      }
+    });
+
     it("alerts on duration from the heatmap header", async () => {
       heatmap().vm.$emit("create-alert");
       await flushPromises();
@@ -2371,7 +2449,11 @@ ORDER BY start_time DESC`;
 
     it("moves only the time picker on an Errors brush", async () => {
       await remountWith(typed);
-      wrapper.vm.onDataZoom({ start: 1_000, end: 2_000, data: { id: "errors", title: "Errors" } });
+      wrapper.vm.onDataZoom({
+        start: 1_000,
+        end: 2_000,
+        data: { id: "Panel_ID2185010", title: "Errors" },
+      });
       await flushPromises();
       expect(wrapper.emitted("time-range-selected")![0][0]).toEqual({ start: 1_000, end: 2_000 });
       expect(wrapper.emitted("editor-filter-set")).toBeFalsy();
@@ -2408,6 +2490,18 @@ ORDER BY start_time DESC`;
       expect(getPanelQuery(wrapper, "Rate")).toContain("duration > 2");
       expect(caption().exists()).toBe(false);
       expect(stream.calls).toHaveLength(0);
+    });
+
+    it("lets Duration fill the row beside the SQL panels, which are as tall below md", async () => {
+      await remountWith(typed);
+      const box = wrapper.find('[data-test="traces-latency-heatmap"]').element.parentElement!;
+      expect([...box.classList]).toEqual(
+        expect.arrayContaining(["h-36.5", "md:h-auto", "md:py-1"]),
+      );
+      expect(box.classList).not.toContain("md:h-[9.5625rem]");
+      const panels = wrapper.findAll('[data-test="traces-red-sql-panels"] > *');
+      expect(panels).toHaveLength(2);
+      for (const panel of panels) expect(panel.classes()).toContain("flex-[0_0_8.875rem]");
     });
 
     it("tells the heatmap it is showing typed SQL", async () => {

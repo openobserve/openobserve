@@ -29,6 +29,9 @@ export interface ServiceGraphParams {
   incidents?: boolean;
   /** With `incidents`: narrows the read to the placed incidents' neighbourhoods. */
   aroundIncidents?: boolean;
+  /** With `incidents`: the incident whose map this is; the response also draws what it sits on. */
+  subject?: string;
+  signal?: AbortSignal;
 }
 
 export interface EdgeTrendParams {
@@ -78,9 +81,13 @@ const serviceGraphService = {
     if (options?.aroundIncidents) {
       params.around_incidents = "true";
     }
+    if (options?.subject) {
+      params.subject = options.subject;
+    }
 
     return http().get<TopologyResponse>(`/api/${orgId}/traces/service_graph/topology/current`, {
       params,
+      signal: options?.signal,
     });
   },
 

@@ -18,9 +18,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   Pipeline "External Destination" node drawer.
 
   This file is CHROME ONLY: the drawer + Save/Cancel/Delete + addNode. The body
-  is the SHARED DestinationPicker, the same component the workflow Destination
-  node renders, so the two canvases cannot drift. The picker owns the form (zod
-  schema + OForm) and hands back the payload from its awaited submit().
+  is DestinationPicker, which owns the form (zod schema + OForm) and hands back
+  the payload from its awaited submit().
 
   While the picker's inline "create destination" form is open it carries its own
   Save/Cancel, so we hide this drawer's footer (the picker emits `expand`).

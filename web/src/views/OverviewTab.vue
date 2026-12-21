@@ -798,7 +798,16 @@ import { orgSummaryQuery } from "@/services/organizations.queries";
 import { STREAM_PROBE_PAGE, streamPageQuery, streamProbeQuery } from "@/services/stream.queries";
 import { readFirstDataRecord } from "@/composables/firstEvent/useFirstDataNotice";
 import { USER_DATA_STREAM_TYPES, userDataStreams } from "@/utils/internalStreams";
-import { ref, reactive, computed, defineAsyncComponent, onMounted, watch, nextTick } from "vue";
+import {
+  ref,
+  reactive,
+  computed,
+  defineAsyncComponent,
+  onErrorCaptured,
+  onMounted,
+  watch,
+  nextTick,
+} from "vue";
 
 import { raw, useI18nTyped } from "@/types/i18n";
 import { b64EncodeUnicode } from "@/utils/zincutils";
@@ -837,9 +846,9 @@ import { type OverviewDestination, type OverviewSignal } from "./overview/overvi
 import { overviewKeys } from "@/services/overview.querykeys";
 import type { IncidentsTile, OrgOverview } from "@/ts/interfaces/overview";
 import ODimensionChip from "@/lib/core/Badge/ODimensionChip.vue";
-import ServiceGraphNodeSidePanel from "@/plugins/traces/ServiceGraphNodeSidePanel.vue";
 import { buildViewTracesFilter } from "@/plugins/traces/viewTracesHandoff";
 import { serviceHealthFromErrorRate, type ServiceHealthStatus } from "@/utils/traces/serviceHealth";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import { useLicenseLock } from "@/composables/useFeatureLock";
@@ -850,6 +859,10 @@ import type { AiChatHandoff } from "@/plugins/traces/utils/traceAiPayload";
 
 const AlertHistoryDrawer = defineAsyncComponent(
   () => import("@/components/alerts/AlertHistoryDrawer.vue"),
+);
+// Mounts only after a service card click, so its chart code loads then.
+const ServiceGraphNodeSidePanel = defineAsyncComponent(
+  () => import("@/plugins/traces/ServiceGraphNodeSidePanel.vue"),
 );
 
 const { t } = useI18nTyped();
@@ -1802,6 +1815,13 @@ const closeServicePanel = () => {
   servicePanelVisible.value = false;
   selectedService.value = null;
 };
+
+// A failed panel chunk would leave only the click-catching backdrop over the page.
+onErrorCaptured((_err, instance) => {
+  if (instance?.$.type !== ServiceGraphNodeSidePanel) return;
+  closeServicePanel();
+  toast({ variant: "error", message: t("emptyState.loadError.reloadPage") });
+});
 
 const goToIncident = (inc: any) => {
   trackDrilldown("incident");

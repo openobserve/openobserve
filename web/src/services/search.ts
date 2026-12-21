@@ -16,6 +16,7 @@
 import { generateTraceContext } from "@/utils/zincutils";
 import { patchLargeNumbersInJson } from "@/utils/nsFieldsPatch";
 import http from "./http";
+import { ownTraceparentConfig } from "./ownTraceparent";
 import { hasQueryManager } from "@/utils/queryManager";
 import analytics from "./product_analytics";
 import type {
@@ -45,6 +46,7 @@ const search = {
       validate,
       signal,
       security_scope,
+      cancel_by_traceparent,
     }: {
       org_identifier: string;
       query: any;
@@ -72,10 +74,13 @@ const search = {
        * unaffected.
        */
       signal?: AbortSignal;
+      /** The caller cancels this search on the server by its own `traceparent`. */
+      cancel_by_traceparent?: boolean;
     },
     search_type: string = "ui",
     useCache?: boolean,
   ) => {
+    const ownTrace = cancel_by_traceparent ? ownTraceparentConfig(traceparent) : {};
     if (!traceparent) traceparent = generateTraceContext()?.traceparent;
     const use_cache: boolean =
       useCache ?? ((window as any).use_cache !== undefined ? (window as any).use_cache : true);
@@ -108,7 +113,7 @@ const search = {
         },
       ],
     };
-    const axiosConfig = signal ? { ...baseAxiosConfig, signal } : baseAxiosConfig;
+    const axiosConfig = { ...baseAxiosConfig, ...ownTrace, ...(signal ? { signal } : {}) };
     if (typeof query.query.sql != "string") {
       url = `/api/${org_identifier}/_search_multi?type=${page_type}&search_type=${search_type}&use_cache=${use_cache}`;
       if (dashboard_id) url += `&dashboard_id=${dashboard_id}`;

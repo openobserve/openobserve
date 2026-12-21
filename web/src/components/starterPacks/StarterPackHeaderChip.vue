@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
-import { computed, watch } from "vue";
+import { computed, defineAsyncComponent, h, watch } from "vue";
 import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -24,6 +24,7 @@ import OText from "@/lib/core/Typography/OText.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import { packs } from "@/composables/starterPacks/usePackCatalog";
 import { useBrowserMatches } from "@/composables/starterPacks/useBrowserMatches";
 import { usePackGate } from "@/composables/starterPacks/usePackGate";
@@ -34,8 +35,33 @@ import {
   type RailPack,
 } from "@/composables/starterPacks/useStarterPackPopup";
 import { raw, useI18nTyped } from "@/types/i18n";
-import StarterPackDrawer from "./StarterPackDrawer.vue";
 import StarterPackListPane from "./StarterPackListPane.vue";
+
+// Async, so the header chunk does not carry the setup drawer and its code highlighter.
+let drawerChunk: ReturnType<typeof importDrawer> | undefined;
+const importDrawer = () => import("./StarterPackDrawer.vue");
+// One request serves the prefetch and the component, and a failed one is dropped so a retry loads again.
+const loadDrawer = () =>
+  (drawerChunk ??= importDrawer().catch((error) => {
+    drawerChunk = undefined;
+    throw error;
+  }));
+// A failed load closes the popup, so it never stays open on an empty box; Vue skips reporting for an unmounted
+// component, so the close waits until the error is reported.
+const StarterPackDrawer = defineAsyncComponent({
+  loader: loadDrawer,
+  loadingComponent: () =>
+    h("div", { class: "flex h-full items-center justify-center" }, h(OSpinner)),
+  onError: (_error, _retry, fail) => {
+    fail();
+    setTimeout(() => {
+      // The user may have left the pack by now; the list needs no drawer.
+      if (!popup.open.value || popup.screen.value !== "pack") return;
+      popup.close();
+      toast({ variant: "error", message: t("emptyState.loadError.reloadPage") });
+    });
+  },
+});
 
 // The header passes its spacing class; the popup is a sibling of the chip.
 defineOptions({ inheritAttrs: false });
@@ -153,6 +179,11 @@ watch(
   },
   { immediate: true },
 );
+
+// The list shows first, so the drawer chunk is usually ready by the time a pack is picked.
+watch(popupOpen, (isOpen) => {
+  if (isOpen) loadDrawer().catch(() => {});
+});
 
 // The saved check can name streams deleted since, so an old copy is re-checked when the popup opens.
 watch(popupOpen, (isOpen) => {

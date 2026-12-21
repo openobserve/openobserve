@@ -94,6 +94,30 @@ describe("AiToolsetToolPicker", () => {
     expect(w.find(sel("ai-toolset-tools-reach")).exists()).toBe(false);
   });
 
+  it("words the chosen tools by whether the server was listed, unreachable or not asked yet", () => {
+    const help = (w: Picker) => w.find(sel("ai-toolset-tools-group-saved")).text();
+    const before = help(mountPicker({ presetTools: 2, presetName: "Acme" }));
+    expect(before).toContain("Chosen tools");
+    expect(before).toContain("Not checked against the server yet.");
+    expect(before).not.toContain("saved last time");
+    expect(before).not.toContain("Couldn't reach the server");
+    expect(help(mountPicker({ status: "failed" }))).toContain(
+      "Couldn't reach the server, so these are the tools chosen so far.",
+    );
+    expect(help(mountPicker({ tools: TOOLS, status: "ok" }))).toContain(
+      "No tool the server listed matches these",
+    );
+  });
+
+  it("on the installation's app shows only the Connect step, unnumbered", () => {
+    const w = mountPicker({ presetName: "Acme", sharedApp: true });
+    const hint = w.find(sel("ai-toolset-tools-hint"));
+    expect(hint.text()).toContain("Click Connect to load every tool on the server.");
+    expect(hint.text()).not.toContain("credentials");
+    expect(hint.find("ol").exists()).toBe(false);
+    expect(hint.find(sel("ai-toolset-tools-goto-connection")).exists()).toBe(false);
+  });
+
   it("uses generic wording for a custom server", () => {
     const w = mountPicker();
     expect(w.find(sel("ai-toolset-tools-intro")).text()).toContain("in this server");

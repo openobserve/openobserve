@@ -46,9 +46,6 @@ use crate::{
     },
 };
 
-/// Per-destination PUT checks in flight at once when the org-wide one fails.
-const PERMISSION_CONCURRENCY: usize = 16;
-
 #[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TestDestinationRequest {
@@ -669,7 +666,7 @@ pub async fn list_destinations(
     operation_id = "DeleteAlertDestination",
     summary = "Delete alert destination",
     description = "Removes an alert destination configuration from the organization. The destination must not be in use by \
-                   any alert, pipeline, synthetic check, escalation policy, team channel, composite alert, workflow, or \
+                   any alert, pipeline, synthetic check, escalation policy, team channel, composite alert, or \
                    anomaly detection config before deletion. Once deleted, any alerts previously configured to use \
                    this destination will need to be updated with alternative notification methods to continue functioning.",
     security(
@@ -706,7 +703,7 @@ pub async fn delete_destination(Path((org_id, name)): Path<(String, String)>) ->
     operation_id = "DeleteAlertDestinationBulk",
     summary = "Delete multiple alert destination",
     description = "Removes multiple alert destination configuration from the organization. The destinations must not be in use by \
-                   any alert, pipeline, synthetic check, escalation policy, team channel, composite alert, workflow, or \
+                   any alert, pipeline, synthetic check, escalation policy, team channel, composite alert, or \
                    anomaly detection config before deletion. Once deleted, any alerts previously configured to use \
                    these destination will need to be updated with alternative notification methods to continue functioning.",
     security(
@@ -1013,29 +1010,20 @@ async fn redact_unwritable(
     user_id: &str,
     items: &mut [Destination],
 ) -> Result<(), openobserve_core::authz::unavailable::AuthzUnavailable> {
-    use futures::StreamExt;
-
     let names: Vec<String> = items
         .iter()
         .filter(|d| d.has_secrets())
         .map(|d| d.name.clone())
         .collect();
-    if names.is_empty() || can_write_every_destination(org_id, user_id).await? {
+    let writable = openobserve_core::authz::unavailable::writable_ids(
+        names,
+        can_write_every_destination(org_id, user_id),
+        |name| async move { can_write_destination(org_id, user_id, &name).await },
+    )
+    .await?;
+    let Some(writable) = writable else {
         return Ok(());
-    }
-    let answers: Vec<_> = futures::stream::iter(names)
-        .map(|name| async move {
-            can_write_destination(org_id, user_id, &name)
-                .await
-                .map(|allowed| allowed.then_some(name))
-        })
-        .buffer_unordered(PERMISSION_CONCURRENCY)
-        .collect()
-        .await;
-    let mut writable = std::collections::HashSet::new();
-    for answer in answers {
-        writable.extend(answer?);
-    }
+    };
     for item in items
         .iter_mut()
         .filter(|d| d.has_secrets() && !writable.contains(&d.name))

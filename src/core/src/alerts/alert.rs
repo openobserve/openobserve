@@ -42,15 +42,11 @@ use config::{
 };
 use cron::Schedule;
 use datafusion::{common::SchemaError, error::DataFusionError};
-#[cfg(feature = "enterprise")]
-use db::workflows::{AssociationDeleteEvent, WorkflowTriggerType};
 use db::{
     self,
     authz::{remove_ownership, set_ownership},
     folders,
 };
-#[cfg(feature = "enterprise")]
-use infra::table::workflows::WorkflowTriggerEntity;
 use infra::{db::get_orm_client_ro, schema::unwrap_stream_settings, table};
 use itertools::Itertools;
 use lettre::{
@@ -105,10 +101,6 @@ pub const SCHEDULE_FIELD_MAX_SECS: i64 = 365 * 24 * 60 * 60;
 
 /// `tz_offset` values `chrono::FixedOffset` can represent: strictly less than a day either way.
 pub const TZ_OFFSET_RANGE_MINUTES: std::ops::RangeInclusive<i32> = -1439..=1439;
-
-/// What alert history says when the license withheld an alert's workflows.
-pub const WORKFLOWS_UNLICENSED_REASON: &str =
-    "workflow not run: Workflows is not included in your license";
 
 /// The version of an alert never stamped since the 2024 migration: `updated_at` is NULL.
 pub const UNSTAMPED_VERSION: i64 = 0;
@@ -252,10 +244,6 @@ pub enum AlertError {
     #[error("{error_message}")]
     SendNotificationError { error_message: String },
 
-    /// Holds the feature key; terminal, because no retry helps until the license changes.
-    #[error("{}", WORKFLOWS_UNLICENSED_REASON)]
-    FeatureNotLicensed(String),
-
     #[error(transparent)]
     GetDestinationWithTemplateError(#[from] db::alerts::destinations::DestinationError),
 
@@ -304,9 +292,6 @@ pub enum AlertError {
     /// Not support save destination remote pipeline for alert so far
     #[error("Not support save destination {0} type for alert so far")]
     NotSupportedAlertDestinationType(Box<Module>),
-
-    #[error("Alert workflow {id} not found")]
-    AlertWorkflowNotFound { id: String },
 
     /// S-16 PR 4. An SLO whose source alert vanished can only read no-data
     /// forever, which is a worse outcome than a refused delete — so the delete
@@ -496,11 +481,7 @@ pub async fn save(
                 set_ownership(
                     org_id,
                     "alerts",
-                    Authz {
-                        obj_id: alert.id.unwrap().to_string(),
-                        parent_type: "alert_folders".to_owned(),
-                        parent: DEFAULT_FOLDER.to_owned(),
-                    },
+                    folder_ownership(&alert.id.unwrap().to_string(), DEFAULT_FOLDER),
                 )
                 .await;
             }
@@ -1107,21 +1088,6 @@ async fn prepare_alert(
     // A warning destination that does not exist would fail every warning send; catch it at save.
     validate_template_and_destinations(org_id, None, None, &alert.warning_destinations).await?;
 
-    #[cfg(feature = "enterprise")]
-    for workflow in alert.workflows.iter() {
-        match crate::workflows::get_workflow_by_id(org_id, workflow).await {
-            Ok(None) => {
-                return Err(AlertError::AlertWorkflowNotFound {
-                    id: workflow.to_owned(),
-                });
-            }
-            Ok(Some(_)) => {}
-            Err(e) => {
-                return Err(AlertError::InfraError(infra::errors::Error::OtherError(e)));
-            }
-        }
-    }
-
     // before saving alert check alert context attributes
     if alert.context_attributes.is_some() {
         let attrs = alert.context_attributes.as_ref().unwrap();
@@ -1600,11 +1566,7 @@ pub async fn create_stamped<C: TransactionTrait>(
     set_ownership(
         org_id,
         "alerts",
-        Authz {
-            obj_id: alert.id.unwrap().to_string(),
-            parent_type: "alert_folders".to_owned(),
-            parent: folder_id.to_owned(),
-        },
+        folder_ownership(&alert.id.unwrap().to_string(), folder_id),
     )
     .await;
     Ok(alert)
@@ -1669,6 +1631,7 @@ pub async fn move_to_folder<C: ConnectionTrait + TransactionTrait>(
         #[cfg(feature = "enterprise")]
         if get_openfga_config().enabled {
             set_parent_relation(
+                org_id,
                 &_alert_id_str,
                 &get_ofga_type("alerts"),
                 dst_folder_id,
@@ -1676,6 +1639,7 @@ pub async fn move_to_folder<C: ConnectionTrait + TransactionTrait>(
             )
             .await;
             remove_parent_relation(
+                org_id,
                 &_alert_id_str,
                 &get_ofga_type("alerts"),
                 &curr_folder.folder_id,
@@ -1727,7 +1691,7 @@ pub async fn edit_version<C: ConnectionTrait>(
 }
 
 /// With `guard`, saves only while it holds, as one transaction; None when it did not.
-/// `unchanged` is a user save's version check: it still syncs workflows, unlike `guard`.
+/// `unchanged` is a user save's version check, also made before any side effect.
 pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
@@ -1771,20 +1735,6 @@ pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
         return Ok(None);
     }
 
-    // A guarded patch never edits workflows, and its snapshot can miss one attached since.
-    #[cfg(feature = "enterprise")]
-    let old_workflows = if let Some(id) = alert.id
-        && guard.is_none()
-    {
-        // From the row, not the cache: a cache another node has not refreshed misses a recent link.
-        let (_, stored) = table::alerts::get_by_id(conn, org_id, id)
-            .await?
-            .ok_or(AlertError::AlertNotFound)?;
-        Some(stored.workflows)
-    } else {
-        None
-    };
-
     // Before the write: once enabled, the scheduler may evaluate against the old state.
     if let Some(id) = alert.id
         && re_enables(was_enabled, alert.enabled)
@@ -1796,57 +1746,6 @@ pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
     let Some(alert) = saved.await? else {
         return Ok(None);
     };
-    // After the write, so a refused save leaves them alone, and before the announcement can fail.
-    #[cfg(feature = "enterprise")]
-    if let (Some(id), Some(old_workflows)) = (alert.id, old_workflows)
-        && old_workflows != alert.workflows
-    {
-        let mut removed = Vec::new();
-        let mut added = Vec::new();
-        for w in &old_workflows {
-            if !alert.workflows.contains(w) {
-                removed.push(w.clone());
-            }
-        }
-        for w in &alert.workflows {
-            if !old_workflows.contains(w) {
-                added.push(w.clone());
-            }
-        }
-
-        for r in removed {
-            if let Err(e) =
-                db::workflows::delete_workflow_association(AssociationDeleteEvent::Specific {
-                    org_id: org_id.to_string(),
-                    entity_id: id.to_string(),
-                    workflow_id: r.clone(),
-                })
-                .await
-            {
-                log::error!(
-                    "error updating workflow association for alert update : error removing old workflow association of {org_id}/{r} for alert {} : {e}",
-                    id
-                );
-            }
-        }
-
-        for a in added {
-            if let Err(e) = db::workflows::associate_workflow(
-                org_id,
-                &a,
-                &id.to_string(),
-                WorkflowTriggerEntity::Alert.to_string(),
-                WorkflowTriggerType::AlertFired.to_string(),
-            )
-            .await
-            {
-                log::error!(
-                    "error updating workflow association for alert update : error adding new workflow association of {org_id}/{a} for alert {} : {e}",
-                    id
-                );
-            }
-        }
-    }
     let alert = db::alerts::alert::announce_update(org_id, dst_folder_id_info, alert).await?;
     slo_effect.apply().await;
     clean_up_opted_out_groups(&alert).await;
@@ -1868,6 +1767,7 @@ pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
     {
         let alert_id = alert.id.unwrap().to_string();
         set_parent_relation(
+            org_id,
             &alert_id,
             &get_ofga_type("alerts"),
             dst_folder_id,
@@ -1875,6 +1775,7 @@ pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
         )
         .await;
         remove_parent_relation(
+            org_id,
             &alert_id,
             &get_ofga_type("alerts"),
             curr_folder_id,
@@ -2046,10 +1947,7 @@ async fn delete_by_id_where<C: ConnectionTrait>(
     alert_id: Ksuid,
     written_us: Option<i64>,
 ) -> Result<bool, AlertError> {
-    if db::alerts::alert::get_by_id(conn, org_id, alert_id)
-        .await?
-        .is_none()
-    {
+    let Some((folder, _)) = db::alerts::alert::get_by_id(conn, org_id, alert_id).await? else {
         return Ok(false);
     };
 
@@ -2057,7 +1955,8 @@ async fn delete_by_id_where<C: ConnectionTrait>(
     match db::alerts::alert::delete_by_id_where(conn, org_id, alert_id, written_us).await {
         Ok(false) => Ok(false),
         Ok(true) => {
-            after_row_deleted(org_id, &alert_id_str).await;
+            let owner = folder_ownership(&alert_id_str, &folder.folder_id);
+            after_row_deleted(org_id, owner).await;
             Ok(true)
         }
         Err(e) => Err(e.into()),
@@ -2068,13 +1967,14 @@ async fn delete_by_id_where<C: ConnectionTrait>(
 /// it.
 pub(crate) async fn forget_deleted(org_id: &str, alert_id: Ksuid) -> Result<(), AlertError> {
     db::alerts::alert::forget_deleted(org_id, alert_id).await?;
-    after_row_deleted(org_id, &alert_id.to_string()).await;
+    // The row is gone, so its folder is unknown and only the org tuple can be named.
+    after_row_deleted(org_id, Authz::new(&alert_id.to_string())).await;
     Ok(())
 }
 
-async fn after_row_deleted(org_id: &str, alert_id_str: &str) {
-    let alert_id_str = alert_id_str.to_string();
-    remove_ownership(org_id, "alerts", Authz::new(&alert_id_str)).await;
+async fn after_row_deleted(org_id: &str, owner: Authz) {
+    let alert_id_str = owner.obj_id.clone();
+    remove_ownership(org_id, "alerts", owner).await;
     let firing = crate::alerts::lifecycle::firing_rows(&alert_id_str).await;
     let groups = infra::table::alert_states::list_groups(&alert_id_str)
         .await
@@ -2119,16 +2019,33 @@ async fn after_row_deleted(org_id: &str, alert_id_str: &str) {
     }
 }
 
+/// The OpenFGA object of an alert in `folder_id`, the same on create and delete. [pure]
+pub(crate) fn folder_ownership(alert_id: &str, folder_id: &str) -> Authz {
+    Authz {
+        obj_id: alert_id.to_owned(),
+        parent_type: "alert_folders".to_owned(),
+        parent: folder_id.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod folder_ownership_tests {
+    use super::*;
+
+    #[test]
+    fn names_the_folder_as_parent() {
+        for folder in [DEFAULT_FOLDER, "custom"] {
+            let owner = folder_ownership("alert-1", folder);
+            assert_eq!(owner.obj_id, "alert-1");
+            assert_eq!(owner.parent_type, "alert_folders");
+            assert_eq!(owner.parent, folder);
+        }
+    }
+}
+
 /// Org teardown: one delete of the org's remaining alerts, then each one's events and owned rows.
 pub(crate) async fn delete_rest_of_org(org_id: &str) -> Result<(), AlertError> {
     for alert_id in infra::table::alerts::delete_by_org(org_id).await? {
-        #[cfg(feature = "enterprise")]
-        db::workflows::delete_workflow_association(AssociationDeleteEvent::Entity {
-            org_id: org_id.to_string(),
-            entity_id: alert_id.clone(),
-        })
-        .await
-        .map_err(|e| infra::errors::Error::Message(e.to_string()))?;
         infra::coordinator::alerts::emit_delete_event(org_id, &alert_id).await?;
         // Its trigger goes with every other trigger of the org, at the scheduler step.
         remove_ownership(org_id, "alerts", Authz::new(&alert_id)).await;
@@ -2714,26 +2631,10 @@ mod slo_source_guard_tests {
         }
     }
 
-    /// A guarded patch writes over a snapshot that can predate a workflow attached since.
+    /// A user save refuses a stale version before any side effect, and announces only once its
+    /// write landed.
     #[test]
-    fn a_guarded_save_leaves_workflow_associations_alone() {
-        let body = body_of(
-            "pub async fn update_where<C: ConnectionTrait + TransactionTrait>(",
-            "\n/// Gets the alert by its KSUID primary key.",
-        );
-        let gate = body
-            .find("&& guard.is_none()")
-            .expect("the workflow sync must skip a guarded save");
-        let sync = body
-            .find("delete_workflow_association(")
-            .expect("update_where still syncs workflow associations");
-        assert!(gate < sync, "the gate must come before the sync");
-    }
-
-    /// A user save checks its version but, unlike a guarded patch, still syncs workflows, and only
-    /// once its write landed, so a save refused for a stale version leaves the associations alone.
-    #[test]
-    fn a_version_checked_save_still_syncs_workflows() {
+    fn a_version_checked_save_is_refused_before_its_side_effects() {
         let body = body_of(
             "pub async fn update_where<C: ConnectionTrait + TransactionTrait>(",
             "\n/// Gets the alert by its KSUID primary key.",
@@ -2745,13 +2646,8 @@ mod slo_source_guard_tests {
         let written = body
             .find("table::alerts::update_where(conn, org_id, dst_folder_id_info, alert, guard)")
             .unwrap();
-        let sync = body.find("delete_workflow_association(").unwrap();
         let announced = body.find("db::alerts::alert::announce_update(").unwrap();
-        assert!(
-            body.contains("table::alerts::get_by_id(conn, org_id, id)"),
-            "the workflows a save diffs against come from the row, not the cache"
-        );
-        assert!(precheck < merged && merged < written && written < sync && sync < announced);
+        assert!(precheck < merged && merged < written && written < announced);
     }
 
     #[test]
@@ -2872,29 +2768,25 @@ pub(crate) fn with_unlicensed_page_reason(
     }
 }
 
-/// History's text for a failed send; a license denial is not a send error, so its reason stands.
+/// History's text for a failed send.
 pub(crate) fn send_failure_message(error: &AlertError) -> String {
-    match error {
-        AlertError::FeatureNotLicensed(_) => error.to_string(),
-        _ => format!("error sending notification for alert: {error}"),
-    }
+    format!("error sending notification for alert: {error}")
 }
 
-/// Whether a send tried any destination or workflow; an `Err` is a failed delivery, so it counts.
+/// Whether a send tried any destination; an `Err` is a failed delivery, so it counts.
 pub(crate) fn send_attempted(result: &Result<NotificationOutcome, AlertError>) -> bool {
     result.as_ref().map_or(true, |outcome| outcome.attempted)
 }
 
-/// Whether the alert names a destination, or (enterprise) a workflow or on-call team, to notify.
+/// Whether the alert names a destination, or (enterprise) an on-call team, to notify.
 pub(crate) fn has_delivery_target(alert: &Alert) -> bool {
     !alert.destinations.is_empty()
         || !alert.warning_destinations.is_empty()
         || (cfg!(feature = "enterprise")
-            && (!alert.workflows.is_empty()
-                || alert
-                    .oncall_team
-                    .as_deref()
-                    .is_some_and(|team| !team.trim().is_empty())))
+            && alert
+                .oncall_team
+                .as_deref()
+                .is_some_and(|team| !team.trim().is_empty()))
 }
 
 /// Triggers an alert.
@@ -2995,9 +2887,8 @@ pub async fn trigger_by_id<C: ConnectionTrait>(
 
     let trace_id = config::ider::generate_trace_id();
     let trace_id = format!("trig_id_{trace_id}");
-    // Always sent: alert-attached workflows dispatch only from here. When the
-    // incident path already notified the destinations, they are skipped so the
-    // same manual trigger cannot page them twice.
+    // When the incident path already notified the destinations, they are skipped
+    // so the same manual trigger cannot page them twice.
     let skip_destinations: &[String] = if incident_notified {
         &alert.destinations
     } else {
@@ -3016,7 +2907,7 @@ pub async fn trigger_by_id<C: ConnectionTrait>(
         incident_notify_error,
         crate::alerts::scheduler::handlers::unlicensed_reason_for_firing(&alert, &rows).await,
     );
-    let sent = alert
+    let outcome = alert
         .send_notification(
             &trace_id,
             &rows,
@@ -3029,44 +2920,13 @@ pub async fn trigger_by_id<C: ConnectionTrait>(
             skip_destinations,
             None,
         )
-        .await;
-    // Not from `opened`: a teamless record woke nobody, and a page already open returns nothing.
-    #[cfg(feature = "enterprise")]
-    let paged = async {
-        o2_enterprise::enterprise::oncall::is_enabled()
-            && o2_enterprise::enterprise::oncall::escalation::routes_to_a_team(
-                &alert.org_id,
-                alert.oncall_team.as_deref(),
-                &crate::alerts::scheduler::handlers::alert_identity(&alert, &rows).await,
-            )
-            .await
-    };
-    #[cfg(not(feature = "enterprise"))]
-    let paged = async { false };
-    let outcome =
-        workflows_denial_as_warning(sent, async { incident_notified || paged.await }).await?;
+        .await?;
     let error_message = with_incident_notify_error(outcome.error_message, incident_notify_error);
 
     Ok(ManualTrigger::Sent {
         success_message: outcome.success_message,
         error_message,
     })
-}
-
-/// A locked workflow fails a manual trigger only when it was the alert's one way to reach anyone.
-async fn workflows_denial_as_warning(
-    sent: Result<NotificationOutcome, AlertError>,
-    // Awaited only on a denial: it reads routing per group and logs when that read fails.
-    reached_someone: impl Future<Output = bool>,
-) -> Result<NotificationOutcome, AlertError> {
-    if matches!(sent, Err(AlertError::FeatureNotLicensed(_))) && reached_someone.await {
-        return Ok(NotificationOutcome {
-            attempted: true,
-            error_message: WORKFLOWS_UNLICENSED_REASON.to_string(),
-            ..Default::default()
-        });
-    }
-    sent
 }
 
 /// A manual trigger inside a window is suppressed like a scheduled run: no page, no un-mute.
@@ -3113,7 +2973,7 @@ pub struct NotificationOutcome {
     /// Destination names that failed on this attempt, for any reason
     /// (fetch error, missing template, bad content spec, transport error).
     pub failed: Vec<String>,
-    /// False when no destination or workflow was dispatched, e.g. an alert wired to nothing.
+    /// False when no destination was dispatched, e.g. an alert wired to nothing.
     pub attempted: bool,
     pub success_message: String,
     pub error_message: String,
@@ -3228,9 +3088,7 @@ impl AlertExt for Alert {
         let active_destinations = self.destinations_for_level(level);
 
         // A deleted alert-level template must not fail a send that has nothing to dispatch.
-        if active_destinations.is_empty()
-            && (!cfg!(feature = "enterprise") || self.workflows.is_empty())
-        {
+        if active_destinations.is_empty() {
             return Ok(NotificationOutcome::default());
         }
         let mut outcome = NotificationOutcome::default();
@@ -3243,23 +3101,8 @@ impl AlertExt for Alert {
         // look like a total failure.
         let mut no_of_skipped = 0;
 
-        #[cfg(feature = "enterprise")]
-        let mut workflow_error = 0;
-        #[cfg(feature = "enterprise")]
-        let mut workflow_err_msg = "".to_string();
-        #[cfg(feature = "enterprise")]
-        let mut workflow_denials = 0;
-
-        #[cfg(not(feature = "enterprise"))]
-        let workflow_error = 0;
-        #[cfg(not(feature = "enterprise"))]
-        let workflow_err_msg = "".to_string();
-        #[cfg(not(feature = "enterprise"))]
-        let workflow_denials = 0;
-
         // WHICH SLO this notification is about, resolved ONCE and shared by
-        // every surface below (each destination's template, and the workflow
-        // trigger metadata). An SLO alert reports its SLO where an ordinary
+        // every destination's template below. An SLO alert reports its SLO where an ordinary
         // alert reports its stream, and the SLO's NAME is on the evaluation
         // row rather than on the alert — so the rowless path
         // (`trigger_by_id`) needs one primary-key read to
@@ -3464,177 +3307,24 @@ impl AlertExt for Alert {
             }
         }
 
-        // we check specifically for non empty to avoid the clone of data into Value
-        #[cfg(feature = "enterprise")]
-        if !self.workflows.is_empty() {
-            let data: Vec<_> = rows.iter().map(|v| Value::Object(v.clone())).collect();
-
-            let source_id = self.id.as_ref().map_or_else(
-                || format!("{}/{}", self.org_id, self.name),
-                |v| v.to_string(),
-            );
-
-            let metadata: HashMap<String, Value> = vec![
-                ("org_id", self.org_id.clone().into()),
-                ("stream_type", self.stream_type.to_string().into()),
-                ("stream_name", self.stream_name.clone().into()),
-                ("alert_name", self.name.clone().into()),
-                (
-                    "alert_type",
-                    if self.is_real_time {
-                        "realtime"
-                    } else {
-                        "scheduled"
-                    }
-                    .into(),
-                ),
-                ("alert_period", self.trigger_condition.period.into()),
-                (
-                    "alert_operator",
-                    self.trigger_condition.operator.to_string().into(),
-                ),
-                (
-                    "alert_threshold",
-                    if self.query_condition.promql_rule_mode {
-                        Value::String(String::new())
-                    } else {
-                        self.trigger_condition.threshold.into()
-                    },
-                ),
-                (
-                    "alert_count",
-                    workflow_alert_count(self, rows.len(), actual_value),
-                ),
-                (
-                    "alert_start_time",
-                    start_time
-                        .unwrap_or(
-                            rows_end_time
-                                - Duration::try_minutes(self.trigger_condition.period)
-                                    .unwrap()
-                                    .num_microseconds()
-                                    .unwrap(),
-                        )
-                        .into(),
-                ),
-                ("alert_end_time", rows_end_time.into()),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.to_string(), v))
-            .collect();
-
-            for workflow in self.workflows.iter() {
-                if let Err(e) = crate::workflows::send_workflow_trigger(
-                    _trace_id,
-                    &self.org_id,
-                    source_id.clone(),
-                    WorkflowTriggerType::AlertFired,
-                    workflow,
-                    metadata.clone(),
-                    &data,
-                )
-                .await
-                {
-                    log::error!(
-                        "Error triggering workflow for {}/{}/{}/{} for workflow {} err: {}",
-                        self.org_id,
-                        self.stream_type,
-                        self.stream_name,
-                        self.name,
-                        workflow,
-                        e
-                    );
-                    workflow_error += 1;
-                    if is_license_denial(&e) {
-                        workflow_denials += 1;
-                    } else {
-                        workflow_err_msg = format!(
-                            "{workflow_err_msg} Error triggering workflow {} err: {e};",
-                            workflow
-                        );
-                    }
-                }
-            }
-            // One line, not one per workflow: the reason names the license, not a workflow.
-            if workflow_denials > 0 {
-                workflow_err_msg = format!("{workflow_err_msg} {WORKFLOWS_UNLICENSED_REASON}");
-            }
-        }
-
         outcome.success_message = success_message;
-        outcome.error_message = send_error_message(&err_message, &workflow_err_msg);
+        // Each error starts with its own separator, so the first one's must not lead the message.
+        outcome.error_message = err_message.trim_start().to_string();
 
         // Attempted = destinations not skipped by the ledger. An attempt in
         // which every attempted destination failed is still a hard error, so
         // the scheduler retries; a partial failure returns Ok and the caller
         // reads `outcome.failed`.
-        //
-        // DELIBERATE BEHAVIOR CHANGE (`attempted > 0`): previously
-        // `no_of_error == self.destinations.len()` was also true when BOTH
-        // were zero, so an alert with no destinations at all returned
-        // `SendNotificationError` even when its workflows had just fired
-        // successfully. That was a latent bug — a workflow-only alert is a
-        // supported configuration and reporting it as a total delivery
-        // failure made the scheduler retry work that had already succeeded.
-        // With the guard, a zero-destination alert falls through to the
-        // workflow branch below, which errors only when the workflows
-        // themselves all failed. T11's retry logic keys off this return
-        // value, so the change is called out rather than left implicit.
         let attempted = active_destinations.len() - no_of_skipped;
-        outcome.attempted =
-            attempted > 0 || (cfg!(feature = "enterprise") && !self.workflows.is_empty());
+        outcome.attempted = attempted > 0;
         if attempted > 0 && no_of_error == attempted {
             Err(AlertError::SendNotificationError {
                 error_message: outcome.error_message,
             })
-        } else if all_workflows_failed(attempted, self.workflows.len(), workflow_error) {
-            Err(all_workflows_failed_error(
-                workflow_denials,
-                workflow_error,
-                outcome.error_message,
-            ))
         } else {
             Ok(outcome)
         }
     }
-}
-
-/// Whether a workflow send was refused by the license rather than failing to run.
-#[cfg(feature = "enterprise")]
-fn is_license_denial(error: &anyhow::Error) -> bool {
-    matches!(
-        error.downcast_ref::<infra::errors::ErrorCodes>(),
-        Some(infra::errors::ErrorCodes::LicenseFeatureNotEntitled(_))
-    )
-}
-
-pub(crate) fn all_workflows_failed_error(
-    denials: usize,
-    failures: usize,
-    error_message: String,
-) -> AlertError {
-    // The license is read per workflow, so a change mid-loop can mix in a real, retryable failure.
-    if denials > 0 && denials == failures {
-        let feature: &str = config::meta::feature::Feature::Workflows.into();
-        AlertError::FeatureNotLicensed(feature.to_string())
-    } else {
-        AlertError::SendNotificationError { error_message }
-    }
-}
-
-fn all_workflows_failed(
-    attempted_destinations: usize,
-    workflow_count: usize,
-    workflow_errors: usize,
-) -> bool {
-    attempted_destinations == 0 && workflow_count > 0 && workflow_errors == workflow_count
-}
-
-/// Each part starts with its own separator, so the first one's must not lead the message.
-fn send_error_message(destination_errors: &str, workflow_errors: &str) -> String {
-    format!("{destination_errors}{workflow_errors}")
-        .trim_start()
-        .to_string()
 }
 
 /// Build the notification context for a send, resolving the row template
@@ -4478,25 +4168,6 @@ struct ProcessTemplateOptions {
     /// True for the resolve half. Drives `{alert_status}` and PagerDuty's
     /// `event_action`.
     pub resolved: bool,
-}
-
-/// Numeric `alert_count` for workflow metadata; a workflow Branch compares it
-/// numerically, so it must stay a JSON number and never a formatted string.
-#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
-fn workflow_alert_count(alert: &Alert, rows_len: usize, actual_value: Option<f64>) -> Value {
-    // Hybrid count evaluation samples only PAYLOAD_SAMPLE_ROWS rows, so
-    // `rows_len` caps at 100 and any Branch above it is a dead path.
-    // Aggregation/PromQL payloads are groups/series; their length stands.
-    let is_count_family = alert.query_condition.aggregation.is_none()
-        && alert.query_condition.promql_condition.is_none()
-        && !alert.query_condition.promql_rule_mode;
-    match actual_value {
-        Some(v) if is_count_family && v.is_finite() && v.fract() == 0.0 && v >= 0.0 => {
-            Value::from(v as u64)
-        }
-        Some(v) if is_count_family && v.is_finite() => Value::from(v),
-        _ => Value::from(rows_len),
-    }
 }
 
 /// Epoch milliseconds for a microsecond timestamp; "N/A" when unknown, like the formatted times.
@@ -5651,13 +5322,9 @@ mod group_by_validation_tests {
 mod send_path_tests {
     use config::meta::destinations::{Endpoint, HTTPType, Template, TemplateKind};
 
-    #[cfg(feature = "enterprise")]
-    use super::is_license_denial;
     use super::{
-        Alert, AlertError, AlertExt, NotificationOutcome, WORKFLOWS_UNLICENSED_REASON,
-        all_workflows_failed, all_workflows_failed_error, choose_template, has_delivery_target,
-        send_attempted, send_discord_with_attachment, send_error_message, send_failure_message,
-        send_http_notification, workflows_denial_as_warning,
+        Alert, AlertError, AlertExt, NotificationOutcome, choose_template, has_delivery_target,
+        send_attempted, send_discord_with_attachment, send_failure_message, send_http_notification,
     };
     #[cfg(feature = "enterprise")]
     use super::{incident_path_notified, incident_path_paged};
@@ -5667,81 +5334,7 @@ mod send_path_tests {
     };
 
     #[test]
-    fn all_failed_workflows_report_the_license_only_when_it_refused_them() {
-        let denied = all_workflows_failed_error(2, 2, "ignored".to_string());
-        assert!(matches!(&denied, AlertError::FeatureNotLicensed(f) if f == "workflows"));
-        assert_eq!(denied.to_string(), WORKFLOWS_UNLICENSED_REASON);
-
-        let failed = all_workflows_failed_error(0, 2, "timed out".to_string());
-        assert!(matches!(failed, AlertError::SendNotificationError { .. }));
-    }
-
-    #[test]
-    fn a_real_workflow_failure_beside_a_denial_is_kept_and_stays_retryable() {
-        let mixed = all_workflows_failed_error(1, 2, "workflow a timed out".to_string());
-        assert!(
-            matches!(&mixed, AlertError::SendNotificationError { error_message } if error_message == "workflow a timed out")
-        );
-    }
-
-    #[test]
-    fn a_send_error_message_never_leads_with_a_separator() {
-        let denial = format!(" {WORKFLOWS_UNLICENSED_REASON}");
-        assert_eq!(send_error_message("", &denial), WORKFLOWS_UNLICENSED_REASON);
-        assert_eq!(
-            send_error_message(" Error a;", &denial),
-            format!("Error a; {WORKFLOWS_UNLICENSED_REASON}")
-        );
-        assert_eq!(send_error_message("", ""), "");
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[test]
-    fn the_workflow_gate_error_is_classified_as_a_license_denial() {
-        let denied = crate::workflows::require_workflows_license(false).unwrap_err();
-        assert!(is_license_denial(&denied));
-        assert!(!is_license_denial(&anyhow::anyhow!("workflow timed out")));
-    }
-
-    #[tokio::test]
-    async fn a_denial_is_a_warning_only_when_the_trigger_reached_someone() {
-        async fn only_a_denial_asks() -> bool {
-            panic!("reached_someone must not be awaited unless the workflows were denied")
-        }
-        let denial = || Err(all_workflows_failed_error(1, 1, String::new()));
-
-        let warned = workflows_denial_as_warning(denial(), async { true })
-            .await
-            .unwrap();
-        assert_eq!(warned.error_message, WORKFLOWS_UNLICENSED_REASON);
-        assert!(warned.attempted);
-
-        assert!(matches!(
-            workflows_denial_as_warning(denial(), async { false }).await,
-            Err(AlertError::FeatureNotLicensed(_))
-        ));
-
-        let delivery_failure = Err(AlertError::SendNotificationError {
-            error_message: "http 500".to_string(),
-        });
-        assert!(matches!(
-            workflows_denial_as_warning(delivery_failure, only_a_denial_asks()).await,
-            Err(AlertError::SendNotificationError { .. })
-        ));
-
-        let sent =
-            workflows_denial_as_warning(Ok(NotificationOutcome::default()), only_a_denial_asks())
-                .await
-                .unwrap();
-        assert!(sent.error_message.is_empty());
-    }
-
-    #[test]
-    fn history_quotes_a_license_denial_without_calling_it_a_send_error() {
-        assert_eq!(
-            send_failure_message(&all_workflows_failed_error(1, 1, String::new())),
-            WORKFLOWS_UNLICENSED_REASON
-        );
+    fn history_calls_a_failed_delivery_a_send_error() {
         let failed = AlertError::SendNotificationError {
             error_message: "http 500".to_string(),
         };
@@ -5749,13 +5342,6 @@ mod send_path_tests {
             send_failure_message(&failed),
             "error sending notification for alert: http 500"
         );
-    }
-
-    #[test]
-    fn skipped_incident_destinations_do_not_hide_total_workflow_failure() {
-        assert!(all_workflows_failed(0, 1, 1));
-        assert!(!all_workflows_failed(0, 1, 0));
-        assert!(!all_workflows_failed(1, 1, 1));
     }
 
     #[test]
@@ -5773,7 +5359,7 @@ mod send_path_tests {
     }
 
     #[test]
-    fn only_a_destination_workflow_or_on_call_team_is_a_delivery_target() {
+    fn only_a_destination_or_on_call_team_is_a_delivery_target() {
         let with = |set: fn(&mut Alert)| {
             let mut alert = Alert::default();
             set(&mut alert);
@@ -5784,7 +5370,6 @@ mod send_path_tests {
         assert!(!with(|a| a.oncall_team = Some("  ".to_string())));
         assert!(with(|a| a.destinations = vec!["slack".to_string()]));
         assert!(with(|a| a.warning_destinations = vec!["slack".to_string()]));
-        assert_eq!(with(|a| a.workflows = vec!["wf".to_string()]), enterprise);
         assert_eq!(
             with(|a| a.oncall_team = Some("sre".to_string())),
             enterprise
@@ -9698,13 +9283,12 @@ mod tests {
 
     // Field assignment, not `..Default::default()`: Alert has private fields, so a struct
     // literal from outside the `config` crate is E0451. Matches the other fixtures here.
-    fn manual_alert(name: &str, workflows: Vec<String>) -> Alert {
+    fn manual_alert(name: &str) -> Alert {
         let mut alert = Alert::default();
         alert.name = name.to_string();
         alert.org_id = "org1".to_string();
         alert.stream_name = "stream1".to_string();
         alert.stream_type = StreamType::Logs;
-        alert.workflows = workflows;
         alert
     }
 
@@ -9740,7 +9324,7 @@ mod tests {
 
     #[test]
     fn manual_trigger_row_carries_stream_alert_and_manual_marker() {
-        let alert = manual_alert("my_alert", vec![]);
+        let alert = manual_alert("my_alert");
         let row = manual_trigger_row(&alert);
         assert_eq!(row.get("stream_name").unwrap(), "stream1");
         assert_eq!(row.get("alert_name").unwrap(), "my_alert");
@@ -9749,7 +9333,7 @@ mod tests {
 
     #[test]
     fn manual_trigger_row_marks_the_trigger_as_manual_not_scheduled() {
-        let alert = manual_alert("my_alert", vec![]);
+        let alert = manual_alert("my_alert");
         let row = manual_trigger_row(&alert);
         assert_ne!(row.get("trigger_type").unwrap(), "scheduled");
         assert_ne!(row.get("trigger_type").unwrap(), "realtime");
@@ -9757,7 +9341,7 @@ mod tests {
 
     #[test]
     fn manual_trigger_row_carries_alert_id_so_incident_correlation_can_label_it() {
-        let mut alert = manual_alert("my_alert", vec![]);
+        let mut alert = manual_alert("my_alert");
         let id = <Ksuid as svix_ksuid::KsuidLike>::new(None, None);
         alert.id = Some(id);
         let row = manual_trigger_row(&alert);
@@ -9766,7 +9350,7 @@ mod tests {
 
     #[test]
     fn manual_trigger_row_omits_alert_id_for_an_unsaved_alert() {
-        let alert = manual_alert("my_alert", vec![]);
+        let alert = manual_alert("my_alert");
         let row = manual_trigger_row(&alert);
         assert!(!row.contains_key("alert_id"));
     }
@@ -9775,62 +9359,10 @@ mod tests {
     fn manual_trigger_row_is_non_empty_so_alert_count_is_not_zero() {
         // send_notification is called with an empty row slice today, so metadata
         // alert_count is 0 and `data` is empty for every manual run.
-        let alert = manual_alert("my_alert", vec!["wf1".to_string()]);
+        let alert = manual_alert("my_alert");
         let rows = [manual_trigger_row(&alert)];
         assert_eq!(rows.len(), 1);
         assert!(!rows[0].is_empty());
-    }
-
-    /// A Branch on `meta_alert_count >= 500` is a dead path unless the workflow
-    /// receives the exact evaluated count instead of the 100-row payload sample.
-    #[test]
-    fn test_workflow_alert_count_uses_exact_count_for_count_alerts() {
-        let alert = Alert::default();
-        assert_eq!(
-            workflow_alert_count(&alert, 100, Some(600.0)),
-            json!(600u64)
-        );
-    }
-
-    /// The workflow compares numerically, so the value must be a JSON number —
-    /// a string would send `"1000" >= "500"` down the lexicographic path.
-    #[test]
-    fn test_workflow_alert_count_is_a_json_number_not_a_string() {
-        let alert = Alert::default();
-        let v = workflow_alert_count(&alert, 100, Some(1000.0));
-        assert!(v.is_number(), "expected a JSON number, got {v:?}");
-        assert_eq!(v.as_f64(), Some(1000.0));
-        let v = workflow_alert_count(&alert, 25, None);
-        assert!(v.is_number(), "expected a JSON number, got {v:?}");
-    }
-
-    /// Aggregation payloads are groups, not sampled rows, so their length is
-    /// already the right answer and must not be replaced by `actual_value`.
-    #[test]
-    fn test_workflow_alert_count_keeps_rows_len_for_aggregation_alerts() {
-        let mut alert = Alert::default();
-        alert.query_condition.aggregation = Some(config::meta::alerts::Aggregation {
-            group_by: None,
-            function: config::meta::alerts::AggFunction::Avg,
-            having: config::meta::alerts::Condition {
-                column: "value".into(),
-                operator: config::meta::alerts::Operator::GreaterThanEquals,
-                value: json!(85.5),
-                ignore_case: false,
-                case_insensitive: None,
-            },
-            warning_value: None,
-            multi_alert: false,
-        });
-        assert_eq!(workflow_alert_count(&alert, 4, Some(91.2)), json!(4u64));
-    }
-
-    /// Without an exact count the payload length stands, matching the
-    /// notification path's fallback.
-    #[test]
-    fn test_workflow_alert_count_falls_back_to_rows_len() {
-        let alert = Alert::default();
-        assert_eq!(workflow_alert_count(&alert, 25, None), json!(25u64));
     }
 
     #[test]

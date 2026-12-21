@@ -21,11 +21,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   `llmPanelSchema.ts → TYPE_MAP`). Inherits dashboard timezone, tooltips,
   axes, legends, units and lazy-loading for free.
 
-  The card chrome (title/subtitle + border) matches LLMTrendPanel so the two
+  The card chrome (title + border) matches LLMTrendPanel so the two
   renderers look identical side by side during the incremental migration.
 -->
 <template>
-  <LLMPanelCard :title="displayTitle" :subtitle="displaySubtitle || undefined">
+  <LLMPanelCard :title="displayTitle">
     <template v-if="panel.alert" #actions>
       <CreateAlertAction
         variant="icon"
@@ -121,7 +121,6 @@ const { t } = useI18nTyped();
 
 // Panel defs are a plain config module with no i18n context, so they carry keys.
 const displayTitle = computed(() => t(props.panel.titleKey));
-const displaySubtitle = computed(() => (props.panel.subtitleKey ? t(props.panel.subtitleKey) : ""));
 
 // Fully-rendered SQL: stream substituted, agent predicate spliced. We swap the
 // templated `histogram(_timestamp, '{{interval}}')` for the auto-bucketing

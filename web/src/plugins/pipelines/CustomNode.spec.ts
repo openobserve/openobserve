@@ -774,7 +774,7 @@ describe("CustomNode.vue", () => {
     });
 
     // The delete button now labels itself with the central OTooltip (same as the
-    // workflow node and the rest of the app) — the hand-rolled `showDeleteTooltip`
+    // rest of the app) — the hand-rolled `showDeleteTooltip`
     // state it replaced is gone, so there is nothing bespoke left to assert here.
     it("renders an OTooltip on the delete button", async () => {
       wrapper = createWrapper();

@@ -108,13 +108,15 @@ fn db_failed(context: &str, e: &anyhow::Error) -> Response {
 
 fn autoresolve_error(context: &str, e: AutoResolveError) -> Response {
     let status = match &e {
-        AutoResolveError::NotEnabled | AutoResolveError::IncidentNotFound => StatusCode::NOT_FOUND,
+        AutoResolveError::NotEnabled
+        | AutoResolveError::IncidentNotFound
+        | AutoResolveError::RunNotFound => StatusCode::NOT_FOUND,
         AutoResolveError::StepNotRunning
         | AutoResolveError::RunInProgress
         | AutoResolveError::IncidentHasRun(_) => StatusCode::CONFLICT,
-        AutoResolveError::NoConnections | AutoResolveError::ConnectionsGone => {
-            StatusCode::UNPROCESSABLE_ENTITY
-        }
+        AutoResolveError::NoConnections
+        | AutoResolveError::ConnectionsGone
+        | AutoResolveError::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
         AutoResolveError::Admission(_) | AutoResolveError::Turn(_) => {
             StatusCode::SERVICE_UNAVAILABLE
         }
@@ -132,7 +134,9 @@ fn connection_refusal(context: &str, e: ConnectionRefusal) -> Response {
     let (message, reason) = (e.to_string(), e.reason());
     let more = match e {
         ConnectionRefusal::Db(e) => return db_failed(context, &e),
-        ConnectionRefusal::NotMcp { connection } => {
+        ConnectionRefusal::NotMcp { connection }
+        | ConnectionRefusal::NeedsSignIn { connection }
+        | ConnectionRefusal::TurnedOff { connection } => {
             json!({ "connection": { "id": connection.id, "name": connection.name } })
         }
         // `connection` keeps naming one MCP, as the API documents it; the message names them all.

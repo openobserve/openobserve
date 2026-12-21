@@ -456,6 +456,13 @@
         "action": "작업",
         "object": "객체",
         "host": "호스트"
+      },
+      "response": {
+        "inCase": "케이스 내",
+        "waiting": "승인 대기 중인 대응 | 승인 대기 중인 대응 {n}개",
+        "running": "대응 실행 중",
+        "unavailable": "대응이 로드되지 않음",
+        "open": "열림"
       }
     },
     "cases": {
@@ -499,7 +506,8 @@
         "overview": "개요",
         "alerts": "알림",
         "timeline": "타임라인",
-        "analysis": "분석"
+        "analysis": "분석",
+        "response": "대응"
       },
       "detections": "이 케이스의 탐지",
       "noDetections": "아직 기록된 탐지가 없습니다",
@@ -868,7 +876,40 @@
       "showAllEntities": "{label} 모두 보기",
       "moreEntitiesHidden": "외 {n}개",
       "showFewerEntities": "간단히 보기",
-      "linkedIncidentTip": "{n}개 인시던트로 에스컬레이션됨"
+      "linkedIncidentTip": "{n}개 인시던트로 에스컬레이션됨",
+      "response": {
+        "analyzing": "분석 중",
+        "analyzingFor": "분석 중 · {elapsed}",
+        "analysisFailed": "분석 실패",
+        "needsApproval": "승인 필요",
+        "responseRunning": "대응 실행 중",
+        "responseFailed": "대응 실패",
+        "responseUnavailable": "대응이 로드되지 않음",
+        "countFailed": "승인 필요 개수를 불러올 수 없습니다.",
+        "statusFailed": "대응 상태를 불러올 수 없습니다.",
+        "waitingTip": "승인 필요: {n}",
+        "closeWaiting": "승인 대기 중인 대응은 거절됩니다.",
+        "closePlanning": "계획 중인 대응은 계획이 준비되면 거절됩니다.",
+        "closeRunning": "실행 중인 대응은 완료됩니다."
+      },
+      "analysis": {
+        "off": "여기서는 분석을 사용할 수 없습니다: {reason}",
+        "running": "분석 실행 중 · {elapsed}",
+        "runningNote": "계속 작업하셔도 됩니다. 결과는 여기에 표시됩니다.",
+        "stage": "{total}단계 중 {n}단계: {stage}",
+        "stop": "중지",
+        "failed": "분석이 결과 없이 중지되었습니다.",
+        "earlier": "이전 분석",
+        "report": "보고서",
+        "state": {
+          "running": "실행 중",
+          "waiting_input": "답변 대기 중",
+          "completed": "완료됨",
+          "failed": "실패",
+          "cancelled": "취소됨"
+        },
+        "stepRunning": "실행 중"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",

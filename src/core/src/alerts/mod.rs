@@ -1055,10 +1055,7 @@ impl ConditionExt for ConditionList {
 
 impl ConditionExt for Condition {
     fn evaluate(&self, row: &Map<String, Value>) -> bool {
-        // this is a special case introduced for draft workflows
-        // ideal in other places FE does not allow empty cols,
-        // but on BE we do not have specific restrictions, so when col is empty
-        // it is UB. Thus we use that for draft workflows and cond always evaluates to true
+        // The backend accepts a condition with no column yet; it matches every row.
         if self.column.is_empty() {
             return true;
         }
@@ -1340,9 +1337,8 @@ fn descend_segments<'a>(map: &'a Map<String, Value>, segments: &[&str]) -> Optio
     None
 }
 
-/// Resolves a condition column against a record that may be flattened (`meta_alert_count`,
-/// the ingest shape and what the workflow field picker submits) or nested (`meta.alert_count`,
-/// the shape a workflow now preserves), so both keep matching the same saved condition.
+/// Resolves a condition column against a record that may be flattened (`meta_alert_count`, the
+/// ingest shape) or nested (`meta.alert_count`), so both match the same saved condition.
 fn resolve_column<'a>(row: &'a Map<String, Value>, column: &str) -> Option<&'a Value> {
     if let Some(val) = row.get(column) {
         return Some(val);
@@ -1362,10 +1358,7 @@ fn evaluate_condition(
     condition_value: &Value,
     ignore_case: bool,
 ) -> bool {
-    // this is a special case introduced for draft workflows
-    // ideal in other places FE does not allow empty cols,
-    // but on BE we do not have specific restrictions, so when col is empty
-    // it is UB. Thus we use that for draft workflows and cond always evaluates to true
+    // The backend accepts a condition with no column yet; it matches every row.
     if column.is_empty() {
         return true;
     }
@@ -3463,9 +3456,7 @@ mod tests {
         );
     }
 
-    // A workflow carries the alert payload UNFLATTENED, but the field picker submits the
-    // flattened key (`meta_alert_count`) as the column. Both shapes must resolve, or every
-    // condition saved before workflows stopped flattening would silently stop matching.
+    // A flattened key (`meta_alert_count`) must still resolve against a nested record.
     #[tokio::test]
     async fn test_resolve_column_flat_key_against_nested_record() {
         let row = match serde_json::json!({

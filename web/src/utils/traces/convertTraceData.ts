@@ -4,15 +4,22 @@ import { resolveModelVendorLogo } from "./modelVendorLogo";
 import { classifyEntity } from "./serviceClassification";
 import { cssToken } from "@/utils/theme";
 import { serviceHealthFromErrorRate, type ServiceHealthStatus } from "./serviceHealth";
-import { gt } from "@/types/i18n";
+import { gt, raw, type I18nText } from "@/types/i18n";
 import { escapeHtml } from "@/utils/html";
 import { dataZoomBrushStyle } from "@/utils/chartTheme";
-import type { DrawnIncidentLink, NodeBadge } from "@/utils/incidents/incidentMap";
+import {
+  incidentTitle,
+  type DrawnIncidentLink,
+  type InfraState,
+  type NodeBadge,
+} from "@/utils/incidents/incidentMap";
+import type { DrawnEntity } from "./serviceGraphTopology";
 import { FOLD_TIERS, type FoldTier, type FoldTooltip } from "@/utils/incidents/incidentFold";
 
 /** Node marks of the incident overlay, baked into the symbol. */
 export interface NodeSymbolMarks {
   badge?: NodeBadge | null;
+  entity?: { suspect: boolean };
 }
 
 /** What the incident overlay adds to graph view; Traces passes none. */
@@ -256,6 +263,12 @@ export const convertTraceServiceMapData = (
   return { options };
 };
 
+// Widest leaf label the tree makes room for, and the floating zoom controls' column.
+const TREE_LEAF_LABEL_MAX_PX = 280;
+const TREE_ZOOM_GUTTER_PX = 52;
+// Room under the last row for the canvas legend pinned to the bottom-left corner.
+const TREE_LEGEND_GUTTER_PX = 48;
+
 /**
  * Convert service graph data (nodes/edges) to ECharts tree format
  * @param graphData - Object containing nodes and edges arrays
@@ -272,6 +285,7 @@ export const convertServiceGraphToTree = (
   // indigo disc tint + glyph, larger symbol, and the radar-ping halo. On the
   // regular Service Graph tab this is false and agents render like any node.
   agentHighlight: boolean = false,
+  canvasWidth: number = 1200,
 ) => {
   // Build adjacency map for edges
   const edgesMap = new Map<string, any[]>();
@@ -349,6 +363,17 @@ export const convertServiceGraphToTree = (
   const nodeSymbolSize = Math.max(8, Math.min(TREE_NODE_SYMBOL_SIZE, Math.round(avail)));
   // Tighten the label offset from the node as things shrink.
   const labelDistance = Math.max(3, Math.round(labelFontSize / 2));
+  // Leaf labels run right of the last column: reserve the longest one and the zoom controls, not a flat 20%.
+  const longestLeafLabel = graphData.nodes.reduce(
+    (max: number, n: { id: string; label?: string }) =>
+      parentIds.has(n.id) ? max : Math.max(max, String(n.label || n.id).length),
+    0,
+  );
+  const leafLabelRoom =
+    Math.min(TREE_LEAF_LABEL_MAX_PX, Math.ceil(longestLeafLabel * labelFontSize * 0.6)) +
+    labelDistance +
+    Math.ceil(nodeSymbolSize / 2) +
+    TREE_ZOOM_GUTTER_PX;
 
   // Track all visited nodes across all trees to find orphaned components
   const globalVisited = new Set<string>();
@@ -581,6 +606,21 @@ export const convertServiceGraphToTree = (
         ]
       : treeData;
 
+  // The hidden root still takes a whole level of width; starting it off-canvas puts the real roots at the edge and widens every level gap.
+  type LevelNode = { children?: LevelNode[] };
+  const treeLevels = (nodes: LevelNode[]): number =>
+    nodes.length ? 1 + Math.max(...nodes.map((n) => treeLevels(n.children ?? []))) : 0;
+  const realLevels = treeLevels(treeData);
+  // The roots' own symbols (an agent's is the larger, ringed one) must clear the edge.
+  const rootSymbol = agentHighlight
+    ? Math.round(nodeSymbolSize * 1.3 * (104 / 56))
+    : nodeSymbolSize;
+  const firstLevelX = canvasWidth * 0.03 + rootSymbol / 2;
+  const leftInset =
+    layoutType !== "vertical" && treeData.length > 1 && realLevels > 1
+      ? Math.round(firstLevelX - (canvasWidth - leafLabelRoom - firstLevelX) / (realLevels - 1))
+      : "3%";
+
   const options = {
     backgroundColor: "transparent", // Make chart background transparent to match graph view
     tooltip: {
@@ -595,10 +635,10 @@ export const convertServiceGraphToTree = (
         // honor those positions; orthogonal would recompute and ignore them.
         layout: "none",
         orient: layoutType === "vertical" ? "TB" : "LR",
-        left: layoutType === "vertical" ? "2%" : "3%",
-        right: layoutType === "vertical" ? "2%" : "20%",
+        left: layoutType === "vertical" ? "2%" : leftInset,
+        right: layoutType === "vertical" ? "2%" : leafLabelRoom,
         top: layoutType === "vertical" ? "8%" : "2%",
-        bottom: layoutType === "vertical" ? "8%" : "2%",
+        bottom: layoutType === "vertical" ? "8%" : TREE_LEGEND_GUTTER_PX,
         initialTreeDepth: -1,
         // Auto-shrunk to the fit-to-view compression so labels never overlap,
         // however many leaf rows there are (see the sizing block above).
@@ -991,6 +1031,18 @@ export const computeForceLayoutMemo = (
 
 // ── Service-type icon helper ──────────────────────────────────────────────────
 
+const DATABASE_ICON_SVG =
+  `<ellipse cx="12" cy="5" rx="9" ry="3"/>` +
+  `<path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/>` +
+  `<path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>`;
+
+// Server SVG — used as fallback when no rule matches
+const SERVER_ICON_SVG =
+  `<rect x="2" y="2" width="20" height="8" rx="2" ry="2"/>` +
+  `<rect x="2" y="14" width="20" height="8" rx="2" ry="2"/>` +
+  `<line x1="6" y1="6" x2="6.01" y2="6"/>` +
+  `<line x1="6" y1="18" x2="6.01" y2="18"/>`;
+
 /**
  * Authoritative kind → icon. Driven by the backend's service_type /
  * connection_type (database/queue/rpc/external) rather than guessing from the
@@ -1002,10 +1054,19 @@ export const computeForceLayoutMemo = (
  * not name matching.
  */
 const KIND_ICON_SVG: Record<string, string> = {
-  database:
-    `<ellipse cx="12" cy="5" rx="9" ry="3"/>` +
-    `<path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/>` +
-    `<path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>`,
+  database: DATABASE_ICON_SVG,
+  managed_db: DATABASE_ICON_SVG,
+  host: SERVER_ICON_SVG,
+  pod:
+    `<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>` +
+    `<path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>`,
+  workload:
+    `<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/>` +
+    `<path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/>` +
+    `<path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>`,
+  k8s_node:
+    `<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/>` +
+    `<path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/>`,
   queue:
     `<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>` +
     `<line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>` +
@@ -1272,6 +1333,8 @@ const INCIDENT_BADGE_CAP = 99;
 export const INCIDENT_RELATED_DASH = [6, 5];
 /** Marks an edge that must not animate: zrender rescales a dash with the view, but never a line cap. */
 export const STILL_EDGE_CAP = "round";
+/** Bends an infra edge off the nodes it would cross: a flow within its column, an edge skipping one. */
+export const INFRA_CURVENESS = 0.3;
 /** A badged symbol's box is 84 units wide against 56, so its size grows by this to keep the disc. */
 const BADGE_SYMBOL_SCALE = 84 / 56;
 const nameIconCache = new Map<string, string>();
@@ -1286,13 +1349,6 @@ const cacheSet = (cache: Map<string, string>, key: string, value: string): strin
 
 const svgToDataUrl = (svg: string): string =>
   `data:image/svg+xml;base64,${btoa(encodeURIComponent(svg).replace(/%([0-9A-F]{2})/g, (_, p1) => String.fromCharCode(parseInt(p1, 16))))}`;
-
-// Server SVG — used as fallback when no rule matches
-const SERVER_ICON_SVG =
-  `<rect x="2" y="2" width="20" height="8" rx="2" ry="2"/>` +
-  `<rect x="2" y="14" width="20" height="8" rx="2" ry="2"/>` +
-  `<line x1="6" y1="6" x2="6.01" y2="6"/>` +
-  `<line x1="6" y1="18" x2="6.01" y2="18"/>`;
 
 /**
  * Builds a `data:image/svg+xml;base64,...` URL for use in `<img src>` or CSS.
@@ -1336,7 +1392,9 @@ export function getServiceIconDataUrl(
   // Template interpolation (not join) so undefined keys the same text it renders.
   const badge = isAgent ? null : (marks.badge ?? null);
   const badgeKey = badge ? `${badge.count}${badge.severity}` : "";
-  const cacheKey = `${isAgent}\u0000${iconColor}\u0000${bgColor}\u0000${borderColor}\u0000${!!dashedRing}\u0000${badgeKey}\u0000${icon}`;
+  const entity = isAgent ? null : (marks.entity ?? null);
+  const entityKey = entity ? `entity${entity.suspect}` : "";
+  const cacheKey = `${isAgent}\u0000${iconColor}\u0000${bgColor}\u0000${borderColor}\u0000${!!dashedRing}\u0000${badgeKey}\u0000${entityKey}\u0000${icon}`;
   const cached = iconDataUrlCache.get(cacheKey);
   if (cached !== undefined) return cached;
 
@@ -1381,10 +1439,13 @@ export function getServiceIconDataUrl(
         .join("")
     : "";
 
+  const disc = entity
+    ? entitySquareSvg(bgColor, borderColor, entity.suspect)
+    : `<circle cx="${cx}" cy="${cy}" r="24" fill="${bgColor}" stroke="${borderColor}" stroke-width="4"${dashedRing ? ' stroke-dasharray="6 4" pathLength="150"' : ""}/>`;
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">` +
     pingRings +
-    `<circle cx="${cx}" cy="${cy}" r="24" fill="${bgColor}" stroke="${borderColor}" stroke-width="4"${dashedRing ? ' stroke-dasharray="6 4" pathLength="150"' : ""}/>` +
+    disc +
     `<g transform="translate(${iconTx},${iconTx})" fill="none" stroke="${iconColor}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">` +
     icon +
     `</g>` +
@@ -1392,6 +1453,16 @@ export function getServiceIconDataUrl(
     `</svg>`;
 
   return cacheSet(iconDataUrlCache, cacheKey, svgToDataUrl(svg));
+}
+
+function entitySquareSvg(bgColor: string, borderColor: string, suspect: boolean): string {
+  const ring = suspect
+    ? `<rect x="1" y="1" width="54" height="54" rx="13" fill="none" stroke="${cssToken("--color-amber-400", "#fbbf24")}" stroke-width="2" stroke-dasharray="5 3"/>`
+    : "";
+  return (
+    ring +
+    `<rect x="6" y="6" width="44" height="44" rx="9" fill="${bgColor}" stroke="${borderColor}" stroke-width="4"/>`
+  );
 }
 
 // Name-regex icon match, memoized because the rule scan runs per node per render.
@@ -1565,6 +1636,9 @@ export const MAX_NETWORK_NODE_SYMBOL_SIZE = TREE_NODE_SYMBOL_SIZE;
 const BADGED_NODE_SYMBOL_SIZE = 48;
 /** Call edges stay a thin line beside a tree-sized node, as in the tree view. */
 export const NETWORK_EDGE_WIDTH = 2;
+/** Entity edges (runs on, served by) carry no calls. */
+export const INFRA_EDGE_WIDTH = 1;
+export const INFRA_ARROW_SIZE = 7;
 /** Call edges away from every incident fade in incident views; incident edges keep full weight. */
 export const QUIET_EDGE_OPACITY = 0.25;
 export const restingEdgeOpacity = (
@@ -1585,6 +1659,21 @@ const MIN_NETWORK_NODE_SYMBOL_SIZE = 8;
 const MIN_NETWORK_LABEL_FONT_SIZE = 7;
 /** A highlighted agent's disc against its neighbours'. */
 const AGENT_DISC_SCALE = 1.3;
+
+const ENTITY_COLUMNS: readonly (readonly string[])[] = [
+  ["workload"],
+  ["pod"],
+  ["k8s_node", "host", "managed_db"],
+];
+
+function entityColumnRanks(entities: { id: string; service_type?: string }[]): Map<string, number> {
+  const column = (kind?: string) => {
+    const at = ENTITY_COLUMNS.findIndex((kinds) => kinds.includes(kind ?? ""));
+    return at < 0 ? ENTITY_COLUMNS.length - 1 : at;
+  };
+  const used = [...new Set(entities.map((e) => column(e.service_type)))].sort((a, b) => a - b);
+  return new Map(entities.map((e) => [e.id, used.indexOf(column(e.service_type)) + 1]));
+}
 
 /**
  * Convert service graph data to ECharts Graph format (force-directed network)
@@ -1652,8 +1741,10 @@ export const convertServiceGraphToNetwork = (
   // Layered ranks: rank 0 = no inbound edge; rank = 1 + max(pred ranks).
   // The `seen` guard breaks cycles.
   const rank = new Map<string, number>();
-  // Pinning below only assigns the current max, so this column count stays valid.
+  // Pinning below assigns the last graph column and entities take the next, so this count tracks the last.
   let layeredMaxRank = 1;
+  // Entities hang off the graph's nodes, so they take a column of their own after the last one.
+  const entityIds = new Set<string>(validNodes.filter((n: any) => n.entity).map((n: any) => n.id));
   if (normalizedLayoutType === "layered") {
     const preds = new Map<string, string[]>();
     validNodes.forEach((n: any) => preds.set(n.id, []));
@@ -1672,7 +1763,9 @@ export const convertServiceGraphToNetwork = (
       rank.set(id, r);
       return r;
     };
-    validNodes.forEach((n: any) => visit(n.id, new Set()));
+    validNodes.forEach((n: any) => {
+      if (!entityIds.has(n.id)) visit(n.id, new Set());
+    });
     // Pin genuine terminal dependencies (databases, queues, external services
     // with no downstream) to the max rank so they line up as a clean right-hand
     // leaf column. A node is terminal iff it has NO outgoing edge. We must NOT
@@ -1683,15 +1776,20 @@ export const convertServiceGraphToNetwork = (
     // agents/services that call downstream keep their real BFS depth.
     const hasOutgoing = new Set<string>();
     graphData.edges.forEach((e: any) => {
-      if (e.from != null) hasOutgoing.add(e.from);
+      if (e.from != null && !entityIds.has(e.to)) hasOutgoing.add(e.from);
     });
     const maxRank = Math.max(0, ...Array.from(rank.values()));
     layeredMaxRank = Math.max(1, maxRank);
     validNodes.forEach((n: any) => {
-      if (n.service_type && !hasOutgoing.has(n.id)) {
+      if (n.service_type && !entityIds.has(n.id) && !hasOutgoing.has(n.id)) {
         rank.set(n.id, maxRank); // terminal (leaf) inferred dependency
       }
     });
+    const entityRanks = entityColumnRanks(validNodes.filter((n: any) => n.entity));
+    if (entityRanks.size) {
+      entityRanks.forEach((offset, id) => rank.set(id, maxRank + offset));
+      layeredMaxRank = Math.max(1, maxRank + Math.max(...entityRanks.values()));
+    }
   }
 
   // Vertical slot per node within its rank column, so same-rank nodes don't
@@ -1751,17 +1849,20 @@ export const convertServiceGraphToNetwork = (
     };
     const errorRate = metrics.requests > 0 ? (metrics.errors / metrics.requests) * 100 : 0;
 
-    const borderColor = node.no_traffic
-      ? noTierRing
-      : borderColorFor(serviceHealthFromErrorRate(errorRate));
+    const borderColor = node.entity
+      ? entityRing(node.entity.state, borderColorFor, noTierRing)
+      : node.no_traffic
+        ? noTierRing
+        : borderColorFor(serviceHealthFromErrorRate(errorRate));
     const badge = overlay.badges?.get(node.id) ?? null;
     const badgeNote = badge
       ? `<br/>${gt("alerts.incidents.map.badgeTooltip", { count: badge.count, severity: badge.severity }, badge.count)}`
       : "";
     // A no-traffic node's numbers are zero placeholders, so only the reason shows.
-    const metricLines = node.no_traffic
-      ? gt("serviceVersions.catalog.healthNoTraffic")
-      : `${gt("traces.graphTooltip.requests", { value: formatNumber(metrics.requests) })}<br/>
+    const metricLines = () =>
+      node.no_traffic
+        ? gt("serviceVersions.catalog.healthNoTraffic")
+        : `${gt("traces.graphTooltip.requests", { value: formatNumber(metrics.requests) })}<br/>
           ${gt("traces.graphTooltip.errors", { value: formatNumber(metrics.errors) })}<br/>
           ${gt("traces.graphTooltip.errorRate", { value: errorRate.toFixed(2) })}`;
 
@@ -1783,7 +1884,10 @@ export const convertServiceGraphToNetwork = (
           isDarkMode,
           (tier) => (tier === "no_traffic" ? noTierRing : borderColorFor(tier)),
         )}`
-      : getServiceIconSvg(node.id, isDarkMode, borderColor, iconServiceType, { badge });
+      : getServiceIconSvg(node.id, isDarkMode, borderColor, iconServiceType, {
+          badge,
+          entity: node.entity ? { suspect: !!node.entity.suspect } : undefined,
+        });
 
     // Use cached position if available
     const cachedPos = cachedPositions?.get(node.id);
@@ -1792,6 +1896,7 @@ export const convertServiceGraphToNetwork = (
       name: node.label || node.id,
       // Carry group identity so the click handler can detect collapsed nodes.
       is_group: node.is_group,
+      ...(node.entity ? { is_entity: true } : {}),
       service_type: node.service_type,
       value: metrics.requests,
       errors: metrics.errors,
@@ -1820,9 +1925,11 @@ export const convertServiceGraphToNetwork = (
       tooltip: {
         formatter: node.fold_tooltip
           ? foldTooltipHtml(node.fold_tooltip)
-          : `
+          : node.entity
+            ? entityTooltipHtml(node.entity, badgeNote)
+            : `
           <strong>${escapeHtml(node.label || node.id)}</strong><br/>
-          ${metricLines}${badgeNote}
+          ${metricLines()}${badgeNote}
         `,
       },
     };
@@ -1924,30 +2031,36 @@ export const convertServiceGraphToNetwork = (
 
     const edgeColor = isDarkMode ? "#4a5568" : "#b0b7c3";
 
+    const flow = edge.edge_kind === "flow";
+    const still = flow ? { cap: STILL_EDGE_CAP } : {};
+    const skips =
+      !!edge.edge_kind && Math.abs((rank.get(edge.to) ?? 0) - (rank.get(edge.from) ?? 0)) > 1;
     return {
       source: edge.from,
       target: edge.to,
       value: edge.total_requests || 0,
       // Edge tooltips are handled by the mini chart overlay — disable ECharts native tooltip
       tooltip: { show: false },
-      symbol: ["none", "arrow"],
-      symbolSize: [0, 10],
+      symbol: flow ? ["none", "none"] : ["none", "arrow"],
+      symbolSize: [0, edge.edge_kind ? INFRA_ARROW_SIZE : 10],
       lineStyle: {
-        width: NETWORK_EDGE_WIDTH,
+        width: edge.edge_kind ? INFRA_EDGE_WIDTH : NETWORK_EDGE_WIDTH,
         color: edgeColor,
-        curveness: curveness,
-        type: "solid", // solid by default — no animation at rest
+        curveness: flow || skips ? INFRA_CURVENESS : curveness,
+        type: flow ? "dashed" : "solid",
         opacity: restingEdgeOpacity(overlay.badges, edge.from, edge.to),
+        ...still,
       },
       label: {
         show: false,
       },
       emphasis: {
         lineStyle: {
-          type: "solid",
-          width: NETWORK_EDGE_WIDTH,
+          type: flow ? "dashed" : "solid",
+          width: edge.edge_kind ? INFRA_EDGE_WIDTH : NETWORK_EDGE_WIDTH,
           opacity: 1,
           color: edgeColor,
+          ...still,
         },
       },
     };
@@ -2089,6 +2202,75 @@ export const convertServiceGraphToNetwork = (
   };
 
   return { options };
+};
+
+const entityRing = (
+  state: InfraState | undefined,
+  colorFor: (tier: ServiceHealthStatus) => string,
+  noTierRing: string,
+): string =>
+  state === "failing"
+    ? colorFor("critical")
+    : state === "warning"
+      ? colorFor("warning")
+      : state === "ok"
+        ? colorFor("healthy")
+        : noTierRing;
+
+const providerLabel = (provider: string): I18nText =>
+  raw(provider === "aws_rds" ? "AWS RDS" : provider);
+
+const roleLabel = (role: string): I18nText =>
+  role === "instance" || role === "cluster"
+    ? gt(`alerts.incidents.map.infra.role.${role}`)
+    : raw(role);
+
+const CONTROLLER_KINDS = ["deployment", "statefulset", "daemonset", "job"] as const;
+
+const controllerLabel = (controller: string): I18nText => {
+  const kind = CONTROLLER_KINDS.find((k) => k === controller);
+  return kind ? gt(`alerts.incidents.map.infra.controllerKind.${kind}`) : raw(controller);
+};
+
+const kubernetesPlaceLines = (entity: DrawnEntity): string[] =>
+  [
+    entity.cluster
+      ? gt("alerts.incidents.map.infra.cluster", { value: raw(entity.cluster) })
+      : null,
+    entity.namespace
+      ? gt("alerts.incidents.map.infra.namespace", { value: raw(entity.namespace) })
+      : null,
+    entity.controller
+      ? gt("alerts.incidents.map.infra.controller", { kind: controllerLabel(entity.controller) })
+      : null,
+    entity.more ? gt("alerts.incidents.map.infra.more", { count: entity.more }, entity.more) : null,
+  ].flatMap((line) => (line ? [escapeHtml(line)] : []));
+
+const entityTooltipHtml = (entity: DrawnEntity, badgeNote: string): string => {
+  const lines = [`<strong>${escapeHtml(entity.label)}</strong>`];
+  lines.push(escapeHtml(gt(`alerts.incidents.map.infra.kind.${entity.kind}`)));
+  if (entity.kind === "managed_db") {
+    lines.push(
+      escapeHtml(
+        gt("alerts.incidents.map.infra.managedDb", {
+          provider: entity.provider ? providerLabel(entity.provider) : raw("—"),
+          role: entity.role ? roleLabel(entity.role) : raw("—"),
+          region: raw(entity.region ?? "—"),
+        }),
+      ),
+    );
+  }
+  lines.push(...kubernetesPlaceLines(entity));
+  if (entity.state) {
+    lines.push(escapeHtml(gt(`alerts.incidents.map.infra.state.${entity.state}`)));
+  }
+  if (entity.suspect) lines.push(escapeHtml(gt("alerts.incidents.map.infra.suspect")));
+  lines.push(...entity.reasons.map((reason) => escapeHtml(reason)));
+  if (entity.named.length) {
+    lines.push(escapeHtml(gt("alerts.incidents.map.infra.namedBy")));
+    lines.push(...entity.named.map((i) => `• ${escapeHtml(incidentTitle(gt, i))}`));
+  }
+  return lines.join("<br/>") + badgeNote;
 };
 
 // A badge or an agent's halo pads the disc's symbol box, to 84/56 and 104/56 of the disc.

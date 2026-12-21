@@ -650,7 +650,7 @@ fn remote_target() -> Option<RemoteTarget> {
     Some(RemoteTarget { url, auth })
 }
 
-fn failed_rows(resp: &ingestion::IngestionResponse) -> usize {
+pub(super) fn failed_rows(resp: &ingestion::IngestionResponse) -> usize {
     resp.status.iter().map(|s| s.status.failed as usize).sum()
 }
 
@@ -695,7 +695,7 @@ async fn lookup_org_names(org_ids: impl Iterator<Item = &str>) -> HashMap<String
 }
 
 /// Why an accepted ingest stored fewer records than it was given, as the gRPC reply's 207 does.
-fn dropped(resp: &ingestion::IngestionResponse) -> Option<String> {
+pub(super) fn dropped(resp: &ingestion::IngestionResponse) -> Option<String> {
     let failed: u32 = resp.status.iter().map(|s| s.status.failed).sum();
     (failed > 0).then(|| {
         let reasons: Vec<&str> = resp

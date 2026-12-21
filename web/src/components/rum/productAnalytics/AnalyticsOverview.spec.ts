@@ -729,7 +729,8 @@ describe("AnalyticsOverview", () => {
   });
 
   it("the Clicks table pages past page 1 and stays there while that page's click pages load (W2)", async () => {
-    const many = Array.from({ length: 25 }, (_, i) => ({
+    // One row more than a page: a fuller page 2 only makes the test slower.
+    const many = Array.from({ length: 11 }, (_, i) => ({
       ...CLICKS[0],
       k: `btn-${String(i).padStart(2, "0")}`,
       sessions: 100 - i,

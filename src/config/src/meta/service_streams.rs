@@ -192,7 +192,7 @@ pub struct AlertRef {
 }
 
 /// Response from the correlate API
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CorrelationResponse {
     /// Matched service name; empty when no single service can be named
     pub service_name: String,
@@ -326,7 +326,7 @@ impl CorrelationResponse {
 }
 
 /// A log stream a correlation left out, and the service it belongs to
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkippedStream {
     pub stream_name: String,
     pub service_name: String,

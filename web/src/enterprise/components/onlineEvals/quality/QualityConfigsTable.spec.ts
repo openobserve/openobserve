@@ -3,12 +3,8 @@ import { defineComponent } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 import store from "@/test/unit/helpers/store";
+import type { ScoreConfig } from "@/services/online-evals.service";
 import type { QualityRow } from "../utils/qualityFormat";
-import {
-  matchesTileFilter,
-  qualityTiles,
-  type QualityTileFilter,
-} from "../composables/useQualityList";
 import QualityConfigsTable from "./QualityConfigsTable.vue";
 
 const { push } = vi.hoisted(() => ({ push: vi.fn(() => Promise.resolve()) }));
@@ -17,6 +13,22 @@ vi.mock("vue-router", () => ({
   useRoute: () => ({ name: "aiEvaluations", query: { tab: "quality" } }),
   useRouter: () => ({ push, resolve: () => ({ href: "/web/ai/evaluations" }) }),
 }));
+
+const HAL_CONFIG: ScoreConfig = {
+  id: "hal",
+  entity_id: "hal",
+  name: "hallucination",
+  version: 1,
+  data_type: "numeric",
+  healthy_threshold: { value: 0.2, direction: "lte" },
+};
+
+// Records the prefill it would open, so no alert flow runs.
+const CreateAlertActionStub = defineComponent({
+  name: "CreateAlertAction",
+  props: ["build", "disabledReason", "variant", "source"],
+  template: `<button v-bind="$attrs" @click="$emit('built', build())" />`,
+});
 
 // Renders every cell slot inside a clickable row, like OTable, so a stopped click stays in its cell.
 const OTableStub = defineComponent({
@@ -90,60 +102,86 @@ const ROWS: QualityRow[] = [
   }),
 ];
 
-// The sample list's 16 configs: 11 need attention, 1 healthy, 3 have no threshold, 1 got no scores.
-const TILES = qualityTiles([
-  ...Array.from({ length: 11 }, (_, i) => row({ configId: `a${i}`, status: "attention" })),
-  row({ configId: "h", status: "healthy" }),
-  ...Array.from({ length: 3 }, (_, i) =>
-    row({ configId: `u${i}`, status: "unset", unhealthy: null }),
-  ),
-  row({ configId: "n", status: "no_data", total: 0 }),
-]);
-
-const ALL_GIVE_A_RESULT = { ...TILES, withoutResult: 0, noScores: 0, noThreshold: 0 };
-
-// The note spaces its parts with a flex gap, so the text has bare "·" separators.
-const noteOf = (wrapper: { find: (selector: string) => { text: () => string } }) =>
-  wrapper
-    .find('[data-test="quality-tile-without-result-note"]')
-    .text()
-    .replace(/\s*·\s*/g, " · ");
-
 function mountTable(props: Partial<InstanceType<typeof QualityConfigsTable>["$props"]> = {}) {
   return mount(QualityConfigsTable, {
     props: {
       rows: ROWS,
-      tiles: TILES,
       tileFilter: null,
       loading: false,
       forbidden: false,
       loadError: false,
       agent: null,
+      columnVisibility: {},
+      scoreConfigs: [HAL_CONFIG],
       ...props,
     },
     global: {
       plugins: [store],
-      stubs: { OTable: OTableStub, OEmptyState: true },
+      stubs: { OTable: OTableStub, OEmptyState: true, CreateAlertAction: CreateAlertActionStub },
     },
   });
 }
 
-// Wires the tile filter like QualityPage does: the filter comes back as a prop and the rows narrow to it.
-function mountWired() {
-  const wrapper = mountTable({
-    "onUpdate:tileFilter": (filter: QualityTileFilter | null) =>
-      wrapper.setProps({
-        tileFilter: filter,
-        rows: filter ? ROWS.filter((current) => matchesTileFilter(current, filter)) : ROWS,
-      }),
-  });
-  return wrapper;
-}
-
-const rowIds = (wrapper: ReturnType<typeof mountTable>) =>
-  wrapper.findAll('[data-test^="row-"]').map((found) => found.attributes("data-test"));
-
 describe("QualityConfigsTable", () => {
+  // 1024px leaves 696px for the table; the pinned actions (alert + Config) take theirs.
+  it("keeps Score config through Unhealthy clear of the pinned action at 1024px", () => {
+    const columns = mountTable().findComponent(OTableStub).props("columns") as {
+      id: string;
+      size: number;
+      minSize?: number;
+      meta?: { flex?: boolean };
+    }[];
+    const through = columns.slice(0, columns.findIndex((c) => c.id === "unhealthy") + 1);
+    const width = through.reduce((sum, c) => sum + (c.meta?.flex ? (c.minSize ?? 0) : c.size), 0);
+    const actions = columns.find((c) => c.id === "actions")!.size;
+    expect(width).toBeLessThanOrEqual(696 - actions);
+  });
+
+  it("alerts on one judge with its own healthy rule, and says why a judge without one cannot", async () => {
+    const wrapper = mountTable();
+
+    const alert = wrapper.findComponent<typeof CreateAlertActionStub>(
+      '[data-test="quality-configs-alert-hal"]',
+    );
+    expect(alert.props("disabledReason")).toBeNull();
+    const prefill = alert.props("build")();
+    expect(prefill).toMatchObject({
+      streamName: "_llm_scores",
+      streamType: "logs",
+      name: "hallucination_score_drop",
+      meta: { kind: "score_drop", configId: "hal" },
+    });
+    expect(prefill.sql).toContain("score_config_id IN ('hal')");
+    expect(prefill.sql).toContain("WHEN value_numeric > 0.2 THEN 1");
+    // A click on it stays in its cell instead of opening the row.
+    await wrapper.find('[data-test="quality-configs-alert-hal"]').trigger("click");
+    expect(wrapper.emitted("open")).toBeUndefined();
+
+    expect(
+      wrapper
+        .findComponent<typeof CreateAlertActionStub>('[data-test="quality-configs-alert-con"]')
+        .props("disabledReason"),
+    ).toBe("No healthy threshold set");
+  });
+
+  it("follows the page's score configs, so a new or edited threshold reaches the alert", async () => {
+    const wrapper = mountTable({ scoreConfigs: [] });
+    const conAlert = () =>
+      wrapper.findComponent<typeof CreateAlertActionStub>(
+        '[data-test="quality-configs-alert-con"]',
+      );
+    expect(conAlert().props("disabledReason")).toBe("No healthy threshold set");
+
+    await wrapper.setProps({
+      scoreConfigs: [
+        HAL_CONFIG,
+        { ...HAL_CONFIG, id: "con", entity_id: "con", name: "conciseness" },
+      ],
+    });
+    expect(conAlert().props("disabledReason")).toBeNull();
+    expect(conAlert().props("build")().sql).toContain("score_config_id IN ('con')");
+  });
+
   it("shows the four statuses with the design labels and their rule line", () => {
     const text = mountTable().text();
     for (const label of ["Needs attention", "Healthy", "Threshold not set", "No score data"]) {
@@ -219,81 +257,22 @@ describe("QualityConfigsTable", () => {
     ]);
   });
 
-  it("highlights and filters from the attention tile, and clears on a second click, with no chip", async () => {
-    const wrapper = mountWired();
-    const tile = wrapper.find('[data-test="quality-tile-attention"]');
-    expect(tile.text()).toMatch(/11\s*of 16/);
-    expect(tile.attributes("aria-pressed")).toBe("false");
-    expect(tile.classes()).toContain("border-border-default");
-
-    await tile.trigger("click");
-    await flushPromises();
-    expect(wrapper.emitted("update:tileFilter")).toEqual([["attention"]]);
-    expect(tile.attributes("aria-pressed")).toBe("true");
-    expect(tile.classes()).toContain("border-accent");
-    expect(rowIds(wrapper)).toEqual(["row-ins"]);
-    expect(wrapper.find('[data-test="quality-tile-chip"]').exists()).toBe(false);
-
-    await tile.trigger("click");
-    await flushPromises();
-    expect(wrapper.emitted("update:tileFilter")?.at(-1)).toEqual([null]);
-    expect(tile.attributes("aria-pressed")).toBe("false");
-    expect(tile.classes()).not.toContain("border-accent");
-    expect(rowIds(wrapper)).toEqual(["row-ins", "row-hal", "row-con", "row-gro"]);
-  });
-
-  it("counts the configs without a result and names the non-zero reasons", () => {
-    const tile = mountTable().find('[data-test="quality-tile-without-result"]');
-    expect(tile.text()).toMatch(/4\s*of 16/);
-    expect(tile.text()).toContain("Configs without a result");
-    expect(noteOf(tile)).toBe("1 got no scores · 3 have no threshold");
-    expect(tile.find(".text-icon-chip-warning-text").exists()).toBe(true);
-    const onlyThreshold = mountTable({
-      tiles: { ...TILES, withoutResult: 1, noScores: 0, noThreshold: 1 },
-    });
-    expect(noteOf(onlyThreshold)).toBe("1 has no threshold");
-  });
-
   it("shows no failed-runs line or Eval Jobs link", () => {
     const wrapper = mountTable();
     expect(wrapper.text()).not.toContain("failed run");
     expect(wrapper.text()).not.toContain("Eval Jobs");
   });
 
-  it("switches from one tile to the other, one highlighted at a time, with no chip", async () => {
-    const wrapper = mountWired();
-    const attention = wrapper.find('[data-test="quality-tile-attention"]');
-    const withoutResult = wrapper.find('[data-test="quality-tile-without-result"]');
-    await attention.trigger("click");
-    await flushPromises();
-    await withoutResult.trigger("click");
-    await flushPromises();
-    expect(wrapper.emitted("update:tileFilter")).toEqual([["attention"], ["withoutResult"]]);
-    expect(withoutResult.attributes("aria-pressed")).toBe("true");
-    expect(withoutResult.classes()).toContain("border-accent");
-    expect(attention.attributes("aria-pressed")).toBe("false");
-    expect(attention.classes()).not.toContain("border-accent");
-    expect(rowIds(wrapper)).toEqual(["row-con", "row-gro"]);
-    expect(wrapper.find('[data-test="quality-tile-chip"]').exists()).toBe(false);
-    expect(wrapper.text()).not.toContain("Without a result 4");
-  });
-
-  it("reads 0 of 16 and says every config gives a result, still clickable like the first tile", async () => {
-    const wrapper = mountTable({ tiles: ALL_GIVE_A_RESULT });
-    const tile = wrapper.find('[data-test="quality-tile-without-result"]');
-    expect(tile.text()).toMatch(/0\s*of 16/);
-    expect(noteOf(tile)).toBe("Every config gives a result");
-    expect(tile.find(".text-icon-chip-warning-text").exists()).toBe(false);
-    expect(tile.element.tagName).toBe("BUTTON");
-    await tile.trigger("click");
-    expect(wrapper.emitted("update:tileFilter")).toEqual([["withoutResult"]]);
-  });
-
   it("opens the Score Config in the same tab", async () => {
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
     push.mockClear();
     const wrapper = mountTable();
-    await wrapper.find('[data-test="quality-configs-config-link-hal"]').trigger("click");
+    const button = wrapper.findComponent('[data-test="quality-configs-config-link-hal"]');
+    expect(button.props("size")).toBe("icon-sm");
+    expect(button.text()).toBe("");
+    expect(button.attributes("aria-label")).toBe("View score config");
+    expect(button.findComponent({ name: "OTooltip" }).props("content")).toBe("View score config");
+    await button.trigger("click");
     expect(push).toHaveBeenLastCalledWith({
       name: "aiEvaluations",
       query: { org_identifier: "default", tab: "scoreConfigs", action: "view", id: "hal" },
@@ -301,27 +280,6 @@ describe("QualityConfigsTable", () => {
     expect(wrapper.emitted("open")).toBeUndefined();
     expect(wrapper.emitted("update:tileFilter")).toBeUndefined();
     expect(open).not.toHaveBeenCalled();
-  });
-
-  it("hides the tiles when a load failed or there are no configs, but shows them while loading", () => {
-    const none = {
-      ...TILES,
-      total: 0,
-      attention: 0,
-      withoutResult: 0,
-      noScores: 0,
-      noThreshold: 0,
-    };
-    for (const props of [{ loadError: true }, { forbidden: true }, {}]) {
-      const table = mountTable({ rows: [], tiles: none, ...props });
-      expect(table.find('[data-test="quality-tiles"]').exists()).toBe(false);
-      expect(table.text()).not.toContain("Every config gives a result");
-    }
-    const loading = mountTable({ rows: [], tiles: none, loading: true });
-    expect(loading.find('[data-test="quality-tiles"]').exists()).toBe(true);
-    // No rows yet is not "every config gives a result".
-    expect(loading.find('[data-test="quality-tile-without-result-note"]').exists()).toBe(false);
-    expect(loading.text()).not.toContain("Every config gives a result");
   });
 
   it("names the filtered agent in the empty state's one-click action and asks the page to open it", () => {
@@ -333,15 +291,11 @@ describe("QualityConfigsTable", () => {
     expect(empty.emitted("one-click")).toHaveLength(1);
   });
 
-  it("offers Show them only when there is something to show and the tile is not already on", () => {
-    const note = '[data-test="quality-tile-attention-note"]';
-    expect(mountTable().find(note).text()).toBe("Show them");
-    expect(mountTable({ tileFilter: "attention" }).find(note).exists()).toBe(false);
-    expect(
-      mountTable({ tiles: { ...TILES, attention: 0 } })
-        .find(note)
-        .exists(),
-    ).toBe(false);
+  it("leaves the search, column picker and summary chips to the page's scope row", () => {
+    const wrapper = mountTable();
+    expect(wrapper.find('[data-test="quality-tiles"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="quality-configs-search"]').exists()).toBe(false);
+    expect(wrapper.findComponent({ name: "OTableColumnToggle" }).exists()).toBe(false);
   });
 
   it("matches the search on name and description", async () => {

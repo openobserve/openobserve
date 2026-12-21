@@ -26,7 +26,6 @@ export interface SloAlertFormState {
   frequencyMinutes: number;
   silenceMinutes: number;
   destinations: string[];
-  workflows?: string[];
   condition: Record<string, any>;
 }
 
@@ -110,7 +109,6 @@ export const buildSloAlertPayload = (
   payload.description = form.description ?? "";
   payload.enabled = form.enabled;
   payload.destinations = form.destinations ?? [];
-  payload.workflows = form.workflows ?? [];
 
   // An SLO alert is never realtime, and it has no stream: the backend waives
   // `stream_name` for this family and skips schema resolution entirely. Both

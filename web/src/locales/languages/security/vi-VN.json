@@ -456,6 +456,13 @@
         "action": "Hành động",
         "object": "Đối tượng",
         "host": "Host"
+      },
+      "response": {
+        "inCase": "Trong vụ việc",
+        "waiting": "Phản hồi đang chờ phê duyệt | {n} phản hồi đang chờ phê duyệt",
+        "running": "Phản hồi đang chạy",
+        "unavailable": "Chưa tải phản hồi",
+        "open": "Mở"
       }
     },
     "cases": {
@@ -499,7 +506,8 @@
         "overview": "Tổng quan",
         "alerts": "Cảnh báo",
         "timeline": "Dòng thời gian",
-        "analysis": "Phân tích"
+        "analysis": "Phân tích",
+        "response": "Phản hồi"
       },
       "detections": "Các phát hiện trong vụ việc này",
       "noDetections": "Chưa ghi nhận phát hiện nào",
@@ -868,7 +876,40 @@
       "showAllEntities": "Hiển thị tất cả {label}",
       "moreEntitiesHidden": "và {n} mục khác",
       "showFewerEntities": "Hiển thị ít hơn",
-      "linkedIncidentTip": "Đã chuyển thành {n} sự cố"
+      "linkedIncidentTip": "Đã chuyển thành {n} sự cố",
+      "response": {
+        "analyzing": "Đang phân tích",
+        "analyzingFor": "Đang phân tích · {elapsed}",
+        "analysisFailed": "Phân tích thất bại",
+        "needsApproval": "Cần phê duyệt",
+        "responseRunning": "Phản hồi đang chạy",
+        "responseFailed": "Phản hồi thất bại",
+        "responseUnavailable": "Chưa tải phản hồi",
+        "countFailed": "Không thể tải số lượng Cần phê duyệt.",
+        "statusFailed": "Không thể tải trạng thái phản hồi.",
+        "waitingTip": "Cần phê duyệt: {n}",
+        "closeWaiting": "Phản hồi đang chờ phê duyệt sẽ bị từ chối.",
+        "closePlanning": "Phản hồi đang được lập kế hoạch sẽ bị từ chối khi kế hoạch sẵn sàng.",
+        "closeRunning": "Phản hồi đang chạy sẽ hoàn tất."
+      },
+      "analysis": {
+        "off": "Phân tích không khả dụng ở đây: {reason}",
+        "running": "Đang phân tích · {elapsed}",
+        "runningNote": "Bạn có thể tiếp tục làm việc; kết quả sẽ xuất hiện ở đây.",
+        "stage": "Bước {n} trên {total}: {stage}",
+        "stop": "Dừng",
+        "failed": "Phân tích đã dừng mà không có kết quả.",
+        "earlier": "Các phân tích trước",
+        "report": "Báo cáo",
+        "state": {
+          "running": "Đang chạy",
+          "waiting_input": "Đang chờ câu trả lời",
+          "completed": "Đã hoàn thành",
+          "failed": "Thất bại",
+          "cancelled": "Đã hủy"
+        },
+        "stepRunning": "đang chạy"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",

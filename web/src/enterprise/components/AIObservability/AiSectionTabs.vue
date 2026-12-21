@@ -23,21 +23,39 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="ai-section-tabs"
     @change="ctx.open"
   >
+    <!-- Slot content, as in Alerts: a prop label turns semibold when active. -->
     <OTab
       v-for="tab in tabs"
       :key="tab.key"
       :name="tab.key"
-      :label="tab.label"
-      :icon="tab.icon"
-      :suffix-icon="tab.locked ? 'lock' : undefined"
       :data-test="tab.locked ? `${tab.dataTest}-locked` : tab.dataTest"
-    />
+    >
+      <OIcon :name="tab.icon" size="sm" class="shrink-0" />
+      <span>{{ tab.label }}</span>
+      <OTag
+        v-if="!tab.locked && typeof tab.count === 'number'"
+        type="countChip"
+        value="neutral"
+        :data-test="`${tab.dataTest}-count`"
+      >
+        {{ tab.count.toLocaleString() }}
+      </OTag>
+      <OIcon
+        v-if="tab.locked"
+        name="lock"
+        size="xs"
+        class="lock-chip shrink-0"
+        aria-hidden="true"
+      />
+    </OTab>
   </OTabs>
 </template>
 
 <script setup lang="ts">
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTag from "@/lib/core/Badge/OTag.vue";
 import { useAiSectionTabs } from "./aiSectionTabs";
 
 const { ctx, tabs, hasTabs } = useAiSectionTabs();

@@ -22,7 +22,7 @@ use axum::{
 };
 use common::meta::http::HttpResponse as MetaHttpResponse;
 use futures_util::StreamExt;
-use openobserve_api_common::auth::delegation::DelegatedCaller;
+use openobserve_api_common::auth::delegation::{DelegatedCaller, in_autoresolve_scope};
 #[cfg(feature = "enterprise")]
 use openobserve_core::mcp_oauth::o2_oauth_on;
 use openobserve_core::{
@@ -88,15 +88,21 @@ async fn tool_access(
     Ok(access_for(caller, may_write))
 }
 
-/// A run token reads only, whatever the agent in front lets through; a person writes only with
-/// MCP `PUT`, through an OAuth grant too, and an unread permission is none.
+/// A run token reads only what its scope admits, whatever the agent in front lets through; a
+/// person writes only with MCP `PUT`, through an OAuth grant too, and an unread permission is none.
 fn access_for(caller: Caller, may_write: Option<bool>) -> ToolAccess {
     match (caller, may_write) {
-        (Caller::Run, _) => ToolAccess::ReadOnly,
+        (Caller::Run, _) => ToolAccess::ReadOnly(run_scope),
         (Caller::ReadOnlyGrant, _) => ToolAccess::GrantReadOnly,
         (Caller::Member | Caller::Grant, Some(true)) => ToolAccess::Any,
         (Caller::Member | Caller::Grant, Some(false) | None) => ToolAccess::RoleReadOnly,
     }
+}
+
+/// Whether an AutoResolve run's token may call `method` on `path` (relative to `/api`).
+fn run_scope(method: &str, path: &str) -> bool {
+    axum::http::Method::from_bytes(method.as_bytes())
+        .is_ok_and(|method| in_autoresolve_scope(&method, path))
 }
 
 /// Build an HTTP response carrying a JSON-RPC error body.
@@ -1153,14 +1159,6 @@ mod tests {
                 );
             }
         }
-        // superseded by GetDbMonitoringQueryInsights, or a UI-only aggregate
-        for name in [
-            "GetDbMonitoringQueryPlans",
-            "GetDbMonitoringQueryServerMetrics",
-            "GetDbMonitoringBadges",
-        ] {
-            assert!(tools.iter().all(|tool| tool.name != name), "{name}");
-        }
         // User changes are opted out of MCP in every edition.
         assert!(tools.iter().all(|tool| tool.name != "UserUpdate"));
         for (name, fields) in [
@@ -1210,6 +1208,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn create_alert_tool_accepts_numeric_and_string_thresholds() {
+        init_tools();
+
+        let create = openobserve_mcp::tools::get_tool_metadata("CreateAlert").unwrap();
+        let validator = jsonschema::validator_for(&create.parameters).unwrap();
+        for value in [json!(0), json!(2.5), json!("x")] {
+            let threshold = json!({"column": "value", "operator": ">=", "value": value});
+            let body = json!({
+                "name": "a",
+                "stream_type": "metrics",
+                "stream_name": "m",
+                "query_condition": {
+                    "type": "promql",
+                    "promql": "up",
+                    "promql_condition": threshold,
+                    "aggregation": {"function": "avg", "having": threshold},
+                },
+                "trigger_condition": {"period": 1, "threshold": 1, "frequency": 1, "silence": 1},
+                "destinations": ["d"],
+            });
+            let arguments = json!({"org_id": "default", "request_body": body});
+            let errors: Vec<_> = validator
+                .iter_errors(&arguments)
+                .map(|error| error.to_string())
+                .collect();
+            assert!(errors.is_empty(), "CreateAlert refused {value}: {errors:?}");
+        }
+    }
+
     #[tokio::test]
     async fn a_run_token_cannot_call_a_change_tool() {
         use openobserve_mcp::tools::{get_tool_metadata, is_read_only};
@@ -1253,7 +1281,12 @@ mod tests {
     fn mcp_put_decides_write_tools_for_members_and_oauth_callers() {
         use Caller::{Grant, Member, ReadOnlyGrant, Run};
         for (case, caller, may_write, access) in [
-            ("run token", Run, Some(true), ToolAccess::ReadOnly),
+            (
+                "run token",
+                Run,
+                Some(true),
+                ToolAccess::ReadOnly(run_scope),
+            ),
             ("member with PUT", Member, Some(true), ToolAccess::Any),
             ("grant with PUT", Grant, Some(true), ToolAccess::Any),
             (
@@ -1277,7 +1310,11 @@ mod tests {
                 ToolAccess::GrantReadOnly,
             ),
         ] {
-            assert_eq!(access_for(caller, may_write), access, "{case}");
+            assert_eq!(
+                std::mem::discriminant(&access_for(caller, may_write)),
+                std::mem::discriminant(&access),
+                "{case}"
+            );
         }
     }
 
@@ -1329,6 +1366,46 @@ mod tests {
             write["error"]["message"],
             "This tool changes data, and your role can only read through MCP.",
             "{write}"
+        );
+        let read = answer(access, "tools/call", call("StreamList")).await;
+        assert!(read["error"].is_null(), "{read}");
+    }
+
+    #[tokio::test]
+    async fn a_run_lists_finds_and_runs_only_the_reads_its_scope_admits() {
+        init_tools();
+        config::cache_stored_grpc_token("instance");
+        let access = access_for(Caller::Run, None);
+        let names = |tools: &Value| -> Vec<String> {
+            let tools = tools.as_array().unwrap().iter();
+            tools
+                .filter_map(|tool| tool["name"].as_str().map(str::to_string))
+                .collect()
+        };
+        let listed = names(&answer(access, "tools/list", json!({})).await["result"]["tools"]);
+        assert!(listed.iter().any(|name| name == "StreamList"), "{listed:?}");
+        #[cfg(feature = "enterprise")]
+        assert!(
+            !listed.iter().any(|name| name == "list_toolsets"),
+            "{listed:?}"
+        );
+
+        let search = |query: &str| json!({"name": "tool_search", "arguments": {"query": query, "limit": 20}});
+        let found = answer(access, "tools/call", search("list destinations")).await;
+        let found: Value =
+            serde_json::from_str(found["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        let found = names(&found["tools"]);
+        assert!(
+            !found.iter().any(|name| name == "ListDestinations"),
+            "{found:?}"
+        );
+
+        let call =
+            |tool: &str| json!({"name": "tools_call", "arguments": {"tool": tool, "args": {}}});
+        let kept_out = answer(access, "tools/call", call("ListDestinations")).await;
+        assert_eq!(
+            kept_out["error"]["message"], "This tool is not available to AutoResolve.",
+            "{kept_out}"
         );
         let read = answer(access, "tools/call", call("StreamList")).await;
         assert!(read["error"].is_null(), "{read}");

@@ -161,12 +161,7 @@ describe("TracesGroupsTable", () => {
   it("streams the groups query over the request's window, then the sparklines for the visible keys", async () => {
     respond([hit("cart", 200, 10), hit(null, 5, 0)], []);
     const wrapper = await mountTable();
-    expect(mockSearch.mock.calls[0].slice(1)).toEqual([
-      START,
-      START + HOUR_US,
-      "traces",
-      { replaceStreamingAggs: true },
-    ]);
+    expect(mockSearch.mock.calls[0].slice(1)).toEqual([START, START + HOUR_US]);
     expect(sqlOf(0)).toContain('GROUP BY "service_name" ORDER BY errors DESC, spans DESC LIMIT 50');
     expect(sqlOf(0)).toContain("WHERE duration > 10");
     expect(sqlOf(1)).toContain("histogram(_timestamp");
@@ -218,6 +213,28 @@ describe("TracesGroupsTable", () => {
     expect(wrapper.emitted("update:loading")!.at(-1)).toEqual([true]);
     wrapper.unmount();
     expect(wrapper.emitted("update:loading")!.at(-1)).toEqual([false]);
+  });
+
+  it("reports fetching only while the rows load, not during the distinct count", async () => {
+    const fifty = Array.from({ length: 50 }, (_, i) => hit(`svc-${i}`, 100 - i, 0));
+    let landRows: (hits: Record<string, unknown>[]) => void = () => {};
+    mockSearch.mockReturnValueOnce(new Promise((resolve) => (landRows = resolve)));
+    respond([]);
+    mockSearch.mockReturnValueOnce(new Promise(() => {}));
+    const wrapper = await mountTable();
+    expect(wrapper.emitted("update:fetching")!.at(-1)).toEqual([true]);
+    landRows(fifty);
+    await flushPromises();
+    expect(wrapper.emitted("update:loading")!.at(-1)).toEqual([true]);
+    expect(wrapper.emitted("update:fetching")!.at(-1)).toEqual([false]);
+  });
+
+  it("stops reporting fetching when it leaves while the rows load", async () => {
+    mockSearch.mockReturnValueOnce(new Promise(() => {}));
+    const wrapper = await mountTable();
+    expect(wrapper.emitted("update:fetching")!.at(-1)).toEqual([true]);
+    wrapper.unmount();
+    expect(wrapper.emitted("update:fetching")!.at(-1)).toEqual([false]);
   });
 
   it("shows no footer when the count is not above 50", async () => {
@@ -315,6 +332,22 @@ describe("TracesGroupsTable", () => {
     expect(wrapper.emitted("open-group")).toEqual([["span_kind = '2'"]]);
   });
 
+  it("shows a duration value like its percentiles", async () => {
+    respond([hit("52", 200, 10)], []);
+    const wrapper = await mountTable({ request: request({ key: "duration", textKey: false }) });
+    expect(wrapper.find('[data-test="traces-groups-value"]').text()).toBe("52.00us");
+  });
+
+  it("shows a start_time value as a date, and filters on the exact nanoseconds", async () => {
+    respond([hit("1797179849281479675", 200, 10)], []);
+    const wrapper = await mountTable({ request: request({ key: "start_time", textKey: false }) });
+    expect(wrapper.find('[data-test="traces-groups-value"]').text()).toBe(
+      "2026-12-13 16:37:29.281",
+    );
+    wrapper.findComponent(OTableStub).vm.$emit("row-click", { value: "1797179849281479675" });
+    expect(wrapper.emitted("open-group")).toEqual([["start_time = '1797179849281479675'"]]);
+  });
+
   it("colours Error % red from 5 % and mutes zero", async () => {
     respond([hit("a", 100, 5), hit("b", 100, 4), hit("c", 100, 0)], []);
     const wrapper = await mountTable();
@@ -402,6 +435,53 @@ describe("TracesGroupsTable", () => {
     expect(event.defaultPrevented).toBe(false);
     await wrapper.find('[data-test="traces-groups-context-include-term"]').trigger("click");
     expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name='checkout'");
+  });
+
+  const pressOn = async (wrapper: any, init: KeyboardEventInit, inside = false) => {
+    const tr = document.createElement("tr");
+    tr.setAttribute("data-test", "o2-table-row-1");
+    const button = tr.appendChild(document.createElement("button"));
+    wrapper.find(".contents").element.appendChild(tr);
+    const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    (inside ? button : tr).dispatchEvent(event);
+    await flushPromises();
+    return event;
+  };
+
+  const onPlatform = (platform: string) =>
+    vi.spyOn(window.navigator, "platform", "get").mockReturnValue(platform);
+
+  it("leaves the menu keys to the browser off macOS, where it sends its own contextmenu", async () => {
+    onPlatform("Win32");
+    respond([hit("cart", 200, 10), hit("checkout", 100, 0)], []);
+    const wrapper = await mountTable({ request: request({ textKey: true }) });
+    const event = await pressOn(wrapper, { key: "ContextMenu" });
+    expect(event.defaultPrevented).toBe(false);
+    expect(wrapper.find('[data-test="traces-groups-context-include-term"]').exists()).toBe(false);
+  });
+
+  it.each([
+    ["Shift+F10", { key: "F10", shiftKey: true }],
+    ["the ContextMenu key", { key: "ContextMenu" }],
+  ])("opens the menu for a focused row on %s", async (_name, init) => {
+    onPlatform("MacIntel");
+    respond([hit("cart", 200, 10), hit("checkout", 100, 0)], []);
+    const wrapper = await mountTable({ request: request({ textKey: true }) });
+    const event = await pressOn(wrapper, init);
+    expect(event.defaultPrevented).toBe(true);
+    await wrapper.find('[data-test="traces-groups-context-include-term"]').trigger("click");
+    expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name='checkout'");
+  });
+
+  it("opens no menu on a plain F10, or on Shift+F10 from a control inside the row", async () => {
+    onPlatform("MacIntel");
+    respond([hit("cart", 200, 10), hit("checkout", 100, 0)], []);
+    const wrapper = await mountTable({ request: request({ textKey: true }) });
+    const plain = await pressOn(wrapper, { key: "F10" });
+    const inside = await pressOn(wrapper, { key: "F10", shiftKey: true }, true);
+    expect(plain.defaultPrevented).toBe(false);
+    expect(inside.defaultPrevented).toBe(false);
+    expect(wrapper.find('[data-test="traces-groups-context-include-term"]').exists()).toBe(false);
   });
 
   it("opens no keyboard menu on a kept row while the groups reload", async () => {
@@ -535,6 +615,15 @@ describe("TracesGroupsTable", () => {
       await actions(wrapper).find('[data-test^="log-details-exclude-field-"]').trigger("click");
       expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name is not null");
       expect(wrapper.emitted("open-group")).toBeUndefined();
+    });
+
+    it.each([
+      ["duration", "52"],
+      ["start_time", "1797179849281479675"],
+    ])("Copy copies the exact %s, not its formatted text", async (key, value) => {
+      const wrapper = await hoverOn("value", value, key);
+      await actions(wrapper).find('[data-test="logs-cell-actions-copy-btn"]').trigger("click");
+      expect(mockCopy).toHaveBeenCalledWith(value, expect.any(Function));
     });
 
     it("Copy copies the shown value without opening traces", async () => {

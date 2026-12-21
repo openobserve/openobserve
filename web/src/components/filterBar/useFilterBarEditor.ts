@@ -113,7 +113,7 @@ const CUSTOM_FIELD_KEY = "\u0000custom-field";
 const GROUP_KEY = "\u0000group";
 const EXTRA_KEY_PREFIX = "extra-";
 const PROMQL_LABEL_NAME = /^[A-Za-z_]\w*$/;
-// Engine pages take dotted payload paths (a workflow's `meta.severity`), so SQL names allow what the shorthand parser does.
+// Engine pages take dotted payload paths (`meta.severity`), so SQL names allow what the shorthand parser does.
 const SQL_FIELD_NAME = /^[A-Za-z_@][\w.@-]*$/;
 const EXACT_VALUE_OPERATORS = new Set<FilterOperatorId>(["eq", "neq", "in", "not_in"]);
 // Pattern and text operators take any text on a number column, so only these compare against a number.

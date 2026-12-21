@@ -138,6 +138,21 @@ export const emptyStatePresets = {
     ],
   },
 
+  "page-cancelled": {
+    illustration: "query",
+    variant: "neutral",
+    titleKey: "emptyState.searchCancelled.title",
+    descriptionKey: "emptyState.pageCancelled.description",
+    actions: [
+      {
+        id: "refresh",
+        icon: "refresh",
+        titleKey: "emptyState.pageCancelled.action",
+        descriptionKey: "emptyState.pageCancelled.actionDesc",
+      },
+    ],
+  },
+
   // --- first-run "create your first X" -------------------------------------
   "no-dashboards": {
     illustration: "board",
@@ -207,6 +222,20 @@ export const emptyStatePresets = {
       },
     ],
   },
+  "no-prompts-in-folder": {
+    illustration: "function",
+    variant: "create",
+    titleKey: "emptyState.noPromptsInFolder.title",
+    descriptionKey: "emptyState.noPromptsInFolder.description",
+    actions: [
+      {
+        id: "create",
+        icon: "add",
+        titleKey: "emptyState.noPromptsInFolder.action",
+        descriptionKey: "emptyState.noPromptsInFolder.actionDesc",
+      },
+    ],
+  },
   "no-pipelines": {
     illustration: "pipeline",
     variant: "create",
@@ -238,20 +267,6 @@ export const emptyStatePresets = {
         icon: "add",
         titleKey: "emptyState.noFunctions.action",
         descriptionKey: "emptyState.noFunctions.actionDesc",
-      },
-    ],
-  },
-  "no-workflows": {
-    illustration: "pipeline",
-    variant: "create",
-    titleKey: "emptyState.noWorkflows.title",
-    descriptionKey: "emptyState.noWorkflows.description",
-    actions: [
-      {
-        id: "create",
-        icon: "add",
-        titleKey: "emptyState.noWorkflows.action",
-        descriptionKey: "emptyState.noWorkflows.actionDesc",
       },
     ],
   },
@@ -1180,8 +1195,8 @@ export const presetNouns: Partial<Record<EmptyStatePresetName, string>> = {
   "no-patterns": "emptyState.nouns.patterns",
   "no-dashboards": "emptyState.nouns.dashboards",
   "no-pipelines": "emptyState.nouns.pipelines",
-  "no-workflows": "emptyState.nouns.workflows",
   "no-prompts": "emptyState.nouns.prompts",
+  "no-prompts-in-folder": "emptyState.nouns.prompts",
   "no-functions": "emptyState.nouns.functions",
   "no-streams": "emptyState.nouns.streams",
   "no-alerts": "emptyState.nouns.alerts",

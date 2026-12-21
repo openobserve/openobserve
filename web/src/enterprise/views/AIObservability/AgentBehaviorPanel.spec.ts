@@ -20,8 +20,15 @@ const mockGetAgentSignals = vi.fn();
 vi.mock("@/services/agent_signals", () => ({
   default: { getAgentSignals: (...args: any[]) => mockGetAgentSignals(...args) },
 }));
+vi.mock("@/plugins/traces/composables/useLLMStreamQuery", () => ({
+  useLLMStreamQuery: () => ({ runCancellable: vi.fn(), cancelAll: vi.fn() }),
+}));
 vi.mock("vuex", () => ({
   useStore: () => ({ state: { selectedOrganization: { identifier: "test-org" } } }),
+}));
+// The saved AI scope is stamped with the app store's org; vuex is mocked here, so the store is too.
+vi.mock("@/stores", () => ({
+  default: { state: { selectedOrganization: { identifier: "test-org" } } },
 }));
 vi.mock("vue-i18n", () => ({
   useI18n: () => ({ t: (key: string) => key }),
@@ -105,13 +112,22 @@ describe("buildLoopRows", () => {
     expect(rows.map((r) => `${r.agent}/${r.tool}`)).toEqual([
       "research-agent/web_search",
       "omp/bash",
-      "support-bot/refund_order",
     ]);
-    const [research, omp, support] = rows;
+    const [research, omp] = rows;
     // Calls/trace comes from the sums, not an average of per-window ratios.
     expect([research.calls, research.traces, research.ratio]).toEqual([17, 4, 4.25]);
     expect([omp.calls, omp.traces, omp.ratio]).toEqual([4, 2, 2]);
-    expect([support.calls, support.traces, support.ratio]).toEqual([5, 3, 1.67]);
+  });
+
+  it("leaves out a tool under two calls per trace, which the typical trace does not repeat", () => {
+    const rows = buildLoopRows(
+      [...reportSignals, loopSignal("support-bot", "ask_user", null, null, 3, 3)],
+      "(unknown agent)",
+    );
+    // refund_order runs 5 times over 3 traces: 1.67 per trace.
+    expect(rows.map((r) => r.tool)).not.toContain("refund_order");
+    expect(rows.map((r) => r.tool)).not.toContain("ask_user");
+    expect(rows).toHaveLength(2);
   });
 
   it("keeps each env/version variant, summed over its windows and ranked", () => {
@@ -246,6 +262,26 @@ describe("selectedAgentScope", () => {
     });
     expect(selectedAgentScope(null, [a])).toBeNull();
   });
+
+  it("leaves version open on every version, so a versionless pick is not read as not set", () => {
+    const all = agent("production", null);
+    const scope = selectedAgentScope(
+      all,
+      [agent("production", "1.0"), agent("production", "unknown")],
+      true,
+    )!;
+    expect(scope).toEqual({ name: "research-agent", env: "production", version: null });
+    expect(
+      matchesAgentScope(
+        {
+          agent_name: "research-agent",
+          gen_ai_agent_env: "production",
+          gen_ai_agent_version: "1.0",
+        },
+        scope,
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("countAgents", () => {
@@ -306,7 +342,15 @@ describe("AgentBehaviorPanel", () => {
         count: 9,
       },
     ]);
-    expect(wrapper.find('[data-test="strip"]').text()).toBe("3,9,3");
+    expect(wrapper.find('[data-test="strip"]').text()).toBe("2,9,2");
+  });
+
+  it("gives an empty card room for its whole empty-state sentence", async () => {
+    const wrapper = await mountWith([loop("research-agent"), loop("research-agent")]);
+    const card = (name: string) =>
+      wrapper.get(`[data-test="agent-behavior-${name}-card"]`).classes();
+    expect(card("failures")).toContain("min-h-80");
+    expect(card("loops")).toContain("min-h-56");
   });
 
   // At 1024 px the counts took 150 px each and crushed Agent and Tool to "q…".
@@ -373,5 +417,37 @@ describe("AgentBehaviorPanel", () => {
 
     expect(wrapper.find('[data-test="strip"]').text()).toBe("—,—,—");
     expect(wrapper.vm.loading).toBe(false);
+  });
+
+  it("Cancel aborts the signals read and keeps the signals already shown", async () => {
+    const wrapper = await mountWith(reportSignals);
+    const shown = wrapper.find('[data-test="strip"]').text();
+    const late = Promise.withResolvers<unknown>();
+    mockGetAgentSignals.mockReturnValueOnce(late.promise);
+
+    const exposed = wrapper.vm as unknown as { refresh: () => Promise<void>; cancel: () => void };
+    void exposed.refresh();
+    await flushPromises();
+    expect(wrapper.vm.loading).toBe(true);
+    const signal: AbortSignal = mockGetAgentSignals.mock.lastCall![2];
+
+    exposed.cancel();
+    expect(signal.aborted).toBe(true);
+    expect(wrapper.vm.loading).toBe(false);
+    late.resolve({ data: { signals: [] } });
+    await flushPromises();
+    expect(wrapper.find('[data-test="strip"]').text()).toBe(shown);
+  });
+
+  it("aborts its read when the page is left", async () => {
+    mockGetAgentSignals.mockReturnValueOnce(new Promise(() => {}));
+    const wrapper = mount(AgentBehaviorPanel, {
+      props: { sourceStream: "default", startTime: 1, endTime: 2 },
+      global: { stubs },
+    });
+    await flushPromises();
+    const signal: AbortSignal = mockGetAgentSignals.mock.lastCall![2];
+    wrapper.unmount();
+    expect(signal.aborted).toBe(true);
   });
 });

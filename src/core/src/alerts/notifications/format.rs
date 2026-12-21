@@ -109,7 +109,8 @@ pub fn derive_channel_format(dest_type: &DestinationType) -> ChannelFormat {
             if let Some(dest_type_str) = &endpoint.destination_type {
                 match dest_type_str.as_str() {
                     "slack" => return ChannelFormat::Slack,
-                    "teams" => return teams_format_for_url(&endpoint.url),
+                    // The UI's prebuilt Teams type is saved as "msteams".
+                    "teams" | "msteams" => return teams_format_for_url(&endpoint.url),
                     "discord" => return ChannelFormat::Discord,
                     "pagerduty" => return ChannelFormat::PagerDuty,
                     "opsgenie" => return ChannelFormat::Opsgenie,
@@ -387,6 +388,26 @@ mod tests {
             derive_channel_format(&dest),
             ChannelFormat::TeamsAdaptiveCard
         );
+    }
+
+    #[test]
+    fn the_ui_msteams_type_picks_the_card_from_the_url() {
+        let cases = [
+            (
+                "msteams",
+                "https://outlook.office.com/webhook/x",
+                ChannelFormat::TeamsMessageCard,
+            ),
+            (
+                "msteams",
+                "https://prod-1.westus.logic.azure.com/w",
+                ChannelFormat::TeamsAdaptiveCard,
+            ),
+        ];
+        for (dtype, url, expected) in cases {
+            let dest = http_dest(url, Some(dtype), &[]);
+            assert_eq!(derive_channel_format(&dest), expected, "{dtype} {url}");
+        }
     }
 
     #[test]

@@ -65,10 +65,6 @@ const ROUTER_ROOT: &str = "local_routes";
 /// Only serves UI redirects, computed from `base_uri` at startup.
 const UNSCANNED_ROUTERS: &[&str] = &["create_app_router"];
 
-/// Runtime `if` conditions in the router that are fixed per edition, with the cfg each reduces to.
-const EDITION_GATES: &[(&str, &str)] =
-    &[("http_trigger::hooks_enabled()", r#"not(feature = "cloud")"#)];
-
 /// What a handler really answers on success: edition, method, path, status, content type, shape.
 const SUCCESS_CONTRACTS: &[ContractRow] = &[
     ("ent", "POST", "/api/license", "201", JSON, "string"),
@@ -334,24 +330,12 @@ const BODYLESS_ROUTES: &[(&str, &str, &str)] = &[
     ("all", "POST", "/api/{org_id}/status_pages/{id}/rotate_slug"),
 ];
 
-/// Stubs that answer 403 in every build outside cloud, so they document no success response.
-const ALWAYS_FORBIDDEN: &[(&str, &str, &str)] =
-    &[("oss", "GET", "/api/{org_id}/starter_packs/catalog")];
-
 /// `Option<Json<T>>` bodies and their schema: leaving the body out works, a JSON `null` is a 422.
 const OPTIONAL_BODIES: &[(&str, &str, &str, &str)] =
     &[("all", "POST", "/auth/login", "SignInUser")];
 
 /// Body fields clients rely on: edition, method, path, request or status, fields, required fields.
 const BODY_FIELDS: &[BodyFieldsRow] = &[
-    (
-        "ent",
-        "POST",
-        "/api/{org_id}/traces/agent_signals/compare",
-        "request",
-        &["a", "b"],
-        &["a", "b"],
-    ),
     (
         "all",
         "POST",
@@ -583,26 +567,6 @@ fn cfg_spans(body: &str) -> Vec<(Range<usize>, String)> {
         };
         let stop = block.map_or_else(|| statement_end(body, next), |open| close_of(body, open));
         spans.push((next..stop, predicate));
-    }
-    spans.extend(edition_gate_spans(body));
-    spans
-}
-
-/// The block each `EDITION_GATES` condition guards, under the cfg it reduces to.
-fn edition_gate_spans(body: &str) -> Vec<(Range<usize>, String)> {
-    let mut spans = Vec::new();
-    for (gate, predicate) in EDITION_GATES {
-        for (at, _) in body.match_indices(gate) {
-            let condition_end = at + gate.len();
-            let Some(brace) = body[condition_end..].find('{') else {
-                continue;
-            };
-            let open = condition_end + brace;
-            if body[condition_end..open].contains(';') {
-                continue;
-            }
-            spans.push((open..close_of(body, open), (*predicate).to_string()));
-        }
     }
     spans
 }
@@ -1244,25 +1208,6 @@ mod tests {}
     assert_eq!(parse_router(source), expected);
 }
 
-#[cfg(feature = "enterprise")]
-#[test]
-fn workflow_hook_routes_are_active_only_outside_cloud() {
-    let states: Vec<bool> = parsed_routes()
-        .into_iter()
-        .filter(|route| {
-            route.path.contains("/http_trigger") || route.path.contains("/workflows/hooks/")
-        })
-        .map(|route| route.active)
-        .collect();
-    assert_eq!(states.len(), 9, "{states:?}");
-    assert!(
-        states
-            .iter()
-            .all(|active| *active == cfg!(not(feature = "cloud"))),
-        "{states:?}"
-    );
-}
-
 #[test]
 #[should_panic(expected = "orphan_routes has routes but is never mounted")]
 fn an_unmounted_router_function_fails() {
@@ -1350,19 +1295,12 @@ fn published_operations_keep_their_contract() {
             .push(route);
     }
     let exempt = reasoned_entries(RATELIMIT_EXEMPT);
-    let forbidden: BTreeSet<String> = ALWAYS_FORBIDDEN
-        .iter()
-        .filter(|(edition, ..)| edition_applies(edition))
-        .map(|(_, method, path)| format!("{method} {path}"))
-        .collect();
     let mut found = BTreeSet::new();
     for published in published_ops(&spec) {
         let route = format!("{} {}", published.method, published.path);
         let is_exempt = exempt.contains(route.as_str());
         for rule in broken_rules(&published, &declared, &routes, is_exempt) {
-            if !(rule == "response" && forbidden.contains(&route)) {
-                found.insert(format!("{rule} {route}"));
-            }
+            found.insert(format!("{rule} {route}"));
         }
     }
     let (_, baseline) = split_baseline();
@@ -1689,29 +1627,6 @@ fn bodyless_handlers_document_no_body() {
 }
 
 #[test]
-fn unsupported_stubs_document_their_403() {
-    let spec = published_spec();
-    let ops = published_ops(&spec);
-    let mut checked = 0;
-    for (edition, method, path) in ALWAYS_FORBIDDEN {
-        let Some(op) = row_op(&ops, edition, method, path) else {
-            continue;
-        };
-        checked += 1;
-        let responses = op["responses"].as_object().unwrap();
-        assert!(responses.contains_key("403"), "{method} {path}: no 403");
-        assert!(
-            !responses.keys().any(|status| status.starts_with('2')),
-            "{method} {path}: the stub never succeeds"
-        );
-    }
-    assert!(
-        checked >= build_floor(1, 0, 0),
-        "only {checked} stubs checked"
-    );
-}
-
-#[test]
 fn optional_bodies_can_be_left_out_but_not_null() {
     let spec = published_spec();
     let ops = published_ops(&spec);
@@ -1752,7 +1667,7 @@ fn bodies_name_the_fields_their_handlers_use() {
         let needed = sorted_names(needed.map(|name| name.as_str().unwrap().to_string()));
         assert_eq!(needed, *required, "{method} {path} {side}: {schema}");
     }
-    let floor = build_floor(3, 5, 5);
+    let floor = build_floor(3, 4, 4);
     assert!(
         checked >= floor,
         "only {checked} of {floor} body rows checked"

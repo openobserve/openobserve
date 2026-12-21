@@ -8,6 +8,8 @@
   published version and cannot change here — only the secret behind them.
 -->
 <script setup lang="ts">
+import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
+import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
@@ -99,15 +101,13 @@ function onUpdateOpen(value: boolean) {
       <p class="text-text-secondary m-0 text-xs leading-relaxed">
         {{ t("aiObservability.remoteTasks.credentialsDialog.body") }}
       </p>
-      <dl
-        v-if="auth.type === 'api_key_header' && auth.headerName"
-        class="text-text-secondary m-0 grid grid-cols-[max-content_1fr] gap-x-3 text-xs"
-      >
-        <dt class="font-medium">{{ t("aiObservability.remoteTasks.form.headerNameLabel") }}</dt>
-        <dd class="text-text-body m-0 font-mono" data-test="ai-remote-task-credentials-header-name">
-          {{ auth.headerName }}
-        </dd>
-      </dl>
+      <ODescriptionList v-if="auth.type === 'api_key_header' && auth.headerName" dense>
+        <ODescriptionItem :label="t('aiObservability.remoteTasks.form.headerNameLabel')">
+          <span class="font-mono" data-test="ai-remote-task-credentials-header-name">{{
+            auth.headerName
+          }}</span>
+        </ODescriptionItem>
+      </ODescriptionList>
       <template v-if="auth.type === 'basic'">
         <OFormInput
           name="username"

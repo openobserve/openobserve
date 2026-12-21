@@ -62,6 +62,8 @@ interface PlaygroundPromptBasis {
    *  saving back writes null for it whatever the provider's default is by then.
    *  Null until seeded; absent on drafts stored before it was recorded. */
   seededModel?: string | null;
+  /** The prompt version opened, with the variant's fingerprint at that moment. */
+  source?: { id: string; version: number; fingerprint: string };
 }
 
 export interface PlaygroundVariant {
@@ -706,4 +708,27 @@ export function draftFromSnapshot(
     },
     results: (stored?.results ?? {}) as PlaygroundResults,
   };
+}
+
+/** Messages plus every setting a prompt stores, so any edit since a load changes it. */
+function variantFingerprint(variant: PlaygroundVariant): string {
+  return JSON.stringify([
+    variant.messages.map((message) => [message.role, message.content]),
+    promptConfigFor(variant),
+  ]);
+}
+
+/** Records the managed prompt version a freshly loaded variant came from. */
+export function markPromptSource(variant: PlaygroundVariant, id: string, version: number): void {
+  if (!variant.promptBasis) return;
+  variant.promptBasis.source = { id, version, fingerprint: variantFingerprint(variant) };
+}
+
+/** The prompt version a variant still matches exactly; null once anything was edited. */
+export function unchangedPromptSource(
+  variant: PlaygroundVariant,
+): { id: string; version: number } | null {
+  const source = variant.promptBasis?.source;
+  if (!source || source.fingerprint !== variantFingerprint(variant)) return null;
+  return { id: source.id, version: source.version };
 }

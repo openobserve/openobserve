@@ -5,7 +5,7 @@ export class AiUsersPage {
   constructor(page) {
     this.page = page;
 
-    this.streamSelect = page.locator('[data-test="ai-users-stream"]');
+    this.streamSelect = page.locator('[data-test="ai-users-stream-selector"]');
     this.noLlmSpans = page.locator('[data-test="ai-users-no-llm-spans"]');
     this.table = page.locator('[data-test="ai-users-table"]');
   }
@@ -24,11 +24,18 @@ export class AiUsersPage {
     await expect(this.table).toHaveCount(0);
   }
 
+  // A long opaque id shows only its prefix (shortUserId) and keeps the full id in the cell's title.
+  userCell(userId) {
+    return this.table
+      .locator(`[title=${JSON.stringify(userId)}]`)
+      .or(this.table.getByText(userId, { exact: true }));
+  }
+
   async expectUserListed(userId) {
-    await expect(this.table).toContainText(userId, { timeout: 30000 });
+    await expect(this.userCell(userId).first()).toBeVisible({ timeout: 30000 });
   }
 
   async expectUserNotListed(userId) {
-    await expect(this.table).not.toContainText(userId);
+    await expect(this.userCell(userId)).toHaveCount(0);
   }
 }

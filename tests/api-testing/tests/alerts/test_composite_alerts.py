@@ -70,7 +70,6 @@ def _composite_payload(
         "context_attributes": {"service": "pytest-composite"},
         "trigger_condition": {"silence": 15},
         "creates_incident": False,
-        "workflows": [],
         "priority": priority,
         "tags": tags if tags is not None else ["env:test", "kind:composite"],
         "composite_condition": {
@@ -699,7 +698,6 @@ def test_clone_copies_the_definition_but_forces_the_copy_disabled(
         "context_attributes",
         "trigger_condition",
         "creates_incident",
-        "workflows",
         "priority",
         "tags",
         "composite_condition",

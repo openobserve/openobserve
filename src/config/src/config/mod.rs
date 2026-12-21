@@ -212,7 +212,16 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 197: create alert_incident_links for incident links.
 // 198: AutoResolve on alerts: create autoresolve_triggers, add autoresolve_runs.analysis_run_id
 // and alert_id and autoresolve_corrections.alert_id, count a waiting run in the live indexes.
-pub const DB_SCHEMA_VERSION: u64 = 198;
+// 199: create oncall_push_devices.
+// 200: create mobile_pairing_codes.
+// 201: create mobile_sessions.
+// 202: index mobile_sessions.prev_refresh_hash uniquely.
+// 203: create push_relay_registration, this cluster's sign-up at the push relay.
+// 204: add oncall_response_events.devices, each device's answer to a push delivery.
+// 205: add mobile_sessions.expiry_reminded_for, the expiry already emailed a reminder.
+// 206: add push_relay_registration.relay_min_protocol, set while the relay refuses our revision.
+// 207: drop the Workflows tables, alert workflows columns, folders, trigger secrets and keys.
+pub const DB_SCHEMA_VERSION: u64 = 207;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -3197,7 +3206,11 @@ pub struct Limit {
     pub wal_runtime_worker_num: usize, // equals to mem_table_bucket_num if 0
     #[env_config(name = "ZO_CALCULATE_STATS_INTERVAL", default = 600)] // seconds
     pub calculate_stats_interval: u64,
-    #[env_config(name = "ZO_HTTP_SHUTDOWN_TIMEOUT", default = 5)] // seconds
+    #[env_config(
+        name = "ZO_HTTP_SHUTDOWN_TIMEOUT",
+        default = 5,
+        help = "Seconds a stopping node waits for open HTTP requests, and then again for open gRPC calls, before it cuts them. Values below 1 count as 1."
+    )]
     pub http_shutdown_timeout: u64,
     #[env_config(name = "ZO_HTTP_SLOW_LOG_THRESHOLD", default = 5)] // seconds
     pub http_slow_log_threshold: u64,
@@ -3513,7 +3526,7 @@ pub struct Limit {
     #[env_config(
         name = "ZO_INDEX_ALL_MAX_VALUE_LENGTH",
         default = 0,
-        help = "Maximum length of a value in the index all feature."
+        help = "Maximum string length in bytes for _all_values (0 = unlimited). Longer strings are omitted entirely, even from full-text fields, so match_all may miss them."
     )]
     pub index_all_max_value_length: usize,
     #[env_config(
@@ -3591,77 +3604,11 @@ pub struct Limit {
     )]
     pub batch_size: usize,
     #[env_config(
-        name = "ZO_WORKFLOW_ERROR_RETAIN_DURATION",
-        default = 2592000,
-        help = "Default is 30 days, how many days in past to retain the errored workflow input files"
+        name = "O2_AUTORESOLVE_SIEM_FOLLOWUP_ENABLED",
+        default = true,
+        help = "Give every entity a SIEM firing brings to an open security case to a run of each AutoResolve the detection triggers. false starts runs only for firings that open a case."
     )]
-    pub workflow_error_retention_secs: i64,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_IP_RPM",
-        default = 6000,
-        help = "Requests per minute one client IP may send to workflow HTTP endpoints"
-    )]
-    pub workflow_hook_ip_rpm: u32,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_PREAUTH_SLOTS",
-        default = 256,
-        help = "Workflow HTTP endpoint requests read at once before authentication"
-    )]
-    pub workflow_hook_preauth_slots: usize,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_UNRESOLVED_IP_SLOTS",
-        default = 16,
-        help = "Pre-authentication slots shared by requests whose client IP is unknown"
-    )]
-    pub workflow_hook_unresolved_ip_slots: usize,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_ORG_RPM",
-        default = 1200,
-        help = "Workflow HTTP endpoint requests per minute per organization"
-    )]
-    pub workflow_hook_org_rpm: u32,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_ORG_BYTES_PER_MIN",
-        default = 16777216,
-        help = "Workflow HTTP endpoint body bytes per minute per organization; run history keeps about 3x this per minute for ZO_WORKFLOW_ERROR_RETAIN_DURATION"
-    )]
-    pub workflow_hook_org_bytes_per_min: u32,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_ORG_QUEUE_MAX",
-        default = 1000,
-        help = "Queued workflow HTTP runs allowed per organization"
-    )]
-    pub workflow_hook_org_queue_max: u64,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_ORG_CONCURRENCY",
-        default = 2,
-        help = "Workflow HTTP runs executing at once per organization, at most ZO_WORKFLOW_HOOK_CONCURRENCY"
-    )]
-    pub workflow_hook_org_concurrency: u64,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_CONCURRENCY",
-        default = 8,
-        help = "Workflow HTTP runs executing at once per region"
-    )]
-    pub workflow_hook_concurrency: u64,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_RUN_TIMEOUT",
-        default = 900,
-        help = "Seconds a workflow HTTP run may take before it is cancelled"
-    )]
-    pub workflow_hook_run_timeout_secs: u64,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_QUEUE_TTL",
-        default = 3600,
-        help = "Seconds a workflow HTTP run may wait in the queue before it expires"
-    )]
-    pub workflow_hook_queue_ttl_secs: u64,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_WORKER_DISABLED",
-        default = false,
-        help = "Never run the workflow HTTP worker on this node"
-    )]
-    pub workflow_hook_worker_disabled: bool,
+    pub autoresolve_siem_followup_enabled: bool,
 }
 
 #[derive(Serialize, EnvConfig, Default)]
@@ -3845,8 +3792,6 @@ pub struct DiskCache {
     // queries read them directly from object storage. default 0 means no limit
     #[env_config(name = "ZO_DISK_CACHE_MAX_AGE_DAYS", default = 0)]
     pub max_age_days: i64,
-    #[env_config(name = "ZO_DISK_CACHE_MULTI_DIR", default = "")] // dir1,dir2,dir3...
-    pub multi_dir: String,
 }
 
 #[derive(Serialize, EnvConfig, Default)]
@@ -4594,52 +4539,9 @@ fn check_limit_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
         cfg.limit.alert_notification_timeout = 30;
     }
 
-    // retain for atleast 1 hour
-    if cfg.limit.workflow_error_retention_secs <= 3600 {
-        cfg.limit.workflow_error_retention_secs = 3600;
-    }
-
     cfg.limit.editor_suggest_mode = normalize_editor_suggest_mode(&cfg.limit.editor_suggest_mode)?;
 
-    check_workflow_hook_limits(&mut cfg.limit);
-
     Ok(())
-}
-
-fn check_workflow_hook_limits(limit: &mut Limit) {
-    if limit.workflow_hook_ip_rpm == 0 {
-        limit.workflow_hook_ip_rpm = 6000;
-    }
-    if limit.workflow_hook_preauth_slots == 0 {
-        limit.workflow_hook_preauth_slots = 256;
-    }
-    if limit.workflow_hook_unresolved_ip_slots == 0 {
-        limit.workflow_hook_unresolved_ip_slots = 16;
-    }
-    if limit.workflow_hook_org_rpm == 0 {
-        limit.workflow_hook_org_rpm = 1200;
-    }
-    if limit.workflow_hook_org_bytes_per_min == 0 {
-        limit.workflow_hook_org_bytes_per_min = 16777216;
-    }
-    if limit.workflow_hook_org_queue_max == 0 {
-        limit.workflow_hook_org_queue_max = 1000;
-    }
-    if limit.workflow_hook_org_concurrency == 0 {
-        limit.workflow_hook_org_concurrency = 2;
-    }
-    if limit.workflow_hook_concurrency == 0 {
-        limit.workflow_hook_concurrency = 8;
-    }
-    if limit.workflow_hook_run_timeout_secs == 0 {
-        limit.workflow_hook_run_timeout_secs = 900;
-    }
-    if limit.workflow_hook_queue_ttl_secs == 0 {
-        limit.workflow_hook_queue_ttl_secs = 3600;
-    }
-    limit.workflow_hook_org_concurrency = limit
-        .workflow_hook_org_concurrency
-        .min(limit.workflow_hook_concurrency);
 }
 
 fn normalize_editor_suggest_mode(raw: &str) -> Result<String, anyhow::Error> {
@@ -5163,12 +5065,6 @@ fn check_disk_cache_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
         cfg.disk_cache.gc_size *= 1024 * 1024;
     }
 
-    if cfg.disk_cache.multi_dir.contains('/') {
-        return Err(anyhow::anyhow!(
-            "ZO_DISK_CACHE_MULTI_DIR only supports a single directory level, can not contains / "
-        ));
-    }
-
     if cfg.disk_cache.bucket_num == 0 {
         // because we validate cpu_num before this
         // we can be sure here that value is sane.
@@ -5193,14 +5089,6 @@ fn check_disk_cache_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
             cfg.disk_cache.bucket_num = (threads as f64 * 1.5) as usize;
         }
     }
-    cfg.disk_cache.bucket_num = max(
-        cfg.disk_cache.bucket_num,
-        cfg.disk_cache
-            .multi_dir
-            .split(',')
-            .filter(|s| !s.trim().is_empty())
-            .count(),
-    );
     cfg.disk_cache.max_size /= cfg.disk_cache.bucket_num;
     cfg.disk_cache.result_max_size /= cfg.disk_cache.bucket_num;
     cfg.disk_cache.aggregation_max_size /= cfg.disk_cache.bucket_num;
@@ -7035,37 +6923,6 @@ mod tests {
              field on the /config payload — the per-signal flags were removed \
              when the config collapsed to a single switch"
         );
-    }
-
-    #[test]
-    fn workflow_hook_limits_replace_zeros_and_cap_org_concurrency() {
-        let mut cfg = Config::init().unwrap();
-        cfg.limit.workflow_hook_ip_rpm = 0;
-        cfg.limit.workflow_hook_org_bytes_per_min = 0;
-        cfg.limit.workflow_hook_queue_ttl_secs = 0;
-        cfg.limit.workflow_hook_concurrency = 3;
-        cfg.limit.workflow_hook_org_concurrency = 5;
-        check_limit_config(&mut cfg).unwrap();
-        assert_eq!(cfg.limit.workflow_hook_ip_rpm, 6000);
-        assert_eq!(cfg.limit.workflow_hook_org_bytes_per_min, 16_777_216);
-        assert_eq!(cfg.limit.workflow_hook_queue_ttl_secs, 3600);
-        assert_eq!(cfg.limit.workflow_hook_org_concurrency, 3);
-
-        let defaults = Config::init().unwrap().limit;
-        assert_eq!(
-            (
-                defaults.workflow_hook_org_rpm,
-                defaults.workflow_hook_org_bytes_per_min,
-                defaults.workflow_hook_org_queue_max,
-                defaults.workflow_hook_concurrency,
-                defaults.workflow_hook_org_concurrency,
-                defaults.workflow_hook_run_timeout_secs,
-                defaults.workflow_hook_preauth_slots,
-                defaults.workflow_hook_unresolved_ip_slots,
-            ),
-            (1200, 16_777_216, 1000, 8, 2, 900, 256, 16)
-        );
-        assert!(!defaults.workflow_hook_worker_disabled);
     }
 
     #[test]

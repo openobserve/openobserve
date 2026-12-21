@@ -15,13 +15,7 @@
 //
 // @vitest-environment jsdom
 //
-// `aiSessionDetails` is registered by every edition (see
-// useAIObservabilityExtraRoutes in composables/shared/useAIObservabilityRoutes.ts,
-// consumed by both the OSS and enterprise routers) — Sessions itself ships in
-// OSS, so detailRouteName is the same constant regardless of edition. It used
-// to fall back to the Traces module's plain "sessionDetails" route in OSS,
-// back when "aiSessionDetails" was enterprise/cloud-only; these tests guard
-// against that distinction reappearing.
+// Every edition registers aiSessionDetails, so OSS must not fall back to the Traces sessionDetails route.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mount } from "@vue/test-utils";

@@ -456,6 +456,13 @@
         "action": "Actie",
         "object": "Object",
         "host": "Host"
+      },
+      "response": {
+        "inCase": "In zaak",
+        "waiting": "Reactie wacht op goedkeuring | {n} reacties wachten op goedkeuring",
+        "running": "Reactie wordt uitgevoerd",
+        "unavailable": "Reactie niet geladen",
+        "open": "Open"
       }
     },
     "cases": {
@@ -499,7 +506,8 @@
         "overview": "Overzicht",
         "alerts": "Alarmen",
         "timeline": "Tijdlijn",
-        "analysis": "Analyse"
+        "analysis": "Analyse",
+        "response": "Reactie"
       },
       "detections": "Detecties in deze zaak",
       "noDetections": "Nog geen detecties vastgelegd",
@@ -868,7 +876,40 @@
       "showAllEntities": "Toon alle {label}",
       "moreEntitiesHidden": "en nog {n} meer",
       "showFewerEntities": "Minder tonen",
-      "linkedIncidentTip": "Geëscaleerd naar {n} incidenten"
+      "linkedIncidentTip": "Geëscaleerd naar {n} incidenten",
+      "response": {
+        "analyzing": "Analyseren",
+        "analyzingFor": "Analyseren · {elapsed}",
+        "analysisFailed": "Analyse mislukt",
+        "needsApproval": "Vereist goedkeuring",
+        "responseRunning": "Reactie wordt uitgevoerd",
+        "responseFailed": "Reactie mislukt",
+        "responseUnavailable": "Reactie niet geladen",
+        "countFailed": "Het aantal dat goedkeuring vereist, kon niet worden geladen.",
+        "statusFailed": "De reactiestatussen konden niet worden geladen.",
+        "waitingTip": "Vereist goedkeuring: {n}",
+        "closeWaiting": "De reactie die op goedkeuring wacht, wordt afgewezen.",
+        "closePlanning": "De reactie die wordt gepland, wordt afgewezen zodra het plan klaar is.",
+        "closeRunning": "De reactie die wordt uitgevoerd, wordt afgerond."
+      },
+      "analysis": {
+        "off": "Analyse is hier niet beschikbaar: {reason}",
+        "running": "Analyse loopt · {elapsed}",
+        "runningNote": "Je kunt blijven werken; het resultaat verschijnt hier.",
+        "stage": "Stap {n} van {total}: {stage}",
+        "stop": "Stoppen",
+        "failed": "De analyse is gestopt zonder resultaat.",
+        "earlier": "Eerdere analyses",
+        "report": "rapport",
+        "state": {
+          "running": "Bezig",
+          "waiting_input": "Wachten op antwoord",
+          "completed": "Voltooid",
+          "failed": "Mislukt",
+          "cancelled": "Geannuleerd"
+        },
+        "stepRunning": "bezig"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",

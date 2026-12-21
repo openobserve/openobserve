@@ -18,10 +18,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   Pipeline "Associate Function" node drawer.
 
   This file is CHROME ONLY: the drawer + Save/Cancel/Delete + addNode. The body
-  is the SHARED FunctionPicker — the same component the workflow Function node
-  renders — so the two canvases cannot drift. The picker owns the form (the
-  AssociateFunction zod schema: required + "already associated") and the inline
-  AddFunction editor, and hands back the payload from its awaited submit().
+  is FunctionPicker, which owns the form (the AssociateFunction zod schema:
+  required + "already associated") and the inline AddFunction editor, and hands
+  back the payload from its awaited submit().
 
   While the inline function editor is open it carries its own Save/Cancel, so the
   drawer widens and hides its footer (the picker emits `expand`).
@@ -44,25 +43,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     @click:neutral="openDeleteDialog"
   >
     <!-- Padding drops away once the inline editor expands, so it can run
-         full-bleed and the picker's toggle row supplies its own spacing —
-         same contract WorkflowNodeDrawer follows. That is now expressed with
-         ODrawer's `bleed` prop above rather than a manual px-3 here: the drawer
-         pads its own body (bodyPaddingClass), so padding here would double up. -->
+         full-bleed and the picker's toggle row supplies its own spacing. That is
+         expressed with ODrawer's `bleed` prop above rather than a manual px-3 here:
+         the drawer pads its own body (bodyPaddingClass), so padding here would double up. -->
     <div data-test="add-function-node-routing-section" class="bg-surface-base flex h-full flex-col">
       <!-- NOTE: `is-updating` is deliberately NOT bound to pipelineObj.isEditNode.
            That flag means "editing the NODE"; the picker's isUpdating means
            "editing an existing FUNCTION" (it locks the select). Editing a node
            must still let you re-point it at a different function, which is how
            this drawer has always behaved. -->
-      <!-- Pipelines execute VRL, so only VRL functions are selectable and the
-           inline editor is locked to VRL (a JS function created here could never
-           be attached to a pipeline node). -->
       <FunctionPicker
         ref="picker"
         :initial-name="initialName"
         :initial-after-flatten="initialAfterFlatten"
         :duplicate-names="associatedFunctions"
-        language="vrl"
         @expand="(v) => (creating = v)"
         @created="(fn) => emit('add:function', fn)"
       />

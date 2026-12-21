@@ -614,9 +614,8 @@ describe("JobFormPage", () => {
     it("places filtering above sampling, with completion last", () => {
       wrapper = createWrapper({ mode: "edit", row: traceJob() });
       const sections = wrapper
-        .findAll("section")
-        .map((section: any) => section.attributes("data-test"))
-        .filter(Boolean);
+        .findAll('[data-test^="job-form-"][data-test$="-section"]')
+        .map((section) => section.attributes("data-test"));
 
       expect(sections).toEqual([
         "job-form-details-section",

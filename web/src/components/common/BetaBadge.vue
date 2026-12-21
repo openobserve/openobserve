@@ -15,8 +15,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <!--
-  The "Beta" tag. One component so every beta surface (Workflows list / editor /
-  runs, the AI assistant, …) looks identical — change the look here and it moves
+  The "Beta" tag. One component so every beta surface (downtimes, public links,
+  the AI assistant, …) looks identical — change the look here and it moves
   everywhere, instead of the badge being re-typed per header.
 
   `size` only shrinks the padding/type scale for tight hosts (a toggle item,
