@@ -36826,6 +36826,7 @@
       "evidence": {
         "hiddenOther": "39f81845ac925731",
         "noneForEntity": "6f56630d867d1e1e",
+        "noneInCase": "04964b208e363b65",
         "onlyEntity": "0a67489cd759e1d2",
         "showAll": "e3ccbc13948a52e2",
         "showingAll": "b5e69040d596753f"
@@ -37747,15 +37748,17 @@
         "clearAliases": "260383ea104ef304",
         "column": {
           "action": "64cff1319d2fd2cb",
+          "dstIp": "f4a32fd7f9abc0f9",
           "host": "4a823118b9ba8baa",
           "ip": "8a3cb9cde61a3b9f",
           "message": "2f77668a9dfbf8d5",
           "outcome": "4e80abb5b14656d4",
           "source": "0e570ca6fabe24f9",
           "time": "33b93476cf597a33",
+          "url": "4dc07f8012f1b5ad",
           "user": "b512d97e7cbf97c2"
         },
-        "hint": "837d46eb4e1bf62c",
+        "hint": "e4e86a0a10ce688e",
         "kind": {
           "any": "d6aa25bd112b93c3",
           "host": "4a823118b9ba8baa",
@@ -37768,7 +37771,7 @@
         "placeholder": {
           "any": "4637a71b153bb755",
           "host": "c3538f416aedf8d0",
-          "ip": "66f7f18e40b7e464",
+          "ip": "6ba1f6af2a905be4",
           "user": "8e376b830701cfb8"
         },
         "search": "49c266baaaa70981",
@@ -37938,6 +37941,7 @@
         "noIndicatorColumn": "4258572a6fa8177b",
         "noIndicatorColumnIn": "74b33f351ab2674c",
         "noValidRows": "cb9592b0244bb907",
+        "notVerified": "37cacc94f286c27a",
         "replaceConfirm": "95e154398a4bc009",
         "replaceMessage": "cc8f86a4e60d2449",
         "replaceTitle": "3e4665c988071ce5",
@@ -37956,7 +37960,9 @@
       "importFeed": "b623f8b8456992f7",
       "importFile": "73aad53a5abb150f",
       "inText": "d17cd12d5ee8ddf3",
+      "incompleteTables": "ca4b1896889c3e80",
       "indicatorCount": "d9035ded653fef76",
+      "listsNotLoaded": "2f17b96dbe105fad",
       "loadFailed": "e542c44bdbc25293",
       "never": "6300ef800bb88429",
       "noCoverage": "5733f169ed5ec35e",
@@ -37977,10 +37983,12 @@
         "done": "933f69e79446df22",
         "failed": "bc89d5f669855acd",
         "feedHint": "68bfbe5a670c4257",
+        "feedUnknown": "90eeaf0f0fa5be29",
         "message": "30497b95b2683401",
         "notFound": "df3e82b0593f3496",
         "title": "27d6594c4a3490d6",
-        "tooLarge": "38b9172641900757"
+        "tooLarge": "38b9172641900757",
+        "unverified": "0057c21581d0e989"
       },
       "runSweep": "d2bb52d3690c6683",
       "search": "3fe3b0039d35cd65",
