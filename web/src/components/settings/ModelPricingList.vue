@@ -88,7 +88,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OButton
           variant="outline"
           size="sm"
-          icon-left="file-import"
           data-test="model-pricing-import-btn"
           @click="openImport"
         >
