@@ -42156,8 +42156,6 @@
       "title": "레이블 병합",
       "subTitle": "{labels} · 분석만 수행하며 아무것도 변경되지 않습니다",
       "saves": "병합으로 절감되는 것",
-      "seriesLine": "활성 시리즈가 {before}개에서 {after}개로 바뀝니다({change}).",
-      "seriesSame": "활성 시리즈는 {before}개로 그대로입니다.",
       "period": "{start}부터 1시간 동안 색인된 파일 {files}개에서 집계했습니다. | {start}부터 1시간 동안 색인된 파일 {files}개에서 집계했습니다.",
       "notCounted": "집계되지 않았습니다.",
       "now": "현재",

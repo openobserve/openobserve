@@ -42156,8 +42156,6 @@
       "title": "Labels zusammenführen",
       "subTitle": "{labels} · nur Analyse, es wird nichts geändert",
       "saves": "Was das Zusammenführen einspart",
-      "seriesLine": "Aktive Zeitreihen: von {before} auf {after} ({change}).",
-      "seriesSame": "Aktive Zeitreihen bleiben bei {before}.",
       "period": "Gezählt über die Stunde ab {start} in {files} indizierten Datei. | Gezählt über die Stunde ab {start} in {files} indizierten Dateien.",
       "notCounted": "Nicht gezählt.",
       "now": "Jetzt",

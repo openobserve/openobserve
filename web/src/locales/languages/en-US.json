@@ -42160,8 +42160,6 @@
       "title": "Merge labels",
       "subTitle": "{labels} · analysis only, nothing is changed",
       "saves": "What merging saves",
-      "seriesLine": "Active series go from {before} to {after} ({change}).",
-      "seriesSame": "Active series stay at {before}.",
       "period": "Counted over the hour from {start} in {files} indexed file. | Counted over the hour from {start} in {files} indexed files.",
       "notCounted": "Not counted.",
       "now": "Now",

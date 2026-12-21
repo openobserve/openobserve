@@ -42156,8 +42156,6 @@
       "title": "Gộp nhãn",
       "subTitle": "{labels} · chỉ phân tích, không có gì bị thay đổi",
       "saves": "Việc gộp tiết kiệm được gì",
-      "seriesLine": "Số chuỗi đang hoạt động đi từ {before} xuống {after} ({change}).",
-      "seriesSame": "Số chuỗi đang hoạt động giữ nguyên {before}.",
       "period": "Đếm trong giờ bắt đầu từ {start} trên {files} tệp đã lập chỉ mục. | Đếm trong giờ bắt đầu từ {start} trên {files} tệp đã lập chỉ mục.",
       "notCounted": "Chưa được đếm.",
       "now": "Hiện tại",

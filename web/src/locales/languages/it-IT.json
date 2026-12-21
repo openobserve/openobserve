@@ -42156,8 +42156,6 @@
       "title": "Unisci le etichette",
       "subTitle": "{labels} · solo analisi, nulla viene modificato",
       "saves": "Cosa fa risparmiare l'unione",
-      "seriesLine": "Le serie attive passano da {before} a {after} ({change}).",
-      "seriesSame": "Le serie attive restano {before}.",
       "period": "Conteggio sull'ora a partire da {start} in {files} file indicizzato. | Conteggio sull'ora a partire da {start} in {files} file indicizzati.",
       "notCounted": "Non conteggiato.",
       "now": "Ora",

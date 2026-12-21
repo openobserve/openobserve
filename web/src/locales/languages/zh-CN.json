@@ -42156,8 +42156,6 @@
       "title": "合并标签",
       "subTitle": "{labels} · 仅作分析，不会更改任何内容",
       "saves": "合并能节省什么",
-      "seriesLine": "活跃序列将从 {before} 个变为 {after} 个（{change}）。",
-      "seriesSame": "活跃序列保持 {before} 个。",
       "period": "统计自 {start} 起的一小时，涉及 {files} 个已索引文件。 | 统计自 {start} 起的一小时，涉及 {files} 个已索引文件。",
       "notCounted": "未统计。",
       "now": "当前",

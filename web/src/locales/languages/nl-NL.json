@@ -42156,8 +42156,6 @@
       "title": "Labels samenvoegen",
       "subTitle": "{labels} · alleen analyse, er wordt niets gewijzigd",
       "saves": "Wat samenvoegen oplevert",
-      "seriesLine": "Actieve reeksen gaan van {before} naar {after} ({change}).",
-      "seriesSame": "Actieve reeksen blijven {before}.",
       "period": "Geteld over het uur vanaf {start} in {files} geïndexeerd bestand. | Geteld over het uur vanaf {start} in {files} geïndexeerde bestanden.",
       "notCounted": "Niet geteld.",
       "now": "Nu",

@@ -42156,8 +42156,6 @@
       "title": "Fundir etiquetas",
       "subTitle": "{labels} · apenas análise, nada é alterado",
       "saves": "O que a fusão poupa",
-      "seriesLine": "As séries ativas passam de {before} para {after} ({change}).",
-      "seriesSame": "As séries ativas mantêm-se em {before}.",
       "period": "Contado durante a hora a partir de {start} em {files} ficheiro indexado. | Contado durante a hora a partir de {start} em {files} ficheiros indexados.",
       "notCounted": "Não contado.",
       "now": "Agora",

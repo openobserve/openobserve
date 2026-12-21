@@ -42151,8 +42151,6 @@
       "title": "合併標籤",
       "subTitle": "{labels} · 僅作分析，不會變更任何內容",
       "saves": "合併能節省什麼",
-      "seriesLine": "活躍序列將從 {before} 個變為 {after} 個（{change}）。",
-      "seriesSame": "活躍序列維持 {before} 個。",
       "period": "統計自 {start} 起的一小時，涉及 {files} 個已建立索引的檔案。 | 統計自 {start} 起的一小時，涉及 {files} 個已建立索引的檔案。",
       "notCounted": "未統計。",
       "now": "目前",

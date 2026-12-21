@@ -42156,8 +42156,6 @@
       "title": "Fusionar etiquetas",
       "subTitle": "{labels} · solo análisis, no se cambia nada",
       "saves": "Lo que ahorra la fusión",
-      "seriesLine": "Las series activas pasan de {before} a {after} ({change}).",
-      "seriesSame": "Las series activas se quedan en {before}.",
       "period": "Contado durante la hora desde {start} en {files} archivo indexado. | Contado durante la hora desde {start} en {files} archivos indexados.",
       "notCounted": "No contado.",
       "now": "Ahora",

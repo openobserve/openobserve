@@ -38,19 +38,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <section class="flex flex-col gap-2" data-test="telemetry-advisor-merge-series">
         <AdvisorSectionTitle>{{ t("telemetryAdvisor.merge.saves") }}</AdvisorSectionTitle>
         <template v-if="estimate">
-          <OText variant="body-strong" as="p" data-test="telemetry-advisor-merge-series-line">
-            {{ seriesLine }}
-          </OText>
-          <dl
-            v-if="combinations"
-            class="grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1"
+          <div
+            class="grid grid-cols-2 gap-3 max-md:grid-cols-1"
             data-test="telemetry-advisor-merge-combinations"
           >
-            <template v-for="row in combinations" :key="row.key">
-              <OText variant="meta" as="dt">{{ row.label }}</OText>
-              <OText variant="mono" as="dd" class="break-all">{{ row.formula }}</OText>
-            </template>
-          </dl>
+            <div
+              v-for="card in seriesCards"
+              :key="card.key"
+              class="border-border-default rounded-surface flex min-w-0 flex-col items-start gap-2 border p-4"
+              :data-test="`telemetry-advisor-merge-series-${card.key}`"
+            >
+              <OText variant="label" as="h4">{{ card.label }}</OText>
+              <div class="flex items-baseline gap-2">
+                <span class="text-text-heading text-3xl leading-none font-semibold tabular-nums">
+                  {{ card.value }}
+                </span>
+                <OTag v-if="card.change" :variant="card.tone" size="sm">{{ card.change }}</OTag>
+              </div>
+              <code v-if="card.formula" class="text-text-body font-mono text-sm wrap-break-word">
+                {{ card.formula }}
+              </code>
+            </div>
+          </div>
           <template v-if="breakdown.length">
             <OText variant="label" as="h4">{{ t("telemetryAdvisor.merge.madeOf") }}</OText>
             <OTable
@@ -177,19 +186,6 @@ const kindLabel = (kind: string) =>
 
 const estimate = computed(() => view.value?.estimate ?? null);
 
-const seriesLine = computed(() => {
-  const e = estimate.value;
-  if (!e) return raw("");
-  if (e.after < e.before) {
-    return t("telemetryAdvisor.merge.seriesLine", {
-      before: raw(formatCount(e.before)),
-      after: raw(formatCount(e.after)),
-      change: raw(mergeChange(e.before, e.after)),
-    });
-  }
-  return t("telemetryAdvisor.merge.seriesSame", { before: raw(formatCount(e.before)) });
-});
-
 interface BreakdownRow {
   label: string;
   values: number;
@@ -208,22 +204,31 @@ const breakdown = computed<BreakdownRow[]>(() => {
   );
 });
 
-const combinations = computed(() => {
+const seriesCards = computed(() => {
   const e = estimate.value;
-  if (!e || !breakdown.value.length) return null;
-  const uniq = (rows: BreakdownRow[], count: number) =>
-    raw(`uniq(${rows.map((row) => row.label).join(", ")}) = ${formatCount(count)}`);
+  if (!e) return [];
+  const rows = breakdown.value;
+  const uniq = (kept: BreakdownRow[], count: number) =>
+    rows.length
+      ? raw(`uniq(${kept.map((row) => row.label).join(", ")}) = ${formatCount(count)}`)
+      : null;
   return [
     {
       key: "now",
       label: t("telemetryAdvisor.merge.now"),
-      formula: uniq(breakdown.value, e.before),
+      value: formatCount(e.before),
+      change: null,
+      tone: "success-soft" as const,
+      formula: uniq(rows, e.before),
     },
     {
       key: "after",
       label: t("telemetryAdvisor.merge.state"),
+      value: formatCount(e.after),
+      change: e.after < e.before ? raw(mergeChange(e.before, e.after)) : null,
+      tone: "success-soft" as const,
       formula: uniq(
-        breakdown.value.filter((row) => !row.merged),
+        rows.filter((row) => !row.merged),
         e.after,
       ),
     },

@@ -42156,8 +42156,6 @@
       "title": "Scal etykiety",
       "subTitle": "{labels} · tylko analiza, nic nie jest zmieniane",
       "saves": "Co daje scalenie",
-      "seriesLine": "Aktywne serie zmieniają się z {before} na {after} ({change}).",
-      "seriesSame": "Aktywne serie pozostają na poziomie {before}.",
       "period": "Policzono w ciągu godziny od {start} w {files} zindeksowanym pliku. | Policzono w ciągu godziny od {start} w {files} zindeksowanych plikach.",
       "notCounted": "Nie policzono.",
       "now": "Teraz",

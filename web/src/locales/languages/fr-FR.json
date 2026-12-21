@@ -42156,8 +42156,6 @@
       "title": "Fusionner les libellés",
       "subTitle": "{labels} · analyse seule, rien n'est modifié",
       "saves": "Ce que la fusion économise",
-      "seriesLine": "Les séries actives passent de {before} à {after} ({change}).",
-      "seriesSame": "Les séries actives restent à {before}.",
       "period": "Compté sur l'heure à partir de {start} dans {files} fichier indexé. | Compté sur l'heure à partir de {start} dans {files} fichiers indexés.",
       "notCounted": "Non compté.",
       "now": "Maintenant",

@@ -42156,8 +42156,6 @@
       "title": "ラベルを統合",
       "subTitle": "{labels} · 分析のみで、何も変更されません",
       "saves": "マージで削減できるもの",
-      "seriesLine": "アクティブなシリーズは {before} から {after} になります ({change})。",
-      "seriesSame": "アクティブなシリーズは {before} のままです。",
       "period": "{start} からの 1 時間を、インデックス済みの {files} ファイルで集計しました。 | {start} からの 1 時間を、インデックス済みの {files} ファイルで集計しました。",
       "notCounted": "集計されていません。",
       "now": "現在",
