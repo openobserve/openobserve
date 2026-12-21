@@ -42166,7 +42166,7 @@
       "showAllLabels": "{count} 個のラベルをすべて表示",
       "showFewerLabels": "表示するラベルを減らす",
       "notProduct": "数えるのはデータに実際に現れる組み合わせだけなので、シリーズ数はこれらの値の積にはなりません。",
-      "values": "値の数",
+      "values": "ユニーク値の数",
       "state": "統合後",
       "merged": "統合",
       "stays": "残る",

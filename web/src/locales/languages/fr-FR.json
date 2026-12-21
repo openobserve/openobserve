@@ -42166,7 +42166,7 @@
       "showAllLabels": "Afficher les {count} libellés",
       "showFewerLabels": "Afficher moins de libellés",
       "notProduct": "Seules les combinaisons présentes dans les données comptent : le nombre de séries n’est donc pas le produit de ces valeurs.",
-      "values": "Valeurs",
+      "values": "Valeurs uniques",
       "state": "Après fusion",
       "merged": "Fusionné",
       "stays": "Conservé",

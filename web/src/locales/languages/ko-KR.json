@@ -42166,7 +42166,7 @@
       "showAllLabels": "레이블 {count}개 모두 보기",
       "showFewerLabels": "레이블 적게 보기",
       "notProduct": "데이터에 실제로 나타나는 조합만 세므로 시리즈 수는 이 값들의 곱이 아닙니다.",
-      "values": "값 수",
+      "values": "고유 값 수",
       "state": "병합 후",
       "merged": "병합됨",
       "stays": "유지",

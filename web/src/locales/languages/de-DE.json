@@ -42166,7 +42166,7 @@
       "showAllLabels": "Alle {count} Labels anzeigen",
       "showFewerLabels": "Weniger Labels anzeigen",
       "notProduct": "Nur Kombinationen, die in den Daten vorkommen, zählen; die Zahl der Zeitreihen ist daher nicht das Produkt dieser Werte.",
-      "values": "Werte",
+      "values": "Eindeutige Werte",
       "state": "Nach dem Zusammenführen",
       "merged": "Zusammengeführt",
       "stays": "Bleibt",

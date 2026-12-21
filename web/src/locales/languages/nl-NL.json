@@ -42166,7 +42166,7 @@
       "showAllLabels": "Alle {count} labels tonen",
       "showFewerLabels": "Minder labels tonen",
       "notProduct": "Alleen combinaties die in de data voorkomen tellen, dus het aantal reeksen is niet het product van deze waarden.",
-      "values": "Waarden",
+      "values": "Unieke waarden",
       "state": "Na samenvoegen",
       "merged": "Samengevoegd",
       "stays": "Blijft",

@@ -42166,7 +42166,7 @@
       "showAllLabels": "显示全部 {count} 个标签",
       "showFewerLabels": "收起标签",
       "notProduct": "只统计数据中实际出现的组合，所以序列数不等于这些取值数相乘。",
-      "values": "取值数",
+      "values": "唯一值数",
       "state": "合并后",
       "merged": "已合并",
       "stays": "保留",

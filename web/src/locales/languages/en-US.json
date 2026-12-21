@@ -42170,7 +42170,7 @@
       "showAllLabels": "Show all {count} labels",
       "showFewerLabels": "Show fewer labels",
       "notProduct": "Only combinations that occur in the data count, so the series count is not the product of these values.",
-      "values": "Values",
+      "values": "Unique values",
       "state": "After merging",
       "merged": "Merged",
       "stays": "Stays",

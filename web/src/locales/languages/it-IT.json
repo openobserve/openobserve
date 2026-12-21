@@ -42166,7 +42166,7 @@
       "showAllLabels": "Mostra tutte le {count} etichette",
       "showFewerLabels": "Mostra meno etichette",
       "notProduct": "Contano solo le combinazioni presenti nei dati, quindi il numero di serie non è il prodotto di questi valori.",
-      "values": "Valori",
+      "values": "Valori unici",
       "state": "Dopo l'unione",
       "merged": "Unita",
       "stays": "Resta",

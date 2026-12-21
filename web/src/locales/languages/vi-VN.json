@@ -42166,7 +42166,7 @@
       "showAllLabels": "Hiện tất cả {count} nhãn",
       "showFewerLabels": "Hiện ít nhãn hơn",
       "notProduct": "Chỉ những tổ hợp thực sự có trong dữ liệu mới được tính, nên số chuỗi không phải là tích của các giá trị này.",
-      "values": "Số giá trị",
+      "values": "Giá trị duy nhất",
       "state": "Sau khi gộp",
       "merged": "Đã gộp",
       "stays": "Giữ lại",

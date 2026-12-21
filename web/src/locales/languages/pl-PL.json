@@ -42166,7 +42166,7 @@
       "showAllLabels": "Pokaż wszystkie etykiety: {count}",
       "showFewerLabels": "Pokaż mniej etykiet",
       "notProduct": "Liczą się tylko kombinacje występujące w danych, więc liczba serii nie jest iloczynem tych wartości.",
-      "values": "Wartości",
+      "values": "Unikalne wartości",
       "state": "Po scaleniu",
       "merged": "Scalona",
       "stays": "Zostaje",
