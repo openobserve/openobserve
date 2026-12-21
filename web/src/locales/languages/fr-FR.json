@@ -36301,7 +36301,7 @@
       "existsAll": "Cette alerte a déjà été ajoutée, il n'y a donc rien à ajouter. | Les {count} alertes de cette liste ont déjà été ajoutées, il n'y a donc rien à ajouter.",
       "existsSome": "{count} a déjà été ajoutée et est exclue. | {count} ont déjà été ajoutées et sont exclues.",
       "skipped": "{count} existait déjà et a été ignorée. | {count} existaient déjà et ont été ignorées.",
-      "create": "Ajouter des alertes",
+      "createCount": "Ajouter {count} alerte | Ajouter {count} alertes",
       "cancel": "Annuler",
       "close": "Fermer",
       "status": {
@@ -36335,7 +36335,8 @@
       "waiting": {
         "measuring": "Mesure de {waiting} sur {count} alerte… | Mesure de {waiting} sur {count} alertes…",
         "checking": "Vérification de {waiting} sur {count} alerte… | Vérification de {waiting} sur {count} alertes…",
-        "both": "Vérification de {checking} et mesure de {measuring} sur {count} alertes…"
+        "both": "Vérification de {checking} et mesure de {measuring} sur {count} alertes…",
+        "skip": "Ajouter maintenant pour l'ignorer. | Ajouter maintenant pour les ignorer."
       }
     },
     "decisions": {
@@ -36717,8 +36718,10 @@
       "latencyReason": "AutoObserve n'a trouvé aucune latence habituelle pour {service} au cours des 7 derniers jours. Définissez un seuil pour ajouter cette alerte.",
       "measuring": "Mesure du niveau habituel sur 7 jours…",
       "noUsual": "Aucun sur 7 jours",
+      "noUsualDay": "Aucun en 1 jour",
       "notMeasured": "Non mesuré",
       "timedOut": "La mesure a pris trop de temps. Définissez un seuil.",
+      "quietDay": "Aucune erreur au cours du dernier jour. Définissez un seuil.",
       "placeholder": "Définir un seuil",
       "placeholderShort": "Définir la valeur",
       "required": "Définissez un seuil",

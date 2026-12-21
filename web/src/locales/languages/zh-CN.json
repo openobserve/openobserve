@@ -36301,7 +36301,7 @@
       "existsAll": "此告警已添加，因此无需再添加。 | 此列表中的全部 {count} 个告警均已添加，因此无需再添加。",
       "existsSome": "已有 {count} 个被添加，已排除在外。 | 已有 {count} 个被添加，已排除在外。",
       "skipped": "{count} 个已存在并已跳过。 | {count} 个已存在并已跳过。",
-      "create": "添加告警",
+      "createCount": "添加 {count} 个告警 | 添加 {count} 个告警",
       "cancel": "取消",
       "close": "关闭",
       "status": {
@@ -36335,7 +36335,8 @@
       "waiting": {
         "measuring": "正在测量 {waiting}/{count} 个告警… | 正在测量 {waiting}/{count} 个告警…",
         "checking": "正在检查 {waiting}/{count} 个告警… | 正在检查 {waiting}/{count} 个告警…",
-        "both": "正在检查 {checking} 个、测量 {measuring} 个，共 {count} 个告警…"
+        "both": "正在检查 {checking} 个、测量 {measuring} 个，共 {count} 个告警…",
+        "skip": "立即添加即可跳过。| 立即添加即可跳过。"
       }
     },
     "decisions": {
@@ -36717,8 +36718,10 @@
       "latencyReason": "AutoObserve 在过去 7 天内未找到 {service} 的常规延迟。请设置阈值以添加此告警。",
       "measuring": "正在测量过去 7 天的常规水平…",
       "noUsual": "7 天内无",
+      "noUsualDay": "1 天内没有",
       "notMeasured": "未测量",
       "timedOut": "测量耗时过长。请设置阈值。",
+      "quietDay": "过去一天内没有错误。请设置阈值。",
       "placeholder": "设置阈值",
       "placeholderShort": "设置值",
       "required": "设置阈值",

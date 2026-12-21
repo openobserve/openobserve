@@ -36301,7 +36301,7 @@
       "existsAll": "Esta alerta ya se añadió, así que no hay nada que añadir. | Todas las {count} alertas de esta lista ya se añadieron, así que no hay nada que añadir.",
       "existsSome": "{count} ya se añadió y se omite. | {count} ya se añadieron y se omiten.",
       "skipped": "{count} ya existía y se omitió. | {count} ya existían y se omitieron.",
-      "create": "Añadir alertas",
+      "createCount": "Añadir {count} alerta | Añadir {count} alertas",
       "cancel": "Cancelar",
       "close": "Cerrar",
       "status": {
@@ -36335,7 +36335,8 @@
       "waiting": {
         "measuring": "Midiendo {waiting} de {count} alerta… | Midiendo {waiting} de {count} alertas…",
         "checking": "Comprobando {waiting} de {count} alerta… | Comprobando {waiting} de {count} alertas…",
-        "both": "Comprobando {checking} y midiendo {measuring} de {count} alertas…"
+        "both": "Comprobando {checking} y midiendo {measuring} de {count} alertas…",
+        "skip": "Añadir ahora para omitirlo. | Añadir ahora para omitirlos."
       }
     },
     "decisions": {
@@ -36717,8 +36718,10 @@
       "latencyReason": "AutoObserve no ha encontrado una latencia habitual para {service} en los últimos 7 días. Define un umbral para añadir esta alerta.",
       "measuring": "Midiendo el nivel habitual durante 7 días…",
       "noUsual": "Ninguno en 7 días",
+      "noUsualDay": "Ninguno en 1 día",
       "notMeasured": "Sin medir",
       "timedOut": "La medición ha tardado demasiado. Define un umbral.",
+      "quietDay": "No hay errores en el último día. Establece un umbral.",
       "placeholder": "Define un umbral",
       "placeholderShort": "Define un valor",
       "required": "Define un umbral",

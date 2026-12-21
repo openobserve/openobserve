@@ -36301,7 +36301,7 @@
       "existsAll": "Cảnh báo này đã được thêm nên không có gì để thêm. | Tất cả {count} cảnh báo trong danh sách này đã được thêm nên không có gì để thêm.",
       "existsSome": "{count} đã được thêm và bị bỏ qua. | {count} đã được thêm và bị bỏ qua.",
       "skipped": "{count} đã tồn tại và bị bỏ qua. | {count} đã tồn tại và bị bỏ qua.",
-      "create": "Thêm cảnh báo",
+      "createCount": "Thêm {count} cảnh báo | Thêm {count} cảnh báo",
       "cancel": "Hủy",
       "close": "Đóng",
       "status": {
@@ -36335,7 +36335,8 @@
       "waiting": {
         "measuring": "Đang đo {waiting} trong {count} cảnh báo… | Đang đo {waiting} trong {count} cảnh báo…",
         "checking": "Đang kiểm tra {waiting} trong {count} cảnh báo… | Đang kiểm tra {waiting} trong {count} cảnh báo…",
-        "both": "Đang kiểm tra {checking} và đo {measuring} trong {count} cảnh báo…"
+        "both": "Đang kiểm tra {checking} và đo {measuring} trong {count} cảnh báo…",
+        "skip": "Thêm ngay để bỏ qua. | Thêm ngay để bỏ qua."
       }
     },
     "decisions": {
@@ -36717,8 +36718,10 @@
       "latencyReason": "AutoObserve không tìm thấy độ trễ thông thường nào cho {service} trong 7 ngày qua. Hãy đặt ngưỡng để thêm cảnh báo này.",
       "measuring": "Đang đo mức thông thường trong 7 ngày…",
       "noUsual": "Không có trong 7 ngày",
+      "noUsualDay": "Không có trong 1 ngày",
       "notMeasured": "Chưa đo",
       "timedOut": "Đo mất quá lâu. Hãy đặt ngưỡng.",
+      "quietDay": "Không có lỗi trong ngày qua. Đặt ngưỡng.",
       "placeholder": "Đặt ngưỡng",
       "placeholderShort": "Đặt giá trị",
       "required": "Đặt ngưỡng",

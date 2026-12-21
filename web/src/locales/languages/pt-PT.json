@@ -36301,7 +36301,7 @@
       "existsAll": "Este alerta já foi adicionado, por isso não há nada para adicionar. | Todos os {count} alertas desta lista já foram adicionados, por isso não há nada para adicionar.",
       "existsSome": "{count} já foi adicionado e ficou de fora. | {count} já foram adicionados e ficaram de fora.",
       "skipped": "{count} já existia e foi ignorado. | {count} já existiam e foram ignorados.",
-      "create": "Adicionar alertas",
+      "createCount": "Adicionar {count} alerta | Adicionar {count} alertas",
       "cancel": "Cancelar",
       "close": "Fechar",
       "status": {
@@ -36335,7 +36335,8 @@
       "waiting": {
         "measuring": "A medir {waiting} de {count} alerta… | A medir {waiting} de {count} alertas…",
         "checking": "A verificar {waiting} de {count} alerta… | A verificar {waiting} de {count} alertas…",
-        "both": "A verificar {checking} e a medir {measuring} de {count} alertas…"
+        "both": "A verificar {checking} e a medir {measuring} de {count} alertas…",
+        "skip": "Adicionar agora para ignorá-lo. | Adicionar agora para ignorá-los."
       }
     },
     "decisions": {
@@ -36717,8 +36718,10 @@
       "latencyReason": "O AutoObserve não encontrou uma latência habitual para {service} nos últimos 7 dias. Defina um limiar para adicionar este alerta.",
       "measuring": "A medir o nível habitual ao longo de 7 dias…",
       "noUsual": "Nenhum em 7 dias",
+      "noUsualDay": "Nenhum em 1 dia",
       "notMeasured": "Não medido",
       "timedOut": "A medição demorou demasiado tempo. Defina um limiar.",
+      "quietDay": "Sem erros no último dia. Defina um limiar.",
       "placeholder": "Definir limiar",
       "placeholderShort": "Definir valor",
       "required": "Defina um limiar",

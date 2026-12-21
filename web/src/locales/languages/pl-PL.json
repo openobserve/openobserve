@@ -36301,7 +36301,7 @@
       "existsAll": "Ten alert został już dodany, więc nie ma nic do dodania. | Wszystkie alerty ({count}) z tej listy zostały już dodane, więc nie ma nic do dodania.",
       "existsSome": "{count} został już dodany i jest pominięty. | {count} zostało już dodanych i są pominięte.",
       "skipped": "{count} już istniał i został pominięty. | {count} już istniało i zostały pominięte.",
-      "create": "Dodaj alerty",
+      "createCount": "Dodaj {count} alert | Dodaj {count} alertów",
       "cancel": "Anuluj",
       "close": "Zamknij",
       "status": {
@@ -36335,7 +36335,8 @@
       "waiting": {
         "measuring": "Pomiar {waiting} z {count} alertu… | Pomiar {waiting} z {count} alertów…",
         "checking": "Sprawdzanie {waiting} z {count} alertu… | Sprawdzanie {waiting} z {count} alertów…",
-        "both": "Sprawdzanie {checking} i pomiar {measuring} z {count} alertów…"
+        "both": "Sprawdzanie {checking} i pomiar {measuring} z {count} alertów…",
+        "skip": "Dodaj teraz, aby go pominąć. | Dodaj teraz, aby je pominąć."
       }
     },
     "decisions": {
@@ -36717,8 +36718,10 @@
       "latencyReason": "AutoObserve nie znalazł typowego opóźnienia dla {service} z ostatnich 7 dni. Ustaw próg, aby dodać ten alert.",
       "measuring": "Pomiar typowego poziomu z 7 dni…",
       "noUsual": "Brak w ciągu 7 dni",
+      "noUsualDay": "Brak w ciągu 1 dnia",
       "notMeasured": "Nie zmierzono",
       "timedOut": "Pomiar trwał zbyt długo. Ustaw próg.",
+      "quietDay": "Brak błędów w ciągu ostatniego dnia. Ustaw próg.",
       "placeholder": "Ustaw próg",
       "placeholderShort": "Ustaw wartość",
       "required": "Ustaw próg",

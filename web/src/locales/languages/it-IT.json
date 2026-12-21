@@ -36301,7 +36301,7 @@
       "existsAll": "Questo avviso era già stato aggiunto, quindi non c'è nulla da aggiungere. | Tutti i {count} avvisi di questo elenco erano già stati aggiunti, quindi non c'è nulla da aggiungere.",
       "existsSome": "{count} era già stato aggiunto ed è escluso. | {count} erano già stati aggiunti e sono esclusi.",
       "skipped": "{count} esisteva già ed è stato saltato. | {count} esistevano già e sono stati saltati.",
-      "create": "Aggiungi avvisi",
+      "createCount": "Aggiungi {count} avviso | Aggiungi {count} avvisi",
       "cancel": "Annulla",
       "close": "Chiudi",
       "status": {
@@ -36335,7 +36335,8 @@
       "waiting": {
         "measuring": "Misurazione di {waiting} su {count} avviso… | Misurazione di {waiting} su {count} avvisi…",
         "checking": "Verifica di {waiting} su {count} avviso… | Verifica di {waiting} su {count} avvisi…",
-        "both": "Verifica di {checking} e misurazione di {measuring} su {count} avvisi…"
+        "both": "Verifica di {checking} e misurazione di {measuring} su {count} avvisi…",
+        "skip": "Aggiungi ora per saltarlo. | Aggiungi ora per saltarli."
       }
     },
     "decisions": {
@@ -36717,8 +36718,10 @@
       "latencyReason": "AutoObserve non ha rilevato una latenza abituale per {service} negli ultimi 7 giorni. Imposta una soglia per aggiungere questo avviso.",
       "measuring": "Misurazione del livello abituale su 7 giorni…",
       "noUsual": "Nessun valore in 7 giorni",
+      "noUsualDay": "Nessuno in 1 giorno",
       "notMeasured": "Non misurato",
       "timedOut": "La misurazione ha richiesto troppo tempo. Imposta una soglia.",
+      "quietDay": "Nessun errore nell'ultimo giorno. Imposta una soglia.",
       "placeholder": "Imposta una soglia",
       "placeholderShort": "Imposta valore",
       "required": "Imposta una soglia",

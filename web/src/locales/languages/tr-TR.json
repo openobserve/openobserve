@@ -36301,7 +36301,7 @@
       "existsAll": "Bu uyarı zaten eklendi, eklenecek bir şey yok. | Bu listedeki {count} uyarının tümü zaten eklendi, eklenecek bir şey yok.",
       "existsSome": "{count} zaten eklenmişti ve hariç tutuldu. | {count} zaten eklenmişti ve hariç tutuldu.",
       "skipped": "{count} zaten vardı ve atlandı. | {count} zaten vardı ve atlandı.",
-      "create": "Uyarı ekle",
+      "createCount": "{count} uyarı ekle | {count} uyarı ekle",
       "cancel": "İptal",
       "close": "Kapat",
       "status": {
@@ -36335,7 +36335,8 @@
       "waiting": {
         "measuring": "{count} uyarıdan {waiting} tanesi ölçülüyor… | {count} uyarıdan {waiting} tanesi ölçülüyor…",
         "checking": "{count} uyarıdan {waiting} tanesi kontrol ediliyor… | {count} uyarıdan {waiting} tanesi kontrol ediliyor…",
-        "both": "{count} uyarıdan {checking} tanesi kontrol ediliyor ve {measuring} tanesi ölçülüyor…"
+        "both": "{count} uyarıdan {checking} tanesi kontrol ediliyor ve {measuring} tanesi ölçülüyor…",
+        "skip": "Atlamak için şimdi ekle. | Atlamak için şimdi ekle."
       }
     },
     "decisions": {
@@ -36717,8 +36718,10 @@
       "latencyReason": "AutoObserve, son 7 günde {service} için olağan gecikme bulamadı. Bu uyarıyı eklemek için bir eşik belirleyin.",
       "measuring": "7 günlük olağan seviye ölçülüyor…",
       "noUsual": "7 günde yok",
+      "noUsualDay": "1 günde yok",
       "notMeasured": "Ölçülmedi",
       "timedOut": "Ölçüm çok uzun sürdü. Bir eşik belirleyin.",
+      "quietDay": "Son 1 günde hata yok. Bir eşik belirleyin.",
       "placeholder": "Eşik belirleyin",
       "placeholderShort": "Değer belirleyin",
       "required": "Eşik belirleyin",

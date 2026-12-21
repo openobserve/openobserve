@@ -36301,7 +36301,7 @@
       "existsAll": "このアラートはすでに追加されているため、追加するものはありません。 | このリストの {count} 件のアラートはすべてすでに追加されているため、追加するものはありません。",
       "existsSome": "{count} 件はすでに追加されているため除外されます。 | {count} 件はすでに追加されているため除外されます。",
       "skipped": "{count} 件はすでに存在していたためスキップされました。 | {count} 件はすでに存在していたためスキップされました。",
-      "create": "アラートを追加",
+      "createCount": "{count} 件のアラートを追加 | {count} 件のアラートを追加",
       "cancel": "キャンセル",
       "close": "閉じる",
       "status": {
@@ -36335,7 +36335,8 @@
       "waiting": {
         "measuring": "{count} 件のアラートのうち {waiting} 件を測定中… | {count} 件のアラートのうち {waiting} 件を測定中…",
         "checking": "{count} 件のアラートのうち {waiting} 件を確認中… | {count} 件のアラートのうち {waiting} 件を確認中…",
-        "both": "{count} 件のアラートのうち {checking} 件を確認し、{measuring} 件を測定中…"
+        "both": "{count} 件のアラートのうち {checking} 件を確認し、{measuring} 件を測定中…",
+        "skip": "今すぐ追加するとスキップされます。 | 今すぐ追加するとスキップされます。"
       }
     },
     "decisions": {
@@ -36717,8 +36718,10 @@
       "latencyReason": "AutoObserve は過去7日間で {service} の通常のレイテンシを検出できませんでした。このアラートを追加するにはしきい値を設定してください。",
       "measuring": "7日間の通常レベルを計測中…",
       "noUsual": "7日間でなし",
+      "noUsualDay": "過去1日でなし",
       "notMeasured": "未計測",
       "timedOut": "計測に時間がかかりすぎました。しきい値を設定してください。",
+      "quietDay": "過去1日間エラーはありません。しきい値を設定してください。",
       "placeholder": "しきい値を設定",
       "placeholderShort": "値を設定",
       "required": "しきい値を設定してください",
