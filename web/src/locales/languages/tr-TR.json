@@ -17409,6 +17409,7 @@
     "preview": "Önizleme",
     "test": "Test et",
     "saved": "Hedef başarıyla kaydedildi",
+    "staleSave": "Siz bu hedefi açtıktan sonra başka biri bu hedefi kaydetti, bu yüzden değişiklikleriniz kaydedilmedi. Kaydedilen hedef şimdi yüklendi; değişikliklerinizi yeniden yapın.",
     "customWebhook": "Özel (Webhook)",
     "customEmail": "Özel (E-posta)",
     "custom": "Özel",
@@ -17419,6 +17420,7 @@
     "templateUnifiedDefaultOption": "Unified default ({name})",
     "templateHelp": "Standart {type} şablonunu ({name}) kullanmak için varsayılan olarak bırakın veya özel bir şablon seçin.",
     "loadingData": "Hedef verileri yükleniyor...",
+    "loadFailed": "Kaydedilen hedef okunamadı.",
     "noEmailTemplates": "Henüz hiçbir E-posta Şablonu oluşturmamışsınız gibi görünüyor.",
     "createEmailTemplate": "E-posta Şablonu Oluştur",
     "headers": "Başlıklar",
@@ -42107,7 +42109,7 @@
       "versionHelpAzure": "Sürüm kimliği.",
       "jsonKey": "JSON anahtarı",
       "jsonKeyHelp": "JSON gizli bilgi için: tek bir üst düzey alan.",
-      "pointerReadonly": "Bu gizli bilginin nereden okunacağını veya nereye gönderileceğini değiştirmek için harici kasa yönetimi izni gerekir."
+      "pointerReadonly": "Bu gizli bilginin nereden okunacağını değiştirmek için harici kasa yönetimi izni gerekir."
     },
     "errors": {
       "nameInvalid": "Harf, rakam ve _ kullanın; harf veya _ ile başlayın.",
@@ -42213,6 +42215,48 @@
         "inUseLead": "Gizli bilgiler hâlâ bu harici kasaya bağlı.",
         "inUseDetail": "Önce bu gizli bilgileri silin."
       }
+    },
+    "ref": {
+      "useSecret": "Gizli bilgi kullan",
+      "pickerTitle": "Gizli bilgiler",
+      "search": "Gizli bilgilerde ara",
+      "incomplete": "Uyumluluğu kontrol etmek için bir hedef girin.",
+      "empty": "Gösterilecek gizli bilgi yok. Bir tane oluşturun veya bir yönetici size bir tane verdiyse ada göre bir referans yazın.",
+      "noMatch": "Aramanızla eşleşen gizli bilgi yok.",
+      "loadFailed": "Gizli bilgiler yüklenemedi.",
+      "newSecret": "Yeni gizli bilgi",
+      "createAndUse": "Oluştur ve kullan",
+      "createPersists": "Gizli bilgi, bu formdan kaydetmeden ayrılsanız bile şimdi oluşturulur.",
+      "valueHelp": "Yalnızca yazılabilir. Kimse geri okuyamaz.",
+      "uses": "{names} tarafından kullanılıyor.",
+      "row": {
+        "noUse": "Bu gizli bilgiyi kullanamazsınız",
+        "insecure": "Yalnızca https üzerinden gönderilir"
+      },
+      "block": {
+        "urlIncomplete": "Önce https ile başlayan URL'yi girin.",
+        "slotRefused": "Gizli bilgi parola, bir yol segmenti veya bir sorgu değerine konabilir.",
+        "insecure": "Gizli bilgi yalnızca https üzerinden gönderilir.",
+        "skipTlsVerify": "Gizli bilgi göndermek için TLS doğrulamasını atla seçeneğini kapatın.",
+        "hostHeader": "Gizli bilgi göndermek için özel Host başlığını kaldırın."
+      },
+      "error": {
+        "refNotAllowed": "Gizli bilgi URL parolasına, yoluna veya sorgu değerine konabilir; host kısmına konamaz.",
+        "secretNotFound": "Başvurulan gizli bilgi yok.",
+        "useDenied": "Başvurulan bir gizli bilgiyi kullanma izniniz yok. Erişim için bir yöneticiden isteyin.",
+        "insecureTransport": "Gizli bilgi yalnızca https üzerinden gönderilir.",
+        "refTypo": "Bir referansı boşluk olmadan {example} olarak yazın.",
+        "storeDisabled": "Gizli bilgiler burada kullanılamıyor.",
+        "fieldRefused": "Bu alan bir gizli bilgi tutamaz."
+      }
+    },
+    "platform": {
+      "title": "Platform gizli bilgileri",
+      "subtitle": "_meta kuruluşunun gizli bilgileri. Bir örnek ayarını ada göre bunlardan birine yönlendirin: {example}",
+      "navDesc": "Örnek ayarların ada göre okuduğu gizli bilgiler",
+      "forbiddenTitle": "Platform gizli bilgilerine erişiminiz yok",
+      "forbiddenDesc": "Bunları yalnızca _meta yöneticileri yönetir.",
+      "deleteNote": "Bir ortam değişkeni aracılığıyla ona adla başvuran örnek ayarları izlenmez. Hâlâ onu okuyan bir düğüm başlayamaz veya gönderim yapamaz."
     }
   }
 }

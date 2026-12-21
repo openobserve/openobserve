@@ -17409,6 +17409,7 @@
     "preview": "Xem trước",
     "test": "Kiểm tra",
     "saved": "Đã lưu đích thành công",
+    "staleSave": "Có người đã lưu đích này sau khi bạn mở nó, vì vậy các thay đổi của bạn chưa được lưu. Đích đã lưu hiện đã được tải; hãy thực hiện lại các thay đổi.",
     "customWebhook": "Tùy chỉnh (Webhook)",
     "customEmail": "Tùy chỉnh (Email)",
     "custom": "Tùy chỉnh",
@@ -17419,6 +17420,7 @@
     "templateUnifiedDefaultOption": "Unified default ({name})",
     "templateHelp": "Để mặc định để sử dụng mẫu {type} tiêu chuẩn ({name}), hoặc chọn mẫu tùy chỉnh.",
     "loadingData": "Đang tải dữ liệu đích...",
+    "loadFailed": "Không thể đọc đích đã lưu.",
     "noEmailTemplates": "Có vẻ như bạn chưa tạo Mẫu Email nào.",
     "createEmailTemplate": "Tạo Mẫu Email",
     "headers": "Tiêu đề",
@@ -42107,7 +42109,7 @@
       "versionHelpAzure": "ID phiên bản.",
       "jsonKey": "Khóa JSON",
       "jsonKeyHelp": "Đối với secret JSON: một trường cấp cao nhất.",
-      "pointerReadonly": "Thay đổi nơi đọc secret hoặc nơi secret được gửi đến cần quyền quản lý kho lưu trữ ngoài."
+      "pointerReadonly": "Việc thay đổi nơi đọc secret này cần quyền quản lý kho lưu trữ bên ngoài."
     },
     "errors": {
       "nameInvalid": "Dùng chữ cái, chữ số và _, bắt đầu bằng chữ cái hoặc _.",
@@ -42213,6 +42215,48 @@
         "inUseLead": "Vẫn còn secret trỏ tới kho lưu trữ bên ngoài này.",
         "inUseDetail": "Hãy xóa những secret đó trước."
       }
+    },
+    "ref": {
+      "useSecret": "Dùng secret",
+      "pickerTitle": "Secret",
+      "search": "Tìm kiếm secret",
+      "incomplete": "Nhập đích để kiểm tra tính tương thích.",
+      "empty": "Không có secret nào để hiển thị. Hãy tạo một secret, hoặc nhập tham chiếu theo tên nếu quản trị viên đã cung cấp cho bạn.",
+      "noMatch": "Không có secret nào khớp với tìm kiếm của bạn.",
+      "loadFailed": "Không thể tải secret.",
+      "newSecret": "Secret mới",
+      "createAndUse": "Tạo và sử dụng",
+      "createPersists": "Secret được tạo ngay bây giờ, kể cả khi bạn rời biểu mẫu này mà không lưu.",
+      "valueHelp": "Chỉ ghi. Không ai có thể đọc lại.",
+      "uses": "Được dùng bởi {names}.",
+      "row": {
+        "noUse": "Bạn không thể sử dụng secret này",
+        "insecure": "Chỉ được gửi qua https"
+      },
+      "block": {
+        "urlIncomplete": "Hãy nhập URL trước, bắt đầu bằng https.",
+        "slotRefused": "Secret có thể nằm trong mật khẩu, một đoạn đường dẫn hoặc một giá trị truy vấn.",
+        "insecure": "Secret chỉ được gửi qua https.",
+        "skipTlsVerify": "Tắt tùy chọn Bỏ qua xác minh TLS để gửi secret.",
+        "hostHeader": "Xóa header Host tùy chỉnh để gửi secret."
+      },
+      "error": {
+        "refNotAllowed": "Secret có thể nằm trong mật khẩu URL, đường dẫn hoặc giá trị truy vấn, không nằm trong host.",
+        "secretNotFound": "Secret được tham chiếu không tồn tại.",
+        "useDenied": "Bạn không có quyền sử dụng secret được tham chiếu. Hãy hỏi quản trị viên để được cấp quyền.",
+        "insecureTransport": "Secret chỉ được gửi qua https.",
+        "refTypo": "Viết tham chiếu dưới dạng {example}, không có dấu cách.",
+        "storeDisabled": "Secret không khả dụng ở đây.",
+        "fieldRefused": "Trường này không thể chứa secret."
+      }
+    },
+    "platform": {
+      "title": "Secret nền tảng",
+      "subtitle": "Secret thuộc tổ chức _meta. Trỏ một cài đặt phiên bản đến một secret theo tên: {example}",
+      "navDesc": "Secret được cài đặt phiên bản đọc theo tên",
+      "forbiddenTitle": "Bạn không có quyền truy cập secret nền tảng",
+      "forbiddenDesc": "Chỉ quản trị viên _meta quản lý chúng.",
+      "deleteNote": "Các cài đặt phiên bản gọi tên secret qua biến môi trường không được theo dõi. Một node vẫn đọc secret đó sẽ không thể khởi động hoặc gửi."
     }
   }
 }

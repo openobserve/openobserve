@@ -17409,6 +17409,7 @@
     "preview": "Anteprima",
     "test": "Test",
     "saved": "Destinazione salvata con successo",
+    "staleSave": "Qualcuno ha salvato questa destinazione dopo che l'hai aperta, quindi le tue modifiche non sono state salvate. La destinazione salvata è ora caricata; apporta di nuovo le modifiche.",
     "customWebhook": "Personalizzato (Webhook)",
     "customEmail": "Personalizzato (email)",
     "custom": "Personalizzato",
@@ -17419,6 +17420,7 @@
     "templateUnifiedDefaultOption": "Unified default ({name})",
     "templateHelp": "Lascia il valore predefinito per usare il template {type} standard ({name}), oppure scegline uno personalizzato.",
     "loadingData": "Caricamento dei dati della destinazione...",
+    "loadFailed": "Impossibile leggere la destinazione salvata.",
     "noEmailTemplates": "Sembra che tu non abbia ancora creato alcun template email.",
     "createEmailTemplate": "Crea template email",
     "headers": "Intestazioni",
@@ -42107,7 +42109,7 @@
       "versionHelpAzure": "ID versione.",
       "jsonKey": "Chiave JSON",
       "jsonKeyHelp": "Per un segreto JSON: un campo di primo livello.",
-      "pointerReadonly": "Per cambiare da dove viene letto o a dove viene inviato questo segreto serve l'autorizzazione di gestione dei vault esterni."
+      "pointerReadonly": "Per cambiare l'origine da cui viene letto questo segreto, è necessaria l'autorizzazione di gestione del vault esterno."
     },
     "errors": {
       "nameInvalid": "Usa lettere, cifre e _, iniziando con una lettera o _.",
@@ -42213,6 +42215,48 @@
         "inUseLead": "I segreti puntano ancora a questo vault esterno.",
         "inUseDetail": "Elimina prima quei segreti."
       }
+    },
+    "ref": {
+      "useSecret": "Usa un segreto",
+      "pickerTitle": "Segreti",
+      "search": "Cerca segreti",
+      "incomplete": "Inserisci una destinazione per verificare la compatibilità.",
+      "empty": "Nessun segreto da mostrare. Creane uno o digita un riferimento per nome se un amministratore te ne ha fornito uno.",
+      "noMatch": "Nessun segreto corrisponde alla ricerca.",
+      "loadFailed": "Impossibile caricare i segreti.",
+      "newSecret": "Nuovo segreto",
+      "createAndUse": "Crea e usa",
+      "createPersists": "Il segreto viene creato ora, anche se esci dal modulo senza salvare.",
+      "valueHelp": "Sola scrittura. Nessuno può leggerlo nuovamente.",
+      "uses": "Utilizzato da {names}.",
+      "row": {
+        "noUse": "Non puoi usare questo segreto",
+        "insecure": "Inviato solo tramite https"
+      },
+      "block": {
+        "urlIncomplete": "Inserisci prima l'URL, iniziando con https.",
+        "slotRefused": "Un segreto può essere inserito nella password, in un segmento del percorso o in un valore di query.",
+        "insecure": "Un segreto viene inviato solo tramite https.",
+        "skipTlsVerify": "Disattiva l'opzione Salta verifica TLS per inviare un segreto.",
+        "hostHeader": "Rimuovi l'intestazione Host personalizzata per inviare un segreto."
+      },
+      "error": {
+        "refNotAllowed": "Un segreto può essere inserito nella password dell'URL, nel percorso o in un valore di query, non nell'host.",
+        "secretNotFound": "Un segreto referenziato non esiste.",
+        "useDenied": "Non hai l'autorizzazione per usare un segreto referenziato. Chiedi l'accesso a un amministratore.",
+        "insecureTransport": "Un segreto viene inviato solo tramite https.",
+        "refTypo": "Scrivi un riferimento come {example}, senza spazi.",
+        "storeDisabled": "I segreti non sono disponibili qui.",
+        "fieldRefused": "Questo campo non può contenere un segreto."
+      }
+    },
+    "platform": {
+      "title": "Segreti della piattaforma",
+      "subtitle": "Segreti dell'organizzazione _meta. Fai puntare un'impostazione dell'istanza a uno per nome: {example}",
+      "navDesc": "Segreti letti per nome dalle impostazioni dell'istanza",
+      "forbiddenTitle": "Non hai accesso ai segreti della piattaforma",
+      "forbiddenDesc": "Solo gli amministratori di _meta possono gestirli.",
+      "deleteNote": "Le impostazioni dell'istanza che lo indicano tramite una variabile d'ambiente non vengono tracciate. Un nodo che lo legge ancora non riesce ad avviarsi o a inviare."
     }
   }
 }

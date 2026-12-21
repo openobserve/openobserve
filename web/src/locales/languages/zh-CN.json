@@ -17409,6 +17409,7 @@
     "preview": "预览",
     "test": "测试",
     "saved": "目标已成功保存",
+    "staleSave": "在您打开此目标后，有人保存了此目标，因此您的更改未保存。现已加载已保存的目标；请重新进行更改。",
     "customWebhook": "自定义（Webhook）",
     "customEmail": "自定义（电子邮件）",
     "custom": "自定义",
@@ -17419,6 +17420,7 @@
     "templateUnifiedDefaultOption": "Unified default ({name})",
     "templateHelp": "Leave as default to use the standard {type} template ({name}), or pick a custom one.",
     "loadingData": "正在加载目标数据...",
+    "loadFailed": "无法读取已保存的目标。",
     "noEmailTemplates": "您似乎还没有创建任何电子邮件模板。",
     "createEmailTemplate": "创建电子邮件模板",
     "headers": "标头",
@@ -42107,7 +42109,7 @@
       "versionHelpAzure": "版本 ID。",
       "jsonKey": "JSON 键",
       "jsonKeyHelp": "对于 JSON 密钥：一个顶层字段。",
-      "pointerReadonly": "更改此密钥的读取来源或发送目标需要外部保管库管理权限。"
+      "pointerReadonly": "更改此密钥的读取来源需要外部 vault 管理权限。"
     },
     "errors": {
       "nameInvalid": "使用字母、数字和 _，并以字母或 _ 开头。",
@@ -42213,6 +42215,48 @@
         "inUseLead": "仍有密钥指向此外部保管库。",
         "inUseDetail": "请先删除这些密钥。"
       }
+    },
+    "ref": {
+      "useSecret": "使用密钥",
+      "pickerTitle": "密钥",
+      "search": "搜索密钥",
+      "incomplete": "请输入目标以检查兼容性。",
+      "empty": "没有可显示的密钥。请创建一个，或者在管理员已提供的情况下按名称输入引用。",
+      "noMatch": "没有与您的搜索匹配的密钥。",
+      "loadFailed": "无法加载密钥。",
+      "newSecret": "新建密钥",
+      "createAndUse": "创建并使用",
+      "createPersists": "密钥现已创建，即使您未保存就离开此表单也是如此。",
+      "valueHelp": "只写。任何人都无法读回。",
+      "uses": "用于 {names}。",
+      "row": {
+        "noUse": "您无法使用此密钥",
+        "insecure": "仅通过 https 发送"
+      },
+      "block": {
+        "urlIncomplete": "请先输入 URL，需以 https 开头。",
+        "slotRefused": "密钥只能放在密码、路径段或查询值中。",
+        "insecure": "密钥仅通过 https 发送。",
+        "skipTlsVerify": "请关闭“跳过 TLS 验证”以发送密钥。",
+        "hostHeader": "请移除自定义 Host 头以发送密钥。"
+      },
+      "error": {
+        "refNotAllowed": "密钥可放在 URL 的密码、路径或查询值中，不能放在主机名中。",
+        "secretNotFound": "引用的密钥不存在。",
+        "useDenied": "您无权使用引用的密钥。请联系管理员获取访问权限。",
+        "insecureTransport": "密钥仅通过 https 发送。",
+        "refTypo": "请按 {example} 的格式写入引用，不要包含空格。",
+        "storeDisabled": "此处不提供密钥功能。",
+        "fieldRefused": "此字段不能存放密钥。"
+      }
+    },
+    "platform": {
+      "title": "平台密钥",
+      "subtitle": "_meta 组织的密钥。按名称将实例设置指向某个密钥：{example}",
+      "navDesc": "实例设置按名称读取的密钥",
+      "forbiddenTitle": "您无权访问平台密钥",
+      "forbiddenDesc": "仅 _meta 管理员可管理。",
+      "deleteNote": "通过环境变量引用该密钥的实例设置不会被跟踪。仍读取该密钥的节点将无法启动或发送。"
     }
   }
 }

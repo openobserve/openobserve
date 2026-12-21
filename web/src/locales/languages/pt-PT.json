@@ -17409,6 +17409,7 @@
     "preview": "Pré-visualização",
     "test": "Teste",
     "saved": "Destino guardado com sucesso",
+    "staleSave": "Alguém guardou este destino depois de o abrir, pelo que as suas alterações não foram guardadas. O destino guardado está agora carregado; faça novamente as suas alterações.",
     "customWebhook": "Personalizado (Webhook)",
     "customEmail": "Personalizado (e-mail)",
     "custom": "Personalizado",
@@ -17419,6 +17420,7 @@
     "templateUnifiedDefaultOption": "Unified default ({name})",
     "templateHelp": "Deixe a predefinição para usar o modelo {type} padrão ({name}) ou escolha um personalizado.",
     "loadingData": "A carregar dados do destino...",
+    "loadFailed": "Não foi possível ler o destino guardado.",
     "noEmailTemplates": "Parece que ainda não criou nenhum modelo de e-mail.",
     "createEmailTemplate": "Criar Modelo de E-mail",
     "headers": "Cabeçalhos",
@@ -42107,7 +42109,7 @@
       "versionHelpAzure": "ID da versão.",
       "jsonKey": "Chave JSON",
       "jsonKeyHelp": "Para um segredo JSON: um campo de nível superior.",
-      "pointerReadonly": "Alterar de onde este segredo é lido ou para onde é enviado requer a permissão de gestão de cofres externos."
+      "pointerReadonly": "Alterar a origem de leitura deste segredo requer a permissão de gestão de cofres externos."
     },
     "errors": {
       "nameInvalid": "Utilize letras, dígitos e _, começando por uma letra ou _.",
@@ -42213,6 +42215,48 @@
         "inUseLead": "Ainda há segredos a apontar para este cofre externo.",
         "inUseDetail": "Elimine primeiro esses segredos."
       }
+    },
+    "ref": {
+      "useSecret": "Usar um segredo",
+      "pickerTitle": "Segredos",
+      "search": "Pesquisar segredos",
+      "incomplete": "Introduza um destino para verificar a compatibilidade.",
+      "empty": "Não há segredos para mostrar. Crie um ou escreva uma referência pelo nome, se um administrador lhe tiver dado uma.",
+      "noMatch": "Nenhum segredo corresponde à sua pesquisa.",
+      "loadFailed": "Não foi possível carregar os segredos.",
+      "newSecret": "Novo segredo",
+      "createAndUse": "Criar e usar",
+      "createPersists": "O segredo é criado agora, mesmo que saia deste formulário sem guardar.",
+      "valueHelp": "Apenas escrita. Ninguém o pode ler.",
+      "uses": "Usado por {names}.",
+      "row": {
+        "noUse": "Não pode usar este segredo",
+        "insecure": "Enviado apenas por https"
+      },
+      "block": {
+        "urlIncomplete": "Introduza primeiro o URL, começando por https.",
+        "slotRefused": "Um segredo pode ir na palavra-passe, num segmento do caminho ou num valor de query.",
+        "insecure": "Um segredo é enviado apenas por https.",
+        "skipTlsVerify": "Desative a opção Ignorar verificação TLS para enviar um segredo.",
+        "hostHeader": "Remova o cabeçalho Host personalizado para enviar um segredo."
+      },
+      "error": {
+        "refNotAllowed": "Um segredo pode ir na palavra-passe, no caminho ou num valor de query do URL, não no host.",
+        "secretNotFound": "Um segredo referenciado não existe.",
+        "useDenied": "Não tem permissão para usar um segredo referenciado. Peça acesso a um administrador.",
+        "insecureTransport": "Um segredo é enviado apenas por https.",
+        "refTypo": "Escreva uma referência como {example}, sem espaços.",
+        "storeDisabled": "Os segredos não estão disponíveis aqui.",
+        "fieldRefused": "Este campo não pode conter um segredo."
+      }
+    },
+    "platform": {
+      "title": "Segredos da plataforma",
+      "subtitle": "Segredos da organização _meta. Aponte uma definição de instância para um deles pelo nome: {example}",
+      "navDesc": "Segredos de definições de instância lidos pelo nome",
+      "forbiddenTitle": "Não tem acesso aos segredos da plataforma",
+      "forbiddenDesc": "Só os administradores de _meta os podem gerir.",
+      "deleteNote": "As definições de instância que o referenciam pelo nome através de uma variável de ambiente não são acompanhadas. Um nó que ainda o leia falha ao iniciar ou ao enviar."
     }
   }
 }

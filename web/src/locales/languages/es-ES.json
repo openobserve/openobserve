@@ -17409,6 +17409,7 @@
     "preview": "Vista previa",
     "test": "Prueba",
     "saved": "Destino guardado correctamente",
+    "staleSave": "Alguien guardó este destino después de que lo abrieras, así que tus cambios no se guardaron. El destino guardado ya está cargado; vuelve a hacer tus cambios.",
     "customWebhook": "Personalizado (Webhook)",
     "customEmail": "Personalizado (correo electrónico)",
     "custom": "Personalizado",
@@ -17419,6 +17420,7 @@
     "templateUnifiedDefaultOption": "Unified default ({name})",
     "templateHelp": "Déjala como predeterminada para usar la plantilla estándar de {type} ({name}), o elige una personalizada.",
     "loadingData": "Cargando datos del destino...",
+    "loadFailed": "No se pudo leer el destino guardado.",
     "noEmailTemplates": "Parece que aún no has creado ninguna plantilla de correo electrónico.",
     "createEmailTemplate": "Crear plantilla de correo electrónico",
     "headers": "Encabezados",
@@ -42107,7 +42109,7 @@
       "versionHelpAzure": "ID de versión.",
       "jsonKey": "Clave JSON",
       "jsonKeyHelp": "Para un secreto JSON: un campo de nivel superior.",
-      "pointerReadonly": "Cambiar de dónde se lee o a dónde se envía este secreto requiere el permiso de gestión de bóvedas externas."
+      "pointerReadonly": "Cambiar desde dónde se lee este secreto requiere el permiso de gestión de vault externo."
     },
     "errors": {
       "nameInvalid": "Usa letras, dígitos y _, empezando por una letra o _.",
@@ -42213,6 +42215,48 @@
         "inUseLead": "Hay secretos que aún apuntan a este almacén externo.",
         "inUseDetail": "Elimina esos secretos primero."
       }
+    },
+    "ref": {
+      "useSecret": "Usar un secreto",
+      "pickerTitle": "Secretos",
+      "search": "Buscar secretos",
+      "incomplete": "Introduce un destino para comprobar la compatibilidad.",
+      "empty": "No hay secretos que mostrar. Crea uno o escribe una referencia por nombre si un administrador te dio una.",
+      "noMatch": "Ningún secreto coincide con tu búsqueda.",
+      "loadFailed": "No se pudieron cargar los secretos.",
+      "newSecret": "Nuevo secreto",
+      "createAndUse": "Crear y usar",
+      "createPersists": "El secreto se crea ahora, aunque salgas de este formulario sin guardar.",
+      "valueHelp": "Solo escritura. Nadie puede volver a leerlo.",
+      "uses": "Se usa en {names}.",
+      "row": {
+        "noUse": "No puedes usar este secreto",
+        "insecure": "Se envía solo por https"
+      },
+      "block": {
+        "urlIncomplete": "Introduce primero la URL, que empiece por https.",
+        "slotRefused": "Un secreto puede ir en la contraseña, en un segmento de ruta o en un valor de consulta.",
+        "insecure": "Un secreto se envía solo por https.",
+        "skipTlsVerify": "Desactiva Omitir verificación TLS para enviar un secreto.",
+        "hostHeader": "Quita la cabecera Host personalizada para enviar un secreto."
+      },
+      "error": {
+        "refNotAllowed": "Un secreto puede ir en la contraseña, la ruta o el valor de consulta de la URL, no en el host.",
+        "secretNotFound": "El secreto referenciado no existe.",
+        "useDenied": "No tienes permiso para usar un secreto referenciado. Pide acceso a un administrador.",
+        "insecureTransport": "Un secreto se envía solo por https.",
+        "refTypo": "Escribe una referencia como {example}, sin espacios.",
+        "storeDisabled": "Los secretos no están disponibles aquí.",
+        "fieldRefused": "Este campo no puede contener un secreto."
+      }
+    },
+    "platform": {
+      "title": "Secretos de la plataforma",
+      "subtitle": "Secretos de la organización _meta. Haz que un ajuste de instancia apunte a uno por su nombre: {example}",
+      "navDesc": "Ajustes de instancia que leen secretos por nombre",
+      "forbiddenTitle": "No tienes acceso a los secretos de la plataforma",
+      "forbiddenDesc": "Solo los administradores de _meta los gestionan.",
+      "deleteNote": "Los ajustes de instancia que lo nombran a través de una variable de entorno no se rastrean. Un nodo que todavía lo lee falla al arrancar o al enviar."
     }
   }
 }

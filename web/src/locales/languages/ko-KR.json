@@ -17409,6 +17409,7 @@
     "preview": "미리보기",
     "test": "테스트",
     "saved": "대상이 성공적으로 저장되었습니다",
+    "staleSave": "다른 사람이 이 대상을 연 뒤에 저장하여 변경 사항이 저장되지 않았습니다. 저장된 대상이 지금 로드되었으니 변경 사항을 다시 적용하세요.",
     "customWebhook": "사용자 지정 (웹후크)",
     "customEmail": "사용자 지정 (이메일)",
     "custom": "사용자 지정",
@@ -17419,6 +17420,7 @@
     "templateUnifiedDefaultOption": "Unified default ({name})",
     "templateHelp": "기본값으로 두면 표준 {type} 템플릿({name})을 사용하고, 아니면 사용자 지정 템플릿을 선택하세요.",
     "loadingData": "대상 데이터를 불러오는 중...",
+    "loadFailed": "저장된 대상을 읽을 수 없습니다.",
     "noEmailTemplates": "아직 이메일 템플릿을 생성하지 않은 것 같습니다.",
     "createEmailTemplate": "이메일 템플릿 생성",
     "headers": "헤더",
@@ -42107,7 +42109,7 @@
       "versionHelpAzure": "버전 ID.",
       "jsonKey": "JSON 키",
       "jsonKeyHelp": "JSON 시크릿의 경우: 최상위 필드 하나.",
-      "pointerReadonly": "이 시크릿을 읽거나 보내는 위치를 변경하려면 외부 볼트 관리 권한이 필요합니다."
+      "pointerReadonly": "이 시크릿을 읽어오는 위치를 변경하려면 외부 볼트 관리 권한이 필요합니다."
     },
     "errors": {
       "nameInvalid": "문자, 숫자, _를 사용하고 문자 또는 _로 시작하세요.",
@@ -42213,6 +42215,48 @@
         "inUseLead": "아직 이 외부 볼트를 참조하는 시크릿이 있습니다.",
         "inUseDetail": "먼저 해당 시크릿을 삭제하세요."
       }
+    },
+    "ref": {
+      "useSecret": "시크릿 사용",
+      "pickerTitle": "시크릿",
+      "search": "시크릿 검색",
+      "incomplete": "호환성을 확인하려면 대상을 입력하세요.",
+      "empty": "표시할 시크릿이 없습니다. 하나를 생성하거나, 관리자가 이름을 알려준 경우 참조를 입력하세요.",
+      "noMatch": "검색과 일치하는 시크릿이 없습니다.",
+      "loadFailed": "시크릿을 로드할 수 없습니다.",
+      "newSecret": "새 시크릿",
+      "createAndUse": "생성 및 사용",
+      "createPersists": "이 양식을 저장하지 않고 나가더라도 시크릿은 지금 생성됩니다.",
+      "valueHelp": "쓰기 전용입니다. 아무도 다시 읽을 수 없습니다.",
+      "uses": "{names}에서 사용합니다.",
+      "row": {
+        "noUse": "이 시크릿을 사용할 수 없습니다",
+        "insecure": "https로만 전송됩니다"
+      },
+      "block": {
+        "urlIncomplete": "먼저 https로 시작하는 URL을 입력하세요.",
+        "slotRefused": "시크릿은 비밀번호, 경로 세그먼트 또는 쿼리 값에 넣을 수 있습니다.",
+        "insecure": "시크릿은 https로만 전송됩니다.",
+        "skipTlsVerify": "시크릿을 전송하려면 TLS 확인 건너뛰기를 끄세요.",
+        "hostHeader": "시크릿을 전송하려면 사용자 지정 Host 헤더를 제거하세요."
+      },
+      "error": {
+        "refNotAllowed": "시크릿은 URL 비밀번호, 경로 또는 쿼리 값에 넣을 수 있으며 호스트에는 넣을 수 없습니다.",
+        "secretNotFound": "참조된 시크릿이 존재하지 않습니다.",
+        "useDenied": "참조된 시크릿을 사용할 권한이 없습니다. 관리자에게 액세스를 요청하세요.",
+        "insecureTransport": "시크릿은 https로만 전송됩니다.",
+        "refTypo": "참조는 {example} 형식으로, 공백 없이 작성하세요.",
+        "storeDisabled": "여기에서는 시크릿을 사용할 수 없습니다.",
+        "fieldRefused": "이 필드에는 시크릿을 넣을 수 없습니다."
+      }
+    },
+    "platform": {
+      "title": "플랫폼 시크릿",
+      "subtitle": "_meta 조직의 시크릿입니다. 인스턴스 설정에서 이름으로 지정하세요: {example}",
+      "navDesc": "인스턴스 설정이 이름으로 읽는 시크릿",
+      "forbiddenTitle": "플랫폼 시크릿에 액세스할 수 없습니다",
+      "forbiddenDesc": "_meta 관리자만 관리할 수 있습니다.",
+      "deleteNote": "환경 변수를 통해 이름을 지정하는 인스턴스 설정은 추적되지 않습니다. 여전히 이를 읽는 노드는 시작하거나 전송하지 못합니다."
     }
   }
 }

@@ -17409,6 +17409,7 @@
     "preview": "Podgląd",
     "test": "Test",
     "saved": "Pomyślnie zapisano miejsce docelowe",
+    "staleSave": "Ktoś zapisał to miejsce docelowe po jego otwarciu, więc Twoje zmiany nie zostały zapisane. Zapisane miejsce docelowe zostało teraz wczytane; wprowadź zmiany ponownie.",
     "customWebhook": "Niestandardowy (Webhook)",
     "customEmail": "Niestandardowy (Email)",
     "custom": "Niestandardowy",
@@ -17419,6 +17420,7 @@
     "templateUnifiedDefaultOption": "Unified default ({name})",
     "templateHelp": "Pozostaw domyślny, aby użyć standardowego szablonu {type} ({name}), lub wybierz niestandardowy.",
     "loadingData": "Ładowanie danych miejsca docelowego...",
+    "loadFailed": "Nie udało się odczytać zapisanego miejsca docelowego.",
     "noEmailTemplates": "Wygląda na to, że nie utworzyłeś jeszcze żadnych szablonów e-mail.",
     "createEmailTemplate": "Utwórz szablon e-mail",
     "headers": "Nagłówki",
@@ -42107,7 +42109,7 @@
       "versionHelpAzure": "Identyfikator wersji.",
       "jsonKey": "Klucz JSON",
       "jsonKeyHelp": "W przypadku sekretu JSON: jedno pole najwyższego poziomu.",
-      "pointerReadonly": "Zmiana miejsca odczytu lub wysyłania tego sekretu wymaga uprawnienia do zarządzania zewnętrznymi sejfami."
+      "pointerReadonly": "Zmiana miejsca odczytu tego sekretu wymaga uprawnienia do zarządzania zewnętrznym sejfem."
     },
     "errors": {
       "nameInvalid": "Używaj liter, cyfr i _, zaczynając od litery lub _.",
@@ -42213,6 +42215,48 @@
         "inUseLead": "Sekrety nadal wskazują na ten zewnętrzny sejf.",
         "inUseDetail": "Najpierw usuń te sekrety."
       }
+    },
+    "ref": {
+      "useSecret": "Użyj sekretu",
+      "pickerTitle": "Sekrety",
+      "search": "Szukaj sekretów",
+      "incomplete": "Wprowadź miejsce docelowe, aby sprawdzić zgodność.",
+      "empty": "Brak sekretów do wyświetlenia. Utwórz sekret lub wpisz odwołanie po nazwie, jeśli administrator Ci je podał.",
+      "noMatch": "Żadne sekrety nie pasują do wyszukiwania.",
+      "loadFailed": "Nie udało się wczytać sekretów.",
+      "newSecret": "Nowy sekret",
+      "createAndUse": "Utwórz i użyj",
+      "createPersists": "Sekret zostanie utworzony teraz, nawet jeśli opuścisz ten formularz bez zapisywania.",
+      "valueHelp": "Tylko do zapisu. Nikt nie może go ponownie odczytać.",
+      "uses": "Używany przez: {names}.",
+      "row": {
+        "noUse": "Nie możesz użyć tego sekretu",
+        "insecure": "Wysyłany tylko przez https"
+      },
+      "block": {
+        "urlIncomplete": "Najpierw wprowadź URL zaczynający się od https.",
+        "slotRefused": "Sekret może być umieszczony w haśle, segmencie ścieżki lub wartości zapytania.",
+        "insecure": "Sekret jest wysyłany tylko przez https.",
+        "skipTlsVerify": "Wyłącz opcję Pomiń weryfikację TLS, aby wysłać sekret.",
+        "hostHeader": "Usuń niestandardowy nagłówek Host, aby wysłać sekret."
+      },
+      "error": {
+        "refNotAllowed": "Sekret może znajdować się w haśle URL, ścieżce lub wartości zapytania, a nie w hoście.",
+        "secretNotFound": "Odwołany sekret nie istnieje.",
+        "useDenied": "Nie masz uprawnień do użycia odwołanego sekretu. Poproś administratora o dostęp.",
+        "insecureTransport": "Sekret jest wysyłany tylko przez https.",
+        "refTypo": "Zapisz odwołanie jako {example}, bez spacji.",
+        "storeDisabled": "Sekrety nie są tutaj dostępne.",
+        "fieldRefused": "To pole nie może zawierać sekretu."
+      }
+    },
+    "platform": {
+      "title": "Sekrety platformy",
+      "subtitle": "Sekrety organizacji _meta. Wskaż w ustawieniu instancji sekret według nazwy: {example}",
+      "navDesc": "Sekrety odczytywane po nazwie przez ustawienia instancji",
+      "forbiddenTitle": "Nie masz dostępu do sekretów platformy",
+      "forbiddenDesc": "Zarządzają nimi tylko administratorzy _meta.",
+      "deleteNote": "Ustawienia instancji, które wskazują go przez zmienną środowiskową, nie są śledzone. Węzeł, który nadal go odczytuje, nie zdoła się uruchomić ani wysłać."
     }
   }
 }
