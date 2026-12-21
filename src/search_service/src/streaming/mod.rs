@@ -105,37 +105,19 @@ impl<'a> PartitionedSearch<'a> {
         }
     }
 
-    /// Searches the whole window at once, as one partition that holds the whole page.
-    async fn run_whole_window(&mut self) -> Result<(), infra::errors::Error> {
-        let input = self.input;
-        let started_at = now_micros();
-
-        let mut req = input.req.clone();
-        req.query.size = self.pagination.rows_to_fetch(false);
-        req.query.from = 0;
-
-        let mut res = self.search(&input.trace_id, &req, None).await?;
-        self.cap(&mut res, req.query.size);
-
-        let fetched = Fetched::Searched(started_at);
-        self.report_usage(&input.trace_id, &req, &res, fetched)
-            .await;
-
-        self.cut_to_page(&mut res)?;
-
-        let window = (input.req.query.start_time, input.req.query.end_time);
-        self.send_page(res, window).await;
-        self.send_held().await
-    }
-
-    /// Splits the window into partitions and searches them in order until the page is full.
+    /// Splits the window into partitions, one for a whole-window search, and searches them in
+    /// order until the page is full.
     #[tracing::instrument(name = "service:search:stream_execution:search_window", skip_all)]
     async fn run_partitions(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
         let trace_id = &input.trace_id;
         let req = &input.req;
 
-        let plan = partition::plan_partitions(input, self.sql.clone()).await?;
+        let plan = if input.mode == SearchMode::WholeWindow {
+            PartitionPlan::Whole
+        } else {
+            partition::plan_partitions(input, self.sql.clone()).await?
+        };
 
         let uncached = |range| RowsPartition {
             range,
@@ -189,8 +171,9 @@ impl<'a> PartitionedSearch<'a> {
             self.cap(&mut res, part_req.query.size);
             self.report_usage(&part_trace_id, &part_req, &res, fetched)
                 .await;
-            self.cut_to_page(&mut res)?;
-            if !self.send_page(res, (start_time, end_time)).await {
+            self.cut_to_page(&mut res);
+            let done = last || self.pagination.is_full();
+            if !self.send_page(res, (start_time, end_time), done).await? {
                 break;
             }
 
@@ -219,7 +202,7 @@ impl<'a> PartitionedSearch<'a> {
             }
         }
 
-        self.send_held().await
+        Ok(())
     }
 
     /// Reads a cached cell, else searches the partition and caches it when it is whole cells.
@@ -314,46 +297,38 @@ impl<'a> PartitionedSearch<'a> {
         .await;
     }
 
-    /// Cuts a partition result down to its share of the requested page, then runs a row VRL on
-    /// it; `from` and `size` count rows before the VRL, and the rows it drops are never refilled.
-    fn cut_to_page(&mut self, res: &mut Response) -> Result<(), infra::errors::Error> {
+    /// Cuts a partition result down to its share of the requested page; `from` and `size` count
+    /// rows before the VRL, and the rows it drops are never refilled.
+    fn cut_to_page(&mut self, res: &mut Response) {
         let streaming_aggs = self.streaming.is_some();
         self.pagination.skip(res, streaming_aggs);
         self.pagination.take(res, streaming_aggs);
-
-        // An array VRL runs once, on the page `send_held` gathers from every partition.
-        if self.holds_page() {
-            return Ok(());
-        }
-        self.run_vrl(res)
     }
 
-    fn holds_page(&self) -> bool {
-        self.vrl.as_ref().is_some_and(SearchVrl::is_result_array)
-    }
-
-    /// Sends a partition's cut page, or holds it for an array VRL; false once the client has left.
-    async fn send_page(&mut self, res: Response, window: (i64, i64)) -> bool {
-        if !self.holds_page() {
-            return self.send_chunk(res, window).await;
+    /// Runs a row VRL on a cut page and sends it, while an array VRL runs once on the page held
+    /// from every partition, when the last is `done`; false once the client has left.
+    async fn send_page(
+        &mut self,
+        mut res: Response,
+        window: (i64, i64),
+        done: bool,
+    ) -> Result<bool, infra::errors::Error> {
+        if !self.vrl.as_ref().is_some_and(SearchVrl::is_result_array) {
+            self.run_vrl(&mut res)?;
+            return Ok(self.send_chunk(res, window).await);
         }
 
         merge_chunk(&mut self.held, res, self.streaming.is_some());
-        true
-    }
-
-    /// Runs an array VRL once on the page held from every partition and sends it.
-    async fn send_held(&mut self) -> Result<(), infra::errors::Error> {
-        let Some(mut res) = self.held.take() else {
-            return Ok(());
+        let Some(mut page) = self.held.take_if(|_| done) else {
+            return Ok(true);
         };
 
-        self.run_vrl(&mut res)?;
+        self.run_vrl(&mut page)?;
 
         let query = &self.input.req.query;
-        let window = (query.start_time, query.end_time);
-        self.send_chunk(res, window).await;
-        Ok(())
+        Ok(self
+            .send_chunk(page, (query.start_time, query.end_time))
+            .await)
     }
 
     fn run_vrl(&self, res: &mut Response) -> Result<(), infra::errors::Error> {
@@ -430,11 +405,7 @@ pub async fn stream_search(
     };
 
     let mut run = PartitionedSearch::new(&input, emit, resolved);
-    let searched = match input.mode {
-        SearchMode::WholeWindow => run.run_whole_window().await,
-        SearchMode::Partitions | SearchMode::FoldedPartitions => run.run_partitions().await,
-    };
-    if let Err(e) = searched {
+    if let Err(e) = run.run_partitions().await {
         return Err(run.emit.fail(e).await);
     }
 
@@ -601,33 +572,28 @@ mod tests {
             ..Default::default()
         };
 
+        let mut sent = async || {
+            let Some(Ok(StreamResponses::SearchResponse { results, .. })) = rx.recv().await else {
+                panic!("no page was sent");
+            };
+            let hits = results.hits.iter().map(|h| h["a"].as_i64().unwrap());
+            (hits.collect::<Vec<_>>(), results.total)
+        };
+
         let mut by_row = run("if .a == 4 { abort }");
         let mut res = rows(&[4, 3, 2]);
-        by_row.cut_to_page(&mut res).unwrap();
-        assert_eq!(
-            (res.hits, res.total),
-            (vec![serde_json::json!({ "a": 3 })], 1)
-        );
+        by_row.cut_to_page(&mut res);
+        assert!(by_row.send_page(res, (0, 0), false).await.unwrap());
+        assert_eq!(sent().await, (vec![3], 1));
 
         // An array VRL waits for both partitions, then sees their page once.
         let mut by_array = run("#ResultArray#\n. = append(array!(.), [{\"a\": 9}])");
-        for part in [[2], [1]] {
-            let mut res = rows(&part);
-            by_array.cut_to_page(&mut res).unwrap();
-            assert!(by_array.send_page(res, (0, 0)).await);
+        for (part, done) in [(2, false), (1, true)] {
+            let mut res = rows(&[part]);
+            by_array.cut_to_page(&mut res);
+            assert!(by_array.send_page(res, (0, 0), done).await.unwrap());
         }
-        assert!(rx.try_recv().is_err());
-
-        by_array.send_held().await.unwrap();
-        let Some(Ok(StreamResponses::SearchResponse { results, .. })) = rx.recv().await else {
-            panic!("the held page was not sent");
-        };
-        let sent: Vec<i64> = results
-            .hits
-            .iter()
-            .map(|h| h["a"].as_i64().unwrap())
-            .collect();
-        assert_eq!(sent, vec![2, 1, 9]);
+        assert_eq!(sent().await, (vec![2, 1, 9], 3));
     }
 
     #[test]
@@ -655,7 +621,8 @@ mod tests {
             ..Default::default()
         };
         run.cap(&mut res, fetched);
-        run.cut_to_page(&mut res).unwrap();
+        run.cut_to_page(&mut res);
+        run.run_vrl(&mut res).unwrap();
 
         assert_eq!(res.hits.len() as i64, limit - 1);
         assert_eq!(
