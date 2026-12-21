@@ -36296,7 +36296,7 @@
       "existsAll": "此警示已新增，因此沒有可新增的內容。 | 此清單中的 {count} 個警示都已新增，因此沒有可新增的內容。",
       "existsSome": "已新增 {count} 個，因此不列入。 | 已新增 {count} 個，因此不列入。",
       "skipped": "已略過 {count} 個已存在的警示。 | 已略過 {count} 個已存在的警示。",
-      "create": "新增警示",
+      "createCount": "新增 {count} 個警示 | 新增 {count} 個警示",
       "cancel": "取消",
       "close": "關閉",
       "status": {
@@ -36330,7 +36330,8 @@
       "waiting": {
         "measuring": "正在測量 {count} 個警示中的 {waiting} 個… | 正在測量 {count} 個警示中的 {waiting} 個…",
         "checking": "正在檢查 {count} 個警示中的 {waiting} 個… | 正在檢查 {count} 個警示中的 {waiting} 個…",
-        "both": "正在檢查 {count} 個警示中的 {checking} 個，並測量其中的 {measuring} 個…"
+        "both": "正在檢查 {count} 個警示中的 {checking} 個，並測量其中的 {measuring} 個…",
+        "skip": "立即新增以跳過它。 | 立即新增以跳過它們。"
       }
     },
     "decisions": {
@@ -36712,8 +36713,10 @@
       "latencyReason": "AutoObserve 在過去 7 天內找不到 {service} 的平常延遲。設定閾值以新增此警示。",
       "measuring": "正在測量過去 7 天的平常水準…",
       "noUsual": "7 天內沒有",
+      "noUsualDay": "1 天內皆無",
       "notMeasured": "未測量",
       "timedOut": "測量耗時過長。請設定閾值。",
+      "quietDay": "過去一天沒有錯誤。請設定閾值。",
       "placeholder": "設定閾值",
       "placeholderShort": "設定值",
       "required": "設定閾值",

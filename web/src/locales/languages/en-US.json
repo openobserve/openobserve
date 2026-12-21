@@ -36299,7 +36299,7 @@
       "existsAll": "This alert was already added, so there's nothing to add. | All {count} alerts in this list were already added, so there's nothing to add.",
       "existsSome": "{count} was already added and is left out. | {count} were already added and are left out.",
       "skipped": "{count} already existed and was skipped. | {count} already existed and were skipped.",
-      "create": "Add alerts",
+      "createCount": "Add {count} alert | Add {count} alerts",
       "cancel": "Cancel",
       "close": "Close",
       "status": {
@@ -36333,7 +36333,8 @@
       "waiting": {
         "measuring": "Measuring {waiting} of {count} alert… | Measuring {waiting} of {count} alerts…",
         "checking": "Checking {waiting} of {count} alert… | Checking {waiting} of {count} alerts…",
-        "both": "Checking {checking} and measuring {measuring} of {count} alerts…"
+        "both": "Checking {checking} and measuring {measuring} of {count} alerts…",
+        "skip": "Add now to skip it. | Add now to skip them."
       }
     },
     "decisions": {
@@ -36715,8 +36716,10 @@
       "latencyReason": "AutoObserve found no usual latency for {service} over the last 7 days. Set a threshold to add this alert.",
       "measuring": "Measuring the usual level over 7 days…",
       "noUsual": "None in 7 days",
+      "noUsualDay": "None in 1 day",
       "notMeasured": "Not measured",
       "timedOut": "Measuring took too long. Set a threshold.",
+      "quietDay": "No errors in the last day. Set a threshold.",
       "placeholder": "Set a threshold",
       "placeholderShort": "Set value",
       "required": "Set a threshold",

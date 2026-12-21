@@ -59,6 +59,7 @@ vi.mock("@/services/config", () => ({ default: { get_config_full: api.configFull
 const measureBaseline = vi.hoisted(() => vi.fn());
 vi.mock("../targets/baseline", () => ({
   measureBaseline: (...a: unknown[]) => measureBaseline(...a),
+  hasFieldValues: async () => true,
 }));
 
 const { default: BulkReviewDrawer } = await import("./BulkReviewDrawer.vue");
@@ -156,8 +157,9 @@ describe("BulkReviewDrawer — review", () => {
     expect(text("bulk-review-footer")).toBe(
       "11 alerts will be created: 5 in folder ingest, 3 in folder default, 3 in folder payments. Each description says it came from an AutoObserve suggestion.",
     );
-    expect(text("bulk-review-create")).toBe("Add alerts");
+    expect(text("bulk-review-create")).toBe("Add 11 alerts");
     expect(api.create).not.toHaveBeenCalled();
+    expect(api.folders).toHaveBeenCalledTimes(1);
     // One kind's list names it in the title, so no row repeats it.
     expect(q("bulk-review-check-ingest-b")).toBeNull();
   });
@@ -166,7 +168,7 @@ describe("BulkReviewDrawer — review", () => {
     await mountDrawer();
     await openWith(m12Rows(IDS).slice(0, 1));
     expect(text("bulk-review-title")).toBe("Add 1 no-data alert");
-    expect(text("bulk-review-create")).toBe("Add alerts");
+    expect(text("bulk-review-create")).toBe("Add 1 alert");
   });
 
   it("writes nothing on Cancel and closes", async () => {
@@ -188,7 +190,7 @@ describe("BulkReviewDrawer — review", () => {
     );
     await click("bulk-review-group-request-team-payments");
     expect(api.copy.mock.calls[0][0]).toMatch(/^Please add 3 no-data alerts in folder payments/);
-    expect(text("bulk-review-create")).toBe("Add alerts");
+    expect(text("bulk-review-create")).toBe("Add 8 alerts");
     expect(text("bulk-review-footer")).toContain("8 alerts will be created");
   });
 
@@ -442,7 +444,7 @@ describe("BulkReviewDrawer — stream fields and org", () => {
     expect(q("bulk-review-cant-unreadable")!.className).toContain("text-status-error-text");
     expect(q("bulk-review-cant-no-cluster")!.className).not.toContain("text-status-error-text");
     expect(q("bulk-review-cant-read-b")).toBeNull();
-    expect(text("bulk-review-create")).toBe("Add alerts");
+    expect(text("bulk-review-create")).toBe("Add 1 alert");
   });
 
   it("measures an errors draft's usual level, and drafts any error when the week has none (F1)", async () => {
@@ -518,8 +520,7 @@ describe("BulkReviewDrawer — stream fields and org", () => {
     ]);
     await flushPromises();
     expect(text("bulk-review-wait-errs")).toBe("Measuring the usual level over 7 days…");
-    expect(text("bulk-review-footer")).toBe("Measuring 1 of 2 alerts…");
-    expect(createButton().disabled).toBe(true);
+    expect(text("bulk-review-footer")).toBe("Measuring 1 of 2 alerts… Add now to skip it.");
     await vi.advanceTimersByTimeAsync(MEASURE_TIMEOUT_MS);
     await flushPromises();
     expect(signal?.aborted).toBe(true);
@@ -528,6 +529,35 @@ describe("BulkReviewDrawer — stream fields and org", () => {
     expect(q("bulk-review-threshold-errs")!.querySelector("input")!.value).toBe("");
     expect(text("bulk-review-footer")).toContain("1 alert needs a threshold");
     expect(createButton().disabled).toBe(false);
+  });
+
+  it("adds the ready rows while another still measures, and never sends the measuring one", async () => {
+    api.schema.mockResolvedValue({
+      data: {
+        schema: [
+          { name: "service_name" },
+          { name: "k8s_namespace_name" },
+          { name: "level", type: "Utf8" },
+        ],
+      },
+    });
+    measureBaseline.mockReturnValue(new Promise(() => undefined));
+    api.create.mockImplementation((_org: string, body: any) =>
+      Promise.resolve({ data: { id: `id-${body.name}` } }),
+    );
+    await mountDrawer();
+    const [row] = fieldRows(IDS);
+    await openWith([
+      { ...row, key: "errs", kind: "errors", usually: null },
+      { ...row, key: "quiet", kind: "no_data" },
+    ]);
+    await flushPromises();
+    expect(text("bulk-review-create")).toBe("Add 1 alert");
+    expect(createButton().disabled).toBe(false);
+    await click("bulk-review-create");
+    expect(api.create.mock.calls.map((c) => c[1].name)).toEqual(["svc-ingest-b-ns-b-no-data"]);
+    expect(review.state.open).toBe(false);
+    dismissAll();
   });
 
   it("keeps a row one line tall when its week has no usual level (T5-N5)", async () => {
@@ -584,7 +614,7 @@ describe("BulkReviewDrawer — stream fields and org", () => {
     expect(wait.getAttribute("aria-label")).toBe("Checking the stream's fields…");
     expect(text("bulk-review-rule")).toContain("no rows for 15 min");
     expect(text("bulk-review-footer")).toBe("Checking 1 of 1 alert…");
-    expect(text("bulk-review-create")).toBe("Add alerts");
+    expect(text("bulk-review-create")).toBe("Add 0 alerts");
     expect(createButton().disabled).toBe(true);
     answer({ data: { schema: [{ name: "service_name" }, { name: "k8s_namespace_name" }] } });
     await flushPromises();

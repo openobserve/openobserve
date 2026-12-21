@@ -36301,7 +36301,7 @@
       "existsAll": "이 알림은 이미 추가되어 추가할 항목이 없습니다. | 이 목록의 알림 {count}개가 모두 이미 추가되어 추가할 항목이 없습니다.",
       "existsSome": "알림 {count}개는 이미 추가되어 제외되었습니다. | 알림 {count}개는 이미 추가되어 제외되었습니다.",
       "skipped": "알림 {count}개는 이미 존재하여 건너뛰었습니다. | 알림 {count}개는 이미 존재하여 건너뛰었습니다.",
-      "create": "알림 추가",
+      "createCount": "{count}개 알림 추가 | {count}개 알림 추가",
       "cancel": "취소",
       "close": "닫기",
       "status": {
@@ -36335,7 +36335,8 @@
       "waiting": {
         "measuring": "알림 {count}개 중 {waiting}개 측정 중… | 알림 {count}개 중 {waiting}개 측정 중…",
         "checking": "알림 {count}개 중 {waiting}개 확인 중… | 알림 {count}개 중 {waiting}개 확인 중…",
-        "both": "알림 {count}개 중 {checking}개 확인 및 {measuring}개 측정 중…"
+        "both": "알림 {count}개 중 {checking}개 확인 및 {measuring}개 측정 중…",
+        "skip": "지금 추가하면 건너뜁니다. | 지금 추가하면 건너뜁니다."
       }
     },
     "decisions": {
@@ -36717,8 +36718,10 @@
       "latencyReason": "AutoObserve가 지난 7일 동안 {service}의 평소 지연 시간을 찾지 못했습니다. 이 알림을 추가하려면 임계값을 설정하세요.",
       "measuring": "7일 동안의 평소 수준을 측정하는 중…",
       "noUsual": "7일 동안 없음",
+      "noUsualDay": "1일 동안 없음",
       "notMeasured": "측정되지 않음",
       "timedOut": "측정 시간이 너무 오래 걸렸습니다. 임계값을 설정하세요.",
+      "quietDay": "지난 하루 동안 오류가 없습니다. 임계값을 설정하세요.",
       "placeholder": "임계값 설정",
       "placeholderShort": "값 설정",
       "required": "임계값을 설정하세요",

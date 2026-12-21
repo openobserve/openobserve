@@ -36301,7 +36301,7 @@
       "existsAll": "Dieser Alarm wurde bereits hinzugefügt, daher gibt es nichts hinzuzufügen. | Alle {count} Alarme in dieser Liste wurden bereits hinzugefügt, daher gibt es nichts hinzuzufügen.",
       "existsSome": "{count} wurde bereits hinzugefügt und wird ausgelassen. | {count} wurden bereits hinzugefügt und werden ausgelassen.",
       "skipped": "{count} existierte bereits und wurde übersprungen. | {count} existierten bereits und wurden übersprungen.",
-      "create": "Alarme hinzufügen",
+      "createCount": "{count} Alarm hinzufügen | {count} Alarme hinzufügen",
       "cancel": "Abbrechen",
       "close": "Schließen",
       "status": {
@@ -36335,7 +36335,8 @@
       "waiting": {
         "measuring": "Messung läuft: {waiting} von {count} Alarm… | Messung läuft: {waiting} von {count} Alarmen…",
         "checking": "Prüfung läuft: {waiting} von {count} Alarm… | Prüfung läuft: {waiting} von {count} Alarmen…",
-        "both": "Prüfe {checking} und messe {measuring} von {count} Alarmen…"
+        "both": "Prüfe {checking} und messe {measuring} von {count} Alarmen…",
+        "skip": "Jetzt hinzufügen, um ihn zu überspringen. | Jetzt hinzufügen, um sie zu überspringen."
       }
     },
     "decisions": {
@@ -36717,8 +36718,10 @@
       "latencyReason": "AutoObserve hat in den letzten 7 Tagen keine übliche Latenz für {service} gefunden. Legen Sie einen Schwellenwert fest, um diesen Alarm hinzuzufügen.",
       "measuring": "Übliches Niveau wird über 7 Tage gemessen…",
       "noUsual": "Keine in 7 Tagen",
+      "noUsualDay": "Keine an 1 Tag",
       "notMeasured": "Nicht gemessen",
       "timedOut": "Die Messung hat zu lange gedauert. Legen Sie einen Schwellenwert fest.",
+      "quietDay": "Keine Fehler im letzten Tag. Legen Sie einen Schwellenwert fest.",
       "placeholder": "Schwellenwert festlegen",
       "placeholderShort": "Wert festlegen",
       "required": "Schwellenwert festlegen",

@@ -36301,7 +36301,7 @@
       "existsAll": "Dit alarm was al toegevoegd, dus er is niets om toe te voegen. | Alle {count} alarms in deze lijst waren al toegevoegd, dus er is niets om toe te voegen.",
       "existsSome": "{count} was al toegevoegd en wordt weggelaten. | {count} waren al toegevoegd en worden weggelaten.",
       "skipped": "{count} bestond al en is overgeslagen. | {count} bestonden al en zijn overgeslagen.",
-      "create": "Alarmen toevoegen",
+      "createCount": "Voeg {count} alarm toe | Voeg {count} alarmen toe",
       "cancel": "Annuleren",
       "close": "Sluiten",
       "status": {
@@ -36335,7 +36335,8 @@
       "waiting": {
         "measuring": "{waiting} van {count} alarm meten… | {waiting} van {count} alarms meten…",
         "checking": "{waiting} van {count} alarm controleren… | {waiting} van {count} alarms controleren…",
-        "both": "{checking} controleren en {measuring} meten van {count} alarms…"
+        "both": "{checking} controleren en {measuring} meten van {count} alarms…",
+        "skip": "Voeg nu toe om het over te slaan. | Voeg nu toe om ze over te slaan."
       }
     },
     "decisions": {
@@ -36717,8 +36718,10 @@
       "latencyReason": "AutoObserve heeft voor {service} in de afgelopen 7 dagen geen gebruikelijke latentie gevonden. Stel een drempel in om dit alarm toe te voegen.",
       "measuring": "Het gebruikelijke niveau over 7 dagen wordt gemeten…",
       "noUsual": "Geen binnen 7 dagen",
+      "noUsualDay": "Geen in 1 dag",
       "notMeasured": "Niet gemeten",
       "timedOut": "Meten duurde te lang. Stel een drempel in.",
+      "quietDay": "Geen fouten in de afgelopen dag. Stel een drempelwaarde in.",
       "placeholder": "Stel een drempel in",
       "placeholderShort": "Stel waarde in",
       "required": "Stel een drempel in",
