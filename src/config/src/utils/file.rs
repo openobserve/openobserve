@@ -17,8 +17,95 @@ use std::{
     fs::{File, Metadata, metadata},
     io::{Read, Seek, Write},
     ops::Range,
-    path::Path,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
+
+const SCAN_DIRS_PER_BLOCKING_CHUNK: usize = 4096;
+
+struct ScanCancelGuard(Arc<AtomicBool>);
+
+impl Drop for ScanCancelGuard {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+struct ScanState {
+    pending_root: Option<PathBuf>,
+    stack: Vec<std::fs::ReadDir>,
+    files: Vec<String>,
+    ext: String,
+    batch_size: usize,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl ScanState {
+    fn new(root: PathBuf, ext: String, batch_size: usize, cancelled: Arc<AtomicBool>) -> Self {
+        Self {
+            pending_root: Some(root),
+            stack: Vec::new(),
+            // Grow lazily so idle scans over empty directory trees allocate nothing.
+            files: Vec::new(),
+            ext,
+            batch_size,
+            cancelled,
+        }
+    }
+
+    fn scan_chunk(&mut self, max_dirs: usize) -> Result<bool, std::io::Error> {
+        if let Some(root) = self.pending_root.take() {
+            let Some(root_dir) = open_scan_dir_sync(&root)? else {
+                return Ok(true);
+            };
+            self.stack.push(root_dir);
+        }
+        let mut dirs_visited = 0usize;
+        while let Some(dir) = self.stack.last_mut() {
+            if self.cancelled.load(Ordering::Relaxed) {
+                self.stack.clear();
+                return Ok(true);
+            }
+            let entry = match dir.next() {
+                Some(Ok(entry)) => entry,
+                Some(Err(e)) => return Err(e),
+                None => {
+                    self.stack.pop();
+                    dirs_visited += 1;
+                    if dirs_visited >= max_dirs {
+                        return Ok(false);
+                    }
+                    continue;
+                }
+            };
+            let path = entry.path();
+            if !is_scan_entry_file(&entry, &path) {
+                if let Some(child) = open_scan_dir_sync(&path)? {
+                    self.stack.push(child);
+                }
+                continue;
+            }
+            let path_ext = path
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            if path_ext != self.ext {
+                continue;
+            }
+            let Some(path_str) = path.to_str() else {
+                continue;
+            };
+            self.files.push(path_str.to_string());
+            if self.batch_size > 0 && self.files.len() >= self.batch_size {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
 
 #[inline(always)]
 pub fn get_file_meta(path: impl AsRef<Path>) -> Result<Metadata, std::io::Error> {
@@ -126,60 +213,39 @@ pub async fn scan_files_with_channel(
     limit: Option<usize>,
     tx: tokio::sync::mpsc::Sender<Vec<String>>,
 ) -> Result<(), std::io::Error> {
-    let batch_size = limit.unwrap_or_default();
-    let Some(root_dir) = open_scan_dir(root).await? else {
-        return Ok(());
-    };
-    let mut stack = vec![root_dir];
-    // Grow lazily so idle scans over empty directory trees allocate nothing.
-    let mut files = Vec::new();
-    while let Some(dir) = stack.last_mut() {
-        let entry = match dir.next_entry().await {
-            Ok(Some(entry)) => entry,
-            Ok(None) => {
-                stack.pop();
-                continue;
-            }
-            Err(e) => {
-                let _ = flush_scan_files(&mut files, &tx).await;
-                return Err(e);
-            }
-        };
-        let path = entry.path();
-        let is_file = match entry.file_type().await {
-            Ok(ft) if ft.is_symlink() => tokio::fs::metadata(&path)
-                .await
-                .is_ok_and(|meta| meta.is_file()),
-            Ok(ft) => ft.is_file(),
-            Err(_) => false,
-        };
-        if !is_file {
-            match open_scan_dir(&path).await {
-                Ok(Some(child)) => stack.push(child),
-                Ok(None) => {}
-                Err(e) => {
-                    let _ = flush_scan_files(&mut files, &tx).await;
-                    return Err(e);
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let _cancel_guard = ScanCancelGuard(Arc::clone(&cancelled));
+    let mut state = ScanState::new(
+        root.to_path_buf(),
+        ext.to_string(),
+        limit.unwrap_or_default(),
+        cancelled,
+    );
+    loop {
+        // Release the blocking worker before awaiting channel send so single-worker pools cannot
+        // deadlock.
+        let (next_state, step) = tokio::task::spawn_blocking(move || {
+            let step = state.scan_chunk(SCAN_DIRS_PER_BLOCKING_CHUNK);
+            (state, step)
+        })
+        .await
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+        state = next_state;
+        match step {
+            Ok(done) => {
+                if done || (state.batch_size > 0 && state.files.len() >= state.batch_size) {
+                    flush_scan_files(&mut state.files, &tx).await?;
+                }
+                if done {
+                    return Ok(());
                 }
             }
-            continue;
-        }
-        let path_ext = path
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default();
-        if path_ext != ext {
-            continue;
-        }
-        let Some(path_str) = path.to_str() else {
-            continue;
-        };
-        files.push(path_str.to_string());
-        if batch_size > 0 && files.len() >= batch_size {
-            flush_scan_files(&mut files, &tx).await?;
+            Err(e) => {
+                let _ = flush_scan_files(&mut state.files, &tx).await;
+                return Err(e);
+            }
         }
     }
-    flush_scan_files(&mut files, &tx).await
 }
 
 #[cfg(unix)]
@@ -215,8 +281,8 @@ pub fn get_dir_size(dir: &str) -> usize {
     total
 }
 
-async fn open_scan_dir(path: &Path) -> Result<Option<tokio::fs::ReadDir>, std::io::Error> {
-    match tokio::fs::read_dir(path).await {
+fn open_scan_dir_sync(path: &Path) -> Result<Option<std::fs::ReadDir>, std::io::Error> {
+    match std::fs::read_dir(path) {
         Ok(dir) => Ok(Some(dir)),
         // Upload workers drop emptied directories while this scan is running.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -224,6 +290,14 @@ async fn open_scan_dir(path: &Path) -> Result<Option<tokio::fs::ReadDir>, std::i
             "Error reading directory: {}, err: {e}",
             path.display(),
         ))),
+    }
+}
+
+fn is_scan_entry_file(entry: &std::fs::DirEntry, path: &Path) -> bool {
+    match entry.file_type() {
+        Ok(ft) if ft.is_symlink() => std::fs::metadata(path).is_ok_and(|meta| meta.is_file()),
+        Ok(ft) => ft.is_file(),
+        Err(_) => false,
     }
 }
 
@@ -627,6 +701,57 @@ mod tests {
             .collect();
         expected.sort();
         assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn test_scan_state_resumes_across_multiple_chunks() {
+        let temp_dir = TempDir::new().unwrap();
+        let mut expected = Vec::new();
+        for i in 0..6 {
+            let sub = temp_dir.path().join(format!("dir_{i}"));
+            fs::create_dir(&sub).unwrap();
+            let file = sub.join(format!("part_{i}.parquet"));
+            fs::write(&file, b"p").unwrap();
+            expected.push(file.to_str().unwrap().to_string());
+        }
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let mut state = ScanState::new(
+            temp_dir.path().to_path_buf(),
+            "parquet".to_string(),
+            0,
+            cancelled,
+        );
+        let mut chunks = 0usize;
+        loop {
+            chunks += 1;
+            if state.scan_chunk(2).unwrap() {
+                break;
+            }
+        }
+        assert!(chunks >= 3);
+        state.files.sort();
+        expected.sort();
+        assert_eq!(state.files, expected);
+    }
+
+    #[test]
+    fn test_scan_state_stops_when_cancelled() {
+        let temp_dir = TempDir::new().unwrap();
+        for i in 0..4 {
+            fs::write(temp_dir.path().join(format!("f_{i}.parquet")), b"p").unwrap();
+        }
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let guard = ScanCancelGuard(Arc::clone(&cancelled));
+        let mut state = ScanState::new(
+            temp_dir.path().to_path_buf(),
+            "parquet".to_string(),
+            1,
+            cancelled,
+        );
+        assert!(!state.scan_chunk(4096).unwrap());
+        drop(guard);
+        assert!(state.scan_chunk(4096).unwrap());
+        assert!(state.stack.is_empty());
     }
 
     #[test]
