@@ -129,6 +129,7 @@ impl Pagination {
         if !(self.capped && dropped) {
             return false;
         }
+
         self.flag(res, false);
         true
     }

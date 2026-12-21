@@ -105,14 +105,18 @@ impl<'a> PartitionedSearch<'a> {
     async fn run_whole_window(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
         let started_at = now_micros();
+
         let mut req = input.req.clone();
         req.query.size = self.pagination.rows_to_fetch(false);
         req.query.from = 0;
+
         let mut res = self.search(&input.trace_id, &req, None).await?;
         self.cap(&mut res, req.query.size);
+
         let fetched = Fetched::Searched(started_at);
         self.report_usage(&input.trace_id, &req, &res, fetched)
             .await;
+
         self.cut_to_page(&mut res)?;
 
         let window = (input.req.query.start_time, input.req.query.end_time);
@@ -588,6 +592,7 @@ mod tests {
         let mut req = Request::default();
         req.query.size = limit + 1;
         let input = SearchInput::new("t", "org", StreamType::Logs, req);
+
         let (tx, _rx) = mpsc::channel(1);
         let drop_first = SearchVrl::new(
             Some("if .a == 0 { abort }"),
@@ -607,6 +612,7 @@ mod tests {
         };
         run.cap(&mut res, fetched);
         run.cut_to_page(&mut res).unwrap();
+
         assert_eq!(res.hits.len() as i64, limit - 1);
         assert_eq!(
             res.function_error,

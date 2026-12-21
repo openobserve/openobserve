@@ -114,6 +114,7 @@ async fn resolve_sql(input: &mut SearchInput) -> Result<Sql, infra::errors::Erro
         req.query.size = limit;
         req.query.from = 0;
     }
+
     Ok(sql)
 }
 
@@ -181,11 +182,13 @@ mod tests {
     #[tokio::test]
     async fn a_sql_limit_owns_the_page_so_the_request_from_is_dropped() {
         infra::db_init().await.unwrap();
+
         let schema = Schema::new(vec![Field::new("_timestamp", DataType::Int64, false)]);
         let at = Some(1_700_000_000_000_000);
         infra::schema::merge("resolve_test", "default", StreamType::Logs, &schema, at)
             .await
             .unwrap();
+
         let resolve = async |sql: &str| {
             let mut req = Request::default();
             req.query.sql = sql.to_string();
@@ -193,12 +196,14 @@ mod tests {
             req.query.end_time = 1_700_086_400_000_000;
             req.query.from = 50;
             req.query.size = 10;
+
             let mut input = SearchInput::new("t", "resolve_test", StreamType::Logs, req);
             resolve_sql(&mut input).await.unwrap();
             (input.req.query.from, input.req.query.size)
         };
 
         assert_eq!(resolve(r#"SELECT * FROM "default""#).await, (50, 10));
+
         let limited = r#"SELECT * FROM "default" LIMIT 100 OFFSET 50"#;
         assert_eq!(resolve(limited).await, (0, 100));
     }
