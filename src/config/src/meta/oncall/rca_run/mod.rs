@@ -478,7 +478,11 @@ fn advice_cause_ids(r: &mut VerdictReader<'_>) -> Vec<String> {
     let raw = VerdictReader::present(Some(r.verdict), "advice_cause_ids")
         .or_else(|| VerdictReader::present(r.top.as_object(), "advice_cause_ids"));
     let total = raw.and_then(Value::as_array).map_or(0, Vec::len);
-    let valid = ids.len() == total && ids.iter().all(|id| !id.trim().is_empty());
+    let mut seen = std::collections::HashSet::new();
+    let valid = ids.len() == total
+        && ids
+            .iter()
+            .all(|id| !id.trim().is_empty() && seen.insert(id));
     if !valid {
         r.defects
             .push("verdict.advice_cause_ids: malformed, advice not bound".to_string());
@@ -626,7 +630,9 @@ fn advice_bound(
                     .any(|h| h.id == id && h.status == HypothesisStatus::Contributing))
     };
     let ids = &v.advice_cause_ids;
-    !graded.is_empty()
+    graded
+        .iter()
+        .any(|h| h.status == HypothesisStatus::RootCause)
         && graded.iter().all(|h| ids.contains(&h.id))
         && ids.iter().all(|id| allowed(id))
 }
@@ -1659,7 +1665,12 @@ mod tests {
     /// A repaired id list keeps none of its ids, so the advice it carries pages.
     #[test]
     fn malformed_advice_cause_ids_bind_nothing() {
-        for ids in [json!(["h1", 7]), json!(["h1", " "]), json!("h1")] {
+        for ids in [
+            json!(["h1", "h1"]),
+            json!(["h1", 7]),
+            json!(["h1", " "]),
+            json!("h1"),
+        ] {
             let mut payload = full_payload();
             payload["verdict"]["advice_cause_ids"] = ids.clone();
             let submit = parse_submit(&payload).unwrap();
@@ -2762,6 +2773,25 @@ mod tests {
                     apply_verdict(&suppress_policy(), &state, AlertPriority::P3, 1),
                     VerdictOutcome::Suppress,
                     "{ids:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_contributor_alone_cannot_quiet_a_page() {
+            let calls = [checked_as(
+                with_metric(1, "h1", "contributing", "supporting"),
+                PASS,
+            )];
+            for action in [PageAction::Downgrade, PageAction::Suppress] {
+                let mut agent = submitted("pool exhausted", Confidence::Medium);
+                agent.page_recommendation.action = action;
+                agent.advice_cause_ids = vec!["h1".into()];
+                let r = checked_run(&calls, &submit(agent, vec![]), None);
+                assert_eq!(r.record.grade.unwrap().subject_id.as_deref(), Some("h1"));
+                assert_eq!(
+                    r.verdict.unwrap().page_recommendation.action,
+                    PageAction::Page
                 );
             }
         }

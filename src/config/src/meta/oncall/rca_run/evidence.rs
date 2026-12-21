@@ -142,6 +142,30 @@ impl ObservedTimes {
     }
 }
 
+/// A Prometheus time (RFC 3339 or epoch; a number's unit is read by magnitude, as PromQL does) in
+/// µs.
+pub(super) fn prometheus_time_us(v: Option<&Value>) -> Option<i64> {
+    match v? {
+        Value::Number(n) => n.as_f64().and_then(epoch_micros),
+        Value::String(s) => {
+            let s = s.trim();
+            match s.parse::<f64>() {
+                Ok(n) => epoch_micros(n),
+                Err(_) => chrono::DateTime::parse_from_rfc3339(s)
+                    .ok()
+                    .map(|t| t.timestamp_micros()),
+            }
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn sql_query(input: &Value) -> Option<&Value> {
+    input
+        .pointer("/request_body/query")
+        .or_else(|| input.get("query"))
+}
+
 /// Stream, time range and query of one call, from its unwrapped input.
 pub fn evidence_target(tool: &str, input: &Value) -> EvidenceTarget {
     let mut target = EvidenceTarget {
@@ -157,8 +181,18 @@ pub fn evidence_target(tool: &str, input: &Value) -> EvidenceTarget {
         command: None,
     };
     if is_sql_tool(tool) {
-        let query = input.pointer("/request_body/query");
-        target.sql = non_empty_str(query.and_then(|q| q.get("sql")));
+        let query = sql_query(input);
+        let encoded = input
+            .pointer("/request_body/encoding")
+            .or_else(|| input.get("encoding"))
+            .and_then(Value::as_str)
+            .is_some_and(|e| e.eq_ignore_ascii_case("base64"));
+        let sql = non_empty_str(query.and_then(|q| q.get("sql")));
+        target.sql = if encoded {
+            sql.and_then(|s| crate::utils::base64::decode_url(&s).ok())
+        } else {
+            sql
+        };
         target.streams = target
             .sql
             .as_deref()
@@ -400,24 +434,6 @@ fn as_i64(v: Option<&Value>) -> Option<i64> {
     match v? {
         Value::Number(n) => n.as_i64(),
         Value::String(s) => s.trim().parse().ok(),
-        _ => None,
-    }
-}
-
-/// A Prometheus time (RFC 3339 or epoch; a number's unit is read by magnitude, as PromQL does) in
-/// µs.
-fn prometheus_time_us(v: Option<&Value>) -> Option<i64> {
-    match v? {
-        Value::Number(n) => n.as_f64().and_then(epoch_micros),
-        Value::String(s) => {
-            let s = s.trim();
-            match s.parse::<f64>() {
-                Ok(n) => epoch_micros(n),
-                Err(_) => chrono::DateTime::parse_from_rfc3339(s)
-                    .ok()
-                    .map(|t| t.timestamp_micros()),
-            }
-        }
         _ => None,
     }
 }
@@ -977,6 +993,28 @@ mod tests {
         assert_eq!(
             serde_json::to_value(entries[0].target).unwrap(),
             json!("metrics")
+        );
+    }
+
+    #[test]
+    fn encoded_and_hoisted_sql_preserve_scope() {
+        let sql = "SELECT * FROM api WHERE service_name='checkout'";
+        let query =
+            json!({"sql":crate::utils::base64::encode_url(sql),"start_time":10,"end_time":20});
+        for input in [
+            json!({"query":query, "encoding":"BASE64"}),
+            json!({"request_body":{"query":query}, "encoding":"base64"}),
+            json!({"request_body":{"query":query, "encoding":"base64"}}),
+        ] {
+            let t = evidence_target(SQL, &input);
+            assert_eq!(t.sql.as_deref(), Some(sql));
+            assert_eq!(t.streams, ["api"]);
+            assert_eq!((t.start_us, t.end_us), (Some(10), Some(20)));
+        }
+        assert!(
+            evidence_target(SQL, &json!({"query":{"sql":"!"},"encoding":"base64"}))
+                .sql
+                .is_none()
         );
     }
 

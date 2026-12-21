@@ -17,7 +17,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use utoipa::ToSchema;
 
-use super::{EvidenceTarget, TimeWindow, evidence::sql_rows};
+use super::{
+    EvidenceTarget, TimeWindow,
+    evidence::{prometheus_time_us, sql_query, sql_rows},
+};
 use crate::meta::oncall::confidence::COMPARE_SERVICE_VERSIONS;
 
 pub const VARIANCE_CI_KIND: &str = "variance";
@@ -318,8 +321,8 @@ pub fn call_coverage(
         (Some(proxy), Some(server)) => overlap(proxy, server),
         (proxy, server) => proxy.or(server).or(asked),
     };
-    let page_offset = input
-        .pointer("/request_body/query/from")
+    let page_offset = sql_query(input)
+        .and_then(|q| q.get("from"))
         .or_else(|| input.get("from").filter(|_| tool == GET_LATEST_TRACES))
         .and_then(Value::as_i64);
     let comparison = (tool == COMPARE_SERVICE_VERSIONS)
@@ -330,6 +333,16 @@ pub fn call_coverage(
             .filter(|_| tool == COMPARE_SERVICE_VERSIONS)
             .and_then(sections_insufficient)
     });
+    let downsample = meta
+        .as_ref()
+        .and_then(|m| downsample_of(m.get("downsample")?));
+    let evaluations = window_of(flag("evaluation_window")).or_else(|| {
+        Some(TimeWindow {
+            start: target.start_us?,
+            end: target.end_us?,
+        })
+    });
+    let data_shown = data_shown(target, body, evaluations, downsample.as_ref());
     CallCoverage {
         requested_window: requested_window.or(Some(RequestedWindow {
             start_us: target.start_us,
@@ -348,13 +361,11 @@ pub fn call_coverage(
         page_offset,
         comparison,
         proxy_metadata: meta.is_some() || bounds.is_some(),
-        downsample: meta
-            .as_ref()
-            .and_then(|m| downsample_of(m.get("downsample")?)),
+        downsample,
         series_omitted,
         rows_cut,
         spilled: meta.as_ref().is_some_and(|m| m.contains_key("spill")),
-        data_shown: data_shown(target, body),
+        data_shown,
     }
 }
 
@@ -381,7 +392,12 @@ fn meta_of(body: &Value) -> Option<Map<String, Value>> {
 
 /// Samples hold data when one is a nonzero number. Rows of an aggregate query do when a numeric
 /// cell is nonzero (a zero count or a null max is no data); any row of a raw read does.
-fn data_shown(target: &EvidenceTarget, body: &Value) -> Option<bool> {
+fn data_shown(
+    target: &EvidenceTarget,
+    body: &Value,
+    evaluations: Option<TimeWindow>,
+    downsample: Option<&Downsample>,
+) -> Option<bool> {
     let text = body
         .as_str()
         .or_else(|| body.get("output").and_then(Value::as_str));
@@ -392,7 +408,7 @@ fn data_shown(target: &EvidenceTarget, body: &Value) -> Option<bool> {
         .or_else(|| body.get("result"))
         .and_then(Value::as_array)
     {
-        return Some(samples_hold_data(result));
+        return samples_hold_data(result, evaluations, downsample);
     }
     if body.get("hits").is_none() && body.get("format").is_none() {
         return None;
@@ -412,8 +428,8 @@ fn limit_cut(target: &EvidenceTarget, input: &Value, body: &Value) -> bool {
     let Some(sql) = target.sql.as_deref() else {
         return false;
     };
-    let size = input
-        .pointer("/request_body/query/size")
+    let size = sql_query(input)
+        .and_then(|q| q.get("size"))
         .and_then(Value::as_i64)
         .filter(|size| *size > 0);
     let cap = match sql_limit(sql) {
@@ -513,19 +529,49 @@ fn overlap(a: TimeWindow, b: TimeWindow) -> Option<TimeWindow> {
     (start <= end).then_some(TimeWindow { start, end })
 }
 
-fn samples_hold_data(result: &[Value]) -> bool {
+fn samples_hold_data(
+    result: &[Value],
+    evaluations: Option<TimeWindow>,
+    downsample: Option<&Downsample>,
+) -> Option<bool> {
+    // A nonzero sample outside the requested grid proves neither presence nor an empty graph.
+    let mut outside = false;
+    let mut sample = |pair: &[Value]| {
+        if !pair.get(1).is_some_and(|v| nonzero(v, true)) {
+            return false;
+        }
+        let inside = evaluations.is_none_or(|window| {
+            prometheus_time_us(pair.first()).is_some_and(|end| {
+                window.contains(end)
+                    && downsample.is_none_or(|d| {
+                        d.bucket_us
+                            .is_some_and(|width| end.saturating_sub(width) >= window.start)
+                    })
+            })
+        });
+        outside |= !inside;
+        inside
+    };
     // A scalar or string result is one `[time, value]` pair.
-    if result.first().is_some_and(Value::is_number) {
-        return result.get(1).is_some_and(|v| nonzero(v, true));
-    }
-    result.iter().any(|series| {
-        let sample = |pair: &Value| pair.get(1).is_some_and(|v| nonzero(v, true));
-        series.get("value").is_some_and(sample)
-            || series
-                .get("values")
-                .and_then(Value::as_array)
-                .is_some_and(|pairs| pairs.iter().any(sample))
-    })
+    let found = if result.first().is_some_and(Value::is_number) {
+        sample(result)
+    } else {
+        result.iter().any(|series| {
+            series
+                .get("value")
+                .into_iter()
+                .chain(
+                    series
+                        .get("values")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten(),
+                )
+                .filter_map(Value::as_array)
+                .any(|pair| sample(pair))
+        })
+    };
+    (found || !outside).then_some(found)
 }
 
 /// A finite nonzero number; a PromQL sample carries it as text.
@@ -1118,6 +1164,14 @@ mod tests {
         };
         assert_eq!(prom(json!([[10, "0"], [20, "NaN"]])), Some(false));
         assert_eq!(prom(json!([[10, "0"], [20, "1"]])), Some(true));
+        assert_eq!(prom(json!([[10, "0"], [21, "1"]])), None);
+        let body = json!({"data":{"result":[{"values":[[12,"1"],[20,"0"]]}]},
+            "_o2_meta":{"evaluation_window":{"start_us":11000000,"end_us":20000000},
+                        "downsample":{"function":"max","effective_step":"2s"}}});
+        assert_eq!(
+            coverage("PrometheusRangeQuery", &prom_input, body).data_shown,
+            None
+        );
         let empty = json!({"status": "success", "data": {"resultType": "vector", "result": []}});
         assert_eq!(
             coverage("PrometheusQuery", &prom_input, empty).data_shown,

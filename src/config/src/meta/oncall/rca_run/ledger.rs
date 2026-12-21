@@ -446,11 +446,25 @@ impl Builder {
     }
 
     /// Records a citation of `item` at `seq`; returns the item's first seq and observation.
-    fn cite(&mut self, item: CitedItem, seq: i64, observation: String) -> (i64, String) {
+    fn cite(
+        &mut self,
+        item: CitedItem,
+        seq: i64,
+        observation: String,
+        replace: bool,
+    ) -> (i64, String) {
         match self.first_cited.iter_mut().find(|(k, ..)| *k == item) {
             Some((_, first, first_observation)) => {
                 *first = (*first).min(seq);
-                (*first, first_observation.clone())
+                // A correction affects only this hypothesis, leaving shared citations intact.
+                (
+                    *first,
+                    if replace {
+                        observation
+                    } else {
+                        first_observation.clone()
+                    },
+                )
             }
             None => {
                 self.first_cited.push((item, seq, observation.clone()));
@@ -589,7 +603,7 @@ impl Builder {
             let observation = cut_chars(e.observation, MAX_TEXT_CHARS, F_OBSERVATION, cuts);
             // The first definition of an id with this tool and cited call sets its observation.
             let cited = CitedItem::of(&e.id, &e.tool, e.call_ref.as_deref(), &query);
-            let (first_cited_seq, observation) = self.cite(cited, seq, observation);
+            let (first_cited_seq, observation) = self.cite(cited, seq, observation, at.is_some());
             let item = EvidenceItem {
                 first_cited_seq,
                 id: e.id,
@@ -1008,6 +1022,8 @@ mod tests {
         let l = ledger(&[first_record(), delta(), replace]);
         let h1 = hypothesis(&l, "h1");
         assert_eq!(h1.evidence.len(), 2);
+        assert_eq!(h1.evidence[0].observation, "e1 again");
+        assert_eq!(h1.evidence[0].first_cited_seq, 1);
         assert_eq!(
             (h1.evidence[0].id.as_str(), h1.evidence[0].polarity),
             ("e1", Polarity::Contradicts)

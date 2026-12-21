@@ -15,6 +15,11 @@
 
 use std::ops::ControlFlow;
 
+use promql_parser::{
+    label::MatchOp,
+    parser::{self, Expr as PromExpr},
+    util::{ExprVisitor, walk_expr},
+};
 use sqlparser::{
     ast::{BinaryOperator, Expr, Value as SqlValue, visit_expressions},
     dialect::PostgreSqlDialect,
@@ -53,6 +58,38 @@ enum ServiceSelector {
     Covered,
     Unrelated,
     Unproven,
+}
+
+struct Selectors<'a> {
+    metric: Option<&'a str>,
+    service: Option<&'a str>,
+    matched: bool,
+    unrelated: bool,
+}
+
+impl ExprVisitor for Selectors<'_> {
+    type Error = std::convert::Infallible;
+
+    fn pre_visit(&mut self, expr: &PromExpr) -> Result<bool, Self::Error> {
+        let selector = match expr {
+            PromExpr::VectorSelector(v) => v,
+            PromExpr::MatrixSelector(m) => &m.vs,
+            _ => return Ok(true),
+        };
+        let pins = |labels: &[&str], value: &str| {
+            selector.matchers.matchers.iter().any(|m| {
+                m.op == MatchOp::Equal && labels.contains(&m.name.as_str()) && m.value == value
+            })
+        };
+        let selected = selector.matchers.or_matchers.is_empty()
+            && self.metric.is_none_or(|name| {
+                selector.name.as_deref() == Some(name) || pins(&["__name__"], name)
+            })
+            && self.service.is_none_or(|name| pins(&SERVICE_LABELS, name));
+        self.matched |= selected;
+        self.unrelated |= !selected;
+        Ok(true)
+    }
 }
 
 pub(crate) fn cited_change(reference: &str, record: &ToolCallRecord) -> bool {
@@ -265,14 +302,12 @@ fn scope_selects(
         return false;
     }
     if let Some(promql) = record.target.promql.as_deref() {
-        return scope
-            .stream
-            .as_deref()
-            .is_none_or(|metric| promql_names(promql, metric))
-            && scope
-                .service
-                .as_deref()
-                .is_none_or(|service| promql_pins(promql, service));
+        return promql_selects(
+            promql,
+            scope.stream.as_deref(),
+            scope.service.as_deref(),
+            exact,
+        );
     }
     let stream = scope
         .stream
@@ -395,38 +430,25 @@ fn is_promql_ident(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_' || c == ':'
 }
 
-fn promql_names(promql: &str, metric: &str) -> bool {
-    promql
-        .split(|c: char| !is_promql_ident(c))
-        .any(|t| t == metric)
-}
-
-/// A service label matcher is `service="x"`; `!=`, `=~`, other labels and fillers do not pin it.
-fn promql_pins(promql: &str, service: &str) -> bool {
+fn promql_selects(promql: &str, metric: Option<&str>, service: Option<&str>, exact: bool) -> bool {
     if promql
         .split(|c: char| !is_promql_ident(c))
         .any(|token| PROMQL_FILLERS.contains(&token))
     {
         return false;
     }
-    ['"', '\''].iter().any(|q| {
-        let quoted = format!("{q}{service}{q}");
-        promql.match_indices(&quoted).any(|(at, _)| {
-            let before = promql[..at].trim_end();
-            before
-                .strip_suffix('=')
-                .is_some_and(|label| SERVICE_LABELS.contains(&last_ident(label.trim_end())))
-        })
-    })
-}
-
-fn last_ident(text: &str) -> &str {
-    let start = text
-        .char_indices()
-        .rev()
-        .find(|(_, c)| !is_promql_ident(*c))
-        .map_or(0, |(at, c)| at + c.len_utf8());
-    &text[start..]
+    let Ok(expr) = parser::parse(promql) else {
+        return false;
+    };
+    let mut selectors = Selectors {
+        metric,
+        service,
+        matched: false,
+        unrelated: false,
+    };
+    walk_expr(&mut selectors, &expr).is_ok()
+        && selectors.matched
+        && (!exact || !selectors.unrelated)
 }
 
 fn service_selected(record: &ToolCallRecord, service: &str, exact: bool) -> bool {
@@ -1020,6 +1042,35 @@ mod tests {
     }
 
     #[test]
+    fn metric_and_service_must_share_a_selector() {
+        let query = r#"sum(errors_total{service="db"}) + sum(requests_total{service="api"})"#;
+        assert!(!promql_selects(
+            query,
+            Some("errors_total"),
+            Some("api"),
+            false
+        ));
+        assert!(promql_selects(
+            query,
+            Some("errors_total"),
+            Some("db"),
+            false
+        ));
+        assert!(!promql_selects(
+            query,
+            Some("errors_total"),
+            Some("db"),
+            true
+        ));
+        assert!(promql_selects(
+            r#"rate(errors_total{service="api"}[5m])"#,
+            Some("errors_total"),
+            Some("api"),
+            true
+        ));
+    }
+
+    #[test]
     fn promql_pins_the_service_label_and_never_a_filler() {
         for (query, pinned) in [
             ("up{service=\"checkout\"}", true),
@@ -1038,7 +1089,11 @@ mod tests {
                 false,
             ),
         ] {
-            assert_eq!(promql_pins(query, "checkout"), pinned, "{query}");
+            assert_eq!(
+                promql_selects(query, None, Some("checkout"), false),
+                pinned,
+                "{query}"
+            );
         }
     }
 }

@@ -391,11 +391,11 @@ fn tool_record(call: &ToolPart<'_>, classes: &ToolClassMap) -> Option<ToolCallRe
         "error" => false,
         _ => return None,
     };
-    let inner_calls = inner_calls(call);
+    let inner_calls = inner_calls(call, classes);
     let mut inner_tools: Vec<String> = Vec::new();
     for (name, _) in &inner_calls {
         if !inner_tools.iter().any(|t| t == name) {
-            inner_tools.push((*name).to_string());
+            inner_tools.push(name.clone());
         }
     }
     // A Code Mode call that ran one tool is classed as that tool. When it ran it exactly once and
@@ -507,7 +507,10 @@ fn tool_record(call: &ToolPart<'_>, classes: &ToolClassMap) -> Option<ToolCallRe
 /// opencode's own `opencode.*` tools and the tools a direct part hides (`HIDDEN_TOOLS`, such as
 /// `tool_search`) are left out. Empty for every other call, including a
 /// direct MCP tool whose name only ends in `execute` (such as `o2_execute`).
-fn inner_calls<'a>(call: &ToolPart<'a>) -> Vec<(&'a str, Option<&'a Map<String, Value>>)> {
+fn inner_calls<'a>(
+    call: &ToolPart<'a>,
+    classes: &ToolClassMap,
+) -> Vec<(String, Option<&'a Map<String, Value>>)> {
     if call.raw_tool() != Some(EXECUTE_TOOL) {
         return Vec::new();
     }
@@ -518,7 +521,11 @@ fn inner_calls<'a>(call: &ToolPart<'a>) -> Vec<(&'a str, Option<&'a Map<String, 
         .map(Vec::as_slice)
         .unwrap_or_default()
         .iter()
-        .filter(|inner| inner.get("status").and_then(Value::as_str) == Some("completed"))
+        .filter(|inner| {
+            inner.get("status").and_then(Value::as_str) == Some("completed")
+                && inner.get("isError").and_then(Value::as_bool) != Some(true)
+                && !inner.get("error").is_some_and(|v| !v.is_null())
+        })
         .filter_map(|inner| {
             let mut name = strip_mcp_prefix(inner.get("tool")?.as_str()?);
             let mut input = obj(inner.get("input"));
@@ -527,9 +534,24 @@ fn inner_calls<'a>(call: &ToolPart<'a>) -> Vec<(&'a str, Option<&'a Map<String, 
                 input = input.and_then(|i| obj(i.get("args")));
             }
             (!name.is_empty() && !name.starts_with("opencode.") && !HIDDEN_TOOLS.contains(&name))
-                .then_some((name, input))
+                .then(|| (normalize_inner_tool(name, classes), input))
         })
         .collect()
+}
+
+/// Normalizes a Code Mode vendor tool name (`<server>-rca<8hex>.<tool>` -> `<server>_<tool>`).
+fn normalize_inner_tool(name: &str, classes: &ToolClassMap) -> String {
+    if let Some((server, tool)) = name.split_once('.').or_else(|| name.split_once('_')) {
+        let logical = server
+            .rsplit_once("-rca")
+            .filter(|(_, id)| id.len() == 8 && id.bytes().all(|c| c.is_ascii_hexdigit()))
+            .map_or(server, |(logical, _)| logical);
+        let full = format!("{logical}_{tool}");
+        if classes.names().split(&full).is_some() {
+            return full;
+        }
+    }
+    name.to_string()
 }
 
 /// An inner call's arguments without the `_o2_*` arguments the server adds, such as
@@ -1615,6 +1637,51 @@ pub(crate) mod tests {
 
         let text = &run.tool_log[0];
         assert_eq!(text.signal, SignalClass::Change, "{:?}", text.change_rows);
+    }
+
+    #[test]
+    fn only_a_single_completed_vendor_read_can_use_the_script_ref() {
+        let mut s = Session::new();
+        s.message("msg_a1", "assistant", json!({"created": T}));
+        let diff = json!({"tool":"code-rca0123abcd.git_diff","status":"completed"});
+        for (i, calls) in [
+            json!([diff]),
+            json!([diff, diff]),
+            json!([{"tool":"code.git_diff","status":"error"}]),
+            json!([{"tool":"unknown.git_diff","status":"completed"}]),
+            json!([]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            s.tool(
+                "msg_a1",
+                &format!("prt_{i}"),
+                "execute",
+                "completed",
+                json!({"code":"return await tools.code.git_diff({})"}),
+                json!({"output":"diff", "metadata":{"toolCalls":calls}}),
+                10,
+                20,
+            );
+        }
+        let classes = ToolClassMap::default().with_toolsets(["code".to_string()]);
+        let run = decode_run_with(&s.events, &classes);
+        let read = &run.tool_log[0];
+        assert_eq!(read.call_id, "call_prt_0");
+        assert_eq!(read.tool, "execute");
+        assert_eq!(read.class_tool(), "code_git_diff");
+        assert_eq!(read.inner_tools, ["code_git_diff"]);
+        assert_eq!(read.signal, SignalClass::Change);
+        assert_eq!(run.tool_log.len(), 5);
+        assert!(run.tool_log.iter().all(|r| r.tool == "execute"));
+        assert_eq!(run.tool_log[1].inner_tools, ["code_git_diff"]);
+        assert_eq!(run.tool_log[1].signal, SignalClass::Change);
+        assert!(run.tool_log[2].inner_tools.is_empty());
+        assert_eq!(run.tool_log[2].signal, SignalClass::Unclassified);
+        assert_eq!(run.tool_log[3].signal, SignalClass::Unclassified);
+        assert!(run.tool_log[4].inner_tools.is_empty());
+        assert_eq!(run.tool_log[4].signal, SignalClass::Unclassified);
     }
 
     /// An org AI Toolset call keeps opencode's `<server>_<tool>` name in the tool log.

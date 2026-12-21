@@ -310,7 +310,7 @@ impl Judge<'_> {
             .coverage
             .as_ref()
             .and_then(|c| c.data_shown)
-            .unwrap_or(record.observed.is_some());
+            .unwrap_or(record.target.promql.is_none() && record.observed.is_some());
         is_runtime_read(record)
             && data
             && item
