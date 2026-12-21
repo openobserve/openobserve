@@ -35,6 +35,7 @@ import {
   escapeLabel,
   familyOf,
   groupsPodsByNode,
+  isEventsStream,
   mapQueries,
   queryText,
   type ClusterMatchers,
@@ -57,7 +58,9 @@ import {
   clusterFallbackSql,
   detailEventsSql,
   eventCountsSql,
+  eventClustersSql,
   eventsSql,
+  parseEventClusters,
   parseEvents,
   parseEventCounts,
   parseWarnings,
@@ -74,8 +77,9 @@ import {
   parseObjects,
   type ObjectRecord,
 } from "./kubernetesObjects";
-import { setStreamColumns } from "./kubernetesFlatten";
+import { registerStreamColumns, setStreamColumns } from "./kubernetesFlatten";
 import { encodeDetails, type DetailsRef, type K8sUrlState } from "./kubernetesUrlState";
+import { mapWithConcurrency } from "@/utils/rum/batching";
 
 export type Detection = "unknown" | "error" | "undetected" | "detected";
 
@@ -112,6 +116,9 @@ interface Settled {
 
 const HOUR_US = 3_600_000_000;
 const DAY_US = 24 * HOUR_US;
+const LOOKUP_MAX_US = 7 * DAY_US;
+// Caps the per-candidate schema reads and cluster lookups a refresh runs at once.
+const CANDIDATE_CONCURRENCY = 5;
 const W_SIZE = 20001;
 const EVENTS_LIMIT = 1000;
 const RECENT_EVENTS_LIMIT = 10;
@@ -119,6 +126,10 @@ const RECENT_EVENTS_LIMIT = 10;
 const LIST_VIEW_KIND = Object.fromEntries(
   (Object.keys(KIND_INFO) as DetailKind[]).map((kind) => [KIND_INFO[kind].view, kind]),
 ) as Partial<Record<View, DetailKind>>;
+
+const lookupName = (stream: string) => `CS:${stream}`;
+
+const schemaName = (stream: string) => `SCHEMA:${stream}`;
 
 const statusOf = (reason: any): number | null => reason?.response?.status ?? reason?.status ?? null;
 
@@ -131,7 +142,15 @@ export function useKubernetesInventory(
 
   const metricStreams = ref<Set<string> | null>(null);
   const logStreams = ref<Set<string> | null>(null);
-  const eventsScoped = ref(false);
+  // Readable events streams whose schema loaded, and those of them that carry k8s_cluster.
+  const eventCandidates = shallowRef<string[]>([]);
+  const scopedStreams = shallowRef<ReadonlySet<string>>(new Set());
+  // Cluster -> the candidate stream with its newest rows; only filled when several candidates exist.
+  const clusterStreams = shallowRef<ReadonlyMap<string, string>>(new Map());
+  // Failed cluster lookups by query name: those streams may hold clusters the map does not list.
+  const lookupFailed = shallowRef<ReadonlyMap<string, number | null>>(new Map());
+  // Candidates whose schema fetch failed while others loaded: their events are not searched.
+  const schemaFailed = shallowRef<ReadonlyMap<string, number | null>>(new Map());
   const streamsError = ref(false);
   const clusterResults = shallowRef<QueryResults>(new Map());
   const fallbackClusters = ref<string[]>([]);
@@ -155,6 +174,7 @@ export function useKubernetesInventory(
     details: DetailsRef | null;
     viewKey: string;
     scope: string;
+    stream: string | null;
   } | null>(null);
   // What each load's object query depends on: a refresh, a new time or another scope changes it.
   const pendingObjects = ref<string | null>(null);
@@ -169,13 +189,12 @@ export function useKubernetesInventory(
   let streamsGeneration = 0;
 
   const has = (stream: string) => metricStreams.value?.has(stream) ?? false;
-  const hasEvents = computed(() => logStreams.value?.has(EVENTS_STREAM) ?? false);
   const metricsDetected = computed(() => DETECTION_STREAMS.some((s) => has(s)));
 
   const detection = computed<Detection>(() => {
     if (streamsError.value) return "error";
     if (!metricStreams.value || !logStreams.value) return "unknown";
-    return metricsDetected.value || hasEvents.value ? "detected" : "undetected";
+    return metricsDetected.value || eventCandidates.value.length > 0 ? "detected" : "undetected";
   });
 
   const metricClusters = computed(() => {
@@ -195,6 +214,23 @@ export function useKubernetesInventory(
 
   const effectiveCluster = computed(() => state().cluster ?? clusters.value[0] ?? null);
 
+  const streamFor = (cluster: string | null): string | null => {
+    const candidates = eventCandidates.value;
+    if (candidates.length <= 1) return candidates[0] ?? null;
+    const mapped = cluster ? clusterStreams.value.get(cluster) : undefined;
+    // A lookup that began before the candidates changed may map to a stream that is gone.
+    if (mapped && candidates.includes(mapped)) return mapped;
+    const scoped = candidates.filter((c) => scopedStreams.value.has(c));
+    const unknown = scoped.filter((c) => lookupFailed.value.has(lookupName(c))).sort();
+    if (unknown.length) return unknown[0];
+    if (candidates.includes(EVENTS_STREAM)) return EVENTS_STREAM;
+    return scoped[0] ?? candidates[0];
+  };
+  const eventsStream = computed(() => streamFor(effectiveCluster.value));
+  const hasEvents = computed(() => eventsStream.value !== null);
+  const eventsScoped = computed(
+    () => !!eventsStream.value && scopedStreams.value.has(eventsStream.value),
+  );
   // Without a cluster label an event's object may live in another cluster, unless only one exists.
   const eventLinksEnabled = computed(() => eventsScoped.value || metricClusters.value.length === 1);
 
@@ -232,29 +268,75 @@ export function useKubernetesInventory(
         getStreams("logs", false, false, force),
       ]);
       const logNames = new Set(((logs?.list ?? []) as Array<{ name: string }>).map((s) => s.name));
-      let scoped = false;
-      let columns: string[] | null = null;
-      if (logNames.has(EVENTS_STREAM)) {
-        // A failed lookup must not read as "no k8s_cluster field", which would run events unscoped.
-        const schema: any = await getStream(EVENTS_STREAM, "logs", true);
-        columns = ((schema?.schema ?? []) as Array<{ name: string }>).map((f) => f.name);
-        scoped = columns.includes("k8s_cluster");
-      }
+      const { schemas, dropped } = await readEventSchemas(
+        [...logNames].filter(isEventsStream).sort(),
+      );
       if (gen !== streamsGeneration) return;
-      setStreamColumns(columns);
+      applyEventSchemas(schemas, dropped);
       metricStreams.value = new Set(
         ((metrics?.list ?? []) as Array<{ name: string }>).map((s) => s.name),
       );
       logStreams.value = logNames;
-      eventsScoped.value = scoped;
       streamsError.value = false;
     } catch {
       if (gen !== streamsGeneration) return;
-      setStreamColumns(null);
+      applyEventSchemas(new Map());
       metricStreams.value = null;
       logStreams.value = null;
       streamsError.value = true;
     }
+  };
+
+  // A failed lookup must not read as "no k8s_cluster field", which would run events unscoped.
+  // So a candidate that fails is dropped, and only when none is left does the page report the error.
+  const readEventSchemas = async (names: string[]) => {
+    const outcomes = await mapWithConcurrency(names, CANDIDATE_CONCURRENCY, async (name) => {
+      const [outcome] = await Promise.allSettled([
+        (async () => {
+          const schema: any = await getStream(name, "logs", true);
+          return [
+            name,
+            ((schema?.schema ?? []) as Array<{ name: string }>).map((f) => f.name),
+          ] as const;
+        })(),
+      ]);
+      return outcome;
+    });
+    const failedOutcome = outcomes.find((o): o is PromiseRejectedResult => o.status === "rejected");
+    if (failedOutcome && (names.length === 1 || outcomes.every((o) => o.status === "rejected"))) {
+      throw failedOutcome.reason;
+    }
+    const dropped = new Map<string, number | null>();
+    outcomes.forEach((o, i) => {
+      if (o.status === "rejected") dropped.set(schemaName(names[i]), statusOf(o.reason));
+    });
+    const schemas = new Map(outcomes.flatMap((o) => (o.status === "fulfilled" ? [o.value] : [])));
+    return { schemas, dropped };
+  };
+
+  const applyEventSchemas = (
+    schemas: Map<string, string[]>,
+    dropped: Map<string, number | null> = new Map(),
+  ) => {
+    setStreamColumns(null);
+    for (const [name, columns] of schemas) registerStreamColumns(name, columns);
+    const names = [...schemas.keys()];
+    const scoped = new Set(
+      [...schemas].filter(([, columns]) => columns.includes("k8s_cluster")).map(([name]) => name),
+    );
+    // Only bridges loadStreams to the next load, which re-resolves the map and may pick another stream.
+    const unchanged =
+      names.length === eventCandidates.value.length &&
+      names.every((n, i) => n === eventCandidates.value[i]) &&
+      scoped.size === scopedStreams.value.size &&
+      [...scoped].every((n) => scopedStreams.value.has(n));
+    eventCandidates.value = names;
+    scopedStreams.value = scoped;
+    if (!unchanged) {
+      clusterStreams.value = new Map();
+      lookupFailed.value = new Map();
+    }
+    schemaFailed.value = dropped;
   };
 
   // An org switch must never query or render with the previous org's streams or rows.
@@ -263,10 +345,9 @@ export function useKubernetesInventory(
     countsGeneration++;
     detailsTarget = undefined;
     streamsGeneration++;
-    setStreamColumns(null);
+    applyEventSchemas(new Map());
     metricStreams.value = null;
     logStreams.value = null;
-    eventsScoped.value = false;
     streamsError.value = false;
     clusterResults.value = new Map();
     fallbackClusters.value = [];
@@ -337,17 +418,43 @@ export function useKubernetesInventory(
     return { ksm: pick(["CL1N", "CL1P", "CL1D"]), kubelet: pick(["CL2N", "CL2P"]) };
   };
 
+  const resolveClusterStreams = async (org: string, t: K8sTime, gen: number) => {
+    const names = eventCandidates.value.filter((c) => scopedStreams.value.has(c));
+    // At least the last day, widening with the range but never past a week.
+    const start = Math.max(Math.min(t.start, t.end - DAY_US), t.end - LOOKUP_MAX_US);
+    const reads = await mapWithConcurrency(names, CANDIDATE_CONCURRENCY, (name) =>
+      settle(org, t, [], null, [
+        { name: lookupName(name), sql: eventClustersSql(name), start, end: t.end },
+      ]),
+    );
+    const read = {
+      sql: new Map(reads.flatMap((r) => [...r.sql])),
+      failed: new Map(reads.flatMap((r) => [...r.failed])),
+    };
+    if (gen !== generation) return;
+    const newest = new Map<string, { stream: string; at: number }>();
+    for (const name of names) {
+      for (const [cluster, at] of parseEventClusters(read.sql.get(lookupName(name)))) {
+        const best = newest.get(cluster);
+        if (!best || at > best.at) newest.set(cluster, { stream: name, at });
+      }
+    }
+    lookupFailed.value = read.failed;
+    clusterStreams.value = new Map([...newest].map(([cluster, { stream }]) => [cluster, stream]));
+  };
+
   const sqlRequests = (s: K8sUrlState, t: K8sTime, cluster: string | null): SqlRequest[] => {
-    if (!hasEvents.value) return [];
+    const stream = streamFor(cluster);
+    if (!stream) return [];
     const out: SqlRequest[] = [];
     const window = { start: t.start, end: t.end };
     const hour = { start: t.end - HOUR_US, end: t.end };
     const day = { start: t.end - DAY_US, end: t.end };
-    if (!eventsScoped.value) {
+    if (!scopedStreams.value.has(stream)) {
       if (s.view === "events") {
         out.push({
           name: "E",
-          sql: eventsSql({ cluster: null, namespaces: s.namespaces }, EVENTS_LIMIT),
+          sql: eventsSql({ cluster: null, namespaces: s.namespaces }, EVENTS_LIMIT, stream),
           ...window,
         });
       }
@@ -355,19 +462,20 @@ export function useKubernetesInventory(
     }
     if (!cluster) return out;
     const scope = { cluster, namespaces: s.namespaces };
-    out.push({ name: "EC", sql: eventCountsSql(cluster), ...window });
+    out.push({ name: "EC", sql: eventCountsSql(cluster, stream), ...window });
     const warn = (kind: DetailKind | null) => {
       const info = kind ? KIND_INFO[kind] : null;
       out.push({
         name: `W:${info?.kind ?? "*"}`,
-        sql: warningSql(scope, info?.kind ?? null, !!info?.namespaced),
+        sql: warningSql(scope, info?.kind ?? null, !!info?.namespaced, stream),
         ...hour,
         size: W_SIZE,
       });
     };
     const objects = (kind: DetailKind) => {
       if (LIST_OBJECT_KINDS.includes(kind)) {
-        out.push({ name: `O:${kind}`, sql: objectListSql(kind, cluster, s.namespaces), ...day });
+        const sql = objectListSql(kind, cluster, s.namespaces, undefined, stream);
+        out.push({ name: `O:${kind}`, sql, ...day });
       }
     };
     const viewKind = LIST_VIEW_KIND[s.view];
@@ -376,14 +484,14 @@ export function useKubernetesInventory(
         warn(null);
         // The Needs attention rows read how long a pod or node has been in its state from the object.
         for (const kind of ["pod", "node"] as const) {
-          const sql = objectListSql(kind, cluster, [], OVERVIEW_COLUMNS[kind]);
+          const sql = objectListSql(kind, cluster, [], OVERVIEW_COLUMNS[kind], stream);
           out.push({ name: `O:${kind}`, sql, ...day });
         }
       }
       if (s.view === "map") {
         const kind = s.entity === "nodes" ? "node" : "pod";
         warn(kind);
-        const sql = objectListSql(kind, cluster, s.namespaces, MAP_COLUMNS[kind]);
+        const sql = objectListSql(kind, cluster, s.namespaces, MAP_COLUMNS[kind], stream);
         out.push({ name: `O:${kind}`, sql, ...day });
       }
       if (viewKind) {
@@ -392,10 +500,10 @@ export function useKubernetesInventory(
       }
     }
     if (s.view === "events") {
-      out.push({ name: "E", sql: eventsSql(scope, EVENTS_LIMIT), ...window });
+      out.push({ name: "E", sql: eventsSql(scope, EVENTS_LIMIT, stream), ...window });
     }
     if (s.view === "workloads") {
-      out.push({ name: "E", sql: eventsSql(scope, RECENT_EVENTS_LIMIT), ...window });
+      out.push({ name: "E", sql: eventsSql(scope, RECENT_EVENTS_LIMIT, stream), ...window });
     }
     if (s.details) {
       const kind = s.details.kind;
@@ -413,13 +521,14 @@ export function useKubernetesInventory(
     phase: "object" | "events",
   ): SqlRequest[] => {
     const d = s.details;
-    if (!d || !hasEvents.value || !eventsScoped.value || !cluster) return [];
+    const stream = streamFor(cluster);
+    if (!d || !stream || !scopedStreams.value.has(stream) || !cluster) return [];
     if (phase === "object") {
       if (d.kind === "pod" && !row?.uid) return [];
       return [
         {
           name: "O1obj",
-          sql: objectDetailSql(d.kind, cluster, { ...d, uid: row?.uid ?? null }),
+          sql: objectDetailSql(d.kind, cluster, { ...d, uid: row?.uid ?? null }, stream),
           start: t.end - DAY_US,
           end: t.end,
         },
@@ -428,7 +537,7 @@ export function useKubernetesInventory(
     return [
       {
         name: "DE",
-        sql: detailEventsSql(cluster, { ...d, uid: row?.uid ?? null }),
+        sql: detailEventsSql(cluster, { ...d, uid: row?.uid ?? null }, stream),
         start: t.start,
         end: t.end,
       },
@@ -557,21 +666,46 @@ export function useKubernetesInventory(
       refreshNonce.value,
     ]);
     pendingObjects.value = objectsKey;
-    // SQL needs only the cluster name, so a cluster already in the URL lets it overlap the cluster queries.
-    const planned = s.cluster ? sqlRequests(s, t, s.cluster) : null;
-    const early = planned ? settle(org, t, [], null, planned.filter(notCounts)) : null;
-    // Kept out of the page batch so a drawer read cannot mask every list query failing.
-    const earlyObject =
-      s.cluster && s.details && s.details.kind !== "pod"
-        ? settle(org, t, [], null, detailRequests(s, t, s.cluster, null, "object"))
-        : null;
-    const cl = await settle(
+    // The cluster queries do not depend on the lookup, so they run while it resolves.
+    const lookup =
+      eventCandidates.value.length > 1 ? resolveClusterStreams(org, t, gen) : Promise.resolve();
+    const clPending = settle(
       org,
       t,
       CLUSTER_QUERIES.filter((id) => has(QUERY_STREAM[id])),
       null,
       [],
     );
+    // SQL needs only the cluster name, so a cluster already in the URL lets it overlap the cluster queries.
+    const planEarly = (cluster: string) => {
+      const stream = streamFor(cluster);
+      const requests = sqlRequests(s, t, cluster);
+      return {
+        stream,
+        requests,
+        batch: settle(org, t, [], null, requests.filter(notCounts)),
+        // Kept out of the page batch so a drawer read cannot mask every list query failing.
+        object:
+          s.details && s.details.kind !== "pod"
+            ? settle(org, t, [], null, detailRequests(s, t, cluster, null, "object"))
+            : null,
+      };
+    };
+    // A mapped cluster is planned before the lookup lands; one it moves to another stream is re-planned below.
+    const mapped = s.cluster ? clusterStreams.value.get(s.cluster) : undefined;
+    let plan =
+      s.cluster &&
+      (eventCandidates.value.length <= 1 || (mapped && eventCandidates.value.includes(mapped)))
+        ? planEarly(s.cluster)
+        : null;
+    await lookup;
+    if (gen !== generation) return;
+    if (s.cluster && plan?.stream !== streamFor(s.cluster)) plan = planEarly(s.cluster);
+    const plannedStream = plan?.stream ?? null;
+    const planned = plan?.requests ?? null;
+    const early = plan?.batch ?? null;
+    const earlyObject = plan?.object ?? null;
+    const cl = await clPending;
     if (gen !== generation) return;
     // Without the cluster list nothing can be scoped, so no rows are shown rather than every cluster's.
     if (cl.failed.size > 0 && cl.results.size === 0) {
@@ -580,9 +714,12 @@ export function useKubernetesInventory(
     }
     clusterResults.value = cl.results;
     const listed = metricClusters.value;
-    if (!listed.length && hasEvents.value && eventsScoped.value) {
+    const [only] = eventCandidates.value;
+    if (!listed.length && eventCandidates.value.length > 1) {
+      fallbackClusters.value = [...clusterStreams.value.keys()].sort((a, b) => a.localeCompare(b));
+    } else if (!listed.length && only && scopedStreams.value.has(only)) {
       const fb = await settle(org, t, [], null, [
-        { name: "CLF", sql: clusterFallbackSql(), start: t.end - DAY_US, end: t.end },
+        { name: "CLF", sql: clusterFallbackSql(only), start: t.end - DAY_US, end: t.end },
       ]);
       if (gen !== generation) return;
       fallbackClusters.value = [
@@ -590,6 +727,7 @@ export function useKubernetesInventory(
       ].sort((a, b) => a.localeCompare(b));
     }
     const cluster = s.cluster ?? clusters.value[0] ?? null;
+    const stream = plannedStream ?? streamFor(cluster);
     const requests = planned ?? sqlRequests(s, t, cluster);
     const blocking = requests.filter(notCounts);
     // Same cluster as the early batch, so its SQL is already in flight and only the PromQL is left.
@@ -604,7 +742,7 @@ export function useKubernetesInventory(
       fail(main.firstError);
       return;
     }
-    commit(main, cluster, t, s);
+    commit(main, cluster, t, s, stream);
     loadedObjects.value = objectsKey;
     const counts = requests.filter((r) => r.name === "EC");
     if (!counts.length) eventCountHits.value = undefined;
@@ -658,20 +796,27 @@ export function useKubernetesInventory(
     detailLoading.value = false;
   };
 
-  const commit = (main: Settled, cluster: string | null, t: K8sTime, s: K8sUrlState) => {
+  const commit = (
+    main: Settled,
+    cluster: string | null,
+    t: K8sTime,
+    s: K8sUrlState,
+    stream: string | null,
+  ) => {
     pageError.value = null;
     results.value = main.results;
     sql.value = main.sql;
     detailEventHits.value = null;
     // The last count stays until the new one lands; another cluster's count never shows.
     if (loadedFor.value?.cluster !== cluster) eventCountHits.value = undefined;
-    failed.value = main.failed;
+    failed.value = new Map([...main.failed, ...lookupFailed.value, ...schemaFailed.value]);
     loadedFor.value = {
       cluster,
       end: t.end,
       details: s.details,
       viewKey: viewKeyOf(s),
       scope: scopeKeyOf(s, cluster),
+      stream,
     };
     lastUpdatedAt.value = main.updatedAt;
     loading.value = false;
@@ -752,6 +897,13 @@ export function useKubernetesInventory(
   // Rows on screen belong to another view or scope until the current one commits.
   const viewStale = computed(() => loadedFor.value?.viewKey !== viewKeyOf(state()));
 
+  const eventsEmpty = computed(() => {
+    const at = loadedFor.value;
+    if (!at?.stream || !at.cluster || loading.value || viewStale.value) return null;
+    if (!sql.value.has("E")) return null;
+    return events.value.length ? null : { cluster: at.cluster, stream: at.stream };
+  });
+
   const detailEventsFailed = computed(() => detailCurrent.value && failed.value.has("DE"));
 
   const detailObserved = computed(
@@ -826,6 +978,8 @@ export function useKubernetesInventory(
     metricsDetected,
     hasEvents,
     eventsScoped,
+    eventsStream,
+    eventsEmpty,
     eventLinksEnabled,
     loading,
     loaded,
