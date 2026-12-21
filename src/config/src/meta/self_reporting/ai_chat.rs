@@ -25,7 +25,7 @@
 //! It is internal. The `_o2_` prefix puts it under the un-gated
 //! [`super::usage::is_internal_rollup_stream`] guard (no user ingestion in
 //! any edition). Every SQL query is resolved to its streams in
-//! `search::sql::Sql::resolve`, which refuses this stream (as "not found")
+//! `search::sql::Sql::new`, which refuses this stream (as "not found")
 //! unless the caller runs inside [`as_chat_history_reader`] — so UI searches,
 //! dashboards, alerts, reports and scheduled pipelines all stay out, and the
 //! Chat API (which scopes by owner) is the only reader. The search engine

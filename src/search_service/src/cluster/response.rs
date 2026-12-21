@@ -45,7 +45,6 @@ pub(super) fn build(
     let batches = batches.iter().collect::<Vec<_>>();
     let rows = record_batches_to_json_rows(&batches)
         .map_err(|e| Error::ErrorCode(ErrorCodes::ServerInternalError(e.to_string())))?;
-    // The engine runs the request's VRL on each chunk, after the sort and before the page cut.
     for row in rows.into_iter().filter(|v| !v.is_empty()) {
         res.add_hit(json::Value::Object(row));
     }
@@ -53,7 +52,6 @@ pub(super) fn build(
     let took = start.elapsed().as_millis() as usize;
     res.set_histogram_interval(sql.histogram_interval);
     res.set_partial(!partial_err.is_empty(), partial_err);
-    res.set_total(res.hits.len());
     res.set_took(took);
     res.set_wait_in_queue(wait_in_queue);
     res.set_work_group(work_group);

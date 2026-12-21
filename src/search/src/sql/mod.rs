@@ -44,7 +44,7 @@ use sqlparser::{
 };
 
 use crate::{
-    datafusion::{physical_optimizer::sdr_redact, request::PartitionRequest},
+    datafusion::physical_optimizer::sdr_redact,
     sql::{
         rewriter::track_total_hits::TrackTotalHitsVisitor,
         schema::{
@@ -103,25 +103,6 @@ pub struct Sql {
 }
 
 impl Sql {
-    pub async fn new_from_req(req: &PartitionRequest, query: &SearchQuery) -> Result<Sql, Error> {
-        let search_event_type = req
-            .search_event_type
-            .as_ref()
-            .and_then(|s| s.parse::<SearchEventType>().ok());
-        let mut sql = Self::resolve(query, &req.org_id, req.stream_type, search_event_type).await?;
-        sql.raw_streams = req.raw_streams.clone();
-        Ok(sql)
-    }
-
-    pub async fn new(
-        query: &SearchQuery,
-        org_id: &str,
-        stream_type: StreamType,
-        search_event_type: Option<SearchEventType>,
-    ) -> Result<Sql, Error> {
-        Self::resolve(query, org_id, stream_type, search_event_type).await
-    }
-
     /// This query over `window`; nothing is parsed again.
     pub fn for_partition(&self, window: (i64, i64)) -> Self {
         Self {
@@ -154,7 +135,7 @@ impl Sql {
         Ok(())
     }
 
-    async fn resolve(
+    pub async fn new(
         query: &SearchQuery,
         org_id: &str,
         stream_type: StreamType,

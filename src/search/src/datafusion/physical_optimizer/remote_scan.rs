@@ -948,7 +948,7 @@ mod tests {
         });
     }
 
-    // Follows Sql::resolve, which declares the files' order only for plain scans.
+    // Follows Sql::new, which declares the files' order only for plain scans.
     fn sort_order_for(sql: &str) -> crate::datafusion::sort_order::FileSortOrder {
         crate::datafusion::sort_order::FileSortOrder::from_sorted_by_time(
             !config::utils::sql::is_complex_query(sql).unwrap(),

@@ -187,9 +187,11 @@ pub async fn search_batches(
     query: &SearchQuery,
     scope: ClusterScope,
 ) -> Result<SearchResult, Error> {
-    let sql = Arc::new(Sql::new_from_req(&req, query).await?);
+    let search_event_type = req.search_event_type.as_ref().and_then(|t| t.parse().ok());
+    let mut sql = Sql::new(query, &req.org_id, req.stream_type, search_event_type).await?;
+    sql.raw_streams = req.raw_streams.clone();
     req.limit = query.size as i64;
-    req.offset = query.from as i64;
+
     let registration = SEARCH_SERVER.register_leader(
         &req.org_id,
         &req.trace_id,
@@ -203,7 +205,9 @@ pub async fn search_batches(
             search_event_context: None,
         },
     );
-    scope.search(req, registration.tracker(), sql).await
+    scope
+        .search(req, registration.tracker(), Arc::new(sql))
+        .await
 }
 
 /// The id a leader search runs under: the caller's, else the span's, else a fresh one.
@@ -258,7 +262,6 @@ fn partition_request(
     request.set_analyze_profile(req.query.analyze_profile);
     request.set_raw_streams(sql.raw_streams.clone());
     request.limit = req.query.size;
-    request.offset = req.query.from;
     request
 }
 
