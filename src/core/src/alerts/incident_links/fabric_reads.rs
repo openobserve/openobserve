@@ -24,8 +24,8 @@ use o2_enterprise::enterprise::alerts::incident_map::{
     fabric_health::{Dark, DownRuns, SERIES_MAX, STEP_MICROS},
     fabric_layer::FabricFacts,
     fabric_reads::{
-        Asks, FirstPart, ROWS_MAX, Reads, assemble, parse_identity, parse_wiring, pieces, q_dark,
-        q_down, q_identity, q_wiring_around, q_wiring_naming,
+        Asks, FirstPart, ROWS_MAX, Reads, Seeds, assemble, parse_identity, parse_wiring, pieces,
+        q_dark, q_down, q_identity, q_wiring_around, q_wiring_naming,
     },
     reads::{FabricLookup, ReadScope, Reader},
 };
@@ -91,6 +91,9 @@ where
     RFut: Future<Output = Result<Vec<RangeValue>, String>>,
 {
     let FirstRead { part, rows } = first;
+    if part.complete && part.identity.is_empty() && part.wiring.is_empty() {
+        return nothing_found(&lookup.seeds, part);
+    }
     let asks = Asks::of(&part, &lookup.seeds);
     let names = asks.f2_names(&lookup.seeds);
     // An incomplete first part makes `assemble` drop every fault, so they are not read.
@@ -114,6 +117,17 @@ where
         faults,
     };
     assemble(&lookup.seeds, reads)
+}
+
+/// The first part found no device: nothing more is read, and the facts are whole and empty.
+fn nothing_found(seeds: &Seeds, first: FirstPart) -> FabricRead {
+    let reads = Reads {
+        first,
+        asks: Asks::default(),
+        second: Some((Vec::new(), Vec::new())),
+        faults: Some((DownRuns::default(), Dark::default())),
+    };
+    assemble(seeds, reads)
 }
 
 /// One instant read of the scope's reader; a warning or a spent budget fails it.
@@ -178,8 +192,8 @@ where
     };
     let (identity, wiring) = tokio::join!(identity, wiring);
     let (identity, wiring) = (
-        dropped("second identity", identity)?,
-        dropped("second wiring", wiring)?,
+        dropped("second identity", identity).ok()?,
+        dropped("second wiring", wiring).ok()?,
     );
     if rows_before + identity.len() + wiring.len() > ROWS_MAX {
         return None;
@@ -206,7 +220,9 @@ where
     let dark = async {
         let query = dropped("dark", q_dark(names, SERIES_MAX, (end - start) / 1_000_000))?;
         let rows = dropped("dark", instant(query, end).await)?;
-        (rows.len() <= SERIES_MAX).then(|| Dark::from_rows(&rows))
+        (rows.len() <= SERIES_MAX)
+            .then(|| Dark::from_rows(&rows))
+            .ok_or(())
     };
     let down = async {
         let query = dropped("down", q_down(names, SERIES_MAX))?;
@@ -216,25 +232,20 @@ where
                 "down piece",
                 range(query.clone(), (from, to, STEP_MICROS)).await,
             )?;
-            if rows.len() > SERIES_MAX {
-                return None;
-            }
             runs.add_piece(&rows);
-            if runs.is_cut() {
-                return None;
+            if rows.len() > SERIES_MAX || runs.is_cut() {
+                return Err(());
             }
         }
-        Some(runs)
+        Ok(runs)
     };
-    let (dark, runs) = tokio::join!(dark, down);
-    Some((runs?, dark?))
+    let (dark, runs) = tokio::try_join!(dark, down).ok()?;
+    Some((runs, dark))
 }
 
 /// A read's error, logged once with the read's name; the read is incomplete without it.
-fn dropped<T>(read: &str, result: Result<T, String>) -> Option<T> {
-    result
-        .inspect_err(|e| log::warn!("[INCIDENT_MAP] fabric {read} read dropped: {e}"))
-        .ok()
+fn dropped<T>(read: &str, result: Result<T, String>) -> Result<T, ()> {
+    result.map_err(|e| log::warn!("[INCIDENT_MAP] fabric {read} read dropped: {e}"))
 }
 
 fn caller_of(reader: Reader) -> CallerKind {
@@ -284,7 +295,6 @@ mod tests {
     use o2_enterprise::enterprise::alerts::incident_map::{
         fabric::{DeviceKeys, WiringRow},
         fabric_health::faults,
-        fabric_reads::Seeds,
         reads::Budget,
     };
 
@@ -528,6 +538,45 @@ mod tests {
         assert_eq!(*ranged.lock().unwrap(), 0);
         assert_eq!(notes, ["infra:fabric_partial"]);
         assert!(!facts.complete);
+    }
+
+    #[tokio::test]
+    async fn a_first_part_that_found_nothing_reads_nothing_more() {
+        let asked = Asked::default();
+        let none = instants(&asked, vec![]);
+        let ranged = Arc::new(Mutex::new(0usize));
+        let counter = ranged.clone();
+        let range = move |_: String, _: (i64, i64, i64)| {
+            *counter.lock().unwrap() += 1;
+            std::future::ready(Ok(Vec::new()))
+        };
+        let mut look = lookup(&["web-1"], (END - 6 * HOUR, END));
+        let first = read_fabric_first(&none, &look).await;
+        let before = asked.lock().unwrap().len();
+        let (facts, notes) = read_fabric_rest((&none, &range), &look, first).await;
+        assert_eq!(asked.lock().unwrap().len(), before);
+        assert_eq!(*ranged.lock().unwrap(), 0);
+        assert!(facts.complete && notes.is_empty());
+        look.seeds.cut = true;
+        let first = read_fabric_first(&none, &look).await;
+        let (_, notes) = read_fabric_rest((&none, &range), &look, first).await;
+        assert_eq!(notes, ["infra:fabric_cut"]);
+    }
+
+    #[tokio::test]
+    async fn a_failed_dark_read_stops_the_down_pieces() {
+        let ranged = Arc::new(Mutex::new(0usize));
+        let counter = ranged.clone();
+        let range = move |_: String, _: (i64, i64, i64)| {
+            *counter.lock().unwrap() += 1;
+            std::future::ready(Ok(Vec::new()))
+        };
+        let failing =
+            |_: String, _: i64| std::future::ready(Err::<Vec<InstantValue>, _>("boom".to_string()));
+        let names = vec!["leaf-1".to_string()];
+        let read = read_faults((&failing, &range), (END - 6 * HOUR, END), &names).await;
+        assert!(read.is_none());
+        assert!(*ranged.lock().unwrap() < 6);
     }
 
     #[tokio::test]
