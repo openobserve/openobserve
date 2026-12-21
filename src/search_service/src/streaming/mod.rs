@@ -24,7 +24,7 @@ mod progress;
 mod resolve;
 pub mod sorting;
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use config::{
     cluster::LOCAL_NODE,
@@ -65,8 +65,6 @@ use crate::{
 
 /// Events buffered between a search and whoever reads its events.
 pub const EVENT_CHANNEL_SIZE: usize = 100;
-/// The longest a streaming aggs search goes without sending the answer so far.
-const MAX_ANSWER_GAP: Duration = Duration::from_secs(5);
 
 /// What one streaming search carries from partition to partition.
 struct PartitionedSearch<'a> {
@@ -142,15 +140,12 @@ impl<'a> PartitionedSearch<'a> {
             }
         };
         let streaming_aggs = self.streaming.is_some();
-        // A fold keeps only the last streaming aggs chunk, so earlier slices need not merge.
-        let folded = input.mode == SearchMode::FoldedPartitions;
         log::info!(
             "[SEARCH_STREAM trace_id {trace_id}] Found {} partitions: {partitions:?}, streaming aggs: {streaming_aggs}",
             partitions.len(),
         );
 
         let partition_num = partitions.len();
-        let mut answered_at = Instant::now();
         // Chunks of slices that sent no answer; their cost goes out with the next answer.
         let mut unsent: Option<Response> = None;
         for (idx, part) in partitions.iter().enumerate() {
@@ -167,18 +162,14 @@ impl<'a> PartitionedSearch<'a> {
                 format!("{trace_id}-{idx}")
             };
 
-            // Each answer re-reads every earlier window, so only a few slices send one.
-            let answers = !streaming_aggs || sends_answer(idx, last, answered_at.elapsed());
-            let streaming = self
-                .streaming
-                .as_ref()
-                .map(|run| run.slice(idx, !last && (folded || !answers)));
+            let answers = self.streaming.as_ref().is_none_or(|run| run.answers(idx));
+            let streaming = self.streaming.as_ref().map(|run| run.slice(idx));
             let (res, cache_hit_at) = self
                 .fetch_partition(part, &part_trace_id, &part_req, streaming)
                 .await?;
 
             merge_chunk(&mut unsent, res, true);
-            if folded || answers {
+            if answers {
                 let mut res = unsent.take().unwrap_or_default();
                 self.cut_to_page(&mut res)?;
                 if let Some(started_at) = cache_hit_at
@@ -191,7 +182,6 @@ impl<'a> PartitionedSearch<'a> {
                 if !self.send_chunk(res, (start_time, end_time), last).await {
                     break;
                 }
-                answered_at = Instant::now();
             }
 
             let percent = self.progress.advance(start_time, end_time);
@@ -484,24 +474,8 @@ async fn report_cache_hit(
     .await;
 }
 
-/// Whether streaming aggs slice `idx` merges every earlier window and sends the answer so far:
-/// the last slice, a Fibonacci-numbered one, or one after `MAX_ANSWER_GAP` without an answer.
-fn sends_answer(idx: usize, last: bool, since_answer: Duration) -> bool {
-    last || is_fibonacci(idx + 1) || since_answer >= MAX_ANSWER_GAP
-}
-
-fn is_fibonacci(n: usize) -> bool {
-    let (mut a, mut b) = (1, 2);
-    while a < n {
-        (a, b) = (b, a + b);
-    }
-    a == n
-}
-
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use config::meta::{
         search::{Request, Response, StreamResponses},
         stream::StreamType,
@@ -513,7 +487,7 @@ mod tests {
     use super::{
         CAPPED_RESULTS_MSG, ChunkFinish, Emitter, PARTIAL_ERROR_RESPONSE_MESSAGE,
         PartitionedSearch, ResolvedSearch, SearchInput, SearchVrl, StreamingAggsRun,
-        add_partial_error_message, apply_range_warning, apply_row_cap, sends_answer, stream_search,
+        add_partial_error_message, apply_range_warning, apply_row_cap, stream_search,
     };
     use crate::datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsState;
 
@@ -527,18 +501,6 @@ mod tests {
             vrl,
             row_cap,
         }
-    }
-
-    #[test]
-    fn test_only_fibonacci_and_late_slices_send_an_answer() {
-        use std::time::Duration;
-
-        let answers = (0..120)
-            .filter(|&idx| sends_answer(idx, idx == 119, Duration::ZERO))
-            .map(|idx| idx + 1)
-            .collect::<Vec<_>>();
-        assert_eq!(answers, [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 120]);
-        assert!(sends_answer(3, false, Duration::from_secs(5)));
     }
 
     #[test]
@@ -627,10 +589,7 @@ mod tests {
         let resolved = resolved(None, Some(2));
         let mut run = PartitionedSearch::new(&input, Emitter::new("t".to_string(), tx), resolved);
         let state = StreamingAggsState::new("s".into(), String::new(), None, false);
-        run.streaming = Some(StreamingAggsRun {
-            state: Arc::new(state),
-            slices: Vec::new(),
-        });
+        run.streaming = Some(StreamingAggsRun::new(state, Vec::new(), false));
 
         let rows = |n: usize| Response {
             hits: (0..n).map(|a| serde_json::json!({ "a": a })).collect(),
