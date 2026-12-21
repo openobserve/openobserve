@@ -732,6 +732,48 @@ describe("pages that only the meta org shows", () => {
   });
 });
 
+describe("Settings rows main gates by role or flag", () => {
+  const enabled = { support_sessions_enabled: true };
+
+  it("lists Support sessions only in the meta org of an enterprise build with the flag on", () => {
+    const row = (over: Partial<Setup>) => byId(pagesFor(over), "supportSessions:");
+    expect(row({ context: { isMeta: true }, zoConfig: enabled })?.name).toBe(
+      "Settings › Support sessions",
+    );
+    expect(row({ context: { isMeta: true } })).toBeUndefined();
+    expect(row({ context: { isMeta: false }, zoConfig: enabled })).toBeUndefined();
+    expect(
+      row({ context: { isMeta: true, isEnterprise: false }, zoConfig: enabled }),
+    ).toBeUndefined();
+  });
+
+  it("opens Support sessions in the meta org from another org, as the other meta pages do", () => {
+    const page = byId(
+      pagesFor({ context: { isMeta: false }, zoConfig: enabled, options: { metaOrg: "_meta" } }),
+      "supportSessions:",
+    );
+    expect(page?.metaOrg).toBe("_meta");
+  });
+
+  it("lists Secrets in the meta org only for a known org admin", () => {
+    const secrets = (options?: PaletteEnvOptions) =>
+      byId(pagesFor({ context: { isMeta: true }, options }), "secrets:");
+    expect(secrets({ adminKnown: true })).toBeDefined();
+    expect(secrets({ orgAdmin: true })).toBeUndefined();
+    expect(secrets()).toBeUndefined();
+  });
+
+  it("lists Secrets in an ordinary org whatever the role", () => {
+    expect(byId(pagesFor({ context: { isMeta: false } }), "secrets:")).toBeDefined();
+  });
+
+  it("does not offer a non-admin Secrets in the meta org from another org", () => {
+    const options = { metaOrg: "_meta", adminKnown: true, metaAdminKnown: false };
+    const page = byId(pagesFor({ context: { isMeta: false }, options }), "secrets:");
+    expect(page?.metaOrg).toBeUndefined();
+  });
+});
+
 describe("page table additions", () => {
   const withMore = (...names: string[]) => [...RAIL, ...names].map((name) => link(name));
 
@@ -1066,6 +1108,7 @@ describe("option rows", () => {
         "aiObservability",
       ],
       context: { isMeta: true, isCloud: true, orgStorage: true },
+      options: { adminKnown: true },
       zoConfig: {
         profiling_enabled: true,
         slack_enabled: true,
@@ -1514,6 +1557,7 @@ describe("intent keywords", () => {
     ],
     zoConfig: { cipher_keys_enabled: true, slack_enabled: true },
     context: { isMeta: true, isCloud: true, orgStorage: true },
+    options: { adminKnown: true },
   });
   const top = (query: string, count = 1) =>
     rankMatches(intentPages, query, fold)

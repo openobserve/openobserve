@@ -23,7 +23,6 @@ const NONCE_CREATE_IDS = [
   "folder:dashboards",
   "folder:alerts",
   "folder:reports",
-  "folder:workflows",
   "regex-pattern",
   "oncall-routing-rule",
   "alert-source",
@@ -162,7 +161,6 @@ describe("creation actions", () => {
       ["folder:dashboards", "dashboards", { action: "addFolder" }, "dashboards:"],
       ["folder:alerts", "alertList", { action: "addFolder" }, "alertList:"],
       ["folder:reports", "reports", { action: "addFolder" }, "reports:"],
-      ["folder:workflows", "workflows", { action: "addFolder" }, "workflows:"],
     ];
     for (const [id, name, query, page] of expected) {
       expect(creationRoute(id, "acme"), id).toMatchObject({

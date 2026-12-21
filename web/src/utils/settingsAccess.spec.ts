@@ -43,6 +43,7 @@ const access = (
     isEnterprise: config.isEnterprise === "true",
     isCloud: config.isCloud === "true",
     isMeta: false,
+    isOrgAdmin: false,
     orgStorageEnabled: false,
     ...input,
   });
@@ -83,9 +84,39 @@ describe("settingsSectionAccess", () => {
   });
 
   describe("secrets", () => {
-    it("follows the isEnterprise input alone", () => {
+    it("follows the isEnterprise input outside the meta org", () => {
       expect(visibleIn("secrets", "oss", { isEnterprise: true })).toBe(true);
       expect(visibleIn("secrets", "enterprise", { isEnterprise: false })).toBe(false);
+    });
+
+    it("lists in the meta org only for a known org admin", () => {
+      expect(visibleIn("secrets", "enterprise", { isMeta: true, isOrgAdmin: true })).toBe(true);
+      expect(visibleIn("secrets", "enterprise", { isMeta: true, isOrgAdmin: false })).toBe(false);
+      expect(
+        visibleIn("secrets", "oss", { isEnterprise: false, isMeta: true, isOrgAdmin: true }),
+      ).toBe(false);
+    });
+  });
+
+  describe("support_sessions", () => {
+    const on = { zoConfig: { support_sessions_enabled: true }, isMeta: true };
+
+    it("needs enterprise, the meta org and the support_sessions_enabled flag", () => {
+      expect(visibleIn("support_sessions", "enterprise", on)).toBe(true);
+      expect(visibleIn("support_sessions", "enterprise", { ...on, isMeta: false })).toBe(false);
+      expect(visibleIn("support_sessions", "enterprise", { ...on, zoConfig: {} })).toBe(false);
+      expect(
+        visibleIn("support_sessions", "enterprise", {
+          ...on,
+          zoConfig: { support_sessions_enabled: false },
+        }),
+      ).toBe(false);
+      expect(visibleIn("support_sessions", "oss", on)).toBe(false);
+      expect(visibleIn("support_sessions", "cloud", on)).toBe(false);
+    });
+
+    it("is unlocked wherever the edition offers it", () => {
+      expect(access("enterprise", on).support_sessions.locked).toBe(false);
     });
   });
 

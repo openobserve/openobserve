@@ -79,8 +79,16 @@ const MCP_CLIENT_WORDS: Partial<Record<(typeof MCP_CLIENTS)[number], string[]>> 
 const TOOLSET_PRESETS: [string, string][] = [
   ["datadog", "Datadog"],
   ["dynatrace", "Dynatrace"],
-  ["github", "GitHub"],
   ["grafana", "Grafana"],
+  ["github", "GitHub"],
+  ["gitlab", "GitLab"],
+  ["linear", "Linear"],
+  ["jira", "Jira"],
+  ["confluence", "Confluence"],
+  ["argocd", "Argo CD"],
+  ["slack", "Slack"],
+  ["pagerduty", "PagerDuty"],
+  ["servicenow", "ServiceNow"],
   ["kubernetes", "Kubernetes"],
 ];
 

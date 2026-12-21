@@ -36,7 +36,6 @@ export type CreationActionId =
   | "dashboard:import"
   | "function:import"
   | "pipeline:import"
-  | "workflow"
   | `synthetic:${(typeof SYNTHETIC_CHECK_TYPES)[number]}`
   | "enrichment"
   | "cipher-key"
@@ -58,7 +57,6 @@ export type CreationActionId =
   | "folder:dashboards"
   | "folder:alerts"
   | "folder:reports"
-  | "folder:workflows"
   | "regex-pattern"
   | "oncall-routing-rule"
   | "alert-source"
@@ -223,12 +221,6 @@ export const CREATION_ACTIONS: CreationAction[] = [
     page: "pipelines:",
     route: plain("importPipeline"),
   },
-  {
-    id: "workflow",
-    label: named("workflow.create"),
-    page: "workflows:",
-    route: plain("createWorkflow"),
-  },
   ...SYNTHETIC_CHECK_TYPES.map((type): CreationAction => ({
     id: `synthetic:${type}`,
     label: (t) => t("synthetics.newCheck.pageTitle", { label: t(syntheticLabels[type]) }),
@@ -350,12 +342,6 @@ export const CREATION_ACTIONS: CreationAction[] = [
     label: named("commandPalette.newReportFolder"),
     page: "reports:",
     route: addOn("reports", { action: "addFolder" }),
-  },
-  {
-    id: "folder:workflows",
-    label: named("commandPalette.newWorkflowFolder"),
-    page: "workflows:",
-    route: addOn("workflows", { action: "addFolder" }),
   },
   {
     id: "regex-pattern",

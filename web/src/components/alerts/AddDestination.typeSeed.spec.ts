@@ -22,6 +22,7 @@ import store from "@/test/unit/helpers/store";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { readEditorDraft, type EditorDraftScope } from "@/utils/drafts/editorDraftStore";
 import { byTest, click, clickRestore } from "@/test/unit/helpers/draftDom";
+import destinationService from "@/services/alert_destination";
 import AddDestination from "./AddDestination.vue";
 
 vi.mock("@/services/alert_destination", async (importOriginal) => {
@@ -31,6 +32,7 @@ vi.mock("@/services/alert_destination", async (importOriginal) => {
       create: vi.fn().mockResolvedValue({ data: { code: 200 } }),
       update: vi.fn().mockResolvedValue({ data: { code: 200 } }),
       test: vi.fn().mockResolvedValue({ data: { code: 200 } }),
+      getWithRevision: vi.fn(),
     },
   });
 });
@@ -135,10 +137,12 @@ describe("AddDestination type from the URL", () => {
     await mountAt({ type: "jira" }, { isAlerts: false });
     expect(chosen()).toBe("");
     wrapper!.unmount();
-    await mountAt(
-      { type: "jira" },
-      { destination: { name: "d", type: "http", url: "https://x.example", method: "post" } },
-    );
+    const saved = { name: "d", type: "http", url: "https://x.example", method: "post" };
+    vi.mocked(destinationService.getWithRevision).mockResolvedValue({
+      destination: saved,
+      revision: '"r0"',
+    });
+    await mountAt({ type: "jira" }, { destination: saved });
     expect(chosen()).not.toBe("jira");
   });
 

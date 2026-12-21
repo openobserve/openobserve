@@ -99,17 +99,10 @@ export function createPaletteEnv(
     const inMeta = { ...context, isMeta: true };
     env.meta = {
       org: options.metaOrg,
-      env: buildEnv(
-        inMeta,
-        featureContext,
-        zoConfig,
-        homeAi,
-        true,
-        {
-          orgAdmin: options.metaOrgAdmin ?? orgAdmin,
-          isOrgAdmin: options.metaAdminKnown ?? adminKnown,
-        },
-      ),
+      env: buildEnv(inMeta, featureContext, zoConfig, homeAi, true, {
+        orgAdmin: options.metaOrgAdmin ?? orgAdmin,
+        isOrgAdmin: options.metaAdminKnown ?? adminKnown,
+      }),
     };
   }
   return env;
@@ -166,7 +159,6 @@ export const PAGE_PARENTS = {
     hiddenBy: ["onCallResponses", "onCallTeams", "onCallRouting", "onCallMine"],
   },
   pipelines: { titleKey: "menu.pipeline", requires: "pipeline", hiddenBy: ["pipelines"] },
-  workflows: { titleKey: "menu.workflows", requires: "workflows" },
   dataSources: { titleKey: "menu.ingestion", requires: "ingestion" },
   fleet: { titleKey: "menu.fleet", hiddenBy: ["fleet"] },
   dashboards: { titleKey: "menu.dashboard", requires: "dashboards" },
@@ -427,7 +419,6 @@ export const PAGE_TABLE: PageSpec[] = [
   spec("pipelines", "routeTitles.pipelineBackfillJobs", "replay", "pipelineBackfill", {
     gate: "pipelineBackfill",
   }),
-  spec("workflows", "workflow.runs.title", "history", "workflowRuns", { gate: "workflows" }),
   spec("dataSources", "ingestion.recommendedLabel", "data-plus-line", "recommended", {
     aliasOf: "ingestion:",
   }),
