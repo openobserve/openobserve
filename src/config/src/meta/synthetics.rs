@@ -251,6 +251,9 @@ pub const MAX_BROWSER_RETRIES: i32 = 2;
 /// worst case is bounded by `timeout_ms` and stays well inside the budget.
 pub const MAX_NET_RETRIES: i32 = 3;
 
+/// The refusal code for a secret ref in a check that runs at a private location.
+pub const SECRET_PRIVATE_LOCATION: &str = "secret_private_location";
+
 impl SyntheticType {
     /// Largest `retries` value this type accepts.
     ///
@@ -370,6 +373,85 @@ pub fn for_each_string_at_path<E>(
         .filter(|s| !s.is_empty())
         .collect();
     walk(value, &segments, f)
+}
+
+/// The slot name and text of every place of a decrypted check that names `{{secrets.`. A config
+/// string is `config<pointer>` whether it sits in `config_secrets` or still inline.
+pub fn secret_ref_slots(check: &Synthetic) -> Vec<SecretRefSlot> {
+    let mut slots = std::collections::BTreeMap::new();
+    let mut add = |slot: String, text: &str| {
+        if crate::meta::secret_refs::mentions_secrets(text) {
+            slots.insert(slot, text.to_owned());
+        }
+    };
+    match &check.auth {
+        Some(SyntheticAuth::Basic { username, password }) => {
+            add("auth.username".into(), username);
+            add("auth.password".into(), password);
+        }
+        Some(SyntheticAuth::Bearer { token }) => add("auth.token".into(), token),
+        _ => {}
+    }
+    for var in &check.variables {
+        add(format!("variables.{}", var.name), &var.value);
+    }
+    for (index, cookie) in check.cookies.iter().enumerate() {
+        add(format!("cookies.{index}"), &cookie.value);
+    }
+    for (pointer, value) in &check.config_secrets {
+        add(format!("config{pointer}"), value);
+    }
+    for (pointer, value) in config_strings(&check.config) {
+        add(format!("config{pointer}"), value);
+    }
+    add("target".into(), &check.target);
+    slots
+        .into_iter()
+        .map(|(slot, text)| SecretRefSlot { slot, text })
+        .collect()
+}
+
+/// Whether a config pointer is an HTTP header value, the one config place a secret may go.
+pub fn is_header_value_pointer(pointer: &str) -> bool {
+    pointer
+        .strip_prefix("/headers/")
+        .and_then(|rest| rest.strip_suffix("/value"))
+        .is_some_and(|index| !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether `{{name}}` appears in the target or in any config string other than a header value.
+pub fn variable_used_outside_headers(check: &Synthetic, name: &str) -> bool {
+    let placeholder = format!("{{{{{name}}}}}");
+    check.target.contains(&placeholder)
+        || config_strings(&check.config)
+            .into_iter()
+            .any(|(pointer, text)| {
+                !is_header_value_pointer(&pointer) && text.contains(&placeholder)
+            })
+}
+
+/// Every string leaf of `value` with its JSON pointer.
+pub fn config_strings(value: &serde_json::Value) -> Vec<(String, &str)> {
+    fn walk<'a>(value: &'a serde_json::Value, pointer: String, out: &mut Vec<(String, &'a str)>) {
+        match value {
+            serde_json::Value::String(s) => out.push((pointer, s)),
+            serde_json::Value::Array(items) => {
+                for (i, item) in items.iter().enumerate() {
+                    walk(item, format!("{pointer}/{i}"), out);
+                }
+            }
+            serde_json::Value::Object(map) => {
+                for (key, item) in map {
+                    let key = key.replace('~', "~0").replace('/', "~1");
+                    walk(item, format!("{pointer}/{key}"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(value, String::new(), &mut out);
+    out
 }
 
 /// Removes every non-empty string at `path` (wildcards allowed) from `value`,
@@ -514,6 +596,13 @@ fn default_cookie_path() -> String {
 }
 
 // ── Variables ─────────────────────────────────────────────────────────────────
+
+/// A check slot whose text names `{{secrets.`; the text is the stored template, never a value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecretRefSlot {
+    pub slot: String,
+    pub text: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, Default)]
 pub struct SyntheticVariable {
@@ -1942,10 +2031,14 @@ impl Synthetic {
                 )
             }
             SyntheticType::Http => {
-                let cfg: HttpConfig = serde_json::from_value(self.config.clone())
-                    .map_err(|e| format!("config: not a valid http config: {e}"))?;
                 const METHODS: &[&str] =
                     &["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"];
+                const ASSERTION_FIELDS: &[&str] = &["status_code", "body", "response_time_ms"];
+                const ASSERTION_OPERATORS: &[&str] =
+                    &["eq", "ne", "lt", "gt", "contains", "not_contains"];
+
+                let cfg: HttpConfig = serde_json::from_value(self.config.clone())
+                    .map_err(|e| format!("config: not a valid http config: {e}"))?;
                 if !METHODS.contains(&cfg.method.to_uppercase().as_str()) {
                     return Err(format!(
                         "config.method: unknown HTTP method '{}'",
@@ -1955,9 +2048,6 @@ impl Synthetic {
                 // Reject unknown assertion fields/operators at create time —
                 // the probe evaluates unknown assertions as failures, so a
                 // typo would only surface as every run failing.
-                const ASSERTION_FIELDS: &[&str] = &["status_code", "body", "response_time_ms"];
-                const ASSERTION_OPERATORS: &[&str] =
-                    &["eq", "ne", "lt", "gt", "contains", "not_contains"];
                 for (i, a) in cfg.assertions.iter().enumerate() {
                     if !ASSERTION_FIELDS.contains(&a.field.as_str()) {
                         return Err(format!(
@@ -2551,6 +2641,67 @@ fn validate_browser_devices_and_schedule(
 #[cfg(test)]
 mod for_each_secret_tests {
     use super::*;
+
+    #[test]
+    fn ref_slots_name_every_place_a_ref_sits_and_only_those() {
+        let mut c = Synthetic {
+            check_type: SyntheticType::Http,
+            target: "https://api.example.com/{{secrets.T}}".into(),
+            config: serde_json::json!({
+                "headers": [{"name": "X-Key", "value": "{{secrets.K}}"}, {"name": "A", "value": "plain"}],
+                "body": "{{secrets.B}}",
+            }),
+            ..Default::default()
+        };
+        c.auth = Some(SyntheticAuth::Bearer {
+            token: "Bearer {{secrets.TOK}}".into(),
+        });
+        c.variables = vec![SyntheticVariable {
+            name: "V".into(),
+            value: "{{secrets.V}}".into(),
+            ..Default::default()
+        }];
+        c.config_secrets
+            .insert("/headers/1/value".into(), "{{secrets.K2}}".into());
+        let slots: Vec<String> = secret_ref_slots(&c).into_iter().map(|s| s.slot).collect();
+        assert_eq!(
+            slots,
+            [
+                "auth.token",
+                "config/body",
+                "config/headers/0/value",
+                "config/headers/1/value",
+                "target",
+                "variables.V"
+            ]
+        );
+        assert!(is_header_value_pointer("/headers/12/value"));
+        assert!(!is_header_value_pointer("/headers/x/value"));
+        assert!(!is_header_value_pointer("/body"));
+        c.config["headers"][1]["value"] = "Bearer {{V}}".into();
+        assert!(!variable_used_outside_headers(&c, "V"));
+        c.config["body"] = "{\"k\":\"{{V}}\"}".into();
+        assert!(variable_used_outside_headers(&c, "V"));
+    }
+
+    #[test]
+    fn two_cookies_with_one_name_hold_their_own_ref_slots() {
+        let cookie = |domain: &str, value: &str| SyntheticCookie {
+            name: "sid".into(),
+            value: value.into(),
+            domain: domain.into(),
+            ..Default::default()
+        };
+        let c = Synthetic {
+            cookies: vec![
+                cookie("a.example.com", "literal"),
+                cookie("b.example.com", "{{secrets.S}}"),
+            ],
+            ..Default::default()
+        };
+        let slots: Vec<String> = secret_ref_slots(&c).into_iter().map(|s| s.slot).collect();
+        assert_eq!(slots, ["cookies.1"]);
+    }
 
     fn ssh_check_with_every_secret_kind() -> Synthetic {
         let mut c = Synthetic {

@@ -43,6 +43,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         type="submit"
         form="import-dashboard-form"
         :loading="!!isLoading"
+        :disabled="foldersLoading"
         data-test="dashboard-import-submit-btn"
         >{{ t("dashboard.import") }}</OButton
       >
@@ -88,6 +89,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       @folder-selected="selectedFolder = $event"
                       :activeFolderId="selectedFolder.value"
                       :disabled="!!isLoading"
+                      :loading="foldersLoading"
                     />
                   </div>
                 </div>
@@ -312,6 +314,8 @@ export default defineComponent({
         : { label: "default", value: "default" };
     };
     const selectedFolder = ref(folderFromRoute());
+    // The URL's folder resolves only once the folder list arrives, so the picker and Import wait for it.
+    const foldersLoading = ref(true);
 
     // Monaco editor content (a non-OForm* code editor, bridged at @submit).
     // url + jsonFiles are form-owned and read below via form.useStore.
@@ -380,8 +384,12 @@ export default defineComponent({
 
     onMounted(async () => {
       filesImportResults.value = [];
-      await getFoldersList(store);
-      selectedFolder.value = folderFromRoute();
+      try {
+        await getFoldersList(store);
+        selectedFolder.value = folderFromRoute();
+      } finally {
+        foldersLoading.value = false;
+      }
     });
 
     watch(jsonFiles, (newVal) => {
@@ -911,6 +919,7 @@ export default defineComponent({
       filesImportResults,
       route,
       selectedFolder,
+      foldersLoading,
       tabs,
       activeTab,
       dashboardErrorsToDisplay,

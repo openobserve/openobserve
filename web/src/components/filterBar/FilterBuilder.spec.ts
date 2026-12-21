@@ -162,7 +162,6 @@ describe("FilterBuilder", () => {
     it.each([
       "alert",
       "pipeline",
-      "workflow",
       "eval",
       "annotation",
       "logs",
@@ -223,6 +222,15 @@ describe("FilterBuilder", () => {
       expect(state.value.conditions[1].logicalOperator).toBe("AND");
       expect(state.value.conditions[0]).toEqual(ci);
     });
+  });
+
+  it("opens its field list when the host activates it, so one click starts a condition", async () => {
+    mountBuilder("anomaly", []);
+    await flushPromises();
+    expect(rowKeys()).toEqual([]);
+    (wrapper!.vm as unknown as { activate: () => void }).activate();
+    await flushPromises();
+    expect(rowKeys()).toContain("level");
   });
 
   describe("vertical layout (alerts engine tree)", () => {
@@ -448,9 +456,6 @@ describe("FilterBuilder", () => {
       const state = mountBuilder("pipeline", null);
       expect(state.valid.at(-1)).toBe(false);
       wrapper!.unmount();
-      // A workflow saves an empty rule anyway, but flags the node incomplete as before.
-      expect(mountBuilder("workflow", null).valid.at(-1)).toBe(false);
-      wrapper!.unmount();
       const optional = mountBuilder("alert", null);
       expect(optional.valid.at(-1)).toBe(true);
     });
@@ -640,6 +645,33 @@ describe("FilterBuilder", () => {
       await pickRow("payments-api");
       expect(JSON.stringify(state.value)).toContain(`"value":"payments-api"`);
     });
+  });
+
+  it("lets a host name an empty field in the list and its value step, and judge a value by its operator", async () => {
+    const empty = (field: string) => (field === "service" ? "Nothing in 24 h" : undefined);
+    const valueHint = vi.fn((_field: string, values: string[], operator?: string) =>
+      operator === "eq" ? `${values[0]} not seen` : undefined,
+    );
+    mountBuilder("alert", null, {
+      loadValues: vi.fn(async () => []),
+      fieldDetail: empty,
+      valueEmptyText: empty,
+      valueHint,
+    });
+    await find("input").trigger("click");
+    await flushPromises();
+    const row = (key: string) =>
+      document.body.querySelector(`[data-test="${DT}-suggest-item-${key}"]`)!.textContent ?? "";
+    expect(row("service")).toContain("Nothing in 24 h");
+    expect(row("level")).not.toContain("Nothing in 24 h");
+    await type("service");
+    await press("Enter");
+    await pickRow("eq");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Nothing in 24 h"));
+    await type("x");
+    await press("Enter");
+    expect(valueHint).toHaveBeenCalledWith("service", ["x"], "eq");
+    expect(find("chip-service").text()).toContain("x not seen");
   });
 
   describe("horizontal layout", () => {

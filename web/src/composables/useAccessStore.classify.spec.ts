@@ -715,17 +715,6 @@ describe("access store classification", () => {
     ],
     ["POST", `/api/acme/tasks/${ID}/test_run`, "remote_tasks", "update", "Update", "Remote tasks"],
     ["POST", "/api/acme/tasks/test", "remote_tasks", "create", "Create", "Remote tasks"],
-    ["GET", "/api/acme/workflows", "workflow_folder", "list", "List", "Workflow folders"],
-    ["GET", `/api/acme/workflows/${ID}/history`, "workflows", "get", "Get", "Workflows"],
-    ["POST", `/api/acme/workflows/${ID}/trigger`, "workflows", "create", "Create", "Workflows"],
-    [
-      "GET",
-      "/api/v2/acme/folders/workflows",
-      "workflow_folder",
-      "list",
-      "List",
-      "Workflow folders",
-    ],
     ["GET", "/api/v2/acme/folders/prompts", "prompt_folders", "list", "List", "Prompt folders"],
     [
       "PUT",
@@ -1029,6 +1018,67 @@ describe("access store lifecycle", () => {
     expect(access.sectionEntries.value.map((e) => [e.resource.key, e.permission])).toEqual([
       ["functions", "delete"],
     ]);
+  });
+
+  describe("with layout", () => {
+    // jsdom has no checkVisibility; this one reads display the way a browser's does.
+    beforeEach(() => {
+      Object.defineProperty(Element.prototype, "checkVisibility", {
+        configurable: true,
+        value(this: Element) {
+          for (let n: Element | null = this; n; n = n.parentElement)
+            if (getComputedStyle(n).display === "none") return false;
+          return true;
+        },
+      });
+    });
+    afterEach(() => {
+      delete (Element.prototype as { checkVisibility?: unknown }).checkVisibility;
+    });
+
+    const hiddenMenuAndOpenDialog =
+      "<div style='display: none'><button id='more'>More actions</button></div>" +
+      "<div role='dialog' data-state='open'><button id='ok'>OK</button></div>";
+
+    it("sends a refused folder delete to the section notice when its row menu is hidden", async () => {
+      await boot("/settings");
+      document.body.innerHTML = hiddenMenuAndOpenDialog;
+      press("more");
+      press("ok");
+      document.querySelector("[role=dialog]")!.setAttribute("data-state", "closed");
+      forbidden("DELETE", `/api/v2/acme/folders/alerts/${ID}`);
+      expect(access.actionNotice.value).toBeNull();
+      expect(access.sectionEntries.value.map((e) => [e.resource.key, e.permission])).toEqual([
+        ["alert_folders", "delete"],
+      ]);
+    });
+
+    it("hands an open card to the section notice when its dialog closes onto a hidden control", async () => {
+      await boot("/settings");
+      document.body.innerHTML = hiddenMenuAndOpenDialog;
+      press("more");
+      press("ok");
+      forbidden("DELETE", `/api/v2/acme/folders/alerts/${ID}`);
+      expect(access.actionNotice.value?.el.id).toBe("ok");
+      document.querySelector("[role=dialog]")!.setAttribute("data-state", "closed");
+      await Promise.resolve();
+      expect(access.actionNotice.value).toBeNull();
+      expect(access.sectionEntries.value.map((e) => [e.resource.key, e.permission])).toEqual([
+        ["alert_folders", "delete"],
+      ]);
+    });
+
+    it("keeps the card on a visible control, as for a refused row pause", async () => {
+      await boot("/settings");
+      document.body.innerHTML =
+        "<div style='display: none'><button id='more'>More actions</button></div>" +
+        "<button id='pause'>Pause</button>";
+      press("more");
+      press("pause");
+      forbidden("PATCH", `/api/v2/acme/alerts/${ID}/enable`);
+      expect(access.actionNotice.value?.el.id).toBe("pause");
+      expect(access.sectionEntries.value).toEqual([]);
+    });
   });
 
   it("records a 403 that arrives before any boundary has mounted", async () => {

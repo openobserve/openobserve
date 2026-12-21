@@ -19,7 +19,9 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
+import { axiosReply } from "@/test/unit/helpers/mockService";
 import type { AutoResolveOutcome, AutoResolveRun } from "@/services/autoresolve";
+import type { RcaToolCall } from "@/services/incidents";
 import {
   autoresolveOption,
   autoresolveRun,
@@ -45,6 +47,8 @@ for (const [name, path] of [
 }
 
 const shown = ref<AutoResolveRun | null>(null);
+// What the server answers when the page reads the run again after an action.
+const nextRead = ref<AutoResolveRun | null>(null);
 vi.mock("@/composables/useAutoResolveRun", () => ({
   useAutoResolveRun: () => ({
     run: shown,
@@ -52,12 +56,25 @@ vi.mock("@/composables/useAutoResolveRun", () => ({
     reconnecting: ref(false),
     error: ref(null),
     errorStatus: ref(null),
-    refresh: vi.fn(() => Promise.resolve()),
+    refresh: vi.fn(() => {
+      if (nextRead.value) shown.value = nextRead.value;
+      return Promise.resolve();
+    }),
     retry: vi.fn(),
   }),
 }));
 
+// vi.mock is hoisted above the imports, so its factory has to load the helper itself.
+vi.mock("@/services/autoresolve", async (importOriginal) => {
+  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
+  return overlayServiceMock(await importOriginal(), { default: { declineRun: vi.fn() } });
+});
+
+import autoresolve from "@/services/autoresolve";
+import { autoresolveRefusal } from "@/test/unit/helpers/alertAutoResolve";
 import AutoResolveRunView from "./AutoResolveRunView.vue";
+
+const service = vi.mocked(autoresolve);
 
 const PageLayoutStub = {
   props: ["title", "subtitle", "back", "icon"],
@@ -132,6 +149,7 @@ const mountView = (run: AutoResolveRun) => {
 afterEach(() => {
   wrapper?.unmount();
   shown.value = null;
+  nextRead.value = null;
 });
 
 describe("AutoResolveRunView", () => {
@@ -139,6 +157,8 @@ describe("AutoResolveRunView", () => {
     const w = mountView(corrected());
 
     expect(w.find('[data-test="autoresolve-run-evidence"]').exists()).toBe(false);
+    const goal = w.find('[data-test="autoresolve-run-facts"] [data-test="autoresolve-run-goal"]');
+    expect(goal.text()).toBe(corrected().goal);
     const timeline = w
       .find('[data-test="autoresolve-run-facts"]')
       .find('[data-test="autoresolve-run-timeline"]');
@@ -387,6 +407,69 @@ describe("AutoResolveRunView", () => {
     expect(investigated.findAll('[data-test="autoresolve-run-investigated-pass"]')).toHaveLength(1);
   });
 
+  describe("the Investigated row's icon", () => {
+    const ICON =
+      '[data-test="autoresolve-run-investigated"] [data-test="autoresolve-run-investigated-icon"]';
+    const failed = (tool: string) =>
+      rcaToolCall({ tool, status: "error", result_summary: null, error: "no session" });
+    const investigated = (calls: RcaToolCall[], outcome: Partial<AutoResolveOutcome> = {}) =>
+      autoresolveRun({
+        state: "failed",
+        plan: null,
+        ended_at_us: RCA_T0 + sec(900),
+        outcome: {
+          verdict: null,
+          prior_verdict: null,
+          system_summary: "",
+          explanation: null,
+          error: "The run ended without a plan.",
+          ...outcome,
+        },
+        thread: rcaThread({ active: false, steps: [rcaStep({ tool_calls: calls })] }),
+      });
+    const held = rcaToolCall({ tool: "ar_k8s_restart", status: "error", held: true });
+
+    it.each([
+      ["every call failed", investigated([failed("ar_wiki_ask"), failed("ar_wiki_read")]), false],
+      ["every call but a held change failed", investigated([failed("ar_wiki_ask"), held]), false],
+      [
+        "the investigation was stopped at its time limit",
+        investigated([rcaToolCall()], { investigation_timed_out: true }),
+        false,
+      ],
+      ["one call answered", investigated([failed("ar_wiki_ask"), rcaToolCall()]), true],
+      ["only a held change", investigated([held]), true],
+    ] as const)("%s", (_case, run, ok) => {
+      const icon = mountView(run).get(ICON);
+
+      expect(icon.attributes("data-status")).toBe(ok ? "ok" : "failed");
+      expect(icon.classes()).toContain(ok ? "text-status-positive" : "text-status-negative");
+    });
+  });
+
+  it("a failed run with no verdict card names the MCP that answered no call in its notice", () => {
+    const run = autoresolveRun({
+      state: "failed",
+      plan: null,
+      ended_at_us: RCA_T0 + sec(60),
+      outcome: {
+        verdict: null,
+        prior_verdict: null,
+        system_summary: "",
+        explanation: null,
+        error: "The run ended without a plan",
+        mcp_unreachable: true,
+        mcp_unreachable_note: "Every call to the deepwiki MCP failed.",
+      },
+    });
+    const w = mountView(run);
+
+    expect(w.get('[data-test="autoresolve-run-notice-failed"]').text()).toContain(
+      "The run ended without a plan. Every call to the deepwiki MCP failed.",
+    );
+    expect(w.findAll('[data-test="autoresolve-unreachable-next"]')).toHaveLength(1);
+  });
+
   describe("an investigation that could not reach its MCP", () => {
     const said = "The hang MCP did not answer when the investigation started.";
     const ended = (state: AutoResolveRun["state"], outcome: Partial<AutoResolveOutcome>) =>
@@ -426,5 +509,94 @@ describe("AutoResolveRunView", () => {
 
       expect(w.find(NEXT).exists()).toBe(false);
     });
+  });
+
+  const waitingRun = () =>
+    autoresolveRun({
+      state: "waiting_analysis",
+      trigger: {
+        kind: "alert",
+        label: "Started by the alert Gateway 5xx",
+        by: "the alert Gateway 5xx",
+        alert_id: "a-5xx",
+      },
+      plan: null,
+      approval_deadline_us: null,
+      thread: rcaThread({ active: false, steps: [] }),
+      autoresolve: { id: "s1", name: "Restart payments pods" },
+    });
+
+  it("a run that waits for the incident's analysis says when it starts and asks for nothing", () => {
+    const w = mountView(waitingRun());
+
+    expect(w.get('[data-test="autoresolve-run-state"]').text()).toBe(
+      "Waits for the incident analysis",
+    );
+    expect(w.get('[data-test="autoresolve-run-waiting-analysis"]').text()).toBe(
+      "This run starts when the incident's analysis ends.",
+    );
+    for (const part of [
+      "autoresolve-approval-request",
+      "autoresolve-verdict-check",
+      "autoresolve-run-investigating",
+      "autoresolve-run-investigated",
+      "autoresolve-run-timeline",
+    ]) {
+      expect(w.find(`[data-test="${part}"]`).exists()).toBe(false);
+    }
+  });
+
+  it("someone who may not cancel a waiting run hears why from the server", async () => {
+    service.declineRun.mockRejectedValueOnce(
+      autoresolveRefusal(403, "Only an approver can cancel this run."),
+    );
+    const run = waitingRun();
+    const w = mountView(run);
+
+    await w.get('[data-test="autoresolve-run-cancel-waiting"]').trigger("click");
+    await flushPromises();
+
+    expect(service.declineRun).toHaveBeenCalledWith(expect.any(String), run.id, null, undefined);
+    expect(w.get('[data-test="autoresolve-run-cancel-waiting-notice"]').text()).toContain(
+      "Only an approver can cancel this run.",
+    );
+  });
+
+  it("Cancel ends a run that waits for the incident's analysis; the page then says who cancelled it and why", async () => {
+    const run = waitingRun();
+    const at = RCA_T0 + sec(90);
+    const reason = "Cancelled by ada@example.com while it waited for the incident analysis";
+    nextRead.value = {
+      ...run,
+      state: "declined",
+      ended_at_us: at,
+      declined_by: "ada@example.com",
+      declined_at_us: at,
+      outcome: {
+        verdict: null,
+        prior_verdict: null,
+        system_summary: "",
+        explanation: null,
+        error: reason,
+      },
+    };
+    service.declineRun.mockResolvedValueOnce(axiosReply(undefined));
+    const w = mountView(run);
+
+    const cancel = w.get('[data-test="autoresolve-run-cancel-waiting"]');
+    expect(cancel.text()).toBe("Cancel");
+    await cancel.trigger("click");
+    await flushPromises();
+
+    expect(service.declineRun).toHaveBeenCalledWith(expect.any(String), run.id, null, undefined);
+    expect(w.find('[data-test="autoresolve-run-cancel-waiting"]').exists()).toBe(false);
+    expect(w.get('[data-test="autoresolve-run-notice-declined"]').text()).toContain(reason);
+    const fact = w.get('[data-test="autoresolve-run-declined-fact"]').text();
+    expect(fact).toContain("Cancelled by");
+    expect(fact).toContain("ada@example.com");
+    expect(fact).not.toContain("Declined by");
+    expect(w.get('[data-test="autoresolve-run-timeline-declined"]').text()).toContain(
+      "Cancelled by ada@example.com",
+    );
   });
 });

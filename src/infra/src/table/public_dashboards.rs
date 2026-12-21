@@ -1144,7 +1144,6 @@ mod tests {
 
     #[tokio::test]
     async fn gate07_a_queued_write_commits_its_outbox_entry_with_the_row_and_only_then() {
-        let db = db().await;
         async fn entries(db: &DatabaseConnection) -> Vec<(String, i64)> {
             outbox_list_due(db, i64::MAX, 10)
                 .await
@@ -1153,6 +1152,8 @@ mod tests {
                 .map(|e| (e.link_id, e.rev))
                 .collect()
         }
+
+        let db = db().await;
         assert_eq!(
             insert_capped(&db, &link("l", "o", "d"), 10, 10, true)
                 .await
@@ -1188,7 +1189,6 @@ mod tests {
 
     #[tokio::test]
     async fn gate07_only_a_reasserted_apply_queues_its_put() {
-        let db = db().await;
         async fn queued(db: &DatabaseConnection) -> Vec<(String, i64)> {
             outbox_list_due(db, i64::MAX, 10)
                 .await
@@ -1197,6 +1197,8 @@ mod tests {
                 .map(|e| (e.link_id, e.rev))
                 .collect()
         }
+
+        let db = db().await;
         // Taken: an insert, then a newer rev.
         let first = replicated("l", 10, 10);
         assert_eq!(

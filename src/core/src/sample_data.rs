@@ -15,13 +15,12 @@
 
 use config::utils::json;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use crate::db::kv;
 
 const KV_KEY: &str = "sample_data";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SampleDataStatus {
     #[default]
@@ -30,7 +29,7 @@ pub enum SampleDataStatus {
 }
 
 /// The time window the org's sample data was loaded into, in microseconds since the epoch.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct SampleDataState {
     pub status: SampleDataStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -39,7 +38,7 @@ pub struct SampleDataState {
     pub end_time: Option<i64>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct PutSampleDataRequest {
     pub start_time: i64,
     pub end_time: i64,

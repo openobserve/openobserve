@@ -981,6 +981,8 @@ mod tests {
 
     #[test]
     fn test_chunk_by_writer_groups_and_caps_streams_keeping_their_stats() {
+        type Chunks = &'static [(usize, &'static [&'static str])];
+
         let stream = |name: &str, rows: usize| {
             let entries = vec![ingester::Entry {
                 stream: Arc::from(name),
@@ -994,7 +996,6 @@ mod tests {
                 entries,
             }
         };
-        type Chunks = &'static [(usize, &'static [&'static str])];
         let input = [(0, "a"), (1, "b"), (0, "c"), (0, "d"), (1, "e")];
         let cases: [(usize, Chunks); 4] = [
             (
@@ -1049,12 +1050,9 @@ mod tests {
     #[test]
     fn test_stream_key_checks_drop_only_unstorable_streams() {
         let long_name = "m".repeat(infra::file_list::STREAM_KEY_MAX_LEN);
-        let bounded =
-            infra::file_list::stream_key_violation("org", StreamType::Metrics, &long_name)
-                .is_some();
         let mut checks = StreamKeyChecks::default();
         assert!(checks.violation("org", "short").is_none());
-        assert_eq!(checks.violation("org", &long_name).is_some(), bounded);
+        assert!(checks.violation("org", &long_name).is_some());
 
         let mut records: RecordsByStream<()> = HashMap::new();
         records.insert("short".to_string(), vec![(record_with(1), ())]);
@@ -1064,15 +1062,11 @@ mod tests {
         );
         let dropped = checks.drop_unstorable("org", &mut records);
         assert!(records.contains_key("short"));
-        assert_eq!(records.contains_key(&long_name), !bounded);
-        if bounded {
-            assert_eq!(dropped.len(), 1);
-            assert_eq!(dropped[0].0, long_name);
-            assert!(dropped[0].1.starts_with("Stream name too long"));
-            assert_eq!(dropped[0].2, 2);
-        } else {
-            assert!(dropped.is_empty());
-        }
+        assert!(!records.contains_key(&long_name));
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].0, long_name);
+        assert!(dropped[0].1.starts_with("Stream name too long"));
+        assert_eq!(dropped[0].2, 2);
     }
 
     #[test]

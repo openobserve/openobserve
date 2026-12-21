@@ -250,6 +250,21 @@
     "category": "networking"
   },
   {
+    "path": "/ingestion/networking/snmp",
+    "label": "SNMP",
+    "category": "networking"
+  },
+  {
+    "path": "/ingestion/networking/gnmi",
+    "label": "gNMI",
+    "category": "networking"
+  },
+  {
+    "path": "/ingestion/networking/redfish",
+    "label": "Redfish",
+    "category": "networking"
+  },
+  {
     "path": "/ingestion/message-queues/kafka",
     "label": "Kafka",
     "category": "messagequeues"

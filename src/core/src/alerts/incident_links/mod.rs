@@ -15,11 +15,11 @@
 
 //! Links between incidents on services one call apart, drawn from the service graph's calls.
 
-mod evidence;
 mod job;
-mod linker;
-mod rules;
+mod kube_reads;
+mod reads;
 mod view;
 
 pub use job::{LINK_INTERVAL_SECS, run_links};
-pub use view::{Listed, detail_links, listed_in_window, overlay, services_of};
+pub use reads::{read_anchors, read_around};
+pub use view::{detail_links, listed_in_window, listed_with_subject};

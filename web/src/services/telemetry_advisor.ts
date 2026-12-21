@@ -169,6 +169,11 @@ export interface StreamSample {
   sizes_available: boolean;
   files_skipped: number;
   manual: boolean;
+  /** The full-text-search field mined for log patterns; absent when the sample had none. */
+  text_field?: string;
+  /** Sampled rows the patterns came from; fewer than `rows_sampled` when memory ran out. */
+  mined_rows?: number;
+  pattern_error?: string;
 }
 
 export interface SensitiveHits {
@@ -216,6 +221,30 @@ export interface ValueFieldsView {
   sampled: boolean;
   sample: StreamSample | null;
   fields: FieldStats[];
+}
+
+/** A log pattern of the latest sample; the search, filter and rule exist for an exact one. */
+export interface PatternView {
+  field: string;
+  template: string;
+  pattern_key: string;
+  pattern_rows: number;
+  pattern_share: number;
+  condition_regex: string;
+  condition_words: string;
+  exact: boolean;
+  first_seen: number;
+  last_seen: number;
+  count: CountQuery;
+  logs_filter: string;
+  target: RuleTarget;
+}
+
+export interface PatternsView {
+  sampled: boolean;
+  sample: StreamSample | null;
+  total: CountQuery | null;
+  patterns: PatternView[];
 }
 
 export interface IgnoreRecord {
@@ -348,6 +377,8 @@ export interface PipelinePlan {
   action: "create" | "extend";
   pipeline_id: string | null;
   pipeline_name: string;
+  /** The function a field rule's line goes into, which the pipeline runs. */
+  function_name: string | null;
 }
 
 export interface PipelineView {
@@ -357,8 +388,6 @@ export interface PipelineView {
   not_offered: string | null;
   auto: PipelinePlan | null;
   auto_blocked: string | null;
-  /** The condition of the pipeline the Advisor writes, when it writes one. */
-  auto_text: string | null;
 }
 
 export type FleetTargetClass = "exclusive" | "shared" | "unresolved";
@@ -542,6 +571,8 @@ const telemetryAdvisor = {
   ) => http().get<FieldsView>(`${streamPath(org, type, stream)}/fields`, { params, signal }),
   valueFields: (org: string, type: AdvisorStreamType, stream: string, signal?: AbortSignal) =>
     http().get<ValueFieldsView>(`${streamPath(org, type, stream)}/value-fields`, { signal }),
+  patterns: (org: string, stream: string, signal?: AbortSignal) =>
+    http().get<PatternsView>(`${streamPath(org, "logs", stream)}/patterns`, { signal }),
   analyse: (org: string, type: AdvisorStreamType, stream: string) =>
     http().post<{ status: string }>(`${streamPath(org, type, stream)}/analyse`),
   ignores: (org: string, signal?: AbortSignal) =>

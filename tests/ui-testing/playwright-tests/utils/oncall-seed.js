@@ -715,8 +715,7 @@ async function seedNotificationDestination(page, baseName) {
  * A scheduled alert that pages a team.
  *
  * `oncall_team` is an on-call team's **id**. It is a destination in its own
- * right (§4.1): an alert carrying it saves with `destinations: []` and
- * `workflows: []`.
+ * right (§4.1): an alert carrying it saves with `destinations: []`.
  *
  * `multiAlert` is the §5 distinction and it is NOT cosmetic. With
  * `aggregation.multi_alert: true` a result set spanning two owning teams opens
@@ -740,6 +739,7 @@ async function createPagingAlert(page, {
   periodMinutes = 10,
   folder = 'default',
   enabled = true,
+  runbookUrl = undefined,
 } = {}) {
   const payload = {
     name,
@@ -779,6 +779,7 @@ async function createPagingAlert(page, {
     enabled,
   };
   if (teamId) payload.oncall_team = teamId;
+  if (runbookUrl) payload.runbook_url = runbookUrl;
   // An alert with no priority opens its page at the server's default, not P1, so a
   // severity-specific assertion has to name one or it silently tests another rung.
   if (priority !== undefined) payload.priority = priority;

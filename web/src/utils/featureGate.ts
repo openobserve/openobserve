@@ -40,7 +40,10 @@ export const LOCKED_FEATURES: Partial<Record<string, { icon: IconName }>> = {
 };
 
 interface RejectedResponse {
-  response?: { status?: number; data?: { code?: unknown; error_detail?: unknown } };
+  response?: {
+    status?: number;
+    data?: { code?: unknown; error_detail?: unknown; message?: unknown };
+  };
 }
 
 /** A key the backend did not send is enabled: older backends and ungated features omit it. */
@@ -112,6 +115,12 @@ export type ForbiddenState = boolean | string[];
 
 export const forbiddenState = (error: unknown): ForbiddenState =>
   licenseDeniedFeatures(error) ?? (error as RejectedResponse | undefined)?.response?.status === 403;
+
+/** The 403 a cipher keys request gets when the instance has the feature switched off, not a permission refusal. */
+export const cipherKeysNotEnabled = (error: unknown): boolean => {
+  const response = (error as RejectedResponse | undefined)?.response;
+  return response?.status === 403 && response.data?.message === "Cipher keys are not enabled";
+};
 
 /** Missing feature keys of a denial by the license (403 + 40001) or the org's contract (40002). */
 export const licenseDeniedFeatures = (error: unknown): string[] | null => {
@@ -197,7 +206,10 @@ export const usageLimitMeters = (error: unknown): string[] | null => {
     return null;
   const detail = (response.data as { error_detail?: unknown }).error_detail;
   return typeof detail === "string"
-    ? detail.split(",").map((meter) => meter.trim()).filter(Boolean)
+    ? detail
+        .split(",")
+        .map((meter) => meter.trim())
+        .filter(Boolean)
     : [];
 };
 

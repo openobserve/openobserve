@@ -53,7 +53,7 @@ async function apiTotal(request) {
     },
   });
   expect(response.ok(), await response.text()).toBe(true);
-  return (await response.json()).total;
+  return Number((await response.json()).hits?.[0]?.zo_sql_num ?? 0);
 }
 
 async function open(page) {

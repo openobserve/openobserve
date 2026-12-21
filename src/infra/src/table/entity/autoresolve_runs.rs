@@ -82,6 +82,10 @@ pub struct Model {
     pub incident_id: Option<String>,
     /// Who declined the run's plan; the decline time is `ended_at_us`.
     pub declined_by: Option<String>,
+    /// The incident analysis a `waiting_analysis` run starts after.
+    pub analysis_run_id: Option<String>,
+    /// The alert the run works on: its firing started the run, or a person started it on it.
+    pub alert_id: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

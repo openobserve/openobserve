@@ -25,7 +25,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <OPageLayout
     data-test="ai-datasets-page"
     :title="t('aiObservability.nav.datasets')"
-    :subtitle="t('aiObservability.subtitle.datasets')"
     icon="table-chart"
     bleed
     :scroll="false"
@@ -69,13 +68,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="h-full w-full"
       >
         <template #toolbar-trailing>
-          <ORefreshButton
-            layout="inline"
-            variant="outline"
+          <AiRefreshControls
+            shortcut-id="aiDatasetsRefresh"
+            data-test="ai-datasets"
+            :is-loading="fetching"
             :last-run-at="lastUpdatedAt"
-            :loading="fetching"
-            data-test="ai-datasets-refresh-btn"
-            @click="refreshDatasets"
+            :cancellable="false"
+            @refresh="refreshDatasets"
           />
         </template>
 
@@ -152,7 +151,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
 
         <template #cell-updatedAt="{ row }">
-          <OTimeCell :value="row.updatedAt" unit="ms" mode="relative" :empty-label="DASH" />
+          <OTimeCell
+            :value="row.updatedAt"
+            unit="ms"
+            mode="relative"
+            :relative-cutoff-days="Infinity"
+            :timezone="store.state.timezone"
+            :empty-label="DASH"
+          />
         </template>
 
         <template #cell-actions="{ row }">
@@ -252,41 +258,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             required
             data-test="ai-datasets-create-name"
           />
-          <div class="flex flex-col gap-1.5">
-            <span class="inline-flex items-center gap-1">
-              <span
-                class="o-input-label text-compact text-input-label-text leading-tight font-medium"
-              >
-                {{ t("aiObservability.datasets.create.descriptionLabel") }}
-              </span>
-              <span class="text-text-secondary text-2xs font-normal">{{
-                t("common.optional")
-              }}</span>
-            </span>
-            <OFormTextarea
-              name="description"
-              :placeholder="t('aiObservability.datasets.create.descriptionPlaceholder')"
-              :rows="3"
-              data-test="ai-datasets-create-description"
-            />
-          </div>
-          <div class="flex flex-col gap-1.5">
-            <span class="inline-flex items-center gap-1">
-              <span
-                class="o-input-label text-compact text-input-label-text leading-tight font-medium"
-              >
-                {{ t("aiObservability.datasets.create.tagsLabel") }}
-              </span>
-              <span class="text-text-secondary text-2xs font-normal">{{
-                t("common.optional")
-              }}</span>
-            </span>
-            <OFormTagInput
-              name="tags"
-              :placeholder="t('aiObservability.datasets.create.tagsPlaceholder')"
-              data-test="ai-datasets-create-tags"
-            />
-          </div>
+          <OFormTextarea
+            name="description"
+            :label="t('aiObservability.datasets.create.descriptionLabel')"
+            :placeholder="t('aiObservability.datasets.create.descriptionPlaceholder')"
+            :rows="3"
+            data-test="ai-datasets-create-description"
+          />
+          <OFormTagInput
+            name="tags"
+            :label="t('aiObservability.datasets.create.tagsLabel')"
+            :placeholder="t('aiObservability.datasets.create.tagsPlaceholder')"
+            data-test="ai-datasets-create-tags"
+          />
         </div>
       </OForm>
     </ODrawer>
@@ -294,6 +278,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
+import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { isInputFocused } from "@/utils/keyboardShortcuts";
+import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefreshControls.vue";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import {
   importDatasetItemsMutation,
@@ -310,7 +297,6 @@ import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
@@ -476,6 +462,15 @@ const columns = computed<OTableColumnDef[]>(() => [
 // Named handler: binding refresh straight to @click puts the MouseEvent in
 // `force`.
 const refreshDatasets = () => refresh(true);
+
+useShortcuts([
+  {
+    id: "aiDatasetsRefresh",
+    handler: () => {
+      if (!isInputFocused()) refreshDatasets();
+    },
+  },
+]);
 
 async function refresh(force = true) {
   if (!orgId.value) return;

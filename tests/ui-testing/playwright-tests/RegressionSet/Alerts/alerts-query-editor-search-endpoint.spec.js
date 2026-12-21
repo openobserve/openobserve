@@ -27,7 +27,8 @@ test.describe('Alerts query editor picks the right search endpoint', () => {
     await pm.alertsPage.navigateToAlertsPage();
   });
 
-  test('single-window Run Query goes to _search, never _search_multi', {
+  // UI searches stream (AGENTS.md); a single window must never take the multi-window endpoint.
+  test('single-window Run Query streams over _search_stream, never a multi-window search', {
     tag: ['@bug-11167', '@P2', '@regression', '@alertsRegression', '@alertsRegressionQueryEditor']
   }, async () => {
     await pm.alertsPage.setupScheduledAlertWizardToStep2(STREAM, `${PREFIX}_single`);
@@ -36,13 +37,17 @@ test.describe('Alerts query editor picks the right search endpoint', () => {
     await pm.alertsPage.clickSqlTab();
     await pm.alertsPage.clickViewEditorButton();
     await pm.alertsPage.typeSqlInEditor(`SELECT COUNT(*) as cnt FROM "${STREAM}"`);
-    await pm.alertsPage.clickRunQueryAndWait();
+    const run = await pm.alertsPage.runQueryAndGetSearchResult();
 
+    expect(run.endpoint, 'Run Query itself must use the single-window stream').toBe('_search_stream');
+    expect(run.status).toBe(200);
+    await pm.alertsPage.expectSqlOutputRendered();
     const endpoints = pm.alertsPage.getCapturedSearchEndpoints();
-    expect(endpoints, 'Run Query must issue a search request').not.toEqual([]);
-    expect(endpoints).toContain('_search');
+    expect(endpoints).toContain('_search_stream');
     expect(endpoints).not.toContain('_search_multi');
-    testLogger.info('Single-window query used _search', { endpoints });
+    expect(endpoints).not.toContain('_search_multi_stream');
+    expect(endpoints, 'no one-shot search once streaming is available').not.toContain('_search');
+    testLogger.info('Single-window query streamed over _search_stream', { endpoints });
   });
 
   test('the all-time-windows badge stays hidden without comparison windows', {
@@ -53,7 +58,8 @@ test.describe('Alerts query editor picks the right search endpoint', () => {
     await pm.alertsPage.clickSqlTab();
     await pm.alertsPage.clickViewEditorButton();
     await pm.alertsPage.typeSqlInEditor(`SELECT COUNT(*) as cnt FROM "${STREAM}"`);
-    await pm.alertsPage.clickRunQueryAndWait();
+    const run = await pm.alertsPage.runQueryAndGetSearchResult();
+    expect(run.status).toBe(200);
 
     await pm.alertsPage.expectNoMultiWindowBadge();
     testLogger.info('Multi-window badge correctly absent');

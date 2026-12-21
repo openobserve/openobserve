@@ -61,12 +61,12 @@ describe("license denials", () => {
   });
 
   it("warns again after navigation and ignores requests the old page started", () => {
-    addLicenseDeniedError(["workflows"]);
+    addLicenseDeniedError(["synthetics"]);
     vi.setSystemTime(Date.now() + 1);
     clearLicenseDenials();
     addLicenseDeniedError(["oncall"], Date.now() - 1);
     expect(toast).toHaveBeenCalledTimes(1);
-    addLicenseDeniedError(["workflows"]);
+    addLicenseDeniedError(["synthetics"]);
     expect(toast).toHaveBeenCalledTimes(2);
   });
 
@@ -81,7 +81,7 @@ describe("license denials", () => {
 
   it("stays silent on a locked page", () => {
     vi.mocked(isPageLocked).mockReturnValue(true);
-    addLicenseDeniedError(["workflows"]);
+    addLicenseDeniedError(["synthetics"]);
     expect(toast).not.toHaveBeenCalled();
   });
 
@@ -106,7 +106,10 @@ describe("license denials", () => {
 
     it("is worded like the banner: the org's block, plain meter names and the banner's end time (B50)", () => {
       const until = Date.UTC(2026, 11, 14, 0, 0) * 1000;
-      store.state.zoConfig = { ...zoConfig, contract_usage_block: { meters: ["ingestion"], until } };
+      store.state.zoConfig = {
+        ...zoConfig,
+        contract_usage_block: { meters: ["ingestion"], until },
+      };
       addUsageLimitError(["query"]);
       const text = message();
       expect(text).toContain(usageBlockEnd(until));

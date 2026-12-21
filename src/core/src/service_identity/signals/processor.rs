@@ -14,8 +14,10 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
 };
 
 use config::{
@@ -24,6 +26,10 @@ use config::{
         search::Request,
         service_identity::{AliasRow, alias_key},
         stream::{StreamStats, StreamType},
+    },
+    metrics::service_signals::{
+        SERVICE_SIGNALS_SCAN_RECORDS, SERVICE_SIGNALS_SEARCHES, SERVICE_SIGNALS_STEP_SECONDS,
+        SERVICE_SIGNALS_STEPS, SERVICE_SIGNALS_WINDOW_FAILURES,
     },
     utils::time::{SECOND_MICRO_SECS, now_micros},
 };
@@ -52,7 +58,9 @@ use crate::traces::service_graph::v4::{
 };
 
 tokio::task_local! {
-    pub(super) static QUERY_COUNT: std::cell::Cell<u64>;
+    pub(super) static QUERY_COUNT: Cell<u64>;
+    static STEP: StepScope;
+    static WINDOW_STEPS: Cell<[Duration; SERVICE_SIGNALS_STEPS.len()]>;
 }
 
 // An org runs this many windows of time per tick, so its one evaluation covers several windows.
@@ -66,6 +74,8 @@ const SKIP_IDLE: &str = "no recent trace or RUM data and no verdict work";
 const SKIP_NOT_ALLOWED: &str = "org is being deleted, blocked or outside its trial";
 // An info line names at most this many orgs; the rest are counted.
 const MAX_LOGGED_ORGS: usize = 20;
+// Minutes before the next attempt at a window, after 1, 2, 3, 4 and 5 or more failed attempts.
+const BACKOFF_MINUTES: [i64; 5] = [1, 2, 4, 8, 16];
 
 // Scopes with rollup rows since their org's last evaluation; an org absent here is evaluated whole.
 static DIRTY: LazyLock<Mutex<HashMap<String, BTreeSet<String>>>> = LazyLock::new(Default::default);
@@ -76,6 +86,8 @@ static SKIP_OWNER: LazyLock<Mutex<Option<String>>> = LazyLock::new(Default::defa
 // Trace streams logged as lacking span columns, logged again only after they had them.
 static MISSING_COLUMNS: LazyLock<Mutex<HashSet<(String, String)>>> =
     LazyLock::new(Default::default);
+// Each org's failing window, so a window that keeps failing is tried less often (P1-1).
+static FAILURES: LazyLock<Mutex<HashMap<String, Failure>>> = LazyLock::new(Default::default);
 
 #[derive(Default)]
 pub struct WindowOutput {
@@ -127,11 +139,117 @@ enum Step {
     Evaluate,
 }
 
+/// The fixed `step` label of the step metrics; no label names an org or a stream.
+/// The order matches `SERVICE_SIGNALS_STEPS`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub(super) enum SignalStep {
+    RollupTraces,
+    RollupRum,
+    DetectRead,
+    /// Detection's metadata DB reads and writes: epoch, ownership check, first seen, table writes.
+    DetectMeta,
+    DetectMap,
+    VerdictRead,
+    VerdictEval,
+    Write,
+}
+
+impl SignalStep {
+    fn as_str(self) -> &'static str {
+        SERVICE_SIGNALS_STEPS[self as usize]
+    }
+}
+
+/// The step a search counts under, and the time its nested steps took.
+struct StepScope {
+    step: SignalStep,
+    nested: Cell<Duration>,
+}
+
+/// A rollup read (T1, T2, T3, R1 to R3) failed before the window wrote anything; transparent.
+#[derive(Debug)]
+struct SourceReadError(anyhow::Error);
+
+impl std::fmt::Display for SourceReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for SourceReadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.0.source()
+    }
+}
+
+/// An org's failing window: its end, the failed attempts at it and when the next may run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Failure {
+    end: i64,
+    attempts: usize,
+    retry_at: i64,
+}
+
+impl Failure {
+    /// The record after one more failed attempt at `end`; a new window starts the count again.
+    fn next(previous: Option<Failure>, end: i64, now: i64) -> Failure {
+        let attempts = previous
+            .filter(|failure| failure.end == end)
+            .map_or(1, |failure| failure.attempts + 1);
+        let minutes = BACKOFF_MINUTES[attempts.min(BACKOFF_MINUTES.len()) - 1];
+        Failure {
+            end,
+            attempts,
+            retry_at: now + minutes * 60 * SECOND_MICRO_SECS,
+        }
+    }
+}
+
 /// Each org's trace and RUM source streams.
 type Sources = BTreeMap<String, Vec<(String, StreamType)>>;
 
+/// Counts a search for the window's log line, including a settled cache hit.
 pub(super) fn record_query() {
     let _ = QUERY_COUNT.try_with(|count| count.set(count.get().saturating_add(1)));
+}
+
+/// Counts a search that the step sent to a querier.
+pub(crate) fn record_search() {
+    if let Ok(step) = STEP.try_with(|scope| scope.step) {
+        SERVICE_SIGNALS_SEARCHES
+            .with_label_values(&[step.as_str()])
+            .inc();
+    }
+}
+
+/// Runs `work` as `step`: its searches count under it, and its time without nested steps.
+pub(super) async fn measured<T>(step: SignalStep, work: impl std::future::Future<Output = T>) -> T {
+    let started = Instant::now();
+    let scope = StepScope {
+        step,
+        nested: Cell::new(Duration::ZERO),
+    };
+    let (out, nested) = STEP
+        .scope(scope, async {
+            let out = work.await;
+            (out, STEP.with(|scope| scope.nested.get()))
+        })
+        .await;
+    let elapsed = started.elapsed();
+    let _ = STEP.try_with(|outer| outer.nested.set(outer.nested.get() + elapsed));
+    let own = elapsed.saturating_sub(nested);
+    let added = WINDOW_STEPS.try_with(|steps| {
+        let mut totals = steps.get();
+        totals[step as usize] += own;
+        steps.set(totals);
+    });
+    if added.is_err() {
+        SERVICE_SIGNALS_STEP_SECONDS
+            .with_label_values(&[step.as_str()])
+            .observe(own.as_secs_f64());
+    }
+    out
 }
 
 pub async fn process_service_signals() -> Result<(), anyhow::Error> {
@@ -167,6 +285,7 @@ pub async fn process_tick_at(now: i64) -> Result<(), anyhow::Error> {
     // Another node now writes the windows, so this disk's state is stale from here on.
     if *claim.borrow() {
         super::snapshot::forget(|_| false);
+        FAILURES.lock().expect("service signals failures").clear();
     }
     let unlock = dist_lock::unlock(&lock).await;
     result?;
@@ -188,7 +307,11 @@ pub async fn process_org_window(
         generation: now_micros(),
     };
     let (out, ring) = process_org_window_owned(org, streams, start, end, &ownership).await?;
-    super::verdicts::evaluate(org, &ring, None, &ownership).await?;
+    per_window(measured(
+        SignalStep::VerdictEval,
+        super::verdicts::evaluate(org, &ring, None, &ownership),
+    ))
+    .await?;
     super::verdicts::emit_pending(org, &ring, &ownership).await?;
     Ok(out)
 }
@@ -210,8 +333,10 @@ pub(super) async fn query(
             .with_size(page_size as i64)
             .with_regions(vec!["local".to_string()], vec![config::get_cluster_name()]);
         record_query();
-        let input = SearchInput::internal(&config::ider::generate(), org, kind, request);
+        record_search();
+        let input = SearchInput::internal(config::ider::generate(), org, kind, request);
         let response = search_service::search(input).await?;
+        record_scan(response.scan_records);
         anyhow::ensure!(!response.is_partial, "partial service signals search");
         response
             .hits
@@ -244,11 +369,12 @@ async fn process_org_window_owned(
     ownership: &Ownership<'_>,
 ) -> anyhow::Result<(WindowOutput, Ring)> {
     QUERY_COUNT
-        .scope(std::cell::Cell::new(0), async {
-            let result = process_org_window_body(org, streams, start, end, ownership).await;
+        .scope(Cell::new(0), async {
+            let result =
+                per_window(process_org_window_body(org, streams, start, end, ownership)).await;
             log::info!(
                 "[ServiceSignals] org={org} window_end={end} queries={}",
-                QUERY_COUNT.with(std::cell::Cell::get)
+                QUERY_COUNT.with(Cell::get)
             );
             result
         })
@@ -293,9 +419,17 @@ async fn process_org_window_body(
             if !missing.is_empty() {
                 continue;
             }
-            trace_rows(org, &cols, &ctx, &identity, &mut out).await?;
+            measured(
+                SignalStep::RollupTraces,
+                trace_rows(org, &cols, &ctx, &identity, &mut out),
+            )
+            .await?;
         } else {
-            rum_rows(org, &cols, &ctx, &identity, &mut out, ownership).await?;
+            measured(
+                SignalStep::RollupRum,
+                rum_rows(org, &cols, &ctx, &identity, &mut out, ownership),
+            )
+            .await?;
         }
     }
     ownership.check().await?;
@@ -310,8 +444,11 @@ async fn process_org_window_body(
     .await?;
     ownership.check().await?;
     learn_aliases(org, &out.pods, end, ownership).await?;
-    let ring =
-        super::deploys::detect(org, end, end - start, &out.signals, &out.pods, ownership).await?;
+    let ring = measured(
+        SignalStep::DetectMap,
+        super::deploys::detect(org, end, end - start, &out.signals, &out.pods, ownership),
+    )
+    .await?;
     let filled = super::k8s_versions::without_span_texts(
         org,
         bounded_observations(
@@ -358,7 +495,9 @@ async fn trace_rows(
     let stream = ctx.source_stream.as_str();
     let folded = sql::build_t2_folded_sql(stream, start, end, cols, sql::T2_TOP_N);
     if folded.is_some() {
-        let hits = query(org, StreamType::Traces, folded, start, end).await?;
+        let hits = query(org, StreamType::Traces, folded, start, end)
+            .await
+            .map_err(source_read)?;
         let folded_ops: u64 = hits
             .iter()
             .filter(|hit| hit["operation"] == sql::OTHER_OPERATION)
@@ -380,7 +519,8 @@ async fn trace_rows(
             start,
             end,
         )
-        .await?;
+        .await
+        .map_err(source_read)?;
         out.signals.extend(mappers::map_t1(ctx, &hits, identity));
     }
     let hits = query(
@@ -390,7 +530,8 @@ async fn trace_rows(
         start,
         end,
     )
-    .await?;
+    .await
+    .map_err(source_read)?;
     out.pods.extend(mappers::map_t3(ctx, &hits));
     Ok(())
 }
@@ -417,15 +558,17 @@ async fn rum_rows(
         start,
         end,
     )
-    .await?;
+    .await
+    .map_err(source_read)?;
     out.signals.extend(mappers::map_r1(ctx, &hits, identity));
     let observations = bounded_observations(org, mappers::r1_observations(ctx, &hits, identity));
+    let handed_off = !observations.is_empty();
     ownership.check().await?;
-    let outcome = db::service_versions::queue_observations(org, observations);
-    if outcome.should_flush {
+    if db::service_versions::queue_observations(org, observations).should_flush {
         ownership.check().await?;
         db::service_versions::flush_org(org).await?;
     }
+    let read_error = |error| later_read_error(handed_off, error);
     let hits = query(
         org,
         kind,
@@ -433,7 +576,8 @@ async fn rum_rows(
         start,
         end,
     )
-    .await?;
+    .await
+    .map_err(read_error)?;
     out.detail.extend(mappers::map_r2(ctx, &hits, identity));
     let hits = query(
         org,
@@ -442,7 +586,8 @@ async fn rum_rows(
         start,
         end,
     )
-    .await?;
+    .await
+    .map_err(read_error)?;
     out.detail.extend(mappers::map_r3(ctx, &hits, identity));
     Ok(())
 }
@@ -459,6 +604,7 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
         super::deploys::forget_history(|_| false);
         super::deploys::forget_rings(|_| false);
         super::writer::forget(|_| false);
+        FAILURES.lock().expect("service signals failures").clear();
         let restored = super::snapshot::restore_all(&owner).await;
         log::info!("[ServiceSignals] claimed from {owner:?}; {restored} org snapshots restored");
     }
@@ -492,9 +638,14 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
     for org in &known {
         plans.push(plan_for(org, planned, horizon, interval).await?);
     }
+    let plans = {
+        let mut failures = FAILURES.lock().expect("service signals failures");
+        failures.retain(|org, _| known.contains(org));
+        plans
+    };
     let behind = now - horizon;
     let sources = &sources;
-    let results = run_plans(
+    let results = run_backed_off(
         plans,
         RunLimits {
             concurrency: org_lanes(config::get_config().limit.cpu_num),
@@ -502,7 +653,7 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
             rescan: interval,
         },
         &now_micros,
-        || tokio::time::sleep(std::time::Duration::from_micros(interval.unsigned_abs())),
+        || tokio::time::sleep(Duration::from_micros(interval.unsigned_abs())),
         |seen: BTreeSet<String>| async move {
             let horizon = now_micros() - behind;
             let latest = align_down(horizon, interval);
@@ -822,6 +973,70 @@ async fn first_seen(org: &str) -> Option<i64> {
 }
 
 /// Runs the fresh lane first, then fewest pending windows first, and orgs found meanwhile.
+/// `run_plans` with the per-org back-off: an org whose next window failed waits until its retry
+/// time, and every window attempt and close updates the org's record.
+#[allow(clippy::too_many_arguments)]
+async fn run_backed_off<K, P, PF, D, DF, W, WF, T, C, CF>(
+    plans: Vec<OrgPlan>,
+    limits: RunLimits,
+    clock: &K,
+    pause: P,
+    discover: D,
+    window: W,
+    close: C,
+) -> Vec<(String, anyhow::Result<()>)>
+where
+    K: Fn() -> i64,
+    P: Fn() -> PF,
+    PF: std::future::Future<Output = ()>,
+    D: Fn(BTreeSet<String>) -> DF,
+    DF: std::future::Future<Output = Vec<OrgPlan>>,
+    W: Fn(String, i64) -> WF,
+    WF: std::future::Future<Output = anyhow::Result<T>>,
+    C: Fn(String, i64, T, Step) -> CF,
+    CF: std::future::Future<Output = (T, anyhow::Result<()>)>,
+{
+    let due = |plans| {
+        due_plans(
+            &mut FAILURES.lock().expect("service signals failures"),
+            plans,
+            clock(),
+        )
+    };
+    run_plans(
+        due(plans),
+        limits,
+        clock,
+        pause,
+        |seen| {
+            let found = discover(seen);
+            async move { due(found.await) }
+        },
+        |org: String, end: i64| {
+            let attempt = window(org.clone(), end);
+            async move {
+                attempt
+                    .await
+                    .inspect_err(|error| note_failure(&org, end, error, clock()))
+            }
+        },
+        |org: String, end: i64, ring: T, step: Step| {
+            let closing = close(org.clone(), end, ring, step);
+            async move {
+                let (ring, result) = closing.await;
+                if step != Step::Evaluate {
+                    match &result {
+                        Ok(()) => note_closed(&org, end),
+                        Err(error) => note_failure(&org, end, error, clock()),
+                    }
+                }
+                (ring, result)
+            }
+        },
+    )
+    .await
+}
+
 async fn run_plans<K, P, PF, D, DF, W, WF, T, C, CF>(
     plans: Vec<OrgPlan>,
     limits: RunLimits,
@@ -977,12 +1192,16 @@ async fn evaluate_dirty(org: &str, ring: &Ring, ownership: &Ownership<'_>) -> an
         .get(org)
         .cloned();
     QUERY_COUNT
-        .scope(std::cell::Cell::new(0), async {
-            let result = super::verdicts::evaluate(org, ring, due.as_ref(), ownership).await;
+        .scope(Cell::new(0), async {
+            let result = per_window(measured(
+                SignalStep::VerdictEval,
+                super::verdicts::evaluate(org, ring, due.as_ref(), ownership),
+            ))
+            .await;
             log::info!(
                 "[ServiceSignals] org={org} evaluated_at={} queries={}",
                 ring.end,
-                QUERY_COUNT.with(std::cell::Cell::get)
+                QUERY_COUNT.with(Cell::get)
             );
             result
         })
@@ -1064,6 +1283,110 @@ where
             return Ok(rows);
         }
     }
+}
+
+fn source_read(error: anyhow::Error) -> anyhow::Error {
+    anyhow::Error::new(SourceReadError(error))
+}
+
+// Queued observations can be written by the periodic flush job while R2 or R3 runs,
+// so once any are handed off, a failed read is not a clean source read.
+fn later_read_error(handed_off: bool, error: anyhow::Error) -> anyhow::Error {
+    if handed_off {
+        error
+    } else {
+        source_read(error)
+    }
+}
+
+fn failure_reason(error: &anyhow::Error) -> &'static str {
+    if error.downcast_ref::<SourceReadError>().is_some() {
+        "source_read"
+    } else {
+        "other"
+    }
+}
+
+fn note_failure(org: &str, end: i64, error: &anyhow::Error, now: i64) {
+    SERVICE_SIGNALS_WINDOW_FAILURES
+        .with_label_values(&[failure_reason(error)])
+        .inc();
+    let mut failures = FAILURES.lock().expect("service signals failures");
+    let failure = Failure::next(failures.get(org).copied(), end, now);
+    log::warn!(
+        "[ServiceSignals] org={org} window_end={end} failed attempt {}; next attempt after {}",
+        failure.attempts,
+        failure.retry_at
+    );
+    failures.insert(org.to_string(), failure);
+}
+
+/// The cursor moved past `end`, so a failure at it or before it is over.
+fn note_closed(org: &str, end: i64) {
+    let mut failures = FAILURES.lock().expect("service signals failures");
+    if failures.get(org).is_some_and(|failure| failure.end <= end) {
+        failures.remove(org);
+    }
+}
+
+/// Holds back an org whose next window failed until its back-off ends; a record for another
+/// window is stale, as the cursor moved or another node wrote meanwhile.
+fn due_plans(
+    failures: &mut HashMap<String, Failure>,
+    plans: Vec<OrgPlan>,
+    now: i64,
+) -> Vec<OrgPlan> {
+    plans
+        .into_iter()
+        .filter(|plan| {
+            let Some(failure) = failures.get(&plan.org) else {
+                return true;
+            };
+            if plan.ends.first() != Some(&failure.end) {
+                failures.remove(&plan.org);
+                return true;
+            }
+            let due = now >= failure.retry_at;
+            if !due {
+                log::debug!(
+                    "[ServiceSignals] org={} window_end={} held until {}",
+                    plan.org,
+                    failure.end,
+                    failure.retry_at
+                );
+            }
+            due
+        })
+        .collect()
+}
+
+fn record_scan(records: usize) {
+    if let Ok(step) = STEP.try_with(|scope| scope.step) {
+        SERVICE_SIGNALS_SCAN_RECORDS
+            .with_label_values(&[step.as_str()])
+            .inc_by(records as u64);
+    }
+}
+
+/// Runs one window or evaluation, then observes each step it ran once, with its summed time.
+async fn per_window<T>(work: impl std::future::Future<Output = T>) -> T {
+    let (out, totals) = WINDOW_STEPS
+        .scope(
+            Cell::new([Duration::ZERO; SERVICE_SIGNALS_STEPS.len()]),
+            async {
+                let out = work.await;
+                (out, WINDOW_STEPS.with(Cell::get))
+            },
+        )
+        .await;
+    for (step, total) in SERVICE_SIGNALS_STEPS.iter().zip(totals) {
+        if !total.is_zero() {
+            SERVICE_SIGNALS_STEP_SECONDS
+                .with_label_values(&[step])
+                .observe(total.as_secs_f64());
+        }
+    }
+    out
 }
 
 fn ensure_owned(lost: &tokio::sync::watch::Receiver<bool>) -> Result<(), anyhow::Error> {
@@ -2098,5 +2421,248 @@ mod tests {
         );
         assert_eq!(confidence("k8s_workload", "split"), ("proposed", "low"));
         assert_eq!(confidence("rename", "checkout"), ("proposed", "high"));
+    }
+
+    #[tokio::test]
+    async fn a_step_counts_its_searches_and_its_time_without_nested_steps() {
+        let searches = |step: SignalStep| {
+            SERVICE_SIGNALS_SEARCHES
+                .with_label_values(&[step.as_str()])
+                .get()
+        };
+        let scanned = |step: SignalStep| {
+            SERVICE_SIGNALS_SCAN_RECORDS
+                .with_label_values(&[step.as_str()])
+                .get()
+        };
+        let (read, read_records) = (
+            searches(SignalStep::VerdictRead),
+            scanned(SignalStep::VerdictRead),
+        );
+        let totals = WINDOW_STEPS
+            .scope(
+                Cell::new([Duration::ZERO; SERVICE_SIGNALS_STEPS.len()]),
+                async {
+                    measured(SignalStep::VerdictEval, async {
+                        measured(SignalStep::VerdictRead, async {
+                            record_query();
+                            record_search();
+                            record_search();
+                            record_scan(3);
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                        })
+                        .await;
+                        let (step, nested) = STEP.with(|scope| (scope.step, scope.nested.get()));
+                        assert_eq!(step, SignalStep::VerdictEval, "the outer step is back");
+                        assert!(nested >= Duration::from_millis(50), "{nested:?}");
+                    })
+                    .await;
+                    WINDOW_STEPS.with(Cell::get)
+                },
+            )
+            .await;
+        let eval = totals[SignalStep::VerdictEval as usize];
+        let nested = totals[SignalStep::VerdictRead as usize];
+        assert!(nested >= Duration::from_millis(50), "{nested:?}");
+        assert!(
+            eval < nested,
+            "the outer step leaves out its nested step: {eval:?} vs {nested:?}"
+        );
+        // Counters are global to the test binary, so another test can add to them.
+        assert!(searches(SignalStep::VerdictRead) >= read + 2);
+        assert!(scanned(SignalStep::VerdictRead) >= read_records + 3);
+
+        let reads = || {
+            SERVICE_SIGNALS_STEP_SECONDS
+                .with_label_values(&["detect_read"])
+                .get_sample_count()
+        };
+        let before = reads();
+        per_window(async {
+            for _ in 0..3 {
+                measured(SignalStep::DetectRead, async {}).await;
+            }
+        })
+        .await;
+        assert!(reads() > before, "a window observes the steps it ran");
+        assert!(
+            STEP.try_with(|scope| scope.step).is_err(),
+            "no step outside"
+        );
+    }
+
+    #[test]
+    fn a_failing_window_is_tried_after_1_2_4_8_then_every_16_minutes() {
+        const MINUTE: i64 = 60 * SECOND_MICRO_SECS;
+        let end = 300 * MINUTE;
+        let plan = || OrgPlan {
+            org: "o".to_string(),
+            ends: vec![end, end + 5 * MINUTE],
+            fresh: false,
+        };
+        let mut failures = HashMap::new();
+        let mut attempts = Vec::new();
+        // The job ticks every minute for an hour, and every attempt at the window fails.
+        for minute in 0..60 {
+            let now = end + minute * MINUTE;
+            if due_plans(&mut failures, vec![plan()], now).is_empty() {
+                continue;
+            }
+            attempts.push(minute);
+            let failure = Failure::next(failures.get("o").copied(), end, now);
+            failures.insert("o".to_string(), failure);
+        }
+        assert_eq!(attempts, [0, 1, 3, 7, 15, 31, 47]);
+        assert_eq!(failures["o"].attempts, 7);
+    }
+
+    #[test]
+    fn a_closed_window_or_a_moved_cursor_clears_the_back_off() {
+        const MINUTE: i64 = 60 * SECOND_MICRO_SECS;
+        let mut failures = HashMap::new();
+        let mut failure = Failure::next(None, 10 * MINUTE, 0);
+        for _ in 0..2 {
+            failure = Failure::next(Some(failure), 10 * MINUTE, 0);
+        }
+        assert_eq!((failure.attempts, failure.retry_at), (3, 4 * MINUTE));
+        failures.insert("o".to_string(), failure);
+        let plan = |first: i64| OrgPlan {
+            org: "o".to_string(),
+            ends: vec![first],
+            fresh: false,
+        };
+        assert!(due_plans(&mut failures, vec![plan(10 * MINUTE)], MINUTE).is_empty());
+        assert_eq!(
+            due_plans(&mut failures, vec![plan(15 * MINUTE)], MINUTE).len(),
+            1
+        );
+        assert!(
+            failures.is_empty(),
+            "a record for another window is dropped"
+        );
+        let next = Failure::next(Some(failure), 15 * MINUTE, 0);
+        assert_eq!(
+            (next.attempts, next.retry_at),
+            (1, MINUTE),
+            "a new window counts from 1"
+        );
+    }
+
+    #[test]
+    fn note_closed_clears_only_the_failed_window_and_earlier() {
+        let org = "backoff_note_closed_org";
+        let failure = Failure::next(None, 600, 0);
+        FAILURES.lock().unwrap().insert(org.to_string(), failure);
+        note_closed(org, 300);
+        assert_eq!(FAILURES.lock().unwrap().get(org), Some(&failure));
+        note_closed(org, 600);
+        assert!(FAILURES.lock().unwrap().get(org).is_none());
+    }
+
+    #[test]
+    fn a_failing_org_waits_while_another_org_keeps_running() {
+        use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+        const MINUTE: i64 = 60 * SECOND_MICRO_SECS;
+        let (failing, healthy) = ("backoff_run_failing_org", "backoff_run_healthy_org");
+        let end = 300 * MINUTE;
+        let clock = AtomicI64::new(end);
+        let now = || clock.load(Ordering::SeqCst);
+        let failed = AtomicUsize::new(0);
+        let ran = Mutex::new(Vec::new());
+        let mut held = Vec::new();
+        // The job ticks every minute; the failing org's window fails 3 times, then succeeds.
+        for minute in 0..12 {
+            clock.store(end + minute * MINUTE, Ordering::SeqCst);
+            let plans = [failing, healthy]
+                .into_iter()
+                .map(|org| OrgPlan {
+                    org: org.to_string(),
+                    ends: vec![end],
+                    fresh: false,
+                })
+                .collect();
+            TEST_RUNTIME.block_on(run_backed_off(
+                plans,
+                RunLimits {
+                    concurrency: 2,
+                    budget: 6 * MINUTE,
+                    rescan: 60 * MINUTE,
+                },
+                &now,
+                std::future::pending::<()>,
+                |_| async { Vec::new() },
+                |org: String, end: i64| {
+                    ran.lock().unwrap().push((org.clone(), minute));
+                    let fails = org == failing && failed.fetch_add(1, Ordering::SeqCst) < 3;
+                    async move {
+                        anyhow::ensure!(!fails, "pool timed out");
+                        Ok(end)
+                    }
+                },
+                |_: String, _: i64, ring: i64, _: Step| async move { (ring, Ok(())) },
+            ));
+            if minute == 5 {
+                held = FAILURES
+                    .lock()
+                    .unwrap()
+                    .get(failing)
+                    .copied()
+                    .into_iter()
+                    .collect();
+            }
+        }
+        let minutes = |name: &str| -> Vec<i64> {
+            ran.lock()
+                .unwrap()
+                .iter()
+                .filter(|(org, _)| org == name)
+                .map(|(_, minute)| *minute)
+                .collect()
+        };
+        assert_eq!(minutes(failing), [0, 1, 3, 7, 8, 9, 10, 11]);
+        assert_eq!(minutes(healthy), (0..12).collect::<Vec<_>>());
+        assert_eq!(
+            held,
+            [Failure {
+                end,
+                attempts: 3,
+                retry_at: end + 7 * MINUTE,
+            }],
+            "the record after the third failure holds the org until minute 7"
+        );
+        assert!(
+            FAILURES.lock().unwrap().get(failing).is_none(),
+            "the closed window cleared the record"
+        );
+    }
+
+    #[test]
+    fn only_a_rollup_read_failure_is_a_source_read_error() {
+        let read = source_read(anyhow::anyhow!("partial service signals search"));
+        assert_eq!(failure_reason(&read), "source_read");
+        assert_eq!(read.to_string(), "partial service signals search");
+        assert_eq!(failure_reason(&anyhow::anyhow!("pool timed out")), "other");
+    }
+
+    #[test]
+    fn a_read_after_r1_handed_off_observations_is_not_a_source_read() {
+        let timeout = || anyhow::anyhow!("R2 search timed out");
+        assert_eq!(
+            failure_reason(&later_read_error(false, timeout())),
+            "source_read"
+        );
+        // Below the flush threshold, the periodic flush job can still write R1 during R2.
+        let after_hand_off = later_read_error(true, timeout());
+        assert_eq!(failure_reason(&after_hand_off), "other");
+        assert_eq!(after_hand_off.to_string(), "R2 search timed out");
+    }
+
+    #[test]
+    fn each_step_names_its_label() {
+        assert_eq!(SignalStep::RollupTraces.as_str(), "rollup_traces");
+        assert_eq!(SignalStep::DetectMeta.as_str(), "detect_meta");
+        assert_eq!(SignalStep::DetectMap.as_str(), "detect_map");
+        assert_eq!(SignalStep::Write.as_str(), "write");
+        assert_eq!(SignalStep::Write as usize + 1, SERVICE_SIGNALS_STEPS.len());
     }
 }

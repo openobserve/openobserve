@@ -36,8 +36,7 @@ const OSelectStub = {
       const values = Array.from(target.selectedOptions).map((o) => o.value);
       (this as any).$emit("update:modelValue", values);
     },
-    // AlertTargetsSelect hands the stub {label, value} objects with type-tagged
-    // values ("dest:<name>"), not bare strings.
+    // AlertTargetsSelect hands the stub {label, value} objects, not bare strings.
     optValue(opt: any) {
       return typeof opt === "string" ? opt : opt.value;
     },
@@ -96,7 +95,9 @@ vi.mock("vue-router", () => ({
   })),
 }));
 
-vi.mock("vuex", () => ({
+// Partial: the alert destination picker's import chain loads the real store module (createStore).
+vi.mock("vuex", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vuex")>()),
   useStore: vi.fn(() => ({
     state: {
       selectedOrganization: {
@@ -165,11 +166,10 @@ describe("CheckAlerts", () => {
       const select = wrapper.find('[data-test="alert-destinations-select"]');
       expect(select.exists()).toBe(true);
 
-      // The stub renders <option> with :selected attribute. Values carry the
-      // shared field's type tag; the tag is stripped again on the way out.
+      // The stub renders <option> with :selected attribute.
       const selectedOpts = select.findAll("option[selected]");
       const selectedValues = selectedOpts.map((o) => o.attributes("value"));
-      expect(selectedValues).toEqual(["dest:dest-1", "dest:dest-2"]);
+      expect(selectedValues).toEqual(["dest-1", "dest-2"]);
     });
 
     it("should not show destination validation error on mount even when destinations are empty", () => {
@@ -209,13 +209,11 @@ describe("CheckAlerts", () => {
       // We trigger the select change event directly on the <select> element.
       const selectEl = wrapper.find('[data-test="alert-destinations-select"]');
 
-      // Select "dest-3" in addition to already-selected "dest-1". Option values
-      // are type-tagged; update:check must receive them UNtagged — that round
-      // trip is the shared field doing its job.
+      // Select "dest-3" in addition to already-selected "dest-1".
       const options = selectEl.findAll("option");
       options.forEach((opt) => {
         const val = opt.attributes("value");
-        if (val === "dest:dest-1" || val === "dest:dest-3") {
+        if (val === "dest-1" || val === "dest-3") {
           (opt.element as HTMLOptionElement).selected = true;
         } else {
           (opt.element as HTMLOptionElement).selected = false;

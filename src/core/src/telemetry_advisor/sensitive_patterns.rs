@@ -58,6 +58,41 @@ mod tests {
     }
 
     #[test]
+    fn test_nano_address_pattern() {
+        let p = sensitive_patterns()
+            .iter()
+            .find(|p| p.name == "Nano (XNO) Wallet Address")
+            .expect("the Nano pattern is in the list");
+        let re = regex::Regex::new(&p.regex).unwrap();
+        let addr = "nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3";
+        assert!(re.is_match(&format!("payout to {addr} sent")));
+        assert!(re.is_match(&format!("xrb_{}", &addr[5..])));
+        // one character short, a letter outside the alphabet, and a bad first character
+        assert!(!re.is_match(&addr[..addr.len() - 1]));
+        assert!(!re.is_match(&format!("{}l", &addr[..addr.len() - 1])));
+        assert!(!re.is_match(&format!("nano_2{}", &addr[6..])));
+    }
+
+    #[test]
+    fn test_nano_address_matches_one_pattern_only() {
+        let addr = "nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3";
+        let matching: Vec<_> = sensitive_patterns()
+            .iter()
+            .filter(|p| regex::Regex::new(&p.regex).unwrap().is_match(addr))
+            .map(|p| p.name.as_str())
+            .collect();
+        assert_eq!(matching, ["Nano (XNO) Wallet Address"]);
+        // `v` is not in the Nano alphabet, so no pattern takes it for a Nano address
+        let not_nano = format!("{}v", &addr[..addr.len() - 1]);
+        assert!(
+            sensitive_patterns()
+                .iter()
+                .filter(|p| p.name.starts_with("Nano"))
+                .all(|p| !regex::Regex::new(&p.regex).unwrap().is_match(&not_nano))
+        );
+    }
+
+    #[test]
     fn test_sensitive_patterns_have_no_lookaround_or_backreference() {
         for p in sensitive_patterns() {
             let unsupported = ["(?=", "(?!", "(?<=", "(?<!", "(?("]

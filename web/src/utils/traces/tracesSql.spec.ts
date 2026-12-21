@@ -29,12 +29,12 @@ import {
   fieldHasOtherCondition,
   fieldValuesCondition,
   fieldValuesSource,
+  exactTraceId,
   filterHasSubquery,
   hasMultipleStatements,
   hasOwnCondition,
   replaceOwnCondition,
   replaceSqlIdentifier,
-  sqlJoinKeyword,
   strayKeywordBeforeWhere,
   withFieldUnits,
   isRowQuery,
@@ -43,6 +43,7 @@ import {
   resultShape,
   openEndedPageCount,
   sqlPaging,
+  sqlSpanStream,
 } from "./tracesSql";
 import { MISSING_VALUE_KEY } from "@/components/common/fieldPanel/valueFilterExpression";
 import { EMPTY_TEXT_KEY, NULL_CELL_KEY } from "@/utils/query/fieldValueKeys";
@@ -55,6 +56,41 @@ beforeAll(async () => {
 });
 
 const info = (sql: string) => analyzeTracesSql(sql, parser);
+
+describe("exactTraceId", () => {
+  it.each([
+    ["trace_id='a9'", "a9"],
+    ["trace_id='a;b'", "a;b"],
+    ["trace_id='a--b'", "a--b"],
+    ["trace_id='a;b--c'", "a;b--c"],
+    [` "trace_id"  = 'ABC' `, "ABC"],
+    ["(trace_id = 't-1')", "t-1"],
+    ["trace_id='a''b'", "a'b"],
+  ])("extracts the single ID in %s", (filter, id) => {
+    expect(exactTraceId(filter, parser)).toBe(id);
+  });
+
+  it.each([
+    "trace_id=''",
+    "trace_id=' '",
+    "trace_id='x,y'",
+    "trace_id=123",
+    "trace_id=other_id",
+    "trace_id[0]='abc'",
+    "trace_id='x' OR trace_id='y'",
+    "trace_id='x' AND service_name='bar'",
+    "trace_id IN ('x')",
+    "trace_id LIKE 'x%'",
+    "service_name='x'",
+    "trace_id='x' LIMIT 1",
+    "trace_id='abc') ORDER BY (a",
+    "trace_id='abc' /*",
+    "trace_id='x'; SELECT 1",
+    "trace_id='x",
+  ])("leaves %s on the normal search path", (filter) => {
+    expect(exactTraceId(filter, parser)).toBeNull();
+  });
+});
 
 describe("analyzeTracesSql: top-level WHERE slice", () => {
   it("slices the WHERE of a plain query", () => {
@@ -204,6 +240,18 @@ describe("analyzeTracesSql: query features", () => {
       info(`SELECT service_name, count(*) AS spans, max(duration) d FROM "a" GROUP BY service_name`)
         .selectNames,
     ).toEqual(["service_name", "spans", "d"]);
+  });
+
+  it("lists the select names that are time buckets", () => {
+    expect(
+      info(
+        `SELECT histogram(_timestamp,'1 hour') AS t, date_trunc('hour', _timestamp) AS h, date_bin(interval '5 minutes', _timestamp) AS b, '2026-11-25T18:00:00' AS lit, count(*) AS n FROM "a" GROUP BY t, h, b`,
+      ).timeBucketNames,
+    ).toEqual(["t", "h", "b"]);
+    expect(
+      info(`WITH x AS (SELECT * FROM "a") SELECT histogram(_timestamp) AS t FROM x GROUP BY t`)
+        .timeBucketNames,
+    ).toEqual([]);
   });
 
   it("lists the computed select names that read no duration or span time column", () => {
@@ -447,6 +495,28 @@ describe("deriveSpanSet: the RED span-set ladder", () => {
       where: "p.service_name = 'a'",
       keepsSubquery: false,
     });
+    expect(s.dropped).toEqual(["rightWhere", "join"]);
+  });
+
+  it("rule 9 (a): names the second table's WHERE as not applied when the join is not on trace_id", () => {
+    const s = set(
+      `SELECT a.trace_id, b.service_name AS down FROM "default" a JOIN "default" b ON a.span_id = b.reference_parent_span_id WHERE b.service_name = 'payment-service' LIMIT 50`,
+    );
+    expect(s).toMatchObject({ subject: "joinLeft", where: "" });
+    expect(s.dropped).toEqual(["limit", "rightWhere", "join"]);
+  });
+
+  it("rule 9 (a): names a WHERE across both sides as not applied when the join is not on trace_id", () => {
+    const s = set(
+      `SELECT * FROM "default" p JOIN "default" c ON c.reference_parent_span_id = p.span_id WHERE p.duration > c.duration`,
+    );
+    expect(s.dropped).toEqual(["bothSidesWhere", "join"]);
+  });
+
+  it("rule 9 (a): a join with no WHERE on the second table reports the join only", () => {
+    const s = set(
+      `SELECT * FROM "default" p JOIN "default" c ON c.reference_parent_span_id = p.span_id WHERE p.service_name = 'a'`,
+    );
     expect(s.dropped).toEqual(["join"]);
   });
 
@@ -525,7 +595,7 @@ describe("deriveSpanSet: the RED span-set ladder", () => {
       where: "a.duration > 5",
       keepsSubquery: true,
     });
-    expect(s.dropped).toEqual(["join"]);
+    expect(s.dropped).toEqual(["rightWhere", "join"]);
   });
 
   it("rule 9: a join whose left CTE reads no traces stream gives that reason", () => {
@@ -554,6 +624,55 @@ describe("deriveSpanSet: the RED span-set ladder", () => {
 
   it("treats every stream as a traces stream when no list is given", () => {
     expect(deriveSpanSet(`SELECT * FROM "any" WHERE a = 1`, parser).kind).toBe("set");
+  });
+});
+
+describe("sqlSpanStream", () => {
+  const stream = (sql: string) => sqlSpanStream(sql, parser);
+
+  it("names the stream a plain FROM reads, quoted or bare, alias or not", () => {
+    expect(stream(`SELECT trace_id FROM "many_groups" LIMIT 5`)).toBe("many_groups");
+    expect(stream(`SELECT s.trace_id FROM many_groups AS s`)).toBe("many_groups");
+  });
+
+  it("looks through a CTE and a FROM subquery to the stream they read", () => {
+    expect(
+      stream(
+        `WITH t AS (SELECT trace_id, service_name FROM "many_groups") SELECT trace_id, service_name FROM t LIMIT 5`,
+      ),
+    ).toBe("many_groups");
+    expect(stream(`SELECT trace_id FROM (SELECT * FROM "many_groups" WHERE a = 1)`)).toBe(
+      "many_groups",
+    );
+    expect(stream(`WITH t AS (SELECT * FROM "many_groups" WHERE a = 1) SELECT * FROM t`)).toBe(
+      "many_groups",
+    );
+  });
+
+  it("follows a CTE that reads an earlier CTE down to the stream", () => {
+    expect(stream(`WITH a AS (SELECT * FROM "x"), b AS (SELECT * FROM a) SELECT * FROM b`)).toBe(
+      "x",
+    );
+  });
+
+  it("names the main FROM when only the WHERE or a JOIN reads the CTE", () => {
+    const ids = `WITH ids AS (SELECT trace_id FROM "other" WHERE duration > 1)`;
+    expect(
+      stream(`${ids} SELECT * FROM "many_groups" WHERE trace_id IN (SELECT trace_id FROM ids)`),
+    ).toBe("many_groups");
+    expect(
+      stream(`${ids} SELECT a.* FROM "many_groups" a JOIN ids b ON a.trace_id = b.trace_id`),
+    ).toBe("many_groups");
+  });
+
+  it("names the stream, not its type, in a type-qualified FROM", () => {
+    expect(stream(`SELECT * FROM "traces"."many_groups"`)).toBe("many_groups");
+    expect(stream(`SELECT * FROM traces.many_groups`)).toBe("many_groups");
+  });
+
+  it("gives null when the stream cannot be read from the text", () => {
+    expect(stream(`service_name = 'a'`)).toBeNull();
+    expect(stream("")).toBeNull();
   });
 });
 
@@ -869,18 +988,6 @@ describe("missingStreamAfterFrom", () => {
     expect(missingStreamAfterFrom(`SELECT * FROM "a" WHERE x = 'from where'`)).toBe(false);
     expect(missingStreamAfterFrom(`SELECT * FROM -- where\n "a" WHERE x = 1`)).toBe(false);
     expect(missingStreamAfterFrom(`SELECT * FROM "a" WHERE x = 1`)).toBe(false);
-  });
-});
-
-describe("sqlJoinKeyword", () => {
-  it("finds the JOIN keyword", () => {
-    const sql = `SELECT * FROM "a" c LEFT JOIN "a" p ON c.t = p.t`;
-    const start = sql.indexOf("JOIN");
-    expect(sqlJoinKeyword(sql)).toEqual({ start, end: start + 4 });
-  });
-
-  it("returns null without a join, even in a string", () => {
-    expect(sqlJoinKeyword(`SELECT * FROM "a" WHERE x = 'join'`)).toBeNull();
   });
 });
 

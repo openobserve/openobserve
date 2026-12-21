@@ -38,7 +38,6 @@ use super::stream::StreamType;
 pub enum Feature {
     AiObservability,
     AiAssistant,
-    Workflows,
     Oncall,
     Incidents,
     Logs,
@@ -105,7 +104,6 @@ impl Feature {
         match self {
             Feature::AiObservability => "AI Observability",
             Feature::AiAssistant => "AI Assistant",
-            Feature::Workflows => "Workflows",
             Feature::Oncall => "On-Call",
             Feature::Incidents => "Incidents",
             Feature::Logs => "Logs",
@@ -198,13 +196,14 @@ mod tests {
         assert!(Feature::from_str("all").is_err());
         assert!(Feature::from_str("rum_source_maps").is_err());
         assert!(Feature::from_str("downtimes").is_err());
+        assert!(Feature::from_str("workflows").is_err());
     }
 
     #[test]
     fn indices_are_unique() {
         let indices: HashSet<u64> = Feature::all().map(Feature::index).collect();
         assert_eq!(indices.len(), Feature::all().count());
-        assert_eq!(Feature::all().count(), 35);
-        assert_eq!(Feature::SecretStore.index(), 33);
+        assert_eq!(Feature::all().count(), 34);
+        assert_eq!(Feature::SecretStore.index(), 32);
     }
 }

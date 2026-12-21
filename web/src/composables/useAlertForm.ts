@@ -21,13 +21,13 @@ import {
   onUnmounted,
   onBeforeMount,
   nextTick,
-  toRef,
   type Ref,
 } from "vue";
-import { useI18nTyped, raw } from "@/types/i18n";
+import { isServerCron } from "@/utils/alerts/scheduleOverlap";
+import { useI18nTyped, raw, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
-import { cloneDeep, debounce, set } from "lodash-es";
+import { cloneDeep, debounce, get, set } from "lodash-es";
 import {
   alertConditionsPayload,
   loadAlertConditions,
@@ -64,18 +64,22 @@ import { convertDateToTimestamp } from "@/utils/date";
 import { generateSqlQuery } from "@/utils/alerts/alertQueryBuilder";
 import { isUnaryOperator } from "@/utils/alerts/conditionsFormatter";
 import { modesWithContent } from "@/utils/alerts/alertCondition";
+import { promqlMetricNames } from "@/utils/alerts/promqlMetrics";
+import { joinListMore } from "@/utils/alerts/alertCopy";
 import {
   validateInputs as validateInputsUtil,
   validateSqlQuery as validateSqlQueryUtil,
-  runSqlQueryValidation,
   saveAlertJson as saveAlertJsonUtil,
   type AlertFormData,
   type ValidationContext,
   type JsonValidationContext,
+  type SqlCheckPurpose,
+  type SqlCheckResult,
 } from "@/utils/alerts/alertValidation";
 import { type SqlErrorRange } from "@/utils/query/sqlDiagnostics";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 import {
+  contextAttributesMap,
   getAlertPayload as getAlertPayloadUtil,
   prepareAndSaveAlert as prepareAndSaveAlertUtil,
   stripFormExtras,
@@ -130,10 +134,14 @@ import {
 import { createAlertsContextProvider, contextRegistry } from "@/composables/contextProviders";
 import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import { anomalyWhereClause, toDetectionFunctionSql } from "@/utils/alerts/anomalySqlBuilder";
 import { invalidateSiemDetections } from "@/composables/security/useSiemDetections";
 import { useOForm } from "@/lib/forms/Form/useOForm";
+import { shownFieldMeta } from "@/composables/alerts/shownFieldError";
+import { isIngestArtifact } from "@/composables/alerts/useStreamDiscovery";
+import { anomalySchedule, compareRule } from "@/utils/alerts/alertIntents";
 import { makeAddAlertSchema, defaultAddAlertMeta } from "@/components/alerts/AddAlert.schema";
+import { useAlertAutoResolvePicks } from "@/components/alerts/useAlertAutoResolvePicks";
+import type { AlertSectionId } from "@/components/alerts/alertFormSections";
 import {
   anomalyBandWidthPrefill,
   anomalyBudgetPerDay,
@@ -145,6 +153,12 @@ import {
 } from "@/components/anomaly_detection/steps/AnomalyDetectionConfig.schema";
 
 // ─── Default Values ─────────────────────────────────────────────────────────
+
+/** Variables as the form's rows; the server keeps them as a map. */
+const contextAttributeRows = (attributes: any): any[] =>
+  Array.isArray(attributes)
+    ? attributes
+    : Object.entries(attributes ?? {}).map(([key, value]) => ({ key, value, id: getUUID() }));
 
 export const defaultAlertValue: any = () => {
   return {
@@ -206,8 +220,6 @@ export const defaultAlertValue: any = () => {
     // 0 = fire immediately.
     pending_period_sec: 0,
     destinations: [],
-    // Enterprise-only: workflows linked to this alert (run when it fires).
-    workflows: [],
     template: "",
     context_attributes: [],
     enabled: true,
@@ -374,13 +386,8 @@ export const defaultAnomalyConfig = () => ({
   custom_sql: "",
   detection_function: "count",
   detection_function_field: "",
-  histogram_interval_value: 5,
-  histogram_interval_unit: "m" as AnomalyIntervalUnit,
-  schedule_interval_value: 1,
-  schedule_interval_unit: "h" as AnomalyIntervalUnit,
-  // 3h is the smallest round window meeting §4.3's recommendation (2×(1h+5m) + the absence allowance).
-  detection_window_value: 3,
-  detection_window_unit: "h" as AnomalyIntervalUnit,
+  // The starters' schedule, so an alert begun without one also waits at most one bucket.
+  ...anomalySchedule(),
   training_window_days: 28,
   retrain_interval_days: 7,
   threshold: 97,
@@ -420,14 +427,72 @@ export const formForecastOf = (alert: any): ForecastAlert | null =>
     ? parseForecastAlertPromql(alert.query_condition.promql, alert.query_condition.promql_condition)
     : null;
 
+/** Stream names for the picker: the user's streams first, then system ones (server-flagged or `_`-named). */
+export const streamNamesUserFirst = (list: { name: string; is_internal?: boolean }[]): string[] => {
+  const isSystem = (s: { name: string; is_internal?: boolean }) =>
+    s.is_internal === true || s.name.startsWith("_");
+  return [...list.filter((s) => !isSystem(s)), ...list.filter(isSystem)].map((s) => s.name);
+};
+
+/** The SQL tab opens with the builder's alert SQL; SQL alerts refuse `SELECT *`, so it names the timestamp instead (same rows). */
+export const sqlTabSeed = (builderSql: string, timestampColumn: string): string =>
+  builderSql
+    .trim()
+    .replace(/^SELECT\s+\*\s+FROM\s+("[^"]*"|\S+)\s*/i, `SELECT ${timestampColumn} FROM $1 `)
+    .trim();
+
+/** The SQL tab takes a new seed only while it holds no query of the user's own. */
+export const canSeedSqlTab = (current: string | undefined, lastSeed: string): boolean => {
+  const sql = (current ?? "").trim();
+  return !modesWithContent({ sql }).includes("sql") || sql === lastSeed.trim();
+};
+
+// A histogram's buckets, sum and count are one metric: a query reading any of them keeps the picked one.
+const HISTOGRAM_PART = /_(?:bucket|sum|count)$/;
+/** The stream a PromQL query reads: its first metric that is a stream of the org, or "" when none is. */
+export const promqlQueryStream = (
+  promql: string,
+  streamNames: readonly string[],
+  current = "",
+): string => {
+  const names = promqlMetricNames(promql);
+  const stem = (name: string) => name.replace(HISTOGRAM_PART, "");
+  if (
+    HISTOGRAM_PART.test(current) &&
+    names.some((n) => HISTOGRAM_PART.test(n) && stem(n) === stem(current))
+  )
+    return current;
+  return names.find((name) => streamNames.includes(name)) ?? "";
+};
+
 /** Copies a source's description and destinations from `meta`, since AlertPrefill has no field for either. */
 export const applyMetaSettings = (data: any, meta: AlertPrefill["meta"]): any => {
   if (typeof meta?.description === "string" && meta.description)
     data.description = meta.description;
+  if (typeof meta?.rowTemplate === "string") data.row_template = meta.rowTemplate;
+  if (typeof meta?.rowTemplateType === "string") data.row_template_type = meta.rowTemplateType;
+  if (typeof meta?.priority === "number") data.priority = meta.priority;
+  if (Array.isArray(meta?.tags)) data.tags = [...meta.tags];
+  const attrs = meta?.contextAttributes;
+  if (attrs && typeof attrs === "object") {
+    data.context_attributes = Object.entries(attrs).map(([key, value]) => ({
+      key,
+      value: String(value),
+      id: getUUID(),
+    }));
+  }
   const destinations = Array.isArray(meta?.destinations)
     ? meta.destinations.filter((name): name is string => typeof name === "string" && name !== "")
     : [];
   if (destinations.length) data.destinations = [...new Set(destinations)];
+  if (typeof meta?.isRealTime === "boolean") data.is_real_time = String(meta.isRealTime);
+  // The wire hold is seconds; the form keeps it in minutes until save.
+  if (typeof meta?.pendingPeriodSec === "number" && meta.pendingPeriodSec > 0) {
+    data.pending_period_sec = meta.pendingPeriodSec / 60;
+  }
+  if (typeof meta?.keepFiringForSec === "number" && meta.keepFiringForSec > 0)
+    data.keep_firing_for = meta.keepFiringForSec;
+  if (meta?.notifyOnRecovery === true) data.notify_on_recovery = true;
   return data;
 };
 
@@ -503,6 +568,10 @@ export const seedFormFromPrefill = (
     data.trigger_condition.threshold = 1;
     data.trigger_condition.operator = ">=";
   }
+  if (getAlertSource(prefill.source).metaSettings)
+    Object.entries(prefill.meta?.formValues ?? {}).forEach(([path, value]) =>
+      set(data, path, cloneDeep(value)),
+    );
   return { aggregation: !!prefill.aggregation, vrl: !!prefill.vrlFunction };
 };
 
@@ -538,7 +607,23 @@ export type AlertFormValues = PayloadFormData & {
   _meta: Record<string, unknown>;
 } & Record<string, unknown>;
 
-export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
+/** What the host editor does on the form's behalf. */
+export interface AlertFormHooks {
+  /** Bring a section into view when a save gate stops on a field inside it. */
+  showSection?: (id: AlertSectionId) => void;
+  /** Scroll a focused error's control into view the host's way; without it the control is centred. */
+  revealControl?: (el: HTMLElement) => void;
+  /** Open the form tab (a `data-tab-pane` value) that holds the first error. */
+  showTab?: (tab: string) => void;
+  /** A section whose own check, outside the schema, still holds Save there; undefined lets it save. */
+  heldSaveSection?: () => AlertSectionId | undefined;
+}
+
+export function useAlertForm(
+  props: AlertFormProps,
+  emit: AlertFormEmit,
+  hooks: AlertFormHooks = {},
+) {
   const store: any = useStore();
   const { t } = useI18nTyped();
   const router = useRouter();
@@ -656,10 +741,19 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   const form = useOForm<AlertFormValues>({
     defaultValues: buildDefaultForm() as AlertFormValues,
     schema: addAlertSchema,
+    validateOn: "leave",
+    // A warning is judged against its critical value, so editing either re-checks both.
+    coupled: [
+      ["trigger_condition.threshold", "trigger_condition.warning_threshold"],
+      ["query_condition.aggregation.having.value", "query_condition.aggregation.warning_value"],
+      ["query_condition.promql_condition.value", "query_condition.promql_warning_value"],
+    ],
     onSubmit: async () => {
       await performSave();
     },
   });
+  // Section counts and the Save label follow what the fields show, not errors still held back.
+  const visibleFieldMeta = shownFieldMeta(form);
 
   // READ-VIEW of the single form. Reactive; replaced immutably on every change.
   const formData: any = form.useStore((s: any) => s.values);
@@ -670,7 +764,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   /** Reset the whole form (edit-prefill / post-save reset) to a complete alert
    *  object, re-seeding the form-only extras (logGroupBy / _meta). */
   const resetForm = (obj: any): void => form.reset(withFormExtras(obj));
-  const indexOptions = ref([]);
+  const indexOptions = ref<string[]>([]);
   const schemaList = ref([]);
   const streams: any = ref({});
   const editorRef: any = ref(null);
@@ -700,7 +794,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   // Same rule as the intervals: the function of a stored custom_sql row, captured from the fetch.
   const anomalyStoredSqlFunction = ref<AnomalyStoredSqlFunction | null>(null);
   const anomalyStep2Ref = ref<any>(null);
-  const showAnomalySummary = ref(true);
   const anomalyEditMode = ref(false);
   const anomalyRetraining = ref(false);
   const anomalySaving = ref(false);
@@ -785,39 +878,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
 
   const isAnomalyMode = computed(() => formData.value.is_real_time === "anomaly");
 
-  const anomalyHistogramInterval = computed(
-    () =>
-      `${anomalyConfig.value.histogram_interval_value}${anomalyConfig.value.histogram_interval_unit}`,
-  );
-  const anomalyPreviewSql = computed(() => {
-    const c = anomalyConfig.value;
-    if (c.query_mode === "custom_sql") {
-      return c.custom_sql || t("alerts.messages.sqlPreviewPlaceholder");
-    }
-    const stream = c.stream_name || "<stream>";
-    const interval = anomalyHistogramInterval.value || "5m";
-    const fn = toDetectionFunctionSql(
-      c.detection_function,
-      c.detection_function_field || "<field>",
-    );
-    const where = anomalyWhereClause(c.filters);
-    return [
-      `SELECT histogram(_timestamp, '${interval}') AS time_bucket,`,
-      `       ${fn} AS value`,
-      `FROM ${stream}`,
-      where,
-      `GROUP BY time_bucket`,
-      `ORDER BY time_bucket`,
-    ]
-      .filter(Boolean)
-      .join("\n");
-  });
-
-  const anomalySummarySectionStyle = computed(() => {
-    if (!showAnomalySummary.value) return { flex: "0 0 auto" };
-    return { flex: "1", minHeight: "9.375rem" };
-  });
-
   // ── Expand / UI State ───────────────────────────────────────────────────
 
   const expandState = ref({
@@ -832,7 +892,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   const triggerOperators: any = ref(["=", "!=", ">=", "<=", ">", "<", "Contains", "NotContains"]);
   const showVrlFunction = ref(false);
   const isFetchingStreams = ref(false);
-  const streamTypes = ["logs", "metrics", "traces"];
   // `value` is LOAD-BEARING data ("String" / "Json" are the values persisted in
   // `row_template_type` and compared against below) — only `label` is display
   // text, so only `label` is translated.
@@ -842,8 +901,8 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   ];
 
   const focusManager = new AlertFocusManager();
-  const streamFieldRef = ref(null);
-  const streamTypeFieldRef = ref(null);
+  // Every field registered here is on Alert Rules, which a restored draft may have left for Advanced.
+  const onBeforeFocus = () => hooks.showTab?.("condition");
 
   const previewQuery = ref("");
   const isUsingBackendSql = ref(false);
@@ -861,7 +920,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   // Drives the QueryConfig warning that it runs before the Multi Alert's own
   // "Alert if [column]" condition.
   const sqlQueryHasHaving = ref(false);
-  const validateSqlQueryPromise = ref<Promise<unknown>>();
   const addAlertFormRef = ref(null);
   const viewSqlEditorDialog = ref(false);
   const plotChart: any = ref(null);
@@ -878,6 +936,16 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   const prefillSource = ref<string | null>(null);
   // The service and check an AutoObserve draft was built for, remembered once it is saved.
   const prefillMeta = ref<Record<string, unknown> | null>(null);
+  const autoResolvePicks = useAlertAutoResolvePicks(() => ({
+    id: beingUpdated.value ? String(formData.value?.id ?? "") : "",
+    createsIncident: formData.value?.creates_incident === true,
+    isRealTime: formData.value?.is_real_time ?? "false",
+  }));
+  /** The alert's targets plus the AutoResolves that run when it fires, which count as a target. */
+  const withAutoResolves = <T extends object>(alert: T) => ({
+    ...alert,
+    autoresolves: autoResolvePicks.reaching,
+  });
   // An AutoObserve draft must reach a person: a target of its own, or an incident that pages on-call.
   const autoObserveDraft = computed(
     () => prefillSource.value === AUTOOBSERVE_SOURCE && !beingUpdated.value,
@@ -887,14 +955,16 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     () => autoObserveDraft.value && !(formData.value?.creates_incident && reachGap.value === null),
   );
   const silentAutoObserveDraft = computed(
-    () => autoObserveDraft.value && !reachesSomeone(formData.value ?? {}, store.state.zoConfig),
+    () =>
+      autoObserveDraft.value &&
+      !reachesSomeone(withAutoResolves(formData.value ?? {}), store.state.zoConfig),
   );
   /** A draft with no target of its own that still reaches on-call through its incident. */
   const viaIncidentDraft = computed(
     () =>
       autoObserveDraft.value &&
       !silentAutoObserveDraft.value &&
-      !hasDeliveryTarget(formData.value ?? {}),
+      !hasDeliveryTarget(withAutoResolves(formData.value ?? {})),
   );
   const currentFolder = (): string =>
     String(
@@ -966,14 +1036,12 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     props.folderId || (Array.isArray(folderQuery) ? folderQuery[0] : folderQuery) || "default",
   );
   const alertType = ref(router.currentRoute.value.query.alert_type || "all");
-
   // ── Wizard State (kept for anomaly flow) ────────────────────────────────
 
   const wizardStep = ref(1);
   const wizardStepper = ref(null);
   const step1Ref = ref(null);
   const step2Ref = ref(null);
-  const step3Ref = ref(null);
   const step4Ref = ref(null);
   const lastValidStep = ref(1);
 
@@ -984,7 +1052,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
 
   // ── V3 Tab State (for standard alerts) ──────────────────────────────────
 
-  const activeTab = ref("condition");
   const tabErrors = ref<Record<string, boolean>>({
     condition: false,
     rules: false,
@@ -1130,17 +1197,35 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     });
   };
 
+  const streamFieldsLoading = ref(false);
+  let streamFieldsRun = 0;
   const updateStreamFields = async (stream_name: any) => {
     let streamCols: any = [];
 
-    const streamsData: any = await getStream(stream_name, formData.value.stream_type, true);
+    const run = ++streamFieldsRun;
+    streamFieldsLoading.value = true;
+    const streamsData: any = await getStream(stream_name, formData.value.stream_type, true).catch(
+      (error: unknown) => {
+        // The last stream's fields would describe this one, such as a gauge read as a histogram.
+        if (run === streamFieldsRun) {
+          originalStreamFields.value = [];
+          filteredColumns.value = [];
+          streamFieldsLoading.value = false;
+        }
+        throw error;
+      },
+    );
+    // A slower answer for a stream picked before this one is stale.
+    if (run !== streamFieldsRun) return;
 
     if (streamsData && Array.isArray(streamsData.schema)) {
-      streamCols = streamsData.schema.map((column: any) => ({
-        label: column.name,
-        value: column.name,
-        type: column.type,
-      }));
+      streamCols = streamsData.schema
+        .filter((column: any) => !isIngestArtifact(String(column?.name ?? "")))
+        .map((column: any) => ({
+          label: column.name,
+          value: column.name,
+          type: column.type,
+        }));
     }
 
     if (
@@ -1162,6 +1247,8 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
 
     originalStreamFields.value = [...streamCols];
     filteredColumns.value = [...streamCols];
+    // Not before the fields are in, or a waiting chip reads the last stream's.
+    streamFieldsLoading.value = false;
 
     // In SQL mode, generate a starter query when the editor is still empty
     if (
@@ -1218,6 +1305,69 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     },
   );
 
+  // The stream names the alert and its preview, so it follows the metric the query reads.
+  const debouncedSyncStreamFromPromql = debounce(async (promql: string) => {
+    if (beingUpdated.value || formData.value.stream_type !== "metrics") return;
+    const stream = promqlQueryStream(promql, indexOptions.value, formData.value.stream_name);
+    if (!stream || stream === formData.value.stream_name) return;
+    setF("stream_name", stream);
+    await updateStreamFields(stream).catch(() => undefined);
+  }, 600);
+
+  watch(
+    () => formData.value.query_condition.promql,
+    (promql) => {
+      if (formData.value.query_condition.type === "promql")
+        debouncedSyncStreamFromPromql(promql || "");
+    },
+  );
+
+  const promqlStreamNote = computed<I18nText | "">(() => {
+    const qc = formData.value.query_condition;
+    if (qc?.type !== "promql" || formData.value.stream_type !== "metrics") return "";
+    const metrics = promqlMetricNames(qc.promql || "").filter((m) =>
+      indexOptions.value.includes(m),
+    );
+    if (!metrics.length) return "";
+    return metrics.length === 1
+      ? t("alerts.form.promqlStream.fromQuery", { metric: raw(metrics[0]) })
+      : t("alerts.form.promqlStream.fromQueryMany", { metrics: joinListMore(metrics, t) });
+  });
+
+  // The value threshold the condition compares against; a count limit has none.
+  const valueThresholdPath = computed(() => {
+    const qc = formData.value.query_condition;
+    if (formData.value.is_real_time !== "false") return "";
+    if (qc?.type === "promql")
+      return qc.promql_rule_mode ? "" : "query_condition.promql_condition.value";
+    return qc?.type === "custom" && isAggregationEnabled.value
+      ? "query_condition.aggregation.having.value"
+      : "";
+  });
+  const valueThresholdAtPick = ref<{ path: string; value: unknown } | null>(null);
+  // A string key: formData is replaced on every edit, so an array source would re-snapshot each keystroke.
+  watch(
+    () => `${formData.value.stream_name}\u0000${valueThresholdPath.value}`,
+    async () => {
+      await nextTick();
+      const path = valueThresholdPath.value;
+      valueThresholdAtPick.value = path ? { path, value: get(formData.value, path) } : null;
+    },
+  );
+  /** The condition compares against a value threshold that is still empty. */
+  const valueThresholdMissing = computed(() => {
+    const path = valueThresholdPath.value;
+    const value = path ? get(formData.value, path) : 0;
+    return value === "" || value === null || value === undefined;
+  });
+  /** A value threshold the form filled in and nobody has changed since the stream was picked. */
+  const valueThresholdUntouched = computed(() => {
+    const pick = valueThresholdAtPick.value;
+    if (beingUpdated.value || !pick || pick.path !== valueThresholdPath.value) return false;
+    const value = get(formData.value, pick.path);
+    return value !== "" && value !== null && value !== undefined && value === pick.value;
+  });
+
   const updateStreams = (resetStream = true) => {
     if (resetStream) setF("stream_name", "");
     // Read the synchronous source of truth (not the reactive read-view, which
@@ -1226,9 +1376,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     const streamName = form.state.values.stream_name;
     if (streams.value[streamType]) {
       schemaList.value = streams.value[streamType];
-      indexOptions.value = streams.value[streamType].map((data: any) => {
-        return data.name;
-      });
+      indexOptions.value = streamNamesUserFirst(streams.value[streamType]);
       return;
     }
 
@@ -1238,10 +1386,10 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     return getStreams(streamType, false)
       .then(async (res: any) => {
         streams.value[streamType] = res.list;
+        // A slower reply for a type the user already switched away from must not replace the current list.
+        if (form.state.values.stream_type !== streamType) return Promise.resolve();
         schemaList.value = res.list;
-        indexOptions.value = res.list.map((data: any) => {
-          return data.name;
-        });
+        indexOptions.value = streamNamesUserFirst(res.list);
 
         if (streamName) await updateStreamFields(streamName);
         return Promise.resolve();
@@ -1280,8 +1428,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     );
   };
 
-  const generatedSqlQuery = ref("");
-
   const allConditionsValid = (conditions: any): boolean => {
     if (!conditions || typeof conditions !== "object") {
       return false;
@@ -1316,6 +1462,64 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     return true;
   };
 
+  const builderSqlRequest = (): any => {
+    const payload: any = {
+      stream_name: formData.value.stream_name,
+      stream_type: formData.value.stream_type || "logs",
+      query_condition: {
+        type: "custom",
+        conditions: {
+          version: 2,
+          conditions: formData.value.query_condition.conditions,
+        },
+      },
+    };
+    if (isAggregationEnabled.value && formData.value.query_condition.aggregation) {
+      const groupBy = formData.value.query_condition.aggregation.group_by || [];
+      payload.query_condition.aggregation = {
+        ...formData.value.query_condition.aggregation,
+        group_by: groupBy.filter((field: string) => field && field.trim() !== ""),
+      };
+    }
+    return payload;
+  };
+
+  // The SQL tab counts the rows its query returns, so per-group SQL keeps the HAVING that
+  // the one-per-group builder query leaves to the server.
+  const lastSeededSql = ref("");
+  let sqlBeforeSeed = "";
+  const seedSqlTabFromBuilder = async () => {
+    const sqlAtSwitch = formData.value.query_condition?.sql ?? "";
+    if (!formData.value.stream_name || !canSeedSqlTab(sqlAtSwitch, lastSeededSql.value)) return;
+    const conditions = formData.value.query_condition?.conditions;
+    if (conditions && !allConditionsValid(conditions)) return;
+    if (!isAggregationValid()) return;
+    const request = builderSqlRequest();
+    if (request.query_condition.aggregation)
+      request.query_condition.aggregation.multi_alert = false;
+    try {
+      const response = await alertsService.generate_sql(
+        store.state.selectedOrganization.identifier,
+        request,
+      );
+      const seed = response?.data?.sql
+        ? sqlTabSeed(response.data.sql, store.state.zoConfig.timestamp_column || "_timestamp")
+        : "";
+      // A query typed while the seed was on its way is the user's and stays.
+      if (
+        !seed ||
+        formData.value.query_condition?.type !== "sql" ||
+        (formData.value.query_condition?.sql ?? "") !== sqlAtSwitch
+      )
+        return;
+      lastSeededSql.value = seed;
+      sqlBeforeSeed = sqlAtSwitch;
+      setF("query_condition.sql", seed);
+    } catch {
+      // Without the builder's SQL the tab opens as it always did, empty for the user to write.
+    }
+  };
+
   // Generation counter to discard stale async responses when the user switches
   // tabs (e.g. builder → SQL) before the API call completes.
   const generateRequestId = ref(0);
@@ -1343,7 +1547,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       // preview chart still loads with raw stream data (no WHERE clause).
       if (!conditionsValid || !aggregationValid) {
         const localSql = generateSqlQueryLocal();
-        generatedSqlQuery.value = localSql;
         previewQuery.value = localSql;
         isUsingBackendSql.value = false;
         await nextTick();
@@ -1351,30 +1554,9 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
         return;
       }
 
-      const payload: any = {
-        stream_name: formData.value.stream_name,
-        stream_type: formData.value.stream_type || "logs",
-        query_condition: {
-          type: "custom",
-          conditions: {
-            version: 2,
-            conditions: formData.value.query_condition.conditions,
-          },
-        },
-      };
-
-      if (isAggregationEnabled.value && formData.value.query_condition.aggregation) {
-        const groupBy = formData.value.query_condition.aggregation.group_by || [];
-        const filteredGroupBy = groupBy.filter((field: string) => field && field.trim() !== "");
-        payload.query_condition.aggregation = {
-          ...formData.value.query_condition.aggregation,
-          group_by: filteredGroupBy,
-        };
-      }
-
       const response = await alertsService.generate_sql(
         store.state.selectedOrganization.identifier,
-        payload,
+        builderSqlRequest(),
       );
 
       // Discard if a newer request was started (e.g. user changed tabs or
@@ -1382,7 +1564,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       if (requestId !== generateRequestId.value) return;
 
       if (response.data && response.data.sql) {
-        generatedSqlQuery.value = response.data.sql;
         previewQuery.value = response.data.sql;
         isUsingBackendSql.value = true;
         await nextTick();
@@ -1394,7 +1575,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
 
       console.error("Error generating SQL from backend:", error);
       const localSql = generateSqlQueryLocal();
-      generatedSqlQuery.value = localSql;
       previewQuery.value = localSql;
       isUsingBackendSql.value = false;
       await nextTick();
@@ -1445,11 +1625,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     // read-view, so a value written by setF immediately before save is included.
     if (form.state.values.is_real_time === "composite") {
       const source = cloneDeep(form.state.values) as any;
-      const contextAttributes = Object.fromEntries(
-        (Array.isArray(source.context_attributes) ? source.context_attributes : [])
-          .filter((attribute: any) => attribute.key?.trim())
-          .map((attribute: any) => [attribute.key, attribute.value ?? ""]),
-      );
       return {
         ...(source.id ? { id: source.id } : {}),
         alert_type: "composite",
@@ -1458,7 +1633,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
         enabled: source.enabled,
         destinations: source.destinations ?? [],
         template: source.template,
-        context_attributes: contextAttributes,
+        context_attributes: contextAttributesMap(source.context_attributes),
         trigger_condition: {
           silence: Number(source.trigger_condition?.silence ?? 0),
         },
@@ -1472,7 +1647,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
         incident_title_template: source.creates_incident
           ? String(source.incident_title_template ?? "").trim() || undefined
           : undefined,
-        workflows: source.workflows ?? [],
         priority: source.priority ?? null,
         tags: source.tags ?? [],
         composite_condition: source.composite_condition,
@@ -1488,7 +1662,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     const validationContext: ValidationContext = {
       store,
       t,
-      validateSqlQueryPromise,
       sqlQueryErrorMsg,
       vrlFunctionError,
       buildQueryPayload,
@@ -1497,32 +1670,22 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     return validateInputsUtil(input, validationContext, notify);
   };
 
-  const validateSqlQuery = async () => {
+  // The form's own checks stream; only Save runs the one-shot check that also validates fields.
+  const validateSqlQuery = async (purpose: SqlCheckPurpose = "edit"): Promise<SqlCheckResult> => {
     const validationContext: ValidationContext = {
       store,
       t,
-      validateSqlQueryPromise,
       sqlQueryErrorMsg,
       sqlErrorRanges,
       vrlFunctionError,
       buildQueryPayload,
       getParser,
     };
-    return validateSqlQueryUtil(formData.value, validationContext);
+    // Save checks the form's current SQL, not the read-view's, which can lag a tick.
+    const values =
+      purpose === "save" ? (form.state.values as unknown as AlertFormData) : formData.value;
+    return validateSqlQueryUtil(values, validationContext, purpose);
   };
-
-  // Save path: no debounce, and the form's current SQL, not the read-view's.
-  const validateSqlQueryNow = () =>
-    runSqlQueryValidation(form.state.values as unknown as AlertFormData, {
-      store,
-      t,
-      validateSqlQueryPromise,
-      sqlQueryErrorMsg,
-      sqlErrorRanges,
-      vrlFunctionError,
-      buildQueryPayload,
-      getParser,
-    });
 
   const validateConditionsAgainstUDS = () => {
     if (formData.value.is_real_time === "composite") {
@@ -1545,7 +1708,9 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       return { isValid: true, invalidFields: [] };
     }
 
-    const allowedFieldNames = new Set(originalStreamFields.value.map((field: any) => field.value));
+    const streamFieldNames = new Set(originalStreamFields.value.map((field: any) => field.value));
+    // The picker hides these columns, but a saved filter on one is still valid.
+    const isAllowedField = (name: string) => streamFieldNames.has(name) || isIngestArtifact(name);
 
     const invalidFields: string[] = [];
 
@@ -1565,11 +1730,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
           checkConditionFields(item);
         });
       } else if (condition.column) {
-        if (
-          condition.column &&
-          condition.column !== "" &&
-          !allowedFieldNames.has(condition.column)
-        ) {
+        if (condition.column && condition.column !== "" && !isAllowedField(condition.column)) {
           if (!invalidFields.includes(condition.column)) {
             invalidFields.push(condition.column);
           }
@@ -1592,7 +1753,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
         formData.value.query_condition?.aggregation?.having?.column
       ) {
         const havingColumn = formData.value.query_condition.aggregation.having.column;
-        if (havingColumn && havingColumn !== "" && !allowedFieldNames.has(havingColumn)) {
+        if (havingColumn && havingColumn !== "" && !isAllowedField(havingColumn)) {
           if (!invalidFields.includes(havingColumn)) {
             invalidFields.push(havingColumn);
           }
@@ -1606,7 +1767,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
         Array.isArray(formData.value.query_condition.aggregation.group_by)
       ) {
         formData.value.query_condition.aggregation.group_by.forEach((field: string) => {
-          if (field && field !== "" && !allowedFieldNames.has(field)) {
+          if (field && field !== "" && !isAllowedField(field)) {
             if (!invalidFields.includes(field)) {
               invalidFields.push(field);
             }
@@ -1657,12 +1818,20 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
         // [data-inline-edit-trigger] is OInlineEdit's display-mode button: an
         // inline-edited field has NO input in the DOM until it is opened, so
         // without this the header name field would never be reachable here.
-        const control = node.querySelector<HTMLElement>(
-          'input:not([type="hidden"]), textarea, [role="combobox"], button[aria-haspopup], [data-inline-edit-trigger]',
-        );
+        // A sentence's message line sits under its other slots; it marks the field it reports on.
+        const control =
+          node.querySelector<HTMLElement>("[data-error-focus] input") ??
+          node.querySelector<HTMLElement>(
+            'input:not([type="hidden"]), textarea, [role="combobox"], button[aria-haspopup], [data-inline-edit-trigger]',
+          );
         if (control) {
-          control.focus();
-          control.scrollIntoView({ behavior: "smooth", block: "center" });
+          if (hooks.revealControl) {
+            control.focus({ preventScroll: true });
+            hooks.revealControl(control);
+          } else {
+            control.focus();
+            control.scrollIntoView({ behavior: "smooth", block: "center" });
+          }
           return true;
         }
         node = node.parentElement;
@@ -1671,62 +1840,45 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     return false;
   };
 
+  // Every section is always rendered, so the first visible message is the one to focus.
+  // An error only on the hidden tab opens that tab first, or Save looks like it did nothing.
   const focusOnFirstError = () => {
-    nextTick(async () => {
+    nextTick(() => {
       const form = document.querySelector("form");
-      if (!form) return;
-
-      // The offending field is on the tab the user is already looking at.
-      if (focusVisibleError(form)) return;
-
-      // Nothing VISIBLE is erroring, but the form is still invalid — so the
-      // offending field lives on a tab the user isn't looking at. That pane is
-      // v-show'd off, so every message inside it has a null offsetParent and the
-      // scan above skips it: the toast fires, points at nothing, and the user is
-      // told to fix a field they cannot see. Bring the owning tab forward first,
-      // then focus for real (this is what the pre-migration save gate did by
-      // hardcoding `activeTab = "condition"` before focusing).
-      // Only hop to a tab that is REACHABLE in the current mode. Every pane stays
-      // in the DOM in both modes (v-show, not v-if) while `alertTabs` swaps the
-      // headers wholesale between anomaly and alert — so a stale message on a
-      // pane whose header isn't rendered would strand the user on a tab the
-      // toggle group cannot show or leave.
-      const stranded = Array.from(form.querySelectorAll<HTMLElement>('[role="alert"]')).find(
-        (el) => {
-          if (!el.textContent?.trim()) return false;
-          const key = el.closest<HTMLElement>("[data-tab-pane]")?.dataset.tabPane;
-          return !!key && !!form.querySelector(`[data-test="add-alert-tab-${key}"]`);
-        },
-      );
-      const pane = stranded?.closest<HTMLElement>("[data-tab-pane]");
-      const tab = pane?.dataset.tabPane;
-      if (!tab || tab === activeTab.value) return;
-
-      activeTab.value = tab;
-      await nextTick();
-      // Re-scan with the visibility filter intact: now that the pane is shown,
-      // its messages have an offsetParent. Anything still hidden (a collapsed
-      // section) is correctly skipped rather than focused into the void.
-      focusVisibleError(form);
+      if (!form || focusVisibleError(form)) return;
+      const hidden = Array.from(
+        form.querySelectorAll<HTMLElement>('[data-tab-pane] [role="alert"]'),
+      ).find((el) => el.textContent?.trim());
+      const tab = hidden?.closest<HTMLElement>("[data-tab-pane]")?.dataset.tabPane;
+      if (!tab || !hooks.showTab) return;
+      hooks.showTab(tab);
+      nextTick(() => focusVisibleError(form));
     });
   };
 
-  // Focus a topbar select/input by its Vue component ref. A component that
-  // exposes its own focus() owns the decision (OInlineEdit has no input in the
-  // DOM until it opens, so "focus me" means "open the editor"); everything else
-  // falls back to the first input inside its root.
+  // A component exposing focus() owns the decision; otherwise the first input inside the
+  // element is focused. A component rendering a fragment has no element and is skipped.
   const focusTopbarField = (fieldRef: any) => {
     nextTick(() => {
-      const el = fieldRef?.value?.$el as HTMLElement | null;
-      el?.scrollIntoView({ behavior: "smooth", block: "center" });
-      if (typeof fieldRef?.value?.focus === "function") {
-        fieldRef.value.focus();
+      const target = fieldRef?.value;
+      const el = (target instanceof HTMLElement ? target : target?.$el) as unknown;
+      if (!(el instanceof HTMLElement)) return;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (!(target instanceof HTMLElement) && typeof target?.focus === "function") {
+        target.focus();
         return;
       }
-      const input = el?.querySelector("input") as HTMLElement | null;
-      input?.focus();
+      el.querySelector<HTMLElement>("input")?.focus();
     });
   };
+
+  // The error line renders once the check's message lands, so focus waits a tick.
+  const focusSqlError = () =>
+    nextTick(() =>
+      document
+        .querySelector<HTMLElement>('[data-test="add-alert-sql-error"]')
+        ?.focus({ preventScroll: true }),
+    );
 
   // Schema-driven validity predicate (validation ONLY — never triggers the save;
   // the real save path is handleSave → form.handleSubmit). The ONE composed
@@ -1742,8 +1894,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
           variant: "error",
           message: t("alerts.messages.anomalyDetectionNameRequired"),
         });
-        // One inline-edit control now serves both alert and anomaly names, so
-        // step1Ref is the anomaly name field too.
         focusTopbarField(step1Ref);
         return false;
       }
@@ -1852,7 +2002,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
 
   const updateFunctionVisibility = () => {
     if (!showVrlFunction.value && vrlFunctionError.value) {
-      validateSqlQueryPromise.value = Promise.resolve("");
       vrlFunctionError.value = "";
     }
   };
@@ -1893,10 +2042,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     setF("warning_destinations", destinations);
   };
 
-  const updateWorkflows = (workflows: any[]) => {
-    setF("workflows", workflows);
-  };
-
   const updateTab = (tab: string) => {
     setF("query_condition.type", tab);
   };
@@ -1922,15 +2067,13 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
 
   const handleGoToSqlEditor = () => {
     setF("query_condition.type", "sql");
-    if (isAnomalyMode.value) {
-      activeTab.value = "anomaly-config";
-    } else {
-      activeTab.value = "condition";
-    }
   };
 
   const clearMultiWindows = () => {
     setF("query_condition.multi_time_range", []);
+    // The comparison's function reads the past window, and only the SQL tab shows a function.
+    if (compareRule(form.state.values.query_condition?.vrl_function))
+      setF("query_condition.vrl_function", null);
   };
 
   const handleEditorStateChanged = (isOpen: boolean) => {
@@ -1999,10 +2142,16 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
    *  formData had none of them, so strip them to show the alert resource the
    *  user actually edits (Rule ④). cloneDeep first — formData is a readonly
    *  read-view and stripFormExtras mutates. */
+  // An aggregation the form does not use saves as null, so the JSON shows null, not its blank defaults.
   const jsonEditorData = computed(() => {
     const data = stripFormExtras(cloneDeep(formData.value));
+    const qc = data.query_condition;
+    const sqlMultiAlert = qc?.type === "sql" && !!qc.aggregation?.multi_alert;
+    if (qc && !sqlMultiAlert && (!isAggregationEnabled.value || qc.type !== "custom"))
+      qc.aggregation = null;
     // The JSON is the wire shape, which the JSON Save sends as is: seconds, not the form's minutes.
     data.pending_period_sec = Math.round((Number(data.pending_period_sec) || 0) * 60);
+    data.context_attributes = contextAttributesMap(data.context_attributes) as any;
     return data;
   });
 
@@ -2017,7 +2166,9 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     })();
     const target = saveTargetNow();
     const savedDraft = autoObserveDraft.value ? prefillMeta.value : null;
-    if (parsed && blockSilentDraft(parsed)) return;
+    // A real-time alert starts no AutoResolve, so its picks are never written.
+    const realTime = parsed?.is_real_time === true || parsed?.is_real_time === "true";
+    if (parsed && blockSilentDraft(realTime ? parsed : withAutoResolves(parsed))) return;
     if (parsed && (await blockAddedDraft(parsed, target))) return;
     if (!props.isUpdated && blockMovedSave(target)) return;
     const saveContext: SaveAlertContext = {
@@ -2026,12 +2177,12 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       props,
       emit,
       router,
-      isAggregationEnabled,
       activeFolderId: {
         value: Array.isArray(activeFolderId.value) ? activeFolderId.value[0] : activeFolderId.value,
       },
       handleAlertError,
       editVersion,
+      autoResolvePicks,
     };
 
     // The JSON check awaits the streams list too, so the org and folder are checked again right before the write.
@@ -2060,9 +2211,18 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       props,
       validationErrors,
       showJsonEditorDialog,
-      // The form holds the pending period in minutes; the JSON holds seconds.
-      (obj: any) =>
-        resetForm({ ...obj, pending_period_sec: (Number(obj?.pending_period_sec) || 0) / 60 }),
+      // The form holds the pending period in minutes and variables as rows; the JSON holds seconds and a map.
+      (obj: any) => {
+        resetForm({
+          ...obj,
+          pending_period_sec: (Number(obj?.pending_period_sec) || 0) / 60,
+          context_attributes: contextAttributeRows(obj?.context_attributes),
+        });
+        isAggregationEnabled.value = !!obj?.query_condition?.aggregation;
+        void nextTick(() =>
+          (step2Ref.value as { syncMeasureFromForm?: () => void } | null)?.syncMeasureFromForm?.(),
+        );
+      },
       jsonValidationContext,
     );
   };
@@ -2127,6 +2287,13 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       if (seeded.aggregation) isAggregationEnabled.value = true;
       if (seeded.vrl) showVrlFunction.value = true;
 
+      // The form copied into `data` still carries the old hold display, which a reset keeps.
+      const hold = pendingPeriodDisplay(data);
+      const settings = step4Ref.value as {
+        onPendingPeriodUnitChange?: (unit: string) => void;
+      } | null;
+      settings?.onPendingPeriodUnitChange?.(hold.mode);
+      data._ui = { ...data._ui, pendingPeriod: hold.value };
       resetForm(data);
 
       prefillWarnings.value = prefill.warnings ?? [];
@@ -2246,16 +2413,12 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       return;
     }
 
-    // These two gates must move the user to the tab holding the offending field.
-    // They used to set `wizardStep`, which the V2 stepper navigated by — the V3
-    // single-pane layout navigates by `activeTab` and passes a hardcoded
-    // wizard-step to the summary, so setting it here steered nothing and Save &
-    // Train just appeared dead. Toast as well: the invalid field is on a tab the
-    // user isn't looking at, so the highlight alone is invisible.
+    // The invalid field may be in a section off-screen, so scroll to it as well as toasting.
     if (anomalyStep2Ref.value) {
       const step2Valid = await anomalyStep2Ref.value.validate();
       if (!step2Valid) {
-        activeTab.value = "anomaly-config";
+        hooks.showSection?.("condition");
+        focusOnFirstError();
         toast({
           variant: "error",
           message: t("alerts.messages.fixHighlightedFields"),
@@ -2265,7 +2428,10 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     }
 
     if (Object.values(anomalyWindowShareErrors(anomalyConfig.value)).some((e) => e !== null)) {
-      activeTab.value = "anomaly-alerting";
+      // The Alert Window lives on the Advanced tab; landing anywhere else hides the red field.
+      if (hooks.showTab) hooks.showTab("advanced");
+      else hooks.showSection?.("notify");
+      focusOnFirstError();
       toast({
         variant: "error",
         message: t("alerts.messages.fixHighlightedFields"),
@@ -2391,15 +2557,10 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   // SILENTLY: handleSubmit rejects, performSave never runs, and nothing tells the
   // user why. The anomaly branch's ONLY rule is the blank name, so this can only
   // fire for that.
+  // The Save label counts the issues, so a failed save only moves focus to the first one.
   const handleSave = async () => {
     await form.handleSubmit();
-    if (!form.state.isValid) {
-      focusOnFirstError();
-      toast({
-        variant: "error",
-        message: t("alerts.messages.fixHighlightedFields"),
-      });
-    }
+    if (!form.state.isValid) focusOnFirstError();
   };
 
   // ── Save-mode dialog ──────────────────────────────────────────────────────
@@ -2408,8 +2569,14 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   // which mode the alert uses. Scheduled alerts only: Realtime runs Builder
   // only, and anomaly/composite alerts have no query mode.
   const queryModesWithContent = computed(() => {
+    const sql = formData.value.query_condition?.sql;
+    // SQL the tab filled in from the builder is not a query the user wrote.
+    const onlySeeded =
+      formData.value.query_condition?.type !== "sql" &&
+      !!lastSeededSql.value &&
+      sql?.trim() === lastSeededSql.value.trim();
     const modes = modesWithContent({
-      sql: formData.value.query_condition?.sql,
+      sql: onlySeeded ? "" : sql,
       promql: formData.value.query_condition?.promql,
       conditions: formData.value.query_condition?.conditions,
       streamType: formData.value.stream_type,
@@ -2477,7 +2644,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   // here with the SAME messages so save stays blocked (Rule ④). The field rules
   // (threshold / frequency / conditions / promql-condition / group_by / period /
   // silence / destinations / name / stream) are covered by the composed schema.
-  const runImperativeQueryChecks = (): boolean => {
+  const runImperativeQueryChecks = ({ freshSqlCheckFollows = false } = {}): boolean => {
     if (formData.value.is_real_time === "composite") return true;
     // ── Cron gate (R4 RESTORE) ───────────────────────────────────────────────
     // Pre-migration AlertSettings.validate() ran validateFrequency() first and
@@ -2489,13 +2656,19 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     // Minutes/hours mode needs no branch here: the ≥1 rule and the org-floor
     // rule both live in the schema, keyed on `_ui.checkEvery`.
     const tc = formData.value.trigger_condition || {};
-    if (tc.frequency_type === "cron") {
+    // Real-time checks every event and shows no schedule to fix.
+    if (formData.value.is_real_time === "false" && tc.frequency_type === "cron") {
       // Old validate() returned {valid:false, message:null} for a missing cron
       // or timezone, and the orchestrator only toasted `if (message)` — so this
       // case blocked + switched tab with NO toast, relying on QueryConfig's
       // inline "Cron expression and timezone are required". Parity: no toast.
       if (!tc.cron || !tc.timezone) {
-        activeTab.value = "condition";
+        hooks.showSection?.("condition");
+        return false;
+      }
+      if (!isServerCron(tc.cron)) {
+        hooks.showSection?.("condition");
+        toast({ variant: "error", message: t("alerts.queryConfig.invalidCronExpression") });
         return false;
       }
       try {
@@ -2505,7 +2678,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
           !isAboveMinRefreshInterval(intervalInSecs, store.state?.zoConfig)
         ) {
           const minInterval = Number(store.state?.zoConfig?.min_auto_refresh_interval) || 1;
-          activeTab.value = "condition";
+          hooks.showSection?.("condition");
           toast({
             variant: "error",
             message: t("alerts.queryConfig.frequencyGreaterThanSeconds", {
@@ -2515,7 +2688,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
           return false;
         }
       } catch {
-        activeTab.value = "condition";
+        hooks.showSection?.("condition");
         toast({
           variant: "error",
           message: t("alerts.queryConfig.invalidCronExpression"),
@@ -2524,19 +2697,22 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       }
     }
 
+    // The query editor sits in the watch section, which is also where its errors are counted.
     const qc = formData.value.query_condition || {};
     const tab = qc.type || "custom";
     if (tab === "sql") {
       if (!qc.sql || String(qc.sql).trim() === "") {
-        activeTab.value = "condition";
+        hooks.showSection?.("watch");
         toast({
           variant: "error",
           message: t("alerts.messages.sqlQueryEmpty"),
         });
         return false;
       }
-      if (sqlQueryErrorMsg.value && sqlQueryErrorMsg.value.trim() !== "") {
-        activeTab.value = "condition";
+      const flagIsStale = freshSqlCheckFollows && formData.value.is_real_time === "false";
+      if (sqlQueryErrorMsg.value?.trim() && !flagIsStale) {
+        hooks.showSection?.("watch");
+        focusSqlError();
         toast({
           variant: "error",
           message: t("alerts.messages.fixSqlErrorBeforeSaving"),
@@ -2545,7 +2721,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       }
     } else if (tab === "promql") {
       if (!qc.promql || String(qc.promql).trim() === "") {
-        activeTab.value = "condition";
+        hooks.showSection?.("watch");
         toast({
           variant: "error",
           message: t("alerts.messages.promqlQueryEmpty"),
@@ -2562,6 +2738,48 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     // blocked: a schema issue fails handleSubmit before onSubmit runs, so this
     // function is never even reached in that state.
     return true;
+  };
+
+  const formSql = () => (form.state.values as unknown as AlertFormData).query_condition?.sql;
+
+  // Save must judge the SQL being saved, not the verdict of the last blur-triggered check.
+  const checkSqlBeforeSave = async (): Promise<"passed" | "blocked"> => {
+    const values = form.state.values as unknown as AlertFormData;
+    const qc = values.query_condition;
+    if (values.is_real_time !== "false" || qc?.type !== "sql") return "passed";
+    if (!String(qc.sql ?? "").trim()) return "passed";
+    const blockOnQuery = (message?: I18nText) => {
+      hooks.showSection?.("watch");
+      if (message) toast({ variant: "error", message });
+      return "blocked" as const;
+    };
+    if (!getParser(qc.sql)) return blockOnQuery(t("alerts.messages.selectAllColumnsNotAllowed"));
+    const verdict = await validateSqlQuery("save");
+    if (verdict === "sql_error") {
+      focusSqlError();
+      return blockOnQuery(t("alerts.messages.fixSqlErrorBeforeSaving"));
+    }
+    // The validator already toasted the VRL error.
+    if (verdict === "function_error") return blockOnQuery();
+    // Like main, a check that could not run blocks the save rather than letting unchecked SQL through.
+    if (verdict === "request_failed") {
+      // Main showed the failed check under the query too, so the reason stays after the toast fades.
+      sqlQueryErrorMsg.value = t("alerts.messages.sqlValidationRequestFailed");
+      focusSqlError();
+      return blockOnQuery(t("alerts.messages.sqlValidationRequestFailed"));
+    }
+    return "passed";
+  };
+
+  // The SQL can change while its check is in flight, so check until the checked text is the text saved.
+  const validateSqlBeforeSave = async (): Promise<"passed" | "blocked"> => {
+    let checked: unknown;
+    let verdict: Awaited<ReturnType<typeof checkSqlBeforeSave>>;
+    do {
+      checked = formSql();
+      verdict = await checkSqlBeforeSave();
+    } while (verdict !== "blocked" && formSql() !== checked);
+    return verdict;
   };
 
   let callAlert: Promise<{ data: any }>;
@@ -2583,35 +2801,8 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   // reactive read-view and can lag by a tick after a just-written setF).
   const onSubmit = async () => {
     const target = saveTargetNow();
-    const savedSql = (): string | null => {
-      const values = form.state.values as unknown as AlertFormData;
-      const sql = String(values.query_condition?.sql ?? "");
-      return values.is_real_time == "false" && values.query_condition?.type == "sql" && sql.trim()
-        ? sql
-        : null;
-    };
-    // A click on Save can beat the blur-debounced check, and the SQL can change while
-    // its check is in flight, so validate until the checked text is the text saved.
-    let checkedSql: string | null = null;
-    for (let sql = savedSql(); sql !== null && sql !== checkedSql; sql = savedSql()) {
-      checkedSql = sql;
-      await validateSqlQueryNow().catch(() => {});
-    }
-    if (!runImperativeQueryChecks()) return false;
-
-    if (
-      formData.value.is_real_time == "false" &&
-      formData.value.query_condition.type == "sql" &&
-      !getParser(formData.value.query_condition.sql)
-    ) {
-      activeTab.value = "condition";
-      toast({
-        variant: "error",
-        message: t("alerts.messages.selectAllColumnsNotAllowed"),
-        timeout: 1500,
-      });
-      return false;
-    }
+    // The save-time SQL check below replaces the blur-time error flag.
+    if (!runImperativeQueryChecks({ freshSqlCheckFollows: true })) return false;
 
     if (
       formData.value.is_real_time == "false" &&
@@ -2676,34 +2867,20 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
         timeout: 6000,
       });
 
-      activeTab.value = "condition";
+      hooks.showSection?.("watch");
       return false;
     }
 
+    if ((await validateSqlBeforeSave()) === "blocked") return false;
+
     const payload = getAlertPayload();
-    // Read before the save: resetForm in .then clears the form the payload came from.
-    const sendsNowhere = !hasDeliveryTarget(payload);
+    const sendsNowhere = !hasDeliveryTarget(withAutoResolves(payload));
 
     const dismiss = toast({
       variant: "loading",
       message: t("common.pleaseWait"),
       timeout: 0,
     });
-
-    if (formData.value.is_real_time == "false" && formData.value.query_condition.type == "sql") {
-      try {
-        await validateSqlQueryPromise.value;
-      } catch (error) {
-        dismiss();
-        toast({
-          variant: "error",
-          message: t("alerts.messages.sqlValidationRequestFailed"),
-          timeout: 1500,
-        });
-        console.error("Error while validating sql query", error);
-        return false;
-      }
-    }
 
     if (formData.value.is_real_time !== "composite") {
       // VERSION HANDLING - wrap conditions with version field for backend
@@ -2714,8 +2891,10 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     }
 
     if (beingUpdated.value) {
+      const saveOrg = store.state.selectedOrganization.identifier;
+      const plan = await autoResolvePicks.prepare(String(payload.id), saveOrg);
       callAlert = alertsService.update_by_alert_id(
-        store.state.selectedOrganization.identifier,
+        saveOrg,
         payload,
         activeFolderId.value,
         editVersion.value,
@@ -2724,10 +2903,10 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       // isSubmitting) spans the whole request — otherwise the Save button
       // re-enables in the same tick and repeat clicks fire duplicate saves.
       const request = callAlert
-        .then((res: { data: any }) => {
+        .then(async (res: { data: any }) => {
           editVersion.value = versionAfterSave(res);
           invalidateSiemDetections();
-          resetForm(defaultAlertValue());
+          await autoResolvePicks.apply(String(payload.id), saveOrg, plan);
           emit("update:list", activeFolderId.value);
           addAlertForm.value?.resetValidation();
           dismiss();
@@ -2740,6 +2919,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
           showSaveWarnings(res);
         })
         .catch((err: any) => {
+          autoResolvePicks.abort();
           dismiss();
           handleAlertError(err);
         });
@@ -2762,13 +2942,14 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
         return false;
       }
       payload.folder_id = target.folder;
+      const plan = await autoResolvePicks.prepare("", target.org);
       callAlert = alertsService.create_by_alert_id(target.org, payload, target.folder);
 
       // Same as the update branch: returned below so isSubmitting spans the request.
       const request = callAlert
-        .then((res: { data: any }) => {
+        .then(async (res: { data: any }) => {
           invalidateSiemDetections();
-          resetForm(defaultAlertValue());
+          await autoResolvePicks.apply(String(res?.data?.id ?? ""), target.org, plan);
           emit("update:list", activeFolderId.value);
           addAlertForm.value?.resetValidation();
           dismiss();
@@ -2782,6 +2963,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
           showSaveWarnings(res);
         })
         .catch((err: any) => {
+          autoResolvePicks.abort();
           dismiss();
           handleAlertError(err);
         });
@@ -2805,7 +2987,12 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   // saveAnomalyDetection). The anomaly schema branch is pass-through, so this is
   // still reached in anomaly mode and delegates correctly.
   const performSave = async () => {
-    if (blockSilentDraft(formData.value)) return;
+    if (blockSilentDraft(withAutoResolves(formData.value ?? {}))) return;
+    const held = hooks.heldSaveSection?.();
+    if (held) {
+      hooks.showSection?.(held);
+      return;
+    }
     if (isAnomalyMode.value) {
       await saveAnomalyDetection();
       return;
@@ -2863,13 +3050,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       // The composite GET names it `folderId`.
       const ownFolder = data.folder_id || data.folderId;
       if (!props.folderId && !folderQuery && ownFolder) activeFolderId.value = ownFolder;
-      // Guard the enterprise workflows link: the edited alert is expected to
-      // carry `workflows` (v2 GET returns it, serde-defaulted to []), but if a
-      // partially-populated row is ever passed, default it so an edit-save can't
-      // silently wipe existing links. Must run AFTER the swap above, which
-      // replaces every key on `data`.
-      if (!Array.isArray(data.workflows)) data.workflows = [];
-      // Same guard: the full swap above drops any key the GET omitted, and an undefined list
+      // The full swap above drops any key the GET omitted, and an undefined list
       // would make the edit-save wipe the override.
       if (!Array.isArray(data.recovery_destinations)) data.recovery_destinations = [];
       if (!Array.isArray(data.warning_destinations)) data.warning_destinations = [];
@@ -2926,19 +3107,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     delete data.version;
 
     // Convert context_attributes from object to array format
-    if (
-      data.context_attributes &&
-      typeof data.context_attributes === "object" &&
-      !Array.isArray(data.context_attributes)
-    ) {
-      data.context_attributes = Object.keys(data.context_attributes).map((attr) => ({
-        key: attr,
-        value: data.context_attributes[attr],
-        id: getUUID(),
-      }));
-    } else if (!data.context_attributes) {
-      data.context_attributes = [];
-    }
+    data.context_attributes = contextAttributeRows(data.context_attributes);
 
     // VERSION DETECTION AND CONVERSION
     if (data.is_real_time === "composite") {
@@ -3051,12 +3220,23 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   // Watch for tab changes
   watch(
     () => formData.value.query_condition?.type,
-    (newType) => {
+    (newType, oldType) => {
+      // An untouched fill-in is not the user's query, so leaving the tab takes it out again.
+      if (
+        oldType === "sql" &&
+        lastSeededSql.value &&
+        formData.value.query_condition?.sql === lastSeededSql.value
+      )
+        setF("query_condition.sql", sqlBeforeSeed);
+      // Builder SQL still in flight would land in the new mode's preview.
+      if (newType !== "custom") generateRequestId.value++;
       if (newType === "sql") {
         previewQuery.value = formData.value.query_condition?.sql
           ? formData.value.query_condition.sql.trim()
           : "";
         isUsingBackendSql.value = false;
+        if (oldType === "custom" && formData.value.is_real_time === "false")
+          void seedSqlTabFromBuilder();
       } else if (newType === "promql") {
         previewQuery.value = formData.value.query_condition?.promql
           ? formData.value.query_condition.promql.trim()
@@ -3080,20 +3260,20 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     },
   );
 
-  // Watch for condition/stream/aggregation changes to regenerate SQL
+  // Every edit replaces formData, so a deep watch here fired on each name keystroke; a string key compares by value.
   watch(
-    () => [
-      formData.value.query_condition?.conditions,
-      formData.value.stream_name,
-      formData.value.query_condition?.aggregation,
-      isAggregationEnabled.value,
-    ],
+    () =>
+      JSON.stringify([
+        formData.value.query_condition?.conditions,
+        formData.value.stream_name,
+        formData.value.query_condition?.aggregation,
+        isAggregationEnabled.value,
+      ]),
     () => {
       if (formData.value.query_condition?.type === "custom") {
         debouncedGenerateSql();
       }
     },
-    { deep: true },
   );
 
   // Watch for stream changes to update context provider
@@ -3117,84 +3297,44 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     (newVal) => {
       if (newVal) {
         nextTick(() => {
-          if ((newVal as any).periodFieldRef) {
-            focusManager.registerField("period", {
-              ref: (newVal as any).periodFieldRef,
-              onBeforeFocus: () => {
-                if (isAnomalyMode.value) {
-                  activeTab.value = "anomaly-alerting";
-                } else {
-                  activeTab.value = "condition";
-                }
-              },
-            });
-          }
           if ((newVal as any).thresholdFieldRef) {
             focusManager.registerField("threshold", {
               ref: (newVal as any).thresholdFieldRef,
-              onBeforeFocus: () => {
-                if (isAnomalyMode.value) {
-                  activeTab.value = "anomaly-alerting";
-                } else {
-                  activeTab.value = "condition";
-                }
-              },
+              onBeforeFocus,
             });
           }
           if ((newVal as any).silenceFieldRef) {
             focusManager.registerField("silence", {
               ref: (newVal as any).silenceFieldRef,
-              onBeforeFocus: () => {
-                if (isAnomalyMode.value) {
-                  activeTab.value = "anomaly-alerting";
-                } else {
-                  activeTab.value = "condition";
-                }
-              },
+              onBeforeFocus,
             });
           }
           if ((newVal as any).destinationsFieldRef) {
             focusManager.registerField("destinations", {
               ref: (newVal as any).destinationsFieldRef,
-              onBeforeFocus: () => {
-                if (isAnomalyMode.value) {
-                  activeTab.value = "anomaly-alerting";
-                } else {
-                  activeTab.value = "condition";
-                }
-              },
+              onBeforeFocus,
             });
           }
-          if ((newVal as any).pendingPeriodFieldRef) {
-            focusManager.registerField("pending_period", {
-              ref: (newVal as any).pendingPeriodFieldRef,
-              onBeforeFocus: () => {
-                if (isAnomalyMode.value) {
-                  activeTab.value = "anomaly-alerting";
-                } else {
-                  activeTab.value = "condition";
-                }
+          // Hold-for and keep-firing render only once shown, so resolve their element at focus time.
+          const settings = newVal as {
+            pendingPeriodFieldRef?: unknown;
+            keepFiringForFieldRef?: unknown;
+          };
+          focusManager.registerField("pending_period", {
+            ref: {
+              get value() {
+                return settings.pendingPeriodFieldRef;
               },
-            });
-          }
-          if ((newVal as any).keepFiringForFieldRef) {
-            focusManager.registerField("keep_firing_for", {
-              ref: (newVal as any).keepFiringForFieldRef,
-              onBeforeFocus: () => {
-                activeTab.value = "condition";
-              },
-            });
-          }
-          // The row renders only while Creates Incident is on, so it is looked up at focus time.
-          focusManager.registerField("incident_title_template", {
-            ref: toRef(
-              () =>
-                (step4Ref.value as { incidentTitleFieldRef?: HTMLElement | null } | null)
-                  ?.incidentTitleFieldRef,
-            ),
-            onBeforeFocus: () => {
-              activeTab.value = "condition";
             },
+            onBeforeFocus,
+          });
+          focusManager.registerField("keep_firing_for", {
+            ref: {
+              get value() {
+                return settings.keepFiringForFieldRef;
+              },
+            },
+            onBeforeFocus,
           });
         });
       }
@@ -3212,13 +3352,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
           if (queryType === "custom" && (newVal as any).customPreviewRef) {
             focusManager.registerField("query", {
               ref: (newVal as any).customPreviewRef,
-              onBeforeFocus: () => {
-                if (isAnomalyMode.value) {
-                  activeTab.value = "anomaly-config";
-                } else {
-                  activeTab.value = "condition";
-                }
-              },
+              onBeforeFocus,
             });
           } else if (
             (queryType === "sql" || queryType === "promql") &&
@@ -3226,37 +3360,9 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
           ) {
             focusManager.registerField("query", {
               ref: (newVal as any).sqlPromqlPreviewRef,
-              onBeforeFocus: () => {
-                if (isAnomalyMode.value) {
-                  activeTab.value = "anomaly-config";
-                } else {
-                  activeTab.value = "condition";
-                }
-              },
+              onBeforeFocus,
             });
           }
-        });
-      }
-    },
-    { immediate: true },
-  );
-
-  // Watch for step3Ref to register multiwindow field
-  watch(
-    step3Ref,
-    (newVal) => {
-      if (newVal && (newVal as any).multiWindowContainerRef) {
-        nextTick(() => {
-          focusManager.registerField("multiwindow", {
-            ref: (newVal as any).multiWindowContainerRef,
-            onBeforeFocus: () => {
-              if (isAnomalyMode.value) {
-                activeTab.value = "anomaly-alerting";
-              } else {
-                activeTab.value = "compare";
-              }
-            },
-          });
         });
       }
     },
@@ -3272,13 +3378,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
           if (newType === "custom" && (step2Ref.value as any).customPreviewRef) {
             focusManager.registerField("query", {
               ref: (step2Ref.value as any).customPreviewRef,
-              onBeforeFocus: () => {
-                if (isAnomalyMode.value) {
-                  activeTab.value = "anomaly-config";
-                } else {
-                  activeTab.value = "condition";
-                }
-              },
+              onBeforeFocus,
             });
           } else if (
             (newType === "sql" || newType === "promql") &&
@@ -3286,13 +3386,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
           ) {
             focusManager.registerField("query", {
               ref: (step2Ref.value as any).sqlPromqlPreviewRef,
-              onBeforeFocus: () => {
-                if (isAnomalyMode.value) {
-                  activeTab.value = "anomaly-config";
-                } else {
-                  activeTab.value = "condition";
-                }
-              },
+              onBeforeFocus,
             });
           }
         });
@@ -3427,37 +3521,11 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     );
     contextRegistry.register("alerts", alertsProvider);
     contextRegistry.setActive("alerts");
-
-    // Register focus manager fields
-    await nextTick();
-    focusManager.registerField("streamType", {
-      ref: streamTypeFieldRef,
-      onBeforeFocus: () => {
-        if (isAnomalyMode.value) {
-          if (wizardStep.value !== 1) wizardStep.value = 1;
-        }
-        // For V3 layout, streamType is always visible in top bar
-      },
-    });
-    focusManager.registerField("stream", {
-      ref: streamFieldRef,
-      onBeforeFocus: () => {
-        if (isAnomalyMode.value) {
-          if (wizardStep.value !== 1) wizardStep.value = 1;
-        }
-      },
-    });
-    focusManager.registerField("alertType", {
-      ref: streamTypeFieldRef,
-      onBeforeFocus: () => {
-        if (isAnomalyMode.value) {
-          if (wizardStep.value !== 1) wizardStep.value = 1;
-        }
-      },
-    });
   });
 
   onUnmounted(() => {
+    debouncedGenerateSql.cancel();
+    debouncedSyncStreamFromPromql.cancel();
     contextRegistry.unregister("alerts");
     contextRegistry.setActive("");
     focusManager.clear();
@@ -3479,7 +3547,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     addAlertForm,
     disableColor,
     formData,
-    indexOptions,
     schemaList,
     streams,
     editorRef,
@@ -3493,6 +3560,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     triggerCols,
     selectedDestinations,
     originalStreamFields,
+    streamFieldsLoading,
     isAggregationEnabled,
     isEditorOpen,
 
@@ -3501,7 +3569,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     anomalyStoredIntervals,
     anomalyStoredSqlFunction,
     anomalyStep2Ref,
-    showAnomalySummary,
     anomalyEditMode,
     anomalyRetraining,
     anomalySaving,
@@ -3509,26 +3576,20 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     anomalyFormatTs,
     anomalyTriggerRetrain,
     isAnomalyMode,
-    anomalyPreviewSql,
-    anomalySummarySectionStyle,
 
     // UI state
     expandState,
     triggerOperators,
     showVrlFunction,
     isFetchingStreams,
-    streamTypes,
     rowTemplateTypeOptions,
     focusManager,
-    streamFieldRef,
-    streamTypeFieldRef,
     previewQuery,
     isUsingBackendSql,
     sqlQueryErrorMsg,
     sqlErrorRanges,
     sqlAggColumnOptions,
     sqlQueryHasHaving,
-    validateSqlQueryPromise,
     addAlertFormRef,
     viewSqlEditorDialog,
     plotChart,
@@ -3550,7 +3611,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     wizardStepper,
     step1Ref,
     step2Ref,
-    step3Ref,
     step4Ref,
     lastValidStep,
     streamTypeRef,
@@ -3563,7 +3623,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     goToPreviousStep,
 
     // V3 tab state
-    activeTab,
     tabErrors,
     chartCollapsed,
     previewDateTimeValue,
@@ -3579,10 +3638,13 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     decodedVrlFunction,
     getSelectedTab,
     getFormattedDestinations,
-    generatedSqlQuery,
+    promqlStreamNote,
+    valueThresholdUntouched,
+    valueThresholdMissing,
 
     // Form (Rule ③ owner) + write helpers
     form,
+    visibleFieldMeta,
     setF,
     resetForm,
 
@@ -3629,7 +3691,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     updateDestinations,
     updateRecoveryDestinations,
     updateWarningDestinations,
-    updateWorkflows,
     updateTab,
     handleGoToSqlEditor,
     clearMultiWindows,
@@ -3643,6 +3704,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     applyFieldPatch,
     handleSave,
     destinationRequired,
+    autoResolvePicks,
     silentAutoObserveDraft,
     viaIncidentDraft,
     reachGap,

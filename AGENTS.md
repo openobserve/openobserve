@@ -38,7 +38,8 @@
 - `.env` in the project root overrides process env; check it before running the server.
 - Before finishing a task: run `cargo fmt --all` and make the CI clippy command
   pass: `cargo clippy --workspace --all-targets -- -W clippy::too_many_lines
-  -W clippy::cognitive_complexity -W clippy::excessive_nesting -D warnings`.
+  -W clippy::cognitive_complexity -W clippy::excessive_nesting
+  -W clippy::items_after_statements -D warnings`.
 - At the end of every task, after verification, run `cargo clean` in the task's
   Rust workspace to remove compilation artifacts. Do not interrupt active builds
   or clean a shared target directory still used by another task.

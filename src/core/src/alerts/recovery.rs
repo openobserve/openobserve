@@ -180,8 +180,6 @@ async fn deliver_recovery(alert: &Alert, event: &RecoveryEvent, downtime_id: Opt
     if route.slack {
         send_slack_recovered(alert, event).await;
     }
-
-    // TODO: a workflow consumer, once a link can carry AlertResolved (see that variant).
 }
 
 /// Whether the scheduler's per-run on-call recovery waits: an open episode's hold, or a window.

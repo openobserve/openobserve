@@ -211,7 +211,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </main>
 
         <!-- A focus-mode route (onboarding) has no AI panel, as it has no header AI button. -->
-        <template v-if="!store.state.kioskMode && !focusMode">
+        <template v-if="!store.state.kioskMode && !focusMode && assistantReady">
           <AssistantSidebarHost />
           <AssistantWindowLayer v-if="store.state.printMode !== true" />
         </template>
@@ -227,6 +227,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :count="signOutDraftCount"
       @confirm="performSignout"
     />
+    <SupportSessionEndedDialog v-if="config.isEnterprise === 'true'" />
     <!-- It checks once, on mount, before the page claims the session, so it stays off focus-mode pages (onboarding). -->
     <CommunitySlackInvite v-if="!focusMode" />
     <PredefinedThemes />
@@ -236,7 +237,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :links="navLinks"
       :flat="store.state.solutionMode === 'security'"
     />
-    <VersionCompareDrawerHost />
+    <VersionCompareDrawerHost v-if="versionCompareMounted" />
     <PaidOverageConsentDialog v-if="config.isCloud == 'true'" />
     <DashboardSaveConflictDialog
       v-if="dashboardSaveConflict.mounted"
@@ -307,7 +308,7 @@ import { setLanguage } from "../utils/cookies";
 import { getLocale, loadSecurityMessages, securityMessagesRevision } from "../locales";
 
 import { assistantSignOut } from "@/utils/assistant/assistantSignOut";
-import { askOrigin } from "@/composables/assistant/pure";
+import { askOrigin, runtimeHandle } from "@/composables/assistant/pure";
 import MainLayoutOpenSourceMixin from "@/mixins/mainLayout.mixin";
 import MainLayoutCloudMixin from "@/enterprise/mixins/mainLayout.mixin";
 
@@ -358,6 +359,7 @@ import PaidOverageConsentDialog from "@/components/PaidOverageConsentDialog.vue"
 import WebinarBanner from "@/components/WebinarBanner.vue";
 import AnnouncementBanner from "@/components/announcements/AnnouncementBanner.vue";
 import PasswordExpiryBanner from "@/components/common/PasswordExpiryBanner.vue";
+import SupportSessionEndedDialog from "@/components/supportSession/SupportSessionEndedDialog.vue";
 import LicenseExpiryBanner from "@/enterprise/components/billings/LicenseExpiryBanner.vue";
 import LicenseSearchBanner from "@/enterprise/components/billings/LicenseSearchBanner.vue";
 import ContractUsageBanner from "@/enterprise/components/billings/ContractUsageBanner.vue";
@@ -405,6 +407,7 @@ export default defineComponent({
     WebinarBanner,
     AnnouncementBanner,
     PasswordExpiryBanner,
+    SupportSessionEndedDialog,
     LicenseSearchBanner,
     LicenseExpiryBanner,
     ContractUsageBanner,
@@ -573,12 +576,6 @@ export default defineComponent({
       () => isEnterpriseOrCloud && !!store.state.zoConfig.incidents_enabled,
     );
 
-    // `=== true`, not truthy: /config is fetched without await, so the flag is
-    // briefly undefined and the entry must stay hidden rather than flash in.
-    const isWorkflowsEnabled = computed(
-      () => isEnterpriseOrCloud && store.state.zoConfig?.workflows_enabled === true,
-    );
-
     // Monitor needs no flag or (on OSS) license; the eval sections gate on `online_evals_enabled` themselves.
     const aiObservabilityMenuState = computed<FeatureState>(() =>
       isEnterpriseOrCloud ? featureState(features.value, "ai_observability") : "enabled",
@@ -721,6 +718,34 @@ export default defineComponent({
 
     // The URL decides the mode, so a shared /security link or a /logs jump shows the matching nav.
     const route = useRoute();
+
+    // The side panel's large code loads once the browser is idle, or at once when a link or a click opens the panel.
+    const assistantReady = ref(false);
+    const assistantRuntime = runtimeHandle();
+    watch(
+      () => !!route.query.assistant || !!assistantRuntime.value?.store.anyContainerVisible(),
+      (open) => {
+        if (open) assistantReady.value = true;
+      },
+      { immediate: true },
+    );
+    onMounted(() => {
+      const load = () => (assistantReady.value = true);
+      if (typeof window.requestIdleCallback === "function")
+        window.requestIdleCallback(load, { timeout: 3000 });
+      else setTimeout(load, 1500);
+    });
+
+    // The compare drawer opens from the URL, so its host loads the first time a link asks for it.
+    const versionCompareMounted = ref(false);
+    watch(
+      () => route.query.cmp,
+      (cmp) => {
+        if (cmp) versionCompareMounted.value = true;
+      },
+      { immediate: true },
+    );
+
     const securityGated = ref(false);
     // Not reactive: only the org watcher reads it, to skip a list that did not change.
     const orgListSnapshot = markRaw({ value: "" });
@@ -1073,7 +1098,7 @@ export default defineComponent({
     // when the edition allows it but the flag is off, or doesn't offer it (`!access.visible`).
     const syncGatedMenuEntry = (
       name: string,
-      featureKey: "incidents" | "workflows",
+      featureKey: "incidents",
       enabledByRuntimeFlag: boolean,
       anchorName: string,
       entry: Omit<NavItem, "locked" | "lockedMessage">,
@@ -1174,20 +1199,9 @@ export default defineComponent({
     };
     watch(downtimesMenuState, () => updateDowntimesMenu(), { immediate: false });
 
-    // Insert the Workflows entry after Alerts. Idempotent.
-    const updateWorkflowsMenu = () => {
-      syncGatedMenuEntry("workflows", "workflows", isWorkflowsEnabled.value, "alertList", {
-        title: t("menu.workflows"),
-        icon: "schema",
-        link: "/workflows",
-        name: "workflows",
-      });
-    };
-
     // If `/config` resolves after this component mounted (or the state flips),
     // keep the menu in sync — same contract as the other flag-driven entries.
     watch([isIncidentsEnabled, features], () => updateIncidentsMenu(), { immediate: false });
-    watch([isWorkflowsEnabled, features], () => updateWorkflowsMenu(), { immediate: false });
     const splitterModel = ref(100);
     const selectedLanguage: any = langList.find((l) => l.code == getLocale()) || langList[0];
 
@@ -1300,7 +1314,6 @@ export default defineComponent({
       updateAutoObserveMenu();
       updateIncidentsMenu();
       updateDowntimesMenu();
-      updateWorkflowsMenu();
       updateSyntheticMenu();
       updateProfilesMenu();
       updateAIObservabilityMenu();
@@ -1406,7 +1419,7 @@ export default defineComponent({
         store.state.zoConfig.restricted_routes_on_empty_data == true &&
         store.state.organizationData.isDataIngested == false
       ) {
-        await verifyStreamExist(targetOrg);
+        await verifyStreamExist();
       }
     };
 
@@ -1431,14 +1444,11 @@ export default defineComponent({
       }
     };
 
-    const verifyStreamExist = async (selectedOrgData: any) => {
+    const verifyStreamExist = async () => {
       // getStreams reads the store's org when it starts, so the list belongs to that org even if the selection moves on
       const listOrg: string = store.state.selectedOrganization?.identifier ?? "";
       await getStreams("", false).then((response: any) => {
         const listIsCurrent = listOrg === (store.state.selectedOrganization?.identifier ?? "");
-        store.dispatch("setSelectedOrganization", {
-          ...selectedOrgData,
-        });
         layoutStreams.value = { org: listOrg, list: response.list ?? [] };
         if (userDataStreams(response.list).length === 0) {
           store.dispatch("setIsDataIngested", false);
@@ -1693,6 +1703,9 @@ export default defineComponent({
             defaultSettings.ai_rca_thread_tool_output,
           data_retention: orgSettings?.data?.data?.data_retention,
           resolved_data_retention: orgSettings?.data?.resolved_data_retention,
+          // Left unset when absent: General's mobile-app section owns the defaults.
+          oncall_lock_screen: orgSettings?.data?.data?.oncall_lock_screen,
+          oncall_require_unlock: orgSettings?.data?.data?.oncall_require_unlock,
         });
 
         if (
@@ -1794,7 +1807,7 @@ export default defineComponent({
             res.data.restricted_routes_on_empty_data === true &&
             store.state.organizationData.isDataIngested === false
           ) {
-            await verifyStreamExist(store.state.selectedOrganization);
+            await verifyStreamExist();
           }
         })
         .catch((error) => {
@@ -1938,6 +1951,8 @@ export default defineComponent({
 
     useShortcuts([{ id: "timeRangeOpen", handler: openPrimaryTimeRangePicker }]);
     return {
+      assistantReady,
+      versionCompareMounted,
       commandPaletteOpen,
       signOutDraftsOpen,
       signOutDraftCount,

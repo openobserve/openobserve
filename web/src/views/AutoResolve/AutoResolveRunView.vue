@@ -100,6 +100,35 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @added="reread"
           />
 
+          <div v-if="run.state === 'waiting_analysis'" class="flex flex-col gap-2">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <p
+                role="status"
+                class="text-text-body m-0 text-sm"
+                data-test="autoresolve-run-waiting-analysis"
+              >
+                {{ t("autoresolve.run.waitingAnalysis") }}
+              </p>
+              <OButton
+                variant="ghost"
+                size="sm-action"
+                :loading="decline.isPending.value"
+                data-test="autoresolve-run-cancel-waiting"
+                @click="onDecline()"
+              >
+                {{ t("autoresolve.run.cancel") }}
+              </OButton>
+            </div>
+            <OInlineNotice
+              v-if="actionNotice"
+              :variant="actionNotice.variant"
+              wrap
+              :text="actionNotice.text"
+              class="self-start"
+              data-test="autoresolve-run-cancel-waiting-notice"
+            />
+          </div>
+
           <section
             v-if="run.state === 'investigating'"
             class="flex flex-col gap-2"
@@ -248,7 +277,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OCollapsible v-model="threadOpen" trigger-class="px-4 py-2">
               <template #trigger="{ open }">
                 <span class="flex min-w-0 flex-1 items-center gap-2">
-                  <OIcon name="check-circle" size="sm" class="text-status-positive shrink-0" />
+                  <OIcon
+                    :name="investigationGotNoAnswer ? 'error' : 'check-circle'"
+                    size="sm"
+                    class="shrink-0"
+                    :class="
+                      investigationGotNoAnswer ? 'text-status-negative' : 'text-status-positive'
+                    "
+                    :data-status="investigationGotNoAnswer ? 'failed' : 'ok'"
+                    data-test="autoresolve-run-investigated-icon"
+                  />
                   <span class="text-text-heading shrink-0 text-sm font-semibold">
                     {{ t("autoresolve.run.investigated") }}
                   </span>
@@ -329,12 +367,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OCardSection>
             <OCardSection role="body" dense class="flex flex-col gap-3">
               <ODescriptionList dense label-width="narrow">
+                <ODescriptionItem :label="t('autoresolve.saved.field.goal')">
+                  <span
+                    class="wrap-anywhere whitespace-pre-wrap"
+                    data-test="autoresolve-run-goal"
+                    >{{ run.goal }}</span
+                  >
+                </ODescriptionItem>
                 <ODescriptionItem :label="t('autoresolve.run.facts.startedBy')">
                   <OUserCell v-if="run.trigger.kind === 'person'" :value="run.requester" />
                   <span v-else class="wrap-anywhere">{{ startedBy }}</span>
                 </ODescriptionItem>
                 <ODescriptionItem :label="t('autoresolve.run.facts.started')">
-                  <OTimeCell :value="run.created_at_us" unit="us" :timezone="timezone" />
+                  <OTimeCell :value="run.created_at_us" unit="us" :timezone="timezone" :now="now" />
                 </ODescriptionItem>
                 <ODescriptionItem :label="t('autoresolve.run.facts.canUse')">
                   <span
@@ -375,16 +420,32 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     data-test="autoresolve-run-approved-fact"
                   >
                     <OUserCell :value="approvedFact.by" />
-                    <OTimeCell :value="approvedFact.atUs" unit="us" :timezone="timezone" />
+                    <OTimeCell
+                      :value="approvedFact.atUs"
+                      unit="us"
+                      :timezone="timezone"
+                      :now="now"
+                    />
                   </span>
                   <span
                     v-else-if="declinedFact"
                     class="flex min-w-0 flex-col items-start gap-0.5"
                     data-test="autoresolve-run-declined-fact"
                   >
-                    <span>{{ t("autoresolve.run.facts.declinedBy") }}</span>
+                    <span>{{
+                      t(
+                        cancelledWait
+                          ? "autoresolve.run.facts.cancelledBy"
+                          : "autoresolve.run.facts.declinedBy",
+                      )
+                    }}</span>
                     <OUserCell :value="declinedFact.by" />
-                    <OTimeCell :value="declinedFact.atUs" unit="us" :timezone="timezone" />
+                    <OTimeCell
+                      :value="declinedFact.atUs"
+                      unit="us"
+                      :timezone="timezone"
+                      :now="now"
+                    />
                   </span>
                   <template v-else>{{ approvalFact }}</template>
                 </ODescriptionItem>
@@ -496,28 +557,19 @@ import AutoResolveTurnLine from "@/components/autoresolve/AutoResolveTurnLine.vu
 import AutoResolveVerdictCheck from "@/components/autoresolve/AutoResolveVerdictCheck.vue";
 import AutoResolveVerdicts from "@/components/autoresolve/AutoResolveVerdicts.vue";
 import { useAutoResolveRun } from "@/composables/useAutoResolveRun";
+import { useAutoResolveDecisions } from "@/composables/useAutoResolveDecisions";
 import { useOrgId } from "@/composables/query/useOrgId";
+import { useNow } from "@/composables/useNow";
 import {
-  autoresolveErrorApprovers,
-  autoresolveErrorConnection,
-  autoresolveErrorMessage,
-  autoresolveErrorStatus,
-  isConnectionRemovedRefusal,
   isTerminalRunState,
   type AutoResolveAddedConnection,
-  type AutoResolveApprover,
   type AutoResolvePlanRevision,
   type AutoResolveReplanInput,
   type AutoResolveRunCorrection,
   type AutoResolveRunState,
   type AutoResolveStep,
 } from "@/services/autoresolve";
-import {
-  approveAutoResolveRunMutation,
-  declineAutoResolveRunMutation,
-  postAutoResolveVerdictMutation,
-  replanAutoResolveRunMutation,
-} from "@/services/autoresolve.queries";
+import { postAutoResolveVerdictMutation } from "@/services/autoresolve.queries";
 import productAnalytics from "@/services/product_analytics";
 import store from "@/stores";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
@@ -533,7 +585,9 @@ import {
   checkRan,
   CORRECTION_KIND_KEY,
   deadlineText,
+  investigationFailed,
   investigationSummary,
+  isCancelledWait,
   namesSentence,
   needsText,
   removedChips,
@@ -582,8 +636,24 @@ const orgId = useOrgId();
 
 const runId = computed(() => String(route.params.id ?? ""));
 const { run, reconnecting, error, errorStatus, refresh, retry } = useAutoResolveRun(runId);
+const {
+  decline,
+  replan,
+  submitting,
+  reread,
+  serverMessage,
+  refused,
+  removedIds,
+  actionNotice,
+  onApprove,
+  onDecline,
+  sendReplan,
+  replansSent,
+  onReplan,
+} = useAutoResolveDecisions(run, refresh);
 
 const timezone = computed(() => store.state.timezone || "UTC");
+const now = useNow();
 
 const title = computed(() => {
   if (run.value) return raw(run.value.goal);
@@ -611,6 +681,9 @@ watch(
 );
 
 const investigation = computed(() => (run.value ? investigationSummary(run.value) : null));
+const investigationGotNoAnswer = computed(
+  () => !!run.value && !!investigation.value && investigationFailed(run.value, investigation.value),
+);
 // A later pass is headed by who asked again: the newest correction between the two plans.
 const investigatedPasses = computed(() => {
   const passes = investigation.value?.passes ?? [];
@@ -744,12 +817,24 @@ const outcomeCardError = computed(() => {
   return current.outcome?.error?.trim() || null;
 });
 
+// A cancelled wait is declined too, but it has no plan anyone declined.
+const cancelledWait = computed(() => !!run.value && isCancelledWait(run.value));
+
 const stateNotice = computed<{ variant: InlineNoticeVariant; text: I18nText } | null>(() => {
   const current = run.value;
   if (!current) return null;
-  const detail = current.outcome?.error?.trim() || current.outcome?.explanation?.trim();
   // The server's sentence can lead the notice, so it needs its own full stop.
-  const reason = detail ? raw(/[.!?…]$/.test(detail) ? detail : `${detail}.`) : null;
+  const sentence = (text?: string | null) => {
+    const said = text?.trim();
+    return said ? (/[.!?…]$/.test(said) ? said : `${said}.`) : null;
+  };
+  // With a verdict the outcome card leads with the MCP that answered no call.
+  const unanswered = current.outcome?.verdict ? null : current.outcome?.mcp_unreachable_note;
+  const detail = [
+    sentence(current.outcome?.error) ?? sentence(current.outcome?.explanation),
+    sentence(unanswered),
+  ].filter(Boolean);
+  const reason = detail.length ? raw(detail.join(" ")) : null;
   switch (current.state) {
     case "step_failed": {
       const failed = current.steps.find((s) => s.state === "failed");
@@ -793,6 +878,9 @@ const stateNotice = computed<{ variant: InlineNoticeVariant; text: I18nText } | 
       return current.plan?.options.some((o) => o.steps.some((s) => s.state === "done"))
         ? { variant: "warning", text: t("autoresolve.run.notice.held") }
         : null;
+    case "declined":
+      // A cancelled wait has no request card, so the server's reason says how the run ended.
+      return cancelledWait.value && reason ? { variant: "warning", text: reason } : null;
     default:
       return null;
   }
@@ -809,8 +897,6 @@ const startedBy = computed(() =>
   run.value ? startedByText(run.value.trigger, run.value.requester) : raw(""),
 );
 
-// Connections a refused approval named as removed, until the run's own snapshot marks them.
-const removedIds = ref<string[]>([]);
 const connectionsUsed = computed(() =>
   run.value ? runConnections(run.value, new Set(removedIds.value)) : [],
 );
@@ -915,6 +1001,7 @@ const checkFact = computed(() => {
       return t("autoresolve.run.facts.checkMet");
     case "worse":
       return t("autoresolve.run.facts.checkNotMet");
+    case "waiting_analysis":
     case "investigating":
     case "waiting_approval":
     case "proceeding":
@@ -924,7 +1011,12 @@ const checkFact = computed(() => {
   }
 });
 
-const evidenceTime = (us: number): string => autoresolveWhen(us).text;
+// A run begun on another day dates every entry, so an entry from today reads like the ones above it.
+const timelineDated = computed(
+  () => !!run.value && !autoresolveWhen(run.value.created_at_us).today,
+);
+const evidenceTime = (us: number): string =>
+  timelineDated.value ? autoresolveTime(us, "MMM D, HH:mm") : autoresolveWhen(us).text;
 const sameDay = (a: number, b: number) =>
   autoresolveTime(a, "YYYY-MM-DD") === autoresolveTime(b, "YYYY-MM-DD");
 
@@ -1137,11 +1229,9 @@ const timeline = computed<TimelineEntry[]>(() => {
     ...(current.corrections ?? []).map(correctionEvidence),
     ...(current.added_connections ?? []).map(addedEvidence),
   ];
-  // A first investigation still running has no pass to show yet; the main column shows it live.
-  const passes =
-    current.state === "investigating" && !current.planned_at_us
-      ? []
-      : (investigation.value?.passes ?? []);
+  // A run that waits, or whose first investigation still runs, has no pass to show yet.
+  const unplanned = current.state === "waiting_analysis" || current.state === "investigating";
+  const passes = unplanned && !current.planned_at_us ? [] : (investigation.value?.passes ?? []);
   const items: TimelineEntry[] = [
     {
       key: "started",
@@ -1200,7 +1290,12 @@ const timeline = computed<TimelineEntry[]>(() => {
       key: "declined",
       kind: "declined",
       at: declined.atUs,
-      title: t("autoresolve.run.evidence.declined", { name: raw(declined.by) }),
+      title: t(
+        cancelledWait.value
+          ? "autoresolve.run.evidence.cancelled"
+          : "autoresolve.run.evidence.declined",
+        { name: raw(declined.by) },
+      ),
       time: raw(evidenceTime(declined.atUs)),
       variant: "muted",
     });
@@ -1229,127 +1324,7 @@ const timeline = computed<TimelineEntry[]>(() => {
   return items.sort((a, b) => a.at - b.at);
 });
 
-const approve = useMutation(() => approveAutoResolveRunMutation(orgId.value));
-const decline = useMutation(() => declineAutoResolveRunMutation(orgId.value));
-const replan = useMutation(() => replanAutoResolveRunMutation(orgId.value));
-const submitting = computed(
-  () => approve.isPending.value || decline.isPending.value || replan.isPending.value,
-);
-
-const reread = () =>
-  void refresh().catch((err: unknown) => console.error("AutoResolve run refresh failed:", err));
-
-const serverMessage = (err: unknown) => raw(autoresolveErrorMessage(err));
-
-const refused = ref<{ optionId: string; approvers: AutoResolveApprover[] } | null>(null);
-watch(
-  () => run.value?.plan?.fingerprint,
-  () => (refused.value = null),
-);
-
-// A failed decision is said where it was asked, in the button row, never in a toast.
-const actionNotice = ref<{ variant: InlineNoticeVariant; text: I18nText } | null>(null);
 const revertError = ref<I18nText | null>(null);
-watch(
-  () => run.value?.state,
-  () => (actionNotice.value = null),
-);
-
-const onApprove = (optionId: string) => {
-  const current = run.value;
-  if (!current?.plan) return;
-  const optionCount = current.plan.options.length;
-  actionNotice.value = null;
-  approve.mutate(
-    { id: current.id, optionId, fingerprint: current.plan.fingerprint },
-    {
-      onSuccess: () => {
-        productAnalytics.track("autoresolve_run_approved", { option_count: optionCount });
-        reread();
-      },
-      onError: (err: unknown) => {
-        const status = autoresolveErrorStatus(err);
-        const removed = autoresolveErrorConnection(err);
-        if (status === 403) {
-          refused.value = { optionId, approvers: autoresolveErrorApprovers(err) };
-        } else if (isConnectionRemovedRefusal(err) && removed) {
-          if (!removedIds.value.includes(removed.id)) removedIds.value.push(removed.id);
-        } else if (isConnectionRemovedRefusal(err)) {
-          actionNotice.value = {
-            variant: "error",
-            text: serverMessage(err) || t("autoresolve.run.approveFailed"),
-          };
-        } else if (status === 409) {
-          actionNotice.value = {
-            variant: "warning",
-            text: serverMessage(err) || t("autoresolve.run.planChanged"),
-          };
-        } else {
-          actionNotice.value = {
-            variant: "error",
-            text: serverMessage(err) || t("autoresolve.run.approveFailed"),
-          };
-        }
-        reread();
-      },
-    },
-  );
-};
-
-const onDecline = () => {
-  const current = run.value;
-  if (!current) return;
-  actionNotice.value = null;
-  decline.mutate(
-    { id: current.id, fingerprint: current.plan?.fingerprint ?? null },
-    {
-      onSuccess: reread,
-      onError: (err: unknown) => {
-        actionNotice.value = {
-          variant: "error",
-          text: serverMessage(err) || t("autoresolve.run.declineFailed"),
-        };
-        reread();
-      },
-    },
-  );
-};
-
-const sendReplan = (
-  body: AutoResolveReplanInput,
-  onFailed: (text: I18nText) => void,
-  onSent?: () => void,
-) => {
-  const current = run.value;
-  if (!current) return;
-  replan.mutate(
-    { id: current.id, body },
-    {
-      onSuccess: () => {
-        onSent?.();
-        reread();
-      },
-      onError: (err: unknown) => {
-        onFailed(serverMessage(err) || t("autoresolve.run.replanFailed"));
-        reread();
-      },
-    },
-  );
-};
-
-const replansSent = ref(0);
-const onReplan = (body: AutoResolveReplanInput) => {
-  actionNotice.value = null;
-  const kind = body.kind;
-  sendReplan(
-    body,
-    (text) => (actionNotice.value = { variant: "error", text }),
-    () => {
-      replansSent.value += 1;
-      if (kind) productAnalytics.track("autoresolve_plan_corrected", { kind });
-    },
-  );
-};
 
 const router = useRouter();
 const onSaveAs = () => {

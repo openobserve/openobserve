@@ -246,7 +246,7 @@
       "excludeFailed": "无法从安全中移除 {name}",
       "hunt": {
         "title": "一次搜索所有安全数据源",
-        "hint": "输入 IP 地址、用户或主机。每个数据源按其自身的列进行搜索，每一行都会注明来自哪个数据源。",
+        "hint": "输入 IP 地址或网段、用户或主机。IP 会按源、目标以及消息或路径文本进行匹配。每一行都会标明其来源。",
         "noMatches": "此时间范围内没有匹配项",
         "noMatchesHint": "请扩大时间范围，或搜索任意字段而不限定某一类。",
         "noFields": "字段因数据源而异。请选择一个数据源以浏览其字段。",
@@ -263,7 +263,7 @@
         "placeholder": {
           "any": "IP 地址、用户、主机或文本",
           "user": "dave, ACME\\dave 或 dave{'@'}acme.io",
-          "ip": "185.220.101.47",
+          "ip": "185.220.101.47 或 185.220.101.0/24",
           "host": "主机名"
         },
         "column": {
@@ -271,10 +271,12 @@
           "source": "数据源",
           "user": "用户",
           "ip": "源 IP",
+          "dstIp": "目标 IP",
           "host": "主机",
           "action": "操作",
           "outcome": "结果",
-          "message": "消息"
+          "message": "消息",
+          "url": "URL 或路径"
         }
       }
     },
@@ -456,6 +458,13 @@
         "action": "操作",
         "object": "对象",
         "host": "主机"
+      },
+      "response": {
+        "inCase": "所属案例",
+        "waiting": "响应等待批准 | {n} 个响应等待批准",
+        "running": "响应运行中",
+        "unavailable": "响应未加载",
+        "open": "未解决"
       }
     },
     "cases": {
@@ -499,7 +508,8 @@
         "overview": "概览",
         "alerts": "告警",
         "timeline": "时间线",
-        "analysis": "分析"
+        "analysis": "分析",
+        "response": "响应"
       },
       "detections": "此案件中的检测",
       "noDetections": "尚未记录检测",
@@ -739,7 +749,8 @@
         "showingAll": "显示所有行，包括 {n} 行关于其他实体的数据 | 显示所有行，包括 {n} 行关于其他实体的数据",
         "showAll": "显示所有行",
         "onlyEntity": "仅此案例的实体",
-        "noneForEntity": "此次触发中没有行指明此案例的实体"
+        "noneForEntity": "此次触发中没有行指明此案例的实体",
+        "noneInCase": "该案例的时间范围内没有事件"
       },
       "entityCount": {
         "ip": "{n} 个源 IP | {n} 个源 IP",
@@ -868,7 +879,40 @@
       "showAllEntities": "显示所有 {label}",
       "moreEntitiesHidden": "还有 {n} 个",
       "showFewerEntities": "显示更少",
-      "linkedIncidentTip": "已升级为 {n} 个事件"
+      "linkedIncidentTip": "已升级为 {n} 个事件",
+      "response": {
+        "analyzing": "分析中",
+        "analyzingFor": "分析中 · {elapsed}",
+        "analysisFailed": "分析失败",
+        "needsApproval": "需要批准",
+        "responseRunning": "响应运行中",
+        "responseFailed": "响应失败",
+        "responseUnavailable": "响应未加载",
+        "countFailed": "无法加载“需要批准”的数量。",
+        "statusFailed": "无法加载响应状态。",
+        "waitingTip": "需要批准：{n}",
+        "closeWaiting": "等待批准的响应将被拒绝。",
+        "closePlanning": "正在规划中的响应在计划就绪后将被拒绝。",
+        "closeRunning": "运行中的响应将继续完成。"
+      },
+      "analysis": {
+        "off": "此处无法进行分析：{reason}",
+        "running": "分析运行中 · {elapsed}",
+        "runningNote": "您可以继续工作；结果将显示在此处。",
+        "stage": "第 {n} 步，共 {total} 步：{stage}",
+        "stop": "停止",
+        "failed": "分析已停止，没有结果。",
+        "earlier": "更早的分析",
+        "report": "报表",
+        "state": {
+          "running": "运行中",
+          "waiting_input": "等待回答",
+          "completed": "已完成",
+          "failed": "失败",
+          "cancelled": "已取消"
+        },
+        "stepRunning": "运行中"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",
@@ -1732,7 +1776,9 @@
         "done": "已移除 {indicator} | 已移除包含 {indicator} 的 {n} 行",
         "failed": "无法移除该指标",
         "tooLarge": "{table} 有 {n} 行，超出本页面可读取的数量，因此无法安全地重写。请在富化表页面中编辑。",
+        "unverified": "{table} 未能完整读取，因此无法安全重写。请重试，或在富化表页面中编辑。",
         "feedHint": "该列表由情报源刷新；请在情报源处移除该指标。",
+        "feedUnknown": "无法检查此列表是否由 URL 提供。请重新加载页面以移除指标。",
         "notFound": "{indicator} 已不在 {table} 中；可能已被移除。"
       },
       "form": {
@@ -1771,6 +1817,7 @@
         "defaultSeverity": "缺少严重程度的行使用的严重程度",
         "append": "添加到列表而非替换列表",
         "noIndicatorColumn": "文件中没有指标列",
+        "notVerified": "{table} 未能完整检查，因此暂时无法向其中添加任何内容。请重新加载页面后重试。",
         "noValidRows": "文件中没有可识别为指标的行",
         "feedTitle": "订阅情报源",
         "feedSubtitle": "服务器在后台获取该 CSV，并保持列表与其同步。",
@@ -1792,6 +1839,8 @@
       },
       "importCsv": "导入 CSV",
       "unreadTables": "无法读取 {lists}；其指示器不会显示，也不会被扫描。 | 无法读取 {lists}；其指示器不会显示，也不会被扫描。",
+      "listsNotLoaded": "列表尚未加载，因此暂时无法添加或导入任何内容。请重新加载页面后重试。",
+      "incompleteTables": "{lists} 仅被部分读取；其部分指标可能在此处和扫描中缺失。 | {lists} 仅被部分读取；其部分指标可能在此处和扫描中缺失。",
       "noIndicatorColumn": "{lists} 没有指示器列，因此不会使用其任何行。 | {lists} 没有指示器列，因此不会使用其任何行。",
       "skippedRows": "无法识别为指示器的行已被跳过：{detail}。",
       "unreadStreams": "无法读取 {streams} 的 schema，因此未对其进行搜索。 | 无法读取 {streams} 的 schema，因此未对它们进行搜索。",

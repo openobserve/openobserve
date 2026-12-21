@@ -74,6 +74,26 @@ describe("usePanelAggregation", () => {
       expect(panelData.data.htmlContent).toBe("some html");
     });
 
+    describe("trellis layout", () => {
+      it.each([
+        ["pie", "sql"],
+        ["stacked", "sql"],
+        ["donut", "promql"],
+      ])("turns trellis off when switching to %s (%s)", (type, queryType) => {
+        const panelData: any = makePanelData(type, queryType);
+        panelData.data.config = { trellis: { layout: "auto", num_of_columns: 2 } };
+        makeAggregation(panelData).resetAggregationFunction();
+        expect(panelData.data.config.trellis).toEqual({ layout: null, num_of_columns: 2 });
+      });
+
+      it("keeps trellis on when switching between trellis types", () => {
+        const panelData: any = makePanelData("line");
+        panelData.data.config = { trellis: { layout: "auto" } };
+        makeAggregation(panelData).resetAggregationFunction();
+        expect(panelData.data.config.trellis.layout).toBe("auto");
+      });
+    });
+
     describe("state-timeline chart type", () => {
       it("drops a count y and keeps only the first other y, read with max", () => {
         const panelData = makePanelData("state-timeline");
@@ -127,6 +147,86 @@ describe("usePanelAggregation", () => {
         makeAggregation(panelData).resetAggregationFunction();
         expect(panelData.data.config.color.mode).toBe("continuous-temperature");
         expect(panelData.data.queries[0].fields.y).toHaveLength(1);
+      });
+
+      describe.each(["sql", "promql"])("leaving the host map (%s)", (queryType) => {
+        const switchTo = (panelData: any, reset: () => void, type: string) => {
+          panelData.data.type = type;
+          reset();
+        };
+
+        it("gives back the palette and per-series colours the host map replaced", () => {
+          const panelData: any = makePanelData("line", queryType);
+          const colorBySeries = [{ value: "api", color: "#ff0000" }];
+          panelData.data.config = {
+            color: { mode: "palette-classic", fixedColor: [], seriesBy: "last", colorBySeries },
+          };
+          const { resetAggregationFunction } = makeAggregation(panelData);
+          switchTo(panelData, resetAggregationFunction, "hostmap");
+          expect(panelData.data.config.color.mode).toBe("continuous-green-yellow-red");
+          switchTo(panelData, resetAggregationFunction, "line");
+          expect(panelData.data.config.color).toEqual({
+            mode: "palette-classic",
+            fixedColor: [],
+            seriesBy: "last",
+            colorBySeries,
+          });
+        });
+
+        it("falls back to the by-series palette when the host map had replaced nothing", () => {
+          const panelData: any = makePanelData("line", queryType);
+          panelData.data.config = {};
+          const { resetAggregationFunction } = makeAggregation(panelData);
+          switchTo(panelData, resetAggregationFunction, "hostmap");
+          switchTo(panelData, resetAggregationFunction, "bar");
+          expect(panelData.data.config.color.mode).toBe("palette-classic-by-series");
+        });
+
+        it("drops the host map default of a saved host map panel", () => {
+          const panelData: any = makePanelData("hostmap", queryType);
+          panelData.data.config = {
+            color: {
+              mode: "continuous-green-yellow-red",
+              fixedColor: ["green", "yellow", "red"],
+              seriesBy: "last",
+            },
+          };
+          const { resetAggregationFunction } = makeAggregation(panelData);
+          switchTo(panelData, resetAggregationFunction, "line");
+          expect(panelData.data.config.color.mode).toBe("palette-classic-by-series");
+        });
+
+        it("keeps a scale the user picked while on the host map", () => {
+          const panelData: any = makePanelData("line", queryType);
+          panelData.data.config = { color: { mode: "palette-classic-by-series", fixedColor: [] } };
+          const { resetAggregationFunction } = makeAggregation(panelData);
+          switchTo(panelData, resetAggregationFunction, "hostmap");
+          panelData.data.config.color.mode = "continuous-temperature";
+          switchTo(panelData, resetAggregationFunction, "bar");
+          expect(panelData.data.config.color.mode).toBe("continuous-temperature");
+        });
+
+        it("keeps a by-value scale that the host map never replaced", () => {
+          const panelData: any = makePanelData("heatmap", queryType);
+          panelData.data.config = {
+            color: { mode: "continuous-temperature", fixedColor: ["#fff"], seriesBy: "last" },
+          };
+          const { resetAggregationFunction } = makeAggregation(panelData);
+          switchTo(panelData, resetAggregationFunction, "hostmap");
+          switchTo(panelData, resetAggregationFunction, "line");
+          expect(panelData.data.config.color.mode).toBe("continuous-temperature");
+        });
+
+        it("leaves the colours alone when the host map is picked again", () => {
+          const panelData: any = makePanelData("line", queryType);
+          panelData.data.config = { color: { mode: "palette-classic-by-series", fixedColor: [] } };
+          const { resetAggregationFunction } = makeAggregation(panelData);
+          switchTo(panelData, resetAggregationFunction, "hostmap");
+          resetAggregationFunction();
+          expect(panelData.data.config.color.mode).toBe("continuous-green-yellow-red");
+          switchTo(panelData, resetAggregationFunction, "area");
+          expect(panelData.data.config.color.mode).toBe("palette-classic-by-series");
+        });
       });
     });
 

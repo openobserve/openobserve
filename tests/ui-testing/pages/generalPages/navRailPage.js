@@ -24,7 +24,8 @@ export const NAV_ROUTES = {
   metrics: { tile: '/metrics', path: '/metrics', title: 'Metrics', indicator: 'metrics-explorer' },
   traces: { tile: '/traces', group: 'traces', path: '/traces', title: 'Traces', indicator: 'traces-search-mode-spans-btn' },
   alertList: { tile: '/alerts', group: 'reliability', child: 'alertList', path: '/alerts', title: 'Alerts', indicator: 'alert-list-add-alert-btn' },
-  addAlert: { tile: '/alerts', path: '/alerts/add', title: 'Add Alert', indicator: 'add-alert-name-input' },
+  // Sentence case from en-US alerts.addAlertMode (48e220f385).
+  addAlert: { tile: '/alerts', path: '/alerts/add', title: 'Add alert', indicator: 'add-alert-header-title' },
   alertDestinations: { tile: '/alerts', group: 'reliability', child: 'alertDestinations', path: '/alert-destinations', title: 'Notification Destinations', indicator: 'alert-destinations-list-title' },
   alertTemplates: { tile: '/alerts', group: 'reliability', child: 'alertTemplates', path: '/alert-templates', title: 'Destination Templates', indicator: 'template-list-add-btn' },
   alertLibrary: { tile: '/alerts', group: 'reliability', child: 'alertLibrary', path: '/alert-library', title: 'Alert Library', indicator: 'alert-library-title' },
@@ -47,7 +48,6 @@ export const NAV_ROUTES = {
   functionList: { tile: '/streams', group: 'data', child: 'functionList', path: '/pipeline/functions', title: 'Pipeline', indicator: 'function-list-page' },
   enrichmentTables: { tile: '/streams', group: 'data', child: 'enrichmentTables', path: '/pipeline/enrichment-tables', title: 'Pipeline', indicator: 'enrichment-tables-list-page' },
   ingestion: { tile: '/streams', group: 'data', child: 'ingestion', path: '/ingestion', title: 'Ingestion', indicator: 'ingestion-page' },
-  workflows: { tile: '/streams', group: 'data', child: 'workflows', path: '/workflows', title: 'Workflows', indicator: 'workflows-list-page', ent: true },
   fleet: { tile: '/streams', group: 'data', child: 'fleet', path: '/fleet', title: 'Fleet management', indicator: 'fleet-manager-page', ent: true },
   dashboards: { tile: '/dashboards', group: 'dashboards', child: 'dashboards', path: '/dashboards', title: 'Dashboards', indicator: 'dashboard-new' },
   reports: { tile: '/dashboards', group: 'dashboards', child: 'reports', path: '/reports', title: 'Reports', indicator: 'report-list-title' },

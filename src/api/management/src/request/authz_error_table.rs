@@ -24,7 +24,7 @@ use openobserve_core::{
         list::{
             AuthzLatch, AuthzUnavailable, CheckerChecks, LegacyChecks, ListMode, OrgWideCheck,
             SMALL_REQUEST_OBJECTS, Scope, StreamSet, UnavailableReason, db_monitoring_query,
-            legacy_readable_streams, probe_covers,
+            error_denials_of, legacy_readable_streams, probe_covers,
         },
         within_budget,
     },
@@ -119,8 +119,11 @@ pub(super) async fn security_sources(
         &requested,
         scope,
         |requested| async move {
-            let mut readable =
-                legacy_readable_streams(checker, user_id, org_id, requested.clone()).await?;
+            let Some(mut readable) =
+                legacy_readable_streams(checker, user_id, org_id, requested.clone()).await
+            else {
+                return Ok(None);
+            };
             if let Some(source) = security_source.map(|name| (StreamType::Logs, name.to_string()))
                 && requested.contains(&source)
                 && !readable.contains(&source)
@@ -130,7 +133,7 @@ pub(super) async fn security_sources(
             {
                 readable.insert(source);
             }
-            Some(readable)
+            Ok(Some(readable))
         },
         |denied| {
             admit_security_sources_once_with(checker, org_id, user_id, denied, true, |name| {
@@ -287,7 +290,12 @@ async fn read_site(
                         stream_type: StreamType::Logs,
                         name: name.to_string(),
                     };
-                    checker.can_read_stream(user, &stream).await
+                    // The fake reports outages as error denials; production's fallback returns Err.
+                    let (allowed, denials) =
+                        error_denials_of(checker.can_read_stream(user, &stream)).await;
+                    denials
+                        .first()
+                        .map_or(Ok(allowed), |reason| Err(AuthzUnavailable::from(reason)))
                 },
             )
             .await?;
@@ -320,9 +328,7 @@ async fn check_row(row: Row<'_>, failing: &str) {
         checker.set_small_request_objects(user, SMALL_REQUEST_OBJECTS);
         prepare(&checker, user, row, mode, failing);
     }
-    let off = read_site(&checker, off_user, site, &requested, position, failing)
-        .await
-        .unwrap();
+    let off = read_site(&checker, off_user, site, &requested, position, failing).await;
     let cap = match on_calls {
         OnCalls::AtMostOff => counted_calls(&checker.calls(off_user)) as u32,
         OnCalls::AtMost(cap) => cap,
@@ -332,17 +338,12 @@ async fn check_row(row: Row<'_>, failing: &str) {
         read_site(&checker, on_user, site, &requested, position, failing),
     )
     .await;
-    match expected {
-        Expected::Served(names) => {
-            assert_eq!(
-                on,
-                Ok(names.iter().map(|name| name.to_string()).collect()),
-                "{case}"
-            );
-            assert_eq!(on, Ok(off), "{case}");
-        }
-        Expected::Unavailable => assert_eq!(on, Err(UnavailableReason::Timeout.into()), "{case}"),
-    }
+    let want = match expected {
+        Expected::Served(names) => Ok(names.iter().map(|name| name.to_string()).collect()),
+        Expected::Unavailable => Err(UnavailableReason::Timeout.into()),
+    };
+    assert_eq!(on, want, "{case}");
+    assert_eq!(off, want, "{case}: Off");
     let calls = checker.calls(on_user);
     assert_eq!(
         calls.types_access,
@@ -372,7 +373,7 @@ async fn check_row(row: Row<'_>, failing: &str) {
 }
 
 #[tokio::test]
-async fn an_openfga_error_fails_a_management_site_only_where_it_could_change_the_answer() {
+async fn an_openfga_error_fails_a_site_in_every_mode_only_where_it_could_change_the_answer() {
     use ErrorPosition::{AfterDeny, BeforeDeny, OnAdmitted, OutOfScope, Unrequested};
     use Expected::{Served, Unavailable};
     use OnCalls::{AtMost, AtMostOff};
@@ -389,13 +390,19 @@ async fn an_openfga_error_fails_a_management_site_only_where_it_could_change_the
         Site::GenAi,
     ] {
         let large = AtMost(site.large_budget());
+        // GenAi's "unrequested" pair is an unlistable agent source: its check decides the agent.
+        let unrequested = if site == Site::GenAi {
+            Unavailable
+        } else {
+            Served(&visible)
+        };
         let mut rows = vec![
             (site, Small, BeforeDeny, Unavailable, AtMostOff),
             (site, Small, AfterDeny, Unavailable, AtMostOff),
-            (site, Small, Unrequested, Served(&visible), AtMostOff),
+            (site, Small, Unrequested, unrequested, AtMostOff),
             (site, Large, BeforeDeny, Unavailable, large),
             (site, Large, AfterDeny, Unavailable, large),
-            (site, Large, Unrequested, Served(&visible), large),
+            (site, Large, Unrequested, unrequested, large),
         ];
         if site == Site::SecuritySources {
             rows.extend([

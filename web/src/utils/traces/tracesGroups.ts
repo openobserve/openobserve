@@ -113,9 +113,9 @@ function orderBy(sort: GroupsSort): string {
   const dir = sort.order.toUpperCase();
   if (sort.by === "value") return `value ${dir}`;
   if (sort.by === "spans") return `spans ${dir}`;
-  const expr = sort.by === "error_pct" ? "errors * 1.0 / spans" : sort.by;
+  // Server-side re-sorts look ORDER BY keys up by column name, so Error % sorts by its named column.
   // Many keys tie on errors (often zero), so the busier one wins the top 50.
-  return `${expr} ${dir}, spans DESC`;
+  return `${sort.by} ${dir}, spans DESC`;
 }
 
 /** RED per value of one field: the Groups table's rows. */
@@ -125,6 +125,7 @@ export function buildGroupsSql(input: GroupsQueryInput & { sort: GroupsSort }): 
   return (
     `SELECT ${key} AS value, count(*) AS spans, ` +
     "count(*) FILTER (WHERE span_status = 'ERROR') AS errors, " +
+    "count(*) FILTER (WHERE span_status = 'ERROR') * 1.0 / count(*) AS error_pct, " +
     "approx_percentile_cont(duration, 0.5) AS p50, " +
     "approx_percentile_cont(duration, 0.95) AS p95, " +
     "approx_percentile_cont(duration, 0.99) AS p99 " +

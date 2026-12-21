@@ -52,6 +52,8 @@ pub const LOW_CARDINALITY_MAX_EMPTY: f64 = 0.5;
 /// A sensitive judgment needs this many matching values and this share of the scanned ones.
 pub const SENSITIVE_MIN_HITS: u64 = 10;
 pub const SENSITIVE_MIN_RATIO: f64 = 0.02;
+/// A sample stores at most this many log patterns per stream.
+pub const MAX_LOG_PATTERNS: usize = 20;
 
 /// A partial config update: an absent field keeps its stored value, and a typo is refused.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, utoipa::ToSchema)]
@@ -88,6 +90,7 @@ pub enum FactKind {
     FieldStats,
     SensitiveHits,
     SampleDraw,
+    LogPattern,
 }
 
 /// One per run, written last, so its absence means the run did not finish.
@@ -227,6 +230,36 @@ pub struct StreamSample {
     pub files_skipped: u64,
     /// Started by Analyse rather than by the scheduled run.
     pub manual: bool,
+    /// The full-text-search field mined for log patterns; absent when the sample had none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_field: Option<String>,
+    /// Sampled rows the patterns were mined from; fewer than `rows_sampled` when memory ran out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mined_rows: Option<u64>,
+    /// Why no pattern was mined although the sample had a text field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern_error: Option<String>,
+}
+
+/// A log pattern of one sample: its template and condition, never a row value.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct LogPattern {
+    pub field: String,
+    pub template: String,
+    /// Stays with the pattern across samples while 95% of its rows match the key's condition.
+    pub pattern_key: String,
+    pub pattern_rows: u64,
+    /// Of `mined_rows`, as of the sample that last saw the pattern.
+    pub pattern_share: f64,
+    /// Anchored regex of `field`; empty when the template gives none.
+    pub condition_regex: String,
+    /// Words for one `match_all` each, space-joined; a word holds no whitespace.
+    pub condition_words: String,
+    /// The condition matched all the pattern's sampled rows, and other rows were at most 5% of
+    /// its matches.
+    pub exact: bool,
+    pub first_seen: i64,
+    pub last_seen: i64,
 }
 
 /// One org's scheduled draw as of its latest `sample_draw` row; it stays open while streams are
@@ -526,6 +559,16 @@ mod tests {
             }),
             serde_json::to_value(SensitiveHits::default()),
             serde_json::to_value(SampleDraw::default()),
+            serde_json::to_value(StreamSample {
+                text_field: Some("message".into()),
+                mined_rows: Some(1),
+                pattern_error: Some("e".into()),
+                ..Default::default()
+            }),
+            serde_json::to_value(LogPattern {
+                pattern_share: 0.5,
+                ..Default::default()
+            }),
         ];
         let json_type = |v: &serde_json::Value| match v {
             serde_json::Value::Number(n) if n.is_f64() => "float",

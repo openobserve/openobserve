@@ -22,7 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <PanelBar class="w-full">
       <span class="flex min-w-0 items-center">
         <span class="flex min-w-0 items-center gap-2">
-          <span class="truncate">{{ panelSchema.title }}</span>
+          <span class="truncate">{{ t(RED_CHART_TITLE_KEYS[name]) }}</span>
           <span
             v-if="panelSchema.config?.title_meta"
             class="text-2xs text-text-secondary shrink-0 font-normal whitespace-nowrap"
@@ -90,6 +90,7 @@ import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import TracesRedCaptionInfo from "./TracesRedCaptionInfo.vue";
+import { RED_CHART_TITLE_KEYS } from "./tracesRedPanels";
 
 defineProps<{
   name: "rate" | "errors";

@@ -7,12 +7,34 @@ import { withQueryClient } from "@/test/unit/helpers/queryClient";
 import type { QualityScore } from "@/services/online-evals.service";
 import QualityScorePane from "./QualityScorePane.vue";
 
-const { push, search } = vi.hoisted(() => ({
+const { push, search, streamed, judgeHits } = vi.hoisted(() => ({
   push: vi.fn(() => Promise.resolve()),
   search: vi.fn(),
+  streamed: [] as string[],
+  judgeHits: { rows: [] as Record<string, unknown>[] },
 }));
 
 vi.mock("@/services/search", () => ({ default: { search } }));
+
+vi.mock("@/composables/useStreamingSearch", () => ({
+  default: () => ({
+    cancelStreamQueryBasedOnRequestId: vi.fn(),
+    fetchQueryDataWithHttpStream: (
+      data: { queryReq: { query: { sql: string } } },
+      handlers: {
+        data: (req: unknown, res: unknown) => void;
+        complete: (req: unknown, res: unknown) => void;
+      },
+    ) => {
+      streamed.push(data.queryReq.query.sql);
+      handlers.data(data, {
+        type: "search_response_hits",
+        content: { results: { hits: judgeHits.rows } },
+      });
+      handlers.complete(data, {});
+    },
+  }),
+}));
 
 // The real box renders; only the heavy content renderer is replaced.
 vi.mock("@/plugins/traces/LLMContentRenderer.vue", () => ({
@@ -218,6 +240,44 @@ describe("QualityScorePane", () => {
     expect(drawer().props("view")).toBe("evaluator");
     expect(window.open).not.toHaveBeenCalled();
     expect(wrapper.find('[data-test="quality-score-pane-open-target"]').text()).toBe("Open trace");
+  });
+
+  it("selects the judge call that wrote this score in its evaluator trace, over the streaming search", async () => {
+    streamed.length = 0;
+    judgeHits.rows = [{ span_id: "judge-span-1" }];
+    const wrapper = mountPane();
+    await flushPromises();
+    await wrapper.find('[data-test="quality-score-pane-open-evaluator"]').trigger("click");
+    await flushPromises();
+
+    expect(streamed).toEqual([
+      `SELECT span_id FROM "_evaluator" WHERE trace_id = 'eval-trace-1' AND attributes_score_id = 's1' LIMIT 1`,
+    ]);
+    expect(search.mock.calls.some(([o]) => o.query.query.sql.includes('"_evaluator"'))).toBe(false);
+    expect(wrapper.findComponent({ name: "AiTraceDrawer" }).props("evaluator")).toMatchObject({
+      traceId: "eval-trace-1",
+      spanId: "judge-span-1",
+    });
+  });
+
+  it("does not look up the judge call while the drawer shows the scored trace", async () => {
+    streamed.length = 0;
+    const wrapper = mountPane();
+    await wrapper.find('[data-test="quality-score-pane-open-target"]').trigger("click");
+    await flushPromises();
+    expect(streamed).toEqual([]);
+  });
+
+  it("quotes ids in the judge lookup and opens the run's root when no judge call matches", async () => {
+    streamed.length = 0;
+    judgeHits.rows = [];
+    const wrapper = mountPane({ score: score({ id: "s'1", evaluatorTraceId: "eval'trace" }) });
+    await wrapper.find('[data-test="quality-score-pane-open-evaluator"]').trigger("click");
+    await flushPromises();
+    expect(streamed[0]).toContain(`trace_id = 'eval''trace' AND attributes_score_id = 's''1'`);
+    expect(
+      wrapper.findComponent({ name: "AiTraceDrawer" }).props("evaluator").spanId,
+    ).toBeUndefined();
   });
 
   it("opens a session score on the session page in the same tab", async () => {
@@ -535,10 +595,10 @@ describe("QualityScorePane", () => {
     expect(wrapper.emitted("next")).toHaveLength(1);
   });
 
-  it("shows a placeholder without a selected score", () => {
+  it("shows the shared empty state without a selected score", () => {
     const wrapper = mountPane({ score: null });
-    expect(wrapper.find('[data-test="quality-score-pane-empty"]').text()).toContain(
-      "No score selected",
-    );
+    const empty = wrapper.find('[data-test="quality-score-pane-empty"]');
+    expect(empty.text()).toContain("No score selected");
+    expect(empty.classes()).toContain("o2-empty-state");
   });
 });

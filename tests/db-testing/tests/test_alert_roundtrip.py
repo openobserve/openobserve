@@ -169,7 +169,6 @@ class TestCompositeAlertRoundtrip:
             "context_attributes": {"service": "db-testing"},
             "trigger_condition": {"silence": 15},
             "creates_incident": False,
-            "workflows": [],
             "priority": 2,
             "tags": ["env:test", "kind:composite"],
             "composite_condition": {

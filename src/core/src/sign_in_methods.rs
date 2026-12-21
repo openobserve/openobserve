@@ -70,7 +70,7 @@ pub enum Caller {
     Other,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LinkState {
     Verified,
@@ -78,7 +78,7 @@ pub enum LinkState {
     Pending,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VerifiedVia {
     Dns,
@@ -94,8 +94,7 @@ pub struct LinkedDomain {
     pub verified_org: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, utoipa::IntoParams)]
-#[into_params(parameter_in = Query)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct ListQuery {
     pub domain: Option<String>,
     /// A connector id: people holding it, active.
@@ -109,20 +108,20 @@ pub struct ListQuery {
     pub limit: Option<usize>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct NamedMethod {
     pub id: String,
     pub name: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MethodState {
     Active,
     Retired,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PersonMethod {
     pub id: String,
     pub name: String,
@@ -130,7 +129,7 @@ pub struct PersonMethod {
     pub since: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Person {
     pub email: String,
     pub name: Option<String>,
@@ -144,7 +143,7 @@ pub struct Person {
     pub other_orgs: usize,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct MethodCount {
     pub id: String,
     pub name: String,
@@ -153,7 +152,7 @@ pub struct MethodCount {
     pub only: usize,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Counts {
     pub people: usize,
     pub by_method: Vec<MethodCount>,
@@ -161,7 +160,7 @@ pub struct Counts {
     pub refused: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DomainSummary {
     pub domain: String,
     pub state: LinkState,
@@ -171,7 +170,7 @@ pub struct DomainSummary {
     pub counts: Counts,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Listing {
     pub domains: Vec<DomainSummary>,
     pub people: Vec<Person>,
@@ -187,7 +186,7 @@ pub struct Listing {
     pub email_link_failed_at: Option<i64>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EmailLinkIssue {
     /// Email is turned off for the instance.
@@ -225,7 +224,7 @@ pub struct Directory<'a> {
     pub members: &'a HashSet<String>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct RetireRequest {
     pub domain: String,
     /// Without it, every method of the named people, and only an admin can restore one.
@@ -238,7 +237,7 @@ pub struct RetireRequest {
     pub all: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct RetireOutcome {
     pub retired: usize,
     pub people: usize,
@@ -283,7 +282,7 @@ impl From<anyhow::Error> for ActionError {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RefusedWhy {
     OtherMethod,
@@ -296,7 +295,7 @@ pub enum RefusedWhy {
     RootUser,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Fix {
     /// Nothing to do: the person signs in with the domain's method.
@@ -311,7 +310,7 @@ pub enum Fix {
     NotAllowed,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RefusedRow {
     pub key: String,
     pub email: String,
@@ -417,7 +416,7 @@ impl Context {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct RefusedRows {
     pub rows: Vec<RefusedRow>,
     /// Attempts the 1,000-per-domain cap pushed out in the last 30 days.
@@ -1699,6 +1698,10 @@ async fn domain_is_verified(domain: &str) -> anyhow::Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    use BindingState::Bound;
+    use MethodState::*;
+    use RefusedReason::*;
+
     use super::*;
 
     const ADMIN: &str = "admin@corp.example";
@@ -2026,7 +2029,6 @@ mod tests {
             assert_eq!(lifts_lock(&held, "id-a@acme.io", &scope), want, "{name}");
         }
 
-        use RefusedReason::*;
         #[rustfmt::skip]
         let allows = [
             ("other method, no email link", OtherMethod, Fix::Allow, true),
@@ -2079,7 +2081,6 @@ mod tests {
                 (p.email.as_str(), p.member, p.locked, methods)
             })
             .collect();
-        use MethodState::*;
         assert_eq!(
             shown,
             vec![
@@ -2412,12 +2413,11 @@ mod tests {
         }
         let account_id = infra::table::users::get_id_by_email(&a).await.unwrap();
         let upper_b = b.to_uppercase();
-        use BindingState::{Bound, Retired};
         #[rustfmt::skip]
         let rows = [
             ("an admin moves a bound identity", Bound, false, Some(upper_b.as_str()), false, Some(&b)),
-            ("an admin reinstates a retired identity", Retired, false, None, true, Some(&a)),
-            ("a move that leaves the identity retired", Retired, false, Some(b.as_str()), false, None),
+            ("an admin reinstates a retired identity", BindingState::Retired, false, None, true, Some(&a)),
+            ("a move that leaves the identity retired", BindingState::Retired, false, Some(b.as_str()), false, None),
             ("a reinstate of a bound identity", Bound, false, None, true, None),
             ("retirement racing reinstatement: retired after the handler read it", Bound, true, None, true, Some(&a)),
         ];
@@ -2435,7 +2435,7 @@ mod tests {
                     .unwrap()
                     .unwrap();
                 let retired = Binding {
-                    state: Retired,
+                    state: BindingState::Retired,
                     ..held
                 };
                 db::sso_binding::commit(&retired, Some(revision), EmailGuard::Latest)

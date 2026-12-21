@@ -19,17 +19,8 @@ import i18n from "@/locales";
 
 config.global.plugins = [...(config.global.plugins ?? []), i18n];
 
-const mockSearchObj = {
-  meta: {
-    serviceColors: {
-      "service-a": "#ff0000",
-      "service-b": "#00ff00",
-    } as Record<string, string>,
-  },
-};
-
-vi.mock("@/composables/useTraces", () => ({
-  default: () => ({ searchObj: mockSearchObj }),
+vi.mock("@/utils/traces/serviceColorRegistry", () => ({
+  getOrSetServiceColor: (name: string) => (name === "service-a" ? "#ff0000" : "#00ff00"),
 }));
 
 import TraceLatencyCell from "./TraceLatencyCell.vue";
@@ -130,7 +121,7 @@ describe("TraceLatencyCell", () => {
   });
 
   describe("segment colors", () => {
-    it("applies the service color from serviceColors", () => {
+    it("colors a segment by its service", () => {
       wrapper = mount(TraceLatencyCell, {
         props: {
           item: { services: { "service-a": { duration: 100 } } },
@@ -138,16 +129,6 @@ describe("TraceLatencyCell", () => {
       });
       const segment = wrapper.find('[data-test="trace-row-latency-segment"]');
       expect(segment.attributes("style")).toContain("background-color: rgb(255, 0, 0)");
-    });
-
-    it("falls back to #9e9e9e for unknown service colors", () => {
-      wrapper = mount(TraceLatencyCell, {
-        props: {
-          item: { services: { "unknown-svc": { duration: 100 } } },
-        },
-      });
-      const segment = wrapper.find('[data-test="trace-row-latency-segment"]');
-      expect(segment.attributes("style")).toContain("background-color: rgb(158, 158, 158)");
     });
   });
 

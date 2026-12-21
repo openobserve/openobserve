@@ -18,7 +18,7 @@ import { z } from "zod";
 import type { SecretInputState } from "@/lib/forms/SecretInput/OSecretInput.types";
 import type { SecretItem, SecretSource, UpdateSecretRequest } from "@/services/secrets";
 import type { TranslateFn } from "@/types/i18n";
-import { SECRET_NAME, hostLooksValid, uncoveredHosts } from "./secretStore";
+import { SECRET_NAME } from "./secretStore";
 
 export const MIN_VALUE_LENGTH = 4;
 
@@ -27,13 +27,9 @@ export interface SecretFormContext {
   secret?: SecretItem;
   /** Read at validation time, since Replace and Keep flip it while the form is open. */
   valueState: () => SecretInputState;
-  /** Whether the caller may change a pointer's target and hosts (design §7.4). */
+  /** Whether the caller may change a pointer's target (design §7.4). */
   backendManage: boolean;
 }
-
-/** Hosts in `next` that `before` did not allow; adding one to a local secret needs the value again. [pure] */
-export const addedHosts = (before: readonly string[], next: readonly string[]): string[] =>
-  uncoveredHosts(before, next);
 
 export const makeSecretSchema = (t: TranslateFn, ctx: SecretFormContext) =>
   z
@@ -46,7 +42,6 @@ export const makeSecretSchema = (t: TranslateFn, ctx: SecretFormContext) =>
       locator: z.string(),
       version: z.string(),
       json_key: z.string(),
-      allowed_hosts: z.array(z.string()),
     })
     .superRefine((v, issue) => {
       const add = (path: string, message: string) =>
@@ -62,21 +57,12 @@ export const makeSecretSchema = (t: TranslateFn, ctx: SecretFormContext) =>
       if (v.source === "local") {
         const value = v.value ?? "";
         const asked = creating || ctx.valueState() !== "unchanged";
-        const hostAdded =
-          !creating && addedHosts(ctx.secret!.allowed_hosts, v.allowed_hosts).length;
-        if (hostAdded && !value) add("value", t("secrets.errors.valueRequired"));
-        else if (asked && !value) add("value", t("common.required"));
+        if (asked && !value) add("value", t("common.required"));
         else if (asked && value && value.length < MIN_VALUE_LENGTH)
           add("value", t("secrets.errors.valueTooShort"));
       } else if (!pointerLocked) {
         if (creating && !v.backend_id) add("backend_id", t("secrets.errors.backendRequired"));
         if (!v.locator.trim()) add("locator", t("common.required"));
-      }
-
-      if (!pointerLocked) {
-        if (!v.allowed_hosts.length) add("allowed_hosts", t("secrets.errors.hostsRequired"));
-        else if (!v.allowed_hosts.every((h) => hostLooksValid(h.trim())))
-          add("allowed_hosts", t("secrets.errors.hostNotAllowed"));
       }
     });
 
@@ -94,11 +80,7 @@ export const secretDefaults = (
   locator: secret?.locator ?? "",
   version: secret?.version ?? "",
   json_key: secret?.json_key ?? "",
-  allowed_hosts: [...(secret?.allowed_hosts ?? [])],
 });
-
-const sameList = (a: readonly string[], b: readonly string[]) =>
-  a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** Only the keys that changed; name, source and backend are immutable and never sent. [pure] */
 export const secretUpdateBody = (
@@ -110,8 +92,6 @@ export const secretUpdateBody = (
   if (v.description.trim() !== secret.description) body.description = v.description.trim();
   const pointerLocked = secret.source === "pointer" && !backendManage;
   if (pointerLocked) return body;
-  const hosts = v.allowed_hosts.map((h) => h.trim()).filter(Boolean);
-  if (!sameList(hosts, secret.allowed_hosts)) body.allowed_hosts = hosts;
   if (secret.source === "local") {
     if (v.value) body.value = v.value;
     return body;

@@ -18,6 +18,7 @@ import stream from "./stream";
 import type { StreamPageParams } from "./stream";
 import { streamKeys } from "./stream.querykeys";
 import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
+import { buildFieldStreamIndex, type FieldStreams } from "@/utils/logs/fieldStreamIndex";
 
 export const STREAM_PROBE_PAGE = 20;
 
@@ -72,10 +73,32 @@ export const streamProbeQuery = (org: string, type: string, keyword?: string, of
 };
 
 /** Resolves to the payload, not the axios envelope, so the cache never holds an XHR object; `useStreams` keeps its own copy on purpose. */
-export const streamSchemaQuery = (org: string, streamName: string, type: string) =>
+export const streamSchemaQuery = (
+  org: string,
+  streamName: string,
+  type: string,
+  options?: { silentForbidden?: boolean },
+) =>
   queryOptions({
     queryKey: streamKeys.schema(org, type, streamName),
-    queryFn: async (): Promise<any> => (await stream.schema(org, streamName, type)).data,
+    queryFn: async (): Promise<any> =>
+      (
+        await (options
+          ? stream.schema(org, streamName, type, options)
+          : stream.schema(org, streamName, type))
+      ).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+/** Reads the list with every stream's schema, which is large in big orgs, so callers enable it only on demand. */
+export const streamFieldIndexQuery = (org: string, type: string, timestampColumn: string) =>
+  queryOptions({
+    queryKey: streamKeys.fieldIndex(org, type),
+    queryFn: async (): Promise<FieldStreams[]> =>
+      buildFieldStreamIndex(
+        (await stream.nameList(org, type, true)).data.list ?? [],
+        timestampColumn,
+      ),
     staleTime: MEDIUM_STALE_TIME,
   });
 

@@ -16,7 +16,7 @@
 pub mod deferred;
 mod migrations;
 
-use std::cmp::Ordering;
+use std::{cmp::Ordering, time::Duration};
 
 use config::{
     DEFAULT_ORG,
@@ -38,11 +38,27 @@ use o2_openfga::{
     },
     meta::mapping::{
         LOGS_INSIGHTS_KEY, LOGS_PATTERN_KEY, NON_OWNING_ORG, OFGA_MODELS, OFGAModel,
-        RESULT_LOGS_CACHE_KEY,
+        RESULT_LOGS_CACHE_KEY, SELF_PARENT_FOLDER_TYPES,
     },
 };
 
 use crate::common::infra::config::{ORG_USERS, ORGANIZATIONS, USERS};
+
+/// Waits before each retry of the folder types a default folder sweep left failed.
+const DEFAULT_FOLDER_SWEEP_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(60),
+    Duration::from_secs(5 * 60),
+    Duration::from_secs(15 * 60),
+];
+
+/// Object types of removed features, with the model versions `[from, to)` that defined them.
+const RETIRED_TYPES: [(&str, &str, &str); 5] = [
+    ("secret_access", "0.0.71", "0.0.74"),
+    ("secret_backends", "0.0.71", "0.0.74"),
+    ("secrets", "0.0.71", "0.0.74"),
+    ("workflows", "0.0.37", "0.0.77"),
+    ("workflow_folder", "0.0.47", "0.0.77"),
+];
 
 /// Which back-fills the jump from one model version to another still owes.
 #[derive(Default)]
@@ -66,13 +82,11 @@ struct PendingMigrations {
     anomaly_detection: bool,
     online_eval: bool,
     billing_group: bool,
-    workflows: bool,
     synthetics: bool,
     stream_names: bool,
     oncall: bool,
     annotation_queues_datasets: bool,
     llm_workbench: bool,
-    workflow_folders: bool,
     synthetic_environments: bool,
     prompts: bool,
     prompt_folders: bool,
@@ -109,10 +123,8 @@ impl PendingMigrations {
             llm_workbench: true,
             billing_group: true,
             synthetics: true,
-            workflows: true,
             oncall: true,
             annotation_queues_datasets: true,
-            workflow_folders: true,
             synthetic_environments: true,
             prompts: true,
             prompt_folders: true,
@@ -163,6 +175,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
     {
         log::info!("[OFGA:Local] model already exists & no changes required");
         sweep_environment_grants(&meta.version, &existing_model.store_id);
+        sweep_default_folders();
         if !init_tuples.is_empty() {
             match update_tuples(init_tuples, vec![]).await {
                 Ok(_) => {
@@ -254,13 +267,13 @@ pub async fn init() -> Result<(), anyhow::Error> {
         .as_ref()
         .map(|existing_meta_model| existing_meta_model.version.clone());
     // Taken before the new model replaces it: deletes validate against a model with these types.
-    let retired_store_model = existing_meta
+    let retired = existing_meta
         .as_ref()
-        .filter(|existing| holds_retired_secret_store_types(&existing.version))
-        .map(|existing| (existing.store_id.clone(), existing.model_id.clone()));
+        .map(|existing| (existing, retired_types(&existing.version)))
+        .filter(|(_, types)| !types.is_empty());
     // The version is saved only after cleanup, so a failed sweep is retried on the next start.
-    if let Some((store_id, model_id)) = &retired_store_model
-        && let Err(e) = delete_retired_secret_store_tuples(store_id, model_id).await
+    if let Some((existing, types)) = &retired
+        && let Err(e) = delete_retired_tuples(&existing.store_id, &existing.model_id, types).await
     {
         dist_lock::unlock(&locker)
             .await
@@ -286,6 +299,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
                 log::error!("[OFGA:Local] OFGA store id is empty");
             }
             o2_openfga::config::OFGA_STORE_ID.insert("store_id".to_owned(), store_id.clone());
+            sweep_default_folders();
 
             if get_o2_config().super_cluster.enabled {
                 // Set the model version in the super cluster, only version and store_id is
@@ -429,6 +443,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
                     }
                     if pending.profiles {
                         get_parent_tuple(
+                            org_name,
                             &format!("_all_{org_name}"),
                             "stream",
                             &format!("profiles:_all_{org_name}"),
@@ -483,16 +498,6 @@ async fn run_folder_and_data_migrations(pending: &PendingMigrations) {
             }
             Err(e) => {
                 log::error!("[OFGA:Local] Error migrating alert folders to openfga: {e}");
-            }
-        }
-    }
-    if pending.workflow_folders {
-        match migrations::migrate_workflow_folders().await {
-            Ok(_) => {
-                log::info!("[OFGA:Local] Workflow folders migrated to openfga");
-            }
-            Err(e) => {
-                log::error!("[OFGA:Local] Error migrating workflow folders to openfga: {e}");
             }
         }
     }
@@ -618,9 +623,6 @@ fn all_org_ownership_keys(pending: &PendingMigrations) -> Vec<&'static str> {
     if pending.synthetics {
         keys.extend(["synthetic_folder", "synthetics"]);
     }
-    if pending.workflows {
-        keys.push("workflows");
-    }
     // Without the org-ownership tuple, `viewer from owningOrg` and `allowed_user
     // from owningOrg` resolve to nothing, so every non-admin in an existing org
     // would still be denied on-call — the defect this model version fixes.
@@ -629,9 +631,6 @@ fn all_org_ownership_keys(pending: &PendingMigrations) -> Vec<&'static str> {
     }
     if pending.annotation_queues_datasets {
         keys.extend(["annotation_queues", "datasets"]);
-    }
-    if pending.workflow_folders {
-        keys.push("workflow_folder");
     }
     if pending.synthetic_environments {
         keys.push("synthetic_environment");
@@ -682,12 +681,17 @@ fn all_org_ownership_keys(pending: &PendingMigrations) -> Vec<&'static str> {
     keys
 }
 
-/// Only models 0.0.71 to 0.0.73 defined the first secret store's tuple types, so only an upgrade
-/// from them runs the sweep, once, before the new version is saved.
-fn holds_retired_secret_store_types(existing: &str) -> bool {
-    let at_least = |v| version_compare::compare_to(existing, v, version_compare::Cmp::Ge);
-    let below = version_compare::compare_to(existing, "0.0.74", version_compare::Cmp::Lt);
-    at_least("0.0.71").unwrap_or(false) && below.unwrap_or(false)
+/// The retired types the `existing` model defines; only an upgrade from such a model sweeps them,
+/// once, before the new version is saved.
+fn retired_types(existing: &str) -> Vec<&'static str> {
+    let cmp = |v, op| version_compare::compare_to(existing, v, op).unwrap_or(false);
+    RETIRED_TYPES
+        .iter()
+        .filter(|(_, from, to)| {
+            cmp(from, version_compare::Cmp::Ge) && cmp(to, version_compare::Cmp::Lt)
+        })
+        .map(|(object_type, ..)| *object_type)
+        .collect()
 }
 
 /// From 0.0.76 environment grants sit on `synthetic_environment:<id>`. A store older than 0.0.48
@@ -717,6 +721,134 @@ fn sweep_environment_grants(latest: &str, store_id: &str) {
     });
 }
 
+/// On every start: moves each org's default folders off the shared `{type}:default` names and
+/// drops default links an older node left beside a new folder. Other nodes skip a running pass.
+fn sweep_default_folders() {
+    tokio::spawn(async {
+        let gave_up = retry_default_folder_sweep(
+            &DEFAULT_FOLDER_SWEEP_RETRY_DELAYS,
+            sweep_default_folders_once,
+        )
+        .await;
+        if !gave_up.is_empty() {
+            log::error!(
+                "[OFGA:Local] default folder sweep gave up on {gave_up:?}; the next start retries"
+            );
+        }
+    });
+}
+
+/// Runs `attempt` on the pending folder types until none is left or `delays` run out; returns
+/// the types still pending. A lock held before this node's first pass ends the loop.
+async fn retry_default_folder_sweep<F, Fut>(
+    delays: &[Duration],
+    mut attempt: F,
+) -> Vec<&'static str>
+where
+    F: FnMut(Vec<&'static str>, usize) -> Fut,
+    Fut: Future<Output = Option<Vec<&'static str>>>,
+{
+    let mut pending = SELF_PARENT_FOLDER_TYPES.to_vec();
+    let mut ran = false;
+    let waits = std::iter::once(Duration::ZERO).chain(delays.iter().copied());
+    for (number, wait) in (1..).zip(waits) {
+        if number > 1 {
+            log::info!(
+                "[OFGA:Local] default folder sweep retries {pending:?} as attempt {number} in {wait:?}"
+            );
+        }
+        tokio::time::sleep(wait).await;
+        match attempt(pending.clone(), number).await {
+            None if !ran => return vec![],
+            // The holder may be retrying only its own failed types, so ours are still owed.
+            None => {}
+            Some(failed) if failed.is_empty() => return failed,
+            Some(failed) => {
+                ran = true;
+                pending = failed;
+            }
+        }
+    }
+    pending
+}
+
+/// One pass over `folder_types` under the sweep lock; the types that failed, or `None` when
+/// another node holds the lock.
+async fn sweep_default_folders_once(
+    folder_types: Vec<&'static str>,
+    attempt: usize,
+) -> Option<Vec<&'static str>> {
+    let locker = match dist_lock::try_lock("/ofga/default_folders/").await {
+        Ok(dist_lock::TryLock::Acquired(locker)) => locker,
+        Ok(dist_lock::TryLock::Held) => {
+            log::info!(
+                "[OFGA:Local] default folder sweep attempt {attempt} skipped: another node holds the lock"
+            );
+            return None;
+        }
+        Err(e) => {
+            log::error!(
+                "[OFGA:Local] default folder sweep of {folder_types:?}, attempt {attempt}: lock failed: {e}"
+            );
+            return Some(folder_types);
+        }
+    };
+    let failed = default_folder_pass(folder_types, attempt).await;
+    if let Err(e) = dist_lock::unlock(&locker).await {
+        log::warn!("[OFGA:Local] default folder sweep unlock failed: {e}");
+    }
+    Some(failed)
+}
+
+async fn default_folder_pass(folder_types: Vec<&'static str>, attempt: usize) -> Vec<&'static str> {
+    let orgs = match crate::organization::list_all_orgs(None).await {
+        Ok(orgs) => orgs
+            .into_iter()
+            .map(|org| org.identifier)
+            .collect::<Vec<_>>(),
+        Err(e) => {
+            log::error!(
+                "[OFGA:Local] default folder sweep of {folder_types:?}, attempt {attempt}: listing orgs failed: {e}"
+            );
+            return folder_types;
+        }
+    };
+    log::info!(
+        "[OFGA:Local] default folder sweep attempt {attempt} started: {folder_types:?} over {} orgs",
+        orgs.len()
+    );
+    let passes = match o2_openfga::authorizer::authz::sweep_default_folders(&folder_types, &orgs)
+        .await
+    {
+        Ok(passes) => passes,
+        Err(e) => {
+            log::error!(
+                "[OFGA:Local] default folder sweep of {folder_types:?}, attempt {attempt} failed: {e}"
+            );
+            return folder_types;
+        }
+    };
+    let mut failed = Vec::new();
+    for (folder_type, pass) in passes {
+        match pass {
+            Ok(0) => {}
+            Ok(changed) => {
+                log::info!(
+                    "[OFGA:Local] default folder sweep changed {changed} {folder_type} tuples"
+                )
+            }
+            Err(e) => {
+                log::error!(
+                    "[OFGA:Local] default folder sweep of {folder_type}, attempt {attempt} failed: {e}"
+                );
+                failed.push(folder_type);
+            }
+        }
+    }
+    log::info!("[OFGA:Local] default folder sweep attempt {attempt} done, failed: {failed:?}");
+    failed
+}
+
 /// Runs against the existing store before the new model is written; re-runnable.
 async fn move_environment_grants(store_id: &str) -> Result<(), anyhow::Error> {
     if store_id.is_empty() {
@@ -729,19 +861,20 @@ async fn move_environment_grants(store_id: &str) -> Result<(), anyhow::Error> {
 }
 
 /// Runs against the existing store before the new model is written; re-runnable.
-async fn delete_retired_secret_store_tuples(
+async fn delete_retired_tuples(
     store_id: &str,
     model_id: &str,
+    types: &[&str],
 ) -> Result<(), anyhow::Error> {
     if store_id.is_empty() {
         return Ok(());
     }
     o2_openfga::config::OFGA_STORE_ID.insert("store_id".to_owned(), store_id.to_owned());
     let model_id = (!model_id.is_empty()).then_some(model_id);
-    let deleted = o2_openfga::authorizer::authz::delete_retired_secret_store_tuples(model_id)
+    let deleted = o2_openfga::authorizer::authz::delete_tuples_of_types(model_id, types)
         .await
-        .map_err(|e| anyhow::anyhow!("removing retired secret store tuples failed: {e}"))?;
-    log::info!("[OFGA:Local] removed {deleted} tuples of the retired secret store types");
+        .map_err(|e| anyhow::anyhow!("removing tuples of retired types {types:?} failed: {e}"))?;
+    log::info!("[OFGA:Local] removed {deleted} tuples of the retired types {types:?}");
     Ok(())
 }
 
@@ -772,12 +905,10 @@ fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
     let v0_0_34 = version_compare::Version::from("0.0.34").unwrap();
     let v0_0_35 = version_compare::Version::from("0.0.35").unwrap();
     let v0_0_36 = version_compare::Version::from("0.0.36").unwrap();
-    let v0_0_37 = version_compare::Version::from("0.0.37").unwrap();
     let v0_0_38 = version_compare::Version::from("0.0.38").unwrap();
     let v0_0_39 = version_compare::Version::from("0.0.39").unwrap();
     let v0_0_42 = version_compare::Version::from("0.0.42").unwrap();
     let v0_0_46 = version_compare::Version::from("0.0.46").unwrap();
-    let v0_0_47 = version_compare::Version::from("0.0.47").unwrap();
     let v0_0_48 = version_compare::Version::from("0.0.48").unwrap();
     let v0_0_50 = version_compare::Version::from("0.0.50").unwrap();
     let v0_0_51 = version_compare::Version::from("0.0.51").unwrap();
@@ -858,10 +989,6 @@ fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
         log::info!("[OFGA:Local] synthetics permissions migration needed");
         pending.synthetics = true;
     }
-    if existing_model_version < v0_0_37 {
-        log::info!("[OFGA:Local] workflows permissions migration needed");
-        pending.workflows = true;
-    }
     if existing_model_version < v0_0_38 {
         log::info!("[OFGA:Local] stream names migration needed");
         pending.stream_names = true;
@@ -882,11 +1009,7 @@ fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
         log::info!("[OFGA:Local] on-call permissions migration needed");
         pending.oncall = true;
     }
-    if existing_model_version < v0_0_47 {
-        log::info!("[OFGA:Local] workflow folders permissions migration needed");
-        pending.workflow_folders = true;
-    }
-    // 0.0.48: 0.0.47 (workflow folders) is the last version enterprise main shipped.
+    // 0.0.48: 0.0.47 is the last version enterprise main shipped.
     if existing_model_version < v0_0_48 {
         log::info!("[OFGA:Local] synthetic environments permissions migration needed");
         pending.synthetic_environments = true;
@@ -973,6 +1096,61 @@ fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs the retry loop with no waits over scripted attempt outcomes; returns the attempts
+    /// made, as (number, pending types), and the types it gave up on.
+    async fn retried(
+        outcomes: Vec<Option<Vec<&'static str>>>,
+    ) -> (Vec<(usize, Vec<&'static str>)>, Vec<&'static str>) {
+        let mut outcomes = outcomes.into_iter();
+        let mut attempts = Vec::new();
+        let gave_up = retry_default_folder_sweep(&[Duration::ZERO; 3], |pending, number| {
+            attempts.push((number, pending));
+            let outcome = outcomes.next().expect("an attempt past the cap");
+            async move { outcome }
+        })
+        .await;
+        (attempts, gave_up)
+    }
+
+    #[tokio::test]
+    async fn a_default_folder_sweep_retries_only_the_failed_types_up_to_its_cap() {
+        let (attempts, gave_up) = retried(vec![
+            Some(vec!["afolder", "dfolder"]),
+            Some(vec!["dfolder"]),
+            Some(vec![]),
+        ])
+        .await;
+        assert_eq!(
+            attempts,
+            [
+                (1, SELF_PARENT_FOLDER_TYPES.to_vec()),
+                (2, vec!["afolder", "dfolder"]),
+                (3, vec!["dfolder"]),
+            ]
+        );
+        assert!(gave_up.is_empty());
+
+        let (attempts, gave_up) = retried(vec![Some(vec!["afolder"]); 4]).await;
+        assert_eq!(attempts.len(), 4);
+        assert_eq!(gave_up, ["afolder"]);
+
+        // Before its first pass, a node that finds the lock held leaves the sweep to the holder.
+        let (attempts, gave_up) = retried(vec![None]).await;
+        assert_eq!(attempts.len(), 1);
+        assert!(gave_up.is_empty());
+
+        let (attempts, gave_up) = retried(vec![Some(vec!["afolder"]), None, Some(vec![])]).await;
+        assert_eq!(
+            attempts,
+            [
+                (1, SELF_PARENT_FOLDER_TYPES.to_vec()),
+                (2, vec!["afolder"]),
+                (3, vec!["afolder"]),
+            ]
+        );
+        assert!(gave_up.is_empty());
+    }
 
     #[test]
     fn test_environment_grants_move_once_when_the_model_reaches_0_0_76() {
@@ -1075,10 +1253,8 @@ mod tests {
             "billing_group",
             "synthetic_folder",
             "synthetics",
-            "workflows",
             "oncall",
             "oncall_responses",
-            "workflow_folder",
             "synthetic_environment",
             "prompts",
             "prompt_labels",
@@ -1122,7 +1298,7 @@ mod tests {
         // No DB sweep may ride along: only the ownership tuples are re-written.
         let pending = pending_migrations("0.0.63", "0.0.62");
         assert!(!pending.alert_folders && !pending.report_folders && !pending.pipeline);
-        assert!(!pending.prompt_folders && !pending.workflow_folders && !pending.stream_names);
+        assert!(!pending.prompt_folders && !pending.stream_names);
         assert!(!pending.anomaly_detection);
         assert!(pending.writes_pipeline_tuples());
         assert!(pending.writes_alert_folder_tuples() && pending.writes_report_folder_tuples());
@@ -1237,12 +1413,31 @@ mod tests {
     }
 
     #[test]
-    fn retired_secret_store_sweep_runs_only_from_models_that_defined_the_types() {
-        for version in ["0.0.71", "0.0.72", "0.0.73"] {
-            assert!(holds_retired_secret_store_types(version), "{version}");
-        }
-        for version in ["0.0.5", "0.0.69", "0.0.70", "0.0.74", "0.0.80", "garbage"] {
-            assert!(!holds_retired_secret_store_types(version), "{version}");
+    fn retired_type_sweep_runs_only_from_models_that_defined_the_types() {
+        let all = vec![
+            "secret_access",
+            "secret_backends",
+            "secrets",
+            "workflows",
+            "workflow_folder",
+        ];
+        let workflows = vec!["workflows", "workflow_folder"];
+        for (version, expected) in [
+            ("0.0.5", vec![]),
+            ("0.0.36", vec![]),
+            ("0.0.37", vec!["workflows"]),
+            ("0.0.46", vec!["workflows"]),
+            ("0.0.47", workflows.clone()),
+            ("0.0.70", workflows.clone()),
+            ("0.0.71", all.clone()),
+            ("0.0.73", all),
+            ("0.0.74", workflows.clone()),
+            ("0.0.76", workflows),
+            ("0.0.77", vec![]),
+            ("0.0.80", vec![]),
+            ("garbage", vec![]),
+        ] {
+            assert_eq!(retired_types(version), expected, "{version}");
         }
     }
 }

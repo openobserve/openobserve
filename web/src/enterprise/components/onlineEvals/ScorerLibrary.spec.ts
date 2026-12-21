@@ -57,6 +57,20 @@ describe("ScorerLibrary code checks", () => {
     wrapper.unmount();
   });
 
+  it("draws a failed catalog as the shared failed state, Retry an action card that reloads", async () => {
+    const wrapper = createWrapper();
+    await flushPromises();
+
+    const state = wrapper.find('[data-test="scorer-library-error"]');
+    expect(state.classes()).toContain("o2-empty-state");
+    expect(state.text()).toContain("offline");
+    vi.mocked(fetchOnlineEvalsCatalog).mockClear();
+    await state.find('[data-test="o2-empty-state-action-retry"]').trigger("click");
+    await flushPromises();
+    expect(fetchOnlineEvalsCatalog).toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
   it("imports a check as a Code scorer with a Boolean score config", async () => {
     const wrapper = createWrapper();
     await flushPromises();

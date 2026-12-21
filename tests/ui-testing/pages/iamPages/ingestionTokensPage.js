@@ -2,6 +2,7 @@
 // PR #11691: Org-level ingestion tokens (prefix o2oi_).
 import { expect } from '@playwright/test';
 import { openNavFlyoutChild } from '../commonActions.js';
+import { getAuthHeaders, getOrgIdentifier } from '../../playwright-tests/utils/cloud-auth.js';
 
 export class IngestionTokensPage {
     constructor(page) {
@@ -42,6 +43,13 @@ export class IngestionTokensPage {
             page.locator(`[data-test="ingestion-token-${name}-toggle"]`);
         this.tokenCellByName = (name) =>
             page.locator(`[data-test="o2-table-row-${name}"]`);
+        // OTable keys `o2-table-row-*` by index, so a token's row is found by its exact name cell.
+        this.tokenRowByName = (name) =>
+            page.locator('tbody [data-test^="o2-table-row-"]').filter({ has: page.getByText(name, { exact: true }) });
+        this.revealToggleInRow = (name, column = 'token') =>
+            this.tokenRowByName(name).locator(`[data-test="o2-table-cell-${column}"] [data-test="o-code-cell-reveal"]`);
+        this.credentialCellInRow = (name, column) =>
+            this.tokenRowByName(name).locator(`[data-test="o2-table-cell-${column}"]`);
 
         // ============================================================
         // Table
@@ -153,5 +161,52 @@ export class IngestionTokensPage {
 
     async verifyTitleVisible() {
         await expect(this.titleHeading).toBeVisible({ timeout: 10000 });
+    }
+
+    tokensApiUrl(path = '') {
+        const base = (process.env.ZO_BASE_URL || 'http://localhost:5080').replace(/\/+$/, '');
+        return `${base}/api/${getOrgIdentifier()}/ingestion-tokens${path}`;
+    }
+
+    async createTokenViaApi(name, { splunkToken = false } = {}) {
+        const response = await this.page.request.post(this.tokensApiUrl(), {
+            headers: getAuthHeaders(),
+            data: { name, description: 'masking regression', splunk_token: splunkToken },
+        });
+        expect(response.status(), await response.text()).toBe(200);
+        return (await response.json()).data;
+    }
+
+    // There is no token delete API; disabling keeps a leftover row from authenticating anything.
+    async disableTokenViaApi(name) {
+        return await this.page.request.patch(this.tokensApiUrl(`/${encodeURIComponent(name)}`), {
+            headers: getAuthHeaders(),
+            data: { enabled: false },
+        });
+    }
+
+    async expectRowMasked(name, credential) {
+        const row = this.tokenRowByName(name);
+        await expect(row).toBeVisible({ timeout: 15000 });
+        await expect(row).toContainText('Basic ••••••••••••');
+        await expect(row).not.toContainText(credential);
+    }
+
+    async toggleAuthorizationReveal(name) {
+        await this.revealToggleInRow(name, 'token').click();
+    }
+
+    async toggleSplunkReveal(name) {
+        await this.revealToggleInRow(name, 'splunk_token').click();
+    }
+
+    async expectSplunkMasked(name, splunkToken) {
+        const cell = this.credentialCellInRow(name, 'splunk_token');
+        await expect(cell).toContainText('••••••••••••');
+        await expect(cell).not.toContainText(splunkToken);
+    }
+
+    async expectSplunkRevealed(name, splunkToken) {
+        await expect(this.credentialCellInRow(name, 'splunk_token')).toContainText(splunkToken);
     }
 }

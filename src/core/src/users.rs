@@ -36,7 +36,7 @@ use db::{self, user::is_root_user};
 use hashbrown::HashMap;
 use infra::table::org_users::OrgUserRecord;
 #[cfg(feature = "enterprise")]
-use o2_enterprise::enterprise::password_policy;
+use o2_enterprise::enterprise::{password_policy, support_session::meta_change_refused};
 #[cfg(feature = "enterprise")]
 use o2_openfga::{
     authorizer::authz::delete_service_account_from_org, config::get_config as get_openfga_config,
@@ -55,7 +55,8 @@ use crate::{
             service_account::ServiceAccountCreateResponse,
             user::{
                 EXISTING_SSO_ACCOUNT_ADDED, ExistingSsoAccountAdded, UpdateUser, UserList,
-                UserOrgRole, UserRequest, UserResponse, UserUpdateMode,
+                UserOrgRole, UserRequest, UserResponse, UserRoleRequest, UserUpdateMode,
+                builtin_role,
             },
         },
     },
@@ -70,6 +71,8 @@ const NEW_SERVICE_ACCOUNT_DOMAIN: &str = "@sa.internal";
 const SYSTEM_IDENTITY_DOMAIN: &str = "openobserve.internal";
 const MCP_CUT_OFF_REFUSED: &str =
     "The user was not removed because their MCP access could not be revoked. Try again";
+pub const ROOT_ROLE_REFUSED: &str = "Root user role cannot be updated";
+pub const SRE_AGENT_ROLE_REFUSED: &str = "SRE Agent role cannot be assigned via API";
 
 /// The account kind a removal endpoint acts on; any other membership answers as not found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +107,26 @@ struct ExistingAccount {
     memberships: Vec<(String, UserRole)>,
 }
 
+/// Whether a role request changes the stored roles; an unreadable custom-role assignment counts.
+#[cfg(feature = "enterprise")]
+async fn role_request_changes(
+    org_id: &str,
+    email: &str,
+    stored: &UserRole,
+    requested: &UserOrgRole,
+) -> bool {
+    if requested.base_role.ne(stored) {
+        return true;
+    }
+    let Some(custom) = requested.custom_role.as_deref() else {
+        return false;
+    };
+    o2_openfga::authorizer::roles::get_roles_for_org_user(org_id, email)
+        .await
+        .ok()
+        .is_none_or(|existing| custom_roles_differ(custom, &existing))
+}
+
 /// True when `requested` is not the same set of custom roles as `current`.
 #[cfg(feature = "enterprise")]
 fn custom_roles_differ(requested: &[String], current: &[String]) -> bool {
@@ -133,6 +156,29 @@ fn existing_sso_account_added() -> Response {
         message: EXISTING_SSO_ACCOUNT_ADDED.to_string(),
         existing_sso_account: true,
     })
+}
+
+/// The refusal for a parsed base role the API never assigns.
+fn base_role_refusal(base_role: &UserRole, is_email_root: bool) -> Option<&'static str> {
+    match base_role {
+        UserRole::Root if !is_email_root => Some(ROOT_ROLE_REFUSED),
+        UserRole::SreAgent => Some(SRE_AGENT_ROLE_REFUSED),
+        _ => None,
+    }
+}
+
+/// Whether the caller may edit the target record; passwords and lockouts still require admin.
+fn can_update_user(
+    update_mode: &UserUpdateMode,
+    target_role: &UserRole,
+    is_admin_caller: bool,
+    rbac_on: bool,
+) -> bool {
+    match update_mode {
+        UserUpdateMode::CliUpdate => true,
+        UserUpdateMode::SelfUpdate => !target_role.is_service_account(),
+        UserUpdateMode::OtherUpdate => is_admin_caller || rbac_on,
+    }
 }
 
 fn redact_token(token: &str) -> String {
@@ -204,6 +250,11 @@ pub async fn post_user(
         initiator_user.role.eq(&UserRole::Admin)
     };
 
+    // OpenFGA lets a custom role create members, but `_meta` membership is staff access.
+    #[cfg(feature = "enterprise")]
+    if meta_change_refused(org_id, initiator_id, Some(&usr_req.role.base_role)).await {
+        return Ok(MetaHttpResponse::unauthorized("Not Allowed"));
+    }
     #[cfg(feature = "enterprise")]
     let is_allowed = if get_openfga_config().enabled {
         // Permission already checked through RBAC
@@ -347,6 +398,18 @@ pub async fn create_new_user(mut db_user: DBUser, id: Option<String>) -> Result<
     Ok(())
 }
 
+/// Refuses Root or SreAgent, named or applied as the default role for an unknown name. Root's own
+/// record skips the Root check: the OSS build re-sends its Root role on every update.
+pub fn api_role_refusal(role: &UserRoleRequest, is_email_root: bool) -> Option<&'static str> {
+    [
+        builtin_role(&role.role),
+        Some(UserOrgRole::from(role).base_role),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|base_role| base_role_refusal(&base_role, is_email_root))
+}
+
 pub async fn update_user(
     org_id: &str,
     email: &str,
@@ -378,16 +441,12 @@ pub async fn update_user(
         return Ok(MetaHttpResponse::bad_request("Root user cannot be updated"));
     }
 
-    // Nobody can update role to root user role
-    if !is_email_root
-        && user
-            .role
-            .as_ref()
-            .is_some_and(|role_req| role_req.role.eq(&UserRole::Root.to_string()))
+    if let Some(msg) = user
+        .role
+        .as_ref()
+        .and_then(|role| api_role_refusal(role, is_email_root))
     {
-        return Ok(MetaHttpResponse::bad_request(
-            "Root user role cannot be updated",
-        ));
+        return Ok(MetaHttpResponse::bad_request(msg));
     }
 
     let existing_user = if is_email_root {
@@ -455,6 +514,15 @@ pub async fn update_user(
         return Ok(MetaHttpResponse::bad_request(
             "Only root user can update its details",
         ));
+    }
+
+    if !can_update_user(
+        &update_mode,
+        &local_user.role,
+        allow_password_update,
+        crate::authz::rbac_on(),
+    ) {
+        return Ok(MetaHttpResponse::unauthorized("Not Allowed"));
     }
 
     // Clearing a lockout hands the account back its remaining guesses, so it answers to the same
@@ -565,6 +633,13 @@ pub async fn update_user(
     // Admins Role can still be mutable.
     {
         let new_org_role = UserOrgRole::from(&role);
+        // The edit form resends the stored role with every name change.
+        #[cfg(feature = "enterprise")]
+        if meta_change_refused(org_id, initiator_id, None).await
+            && role_request_changes(org_id, email, &local_user.role, &new_org_role).await
+        {
+            return Ok(MetaHttpResponse::unauthorized("Not Allowed"));
+        }
         #[cfg(feature = "cloud")]
         if !is_allowed_role_change(&local_user.role, &new_org_role.base_role) {
             return Ok(MetaHttpResponse::bad_request(MEMBER_ROLE_REFUSED));
@@ -820,6 +895,9 @@ pub async fn add_user_to_org(
     if !is_valid_email(email) {
         return Ok(MetaHttpResponse::bad_request("Invalid email"));
     }
+    if let Some(msg) = base_role_refusal(&role.base_role, false) {
+        return Ok(MetaHttpResponse::bad_request(msg));
+    }
     let email = email.trim();
     let existing_user = db::user::get_user_record(email).await;
     let root_user = ROOT_USER.clone();
@@ -867,6 +945,11 @@ pub async fn add_user_to_org(
             }
         }
         let base_role = get_role(&role);
+        // OpenFGA lets an Editor manage members, but `_meta` membership is staff access.
+        #[cfg(feature = "enterprise")]
+        if meta_change_refused(org_id, initiator_id, Some(&base_role)).await {
+            return Ok(MetaHttpResponse::unauthorized("Not Allowed"));
+        }
         let is_allowed =
             initiating_user.role.eq(&UserRole::Root) || initiating_user.role.eq(&UserRole::Admin);
         #[cfg(feature = "enterprise")]
@@ -1255,6 +1338,10 @@ pub async fn remove_user_from_org_with(
         }
     };
 
+    #[cfg(feature = "enterprise")]
+    if meta_change_refused(org_id, initiator_id, None).await {
+        return Ok(MetaHttpResponse::unauthorized("Not Allowed"));
+    }
     let is_allowed =
         initiating_user.role.eq(&UserRole::Root) || initiating_user.role.eq(&UserRole::Admin);
     #[cfg(feature = "enterprise")]
@@ -1285,7 +1372,7 @@ pub async fn remove_user_from_org_with(
         return Ok(not_found());
     };
 
-    if is_root_user(user.email.as_str()) || initiating_user.email == email_id {
+    if is_root_user(user.email.as_str()) || initiating_user.email.eq_ignore_ascii_case(email_id) {
         return Ok(MetaHttpResponse::forbidden("Not Allowed"));
     }
     // Resolved now: the users row may be gone by the time shares are revoked.
@@ -1393,6 +1480,7 @@ pub async fn delete_user(email_id: &str) -> Result<Response, Error> {
     let deleted = db::user::delete(email_id).await;
     if deleted.is_ok() {
         delete_ai_chats(&orgs, email_id, user_id.as_deref()).await;
+        end_mobile_sessions(email_id).await;
     }
     match deleted.and_then(|d| d.notified) {
         Ok(_) => {
@@ -1874,6 +1962,16 @@ async fn delete_cloud_invites(org_id: &str, email_id: &str) -> Option<Response> 
     ))
 }
 
+/// Ends the person's app sessions in every region. [weak: idle expiry ends what a failure left]
+async fn end_mobile_sessions(email_id: &str) {
+    let now = config::utils::time::now_micros();
+    if let Err(e) = infra::table::mobile_sessions::revoke_all_for_user(email_id, now).await {
+        log::error!("error ending the app sessions of {email_id}: {e}");
+    }
+    #[cfg(feature = "enterprise")]
+    o2_enterprise::enterprise::oncall::replicate::mobile_session_revoked(email_id, None).await;
+}
+
 /// Deletes the user's chats in `orgs` by their stable id, once the user row is gone.
 #[cfg(feature = "enterprise")]
 async fn delete_ai_chats(orgs: &[String], email_id: &str, user_id: Option<&str>) {
@@ -2058,6 +2156,8 @@ mod tests {
         let _ = infra::table::org_users::clear().await;
         let _ = infra::table::users::clear().await;
         let _ = infra::table::organizations::clear().await;
+        // A test that looked "dummy" up cached its row, which the clear above does not drop.
+        infra::table::organizations::invalidate_cache(None).await;
         let _ = infra_db::create_table().await;
         let _ = infra_table::create_user_tables().await;
         // Create organization - this should succeed now that we hold the lock
@@ -2595,6 +2695,28 @@ mod tests {
         true
     }
 
+    /// Meta store and users-test lock without clearing tables; boots the cipher key if unset.
+    async fn own_rows_only() -> Option<tokio::sync::MutexGuard<'static, ()>> {
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return None;
+        }
+        infra::db_init().await.expect("meta store");
+        infra::table::migrate().await.expect("migrations");
+        if infra::table::cipher::master_key().is_err() {
+            infra::table::cipher::boot(None).await.expect("cipher");
+        }
+        let guard = TEST_SETUP_LOCK
+            .get_or_init(|| async { Mutex::new(()) })
+            .await
+            .lock()
+            .await;
+        organization::check_and_create_org_without_ofga("dummy")
+            .await
+            .expect("dummy organization");
+        Some(guard)
+    }
+
     #[tokio::test]
     async fn a_failed_memory_delete_rolls_back_the_removal_and_a_retry_finishes_it() {
         if !meta_store_with_memory().await {
@@ -2653,6 +2775,86 @@ mod tests {
         let resp = delete_user(&email).await.unwrap();
         assert_eq!(resp.status(), http::StatusCode::OK);
         assert!(!user_memory_exists("dummy", &user_id).await);
+    }
+
+    /// A2b-R12: deleting a person ends every app session of theirs, on every install.
+    #[tokio::test]
+    async fn deleting_a_user_ends_their_app_sessions() {
+        use config::meta::oncall::pairing::{MobileSession, SessionDevice, hash_secret};
+
+        let Some(_guard) = own_rows_only().await else {
+            return;
+        };
+        let email = format!("app-sessions-{}@example.com", config::ider::uuid());
+        create_user_with_history(&email).await;
+        let now = config::utils::time::now_micros();
+        for install in ["i_1", "i_2"] {
+            let device = SessionDevice {
+                install_id: install.into(),
+                device_name: "Pixel 8".into(),
+                platform: 2,
+                device_public_key: "k".into(),
+            };
+            let token = format!("o2m.{email}.{install}");
+            let session = MobileSession::issue(
+                &config::ider::ksuid(),
+                &email,
+                &device,
+                &token,
+                &format!("o2mr.{email}.{install}"),
+                now,
+            );
+            infra_table::mobile_sessions::issue_for_login(&session, now)
+                .await
+                .unwrap();
+        }
+
+        let resp = delete_user(&email).await.unwrap();
+
+        assert_eq!(resp.status(), http::StatusCode::OK);
+        for install in ["i_1", "i_2"] {
+            let hash = hash_secret(&format!("o2m.{email}.{install}"));
+            let session = infra_table::mobile_sessions::get_by_access_hash(&hash)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(session.revoked_at.is_some(), "{install}");
+        }
+    }
+
+    /// A2b-R12 [weak] tag: a failed revoke never fails the delete; idle expiry ends that session.
+    #[tokio::test]
+    async fn a_failed_app_session_revoke_still_deletes_the_user() {
+        use config::meta::oncall::pairing::{MobileSession, SessionDevice, hash_secret};
+        use infra::db::fail_writes_for_test as fail;
+
+        let Some(_guard) = own_rows_only().await else {
+            return;
+        };
+        let email = format!("app-session-fail-{}@example.com", config::ider::uuid()).to_lowercase();
+        create_user_with_history(&email).await;
+        let now = config::utils::time::now_micros();
+        let device = SessionDevice {
+            install_id: "i_1".into(),
+            device_name: "Pixel 8".into(),
+            platform: 2,
+            device_public_key: "k".into(),
+        };
+        let token = format!("o2m.{email}");
+        let refresh = format!("o2mr.{email}");
+        let id = config::ider::ksuid();
+        let session = MobileSession::issue(&id, &email, &device, &token, &refresh, now);
+        infra_table::mobile_sessions::issue_for_login(&session, now)
+            .await
+            .unwrap();
+
+        fail("UPDATE", "mobile_sessions", "user_email", &email, true).await;
+        let resp = delete_user(&email).await.unwrap();
+        fail("UPDATE", "mobile_sessions", "user_email", &email, false).await;
+
+        assert_eq!(resp.status(), http::StatusCode::OK);
+        let stored = infra_table::mobile_sessions::get_by_access_hash(&hash_secret(&token)).await;
+        assert!(stored.unwrap().unwrap().revoked_at.is_none());
     }
 
     #[tokio::test]
@@ -2877,6 +3079,20 @@ mod tests {
                 .unwrap();
             assert_eq!(resp.status(), http::StatusCode::OK, "{email}");
         }
+    }
+
+    #[tokio::test]
+    async fn test_an_admin_with_a_mixed_case_email_cannot_remove_themselves() {
+        let _guard = set_up().await;
+        // A legacy row keeps its capitals while the users route lowercases the path email.
+        let stored = "Self-Remover@Example.com";
+        create_member(stored, &[("dummy", UserRole::Admin)]).await;
+        let resp =
+            remove_user_from_org("dummy", &stored.to_lowercase(), stored, RemovalTarget::User)
+                .await
+                .unwrap();
+        assert_eq!(resp.status(), http::StatusCode::FORBIDDEN);
+        assert_eq!(membership_orgs(stored).await, vec!["dummy".to_string()]);
     }
 
     #[tokio::test]
@@ -3447,9 +3663,9 @@ mod tests {
         let filtered = get_user_roles_by_org_id(roles, Some("org1"));
 
         assert_eq!(filtered.len(), 2);
-        assert!(filtered.contains(&"admin".to_string()));
-        assert!(filtered.contains(&"editor".to_string()));
-        assert!(!filtered.contains(&"viewer".to_string()));
+        assert!(filtered.iter().any(|r| r == "admin"));
+        assert!(filtered.iter().any(|r| r == "editor"));
+        assert!(!filtered.iter().any(|r| r == "viewer"));
     }
 
     #[cfg(feature = "enterprise")]
@@ -3740,5 +3956,281 @@ mod tests {
             let refusal = service_account_refusal(email, existing, controls);
             assert_eq!(refusal.is_none(), allowed, "{email}: {refusal:?}");
         }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn non_admin_cannot_change_meta_membership() {
+        use config::META_ORG_ID;
+
+        // SAFETY: nextest runs this test alone in its process; the settings are read after this.
+        unsafe { std::env::set_var("O2_SSO_ADMIN_DOMAIN", "staff.test") };
+        o2_dex::config::refresh_config().unwrap();
+        let _guard = set_up().await;
+        let (editor, admin, member, outsider) = (
+            "ed@staff.test",
+            "ad@staff.test",
+            "member@staff.test",
+            "out@staff.test",
+        );
+        create_member(editor, &[(META_ORG_ID, UserRole::Editor)]).await;
+        create_member(admin, &[(META_ORG_ID, UserRole::Admin)]).await;
+        create_member(member, &[(META_ORG_ID, UserRole::Viewer)]).await;
+        create_member(outsider, &[("dummy", UserRole::Viewer)]).await;
+        let edit = |initiator: &'static str, role: &str, first_name: Option<String>| {
+            update_user(
+                META_ORG_ID,
+                member,
+                UserUpdateMode::OtherUpdate,
+                initiator,
+                UpdateUser {
+                    token: None,
+                    first_name,
+                    last_name: None,
+                    old_password: None,
+                    new_password: None,
+                    role: Some(common::meta::user::UserRoleRequest {
+                        role: role.to_string(),
+                        custom: None,
+                    }),
+                    change_password: false,
+                    remove_lockout: false,
+                },
+            )
+        };
+        let promote = |initiator: &'static str| edit(initiator, "editor", None);
+        let editor_role = UserOrgRole {
+            base_role: UserRole::Editor,
+            custom_role: None,
+        };
+        for openfga in ["false", "true"] {
+            // SAFETY: as above.
+            unsafe { std::env::set_var("O2_OPENFGA_ENABLED", openfga) };
+            o2_openfga::config::refresh_config().unwrap();
+            let promoted = promote(editor).await.unwrap();
+            let renamed = edit(editor, "viewer", Some(format!("Member {openfga}")))
+                .await
+                .unwrap();
+            let added = add_user_to_org(META_ORG_ID, outsider, editor_role.clone(), editor)
+                .await
+                .unwrap();
+            let removed = remove_user_from_org(META_ORG_ID, member, editor, RemovalTarget::Any)
+                .await
+                .unwrap();
+            let new_admin = UserRequest {
+                email: format!("new-{openfga}@staff.test"),
+                password: "Pass#1234567890".to_string(),
+                role: UserOrgRole {
+                    base_role: UserRole::Admin,
+                    custom_role: None,
+                },
+                first_name: "New".to_string(),
+                last_name: String::new(),
+                is_external: false,
+                token: None,
+            };
+            let created = post_user(META_ORG_ID, new_admin, editor).await.unwrap();
+            let rename_status = if openfga == "true" { 200 } else { 403 };
+            for (change, response, status) in [
+                ("role", promoted, 403),
+                ("unchanged role, name edit", renamed, rename_status),
+                ("add", added, 403),
+                ("remove", removed, 403),
+                ("create", created, 403),
+            ] {
+                assert_eq!(response.status(), status, "{change} with OpenFGA {openfga}");
+            }
+        }
+        // SAFETY: as above.
+        unsafe { std::env::set_var("O2_OPENFGA_ENABLED", "false") };
+        o2_openfga::config::refresh_config().unwrap();
+        assert_eq!(promote(admin).await.unwrap().status(), 200);
+    }
+
+    #[test]
+    fn can_update_user_table() {
+        use UserRole::*;
+        use UserUpdateMode::*;
+
+        let cases = [
+            (CliUpdate, Root, false, false, true),
+            (CliUpdate, ServiceAccount, false, false, true),
+            (SelfUpdate, Root, false, false, true),
+            (SelfUpdate, Admin, false, false, true),
+            (SelfUpdate, Editor, false, false, true),
+            (SelfUpdate, Viewer, false, false, true),
+            (SelfUpdate, User, false, false, true),
+            (SelfUpdate, ServiceAccount, false, false, false),
+            (SelfUpdate, ServiceAccount, false, true, false),
+            (SelfUpdate, SreAgent, false, false, false),
+            (OtherUpdate, Admin, false, false, false),
+            (OtherUpdate, ServiceAccount, false, false, false),
+            (OtherUpdate, Viewer, false, false, false),
+            (OtherUpdate, Admin, true, false, true),
+            (OtherUpdate, ServiceAccount, true, false, true),
+            (OtherUpdate, Viewer, false, true, true),
+            (OtherUpdate, ServiceAccount, false, true, true),
+        ];
+        for (mode, target_role, is_admin, rbac_on, want) in cases {
+            assert_eq!(
+                can_update_user(&mode, &target_role, is_admin, rbac_on),
+                want,
+                "{mode:?} target={target_role:?} admin={is_admin} rbac={rbac_on}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn non_admin_and_service_account_cannot_update_other_members_or_self_service_account() {
+        let _guard = set_up().await;
+        let org = "dummy";
+        let admin = "org-admin@ghsa-pm8g.test";
+        let sa_attacker = "sa-attacker@ghsa-pm8g.test";
+        let sa_victim = "sa-victim@ghsa-pm8g.test";
+        let viewer = "viewer@ghsa-pm8g.test";
+        create_member(admin, &[(org, UserRole::Admin)]).await;
+        create_member(sa_attacker, &[(org, UserRole::ServiceAccount)]).await;
+        create_member(sa_victim, &[(org, UserRole::ServiceAccount)]).await;
+        create_member(viewer, &[(org, UserRole::Viewer)]).await;
+
+        let rename_admin = update_user(
+            org,
+            admin,
+            UserUpdateMode::OtherUpdate,
+            sa_attacker,
+            UpdateUser {
+                first_name: Some("Attacker".to_string()),
+                last_name: Some("Renamed".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(rename_admin.status(), 403, "SA must not rename org admin");
+        let admin_after = db::user::get(Some(org), admin).await.unwrap().unwrap();
+        assert_eq!(admin_after.first_name, "Member");
+        assert_eq!(admin_after.last_name, "User");
+
+        let re_role_sa = update_user(
+            org,
+            sa_victim,
+            UserUpdateMode::OtherUpdate,
+            sa_attacker,
+            UpdateUser {
+                role: Some(common::meta::user::UserRoleRequest {
+                    role: UserRole::Admin.to_string(),
+                    custom: None,
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            re_role_sa.status(),
+            403,
+            "SA must not change another SA's role"
+        );
+        let victim_after = db::user::get(Some(org), sa_victim).await.unwrap().unwrap();
+        assert_eq!(victim_after.role, UserRole::ServiceAccount);
+
+        let rename_sa = update_user(
+            org,
+            sa_victim,
+            UserUpdateMode::OtherUpdate,
+            sa_attacker,
+            UpdateUser {
+                first_name: Some("Hijacked".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(rename_sa.status(), 403, "SA must not rename another SA");
+        let victim_after = db::user::get(Some(org), sa_victim).await.unwrap().unwrap();
+        assert_eq!(victim_after.first_name, "Member");
+
+        let sa_before = db::user::get(Some(org), sa_attacker)
+            .await
+            .unwrap()
+            .unwrap();
+        let sa_self_update = update_user(
+            org,
+            sa_attacker,
+            UserUpdateMode::SelfUpdate,
+            sa_attacker,
+            UpdateUser {
+                first_name: Some("SelfRenamed".to_string()),
+                token: Some("chosen-token".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            sa_self_update.status(),
+            403,
+            "SA must not self-update its name or token"
+        );
+        let sa_after = db::user::get(Some(org), sa_attacker)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(sa_after.first_name, "Member");
+        assert_eq!(sa_after.token, sa_before.token);
+
+        let viewer_updates_other = update_user(
+            org,
+            admin,
+            UserUpdateMode::OtherUpdate,
+            viewer,
+            UpdateUser {
+                first_name: Some("ViewerEdit".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            viewer_updates_other.status(),
+            403,
+            "viewer must not update another member when RBAC is off"
+        );
+
+        let viewer_self_rename = update_user(
+            org,
+            viewer,
+            UserUpdateMode::SelfUpdate,
+            viewer,
+            UpdateUser {
+                first_name: Some("ViewerSelf".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            viewer_self_rename.status(),
+            200,
+            "viewer may still self-update its own name"
+        );
+        let viewer_after = db::user::get(Some(org), viewer).await.unwrap().unwrap();
+        assert_eq!(viewer_after.first_name, "ViewerSelf");
+
+        let admin_updates_sa = update_user(
+            org,
+            sa_victim,
+            UserUpdateMode::OtherUpdate,
+            admin,
+            UpdateUser {
+                first_name: Some("RenamedByAdmin".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(admin_updates_sa.status(), 200, "org admin may update SA");
+        let victim_after = db::user::get(Some(org), sa_victim).await.unwrap().unwrap();
+        assert_eq!(victim_after.first_name, "RenamedByAdmin");
     }
 }

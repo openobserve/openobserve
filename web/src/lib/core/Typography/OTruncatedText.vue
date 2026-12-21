@@ -29,6 +29,7 @@ const props = withDefaults(defineProps<TruncatedTextProps>(), {
   text: "",
   focusable: true,
   fitParent: false,
+  tooltipSide: undefined,
   marks: () => [],
   markClass: undefined,
 });
@@ -193,6 +194,7 @@ onBeforeUnmount(() => {
       v-if="tooltip !== false"
       overflow-only
       :content="tooltipContent"
+      :side="tooltipSide"
       :class="tooltipClass"
     />
     <slot />

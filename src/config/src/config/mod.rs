@@ -19,7 +19,7 @@ use std::{
     cmp::max,
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock as Lazy},
+    sync::{Arc, LazyLock as Lazy, atomic::AtomicBool},
 };
 
 use arc_swap::ArcSwap;
@@ -210,7 +210,20 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 195: add org_secret_backends.external_id for mapped AWS backends.
 // 196: one enabled user realtime pipeline per source stream, as a unique index.
 // 197: create alert_incident_links for incident links.
-pub const DB_SCHEMA_VERSION: u64 = 197;
+// 198: AutoResolve on alerts: create autoresolve_triggers, add autoresolve_runs.analysis_run_id
+// and alert_id and autoresolve_corrections.alert_id, count a waiting run in the live indexes.
+// 199: create oncall_push_devices.
+// 200: create mobile_pairing_codes.
+// 201: create mobile_sessions.
+// 202: index mobile_sessions.prev_refresh_hash uniquely.
+// 203: create push_relay_registration, this cluster's sign-up at the push relay.
+// 204: add oncall_response_events.devices, each device's answer to a push delivery.
+// 205: add mobile_sessions.expiry_reminded_for, the expiry already emailed a reminder.
+// 206: add push_relay_registration.relay_min_protocol, set while the relay refuses our revision.
+// 207: drop the Workflows tables, alert workflows columns, folders, trigger secrets and keys.
+// 208: secret store integration: synthetics_probe_tokens.location_id and secret_ref_validations.
+// 209: index autoresolve_runs by incident, for the runs an incident lists.
+pub const DB_SCHEMA_VERSION: u64 = 209;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -846,61 +859,76 @@ async fn init_chrome_launch_options() -> Option<BrowserConfig> {
     }
 }
 
-pub static SMTP_CLIENT: Lazy<Option<AsyncSmtpTransport<Tokio1Executor>>> = Lazy::new(|| {
-    let cfg = get_config();
-    if !cfg.smtp.smtp_enabled {
-        None
-    } else {
-        let tls_parameters = TlsParameters::new(cfg.smtp.smtp_host.clone()).unwrap();
-        let mut transport_builder =
-            AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&cfg.smtp.smtp_host)
-                .port(cfg.smtp.smtp_port);
+pub static SMTP_CLIENT: Lazy<Option<AsyncSmtpTransport<Tokio1Executor>>> =
+    Lazy::new(|| match smtp_client(&get_config().smtp) {
+        Ok(client) => client,
+        Err(e) => {
+            log::error!("[SMTP] the SMTP TLS settings cannot be built, mail stays off: {e}");
+            None
+        }
+    });
 
-        // Resolve effective TLS mode:
-        // 1. If ZO_SMTP_ENCRYPTION is unset/auto, derive from port (465=ssltls, 587=starttls).
-        // 2. If explicitly set, validate it against the port convention. If mismatched, log a
-        //    warning and fall back to the port-derived value so the connection still works.
-        let port_derived = match cfg.smtp.smtp_port {
-            465 => "ssltls",
-            587 | 2587 => "starttls",
-            _ => "",
-        };
-        let effective_encryption = match cfg.smtp.smtp_encryption.as_str() {
-            "" | "auto" => port_derived,
-            explicit => {
-                let mismatch = matches!(
-                    (explicit, cfg.smtp.smtp_port),
-                    ("ssltls", 587) | ("ssltls", 2587) | ("starttls", 465)
+/// Set by `core::mail` once mail can be sent, for readers in this crate, which cannot call it.
+pub static MAIL_READY: AtomicBool = AtomicBool::new(false);
+
+/// `None` when SMTP is off or the password is a secret ref, so ref text is never sent as one;
+/// an error when the TLS settings cannot be built.
+pub fn smtp_client(
+    smtp: &Smtp,
+) -> Result<Option<AsyncSmtpTransport<Tokio1Executor>>, lettre::transport::smtp::Error> {
+    if !smtp.smtp_enabled || crate::meta::secret_refs::has_ref_marker(&smtp.smtp_password) {
+        return Ok(None);
+    }
+    let tls_parameters = || TlsParameters::new(smtp.smtp_host.clone());
+    let mut transport_builder =
+        AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&smtp.smtp_host)
+            .port(smtp.smtp_port);
+    transport_builder = match smtp_encryption(smtp) {
+        "starttls" => transport_builder.tls(Tls::Required(tls_parameters()?)),
+        "ssltls" => transport_builder.tls(Tls::Wrapper(tls_parameters()?)),
+        _ => transport_builder,
+    };
+    if !smtp.smtp_username.is_empty() && !smtp.smtp_password.is_empty() {
+        transport_builder = transport_builder.credentials(Credentials::new(
+            smtp.smtp_username.clone(),
+            smtp.smtp_password.clone(),
+        ));
+    }
+    Ok(Some(transport_builder.build()))
+}
+
+/// `starttls`, `ssltls` or `""` (plain). Unset or `auto` follows the port (465 ssltls, 587
+/// starttls); an explicit value that conflicts with the port falls back to the port's.
+pub fn smtp_encryption(smtp: &Smtp) -> &'static str {
+    let port_derived = match smtp.smtp_port {
+        465 => "ssltls",
+        587 | 2587 => "starttls",
+        _ => "",
+    };
+    match smtp.smtp_encryption.as_str() {
+        "" | "auto" => port_derived,
+        explicit => {
+            let mismatch = matches!(
+                (explicit, smtp.smtp_port),
+                ("ssltls", 587) | ("ssltls", 2587) | ("starttls", 465)
+            );
+            if mismatch {
+                log::warn!(
+                    "[SMTP] ZO_SMTP_ENCRYPTION={explicit} conflicts with port {}; \
+                     falling back to port-derived value '{port_derived}'",
+                    smtp.smtp_port
                 );
-                if mismatch {
-                    log::warn!(
-                        "[SMTP] ZO_SMTP_ENCRYPTION={explicit} conflicts with port {}; \
-                         falling back to port-derived value '{port_derived}'",
-                        cfg.smtp.smtp_port
-                    );
-                    port_derived
-                } else {
-                    explicit
+                port_derived
+            } else {
+                match explicit {
+                    "starttls" => "starttls",
+                    "ssltls" => "ssltls",
+                    _ => "",
                 }
             }
-        };
-        transport_builder = if effective_encryption == "starttls" {
-            transport_builder.tls(Tls::Required(tls_parameters))
-        } else if effective_encryption == "ssltls" {
-            transport_builder.tls(Tls::Wrapper(tls_parameters))
-        } else {
-            transport_builder
-        };
-
-        if !cfg.smtp.smtp_username.is_empty() && !cfg.smtp.smtp_password.is_empty() {
-            transport_builder = transport_builder.credentials(Credentials::new(
-                cfg.smtp.smtp_username.clone(),
-                cfg.smtp.smtp_password.clone(),
-            ));
         }
-        Some(transport_builder.build())
     }
-});
+}
 
 static SNS_CLIENT: tokio::sync::OnceCell<aws_sdk_sns::Client> = tokio::sync::OnceCell::const_new();
 
@@ -1436,6 +1464,7 @@ pub struct SelfProfiles {
         help = "Empty = in-process ingest; set to POST OTLP Profiles protobuf to a remote URL"
     )]
     pub url: String,
+    #[serde(skip_serializing)]
     #[env_config(
         name = "ZO_SELF_PROFILES_AUTH_HEADER",
         default = "",
@@ -1938,6 +1967,7 @@ pub struct ReportServer {
     pub enable_report_server: bool,
     #[env_config(name = "ZO_REPORT_USER_EMAIL", default = "")]
     pub user_email: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_REPORT_USER_PASSWORD", default = "")]
     pub user_password: String,
     #[env_config(name = "ZO_REPORT_SERVER_HTTP_PORT", default = 5082)]
@@ -1998,6 +2028,7 @@ pub struct Smtp {
     pub smtp_port: u16,
     #[env_config(name = "ZO_SMTP_USER_NAME", default = "")]
     pub smtp_username: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_SMTP_PASSWORD", default = "")]
     pub smtp_password: String,
     #[env_config(name = "ZO_SMTP_REPLY_TO", default = "")]
@@ -2012,10 +2043,13 @@ pub struct Smtp {
 pub struct Auth {
     #[env_config(name = "ZO_ROOT_USER_EMAIL")]
     pub root_user_email: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_ROOT_USER_PASSWORD")]
     pub root_user_password: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_ROOT_USER_TOKEN")]
     pub root_user_token: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_CLI_USER_COOKIE")]
     pub cli_user_cookie: String,
     #[env_config(name = "ZO_COOKIE_MAX_AGE", default = 2592000)] // seconds, 30 days
@@ -2138,6 +2172,7 @@ pub struct Grpc {
     pub org_header_key: String,
     #[env_config(name = "ZO_GRPC_STREAM_HEADER_KEY", default = "stream-name")]
     pub stream_header_key: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_INTERNAL_GRPC_TOKEN", default = "")]
     pub internal_grpc_token: String,
     #[env_config(
@@ -2303,12 +2338,6 @@ pub struct Search {
         help = "Enable single node optimize(used for debug, not document)"
     )]
     pub feature_single_node_optimize_enabled: bool,
-    #[env_config(
-        name = "ZO_FEATURE_PARTIAL_REDUCE_ENABLED",
-        default = true,
-        help = "Enable partial reduce aggregation to reduce data transfer to the leader"
-    )]
-    pub feature_partial_reduce_enabled: bool,
 
     #[env_config(name = "ZO_FEATURE_JOIN_MATCH_ONE_ENABLED", default = false)]
     pub feature_join_match_one_enabled: bool,
@@ -2352,18 +2381,6 @@ pub struct Search {
     pub feature_query_exclude_all: bool,
     #[env_config(name = "ZO_AGGREGATION_TOPK_ENABLED", default = true)]
     pub aggregation_topk_enabled: bool,
-    #[env_config(
-        name = "ZO_AGGREGATION_TOPK_HEAP_ENABLED",
-        default = true,
-        help = "Use the heap implementation for eligible aggregate TopK plans"
-    )]
-    pub aggregation_topk_heap_enabled: bool,
-    #[env_config(
-        name = "ZO_AGGREGATION_TOPK_HEAP_MAX_LIMIT",
-        default = 500,
-        help = "Maximum aggregate TopK limit that uses the heap implementation"
-    )]
-    pub aggregation_topk_heap_max_limit: u64,
 }
 
 #[derive(Serialize, EnvConfig, Default)]
@@ -2384,6 +2401,7 @@ pub struct Common {
     pub queue_store: String,
     #[env_config(name = "ZO_META_STORE", default = "")]
     pub meta_store: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_META_POSTGRES_DSN", default = "")]
     pub meta_postgres_dsn: String, // postgres://postgres:12345678@localhost:5432/openobserve
     #[env_config(name = "ZO_META_POSTGRES_RO_DSN", default = "")]
@@ -2397,6 +2415,7 @@ pub struct Common {
     pub meta_postgres_port: u16,
     #[env_config(name = "ZO_META_POSTGRES_USER", default = "")]
     pub meta_postgres_user: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_META_POSTGRES_PASSWORD", default = "")]
     pub meta_postgres_password: String,
     #[env_config(name = "ZO_META_POSTGRES_DBNAME", default = "")]
@@ -2693,6 +2712,7 @@ pub struct Common {
         help = "Where remote usage reporting posts when enabled."
     )]
     pub usage_reporting_url: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_USAGE_REPORTING_CREDS", default = "")]
     pub usage_reporting_creds: String,
     #[env_config(
@@ -2792,6 +2812,7 @@ pub struct Common {
     pub blocked_streams: String,
     #[env_config(name = "ZO_REPORT_USER_NAME", default = "")]
     pub report_user_name: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_REPORT_USER_PASSWORD", default = "")]
     pub report_user_password: String,
     #[env_config(name = "ZO_REPORT_SERVER_URL", default = "http://localhost:5082")]
@@ -2886,6 +2907,18 @@ pub struct Common {
         help = "Interval in seconds for syncing built-in model pricing from GitHub. Default: 6 hours (21600)."
     )]
     pub model_pricing_sync_interval_secs: u64,
+    #[env_config(
+        name = "ZO_ALERT_LIBRARY_URL",
+        default = "https://openobserve-datasources-bucket.s3.amazonaws.com/alerts/",
+        help = "Base URL of the published Alert Library (manifest.json and the alert files). Point it at an internal mirror of the same files on an air-gapped install."
+    )]
+    pub alert_library_url: String,
+    #[env_config(
+        name = "ZO_ALERT_LIBRARY_SYNC_INTERVAL_SECS",
+        default = 21600,
+        help = "How often each node re-checks the Alert Library manifest ETag. Default: 6 hours (21600)."
+    )]
+    pub alert_library_sync_interval_secs: u64,
     #[env_config(name = "ZO_FAKE_ES_VERSION", default = "")]
     pub fake_es_version: String,
     #[env_config(
@@ -3201,7 +3234,11 @@ pub struct Limit {
     pub wal_runtime_worker_num: usize, // equals to mem_table_bucket_num if 0
     #[env_config(name = "ZO_CALCULATE_STATS_INTERVAL", default = 600)] // seconds
     pub calculate_stats_interval: u64,
-    #[env_config(name = "ZO_HTTP_SHUTDOWN_TIMEOUT", default = 5)] // seconds
+    #[env_config(
+        name = "ZO_HTTP_SHUTDOWN_TIMEOUT",
+        default = 5,
+        help = "Seconds a stopping node waits for open HTTP requests, and then again for open gRPC calls, before it cuts them. Values below 1 count as 1."
+    )]
     pub http_shutdown_timeout: u64,
     #[env_config(name = "ZO_HTTP_SLOW_LOG_THRESHOLD", default = 5)] // seconds
     pub http_slow_log_threshold: u64,
@@ -3517,7 +3554,7 @@ pub struct Limit {
     #[env_config(
         name = "ZO_INDEX_ALL_MAX_VALUE_LENGTH",
         default = 0,
-        help = "Maximum length of a value in the index all feature."
+        help = "Maximum string length in bytes for _all_values (0 = unlimited). Longer strings are omitted entirely, even from full-text fields, so match_all may miss them."
     )]
     pub index_all_max_value_length: usize,
     #[env_config(
@@ -3595,77 +3632,11 @@ pub struct Limit {
     )]
     pub batch_size: usize,
     #[env_config(
-        name = "ZO_WORKFLOW_ERROR_RETAIN_DURATION",
-        default = 2592000,
-        help = "Default is 30 days, how many days in past to retain the errored workflow input files"
+        name = "O2_AUTORESOLVE_SIEM_FOLLOWUP_ENABLED",
+        default = true,
+        help = "Give every entity a SIEM firing brings to an open security case to a run of each AutoResolve the detection triggers. false starts runs only for firings that open a case."
     )]
-    pub workflow_error_retention_secs: i64,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_IP_RPM",
-        default = 6000,
-        help = "Requests per minute one client IP may send to workflow HTTP endpoints"
-    )]
-    pub workflow_hook_ip_rpm: u32,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_PREAUTH_SLOTS",
-        default = 256,
-        help = "Workflow HTTP endpoint requests read at once before authentication"
-    )]
-    pub workflow_hook_preauth_slots: usize,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_UNRESOLVED_IP_SLOTS",
-        default = 16,
-        help = "Pre-authentication slots shared by requests whose client IP is unknown"
-    )]
-    pub workflow_hook_unresolved_ip_slots: usize,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_ORG_RPM",
-        default = 1200,
-        help = "Workflow HTTP endpoint requests per minute per organization"
-    )]
-    pub workflow_hook_org_rpm: u32,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_ORG_BYTES_PER_MIN",
-        default = 16777216,
-        help = "Workflow HTTP endpoint body bytes per minute per organization; run history keeps about 3x this per minute for ZO_WORKFLOW_ERROR_RETAIN_DURATION"
-    )]
-    pub workflow_hook_org_bytes_per_min: u32,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_ORG_QUEUE_MAX",
-        default = 1000,
-        help = "Queued workflow HTTP runs allowed per organization"
-    )]
-    pub workflow_hook_org_queue_max: u64,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_ORG_CONCURRENCY",
-        default = 2,
-        help = "Workflow HTTP runs executing at once per organization, at most ZO_WORKFLOW_HOOK_CONCURRENCY"
-    )]
-    pub workflow_hook_org_concurrency: u64,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_CONCURRENCY",
-        default = 8,
-        help = "Workflow HTTP runs executing at once per region"
-    )]
-    pub workflow_hook_concurrency: u64,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_RUN_TIMEOUT",
-        default = 900,
-        help = "Seconds a workflow HTTP run may take before it is cancelled"
-    )]
-    pub workflow_hook_run_timeout_secs: u64,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_QUEUE_TTL",
-        default = 3600,
-        help = "Seconds a workflow HTTP run may wait in the queue before it expires"
-    )]
-    pub workflow_hook_queue_ttl_secs: u64,
-    #[env_config(
-        name = "ZO_WORKFLOW_HOOK_WORKER_DISABLED",
-        default = false,
-        help = "Never run the workflow HTTP worker on this node"
-    )]
-    pub workflow_hook_worker_disabled: bool,
+    pub autoresolve_siem_followup_enabled: bool,
 }
 
 #[derive(Serialize, EnvConfig, Default)]
@@ -3849,8 +3820,6 @@ pub struct DiskCache {
     // queries read them directly from object storage. default 0 means no limit
     #[env_config(name = "ZO_DISK_CACHE_MAX_AGE_DAYS", default = 0)]
     pub max_age_days: i64,
-    #[env_config(name = "ZO_DISK_CACHE_MULTI_DIR", default = "")] // dir1,dir2,dir3...
-    pub multi_dir: String,
 }
 
 #[derive(Serialize, EnvConfig, Default)]
@@ -3877,6 +3846,7 @@ pub struct Nats {
     pub prefix: String,
     #[env_config(name = "ZO_NATS_USER", default = "")]
     pub user: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_NATS_PASSWORD", default = "")]
     pub password: String,
     #[env_config(
@@ -3982,7 +3952,7 @@ impl std::fmt::Debug for Nats {
     }
 }
 
-#[derive(Serialize, Debug, Default, EnvConfig)]
+#[derive(Serialize, Default, EnvConfig)]
 pub struct S3 {
     #[env_config(
         name = "ZO_S3_ACCOUNTS",
@@ -4002,8 +3972,10 @@ pub struct S3 {
     pub server_url: String,
     #[env_config(name = "ZO_S3_REGION_NAME", default = "")]
     pub region_name: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_S3_ACCESS_KEY", default = "")]
     pub access_key: String,
+    #[serde(skip_serializing)]
     #[env_config(name = "ZO_S3_SECRET_KEY", default = "")]
     pub secret_key: String,
     #[env_config(name = "ZO_S3_BUCKET_NAME", default = "")]
@@ -4043,6 +4015,44 @@ pub struct S3 {
         help = "The size of the file will switch to multi-part upload in MB"
     )]
     pub multi_part_upload_size: usize,
+}
+
+/// The keys print as `[REDACTED]`, so a `{:?}` of the storage config never shows them.
+impl std::fmt::Debug for S3 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("S3")
+            .field("access_key", &"[REDACTED]")
+            .field("secret_key", &"[REDACTED]")
+            .field("accounts", &self.accounts)
+            .field("stream_strategy", &self.stream_strategy)
+            .field("provider", &self.provider)
+            .field("server_url", &self.server_url)
+            .field("region_name", &self.region_name)
+            .field("bucket_name", &self.bucket_name)
+            .field("bucket_prefix", &self.bucket_prefix)
+            .field("connect_timeout", &self.connect_timeout)
+            .field("request_timeout", &self.request_timeout)
+            .field(
+                "feature_force_hosted_style",
+                &self.feature_force_hosted_style,
+            )
+            .field("feature_http1_only", &self.feature_http1_only)
+            .field("feature_http2_only", &self.feature_http2_only)
+            .field("feature_bulk_delete", &self.feature_bulk_delete)
+            .field(
+                "allow_invalid_certificates",
+                &self.allow_invalid_certificates,
+            )
+            .field(
+                "feature_force_infrequent_access",
+                &self.feature_force_infrequent_access,
+            )
+            .field("max_retries", &self.max_retries)
+            .field("max_idle_per_host", &self.max_idle_per_host)
+            .field("keepalive_timeout", &self.keepalive_timeout)
+            .field("multi_part_upload_size", &self.multi_part_upload_size)
+            .finish()
+    }
 }
 
 #[derive(Serialize, Debug, EnvConfig, Default)]
@@ -4598,52 +4608,9 @@ fn check_limit_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
         cfg.limit.alert_notification_timeout = 30;
     }
 
-    // retain for atleast 1 hour
-    if cfg.limit.workflow_error_retention_secs <= 3600 {
-        cfg.limit.workflow_error_retention_secs = 3600;
-    }
-
     cfg.limit.editor_suggest_mode = normalize_editor_suggest_mode(&cfg.limit.editor_suggest_mode)?;
 
-    check_workflow_hook_limits(&mut cfg.limit);
-
     Ok(())
-}
-
-fn check_workflow_hook_limits(limit: &mut Limit) {
-    if limit.workflow_hook_ip_rpm == 0 {
-        limit.workflow_hook_ip_rpm = 6000;
-    }
-    if limit.workflow_hook_preauth_slots == 0 {
-        limit.workflow_hook_preauth_slots = 256;
-    }
-    if limit.workflow_hook_unresolved_ip_slots == 0 {
-        limit.workflow_hook_unresolved_ip_slots = 16;
-    }
-    if limit.workflow_hook_org_rpm == 0 {
-        limit.workflow_hook_org_rpm = 1200;
-    }
-    if limit.workflow_hook_org_bytes_per_min == 0 {
-        limit.workflow_hook_org_bytes_per_min = 16777216;
-    }
-    if limit.workflow_hook_org_queue_max == 0 {
-        limit.workflow_hook_org_queue_max = 1000;
-    }
-    if limit.workflow_hook_org_concurrency == 0 {
-        limit.workflow_hook_org_concurrency = 2;
-    }
-    if limit.workflow_hook_concurrency == 0 {
-        limit.workflow_hook_concurrency = 8;
-    }
-    if limit.workflow_hook_run_timeout_secs == 0 {
-        limit.workflow_hook_run_timeout_secs = 900;
-    }
-    if limit.workflow_hook_queue_ttl_secs == 0 {
-        limit.workflow_hook_queue_ttl_secs = 3600;
-    }
-    limit.workflow_hook_org_concurrency = limit
-        .workflow_hook_org_concurrency
-        .min(limit.workflow_hook_concurrency);
 }
 
 fn normalize_editor_suggest_mode(raw: &str) -> Result<String, anyhow::Error> {
@@ -5167,12 +5134,6 @@ fn check_disk_cache_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
         cfg.disk_cache.gc_size *= 1024 * 1024;
     }
 
-    if cfg.disk_cache.multi_dir.contains('/') {
-        return Err(anyhow::anyhow!(
-            "ZO_DISK_CACHE_MULTI_DIR only supports a single directory level, can not contains / "
-        ));
-    }
-
     if cfg.disk_cache.bucket_num == 0 {
         // because we validate cpu_num before this
         // we can be sure here that value is sane.
@@ -5197,14 +5158,6 @@ fn check_disk_cache_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
             cfg.disk_cache.bucket_num = (threads as f64 * 1.5) as usize;
         }
     }
-    cfg.disk_cache.bucket_num = max(
-        cfg.disk_cache.bucket_num,
-        cfg.disk_cache
-            .multi_dir
-            .split(',')
-            .filter(|s| !s.trim().is_empty())
-            .count(),
-    );
     cfg.disk_cache.max_size /= cfg.disk_cache.bucket_num;
     cfg.disk_cache.result_max_size /= cfg.disk_cache.bucket_num;
     cfg.disk_cache.aggregation_max_size /= cfg.disk_cache.bucket_num;
@@ -5667,6 +5620,65 @@ pub fn ensure_not_empty(s: &str, name: &str) -> Result<(), anyhow::Error> {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn an_smtp_password_holding_a_ref_builds_no_client() {
+        let smtp = |password: &str| super::Smtp {
+            smtp_enabled: true,
+            smtp_host: "mail.example.com".into(),
+            smtp_port: 587,
+            smtp_username: "ops".into(),
+            smtp_password: password.into(),
+            ..Default::default()
+        };
+        assert!(
+            super::smtp_client(&smtp("{{secrets.SMTP}}"))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            super::smtp_client(&smtp("x{{secrets.SMTP}}"))
+                .unwrap()
+                .is_none()
+        );
+        assert!(super::smtp_client(&smtp("literal-pw")).unwrap().is_some());
+        let off = super::Smtp {
+            smtp_enabled: false,
+            ..smtp("literal-pw")
+        };
+        assert!(super::smtp_client(&off).unwrap().is_none());
+        assert_eq!(super::smtp_encryption(&smtp("x")), "starttls");
+    }
+
+    #[test]
+    fn config_output_never_shows_credentials() {
+        let s3 = super::S3 {
+            access_key: "AKIAEXAMPLEKEY".into(),
+            secret_key: "s3-secret-value".into(),
+            bucket_name: "b".into(),
+            ..Default::default()
+        };
+        let mut cfg = super::Config::default();
+        cfg.smtp.smtp_password = "smtp-secret-value".into();
+        cfg.auth.root_user_password = "root-secret-value".into();
+        cfg.grpc.internal_grpc_token = "grpc-secret-value".into();
+        cfg.common.meta_postgres_password = "pg-secret-value".into();
+        cfg.common.report_user_password = "report-secret-value".into();
+        cfg.s3.secret_key = "s3-secret-value".into();
+        let shown = [format!("{s3:?}"), serde_json::to_string(&cfg).unwrap()].join("\n");
+        for secret in [
+            "AKIAEXAMPLEKEY",
+            "s3-secret-value",
+            "smtp-secret-value",
+            "root-secret-value",
+            "grpc-secret-value",
+            "pg-secret-value",
+            "report-secret-value",
+        ] {
+            assert!(!shown.contains(secret), "{secret}");
+        }
+        assert!(shown.contains("bucket_name"));
+    }
+
     /// Every `#[env_config]` default must parse.
     ///
     /// The macro reads defaults from a **string literal**, so a Rust digit
@@ -7039,37 +7051,6 @@ mod tests {
              field on the /config payload — the per-signal flags were removed \
              when the config collapsed to a single switch"
         );
-    }
-
-    #[test]
-    fn workflow_hook_limits_replace_zeros_and_cap_org_concurrency() {
-        let mut cfg = Config::init().unwrap();
-        cfg.limit.workflow_hook_ip_rpm = 0;
-        cfg.limit.workflow_hook_org_bytes_per_min = 0;
-        cfg.limit.workflow_hook_queue_ttl_secs = 0;
-        cfg.limit.workflow_hook_concurrency = 3;
-        cfg.limit.workflow_hook_org_concurrency = 5;
-        check_limit_config(&mut cfg).unwrap();
-        assert_eq!(cfg.limit.workflow_hook_ip_rpm, 6000);
-        assert_eq!(cfg.limit.workflow_hook_org_bytes_per_min, 16_777_216);
-        assert_eq!(cfg.limit.workflow_hook_queue_ttl_secs, 3600);
-        assert_eq!(cfg.limit.workflow_hook_org_concurrency, 3);
-
-        let defaults = Config::init().unwrap().limit;
-        assert_eq!(
-            (
-                defaults.workflow_hook_org_rpm,
-                defaults.workflow_hook_org_bytes_per_min,
-                defaults.workflow_hook_org_queue_max,
-                defaults.workflow_hook_concurrency,
-                defaults.workflow_hook_org_concurrency,
-                defaults.workflow_hook_run_timeout_secs,
-                defaults.workflow_hook_preauth_slots,
-                defaults.workflow_hook_unresolved_ip_slots,
-            ),
-            (1200, 16_777_216, 1000, 8, 2, 900, 256, 16)
-        );
-        assert!(!defaults.workflow_hook_worker_disabled);
     }
 
     #[test]

@@ -283,6 +283,26 @@ describe("DomainManagement Component", () => {
         mockStore.state.selectedOrganization.identifier = "test-meta-org";
       }
     });
+
+    it("does not mount the sign-in methods list outside the meta org", async () => {
+      mockStore.state.selectedOrganization.identifier = "different-org";
+
+      try {
+        wrapper = createWrapper();
+        await flushPromises();
+
+        expect(wrapper.findComponent({ name: "SignInMethods" }).exists()).toBe(false);
+      } finally {
+        mockStore.state.selectedOrganization.identifier = "test-meta-org";
+      }
+    });
+
+    it("mounts the sign-in methods list in the meta org", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+
+      expect(wrapper.findComponent({ name: "SignInMethods" }).exists()).toBe(true);
+    });
   });
 
   describe("Domain Validation", () => {

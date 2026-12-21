@@ -246,7 +246,7 @@
       "excludeFailed": "Could not remove {name} from Security",
       "hunt": {
         "title": "Search every security source at once",
-        "hint": "Type an IP address, a user or a host. Each source is searched with its own columns, and every row says which source it came from.",
+        "hint": "Type an IP address or network, a user or a host. An IP is matched as source, destination and in message or path text. Each row says which source it came from.",
         "noMatches": "No matches in this window",
         "noMatchesHint": "Widen the time range, or search any field instead of one kind.",
         "noFields": "Fields differ per source. Pick one source to browse its fields.",
@@ -263,7 +263,7 @@
         "placeholder": {
           "any": "IP address, user, host or text",
           "user": "dave, ACME\\dave or dave{'@'}acme.io",
-          "ip": "185.220.101.47",
+          "ip": "185.220.101.47 or 185.220.101.0/24",
           "host": "Host name"
         },
         "column": {
@@ -271,10 +271,12 @@
           "source": "Source",
           "user": "User",
           "ip": "Source IP",
+          "dstIp": "Destination IP",
           "host": "Host",
           "action": "Action",
           "outcome": "Outcome",
-          "message": "Message"
+          "message": "Message",
+          "url": "URL or path"
         }
       }
     },
@@ -456,6 +458,13 @@
         "action": "Action",
         "object": "Object",
         "host": "Host"
+      },
+      "response": {
+        "inCase": "In case",
+        "waiting": "Response waiting for approval | {n} responses waiting for approval",
+        "running": "Response running",
+        "unavailable": "Response not loaded",
+        "open": "Open"
       }
     },
     "cases": {
@@ -499,7 +508,8 @@
         "overview": "Overview",
         "alerts": "Alerts",
         "timeline": "Timeline",
-        "analysis": "Analysis"
+        "analysis": "Analysis",
+        "response": "Response"
       },
       "detections": "Detections in this case",
       "noDetections": "No detections recorded yet",
@@ -739,7 +749,8 @@
         "showingAll": "Showing all rows, including {n} about other entities | Showing all rows, including {n} about other entities",
         "showAll": "Show all rows",
         "onlyEntity": "Only this case's entities",
-        "noneForEntity": "No rows in this firing name this case's entities"
+        "noneForEntity": "No rows in this firing name this case's entities",
+        "noneInCase": "No events within this case's time span"
       },
       "entityCount": {
         "ip": "{n} source IP | {n} source IPs",
@@ -868,7 +879,40 @@
       "showAllEntities": "Show all {label}",
       "moreEntitiesHidden": "and {n} more",
       "showFewerEntities": "Show fewer",
-      "linkedIncidentTip": "Escalated to {n} incidents"
+      "linkedIncidentTip": "Escalated to {n} incidents",
+      "response": {
+        "analyzing": "Analyzing",
+        "analyzingFor": "Analyzing · {elapsed}",
+        "analysisFailed": "Analysis failed",
+        "needsApproval": "Needs approval",
+        "responseRunning": "Response running",
+        "responseFailed": "Response failed",
+        "responseUnavailable": "Response not loaded",
+        "countFailed": "The Needs approval count could not be loaded.",
+        "statusFailed": "Response statuses could not be loaded.",
+        "waitingTip": "Needs approval: {n}",
+        "closeWaiting": "The response waiting for approval will be declined.",
+        "closePlanning": "The response being planned will be declined when its plan is ready.",
+        "closeRunning": "The running response will finish."
+      },
+      "analysis": {
+        "off": "Analysis is not available here: {reason}",
+        "running": "Analysis running · {elapsed}",
+        "runningNote": "You can keep working; the result appears here.",
+        "stage": "Step {n} of {total}: {stage}",
+        "stop": "Stop",
+        "failed": "The analysis stopped without a result.",
+        "earlier": "Earlier analyses",
+        "report": "Report",
+        "state": {
+          "running": "Running",
+          "waiting_input": "Waiting for an answer",
+          "completed": "Completed",
+          "failed": "Failed",
+          "cancelled": "Cancelled"
+        },
+        "stepRunning": "running"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",
@@ -1732,7 +1776,9 @@
         "done": "Removed {indicator} | Removed {n} rows holding {indicator}",
         "failed": "Could not remove the indicator",
         "tooLarge": "{table} has {n} rows, more than this page can read, so it cannot be rewritten safely. Edit it on the Enrichment Tables page.",
+        "unverified": "{table} could not be read completely, so it cannot be rewritten safely. Try again, or edit it on the Enrichment Tables page.",
         "feedHint": "This list is refreshed from a feed; remove the indicator at the feed.",
+        "feedUnknown": "Could not check whether this list is fed from a URL. Reload the page to remove indicators.",
         "notFound": "{indicator} is no longer in {table}; it may have been removed already."
       },
       "form": {
@@ -1771,6 +1817,7 @@
         "defaultSeverity": "Severity for rows without one",
         "append": "Add to the list instead of replacing it",
         "noIndicatorColumn": "The file has no indicator column",
+        "notVerified": "{table} could not be checked in full, so nothing can be added to it yet. Reload the page and try again.",
         "noValidRows": "No row in the file is a recognised indicator",
         "feedTitle": "Subscribe to a feed",
         "feedSubtitle": "The server fetches the CSV in the background and keeps the list in step with it.",
@@ -1792,6 +1839,8 @@
       },
       "importCsv": "Import a CSV",
       "unreadTables": "Could not read {lists}; its indicators are not shown or swept. | Could not read {lists}; their indicators are not shown or swept.",
+      "listsNotLoaded": "The lists have not loaded, so nothing can be added or imported yet. Reload the page and try again.",
+      "incompleteTables": "{lists} was read only in part; some of its indicators may be missing here and from the sweep. | {lists} were read only in part; some of their indicators may be missing here and from the sweep.",
       "noIndicatorColumn": "{lists} has no indicator column, so none of its rows are used. | {lists} have no indicator column, so none of their rows are used.",
       "skippedRows": "Rows that are not recognisable indicators were skipped: {detail}.",
       "unreadStreams": "The schema of {streams} could not be read, so it was not searched. | The schemas of {streams} could not be read, so they were not searched.",

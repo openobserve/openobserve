@@ -51,6 +51,18 @@ describe("scopedPromql", () => {
       applied: false,
     },
     {
+      shape: "the stream's name inside a grouping label list only",
+      query: "sum(other_metric) by (node_cpu)",
+      scoped: "sum(other_metric) by (node_cpu)",
+      applied: false,
+    },
+    {
+      shape: "a selector and a grouping label with the stream's name",
+      query: "sum(node_cpu) by (node_cpu)",
+      scoped: 'sum(node_cpu{k8s_cluster="prod"}) by (node_cpu)',
+      applied: true,
+    },
+    {
       shape: "another selector pinning the scope's value",
       query: 'node_cpu + other{k8s_cluster="prod"}',
       scoped: 'node_cpu + other{k8s_cluster="prod"}',

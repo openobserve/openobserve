@@ -24,17 +24,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <div :class="fill && 'min-h-0 flex-1 overflow-auto px-4 pt-3'">
         <div class="w-full max-w-5xl">
-          <!-- When the type is forced (step 1 skipped), the stepper is effectively a
-             single step, so hide its header — the progress bar would just be noise. -->
-          <OStepper v-model="step" ref="stepper" animated :hide-header="!!forcedType">
-            <!-- Step 1: Choose Destination Type. When the type is forced, it stays in
-               the header as a done step but is NOT navigable — there's no going back. -->
+          <OStepper v-model="step" ref="stepper" animated>
             <OStep
               :name="1"
               :title="t('alert_destinations.chooseTypeTitle')"
               icon="edit"
               :done="step > 1"
-              :navigable="forcedType ? false : step > 1"
+              :navigable="step > 1"
             >
               <OFormSection
                 variant="plain"
@@ -114,7 +110,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     tabindex="0"
                   />
 
+                  <!-- Other types keep only the origin of the URL on edit, so only custom can carry a ref. -->
+                  <SecretRefFormInput
+                    v-if="destinationType === 'custom'"
+                    name="url"
+                    kind="url"
+                    :label="t('alert_destinations.url')"
+                    required
+                    :help-text="
+                      hasRef(formUrl ?? '') ? undefined : t('alert_destinations.urlHelpText')
+                    "
+                    :skip-tls-verify="!!skipTlsVerify"
+                    :header-names="headerNames"
+                    :suggested-name="suggestSecretName(formName || 'pipeline', 'url')"
+                    data-test="add-destination-url-input"
+                  />
                   <OFormInput
+                    v-else
                     data-test="add-destination-url-input"
                     name="url"
                     :label="t('alert_destinations.url')"
@@ -302,11 +314,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         />
                       </div>
                       <div class="w-5/12">
-                        <OFormInput
-                          :data-test="`add-destination-header-${header['key']}-value-input`"
+                        <SecretRefFormInput
                           :name="`headers[${index}].value`"
+                          kind="text"
+                          :destination-url="requestUrl"
+                          :skip-tls-verify="!!skipTlsVerify"
+                          :header-names="headerNames"
                           :placeholder="t('alert_destinations.api_header_value')"
-                          tabindex="0"
+                          :aria-label="t('alert_destinations.api_header_value')"
+                          :suggested-name="
+                            suggestSecretName(formName || 'pipeline', header.key || 'header')
+                          "
+                          :data-test="`add-destination-header-${header['key']}-value-input`"
                         />
                       </div>
                       <div class="headers-btns w-1/6">
@@ -405,7 +424,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         cancel-data-test="add-destination-cancel-btn"
         @cancel="$emit('cancel')"
       >
-        <template v-if="!forcedType" #actions>
+        <template #actions>
           <OButton
             data-test="step3-back-btn"
             variant="outline"
@@ -444,15 +463,13 @@ import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
 import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { makeDestinationSchema, type DestinationForm } from "./CreateDestinationForm.schema";
+import SecretRefFormInput from "@/components/secrets/SecretRefFormInput.vue";
+import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
+import { hasRef, refErrorText } from "@/components/secrets/secretRefs";
 
 // Props
 const props = defineProps<{
   destination?: DestinationData | null;
-  // When set, the type-selection step (step 1) is skipped: the form opens directly
-  // on the Connection step locked to this destination type, and there's no way back
-  // to step 1. Used by the workflow destination node, which only supports Custom
-  // HTTP destinations for now.
-  forcedType?: string;
   // On a page: the form takes its host's height, the fields scroll and the bar stays at the bottom.
   fill?: boolean;
 }>();
@@ -527,9 +544,7 @@ const destinationTypes = [
   },
 ];
 
-// Skip straight to the Connection step when the type is forced (step 1 is the type
-// picker, which is bypassed).
-const step = ref(props.forcedType ? 2 : 1);
+const step = ref(1);
 
 // A single Headers row. Matches the schema's `headerRowSchema` ({ key, value }).
 // No `uuid` — the dynamic array-field keys rows by index and add/remove operate
@@ -599,6 +614,18 @@ const endpointForType = (type: string): string => {
   }
 };
 
+// The saved text is cut, not re-serialised by `URL`, which would percent-encode a `{{secrets.X}}` ref.
+const splitAtOrigin = (fullUrl: string): { url: string; endpoint: string } => {
+  const looksLikeUrl = fullUrl.includes(".") || fullUrl.includes(":");
+  const text = fullUrl.includes("://") || !looksLikeUrl ? fullUrl : `https://${fullUrl}`;
+  const schemeEnd = text.indexOf("://");
+  const start = schemeEnd < 0 ? 0 : schemeEnd + 3;
+  const pathAt = text.slice(start).search(/[/?#]/);
+  const cut = pathAt < 0 ? text.length : start + pathAt;
+  const endpoint = text.slice(cut);
+  return { url: text.slice(0, cut), endpoint: endpoint === "/" ? "" : endpoint };
+};
+
 // ── OWNER pattern: single source of truth = the TanStack form ─────────────────
 // This component OWNS <OForm> and drives all conditional rendering (the
 // destination-type card grid, the per-type/per-output_format v-ifs) off the
@@ -611,27 +638,21 @@ const endpointForType = (type: string): string => {
 // defaulting) run in a single `{ flush: "sync" }` watch on the form's
 // destination_type. Edit-prefill seeds the form via `form.reset(record)`.
 
-// Build the create-mode default record. Defaults to OpenObserve, unless a
-// `forcedType` is supplied (workflow node → "custom"), in which case the record is
-// seeded for that type instead — so the skipped step-1 selection is still applied.
-const buildCreateDefaults = (): DestinationForm => {
-  const type = props.forcedType ?? "openobserve";
-  return {
-    name: "",
-    url: "",
-    skip_tls_verify: false,
-    headers: getDefaultHeaders(type).map((h) => ({ key: h.key, value: h.value })),
-    metadata: {},
-    destination_type: type,
-    url_endpoint: type === "openobserve" ? "/api/default/default/_json" : endpointForType(type),
-    method: "post",
-    output_format: type === "splunk" ? "nestedevent" : type === "elasticsearch" ? "esbulk" : "json",
-    esbulk_index: type === "elasticsearch" ? "default" : "",
-    separator: "",
-    org: "default",
-    stream: "default",
-  };
-};
+const buildCreateDefaults = (): DestinationForm => ({
+  name: "",
+  url: "",
+  skip_tls_verify: false,
+  headers: getDefaultHeaders("openobserve").map((h) => ({ key: h.key, value: h.value })),
+  metadata: {},
+  destination_type: "openobserve",
+  url_endpoint: "/api/default/default/_json",
+  method: "post",
+  output_format: "json",
+  esbulk_index: "",
+  separator: "",
+  org: "default",
+  stream: "default",
+});
 
 const form = useOForm<DestinationForm>({
   defaultValues: buildCreateDefaults(),
@@ -689,6 +710,9 @@ const openobserveStream = form.useStore((s: any) => s.values.stream);
 // template v-for + the exposed test surface. Reading via form.useStore tracks
 // every add/remove/edit (a bare `form.state.values` read would NOT re-render).
 const apiHeaders = form.useStore((s: any) => (s.values.headers ?? []) as HeaderRow[]);
+const skipTlsVerify = form.useStore((s: any) => s.values.skip_tls_verify);
+const headerNames = computed(() => apiHeaders.value.map((h) => h.key).filter(Boolean));
+const requestUrl = computed(() => (formUrl.value ?? "") + (formUrlEndpoint.value ?? ""));
 
 // ── Cross-field side effect: defaulting on a REAL destination_type change ──────
 // Sets method/output_format/esbulk_index/url_endpoint + resets headers. Guard
@@ -804,39 +828,12 @@ const populateFormForEdit = (destination: any) => {
 
   // Split URL into hostname and endpoint for all destination types except custom
   const fullUrl = destination.url || "";
-  if (fullUrl && record.destination_type !== "custom") {
-    try {
-      // Add protocol if missing for URL parsing, but only if it looks like a valid URL
-      const hasProtocol = fullUrl.includes("://");
-      const looksLikeUrl = fullUrl.includes(".") || fullUrl.includes(":");
-      const urlToParse = hasProtocol ? fullUrl : looksLikeUrl ? `https://${fullUrl}` : fullUrl;
-
-      const url = new URL(urlToParse);
-      // Base URL is protocol + hostname + port (if any) - always include protocol for consistency
-      record.url = url.origin;
-      // URL endpoint is the path + search + hash
-      const endpoint = url.pathname + url.search + url.hash;
-      // Only set endpoint if it's not just "/"
-      record.url_endpoint = endpoint === "/" ? "" : endpoint;
-    } catch (error) {
-      // If URL parsing fails, try to split manually
-      console.warn("Failed to parse URL, attempting manual split:", fullUrl, error);
-      const firstSlashIndex = fullUrl.indexOf("/");
-      if (firstSlashIndex > 0) {
-        // Split at first slash
-        record.url = fullUrl.substring(0, firstSlashIndex);
-        record.url_endpoint = fullUrl.substring(firstSlashIndex);
-      } else {
-        // No slash found, keep full URL as-is
-        record.url = fullUrl;
-        record.url_endpoint = "";
-      }
-    }
-  } else {
-    // For custom destination or empty URL, don't split
-    record.url = fullUrl;
-    record.url_endpoint = "";
-  }
+  const split =
+    fullUrl && record.destination_type !== "custom"
+      ? splitAtOrigin(fullUrl)
+      : { url: fullUrl, endpoint: "" };
+  record.url = split.url;
+  record.url_endpoint = split.endpoint;
 
   // Populate headers (form-owned dynamic array-field).
   if (destination.headers && typeof destination.headers === "object") {
@@ -1186,6 +1183,11 @@ const createDestination = (value?: DestinationForm) => {
       })
       .catch((err: any) => {
         dismiss();
+        const refRefusal = refErrorText(t, err.response?.data?.secret_error);
+        if (refRefusal) {
+          toast({ variant: "error", message: refRefusal });
+          return;
+        }
         if (err.response?.status == 403) {
           return;
         }
@@ -1204,6 +1206,11 @@ const createDestination = (value?: DestinationForm) => {
       })
       .catch((err: any) => {
         dismiss();
+        const refRefusal = refErrorText(t, err.response?.data?.secret_error);
+        if (refRefusal) {
+          toast({ variant: "error", message: refRefusal });
+          return;
+        }
         if (err.response?.status == 403) {
           return;
         }
@@ -1242,7 +1249,7 @@ const deleteApiHeader = (index: number) => {
 // field, including the default headers.
 const resetForm = () => {
   form.reset(buildCreateDefaults());
-  step.value = props.forcedType ? 2 : 1;
+  step.value = 1;
 };
 
 // Expose functions for testing. `form` is the single source of truth — tests

@@ -17,9 +17,12 @@ import { mutationOptions, queryOptions } from "@tanstack/vue-query";
 import autoresolve, {
   type AutoResolveCorrectionList,
   type AutoResolveIncident,
+  type AutoResolveLinkKind,
   type AutoResolveReplanInput,
   type AutoResolveRun,
+  type AutoResolveRunOn,
   type AutoResolveSaved,
+  type AutoResolveSavedEdit,
   type AutoResolveSavedInput,
   type AutoResolveStartInput,
   type AutoResolveRunList,
@@ -27,8 +30,9 @@ import autoresolve, {
   type AutoResolveSummary,
 } from "./autoresolve";
 import { autoresolveKeys } from "./autoresolve.querykeys";
+import { securityCaseKeys } from "./securityCases.queries";
 import { LIVE_STALE_TIME, NORMAL_STALE_TIME } from "@/composables/query/cachePolicy";
-import { quantizeRange, stableFilters } from "@/composables/query/queryClient";
+import { queryClient, quantizeRange, stableFilters } from "@/composables/query/queryClient";
 
 export const autoresolveSummaryQuery = (org: string) =>
   queryOptions({
@@ -80,11 +84,21 @@ export const autoresolveCorrectionsQuery = (org: string, autoresolveId: string) 
     staleTime: NORMAL_STALE_TIME,
   });
 
-export const autoresolveSavedListQuery = (org: string) =>
+/** With `alertId`, only the saved AutoResolves that start from that alert. */
+export const autoresolveSavedListQuery = (org: string, alertId?: string) =>
+  queryOptions({
+    queryKey: alertId ? autoresolveKeys.savedForAlert(org, alertId) : autoresolveKeys.saved(org),
+    queryFn: async (): Promise<AutoResolveSaved[]> =>
+      (await autoresolve.listSaved(org, alertId ? { alertId } : undefined)).data?.autoresolve ?? [],
+    staleTime: NORMAL_STALE_TIME,
+  });
+
+/** Every saved AutoResolve, for a page that draws nothing when AutoResolve refuses the call. */
+export const autoresolveSavedQuietListQuery = (org: string) =>
   queryOptions({
     queryKey: autoresolveKeys.saved(org),
     queryFn: async (): Promise<AutoResolveSaved[]> =>
-      (await autoresolve.listSaved(org)).data?.autoresolve ?? [],
+      (await autoresolve.listSaved(org, undefined, true)).data?.autoresolve ?? [],
     staleTime: NORMAL_STALE_TIME,
   });
 
@@ -106,10 +120,22 @@ export const autoresolveIncidentQuery = (org: string, incidentId: string) =>
         run: data?.run ?? null,
         related: data?.related ?? [],
         suggested_goal: data?.suggested_goal ?? null,
+        prior_analysis: data?.prior_analysis === true,
+        home_incident_id: data?.home_incident_id ?? null,
+        runs: data?.runs ?? [],
+        entities: data?.entities ?? [],
+        linked_cases: data?.linked_cases ?? [],
+        standing: data?.standing ?? [],
       };
     },
     staleTime: LIVE_STALE_TIME,
-    refetchInterval: (query) => (query.state.data?.run?.live ? 15_000 : false),
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      const live = (runs?: { live: boolean }[]) => !!runs?.some((r) => r.live);
+      return data?.run?.live || live(data?.runs) || data?.linked_cases.some((c) => live(c.runs))
+        ? 15_000
+        : false;
+    },
   });
 
 export const startAutoResolveRunMutation = (org: string) =>
@@ -120,16 +146,41 @@ export const startAutoResolveRunMutation = (org: string) =>
 
 export const approveAutoResolveRunMutation = (org: string) =>
   mutationOptions({
-    mutationFn: async (v: { id: string; optionId: string; fingerprint: string }) =>
-      (await autoresolve.approveRun(org, v.id, v.optionId, v.fingerprint)).data,
+    mutationFn: async (v: {
+      id: string;
+      optionId: string;
+      fingerprint: string;
+      keepBlocking?: boolean;
+    }) => (await autoresolve.approveRun(org, v.id, v.optionId, v.fingerprint, v.keepBlocking)).data,
+    // A decided run leaves the case list's "Needs approval" count and line too.
+    meta: {
+      invalidates: [autoresolveKeys.all(org), securityCaseKeys.searches(org)],
+      silentError: true,
+    },
+  });
+
+export const unblockAutoResolveRunMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (v: { id: string; value: string; reason: string }) =>
+      (await autoresolve.unblockRun(org, v.id, v.value, v.reason)).data,
+    meta: { invalidates: [autoresolveKeys.all(org)], silentError: true },
+  });
+
+export const stopAutoResolveStandingMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (autoresolveId: string) =>
+      (await autoresolve.stopStanding(org, autoresolveId)).data,
     meta: { invalidates: [autoresolveKeys.all(org)], silentError: true },
   });
 
 export const declineAutoResolveRunMutation = (org: string) =>
   mutationOptions({
-    mutationFn: async (v: { id: string; fingerprint: string | null }) =>
-      (await autoresolve.declineRun(org, v.id, v.fingerprint)).data,
-    meta: { invalidates: [autoresolveKeys.all(org)], silentError: true },
+    mutationFn: async (v: { id: string; fingerprint: string | null; reason?: string }) =>
+      (await autoresolve.declineRun(org, v.id, v.fingerprint, v.reason)).data,
+    meta: {
+      invalidates: [autoresolveKeys.all(org), securityCaseKeys.searches(org)],
+      silentError: true,
+    },
   });
 
 export const replanAutoResolveRunMutation = (org: string) =>
@@ -168,7 +219,7 @@ export const createAutoResolveSavedMutation = (org: string) =>
 
 export const updateAutoResolveSavedMutation = (org: string) =>
   mutationOptions({
-    mutationFn: async (v: { id: string; body: AutoResolveSavedInput }) =>
+    mutationFn: async (v: { id: string; body: AutoResolveSavedEdit }) =>
       (await autoresolve.updateSaved(org, v.id, v.body)).data,
     meta: { invalidates: [autoresolveKeys.all(org)], awaitInvalidation: true, silentError: true },
   });
@@ -183,16 +234,45 @@ export const deleteAutoResolveSavedMutation = (org: string) =>
     },
   });
 
-export const setAutoResolveTriggerMutation = (org: string) =>
+// A link route answers with the view, so its page shows the change before the refetch lands.
+// The answer has no approvers, so the cached ones stay.
+const keepSavedView = (org: string, view: AutoResolveSaved): AutoResolveSaved => {
+  queryClient.setQueryData<AutoResolveSaved>(autoresolveKeys.savedOne(org, view.id), (cached) =>
+    cached ? { ...cached, ...view } : undefined,
+  );
+  return view;
+};
+
+export const addAutoResolveSavedTriggerMutation = (org: string) =>
   mutationOptions({
-    mutationFn: async (v: { id: string; enabled: boolean }) =>
-      (await autoresolve.setTrigger(org, v.id, v.enabled)).data,
-    meta: { invalidates: [autoresolveKeys.all(org)], awaitInvalidation: true, silentError: true },
+    mutationFn: async (v: { id: string; alertId: string; kind: AutoResolveLinkKind }) =>
+      keepSavedView(
+        org,
+        (await autoresolve.addSavedTrigger(org, v.id, { alert_id: v.alertId, kind: v.kind })).data,
+      ),
+    meta: { invalidates: [autoresolveKeys.all(org)], silentError: true },
   });
 
-/** With `incidentId` every run it starts is that incident's run. */
-export const runAutoResolveSavedMutation = (org: string, incidentId?: string) =>
+export const setAutoResolveSavedTriggerEnabledMutation = (org: string) =>
   mutationOptions({
-    mutationFn: async (id: string) => (await autoresolve.runSaved(org, id, incidentId)).data,
+    mutationFn: async (v: { id: string; triggerId: string; enabled: boolean }) =>
+      keepSavedView(
+        org,
+        (await autoresolve.setSavedTriggerEnabled(org, v.id, v.triggerId, v.enabled)).data,
+      ),
+    meta: { invalidates: [autoresolveKeys.all(org)], silentError: true },
+  });
+
+export const removeAutoResolveSavedTriggerMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (v: { id: string; triggerId: string }) =>
+      keepSavedView(org, (await autoresolve.removeSavedTrigger(org, v.id, v.triggerId)).data),
+    meta: { invalidates: [autoresolveKeys.all(org)], silentError: true },
+  });
+
+/** With `on` every run it starts is a run on that alert or incident. */
+export const runAutoResolveSavedMutation = (org: string, on?: AutoResolveRunOn) =>
+  mutationOptions({
+    mutationFn: async (id: string) => (await autoresolve.runSaved(org, id, on)).data,
     meta: { invalidates: [autoresolveKeys.all(org)], silentError: true },
   });

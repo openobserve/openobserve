@@ -44,7 +44,11 @@ use openobserve_api_common::extractors::ValidatedJson;
 
 #[cfg(feature = "enterprise")]
 use crate::service::{
-    auth::{UserEmail, check_permissions},
+    auth::{UserEmail, try_check_permissions},
+    authz::unavailable::{
+        AuthzUnavailable, SITE_PERMISSION_CHECK, require_permission, unavailable,
+        unavailable_response,
+    },
     fleet::FLEETS,
 };
 
@@ -94,7 +98,10 @@ pub async fn list_collectors(
         };
         let fleets = match query.fleet {
             None => permitted,
-            Some(fleet) => Some(in_fleet(&org_id, user_id, fleet, permitted).await),
+            Some(fleet) => match in_fleet(&org_id, user_id, fleet, permitted).await {
+                Ok(fleets) => Some(fleets),
+                Err(e) => return unavailable_response(SITE_PERMISSION_CHECK, e),
+            },
         };
         let page = PageQuery {
             offset: query.offset,
@@ -397,13 +404,19 @@ pub async fn list_fleets(
         let listed =
             match db::folders::list_folders(&org_id, Some(user_id), FolderType::Fleets).await {
                 Ok(listed) => listed,
+                Err(db::folders::FolderError::AuthzUnavailable(e)) => {
+                    return openobserve_core::authz::unavailable::list_error_response(&e);
+                }
                 Err(e) => return MetaHttpResponse::forbidden(e),
             };
         let states = match o2_enterprise::enterprise::fleet::fleets::list_fleets(&org_id).await {
             Ok(states) => states,
             Err(e) => return to_response(e),
         };
-        MetaHttpResponse::json(fleet_page(&org_id, user_id, page, listed, &states).await)
+        match fleet_page(&org_id, user_id, page, listed, &states).await {
+            Ok(list) => MetaHttpResponse::json(list),
+            Err(e) => unavailable_response(SITE_PERMISSION_CHECK, e),
+        }
     }
     #[cfg(not(feature = "enterprise"))]
     {
@@ -441,8 +454,10 @@ pub async fn create_fleet(
     #[cfg(feature = "enterprise")]
     {
         let user_id = &user_email.user_id;
-        if !fleet_create_allowed(&org_id, user_id).await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) =
+            require_permission(fleet_create_allowed(&org_id, user_id).await, "Forbidden")
+        {
+            return res;
         }
         let req = match serde_json::from_value::<CreateFleetRequest>(body) {
             Ok(req) => req,
@@ -1049,8 +1064,11 @@ pub async fn list_configs(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed_on(FLEET_CONFIGS, &org_id, &user_email.user_id, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = require_permission(
+            allowed_on(FLEET_CONFIGS, &org_id, &user_email.user_id, "GET").await,
+            "Forbidden",
+        ) {
+            return res;
         }
         let permitted = match permitted_fleets(&org_id, &user_email.user_id).await {
             Ok(permitted) => permitted,
@@ -1100,8 +1118,11 @@ pub async fn create_config(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed_on(FLEET_CONFIGS, &org_id, &user_email.user_id, "POST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = require_permission(
+            allowed_on(FLEET_CONFIGS, &org_id, &user_email.user_id, "POST").await,
+            "Forbidden",
+        ) {
+            return res;
         }
         let named = org_target(&body.id);
         let res = match o2_enterprise::enterprise::fleet::configs::create_config(
@@ -1151,8 +1172,11 @@ pub async fn get_config(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed_on(FLEET_CONFIGS, &org_id, &user_email.user_id, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = require_permission(
+            allowed_on(FLEET_CONFIGS, &org_id, &user_email.user_id, "GET").await,
+            "Forbidden",
+        ) {
+            return res;
         }
         let permitted = match permitted_fleets(&org_id, &user_email.user_id).await {
             Ok(permitted) => permitted,
@@ -1161,9 +1185,11 @@ pub async fn get_config(
         let fleets = permitted.as_ref();
         match o2_enterprise::enterprise::fleet::configs::get_config(&org_id, &id, fleets).await {
             Ok(mut detail) => {
-                if !can_edit_configs(&org_id, &user_email.user_id).await
-                    && let Some(draft) = detail.draft.as_mut()
-                {
+                let can_edit = match can_edit_configs(&org_id, &user_email.user_id).await {
+                    Ok(can_edit) => can_edit,
+                    Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+                };
+                if !can_edit && let Some(draft) = detail.draft.as_mut() {
                     draft.yaml = masked_yaml(&draft.yaml);
                 }
                 MetaHttpResponse::json(detail)
@@ -1207,8 +1233,11 @@ pub async fn delete_config(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed_on(FLEET_CONFIGS, &org_id, &user_email.user_id, "DELETE").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = require_permission(
+            allowed_on(FLEET_CONFIGS, &org_id, &user_email.user_id, "DELETE").await,
+            "Forbidden",
+        ) {
+            return res;
         }
         let res = match o2_enterprise::enterprise::fleet::configs::delete_config(&org_id, &id).await
         {
@@ -1254,8 +1283,11 @@ pub async fn save_config_draft(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed_on(FLEET_CONFIGS, &org_id, &user_email.user_id, "PUT").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = require_permission(
+            allowed_on(FLEET_CONFIGS, &org_id, &user_email.user_id, "PUT").await,
+            "Forbidden",
+        ) {
+            return res;
         }
         let res = match o2_enterprise::enterprise::fleet::configs::save_draft(
             &org_id,
@@ -1310,8 +1342,11 @@ pub async fn publish_config_version(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed_on(FLEET_CONFIGS, &org_id, &user_email.user_id, "POST").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = require_permission(
+            allowed_on(FLEET_CONFIGS, &org_id, &user_email.user_id, "POST").await,
+            "Forbidden",
+        ) {
+            return res;
         }
         let res = match o2_enterprise::enterprise::fleet::configs::publish(
             &org_id,
@@ -1363,13 +1398,18 @@ pub async fn get_config_version(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed_on(FLEET_CONFIGS, &org_id, &user_email.user_id, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = require_permission(
+            allowed_on(FLEET_CONFIGS, &org_id, &user_email.user_id, "GET").await,
+            "Forbidden",
+        ) {
+            return res;
         }
         match o2_enterprise::enterprise::fleet::configs::get_version(&org_id, &id, version).await {
             Ok(mut v) => {
-                if !can_edit_configs(&org_id, &user_email.user_id).await {
-                    v.yaml = masked_yaml(&v.yaml);
+                match can_edit_configs(&org_id, &user_email.user_id).await {
+                    Ok(true) => {}
+                    Ok(false) => v.yaml = masked_yaml(&v.yaml),
+                    Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
                 }
                 MetaHttpResponse::json(v)
             }
@@ -1410,8 +1450,11 @@ pub async fn validate_config(
     #[cfg(feature = "enterprise")]
     {
         // Validate changes nothing, so a viewer may run it.
-        if !allowed_on(FLEET_CONFIGS, &org_id, &user_email.user_id, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = require_permission(
+            allowed_on(FLEET_CONFIGS, &org_id, &user_email.user_id, "GET").await,
+            "Forbidden",
+        ) {
+            return res;
         }
         match o2_enterprise::enterprise::fleet::configs::validate_config(&org_id, body).await {
             Ok(result) => MetaHttpResponse::json(result),
@@ -1459,7 +1502,10 @@ pub async fn list_rollouts(
         };
         let fleets = match query.fleet {
             None => permitted,
-            Some(fleet) => Some(in_fleet(&org_id, user_id, fleet, permitted).await),
+            Some(fleet) => match in_fleet(&org_id, user_id, fleet, permitted).await {
+                Ok(fleets) => Some(fleets),
+                Err(e) => return unavailable_response(SITE_PERMISSION_CHECK, e),
+            },
         };
         let page = PageQuery {
             offset: query.offset,
@@ -1712,8 +1758,11 @@ pub async fn summary(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed_on(FLEET_MANAGEMENT, &org_id, &user_email.user_id, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = require_permission(
+            allowed_on(FLEET_MANAGEMENT, &org_id, &user_email.user_id, "GET").await,
+            "Forbidden",
+        ) {
+            return res;
         }
         let permitted = match permitted_fleets(&org_id, &user_email.user_id).await {
             Ok(permitted) => permitted,
@@ -1763,8 +1812,11 @@ pub async fn get_pipelines(
             return MetaHttpResponse::search_refused(e);
         }
         let user_id = &user_email.user_id;
-        if !allowed_on(FLEET_MANAGEMENT, &org_id, user_id, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = require_permission(
+            allowed_on(FLEET_MANAGEMENT, &org_id, user_id, "GET").await,
+            "Forbidden",
+        ) {
+            return res;
         }
         let permitted = match permitted_fleets(&org_id, user_id).await {
             Ok(permitted) => permitted,
@@ -1812,8 +1864,11 @@ pub async fn list_audit(
     #[cfg(feature = "enterprise")]
     {
         let user_id = &user_email.user_id;
-        if !allowed_on(FLEET_MANAGEMENT, &org_id, user_id, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = require_permission(
+            allowed_on(FLEET_MANAGEMENT, &org_id, user_id, "GET").await,
+            "Forbidden",
+        ) {
+            return res;
         }
         let permitted = match permitted_fleets(&org_id, user_id).await {
             Ok(permitted) => permitted,
@@ -1821,7 +1876,10 @@ pub async fn list_audit(
         };
         let fleets = match &query.fleet {
             None => permitted,
-            Some(fleet) => Some(in_fleet(&org_id, user_id, fleet.clone(), permitted).await),
+            Some(fleet) => match in_fleet(&org_id, user_id, fleet.clone(), permitted).await {
+                Ok(fleets) => Some(fleets),
+                Err(e) => return unavailable_response(SITE_PERMISSION_CHECK, e),
+            },
         };
         match openobserve_core::fleet::list_audit(&org_id, query, fleets.as_ref()).await {
             Ok(list) => MetaHttpResponse::json(list),
@@ -1859,8 +1917,11 @@ pub async fn get_settings(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed_on(FLEET_MANAGEMENT, &org_id, &user_email.user_id, "GET").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = require_permission(
+            allowed_on(FLEET_MANAGEMENT, &org_id, &user_email.user_id, "GET").await,
+            "Forbidden",
+        ) {
+            return res;
         }
         match o2_enterprise::enterprise::fleet::settings::get_settings(&org_id).await {
             Ok(settings) => MetaHttpResponse::json(settings),
@@ -1901,8 +1962,11 @@ pub async fn update_settings(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !allowed_on(FLEET_MANAGEMENT, &org_id, &user_email.user_id, "PUT").await {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = require_permission(
+            allowed_on(FLEET_MANAGEMENT, &org_id, &user_email.user_id, "PUT").await,
+            "Forbidden",
+        ) {
+            return res;
         }
         // Decoded after the permission check, so a bad shape is a 400 an outsider never sees.
         let req = match serde_json::from_value::<Settings>(body) {
@@ -1932,12 +1996,17 @@ pub async fn update_settings(
 
 /// Configurations and management are org-level modules of their own.
 #[cfg(feature = "enterprise")]
-async fn allowed_on(module: &str, org_id: &str, user_id: &str, permission: &str) -> bool {
+async fn allowed_on(
+    module: &str,
+    org_id: &str,
+    user_id: &str,
+    permission: &str,
+) -> Result<bool, AuthzUnavailable> {
     #[cfg(test)]
     if let Some(answer) = tests::org_answer(module, permission) {
-        return answer;
+        return Ok(answer);
     }
-    check_permissions(
+    try_check_permissions(
         org_id, org_id, user_id, module, permission, None, true, false, false,
     )
     .await
@@ -1945,8 +2014,8 @@ async fn allowed_on(module: &str, org_id: &str, user_id: &str, permission: &str)
 
 /// Creating a fleet is org-level, as creating a dashboard folder is.
 #[cfg(feature = "enterprise")]
-async fn fleet_create_allowed(org_id: &str, user_id: &str) -> bool {
-    check_permissions(
+async fn fleet_create_allowed(org_id: &str, user_id: &str) -> Result<bool, AuthzUnavailable> {
+    try_check_permissions(
         org_id, org_id, user_id, FLEETS, "POST", None, true, false, false,
     )
     .await
@@ -1955,8 +2024,11 @@ async fn fleet_create_allowed(org_id: &str, user_id: &str) -> bool {
 /// D17-D18: the fleet's own check, as dashboards check theirs; no role is ever looked up.
 #[cfg(feature = "enterprise")]
 async fn fleet_write(org_id: &str, user_id: &str, fleet: &str, verb: &str) -> Option<Response> {
-    (!fleet_allowed(org_id, user_id, fleet, verb).await)
-        .then(|| MetaHttpResponse::forbidden("Forbidden"))
+    require_permission(
+        fleet_allowed(org_id, user_id, fleet, verb).await,
+        "Forbidden",
+    )
+    .err()
 }
 
 /// D19a: an item read checks `GET` on the item's fleet, whatever the list setting.
@@ -1972,14 +2044,12 @@ async fn fleet_page(
     page: PageQuery,
     listed: Vec<Folder>,
     states: &[Fleet],
-) -> FleetList {
+) -> Result<FleetList, AuthzUnavailable> {
     // GET controls detail visibility only, so it cannot change page membership or total.
     let (total, folders) = page.page(listed);
     let mut items = Vec::with_capacity(folders.len());
     for folder in folders {
-        let readable = fleet_read(org_id, user_id, &folder.folder_id)
-            .await
-            .is_none();
+        let readable = fleet_allowed(org_id, user_id, &folder.folder_id, "GET").await?;
         let mut item = fleet_item(folder, states);
         if !readable {
             item.state = None;
@@ -1987,7 +2057,7 @@ async fn fleet_page(
         }
         items.push(item);
     }
-    FleetList { total, items }
+    Ok(FleetList { total, items })
 }
 
 /// Lifted RBAC passes every item read in `check_permissions`, so no list is bounded either.
@@ -2001,12 +2071,17 @@ async fn rbac_enforced() -> bool {
 }
 
 #[cfg(feature = "enterprise")]
-async fn fleet_allowed(org_id: &str, user_id: &str, fleet: &str, verb: &str) -> bool {
+async fn fleet_allowed(
+    org_id: &str,
+    user_id: &str,
+    fleet: &str,
+    verb: &str,
+) -> Result<bool, AuthzUnavailable> {
     #[cfg(test)]
     if let Some(answer) = tests::fga_answer(org_id, user_id, fleet, verb) {
         return answer;
     }
-    crate::service::fleet::fleet_allowed(org_id, user_id, fleet, verb).await
+    crate::service::fleet::try_fleet_allowed(org_id, user_id, fleet, verb).await
 }
 
 /// Every collector write is `PUT` on the collector's current fleet, which audits it.
@@ -2111,11 +2186,14 @@ async fn permitted_fleets(
     }
     match db::authz::list_permitted_objects(org_id, user_id, "GET", key).await {
         Ok(objects) => Ok(permitted_from(org_id, key, objects)),
-        Err(e) => Err(MetaHttpResponse::forbidden(e)),
+        Err(e) => Err(openobserve_core::authz::unavailable::list_error_response(
+            &e,
+        )),
     }
 }
 
 /// An enrollment token ingests into the org, so only a caller who may change its fleet sees it.
+/// An unanswered check withholds the token: the outage is counted, the list still answers.
 #[cfg(feature = "enterprise")]
 async fn withhold_token_values(
     org_id: &str,
@@ -2129,21 +2207,41 @@ async fn withhold_token_values(
         .filter(|t| t.token.is_some())
         .map(|t| t.fleet.id.clone())
         .collect();
-    if fleets.is_empty() || allowed_on(FLEETS, org_id, user_id, "PUT").await {
+    if fleets.is_empty() {
         return;
     }
-    fleets.sort_unstable();
-    fleets.dedup();
-    let writable: HashSet<String> = futures::stream::iter(fleets)
-        .map(|fleet| async move {
-            fleet_allowed(org_id, user_id, &fleet, "PUT")
-                .await
-                .then_some(fleet)
-        })
-        .buffer_unordered(FLEET_CHECK_CONCURRENCY)
-        .filter_map(|fleet| async move { fleet })
-        .collect()
-        .await;
+    let mut writable = HashSet::new();
+    match allowed_on(FLEETS, org_id, user_id, "PUT").await {
+        Ok(true) => return,
+        Err(err) => {
+            unavailable(SITE_PERMISSION_CHECK, err);
+        }
+        Ok(false) => {
+            fleets.sort_unstable();
+            fleets.dedup();
+            let answers: Vec<_> = futures::stream::iter(fleets)
+                .map(|fleet| async move {
+                    let answer = fleet_allowed(org_id, user_id, &fleet, "PUT").await;
+                    (fleet, answer)
+                })
+                .buffer_unordered(FLEET_CHECK_CONCURRENCY)
+                .collect()
+                .await;
+            let mut outage = None;
+            for (fleet, answer) in answers {
+                match answer {
+                    Ok(true) => {
+                        writable.insert(fleet);
+                    }
+                    Ok(false) => {}
+                    Err(err) => outage = Some(err),
+                }
+            }
+            if let Some(err) = outage {
+                unavailable(SITE_PERMISSION_CHECK, err);
+            }
+        }
+    }
     for item in items.iter_mut() {
         if !writable.contains(&item.fleet.id) {
             item.token = None;
@@ -2153,9 +2251,9 @@ async fn withhold_token_values(
 
 /// Draft save (PUT) and publish (POST) write the YAML back, so masking it would erase credentials.
 #[cfg(feature = "enterprise")]
-async fn can_edit_configs(org_id: &str, user_id: &str) -> bool {
-    allowed_on(FLEET_CONFIGS, org_id, user_id, "PUT").await
-        || allowed_on(FLEET_CONFIGS, org_id, user_id, "POST").await
+async fn can_edit_configs(org_id: &str, user_id: &str) -> Result<bool, AuthzUnavailable> {
+    Ok(allowed_on(FLEET_CONFIGS, org_id, user_id, "PUT").await?
+        || allowed_on(FLEET_CONFIGS, org_id, user_id, "POST").await?)
 }
 
 /// Exporter credentials are for configuration editors; unparsable YAML is withheld whole.
@@ -2171,13 +2269,13 @@ async fn in_fleet(
     user_id: &str,
     fleet: String,
     permitted: Option<HashSet<String>>,
-) -> HashSet<String> {
-    let readable = fleet_read(org_id, user_id, &fleet).await.is_none()
+) -> Result<HashSet<String>, AuthzUnavailable> {
+    let readable = fleet_allowed(org_id, user_id, &fleet, "GET").await?
         || permitted.is_none_or(|p| p.contains(&fleet));
     if readable {
-        HashSet::from([fleet])
+        Ok(HashSet::from([fleet]))
     } else {
-        HashSet::new()
+        Ok(HashSet::new())
     }
 }
 
@@ -2272,6 +2370,9 @@ fn folder_response(e: db::folders::FolderError) -> Response {
         FolderError::PermittedFoldersMissingUser | FolderError::PermittedFoldersValidator(_) => {
             MetaHttpResponse::forbidden("Forbidden")
         }
+        FolderError::AuthzUnavailable(e) => {
+            openobserve_core::authz::unavailable::list_error_response(&e)
+        }
         other => {
             log::error!("[fleet] folder: {other}");
             MetaHttpResponse::internal_error("internal error")
@@ -2294,6 +2395,9 @@ fn in_use_response(message: String, references: &config::meta::fleet::References
 fn to_response(e: anyhow::Error) -> Response {
     use config::meta::fleet::ValidationFailed;
     use o2_enterprise::enterprise::fleet::service::FleetError;
+    if let Some(outage) = openobserve_core::authz::unavailable::list_unavailable(&e) {
+        return unavailable_response(SITE_PERMISSION_CHECK, outage);
+    }
     match e.downcast_ref::<FleetError>() {
         Some(FleetError::ValidationFailed(issues)) => {
             let body = ValidationFailed {
@@ -2332,6 +2436,7 @@ mod tests {
         listed: Option<Option<Vec<String>>>,
         asked: Vec<(String, String)>,
         lifted: bool,
+        down: bool,
     }
 
     thread_local! {
@@ -2344,12 +2449,17 @@ mod tests {
         _user_id: &str,
         fleet: &str,
         verb: &str,
-    ) -> Option<bool> {
+    ) -> Option<Result<bool, AuthzUnavailable>> {
         FGA.with(|fga| {
             fga.borrow_mut().as_mut().map(|fga| {
                 let key = (format!("fleets:{fleet}"), verb.to_string());
                 fga.asked.push(key.clone());
-                fga.grants.contains(&key)
+                if fga.down {
+                    return Err(
+                        openobserve_core::authz::unavailable::UnavailableReason::Timeout.into(),
+                    );
+                }
+                Ok(fga.grants.contains(&key))
             })
         })
     }
@@ -2383,6 +2493,7 @@ mod tests {
             listed: listed.map(|l| l.map(|v| v.into_iter().map(str::to_string).collect())),
             asked: vec![],
             lifted: false,
+            down: false,
         };
         FGA.with(|cell| *cell.borrow_mut() = Some(fga));
     }
@@ -2396,6 +2507,14 @@ mod tests {
         FGA.with(|cell| {
             if let Some(fga) = cell.borrow_mut().as_mut() {
                 fga.lifted = true;
+            }
+        });
+    }
+
+    fn openfga_down() {
+        FGA.with(|cell| {
+            if let Some(fga) = cell.borrow_mut().as_mut() {
+                fga.down = true;
             }
         });
     }
@@ -2601,6 +2720,20 @@ mod tests {
             fleet_read(ORG, custom, "g").await.is_some(),
             "an item read outside the user's fleets is 403 whatever the list setting"
         );
+        openfga_down();
+        assert_eq!(
+            fleet_write(ORG, custom, "f", "PUT")
+                .await
+                .map(|r| r.status()),
+            Some(StatusCode::SERVICE_UNAVAILABLE),
+            "an outage is a 503, never a refusal"
+        );
+        assert!(
+            in_fleet(ORG, custom, "f".to_string(), Some(HashSet::new()))
+                .await
+                .is_err(),
+            "an outage never narrows a fleet-scoped list"
+        );
         openfga_off();
         forget(root, "default");
         forget(custom, ORG);
@@ -2616,7 +2749,7 @@ mod tests {
             (&[(FLEET_CONFIGS, "GET"), (FLEET_CONFIGS, "POST")][..], true),
         ] {
             openfga_on(grants, None);
-            assert_eq!(can_edit_configs(ORG, custom).await, whole, "{grants:?}");
+            assert_eq!(can_edit_configs(ORG, custom).await, Ok(whole), "{grants:?}");
         }
         openfga_off();
         forget(custom, ORG);
@@ -2627,10 +2760,22 @@ mod tests {
         let custom = "modules@fleet-fleets-handlers.test";
         seed_member(custom, config::meta::user::UserRole::User, ORG);
         openfga_on(&[(FLEET_CONFIGS, "GET"), (FLEET_MANAGEMENT, "PUT")], None);
-        assert!(allowed_on(FLEET_CONFIGS, ORG, custom, "GET").await);
-        assert!(!allowed_on(FLEET_CONFIGS, ORG, custom, "POST").await);
-        assert!(!allowed_on(FLEET_MANAGEMENT, ORG, custom, "GET").await);
-        assert!(allowed_on(FLEET_MANAGEMENT, ORG, custom, "PUT").await);
+        assert_eq!(
+            allowed_on(FLEET_CONFIGS, ORG, custom, "GET").await,
+            Ok(true)
+        );
+        assert_eq!(
+            allowed_on(FLEET_CONFIGS, ORG, custom, "POST").await,
+            Ok(false)
+        );
+        assert_eq!(
+            allowed_on(FLEET_MANAGEMENT, ORG, custom, "GET").await,
+            Ok(false)
+        );
+        assert_eq!(
+            allowed_on(FLEET_MANAGEMENT, ORG, custom, "PUT").await,
+            Ok(true)
+        );
         assert_eq!(
             asked(),
             vec![
@@ -2708,7 +2853,7 @@ mod tests {
                     icon: None,
                 })
                 .collect();
-            let result = fleet_page(ORG, user, page, folders, &states).await;
+            let result = fleet_page(ORG, user, page, folders, &states).await.unwrap();
             assert_eq!(result.total, total);
             assert_eq!(result.items.len(), 2);
             assert_eq!(result.items[0].id, "f1");
@@ -2796,30 +2941,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_outage_withholds_every_unchecked_token_value_and_still_lists() {
+        use config::meta::fleet::{CollectorFleet, EnrollmentToken};
+
+        let custom = "tokens-down@fleet-fleets-handlers.test";
+        seed_member(custom, config::meta::user::UserRole::User, ORG);
+        let token = |id: &str, fleet: &str| EnrollmentToken {
+            id: id.to_string(),
+            name: id.to_string(),
+            prefix: "o2ft_abcd".to_string(),
+            created_at: 1,
+            expires_at: None,
+            uses: 0,
+            max_uses: None,
+            fleet: CollectorFleet {
+                id: fleet.to_string(),
+                name: None,
+            },
+            revoked: false,
+            token: Some(format!("o2ft_{id}")),
+        };
+        let mut items = vec![token("t1", "f"), token("t2", "g")];
+        openfga_on(&[("fleets:f", "PUT"), ("fleets:g", "PUT")], None);
+        openfga_down();
+        withhold_token_values(ORG, custom, &mut items).await;
+        assert_eq!(items.len(), 2, "an outage keeps every row listed");
+        assert!(
+            items.iter().all(|t| t.token.is_none()),
+            "a fleet grant OpenFGA could not confirm never reveals its token"
+        );
+        openfga_off();
+        forget(custom, ORG);
+    }
+
+    #[tokio::test]
     async fn a_fleet_scoped_list_without_get_falls_back_to_the_list_filter_inside_it() {
         let custom = "scoped@fleet-fleets-handlers.test";
         seed_member(custom, config::meta::user::UserRole::User, ORG);
         let f = || "f".to_string();
         openfga_on(&[("fleets:f", "GET")], None);
         assert_eq!(
-            in_fleet(ORG, custom, f(), Some(HashSet::new())).await,
+            in_fleet(ORG, custom, f(), Some(HashSet::new()))
+                .await
+                .unwrap(),
             HashSet::from([f()]),
             "GET on F: its collectors"
         );
         openfga_on(&[], None);
         assert_eq!(
-            in_fleet(ORG, custom, f(), None).await,
+            in_fleet(ORG, custom, f(), None).await.unwrap(),
             HashSet::from([f()]),
             "LIST only, list flag off: F's collectors and nothing outside F"
         );
         assert!(
             in_fleet(ORG, custom, f(), Some(HashSet::from(["g".to_string()])))
                 .await
+                .unwrap()
                 .is_empty(),
             "LIST only, list flag on, F not permitted: none"
         );
         assert_eq!(
-            in_fleet(ORG, custom, f(), Some(HashSet::from([f()]))).await,
+            in_fleet(ORG, custom, f(), Some(HashSet::from([f()])))
+                .await
+                .unwrap(),
             HashSet::from([f()])
         );
         openfga_off();

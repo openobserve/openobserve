@@ -1013,6 +1013,8 @@ fn hash_labels(labels: &Labels, include: impl Fn(&str) -> bool) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use std::iter::zip;
+
     use float_cmp::approx_eq;
 
     use super::*;
@@ -1391,7 +1393,6 @@ mod tests {
         ];
         let output = labels.keep(&labels_to_include);
 
-        use std::iter::zip;
         for (expect, got) in zip(expected, output.clone()) {
             assert_eq!(expect.name, got.name, "{:?}", output);
         }
@@ -1408,7 +1409,6 @@ mod tests {
         ];
         let output = labels.delete(&labels_to_exclude);
 
-        use std::iter::zip;
         for (expect, got) in zip(expected, output.clone()) {
             assert_eq!(expect.name, got.name, "{:?}", output);
         }
@@ -1423,7 +1423,6 @@ mod tests {
         let output_deleted = labels.delete(&labels_to_exclude);
         let output_kept = labels.delete(&labels_to_exclude);
 
-        use std::iter::zip;
         for (expect, got) in zip(expected.clone(), output_deleted.clone()) {
             assert_eq!(expect.name, got.name, "{:?}", output_deleted);
         }

@@ -23,7 +23,12 @@ import {
 } from "@/utils/dashboard/cartesianOptions";
 import { TOOLTIP_SORT_VALUES } from "@/utils/dashboard/tooltipSort";
 import { TOOLTIP_TIME_FORMAT_VALUES } from "@/utils/dashboard/dateTimeUtils";
-import { isOneQueryChart, type OneQueryType } from "@/utils/dashboard/chartTypeGroups";
+import {
+  isOneQueryChart,
+  isRowTimeline,
+  type OneQueryType,
+} from "@/utils/dashboard/chartTypeGroups";
+import { SERIES_OVERRIDE_CHART_TYPES } from "@/composables/dashboard/useConfigPanel";
 import { isAdditiveSizeField, SUNBURST_MAX_LEVELS } from "@/utils/dashboard/convertSunburstData";
 import { STAT_TEXT_MODES } from "@/utils/dashboard/metricOptions";
 import {
@@ -33,6 +38,8 @@ import {
 } from "@/utils/dashboard/panelTypeOptions";
 import { TABLE_DENSITIES, TABLE_FOOTER_CALCS } from "@/utils/dashboard/tableOptions";
 import { SPECIAL_VALUE_MATCHES } from "@/utils/dashboard/tableConfigUtils";
+import { MAX_DECIMALS } from "@/utils/dashboard/convertDataIntoUnitValue";
+import { SERIES_OVERRIDE_MATCH_BY } from "@/utils/dashboard/seriesOverrides";
 import {
   BAR_GAUGE_MODES,
   BAR_GAUGE_ORIENTATIONS,
@@ -816,6 +823,12 @@ const validateChartFieldsConfiguration = (
 };
 
 /**
+ * Editors whose custom SQL mode maps fields by hand. A saved panel's renderer passes no page,
+ * so a dashboard that draws today keeps drawing.
+ */
+const CUSTOM_QUERY_FIELD_CHECK_PAGES = ["dashboard", "build"];
+
+/**
  * Validates the fields configuration for SQL panels
  * @param {object} panelData - The panel data object
  * @param {number} queryIndex - The current query index
@@ -823,6 +836,7 @@ const validateChartFieldsConfiguration = (
  * @param {string} currentYLabel - Label for Y-Axis (for error messages)
  * @param {array} errors - Array to collect errors
  * @param {boolean} isFieldsValidationRequired - Whether field validation is required
+ * @param {string} pageKey - Which editor is validating; custom-query axis checks run only for "dashboard" and "build"
  */
 export const validateSQLPanelFields = (
   t: TranslateFn,
@@ -858,7 +872,114 @@ export const validateSQLPanelFields = (
       currentYLabel,
       pageKey ?? "dashboard",
     );
+  } else if (CUSTOM_QUERY_FIELD_CHECK_PAGES.includes(pageKey ?? "")) {
+    validateCustomQueryRequiredFields(t, panelData, query.fields ?? {}, errors, {
+      x: currentXLabel,
+      y: currentYLabel,
+    });
   }
+};
+
+type FieldSlot =
+  | "x"
+  | "y"
+  | "z"
+  | "latitude"
+  | "longitude"
+  | "source"
+  | "target"
+  | "value"
+  | "name"
+  | "value_for_maps";
+
+// Only what a chart cannot draw without: custom SQL is free of the builder's count limits.
+const CUSTOM_QUERY_REQUIRED_SLOTS: Record<string, FieldSlot[]> = {
+  ...Object.fromEntries(
+    [
+      "area",
+      "area-stacked",
+      "bar",
+      "h-bar",
+      "stacked",
+      "h-stacked",
+      "line",
+      "scatter",
+      "pie",
+      "donut",
+      "state-timeline",
+      "treemap",
+      "sunburst",
+      "funnel",
+    ].map((type) => [type, ["x", "y"]]),
+  ),
+  ...Object.fromEntries(
+    ["metric", "gauge", "bar-gauge", "distribution", "boxplot"].map((type) => [type, ["y"]]),
+  ),
+  heatmap: ["x", "y", "z"],
+  geomap: ["latitude", "longitude"],
+  sankey: ["source", "target", "value"],
+  "node-graph": ["source", "target", "value"],
+  maps: ["name", "value_for_maps"],
+};
+
+const missingSlotMessage = (
+  t: TranslateFn,
+  chartType: string,
+  slot: FieldSlot,
+  labels: { x: string; y: string },
+): I18nText => {
+  const isPie = chartType === "pie" || chartType === "donut";
+  if (isPie && slot === "x") return t("dashboard.utils.addLabelFieldForPieDonut");
+  if (isPie && slot === "y") return t("dashboard.utils.addValueFieldForPieDonut");
+  if (chartType === "metric" && slot === "y") return t("dashboard.utils.addValueFieldForMetric");
+  if ((chartType === "gauge" || chartType === "bar-gauge") && slot === "y") {
+    return t("dashboard.utils.addValueFieldForGauge");
+  }
+  switch (slot) {
+    case "x":
+    case "y":
+      return t("dashboard.utils.addAtLeastOneFieldFor", { label: labels[slot] });
+    case "z":
+      return t("dashboard.utils.addFieldForZAxis");
+    case "latitude":
+      return t("dashboard.utils.addFieldForLatitude");
+    case "longitude":
+      return t("dashboard.utils.addFieldForLongitude");
+    case "source":
+      return t("dashboard.utils.addFieldForSource");
+    case "target":
+      return t("dashboard.utils.addFieldForTarget");
+    case "name":
+      return t("dashboard.utils.addFieldForName");
+    default:
+      return t("dashboard.utils.addFieldForValue");
+  }
+};
+
+/** Names each field a custom SQL chart has nothing mapped to but needs in order to draw. */
+const validateCustomQueryRequiredFields = (
+  t: TranslateFn,
+  panelData: any,
+  fields: any,
+  errors: string[],
+  labels: { x: string; y: string },
+) => {
+  const chartType = panelData?.type;
+  const isEmpty = (slot: FieldSlot) =>
+    Array.isArray(fields?.[slot]) ? !fields[slot].length : fields?.[slot] == null;
+
+  if (chartType === "table") {
+    // A dynamic-columns table shows every response column, so it needs no mapping.
+    if (!panelData?.config?.table_dynamic_columns && isEmpty("x") && isEmpty("y")) {
+      errors.push(
+        t("dashboard.utils.addAtLeastOneFieldOnEither", { xLabel: labels.x, yLabel: labels.y }),
+      );
+    }
+    return;
+  }
+  (CUSTOM_QUERY_REQUIRED_SLOTS[chartType] ?? [])
+    .filter(isEmpty)
+    .forEach((slot) => errors.push(missingSlotMessage(t, chartType, slot, labels)));
 };
 
 /**
@@ -1497,6 +1618,48 @@ const validateSpecialMappings = (t: TranslateFn, panel: any, errors: string[]) =
   });
 };
 
+const isDecimalsInRange = (value: unknown): boolean => {
+  if (!isSetValue(value)) return true;
+  const numeric = asFiniteNumber(value);
+  return numeric !== null && numeric >= 0 && numeric <= MAX_DECIMALS;
+};
+
+// These editors show no Decimals field, so an error about it could not be fixed; rendering clamps it anyway.
+const NO_DECIMALS_FIELD_TYPES = ["state-timeline", "logs", "alert-list", "html", "markdown"];
+
+/** Decimals outside 0–100 make every toFixed() on the panel throw, for the panel and each series override. */
+const validateDecimals = (t: TranslateFn, panel: any, errors: string[]) => {
+  if (NO_DECIMALS_FIELD_TYPES.includes(panel.type)) return;
+  if (!isDecimalsInRange(panel.config.decimals)) {
+    errors.push(
+      t("dashboard.utils.configValueOutOfRange", {
+        setting: t("dashboard.decimals"),
+        min: "0",
+        max: String(MAX_DECIMALS),
+      }),
+    );
+  }
+  // Series overrides survive a chart type change, but only these editors show their Decimals.
+  const showsSeriesDecimals =
+    SERIES_OVERRIDE_CHART_TYPES.includes(panel.type) && !isRowTimeline(panel.type);
+  if (!showsSeriesDecimals) return;
+  const overrides = Array.isArray(panel.config.override_config) ? panel.config.override_config : [];
+  const seriesMatches: unknown[] = Object.values(SERIES_OVERRIDE_MATCH_BY);
+  for (const entry of overrides) {
+    if (!seriesMatches.includes(entry?.field?.matchBy)) continue;
+    const items = Array.isArray(entry.config) ? entry.config : [];
+    const decimals = items.find((item: any) => item?.type === "decimals")?.value;
+    if (!isDecimalsInRange(decimals)) {
+      errors.push(
+        t("dashboard.utils.seriesOverrideDecimalsOutOfRange", {
+          series: String(entry.field.value ?? ""),
+          max: String(MAX_DECIMALS),
+        }),
+      );
+    }
+  }
+};
+
 /** Chart-specific settings the renderer would silently ignore or misread. */
 const validatePanelTypeConfig = (t: TranslateFn, panelData: any, errors: string[]) => {
   const panel = panelData?.data;
@@ -1504,6 +1667,7 @@ const validatePanelTypeConfig = (t: TranslateFn, panelData: any, errors: string[
   validatePanelTypeChoices(t, panel, errors);
   validatePanelTypeRanges(t, panel, errors);
   validateSpecialMappings(t, panel, errors);
+  validateDecimals(t, panel, errors);
 };
 
 /**
@@ -1826,6 +1990,7 @@ export const validateImportedDashboardJson = (t: TranslateFn, dashboardJson: any
     // Unknown single choices still import, as a newer version may add one; list entries do not.
     const panelErrors: string[] = unknownChoiceErrors(t, unknownPanelTypeListEntries(panel), []);
     validatePanelTypeRanges(t, panel, panelErrors);
+    validateDecimals(t, panel, panelErrors);
     for (const error of panelErrors) {
       errors.push(t("dashboard.utils.panelErrorPrefix", { id: panel?.id || "unknown", error }));
     }

@@ -416,7 +416,6 @@ export interface CompositeAlertDraft {
   context_attributes?: Record<string, string> | Array<Record<string, unknown>>;
   trigger_condition: { silence: number };
   creates_incident?: boolean;
-  workflows?: string[];
   priority?: number | null;
   tags?: string[];
   composite_condition: CompositeAlertCondition;
@@ -509,4 +508,18 @@ export interface CompositeTimelineResponse {
   to: number;
   children: CompositeTimelineLane[];
   result: CompositeTimelineLane;
+}
+
+/** `EnableAlertResponseBody` in src/api/management/src/models/alerts/responses.rs. */
+export interface EnableAlertResponseBody {
+  enabled: boolean;
+}
+
+/** Reply of `PATCH /api/v2/{org}/alerts/{id}/trigger`; the flags come only from an anomaly run. */
+export interface TriggerAlertResponseBody {
+  message?: string;
+  claim_lost?: boolean;
+  ineligible?: boolean;
+  /** The alert ran but a delivery failed; the reason to show. */
+  warning?: string;
 }

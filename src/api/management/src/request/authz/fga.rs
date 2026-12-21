@@ -17,11 +17,14 @@
 use axum::Json;
 #[cfg(feature = "enterprise")]
 use axum::response::IntoResponse;
-use axum::{extract::Path, response::Response};
+use axum::{
+    extract::{Path, Query},
+    response::Response,
+};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
-use {o2_dex::meta::auth::RoleRequest, openobserve_core::auth::check_permissions};
+use {o2_dex::meta::auth::RoleRequest, openobserve_core::auth::try_check_permissions};
 
 use crate::{
     common::meta::{
@@ -42,6 +45,11 @@ struct ResourceView {
     visible: bool,
     has_entities: bool,
     top_level: bool,
+}
+
+#[derive(Default, serde::Deserialize)]
+pub struct ListRolesQuery {
+    pub target_org: Option<String>,
 }
 
 #[cfg(feature = "enterprise")]
@@ -213,7 +221,7 @@ pub async fn delete_role_bulk(
     let user_id = user_email.user_id;
 
     for name in &req.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             &format!("{org_id}/{name}"),
             &org_id,
             &user_id,
@@ -224,9 +232,11 @@ pub async fn delete_role_bulk(
             false,
             true,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
 
@@ -317,6 +327,7 @@ pub async fn delete_role(Path(_path): Path<(String, String)>) -> Response {
     ),
     params(
         ("org_id" = String, Path, description = "Organization name"),
+        ("target_org" = Option<String>, Query, description = "Target organization identifier when called from _meta"),
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = inline(Vec<String>)),
@@ -329,8 +340,13 @@ pub async fn delete_role(Path(_path): Path<(String, String)>) -> Response {
 )]
 pub async fn get_roles(
     Path(org_id): Path<String>,
+    Query(query): Query<ListRolesQuery>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
+    if let Some(target) = query.target_org.as_deref() {
+        return list_target_org_roles(&org_id, target, &user_email.user_id).await;
+    }
+
     let mut permitted;
     // Get List of allowed objects
 
@@ -346,7 +362,7 @@ pub async fn get_roles(
             permitted = list;
         }
         Err(e) => {
-            return MetaHttpResponse::forbidden(e.to_string());
+            return openobserve_core::authz::unavailable::list_error_response(&e);
         }
     }
     // Get List of allowed objects ends
@@ -385,6 +401,7 @@ pub async fn get_roles(
     ),
     params(
         ("org_id" = String, Path, description = "Organization name"),
+        ("target_org" = Option<String>, Query, description = "Target organization identifier when called from _meta"),
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = inline(Vec<String>)),
@@ -395,7 +412,10 @@ pub async fn get_roles(
         ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     )
 )]
-pub async fn get_roles(Path(_org_id): Path<String>) -> Response {
+pub async fn get_roles(
+    Path(_org_id): Path<String>,
+    Query(_query): Query<ListRolesQuery>,
+) -> Response {
     MetaHttpResponse::forbidden("Not Supported")
 }
 
@@ -1115,7 +1135,7 @@ pub async fn get_groups(
             permitted = list;
         }
         Err(e) => {
-            return common::meta::http::HttpResponse::forbidden(e.to_string());
+            return openobserve_core::authz::unavailable::list_error_response(&e);
         }
     }
     // Get List of allowed objects ends
@@ -1391,7 +1411,7 @@ pub async fn delete_group_bulk(
     let user_id = user_email.user_id;
 
     for name in &req.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             &format!("{org_id}/{name}"),
             &org_id,
             &user_id,
@@ -1402,9 +1422,11 @@ pub async fn delete_group_bulk(
             false,
             true,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
 
@@ -1495,6 +1517,40 @@ fn hide_slack_unless_enabled<'a, 'b>(
         .into_iter()
         .filter(|r| Some(r.key) != slack_key)
         .collect()
+}
+
+#[cfg(feature = "enterprise")]
+async fn list_target_org_roles(org_id: &str, target: &str, user_id: &str) -> Response {
+    if org_id != config::META_ORG_ID {
+        return MetaHttpResponse::forbidden(
+            "Cross-organization roles can only be listed from _meta",
+        );
+    }
+    if !o2_openfga::config::get_config().enabled {
+        return MetaHttpResponse::forbidden("RBAC is disabled");
+    }
+    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+        crate::request::organization::org::may_read_all_organizations(user_id).await,
+        "Cross-organization roles need Organizations Update in _meta",
+    ) {
+        return res;
+    }
+    if target.trim().is_empty() || target.eq_ignore_ascii_case("global_rules") || target == ".*" {
+        return MetaHttpResponse::bad_request("A target organization is required");
+    }
+    match infra::table::organizations::get_status_uncached(target).await {
+        Ok(Some(status)) if status != infra::coordinator::org_status::STATUS_DELETED => {}
+        Ok(_) => return MetaHttpResponse::not_found("Organization not found"),
+        Err(e) => {
+            log::error!("Failed to check target organization: {e}");
+            return MetaHttpResponse::internal_error("Failed to check organization");
+        }
+    }
+    // The route authorizes role reads in _meta regardless of target membership.
+    lookup_response(
+        o2_openfga::authorizer::roles::get_all_roles(target, None).await,
+        "Failed to list roles",
+    )
 }
 
 /// The lookup's result, or a fixed 500 that keeps the OpenFGA error in the server log.
@@ -1670,7 +1726,12 @@ mod tests {
         #[cfg(feature = "enterprise")]
         {
             init_ofga_test();
-            let resp = get_roles(Path("test_org".to_string()), mock_user_email()).await;
+            let resp = get_roles(
+                Path("test_org".to_string()),
+                Query::default(),
+                mock_user_email(),
+            )
+            .await;
             assert_eq!(
                 extract_status_code(&resp),
                 StatusCode::INTERNAL_SERVER_ERROR
@@ -1680,7 +1741,7 @@ mod tests {
 
         #[cfg(not(feature = "enterprise"))]
         {
-            let resp = get_roles(Path("test_org".to_string())).await;
+            let resp = get_roles(Path("test_org".to_string()), Query::default()).await;
             assert_eq!(extract_status_code(&resp), StatusCode::FORBIDDEN);
         }
     }
@@ -2385,10 +2446,10 @@ mod tests {
         };
         let all: Vec<&Resource> = OFGA_MODELS.values().collect();
         let off = hide_slack_unless_enabled(all.clone(), false);
-        assert!(!keys(&off).contains(&"slack_integration".to_string()));
+        assert!(!keys(&off).iter().any(|k| k == "slack_integration"));
         assert_eq!(off.len(), all.len() - 1);
         let on = hide_slack_unless_enabled(all.clone(), true);
-        assert!(keys(&on).contains(&"slack_integration".to_string()));
+        assert!(keys(&on).iter().any(|k| k == "slack_integration"));
         assert_eq!(on.len(), all.len());
     }
 

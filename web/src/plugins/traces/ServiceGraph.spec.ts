@@ -512,6 +512,129 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
     });
   });
 
+  describe("Filters that match nothing", () => {
+    const topology = {
+      nodes: [
+        { id: "api", label: "api", requests: 100, errors: 0, error_rate: 0 },
+        { id: "web", label: "web", requests: 100, errors: 0, error_rate: 0 },
+        {
+          id: "db",
+          label: "db",
+          requests: 100,
+          errors: 0,
+          error_rate: 0,
+          service_type: "database",
+        },
+      ],
+      edges: [
+        { from: "web", to: "api", total_requests: 100, failed_requests: 0 },
+        { from: "api", to: "db", total_requests: 100, failed_requests: 0 },
+      ],
+    };
+    const emptyState = '[data-test="service-graph-filter-empty"]';
+    const chart = '[data-test="service-graph-chart"]';
+    const countText = () => wrapper.find('[data-test="service-graph-density-btn"]').text();
+    const search = async (text: string) => {
+      wrapper.vm.searchFilter = text;
+      wrapper.vm.applyFilters();
+      await flushPromises();
+    };
+
+    const mountGraph = async (data: object = topology) => {
+      vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({ data } as any);
+      wrapper = createWrapper();
+      await flushPromises();
+    };
+
+    it("shows the filtered empty state when a search matches nothing", async () => {
+      await mountGraph();
+      expect(wrapper.find(emptyState).exists()).toBe(false);
+
+      await search("no-such-service");
+
+      expect(wrapper.find(emptyState).text()).toContain("No services found");
+      expect(wrapper.find('[data-test="service-graph-legend"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="service-graph-no-data-state"]').exists()).toBe(false);
+    });
+
+    it("keeps the same chart mounted, so its hover handlers outlive the empty state", async () => {
+      await mountGraph();
+      const before = wrapper.find(chart).element;
+      await search("no-such-service");
+      await search("");
+
+      expect(wrapper.find(chart).element).toBe(before);
+    });
+
+    it("shows the filtered empty state when a health chip matches nothing", async () => {
+      await mountGraph();
+      await wrapper.find('[data-test="service-graph-health-critical"]').trigger("click");
+
+      expect(wrapper.find(emptyState).exists()).toBe(true);
+    });
+
+    it("clears the search, health chips and hidden types together", async () => {
+      await mountGraph();
+      wrapper.vm.toggleKindVisibility("database");
+      await wrapper.find('[data-test="service-graph-health-critical"]').trigger("click");
+      await search("no-such-service");
+
+      await wrapper.find('[data-test="o2-empty-state-action-clear-filters"]').trigger("click");
+      await flushPromises();
+
+      expect(
+        wrapper.find('[data-test="service-graph-search-input"] input').element as HTMLInputElement,
+      ).toHaveProperty("value", "");
+      expect(wrapper.vm.healthFilters).toEqual([]);
+      expect(wrapper.vm.hiddenKinds.size).toBe(0);
+      expect(wrapper.vm.filteredGraphData.nodes).toHaveLength(3);
+      expect(wrapper.find(emptyState).exists()).toBe(false);
+      expect(wrapper.find(chart).exists()).toBe(true);
+    });
+
+    it("keeps an open node panel when the filters match nothing", async () => {
+      await mountGraph();
+      wrapper.vm.selectedNode = wrapper.vm.graphData.nodes[0];
+      wrapper.vm.showSidePanel = true;
+      await search("no-such-service");
+
+      expect(wrapper.findComponent({ name: "ServiceGraphSidePanel" }).exists()).toBe(true);
+    });
+
+    it("counts shown entities out of the total only while a filter is active", async () => {
+      await mountGraph();
+      expect(countText()).toBe("3 entities");
+
+      await search("web");
+      expect(countText()).toBe("2 of 3 entities");
+
+      await search("no-such-service");
+      expect(countText()).toBe("0 of 3 entities");
+
+      await search("");
+      wrapper.vm.toggleKindVisibility("database");
+      await flushPromises();
+      expect(countText()).toBe("2 of 3 entities");
+    });
+
+    it("counts the members of a collapsed group, not the group", async () => {
+      await mountGraph();
+      wrapper.vm.setCollapseMode("collapsed");
+      await search("api");
+
+      expect(wrapper.vm.filteredGraphData.nodes.some((n: any) => n.is_group)).toBe(true);
+      expect(countText()).toBe("3 of 3 entities");
+    });
+
+    it("keeps the no-data state for an empty graph while a filter is active", async () => {
+      await mountGraph({ nodes: [], edges: [] });
+      await search("no-such-service");
+
+      expect(wrapper.find('[data-test="service-graph-no-data-state"]').exists()).toBe(true);
+      expect(wrapper.find(emptyState).exists()).toBe(false);
+    });
+  });
+
   describe("Cache Invalidation on Stream Filter Change", () => {
     // onStreamFilterChange now only emits "request:stream-change" to the parent.
     // The parent is responsible for updating the global stream, which then flows
@@ -1317,6 +1440,93 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
     });
   });
 
+  describe("Container resize", () => {
+    let resize: ResizeObserverCallback = () => {};
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+
+    // Restored by hand: unstubAllGlobals would also drop the setup file's global stubs.
+    const original = globalThis.ResizeObserver;
+
+    beforeEach(() => {
+      observe.mockClear();
+      disconnect.mockClear();
+      globalThis.ResizeObserver = class {
+        constructor(cb: ResizeObserverCallback) {
+          resize = cb;
+        }
+        observe = observe;
+        unobserve = vi.fn();
+        disconnect = disconnect;
+      };
+      // Two roots over two levels, so the tree's left inset is computed from the canvas width.
+      vi.mocked(searchService.search).mockResolvedValue({
+        data: {
+          hits: [
+            { client: null, server: "service-a", total_requests: 1000, errors: 0 },
+            { client: null, server: "service-c", total_requests: 1000, errors: 0 },
+            { client: "service-a", server: "service-b", total_requests: 1000, errors: 0 },
+            { client: "service-c", server: "service-b", total_requests: 1000, errors: 0 },
+          ],
+        },
+      } as any);
+      const edge = mockApiResponse.data.edges[0];
+      vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({
+        data: {
+          ...mockApiResponse.data,
+          nodes: [
+            ...mockApiResponse.data.nodes,
+            { ...mockApiResponse.data.nodes[0], id: "service-c", label: "service-c" },
+          ],
+          edges: [edge, { ...edge, from: "service-c" }],
+        },
+      });
+    });
+
+    afterEach(() => {
+      globalThis.ResizeObserver = original;
+    });
+
+    const resizeTo = async (width: number) => {
+      const el: HTMLElement = wrapper.vm.graphContainerRef;
+      Object.defineProperty(el, "clientWidth", { configurable: true, value: width });
+      resize([], {} as ResizeObserver);
+      await flushPromises();
+    };
+    const treeSeries = () => wrapper.vm.chartData.options.series[0];
+
+    it("rebuilds the tree layout for the new container width", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      expect(observe).toHaveBeenCalledWith(wrapper.vm.graphContainerRef);
+
+      await resizeTo(800);
+      const narrowLeft = treeSeries().left;
+      expect(typeof narrowLeft).toBe("number");
+
+      await resizeTo(1600);
+      expect(treeSeries().left).not.toBe(narrowLeft);
+    });
+
+    it("ignores sub-pixel resizes, so dragging does not rebuild on every fraction", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      await resizeTo(800);
+      const before = wrapper.vm.chartData;
+
+      await resizeTo(800.3);
+      expect(wrapper.vm.chartData).toBe(before);
+    });
+
+    it("stops observing on unmount", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      wrapper.unmount();
+      expect(disconnect).toHaveBeenCalled();
+      wrapper = undefined as unknown as VueWrapper<any>;
+    });
+  });
+
   describe("Node and Edge Click Handling", () => {
     it("should open side panel when node is clicked", async () => {
       wrapper = createWrapper();
@@ -1854,6 +2064,21 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(chartData.options.series[0].layout).toBe("none");
     });
 
+    it("aligns the toolbar to the page edge on a full-bleed page, and pads it inside a tab otherwise", async () => {
+      wrapper = createWrapper({}, { pageEdge: true });
+      await flushPromises();
+      expect(wrapper.find('[data-test="service-graph-toolbar"]').classes()).toContain(
+        "px-page-edge",
+      );
+      wrapper.unmount();
+
+      wrapper = createWrapper();
+      await flushPromises();
+      const toolbar = wrapper.find('[data-test="service-graph-toolbar"]').classes();
+      expect(toolbar).not.toContain("px-page-edge");
+      expect(toolbar).toContain("p-1.5");
+    });
+
     it("should set tree bounds for horizontal layout", async () => {
       // beforeEach sets layoutType = "horizontal" on mockSearchObj.meta
       wrapper = createWrapper();
@@ -1861,9 +2086,9 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
 
       const series = wrapper.vm.chartData.options.series[0];
       expect(series.left).toBe("3%");
-      expect(series.right).toBe("20%");
+      expect(series.right).toEqual(expect.any(Number));
       expect(series.top).toBe("2%");
-      expect(series.bottom).toBe("2%");
+      expect(series.bottom).toBe(48);
     });
 
     it("should set tree bounds for vertical layout", async () => {
@@ -2170,6 +2395,11 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         agent: 0,
         tool: 0,
         model: 0,
+        host: 0,
+        managed_db: 0,
+        pod: 0,
+        workload: 0,
+        k8s_node: 0,
         total: 3,
       });
     });
@@ -3134,6 +3364,314 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(wrapper.vm.healthStats.find((s: any) => s.key === "healthy").value).toBe(2);
     });
 
+    describe("infrastructure entities", () => {
+      const infraResponse = {
+        ...topologyResponse,
+        incidents: {
+          incidents: [
+            {
+              id: "disk",
+              status: "open",
+              severity: "P1",
+              anchors: ["host:db-1"],
+              first_alert_at: 1,
+              last_alert_at: 2,
+            },
+          ],
+          more: 0,
+          links: [],
+          not_on_graph: [],
+          infra: {
+            nodes: [
+              {
+                id: "host:db-1",
+                kind: "host",
+                label: "db-1",
+                state: "failing",
+                suspect: false,
+                reasons: [],
+              },
+            ],
+            edges: [{ from: "payments", to: "host:db-1", kind: "runs_on" }],
+            named: {},
+          },
+        },
+      };
+      const mountMap = async (props = {}) => {
+        mockSearchObj.meta.serviceGraphVisualizationType = "graph";
+        respondWith(infraResponse);
+        wrapper = createWrapper(
+          {},
+          { incidents: true, vizType: "graph", layoutType: "layered", ...props },
+        );
+        await flushPromises();
+      };
+
+      it("sends the subject incident, and none when no subject is given", async () => {
+        await mountMap({ subject: "disk", around: [] });
+        expect(sent()).toMatchObject({ incidents: true, subject: "disk" });
+        wrapper.unmount();
+
+        await mountMap();
+        expect(sent().subject).toBeUndefined();
+        wrapper.unmount();
+
+        wrapper = createWrapper({}, { subject: "disk" });
+        await flushPromises();
+        expect(sent().subject).toBeUndefined();
+      });
+
+      it("reloads when the subject incident changes, and swaps the entity in the graph data and the overlay", async () => {
+        const forSubject = (host: string, severity: string) => ({
+          ...infraResponse,
+          incidents: {
+            ...infraResponse.incidents,
+            incidents: [{ ...infraResponse.incidents.incidents[0], anchors: [host], severity }],
+            infra: {
+              ...infraResponse.incidents.infra,
+              nodes: [{ ...infraResponse.incidents.infra.nodes[0], id: host, label: host }],
+              edges: [{ from: "payments", to: host, kind: "runs_on" }],
+            },
+          },
+        });
+        vi.mocked(serviceGraphService.getCurrentTopology).mockImplementation(
+          async (_org, options) =>
+            ({
+              data:
+                options?.subject === "cpu"
+                  ? forSubject("host:cpu-1", "P2")
+                  : forSubject("host:db-1", "P1"),
+            }) as any,
+        );
+        mockSearchObj.meta.serviceGraphVisualizationType = "graph";
+        wrapper = createWrapper(
+          {},
+          { incidents: true, vizType: "graph", layoutType: "layered", subject: "disk" },
+        );
+        await flushPromises();
+        const ids = () => wrapper.vm.graphData.nodes.map((n: any) => n.id);
+        expect(ids()).toContain("host:db-1");
+
+        await wrapper.setProps({ subject: "cpu" });
+        await flushPromises();
+
+        expect(sent().subject).toBe("cpu");
+        expect(ids()).toContain("host:cpu-1");
+        expect(ids()).not.toContain("host:db-1");
+        expect(wrapper.vm.incidentOverlay.incidents[0]).toMatchObject({
+          anchors: ["host:cpu-1"],
+          severity: "P2",
+        });
+      });
+
+      it("draws the entity beside the graph's nodes and counts it as its own kind, not a health tier", async () => {
+        await mountMap();
+
+        expect(wrapper.vm.graphData.nodes.map((n: any) => n.id)).toContain("host:db-1");
+        expect(wrapper.vm.kindCounts).toMatchObject({ host: 1, managed_db: 0, service: 4 });
+        expect(wrapper.vm.healthStats.reduce((sum: number, s: any) => sum + s.value, 0)).toBe(3);
+        const host = wrapper.vm.chartData.options.series[0].data.find(
+          (n: any) => n.id === "host:db-1",
+        );
+        expect(host.is_entity).toBe(true);
+      });
+
+      it("lists the entity kinds in the Show types control only where incidents are read", async () => {
+        await mountMap();
+        expect(wrapper.vm.kindRows.map((r: any) => r.key)).toEqual(
+          expect.arrayContaining(["host", "managed_db", "pod", "workload", "k8s_node"]),
+        );
+        wrapper.unmount();
+
+        wrapper = createWrapper();
+        await flushPromises();
+        const keys = wrapper.vm.kindRows.map((r: any) => r.key);
+        for (const kind of ["host", "managed_db", "pod", "workload", "k8s_node"]) {
+          expect(keys).not.toContain(kind);
+        }
+      });
+
+      it("labels and counts the Kubernetes kinds, each one a toggle", async () => {
+        await mountMap();
+        wrapper.vm.graphData = {
+          nodes: [
+            { id: "a", label: "a", requests: 1, errors: 0 },
+            { id: "p1", label: "p1", service_type: "pod", entity: {} },
+            { id: "p2", label: "p2", service_type: "pod", entity: {} },
+            { id: "w", label: "w", service_type: "workload", entity: {} },
+            { id: "n", label: "n", service_type: "k8s_node", entity: {} },
+          ],
+          edges: [],
+        };
+        await flushPromises();
+
+        const row = (key: string) => wrapper.vm.kindRows.find((r: any) => r.key === key);
+
+        expect(row("pod")).toMatchObject({ label: "Pods", count: 2, toggleable: true });
+        expect(row("workload")).toMatchObject({ label: "Workloads", count: 1, toggleable: true });
+        expect(row("k8s_node")).toMatchObject({
+          label: "Kubernetes nodes",
+          count: 1,
+          toggleable: true,
+        });
+      });
+
+      it("opens nothing when an entity is clicked, and a service still opens its panel", async () => {
+        await mountMap();
+        const data = wrapper.vm.chartData.options.series[0].data;
+
+        wrapper.vm.handleNodeClick({
+          dataType: "node",
+          data: data.find((n: any) => n.id === "host:db-1"),
+        });
+        expect(wrapper.vm.showSidePanel).toBe(false);
+        expect(wrapper.vm.selectedNode).toBeNull();
+
+        wrapper.vm.handleNodeClick({
+          dataType: "node",
+          data: data.find((n: any) => n.id === "payments"),
+        });
+        expect(wrapper.vm.showSidePanel).toBe(true);
+      });
+
+      // jsdom has no layout: the 1200 fallback width, less the 36% panel of an incident view.
+      const lastColumn = () =>
+        Math.max(...wrapper.vm.chartData.options.series[0].data.map((n: any) => n.x));
+
+      it("centres on an entity without opening a panel or giving up chart width", async () => {
+        await mountMap({ focusNode: "host:db-1" });
+
+        expect(wrapper.vm.showSidePanel).toBe(false);
+        expect(wrapper.vm.selectedNode).toBeNull();
+        expect(lastColumn()).toBeGreaterThan(1200 * (1 - 0.36));
+      });
+
+      it("hands the side panel call edges only, never an entity edge", async () => {
+        await mountMap();
+        expect(wrapper.vm.graphData.edges.some((e: any) => e.edge_kind)).toBe(true);
+
+        wrapper.vm.handleNodeClick({
+          dataType: "node",
+          data: wrapper.vm.graphData.nodes.find((n: any) => n.id === "payments"),
+        });
+        await flushPromises();
+
+        const { edges, nodes } = wrapper
+          .findComponent({ name: "ServiceGraphSidePanel" })
+          .props("graphData");
+        expect(edges.length).toBeGreaterThan(0);
+        expect(edges.some((e: any) => e.edge_kind)).toBe(false);
+        expect(nodes).toBe(wrapper.vm.graphData.nodes);
+      });
+
+      it("closes the panel an earlier focus opened when the focus moves to an entity", async () => {
+        await mountMap({ focusNode: "payments" });
+        expect(wrapper.vm.showSidePanel).toBe(true);
+        mockRouterReplace.mockClear();
+
+        await wrapper.setProps({ focusNode: "host:db-1" });
+        await flushPromises();
+
+        expect(wrapper.vm.showSidePanel).toBe(false);
+        const full = 1200;
+        const last = Math.max(...wrapper.vm.chartData.options.series[0].data.map((n: any) => n.x));
+        expect(last).toBeGreaterThan(full * (1 - 0.36));
+      });
+
+      it("opens no panel for a link that names an entity", async () => {
+        mockRoute.query = { panel: "operations", panelSvc: "db-1", panelKind: "host" };
+        await mountMap();
+
+        expect(wrapper.vm.showSidePanel).toBe(false);
+        expect(wrapper.vm.selectedNode).toBeNull();
+      });
+
+      it("keeps a level-6 anchor, a served dependency and the walk drawn through collapse and fold", async () => {
+        const dbs = Array.from({ length: 45 }, (_, i) => `db${i}`);
+        const placed = {
+          id: "q",
+          status: "open",
+          severity: "P1",
+          anchors: ["db3"],
+          first_alert_at: 1,
+          last_alert_at: 2,
+        };
+        respondWith({
+          nodes: [
+            { id: "web", label: "web", requests: 10, errors: 0 },
+            ...dbs.map((id) => ({
+              id,
+              label: id,
+              requests: 1,
+              errors: 0,
+              service_type: "database",
+            })),
+          ],
+          edges: dbs.map((to) => ({ from: "web", to, total_requests: 1 })),
+          incidents: {
+            incidents: [placed],
+            more: 0,
+            links: [],
+            not_on_graph: [],
+            walk: ["db5"],
+            infra: {
+              nodes: [
+                {
+                  id: "aws-rds:us-east-1/o",
+                  kind: "managed_db",
+                  label: "o",
+                  suspect: false,
+                  reasons: [],
+                },
+              ],
+              edges: [{ from: "db7", to: "aws-rds:us-east-1/o", kind: "served_by" }],
+              named: {},
+            },
+          },
+        });
+        mockSearchObj.meta.serviceGraphVisualizationType = "graph";
+        wrapper = createWrapper({}, { incidents: true, vizType: "graph", layoutType: "layered" });
+        await flushPromises();
+
+        const drawn = wrapper.vm.filteredGraphData.nodes.map((n: any) => n.id);
+        expect(drawn).toEqual(expect.arrayContaining(["db3", "db5", "db7", "aws-rds:us-east-1/o"]));
+        expect(drawn).not.toContain("db10");
+        expect(drawn).toContain("__group_database__web");
+        const edges = wrapper.vm.filteredGraphData.edges.map((e: any) => `${e.from}>${e.to}`);
+        expect(edges).toContain("db7>aws-rds:us-east-1/o");
+        expect(edges).toContain("web>db3");
+      });
+
+      it("focuses the service, not a host that shares its name", async () => {
+        const clash = JSON.parse(JSON.stringify(infraResponse));
+        clash.incidents.infra.nodes.push({
+          id: "a-host:payments",
+          kind: "host",
+          label: "payments",
+          suspect: false,
+          reasons: [],
+        });
+        respondWith(clash);
+        mockSearchObj.meta.serviceGraphVisualizationType = "graph";
+        wrapper = createWrapper(
+          {},
+          { incidents: true, vizType: "graph", layoutType: "layered", focusNode: "payments" },
+        );
+        await flushPromises();
+
+        expect(wrapper.vm.selectedNode.id).toBe("payments");
+        expect(wrapper.vm.showSidePanel).toBe(true);
+        expect(lastColumn()).toBeLessThan(1200 * (1 - 0.36));
+      });
+
+      it("still opens a service's panel for a focus, and lays the graph out beside it", async () => {
+        await mountMap({ focusNode: "payments" });
+
+        expect(wrapper.vm.showSidePanel).toBe(true);
+        expect(lastColumn()).toBeLessThan(1200 * (1 - 0.36));
+      });
+    });
+
     describe("incident overlay", () => {
       const incident = (id: string, service: string, severity = "P2") => ({
         id,
@@ -3639,6 +4177,50 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         expect(drawn).toHaveLength(1);
         expect(links.filter((l: any) => l.is_incident_link)).toEqual(drawn);
         expect(links.filter((l: any) => l.lineStyle.type === "dashed")).toHaveLength(2);
+      });
+
+      it("keeps each infra edge's drawn bend when a node hover restyles the edges", async () => {
+        const workload = (id: string) => ({
+          id,
+          kind: "workload",
+          label: id,
+          suspect: false,
+          reasons: [],
+        });
+        const incidents = {
+          incidents: [],
+          more: 0,
+          links: [],
+          not_on_graph: [],
+          infra: {
+            nodes: [workload("k8s:workload:a"), workload("k8s:workload:b")],
+            edges: [
+              { from: "payments", to: "k8s:workload:a", kind: "runs_on" },
+              { from: "k8s:workload:a", to: "k8s:workload:b", kind: "flow" },
+            ],
+            named: {},
+          },
+        };
+        const { chart, fire } = await mountWithChart(
+          { incidents: true },
+          { ...topologyResponse, incidents },
+        );
+        const bendOf = (links: any[], from: string, to: string) =>
+          links.find((l) => l.source === from && l.target === to)?.lineStyle.curveness;
+        const drawn = wrapper.vm.chartData.options.series[0].links;
+        chart.setOption.mockClear();
+
+        fire("mouseover", { dataType: "node", data: { id: "payments" } });
+        await flushPromises();
+
+        const links = chart.setOption.mock.calls.at(-1)![0].series[0].links;
+        expect(bendOf(drawn, "k8s:workload:a", "k8s:workload:b")).toBeGreaterThan(0);
+        for (const [from, to] of [
+          ["payments", "k8s:workload:a"],
+          ["k8s:workload:a", "k8s:workload:b"],
+        ]) {
+          expect(bendOf(links, from, to)).toBe(bendOf(drawn, from, to));
+        }
       });
     });
 
