@@ -33,7 +33,7 @@ use config::meta::{
 use infra::table::alert_incident_links;
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::alerts::{
-    incident_links::view::{Listed, metric_stream_names, visible},
+    incident_links::view::{Listed, decode, metric_stream_names, visible},
     incident_map::{
         layer::AroundFacts,
         stages::{
@@ -755,13 +755,14 @@ async fn incident_response(
         Ok(stored) => stored,
         Err(e) => return read_failed(org_id, e.into()),
     };
-    let metrics = viewer_metric_streams(org_id, viewer.user_id, metric_stream_names(&stored)).await;
+    let links = decode(&stored);
+    let metrics = viewer_metric_streams(org_id, viewer.user_id, metric_stream_names(&links)).await;
     MetaHttpResponse::json(finish(
         &ctx,
         data,
         (
             placed,
-            visible(&stored, (readable, metrics.as_deref()), may_get),
+            visible(links, (readable, metrics.as_deref()), may_get),
         ),
     ))
 }

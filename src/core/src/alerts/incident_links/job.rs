@@ -440,20 +440,19 @@ async fn read_anchored(
     labels: &[IncidentLabels<'_>],
     graph_proves: bool,
 ) -> Anchored {
-    let placeholder = &config::get_config().common.dashboard_placeholder;
-    let streams: Vec<String> = crate::db::schema::list_streams_from_cache(org, StreamType::Traces)
-        .await
-        .into_iter()
-        .filter(|stream| stream != placeholder)
-        .collect();
+    let traces =
+        graph_proves && o2_enterprise::enterprise::license::check_features(&[Feature::Traces]);
+    let streams = match traces {
+        true => trace_streams(org).await,
+        false => Vec::new(),
+    };
     let budget = Budget::default();
     let scope = ReadScope {
         org,
         trace_streams: &streams,
         windows: Windows::trailing_hour(now),
         allowed: Allowed {
-            traces: graph_proves
-                && o2_enterprise::enterprise::license::check_features(&[Feature::Traces]),
+            traces,
             host_metrics: false,
             kubernetes: false,
             flows: false,
@@ -474,6 +473,15 @@ async fn read_anchored(
         read.await.map_err(|e| e.to_string())
     };
     read_anchors(&scope, labels, (true, &fields), firings).await
+}
+
+async fn trace_streams(org: &str) -> Vec<String> {
+    let placeholder = &config::get_config().common.dashboard_placeholder;
+    crate::db::schema::list_streams_from_cache(org, StreamType::Traces)
+        .await
+        .into_iter()
+        .filter(|stream| stream != placeholder)
+        .collect()
 }
 
 fn askable<'a>(pairs: &'a BTreeSet<Pair>, by_id: &HashMap<&str, &'a LinkIncident>) -> Askable<'a> {
@@ -915,7 +923,7 @@ mod tests {
             window: linker_window(NOW),
         };
         let first = read_fabric_first(&instant, &lookup).await;
-        read_fabric_rest((&instant, &range), &lookup, first).await
+        read_fabric_rest((&instant, &range), &lookup, (first, Reader::Linker)).await
     }
 
     fn instant_row(pairs: &[(String, String)]) -> InstantValue {

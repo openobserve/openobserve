@@ -21,7 +21,8 @@ use std::{collections::HashSet, future::Future};
 use config::meta::alerts::incident_links::DetailLink;
 use infra::table::alert_incident_links::{self, IncidentSummary};
 use o2_enterprise::enterprise::alerts::incident_links::view::{
-    Listed, map_incident, metric_stream_names, other_end, relation_rank, service_of, visible,
+    Listed, decode, map_incident, metric_stream_names, other_end, relation_rank, service_of,
+    visible,
 };
 
 use crate::traces::service_graph::api::viewer_metric_streams;
@@ -92,9 +93,10 @@ pub async fn detail_links(
     readable: Option<&[String]>,
 ) -> anyhow::Result<Vec<DetailLink>> {
     let stored = alert_incident_links::of_incident(org, incident_id).await?;
-    let metrics = viewer_metric_streams(org, user_id, metric_stream_names(&stored)).await;
+    let views = decode(&stored);
+    let metrics = viewer_metric_streams(org, user_id, metric_stream_names(&views)).await;
     // The detail route already requires incident GET.
-    let views = visible(&stored, (readable, metrics.as_deref()), true);
+    let views = visible(views, (readable, metrics.as_deref()), true);
     let others: Vec<String> = views
         .iter()
         .map(|view| other_end(view, incident_id).to_string())

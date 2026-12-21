@@ -80,7 +80,7 @@ where
 pub(super) async fn read_fabric_rest<I, R, IFut, RFut>(
     (instant, range): (&I, &R),
     lookup: &FabricLookup,
-    first: FirstRead,
+    (first, reader): (FirstRead, Reader),
 ) -> FabricRead
 where
     I: Fn(String, i64) -> IFut,
@@ -93,6 +93,17 @@ where
         return nothing_found(&lookup.seeds, part);
     }
     let asks = Asks::of(&part, &lookup.seeds);
+    // The linker leaves every target unresolved after an incomplete or cut read, so it reads no
+    // more.
+    if reader == Reader::Linker && (!part.complete || asks.cut) {
+        let reads = Reads {
+            first: part,
+            asks,
+            second: None,
+            faults: None,
+        };
+        return assemble(&lookup.seeds, reads);
+    }
     let names = asks.f2_names(&lookup.seeds);
     // An incomplete first part makes `assemble` drop every fault, so they are not read.
     let faults = async {
@@ -282,6 +293,7 @@ mod tests {
     use o2_enterprise::enterprise::alerts::incident_map::{
         fabric::{DeviceKeys, WiringRow},
         fabric_health::faults,
+        fabric_reads::NAMES_MAX,
         reads::Budget,
     };
 
@@ -389,7 +401,8 @@ mod tests {
         let look = lookup(&["leaf-1"], (END - HOUR, END));
         let first = read_fabric_first(&instant, &look).await;
         assert!(first.part.complete);
-        let (facts, notes) = read_fabric_rest((&instant, &no_range()), &look, first).await;
+        let (facts, notes) =
+            read_fabric_rest((&instant, &no_range()), &look, (first, Reader::Request)).await;
         assert!(notes.is_empty(), "{notes:?}");
         assert!(facts.complete);
         assert_eq!(facts.wiring.devices().len(), 2);
@@ -475,7 +488,8 @@ mod tests {
         let instant = instants(&asked, device_rows());
         let look = lookup(&["leaf-1"], (END - 2 * HOUR, END));
         let first = read_fabric_first(&instant, &look).await;
-        let (facts, notes) = read_fabric_rest((&instant, &range), &look, first).await;
+        let (facts, notes) =
+            read_fabric_rest((&instant, &range), &look, (first, Reader::Request)).await;
         assert_eq!(notes, ["infra:fabric_partial"]);
         assert!(!facts.complete);
         assert!(
@@ -499,7 +513,8 @@ mod tests {
         };
         let look = lookup(&["leaf-1"], (END - 6 * HOUR, END));
         let first = read_fabric_first(&failing, &look).await;
-        let (facts, notes) = read_fabric_rest((&failing, &range), &look, first).await;
+        let (facts, notes) =
+            read_fabric_rest((&failing, &range), &look, (first, Reader::Request)).await;
         assert_eq!(*asked_ranges.lock().unwrap(), 0);
         assert_eq!(notes, ["infra:fabric_partial"]);
         assert!(!facts.complete);
@@ -521,11 +536,60 @@ mod tests {
         let look = lookup(&["leaf-1"], (END - HOUR, END));
         let first = read_fabric_first(&big, &look).await;
         let before = asked.lock().unwrap().len();
-        let (facts, notes) = read_fabric_rest((&big, &range), &look, first).await;
+        let (facts, notes) =
+            read_fabric_rest((&big, &range), &look, (first, Reader::Request)).await;
         assert_eq!(asked.lock().unwrap().len(), before);
         assert_eq!(*ranged.lock().unwrap(), 0);
         assert_eq!(notes, ["infra:fabric_partial"]);
         assert!(!facts.complete);
+    }
+
+    /// A leaf whose ports name more attached servers than the name cap allows.
+    fn too_many_neighbours() -> Vec<(&'static str, Vec<InstantValue>)> {
+        let leaf = [
+            ("chassis_id", "aa:1"),
+            ("hostname", "leaf-1"),
+            ("source", "10.0.0.1"),
+        ];
+        let ports = (0..NAMES_MAX + 50)
+            .map(|n| {
+                let (port, far) = (format!("p{n}"), format!("server-{n}"));
+                let mut pairs = leaf.to_vec();
+                pairs.extend([
+                    ("name", port.as_str()),
+                    ("neighbor_system_name", far.as_str()),
+                ]);
+                instant(&pairs, 1.0)
+            })
+            .collect();
+        vec![("wiring", ports), ("identity", vec![instant(&leaf, 1.0)])]
+    }
+
+    #[tokio::test]
+    async fn a_linker_read_past_the_name_cap_reads_nothing_more_and_stays_unresolved() {
+        for (reader, reads_more) in [(Reader::Linker, false), (Reader::Request, true)] {
+            let asked = Asked::default();
+            let instant = instants(&asked, too_many_neighbours());
+            let ranged = Arc::new(Mutex::new(0usize));
+            let counter = ranged.clone();
+            let range = move |_: String, _: (i64, i64, i64)| {
+                *counter.lock().unwrap() += 1;
+                std::future::ready(Ok(Vec::new()))
+            };
+            let look = lookup(&["leaf-1"], (END - 6 * HOUR, END));
+            let first = read_fabric_first(&instant, &look).await;
+            let before = asked.lock().unwrap().len();
+            let (facts, notes) = read_fabric_rest((&instant, &range), &look, (first, reader)).await;
+            let after = asked.lock().unwrap().len();
+            assert_eq!(
+                after > before || *ranged.lock().unwrap() > 0,
+                reads_more,
+                "{reader:?}"
+            );
+            if reader == Reader::Linker {
+                assert!(!facts.complete && notes.contains(&"infra:fabric_cut"));
+            }
+        }
     }
 
     #[tokio::test]
@@ -541,13 +605,14 @@ mod tests {
         let mut look = lookup(&["web-1"], (END - 6 * HOUR, END));
         let first = read_fabric_first(&none, &look).await;
         let before = asked.lock().unwrap().len();
-        let (facts, notes) = read_fabric_rest((&none, &range), &look, first).await;
+        let (facts, notes) =
+            read_fabric_rest((&none, &range), &look, (first, Reader::Request)).await;
         assert_eq!(asked.lock().unwrap().len(), before);
         assert_eq!(*ranged.lock().unwrap(), 0);
         assert!(facts.complete && notes.is_empty());
         look.seeds.cut = true;
         let first = read_fabric_first(&none, &look).await;
-        let (_, notes) = read_fabric_rest((&none, &range), &look, first).await;
+        let (_, notes) = read_fabric_rest((&none, &range), &look, (first, Reader::Request)).await;
         assert_eq!(notes, ["infra:fabric_cut"]);
     }
 
@@ -574,7 +639,8 @@ mod tests {
         let look = lookup(&["leaf-1"], (END - HOUR, END));
         let first = read_fabric_first(&failing, &look).await;
         assert!(!first.part.complete);
-        let (_, notes) = read_fabric_rest((&failing, &no_range()), &look, first).await;
+        let (_, notes) =
+            read_fabric_rest((&failing, &no_range()), &look, (first, Reader::Request)).await;
         assert_eq!(notes, ["infra:fabric_partial"]);
         let many: Vec<InstantValue> = (0..=ROWS_MAX)
             .map(|n| instant(&[("hostname", &format!("sw-{n}"))], 1.0))

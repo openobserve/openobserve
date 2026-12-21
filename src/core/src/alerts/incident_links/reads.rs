@@ -182,7 +182,7 @@ where
     let fabric_rest = async {
         match (&lookups.fabric, fabric_first) {
             (Some(lookup), Some(first)) => {
-                Some(read_fabric_rest((&instant, &range), lookup, first).await)
+                Some(read_fabric_rest((&instant, &range), lookup, (first, scope.reader)).await)
             }
             _ => None,
         }
