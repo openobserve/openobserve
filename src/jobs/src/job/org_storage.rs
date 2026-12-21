@@ -16,18 +16,24 @@
 use config::meta::self_reporting::error::{ErrorData, ErrorSource, OrgStorageError};
 
 const CHECK_JOB_INTERVAL_MIN: u64 = 30;
+const RECOVER_INTERVAL_SECS: u64 = 60;
 
 pub async fn run() -> Result<(), anyhow::Error> {
     log::info!("setting up org level storages");
 
-    if let Err(e) = infra::table::org_storage_providers::prime_cache().await {
-        log::error!(
-            "Error in setting up infra level org storage info cache : {e}. Aborting infra level storage setup"
-        );
-        return Err(e);
-    }
+    // One read feeds the cache and the accounts, so a flapping decrypt cannot make them disagree.
+    let rows = match infra::table::org_storage_providers::list_all_rows().await {
+        Ok(rows) => rows,
+        Err(e) => {
+            log::error!(
+                "Error in setting up infra level org storage info cache : {e}. Aborting infra level storage setup"
+            );
+            return Err(e.into());
+        }
+    };
+    infra::table::org_storage_providers::prime_cache_with(&rows);
 
-    let providers = match openobserve_org_storage::get_provider_list().await {
+    let providers = match openobserve_org_storage::get_provider_list(rows).await {
         Ok(v) => v,
         Err(e) => {
             log::error!("Error in setting up org level storage providers : {e}");
@@ -42,8 +48,19 @@ pub async fn run() -> Result<(), anyhow::Error> {
     }
     log::info!("successfully setup all storage providers");
     tokio::task::spawn(test_storage_validity());
+    tokio::task::spawn(recover_unavailable_storage());
     log::info!("successfully spawned storage config test job");
     Ok(())
+}
+
+async fn recover_unavailable_storage() {
+    let mut interval =
+        tokio::time::interval(tokio::time::Duration::from_secs(RECOVER_INTERVAL_SECS));
+    interval.tick().await;
+    loop {
+        interval.tick().await;
+        openobserve_org_storage::recover_unavailable().await;
+    }
 }
 
 async fn test_storage_validity() {
@@ -72,14 +89,9 @@ async fn test_storage_validity() {
                 provider.org_id
             );
             if let Err(e) = openobserve_org_storage::validate_provider(&provider).await {
-                // todo: bring error up to ui somehow
+                // The org keeps routing to its own storage: its data never lands in node storage.
                 log::error!(
-                    "error when validating provider for org {}, falling back to default storage : {e}",
-                    provider.org_id
-                );
-                infra::table::org_storage_providers::remove_from_cache(&provider.org_id);
-                log::warn!(
-                    "org {} has been removed from org storage cache, and will use default storage",
+                    "error when validating provider for org {}: {e}",
                     provider.org_id
                 );
                 usage_reporting::publish_error(ErrorData {

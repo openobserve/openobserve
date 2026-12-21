@@ -1147,6 +1147,35 @@ describe("usePrebuiltDestinations", () => {
     });
   });
 
+  describe("update on 412", () => {
+    it("sends the form's ETag and rethrows a 412 for the form to reload, with no toast", async () => {
+      const stale = { response: { status: 412, data: { message: "changed" } } };
+      mockDestUpdate.mockRejectedValue(stale);
+      const inst = usePrebuiltDestinations();
+
+      await expect(
+        inst.updateDestination(
+          "slack",
+          "s",
+          "s",
+          makeSlackCredentials(),
+          {},
+          false,
+          undefined,
+          undefined,
+          '"r1"',
+        ),
+      ).rejects.toBe(stale);
+
+      expect(mockDestUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({ destination_name: "s", revision: '"r1"' }),
+      );
+      expect(vi.mocked(toast)).not.toHaveBeenCalledWith(
+        expect.objectContaining({ variant: "error" }),
+      );
+    });
+  });
+
   // The http interceptor already shows "Access Required" on a 403.
   describe("save on 403", () => {
     const forbidden = { response: { status: 403, data: { message: "Forbidden" } } };

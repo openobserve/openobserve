@@ -181,7 +181,9 @@ pub fn destination_error_response(value: DestinationError) -> Response {
         DestinationError::InUse(_) => MetaHttpResponse::conflict(value),
         DestinationError::InfraError(err) => MetaHttpResponse::internal_error(err),
         DestinationError::NotFound => MetaHttpResponse::not_found(value),
+        DestinationError::Stale => MetaHttpResponse::precondition_failed(value),
         DestinationError::SlackAppNeedsEnterprise => MetaHttpResponse::forbidden(value),
+        DestinationError::SecretRef(code) => secret_ref_response(code, &value.to_string()),
         DestinationError::SlackApp(refusal) => {
             use axum::response::IntoResponse;
             let status = axum::http::StatusCode::from_u16(refusal.status)
@@ -190,6 +192,22 @@ pub fn destination_error_response(value: DestinationError) -> Response {
         }
         other_err => MetaHttpResponse::bad_request(other_err),
     }
+}
+
+/// A refused `{{secrets.NAME}}` ref: 403 when the caller may not use it or the store is off, 502
+/// when the provider could not be read, else 400; `secret_error` names the store's code.
+pub fn secret_ref_response(code: &str, message: &str) -> Response {
+    let status = match code {
+        "use_denied" | "store_disabled" => StatusCode::FORBIDDEN,
+        code if code.starts_with("fetch_failed") => StatusCode::BAD_GATEWAY,
+        _ => StatusCode::BAD_REQUEST,
+    };
+    let body = serde_json::json!({
+        "code": status.as_u16(),
+        "message": message,
+        "secret_error": code,
+    });
+    (status, Json(body)).into_response()
 }
 
 pub fn template_error_response(value: TemplateError) -> Response {
@@ -358,6 +376,7 @@ impl From<ProviderError> for Response {
             ProviderError::ProviderInUse(scorers) => MetaHttpResponse::conflict(format!(
                 "Provider is used by active scorers: {scorers}. Unlink or replace the provider before deleting it."
             )),
+            ProviderError::SecretRef(code) => secret_ref_response(code, &value.to_string()),
         }
     }
 }

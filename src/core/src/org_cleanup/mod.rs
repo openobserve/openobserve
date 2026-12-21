@@ -1193,20 +1193,58 @@ async fn delete_org_pipelines(org_id: &str) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+async fn delete_autoresolve_children(org_id: &str) -> Result<(), anyhow::Error> {
+    use infra::table::{
+        autoresolve_corrections, autoresolve_run_connections, autoresolve_runs, autoresolve_steps,
+    };
+
+    autoresolve_runs::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/autoresolve_runs: {e}"))?;
+    autoresolve_run_connections::delete_by_org(org_id)
+        .await
+        .map_err(|e| {
+            anyhow::anyhow!("step_delete_db_resources/autoresolve_run_connections: {e}")
+        })?;
+    autoresolve_steps::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/autoresolve_steps: {e}"))?;
+    autoresolve_corrections::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/autoresolve_corrections: {e}"))?;
+    Ok(())
+}
+
+async fn delete_scorers_and_eval_jobs(org_id: &str) -> Result<(), anyhow::Error> {
+    use infra::table::{online_eval_jobs, scorers};
+
+    scorers::delete_all_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/scorers: {e}"))?;
+    online_eval_jobs::delete_all_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/online_eval_jobs: {e}"))?;
+    Ok(())
+}
+
+async fn delete_secret_ref_validations(org_id: &str) -> Result<(), anyhow::Error> {
+    infra::table::secret_ref_validations::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/secret_ref_validations: {e}"))
+}
+
 async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     #[cfg(feature = "cloud")]
     use infra::table::trial_quota_usage;
     use infra::table::{
         ai_memory, alert_acks, alert_calibration, alert_incidents, alert_leases, anomaly_detection,
-        autoresolve, autoresolve_corrections, autoresolve_run_connections, autoresolve_runs,
-        autoresolve_steps, compactor_manual_jobs, distinct_values, external_alerts, gen_ai_agents,
+        autoresolve, compactor_manual_jobs, distinct_values, external_alerts, gen_ai_agents,
         incident_events, incident_integrations, llm_eval, llm_prompts, llm_secrets, oncall_teams,
-        online_eval_jobs, org_ai_toolsets, org_secret_backends, org_secrets, org_telephony,
-        providers, query_history, ratelimit, rca_runs, rca_steering, re_pattern,
-        re_pattern_stream_map, rum_pa, score_configs, scorers, search_queue, slack_alert_messages,
-        slo, slo_backfill_jobs, slo_budget, slos, status_pages, synthetics_agents,
-        synthetics_checks, synthetics_environments, synthetics_locations, synthetics_probe_tokens,
-        synthetics_variables, timed_annotations,
+        org_ai_toolsets, org_secret_backends, org_secrets, org_telephony, providers, query_history,
+        ratelimit, rca_runs, rca_steering, re_pattern, re_pattern_stream_map, rum_pa,
+        score_configs, search_queue, slack_alert_messages, slo, slo_backfill_jobs, slo_budget,
+        slos, status_pages, synthetics_agents, synthetics_checks, synthetics_environments,
+        synthetics_locations, synthetics_probe_tokens, synthetics_variables, timed_annotations,
     };
 
     // FK-constrained children must be deleted before their parents.
@@ -1266,20 +1304,7 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     autoresolve::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/autoresolve: {e}"))?;
-    autoresolve_runs::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/autoresolve_runs: {e}"))?;
-    autoresolve_run_connections::delete_by_org(org_id)
-        .await
-        .map_err(|e| {
-            anyhow::anyhow!("step_delete_db_resources/autoresolve_run_connections: {e}")
-        })?;
-    autoresolve_steps::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/autoresolve_steps: {e}"))?;
-    autoresolve_corrections::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/autoresolve_corrections: {e}"))?;
+    delete_autoresolve_children(org_id).await?;
     // downtimes.folder_id has a FK (downtimes_folder_fk) → folders.id.
     delete_org_downtimes(org_id)
         .await
@@ -1325,12 +1350,7 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     score_configs::delete_all_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/score_configs: {e}"))?;
-    scorers::delete_all_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/scorers: {e}"))?;
-    online_eval_jobs::delete_all_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/online_eval_jobs: {e}"))?;
+    delete_scorers_and_eval_jobs(org_id).await?;
     providers::delete_all_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/providers: {e}"))?;
@@ -1340,6 +1360,7 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     org_secrets::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/org_secrets: {e}"))?;
+    delete_secret_ref_validations(org_id).await?;
     org_secret_backends::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/org_secret_backends: {e}"))?;
@@ -2489,7 +2510,7 @@ mod tests {
     ];
 
     /// Every infra and db-layer source the org-deletion program touches, by path under `src/`.
-    const TEARDOWN_SOURCES: [(&str, &str); 93] = [
+    const TEARDOWN_SOURCES: [(&str, &str); 94] = [
         (
             "db/src/alerts/alert.rs",
             include_str!("../../../db/src/alerts/alert.rs"),
@@ -2685,6 +2706,10 @@ mod tests {
         (
             "infra/src/table/org_secrets.rs",
             include_str!("../../../infra/src/table/org_secrets.rs"),
+        ),
+        (
+            "infra/src/table/secret_ref_validations.rs",
+            include_str!("../../../infra/src/table/secret_ref_validations.rs"),
         ),
         (
             "infra/src/table/dashboards.rs",
@@ -6119,9 +6144,9 @@ mod tests {
         for sql in [
             format!(
                 "INSERT INTO org_secrets (id, org_id, name, description, source, ciphertext, \
-                 backend_id, locator, version, json_key, allowed_hosts, created_by, updated_by, \
-                 created_at, updated_at) VALUES ('{secret}', '{org}', 'TOKEN', '', 'local', 'c', \
-                 '', '', '', '', '[]', 'u', 'u', 1, 1)"
+                 backend_id, locator, version, json_key, created_by, updated_by, created_at, \
+                 updated_at) VALUES ('{secret}', '{org}', 'TOKEN', '', 'local', 'c', '', '', '', \
+                 '', 'u', 'u', 1, 1)"
             ),
             format!(
                 "INSERT INTO org_secret_backends (id, org_id, name, provider, auth_mode, config, \

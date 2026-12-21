@@ -106,6 +106,8 @@ pub struct NotificationContext {
     pub row_columns: Vec<(String, Vec<String>)>,
     pub context_attributes: Vec<(String, String)>,
     pub metadata: Vec<(String, String)>,
+    /// The `metadata` keys whose value the secret store filled in for this send.
+    pub secret_metadata: Vec<String>,
     pub group_labels: Option<BTreeMap<String, String>>,
     pub level: Option<AlertLevel>,
     pub kind: NotificationKind,

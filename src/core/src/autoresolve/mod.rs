@@ -63,7 +63,7 @@ use infra::{
     },
 };
 use o2_enterprise::enterprise::{
-    ai::toolsets::{AutoResolveConnection, ToolsetKind, autoresolve_connection},
+    ai::toolsets::{AutoResolveConnection, McpEntry, ToolsetKind, autoresolve_connection},
     common::config::get_config as get_o2_config,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
@@ -92,6 +92,9 @@ pub enum AutoResolveError {
     NoConnections,
     #[error("This AutoResolve's MCPs were deleted or turned off; edit it to choose others.")]
     ConnectionsGone,
+    /// Every MCP of the run names a secret that could not be used; the field is the store's code.
+    #[error("A secret the run's MCPs name could not be used ({0}).")]
+    SecretRefused(&'static str),
     #[error(transparent)]
     Connections(ConnectionRefusal),
     #[error("{0}")]
@@ -424,7 +427,7 @@ pub async fn start_run_for(
     if !autoresolve_on() {
         return Err(AutoResolveError::NotEnabled);
     }
-    require_connections(org, connections, autoresolve_id.is_some()).await?;
+    let loaded = require_connections(org, connections, autoresolve_id.is_some()).await?;
     let new = launch_row(
         org,
         goal,
@@ -446,7 +449,7 @@ pub async fn start_run_for(
             None => Ok(None),
         };
     };
-    if let Err(e) = spawn_planning_turn(&run, None, true).await {
+    if let Err(e) = spawn_planning_turn(&run, None, true, Some(loaded)).await {
         fail_unstarted(&run, &e).await;
         return Err(e);
     }
@@ -765,11 +768,11 @@ pub(crate) async fn require_connections(
     org: &str,
     connections: &[AutoResolveConnectionRef],
     saved: bool,
-) -> Result<(), AutoResolveError> {
+) -> Result<Vec<McpEntry>, AutoResolveError> {
     let ids: Vec<String> = connections.iter().map(|c| c.id.clone()).collect();
     match turn::load_tools(org, &ids).await {
         Err(AutoResolveError::NoConnections) if saved => Err(AutoResolveError::ConnectionsGone),
-        loaded => loaded.map(|_| ()),
+        loaded => loaded,
     }
 }
 

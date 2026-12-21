@@ -19,7 +19,6 @@ use async_trait::async_trait;
 use chromiumoxide::{Page, browser::Browser, cdp::browser_protocol::page::PrintToPdfParams};
 use chrono::Timelike;
 use config::{
-    SMTP_CLIENT,
     cluster::LOCAL_NODE,
     get_chrome_launch_options, get_config,
     meta::{
@@ -54,7 +53,7 @@ use infra::{
 };
 use itertools::Itertools;
 use lettre::{
-    AsyncTransport, Message,
+    Message,
     message::{MultiPart, SinglePart, header::ContentType},
 };
 use reqwest::Client;
@@ -874,12 +873,13 @@ async fn send_email(
         .unwrap();
 
     // Send the email
-    match SMTP_CLIENT.as_ref().unwrap().send(email).await {
+    match crate::mail::send(email).await {
         Ok(_) => {
             log::info!("email sent successfully for the report {}", report.name);
             Ok(())
         }
-        Err(e) => Err(SendReportError::SendEmailError(e)),
+        Err(crate::mail::MailError::Unavailable) => Err(SendReportError::SmtpNotEnabled),
+        Err(crate::mail::MailError::Send(e)) => Err(SendReportError::SendEmailError(e)),
     }
 }
 

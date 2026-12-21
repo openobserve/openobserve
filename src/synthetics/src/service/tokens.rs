@@ -63,9 +63,14 @@ pub async fn create_agent_token(
     org_id: &str,
     name: &str,
     created_by: &str,
+    location_id: Option<&str>,
 ) -> anyhow::Result<AgentTokenSecret> {
     use infra::table::synthetics_probe_tokens as tokens;
     let name = name.trim();
+    let location_id = match location_id.map(str::trim).filter(|id| !id.is_empty()) {
+        Some(id) => Some(own_private_location(org_id, id).await?),
+        None => None,
+    };
     if name.is_empty() {
         anyhow::bail!("token name is required");
     }
@@ -87,6 +92,7 @@ pub async fn create_agent_token(
         created_by: created_by.to_string(),
         created_at: now,
         updated_at: now,
+        location_id,
     };
     tokens::add(&record).await?;
     // `find_global` is the auth middleware's lookup and it has no org filter and
@@ -139,6 +145,7 @@ pub async fn rotate_agent_token(
         created_by: created_by.to_string(),
         created_at: now,
         updated_at: now,
+        location_id: None,
     };
     tokens::add(&record).await?;
     tokens::set_default(org_id, &name).await?;
@@ -194,4 +201,19 @@ pub async fn set_agent_token_enabled(
         .await?;
     }
     Ok(())
+}
+
+/// `id` when it names an enabled private location of `org_id`; a token may be bound only there.
+async fn own_private_location(org_id: &str, id: &str) -> anyhow::Result<String> {
+    use infra::table::synthetics_locations as locations;
+    match locations::get(id).await? {
+        Some(l)
+            if l.enabled
+                && l.kind == locations::KIND_PRIVATE
+                && l.org_id.as_deref() == Some(org_id) =>
+        {
+            Ok(l.id)
+        }
+        _ => anyhow::bail!("location_id is required to name a private location of this org: {id}"),
+    }
 }

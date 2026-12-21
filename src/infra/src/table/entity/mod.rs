@@ -140,6 +140,7 @@ pub mod search_job_partitions;
 pub mod search_job_results;
 pub mod search_jobs;
 pub mod search_queue;
+pub mod secret_ref_validations;
 pub mod security_entity_evaluations;
 pub mod service_identity_rules;
 pub mod service_name_aliases;
