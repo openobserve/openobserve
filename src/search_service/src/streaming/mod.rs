@@ -124,7 +124,7 @@ impl<'a> PartitionedSearch<'a> {
         );
 
         let step_num = ranges.len();
-        'partitions: for steps in partitions {
+        for steps in partitions {
             let mut merged = None;
             for idx in steps.clone() {
                 let [start_time, end_time] = ranges[idx];
@@ -164,13 +164,13 @@ impl<'a> PartitionedSearch<'a> {
                         .await;
                     }
                     if !self.send_chunk(res, (start_time, end_time), last).await {
-                        break 'partitions;
+                        return Ok(());
                     }
                 }
 
                 let percent = self.progress.advance(start_time, end_time);
                 if !self.emit.progress(percent).await {
-                    break 'partitions;
+                    return Ok(());
                 }
             }
 
