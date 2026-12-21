@@ -112,9 +112,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @click="expanded = !expanded"
               />
             </div>
-            <OText variant="meta" as="p" data-test="telemetry-advisor-merge-not-product">
-              {{ t("telemetryAdvisor.merge.notProduct") }}
-            </OText>
           </template>
           <OText
             v-else
@@ -191,7 +188,7 @@ import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import { formatCount, formatOrgTime } from "@/utils/formatters";
+import { formatCount, formatOrgDay, formatOrgRange } from "@/utils/formatters";
 import { serverMessage, type CoverageGap, type LabelMergeView } from "@/services/telemetry_advisor";
 import { advisorLabelMergeQuery } from "@/services/telemetry_advisor.queries";
 import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
@@ -304,13 +301,16 @@ const breakdownColumns = computed<OTableColumnDef<BreakdownRow>[]>(() => [
   },
 ]);
 
+const periodRange = (start: number, end: number) =>
+  `${formatOrgDay(start)} ${formatOrgRange(start, end)}`;
+
 const periodLine = computed(() => {
   const e = estimate.value;
   if (!e) return raw("");
   const files = e.coverage.indexed_files;
   return t(
     "telemetryAdvisor.merge.period",
-    { start: raw(formatOrgTime(e.period_start / 1000)), files },
+    { range: raw(periodRange(e.period_start / 1000, e.period_end / 1000)), files },
     files,
   );
 });
