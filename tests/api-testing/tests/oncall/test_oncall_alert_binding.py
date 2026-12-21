@@ -6,10 +6,10 @@ docs/test_generator/features/oncall-test-plan.md.
 
 §4 is a small change with a large consequence. Paging is documented as additive
 to destinations, but the "where does this go" check only ever knew about
-destinations and workflows — so an alert whose entire purpose was to wake the
+destinations — so an alert whose entire purpose was to wake the
 owning team could not be saved without also nominating a webhook nobody wanted.
 Naming an on-call team IS naming somewhere for the alert to go, and §4.1 pins
-that. §4.2 changed with #15267: an alert naming none of the three now saves too,
+that. §4.2 changed with #15267: an alert naming no destination and no team now saves too,
 and evaluates without notifying anyone.
 
 §6 is advisory by design and the distinction is easy to lose: these are
@@ -104,7 +104,7 @@ def warnings_of(resp) -> list[str]:
 
 def test_an_alert_may_page_a_team_with_no_destination_at_all(
         oncall: OnCallClient, binding_team: str, binding_stream: str):
-    """§4.1 — `oncall_team` set, `destinations` empty, `workflows` empty.
+    """§4.1 — `oncall_team` set, `destinations` empty.
 
     The read-back matters as much as the 200: `oncall_team` was for a while a
     column the API could never set, so a save that answered 200 and stored
@@ -112,7 +112,6 @@ def test_an_alert_may_page_a_team_with_no_destination_at_all(
     """
     payload = paging_alert(uniq("oncall_pt_bound"), binding_stream,
                            oncall_team=binding_team, destinations=[])
-    payload["workflows"] = []
     resp = oncall.create_alert(payload)
     assert resp.status_code == 200, resp.text
 
@@ -126,9 +125,8 @@ def test_an_alert_may_page_a_team_with_no_destination_at_all(
 
 def test_an_alert_that_goes_nowhere_still_saves(
         oncall: OnCallClient, binding_stream: str):
-    """§4.2 — none of the three is accepted since #15267, and reads back empty."""
+    """§4.2 — no destination and no team is accepted since #15267, and reads back empty."""
     payload = paging_alert(uniq("oncall_pt_nowhere"), binding_stream, destinations=[])
-    payload["workflows"] = []
     resp = oncall.create_alert(payload)
     assert resp.status_code == 200, resp.text
 
@@ -136,7 +134,6 @@ def test_an_alert_that_goes_nowhere_still_saves(
     assert stored.status_code == 200, stored.text
     body = stored.json()
     assert body.get("destinations") == [], stored.text
-    assert body.get("workflows") == [], stored.text
     assert not body.get("oncall_team"), stored.text
 
 
@@ -150,7 +147,6 @@ def test_an_alert_naming_a_team_that_does_not_exist_is_refused(
     """
     payload = paging_alert(uniq("oncall_pt_ghost"), binding_stream,
                            oncall_team=uniq("no_such_team"), destinations=[])
-    payload["workflows"] = []
     resp = oncall.create_alert(payload)
     assert resp.status_code == 400, resp.text
     assert "oncall_team" in resp.text, resp.text
@@ -237,7 +233,6 @@ def test_an_alert_bound_to_a_team_is_never_warned_about_ownership(
                            oncall_team=binding_team, destinations=[],
                            aggregation=group_aggregation([UNROUTABLE_COLUMN],
                                                          multi_alert=True))
-    payload["workflows"] = []
     resp = oncall.create_alert(payload)
     assert resp.status_code == 200, resp.text
     assert warnings_of(resp) == [], f"unexpected paging warning: {resp.text}"

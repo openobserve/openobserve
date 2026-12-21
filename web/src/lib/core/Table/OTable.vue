@@ -128,6 +128,7 @@ const props = withDefaults(defineProps<OTableProps<TData>>(), {
   totalCountExact: true,
   showHeader: true,
   fillHeight: true,
+  emptyFloor: true,
 });
 
 const emit = defineEmits<OTableEmits<TData>>();
@@ -2202,7 +2203,11 @@ defineExpose({
         </OTableEmpty>
 
         <!-- ── Empty State ───────────────────────────────────── -->
-        <OTableEmpty v-else-if="showEmpty" :message="props.emptyMessage" :floor="!props.fillHeight">
+        <OTableEmpty
+          v-else-if="showEmpty"
+          :message="props.emptyMessage"
+          :floor="!props.fillHeight && props.emptyFloor"
+        >
           <template v-if="slots.empty" #default>
             <slot name="empty" />
           </template>

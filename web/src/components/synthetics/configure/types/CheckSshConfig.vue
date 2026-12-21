@@ -21,6 +21,7 @@ import type { ProtocolCheck, SshCheckConfig } from "@/types/synthetics";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import ORadioGroup from "@/lib/forms/Radio/ORadioGroup.vue";
 import ORadio from "@/lib/forms/Radio/ORadio.vue";
+import SecretValueInput from "@/components/secrets/SecretValueInput.vue";
 
 const props = defineProps<{ check: ProtocolCheck }>();
 const emit = defineEmits<{ "update:check": [value: ProtocolCheck] }>();
@@ -102,22 +103,24 @@ const timeoutMs = computed({
           <ORadio value="private_key" :label="t('synthetics.protocolConfig.ssh.privateKey')" />
         </ORadioGroup>
       </div>
-      <OInput
+      <SecretValueInput
         v-if="authType === 'password'"
         v-model="secret"
-        type="password"
         required
         :label="t('synthetics.protocolConfig.ssh.password')"
+        refuses-refs
         data-test="synthetics-check-ssh-secret-input"
       />
-      <OInput
+      <SecretValueInput
         v-else
         v-model="secret"
+        :masked="false"
         type="textarea"
         :rows="5"
         required
         :label="t('synthetics.protocolConfig.ssh.privateKey')"
         :placeholder="t('synthetics.protocolConfig.ssh.privateKeyPlaceholder')"
+        refuses-refs
         data-test="synthetics-check-ssh-secret-input"
       />
     </div>

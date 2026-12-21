@@ -44,7 +44,15 @@ import {
 
 enableAutoUnmount(afterEach);
 
-const NOW_US = Date.now() * 1000;
+// Midday UTC keeps rows stamped at NOW_US on today's date. The clock must still tick:
+// Vue skips a bubbled event stamped in the same ms its parent handler was attached.
+const NOW_MS = Date.UTC(2026, 9, 27, 12, 0);
+const NOW_US = NOW_MS * 1000;
+
+beforeEach(() =>
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW_MS, shouldAdvanceTime: true, advanceTimeDelta: 1 }),
+);
+afterEach(() => vi.useRealTimers());
 
 const setWidths = (el: Element, scrollWidth: number, clientWidth: number) => {
   Object.defineProperty(el, "scrollWidth", { configurable: true, value: scrollWidth });

@@ -562,11 +562,22 @@ pub async fn job_upload(
         Ok(token) => token.map(|value| PresentedLease::new(value.to_owned())),
         Err(_) => return MetaHttpResponse::bad_request("invalid lease token header"),
     };
-    if let Err(error) =
-        openobserve_synthetics::job_api::authorize_upload(&caller, presented.as_ref(), &key).await
-    {
-        return attempt_error_response(&error);
-    }
+    let row =
+        match openobserve_synthetics::job_api::authorize_upload(&caller, presented.as_ref(), &key)
+            .await
+        {
+            Ok(row) => row,
+            Err(error) => return attempt_error_response(&error),
+        };
+    let body = match openobserve_synthetics::job_api::redact_upload(&row, body.to_vec()).await {
+        Ok(Some(body)) => axum::body::Bytes::from(body),
+        // The structured result still lands through the ack; only the raw artifact is kept out.
+        Ok(None) => return MetaHttpResponse::ok("dropped"),
+        Err(e) => {
+            tracing::error!("[synthetics] job_upload redaction: {e}");
+            return MetaHttpResponse::internal_error("artifact could not be checked");
+        }
+    };
     match infra::storage::put(&org_id, &key, body).await {
         Ok(_) => MetaHttpResponse::ok("uploaded"),
         Err(e) => {
@@ -1009,6 +1020,9 @@ pub async fn create_synthetic(
                 .attach(MetaHttpResponse::json(check))
         }
         Err(e) => {
+            if let Some(response) = secret_ref_error(&e) {
+                return response;
+            }
             let e = match composition_error_response(&org_id, &user_email.user_id, e).await {
                 Ok(resp) => return resp,
                 Err(e) => e,
@@ -1248,9 +1262,12 @@ pub async fn update_synthetic(
     if let Err(response) = checked_template(&org_id, &mut body).await {
         return response;
     }
-    match openobserve_synthetics::service::update_synthetic(&org_id, &id, body).await {
+    match openobserve_synthetics::service::update_synthetic(&org_id, &id, body, user_id).await {
         Ok(check) => MetaHttpResponse::json(check),
         Err(e) => {
+            if let Some(response) = secret_ref_error(&e) {
+                return response;
+            }
             let e = match composition_error_response(&org_id, user_id, e).await {
                 Ok(resp) => return resp,
                 Err(e) => e,
@@ -1850,8 +1867,8 @@ pub async fn job_lease(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        let token_id = match authorize_probe(&headers, &org_id).await {
-            Ok(token_id) => token_id,
+        let (token_id, token_location) = match authorize_probe(&headers, &org_id).await {
+            Ok(token) => token,
             Err(resp) => return resp,
         };
         let req = match serde_json::from_value::<
@@ -1863,7 +1880,14 @@ pub async fn job_lease(
                 return MetaHttpResponse::bad_request(e.to_string());
             }
         };
-        match o2_enterprise::enterprise::synthetics::job_api::lease(req, &org_id, &token_id).await {
+        match o2_enterprise::enterprise::synthetics::job_api::lease(
+            req,
+            &org_id,
+            &token_id,
+            token_location.as_deref(),
+        )
+        .await
+        {
             Ok(resp) => MetaHttpResponse::json(resp),
             Err(e) => {
                 let msg = e.to_string();
@@ -2058,13 +2082,14 @@ async fn process_ack(
 ) -> anyhow::Result<openobserve_synthetics::job_api::AckOutcome> {
     let status = req.status.clone();
     let response_time_ms = req.response_time_ms;
-    let error = req.error.clone();
     #[cfg(feature = "enterprise")]
     let error_source = req.error_source.clone();
     let checked_at = config::utils::time::now_micros();
 
     let outcome = openobserve_synthetics::job_api::ack_attempt(req, caller).await?;
     let resp = &outcome.response;
+    // The probe's text after redaction: the request's own copy may hold a secret's value.
+    let error = outcome.error.clone();
 
     // Emit trigger usage record for synthetics telemetry.
     usage_reporting::publish_triggers_usage(config::meta::self_reporting::usage::TriggerData {
@@ -2131,19 +2156,21 @@ async fn process_ack(
 /// Resolves the org owning the `o2syn_` token in a Basic Authorization header.
 /// The auth middleware has already validated the token; this recovers the org
 /// for scoping, which the middleware does not propagate on probe paths.
-/// `(org_id, token id)` of the `o2syn_` token in a Basic Authorization header.
-async fn probe_token_record(headers: &axum::http::HeaderMap) -> Option<(String, String)> {
+/// `(org_id, token id, location)` of the `o2syn_` token in a Basic Authorization header.
+async fn probe_token_record(
+    headers: &axum::http::HeaderMap,
+) -> Option<(String, String, Option<String>)> {
     let auth = headers
         .get(axum::http::header::AUTHORIZATION)?
         .to_str()
         .ok()?;
     let decoded = config::utils::base64::decode(auth.strip_prefix("Basic ")?).ok()?;
     let token = decoded.split_once(':')?.1;
-    infra::table::synthetics_probe_tokens::find_global(token)
+    infra::table::synthetics_probe_tokens::find_global_bound(token)
         .await
         .ok()
         .flatten()
-        .map(|t| (t.org_id, t.id))
+        .map(|(t, location)| (t.org_id, t.id, location))
 }
 
 async fn authorize_job_caller(
@@ -2171,9 +2198,10 @@ async fn authorize_job_caller(
             lease_sha256: lease.lease_sha256,
         }));
     }
-    authorize_probe(headers, org_id).await?;
+    let (_, location) = authorize_probe(headers, org_id).await?;
     Ok(JobCaller::Probe {
         org: org_id.to_owned(),
+        location,
     })
 }
 
@@ -2197,6 +2225,11 @@ fn attempt_error_response(error: &AttemptError) -> Response {
             Json(serde_json::json!({"code": "lease_required"})),
         )
             .into_response(),
+        AttemptError::LocationRequired => (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"code": "location_required"})),
+        )
+            .into_response(),
         AttemptError::BadRequest(message) => MetaHttpResponse::bad_request(message),
     }
 }
@@ -2205,20 +2238,37 @@ fn as_attempt_error_response(e: &anyhow::Error) -> Option<Response> {
     e.downcast_ref::<AttemptError>().map(attempt_error_response)
 }
 
+/// A check save the secret store refused answers with the store's code.
+fn secret_ref_error(e: &anyhow::Error) -> Option<Response> {
+    #[cfg(feature = "enterprise")]
+    {
+        e.downcast_ref::<o2_enterprise::enterprise::secret_store::SecretError>()
+            .map(|code| {
+                openobserve_core::http::secret_ref_response(code.as_str(), &code.to_string())
+            })
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = e;
+        None
+    }
+}
+
 /// Authorizes a probe request against the `{org_id}` in the path: the Basic
 /// `o2syn_` token must exist and belong to that org. Returns the token's id when the
 /// token org matches, Err(response) otherwise — this is the tenant boundary for
 /// every probe-facing route (the org in the URL, the token's org, and the
 /// job's org must all agree; the service layer enforces the last leg).
+/// The location the token is bound to, if any, comes back with its id.
 async fn authorize_probe(
     headers: &axum::http::HeaderMap,
     org_id: &str,
-) -> Result<String, Response> {
+) -> Result<(String, Option<String>), Response> {
     match probe_token_record(headers).await {
-        Some((token_org, token_id)) if token_org == org_id => {
+        Some((token_org, token_id, location)) if token_org == org_id => {
             match crate::request::alerts::external_events::inactive_org_response(&token_org).await {
                 Some(refusal) => Err(refusal),
-                None => Ok(token_id),
+                None => Ok((token_id, location)),
             }
         }
         Some(_) => Err(MetaHttpResponse::forbidden(
@@ -2250,8 +2300,8 @@ pub async fn agent_register(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        let token_id = match authorize_probe(&headers, &org_id).await {
-            Ok(token_id) => Some(token_id),
+        let (token_id, token_location) = match authorize_probe(&headers, &org_id).await {
+            Ok((token_id, location)) => (Some(token_id), location),
             Err(resp) => return resp,
         };
         let req = match serde_json::from_value::<
@@ -2261,7 +2311,14 @@ pub async fn agent_register(
             Ok(r) => r,
             Err(e) => return MetaHttpResponse::bad_request(e.to_string()),
         };
-        match o2_enterprise::enterprise::synthetics::agent::register(req, &org_id, token_id).await {
+        match o2_enterprise::enterprise::synthetics::agent::register(
+            req,
+            &org_id,
+            token_id,
+            token_location.as_deref(),
+        )
+        .await
+        {
             Ok(resp) => MetaHttpResponse::json(resp),
             Err(e) => {
                 let msg = e.to_string();
@@ -2474,6 +2531,9 @@ pub struct CreateAgentTokenRequest {
     /// Operator-chosen name (e.g. per region/site). Required; must be unique in
     /// the org and not "default".
     pub name: String,
+    /// A private location of the org; only a token bound to one leases checks holding secret refs.
+    #[serde(default)]
+    pub location_id: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -2529,6 +2589,7 @@ pub async fn create_agent_token(
         &org_id,
         &body.name,
         &user_email.user_id,
+        body.location_id.as_deref(),
     )
     .await
     {
@@ -2692,6 +2753,21 @@ pub async fn list_locations(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_ack_handler_stores_and_sends_only_the_redacted_error() {
+        let source = include_str!("mod.rs");
+        let (_, body) = source
+            .split_once("\nasync fn process_ack(")
+            .expect("process_ack");
+        let (body, _) = body.split_once("\n}").unwrap();
+        let raw_error = body.replace("req.error_source", "");
+        assert!(
+            !raw_error.contains("req.error"),
+            "the probe's raw error text is never used"
+        );
+        assert!(body.contains("outcome.error"));
+    }
+
     use config::meta::self_reporting::usage::{UsageData, UsageEvent};
     use openobserve_synthetics::{
         job_api::{AckResponse, AlertDecision},

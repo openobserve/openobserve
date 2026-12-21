@@ -60,12 +60,27 @@ vi.mock("@/composables/useAccessStore", () => ({
 }));
 const { addLicenseDeniedError } = vi.hoisted(() => ({ addLicenseDeniedError: vi.fn() }));
 vi.mock("@/composables/useLicenseDenials", () => ({ addLicenseDeniedError }));
+const { toast, toastRecords } = vi.hoisted(() => ({
+  toast: vi.fn(),
+  toastRecords: [] as { id: string; open: boolean }[],
+}));
+vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast, toastRecords, dismissAll: vi.fn() }));
+vi.mock("@/types/i18n", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/types/i18n")>()),
+  gt: (key: string) => key,
+}));
 
 import config from "../aws-exports";
 import store from "../stores";
 import axios from "axios";
-import http, { attemptTokenRefresh, refreshSession, REFUSED_REFRESH_RETRY_DELAY_MS } from "./http";
+import http, {
+  attemptTokenRefresh,
+  notifyAuthzUnavailable,
+  refreshSession,
+  REFUSED_REFRESH_RETRY_DELAY_MS,
+} from "./http";
 import { clearSessionStorageExcept } from "@/utils/clearSessionStorage";
+import { supportSessionEnded } from "@/utils/supportSession";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -206,8 +221,8 @@ describe("response interceptor — license 403 handling", () => {
 
   const forbidden = (data: Record<string, unknown>) => ({
     response: { status: 403, data },
-    request: { responseURL: "http://localhost:5080/api/org/workflows" },
-    config: { url: "/api/org/workflows" },
+    request: { responseURL: "http://localhost:5080/api/org/synthetics" },
+    config: { url: "/api/org/synthetics" },
   });
 
   beforeEach(() => {
@@ -220,12 +235,12 @@ describe("response interceptor — license 403 handling", () => {
   });
 
   it("sends the missing features of a code 40001 denial to the top bar", async () => {
-    const error = forbidden({ code: 40001, error_detail: "oncall, workflows" });
+    const error = forbidden({ code: 40001, error_detail: "oncall, synthetics" });
     (error.config as Record<string, unknown>).startedAt = 42;
 
     await expect(errorHandler()(error)).rejects.toBe(error);
 
-    expect(addLicenseDeniedError).toHaveBeenCalledWith(["oncall", "workflows"], 42);
+    expect(addLicenseDeniedError).toHaveBeenCalledWith(["oncall", "synthetics"], 42);
     expect(recordForbidden).not.toHaveBeenCalled();
   });
 
@@ -350,6 +365,16 @@ describe("403 handling", () => {
       expect(recordForbidden).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    ["secret_error", { code: "permission_denied", secret_error: "use_denied" }],
+    ["secret_refused", { code: "secret_refused", message: "refused" }],
+  ])("leaves a secret refusal (%s) unrecorded, and still rejects", async (_, data) => {
+    (config as any).isEnterprise = "true";
+    const refused = { ...forbidden({}), response: { status: 403, data } };
+    await expect(onRejected(refused)).rejects.toBe(refused);
+    expect(recordForbidden).not.toHaveBeenCalled();
+  });
 });
 
 describe("401 handling", () => {
@@ -445,10 +470,51 @@ describe("401 handling", () => {
     expect(reloadMock).not.toHaveBeenCalled();
   });
 
-  it("logs out on a 401 outside Security as before", async () => {
-    await expect(onRejected(unauthorized("/api/acme/streams"))).rejects.toBeTruthy();
-    expect(probe).not.toHaveBeenCalled();
-    expect(store.dispatch).toHaveBeenCalledWith("logout");
+  // An ended root session answers 401; its dialog signs in again, so the call is left pending.
+  it.each([
+    {
+      session: false,
+      path: "streams",
+      alive: null,
+      does: "logs out on a 401 outside Security as before",
+    },
+    {
+      session: true,
+      path: "streams",
+      alive: null,
+      does: "opens the ended dialog instead in a root session",
+    },
+    {
+      session: true,
+      path: "security/audit",
+      alive: true,
+      does: "records a live root session's Security refusal",
+    },
+    {
+      session: true,
+      path: "security/cases",
+      alive: false,
+      does: "opens the ended dialog when the probe finds it gone",
+    },
+  ])("$does", async ({ session, path, alive }) => {
+    supportSessionEnded.value = false;
+    (store.state as any).zoConfig.support_session = session
+      ? { actor: "eng@staff.test" }
+      : undefined;
+    if (alive) probe.mockResolvedValue({ status: 200 });
+    else probe.mockRejectedValue({ response: { status: 401 } });
+    const settled = vi.fn();
+    onRejected(unauthorized(`/api/acme/${path}`)).then(settled, settled);
+    await new Promise((resolve) => setTimeout(resolve));
+    delete (store.state as any).zoConfig.support_session;
+    const ended = session && !alive;
+    expect(settled).toHaveBeenCalledTimes(ended ? 0 : 1);
+    expect(probe).toHaveBeenCalledTimes(alive === null ? 0 : 1);
+    expect(recordForbidden).toHaveBeenCalledTimes(alive ? 1 : 0);
+    expect(vi.mocked(store.dispatch).mock.calls.some(([action]) => action === "logout")).toBe(
+      !session,
+    );
+    expect(supportSessionEnded.value).toBe(ended);
   });
 
   // Every reload of the callback page signs in again, so a refused sign-in stops at the notice.
@@ -667,6 +733,110 @@ describe("401 handling", () => {
     };
     await expect(onRejected(error)).rejects.toBe(error);
     expect(store.dispatch).not.toHaveBeenCalled();
+  });
+});
+
+describe("503 permission-service outage", () => {
+  let onRejected: (error: any) => Promise<any>;
+  const unavailable = (
+    response: { headers?: Record<string, string>; data?: unknown },
+    requestConfig: Record<string, unknown> = {},
+  ) => ({
+    response: { status: 503, headers: {}, data: {}, ...response },
+    request: { responseURL: "http://localhost:5080/api/acme/streams" },
+    config: { url: "/api/acme/streams", ...requestConfig },
+  });
+  const outageHeader = { headers: { "x-o2-authz": "unavailable" } };
+
+  beforeEach(() => {
+    toast.mockReset();
+    let nextId = 0;
+    toast.mockImplementation(() => {
+      const id = String(++nextId);
+      toastRecords.push({ id, open: true });
+      return Object.assign(() => {}, { id });
+    });
+    toastRecords.length = 0;
+    recordForbidden.mockClear();
+    vi.mocked(store.dispatch).mockClear();
+    vi.mocked(axios.create).mockReturnValue({
+      interceptors: {
+        request: { use: vi.fn() },
+        response: { use: (_ok: unknown, rejected: typeof onRejected) => (onRejected = rejected) },
+      },
+    } as any);
+    http();
+    (config as any).isEnterprise = "true";
+  });
+
+  afterEach(() => {
+    (config as any).isEnterprise = "false";
+    toastRecords.length = 0;
+  });
+
+  it.each([
+    ["the x-o2-authz header", outageHeader],
+    ["the authz_unavailable error_code", { data: { error_code: "authz_unavailable" } }],
+  ])("shows one warning toast for an outage named by %s, and still rejects", async (_, body) => {
+    const error = unavailable(body);
+    await expect(onRejected(error)).rejects.toBe(error);
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith({
+      variant: "warning",
+      message: "toastMessages.common.authzUnavailable",
+    });
+    expect(recordForbidden).not.toHaveBeenCalled();
+    expect(store.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("shows one toast for 20 failed requests while it is open, and a new one after it closes", async () => {
+    await Promise.allSettled(
+      Array.from({ length: 20 }, () => onRejected(unavailable(outageHeader))),
+    );
+    expect(toast).toHaveBeenCalledTimes(1);
+
+    toastRecords[0].open = false;
+    await expect(onRejected(unavailable(outageHeader))).rejects.toBeDefined();
+    expect(toast).toHaveBeenCalledTimes(2);
+  });
+
+  it("shares the open outage toast with a streaming search that hits the same outage", async () => {
+    await expect(onRejected(unavailable(outageHeader))).rejects.toBeDefined();
+    notifyAuthzUnavailable();
+    expect(toast).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a 503 that is not a permission-service outage untouched", async () => {
+    const error = unavailable({ data: { error_code: "draining" } });
+    await expect(onRejected(error)).rejects.toBe(error);
+    expect(toast).not.toHaveBeenCalled();
+    expect(recordForbidden).not.toHaveBeenCalled();
+  });
+
+  it("stays silent when the caller renders the outage itself", async () => {
+    const error = unavailable(outageHeader, { silentAuthzUnavailable: true });
+    await expect(onRejected(error)).rejects.toBe(error);
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it.each([["silentForbidden"], ["skipAccessToast"]])(
+    "still shows the outage toast for a call that only renders its own 403 (%s)",
+    async (flag) => {
+      const error = unavailable(outageHeader, { [flag]: true });
+      await expect(onRejected(error)).rejects.toBe(error);
+      expect(toast).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("keeps a real 403 deny on the access boundary with no outage toast", async () => {
+    const error = {
+      response: { status: 403, headers: {}, data: {} },
+      request: { responseURL: "http://localhost:5080/api/acme/streams" },
+      config: { url: "/api/acme/streams" },
+    };
+    await expect(onRejected(error)).rejects.toBe(error);
+    expect(recordForbidden).toHaveBeenCalledTimes(1);
+    expect(toast).not.toHaveBeenCalled();
   });
 });
 

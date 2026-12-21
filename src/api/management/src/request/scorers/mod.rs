@@ -19,6 +19,8 @@ use axum::{
 };
 use db::authz::{remove_ownership, set_ownership};
 #[cfg(feature = "enterprise")]
+use o2_enterprise::enterprise::secret_store::SecretError;
+#[cfg(feature = "enterprise")]
 use openobserve_api_common::extractors::Headers;
 #[cfg(feature = "enterprise")]
 use openobserve_core::{
@@ -28,6 +30,7 @@ use openobserve_core::{
     },
     authz::unavailable::{
         AuthzUnavailable, SITE_PERMISSION_CHECK, list_error_response, unavailable_response,
+        writable_ids,
     },
 };
 
@@ -47,9 +50,6 @@ use crate::{
 
 /// Most scorers one request may name; each costs a permission check before anything runs.
 pub(crate) const MAX_SCORERS_PER_REQUEST: usize = 50;
-
-/// Per-scorer PUT checks in flight at once when the org-wide one fails.
-const PERMISSION_CONCURRENCY: usize = 16;
 
 /// A provider read refused by the scorer rules, or unanswered because OpenFGA is unavailable.
 #[cfg(feature = "enterprise")]
@@ -94,6 +94,9 @@ fn scorer_error_response(value: ScorerError) -> Response {
         | ScorerError::InvalidCodeSignature => MetaHttpResponse::bad_request(value),
         ScorerError::DuplicateName => MetaHttpResponse::conflict(value),
         ScorerError::InUseByEvalJob => MetaHttpResponse::conflict(value),
+        ScorerError::SecretRef(code) => {
+            openobserve_core::http::secret_ref_response(code.as_str(), &value.to_string())
+        }
     }
 }
 
@@ -103,38 +106,24 @@ async fn redact_unwritable(
     user_id: &str,
     scorers: &mut [ScorerResponseBody],
 ) -> Result<(), AuthzUnavailable> {
-    use futures::StreamExt;
-
-    let mut ids: Vec<String> = scorers
+    let ids: Vec<String> = scorers
         .iter()
         .filter(|s| s.has_credentials())
         .map(|s| s.entity_id.clone())
         .collect();
-    if ids.is_empty()
-        || try_check_permissions(
-            org_id, org_id, user_id, "scorers", "PUT", None, true, false, false,
+    let every = try_check_permissions(
+        org_id, org_id, user_id, "scorers", "PUT", None, true, false, false,
+    );
+    let writable = writable_ids(ids, every, |id| async move {
+        try_check_permissions(
+            &id, org_id, user_id, "scorers", "PUT", None, false, false, true,
         )
-        .await?
-    {
+        .await
+    })
+    .await?;
+    let Some(writable) = writable else {
         return Ok(());
-    }
-    ids.sort_unstable();
-    ids.dedup();
-    let answers: Vec<_> = futures::stream::iter(ids)
-        .map(|id| async move {
-            try_check_permissions(
-                &id, org_id, user_id, "scorers", "PUT", None, false, false, true,
-            )
-            .await
-            .map(|allowed| allowed.then_some(id))
-        })
-        .buffer_unordered(PERMISSION_CONCURRENCY)
-        .collect()
-        .await;
-    let mut writable = std::collections::HashSet::new();
-    for answer in answers {
-        writable.extend(answer?);
-    }
+    };
     for scorer in scorers
         .iter_mut()
         .filter(|s| s.has_credentials() && !writable.contains(&s.entity_id))
@@ -241,7 +230,7 @@ pub async fn create_scorer(
     if let Err(err) = require_provider_read(&org_id, &user_email.user_id, &scorer).await {
         return err.into_response();
     }
-    match scorers::save_scorer(&org_id, scorer).await {
+    match scorers::save_scorer(&org_id, &user_email.user_id, scorer).await {
         Ok(s) => {
             set_ownership(&org_id, "scorers", Authz::new(&s.entity_id)).await;
             let resp: ScorerResponseBody = s.into();
@@ -370,7 +359,7 @@ pub async fn update_scorer(
     {
         return err.into_response();
     }
-    match scorers::update_scorer(&org_id, &entity_id, scorer).await {
+    match scorers::update_scorer(&org_id, &user_email.user_id, &entity_id, scorer).await {
         Ok(s) => {
             let resp: ScorerResponseBody = s.into();
             MetaHttpResponse::json(resp)
@@ -439,6 +428,20 @@ pub async fn test_scorer(
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
     axum::Json(body): axum::Json<ScorerTestRequestBody>,
 ) -> Response {
+    if let Some(entity_id) = test_entity_id(&body) {
+        let answer = (UserReads {
+            org_id: &org_id,
+            user_id: &user_email.user_id,
+        })
+        .try_can_read("scorers", entity_id)
+        .await;
+        if let Err(resp) = openobserve_core::authz::unavailable::require_permission(
+            answer,
+            "Not allowed to use this scorer",
+        ) {
+            return resp;
+        }
+    }
     match run_scorer_test(&org_id, &user_email.user_id, &body).await {
         Ok(resp) => MetaHttpResponse::json(resp),
         Err(err) => err.into_response(),
@@ -616,12 +619,21 @@ fn scorer_for_test(
         return Err(ScorerError::MissingName);
     }
 
-    scorer.id = "test_scorer".to_string();
-    scorer.entity_id = "test_scorer".to_string();
+    let entity_id = test_entity_id(body).unwrap_or("test_scorer");
+    scorer.id = entity_id.to_string();
+    scorer.entity_id = entity_id.to_string();
     scorer.org_id = org_id.to_string();
     scorer.version = 1;
     scorer.is_active = true;
     Ok(scorer)
+}
+
+/// The saved scorer a test names, if any; its refs are checked against that scorer's stored ones.
+fn test_entity_id(body: &ScorerTestRequestBody) -> Option<&str> {
+    body.entity_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
 }
 
 async fn score_config_info_for_test_scorer(
@@ -747,13 +759,21 @@ async fn run_scorer_test(
             })
         }
         infra::table::scorers::ScorerType::Remote => {
+            openobserve_core::llm_evaluations::scorers::secret_refs::validate_unsaved(
+                org_id, user_id, &scorer,
+            )
+            .await
+            .map_err(ScorerError::SecretRef)?;
             let remote_cfg =
                 openobserve_core::llm_evaluations::prepared_scorers::PreparedRemoteScorer::prepare(
                     org_id, &scorer,
                 )
                 .await
                 // Prepare only validates the inline config, so its errors are the caller's.
-                .map_err(|e| ScorerError::InvalidProviderConfig(e.to_string()))?;
+                .map_err(|e| match e.downcast_ref::<SecretError>() {
+                    Some(code) => ScorerError::SecretRef(*code),
+                    None => ScorerError::InvalidProviderConfig(e.to_string()),
+                })?;
 
             match remote_cfg.run(&attrs).await {
                 Ok(output) => {
@@ -958,6 +978,30 @@ mod tests {
     }
 
     #[test]
+    fn test_scorer_for_test_validates_against_the_named_saved_scorer() {
+        let body = |entity_id: serde_json::Value| -> ScorerTestRequestBody {
+            serde_json::from_value(serde_json::json!({
+                "name": "saved scorer",
+                "scorer": {
+                    "type": "remote",
+                    "template": "{}",
+                    "params": {"endpoint": "https://score.example.com/eval"}
+                },
+                "inputVariables": {},
+                "entityId": entity_id,
+            }))
+            .unwrap()
+        };
+        let named = scorer_for_test("org1", &body(serde_json::json!(" scorer-7 "))).unwrap();
+        assert_eq!(named.entity_id, "scorer-7");
+        assert_eq!(named.id, "scorer-7");
+        let blank = scorer_for_test("org1", &body(serde_json::json!(" "))).unwrap();
+        assert_eq!(blank.entity_id, "test_scorer");
+        let absent = scorer_for_test("org1", &body(serde_json::Value::Null)).unwrap();
+        assert_eq!(absent.entity_id, "test_scorer");
+    }
+
+    #[test]
     fn test_scorer_for_test_rejects_empty_name() {
         let body: ScorerTestRequestBody = serde_json::from_value(serde_json::json!({
             "name": " ",
@@ -999,6 +1043,23 @@ mod tests {
             "name": "probe",
             "scorer": judge("provider-1"),
             "inputVariables": {"output": "hello"}
+        }))
+        .unwrap();
+        let resp = test_scorer(Path("org1".to_string()), denied_user(), axum::Json(body)).await;
+        assert_eq!(resp.status().as_u16(), 403);
+    }
+
+    #[tokio::test]
+    async fn testing_as_an_unreadable_saved_scorer_is_refused() {
+        let body: ScorerTestRequestBody = serde_json::from_value(serde_json::json!({
+            "name": "probe",
+            "scorer": {
+                "type": "remote",
+                "template": "{}",
+                "params": {"endpoint": "https://score.example.com/eval"}
+            },
+            "inputVariables": {},
+            "entityId": "scorer-1"
         }))
         .unwrap();
         let resp = test_scorer(Path("org1".to_string()), denied_user(), axum::Json(body)).await;

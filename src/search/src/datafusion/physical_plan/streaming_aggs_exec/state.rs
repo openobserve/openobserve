@@ -23,9 +23,9 @@ use super::files::remove_query_local_files;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowFile {
     /// A complete, settled window that later queries may read.
-    Durable {
-        /// A later slice of this search reads it, so it is kept even when it cannot be durable.
-        read_later: bool,
+    Persistent {
+        /// A later slice of this search reads it, so it is kept even when it cannot persist.
+        read_by_later_slices: bool,
     },
     /// Read only by later slices of the same search.
     QueryLocal,
@@ -35,18 +35,24 @@ pub enum WindowFile {
 
 impl WindowFile {
     /// The window kept when a remote node returned only part of its data.
-    pub fn without_remote_data(self) -> Self {
+    pub fn with_partial_data(self) -> Self {
         match self {
-            Self::Durable { read_later: true } => Self::QueryLocal,
-            Self::Durable { read_later: false } => Self::Skip,
+            Self::Persistent {
+                read_by_later_slices: true,
+            } => Self::QueryLocal,
+            Self::Persistent {
+                read_by_later_slices: false,
+            } => Self::Skip,
             other => other,
         }
     }
 
     /// A later slice of this search reads the window.
-    pub fn read_later(self) -> bool {
+    pub fn read_by_later_slices(self) -> bool {
         match self {
-            Self::Durable { read_later } => read_later,
+            Self::Persistent {
+                read_by_later_slices,
+            } => read_by_later_slices,
             Self::QueryLocal => true,
             Self::Skip => false,
         }

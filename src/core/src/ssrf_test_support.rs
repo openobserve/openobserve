@@ -72,6 +72,34 @@ pub(crate) async fn secret_server() -> String {
     format!("http://127.0.0.1:{port}")
 }
 
+/// Base URL of a local server that echoes the `x-key` header it got: 200 on `/ok`, 401 elsewhere.
+pub(crate) async fn echo_server() -> String {
+    use tokio::io::AsyncWriteExt;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let request = read_request(&mut sock).await;
+            let status = if request.contains(" /ok ") {
+                "200 OK"
+            } else {
+                "401 Unauthorized"
+            };
+            let key = request
+                .lines()
+                .find_map(|line| line.strip_prefix("x-key: "))
+                .unwrap_or_default();
+            let body = format!("invalid token {key}");
+            let reply = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(reply.as_bytes()).await;
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
 /// Base URL of a local server that accepts every connection and never answers.
 pub(crate) async fn hanging_server() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -101,6 +129,7 @@ pub(crate) async fn truncated_server() -> String {
 }
 
 /// Base URL of a local server that answers 200 and keeps each raw request head, bytes unchanged.
+#[cfg(not(feature = "enterprise"))]
 pub(crate) async fn capture_server() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     use tokio::io::AsyncWriteExt;
     let heads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -118,8 +147,56 @@ pub(crate) async fn capture_server() -> (String, std::sync::Arc<std::sync::Mutex
     (format!("http://127.0.0.1:{port}"), heads)
 }
 
+#[cfg(feature = "enterprise")]
+pub(crate) async fn tls_body_echo_server(
+    cert_file: &std::path::Path,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::sync::Arc;
+
+    use tokio::io::AsyncWriteExt;
+    let made = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+    std::fs::write(cert_file, made.cert.pem()).unwrap();
+    let key = rustls::pki_types::PrivateKeyDer::try_from(made.signing_key.serialize_der()).unwrap();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![made.cert.der().clone()], key)
+        .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = listener.accept().await {
+            let Ok(mut sock) = acceptor.accept(tcp).await else {
+                continue;
+            };
+            let (_, request) = read_request_with_body(&mut sock).await;
+            let body = format!("invalid token {request}");
+            kept.lock().unwrap().push(request);
+            let reply = format!(
+                "HTTP/1.1 401 Unauthorized\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(reply.as_bytes()).await;
+            let _ = sock.shutdown().await;
+        }
+    });
+    (format!("https://localhost:{port}"), seen)
+}
+
 /// The request line and headers; the body is drained so the client never sees a reset.
-async fn read_request(sock: &mut tokio::net::TcpStream) -> String {
+async fn read_request(sock: &mut (impl tokio::io::AsyncRead + Unpin)) -> String {
+    read_request_with_body(sock).await.0
+}
+
+/// The request line and headers, and the body.
+async fn read_request_with_body(
+    sock: &mut (impl tokio::io::AsyncRead + Unpin),
+) -> (String, String) {
     use tokio::io::AsyncReadExt;
     let mut buf = Vec::new();
     let mut chunk = [0u8; 8192];
@@ -128,7 +205,7 @@ async fn read_request(sock: &mut tokio::net::TcpStream) -> String {
             break end + 4;
         }
         match sock.read(&mut chunk).await {
-            Ok(0) | Err(_) => return String::from_utf8_lossy(&buf).into_owned(),
+            Ok(0) | Err(_) => return (String::from_utf8_lossy(&buf).into_owned(), String::new()),
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
         }
     };
@@ -141,12 +218,15 @@ async fn read_request(sock: &mut tokio::net::TcpStream) -> String {
                 .then(|| value.trim().parse::<usize>().ok())?
         })
         .unwrap_or(0);
-    let mut remaining = (head_end + length).saturating_sub(buf.len());
-    while remaining > 0 {
+    while buf.len() < head_end + length {
         match sock.read(&mut chunk).await {
             Ok(0) | Err(_) => break,
-            Ok(n) => remaining = remaining.saturating_sub(n),
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
         }
     }
-    head
+    let end = buf.len().min(head_end + length);
+    (
+        head,
+        String::from_utf8_lossy(&buf[head_end..end]).into_owned(),
+    )
 }

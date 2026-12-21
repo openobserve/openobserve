@@ -99,6 +99,10 @@ const EditorRoute = defineComponent({
 
 const mountEditor = async (props: Record<string, unknown> = {}) => {
   editorProps = props;
+  vi.mocked(destinationService.getWithRevision).mockResolvedValue({
+    destination: props.destination as Record<string, unknown>,
+    revision: '"r0"',
+  });
   router = createRouter({
     history: createMemoryHistory(),
     routes: [

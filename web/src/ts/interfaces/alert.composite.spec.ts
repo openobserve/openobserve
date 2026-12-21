@@ -36,7 +36,6 @@ describe("composite alert DTO contracts", () => {
       context_attributes: { service: "checkout" },
       trigger_condition: { silence: 15 },
       creates_incident: true,
-      workflows: [],
       priority: 1,
       tags: ["service:checkout"],
       composite_condition: condition,

@@ -66,8 +66,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            right. Both sides are h-full off the flex row, so the editor fills
            whatever the shell gives it instead of guessing at viewport maths. -->
       <div class="flex min-h-0 flex-1">
-        <!-- Left: docked node palette (shared with Workflows). Same component
-             drives both editors, so the two palettes can never drift apart. -->
         <NodePalette
           v-if="pipelineObj.showNodePalette"
           v-show="!pipelineObj.dialog.show || pipelineObj.dialog.name != 'query'"
@@ -83,8 +81,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
              class that nothing in this repo defines, so it never resolved)
              makes this the offset parent for the canvas overlays: the start
              node and the edge-help toast. Without it they anchored to some
-             ancestor further up, so the start node sat at a different height
-             than the workflow canvas's, which IS positioned. -->
+             ancestor further up, so the start node sat at the wrong height. -->
         <div class="h-full min-w-0 flex-1">
           <div
             id="pipelineChartContainer"
@@ -370,7 +367,6 @@ const nodeTypes: any = [
     subtype: "function",
     io_type: "default",
     icon: "img:" + functionImage,
-    // Matches the workflow Function node subtitle (workflow.node.functionDesc).
     tooltip: t("pipeline.editorFunctionTooltip"),
     isSectionHeader: false,
   },
@@ -379,7 +375,6 @@ const nodeTypes: any = [
     subtype: "condition",
     io_type: "default",
     icon: "img:" + conditionImage,
-    // Matches the workflow Condition node subtitle (workflow.node.conditionDesc).
     tooltip: t("pipeline.editorConditionTooltip"),
     isSectionHeader: false,
   },

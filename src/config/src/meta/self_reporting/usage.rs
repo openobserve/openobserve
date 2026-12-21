@@ -103,7 +103,7 @@ pub fn is_feature_writer_stream(stream_name: &str) -> bool {
 ///
 /// Condition-bearing modules (alerts, derived streams, anomaly detection) use
 /// [`RunOutcome::Firing`] / [`RunOutcome::Normal`]; modules with no condition
-/// (reports, workflows, synthetics) use [`RunOutcome::Succeeded`].
+/// (reports, synthetics) use [`RunOutcome::Succeeded`].
 ///
 /// The legacy vocabulary is accepted on **read** via serde aliases so that
 /// `TriggerData` records written by an older build — which are read back as a
@@ -276,8 +276,6 @@ pub enum TriggerDataType {
     AnomalyDetection,
     #[serde(rename = "anomaly_detection_training")]
     AnomalyDetectionTraining,
-    #[serde(rename = "workflow")]
-    Workflow,
     #[serde(rename = "synthetics")]
     Synthetics,
     #[serde(rename = "slo")]
@@ -396,7 +394,7 @@ pub struct TriggerData {
     pub ack_source: Option<AckSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taken_over_from: Option<String>,
-    /// Whether a firing tried a destination, workflow or incident notification; None on old rows.
+    /// Whether a firing tried a destination or incident notification; None on old rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_attempted: Option<bool>,
     /// Set when `suppress_repeats` withheld a notification that repeated the last delivered state.
@@ -1418,7 +1416,6 @@ mod run_outcome_tests {
 
         assert!(!TriggerDataType::Report.is_condition_bearing());
         assert!(!TriggerDataType::CachedReport.is_condition_bearing());
-        assert!(!TriggerDataType::Workflow.is_condition_bearing());
         assert!(!TriggerDataType::Synthetics.is_condition_bearing());
         assert!(!TriggerDataType::Backfill.is_condition_bearing());
         assert!(!TriggerDataType::AnomalyDetectionTraining.is_condition_bearing());
@@ -1491,10 +1488,6 @@ mod run_outcome_tests {
     fn test_normalize_legacy_completed_non_condition_module_is_succeeded() {
         assert_eq!(
             normalize_outcome("completed", &TriggerDataType::Report, None),
-            Some(RunOutcome::Succeeded)
-        );
-        assert_eq!(
-            normalize_outcome("completed", &TriggerDataType::Workflow, None),
             Some(RunOutcome::Succeeded)
         );
     }
@@ -1645,7 +1638,7 @@ mod run_outcome_tests {
 
     #[test]
     fn test_value_fields_are_optional_and_omitted_when_unset() {
-        // Non-condition modules (reports, workflows) have no values to record;
+        // Non-condition modules (reports) have no values to record;
         // the fields must not bloat every record.
         let td = TriggerData {
             module: TriggerDataType::Report,

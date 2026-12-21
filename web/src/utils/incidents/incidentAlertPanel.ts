@@ -84,7 +84,6 @@ export type PanelDefinition = PanelAlert & {
   owner?: string;
   destinations?: string[];
   oncall_team?: string | null;
-  workflows?: string[];
   notify_on_recovery?: boolean;
   is_real_time?: boolean;
 };
