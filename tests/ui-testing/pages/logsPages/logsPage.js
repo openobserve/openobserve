@@ -13912,16 +13912,16 @@ export class LogsPage {
 
     /**
      * Live list of every POST `_search`/`_search_stream` sent from now on, optionally only those whose SQL names `stream`.
-     * Each entry: `{ type, searchType, histogram, size, from, sql, startTime, endTime, done }`, with the SQL decoded and whitespace-collapsed.
+     * Each entry: `{ type, searchType, histogram, size, from, sql, startTime, endTime, done, failed }`, with the SQL decoded and whitespace-collapsed.
      */
     trackSearchRequests({ stream } = {}) {
         const sent = [];
-        const settle = (req) => {
+        const settle = (req, failed) => {
             const entry = sent.find((r) => r.req === req);
-            if (entry) entry.done = true;
+            if (entry) Object.assign(entry, { done: true, failed });
         };
-        this.page.on('requestfinished', settle);
-        this.page.on('requestfailed', settle);
+        this.page.on('requestfinished', (req) => settle(req, false));
+        this.page.on('requestfailed', (req) => settle(req, true));
         this.page.on('request', (req) => {
             const url = new URL(req.url());
             if (req.method() !== 'POST' || !/\/_search(_stream)?$/.test(url.pathname)) return;
@@ -13946,6 +13946,7 @@ export class LogsPage {
             sent.push({
                 req,
                 done: false,
+                failed: false,
                 type: url.searchParams.get('type'),
                 searchType: url.searchParams.get('search_type'),
                 histogram: url.searchParams.get('is_ui_histogram') === 'true',
@@ -13969,6 +13970,14 @@ export class LogsPage {
         await expect
             .poll(() => sent.filter((r) => !r.done).length, { timeout, message: 'every tracked search must finish' })
             .toBe(0);
+    }
+
+    /** Last completed trackSearchRequests() entry with its body; the browser keeps no body for a search aborted mid-stream. */
+    async lastCompletedTrackedSearch(entries) {
+        const completed = entries.filter((r) => r.done && !r.failed);
+        expect(completed.length, 'a tracked search must complete without being aborted').toBeGreaterThan(0);
+        const entry = completed.at(-1);
+        return { entry, body: await (await entry.req.response()).text() };
     }
 
     /** Polls until the grid shows exactly `count` rows and every one contains `text`. */

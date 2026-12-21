@@ -371,9 +371,10 @@ test.describe('Functions Import & Export testcases', { tag: ['@functions-import-
     await pm.functionsImportExport.setImportJsonViaMonaco(
       JSON.stringify({ name, function: '. = .', params: 'row', transType: 0 }),
     );
-    await pm.functionsImportExport.runImport();
+    await pm.functionsImportExport.runImportAndWaitForList();
 
-    // Import redirects back to the list on its own; the row is there already.
+    // The server returns functions unordered and the list pages at 20, so on a busy org the row can sit on any page.
+    await pm.functionsPage.searchFunction(name);
     await pm.functionsPage.expectFunctionInList(name);
     expect(await page.evaluate(() => window.__o2NoReloadMarker === true)).toBe(true);
     testLogger.info('Test completed');

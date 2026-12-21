@@ -69,19 +69,22 @@ test.describe("Regression: IN (subquery) filter keeps the total to the matching 
       tag: ["@bug-16949", "@P1", "@regression", "@logsRegression"],
     },
     async ({ page }) => {
+      await pm.logsPage.selectStream(OUTER);
+      // With auto-run on (Cloud), the pick itself runs SELECT * FROM OUTER and its histogram, which is not under test.
+      await pm.logsPage.waitForPickedStreamSettled(OUTER);
       const histogramRequests = [];
       page.on("request", (req) => {
         if (
           req.url().includes("_search") &&
-          req.url().includes("is_ui_histogram=true")
+          req.url().includes("is_ui_histogram=true") &&
+          (req.postData() || "").includes(INNER)
         )
           histogramRequests.push(req.url());
       });
-      await pm.logsPage.selectStream(OUTER);
-      await pm.logsPage.clearAndFillQueryEditor(
+      await pm.logsPage.fillSqlQueryAndWaitForSqlMode(
         `SELECT * FROM "${OUTER}" WHERE seq IN (SELECT seq FROM "${INNER}" WHERE seq < 4)`,
       );
-      await pm.logsPage.clickRefreshButton();
+      await pm.logsPage.runQueryAndWaitForSearchEnd(INNER);
       await pm.logsPage.expectResultsGridSettledWithRows();
 
       await expect
