@@ -275,8 +275,8 @@ impl<'a> PartitionedSearch<'a> {
         self.pagination.take(res, streaming_aggs);
     }
 
-    /// Holds a partition's result until a chunk is due: one runs a row VRL on each partition that
-    /// `sends`, while an array VRL runs once on the page held from every partition when `done`.
+    /// Holds results until a chunk is due: a row VRL runs on each partition that `sends`, an array
+    /// VRL once on the page held from every partition when `done`. False once the client has left.
     async fn send_page(
         &mut self,
         res: Response,
@@ -293,6 +293,17 @@ impl<'a> PartitionedSearch<'a> {
         };
 
         self.run_vrl(&mut page)?;
+        self.finish.apply(&mut page);
+
+        self.scan_size += page.scan_size;
+        self.scan_records += page.scan_records;
+        // A streaming aggs chunk holds every row so far, so it replaces the count.
+        let streaming_id = self.plan.streaming_aggs().map(|run| run.state.id.as_str());
+        if streaming_id.is_some() {
+            self.records = page.hits.len();
+        } else {
+            self.records += page.hits.len();
+        }
 
         let query = &self.input.req.query;
         let window = if array_vrl {
@@ -300,7 +311,7 @@ impl<'a> PartitionedSearch<'a> {
         } else {
             window
         };
-        Ok(self.send_chunk(page, window).await)
+        Ok(self.emit.chunk(page, streaming_id, window).await)
     }
 
     fn run_vrl(&self, res: &mut Response) -> Result<(), infra::errors::Error> {
@@ -311,29 +322,6 @@ impl<'a> PartitionedSearch<'a> {
         vrl.apply(res, &self.input.trace_id)?;
         res.total = res.hits.len();
         Ok(())
-    }
-
-    /// Finishes a chunk over `window`, counts it for the summary log and sends it; false once the
-    /// client has left.
-    async fn send_chunk(&mut self, mut res: Response, window: (i64, i64)) -> bool {
-        self.finish.apply(&mut res);
-
-        self.scan_size += res.scan_size;
-        self.scan_records += res.scan_records;
-        // A streaming aggs chunk holds every row so far, so it replaces the count.
-        if self.plan.streaming_aggs().is_some() {
-            self.records = res.hits.len();
-        } else {
-            self.records += res.hits.len();
-        }
-
-        self.emit
-            .chunk(
-                res,
-                self.plan.streaming_aggs().map(|run| run.state.id.as_str()),
-                window,
-            )
-            .await
     }
 }
 
