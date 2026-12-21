@@ -17,6 +17,7 @@ import { inferResultFieldType } from "@/utils/logs/resultFieldType";
 import { CancelledError } from "@tanstack/vue-query";
 import { effectScope, getCurrentScope, nextTick, onScopeDispose, ref, type EffectScope } from "vue";
 import { byString } from "@/utils/json";
+import { rejectedStatus } from "@/utils/featureGate";
 import { useI18nTyped, raw } from "@/types/i18n";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
@@ -627,8 +628,8 @@ export const useStreamFields = () => {
       try {
         cached = (await getStreams(streamType, false, true, options.force === true)) as
           StreamListResponse | undefined;
-      } catch (e: any) {
-        if (e?.response?.status !== 403) throw e;
+      } catch (e) {
+        if (rejectedStatus(e) !== 403) throw e;
         denied = true;
         cached = listOfRequested(streamType, requestedStreams(options));
       }

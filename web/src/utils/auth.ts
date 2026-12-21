@@ -9,6 +9,7 @@ import userService from "@/services/users";
 import { b64DecodeUnicode, b64EncodeStandard, b64DecodeStandard } from "@/utils/formatters";
 import { useLocalUserInfo } from "@/utils/storage";
 import { getUUID, getUUIDv7 } from "@/utils/uuid";
+import { rejectedStatus } from "@/utils/featureGate";
 import { notifyTrialBlocked } from "@/utils/trialPaywallNotice";
 import { summaryHasUserData } from "@/utils/internalStreams";
 
@@ -165,9 +166,9 @@ export const routeGuard = async (to: any, from: any, next: any) => {
         store.dispatch("setIsDataIngested", true);
         next();
       }
-    } catch (error: any) {
+    } catch (error) {
       // A role without the summary grant cannot tell, so it is let through without a warning.
-      if (error?.response?.status !== 403)
+      if (rejectedStatus(error) !== 403)
         console.warn("Failed to fetch organization summary:", error);
       store.dispatch("setIsDataIngested", true);
       next();

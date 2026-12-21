@@ -22,6 +22,7 @@ import {
   featureState,
   forbiddenState,
   listForbiddenState,
+  rejectedStatus,
   licenseDeniedFeatures,
   licenseKeyLosses,
   licenseRequestUrl,
@@ -186,6 +187,17 @@ describe("listForbiddenState", () => {
     ]);
     expect(listForbiddenState({ status: 500 })).toBe(false);
     expect(listForbiddenState(undefined)).toBe(false);
+  });
+});
+
+describe("rejectedStatus", () => {
+  it("reads response.status, then a bare status, and ignores anything else", () => {
+    expect(rejectedStatus({ response: { status: 403 } })).toBe(403);
+    expect(rejectedStatus({ status: 404 })).toBe(404);
+    expect(rejectedStatus({ response: { status: "403" } })).toBeUndefined();
+    expect(rejectedStatus(new Error("x"))).toBeUndefined();
+    expect(rejectedStatus(null)).toBeUndefined();
+    expect(rejectedStatus("403")).toBeUndefined();
   });
 });
 

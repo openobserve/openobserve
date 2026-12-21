@@ -151,7 +151,7 @@ const { t } = useI18nTyped();
 const { confirm } = useConfirmDialog();
 
 const groupDetails = ref({
-  group_name: (router.currentRoute.value.params.group_name as string | undefined) ?? "",
+  group_name: String(router.currentRoute.value.params.group_name ?? ""),
   roles: [] as string[],
   users: [] as string[],
 });
@@ -233,7 +233,7 @@ const tabs = computed(() => {
 });
 
 const groupNotFound = ref(false);
-const editingGroup = computed(() => router.currentRoute.value.params.group_name as string);
+const editingGroup = computed(() => String(router.currentRoute.value.params.group_name ?? ""));
 
 // Only a list that omits the group proves it missing: the single-group read answers 200 for any name.
 const groupExists = (org: string, name: string): Promise<boolean> =>

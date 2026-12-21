@@ -38,6 +38,20 @@ interface RejectedResponse {
   };
 }
 
+/** The HTTP status of a rejected request, whether it sits on `response` or on the error itself. */
+export const rejectedStatus = (error: unknown): number | undefined => {
+  if (typeof error !== "object" || error === null) return undefined;
+  if (
+    "response" in error &&
+    typeof error.response === "object" &&
+    error.response !== null &&
+    "status" in error.response &&
+    typeof error.response.status === "number"
+  )
+    return error.response.status;
+  return "status" in error && typeof error.status === "number" ? error.status : undefined;
+};
+
 /** A key the backend did not send is enabled: older backends and ungated features omit it. */
 export const featureState = (features: FeatureStates | undefined, key: string): FeatureState =>
   features?.[key] ?? "enabled";
@@ -110,7 +124,7 @@ export const forbiddenState = (error: unknown): ForbiddenState =>
 
 /** A list query's refusal: `forbiddenState`, plus a bare `{ status: 403 }` that a query function may throw. */
 export const listForbiddenState = (error: unknown): ForbiddenState =>
-  forbiddenState(error) || (error as { status?: number } | undefined)?.status === 403;
+  forbiddenState(error) || rejectedStatus(error) === 403;
 
 /** The 403 a cipher keys request gets when the instance has the feature switched off, not a permission refusal. */
 export const cipherKeysNotEnabled = (error: unknown): boolean => {

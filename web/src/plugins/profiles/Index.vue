@@ -814,6 +814,7 @@ import { formatEventCount } from "@/utils/formatters";
 import { dataZoomBrushStyle } from "@/utils/chartTheme";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import useBreakpoint from "@/composables/useBreakpoint";
+import { rejectedStatus } from "@/utils/featureGate";
 
 const ChartRenderer = defineAsyncComponent(
   () => import("@/components/dashboards/panels/ChartRenderer.vue"),
@@ -1798,8 +1799,7 @@ const loadStreams = async () => {
     if (isStaleRun(run, org)) return;
     streamOptions.value = [];
     selectedStream.value = null;
-    if ((error as { response?: { status?: number } })?.response?.status === 403)
-      streamListDenied.value = true;
+    if (rejectedStatus(error) === 403) streamListDenied.value = true;
     else errorMessage.value = buildErrorMessage(error);
     return;
   }

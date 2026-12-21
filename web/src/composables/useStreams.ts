@@ -25,6 +25,7 @@ import { useStore } from "vuex";
 import StreamService from "@/services/stream";
 import { computed, ComputedRef } from "vue";
 import { deepCopy } from "@/utils/zincutils";
+import { rejectedStatus } from "@/utils/featureGate";
 import { isUserDataStream } from "@/utils/internalStreams";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import type { TranslateFn, I18nText } from "@/types/i18n";
@@ -287,7 +288,7 @@ const useStreams = (t: TranslateFn) => {
           await getStreams(streamType, false);
         } catch (e: any) {
           // A role may read one stream without being allowed to list them all.
-          if (e?.response?.status === 403)
+          if (rejectedStatus(e) === 403)
             return resolveWithoutList(streamName, streamType, resolve, reject);
           reject(toStreamError(e));
         }
@@ -362,7 +363,7 @@ const useStreams = (t: TranslateFn) => {
   const resolveWithoutList = async (
     streamName: string,
     streamType: string,
-    resolve: (value: any) => void,
+    resolve: (value: unknown) => void,
     reject: (reason: Error) => void,
   ) => {
     try {
@@ -371,12 +372,12 @@ const useStreams = (t: TranslateFn) => {
         takePrefetchedSchema(org, streamType, streamName) ??
         StreamService.schema(org, streamName, streamType);
       resolve(removeSchemaFields((await request).data));
-    } catch (err: any) {
+    } catch (err) {
       reject(
         withResponse(
           new Error(
             t("logStream.errorWhileFetchingSchema", {
-              message: err?.message || t("search.unknownError"),
+              message: (err instanceof Error && err.message) || t("search.unknownError"),
             }),
           ),
           err,
