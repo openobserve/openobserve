@@ -28,6 +28,13 @@ module.exports = {
   NATIVE_IOS_SERVICE: process.env.NATIVE_IOS_SERVICE || 'o2-native-ios',
   NATIVE_IOS_APP_ID: process.env.NATIVE_IOS_APP_ID || 'com.o2native.ios',
 
+  // Apps that link our SDK and the Datadog SDK together; the Datadog side reports to a local stand-in.
+  COEXIST_SERVICE: 'coexist-openobserve',
+  COEXIST_DATADOG_SERVICE: 'coexist-datadog',
+  COEXIST_ANDROID_APP_ID: 'com.o2coexist',
+  COEXIST_IOS_APP_ID: 'com.o2coexist.ios',
+  DD_INTAKE_PORT: Number(process.env.DD_INTAKE_PORT || 5199),
+
   // Maestro needs a device id for iOS; Android uses the single attached emulator.
   IOS_SIM_UDID: process.env.IOS_SIM_UDID || '',
 };

@@ -27,7 +27,9 @@ module.exports = defineConfig({
     { name: 'android-native', testMatch: /android-native\..*\.spec\.js/ },
     { name: 'rn-ios', testMatch: /rn-ios\..*\.spec\.js/ },
     { name: 'ios-native', testMatch: /ios-native\..*\.spec\.js/ },
-    // Docs-freshness check (no device); all skipped for now — see sdk-version-drift.spec.js.
+    { name: 'coexist-android', testMatch: /coexist-android\.spec\.js/ },
+    { name: 'coexist-ios', testMatch: /coexist-ios\.spec\.js/ },
+    // Reads the public registries, so CI runs it only on the weekly schedule.
     { name: 'sdk-drift', testMatch: /sdk-version-drift\.spec\.js/ },
   ],
 });

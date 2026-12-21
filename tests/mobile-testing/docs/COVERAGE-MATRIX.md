@@ -1,7 +1,7 @@
 # Mobile RUM SDK — Coverage Matrix & Gap Analysis
 
-_Coverage of the `tests/mobile-testing` suite across the four mobile tracks. **46 tests, 5 Playwright
-projects** (rn-android, android-native, rn-ios, ios-native, sdk-drift). The native tracks are now at
+_Coverage of the `tests/mobile-testing` suite across the four mobile tracks, plus two coexistence apps
+(`coexist-android`, `coexist-ios`) and the `sdk-drift` release check. The native tracks are now at
 RN parity — masking, network, background/foreground, user-identity and no-phone-home ship for both
 `android-native` and `ios-native` (previously listed here as deferred). The PR-description matrix is the
 authoritative capability×platform view; anything below marked "deferred / N/A" for those native
@@ -42,6 +42,24 @@ follow-ups) · **⚠** blocked by dashboard bug o2-enterprise#2289.
 | Crashed session viewable (UI) | ✓ | ✓ | ✓ | ✓ |
 | Error Tracking tab shows error (UI) | ⚠ skip | ⚠ skip | ⚠ skip | ⚠ skip |
 
+## Coexistence with the Datadog SDK
+
+One app must be able to hold our SDK and the Datadog SDK. With the 0.1.0 SDKs it could not, because both
+used the same Objective-C class names and Android storage folder (openobserve/openobserve#18148). `apps/o2-coexist-android` and `apps/o2-coexist-ios` link both SDKs; the
+Datadog side reports to `utils/datadogIntake.js` on the test host, never to Datadog. **The iOS column is
+written but has not passed in CI yet.**
+
+| Check | Android | iOS |
+|---|---|---|
+| Both SDKs build into one app | ✓ | ✓ (`-all_load`, so a duplicate symbol fails the build) |
+| Same sessions, views, actions, resources, errors, logs, in both start orders | ✓ | ✓ |
+| Neither SDK's data reaches the other's intake | ✓ | ✓ |
+| OpenObserve does not record the Datadog uploads as app requests | N/A: OkHttp tracking is per client | ✓ |
+| `stopSession()` starts a new session in both | ✓ | ✓ |
+| A crash is reported exactly once | ✓ both SDKs | ✓ OpenObserve only: one crash reporter per app |
+
+Not covered: Profiling, Flags, web views, trace headers, Session Replay content, long tasks.
+
 ## On-device validation status (Phase 5)
 
 Run against the emulator + booted iOS simulator on the migrated dev cluster:
@@ -79,16 +97,9 @@ is_crash=false** (all platforms). Offline/airplane-mode behavior remains a possi
 
 ## Product findings (log to o2-enterprise#2289)
 
-- **The RUM install docs in the UI pin a STALE SDK version.** The Data Sources → Real User
-  Monitoring page has all four platform tabs (Browser · React Native · Android · iOS, all BETA) — so
-  the docs exist. But the versions are hardcoded and have drifted behind the shipped SDKs:
-  | Platform | Version shown in the UI | Version we build/test | Drift |
-  |---|---|---|---|
-  | React Native | `0.1.0-alpha.4` (`RUM_RN_SDK_VERSION`, OSS `rumReactNative.ts`) | `alpha.6` | 2 behind |
-  | Android | `0.1.0-alpha4` (enterprise card) | `alpha5` | 1 behind |
-  | iOS | `from: "0.1.0-alpha.4"` (enterprise card) | `alpha.5` | 1 behind |
-  A customer copy-pasting from this page installs an older SDK than what's published. Root cause: the
-  version is a hardcoded constant with no freshness check.
+- **The RUM install docs in the UI hardcode the SDK version**, so they fall behind each release. The
+  `sdk-drift` project compares them, the CocoaPods pods and the React Native package's native pins with
+  the latest published versions. It runs weekly, never on a PR.
 - **The mobile RUM SDK is NOT enterprise-gated** — corrected. RUM ingestion (`/rum/v1/...` in the base
   OSS router, no enterprise import), the RUM dashboard (`web/src/views/RUM/*`), and the SDK packages
   (public npm/Maven/GitHub) are all **open source**. The ONLY edition difference is which *install-doc
@@ -96,7 +107,3 @@ is_crash=false** (all platforms). Offline/airplane-mode behavior remains a possi
   comment: "Adding iOS / Android / Flutter later"), while the enterprise build additionally shows the
   Android + iOS cards. So a docs-presence/drift test for Android/iOS runs `@enterprise`, but the SDK
   *functionality* tests are all OSS — which is why the self-contained (plain-OSS) CI works.
-- **How to verify (proposed):** (1) a **drift test** comparing the UI-pinned version against the
-  latest published (npm / Maven / GitHub releases) — currently RED; (2) **executable docs** — this
-  E2E suite already proves "these coordinates + this init code produce working RUM"; with the new
-  version injection it can run against the *documented* version and the *latest* to prove both work.
