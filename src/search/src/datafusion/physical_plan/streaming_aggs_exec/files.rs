@@ -22,7 +22,7 @@ use std::{
 use arrow::{
     array::{ArrayRef, RecordBatch, RecordBatchOptions},
     compute::cast,
-    datatypes::{DataType, SchemaRef},
+    datatypes::{DataType, Field, SchemaRef},
     error::ArrowError,
     ipc::{reader::FileReader as ArrowFileReader, writer::FileWriter as ArrowFileWriter},
 };
@@ -245,18 +245,19 @@ fn same_but_string_encoding(from: &DataType, to: &DataType) -> bool {
             DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View,
         ) => true,
         (DataType::List(from), DataType::List(to))
-        | (DataType::LargeList(from), DataType::LargeList(to)) => {
-            same_but_string_encoding(from.data_type(), to.data_type())
-        }
+        | (DataType::LargeList(from), DataType::LargeList(to)) => same_field(from, to),
         (DataType::Struct(from), DataType::Struct(to)) => {
-            from.len() == to.len()
-                && from.iter().zip(to.iter()).all(|(from, to)| {
-                    from.name() == to.name()
-                        && same_but_string_encoding(from.data_type(), to.data_type())
-                })
+            from.len() == to.len() && from.iter().zip(to.iter()).all(|(f, t)| same_field(f, t))
         }
         _ => from == to,
     }
+}
+
+fn same_field(from: &Field, to: &Field) -> bool {
+    from.name() == to.name()
+        && from.is_nullable() == to.is_nullable()
+        && from.metadata() == to.metadata()
+        && same_but_string_encoding(from.data_type(), to.data_type())
 }
 
 pub fn create_aggregation_cache_file_path(
@@ -340,7 +341,7 @@ mod tests {
             StructArray,
         },
         buffer::OffsetBuffer,
-        datatypes::{Field, Fields, Schema},
+        datatypes::{Fields, Schema},
     };
 
     use super::*;
@@ -559,6 +560,25 @@ mod tests {
         assert!(!same_but_string_encoding(
             &fields(DataType::Utf8, DataType::Int32),
             &renamed
+        ));
+
+        let list = |field: Field| DataType::List(Arc::new(field));
+        let item = Field::new("item", DataType::Int32, false);
+        assert!(!same_but_string_encoding(
+            &list(item.clone()),
+            &list(item.clone().with_name("renamed"))
+        ));
+        assert!(!same_but_string_encoding(
+            &list(item.clone()),
+            &list(item.clone().with_nullable(true))
+        ));
+        let tagged = item.with_metadata([("k", "v")]);
+        assert!(!same_but_string_encoding(
+            &fields(DataType::Utf8, DataType::Int32),
+            &DataType::Struct(Fields::from(vec![
+                Field::new("name", DataType::Utf8View, false),
+                tagged.with_name("age"),
+            ]))
         ));
     }
 }
