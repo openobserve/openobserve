@@ -141,6 +141,9 @@ function startResize(header: any, event: MouseEvent | TouchEvent) {
 
 const horizontalScroll = inject<{ value: boolean } | null>("o2TableHorizontalScroll", null);
 const boundedFillTable = inject<{ value: boolean } | null>("o2TableBoundedFill", null);
+const leftGutter = inject<{ value: number } | null>("o2TableLeftGutter", null);
+const leftGutterPx = computed(() => leftGutter?.value ?? 0);
+const hasLeftGutter = computed(() => leftGutterPx.value > 0);
 
 function handleSort(columnId: string, toggleHandler?: (event: Event) => void, event?: MouseEvent) {
   const meta = props.table.getColumn(columnId)?.columnDef?.meta as any;
@@ -529,7 +532,10 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
       <!-- Expand placeholder -->
       <th
         v-if="expansionEnabled"
-        class="border-table-header-border w-6 max-w-6 min-w-6 border-b px-0"
+        :class="[
+          'border-table-header-border w-6 max-w-6 min-w-6 border-b px-0',
+          hasLeftGutter ? 'bg-table-header-bg sticky left-0 z-20' : '',
+        ]"
         data-test="o2-table-th-expand"
       />
 
@@ -612,7 +618,7 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
           ...(headerPin(header) === 'left'
             ? {
                 position: 'sticky',
-                left: `${header.column.getStart?.('left') ?? 0}px`,
+                left: `${(header.column.getStart?.('left') ?? 0) + leftGutterPx}px`,
                 zIndex: 20,
                 boxShadow: 'var(--shadow-sticky-left)',
               }
@@ -990,7 +996,10 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
            checkbox gutter had its header columns offset from its body. -->
       <th
         v-if="expansionEnabled"
-        class="border-table-header-border w-6 max-w-6 min-w-6 border-b px-0"
+        :class="[
+          'border-table-header-border w-6 max-w-6 min-w-6 border-b px-0',
+          hasLeftGutter ? 'bg-table-header-bg sticky left-0 z-20' : '',
+        ]"
         data-test="o2-table-th-expand"
       />
 
@@ -1063,7 +1072,7 @@ function getStandardStickyTotalStyle(header: any): Record<string, any> {
           ...(headerPin(header) === 'left'
             ? {
                 position: 'sticky',
-                left: `${header.column.getStart?.('left') ?? 0}px`,
+                left: `${(header.column.getStart?.('left') ?? 0) + leftGutterPx}px`,
                 zIndex: 20,
                 boxShadow: 'var(--shadow-sticky-left)',
               }

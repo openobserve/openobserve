@@ -412,6 +412,19 @@ describe("Logs Index", async () => {
     );
   });
 
+  it("Should keep a double quote inside a single-quoted literal when converting to SQL mode", async () => {
+    wrapper.vm.searchObj.data.stream.selectedStream = ["stream1"];
+    wrapper.vm.searchObj.data.stream.selectedStreamFields = [{ name: "message" }];
+    wrapper.vm.searchObj.data.stream.interestingFieldList = ["message"];
+    wrapper.vm.searchObj.meta.quickMode = true;
+    wrapper.vm.searchObj.data.query = `message LIKE '%"%'`;
+
+    await wrapper.vm.setQuery(true);
+    await flushPromises();
+
+    expect(wrapper.vm.searchObj.data.query).toContain(`WHERE message LIKE '%"%'`);
+  });
+
   describe("search-job page crossing (4a §3.2.2, AC2.11)", () => {
     const prime = () => {
       const { searchObj } = wrapper.vm;
