@@ -45,9 +45,7 @@ const RELATED_IDS_KEY: &str = "related_incident_ids";
 const LINKED_CASE_IDS_KEY: &str = "linked_case_ids";
 /// Incident ids read per query by [firing_labels].
 const FIRING_LABELS_IDS_CHUNK: usize = 500;
-/// Groups one page of the rest pass reads.
 const FIRING_GROUPS_PAGE: usize = 64;
-/// `row_labels` bytes one rest pass reads before it stops.
 const FIRING_ROW_LABELS_READ_MAX_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, sea_orm::FromQueryResult)]

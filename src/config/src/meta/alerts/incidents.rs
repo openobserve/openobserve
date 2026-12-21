@@ -48,7 +48,6 @@ pub const ROW_LABELS_MAX_BYTES: usize = 32 * 1024;
 pub struct RowLabels {
     pub sets: Vec<BTreeMap<String, String>>,
     /// Sets were left out at a cap.
-    #[serde(default)]
     pub cut: bool,
 }
 
@@ -56,6 +55,30 @@ impl RowLabels {
     /// `None` for a value that is not this shape, so one bad row never hides its incident.
     pub fn parse(json: &str) -> Option<Self> {
         serde_json::from_str(json).ok()
+    }
+}
+
+/// Where a firing's labels come from, resolved once per alert instead of once per row.
+pub enum LabelSource {
+    Series,
+    Columns(Vec<String>),
+    Nothing,
+}
+
+impl LabelSource {
+    pub fn labels(
+        &self,
+        row: &serde_json::Map<String, serde_json::Value>,
+    ) -> HashMap<String, String> {
+        match self {
+            Self::Series => super::dispatch::promql_series_labels(row)
+                .into_iter()
+                .collect(),
+            Self::Columns(columns) => super::dispatch::row_group_labels(row, columns)
+                .into_iter()
+                .collect(),
+            Self::Nothing => HashMap::new(),
+        }
     }
 }
 
@@ -1828,26 +1851,24 @@ pub fn firing_labels(
     query: &super::QueryCondition,
     row: &serde_json::Map<String, serde_json::Value>,
 ) -> HashMap<String, String> {
+    firing_label_source(query).labels(row)
+}
+
+/// The label source of `query`, which parses its SQL at most once.
+pub fn firing_label_source(query: &super::QueryCondition) -> LabelSource {
     let group_by = query
         .aggregation
         .as_ref()
         .and_then(|a| a.group_by.as_deref())
         .filter(|g| !g.is_empty());
     match (&query.query_type, group_by) {
-        (super::QueryType::PromQL, _) => super::dispatch::promql_series_labels(row)
-            .into_iter()
-            .collect(),
-        (_, Some(group_by)) => super::dispatch::row_group_labels(row, group_by)
-            .into_iter()
-            .collect(),
+        (super::QueryType::PromQL, _) => LabelSource::Series,
+        (_, Some(group_by)) => LabelSource::Columns(group_by.to_vec()),
         (super::QueryType::SQL, None) => {
             let sql = query.sql.as_deref().unwrap_or_default();
-            let group_by = crate::utils::sql::group_by_columns(sql);
-            super::dispatch::row_group_labels(row, &group_by)
-                .into_iter()
-                .collect()
+            LabelSource::Columns(crate::utils::sql::group_by_columns(sql))
         }
-        _ => HashMap::new(),
+        _ => LabelSource::Nothing,
     }
 }
 
@@ -2189,6 +2210,54 @@ mod tests {
         ] {
             assert_eq!(firing_labels(&query, row), want, "{:?}", query.sql);
         }
+    }
+
+    #[test]
+    fn a_label_source_gives_each_rows_labels_as_firing_labels_does() {
+        use super::super::{
+            AggFunction, Aggregation, Condition, Operator, QueryCondition, QueryType,
+        };
+
+        let row = serde_json::json!({"pod": "api-1", "code": "500", "hits": 12})
+            .as_object()
+            .cloned()
+            .unwrap();
+        let grouped = QueryCondition {
+            aggregation: Some(Aggregation {
+                group_by: Some(vec!["pod".to_string()]),
+                function: AggFunction::Count,
+                having: Condition {
+                    column: "hits".to_string(),
+                    operator: Operator::GreaterThan,
+                    value: serde_json::json!(10),
+                    ignore_case: false,
+                    case_insensitive: None,
+                },
+                warning_value: None,
+                multi_alert: false,
+            }),
+            ..Default::default()
+        };
+        let sql = QueryCondition {
+            query_type: QueryType::SQL,
+            sql: Some("SELECT pod, code, count(*) AS hits FROM logs GROUP BY pod, code".into()),
+            ..Default::default()
+        };
+        let promql = QueryCondition {
+            query_type: QueryType::PromQL,
+            ..Default::default()
+        };
+        for query in [grouped, sql, promql] {
+            let source = firing_label_source(&query);
+            assert_eq!(source.labels(&row), firing_labels(&query, &row));
+            assert!(!source.labels(&row).is_empty());
+        }
+    }
+
+    #[test]
+    fn row_labels_without_cut_do_not_parse() {
+        assert!(RowLabels::parse(r#"{"sets":[{"a":"b"}],"cut":false}"#).is_some());
+        assert!(RowLabels::parse(r#"{"sets":[{"a":"b"}]}"#).is_none());
     }
 
     #[test]

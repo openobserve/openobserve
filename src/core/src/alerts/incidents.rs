@@ -4141,15 +4141,14 @@ fn other_rows_labels(
     semantic_groups: &[FieldAlias],
     siem: bool,
 ) -> Option<String> {
-    if siem {
+    if siem || notify_rows.len() < 2 {
         return None;
     }
     let fields = o2_enterprise::enterprise::alerts::incident_membership::evidence::GroupFields::new(
         semantic_groups,
     );
-    let rows = notify_rows
-        .iter()
-        .map(|row| config::meta::alerts::incidents::firing_labels(&alert.query_condition, row));
+    let source = config::meta::alerts::incidents::firing_label_source(&alert.query_condition);
+    let rows = notify_rows.iter().map(|row| source.labels(row));
     o2_enterprise::enterprise::alerts::incident_map::row_labels_json(rows, &fields)
 }
 
