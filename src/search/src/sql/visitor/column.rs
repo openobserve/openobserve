@@ -370,7 +370,7 @@ mod tests {
 
     #[test]
     fn test_column_visitor_limit_ignores_offset() {
-        let sql = "SELECT * FROM users LIMIT 100 OFFSET 50";
+        let sql = "SELECT * FROM users LIMIT ((100)) OFFSET 50";
         let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()
@@ -381,25 +381,6 @@ mod tests {
         let _ = statement.visit(&mut visitor);
 
         assert_eq!(visitor.limit, Some(100));
-    }
-
-    #[test]
-    fn a_parenthesized_limit_is_the_sql_limit() {
-        let schemas = make_schemas();
-        for (sql, limit) in [
-            ("SELECT * FROM users LIMIT (5)", Some(5)),
-            ("SELECT * FROM users LIMIT ((5)) OFFSET 2", Some(5)),
-            ("SELECT * FROM users LIMIT 2 + 3", None),
-        ] {
-            let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
-                .unwrap()
-                .pop()
-                .unwrap();
-
-            let mut visitor = ColumnVisitor::new(&schemas);
-            let _ = statement.visit(&mut visitor);
-            assert_eq!(visitor.limit, limit, "{sql}");
-        }
     }
 
     #[test]

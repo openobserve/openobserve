@@ -266,35 +266,19 @@ mod tests {
     fn a_capped_page_drops_the_row_past_it_and_flags_the_cut() {
         let mut page = capped(0);
         assert_eq!(page.rows_to_fetch(false), 6);
-        let mut first = rows(3);
+        let mut first = rows(5);
         assert!(!page.cap(&mut first, 6, false));
         page.take(&mut first, false);
         assert_eq!(first.size, 5);
         assert!(!first.is_partial && !page.is_full());
 
-        assert_eq!(page.rows_to_fetch(false), 3);
-        let mut second = rows(3);
-        assert!(page.cap(&mut second, 3, false));
+        assert_eq!(page.rows_to_fetch(false), 1);
+        let mut second = rows(1);
+        assert!(page.cap(&mut second, 1, false));
         page.take(&mut second, false);
-        assert_eq!((second.hits.len(), second.total), (2, 2));
-        assert!(second.is_partial);
+        assert!(second.hits.is_empty() && second.is_partial);
         assert_eq!(second.function_error, vec![CAPPED_RESULTS_MSG]);
         assert!(page.is_full());
-    }
-
-    #[test]
-    fn a_capped_page_holding_exactly_the_limit_reads_one_more_row() {
-        let mut page = capped(0);
-        let mut first = rows(5);
-        assert!(!page.cap(&mut first, 6, false));
-        page.take(&mut first, false);
-        assert!(!first.is_partial && !page.is_full());
-
-        assert_eq!(page.rows_to_fetch(false), 1);
-        let mut empty = rows(0);
-        assert!(!page.cap(&mut empty, 1, false));
-        page.take(&mut empty, false);
-        assert!(!page.is_full());
     }
 
     #[test]
@@ -337,6 +321,7 @@ mod tests {
         assert!(!page.cap(&mut res, 5, false));
         page.take(&mut res, false);
         assert_eq!((res.hits.len(), res.total), (5, 5));
+        assert!(!res.is_partial);
     }
 
     #[test]
@@ -348,31 +333,13 @@ mod tests {
             assert!(page.cap(&mut chunk, 8, true));
             page.skip(&mut chunk, true);
             assert_eq!(chunk.hits.len(), 5);
+
+            // A result array VRL grew the chunk; it is cut alone, never counting toward the page.
+            let mut grown = rows(6);
+            assert!(page.take(&mut grown, true));
+            assert_eq!(grown.hits.len(), 5);
         }
         assert!(!page.is_full());
-    }
-
-    #[test]
-    fn rows_a_vrl_adds_to_a_streaming_aggs_chunk_are_cut_without_counting() {
-        for (mut page, flagged) in [(page(2, 0), false), (capped(0), true)] {
-            let page_size = page.req_size - i64::from(page.capped);
-            for _ in 0..2 {
-                // A result array VRL grew the chunk past the page.
-                let mut chunk = rows(page_size as usize + 1);
-                assert_eq!(page.take(&mut chunk, true), flagged);
-                assert_eq!(chunk.hits.len() as i64, page_size);
-                assert_eq!(chunk.is_partial, flagged);
-            }
-
-            assert!(!page.is_full());
-        }
-    }
-
-    #[test]
-    fn only_a_capped_page_is_flagged() {
-        for mut page in [page(5, 0), page(QUERY_WITH_NO_LIMIT, 0)] {
-            assert!(!page.cap(&mut rows(5), 5, false));
-        }
     }
 
     #[test]

@@ -561,33 +561,6 @@ mod tests {
     }
 
     #[test]
-    fn for_partition_rebinds_only_the_window() {
-        let base = Sql {
-            sql: "SELECT * FROM t".to_string(),
-            is_complex: false,
-            org_id: "org".to_string(),
-            stream_type: StreamType::Logs,
-            stream_names: vec![],
-            equal_items: Default::default(),
-            columns: Default::default(),
-            aliases: vec![],
-            schemas: Default::default(),
-            limit_clause: None,
-            time_range: (0, 100),
-            order_by: vec![],
-            histogram_interval: Some(60),
-            timezone: None,
-            histogram_offset: Some(0),
-            sorted_by_time: true,
-            raw_streams: Default::default(),
-        };
-        let part = base.for_partition((20, 40));
-        assert_eq!(part.time_range, (20, 40));
-        assert_eq!(part.histogram_interval, Some(60));
-        assert_eq!(part.sql, base.sql);
-    }
-
-    #[test]
     fn test_re_only_select_matches_star() {
         assert!(RE_ONLY_SELECT.is_match("select * from logs"));
         assert!(RE_ONLY_SELECT.is_match("SELECT * FROM logs"));

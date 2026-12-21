@@ -645,19 +645,13 @@ mod tests {
     }
 
     #[test]
-    fn a_gauge_dropped_while_pending_uncounts_it() {
-        let org = "gauge_pending_org";
-        let gauge = QueryGauge::pending(org);
-        assert_eq!(counted(org), (1, 0));
-
-        drop(gauge);
-        assert_eq!(counted(org), (0, 0));
-    }
-
-    #[test]
     fn a_gauge_moves_to_running_once_and_drops_to_zero() {
         let org = "gauge_running_org";
+        drop(QueryGauge::pending(org));
+        assert_eq!(counted(org), (0, 0));
+
         let mut gauge = QueryGauge::pending(org);
+        assert_eq!(counted(org), (1, 0));
         gauge.mark_running();
         gauge.mark_running();
         assert_eq!(counted(org), (0, 1));

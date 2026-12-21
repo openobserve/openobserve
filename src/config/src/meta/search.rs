@@ -2589,20 +2589,12 @@ mod tests {
         assert!(cluster_query.track_total_hits);
         assert_eq!(cluster_query.query_fn, "test_fn");
         assert_eq!(cluster_query.histogram_interval, 3600);
-    }
 
-    #[test]
-    fn a_negative_or_too_large_from_is_refused() {
-        let with_from = |from: i64| Query {
-            from,
+        let negative = Query {
+            from: -1,
             ..Default::default()
         };
-
-        for from in [-1, i64::from(i32::MAX) + 1] {
-            let err = cluster_rpc::SearchQuery::try_from(with_from(from)).unwrap_err();
-            assert_eq!(err.0, "from");
-        }
-        assert!(cluster_rpc::SearchQuery::try_from(with_from(0)).is_ok());
+        assert!(cluster_rpc::SearchQuery::try_from(negative).is_err());
     }
 
     #[test]

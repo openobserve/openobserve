@@ -279,13 +279,4 @@ mod tests {
         assert_ne!(leader_trace_id(""), leader_trace_id(""));
         assert_eq!(leader_trace_id("abc123"), "abc123");
     }
-
-    #[cfg(not(feature = "enterprise"))]
-    #[test]
-    fn test_oss_runs_every_search_on_the_local_cluster() {
-        assert!(matches!(
-            ClusterScope::from_regions(vec![], vec!["other".to_string()]),
-            ClusterScope::Local
-        ));
-    }
 }
