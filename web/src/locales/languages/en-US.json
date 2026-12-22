@@ -14184,8 +14184,17 @@
             "managed_db": "Managed database",
             "pod": "Pod",
             "workload": "Workload",
-            "k8s_node": "Kubernetes node"
+            "k8s_node": "Kubernetes node",
+            "net_device": "Network device"
           },
+          "reason": {
+            "seenDownBy": "Seen down by {count} neighbor | Seen down by {count} neighbors",
+            "isolated": "Isolated"
+          },
+          "cableDown": "{down} of {cables} link down | {down} of {cables} links down",
+          "chassisId": "Chassis ID: {value}",
+          "address": "Address: {value}",
+          "moreNetwork": "{count} more unhealthy neighbor or attached host not shown | {count} more unhealthy neighbors or attached hosts not shown",
           "cluster": "Cluster: {value}",
           "namespace": "Namespace: {value}",
           "controller": "Controller: {kind}",
@@ -14225,7 +14234,9 @@
           "related": "Possibly related"
         },
         "evidence": {
-          "errors": "Calls from {client} to {server} failing since {time}."
+          "errors": "Calls from {client} to {server} failing since {time}.",
+          "ports_down": "Links between {client} and {server} down since {time}.",
+          "cut_off": "{server} cut off from the network since {time}."
         },
         "viewOnMap": "View on Incident Map",
         "serviceMapTab": "Service map",
@@ -19563,7 +19574,8 @@
         "managed_db": "Managed databases",
         "pod": "Pods",
         "workload": "Workloads",
-        "k8s_node": "Kubernetes nodes"
+        "k8s_node": "Kubernetes nodes",
+        "net_device": "Network devices"
       },
       "loading": "Loading service graph...",
       "retry": "Retry",
@@ -41964,7 +41976,8 @@
       "title": {
         "rows": "Drop rows",
         "field": "Drop a field",
-        "stream": "Drop a metric"
+        "stream": "Drop a metric",
+        "aggregation": "Merge labels"
       },
       "condition": "Condition",
       "runAgain": "Preview again",
@@ -42084,7 +42097,8 @@
       "kind": {
         "rows": "Rows",
         "field": "Field",
-        "stream": "Metric"
+        "stream": "Metric",
+        "aggregation": "Merged labels"
       },
       "wholeStream": "The whole stream",
       "path": {
@@ -42125,7 +42139,12 @@
       "streamDeleted": "Stream deleted",
       "emptyStart": "Start with Drop on a recommendation in the Overview. Each rule you apply then appears here.",
       "goToOverview": "Go to Overview",
-      "search": "Search rules"
+      "search": "Search rules",
+      "merge": {
+        "turnOff": "The Advisor removes this rule from the Fleet configuration and publishes a new version. New data keeps the labels once you roll that version out in Fleet. If the rule is only in your draft, only the draft changes. Labels already removed cannot be recovered.",
+        "stop": "This does not undo the merge: the labels are still removed. To undo it, remove the block from the collector's configuration.",
+        "versionPublished": "Published version {version} without the rule. Roll it out in Fleet to keep the labels again."
+      }
     },
     "effect": {
       "titleRows": "Dropped: {rule}",
@@ -42135,12 +42154,14 @@
       "chart": {
         "rows": "Rows matching the condition, per day",
         "field": "Rows where {field} is present, per day",
-        "stream": "Rows received, per day"
+        "stream": "Rows received, per day",
+        "aggregation": "Rows received, per day"
       },
       "dayValue": {
         "rows": "{count} matching row | {count} matching rows",
         "field": "{count} row holding the field | {count} rows holding the field",
-        "stream": "{count} row | {count} rows"
+        "stream": "{count} row | {count} rows",
+        "aggregation": "{count} row | {count} rows"
       },
       "markRegistered": "The dashed line marks when the rule was registered, {time}.",
       "markRollout": "The dashed line marks when the rollout started, {time}.",
@@ -42158,7 +42179,8 @@
         "notApplicable": "Not applicable",
         "othersNote": {
           "field": "A field rule does not change row counts.",
-          "stream": "The whole metric is removed by intent."
+          "stream": "The whole metric is removed by intent.",
+          "aggregation": "Only the series of this metric are merged."
         },
         "othersLater": "Checked once the rule is in effect",
         "othersFell": "Other rows fell",
@@ -42193,7 +42215,8 @@
       "quantity": {
         "rows": "Matching rows a day: {before} before, {after} since",
         "field": "Rows holding the field a day: {before} before, {after} since",
-        "stream": "Rows a day: {before} before, {after} since"
+        "stream": "Rows a day: {before} before, {after} since",
+        "aggregation": "Rows a day: {before} before, {after} since"
       },
       "others": "Other rows a day: {before} before, {after} since",
       "collateral": "Rows the rule does not match fell by more than half. Check that the change drops only what it should.",
@@ -42207,6 +42230,7 @@
       "fleet": {
         "draft_in_fleet": "Draft in Fleet",
         "draft_discarded": "Draft discarded",
+        "incomplete": "Incomplete",
         "published_not_rolled_out": "Published, not rolled out",
         "rolling_out": "Rolling out",
         "rolled_out": "Rolled out",
@@ -42214,13 +42238,19 @@
         "explain": {
           "draft_in_fleet": "The change is in the configuration's draft. Publish it in Fleet.",
           "draft_discarded": "Neither the draft nor a later version has the change; it was discarded or removed.",
+          "incomplete": "The configuration has only a part of this change, so the metric can be lost or stored twice. Turn this rule off, then merge the labels again.",
           "published_not_rolled_out": "Version {version} has the change; no fleet runs it yet.",
           "rolling_out": "Version {version} is rolling out since {time}.",
           "rolled_out": "Version {version} runs on a fleet since {time}."
         }
       },
       "tooEarlyRollout": "The rollout started less than an hour ago. Open it again later.",
-      "periodRollout": "Before: the 7 days up to {registered}, when the rollout started. Since: from {since}."
+      "periodRollout": "Before: the 7 days up to {registered}, when the rollout started. Since: from {since}.",
+      "titleAggregation": "Merged labels: {labels}",
+      "explainMerge": {
+        "in_effect": "The merged labels have stopped arriving.",
+        "not_in_effect": "The merged labels still arrive. Check that the change reached the collector, and that every sender goes through it."
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42265,7 +42295,6 @@
     "merge": {
       "open": "Analyse merge",
       "title": "Merge labels",
-      "subTitle": "Preview of merging {count} label; nothing is changed. | Preview of merging {count} labels; nothing is changed.",
       "saves": "What merging saves",
       "period": "Approximate active series in the last {minutes} minute: {range}. | Approximate active series in the last {minutes} minutes: {range}.",
       "notCounted": "Not counted.",
@@ -42305,10 +42334,13 @@
         "objectsNotScanned": "No finished run has scanned the saved objects yet.",
         "runErrors": "The last run finished with errors, so some facts may be missing: {error}",
         "objectsNotChecked": "These kinds of saved object are not checked: {kinds}.",
-        "labelLookups": "Label and series lookups through the Prometheus API are not recorded.",
-        "attributeMapping": "Which collector attribute each label comes from is not confirmed.",
-        "notACounter": "Only cumulative counters are aggregated; this metric is a {type}."
-      }
+        "labelLookups": "Label and series lookups through the Prometheus API are not recorded."
+      },
+      "config": "Recommended collector configuration",
+      "configIntro": "It removes {labels} at the collector. The metric keeps its name.",
+      "configExisting": "A rule already merges {labels} of this metric. To merge other labels, take that rule off the Applied list first.",
+      "configByHand": "Add this to the collector, then come back and click I've applied it.",
+      "checking": "Preparing the configuration…"
     },
     "subtitle": "Find unused, oversized and sensitive telemetry, and act on it",
     "lastRun": "Last run: {date}, {time}"

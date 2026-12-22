@@ -295,6 +295,9 @@ const explainLine = computed(() => {
   if (state === "unknown" && props.rule.kind === "stream") {
     return t("telemetryAdvisor.effect.explain.unknownStream");
   }
+  if (props.rule.kind === "aggregation" && (state === "in_effect" || state === "not_in_effect")) {
+    return t(`telemetryAdvisor.effect.explainMerge.${state}`);
+  }
   return t(`telemetryAdvisor.effect.explain.${state}`);
 });
 
@@ -401,6 +404,9 @@ const title = computed(() => {
   }
   if (rule.kind === "field") {
     return t("telemetryAdvisor.effect.titleField", { field: raw(rule.field ?? "") });
+  }
+  if (rule.kind === "aggregation") {
+    return t("telemetryAdvisor.effect.titleAggregation", { labels: raw(rule.labels.join(", ")) });
   }
   return t("telemetryAdvisor.effect.titleStream", { stream: raw(rule.stream_name) });
 });

@@ -343,6 +343,7 @@ async fn place_pool(
         .map(|r| IncidentLabels {
             id: &r.id,
             group_values: &r.group_values,
+            opened_at: r.first_alert_at,
         })
         .collect();
     let found = read_nodes(org, now, &labels, kinds).await;
@@ -373,6 +374,7 @@ async fn read_nodes(
             host_metrics: false,
             kubernetes: false,
             flows: false,
+            fabric: false,
         },
         budget: &budget,
         limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
