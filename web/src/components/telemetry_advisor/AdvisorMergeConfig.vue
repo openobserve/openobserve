@@ -112,9 +112,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :target="preview.target"
           :keys="{}"
         />
-        <OText variant="body" as="p">{{
-          fleet ? t("telemetryAdvisor.rule.otherSenders") : t("telemetryAdvisor.merge.configByHand")
+        <OText v-if="fleet" variant="body" as="p">{{
+          t("telemetryAdvisor.rule.otherSenders")
         }}</OText>
+        <ol
+          v-else
+          class="text-text-body flex list-decimal flex-col gap-1 ps-5 text-sm"
+          data-test="telemetry-advisor-merge-config-steps"
+        >
+          <li>{{ t("telemetryAdvisor.merge.stepCopy", { placeholder: PLACEHOLDER }) }}</li>
+          <li>{{ t("telemetryAdvisor.merge.stepRestart") }}</li>
+          <li>
+            {{
+              t("telemetryAdvisor.merge.stepConfirm", {
+                button: t("telemetryAdvisor.rule.applied"),
+              })
+            }}
+          </li>
+        </ol>
         <div class="flex items-center justify-between gap-2">
           <OButton
             variant="ghost"
@@ -167,6 +182,9 @@ import AdvisorAboutButton from "./AdvisorAboutButton.vue";
 import AdvisorFleetPicker from "./AdvisorFleetPicker.vue";
 import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
 import type { FleetReady, MergeStep } from "./useRuleSave";
+
+/** How the generated YAML marks what the user has to fill in. */
+const PLACEHOLDER = raw("<your …>");
 
 const props = defineProps<{ stream: string; labels: string[] }>();
 /** What the drawer's footer offers. */

@@ -109,6 +109,8 @@ describe("AdvisorMergeConfig", () => {
     const { wrapper } = await mountConfig();
     expect(wrapper.find(at("note")).text()).toBe("note");
     expect(wrapper.text()).toContain("every 30 seconds");
+    expect(wrapper.find(at("steps")).text()).toContain("Replace each <your …>");
+    expect(wrapper.find(at("steps")).text()).toContain('Click "I\'ve applied it".');
     wrapper.unmount();
   });
 
