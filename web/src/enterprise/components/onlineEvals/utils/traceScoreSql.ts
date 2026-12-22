@@ -22,14 +22,44 @@ export type TraceScoreScope = "span" | "trace";
 export const TRACE_SCORES_LIMIT = 10000;
 const SPAN_SCORES_LIMIT = 100;
 
+/** Past this many evaluations the key list makes the SQL too long, so every score in the window is ranked instead. */
+const MAX_LISTED_KEYS = 1000;
+
+const targetFilter = (scope: TraceScoreScope, targetId: string): string =>
+  `CAST(${scope === "span" ? "span_id" : "trace_id"} AS VARCHAR) = ${sqlLiteral(targetId)}`;
+
+/** The evaluation keys of one target. No ranking here, so the engine can use the `trace_id` index. */
+export function buildTargetScoreKeysSql(scope: TraceScoreScope, targetId: string): string {
+  return [
+    "SELECT evaluation_key",
+    'FROM "_llm_scores"',
+    `WHERE ${targetFilter(scope, targetId)}`,
+    `LIMIT ${TRACE_SCORES_LIMIT}`,
+  ].join("\n");
+}
+
+/** Matches every version of the evaluations in `keyRows`, whichever trace it names; null when they cannot be listed. */
+export function scoreCandidatesSql(keyRows: { evaluation_key?: unknown }[]): string | null {
+  const keys = new Set(keyRows.map((row) => String(row.evaluation_key ?? "")));
+  if (keyRows.length >= TRACE_SCORES_LIMIT || keys.size > MAX_LISTED_KEYS) return null;
+  // Legacy rows have no key and are ranked by a derived one, so all of them stay in.
+  const legacy = keys.delete("") ? ["NULLIF(CAST(evaluation_key AS VARCHAR), '') IS NULL"] : [];
+  const listed = keys.size
+    ? [`CAST(evaluation_key AS VARCHAR) IN (${[...keys].map(sqlLiteral).join(", ")})`]
+    : [];
+  return [...listed, ...legacy].join(" OR ");
+}
+
 /** The same `_llm_scores` records Quality aggregates, narrowed to one span or to every span and run score of a trace. */
-export function buildTargetScoresSql(scope: TraceScoreScope, targetId: string): string {
-  const column = scope === "span" ? "span_id" : "trace_id";
-  const where = `CAST(${column} AS VARCHAR) = ${sqlLiteral(targetId)}`;
+export function buildTargetScoresSql(
+  scope: TraceScoreScope,
+  targetId: string,
+  candidates: string | null = null,
+): string {
   // `*` because older streams lack optional columns such as output_span_id, and naming one fails the query.
   return [
     "SELECT *",
-    `FROM ${latestScoresFromSql(where)}`,
+    `FROM ${latestScoresFromSql(targetFilter(scope, targetId), candidates)}`,
     "ORDER BY _timestamp DESC",
     `LIMIT ${scope === "trace" ? TRACE_SCORES_LIMIT : SPAN_SCORES_LIMIT}`,
   ].join("\n");

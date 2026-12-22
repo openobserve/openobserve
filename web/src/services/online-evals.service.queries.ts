@@ -24,7 +24,7 @@ import onlineEvalsService, {
 } from "./online-evals.service";
 import { onlineEvalKeys } from "./online-evals.service.querykeys";
 import search from "./search";
-import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
+import { LIVE_STALE_TIME, MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
 import { quantizeRange, stableFilters } from "@/composables/query/queryClient";
 
 /** One entry serves both Settings › LLM Providers and Online Evals, so it takes the shorter of the two tiers. */
@@ -111,6 +111,26 @@ export const qualitySpansQuery = (
       return response.data?.hits ?? [];
     },
     staleTime: MEDIUM_STALE_TIME,
+  });
+
+export interface TargetScores {
+  /** Where the window that was read starts, so a reader that needs an earlier one can tell. */
+  startTimeUs: number;
+  rows: Record<string, unknown>[];
+}
+
+/** The judge scores of one span or trace. Scores land while a trace is open, and a failed lookup shows Retry at once. */
+export const targetScoresQuery = (
+  org: string,
+  scope: string,
+  targetId: string,
+  read: () => Promise<TargetScores>,
+) =>
+  queryOptions({
+    queryKey: onlineEvalKeys.targetScores(org, scope, targetId),
+    queryFn: read,
+    staleTime: LIVE_STALE_TIME,
+    retry: false,
   });
 
 /** A streaming SQL runner: the caller's useLLMStreamQuery, which encodes SQL as the org requires and owns cancel. */

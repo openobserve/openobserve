@@ -168,7 +168,7 @@ watch(
 
 /** Lets a caller that just recorded a score refresh the chips without waiting for props to change. */
 function refresh() {
-  void load(props.scope, props.targetId, props.startTimeUs);
+  void load(props.scope, props.targetId, props.startTimeUs, true);
 }
 
 defineExpose({ refresh });

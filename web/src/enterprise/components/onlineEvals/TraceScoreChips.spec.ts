@@ -159,7 +159,7 @@ describe("TraceScoreChips overflow", () => {
     expect(wrapper.find('[data-test="annotate-cta"]').exists()).toBe(false);
     mockLoad.mockClear();
     await wrapper.get('[data-test="trace-score-chips-retry"]').trigger("click");
-    expect(mockLoad).toHaveBeenCalledWith("span", "span-1", 1_000);
+    expect(mockLoad).toHaveBeenCalledWith("span", "span-1", 1_000, true);
   });
 
   it("exposes refresh() so a caller can re-run the query after recording a new score", async () => {
@@ -167,7 +167,7 @@ describe("TraceScoreChips overflow", () => {
 
     (wrapper.vm as unknown as { refresh: () => void }).refresh();
 
-    expect(mockLoad).toHaveBeenCalledWith("span", "span-1", 1_000);
+    expect(mockLoad).toHaveBeenCalledWith("span", "span-1", 1_000, true);
   });
 
   it("renders every chip directly when there are only a couple", async () => {

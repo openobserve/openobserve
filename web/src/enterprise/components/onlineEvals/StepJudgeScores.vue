@@ -165,7 +165,7 @@ watch(
 );
 
 function refresh() {
-  void load("trace", props.traceId, props.startTimeUs);
+  void load("trace", props.traceId, props.startTimeUs, true);
 }
 
 defineExpose({ refresh });

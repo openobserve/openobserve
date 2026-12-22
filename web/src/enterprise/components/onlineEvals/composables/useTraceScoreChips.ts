@@ -13,16 +13,28 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { ref } from "vue";
+import { onScopeDispose, ref } from "vue";
 import { useStore } from "vuex";
+import { QueryObserver, type QueryKey } from "@tanstack/vue-query";
 import {
   isCancelledRequest,
   useLLMStreamQuery,
 } from "@/plugins/traces/composables/useLLMStreamQuery";
 import { type ScoreConfig } from "@/services/online-evals.service";
-import { scoreConfigsQuery } from "@/services/online-evals.service.queries";
+import {
+  scoreConfigsQuery,
+  targetScoresQuery,
+  type TargetScores,
+} from "@/services/online-evals.service.queries";
+import { onlineEvalKeys } from "@/services/online-evals.service.querykeys";
 import { queryClient } from "@/composables/query/queryClient";
-import { buildTargetScoresSql, type TraceScoreScope } from "../utils/traceScoreSql";
+import { readQuery } from "@/composables/query/readQuery";
+import {
+  buildTargetScoreKeysSql,
+  buildTargetScoresSql,
+  scoreCandidatesSql,
+  type TraceScoreScope,
+} from "../utils/traceScoreSql";
 import { scoreHealthy, thresholdForConfig } from "../utils/scoreThreshold";
 
 export interface TraceScoreChip {
@@ -73,6 +85,40 @@ function scoresStreamMissing(e: unknown): boolean {
   return (e as { response?: { data?: { code?: number } } } | null)?.response?.data?.code === 20002;
 }
 
+type ScoreLookup = ReturnType<typeof targetScoresQuery>;
+
+/** The two callers round one trace's start differently, by a few microseconds. */
+const START_ROUNDING_US = 1000;
+
+/** Reopening a trace must ask again, so a lookup nobody shows any more cannot answer the next reader. */
+function expireUnused({ queryKey }: ScoreLookup) {
+  const query = queryClient.getQueryCache().find({ queryKey, exact: true });
+  if (query?.getObserversCount() === 0) query.invalidate();
+}
+
+/** Marks the lookup as shown until the returned release runs; it never fetches by itself. */
+function holdLookup(lookup: ScoreLookup): () => void {
+  const observer = new QueryObserver(queryClient, {
+    queryKey: lookup.queryKey as QueryKey,
+    enabled: false,
+  });
+  const stop = observer.subscribe(() => {});
+  return () => {
+    stop();
+    expireUnused(lookup);
+  };
+}
+
+async function readScores(lookup: ScoreLookup, startTimeUs: number, force: boolean) {
+  // A lookup already on its way may predate the score that asked for this refresh, and a new read would join it.
+  if (force && queryClient.isFetching({ queryKey: lookup.queryKey, exact: true })) {
+    await readQuery(lookup).catch(() => {});
+  }
+  const scores = await readQuery(lookup, force);
+  if (scores.startTimeUs <= startTimeUs + START_ROUNDING_US) return scores.rows;
+  return (await readQuery(lookup, true)).rows;
+}
+
 /** A failed lookup resolves to no chips plus `failed`, so the caller can say so instead of "not scored". */
 export function useTraceScoreChips() {
   const store = useStore();
@@ -81,32 +127,78 @@ export function useTraceScoreChips() {
   const loading = ref(false);
   const failed = ref(false);
   let loadSeq = 0;
+  let releaseLookup = () => {};
 
-  async function load(scope: TraceScoreScope, targetId: string, startTimeUs: number) {
+  onScopeDispose(() => {
+    loadSeq++;
+    releaseLookup();
+  }, true);
+
+  // The streaming endpoint evaluates window functions per slice, which can rank a stale row first.
+  const readOnce = (sql: string, startTimeUs: number, endTimeUs: number) =>
+    executeQueryOnce(sql, Math.max(0, Math.floor(startTimeUs) - 1), endTimeUs, "logs");
+
+  /** Two steps: ranking needs every version of an evaluation, but only the evaluations this target has. */
+  async function fetchScores(
+    scope: TraceScoreScope,
+    targetId: string,
+    startTimeUs: number,
+    orgId: string,
+  ): Promise<TargetScores> {
+    // A zoomed waterfall asks from a later start; the header still needs the whole window.
+    const since = Math.min(
+      startTimeUs,
+      queryClient.getQueryData<TargetScores>(onlineEvalKeys.targetScores(orgId, scope, targetId))
+        ?.startTimeUs ?? startTimeUs,
+    );
+    const endTimeUs = Date.now() * 1000;
+    const keyRows = await readOnce(buildTargetScoreKeysSql(scope, targetId), since, endTimeUs);
+    const rows = keyRows.length
+      ? await readOnce(
+          buildTargetScoresSql(scope, targetId, scoreCandidatesSql(keyRows)),
+          since,
+          endTimeUs,
+        )
+      : [];
+    return { startTimeUs: since, rows };
+  }
+
+  /** Every reader of one target shares its lookup; `force` starts a new one, as after an annotation. */
+  async function load(
+    scope: TraceScoreScope,
+    targetId: string,
+    startTimeUs: number,
+    force = false,
+  ) {
     // A newer target owns the chips: an older answer landing late must not show on it.
     const mine = ++loadSeq;
     chips.value = [];
     failed.value = false;
     const orgId = store.state.selectedOrganization?.identifier ?? "";
     if (!targetId || !orgId) {
+      releaseLookup();
+      releaseLookup = () => {};
       loading.value = false;
       return;
     }
 
     loading.value = true;
+    const lookup = targetScoresQuery(orgId, scope, targetId, () =>
+      fetchScores(scope, targetId, startTimeUs, orgId),
+    );
+    // Held before the old one goes, so reloading the same target keeps its answer.
+    const releasePrevious = releaseLookup;
+    releaseLookup = holdLookup(lookup);
+    releasePrevious();
     try {
-      const endTimeUs = Date.now() * 1000;
       const [rows, configs] = await Promise.all([
-        // The streaming endpoint evaluates window functions per slice, which can rank a stale row first.
-        executeQueryOnce(
-          buildTargetScoresSql(scope, targetId),
-          Math.max(0, Math.floor(startTimeUs) - 1),
-          endTimeUs,
-          "logs",
-        ),
+        readScores(lookup, startTimeUs, force),
         queryClient.fetchQuery(scoreConfigsQuery(orgId)).catch(() => [] as ScoreConfig[]),
       ]);
-      if (mine !== loadSeq) return;
+      if (mine !== loadSeq) {
+        expireUnused(lookup);
+        return;
+      }
 
       const configById = new Map<string, ScoreConfig>();
       for (const config of configs) {
@@ -119,7 +211,7 @@ export function useTraceScoreChips() {
         string,
         { row: Record<string, unknown>; scoredAtUs: number }
       >();
-      for (const row of (rows ?? []) as Record<string, unknown>[]) {
+      for (const row of rows) {
         const configId = String(row.score_config_id ?? "");
         const scorerKey = configId || String(row.scorer_id ?? "score");
         const targetKey = `${textOrNull(row._target_scope) ?? ""}:${textOrNull(row.span_id) ?? ""}:${scorerKey}`;

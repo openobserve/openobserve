@@ -34,7 +34,11 @@ const LEGACY_ROW_KEY_SQL = [
   ")",
 ].join("\n");
 
-export function latestScoresFromSql(whereClause?: string | null): string {
+/** `candidates` narrows the rows before ranking, so it must keep every version of each evaluation it keeps. */
+export function latestScoresFromSql(
+  whereClause?: string | null,
+  candidates?: string | null,
+): string {
   const where = whereClause?.trim();
   return [
     "(",
@@ -65,6 +69,7 @@ export function latestScoresFromSql(whereClause?: string | null): string {
     "            *,",
     "            " + NORMALIZED_SCOPE_SQL.replace(/\n/g, "\n            ") + " AS _target_scope",
     '          FROM "_llm_scores"',
+    ...(candidates ? [`          WHERE ${candidates}`] : []),
     "        ) AS scope_normalized_scores",
     "      ) AS target_normalized_scores",
     "    ) AS key_normalized_scores",

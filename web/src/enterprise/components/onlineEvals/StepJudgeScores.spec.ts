@@ -124,7 +124,7 @@ describe("StepJudgeScores", () => {
     expect(wrapper.find('[data-test="step-judge-scores-empty"]').exists()).toBe(false);
     mockLoad.mockClear();
     await wrapper.get('[data-test="step-judge-scores-retry"]').trigger("click");
-    expect(mockLoad).toHaveBeenCalledWith("trace", "trace-1", 1);
+    expect(mockLoad).toHaveBeenCalledWith("trace", "trace-1", 1, true);
   });
 
   it("says not scored yet on an ungraded step only where the user can annotate it", () => {

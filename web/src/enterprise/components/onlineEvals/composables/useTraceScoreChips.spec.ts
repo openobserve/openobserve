@@ -36,11 +36,13 @@ vi.mock("@/services/online-evals.service", () => ({
   default: { scoreConfigs: { list: (...args: any[]) => mockListScoreConfigs(...args) } },
 }));
 
+import { effectScope } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useTraceScoreChips } from "./useTraceScoreChips";
 import { queryClient } from "@/composables/query/queryClient";
 
 beforeEach(() => {
+  queryClient.clear();
   mockExecuteQueryOnce.mockReset();
   mockListScoreConfigs.mockReset();
 });
@@ -190,7 +192,6 @@ describe("useTraceScoreChips", () => {
   });
 
   it("marks a score failing by its config's rule and keeps one chip per scorer and step of the run", async () => {
-    queryClient.clear();
     mockExecuteQueryOnce.mockResolvedValue([
       {
         score_config_id: "cfg-help",
@@ -236,7 +237,9 @@ describe("useTraceScoreChips", () => {
     mockListScoreConfigs.mockResolvedValue([]);
     const older = Promise.withResolvers<unknown[]>();
     const newer = Promise.withResolvers<unknown[]>();
-    mockExecuteQueryOnce.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    mockExecuteQueryOnce.mockImplementation((sql: string) =>
+      sql.includes("'trace-a'") ? older.promise : newer.promise,
+    );
     const { chips, loading, load } = useTraceScoreChips();
 
     const a = load("trace", "trace-a", 1_000_000);
@@ -250,5 +253,148 @@ describe("useTraceScoreChips", () => {
     await b;
     expect(chips.value.map((c) => c.key)).toEqual(["b"]);
     expect(loading.value).toBe(false);
+  });
+});
+
+describe("useTraceScoreChips lookup", () => {
+  const START_US = 1_700_000_000_000_000;
+  const isKeysSql = (sql: string) => sql.startsWith("SELECT evaluation_key");
+  const lookups = () => mockExecuteQueryOnce.mock.calls.filter(([sql]) => isKeysSql(sql)).length;
+
+  // One reader as a component holds it: its scope ends when the component unmounts.
+  function reader() {
+    const scope = effectScope();
+    return { ...scope.run(() => useTraceScoreChips())!, close: () => scope.stop() };
+  }
+
+  let rowsByTrace: Record<string, Record<string, unknown>[]>;
+  beforeEach(() => {
+    mockListScoreConfigs.mockResolvedValue([]);
+    rowsByTrace = {
+      a: [{ evaluation_key: "ka", score_config_id: "a", value_numeric: 1, _timestamp: 1 }],
+      b: [{ evaluation_key: "kb", score_config_id: "b", value_numeric: 1, _timestamp: 1 }],
+    };
+    mockExecuteQueryOnce.mockImplementation(
+      async (sql: string) => rowsByTrace[/trace_id AS VARCHAR\) = '(\w+)'/.exec(sql)![1]] ?? [],
+    );
+  });
+
+  it("reads the trace's evaluation keys, then ranks only those over the same window", async () => {
+    const header = reader();
+    await header.load("trace", "a", START_US);
+
+    expect(mockExecuteQueryOnce).toHaveBeenCalledTimes(2);
+    const [keys, rank] = mockExecuteQueryOnce.mock.calls;
+    expect(isKeysSql(keys[0])).toBe(true);
+    expect(rank[0]).toContain("CAST(evaluation_key AS VARCHAR) IN ('ka')");
+    expect(rank.slice(1)).toEqual(keys.slice(1));
+    expect(header.chips.value.map((c) => c.key)).toEqual(["a"]);
+  });
+
+  it("asks nothing more about a trace without scores", async () => {
+    const header = reader();
+    await header.load("trace", "unscored", START_US);
+    expect(mockExecuteQueryOnce).toHaveBeenCalledTimes(1);
+    expect(header.failed.value).toBe(false);
+  });
+
+  it("answers the header and the step panel of one trace with one lookup, whatever start each sends", async () => {
+    const header = reader();
+    const step = reader();
+    await Promise.all([
+      step.load("trace", "a", START_US + 1.5),
+      header.load("trace", "a", START_US),
+    ]);
+    const later = reader();
+    await later.load("trace", "a", START_US + 60_000_000);
+
+    expect(lookups()).toBe(1);
+    for (const { chips } of [header, step, later]) {
+      expect(chips.value.map((c) => c.key)).toEqual(["a"]);
+    }
+  });
+
+  it("reads again for a reader whose window starts earlier than the shared one", async () => {
+    await reader().load("trace", "a", START_US + 60_000_000);
+    await reader().load("trace", "a", START_US);
+    expect(lookups()).toBe(2);
+    expect(mockExecuteQueryOnce.mock.lastCall![1]).toBe(START_US - 1);
+  });
+
+  it("keeps the whole window when a zoomed reader refreshes the shared lookup", async () => {
+    await reader().load("trace", "a", START_US);
+    await reader().load("trace", "a", START_US + 60_000_000, true);
+    expect(mockExecuteQueryOnce.mock.lastCall![1]).toBe(START_US - 1);
+  });
+
+  it("asks again when the trace is reopened, so a score that landed since shows", async () => {
+    const header = reader();
+    const step = reader();
+    await header.load("trace", "a", START_US);
+    await step.load("trace", "a", START_US);
+    step.close();
+    const reopenedStep = reader();
+    await reopenedStep.load("trace", "a", START_US);
+    expect(lookups()).toBe(1);
+
+    header.close();
+    reopenedStep.close();
+    rowsByTrace.a[0].score_config_id = "landed";
+    const reopened = reader();
+    await reopened.load("trace", "a", START_US);
+    expect(reopened.chips.value.map((c) => c.key)).toEqual(["landed"]);
+  });
+
+  it("asks again when the trace was closed before its lookup answered", async () => {
+    const answer = Promise.withResolvers<unknown[]>();
+    mockExecuteQueryOnce.mockReturnValueOnce(answer.promise);
+    const header = reader();
+    const closed = header.load("trace", "a", START_US);
+    header.close();
+    answer.resolve([]);
+    await closed;
+
+    const reopened = reader();
+    await reopened.load("trace", "a", START_US);
+    expect(reopened.chips.value.map((c) => c.key)).toEqual(["a"]);
+  });
+
+  it("starts a new lookup after an annotation, even while an older one is on its way", async () => {
+    const before = Promise.withResolvers<unknown[]>();
+    mockExecuteQueryOnce.mockReturnValueOnce(before.promise);
+    const header = reader();
+    const opened = header.load("trace", "a", START_US);
+    const step = reader();
+    const refreshed = step.load("trace", "a", START_US, true);
+    before.resolve([]);
+    await Promise.all([opened, refreshed]);
+
+    expect(header.chips.value).toEqual([]);
+    expect(step.chips.value.map((c) => c.key)).toEqual(["a"]);
+  });
+
+  it("never shows the previous trace's scores while both readers switch quickly", async () => {
+    const answers = { a: Promise.withResolvers<void>(), b: Promise.withResolvers<void>() };
+    const answerAtOnce = mockExecuteQueryOnce.getMockImplementation()!;
+    mockExecuteQueryOnce.mockImplementation(async (sql: string) => {
+      await answers[sql.includes("= 'a'") ? "a" : "b"].promise;
+      return answerAtOnce(sql);
+    });
+    const readers = [reader(), reader()];
+    const seen: string[] = [];
+    const snapshot = () => seen.push(...readers.flatMap((r) => r.chips.value.map((c) => c.key)));
+
+    const first = readers.map((r) => r.load("trace", "a", START_US));
+    const second = readers.map((r) => r.load("trace", "b", START_US));
+    answers.a.resolve();
+    await Promise.all(first);
+    snapshot();
+    expect(seen).toEqual([]);
+    expect(readers.every((r) => r.loading.value)).toBe(true);
+    answers.b.resolve();
+    await Promise.all(second);
+    snapshot();
+    expect(seen).toEqual(["b", "b"]);
+    expect(lookups()).toBe(2);
   });
 });

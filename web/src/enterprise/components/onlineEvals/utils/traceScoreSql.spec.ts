@@ -14,7 +14,12 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import { TRACE_SCORES_LIMIT, buildTargetScoresSql } from "./traceScoreSql";
+import {
+  TRACE_SCORES_LIMIT,
+  buildTargetScoreKeysSql,
+  buildTargetScoresSql,
+  scoreCandidatesSql,
+} from "./traceScoreSql";
 
 describe("buildTargetScoresSql", () => {
   it("reads a whole trace up to the trace cap, so a long run keeps its oldest steps' scores", () => {
@@ -28,5 +33,51 @@ describe("buildTargetScoresSql", () => {
     const sql = buildTargetScoresSql("span", "s-1");
     expect(sql).toContain("CAST(span_id AS VARCHAR) = 's-1'");
     expect(sql).toMatch(/LIMIT 100$/);
+  });
+});
+
+describe("scoreCandidatesSql", () => {
+  it("lists each key once and escapes quotes", () => {
+    expect(
+      scoreCandidatesSql([
+        { evaluation_key: "a" },
+        { evaluation_key: "o'k" },
+        { evaluation_key: "a" },
+      ]),
+    ).toBe("CAST(evaluation_key AS VARCHAR) IN ('a', 'o''k')");
+  });
+
+  it("keeps every legacy row when the target has one without a key", () => {
+    const noKey = "NULLIF(CAST(evaluation_key AS VARCHAR), '') IS NULL";
+    expect(scoreCandidatesSql([{}, { evaluation_key: "" }])).toBe(noKey);
+    expect(scoreCandidatesSql([{ evaluation_key: null }, { evaluation_key: "a" }])).toBe(
+      `CAST(evaluation_key AS VARCHAR) IN ('a') OR ${noKey}`,
+    );
+  });
+
+  it("gives up on a list that may be cut or is too long, so nothing is left out of the ranking", () => {
+    const keys = (n: number) => Array.from({ length: n }, (_, i) => ({ evaluation_key: `k${i}` }));
+    expect(scoreCandidatesSql(keys(1000))).not.toBeNull();
+    expect(scoreCandidatesSql(keys(1001))).toBeNull();
+    expect(
+      scoreCandidatesSql(
+        Array.from({ length: TRACE_SCORES_LIMIT }, () => ({ evaluation_key: "k" })),
+      ),
+    ).toBeNull();
+  });
+
+  it("narrows the rows by key before ranking and by trace only after it", () => {
+    const sql = buildTargetScoresSql("trace", "t-1", scoreCandidatesSql([{ evaluation_key: "a" }]));
+    const rankAt = sql.indexOf("WHERE _latest_score_rank = 1");
+    expect(sql.indexOf("trace_id")).toBeGreaterThan(rankAt);
+    expect(sql).toMatch(
+      /FROM "_llm_scores"\n\s+WHERE CAST\(evaluation_key AS VARCHAR\) IN \('a'\)/,
+    );
+  });
+
+  it("escapes the target id in both steps", () => {
+    for (const build of [buildTargetScoreKeysSql, buildTargetScoresSql]) {
+      expect(build("trace", "t'1")).toContain("CAST(trace_id AS VARCHAR) = 't''1'");
+    }
   });
 });
