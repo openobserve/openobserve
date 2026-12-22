@@ -973,6 +973,15 @@ function clearSessionRows() {
   hasMore.value = false;
 }
 
+function loadedPageFits(org: string, range: string): boolean {
+  return (
+    loadedOrg.value === org &&
+    loadedRangeKey.value === range &&
+    loadedStream.value === effectiveStream.value &&
+    loadedAgentFilter.value === sessionFilter.value
+  );
+}
+
 // Bumped by every load and by Cancel, so a cancelled or superseded load stops between its phases.
 let loadGen = 0;
 
@@ -1001,10 +1010,7 @@ async function loadSessions(
     hasLoadedOnce.value &&
     !error.value &&
     !loading.value &&
-    loadedOrg.value === orgId &&
-    loadedRangeKey.value === range &&
-    loadedStream.value === effectiveStream.value &&
-    loadedAgentFilter.value === sessionFilter.value
+    loadedPageFits(orgId, range)
   ) {
     if (
       filterMode.value === "stream" &&
@@ -1100,6 +1106,8 @@ async function loadSessions(
     loading.value = false; // nothing to fetch — release the held skeleton
     return;
   }
+  // A page number only counts within the scope and range it was reached in.
+  if (!loadedPageFits(orgId, range)) currentPage.value = 1;
   if (props.rangeKey) {
     await fetchPage(
       stream,
