@@ -41956,7 +41956,8 @@
       "title": {
         "rows": "Odrzuć wiersze",
         "field": "Odrzuć pole",
-        "stream": "Odrzuć metrykę"
+        "stream": "Odrzuć metrykę",
+        "aggregation": "Scal etykiety"
       },
       "condition": "Warunek",
       "runAgain": "Podejrzyj ponownie",
@@ -42076,7 +42077,8 @@
       "kind": {
         "rows": "Wiersze",
         "field": "Pole",
-        "stream": "Metryka"
+        "stream": "Metryka",
+        "aggregation": "Scalone etykiety"
       },
       "wholeStream": "Cały strumień",
       "path": {
@@ -42117,7 +42119,12 @@
       "streamDeleted": "Strumień usunięty",
       "emptyStart": "Zacznij od Odrzuć przy rekomendacji w Przeglądzie. Każda zastosowana reguła pojawi się tutaj.",
       "goToOverview": "Przejdź do Przeglądu",
-      "search": "Szukaj reguł"
+      "search": "Szukaj reguł",
+      "merge": {
+        "turnOff": "Advisor usuwa tę regułę z konfiguracji Fleet i publikuje nową wersję. Nowe dane zachowają etykiety, gdy wdrożysz tę wersję w Fleet. Jeśli reguła jest tylko w Twojej wersji roboczej, zmieni się tylko wersja robocza. Już usuniętych etykiet nie można odzyskać.",
+        "stop": "To nie cofa scalenia: etykiety są nadal usuwane. Aby je cofnąć, usuń blok z konfiguracji kolektora.",
+        "versionPublished": "Opublikowano wersję {version} bez reguły. Wdróż ją w Fleet, aby znów zachowywać etykiety."
+      }
     },
     "effect": {
       "titleRows": "Odrzucono: {rule}",
@@ -42127,12 +42134,14 @@
       "chart": {
         "rows": "Wiersze spełniające warunek, dziennie",
         "field": "Wiersze, w których występuje {field}, dziennie",
-        "stream": "Odebrane wiersze, dziennie"
+        "stream": "Odebrane wiersze, dziennie",
+        "aggregation": "Odebrane wiersze, dziennie"
       },
       "dayValue": {
         "rows": "{count} pasujący wiersz | {count} pasujących wierszy",
         "field": "{count} wiersz z tym polem | {count} wierszy z tym polem",
-        "stream": "{count} wiersz | {count} wierszy"
+        "stream": "{count} wiersz | {count} wierszy",
+        "aggregation": "{count} wiersz | {count} wierszy"
       },
       "markRegistered": "Linia przerywana oznacza moment rejestracji reguły, {time}.",
       "markRollout": "Linia przerywana oznacza moment rozpoczęcia wdrażania, {time}.",
@@ -42150,7 +42159,8 @@
         "notApplicable": "Nie dotyczy",
         "othersNote": {
           "field": "Reguła pola nie zmienia liczby wierszy.",
-          "stream": "Cała metryka jest usuwana celowo."
+          "stream": "Cała metryka jest usuwana celowo.",
+          "aggregation": "Scalane są tylko serie tej metryki."
         },
         "othersLater": "Sprawdzane, gdy reguła zacznie obowiązywać",
         "othersFell": "Liczba innych wierszy spadła",
@@ -42185,7 +42195,8 @@
       "quantity": {
         "rows": "Pasujące wiersze dziennie: {before} przed, {after} od tego czasu",
         "field": "Wiersze zawierające pole dziennie: {before} przed, {after} od tego czasu",
-        "stream": "Wiersze dziennie: {before} przed, {after} od tego czasu"
+        "stream": "Wiersze dziennie: {before} przed, {after} od tego czasu",
+        "aggregation": "Wiersze dziennie: {before} przed, {after} od tego czasu"
       },
       "others": "Pozostałe wiersze dziennie: {before} przed, {after} od tego czasu",
       "collateral": "Wiersze niepasujące do reguły spadły o ponad połowę. Sprawdź, czy zmiana odrzuca tylko to, co powinna.",
@@ -42199,6 +42210,7 @@
       "fleet": {
         "draft_in_fleet": "Wersja robocza w Fleet",
         "draft_discarded": "Wersja robocza odrzucona",
+        "incomplete": "Niekompletna",
         "published_not_rolled_out": "Opublikowano, niewdrożono",
         "rolling_out": "Wdrażanie",
         "rolled_out": "Wdrożono",
@@ -42206,13 +42218,19 @@
         "explain": {
           "draft_in_fleet": "Zmiana jest w wersji roboczej konfiguracji. Opublikuj ją w Fleet.",
           "draft_discarded": "Ani wersja robocza, ani późniejsza wersja nie zawiera zmiany; została odrzucona lub usunięta.",
+          "incomplete": "Konfiguracja zawiera tylko część tej zmiany, więc metryka może zostać utracona lub zapisana dwukrotnie. Wyłącz tę regułę, a następnie ponownie scal etykiety.",
           "published_not_rolled_out": "Wersja {version} zawiera zmianę; żadna flota jeszcze jej nie uruchamia.",
           "rolling_out": "Wersja {version} jest wdrażana od {time}.",
           "rolled_out": "Wersja {version} działa we flocie od {time}."
         }
       },
       "tooEarlyRollout": "Wdrażanie rozpoczęło się mniej niż godzinę temu. Otwórz to ponownie później.",
-      "periodRollout": "Przed: 7 dni do {registered}, kiedy rozpoczęło się wdrażanie. Od: od {since}."
+      "periodRollout": "Przed: 7 dni do {registered}, kiedy rozpoczęło się wdrażanie. Od: od {since}.",
+      "titleAggregation": "Scalone etykiety: {labels}",
+      "explainMerge": {
+        "in_effect": "Scalone etykiety przestały napływać.",
+        "not_in_effect": "Scalone etykiety nadal napływają. Sprawdź, czy zmiana dotarła do Collectora i czy każdy nadawca przez niego przechodzi."
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42257,7 +42275,6 @@
     "merge": {
       "open": "Analizuj scalenie",
       "title": "Scal etykiety",
-      "subTitle": "Podgląd scalenia etykiet: {count}; nic nie zostanie zmienione. | Podgląd scalenia etykiet: {count}; nic nie zostanie zmienione.",
       "saves": "Co daje scalenie",
       "period": "Przybliżona liczba aktywnych serii w ostatnich minutach ({minutes}): {range}. | Przybliżona liczba aktywnych serii w ostatnich minutach ({minutes}): {range}.",
       "notCounted": "Nie policzono.",
@@ -42297,10 +42314,13 @@
         "objectsNotScanned": "Żadne zakończone uruchomienie nie przeskanowało jeszcze zapisanych obiektów.",
         "runErrors": "Ostatnie uruchomienie zakończyło się błędami, więc mogą brakować niektórych danych: {error}",
         "objectsNotChecked": "Te rodzaje zapisanych obiektów nie są sprawdzane: {kinds}.",
-        "labelLookups": "Wyszukiwania etykiet i szeregów przez Prometheus API nie są rejestrowane.",
-        "attributeMapping": "Nie potwierdzono, z którego atrybutu kolektora pochodzi każda etykieta.",
-        "notACounter": "Agregowane są tylko liczniki kumulatywne; ta metryka to {type}."
-      }
+        "labelLookups": "Wyszukiwania etykiet i szeregów przez Prometheus API nie są rejestrowane."
+      },
+      "config": "Zalecana konfiguracja Collectora",
+      "configIntro": "Usuwa {labels} w Collectorze. Metryka zachowuje nazwę.",
+      "configExisting": "Reguła już scala {labels} tej metryki. Aby scalić inne etykiety, najpierw usuń tę regułę z listy zastosowanych.",
+      "configByHand": "Dodaj to do Collectora, wróć i kliknij Zastosowałem to.",
+      "checking": "Przygotowywanie konfiguracji…"
     },
     "subtitle": "Znajdź nieużywaną, zbyt dużą i wrażliwą telemetrię i podejmij działania",
     "lastRun": "Ostatnie uruchomienie: {date}, {time}"

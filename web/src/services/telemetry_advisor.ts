@@ -277,9 +277,7 @@ export type CoverageGap =
   | { kind: "objects_not_scanned" }
   | { kind: "run_errors"; error: string }
   | { kind: "objects_not_checked"; kinds: string[] }
-  | { kind: "label_lookups_not_recorded" }
-  | { kind: "attribute_mapping_unconfirmed" }
-  | { kind: "not_a_counter"; metric_type: string };
+  | { kind: "label_lookups_not_recorded" };
 
 export interface LabelMergeView {
   labels: string[];
@@ -367,7 +365,7 @@ export interface FieldParams {
   page_size?: number;
 }
 
-export type RuleKind = "rows" | "field" | "stream";
+export type RuleKind = "rows" | "field" | "stream" | "aggregation";
 export type RulePath = "fleet" | "collector_manual" | "pipeline" | "pipeline_manual";
 
 /** One term of a rule condition, in the pipeline condition format (v2). */
@@ -392,6 +390,10 @@ export interface RuleTarget {
   stream_name: string;
   condition?: ConditionGroup | null;
   field?: string | null;
+  /** The labels an `aggregation` rule merges away. */
+  labels?: string[];
+  /** Seconds between two points of a merged series; the preview sets it. */
+  window_secs?: number;
 }
 
 export interface RuleView {
@@ -402,6 +404,7 @@ export interface RuleView {
   condition: ConditionGroup | null;
   condition_text: string | null;
   field: string | null;
+  labels: string[];
   path: RulePath;
   state: string;
   reported_by_user: boolean;
@@ -491,7 +494,12 @@ export interface FleetDiffView {
 }
 
 export type FleetStateName =
-  "draft_in_fleet" | "draft_discarded" | "published_not_rolled_out" | "rolling_out" | "rolled_out";
+  | "draft_in_fleet"
+  | "draft_discarded"
+  | "incomplete"
+  | "published_not_rolled_out"
+  | "rolling_out"
+  | "rolled_out";
 
 export interface FleetEffectView {
   config_id: string;
