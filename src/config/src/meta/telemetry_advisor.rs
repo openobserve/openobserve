@@ -58,7 +58,7 @@ pub const SENSITIVE_MIN_RATIO: f64 = 0.02;
 pub const MAX_LOG_PATTERNS: usize = 20;
 
 /// A partial config update: an absent field keeps its stored value, and a typo is refused.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UpdateAdvisorConfig {
     pub enabled: Option<bool>,
@@ -67,7 +67,7 @@ pub struct UpdateAdvisorConfig {
 }
 
 /// What a run request found; an org has one row, so a due or running one already answers it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunRequest {
     Queued,
@@ -75,7 +75,7 @@ pub enum RunRequest {
     Running,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RunResponse {
     pub status: RunRequest,
 }
@@ -131,7 +131,7 @@ pub struct RowHead {
 }
 
 /// A stream's volume and use as of one run; `measured_at` stays old when a run copied it forward.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StreamVolume {
     pub measured_at: i64,
     pub bytes: f64,
@@ -156,7 +156,7 @@ pub struct StreamVolume {
 }
 
 /// An absence of use proves nothing until the whole window can be read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UnusedGate {
     /// The query history read so far covers less than the window.
@@ -285,7 +285,7 @@ pub enum LabelImpact {
 }
 
 /// One saved object that reads a stream, as the last run found it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ObjectRef {
     pub object_kind: String,
     pub object_id: String,
@@ -316,7 +316,7 @@ impl ObjectRef {
 }
 
 /// One sample of a stream; its `field_stats` and `sensitive_hits` rows share its `_timestamp`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StreamSample {
     pub measured_at: i64,
     pub files_sampled: u64,
@@ -340,7 +340,7 @@ pub struct StreamSample {
 }
 
 /// A log pattern of one sample: its template and condition, never a row value.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LogPattern {
     pub field: String,
     pub template: String,
@@ -382,7 +382,7 @@ pub struct SampleDraw {
 }
 
 /// A field or label as one sample saw it; sizes are ratios of the sampled files, so estimates.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FieldStats {
     pub field: String,
     pub field_type: String,
@@ -410,7 +410,7 @@ impl FieldStats {
 }
 
 /// How many scanned values of one field matched one pattern; never a value.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SensitiveHits {
     pub field: String,
     pub pattern_name: String,
@@ -429,7 +429,7 @@ impl SensitiveHits {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FindingKind {
     UnusedStream,
@@ -484,7 +484,7 @@ impl std::str::FromStr for FindingKind {
 }
 
 /// A judgment of one run, recomputed every run.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Finding {
     pub kind: FindingKind,
     /// `kind/stream_type/stream/field`, the key an ignore matches.

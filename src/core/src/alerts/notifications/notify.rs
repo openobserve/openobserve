@@ -288,6 +288,9 @@ async fn send_with_secrets(
     subject: Option<&str>,
     ctx: &mut NotificationContext,
 ) -> Result<SendOutcome, NotifyError> {
+    // A send that is skipped or refused fetches nothing, so a store outage cannot change its
+    // answer.
+    route(resolved, ctx)?;
     let name = resolved.destination.name.as_str();
     ctx.secret_metadata = secret_headers::secret_metadata_keys(&resolved.destination_type);
     let secrets = secret_headers::resolve_send_type(org_id, name, &resolved.destination_type).await;
@@ -549,6 +552,27 @@ mod tests {
         ctx.event = NotificationEvent::Firing;
         assert!(matches!(
             route(&r, &ctx),
+            Err(NotifyError::Skipped(SkipReason::PlatformNotForKind))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_skipped_platform_send_resolves_no_secret_first() {
+        let mut dest_type = http("servicenow", None);
+        if let DestinationType::Http(endpoint) = &mut dest_type {
+            endpoint.headers = Some(
+                [(
+                    "Authorization".to_string(),
+                    "Basic {{secrets.sn_token}}".to_string(),
+                )]
+                .into(),
+            );
+        }
+        let r = resolved_for(dest_type, TemplateSource::Compiled);
+        let mut ctx = anomaly_ctx(NotificationEvent::Informational);
+        ctx.kind = NotificationKind::Synthetics;
+        assert!(matches!(
+            send("acme", &r, None, &mut ctx).await,
             Err(NotifyError::Skipped(SkipReason::PlatformNotForKind))
         ));
     }

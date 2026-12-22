@@ -144,10 +144,6 @@ impl QueryRegistration {
     pub fn tracker(&self) -> &QueryTracker {
         &self.0
     }
-
-    pub fn finish(self) -> Option<String> {
-        None
-    }
 }
 
 #[derive(Clone, Debug)]

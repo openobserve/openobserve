@@ -813,7 +813,7 @@ async fn check_job_owner(job: &JobModel, org_id: &str, user_id: &str) -> Option<
 fn job_stream_names(sql: &str, trace_id: &str) -> Result<Vec<String>, Response> {
     let stream_names = resolve_stream_names(sql)
         .map_err(|e| map_error_to_http_response(&e.into(), Some(trace_id.to_string())))?;
-    match search::sql::protected_stream_refusal(stream_names.iter().map(String::as_str), None) {
+    match search::sql::check_streams(stream_names.iter().map(String::as_str), None) {
         Some(code) => Err(map_error_to_http_response(
             &infra::errors::Error::ErrorCode(code),
             Some(trace_id.to_string()),

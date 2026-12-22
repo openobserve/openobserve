@@ -18,13 +18,17 @@ import type { OTableSortParams } from "@/lib/core/Table/OTable.types";
 import type { SortOrder } from "@/services/telemetry_advisor";
 
 /** Header sort of a server-paged Advisor table; a new sort starts again from page 1. */
-export function useAdvisorSort<T extends string>(page: Ref<number>, sort?: T, order?: SortOrder) {
+export function useAdvisorSort<T extends string>(
+  page: Ref<number> | undefined,
+  sort?: T,
+  order?: SortOrder,
+) {
   const sortBy = ref(sort) as Ref<T | undefined>;
   const sortOrder = ref(order) as Ref<SortOrder | undefined>;
   const onSortChange = ({ column, order: next }: OTableSortParams) => {
     sortBy.value = (column || undefined) as T | undefined;
     sortOrder.value = column ? next : undefined;
-    page.value = 1;
+    if (page) page.value = 1;
   };
   return { sortBy, sortOrder, onSortChange };
 }

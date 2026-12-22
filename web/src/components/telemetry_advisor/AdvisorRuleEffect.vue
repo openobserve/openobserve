@@ -19,11 +19,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :open="open"
     size="lg"
     :title="title"
-    :sub-title="subTitle"
     data-test="telemetry-advisor-effect-drawer"
     @update:open="emit('update:open', $event)"
   >
+    <!-- The built-in title does not shrink, so a long condition would cover the Close button. -->
+    <template #header>
+      <OTruncatedText
+        class="text-dialog-header-text block text-base font-semibold"
+        data-test="telemetry-advisor-effect-title"
+        >{{ title }}</OTruncatedText
+      >
+      <OTruncatedText class="text-text-secondary block text-xs">{{ subTitle }}</OTruncatedText>
+    </template>
     <div class="flex flex-col gap-4">
+      <section v-if="rule.condition_text" class="flex flex-col gap-2">
+        <AdvisorSectionTitle>{{ t("telemetryAdvisor.rule.condition") }}</AdvisorSectionTitle>
+        <OText
+          variant="mono"
+          as="p"
+          class="break-all"
+          data-test="telemetry-advisor-effect-condition"
+          >{{ rule.condition_text }}</OText
+        >
+      </section>
       <OBanner
         v-if="view?.fleet"
         :variant="measures ? 'info' : 'warning'"
@@ -61,7 +79,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="border-border-default rounded-surface flex flex-col gap-2 border p-4"
           data-test="telemetry-advisor-effect-daily"
         >
-          <OText variant="label" as="h3">{{ chartTitle }}</OText>
+          <AdvisorSectionTitle>{{ chartTitle }}</AdvisorSectionTitle>
           <OSkeleton v-if="daily.state.value !== 'done'" class="rounded-default h-32 w-full" />
           <AdvisorDailyChart
             v-else
@@ -146,7 +164,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="telemetry-advisor-effect-stop"
           @click="emit('stop', rule)"
         >
-          {{ t("telemetryAdvisor.applied.stop") }}
+          {{
+            writtenByAdvisor(rule.path)
+              ? t("telemetryAdvisor.applied.turnOff")
+              : t("telemetryAdvisor.applied.stop")
+          }}
         </OButton>
       </div>
     </template>
@@ -160,6 +182,7 @@ import { useQuery } from "@tanstack/vue-query";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
@@ -170,7 +193,16 @@ import { serverMessage, type RuleView } from "@/services/telemetry_advisor";
 import { advisorRuleEffectQuery } from "@/services/telemetry_advisor.queries";
 import { useAdvisorSearch } from "@/composables/telemetryAdvisor/useAdvisorLiveSearch";
 import AdvisorDailyChart from "./AdvisorDailyChart.vue";
-import { bytesPerUnit, dailyQuantities, effectOf, measured, type Effect } from "./advisorRule";
+import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
+import {
+  bytesPerUnit,
+  dailyQuantities,
+  effectOf,
+  measured,
+  writtenByAdvisor,
+  type Effect,
+} from "./advisorRule";
+import { fleetConfigLocation, pipelineEditorLocation } from "./advisorRoute";
 
 type CardTone = "success-soft" | "amber-soft" | "default-soft";
 interface Card {
@@ -262,6 +294,9 @@ const explainLine = computed(() => {
     return t("telemetryAdvisor.effect.tooEarlyRollout");
   if (state === "unknown" && props.rule.kind === "stream") {
     return t("telemetryAdvisor.effect.explain.unknownStream");
+  }
+  if (props.rule.kind === "aggregation" && (state === "in_effect" || state === "not_in_effect")) {
+    return t(`telemetryAdvisor.effect.explainMerge.${state}`);
   }
   return t(`telemetryAdvisor.effect.explain.${state}`);
 });
@@ -370,6 +405,9 @@ const title = computed(() => {
   if (rule.kind === "field") {
     return t("telemetryAdvisor.effect.titleField", { field: raw(rule.field ?? "") });
   }
+  if (rule.kind === "aggregation") {
+    return t("telemetryAdvisor.effect.titleAggregation", { labels: raw(rule.labels.join(", ")) });
+  }
   return t("telemetryAdvisor.effect.titleStream", { stream: raw(rule.stream_name) });
 });
 
@@ -432,16 +470,9 @@ const periodLine = computed(() => {
 const openFleet = () => {
   const fleet = view.value?.fleet;
   if (!fleet) return;
-  void router.push({
-    name: "fleetConfigEditor",
-    params: { id: fleet.config_id },
-    query: { org_identifier: orgId.value },
-  });
+  void router.push(fleetConfigLocation(orgId.value, fleet.config_id));
 };
 
 const openPipeline = () =>
-  void router.push({
-    name: "pipelineEditor",
-    query: { id: props.rule.pipeline_id ?? "", org_identifier: orgId.value },
-  });
+  void router.push(pipelineEditorLocation(orgId.value, props.rule.pipeline_id ?? ""));
 </script>

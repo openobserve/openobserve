@@ -369,6 +369,31 @@ describe("ScorerFormPage", () => {
     });
   });
 
+  describe("scorer test payload", () => {
+    const savedRow = {
+      id: "scorer-1",
+      entity_id: "scorer-1",
+      name: "judge",
+      version: 1,
+      scorer_type: "llm_judge",
+      template: "Rate {{ output }}.",
+      produces_score_config_id: "sc1",
+      params: { provider_id: "p1" },
+    };
+
+    it("names the saved scorer under edit so its kept refs are checked against it", async () => {
+      wrapper = createWrapper({ mode: "edit", row: savedRow });
+      await flushPromises();
+      expect((wrapper.vm as any).buildScorerTestPayload().entityId).toBe("scorer-1");
+    });
+
+    it("sends no entity id for a new scorer", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      expect((wrapper.vm as any).buildScorerTestPayload()).not.toHaveProperty("entityId");
+    });
+  });
+
   describe("code scorer", () => {
     const starter = (key: string) => CODE_SCORER_STARTERS.find((s) => s.key === key)!.source;
 

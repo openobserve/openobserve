@@ -15,6 +15,7 @@
 
 #![recursion_limit = "256"]
 
+pub mod admission;
 pub mod cache;
 pub mod cardinality;
 pub mod cluster;

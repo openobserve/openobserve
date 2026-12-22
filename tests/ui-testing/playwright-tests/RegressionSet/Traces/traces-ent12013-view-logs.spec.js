@@ -11,6 +11,7 @@ const {
   orgId,
   ingestOtlpTraces,
   waitForStreamRows,
+  orgTraceIdField,
   deleteStream,
 } = require("../../utils/traces-api.js");
 const { ingestLogs } = require("../../utils/correlation-api-helpers.js");
@@ -84,9 +85,11 @@ test.describe("Span View Logs (#12013, #15028)", { tag: "@enterprise" }, () => {
       const k8sStream = `e2e_viewlogs_k8s_${suffix}`;
       const plainStream = `e2e_viewlogs_plain_${suffix}`;
       createdLogStreams.push(k8sStream, plainStream);
+      // View Logs filters on the org's trace-id field, which a shared org may have renamed.
+      const traceIdField = await orgTraceIdField(page.request);
       await ingestLogs(page, orgId(), k8sStream, [
         {
-          trace_id: traceId,
+          [traceIdField]: traceId,
           span_id: spanId,
           message: `from ${k8sStream}`,
           k8s_namespace_name: NAMESPACE,
@@ -94,14 +97,14 @@ test.describe("Span View Logs (#12013, #15028)", { tag: "@enterprise" }, () => {
       ]);
       await ingestLogs(page, orgId(), plainStream, [
         {
-          trace_id: traceId,
+          [traceIdField]: traceId,
           span_id: spanId,
           message: `from ${plainStream}`,
           namespace: NAMESPACE,
         },
       ]);
       for (const stream of [k8sStream, plainStream])
-        await waitForStreamRows(page.request, stream, 1, { type: "logs", traceId });
+        await waitForStreamRows(page.request, stream, 1, { type: "logs", traceId, traceIdField });
 
       await pm.tracesPage.stubSpanCorrelation({
         serviceName: `e2e-viewlogs-${suffix}`,
@@ -125,7 +128,7 @@ test.describe("Span View Logs (#12013, #15028)", { tag: "@enterprise" }, () => {
         "base64",
       ).toString();
       expect(query, "Bug #15028: the filter must rest on the trace id only").toBe(
-        `trace_id = '${traceId}'`,
+        `${traceIdField} = '${traceId}'`,
       );
       await pm.logsPage.expectLogsTableRowCount(2);
       await pm.logsPage.expectNoQueryError(

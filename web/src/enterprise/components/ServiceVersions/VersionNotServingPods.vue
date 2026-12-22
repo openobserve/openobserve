@@ -73,7 +73,7 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import useStreams from "@/composables/useStreams";
 import { resolvePodLogs } from "@/views/Infrastructure/kubernetes2/podLogsLink";
 import type { CompareResponse, NotServingPod } from "@/services/service_versions";
-import { resolvePodEvents } from "./podLinks";
+import { POD_EVENTS_STREAM, resolvePodEvents } from "./podLinks";
 import { formatSpan, formatTime } from "./VersionSummaryTiles.format";
 import { whereSentence } from "@/utils/serviceVersionsCopy";
 const props = defineProps<{
@@ -167,8 +167,18 @@ async function openEvents() {
       (found) => found ?? false,
     ),
   );
-  if (link === false)
-    toast({ variant: "warning", message: t("serviceVersions.compare.pods.eventsNoStream") });
+  if (link === "many")
+    toast({ variant: "warning", message: t("serviceVersions.compare.pods.eventsManyStreams") });
+  else if (link === false)
+    toast({
+      variant: "warning",
+      message: t("serviceVersions.compare.pods.eventsNoStream", {
+        stream: t("infra.k8s2.eventsStreamCandidates", {
+          default: raw(POD_EVENTS_STREAM),
+          pattern: raw(`*_${POD_EVENTS_STREAM}`),
+        }),
+      }),
+    });
   else if (link) visit(link.route);
 }
 async function openLogs(pod: NotServingPod) {

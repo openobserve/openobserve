@@ -109,6 +109,19 @@ describe("servicenow template", () => {
 
       expect(persistentFields).toEqual(["assignmentGroup", "resolutionCode"]);
     });
+
+    it("fills the fallback body's assignment group from the persisted field", () => {
+      const placeholders = servicenowTemplate.body.match(/\{[^{}]+\}/g) ?? [];
+      const persisted = servicenowConfig.credentialFields
+        .filter((field) => field.persistInMetadata)
+        .map((field) => `{credential_${field.key}}`);
+
+      expect(JSON.parse(servicenowTemplate.body).assignment_group).toBe(
+        "{credential_assignmentGroup}",
+      );
+      expect(persisted).toContain("{credential_assignmentGroup}");
+      expect(placeholders).not.toContain("{assignment_group}");
+    });
   });
 
   describe("servicenowDestinationType", () => {

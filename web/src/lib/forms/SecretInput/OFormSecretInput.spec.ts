@@ -30,7 +30,11 @@ async function settle() {
   await flushPromises();
 }
 
-function mountForm(initial: SecretInputState, onSubmit: (v: { token: string | null }) => void) {
+function mountForm(
+  initial: SecretInputState,
+  onSubmit: (v: { token: string | null }) => void,
+  validateOn?: "leave",
+) {
   const schema = z.object({
     token: z
       .string()
@@ -47,6 +51,7 @@ function mountForm(initial: SecretInputState, onSubmit: (v: { token: string | nu
             defaultValues: { token: initial === "new" ? "" : null },
             schema,
             onSubmit,
+            validateOn,
           },
           {
             default: () => [
@@ -124,5 +129,41 @@ describe("OFormSecretInput", () => {
     expect(submitted).toBeNull();
     expect(w.text()).toContain("Use at least 2 characters");
     expect(w.find("input").attributes("aria-invalid")).toBe("true");
+  });
+
+  describe("validate on leave", () => {
+    const alertText = (w: VueWrapper) => w.find('[role="alert"]');
+
+    it("hides the error while the field still has focus", async () => {
+      const w = mountForm("new", () => {}, "leave");
+      const input = w.find("input");
+      (input.element as HTMLInputElement).focus();
+      await input.setValue("x");
+      await settle();
+      expect(w.text()).not.toContain("Use at least 2 characters");
+      expect(alertText(w).exists()).toBe(false);
+      expect(input.attributes("aria-invalid")).not.toBe("true");
+    });
+
+    it("shows the error once the field loses focus", async () => {
+      const w = mountForm("new", () => {}, "leave");
+      const input = w.find("input");
+      await input.setValue("x");
+      await input.trigger("blur");
+      await settle();
+      expect(w.text()).toContain("Use at least 2 characters");
+      expect(input.attributes("aria-invalid")).toBe("true");
+    });
+
+    it("shows the error on submit without a blur", async () => {
+      let submitted: unknown = null;
+      const w = mountForm("new", (v) => (submitted = v), "leave");
+      await w.find("input").setValue("x");
+      await w.find("form").trigger("submit");
+      await settle();
+      expect(submitted).toBeNull();
+      expect(w.text()).toContain("Use at least 2 characters");
+      expect(w.find("input").attributes("aria-invalid")).toBe("true");
+    });
   });
 });

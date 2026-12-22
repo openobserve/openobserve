@@ -59,7 +59,8 @@ test.describe('Database Monitoring — scope integrity', () => {
       tag: ['@dbm', '@infra', '@P0', '@filters', '@all'],
     }, async () => {
       const fleet = await dbm.fleetInstances();
-      test.skip(!fleet || fleet.length < 1, 'org holds no instances');
+      expect(fleet, 'the db_monitoring/instances read failed').not.toBeNull();
+      test.skip(fleet.length < 1, 'org holds no instances');
 
       // Start UNSCOPED so any page-published badge is measured over the whole
       // org — the state the stale number came from. This tab is loaded on its
@@ -128,7 +129,8 @@ test.describe('Database Monitoring — scope integrity', () => {
       tag: ['@dbm', '@infra', '@P0', '@filters', '@all'],
     }, async () => {
       const fleet = await dbm.fleetInstances();
-      test.skip(!fleet || fleet.length < 2, 'needs a multi-instance org to be meaningful');
+      expect(fleet, 'the db_monitoring/instances read failed').not.toBeNull();
+      test.skip(fleet.length < 2, 'needs a multi-instance org to be meaningful');
 
       await dbm.navigate(tab);
       await dbm.expectLoaded();

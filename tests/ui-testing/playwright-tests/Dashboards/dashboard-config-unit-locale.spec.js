@@ -16,6 +16,7 @@ import {
   waitForPanelTableSettled,
 } from "../../pages/dashboardPages/dashboard-table-helpers.js";
 const testLogger = require("../utils/test-logger.js");
+const { deleteDashboardsTitled } = require("../utils/dashboard-seed-api.js");
 
 test.describe.configure({ mode: "parallel" });
 test.describe.configure({ retries: 1 });
@@ -44,6 +45,14 @@ async function readValueCell(page) {
   return text;
 }
 
+// Inline cleanup runs only when the test body passes, so a failed test would leak its dashboard.
+let dashboardName;
+
+test.afterEach(async ({ page }) => {
+  if (dashboardName) await deleteDashboardsTitled(page, "default", dashboardName);
+  dashboardName = undefined;
+});
+
 test.describe("ConfigPanel — Locale Format unit per panel and column", () => {
   test.beforeEach(async ({ page }) => {
     await navigateToBase(page);
@@ -54,7 +63,7 @@ test.describe("ConfigPanel — Locale Format unit per panel and column", () => {
     page,
   }) => {
     const pm = new PageManager(page);
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupTablePanelWithConfig(page, pm, dashboardName);
 
@@ -110,7 +119,7 @@ test.describe("ConfigPanel — Locale Format unit per panel and column", () => {
     page,
   }) => {
     const pm = new PageManager(page);
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupTablePanelWithConfig(page, pm, dashboardName);
 
@@ -149,7 +158,7 @@ test.describe("ConfigPanel — Locale Format unit per panel and column", () => {
     page,
   }) => {
     const pm = new PageManager(page);
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupTablePanelWithConfig(page, pm, dashboardName);
 
@@ -194,7 +203,7 @@ test.describe("ConfigPanel — Locale Format unit per panel and column", () => {
     page,
   }) => {
     const pm = new PageManager(page);
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupTablePanelWithConfig(page, pm, dashboardName);
 
@@ -226,7 +235,7 @@ test.describe("ConfigPanel — Locale Format unit per panel and column", () => {
     page,
   }) => {
     const pm = new PageManager(page);
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupTablePanelWithConfig(page, pm, dashboardName);
     // count() makes the measure column genuinely numeric, so the dialog's unit select

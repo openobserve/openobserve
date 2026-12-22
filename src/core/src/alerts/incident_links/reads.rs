@@ -507,6 +507,7 @@ mod tests {
                                 labels: Some(r#"{"host_name":"from-labels"}"#.to_string()),
                             }],
                             total: 1,
+                            ..Default::default()
                         },
                     )]),
                     ..Default::default()

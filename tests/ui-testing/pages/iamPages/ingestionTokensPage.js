@@ -4,6 +4,32 @@ import { expect } from '@playwright/test';
 import { openNavFlyoutChild } from '../commonActions.js';
 import { getAuthHeaders, getOrgIdentifier } from '../../playwright-tests/utils/cloud-auth.js';
 
+const tokensApiUrl = (path = '') => {
+    const base = (process.env.ZO_BASE_URL || 'http://localhost:5080').replace(/\/+$/, '');
+    return `${base}/api/${getOrgIdentifier()}/ingestion-tokens${path}`;
+};
+
+export async function setIngestionTokenEnabled(request, name, enabled) {
+    return await request.patch(tokensApiUrl(`/${encodeURIComponent(name)}`), {
+        headers: getAuthHeaders(),
+        data: { enabled },
+    });
+}
+
+/** Creates the org token `name`, or re-enables it when it already exists, and resolves to its value ('' when the answer carries none). */
+export async function ensureEnabledIngestionToken(request, name, description) {
+    const res = await request.post(tokensApiUrl(), { headers: getAuthHeaders(), data: { name, description } });
+    if (res.ok()) return (await res.json())?.data?.token ?? '';
+    const createBody = await res.text();
+    expect(createBody, `create ${name} answered HTTP ${res.status()}`).toMatch(/already exists/);
+    const enable = await setIngestionTokenEnabled(request, name, true);
+    expect(enable.ok(), `re-enable ${name} answered HTTP ${enable.status()}`).toBeTruthy();
+    const list = await request.get(tokensApiUrl(), { headers: getAuthHeaders() });
+    expect(list.ok(), `list ingestion tokens answered HTTP ${list.status()}`).toBeTruthy();
+    const tokens = (await list.json())?.data ?? [];
+    return tokens.find((t) => t?.name === name)?.token ?? '';
+}
+
 export class IngestionTokensPage {
     constructor(page) {
         this.page = page;
@@ -163,13 +189,8 @@ export class IngestionTokensPage {
         await expect(this.titleHeading).toBeVisible({ timeout: 10000 });
     }
 
-    tokensApiUrl(path = '') {
-        const base = (process.env.ZO_BASE_URL || 'http://localhost:5080').replace(/\/+$/, '');
-        return `${base}/api/${getOrgIdentifier()}/ingestion-tokens${path}`;
-    }
-
     async createTokenViaApi(name, { splunkToken = false } = {}) {
-        const response = await this.page.request.post(this.tokensApiUrl(), {
+        const response = await this.page.request.post(tokensApiUrl(), {
             headers: getAuthHeaders(),
             data: { name, description: 'masking regression', splunk_token: splunkToken },
         });
@@ -179,10 +200,7 @@ export class IngestionTokensPage {
 
     // There is no token delete API; disabling keeps a leftover row from authenticating anything.
     async disableTokenViaApi(name) {
-        return await this.page.request.patch(this.tokensApiUrl(`/${encodeURIComponent(name)}`), {
-            headers: getAuthHeaders(),
-            data: { enabled: false },
-        });
+        return await setIngestionTokenEnabled(this.page.request, name, false);
     }
 
     async expectRowMasked(name, credential) {

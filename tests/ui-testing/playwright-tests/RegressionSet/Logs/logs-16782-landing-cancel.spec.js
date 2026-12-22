@@ -1,7 +1,7 @@
 const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
-const { trackSearches, ingestRows, waitForSearchable } = require('../../utils/auto-run-helpers.js');
+const { trackSearches, ingestRows, waitForSearchable, deleteStreamIfPresent } = require('../../utils/auto-run-helpers.js');
 const { getOrgIdentifier } = require('../../utils/cloud-auth.js');
 
 const ORG = getOrgIdentifier() || 'default';
@@ -37,6 +37,10 @@ test.describe('Logs landing search after Cancel (#16782)', () => {
       message: `landing cancel row ${i}`,
     })));
     await waitForSearchable(request, ORG, STREAM, 5);
+  });
+
+  test.afterAll(async ({ request }) => {
+    await deleteStreamIfPresent(request, ORG, STREAM);
   });
 
   test.beforeEach(async ({ page }, testInfo) => {
