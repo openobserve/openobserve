@@ -874,10 +874,11 @@ impl TryFrom<json::Value> for SearchHistoryHitResponse {
                 .get("response_time")
                 .and_then(json::Value::as_f64)
                 .ok_or("response_time missing")?,
+            // A search that read no files writes no ratio.
             cached_ratio: value
                 .get("cached_ratio")
                 .and_then(json::Value::as_i64)
-                .ok_or("cached_ratio missing")?,
+                .unwrap_or_default(),
             trace_id: value
                 .get("trace_id")
                 .and_then(json::Value::as_str)
@@ -2339,7 +2340,7 @@ mod tests {
 
     #[test]
     fn test_search_history_hit_response_try_from() {
-        let json_value = json::json!({
+        let mut json_value = json::json!({
             "org_id": "org1",
             "stream_type": "logs",
             "stream_name": "test_stream",
@@ -2357,7 +2358,7 @@ mod tests {
             "event": "search"
         });
 
-        let response: SearchHistoryHitResponse = json_value.try_into().unwrap();
+        let response: SearchHistoryHitResponse = json_value.clone().try_into().unwrap();
         assert_eq!(response.org_id, "org1");
         assert_eq!(response.stream_type, "logs");
         assert_eq!(response.stream_name, "test_stream");
@@ -2373,6 +2374,11 @@ mod tests {
         assert_eq!(response._timestamp, Some(150));
         assert_eq!(response.unit, Some("bytes".to_string()));
         assert_eq!(response.event, Some("search".to_string()));
+
+        // The row of a search that read no files has no cached ratio.
+        json_value.as_object_mut().unwrap().remove("cached_ratio");
+        let response: SearchHistoryHitResponse = json_value.try_into().unwrap();
+        assert_eq!(response.cached_ratio, 0);
     }
 
     #[test]
