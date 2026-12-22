@@ -33,8 +33,8 @@ pub struct ColumnVisitor<'a> {
     pub schemas: &'a HashMap<TableReference, Arc<SchemaCache>>,
     pub group_by: Vec<String>,
     pub order_by: Vec<(String, OrderBy)>, // field_name, order_by
+    /// The outermost LIMIT; 0 when only an OFFSET is there or the LIMIT is not a plain number.
     pub limit: Option<i64>,
-    pub pages_itself: bool,
     pub is_wildcard: bool,
     pub is_distinct: bool,
     pub has_agg_function: bool,
@@ -51,7 +51,6 @@ impl<'a> ColumnVisitor<'a> {
             group_by: Vec::new(),
             order_by: Vec::new(),
             limit: None,
-            pages_itself: false,
             is_wildcard: false,
             is_distinct: false,
             has_agg_function: false,
@@ -149,19 +148,8 @@ impl VisitorMut for ColumnVisitor<'_> {
         // Only the outermost LIMIT bounds the result, not a CTE, subquery or set-op branch's.
         let is_outermost = !self.outer_query_visited;
         self.outer_query_visited = true;
-        self.pages_itself |= is_outermost && query.limit_clause.is_some();
-
-        if is_outermost
-            && let Some(LimitClause::LimitOffset {
-                limit: Some(limit), ..
-            }) = query.limit_clause.as_ref()
-            && let Expr::Value(ValueWithSpan {
-                value: Value::Number(n, _),
-                ..
-            }) = limit
-            && let Ok(num) = n.to_string().parse::<i64>()
-        {
-            self.limit = Some(num);
+        if is_outermost && let Some(clause) = &query.limit_clause {
+            self.limit = Some(literal_limit(clause).unwrap_or(0));
         }
         ControlFlow::Continue(())
     }
@@ -202,6 +190,20 @@ fn select_item_at_ordinal<'a>(expr: &Expr, projection: &'a [SelectItem]) -> Opti
     };
     let ordinal = ordinal.to_string().parse::<usize>().ok()?;
     projection.get(ordinal.checked_sub(1)?)
+}
+
+fn literal_limit(clause: &LimitClause) -> Option<i64> {
+    let LimitClause::LimitOffset {
+        limit: Some(Expr::Value(limit)),
+        ..
+    } = clause
+    else {
+        return None;
+    };
+    let Value::Number(n, _) = &limit.value else {
+        return None;
+    };
+    n.to_string().parse().ok()
 }
 
 #[cfg(test)]

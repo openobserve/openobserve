@@ -714,23 +714,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_only_a_top_level_positive_limit_is_the_sql_limit() {
+    async fn test_only_a_top_level_limit_or_offset_is_the_sql_limit() {
         let limit = |sql: Sql| sql.limit_clause;
         assert_eq!(
             limit(get_sql(r#"SELECT * FROM "default" LIMIT 1000"#).await),
             Some(1000)
         );
-        assert_eq!(
-            limit(get_sql(r#"SELECT * FROM "default" LIMIT 0"#).await),
-            None
-        );
         let cte = r#"WITH a AS (SELECT * FROM "default" LIMIT 10) SELECT * FROM a"#;
         assert_eq!(limit(get_sql(cte).await), None);
 
-        assert!(!get_sql(cte).await.pages_itself);
-        for page in ["LIMIT 10 OFFSET 5", "LIMIT (10)", "LIMIT 0", "OFFSET 5"] {
+        for page in ["LIMIT 0", "LIMIT (10)", "OFFSET 5"] {
             let sql = get_sql(&format!(r#"SELECT * FROM "default" {page}"#)).await;
-            assert!(sql.pages_itself, "{page}");
+            assert_eq!(limit(sql), Some(0), "{page}");
         }
     }
 

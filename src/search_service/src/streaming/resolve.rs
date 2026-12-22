@@ -115,9 +115,9 @@ async fn resolve_sql(
     }
 
     // The SQL's own LIMIT or OFFSET pages the result, so the request's page is ignored.
-    if sql.pages_itself {
+    if let Some(limit) = sql.limit_clause {
         req.query.from = 0;
-        req.query.size = sql.limit_clause.unwrap_or(0);
+        req.query.size = limit;
     }
 
     let default_limit = get_config().limit.query_default_limit;
@@ -125,7 +125,7 @@ async fn resolve_sql(
     let limit = req.query.size;
     // Only these fetch one row past the default limit, to report that the limit cut rows off.
     let looks_ahead =
-        input.mode == SearchMode::FoldedPartitions || (sql.pages_itself && !whole_window);
+        input.mode == SearchMode::FoldedPartitions || (sql.limit_clause.is_some() && !whole_window);
     let row_cap = (looks_ahead && limit <= 0 && limit > QUERY_WITH_NO_LIMIT && default_limit > 0)
         .then_some(default_limit as usize);
     match limit {

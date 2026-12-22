@@ -418,7 +418,6 @@ mod tests {
             aliases: vec![],
             schemas: Default::default(),
             limit_clause: None,
-            pages_itself: false,
             time_range: (0, 0),
             order_by: vec![],
             histogram_interval: None,

@@ -98,10 +98,9 @@ pub struct Sql {
     pub order_by: Vec<(String, OrderBy)>,
     /// A plain scan that only orders by `_timestamp`.
     pub sorted_by_time: bool,
-    /// The SQL's own LIMIT, which wins over any request size.
+    /// Replaces the request's `from` and `size` when the SQL has its own LIMIT or OFFSET; 0 is the
+    /// default limit, as for an OFFSET alone.
     pub limit_clause: Option<i64>,
-    /// The outermost query has a LIMIT or OFFSET, so the request's `from` and `size` are ignored.
-    pub pages_itself: bool,
 }
 
 impl Sql {
@@ -218,8 +217,7 @@ impl Sql {
                 matches!(stream.get_stream_type(stream_type), StreamType::Metrics)
             });
 
-        let limit_clause = column_visitor.limit.filter(|n| *n > 0);
-        let pages_itself = column_visitor.pages_itself;
+        let limit_clause = column_visitor.limit;
 
         // 6. get match_all() value
         let mut match_visitor = MatchVisitor::new(&total_schemas);
@@ -308,7 +306,6 @@ impl Sql {
             order_by,
             sorted_by_time: need_sort_by_time,
             limit_clause,
-            pages_itself,
         })
     }
 
