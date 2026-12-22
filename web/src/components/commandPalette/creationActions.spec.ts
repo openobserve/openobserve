@@ -9,7 +9,7 @@ import { buildFeatureGateContext } from "@/utils/enterpriseFeatures";
 import { CREATION_ACTIONS, type CreationActionId } from "./creationActions";
 import { palettePages } from "./palettePages";
 import { PAGE_TABLE, createPaletteEnv } from "./pageTable";
-import { creationRoute } from "./resourceRoutes";
+import { creationRoute } from "./creationRoute";
 
 const t = i18n.global.t as unknown as TranslateFn;
 const NONCE_CREATE_IDS = [
@@ -80,9 +80,6 @@ describe("creation actions", () => {
     expect(creationRoute("eval:score-config", "acme")).toMatchObject({
       query: { tab: "scoreConfigs", action: "add" },
     });
-    // Both pages derive the open form from the route itself, so a repeat pick needs no mount.
-    for (const id of ["ai-toolset", "eval:job", "eval:scorer", "eval:score-config"])
-      expect(action(id).mountOnly, id).toBeUndefined();
   });
 
   it("hosts each create row on the page row its form lives on", () => {
@@ -133,6 +130,12 @@ describe("creation actions", () => {
     });
   });
 
+  it("names the route each action builds, so the palette can check it is registered", () => {
+    for (const a of CREATION_ACTIONS) {
+      expect((a.route("o", "n") as { name: string }).name, a.id).toBe(a.routeName);
+    }
+  });
+
   it("waits for a template before offering a destination, as the Add button does", () => {
     expect(action("alert:destination").needsTemplate).toBe(true);
   });
@@ -142,7 +145,6 @@ describe("creation actions", () => {
       expect(creationRoute(id as CreationActionId, "acme"), id).toMatchObject({
         query: { action: "add", palette_intent: expect.any(String) },
       });
-      expect("mountOnly" in action(id), id).toBe(false);
     }
   });
 

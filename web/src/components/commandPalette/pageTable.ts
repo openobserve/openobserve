@@ -14,10 +14,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import type { I18nKey } from "@/types/i18n";
-import {
-  AI_OBSERVABILITY_SECTIONS,
-  aiSectionAccess,
-} from "@/composables/shared/useAIObservabilityRoutes";
+import { AI_OBSERVABILITY_SECTIONS } from "@/composables/shared/useAIObservabilityRoutes";
+import { aiSectionAccess } from "@/composables/shared/useOnlineEvalsGate";
 import type { NavGateContext } from "@/lib/core/Navbar/ONavbar.types";
 import { checkFeatureAccess, type FeatureGateContext } from "@/utils/enterpriseFeatures";
 import { featureState } from "@/utils/featureGate";

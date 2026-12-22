@@ -76,11 +76,10 @@ import { buildFeatureGateContext } from "@/utils/enterpriseFeatures";
 import {
   AI_OBSERVABILITY_SECTIONS,
   AI_OBSERVABILITY_TABBED_ITEMS,
-  aiSectionAccess,
   type AiObservabilityGroup,
   type AiObservabilityTabbedItemKey,
 } from "@/composables/shared/useAIObservabilityRoutes";
-import { useOnlineEvalsRouteOff } from "@/composables/shared/useOnlineEvalsGate";
+import { aiSectionAccess, useOnlineEvalsRouteOff } from "@/composables/shared/useOnlineEvalsGate";
 import OnlineEvalsDisabled from "@/components/OnlineEvalsDisabled.vue";
 import { AI_SECTION_TABS } from "@/enterprise/components/AIObservability/aiSectionTabs";
 
