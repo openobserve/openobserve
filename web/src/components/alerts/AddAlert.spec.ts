@@ -20,33 +20,39 @@
 // composed schema still validates from the seeded form values + default `_meta`.
 
 import { flushPromises, mount } from "@vue/test-utils";
+import { computed, defineComponent, h, ref } from "vue";
 import { describe, it, expect, vi, afterEach, beforeEach, onTestFinished } from "vitest";
-import { defineComponent, h, nextTick, ref } from "vue";
 import AddAlert from "@/components/alerts/AddAlert.vue";
+import AlertFormSection from "@/components/alerts/AlertFormSection.vue";
+import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
+import OSelect from "@/lib/forms/Select/OSelect.vue";
 import alertsService from "@/services/alerts";
 import searchService from "@/services/search";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import anomalyDetectionService from "@/services/anomaly_detection";
 import store from "@/test/unit/helpers/store";
 import config from "@/aws-exports";
+import { ALERT_FORM_CONTEXT_KEY } from "@/components/alerts/alertFormContext";
 import { b64EncodeUnicode } from "@/utils/zincutils";
 import router from "@/test/unit/helpers/router";
 import i18n from "@/locales";
 import { generateWhereClause } from "@/utils/alerts/alertQueryBuilder";
-import * as breakpointModule from "@/composables/useBreakpoint";
+import AlertIntentStart from "./AlertIntentStart.vue";
+import { buildEventFill, buildMetricFill } from "@/utils/alerts/alertIntents";
+import { useIntentState } from "@/composables/alerts/useIntentState";
 import autoresolveService from "@/services/autoresolve";
 import { queryClient } from "@/composables/query/queryClient";
 import { axiosReply } from "@/test/unit/helpers/mockService";
-import { autoresolveSummary } from "@/test/unit/helpers/alertAutoResolve";
+import { autoresolveRefusal, autoresolveSummary } from "@/test/unit/helpers/alertAutoResolve";
 import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
-
-const testLgUp = (breakpointModule as any).testLgUp;
 
 // Shared so the SQL → stream-name sync tests can parse a FROM clause and fail a
 // stream lookup; the defaults match the old per-call mocks.
-const { getStreamMock, sqlParseMock } = vi.hoisted(() => ({
+const { getStreamMock, getStreamsMock, sqlParseMock, sqlAstifyMock } = vi.hoisted(() => ({
   getStreamMock: vi.fn(),
+  getStreamsMock: vi.fn(),
   sqlParseMock: vi.fn(),
+  sqlAstifyMock: vi.fn(() => ({ columns: [] as { expr: { column: string } }[] })),
 }));
 const STREAM_SCHEMA = {
   schema: [
@@ -55,11 +61,34 @@ const STREAM_SCHEMA = {
   ],
 };
 getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+getStreamsMock.mockResolvedValue({ list: [] });
+
+// Desktop by default; a test sets it false to read the form as it renders below lg.
+const breakpoint = vi.hoisted(() => ({ lgUp: null as { value: boolean } | null }));
+vi.mock("@/composables/useBreakpoint", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/composables/useBreakpoint")>();
+  const { ref } = await import("vue");
+  breakpoint.lgUp = ref(true);
+  return { ...actual, default: () => ({ ...actual.default(), lgUp: breakpoint.lgUp }) };
+});
+
+const readinessOverride = vi.hoisted(() => ({ ready: null as { value: unknown[] } | null }));
+vi.mock("@/components/alerts/starter/libraryPaneData", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/components/alerts/starter/libraryPaneData")>();
+  return {
+    ...actual,
+    useLibraryReadiness: (...args: Parameters<typeof actual.useLibraryReadiness>) => {
+      const real = actual.useLibraryReadiness(...args);
+      return readinessOverride.ready ? { ...real, ready: readinessOverride.ready } : real;
+    },
+  };
+});
 
 vi.mock("@/composables/useStreams", () => ({
   default: () => ({
     getStream: getStreamMock,
-    getStreams: vi.fn().mockResolvedValue({ list: [] }),
+    getStreams: getStreamsMock,
   }),
 }));
 
@@ -78,7 +107,7 @@ vi.mock("@/services/search", async (importOriginal) => {
 vi.mock("@/composables/useParser", () => ({
   default: () => ({
     sqlParser: async () => ({
-      astify: vi.fn(() => ({ columns: [] })),
+      astify: sqlAstifyMock,
       parse: sqlParseMock,
       sqlify: vi.fn(),
     }),
@@ -126,6 +155,9 @@ vi.mock("@/services/alerts", async (importOriginal) => {
         }),
       ),
       listByFolderId: vi.fn(() => Promise.resolve({ data: { list: [] } })),
+      toggle_state_by_alert_id: vi.fn((_org: string, _id: string, enable: boolean) =>
+        Promise.resolve({ data: { enabled: enable } }),
+      ),
     },
   });
 });
@@ -142,20 +174,6 @@ vi.mock("@/services/anomaly_detection", async (importOriginal) => {
   });
 });
 
-// Desktop unless a test narrows it; `testLgUp` drives every useBreakpoint consumer at once.
-vi.mock("@/composables/useBreakpoint", async () => {
-  const { computed, ref } = await import("vue");
-  const lgUp = ref(true);
-  const breakpoint = {
-    isMobile: computed(() => false),
-    isTablet: computed(() => !lgUp.value),
-    isDesktop: computed(() => lgUp.value),
-    mdUp: computed(() => true),
-    lgUp: computed(() => lgUp.value),
-  };
-  return { default: () => breakpoint, testLgUp: lgUp };
-});
-
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 vi.mock("@/services/reodotdev_analytics", () => ({ useReo: () => ({ track: vi.fn() }) }));
 
@@ -165,12 +183,10 @@ const stubs = {
   CompareWithPast: true,
   Advanced: true,
   PreviewAlert: true,
-  AlertSummary: true,
   // Custom stub exposing validate() so the template ref (anomalyStep2Ref) the
   // orchestrator calls during saveAnomalyDetection resolves truthy.
   AnomalyDetectionConfig: {
     name: "AnomalyDetectionConfigStub",
-    props: ["previewSql"],
     template: "<div />",
     methods: {
       async validate() {
@@ -179,7 +195,6 @@ const stubs = {
     },
   },
   AnomalyAlerting: true,
-  AnomalySummary: true,
   AnomalyDataPreview: true,
   JsonEditor: true,
   InlineSelectFolderDropdown: true,
@@ -212,13 +227,77 @@ const seedValidScheduled = (form: any) => {
   });
 };
 
+/** jsdom has no scrolling; the section jump calls one of these. */
+const stubScrolling = () => {
+  const saved = [
+    [HTMLElement.prototype, "scrollTo"],
+    [Element.prototype, "scrollIntoView"],
+  ] as const;
+  const originals = saved.map(([proto, key]) => Object.getOwnPropertyDescriptor(proto, key));
+  for (const [proto, key] of saved) {
+    Object.defineProperty(proto, key, { configurable: true, writable: true, value: vi.fn() });
+  }
+  return () =>
+    saved.forEach(([proto, key], i) => {
+      const original = originals[i];
+      if (original) Object.defineProperty(proto, key, original);
+      else delete (proto as unknown as Record<string, unknown>)[key];
+    });
+};
+
+const focusedTestId = () => document.activeElement?.getAttribute("data-test");
+
+/** A saved scheduled alert as the edit page loads it. */
+const savedAlert = (over: Record<string, any> = {}) => ({
+  id: "alert-1",
+  name: "errors_alert",
+  stream_type: "logs",
+  stream_name: "app_logs",
+  is_real_time: false,
+  pending_period_sec: 0,
+  query_condition: {
+    type: "custom",
+    conditions: null,
+    sql: "",
+    promql: "",
+    promql_condition: null,
+    aggregation: null,
+    vrl_function: "",
+    multi_time_range: [],
+  },
+  trigger_condition: {
+    period: 10,
+    operator: ">=",
+    frequency: 10,
+    threshold: 3,
+    silence: 10,
+    frequency_type: "minutes",
+    timezone: "UTC",
+  },
+  destinations: ["email"],
+  context_attributes: {},
+  description: "",
+  row_template: "",
+  row_template_type: "String",
+  enabled: true,
+  ...over,
+});
+
 describe("AddAlert (OForm owner)", () => {
   let wrapper: any;
+  let unstubScrolling: () => void;
+
+  beforeEach(() => {
+    unstubScrolling = stubScrolling();
+    vi.mocked(searchService.search).mockResolvedValue({ data: {} } as never);
+    sqlAstifyMock.mockReturnValue({ columns: [] });
+  });
 
   afterEach(() => {
     wrapper?.unmount();
     wrapper = null;
     vi.clearAllMocks();
+    unstubScrolling();
   });
 
   describe("schema-gated save (block-on-invalid)", () => {
@@ -251,102 +330,19 @@ describe("AddAlert (OForm owner)", () => {
       expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
     });
 
-    it("auto-names a cleared alert rather than blocking, once a stream is chosen", async () => {
-      // A create-mode alert can no longer reach save nameless: clearing the
-      // field re-arms the generator, which fills it from the stream. The schema
-      // rule above is the backstop for the case where it has nothing to offer.
+    it("auto-names a nameless alert on Save rather than blocking, once a stream is chosen", async () => {
+      // The schema rule above is the backstop for the case where the generator has nothing to offer.
       wrapper = mountAlert();
       await flushPromises();
       const form = wrapper.vm.form;
       seedValidScheduled(form);
       form.setFieldValue("name", "");
+      await wrapper.vm.saveAlert();
       await flushPromises();
-
-      expect(form.state.values.name).toBe("_rundata_alert");
+      expect(JSON.stringify(vi.mocked(alertsService.create_by_alert_id).mock.calls)).toContain(
+        '"name":"log_count"',
+      );
     });
-
-    // A direct load of /alerts/add, or a list left on a search, has no folder rows in the store.
-    it("auto-names after a name the folder does not hold yet, reading the folder once", async () => {
-      vi.mocked(alertsService.listByFolderId).mockResolvedValueOnce({
-        data: { list: [{ name: "_rundata_alert" }, { name: "_rundata_alert_2" }] },
-      } as any);
-      wrapper = mountAlert();
-      await flushPromises();
-      const form = wrapper.vm.form;
-      seedValidScheduled(form);
-      form.setFieldValue("name", "");
-      await flushPromises();
-
-      expect(form.state.values.name).toBe("_rundata_alert_3");
-      const folderReads = vi
-        .mocked(alertsService.listByFolderId)
-        .mock.calls.filter((call) => call[6] === "default");
-      expect(folderReads).toHaveLength(1);
-    });
-
-    it("does not read the folder's alerts to name an alert being edited", async () => {
-      wrapper = mountAlert({
-        isUpdated: true,
-        modelValue: {
-          name: "saved_alert",
-          stream_type: "logs",
-          stream_name: "_rundata",
-          is_real_time: false,
-          query_condition: { type: "custom", conditions: [], sql: "", promql: "" },
-          trigger_condition: {
-            period: 10,
-            operator: ">=",
-            frequency: 10,
-            threshold: 3,
-            silence: 10,
-            frequency_type: "minutes",
-            timezone: "UTC",
-          },
-          destinations: ["dest1"],
-          enabled: true,
-        },
-      });
-      await flushPromises();
-
-      expect(wrapper.vm.form.state.values.name).toBe("saved_alert");
-      expect(alertsService.listByFolderId).not.toHaveBeenCalled();
-    });
-
-    it.each([
-      ["before a stream gives it one", false, "", "Click to rename this alert"],
-      [
-        "while the name is generated",
-        true,
-        "",
-        "Click to rename. Until you do, this name follows your configuration. Leave it empty to get the generated name back.",
-      ],
-      [
-        "once the user has named it",
-        true,
-        "my_alert",
-        "Click to rename this alert. Leave it empty to use the generated name.",
-      ],
-    ])(
-      "offers the generated name back in the title hint only when there is one, %s",
-      async (_case, seeded, name, expected) => {
-        wrapper = mountAlert(
-          {},
-          {
-            global: {
-              provide: { store },
-              plugins: [i18n, router],
-              stubs: { ...stubs, OPageHeader: { template: "<div><slot name='title' /></div>" } },
-            },
-          },
-        );
-        await flushPromises();
-        if (seeded) seedValidScheduled(wrapper.vm.form);
-        wrapper.vm.form.setFieldValue("name", name);
-        await flushPromises();
-
-        expect(wrapper.findComponent({ name: "OFormInlineEdit" }).props("editHint")).toBe(expected);
-      },
-    );
 
     it("blocks save when the name contains unsupported characters (§4 restore)", async () => {
       wrapper = mountAlert();
@@ -381,6 +377,21 @@ describe("AddAlert (OForm owner)", () => {
           message: i18n.global.t("alerts.messages.alertSavedNoDestination"),
         }),
       );
+    });
+    // The host leaves after a save; a reset first would flash a blank alert of another type.
+    it("keeps the saved real-time alert on screen until the host leaves", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      const form = wrapper.vm.form;
+      seedValidScheduled(form);
+      form.setFieldValue("is_real_time", "true");
+
+      await form.handleSubmit();
+      await flushPromises();
+
+      expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(1);
+      expect(wrapper.emitted("update:list")).toBeTruthy();
+      expect(form.state.values).toMatchObject({ name: "test_alert", is_real_time: "true" });
     });
   });
 
@@ -420,53 +431,323 @@ describe("AddAlert (OForm owner)", () => {
   // the top of onSubmit, i.e. only after the composed schema passes). Same
   // toast messages as pre-migration.
   describe("imperative query-text gates (runImperativeQueryChecks)", () => {
-    it("blocks a SQL save when the SQL query is empty", async () => {
+    it("opens the SQL tab with the builder's alert SQL, and keeps a query of the user's own", async () => {
       wrapper = mountAlert();
       await flushPromises();
       const form = wrapper.vm.form;
       seedValidScheduled(form);
+      await flushPromises();
       form.setFieldValue("query_condition.type", "sql");
+      await vi.waitFor(() =>
+        expect(form.state.values.query_condition.sql).toBe("SELECT _timestamp FROM test"),
+      );
+
+      form.setFieldValue("query_condition.sql", "SELECT a FROM b");
+      form.setFieldValue("query_condition.type", "custom");
+      await flushPromises();
+      form.setFieldValue("query_condition.type", "sql");
+      await flushPromises();
+      expect(form.state.values.query_condition.sql).toBe("SELECT a FROM b");
+    });
+
+    it("blocks a SQL save when the SQL query is empty", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      vi.mocked(alertsService.generate_sql).mockRejectedValueOnce(new Error("no builder SQL"));
+      const form = wrapper.vm.form;
+      seedValidScheduled(form);
+      form.setFieldValue("query_condition.type", "sql");
+      form.setFieldValue("_meta.tab", "sql");
       form.setFieldValue("query_condition.sql", "");
 
       await form.handleSubmit();
       await flushPromises();
 
-      // The schema passes (query text is not a schema rule) …
-      expect(form.state.isValid).toBe(true);
-      // … but the imperative gate blocks the save with the same toast.
+      // With no other mode holding a query, an empty editor is a field error, not a toast.
+      expect(form.state.isValid).toBe(false);
       expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
-      expect(toast).toHaveBeenCalledWith(
-        expect.objectContaining({ message: "SQL query cannot be empty." }),
-      );
+      expect(toast).not.toHaveBeenCalled();
+      expect(wrapper.find('[data-test="add-alert-section-watch-errors"]').exists()).toBe(true);
     });
 
     // Save is clicked straight from the editor: the blur check has not run yet,
     // so save itself must validate the SQL it is about to send.
-    it("blocks a SQL save when the backend rejects the SQL being saved", async () => {
-      vi.mocked(searchService.search).mockReturnValueOnce(
-        Promise.reject({ response: { data: { message: "Invalid syntax" } } }) as any,
-      );
+    it("blocks a SQL save and jumps to the watch section when the SQL check reports an error", async () => {
+      vi.mocked(searchService.search).mockRejectedValueOnce({
+        response: { status: 400, data: { message: "Invalid syntax" } },
+      });
       wrapper = mountAlert();
       await flushPromises();
       const form = wrapper.vm.form;
       seedValidScheduled(form);
       form.setFieldValue("query_condition.type", "sql");
-      form.setFieldValue("query_condition.sql", 'SELECT count(*) FROM "logs" WHERE');
+      form.setFieldValue("query_condition.sql", "SELECT * FROM logs");
+      const scrollToSection = vi.fn();
+      wrapper.vm.$refs.sectionScrollRef.scrollToSection = scrollToSection;
 
       await form.handleSubmit();
       await flushPromises();
 
+      expect(scrollToSection).toHaveBeenCalledWith("watch");
       expect(vi.mocked(searchService.search).mock.calls[0][0]).toMatchObject({
         validate: true,
-        query: { query: { sql: 'SELECT count(*) FROM "logs" WHERE' } },
+        query: { query: { sql: "SELECT * FROM logs" } },
       });
       expect(wrapper.vm.sqlQueryErrorMsg).toBe("Invalid syntax");
+
       expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
       expect(toast).toHaveBeenCalledWith(
         expect.objectContaining({
           message: "Please fix the SQL error before saving.",
         }),
       );
+      expect(wrapper.find('[data-test="add-alert-section-watch-errors"]').exists()).toBe(true);
+    });
+
+    // The blur-triggered check has not run yet when Save is clicked straight from the editor.
+    describe("SQL validated at Save", () => {
+      type SeedableForm = { setFieldValue: (path: string, value: unknown) => void };
+      const seedSql = (form: SeedableForm, sql: string) => {
+        seedValidScheduled(form);
+        form.setFieldValue("is_real_time", "false");
+        form.setFieldValue("query_condition.type", "sql");
+        form.setFieldValue("query_condition.sql", sql);
+      };
+
+      const saveSettled = async () => {
+        await wrapper.vm.form.handleSubmit();
+        await flushPromises();
+      };
+
+      it("blocks an immediate save of invalid SQL and makes no save request", async () => {
+        vi.mocked(searchService.search).mockRejectedValueOnce({
+          response: { status: 400, data: { message: "SQL error: syntax error at FROM" } },
+        });
+        wrapper = mountAlert();
+        await flushPromises();
+        seedSql(wrapper.vm.form, "SELECT FROM WHERE oops");
+        const scrollToSection = vi.fn();
+        wrapper.vm.$refs.sectionScrollRef.scrollToSection = scrollToSection;
+
+        await wrapper.vm.form.handleSubmit();
+        await vi.waitFor(() => expect(scrollToSection).toHaveBeenCalledWith("watch"), {
+          timeout: 2000,
+        });
+        await flushPromises();
+
+        expect(searchService.search).toHaveBeenCalledWith(
+          expect.objectContaining({ validate: true }),
+        );
+        expect(wrapper.vm.sqlQueryErrorMsg).toBe("SQL error: syntax error at FROM");
+        expect(toast).toHaveBeenCalledWith(
+          expect.objectContaining({ message: "Please fix the SQL error before saving." }),
+        );
+        expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+      });
+
+      it("saves valid SQL after checking that same SQL", async () => {
+        const sql = 'SELECT count(*) AS total FROM "_rundata"';
+        vi.mocked(searchService.search).mockResolvedValueOnce({ data: {} } as never);
+        wrapper = mountAlert();
+        await flushPromises();
+        seedSql(wrapper.vm.form, sql);
+
+        await wrapper.vm.form.handleSubmit();
+        await vi.waitFor(() => expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(1), {
+          timeout: 2000,
+        });
+
+        const [check] = vi.mocked(searchService.search).mock.calls[0];
+        expect(check).toEqual(expect.objectContaining({ validate: true }));
+        // The validator sends the SQL as typed; any base64 encoding happens later in the service.
+        expect(check.query.query.sql).toBe(sql);
+        const [, payload] = vi.mocked(alertsService.create_by_alert_id).mock.calls[0];
+        expect(payload.query_condition.sql).toBe(check.query.query.sql);
+        expect(wrapper.vm.sqlQueryErrorMsg).toBe("");
+      });
+
+      it("runs the cheap save gates before the SQL check", async () => {
+        wrapper = mountAlert();
+        await flushPromises();
+        seedSql(wrapper.vm.form, 'SELECT count(*) AS total FROM "_rundata"');
+        wrapper.vm.form.setFieldValue("trigger_condition.frequency_type", "cron");
+        wrapper.vm.form.setFieldValue("trigger_condition.cron", "not-a-cron");
+
+        await saveSettled();
+
+        expect(searchService.search).not.toHaveBeenCalled();
+        expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+      });
+
+      it("saves once the fresh check clears an error left from an earlier query", async () => {
+        wrapper = mountAlert();
+        await flushPromises();
+        seedSql(wrapper.vm.form, 'SELECT count(*) AS total FROM "_rundata"');
+        wrapper.vm.sqlQueryErrorMsg = "Search stream not found: where";
+
+        await wrapper.vm.form.handleSubmit();
+        await vi.waitFor(() => expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(1), {
+          timeout: 2000,
+        });
+      });
+
+      it("blocks the save without a SQL error when the VRL function fails", async () => {
+        vi.mocked(searchService.search).mockResolvedValueOnce({
+          data: { function_error: "vrl failed" },
+        } as never);
+        wrapper = mountAlert();
+        await flushPromises();
+        seedSql(wrapper.vm.form, 'SELECT count(*) AS total FROM "_rundata"');
+        const scrollToSection = vi.fn();
+        wrapper.vm.$refs.sectionScrollRef.scrollToSection = scrollToSection;
+
+        await saveSettled();
+
+        expect(scrollToSection).toHaveBeenCalledWith("watch");
+        expect(wrapper.vm.vrlFunctionError).toBe("vrl failed");
+        expect(wrapper.vm.sqlQueryErrorMsg).toBe("");
+        expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["a 500", { response: { status: 500, data: { message: "upstream down" } } }],
+        ["a network error", new Error("Network Error")],
+      ])(
+        "blocks the save and says inline that the check could not run, on %s",
+        async (_, failure) => {
+          vi.mocked(searchService.search).mockRejectedValueOnce(failure);
+          wrapper = mountAlert();
+          await flushPromises();
+          seedSql(wrapper.vm.form, 'SELECT count(*) AS total FROM "_rundata"');
+
+          await wrapper.vm.form.handleSubmit();
+          await flushPromises();
+
+          expect(wrapper.vm.sqlQueryErrorMsg).toBe(
+            i18n.global.t("alerts.messages.sqlValidationRequestFailed"),
+          );
+          expect(toast).toHaveBeenCalledWith(
+            expect.objectContaining({
+              variant: "error",
+              message: i18n.global.t("alerts.messages.sqlValidationRequestFailed"),
+            }),
+          );
+          expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+        },
+      );
+
+      it("sends no save request when the SQL check cannot run", async () => {
+        vi.mocked(searchService.search).mockRejectedValueOnce(new Error("Network Error"));
+        wrapper = mountAlert();
+        await flushPromises();
+        seedSql(wrapper.vm.form, 'SELECT count(*) AS total FROM "_rundata"');
+
+        await wrapper.vm.form.handleSubmit();
+        await flushPromises();
+
+        expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+        expect(alertsService.update_by_alert_id).not.toHaveBeenCalled();
+      });
+
+      it("shows the select-all message for a SELECT * query", async () => {
+        sqlAstifyMock.mockReturnValue({ columns: [{ expr: { column: "*" } }] });
+        wrapper = mountAlert();
+        await flushPromises();
+        seedSql(wrapper.vm.form, 'SELECT * FROM "_rundata"');
+
+        await saveSettled();
+
+        expect(toast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            message: i18n.global.t("alerts.messages.selectAllColumnsNotAllowed"),
+          }),
+        );
+        expect(searchService.search).not.toHaveBeenCalled();
+        expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+      });
+
+      it("checks the stored SQL again when an edit keeps it", async () => {
+        const sql = 'SELECT count(*) AS total FROM "app_logs"';
+        wrapper = mountAlert({
+          isUpdated: true,
+          modelValue: savedAlert({
+            query_condition: { ...savedAlert().query_condition, type: "sql", sql },
+          }),
+          destinations: [{ name: "email" }],
+        });
+        await flushPromises();
+        wrapper.vm.form.setFieldValue("query_condition.sql", `  ${sql}\n`);
+
+        await saveSettled();
+
+        expect(searchService.search).toHaveBeenCalledWith(
+          expect.objectContaining({ validate: true }),
+        );
+        expect(alertsService.update_by_alert_id).toHaveBeenCalledTimes(1);
+      });
+
+      it("checks the stored SQL again when an edit changes its VRL function", async () => {
+        const sql = 'SELECT count(*) AS total FROM "app_logs"';
+        wrapper = mountAlert({
+          isUpdated: true,
+          modelValue: savedAlert({
+            query_condition: { ...savedAlert().query_condition, type: "sql", sql },
+          }),
+          destinations: [{ name: "email" }],
+        });
+        await flushPromises();
+        wrapper.vm.form.setFieldValue("query_condition.vrl_function", ".a = 1");
+
+        await saveSettled();
+
+        expect(searchService.search).toHaveBeenCalledWith(
+          expect.objectContaining({ validate: true }),
+        );
+        expect(alertsService.update_by_alert_id).toHaveBeenCalledTimes(1);
+      });
+
+      it("checks the SQL when an edit changes it", async () => {
+        wrapper = mountAlert({
+          isUpdated: true,
+          modelValue: savedAlert({
+            query_condition: {
+              ...savedAlert().query_condition,
+              type: "sql",
+              sql: 'SELECT count(*) AS total FROM "app_logs"',
+            },
+          }),
+          destinations: [{ name: "email" }],
+        });
+        await flushPromises();
+        wrapper.vm.form.setFieldValue("query_condition.sql", 'SELECT count(*) FROM "app_logs"');
+
+        await saveSettled();
+
+        expect(searchService.search).toHaveBeenCalledWith(
+          expect.objectContaining({ validate: true }),
+        );
+        expect(alertsService.update_by_alert_id).toHaveBeenCalledTimes(1);
+      });
+
+      it("does not run the SQL check for a PromQL save", async () => {
+        wrapper = mountAlert();
+        await flushPromises();
+        const form = wrapper.vm.form;
+        seedValidScheduled(form);
+        form.setFieldValue("query_condition.type", "promql");
+        form.setFieldValue("query_condition.promql", "up");
+        form.setFieldValue("query_condition.promql_condition", {
+          column: "value",
+          operator: ">=",
+          value: 1,
+        });
+
+        await form.handleSubmit();
+        await flushPromises();
+
+        expect(searchService.search).not.toHaveBeenCalled();
+        expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(1);
+      });
     });
 
     it("saves once the current SQL validates, even if an older check left an error", async () => {
@@ -538,7 +819,7 @@ describe("AddAlert (OForm owner)", () => {
       // An implementation, not queued once-values: an unused one would leak into later tests.
       vi.mocked(searchService.search).mockImplementation((({ query }: any) =>
         query.query.sql.endsWith("WHERE")
-          ? Promise.reject({ response: { data: { message: "Invalid syntax" } } })
+          ? Promise.reject({ response: { status: 400, data: { message: "Invalid syntax" } } })
           : new Promise((resolve) => (answerFirst = resolve))) as any);
       onTestFinished(() => {
         vi.mocked(searchService.search).mockImplementation((() =>
@@ -571,14 +852,39 @@ describe("AddAlert (OForm owner)", () => {
       seedValidScheduled(form);
       form.setFieldValue("query_condition.type", "promql");
       form.setFieldValue("query_condition.promql", "");
+      const scrollToSection = vi.fn();
+      wrapper.vm.$refs.sectionScrollRef.scrollToSection = scrollToSection;
 
       await form.handleSubmit();
       await flushPromises();
+
+      expect(scrollToSection).toHaveBeenCalledWith("watch");
 
       expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
       expect(toast).toHaveBeenCalledWith(
         expect.objectContaining({ message: "PromQL query cannot be empty." }),
       );
+    });
+
+    it("keeps the newer stream type's list when an older type's list arrives last", async () => {
+      const replies: Record<string, (value: unknown) => void> = {};
+      getStreamsMock.mockImplementation(
+        (type: string) => new Promise((resolve) => (replies[type] = resolve)),
+      );
+      wrapper = mountAlert();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_type", "logs");
+      wrapper.vm.updateStreams();
+      wrapper.vm.form.setFieldValue("stream_type", "metrics");
+      wrapper.vm.updateStreams();
+
+      replies.metrics({ list: [{ name: "cpu_usage" }] });
+      await flushPromises();
+      replies.logs({ list: [{ name: "app_logs" }] });
+      await flushPromises();
+
+      expect(wrapper.vm.streamPickerOptions.map((o: any) => o.value)).toEqual(["cpu_usage"]);
+      getStreamsMock.mockResolvedValue({ list: [] });
     });
 
     // The measure-column rule is SCHEMA-owned (QueryConfig.schema.ts), not an
@@ -681,62 +987,32 @@ describe("AddAlert (OForm owner)", () => {
       };
     };
 
-    it("blocks a cron save when the interval is below the org minimum", async () => {
-      const restore = withMinInterval(300); // 5 minutes
+    it.each([
+      ["below the org minimum", "0 * * * * *", "UTC"],
+      ["unparseable", "not-a-cron", "UTC"],
+      ["5 fields, not the 6 the server needs", "0 9 * * 1-5", "UTC"],
+      ["missing its timezone", "0 */10 * * * *", ""],
+    ])("blocks a cron save %s as an issue in When to alert", async (_, cron, timezone) => {
+      const restore = withMinInterval(300);
       try {
         wrapper = mountAlert();
         await flushPromises();
-        const form = wrapper.vm.form;
-        // Every minute = 60s < 300s.
-        seedCron(form, "0 * * * * *");
+        seedCron(wrapper.vm.form, cron, timezone);
 
-        await form.handleSubmit();
+        await wrapper.vm.handleSave();
         await flushPromises();
 
         expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
-        // Verbatim pre-migration message (minInterval - 1).
-        expect(toast).toHaveBeenCalledWith(
-          expect.objectContaining({
-            message: "Frequency should be greater than 299 seconds.",
-          }),
+        expect(toast).not.toHaveBeenCalled();
+        expect(wrapper.find('[data-test="add-alert-section-condition-errors"]').exists()).toBe(
+          true,
         );
-        expect(wrapper.vm.activeTab).toBe("condition");
+        expect(wrapper.get('[data-test="add-alert-save-reason"]').text()).toContain(
+          i18n.global.t("alerts.sections.condition.title"),
+        );
       } finally {
         restore();
       }
-    });
-
-    it("blocks a cron save when the expression is invalid", async () => {
-      wrapper = mountAlert();
-      await flushPromises();
-      const form = wrapper.vm.form;
-      seedCron(form, "not-a-cron");
-
-      await form.handleSubmit();
-      await flushPromises();
-
-      expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
-      expect(toast).toHaveBeenCalledWith(
-        expect.objectContaining({ message: "Invalid cron expression" }),
-      );
-      expect(wrapper.vm.activeTab).toBe("condition");
-    });
-
-    it("blocks a cron save when the timezone is missing (inline-only, NO toast)", async () => {
-      wrapper = mountAlert();
-      await flushPromises();
-      const form = wrapper.vm.form;
-      seedCron(form, "0 */10 * * * *", "");
-
-      await form.handleSubmit();
-      await flushPromises();
-
-      // Pre-migration returned {valid:false, message:null} here and the
-      // orchestrator only toasted `if (message)` — so this case blocks + moves
-      // to the condition tab WITHOUT a toast (QueryConfig renders the inline
-      // "Cron expression and timezone are required").
-      expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
-      expect(wrapper.vm.activeTab).toBe("condition");
     });
 
     it("blocks a cron save when the expression is missing", async () => {
@@ -749,6 +1025,25 @@ describe("AddAlert (OForm owner)", () => {
       await flushPromises();
 
       expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["@daily", true],
+      ["@hourly", true],
+      ["@minutely", false],
+      ["0 0 * * *", false],
+    ])("a cron written %s saves as the server reads it: %s", async (cron, saves) => {
+      const restore = withMinInterval(300);
+      try {
+        wrapper = mountAlert();
+        await flushPromises();
+        seedCron(wrapper.vm.form, cron);
+        await wrapper.vm.form.handleSubmit();
+        await flushPromises();
+        expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(saves ? 1 : 0);
+      } finally {
+        restore();
+      }
     });
 
     it("ALLOWS a cron save when the interval clears the org minimum", async () => {
@@ -794,58 +1089,6 @@ describe("AddAlert (OForm owner)", () => {
     });
   });
 
-  // ── Workflows link (enterprise/cloud) ──────────────────────────────────────
-  // REGRESSION GUARD. The zod migration made `formData` a READ-ONLY view of the
-  // form (form.useStore), so the pre-migration `formData.value.workflows = x`
-  // became a silent no-op — the write vanished and the link never reached the
-  // payload. Every other setter goes through setF(); updateWorkflows must too.
-  // This merged CLEANLY (the two sides never touched the same lines), so nothing
-  // but a test can catch it.
-  describe("workflows link survives to the payload (read-view write guard)", () => {
-    it("updateWorkflows WRITES THROUGH to the form (not to the read-view)", async () => {
-      wrapper = mountAlert();
-      await flushPromises();
-      const form = wrapper.vm.form;
-
-      wrapper.vm.updateWorkflows(["wf-1", "wf-2"]);
-      await flushPromises();
-
-      // Read back off the FORM, which is the single source of truth. A write to
-      // the read-view would leave this at [].
-      expect(form.state.values.workflows).toEqual(["wf-1", "wf-2"]);
-    });
-
-    it("ships the linked workflows in the create payload", async () => {
-      wrapper = mountAlert();
-      await flushPromises();
-      const form = wrapper.vm.form;
-      seedValidScheduled(form);
-
-      wrapper.vm.updateWorkflows(["wf-1"]);
-      await flushPromises();
-
-      await form.handleSubmit();
-      await flushPromises();
-
-      expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(1);
-      const [, payload] = (alertsService.create_by_alert_id as any).mock.calls[0];
-      expect(payload.workflows).toEqual(["wf-1"]);
-    });
-
-    it("defaults to [] so OSS alerts ship the field empty, never undefined", async () => {
-      wrapper = mountAlert();
-      await flushPromises();
-      const form = wrapper.vm.form;
-      seedValidScheduled(form);
-
-      await form.handleSubmit();
-      await flushPromises();
-
-      const [, payload] = (alertsService.create_by_alert_id as any).mock.calls[0];
-      expect(payload.workflows).toEqual([]);
-    });
-  });
-
   describe("create save path (payload parity — Rule ④)", () => {
     it("creates an alert with the EXACT payload (keys + types + conditions {version:2})", async () => {
       wrapper = mountAlert();
@@ -874,12 +1117,6 @@ describe("AddAlert (OForm owner)", () => {
       // already exist (folder_id/createdAt/owner/lastTriggeredAt/lastEditedBy).
       // If this fails, do NOT just add the key — check whether it BELONGS on the
       // wire or needs stripping in getAlertPayload.
-      //
-      // `workflows` was checked against that rule and BELONGS: the alerts table
-      // has a `workflows` column (infra/src/table/entity/alerts.rs:52), it is
-      // written on save and read back on load (table/alerts/mod.rs:678/732), so
-      // it is a real backend field, not a form-only leak. Enterprise/cloud link
-      // alerts to workflows through it; in OSS it ships as [].
       //
       // `notify_on_recovery` / `keep_firing_for` / `recovery_destinations` were
       // checked against the same rule and BELONG: all three are columns on the
@@ -910,7 +1147,6 @@ describe("AddAlert (OForm owner)", () => {
           "template",
           "trigger_condition",
           "updatedAt",
-          "workflows",
           "pending_period_sec",
           "notify_on_recovery",
           "recovery_destinations",
@@ -950,35 +1186,6 @@ describe("AddAlert (OForm owner)", () => {
   });
 
   describe("update save path", () => {
-    it.each([
-      ["a new alert", false],
-      ["a saved alert", true],
-    ])("tells AlertSettings whether it edits %s", async (_case, isUpdated) => {
-      const tc = { period: 10, operator: ">=", frequency: 10, threshold: 5, silence: 10 };
-      wrapper = mountAlert(
-        isUpdated
-          ? {
-              isUpdated,
-              modelValue: {
-                name: "existing_alert",
-                stream_type: "logs",
-                stream_name: "_rundata",
-                is_real_time: "false",
-                query_condition: { type: "custom", sql: "", promql: "", multi_time_range: [] },
-                trigger_condition: { ...tc, cron: "", frequency_type: "minutes", timezone: "UTC" },
-                destinations: ["email"],
-                enabled: true,
-              },
-            }
-          : {},
-      );
-      await flushPromises();
-
-      expect(wrapper.findComponent({ name: "AlertSettings" }).props("beingUpdated")).toBe(
-        isUpdated,
-      );
-    });
-
     it.each([1, 30, 240])(
       "preserves a rule pending duration of %s seconds when editing",
       async (seconds) => {
@@ -1056,9 +1263,8 @@ describe("AddAlert (OForm owner)", () => {
             timezone: "UTC",
           },
           destinations: [],
-          workflows: ["wf1"],
           oncall_team: "tm_sre",
-          locked_target_names: { wf1: "Restart pods", tm_sre: "Platform SRE" },
+          locked_target_names: { tm_sre: "Platform SRE" },
           context_attributes: {},
           description: "",
           row_template: "",
@@ -1070,15 +1276,11 @@ describe("AddAlert (OForm owner)", () => {
       await flushPromises();
 
       const values = wrapper.vm.form.state.values;
-      expect(values._ui.lockedTargetNames).toEqual({
-        wf1: "Restart pods",
-        tm_sre: "Platform SRE",
-      });
+      expect(values._ui.lockedTargetNames).toEqual({ tm_sre: "Platform SRE" });
       expect(values.locked_target_names).toBeUndefined();
       const payload = wrapper.vm.getAlertPayload();
       expect(payload.locked_target_names).toBeUndefined();
       expect(payload._ui).toBeUndefined();
-      expect(payload.workflows).toEqual(["wf1"]);
       expect(payload.oncall_team).toBe("tm_sre");
     });
 
@@ -1401,6 +1603,40 @@ describe("AddAlert (OForm owner)", () => {
       expect(wrapper.vm.editVersion).toBe('"1765000000000002"');
     });
 
+    /** Flips the header switch with the server at `before`, then saves; the switch moves it to …03. */
+    const saveAfterSwitch = async (before: number) => {
+      let stamp = before;
+      vi.spyOn(alertsService, "get_by_alert_id").mockImplementation(
+        async () => ({ data: { version: stamp } }) as any,
+      );
+      vi.mocked(alertsService.toggle_state_by_alert_id).mockImplementationOnce(async () => {
+        stamp = 1765000000000003;
+        return { data: { enabled: false } } as any;
+      });
+      wrapper = mountAlert({
+        isUpdated: true,
+        modelValue: stored(),
+        destinations: [{ name: "email" }],
+      });
+      await flushPromises();
+      await wrapper.vm.editHeader.toggleEnabled();
+      await flushPromises();
+      await wrapper.vm.form.handleSubmit();
+      await flushPromises();
+      const [, , , version] = (alertsService.update_by_alert_id as any).mock.calls[0];
+      return { version };
+    };
+
+    it("re-reads the version after the header switch, so the next save does not conflict", async () => {
+      const { version } = await saveAfterSwitch(1765000000000001);
+      expect(version).toBe('"1765000000000003"');
+    });
+
+    it("keeps the opened version when someone else saved before the header switch, so Save reports it", async () => {
+      const { version } = await saveAfterSwitch(1765000000000002);
+      expect(version).toBe('"1765000000000001"');
+    });
+
     it("on a conflict offers a reload that reopens the editor from the stored alert", async () => {
       (alertsService.update_by_alert_id as any).mockRejectedValueOnce(conflict);
       const reload = vi.fn();
@@ -1472,85 +1708,45 @@ describe("AddAlert (OForm owner)", () => {
       expect(wrapper.findComponent({ name: "PreviewAlert" }).exists()).toBe(false);
     });
 
-    it("hands the generated SQL to the detection-config step, not the rail", async () => {
+    it("shows the would-have-fired estimate in the notify section for a real-time alert", async () => {
       wrapper = mountAlert();
       await flushPromises();
+      const backtests = () => wrapper.findAllComponents({ name: "AlertBacktest" });
+      const inSection = (id: string) =>
+        wrapper
+          .find(`[data-test="add-alert-section-${id}"]`)
+          .findComponent({ name: "AlertBacktest" })
+          .exists();
 
-      wrapper.vm.form.setFieldValue("is_real_time", "anomaly");
       wrapper.vm.form.setFieldValue("stream_name", "_rundata");
+      wrapper.vm.form.setFieldValue("is_real_time", "false");
       await flushPromises();
+      wrapper.vm.$.provides[ALERT_FORM_CONTEXT_KEY].conditionWaits.value = null;
+      await flushPromises();
+      expect(backtests()).toHaveLength(1);
+      expect(inSection("condition")).toBe(true);
 
-      const step = wrapper.findComponent({ name: "AnomalyDetectionConfigStub" });
-      expect(step.props("previewSql")).toContain("time_bucket");
+      wrapper.vm.form.setFieldValue("is_real_time", "true");
+      await flushPromises();
+      expect(backtests()).toHaveLength(1);
+      expect(inSection("notify")).toBe(true);
+      expect(inSection("condition")).toBe(false);
     });
 
-    it("shows a failed preview query instead of a verdict", async () => {
-      const PreviewStub = defineComponent({
-        name: "PreviewAlert",
-        setup(_props, { expose }) {
-          expose({
-            evaluationStatus: ref({ wouldTrigger: true, reason: "12 rows match" }),
-            queryFailed: ref(true),
-            refreshData: () => {},
-          });
-          return () => h("div");
-        },
-      });
-      wrapper = mountAlert(
-        {},
-        {
-          global: {
-            provide: { store },
-            plugins: [i18n, router],
-            stubs: { ...stubs, PreviewAlert: PreviewStub },
-          },
-        },
-      );
+    it("holds the would-have-fired estimate while the condition is incomplete", async () => {
+      wrapper = mountAlert();
       await flushPromises();
       wrapper.vm.form.setFieldValue("stream_name", "_rundata");
+      wrapper.vm.form.setFieldValue("is_real_time", "false");
       await flushPromises();
+      wrapper.vm.$.provides[ALERT_FORM_CONTEXT_KEY].conditionWaits.value = null;
+      await flushPromises();
+      expect(wrapper.findAllComponents({ name: "AlertBacktest" })).toHaveLength(1);
 
-      expect(wrapper.find('[data-test="add-alert-preview-query-failed"]').text()).toBe(
-        i18n.global.t("alerts.previewQueryFailed"),
-      );
-      expect(wrapper.text()).not.toContain(i18n.global.t("alerts.wouldTrigger"));
-    });
-
-    // Stacked below lg, the preview must sit next to the threshold it judges, not under Settings.
-    describe("below lg", () => {
-      const previewIn = (selector: string) =>
-        document.querySelector(selector)?.querySelector('[data-test="add-alert-preview-card"]');
-      const mountStacked = async () => {
-        wrapper = mountAlert({}, { attachTo: document.body });
-        await flushPromises();
-        wrapper.vm.form.setFieldValue("stream_name", "_rundata");
-        await flushPromises();
-      };
-
-      it("puts the preview right after the conditions, before the settings", async () => {
-        testLgUp.value = false;
-        onTestFinished(() => (testLgUp.value = true));
-        await mountStacked();
-
-        const pane = document.querySelector('[data-tab-pane="condition"]')!;
-        const preview = previewIn('[data-tab-pane="condition"]')!;
-        expect(preview).toBeTruthy();
-        const follows = (a: Element, b: Element) =>
-          !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-        expect(follows(pane.querySelector("query-config-stub")!, preview)).toBe(true);
-        expect(follows(preview, pane.querySelector("alert-settings-stub")!)).toBe(true);
-      });
-
-      it("moves it back beside the form at lg and up", async () => {
-        testLgUp.value = false;
-        onTestFinished(() => (testLgUp.value = true));
-        await mountStacked();
-
-        testLgUp.value = true;
-        await flushPromises();
-        expect(previewIn('[data-tab-pane="condition"]')).toBeFalsy();
-        expect(document.querySelector('[data-test="add-alert-preview-card"]')).toBeTruthy();
-      });
+      wrapper.vm.$.provides[ALERT_FORM_CONTEXT_KEY].conditionWaits.value =
+        "Pick a field and value in Where first";
+      await flushPromises();
+      expect(wrapper.findAllComponents({ name: "AlertBacktest" })).toHaveLength(0);
     });
 
     it("renders the scheduled data preview for a scheduled alert", async () => {
@@ -1561,8 +1757,115 @@ describe("AddAlert (OForm owner)", () => {
       wrapper.vm.form.setFieldValue("stream_name", "_rundata");
       await flushPromises();
 
-      expect(wrapper.findComponent({ name: "PreviewAlert" }).exists()).toBe(true);
+      const preview = wrapper.findComponent({ name: "PreviewAlert" });
+      expect(preview.exists()).toBe(true);
       expect(wrapper.findComponent({ name: "AnomalyDataPreview" }).exists()).toBe(false);
+      wrapper.vm.activeFolderId = ["f-pay"];
+      await flushPromises();
+      expect(preview.attributes("folder") ?? preview.props("folder")).toBe("f-pay");
+    });
+
+    it("drops builder SQL that lands after a switch to PromQL", async () => {
+      let answer: (v: unknown) => void = () => {};
+      vi.mocked(alertsService.generate_sql).mockImplementationOnce(
+        () => new Promise((resolve) => (answer = resolve)) as any,
+      );
+      wrapper = mountAlert();
+      await flushPromises();
+      const form = wrapper.vm.form;
+      form.setFieldValue("stream_type", "metrics");
+      form.setFieldValue("stream_name", "cpu");
+      form.setFieldValue("query_condition.type", "custom");
+      form.setFieldValue("query_condition.conditions", {
+        filterType: "group",
+        logicalOperator: "AND",
+        conditions: [{ filterType: "condition", column: "host", operator: "=", value: "a" }],
+      });
+      await vi.waitFor(() => expect(alertsService.generate_sql).toHaveBeenCalled(), {
+        timeout: 3000,
+      });
+
+      form.setFieldValue("query_condition.type", "promql");
+      await flushPromises();
+      answer({ data: { sql: 'SELECT avg("value") FROM "cpu"' } });
+      await flushPromises();
+
+      expect(wrapper.vm.previewQuery).toBe("");
+    });
+
+    it.each([
+      ["name", "cpu high"],
+      ["description", "why it fires"],
+      ["destinations", ["ops"]],
+      ["template", "tpl"],
+      ["row_template", "{host}"],
+      ["trigger_condition.threshold", 25],
+    ])("asks the server for no SQL when %s changes", async (field, value) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      try {
+        wrapper = mountAlert();
+        const form = wrapper.vm.form;
+        form.setFieldValue("stream_name", "logs_a");
+        form.setFieldValue("query_condition.conditions", {
+          filterType: "group",
+          logicalOperator: "AND",
+          conditions: [{ filterType: "condition", column: "host", operator: "=", value: "a" }],
+        });
+        await vi.advanceTimersByTimeAsync(2000);
+        await vi.waitFor(() => expect(alertsService.generate_sql).toHaveBeenCalled());
+        await flushPromises();
+        vi.mocked(alertsService.generate_sql).mockClear();
+
+        form.setFieldValue(field, value);
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(alertsService.generate_sql).not.toHaveBeenCalled();
+
+        form.setFieldValue("query_condition.conditions.conditions.0.value", "b");
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(alertsService.generate_sql).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+    it.each([
+      ["the SQL check fails", true, false],
+      ["the preview run fails", false, true],
+    ])("gives no verdict when %s", async (_, check, run) => {
+      const queryFailed = ref(false);
+      const PreviewAlert = defineComponent({
+        name: "PreviewAlert",
+        setup(_props, { expose }) {
+          // As the real preview, a failed run withdraws its own verdict.
+          const evaluationStatus = computed(() =>
+            queryFailed.value ? null : { wouldTrigger: true, reason: "", count: 1000 },
+          );
+          expose({ evaluationStatus, queryFailed });
+          return () => h("div");
+        },
+      });
+      wrapper = mountAlert(
+        {},
+        {
+          global: {
+            provide: { store },
+            plugins: [i18n, router],
+            stubs: { ...stubs, PreviewAlert },
+          },
+        },
+      );
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_name", "app_logs");
+      wrapper.vm.form.setFieldValue("query_condition.type", "sql");
+      wrapper.vm.form.setFieldValue("query_condition.sql", 'SELECT nosuchcol FROM "app_logs"');
+      await flushPromises();
+      const verdict = () => wrapper.find('[data-test="add-alert-rail-verdict"]');
+      expect(verdict().exists()).toBe(true);
+
+      if (check) wrapper.vm.sqlQueryErrorMsg = "Search field not found";
+      queryFailed.value = run;
+      await flushPromises();
+
+      expect(verdict().exists()).toBe(false);
     });
   });
 
@@ -1655,6 +1958,7 @@ describe("AddAlert (OForm owner)", () => {
         form.setFieldValue("stream_name", "_rundata");
         await flushPromises();
         wrapper.vm.anomalyConfig.alert_enabled = false;
+        await wrapper.find('[data-test="anomaly-sensitivity-row-change"]').trigger("click");
         await wrapper.find('[data-test="anomaly-sensitivity-tier-4"]').trigger("click");
         await wrapper.find('[data-test="anomaly-sensitivity-level"] input').setValue(String(draft));
         await flushPromises();
@@ -1740,15 +2044,1753 @@ describe("AddAlert (OForm owner)", () => {
     });
   });
 
-  // ── Cross-tab error focus ──────────────────────────────────────────────────
-  // Regression: leave a required field blank on the Alert Rules tab, switch to
-  // Advanced, hit Save → "Please fix the highlighted fields" fired while the
-  // highlighted field sat on a v-show'd-off tab the user could not see, and
-  // nothing steered them back. focusOnFirstError skips messages with a null
-  // offsetParent (correct on its own — focusing a display:none control no-ops),
-  // so every message on the inactive pane was filtered out and it focused
-  // nothing. It must bring the tab OWNING the error forward first.
-  describe("focusOnFirstError (cross-tab)", () => {
+  describe("sections layout", () => {
+    afterEach(() => {
+      breakpoint.lgUp!.value = true;
+    });
+
+    it.each([true, false])("the tiers are the same below lg and at lg (lg %s)", async (lg) => {
+      breakpoint.lgUp!.value = lg;
+      wrapper = mountAlert();
+      await flushPromises();
+      expect(wrapper.find('[data-test="add-alert-section-condition-optional"]').exists()).toBe(
+        true,
+      );
+      for (const section of ["condition", "notify"] as const) {
+        expect(wrapper.vm.tiers.isExpanded(section)).toBe(false);
+      }
+      expect(wrapper.vm.tiers.isVisible("holdFor")).toBe(false);
+    });
+
+    it("section 4's Check every row holds only the interval; the look back sits on the condition", async () => {
+      wrapper = mountAlert(
+        {},
+        {
+          global: {
+            provide: { store },
+            plugins: [i18n, router],
+            stubs: { ...stubs, QueryConfig: false, AlertSettings: false },
+          },
+        },
+      );
+      await flushPromises();
+      const row = wrapper.get('[data-test="add-alert-schedule-row"]');
+      expect(row.find('[data-test="alert-check-every-input"]').exists()).toBe(true);
+      expect(row.find('[data-test="alert-settings-period-input"]').exists()).toBe(false);
+    });
+
+    it.each([
+      ["create", {}],
+      ["edit", { isUpdated: true, modelValue: savedAlert() }],
+    ])("%s puts the query before the limit", async (_mode, props) => {
+      wrapper = mountAlert(props);
+      await flushPromises();
+      const slot = wrapper.get('[data-test="add-alert-query-condition-slot"]').element;
+      const card = wrapper.get('[data-test="add-alert-query-card"]').element;
+      expect(card.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it("moves the preview under the condition step below lg and back beside it at lg", async () => {
+      breakpoint.lgUp!.value = false;
+      wrapper = mountAlert();
+      await flushPromises();
+      const inCondition = () =>
+        wrapper.find('[data-test="add-alert-narrow-preview"] [data-test="add-alert-rail-content"]');
+      expect(inCondition().exists()).toBe(true);
+      expect(wrapper.get('[data-test="add-alert-rail"]').classes()).toContain("hidden");
+
+      breakpoint.lgUp!.value = true;
+      await flushPromises();
+      expect(inCondition().exists()).toBe(false);
+      expect(
+        wrapper.find('[data-test="add-alert-rail"] [data-test="add-alert-rail-content"]').exists(),
+      ).toBe(true);
+    });
+
+    it("fits the condition subtitle to scheduled, anomaly and composite, and finds anomaly settings by name", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      const help = () =>
+        wrapper
+          .findAllComponents(AlertFormSection)
+          .find((section) => section.props("id") === "condition")!
+          .props("help");
+      expect(help()).toBe(i18n.global.t("alerts.sections.condition.help"));
+
+      wrapper.vm.form.setFieldValue("is_real_time", "anomaly");
+      await flushPromises();
+      expect(help()).toBe(i18n.global.t("alerts.sections.condition.helpAnomaly"));
+
+      wrapper.vm.form.setFieldValue("is_real_time", "composite");
+      await flushPromises();
+      expect(help()).toBe(i18n.global.t("alerts.sections.condition.helpComposite"));
+    });
+
+    it("keeps Save the filled primary on every section", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      const save = () => wrapper.findComponent('[data-test="add-alert-submit-btn"]');
+      for (const section of ["watch", "notify"]) {
+        wrapper.vm.activeSection = section;
+        await flushPromises();
+        expect(save().props("variant")).toBe("primary");
+        expect(save().text()).not.toContain("Next");
+      }
+    });
+
+    it.each([
+      ["step by step", ["condition", "notify"]],
+      ["by a jump that skips it", ["notify"]],
+    ])("judges the preview once the user moves past the condition %s", async (_, path) => {
+      // Every section sits below the view, so only the jumps here move the current one.
+      const rects = vi
+        .spyOn(Element.prototype, "getBoundingClientRect")
+        .mockReturnValue({ top: 10000 } as DOMRect);
+      onTestFinished(() => rects.mockRestore());
+      const PreviewAlert = defineComponent({
+        name: "PreviewAlert",
+        setup(_props, { expose }) {
+          expose({ evaluationStatus: { wouldTrigger: true, reason: "", count: 3, grouped: true } });
+          return () => h("div");
+        },
+      });
+      wrapper = mountAlert(
+        {},
+        {
+          global: {
+            provide: { store },
+            plugins: [i18n, router],
+            stubs: { ...stubs, PreviewAlert },
+          },
+        },
+      );
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_name", "k8s_logs");
+      await flushPromises();
+      const verdict = () => wrapper.find('[data-test="add-alert-rail-verdict"]');
+      expect(verdict().exists()).toBe(false);
+      for (const section of path) {
+        wrapper.vm.activeSection = section;
+        await flushPromises();
+      }
+      wrapper.vm.activeSection = "watch";
+      await flushPromises();
+      expect(verdict().exists()).toBe(true);
+    });
+
+    it("renders the three sections in order under the Alert Rules and Advanced tabs", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      const ids = wrapper
+        .findAll("[data-snap-section]")
+        .map((el) => el.attributes("data-snap-section"));
+      expect(ids).toEqual(["watch", "condition", "notify"]);
+      expect(wrapper.find('[data-test="add-alert-tab-condition"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="add-alert-tab-advanced"]').exists()).toBe(true);
+    });
+
+    it.each([
+      ["true", ["watch", "notify"]],
+      ["composite", ["watch", "condition", "notify"]],
+    ])(
+      "a %s alert's sections: real time skips step 2, composite says its schedule in one sentence",
+      async (type, expected) => {
+        wrapper = mountAlert();
+        await flushPromises();
+        wrapper.vm.onAlertTypeChange(type);
+        await flushPromises();
+        const ids = wrapper
+          .findAll("[data-snap-section]")
+          .map((el) => el.attributes("data-snap-section"));
+        expect(ids).toEqual(expected);
+        const condition = wrapper.get('[data-test="add-alert-section-condition"]');
+        expect(condition.find('[data-test="add-alert-schedule-note"]').exists()).toBe(
+          type === "composite",
+        );
+      },
+    );
+
+    it("asks the alert type first, because it decides the fields that follow", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      const tabs = '[data-test="add-alert-type-tabs"]';
+      expect(wrapper.find(`[data-test="add-alert-section-watch"] ${tabs}`).exists()).toBe(true);
+      expect(wrapper.find(`[data-test="add-alert-section-condition"] ${tabs}`).exists()).toBe(
+        false,
+      );
+    });
+
+    it.each([
+      ["false", "alerts.scheduled", "alerts.sections.typeHelp.scheduled"],
+      ["true", "alerts.realTime", "alerts.sections.typeHelp.realtime"],
+    ])(
+      "names alert type %s by its short name and says what it does in a tooltip",
+      async (id, label, help) => {
+        wrapper = mountAlert();
+        await flushPromises();
+        const item = wrapper
+          .findAllComponents(OToggleGroupItem)
+          .find((candidate) => candidate.props("value") === id)!;
+        expect(item.text()).toContain(i18n.global.t(label));
+        expect(item.props("tooltip")).toBe(i18n.global.t(help));
+      },
+    );
+
+    it.each([
+      ["false", "alerts.sections.condition.help"],
+      ["composite", "alerts.sections.condition.helpComposite"],
+    ])("step 2's help fits a %s alert, with no count for real time", async (mode, key) => {
+      wrapper = mountAlert();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("is_real_time", mode);
+      await flushPromises();
+      expect(wrapper.vm.conditionHelp).toBe(i18n.global.t(key));
+    });
+
+    it("keeps the rail to the chart and verdict; the alert reads back in section 5 only", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_name", "k8s_logs");
+      await flushPromises();
+      expect(wrapper.find('[data-test="add-alert-rail-sentence"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="add-alert-read-back"]').exists()).toBe(false);
+    });
+
+    it("folds the rare condition settings into one Optional Settings group that expands in place", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      const group = () => wrapper.find('[data-test="add-alert-section-condition-optional"]');
+      const toggle = () => wrapper.get('[data-test="add-alert-section-condition-optional-toggle"]');
+      expect(wrapper.vm.optionalItems.condition).toEqual([
+        "holdFor",
+        "warning",
+        "cooldown",
+        "keepFiring",
+      ]);
+      expect(group().exists()).toBe(true);
+      expect(
+        wrapper.find('[data-test="add-alert-section-condition-optional-summary"]').exists(),
+      ).toBe(true);
+      expect(wrapper.vm.tiers.isVisible("holdFor")).toBe(false);
+
+      await toggle().trigger("click");
+      expect(toggle().attributes("aria-expanded")).toBe("true");
+      expect(wrapper.vm.tiers.isVisible("holdFor")).toBe(true);
+      expect(wrapper.vm.tiers.isVisible("warning")).toBe(false);
+
+      await toggle().trigger("click");
+      expect(wrapper.vm.tiers.isVisible("holdFor")).toBe(false);
+    });
+
+    it("shows a rare setting that holds a value", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("pending_period_sec", 5);
+      await flushPromises();
+      expect(wrapper.vm.tiers.isVisible("holdFor")).toBe(true);
+    });
+
+    it("keeps the message settings, tags and priority on the Advanced tab", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      expect(wrapper.vm.tiers.advancedRows("message")).toEqual(
+        expect.arrayContaining(["template", "variables", "description"]),
+      );
+      expect(wrapper.vm.tiers.advancedRows("organize")).toEqual(["tags", "priority"]);
+      expect(wrapper.vm.optionalItems.notify).toEqual(["recovery", "warningDestinations"]);
+      await wrapper.get('[data-test="add-alert-tab-advanced"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.vm.formTab).toBe("advanced");
+      expect(wrapper.find('[data-test="add-alert-advanced-slot-template"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="add-alert-advanced-slot-tags"]').exists()).toBe(true);
+    });
+
+    it("reveals just the setting a jump opens, and its group", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      expect(wrapper.vm.tiers.isVisible("keepFiring")).toBe(false);
+      await wrapper.vm.$.provides[ALERT_FORM_CONTEXT_KEY].openSetting("keepFiring");
+      await flushPromises();
+      expect(wrapper.vm.tiers.isRevealed("keepFiring")).toBe(true);
+      expect(wrapper.vm.tiers.isRevealed("holdFor")).toBe(false);
+      expect(wrapper.vm.tiers.isExpanded("condition")).toBe(true);
+    });
+  });
+
+  describe("edit header and tucked settings", () => {
+    it("keeps a header Disable through the next Save and does not count it as unsaved", async () => {
+      wrapper = mountAlert({ isUpdated: true, modelValue: savedAlert() });
+      await flushPromises();
+      document.dispatchEvent(new Event("pointerdown"));
+
+      await wrapper.vm.editHeader.toggleEnabled();
+      await flushPromises();
+
+      expect(alertsService.toggle_state_by_alert_id).toHaveBeenCalledWith(
+        expect.any(String),
+        "alert-1",
+        false,
+        expect.anything(),
+      );
+      expect(wrapper.vm.editHeader.enabled.value).toBe(false);
+      expect(wrapper.vm.editHeader.state.value).toEqual({ kind: "disabled" });
+      expect(wrapper.vm.form.state.values.enabled).toBe(false);
+      expect(wrapper.vm.getAlertPayload().enabled).toBe(false);
+      expect(wrapper.vm.unsavedChanges.map((c: { path: string }) => c.path)).not.toContain(
+        "enabled",
+      );
+    });
+
+    describe("measure switched to event count", () => {
+      const measureAlert = () =>
+        savedAlert({
+          stream_type: "metrics",
+          query_condition: {
+            ...savedAlert().query_condition,
+            aggregation: {
+              function: "avg",
+              group_by: [],
+              having: { column: "field2", operator: ">=", value: 90 },
+            },
+          },
+        });
+      const mountWithQuery = async () => {
+        wrapper = mountAlert(
+          { isUpdated: true, modelValue: measureAlert() },
+          {
+            attachTo: document.body,
+            global: {
+              provide: { store },
+              plugins: [i18n, router],
+              stubs: { ...stubs, QueryConfig: false },
+            },
+          },
+        );
+        await flushPromises();
+        document.dispatchEvent(new Event("pointerdown"));
+        await flushPromises();
+      };
+      const pickEventCount = async () => {
+        wrapper
+          .findComponent({ name: "Step2QueryConfig" })
+          .findAllComponents({ name: "OSelect" })
+          .find((c: any) => c.props("modelValue") === "avg")!
+          .vm.$emit("update:modelValue", "total_events");
+        await flushPromises();
+      };
+      const savedMeasure = { function: "avg", having: { column: "field2", value: 90 } };
+
+      it("counts the switch as an unsaved change", async () => {
+        await mountWithQuery();
+        await pickEventCount();
+        expect(wrapper.vm.getAlertPayload().query_condition.aggregation).toBeNull();
+        expect(wrapper.vm.unsavedChanges).toEqual([
+          { path: "aggregation_enabled", before: true, after: false },
+        ]);
+      });
+
+      it("Discard brings the saved measure back and drops the autosaved draft", async () => {
+        await mountWithQuery();
+        await pickEventCount();
+        const discardDraft = vi.spyOn(wrapper.vm.alertDraft, "discard");
+        await wrapper.vm.discardChanges();
+        expect(discardDraft).toHaveBeenCalledOnce();
+        await flushPromises();
+        expect(wrapper.vm.isAggregationEnabled).toBe(true);
+        expect(wrapper.vm.getAlertPayload().query_condition.aggregation).toMatchObject(
+          savedMeasure,
+        );
+        expect(wrapper.vm.unsavedChanges).toEqual([]);
+      });
+
+      it("a header Disable before Discard keeps the saved measure as the baseline", async () => {
+        await mountWithQuery();
+        await pickEventCount();
+        wrapper.vm.form.setFieldValue("description", "an unsaved edit");
+        await flushPromises();
+        await wrapper.vm.editHeader.toggleEnabled();
+        await flushPromises();
+        await wrapper.vm.discardChanges();
+        await flushPromises();
+        expect(wrapper.vm.form.state.values.enabled).toBe(false);
+        expect(wrapper.vm.getAlertPayload().query_condition.aggregation).toMatchObject(
+          savedMeasure,
+        );
+      });
+    });
+
+    it.each([
+      ["holdFor", { pending_period_sec: 300 }, ["pending_period_sec", 0]],
+      ["holdFor", { pending_period_sec: 300 }, ["pending_period_sec", -5]],
+      ["recovery", { notify_on_recovery: true }, ["notify_on_recovery", false]],
+      [
+        "warningDestinations",
+        { warning_destinations: ["team-slack"] },
+        ["warning_destinations", []],
+      ],
+      ["tags", { tags: ["payments"] }, ["tags", []]],
+    ] as const)(
+      "keeps %s on screen once its value is cleared",
+      async (id, loaded, [field, cleared]) => {
+        wrapper = mountAlert({ isUpdated: true, modelValue: savedAlert(loaded) });
+        await flushPromises();
+        expect(wrapper.vm.tiers.isVisible(id)).toBe(true);
+
+        wrapper.vm.form.setFieldValue(field, cleared);
+        await flushPromises();
+
+        expect(wrapper.vm.tiers.isVisible(id)).toBe(true);
+      },
+    );
+
+    it("shows a loaded alert's warning destinations in Who to tell's Optional Settings", async () => {
+      wrapper = mountAlert(
+        { isUpdated: true, modelValue: savedAlert({ warning_destinations: ["team-slack"] }) },
+        {
+          global: {
+            provide: { store },
+            plugins: [i18n, router],
+            stubs: { ...stubs, AlertSettings: false },
+          },
+        },
+      );
+      await flushPromises();
+      const group = wrapper.find('[data-test="add-alert-section-notify-optional"]');
+      expect(group.find('[data-test="warning-alert-destinations-select"]').exists()).toBe(true);
+    });
+
+    it("keeps a negative hold-for and its error on screen, and flags the section", async () => {
+      wrapper = mountAlert(
+        { isUpdated: true, modelValue: savedAlert({ pending_period_sec: 300 }) },
+        {
+          global: {
+            provide: { store },
+            plugins: [i18n, router],
+            stubs: { ...stubs, AlertSettings: false },
+          },
+        },
+      );
+      await flushPromises();
+      const row = () => wrapper.find('[data-test="alert-settings-pending-period-input"]');
+      expect(row().exists()).toBe(true);
+
+      await row().find("input").setValue("-5");
+      await wrapper.vm.form.handleSubmit();
+      await flushPromises();
+
+      expect(row().exists()).toBe(true);
+      expect(wrapper.find('[data-test="alert-settings-pending-period-error"]').text()).not.toBe("");
+      expect(wrapper.find('[data-test="add-alert-section-condition-errors"]').exists()).toBe(true);
+      expect(wrapper.get('[data-test="add-alert-save-reason"]').text()).toContain(
+        i18n.global.t("alerts.sections.condition.title"),
+      );
+      expect(alertsService.update_by_alert_id).not.toHaveBeenCalled();
+    });
+
+    it("can focus hold-for after it appears", async () => {
+      breakpoint.lgUp.value = false;
+      wrapper = mountAlert(
+        { isUpdated: true, modelValue: savedAlert({ pending_period_sec: 0 }) },
+        {
+          global: {
+            provide: { store },
+            plugins: [i18n, router],
+            stubs: { ...stubs, AlertSettings: false },
+          },
+        },
+      );
+      await flushPromises();
+      expect(wrapper.find('[data-test="alert-settings-pending-period-input"]').exists()).toBe(
+        false,
+      );
+      wrapper.vm.form.setFieldValue("pending_period_sec", 300);
+      await flushPromises();
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      wrapper.vm.focusManager.focusField("pending_period");
+
+      expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("not registered"));
+      warn.mockRestore();
+      breakpoint.lgUp.value = true;
+    });
+
+    it("moves focus to the picked section's heading", async () => {
+      wrapper = mountAlert({}, { attachTo: document.body });
+      await flushPromises();
+      wrapper.vm.$refs.sectionScrollRef.scrollToSection("notify");
+      await flushPromises();
+      expect(focusedTestId()).toBe("add-alert-section-notify-title");
+    });
+
+    it("gives a real-time alert a plain note instead of a verdict", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_name", "app_logs");
+      wrapper.vm.form.setFieldValue("is_real_time", "true");
+      await flushPromises();
+      expect(wrapper.find('[data-test="add-alert-rail-verdict"]').text()).toBe(
+        "Fires on each matching event.",
+      );
+    });
+  });
+
+  describe("section 1: what to watch", () => {
+    afterEach(async () => {
+      store.state.zoConfig.custom_hide_menus = "";
+      await router.replace({ query: {} });
+    });
+
+    it("stream type is a dropdown that feeds the stream list", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      expect(wrapper.find('[data-test="add-alert-stream-type-cards"]').exists()).toBe(false);
+      const select = wrapper
+        .findAllComponents(OSelect)
+        .find((c: any) => c.attributes("data-test") === "add-alert-stream-type-select-dropdown");
+      getStreamsMock.mockClear();
+      select.vm.$emit("update:model-value", "metrics");
+      await flushPromises();
+      expect(wrapper.vm.form.state.values.stream_type).toBe("metrics");
+      expect(getStreamsMock).toHaveBeenCalledWith("metrics", false);
+    });
+
+    it.each([
+      ["create", {}, "", true],
+      ["edit", { isUpdated: true, modelValue: savedAlert() }, "", false],
+      ["create with the library hidden", {}, "alertLibrary", false],
+    ])("the Alert Library link on %s opens the library drawer", async (_, props, hidden, shown) => {
+      store.state.zoConfig.custom_hide_menus = hidden;
+      wrapper = mountAlert(props);
+      await flushPromises();
+      const link = wrapper.find('[data-test="add-alert-library-link"]');
+      expect(link.exists()).toBe(shown);
+      if (!shown) return;
+      expect(wrapper.vm.libraryOpen).toBe(false);
+      await link.trigger("click");
+      expect(wrapper.vm.libraryOpen).toBe(true);
+    });
+
+    it("the library button counts the entries the drawer lists for the picked stream", async () => {
+      const entry = (id: string, stream: string) => ({ id, stream, stream_type: "logs" });
+      readinessOverride.ready = ref([entry("a", "app"), entry("b", "app"), entry("c", "other")]);
+      onTestFinished(() => (readinessOverride.ready = null));
+      wrapper = mountAlert();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_type", "logs");
+      wrapper.vm.form.setFieldValue("stream_name", "app");
+      await flushPromises();
+      expect(wrapper.find('[data-test="add-alert-library-link"]').text()).toContain("(2)");
+    });
+
+    it("Apply to Form keeps the folder chosen in the header", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      const push = vi.spyOn(router, "push").mockResolvedValue(undefined as any);
+      onTestFinished(() => push.mockRestore());
+      wrapper.vm.activeFolderId = "folder_x";
+      await flushPromises();
+      wrapper.vm.pickFromLibrary({
+        version: 1,
+        source: "library",
+        sourceLabel: "x",
+        streamType: "logs",
+        streamName: "app",
+        queryType: "sql",
+        sql: "SELECT 1",
+        warnings: [],
+      });
+      expect(push.mock.calls[0][0].query.folder).toBe("folder_x");
+    });
+
+    it("the library drawer is scoped to the picked stream", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_name", "app");
+      wrapper.vm.form.setFieldValue("stream_type", "logs");
+      await flushPromises();
+      expect(wrapper.vm.libraryScope).toEqual({
+        kind: "stream",
+        streamType: "logs",
+        streamName: "app",
+      });
+    });
+
+    it("a blank new alert still opens on the sentence view", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_name", "app_logs");
+      wrapper.vm.form.setFieldValue("stream_type", "logs");
+      await flushPromises();
+      expect(wrapper.vm.defaultIntent).toBe("countWhere");
+      expect(wrapper.find('[data-test="add-alert-intent-sentence"]').exists()).toBe(true);
+    });
+
+    describe("the chips follow Alert Type", () => {
+      const chip = (id: string) => wrapper.find(`[data-test="add-alert-intent-${id}"]`);
+      const pickType = async (value: string) => {
+        await wrapper.find(`[data-test="add-alert-type-tab-${value}"]`).trigger("click");
+        await flushPromises();
+      };
+      const leaves = () =>
+        wrapper.vm.form.state.values.query_condition.conditions.conditions.map((c: any) => [
+          c.column,
+          c.value,
+        ]);
+      const openLogs = async () => {
+        wrapper = mountAlert();
+        await flushPromises();
+        wrapper.vm.form.setFieldValue("stream_type", "logs");
+        wrapper.vm.form.setFieldValue("stream_name", "app_logs");
+        await flushPromises();
+      };
+
+      const openMetric = async (type: string) => {
+        // The real builder: it writes the measure a new metric alert opens on.
+        wrapper = mountAlert(
+          {},
+          {
+            global: {
+              provide: { store },
+              plugins: [i18n, router],
+              stubs: { ...stubs, QueryConfig: false },
+            },
+          },
+        );
+        await flushPromises();
+        await wrapper.vm.onStreamTypeChange("metrics");
+        await flushPromises();
+        wrapper.vm.schemaList = [{ name: "cpu", metrics_meta: { metric_type: type } }];
+        wrapper.vm.form.setFieldValue("stream_name", "cpu");
+        await flushPromises();
+      };
+
+      it("a gauge opens on above a value, and keeps its limit when the function changes", async () => {
+        await openMetric("gauge");
+        expect(wrapper.vm.intentActive).toBe("metricAbove");
+        expect(chip("metricAbove").attributes("aria-pressed")).toBe("true");
+        expect(wrapper.find('[data-test="add-alert-intent-slot-threshold-input"]').exists()).toBe(
+          true,
+        );
+        wrapper.vm.form.setFieldValue("query_condition.aggregation.having.value", 80);
+        const fill = buildMetricFill(
+          "metricAbove",
+          { metric: "cpu", agg: "max" },
+          { periodMinutes: 10 },
+        );
+        await wrapper.vm.applyIntent({ fill, label: "Above" });
+        await flushPromises();
+        expect(wrapper.vm.form.state.values.query_condition.aggregation).toMatchObject({
+          function: "max",
+          having: { value: 80 },
+        });
+      });
+
+      it("a counter opens on above a value once its rate query is written", async () => {
+        await openMetric("counter");
+        wrapper.vm.form.setFieldValue("query_condition.type", "promql");
+        wrapper.vm.form.setFieldValue("query_condition.promql", "rate(cpu[10m])");
+        await flushPromises();
+        expect(wrapper.vm.defaultIntent).toBe("metricAbove");
+        wrapper.vm.form.setFieldValue("query_condition.promql", "max(cpu)");
+        await flushPromises();
+        expect(wrapper.vm.defaultIntent).toBeNull();
+      });
+
+      it("a Realtime metric has no starter, so Build It Myself is picked", async () => {
+        await openMetric("gauge");
+        await pickType("true");
+        expect(wrapper.vm.intentActive).toBeNull();
+        expect(
+          wrapper.find('[data-test="add-alert-start-from-scratch"]').attributes("aria-pressed"),
+        ).toBe("true");
+      });
+
+      it("Anomaly measures what its picked chip says, for either stream type", async () => {
+        await openLogs();
+        wrapper.vm.onAlertTypePick("anomaly");
+        await flushPromises();
+        expect(wrapper.vm.intentActive).toBe("unusualVolume");
+        await wrapper.vm.onStreamTypeChange("metrics");
+        wrapper.vm.form.setFieldValue("stream_name", "cpu");
+        await flushPromises();
+        expect(wrapper.vm.anomalyConfig).toMatchObject({
+          detection_function: "avg",
+          detection_function_field: "value",
+        });
+        expect(wrapper.vm.intentActive).toBe("unusualChange");
+        await wrapper.vm.onStreamTypeChange("logs");
+        wrapper.vm.form.setFieldValue("stream_name", "app_logs");
+        await flushPromises();
+        expect(wrapper.vm.anomalyConfig.detection_function).toBe("count");
+        expect(wrapper.vm.intentActive).toBe("unusualVolume");
+      });
+
+      it("leaves an anomaly measure the user chose alone when the stream type changes", async () => {
+        await openLogs();
+        wrapper.vm.onAlertTypePick("anomaly");
+        await flushPromises();
+        wrapper.vm.anomalyConfig = {
+          ...wrapper.vm.anomalyConfig,
+          detection_function: "max",
+          detection_function_field: "took",
+        };
+        await wrapper.vm.onStreamTypeChange("metrics");
+        await flushPromises();
+        expect(wrapper.vm.anomalyConfig.detection_function).toBe("max");
+      });
+
+      it("Realtime offers Each event alone, already picked, and no SQL", async () => {
+        await openLogs();
+        await pickType("true");
+        expect(wrapper.vm.intentActive).toBe("anyEvent");
+        expect(chip("anyEvent").attributes("aria-pressed")).toBe("true");
+        for (const id of ["countWhere", "percentile", "compareLastWeek"])
+          expect(chip(id).exists()).toBe(false);
+        expect(wrapper.find('[data-test="add-alert-show-sql-toggle"]').exists()).toBe(false);
+        await pickType("false");
+        expect(wrapper.vm.intentActive).toBe("countWhere");
+        expect(chip("percentile").exists()).toBe(true);
+      });
+
+      it("moves a picked Count events to Each event and back, with its filter", async () => {
+        await openLogs();
+        const slots = { field: "level", values: ["error"] };
+        Object.assign(useIntentState(wrapper.vm.form).slots, slots);
+        const fill = buildEventFill("countWhere", slots, { stream: "app_logs", id: () => "g1" });
+        await wrapper.vm.applyIntent({ fill, label: "Count" });
+        await flushPromises();
+
+        await pickType("true");
+        expect(wrapper.vm.form.state.values.is_real_time).toBe("true");
+        expect(wrapper.vm.intentActive).toBe("anyEvent");
+        expect(chip("countWhere").exists()).toBe(false);
+        expect(leaves()).toEqual([["level", "error"]]);
+
+        await pickType("false");
+        expect(wrapper.vm.form.state.values.is_real_time).toBe("false");
+        expect(wrapper.vm.intentActive).toBe("countWhere");
+        expect(leaves()).toEqual([["level", "error"]]);
+      });
+
+      it("a chip that has its filter does not wait for fields that never loaded", async () => {
+        await openLogs();
+        const slots = { field: "level", values: ["error"] };
+        Object.assign(useIntentState(wrapper.vm.form).slots, slots);
+        const fill = buildEventFill("countWhere", slots, { stream: "app_logs", id: () => "g1" });
+        await wrapper.vm.applyIntent({ fill, label: "Count" });
+        await flushPromises();
+        getStreamMock.mockImplementation(() => new Promise(() => {}));
+        onTestFinished(() => {
+          getStreamMock.mockReset();
+          getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+        });
+        await pickType("true");
+        expect(wrapper.vm.pendingIntent).toBeNull();
+        expect(leaves()).toEqual([["level", "error"]]);
+      });
+
+      it("a pressed Each event sets Realtime at once, before a value is picked", async () => {
+        await openLogs();
+        await wrapper.vm.onIntentPending({ intent: "anyEvent" });
+        await flushPromises();
+        expect(wrapper.vm.form.state.values.is_real_time).toBe("true");
+        expect(wrapper.vm.intentActive).toBe("anyEvent");
+      });
+    });
+
+    describe("what a starter wrote is what Save sends", () => {
+      const event = (intent: any, slots: any, stream = "app_logs") =>
+        buildEventFill(intent, slots, { stream, id: () => "g" });
+      const open = async (streamType = "logs", metricType = "gauge") => {
+        wrapper = mountAlert(
+          {},
+          {
+            global: {
+              provide: { store },
+              plugins: [i18n, router],
+              stubs: { ...stubs, QueryConfig: false },
+            },
+          },
+        );
+        await flushPromises();
+        if (streamType === "metrics") {
+          await wrapper.vm.onStreamTypeChange("metrics");
+          await flushPromises();
+          wrapper.vm.schemaList = [{ name: "cpu", metrics_meta: { metric_type: metricType } }];
+        }
+        wrapper.vm.form.setFieldValue("stream_name", streamType === "metrics" ? "cpu" : "app_logs");
+        wrapper.vm.form.setFieldValue("name", "a1");
+        await flushPromises();
+      };
+      const apply = async (fill: any) => {
+        await wrapper.vm.applyIntent({ fill, label: "x" });
+        await flushPromises();
+      };
+      const scratch = async () => {
+        wrapper.vm.startFromScratch();
+        await flushPromises();
+      };
+      const set = (path: string, value: unknown) => wrapper.vm.form.setFieldValue(path, value);
+      const body = async () => {
+        await wrapper.vm.form.handleSubmit();
+        await flushPromises();
+        return vi.mocked(alertsService.create_by_alert_id).mock.calls[0]?.[1] as any;
+      };
+
+      it("Build It Myself keeps the starter's filter, function, field and limit", async () => {
+        await open();
+        await apply(event("percentile", { measure: "field2" }));
+        set("query_condition.aggregation.having.value", 900);
+        await scratch();
+        expect(wrapper.vm.step2Ref.selectedFunction).toBe("p95");
+        expect((await body()).query_condition.aggregation).toMatchObject({
+          function: "p95",
+          having: { column: "field2", operator: ">", value: 900 },
+        });
+      });
+
+      it("Build It Myself after a comparison keeps its query in the SQL editor", async () => {
+        await open();
+        await apply(event("percentile", { measure: "field2" }));
+        const fill = event("compareLastWeek", { field: "field1", values: ["error"] });
+        await apply(fill);
+        await scratch();
+        expect(wrapper.vm.form.state.values.query_condition).toMatchObject({
+          type: "sql",
+          sql: fill.values["query_condition.sql"],
+        });
+        expect(wrapper.vm.step2Ref.localTab).toBe("sql");
+      });
+
+      it.each(["Build It Myself", "the Filters tab"])(
+        "a counter's rate, then %s: the function shown is the one saved",
+        async (way) => {
+          await open("metrics", "counter");
+          await apply(
+            buildMetricFill(
+              "metricAbove",
+              { metric: "cpu", counter: true, groups: ["field1"] },
+              { periodMinutes: 30 },
+            ),
+          );
+          set("query_condition.promql_condition.value", 5);
+          if (way === "Build It Myself") await scratch();
+          else {
+            wrapper.vm.step2Ref.updateTab("custom");
+            await flushPromises();
+          }
+          set("query_condition.aggregation.having.column", "value");
+          const shown = wrapper.vm.step2Ref.selectedFunction;
+          expect(shown).toBe("avg");
+          expect(wrapper.vm.isAggregationEnabled).toBe(true);
+          expect(wrapper.vm.getAlertPayload().query_condition.aggregation.function).toBe(shown);
+        },
+      );
+
+      it("a PromQL starter keeps the series limit when its sentence changes", async () => {
+        await open("metrics", "counter");
+        const rate = (periodMinutes: number) =>
+          buildMetricFill("metricAbove", { metric: "cpu", counter: true }, { periodMinutes });
+        await apply(rate(10));
+        set("trigger_condition.threshold", 5);
+        await apply(rate(30));
+        await apply(rate(60));
+        expect(wrapper.vm.form.state.values.trigger_condition.threshold).toBe(5);
+      });
+
+      it("removing the group keeps the limit typed for it", async () => {
+        await open();
+        const slots = { field: "field1", values: ["error"] };
+        Object.assign(useIntentState(wrapper.vm.form).slots, slots);
+        await apply(event("countWhere", slots));
+        set("trigger_condition.threshold", 50);
+        await apply(event("countWhere", { ...slots, groups: ["field2"] }));
+        await apply(event("countWhere", { ...slots, groups: [] }));
+        expect((await body()).trigger_condition.threshold).toBe(50);
+      });
+
+      it("a limit typed before any pick is there again after a look at another starter", async () => {
+        await open();
+        set("trigger_condition.threshold", 50);
+        await apply(event("percentile", { measure: "field2" }));
+        await apply(event("countWhere", { field: "field1", values: ["error"] }));
+        expect(wrapper.vm.getAlertPayload().trigger_condition.threshold).toBe(50);
+      });
+
+      it("clearing the past window also drops the comparison's function", async () => {
+        await open();
+        await apply(event("compareLastWeek", { field: "field1", values: ["error"] }));
+        wrapper.vm.clearMultiWindows();
+        expect(wrapper.vm.form.state.values.query_condition.vrl_function).toBeNull();
+        set("query_condition.vrl_function", ".a = 1");
+        wrapper.vm.clearMultiWindows();
+        expect(wrapper.vm.form.state.values.query_condition.vrl_function).toBe(".a = 1");
+      });
+
+      it("a comparison nobody edited follows each new stream, and edited SQL stays", async () => {
+        await open();
+        const slots = { field: "field1", values: ["error"] };
+        await apply(event("compareLastWeek", slots));
+        const sql = () => wrapper.vm.form.state.values.query_condition.sql;
+        for (const stream of ["other_logs", "third_logs"]) {
+          set("stream_name", stream);
+          await flushPromises();
+          expect(sql()).toBe(event("compareLastWeek", slots, stream).values["query_condition.sql"]);
+        }
+        set("query_condition.sql", `${sql()} WHERE a = 1`);
+        set("stream_name", "app_logs");
+        await flushPromises();
+        expect(sql()).toContain('FROM "third_logs" WHERE a = 1');
+      });
+
+      describe("another stream keeps the picked chip", () => {
+        const pickStream = async (stream: string) => {
+          wrapper
+            .findAllComponents({ name: "OSelect" })
+            .find((c: any) => c.vm.$attrs["data-test"] === "add-alert-stream-name-select-dropdown")!
+            .vm.$emit("update:modelValue", stream);
+          await flushPromises();
+        };
+        const pressed = (id: string) =>
+          wrapper.find(`[data-test="add-alert-intent-${id}"]`).attributes("aria-pressed");
+        const query = () => wrapper.vm.form.state.values.query_condition;
+
+        it.each([
+          ["percentile", { measure: "field2" }],
+          ["countWhere", { field: "field1", values: ["error"], groups: ["field2"] }],
+          ["compareLastWeek", { field: "field1", values: ["error"] }],
+          ["anyEvent", { field: "field1", values: ["error"] }],
+        ])("%s on logs", async (id, slots) => {
+          await open();
+          await apply(event(id, slots));
+          await pickStream("other_logs");
+          expect(wrapper.vm.form.state.values.stream_name).toBe("other_logs");
+          await vi.waitFor(() => expect(wrapper.vm.intentActive).toBe(id));
+          expect(pressed(id)).toBe("true");
+          expect(wrapper.vm.showsSentence).toBe(true);
+        });
+
+        it.each([
+          ["percentile", {}],
+          ["metricAbove", { agg: "max" }],
+          ["ratio", { label: "status", values: ["500"] }],
+        ])("%s on a metric", async (id: any, slots) => {
+          await open("metrics");
+          wrapper.vm.schemaList = ["cpu", "mem"].map((name) => ({
+            name,
+            metrics_meta: { metric_type: "gauge" },
+          }));
+          await apply(buildMetricFill(id, { metric: "cpu", ...slots }, { periodMinutes: 10 }));
+          await pickStream("mem");
+          await vi.waitFor(() => expect(wrapper.vm.intentActive).toBe(id));
+          expect(pressed(id)).toBe("true");
+        });
+
+        it("reads a histogram's percentile from its buckets, once its fields have loaded", async () => {
+          await open("metrics");
+          await apply(buildMetricFill("percentile", { metric: "cpu" }, { periodMinutes: 10 }));
+          const waiting: ((stream: unknown) => void)[] = [];
+          getStreamMock.mockImplementation(() => new Promise((resolve) => waiting.push(resolve)));
+          onTestFinished(() => {
+            getStreamMock.mockReset();
+            getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+          });
+          await pickStream("latency_bucket");
+          expect(pressed("percentile")).toBe("true");
+          expect(wrapper.vm.appliedIntent).toBeNull();
+          waiting.forEach((answer) => answer({ schema: [{ name: "le", type: "Utf8" }] }));
+          await vi.waitFor(() =>
+            expect(query().promql).toContain("histogram_quantile(0.95, sum by (le)"),
+          );
+          expect(query().promql).toContain("latency_bucket");
+        });
+
+        it("a stream whose fields fail to load is not read with the last stream's fields", async () => {
+          await open("metrics");
+          getStreamMock.mockResolvedValue({ schema: [{ name: "le", type: "Utf8" }] });
+          onTestFinished(() => {
+            getStreamMock.mockReset();
+            getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+          });
+          await pickStream("latency_bucket");
+          await apply(
+            buildMetricFill(
+              "percentile",
+              { metric: "latency_bucket", bucket: true },
+              { periodMinutes: 10 },
+            ),
+          );
+          getStreamMock.mockImplementation(() => Promise.reject(new Error("down")));
+          set("stream_name", "mem");
+          await wrapper.vm.onStreamPick("mem").catch(() => undefined);
+          await flushPromises();
+          // Whether it is a histogram is unknown, so the chip waits and nothing can be saved for it.
+          expect(pressed("percentile")).toBe("true");
+          expect(wrapper.vm.appliedIntent).toBeNull();
+          expect(wrapper.vm.pendingIntent).toBe("percentile");
+          await wrapper.get('[data-test="add-alert-submit-btn"]').trigger("click");
+          await flushPromises();
+          expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+          expect(wrapper.find('[data-test="add-alert-preview-intent-pending"]').text()).toContain(
+            "Could not load the labels of mem",
+          );
+          // A press while the fields still fail writes nothing, and neither does a pick in the sentence.
+          const press = async () => {
+            await wrapper.get('[data-test="add-alert-intent-percentile"]').trigger("click");
+            await flushPromises();
+          };
+          await press();
+          wrapper
+            .findComponent('[data-test="add-alert-intent-slot-group"]')
+            .vm.$emit("update:modelValue", ["host"]);
+          await flushPromises();
+          expect(wrapper.vm.appliedIntent).toBeNull();
+          expect(wrapper.vm.pendingIntent).toBe("percentile");
+          // Once they load, the same press reads the metric as the histogram it is.
+          getStreamMock.mockResolvedValue({ schema: [{ name: "le", type: "Utf8" }] });
+          await press();
+          await vi.waitFor(() => expect(wrapper.vm.appliedIntent?.fill.intent).toBe("percentile"));
+          expect(query().promql).toContain("histogram_quantile(0.95");
+          expect(wrapper.vm.pendingIntent).toBeNull();
+        });
+
+        it.each([
+          ["its fields load", true],
+          ["its fields fail", false],
+        ])(
+          "a gauge's percentile survives the counter default of a histogram when %s",
+          async (_, loads) => {
+            await open("metrics");
+            const meta = (name: string, metric_type: string) => ({
+              name,
+              metrics_meta: { metric_type },
+            });
+            wrapper.vm.schemaList = [meta("cpu", "gauge"), meta("latency_bucket", "counter")];
+            await apply(buildMetricFill("percentile", { metric: "cpu" }, { periodMinutes: 10 }));
+            onTestFinished(() => {
+              getStreamMock.mockReset();
+              getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+            });
+            getStreamMock.mockImplementation(
+              async (name: string, _type: string, schema: boolean) => {
+                if (!schema) return meta(name, "counter");
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                if (!loads) throw new Error("down");
+                return { ...meta(name, "counter"), schema: [{ name: "le", type: "Utf8" }] };
+              },
+            );
+            set("stream_name", "latency_bucket");
+            await wrapper.vm.onStreamPick("latency_bucket").catch(() => undefined);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            await flushPromises();
+            expect(pressed("percentile")).toBe("true");
+            if (loads) expect(query().promql).toContain("histogram_quantile(0.95");
+            else expect(wrapper.vm.pendingIntent).toBe("percentile");
+          },
+        );
+
+        it("an applied chip whose fields fail on a reload loads them again when pressed", async () => {
+          await open("metrics");
+          await apply(buildMetricFill("percentile", { metric: "cpu" }, { periodMinutes: 10 }));
+          onTestFinished(() => {
+            getStreamMock.mockReset();
+            getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+          });
+          const before = query().promql;
+          getStreamMock.mockRejectedValue(new Error("down"));
+          await wrapper.vm.updateStreamFields("cpu").catch(() => undefined);
+          await flushPromises();
+          expect(wrapper.vm.intentStartRef.needsChoice).toBe(true);
+          getStreamMock.mockReset();
+          getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+          await wrapper.get('[data-test="add-alert-intent-percentile"]').trigger("click");
+          await flushPromises();
+          expect(wrapper.vm.intentStartRef.needsChoice).toBe(false);
+          expect(query().promql).toBe(before);
+        });
+
+        it("Build It Myself stays picked", async () => {
+          await open();
+          await scratch();
+          await pickStream("other_logs");
+          expect(wrapper.vm.builtByHand).toBe(true);
+          expect(wrapper.vm.intentActive).toBeNull();
+        });
+
+        it("a query the user wrote over the chip's is left alone", async () => {
+          await open();
+          await apply(event("percentile", { measure: "field2" }));
+          set("query_condition.type", "sql");
+          set("query_condition.sql", "SELECT 1");
+          await flushPromises();
+          await pickStream("other_logs");
+          expect(query()).toMatchObject({ type: "sql", sql: "SELECT 1" });
+        });
+      });
+
+      it("a default count waits for its filter in words, and saves with no red message", async () => {
+        await open();
+        expect(wrapper.find('[data-test="add-alert-intent-threshold-waits"]').text()).toBe(
+          "Pick a field and value in Where first",
+        );
+        expect((await body()).trigger_condition.threshold).toBe(3);
+        expect(wrapper.find('[data-test="add-alert-intent-value-error"]').exists()).toBe(false);
+      });
+
+      it("Real-time saves whatever a hidden schedule and measure were left as", async () => {
+        await open();
+        await apply(event("percentile", { measure: "field2" }));
+        await scratch();
+        set("trigger_condition.frequency_type", "cron");
+        set("trigger_condition.cron", "");
+        set("keep_firing_for", -5);
+        set("trigger_condition.period", "");
+        wrapper.vm.onAlertTypeChange("true");
+        await flushPromises();
+        const payload = await body();
+        expect(payload.trigger_condition).toMatchObject({ frequency_type: "minutes", period: 10 });
+        expect(payload.keep_firing_for).toBe(0);
+        expect(payload.query_condition.aggregation).toBeNull();
+        expect(wrapper.vm.form.state.values.keep_firing_for).toBe(-5);
+      });
+    });
+
+    it("a filter written after arrival keeps a blank new alert on the sentence view", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_name", "app_logs");
+      wrapper.vm.form.setFieldValue("stream_type", "logs");
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("query_condition.conditions", {
+        filterType: "group",
+        logicalOperator: "AND",
+        conditions: [
+          { column: "level", operator: "=", value: "error", values: [], ignore_case: false },
+        ],
+      });
+      await flushPromises();
+      expect(wrapper.vm.defaultIntent).toBe("countWhere");
+      expect(wrapper.find('[data-test="add-alert-intent-sentence"]').exists()).toBe(true);
+    });
+
+    it("re-applying a starter keeps it applied throughout, so step 1's sentence never drops the field being typed in", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_name", "app_logs");
+      const fill = buildEventFill("countWhere", {}, { stream: "app_logs", id: () => "g1" });
+      await wrapper.vm.applyIntent({ fill, label: "Count" });
+      const again = wrapper.vm.applyIntent({ fill, label: "Count" });
+      expect(wrapper.vm.appliedIntent?.fill?.intent).toBe("countWhere");
+      await again;
+    });
+
+    it("Count events per group keeps the limit typed before the Where and sends it as the group count, not the alert gate", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_name", "payments");
+      await flushPromises();
+      await wrapper.vm.onIntentPending({ intent: "countWhere" });
+      wrapper.vm.form.setFieldValue("trigger_condition.threshold", 5);
+      const slots = { field: "status", values: ["failed"], groups: ["payment_gateway"] };
+      const fill = buildEventFill("countWhere", slots, { stream: "payments", id: () => "g1" });
+      await wrapper.vm.applyIntent({ fill, label: "Count" });
+      await flushPromises();
+      const values = wrapper.vm.form.state.values;
+      expect(values.query_condition.aggregation).toMatchObject({
+        multi_alert: true,
+        having: { column: "payment_gateway", operator: ">=", value: 5 },
+      });
+      expect(values.trigger_condition).toMatchObject({ operator: ">=", threshold: 1 });
+    });
+
+    it.each([
+      ["a new alert", {}, {}, true, true],
+      ["a new alert on a phone", {}, {}, false, false],
+      ["an edit", { isUpdated: true, modelValue: savedAlert() }, {}, true, false],
+      ["a prefilled open", {}, { prefill: "logs" }, true, false],
+    ])("stream picker focus on %s", async (_, props, query, lg, focused) => {
+      await router.replace({ query });
+      breakpoint.lgUp!.value = lg;
+      onTestFinished(() => {
+        breakpoint.lgUp!.value = true;
+      });
+      wrapper = mountAlert(props, { attachTo: document.body });
+      await flushPromises();
+      const picker = document.querySelector('[data-test="add-alert-stream-name-select-dropdown"]');
+      expect(!!picker?.contains(document.activeElement)).toBe(focused);
+      if (!focused) return;
+      expect(wrapper.vm.form.state.values.is_real_time).toBe("false");
+      expect(wrapper.vm.form.state.values.stream_type).toBe("logs");
+    });
+  });
+
+  describe("section 1 stays on screen", () => {
+    it("edit opens at the top, with section 1 on screen and locked however the view moves", async () => {
+      const rects = vi
+        .spyOn(Element.prototype, "getClientRects")
+        .mockReturnValue([new DOMRect(0, 0, 10, 10)] as unknown as DOMRectList);
+      onTestFinished(() => rects.mockRestore());
+      wrapper = mountAlert(
+        { isUpdated: true, modelValue: savedAlert() },
+        { attachTo: document.body },
+      );
+      const scrollToSection = vi.fn();
+      wrapper.vm.$refs.sectionScrollRef.scrollToSection = scrollToSection;
+      await flushPromises();
+      expect(scrollToSection).not.toHaveBeenCalled();
+      const watch = () => wrapper.find('[data-test="add-alert-section-watch"]');
+      expect(watch().exists()).toBe(true);
+      expect(watch().find('[data-test="add-alert-watch-locked"]').exists()).toBe(true);
+      const trigger = watch().get('[data-test="add-alert-stream-name-select-dropdown-trigger"]');
+      expect(trigger.attributes()).toHaveProperty("disabled");
+      expect(wrapper.find('[data-test="add-alert-watch-summary"]').exists()).toBe(false);
+
+      wrapper.vm.activeSection = "condition";
+      await flushPromises();
+      wrapper.vm.activeSection = "watch";
+      await flushPromises();
+      expect(watch().exists()).toBe(true);
+    });
+
+    describe("a saved alert opens as a new one reads", () => {
+      const level = { filterType: "condition", column: "field1", operator: "=", value: "error" };
+      const tree = (...conditions: any[]) => ({
+        version: 2,
+        conditions: { filterType: "group", logicalOperator: "AND", conditions },
+      });
+      const openSaved = async (query: any, over: any = {}) => {
+        wrapper = mountAlert(
+          {
+            isUpdated: true,
+            modelValue: savedAlert({
+              query_condition: { ...savedAlert().query_condition, ...query },
+              ...over,
+            }),
+            destinations: [{ name: "email" }],
+          },
+          {
+            attachTo: document.body,
+            global: {
+              provide: { store },
+              plugins: [i18n, router],
+              stubs: { ...stubs, QueryConfig: false },
+            },
+          },
+        );
+        await flushPromises();
+      };
+      const pressed = () =>
+        wrapper
+          .findAll('[data-test^="add-alert-intent-"], [data-test="add-alert-start-from-scratch"]')
+          .filter((b: any) => b.attributes("aria-pressed") === "true")
+          .map((b: any) => b.attributes("data-test"));
+      const filters = () =>
+        wrapper.vm.form.state.values.query_condition.conditions.conditions.map((c: any) => [
+          c.column,
+          c.value,
+        ]);
+
+      it("a one-filter count shows Count events filled in, offers no other Alert Type, and saves unchanged", async () => {
+        await openSaved({ conditions: tree(level) });
+        expect(pressed()).toEqual(["add-alert-intent-countWhere"]);
+        expect(wrapper.vm.showsSentence).toBe(true);
+        expect(useIntentState(wrapper.vm.form).slots).toMatchObject({
+          field: "field1",
+          values: ["error"],
+        });
+        for (const id of ["anyEvent", "unusualVolume"])
+          expect(wrapper.find(`[data-test="add-alert-intent-${id}"]`).exists()).toBe(false);
+        await wrapper.vm.form.handleSubmit();
+        await flushPromises();
+        const payload = (alertsService.update_by_alert_id as any).mock.calls[0][1];
+        expect(payload.query_condition.conditions.conditions.conditions).toMatchObject([
+          { column: "field1", operator: "=", value: "error" },
+        ]);
+        expect(payload.trigger_condition.threshold).toBe(3);
+      });
+
+      it("Build It Myself keeps the saved filter", async () => {
+        await openSaved({ conditions: tree(level) });
+        await wrapper.find('[data-test="add-alert-start-from-scratch"]').trigger("click");
+        await flushPromises();
+        expect(pressed()).toEqual(["add-alert-start-from-scratch"]);
+        expect(wrapper.vm.showsSentence).toBe(false);
+        expect(filters()).toEqual([["field1", "error"]]);
+      });
+
+      it("two filters open in the builder with Build It Myself picked", async () => {
+        await openSaved({ conditions: tree(level, { ...level, column: "field2", value: "a" }) });
+        expect(pressed()).toEqual(["add-alert-start-from-scratch"]);
+        expect(wrapper.vm.showsSentence).toBe(false);
+        expect(filters()).toHaveLength(2);
+      });
+
+      it("a filter added outside the sentence brings the builder back instead of going unsaid", async () => {
+        await openSaved({ conditions: tree(level) });
+        const now = wrapper.vm.form.state.values.query_condition.conditions;
+        wrapper.vm.form.setFieldValue("query_condition.conditions", {
+          ...now,
+          conditions: [...now.conditions, { ...level, column: "field2", value: "a" }],
+        });
+        await flushPromises();
+        expect(wrapper.vm.showsSentence).toBe(false);
+        expect(pressed()).toEqual(["add-alert-start-from-scratch"]);
+      });
+
+      const pick = async (slot: string, event: string, value?: unknown) => {
+        const select = wrapper
+          .findAllComponents(OSelect)
+          .find((c: any) => c.vm.$attrs["data-test"] === `add-alert-intent-slot-${slot}`)!;
+        select.vm.$emit(event, value);
+        await flushPromises();
+      };
+      const save = async () => {
+        await wrapper.vm.form.handleSubmit();
+        await flushPromises();
+        return (alertsService.update_by_alert_id as any).mock.calls;
+      };
+
+      it.each([false, true])(
+        "Save waits while the sentence has an empty value (real-time: %s)",
+        async (is_real_time) => {
+          await openSaved({ conditions: tree(level) }, { is_real_time });
+          await pick("field", "update:modelValue", "field2");
+          await pick("value", "update:modelValue", []);
+          expect(await save()).toHaveLength(0);
+        },
+      );
+
+      it.each([false, true])(
+        "Discard brings the saved starter back, so Save is free again (real-time: %s)",
+        async (is_real_time) => {
+          await openSaved({ conditions: tree(level) }, { is_real_time });
+          const opened = pressed();
+          document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+          await pick("value", "update:modelValue", []);
+          await pick("value", "close");
+          await wrapper.vm.discardChanges();
+          await flushPromises();
+          expect(pressed()).toEqual(opened);
+          expect(useIntentState(wrapper.vm.form).slots).toMatchObject({ values: ["error"] });
+          expect(await save()).toHaveLength(1);
+        },
+      );
+
+      it("Edit JSON holds variables as the server's map, and a refused save puts them back as rows", async () => {
+        await openSaved({ conditions: tree() }, { context_attributes: { team: "sre" } });
+        wrapper.vm.streams.logs = [{ name: "app_logs" }];
+        const json = wrapper.vm.jsonEditorData;
+        expect(json.context_attributes).toEqual({ team: "sre" });
+        vi.mocked(alertsService.update_by_alert_id).mockRejectedValueOnce({
+          response: { status: 400, data: { message: "refused" } },
+        });
+        await wrapper.vm.saveAlertJson(JSON.stringify(json));
+        await flushPromises();
+        expect(wrapper.vm.validationErrors).toEqual([]);
+        const sent = vi.mocked(alertsService.update_by_alert_id).mock.calls[0][1] as any;
+        expect(sent.context_attributes).toEqual({ team: "sre" });
+        expect(wrapper.vm.form.state.values.context_attributes).toMatchObject([
+          { key: "team", value: "sre" },
+        ]);
+      });
+
+      it("a saved count of every event still saves", async () => {
+        await openSaved({ conditions: tree() });
+        expect(pressed()).toEqual(["add-alert-intent-countWhere"]);
+        expect(await save()).toHaveLength(1);
+      });
+
+      it("emptying the value and picking again keeps the saved limit", async () => {
+        const aggregation = {
+          function: "count",
+          group_by: ["field2"],
+          multi_alert: true,
+          having: { column: "field2", operator: ">=", value: 50 },
+        };
+        await openSaved({ conditions: tree(level), aggregation });
+        await pick("value", "update:modelValue", []);
+        await pick("value", "close");
+        await pick("value", "update:modelValue", ["warn"]);
+        await pick("value", "close");
+        expect(filters()).toEqual([["field1", "warn"]]);
+        expect(wrapper.vm.form.state.values.query_condition.aggregation.having).toMatchObject({
+          operator: ">=",
+          value: 50,
+        });
+      });
+
+      it("a limit typed while the value is empty is the one that is saved", async () => {
+        await openSaved({ conditions: tree(level) });
+        wrapper.vm.form.setFieldValue("trigger_condition.threshold", 50);
+        await pick("value", "update:modelValue", []);
+        await pick("value", "close");
+        wrapper.vm.form.setFieldValue("trigger_condition.threshold", 80);
+        wrapper.findComponent(AlertIntentStart).vm.$emit("threshold");
+        await pick("value", "update:modelValue", ["warn"]);
+        await pick("value", "close");
+        expect(wrapper.vm.form.state.values.trigger_condition.threshold).toBe(80);
+      });
+
+      it("Discard also drops the error of the query it threw away", async () => {
+        await openSaved({ conditions: tree(level) });
+        document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        wrapper.vm.form.setFieldValue("description", "changed");
+        wrapper.vm.sqlQueryErrorMsg = "Search field not found: bad";
+        await wrapper.vm.discardChanges();
+        await flushPromises();
+        expect(wrapper.vm.sqlQueryErrorMsg).toBe("");
+      });
+
+      it("Recent checks judges the saved schedule, counted from a resume", async () => {
+        await openSaved({ conditions: tree(level) }, { updated_at: 1_700_000_000 });
+        document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        expect(wrapper.vm.recentChecksSince).toBe(1_700_000_000);
+        wrapper.vm.form.setFieldValue("trigger_condition.frequency", 5);
+        await wrapper.vm.editHeader.toggleEnabled();
+        await flushPromises();
+        expect(wrapper.vm.recentChecksExpectedEvery).toBeUndefined();
+        await wrapper.vm.editHeader.toggleEnabled();
+        await flushPromises();
+        expect(wrapper.vm.recentChecksExpectedEvery).toBe(10);
+        expect(wrapper.vm.recentChecksSince).toBeGreaterThan(1_700_000_000);
+      });
+
+      it("a label inserted into a picked starter's query closes the sentence", async () => {
+        await openSaved({ conditions: tree(level) });
+        expect(wrapper.vm.showsSentence).toBe(true);
+        wrapper.vm.onMetricLabelInsert({ label: "host", value: "a" });
+        await flushPromises();
+        expect(wrapper.vm.showsSentence).toBe(false);
+      });
+
+      const perService = (over: any = {}) => ({
+        function: "count",
+        group_by: ["field2"],
+        multi_alert: true,
+        having: { column: "field2", operator: ">=", value: 50 },
+        warning_value: 20,
+        ...over,
+      });
+      const event = (intent: any, slots: any) =>
+        buildEventFill(intent, slots, { stream: "app_logs", id: () => "g" });
+      const applied = async (fill: any) => {
+        await wrapper.vm.applyIntent({ fill, label: "x" });
+        await flushPromises();
+      };
+
+      it("removing the group keeps the limit and the warning on the count", async () => {
+        await openSaved({ conditions: tree(level), aggregation: perService() });
+        await applied(event("countWhere", { field: "field1", values: ["error"], groups: [] }));
+        const [, payload] = (await save())[0];
+        expect(payload.query_condition.aggregation).toBeNull();
+        expect(payload.trigger_condition).toMatchObject({
+          operator: ">=",
+          threshold: 50,
+          warning_threshold: 20,
+        });
+      });
+
+      it("adding a group moves the warning level to the group's value", async () => {
+        const trigger_condition = {
+          ...savedAlert().trigger_condition,
+          threshold: 3,
+          warning_threshold: 2,
+        };
+        await openSaved({ conditions: tree(level) }, { trigger_condition });
+        await applied(
+          event("countWhere", { field: "field1", values: ["error"], groups: ["field2"] }),
+        );
+        const [, payload] = (await save())[0];
+        expect(payload.query_condition.aggregation).toMatchObject({
+          having: { operator: ">=", value: 3 },
+          warning_value: 2,
+        });
+        expect(payload.trigger_condition).not.toHaveProperty("warning_threshold");
+      });
+
+      it("a look at another starter gives the saved limit back", async () => {
+        const trigger_condition = { ...savedAlert().trigger_condition, threshold: 7 };
+        await openSaved({ conditions: tree(level) }, { trigger_condition });
+        await applied(event("percentile", { measure: "field2" }));
+        await applied(event("countWhere", { field: "field1", values: ["error"] }));
+        const [, payload] = (await save())[0];
+        expect(payload.trigger_condition.threshold).toBe(7);
+      });
+
+      it("a saved group list of null saves unchanged", async () => {
+        const aggregation = {
+          function: "avg",
+          group_by: null,
+          having: { column: "field2", operator: ">=", value: 5 },
+        };
+        await openSaved({ conditions: tree(level), aggregation });
+        const [, payload] = (await save())[0];
+        expect(payload.query_condition.aggregation).toMatchObject(aggregation);
+      });
+
+      it("Discard keeps the measure's checks: one alert per group still refuses incidents", async () => {
+        await openSaved({ conditions: tree(level), aggregation: perService() });
+        document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        wrapper.vm.form.setFieldValue("description", "changed");
+        await flushPromises();
+        await wrapper.vm.discardChanges();
+        await flushPromises();
+        expect(wrapper.vm.form.state.values._meta.aggregationEnabled).toBe(true);
+        wrapper.vm.form.setFieldValue("creates_incident", true);
+        expect(await save()).toHaveLength(0);
+      });
+
+      it("another pick in the sentence keeps the limit and the warning level", async () => {
+        const aggregation = {
+          function: "p95",
+          group_by: [],
+          having: { column: "took", operator: ">", value: 50 },
+          warning_value: 20,
+        };
+        await openSaved({ aggregation });
+        expect(pressed()).toEqual(["add-alert-intent-percentile"]);
+        const slots = { agg: "p99", measure: "took", groups: [] };
+        const fill = buildEventFill("percentile", slots, { stream: "app_logs", id: () => "g" });
+        await wrapper.vm.applyIntent({ fill, label: "p99" });
+        await flushPromises();
+        expect(wrapper.vm.form.state.values.query_condition.aggregation).toMatchObject({
+          function: "p99",
+          having: { operator: ">", value: 50 },
+          warning_value: 20,
+        });
+        expect(wrapper.vm.showsSentence).toBe(true);
+      });
+    });
+
+    it("saving an untouched edit sends the loaded trigger values", async () => {
+      const trigger = {
+        period: 10,
+        operator: ">=",
+        frequency: 10,
+        threshold: 3,
+        silence: 90,
+        frequency_type: "cron",
+        cron: "0 0 9 * * 1-5",
+        timezone: "Europe/Berlin",
+      };
+      wrapper = mountAlert({
+        isUpdated: true,
+        modelValue: savedAlert({ trigger_condition: { ...trigger }, keep_firing_for: 45 }),
+        destinations: [{ name: "email" }],
+      });
+      await flushPromises();
+      await wrapper.vm.form.handleSubmit();
+      await flushPromises();
+      const payload = (alertsService.update_by_alert_id as any).mock.calls[0][1];
+      expect(payload.trigger_condition).toMatchObject(trigger);
+      expect(payload.keep_firing_for).toBe(45);
+    });
+  });
+
+  describe("name and folder live in the header", () => {
+    // Renaming counts as an edit, so a saved draft would greet the next test.
+    afterEach(() => localStorage.clear());
+
+    const withHeader = (props: Record<string, any> = {}) =>
+      mountAlert(props, {
+        attachTo: document.body,
+        global: {
+          provide: { store },
+          plugins: [i18n, router],
+          stubs: { ...stubs, OPageHeader: false },
+        },
+      });
+
+    const renameInHeader = async (name: string, key: "Enter" | "blur" = "Enter") => {
+      await wrapper.get('[data-test="add-alert-header-title-trigger"]').trigger("click");
+      await flushPromises();
+      const input = wrapper.get('[data-test="add-alert-header-title-input"]');
+      await input.setValue(name);
+      if (key === "Enter") await input.trigger("keydown", { key: "Enter" });
+      else await input.trigger("blur");
+      await flushPromises();
+    };
+
+    it("the name is set in the header only, and its error shows once", async () => {
+      wrapper = withHeader();
+      await flushPromises();
+      expect(wrapper.find('[data-test="add-alert-details-name-input"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="add-alert-header-title-trigger"]').exists()).toBe(true);
+      wrapper.vm.form.setFieldValue("stream_name", "app_logs");
+      wrapper.vm.form.setFieldValue("name", "bad#name");
+      await wrapper.vm.handleSave();
+      await flushPromises();
+      const messages = wrapper
+        .findAll('[role="alert"]')
+        .filter((m: any) => m.text().includes(i18n.global.t("alerts.nameNoSpecialChars")));
+      expect(messages).toHaveLength(1);
+    });
+
+    it("names a new alert from what it watches until the user renames it, and keeps the typed name as typed", async () => {
+      wrapper = withHeader();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_name", "k8s_logs");
+      await flushPromises();
+      expect(wrapper.vm.formData.name).toBe("log_count");
+      await renameInHeader("test#special%alert:chars");
+      expect(wrapper.vm.formData.name).toBe("test#special%alert:chars");
+      expect(wrapper.get('[data-test="add-alert-header-title-error"]').text()).toBe(
+        i18n.global.t("alerts.nameNoSpecialChars"),
+      );
+      wrapper.vm.form.setFieldValue("stream_name", "other_logs");
+      await flushPromises();
+      expect(wrapper.vm.formData.name).toBe("test#special%alert:chars");
+      await renameInHeader("test_special_alert_chars");
+      expect(wrapper.find('[data-test="add-alert-header-title-error"]').exists()).toBe(false);
+    });
+
+    it("suggests a name no alert in the folder already has", async () => {
+      vi.mocked(alertsService.listByFolderId).mockResolvedValue({
+        data: { list: [{ name: "log_count" }] },
+      } as any);
+      wrapper = withHeader();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_name", "k8s_logs");
+      await flushPromises();
+      expect(wrapper.vm.formData.name).toBe("log_count_2");
+    });
+
+    it("saves a name another alert in the folder already has, as the server does", async () => {
+      vi.mocked(alertsService.listByFolderId).mockResolvedValue({
+        data: { list: [{ name: "cpu_high", folder_name: "default" }] },
+      } as any);
+      wrapper = withHeader();
+      await flushPromises();
+      seedValidScheduled(wrapper.vm.form);
+      wrapper.vm.form.setFieldValue("name", "cpu_high");
+      await flushPromises();
+      await wrapper.vm.saveAlert();
+      await flushPromises();
+      expect(wrapper.vm.nameFieldError).toBeFalsy();
+      expect(wrapper.vm.form.state.isValid).toBe(true);
+    });
+
+    it("the header renames in place: Enter keeps the step and saves nothing", async () => {
+      onTestFinished(() => localStorage.clear());
+      wrapper = withHeader();
+      await flushPromises();
+      const submit = vi.fn((e: Event) => e.preventDefault());
+      wrapper.get("form").element.addEventListener("submit", submit);
+      const scrollToSection = vi.fn();
+      wrapper.vm.$refs.sectionScrollRef.scrollToSection = scrollToSection;
+      await renameInHeader("checkout errors");
+      expect(submit).not.toHaveBeenCalled();
+      expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+      expect(scrollToSection).not.toHaveBeenCalled();
+      expect(wrapper.find('[data-test="add-alert-header-title-input"]').exists()).toBe(false);
+      expect(wrapper.vm.formData.name).toBe("checkout errors");
+    });
+
+    it.each([
+      ["create", {}, true],
+      ["edit", { isUpdated: true, modelValue: savedAlert() }, false],
+    ])(
+      "folder is chosen in the header on %s, and read-only on edit; Start another way is for create only",
+      async (_, props, pick) => {
+        wrapper = withHeader(props);
+        await flushPromises();
+        expect(wrapper.find('[data-test="add-alert-details-name-row"]').exists()).toBe(false);
+        expect(wrapper.find('[data-test="add-alert-header-folder-select"]').exists()).toBe(pick);
+        expect(wrapper.find('[data-test="add-alert-header-folder"]').exists()).toBe(!pick);
+        expect(wrapper.find('[data-test="add-alert-header-title-trigger"]').exists()).toBe(pick);
+        expect(wrapper.find('[data-test="alert-starter-another-way"]').exists()).toBe(pick);
+      },
+    );
+  });
+
+  describe("Save names the issues to fix", () => {
+    const submitText = () => wrapper.get('[data-test="add-alert-submit-btn"]').text();
+    const failField = (name: string) =>
+      wrapper.vm.form.setFieldMeta(name, (meta: object) => ({
+        ...meta,
+        isDirty: true,
+        isBlurred: true,
+        errorMap: { onSubmit: "invalid" },
+      }));
+
+    it.each([0, 1, 3])("%s issues", async (count) => {
+      wrapper = mountAlert();
+      await flushPromises();
+      ["name", "destinations", "description"].slice(0, count).forEach(failField);
+      await flushPromises();
+      expect(submitText()).toBe(
+        count
+          ? i18n.global.t("alerts.form.save.fixIssues", { count }, count)
+          : i18n.global.t("alerts.save"),
+      );
+    });
+
+    it("a composite not yet passed by the server says why beside Save, which saves nothing and goes there", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      const scrollToSection = vi.fn();
+      wrapper.vm.$refs.sectionScrollRef.scrollToSection = scrollToSection;
+      const form = wrapper.vm.form;
+      form.setFieldValue("is_real_time", "composite");
+      form.setFieldValue("name", "combined");
+      form.setFieldValue("trigger_condition", { silence: 15 });
+      form.setFieldValue("composite_condition", { expression: "{id-a} && {id-b}" });
+      form.setFieldValue("children", [
+        { alert_id: "id-a", name: "errors_high", accessible: true },
+        { alert_id: "id-b", name: "latency_high", accessible: true },
+      ]);
+      await flushPromises();
+      wrapper.vm.onCompositeValidation({ valid: false });
+      await flushPromises();
+      expect(wrapper.find('[data-test="add-alert-save-reason"]').exists()).toBe(true);
+      const save = wrapper.get('[data-test="add-alert-submit-btn"]');
+      expect(save.attributes("disabled")).toBeUndefined();
+      await save.trigger("click");
+      await flushPromises();
+      expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(scrollToSection).toHaveBeenCalledWith("condition"));
+      expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+    });
+
+    it("an edit with an unknown column reads Fix 1 issue after Save and focuses the error", async () => {
+      vi.mocked(searchService.search).mockRejectedValueOnce({
+        response: { status: 400, data: { message: "Schema error: No field named servce" } },
+      });
+      wrapper = mountAlert(
+        {
+          isUpdated: true,
+          modelValue: savedAlert({
+            query_condition: {
+              ...savedAlert().query_condition,
+              type: "sql",
+              sql: "SELECT service FROM app_logs",
+            },
+          }),
+        },
+        {
+          attachTo: document.body,
+          global: {
+            provide: { store },
+            plugins: [i18n, router],
+            stubs: { ...stubs, QueryConfig: false },
+          },
+        },
+      );
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("query_condition.sql", "SELECT servce FROM app_logs");
+      await wrapper.vm.handleSave();
+      await vi.waitFor(() => expect(wrapper.vm.sqlQueryErrorMsg).toBeTruthy(), { timeout: 2000 });
+      await flushPromises();
+      expect(submitText()).toBe(i18n.global.t("alerts.form.save.fixIssues", { count: 1 }, 1));
+      const error = document.querySelector('[data-test="add-alert-sql-error"]');
+      expect(error?.contains(document.activeElement)).toBe(true);
+    });
+  });
+
+  // ── Error focus across sections ───────────────────────────────────────────
+  // focusOnFirstError skips messages with a null offsetParent, so a slice the
+  // current alert type hides is never focused into the void.
+  describe("focusOnFirstError (sections)", () => {
     let offsetParent: any;
 
     beforeEach(() => {
@@ -1773,106 +3815,144 @@ describe("AddAlert (OForm owner)", () => {
 
     /** Stand in for the error an OForm* field renders once the schema fails —
      *  the step children are stubbed here, so inject the same shape they emit
-     *  (a [role="alert"] message beside its control) into the real pane. */
-    const seedFieldError = (tab: string): HTMLInputElement => {
-      const pane = wrapper.find(`[data-tab-pane="${tab}"]`).element;
+     *  (a [role="alert"] message beside its control) into a section's body. */
+    const seedFieldError = (section: string, hidden = false): HTMLInputElement => {
+      const body = wrapper.find(`[data-test="add-alert-section-${section}"]`).element;
       const field = document.createElement("div");
+      if (hidden) field.style.display = "none";
       field.innerHTML = '<span role="alert">At least one destination is required.</span><input />';
-      pane.appendChild(field);
+      body.appendChild(field);
       return field.querySelector("input") as HTMLInputElement;
     };
 
-    it("brings the tab owning the error forward and focuses the field", async () => {
-      // Attached: focusOnFirstError reaches for the live document (the real
-      // <form> + focus()), which a detached wrapper has no place in.
+    it("a field left invalid counts at once, and the line beside Save names its section and goes to it", async () => {
       wrapper = mountAlert({}, { attachTo: document.body });
       await flushPromises();
-      const input = seedFieldError("condition");
-      wrapper.vm.activeTab = "advanced";
-      await nextTick();
-
-      wrapper.vm.focusOnFirstError();
+      expect(wrapper.find('[data-test="add-alert-save-reason"]').exists()).toBe(false);
+      const input = seedFieldError("notify");
+      wrapper.vm.form.setFieldMeta("destinations", (meta: object) => ({
+        ...meta,
+        isDirty: true,
+        isBlurred: true,
+        errorMap: { onSubmit: "invalid" },
+      }));
+      await vi.waitFor(() =>
+        expect(wrapper.get('[data-test="add-alert-submit-btn"]').text()).toBe(
+          i18n.global.t("alerts.form.save.fixIssues", { count: 1 }, 1),
+        ),
+      );
+      const reason = wrapper.get('[data-test="add-alert-save-reason"]');
+      expect(reason.text()).toContain(i18n.global.t("alerts.sections.notify.title"));
+      (document.activeElement as HTMLElement | null)?.blur();
+      await reason.get('[data-test="add-alert-save-reason-link"]').trigger("click");
       await flushPromises();
-
-      expect(wrapper.vm.activeTab).toBe("condition");
       expect(document.activeElement).toBe(input);
     });
 
-    it("stays put when the error is already on the visible tab", async () => {
-      wrapper = mountAlert({}, { attachTo: document.body });
-      await flushPromises();
-      const input = seedFieldError("condition");
-      wrapper.vm.activeTab = "condition";
-      await nextTick();
-
-      wrapper.vm.focusOnFirstError();
-      await flushPromises();
-
-      expect(wrapper.vm.activeTab).toBe("condition");
-      expect(document.activeElement).toBe(input);
-    });
-
-    // Anomaly mode swaps the tab headers wholesale, but every pane stays in the
-    // DOM (v-show). Hopping onto a pane with no header would strand the user on
-    // a tab the toggle group cannot show or leave.
-    it("never hops to a tab that has no header in the current mode", async () => {
+    it("a failed anomaly save goes to the first invalid field, whichever section holds it", async () => {
       wrapper = mountAlert({}, { attachTo: document.body });
       await flushPromises();
       wrapper.vm.form.setFieldValue("is_real_time", "anomaly");
       await flushPromises();
-      expect(wrapper.vm.activeTab).toBe("anomaly-config");
+      wrapper.vm.anomalyConfig.name = "odd_traffic";
+      wrapper.vm.anomalyStep2Ref = { validate: async () => false };
+      const input = seedFieldError("watch");
 
-      seedFieldError("condition"); // stale message on the now-headerless pane
+      await wrapper.vm.saveAnomalyDetection();
+      await flushPromises();
+
+      expect(document.activeElement).toBe(input);
+    });
+
+    it("names the Name field beside Save so the count matches the places named", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      wrapper.vm.form.setFieldMeta("name", (meta: object) => ({
+        ...meta,
+        isDirty: true,
+        isBlurred: true,
+        errorMap: { onSubmit: "invalid" },
+      }));
+      await vi.waitFor(() =>
+        expect(wrapper.get('[data-test="add-alert-save-reason"]').text()).toContain(
+          i18n.global.t("alerts.sections.details.name"),
+        ),
+      );
+    });
+
+    it("focuses an error in any section, since every section is always shown", async () => {
+      // Attached: focusOnFirstError reaches for the live document (the real
+      // <form> + focus()), which a detached wrapper has no place in.
+      wrapper = mountAlert({}, { attachTo: document.body });
+      await flushPromises();
+      const input = seedFieldError("notify");
+      const revealElement = vi.fn();
+      wrapper.vm.$refs.sectionScrollRef.revealElement = revealElement;
+
       wrapper.vm.focusOnFirstError();
       await flushPromises();
 
-      expect(wrapper.vm.activeTab).toBe("anomaly-config");
-    });
-  });
-
-  describe("summary values and the fields they name", () => {
-    const zoConfig = store.state.zoConfig;
-    const isEnterprise = config.isEnterprise;
-
-    beforeEach(() => {
-      config.isEnterprise = "true";
-      store.state.zoConfig = { ...zoConfig, incidents_enabled: true };
-      // Not implemented in jsdom.
-      (Element.prototype as any).scrollIntoView = vi.fn();
-    });
-    afterEach(() => {
-      config.isEnterprise = isEnterprise;
-      store.state.zoConfig = zoConfig;
+      expect(document.activeElement).toBe(input);
+      expect(revealElement).toHaveBeenCalledWith(input);
     });
 
-    it("takes the incident title value in the summary to its input", async () => {
-      wrapper = mountAlert(
-        {},
-        {
-          attachTo: document.body,
-          global: {
-            provide: { store },
-            plugins: [i18n, router],
-            stubs: { ...stubs, AlertSettings: false, AlertSummary: false },
-          },
-        },
-      );
+    it("focuses the earliest section's error when several sections have one", async () => {
+      wrapper = mountAlert({}, { attachTo: document.body });
       await flushPromises();
-      seedValidScheduled(wrapper.vm.form);
-      wrapper.vm.form.setFieldValue("creates_incident", true);
-      wrapper.vm.form.setFieldValue("incident_title_template", "Errors on {stream_name}");
+      const later = seedFieldError("notify");
+      const earlier = seedFieldError("condition");
+
+      wrapper.vm.focusOnFirstError();
       await flushPromises();
-      expect(wrapper.find('[data-focus-target="incident_title_template"]').text()).toBe(
-        "Errors on {stream_name}",
-      );
-      const input = wrapper.get('[data-test="alert-incident-title-template-input-field"]');
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      onTestFinished(() => warn.mockRestore());
 
-      wrapper.vm.focusManager.focusField("incident_title_template", "auto");
+      expect(document.activeElement).toBe(earlier);
+      expect(document.activeElement).not.toBe(later);
+    });
 
-      expect(warn).not.toHaveBeenCalled();
-      await vi.waitFor(() => expect(document.activeElement).toBe(input.element));
+    it("focuses the field a sentence's message reports on, not the slot ahead of it", async () => {
+      wrapper = mountAlert({}, { attachTo: document.body });
+      await flushPromises();
+      const body = wrapper.find('[data-test="add-alert-section-watch"]').element;
+      const sentence = document.createElement("div");
+      sentence.innerHTML =
+        '<button aria-haspopup="listbox">severity</button><span data-error-focus><input /></span>' +
+        '<div><span role="alert">Enter a threshold</span></div>';
+      body.appendChild(sentence);
+
+      wrapper.vm.focusOnFirstError();
+      await flushPromises();
+
+      expect(document.activeElement).toBe(sentence.querySelector("input"));
+    });
+
+    it("opens the Alert Rules tab when Save runs from Advanced with the only error there", async () => {
+      wrapper = mountAlert({}, { attachTo: document.body });
+      await flushPromises();
+      wrapper.vm.formTab = "advanced";
+      await flushPromises();
+      const input = seedFieldError("notify");
+      wrapper.vm.$refs.sectionScrollRef.revealElement = vi.fn();
+
+      wrapper.vm.focusOnFirstError();
+      await flushPromises();
+
+      expect(wrapper.vm.formTab).toBe("condition");
+      expect(document.activeElement).toBe(input);
+    });
+
+    it("skips a stale message in a slice the current mode hides", async () => {
+      wrapper = mountAlert({}, { attachTo: document.body });
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("is_real_time", "anomaly");
+      await flushPromises();
+      const hidden = seedFieldError("condition", true);
+      const visible = seedFieldError("notify");
+
+      wrapper.vm.focusOnFirstError();
+      await flushPromises();
+
+      expect(document.activeElement).toBe(visible);
+      expect(document.activeElement).not.toBe(hidden);
     });
   });
 
@@ -1949,44 +4029,6 @@ describe("AddAlert (OForm owner)", () => {
       }
     });
 
-    it("says on the disabled Save what a composite still needs", async () => {
-      wrapper = mountAlert({ destinations: [] });
-      await flushPromises();
-      const form = wrapper.vm.form;
-      form.setFieldValue("is_real_time", "composite");
-      await flushPromises();
-      const save = () => wrapper.find('[data-test="add-alert-submit-btn"]');
-      const reason = () => wrapper.find(`#${save().attributes("aria-describedby")}`).text();
-
-      expect(save().attributes("aria-disabled")).toBe("true");
-      expect(reason()).toBe(i18n.global.t("alerts.composite.saveNeedsSubAlerts"));
-
-      form.setFieldValue("children", [
-        { alert_id: "id-a", name: "A", accessible: true },
-        { alert_id: "id-b", name: "B", accessible: true },
-      ]);
-      form.setFieldValue("composite_condition", { ...compositeCondition, expression: "{id-a}" });
-      await flushPromises();
-      expect(reason()).toBe(i18n.global.t("alerts.composite.invalidExpression"));
-    });
-
-    it("opens the Save reason when the Save button takes keyboard focus", async () => {
-      wrapper = mountAlert({ destinations: [] }, { attachTo: document.body });
-      await flushPromises();
-      wrapper.vm.form.setFieldValue("is_real_time", "composite");
-      await flushPromises();
-
-      wrapper
-        .find('[data-test="add-alert-submit-btn"]')
-        .element.dispatchEvent(new FocusEvent("focus"));
-      await new Promise((resolve) => setTimeout(resolve, 400));
-      await flushPromises();
-
-      expect(document.querySelector('[data-test="o-tooltip-content"]')?.textContent).toContain(
-        i18n.global.t("alerts.composite.saveNeedsSubAlerts"),
-      );
-    });
-
     it("gives no reason on Save while the server has yet to check a saved composite", async () => {
       vi.mocked(alertsService.validateComposite).mockReturnValueOnce(new Promise(() => {}) as any);
       wrapper = mountAlert({
@@ -2011,7 +4053,47 @@ describe("AddAlert (OForm owner)", () => {
 
       expect(save.attributes("aria-describedby")).toBeUndefined();
       expect(save.text()).not.toContain(i18n.global.t("alerts.composite.invalidExpression"));
+      expect(wrapper.find('[data-test="add-alert-save-reason"]').exists()).toBe(false);
     });
+
+    it.each([true, false])(
+      "a Save pressed during the first check goes on when it ends (valid: %s)",
+      async (valid) => {
+        let answer: (value: any) => void = () => {};
+        vi.mocked(alertsService.validateComposite).mockReturnValueOnce(
+          new Promise((resolve) => (answer = resolve)) as any,
+        );
+        wrapper = mountAlert({
+          isUpdated: true,
+          modelValue: {
+            id: "composite-1",
+            alert_type: "composite",
+            is_real_time: "composite",
+            name: "checkout_degraded",
+            enabled: true,
+            destinations: ["pager"],
+            trigger_condition: { silence: 15 },
+            composite_condition: compositeCondition,
+            children: [
+              { alert_id: "id-a", name: "Errors", accessible: true },
+              { alert_id: "id-b", name: "Latency", accessible: true },
+            ],
+          },
+        });
+        await vi.waitFor(() => expect(alertsService.validateComposite).toHaveBeenCalled());
+        await wrapper.vm.saveAlert();
+        await flushPromises();
+        expect(alertsService.update_by_alert_id).not.toHaveBeenCalled();
+        expect(wrapper.vm.saveAwaitsCheck).toBe(true);
+
+        answer({ data: { valid, children: [], warnings: [], errors: [] } });
+        await vi.waitFor(() => expect(wrapper.vm.saveAwaitsCheck).toBe(false));
+        if (valid)
+          await vi.waitFor(() => expect(alertsService.update_by_alert_id).toHaveBeenCalledTimes(1));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(alertsService.update_by_alert_id).toHaveBeenCalledTimes(valid ? 1 : 0);
+      },
+    );
 
     it("saves an ID-only composite payload without stream, query, threshold, or cadence fields", async () => {
       wrapper = mountAlert();
@@ -2069,7 +4151,7 @@ describe("AddAlert (OForm owner)", () => {
         ],
       };
       const warning =
-        "This alert's workflow will not run: Workflows is not included in your license.";
+        "This alert's on-call team will not be paged: On-Call is not included in your license.";
       (alertsService.update_by_alert_id as any).mockResolvedValueOnce({
         data: { code: 200, message: "Alert Updated", warnings: [warning] },
       });
@@ -2182,6 +4264,50 @@ describe("AddAlert (OForm owner)", () => {
       expect(document.querySelector('[data-test="alert-save-mode-dialog"]')).not.toBeNull();
     });
 
+    // Opening the SQL tab fills it from the builder, which is not a query the user wrote.
+    const visitSqlTab = async () => {
+      const seeded = "SELECT * FROM \"_rundata\" WHERE level = 'error'";
+      vi.mocked(alertsService.generate_sql).mockResolvedValue({ data: { sql: seeded } } as any);
+      const form = wrapper.vm.form;
+      seedValidScheduled(form);
+      form.setFieldValue("query_condition.conditions", {
+        filterType: "group",
+        logicalOperator: "AND",
+        conditions: [{ filterType: "condition", column: "level", operator: "=", value: "error" }],
+      });
+      await flushPromises();
+      form.setFieldValue("query_condition.type", "sql");
+      await vi.waitFor(() => expect(form.state.values.query_condition.sql).toContain("WHERE"));
+      return form;
+    };
+
+    it("does not ask after only looking at the SQL tab", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      const form = await visitSqlTab();
+      expect(wrapper.vm.queryModesWithContent).toContain("sql");
+
+      form.setFieldValue("query_condition.type", "custom");
+      await flushPromises();
+
+      expect(wrapper.vm.queryModesWithContent).toEqual(["custom"]);
+      expect(wrapper.vm.saveModeChoices).toBeNull();
+    });
+
+    it("still asks after the filled-in SQL was edited", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      const form = await visitSqlTab();
+      form.setFieldValue(
+        "query_condition.sql",
+        `${form.state.values.query_condition.sql} AND code = 500`,
+      );
+      form.setFieldValue("query_condition.type", "custom");
+      await flushPromises();
+
+      expect(wrapper.vm.saveModeChoices).toEqual(["custom", "sql"]);
+    });
+
     // Enter in the alert name field calls form.requestSubmit() (OInlineEdit),
     // which goes straight to the form's submit and never through handleSave.
     it("asks which mode to use when the form is submitted with Enter", async () => {
@@ -2203,7 +4329,7 @@ describe("AddAlert (OForm owner)", () => {
         wrapper = mountAlert();
         await flushPromises();
         const anomaly = wrapper.vm.alertTypeOptions.find((o: any) => o.value === "anomaly");
-        expect(anomaly?.locked).toBe(true);
+        expect(anomaly?.disabled).toBe(true);
         const item = wrapper.find('[data-test="add-alert-type-tab-anomaly"]');
         expect(item.attributes("disabled")).toBeDefined();
         wrapper.vm.onAlertTypeChange("anomaly");
@@ -2339,14 +4465,14 @@ describe("AddAlert (OForm owner)", () => {
       await clickSave();
       expect(dialogEl("dialog")?.textContent).toContain("Choose Query Mode");
       expect(dialogEl("lead")?.textContent?.trim()).toBe(
-        "Builder is selected but empty. SQL is set up.",
+        "Filters is selected but empty. SQL is set up.",
       );
       expect(dialogEl("dialog")?.textContent).not.toContain("-line query");
       // The dialog opens on the mode selected in the form; only a click changes it.
       expect(dialogEl("option-custom")?.getAttribute("data-state")).toBe("on");
-      expect(dialogButton("primary")?.textContent).toContain("Save with Builder Mode");
+      expect(dialogButton("primary")?.textContent).toContain("Save with Filters Mode");
       expect(dialogEl("warning")?.textContent).toContain("No filters, so every row in");
-      expect(noteText()).toBe("Only Builder mode runs. SQL mode is not used.");
+      expect(noteText()).toBe("Only Filters mode runs. SQL mode is not used.");
 
       dialogEl("option-sql")!.click();
       await flushPromises();
@@ -2392,7 +4518,7 @@ describe("AddAlert (OForm owner)", () => {
       await clickSave();
 
       expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
-      expect(dialogEl("dialog")?.textContent).toContain("Builder and SQL are both set up.");
+      expect(dialogEl("dialog")?.textContent).toContain("Filters and SQL are both set up.");
       expect(dialogEl("option-sql")?.getAttribute("data-state")).toBe("on");
     });
 
@@ -2406,12 +4532,12 @@ describe("AddAlert (OForm owner)", () => {
       form.setFieldValue("query_condition.conditions", builderTree);
 
       await clickSave();
-      expect(noteText()).toBe("Only SQL mode runs. Builder mode is not used.");
+      expect(noteText()).toBe("Only SQL mode runs. Filters mode is not used.");
       dialogEl("option-custom")!.click();
       await flushPromises();
-      expect(noteText()).toBe("Only Builder mode runs. SQL mode is not used.");
+      expect(noteText()).toBe("Only Filters mode runs. SQL mode is not used.");
       expect(dialogEl("dialog")?.textContent).not.toContain("filter condition");
-      expect(dialogButton("primary")?.textContent).toContain("Save with Builder Mode");
+      expect(dialogButton("primary")?.textContent).toContain("Save with Filters Mode");
 
       await clickDialog("primary");
 
@@ -2449,7 +4575,7 @@ describe("AddAlert (OForm owner)", () => {
     });
 
     // The schema runs first: a form with field errors shows them, not the dialog.
-    it("shows the invalid-form toast and no dialog when the form has field errors", async () => {
+    it("counts the field errors on Save, with no toast and no dialog", async () => {
       wrapper = mountAlert();
       await flushPromises();
       const form = wrapper.vm.form;
@@ -2460,11 +4586,9 @@ describe("AddAlert (OForm owner)", () => {
 
       expect(dialogEl("dialog")).toBeNull();
       expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
-      expect(toast).toHaveBeenCalledWith(
-        expect.objectContaining({
-          variant: "error",
-          message: i18n.global.t("alerts.messages.fixHighlightedFields"),
-        }),
+      expect(wrapper.vm.issueCount).toBeGreaterThan(0);
+      expect(toast).not.toHaveBeenCalledWith(
+        expect.objectContaining({ message: i18n.global.t("alerts.messages.fixHighlightedFields") }),
       );
     });
 
@@ -2484,7 +4608,7 @@ describe("AddAlert (OForm owner)", () => {
       await clickSave();
 
       expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
-      expect(dialogEl("dialog")?.textContent).toContain("Builder and SQL are both set up.");
+      expect(dialogEl("dialog")?.textContent).toContain("Filters and SQL are both set up.");
       expect(dialogEl("option-custom")?.getAttribute("data-state")).toBe("on");
     });
 
@@ -2503,7 +4627,7 @@ describe("AddAlert (OForm owner)", () => {
 
       await clickSave();
 
-      expect(dialogEl("lead")?.textContent?.trim()).toBe("Builder and SQL are both set up.");
+      expect(dialogEl("lead")?.textContent?.trim()).toBe("Filters and SQL are both set up.");
       expect(dialogEl("option-custom")?.getAttribute("data-state")).toBe("on");
       expect(dialogEl("warning")).toBeNull();
     });
@@ -2511,6 +4635,7 @@ describe("AddAlert (OForm owner)", () => {
     it("warns that no query is written when the picked SQL holds only the starter query", async () => {
       wrapper = mountAlert();
       await flushPromises();
+      vi.mocked(alertsService.generate_sql).mockRejectedValueOnce(new Error("no builder SQL"));
       const form = wrapper.vm.form;
       seedValidScheduled(form);
       form.setFieldValue("query_condition.type", "sql");
@@ -2520,7 +4645,7 @@ describe("AddAlert (OForm owner)", () => {
       await clickSave();
 
       expect(dialogEl("lead")?.textContent?.trim()).toBe(
-        "SQL is selected but empty. Builder is set up.",
+        "SQL is selected but empty. Filters is set up.",
       );
       expect(dialogEl("option-sql")?.getAttribute("data-state")).toBe("on");
       expect(dialogEl("warning")?.textContent?.trim()).toBe("No query written yet");
@@ -2546,6 +4671,25 @@ describe("AddAlert (OForm owner)", () => {
       expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(1);
       expect(savedPayload().query_condition.type).toBe("custom");
       expect(savedPayload().query_condition.multi_time_range).toEqual([]);
+    });
+
+    it("leaves no Compare-with-Past row anywhere once the windows are cleared by switching to Builder", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      const form = wrapper.vm.form;
+      seedSqlAndBuilder(form);
+      form.setFieldValue("query_condition.multi_time_range", [{ offSet: "1h" }]);
+      await flushPromises();
+      expect(wrapper.html()).toContain("compare-with-past-stub");
+
+      await clickSave();
+      dialogEl("option-custom")!.click();
+      await flushPromises();
+      await clickDialog("primary");
+      await flushPromises();
+
+      expect(form.state.values.query_condition.type).toBe("custom");
+      expect(wrapper.html()).not.toContain("compare-with-past-stub");
     });
 
     it("keeps the Compare-with-Past windows in the form when a Builder save fails", async () => {
@@ -2581,8 +4725,8 @@ describe("AddAlert (OForm owner)", () => {
       expect(dialogEl("option-custom")).not.toBeNull();
       expect(dialogEl("option-sql")).not.toBeNull();
       expect(dialogEl("option-promql")).not.toBeNull();
-      expect(dialogEl("dialog")?.textContent).toContain("Builder, SQL and PromQL are all set up.");
-      expect(noteText()).toBe("Only PromQL mode runs. Builder and SQL modes are not used.");
+      expect(dialogEl("dialog")?.textContent).toContain("Filters, SQL and PromQL are all set up.");
+      expect(noteText()).toBe("Only PromQL mode runs. Filters and SQL modes are not used.");
     });
 
     // The reported alert, as the GET returns it: Builder with no conditions
@@ -2677,6 +4821,7 @@ describe("AddAlert (OForm owner)", () => {
     it("says no query is written when the picked SQL mode is empty", async () => {
       wrapper = mountAlert();
       await flushPromises();
+      vi.mocked(alertsService.generate_sql).mockRejectedValueOnce(new Error("no builder SQL"));
       const form = wrapper.vm.form;
       seedValidScheduled(form);
       form.setFieldValue("query_condition.type", "sql");
@@ -2921,6 +5066,104 @@ describe("AddAlert (OForm owner)", () => {
     });
   });
 
+  describe("Show SQL line", () => {
+    const mountReady = async () => {
+      wrapper = mountAlert(
+        { isUpdated: true, modelValue: savedAlert(), destinations: [{ name: "email" }] },
+        { attachTo: document.body },
+      );
+      await flushPromises();
+    };
+    const find = (id: string) => document.body.querySelector(`[data-test="${id}"]`);
+
+    it("starts collapsed", async () => {
+      await mountReady();
+      expect(find("add-alert-show-sql-toggle")).not.toBeNull();
+      expect(find("add-alert-sql-preview")).toBeNull();
+      expect(find("add-alert-sql-preview-empty")).toBeNull();
+    });
+
+    it("shows on a new alert's Count events sentence too, once a stream is picked", async () => {
+      wrapper = mountAlert({}, { attachTo: document.body });
+      await flushPromises();
+      expect(find("add-alert-show-sql-toggle")).toBeNull();
+      wrapper.vm.form.setFieldValue("stream_name", "payments");
+      await flushPromises();
+      expect(wrapper.vm.showsSentence).toBe(true);
+      expect(find("add-alert-show-sql-toggle")).not.toBeNull();
+    });
+
+    it("shows the query read-only once opened", async () => {
+      await mountReady();
+      wrapper.vm.previewQuery = "SELECT COUNT(*) FROM payments";
+      (find("add-alert-show-sql-toggle") as HTMLElement).click();
+      await flushPromises();
+      expect(find("add-alert-sql-preview")?.textContent).toContain("SELECT COUNT(*) FROM payments");
+    });
+
+    it("Edit As SQL switches the query to SQL mode", async () => {
+      await mountReady();
+      wrapper.vm.previewQuery = "SELECT 1 FROM payments";
+      (find("add-alert-show-sql-toggle") as HTMLElement).click();
+      await flushPromises();
+      (find("add-alert-sql-preview-edit") as HTMLElement).click();
+      await flushPromises();
+      expect(wrapper.vm.form.state.values.query_condition.type).toBe("sql");
+    });
+
+    it.each([
+      ["the default Count events", false],
+      ["a picked Count events", true],
+    ])(
+      "Edit As SQL hands %s over to Build It Myself, and Filters keeps its filter in the builder",
+      async (_c, pickedFirst) => {
+        wrapper = mountAlert({}, { attachTo: document.body });
+        await flushPromises();
+        wrapper.vm.form.setFieldValue("stream_name", "payments");
+        await flushPromises();
+        if (pickedFirst) {
+          const slots = { field: "level", values: ["error"] };
+          Object.assign(useIntentState(wrapper.vm.form).slots, slots);
+          const fill = buildEventFill("countWhere", slots, { stream: "payments", id: () => "g1" });
+          await wrapper.vm.applyIntent({ fill, label: "Count" });
+          await flushPromises();
+        }
+        const pressed = (id: string) => find(id)?.getAttribute("aria-pressed");
+        expect(pressed("add-alert-intent-countWhere")).toBe("true");
+
+        wrapper.vm.editAsSql();
+        await flushPromises();
+        expect(pressed("add-alert-intent-countWhere")).toBe("false");
+        expect(pressed("add-alert-start-from-scratch")).toBe("true");
+
+        wrapper.vm.updateTab("custom");
+        await flushPromises();
+        expect(wrapper.vm.showsSentence).toBe(false);
+        expect(pressed("add-alert-start-from-scratch")).toBe("true");
+        const filters = wrapper.vm.form.state.values.query_condition.conditions.conditions;
+        expect(filters.map((c: any) => [c.column, c.value])).toEqual(
+          pickedFirst ? [["level", "error"]] : [],
+        );
+      },
+    );
+
+    it("hints instead of showing SQL when the builder is not ready", async () => {
+      await mountReady();
+      wrapper.vm.previewQuery = "";
+      (find("add-alert-show-sql-toggle") as HTMLElement).click();
+      await flushPromises();
+      expect(find("add-alert-sql-preview-empty")).not.toBeNull();
+      expect(find("add-alert-sql-preview-edit")).toBeNull();
+    });
+
+    it("is hidden in SQL mode", async () => {
+      await mountReady();
+      wrapper.vm.form.setFieldValue("query_condition.type", "sql");
+      await flushPromises();
+      expect(find("add-alert-show-sql-toggle")).toBeNull();
+    });
+  });
+
   describe("AutoResolve under Advanced settings", () => {
     const zoConfig = store.state.zoConfig;
     const isEnterprise = config.isEnterprise;
@@ -2998,6 +5241,243 @@ describe("AddAlert (OForm owner)", () => {
       expect(row.find('[data-test="alert-autoresolve-row-starts"]').text()).toContain(
         "Starts after the incident analysis",
       );
+    });
+
+    describe("picked in Destinations", () => {
+      const scale = autoresolveSaved({ id: "s-scale", name: "Scale checkout workers" });
+      // AlertSettings is stubbed here; the picks it is handed are what its Destinations field drives.
+      const picks = () =>
+        wrapper.findComponent({ name: "AlertSettings" }).props("autoResolvePicks");
+
+      beforeEach(() => {
+        vi.spyOn(autoresolveService, "listSaved").mockImplementation(async (_org, filter) =>
+          axiosReply({ autoresolve: filter?.alertId ? [] : [scale] }),
+        );
+        vi.spyOn(autoresolveService, "addSavedTrigger").mockResolvedValue(axiosReply(scale));
+      });
+
+      it("saves a new alert whose only target is an AutoResolve, then links it before leaving", async () => {
+        vi.mocked(alertsService.create_by_alert_id).mockResolvedValueOnce({
+          data: { code: 200, message: "Alert saved", id: "a-new" },
+        } as any);
+        wrapper = mountAlert();
+        await flushPromises();
+        const form = wrapper.vm.form;
+        seedValidScheduled(form);
+        form.setFieldValue("destinations", []);
+        expect(picks().options).toEqual([
+          { label: "Scale checkout workers", value: "s-scale", detail: scale.goal },
+        ]);
+        picks().pick(["s-scale"]);
+        await flushPromises();
+
+        await form.handleSubmit();
+        await flushPromises();
+
+        expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(autoresolveService.addSavedTrigger).mock.calls).toEqual([
+          ["default", "s-scale", { alert_id: "a-new", kind: "alert" }],
+        ]);
+        expect(toast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            variant: "success",
+            message: i18n.global.t("alerts.messages.alertSaved"),
+          }),
+        );
+        expect(wrapper.emitted("update:list")).toBeTruthy();
+      });
+
+      it("names a picked AutoResolve in the summary of what the alert sends to", async () => {
+        wrapper = mountAlert();
+        await flushPromises();
+        wrapper.vm.form.setFieldValue("destinations", []);
+        expect(wrapper.vm.saveDefaults.targets).toBeNull();
+
+        picks().pick(["s-scale"]);
+        await flushPromises();
+
+        expect(wrapper.vm.saveDefaults.targets).toBe("Scale checkout workers");
+      });
+
+      it("a JSON save links the picked AutoResolve and does not say the alert notifies nobody", async () => {
+        vi.mocked(alertsService.create_by_alert_id).mockResolvedValueOnce({
+          data: { code: 200, message: "Alert saved", id: "a-new" },
+        } as any);
+        wrapper = mountAlert();
+        await flushPromises();
+        seedValidScheduled(wrapper.vm.form);
+        picks().pick(["s-scale"]);
+        await flushPromises();
+        wrapper.vm.streams.logs = [{ name: "_rundata" }];
+
+        await wrapper.vm.saveAlertJson(
+          JSON.stringify({ ...wrapper.vm.jsonEditorData, destinations: [] }),
+        );
+        await flushPromises();
+
+        expect(wrapper.vm.validationErrors).toEqual([]);
+        expect(vi.mocked(autoresolveService.addSavedTrigger).mock.calls).toEqual([
+          ["default", "s-scale", { alert_id: "a-new", kind: "alert" }],
+        ]);
+        expect(toast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            variant: "success",
+            message: i18n.global.t("toastMessages.alerts.alertSavedSuccessfully"),
+          }),
+        );
+      });
+
+      describe("on a saved alert holding two", () => {
+        const link = (id: string) =>
+          autoresolveSavedTrigger({ id, alert_id: "a1", alert_name: "saved_alert" });
+        const both = [
+          autoresolveSaved({ triggers: [link("t-restart")] }),
+          { ...scale, triggers: [link("t-scale")] },
+        ];
+        const loadSaved = async () => {
+          vi.spyOn(autoresolveService, "listSaved").mockResolvedValue(
+            axiosReply({ autoresolve: both }),
+          );
+          vi.spyOn(autoresolveService, "removeSavedTrigger").mockResolvedValue(axiosReply(both[1]));
+          wrapper = mountAlert({
+            isUpdated: true,
+            modelValue: {
+              id: "a1",
+              name: "saved_alert",
+              stream_type: "logs",
+              stream_name: "_rundata",
+              is_real_time: false,
+              query_condition: { type: "custom", conditions: [], sql: "", promql: "" },
+              trigger_condition: {
+                period: 10,
+                operator: ">=",
+                frequency: 10,
+                threshold: 3,
+                silence: 10,
+                frequency_type: "minutes",
+                timezone: "UTC",
+              },
+              destinations: ["dest1"],
+              description: "",
+            },
+          });
+          await flushPromises();
+          expect(picks().selected).toEqual(["s1", "s-scale"]);
+        };
+        const mountSaved = async () => {
+          await loadSaved();
+          seedValidScheduled(wrapper.vm.form);
+          wrapper.vm.form.setFieldValue("creates_incident", true);
+          await flushPromises();
+          picks().pick(["s1"]);
+          await flushPromises();
+        };
+
+        it("counts a dropped pick as one unsaved change that trips the leave guard", async () => {
+          await loadSaved();
+          document.dispatchEvent(new Event("pointerdown"));
+          expect(wrapper.vm.unsavedChanges).toEqual([]);
+          expect(wrapper.vm.alertDraft.hasUnsavedChanges()).toBe(false);
+
+          picks().pick(["s1"]);
+          await flushPromises();
+
+          expect(wrapper.vm.unsavedChanges).toEqual([
+            {
+              path: "autoresolves",
+              before: ["Restart payments pods", "Scale checkout workers"],
+              after: ["Restart payments pods"],
+            },
+          ]);
+          expect(wrapper.find('[data-test="add-alert-unsaved-count"]').text()).toBe(
+            "1 unsaved change",
+          );
+          expect(wrapper.vm.alertDraft.hasUnsavedChanges()).toBe(true);
+
+          await wrapper.find('[data-test="add-alert-cancel-btn"]').trigger("click");
+          await flushPromises();
+          expect(wrapper.vm.alertDraft.state.leaveOpen).toBe(true);
+          expect(wrapper.emitted("cancel:hideform")).toBeFalsy();
+        });
+
+        it("Discard puts the linked AutoResolves back", async () => {
+          await loadSaved();
+          document.dispatchEvent(new Event("pointerdown"));
+          picks().pick(["s1"]);
+          await flushPromises();
+
+          await wrapper.vm.discardChanges();
+          await flushPromises();
+
+          expect(picks().selected).toEqual(["s1", "s-scale"]);
+          expect(wrapper.vm.unsavedChanges).toEqual([]);
+          expect(wrapper.vm.alertDraft.hasUnsavedChanges()).toBe(false);
+        });
+
+        it("unlinks the dropped one before the update, so turning on incidents can save", async () => {
+          vi.mocked(alertsService.update_by_alert_id).mockResolvedValueOnce({
+            data: { code: 200, message: "Alert updated" },
+          } as any);
+          await mountSaved();
+
+          await wrapper.vm.form.handleSubmit();
+          await flushPromises();
+
+          expect(vi.mocked(autoresolveService.removeSavedTrigger).mock.calls).toEqual([
+            ["default", "s-scale", "t-scale"],
+          ]);
+          expect(
+            vi.mocked(autoresolveService.removeSavedTrigger).mock.invocationCallOrder[0],
+          ).toBeLessThan(vi.mocked(alertsService.update_by_alert_id).mock.invocationCallOrder[0]);
+          expect(autoresolveService.addSavedTrigger).not.toHaveBeenCalled();
+          expect(wrapper.emitted("update:list")).toBeTruthy();
+        });
+
+        it("changes no link when the update of an alert opening no incidents is refused", async () => {
+          vi.mocked(alertsService.update_by_alert_id).mockRejectedValueOnce({
+            response: { status: 400, data: { message: "Refused." } },
+          });
+          await loadSaved();
+          seedValidScheduled(wrapper.vm.form);
+          picks().pick(["s1"]);
+          await flushPromises();
+
+          await wrapper.vm.form.handleSubmit();
+          await flushPromises();
+
+          expect(autoresolveService.removeSavedTrigger).not.toHaveBeenCalled();
+          expect(autoresolveService.addSavedTrigger).not.toHaveBeenCalled();
+          expect(wrapper.emitted("update:list")).toBeFalsy();
+          expect(picks().changed).toBe(true);
+        });
+      });
+
+      it("keeps a refused link from passing silently: the alert saves and the toast names it", async () => {
+        vi.mocked(alertsService.create_by_alert_id).mockResolvedValueOnce({
+          data: { code: 200, message: "Alert saved", id: "a-new" },
+        } as any);
+        vi.mocked(autoresolveService.addSavedTrigger).mockRejectedValue(
+          autoresolveRefusal(403, "You cannot update this alert."),
+        );
+        wrapper = mountAlert();
+        await flushPromises();
+        const form = wrapper.vm.form;
+        seedValidScheduled(form);
+        picks().pick(["s-scale"]);
+        await flushPromises();
+
+        await form.handleSubmit();
+        await flushPromises();
+
+        expect(wrapper.emitted("update:list")).toBeTruthy();
+        expect(toast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            variant: "error",
+            title: "Scale checkout workers was not attached to this alert",
+            message: "You cannot update this alert.",
+          }),
+        );
+      });
     });
   });
 });

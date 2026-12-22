@@ -23,38 +23,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
   <AiPageShell
+    ref="shellRef"
     data-test="ai-discovery"
     :title="t('aiObservability.nav.discovery')"
-    :subtitle="t('aiObservability.subtitle.discovery')"
     icon="saved-search"
     :date-state="dateState"
     :last-run-at="lastRunAt"
     :is-loading="loading"
+    :view-key="[scope, queueStatus, currentPage, pageSize]"
     @date-change="onDateChange"
     @refresh="refresh"
+    @cancel="cancel"
   >
-    <template #subnav>
-      <OTabs
-        :model-value="scope"
-        bordered
-        data-test="ai-discovery-scope-tabs"
-        @update:model-value="onScopeChange"
-      >
-        <OTab
-          v-for="s in scopeTabs"
-          :key="s.id"
-          :name="s.id"
-          :label="s.label"
-          :data-test="`ai-discovery-scope-${s.id}`"
-        />
-      </OTabs>
-    </template>
-
     <div class="bg-card-glass-bg flex h-full min-h-0 flex-col" data-test="ai-discovery-body">
       <OTable
         :key="scope"
         data-test="ai-discovery-table"
-        :data="visibleItems"
+        :data="viewCancelled ? [] : visibleItems"
         :columns="columns"
         row-key="targetId"
         :loading="loading"
@@ -63,7 +48,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         pagination="server"
         sorting="none"
         :current-page="currentPage"
-        :total-count="total"
+        :total-count="viewCancelled ? 0 : total"
         :page-size="pageSize"
         :page-size-options="pageSizeOptions"
         :default-columns="false"
@@ -77,17 +62,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @update:page-size="onPageSizeChange"
         v-on="rowClickListeners"
       >
-        <!-- Search stretches so the queue filter and the column toggle OTable
-             injects after this slot both sit at the right edge. -->
+        <!-- The queue filter leads and search stretches up to the column toggle OTable injects after this slot. -->
         <template #toolbar>
           <div class="flex flex-1 items-center gap-2 max-md:contents">
-            <OSearchInput
-              v-model="search"
-              class="min-w-0 flex-1 max-md:min-w-24"
-              :placeholder="t('aiObservability.discovery.searchPlaceholder')"
-              data-test="ai-discovery-search-input"
-              clearable
-            />
             <OSelect
               :model-value="queueStatus"
               :options="queueStatusOptions"
@@ -100,17 +77,41 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="ai-discovery-in-queue-filter"
               @update:model-value="onQueueStatusChange"
             />
+            <OSearchInput
+              v-model="search"
+              class="min-w-0 flex-1 max-md:min-w-24"
+              :placeholder="t('aiObservability.discovery.searchPlaceholder')"
+              data-test="ai-discovery-search-input"
+              clearable
+            />
+            <AddToQueueMenu
+              v-if="evalsEnabled && selectedRows.length"
+              class="shrink-0"
+              :scope="scope"
+              :queues="queues"
+              :loading="queuesLoading"
+              :busy="addingId === BULK"
+              variant="primary"
+              :label="
+                t('aiObservability.discovery.addSelectedToQueue', { count: selectedRows.length })
+              "
+              data-test="ai-discovery-bulk-add"
+              @open="loadQueues"
+              @select="(queue) => addToQueue(queue, selectedRows)"
+            />
           </div>
         </template>
 
         <template #empty>
           <div class="flex items-center justify-center py-8">
-            <OEmptyState
-              size="hero"
-              preset="no-discovery-items"
-              :filtered="Boolean(search) || queueStatus !== DEFAULT_QUEUE_STATUS"
-              data-test="ai-discovery-empty-state"
-            />
+            <AiCancelGate data-test="ai-discovery-cancelled">
+              <OEmptyState
+                size="hero"
+                preset="no-discovery-items"
+                :filtered="Boolean(search) || queueStatus !== DEFAULT_QUEUE_STATUS"
+                data-test="ai-discovery-empty-state"
+              />
+            </AiCancelGate>
           </div>
         </template>
 
@@ -119,6 +120,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :value="row.refTimestamp / 1000"
             unit="ms"
             mode="absolute"
+            :format="LLM_EVENT_TIME_FORMAT"
+            :timezone="store.state.timezone"
             :empty-label="DASH"
           />
         </template>
@@ -136,9 +139,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </span>
             </OTooltip>
             <div class="flex min-w-0 flex-col">
-              <OTruncatedText class="font-mono text-xs">{{
-                textOrDash(row.operationName)
-              }}</OTruncatedText>
+              <OTruncatedText class="text-xs">{{ textOrDash(row.operationName) }}</OTruncatedText>
               <OTruncatedText v-if="row.traceId" class="text-text-secondary text-2xs">
                 {{ t("aiObservability.discovery.spanParent", { trace: row.traceId }) }}
               </OTruncatedText>
@@ -158,18 +159,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 />
               </span>
             </OTooltip>
-            <div class="flex min-w-0 flex-col">
-              <OTruncatedText class="font-mono text-xs">{{
-                textOrDash(row.operationName)
-              }}</OTruncatedText>
-              <!-- Annotation-only traces have no trace_id on their scores; a trace row's targetId is the trace id. -->
-              <OTruncatedText
+            <!-- Annotation-only traces have no trace_id on their scores; a trace row's targetId is the trace id. -->
+            <span
+              class="min-w-0 truncate text-xs"
+              :tabindex="row.traceId || row.targetId ? 0 : undefined"
+              :role="row.traceId || row.targetId ? 'group' : undefined"
+              :aria-label="
+                row.traceId || row.targetId
+                  ? `${textOrDash(row.operationName)}, ${row.traceId || row.targetId}`
+                  : undefined
+              "
+              :data-test="`ai-discovery-row-operation-${row.targetId}`"
+              >{{ textOrDash(row.operationName)
+              }}<OTooltip
                 v-if="row.traceId || row.targetId"
-                class="text-text-secondary text-2xs font-mono"
-              >
-                {{ raw(row.traceId || row.targetId) }}
-              </OTruncatedText>
-            </div>
+                :content="raw(row.traceId || row.targetId)"
+            /></span>
           </div>
         </template>
 
@@ -197,7 +202,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
 
         <template #cell-serviceName="{ row }">
-          <span class="font-mono text-xs">{{ textOrDash(row.serviceName) }}</span>
+          <span class="text-xs">{{ textOrDash(row.serviceName) }}</span>
         </template>
 
         <!-- gen_ai.operation.name is a small closed vocabulary, so it reads as a
@@ -213,13 +218,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             {{ raw(row.genAiOperationName) }}
           </OTag>
-          <span v-else class="truncate font-mono text-xs">
+          <span v-else class="truncate text-xs">
             {{ textOrDash(row.operationName) }}
           </span>
         </template>
 
         <template #cell-input="{ row }">
-          <span class="text-text-body">{{ textOrDash(row.input) }}</span>
+          <OTruncatedText class="text-text-body block min-w-0">{{
+            textOrDash(discoveryInputText(row.input))
+          }}</OTruncatedText>
         </template>
 
         <template #cell-traceCount="{ row }">
@@ -239,35 +246,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
 
         <template #cell-inQueue="{ row }">
-          <EnqueueStatusChip :queues="row.queues" />
+          <EnqueueStatusChip v-if="row.queues.length" :queues="row.queues" />
         </template>
 
         <template #cell-actions="{ row }">
           <AddToQueueMenu
+            v-if="evalsEnabled"
+            compact
+            variant="ghost"
             :scope="scope"
             :queues="queues"
             :loading="queuesLoading"
             :busy="addingId === row.targetId"
-            :label="t('aiObservability.discovery.addToQueue')"
+            :label="t('aiObservability.discovery.addToQueueShort')"
             :data-test="`ai-discovery-add-${row.targetId}`"
             @open="loadQueues"
             @select="(queue) => addToQueue(queue, [row])"
-          />
-        </template>
-
-        <template #selection-actions>
-          <AddToQueueMenu
-            :scope="scope"
-            :queues="queues"
-            :loading="queuesLoading"
-            :busy="addingId === BULK"
-            side="top"
-            variant="primary"
-            size="sm"
-            :label="t('aiObservability.discovery.addToQueue')"
-            data-test="ai-discovery-bulk-add"
-            @open="loadQueues"
-            @select="(queue) => addToQueue(queue, selectedRows)"
           />
         </template>
 
@@ -299,30 +293,76 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :aria-labelledby="drawerIssuesTitleId"
           data-test="ai-discovery-drawer-issues"
         >
-          <h3 :id="drawerIssuesTitleId" class="text-text-heading text-sm font-semibold">
-            {{ t("aiObservability.discovery.quality.failingScores") }}
-          </h3>
-          <ul class="text-text-body text-sm">
+          <div class="bg-dialog-footer-bg sticky top-0 z-1 flex items-center gap-2 pb-1">
+            <h3 :id="drawerIssuesTitleId" class="m-0">
+              <OButton
+                variant="ghost"
+                size="xs"
+                :icon-left="issuesOpen ? 'expand-more' : 'chevron-right'"
+                :aria-expanded="issuesOpen"
+                :aria-controls="drawerIssuesListId"
+                class="text-text-heading -ms-3 text-sm font-semibold max-[85.5rem]:-ms-2.5"
+                data-test="ai-discovery-drawer-issues-toggle"
+                @click="issuesOpen = !issuesOpen"
+              >
+                {{ t("aiObservability.discovery.quality.failingScores") }}
+              </OButton>
+            </h3>
+            <OTag type="countChip" value="neutral">{{ drawerIssues.length }}</OTag>
+            <!-- Every score belongs to the same trace, so one queue action covers them all. -->
+            <span class="flex-1" />
+            <AddToQueueMenu
+              v-if="evalsEnabled && drawerRow"
+              :scope="scope"
+              :queues="queues"
+              :loading="queuesLoading"
+              :busy="addingId === drawerRow.targetId"
+              variant="outline"
+              size="xs"
+              :label="t('aiObservability.discovery.addToQueueShort')"
+              data-test="ai-discovery-drawer-add"
+              @open="loadQueues"
+              @select="(queue) => drawerRow && addToQueue(queue, [drawerRow])"
+            />
+          </div>
+          <ul
+            v-show="issuesOpen"
+            :id="drawerIssuesListId"
+            class="text-text-body divide-border-default mt-1 divide-y text-sm"
+            data-test="ai-discovery-drawer-issues-list"
+          >
             <li
               v-for="issue in drawerIssues"
               :key="issue.scoreConfigId"
-              class="flex flex-wrap items-center gap-x-3 gap-y-1 py-1"
+              class="flex min-w-0 flex-col gap-0.5 py-1.5"
             >
-              <span class="min-w-0 wrap-anywhere">{{ formatDiscoveryIssue(issue, t) }}</span>
-              <OButton
-                v-if="issue.evaluatorTraceId"
-                variant="outline"
-                size="xs"
-                :aria-label="
-                  t('aiObservability.discovery.quality.openNamedEvaluator', {
-                    name: raw(issue.scoreConfigName),
-                  })
-                "
-                :data-test="`ai-discovery-drawer-evaluator-${issue.scoreConfigId}`"
-                @click="openEvaluator(issue)"
-              >
-                {{ t("aiObservability.discovery.quality.openEvaluator") }}
-              </OButton>
+              <div class="flex min-w-0 items-center gap-x-3">
+                <span class="text-status-error-text min-w-0 truncate font-medium">{{
+                  formatDiscoveryIssue(issue, t)
+                }}</span>
+                <span class="flex-1" />
+                <OButton
+                  v-if="issue.evaluatorTraceId"
+                  variant="ghost-primary"
+                  size="xs"
+                  icon-right="arrow-forward"
+                  class="ms-auto shrink-0"
+                  :aria-label="
+                    t('aiObservability.discovery.quality.openNamedEvaluator', {
+                      name: raw(issue.scoreConfigName),
+                    })
+                  "
+                  :data-test="`ai-discovery-drawer-evaluator-${issue.scoreConfigId}`"
+                  @click="openEvaluator(issue)"
+                >
+                  {{ t("aiObservability.discovery.quality.openEvaluator") }}
+                </OButton>
+              </div>
+              <ClampedReason
+                v-if="issueReasons[reasonKey(issue)]"
+                :text="issueReasons[reasonKey(issue)]"
+                :data-test="`ai-discovery-drawer-reason-${issue.scoreConfigId}`"
+              />
             </li>
           </ul>
         </section>
@@ -332,22 +372,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef, useId } from "vue";
+import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, useId } from "vue";
 import analytics from "@/services/product_analytics";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import AiPageShell from "@/enterprise/components/AIObservability/AiPageShell.vue";
+import AiCancelGate from "@/enterprise/components/AIObservability/AiCancelGate.vue";
 import AddToQueueMenu from "@/enterprise/components/AIObservability/AddToQueueMenu.vue";
 import DiscoveryQualityCell, {
   formatDiscoveryIssue,
 } from "@/enterprise/components/AIObservability/DiscoveryQualityCell.vue";
 import { evaluatorDrawerTrace } from "@/enterprise/components/onlineEvals/utils/qualityFormat";
+import ClampedReason from "@/enterprise/components/onlineEvals/ClampedReason.vue";
 import EnqueueStatusChip from "@/enterprise/components/AIObservability/EnqueueStatusChip.vue";
-import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
-import OTab from "@/lib/navigation/Tabs/OTab.vue";
+import { AI_SECTION_TABS } from "@/enterprise/components/AIObservability/aiSectionTabs";
+import type { IconName } from "@/lib/core/Icon/OIcon.icons";
+import { discoveryInputText } from "./discoveryInput";
+import { sqlIn } from "@/utils/query/sqlFilterBuilder";
+import { useLLMStreamQuery } from "@/plugins/traces/composables/useLLMStreamQuery";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
+import { LLM_EVENT_TIME_FORMAT } from "@/utils/llmUtils";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
@@ -361,13 +407,15 @@ import llmDiscoveryService, {
   DISCOVERY_MAX_PAGE_SIZE,
   type DiscoveryQueueStatus,
   type DiscoveryScope,
+  type DiscoveryScopeTotals,
   type LlmDiscoveryItem,
   type LlmDiscoveryIssue,
 } from "@/services/llm-discovery.service";
 import llmQueuesService, { type LlmQueue } from "@/services/llm-queues.service";
-import { formatTimeWithSuffix } from "@/utils/formatters";
+import { splitDuration } from "@/plugins/traces/llmInsightsDashboard.utils";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { useLicenseLock } from "@/composables/useFeatureLock";
+import { hidesOnlineEvalEntries } from "@/composables/shared/useOnlineEvalsGate";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import AiTraceDrawer from "@/plugins/traces/AiTraceDrawer.vue";
@@ -377,6 +425,8 @@ defineOptions({ name: "AIDiscoveryPage" });
 
 const { t } = useI18nTyped();
 const store = useStore();
+// Enqueue follows the eval engine like every other eval entry: hidden where it is off, locked on OSS.
+const evalsEnabled = computed(() => !hidesOnlineEvalEntries(store.state.zoConfig));
 const router = useRouter();
 const tracesLock = useLicenseLock("traces");
 // Without a row-click listener OTable drops the pointer cursor, so locked rows stop looking clickable.
@@ -422,6 +472,9 @@ const scope = ref<DiscoveryScope>(loadDiscoveryScope());
 const items = ref<LlmDiscoveryItem[]>([]);
 const loading = ref(false);
 const lastRunAt = ref<number | null>(null);
+const shellRef = ref<InstanceType<typeof AiPageShell> | null>(null);
+// The rows on screen belong to a view the user moved away from before Cancel.
+const viewCancelled = computed(() => shellRef.value?.cancelled === true);
 const selectedIds = ref<string[]>([]);
 const queueStatus = ref<DiscoveryQueueStatus>(DEFAULT_QUEUE_STATUS);
 const search = ref("");
@@ -430,13 +483,35 @@ const search = ref("");
 const currentPage = ref(1);
 const pageSize = ref(20);
 const total = ref(0);
+const scopeTotals = ref<DiscoveryScopeTotals | null>(null);
 const pageSizeOptions = [20, 50, DISCOVERY_MAX_PAGE_SIZE];
 
-const scopeTabs = computed(() => [
-  { id: "span" as DiscoveryScope, label: t("aiObservability.discovery.scope.span") },
-  { id: "trace" as DiscoveryScope, label: t("aiObservability.discovery.scope.trace") },
-  { id: "session" as DiscoveryScope, label: t("aiObservability.discovery.scope.session") },
-]);
+const SCOPE_ICONS: Record<DiscoveryScope, IconName> = {
+  span: "align-left",
+  trace: "account-tree",
+  session: "forum",
+};
+
+// Scopes render through the shared section tabs so they sit in the header like every other module's tabs.
+provide(AI_SECTION_TABS, {
+  tabs: computed(() =>
+    DISCOVERY_SCOPES.map((id) => ({
+      key: id,
+      label: t(`aiObservability.discovery.scope.${id}`),
+      icon: SCOPE_ICONS[id],
+      count: scopeTotals.value?.[id] ?? null,
+      dataTest: `ai-discovery-scope-${id}`,
+    })),
+  ),
+  header: computed(() => ({
+    title: t("aiObservability.nav.discovery"),
+    icon: "saved-search" as const,
+  })),
+  active: computed(() => scope.value),
+  open: (key: string | number) => {
+    if (key !== scope.value) onScopeChange(key);
+  },
+});
 
 const queueStatusOptions = computed(() => [
   { label: t("aiObservability.discovery.inQueueFilter.notEnqueued"), value: "not_enqueued" },
@@ -486,7 +561,7 @@ const qualityColumns = computed(() => [
     header: t("aiObservability.discovery.columns.quality"),
     accessorKey: "quality",
     sortable: false,
-    size: 280,
+    size: 190,
     meta: { align: "left" },
   },
   {
@@ -495,19 +570,15 @@ const qualityColumns = computed(() => [
     accessorKey: "inQueue",
     hideable: true,
     sortable: false,
-    size: 170,
+    size: 96,
     meta: { align: "left" },
   },
   {
-    // Actions columns are RIGID (min = size = max), and this one holds a LABELLED
-    // button rather than the usual icon buttons: "Add To Queue" at size="sm" is
-    // ~140px of content plus ~20px of cell inset, so anything at 160 clips the
-    // button's right border. Sized with headroom for longer translations.
     id: "actions",
     header: t("aiObservability.discovery.columns.actions"),
     accessorKey: "actions",
     sortable: false,
-    size: 200,
+    size: 88,
     pinned: "right" as const,
     meta: { align: "center", cellClass: "actions-column", actionCount: 1 },
   },
@@ -519,7 +590,7 @@ const inputColumn = computed(() => ({
   accessorKey: "input",
   sortable: false,
   size: COL.name,
-  minSize: 220,
+  minSize: 180,
   meta: { align: "left", flex: true },
 }));
 
@@ -536,7 +607,7 @@ const columns = computed(() => {
         : t("aiObservability.discovery.columns.timestamp"),
     accessorKey: "refTimestamp",
     sortable: false,
-    size: COL.createdAt,
+    size: COL.eventTime,
     meta: { align: "left" },
   };
 
@@ -618,7 +689,7 @@ const columns = computed(() => {
       header: t("aiObservability.discovery.columns.trace"),
       accessorKey: "operationName",
       sortable: false,
-      size: 240,
+      size: 196,
       meta: { align: "left" },
     },
     {
@@ -626,7 +697,7 @@ const columns = computed(() => {
       header: t("aiObservability.discovery.columns.service"),
       accessorKey: "serviceName",
       sortable: false,
-      size: 180,
+      size: 90,
       meta: { align: "left" },
     },
     inputColumn.value,
@@ -662,15 +733,21 @@ function operationVariant(operation: string): BadgeVariant {
 
 /** Durations arrive in microseconds — same formatter the Traces views use. */
 function durationLabel(row: LlmDiscoveryItem) {
-  return row.durationUs == null ? DASH : raw(formatTimeWithSuffix(row.durationUs));
+  if (row.durationUs === null) return DASH;
+  const d = splitDuration(row.durationUs);
+  return raw(`${d.value}${d.unit}`);
 }
 
 // Only the latest request may fill the table, or a slower earlier range overwrites it.
 let seq = 0;
+let inflight: AbortController | null = null;
 
 async function fetchItems() {
   if (!orgId.value) return;
   const mine = ++seq;
+  inflight?.abort();
+  const controller = new AbortController();
+  inflight = controller;
   loading.value = true;
   try {
     const res = await llmDiscoveryService.search(orgId.value, {
@@ -680,18 +757,30 @@ async function fetchItems() {
       from: (currentPage.value - 1) * pageSize.value,
       size: pageSize.value,
       queueStatus: queueStatus.value,
+      signal: controller.signal,
     });
     if (mine !== seq) return;
     items.value = res.items;
     total.value = res.total;
+    scopeTotals.value = res.scopeTotals;
     selectedIds.value = [];
     lastRunAt.value = Date.now();
   } catch {
     if (mine !== seq) return;
+    // Counts from the previous window would contradict the failed one.
+    scopeTotals.value = null;
     toast({ variant: "error", message: t("aiObservability.discovery.loadError") });
   } finally {
     if (mine === seq) loading.value = false;
   }
+}
+
+// Keeps the listed rows on screen.
+function cancel() {
+  seq++;
+  inflight?.abort();
+  inflight = null;
+  loading.value = false;
 }
 
 /** Refresh re-anchors a relative window to now, as the other AI pages do. */
@@ -784,8 +873,10 @@ function openTarget(row: LlmDiscoveryItem) {
       spanId: row.scope === "span" ? row.targetId : undefined,
     };
     drawerIssues.value = row.issues;
+    drawerRow.value = row;
+    void loadIssueReasons(row.issues);
     const firstJudge = row.issues.find((issue) => issue.evaluatorTraceId);
-    drawerEvaluator.value = firstJudge ? evaluatorDrawerTrace(firstJudge) : null;
+    drawerJudge.value = firstJudge ? { issue: firstJudge, selectSpan: false } : null;
     traceDrawerView.value = "trace";
     traceDrawerOpen.value = true;
   } else if (traceId) {
@@ -804,14 +895,79 @@ function openTarget(row: LlmDiscoveryItem) {
 const traceDrawerOpen = ref(false);
 const drawerTrace = ref<AiDrawerTrace | null>(null);
 const drawerIssues = shallowRef<LlmDiscoveryIssue[]>([]);
-const drawerEvaluator = shallowRef<AiDrawerTrace | null>(null);
+// The evaluator trace holds every judge call of the run; a score's own link selects its call.
+const drawerJudge = shallowRef<{ issue: LlmDiscoveryIssue; selectSpan: boolean } | null>(null);
 const drawerIssuesTitleId = useId();
+const drawerIssuesListId = useId();
+// Open by default; the reviewer can fold it away to give the trace more room.
+const issuesOpen = ref(true);
+const drawerRow = shallowRef<LlmDiscoveryItem | null>(null);
+// Judge explanations keyed by evaluator trace + score config, read from the evaluator span's response.
+const issueReasons = ref<Record<string, string>>({});
+const judgeSpans = ref<Record<string, string>>({});
+const drawerEvaluator = computed<AiDrawerTrace | null>(() => {
+  const judge = drawerJudge.value;
+  if (!judge) return null;
+  return evaluatorDrawerTrace(
+    judge.issue,
+    judge.selectSpan ? judgeSpans.value[reasonKey(judge.issue)] : null,
+  );
+});
+const { executeQuery: runEvaluatorQuery, cancelAll: cancelEvaluatorQueries } = useLLMStreamQuery({
+  cancelOnServer: true,
+});
+
+function reasonKey(issue: LlmDiscoveryIssue): string {
+  return `${issue.evaluatorTraceId}:${issue.scoreConfigId}`;
+}
+
+function judgeReasoning(response: unknown): string {
+  if (typeof response !== "string") return "";
+  try {
+    const parsed: unknown = JSON.parse(response);
+    if (parsed && typeof parsed === "object" && "reasoning" in parsed) {
+      const reasoning = (parsed as { reasoning: unknown }).reasoning;
+      return typeof reasoning === "string" ? reasoning : "";
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+async function loadIssueReasons(issues: LlmDiscoveryIssue[]) {
+  const judged = issues.filter(
+    (issue) => issue.evaluatorTraceId && !(reasonKey(issue) in judgeSpans.value),
+  );
+  if (!judged.length) return;
+  const traceIds = [...new Set(judged.flatMap((issue) => issue.evaluatorTraceId ?? []))];
+  const times = judged.map((issue) => issue.timestamp);
+  const sql = `SELECT trace_id, span_id, attributes_score_config_id, attributes_response FROM "_evaluator" WHERE ${sqlIn("trace_id", traceIds)} AND operation_name = 'llm_judge.evaluate' LIMIT 100`;
+  try {
+    const rows = await runEvaluatorQuery(
+      sql,
+      Math.min(...times) - TRACE_WINDOW_US,
+      Math.max(...times) + TRACE_WINDOW_US,
+    );
+    const next = { ...issueReasons.value };
+    const spans = { ...judgeSpans.value };
+    for (const row of rows) {
+      const key = `${row.trace_id}:${row.attributes_score_config_id}`;
+      const reason = judgeReasoning(row.attributes_response);
+      if (reason) next[key] = reason;
+      if (typeof row.span_id === "string" && row.span_id) spans[key] = row.span_id;
+    }
+    issueReasons.value = next;
+    judgeSpans.value = spans;
+  } catch {
+    // The reason is optional context; the score itself already shows.
+  }
+}
 const traceDrawerView = ref<"trace" | "evaluator">("trace");
 
 function openEvaluator(issue: LlmDiscoveryIssue) {
-  const evaluator = evaluatorDrawerTrace(issue);
-  if (!evaluator) return;
-  drawerEvaluator.value = evaluator;
+  if (!issue.evaluatorTraceId) return;
+  drawerJudge.value = { issue, selectSpan: true };
   traceDrawerView.value = "evaluator";
 }
 
@@ -860,4 +1016,8 @@ async function addToQueue(queue: LlmQueue, rows: LlmDiscoveryItem[]) {
 }
 
 onMounted(fetchItems);
+onBeforeUnmount(() => {
+  cancel();
+  cancelEvaluatorQueries();
+});
 </script>

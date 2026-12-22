@@ -17,154 +17,85 @@ use std::{fmt::Debug, sync::Arc};
 
 use datafusion::{
     common::{
-        Result,
+        Result, internal_err,
         tree_node::{TreeNode, TreeNodeRecursion},
     },
-    error::DataFusionError,
     execution::{SendableRecordBatchStream, TaskContext},
-    physical_expr::PhysicalExpr,
+    physical_expr::{EquivalenceProperties, PhysicalExpr},
     physical_plan::{
-        DisplayAs, DisplayFormatType, EmptyRecordBatchStream, ExecutionPlan,
-        ExecutionPlanProperties, Partitioning, PlanProperties,
-        aggregates::AggregateExec,
+        DisplayAs, DisplayFormatType, ExecutionPlan, ExecutionPlanProperties, Partitioning,
+        PlanProperties,
         execution_plan::{Boundedness, EmissionType},
     },
 };
 use parking_lot::Mutex;
 
 use super::{
-    merge::cache_buf::{CacheBuf, CacheStream},
+    merge::cache_buf::CacheBuf,
     stream::{cached_file_stream::CachedFileStream, monitor_stream::MonitorStream},
 };
-use crate::datafusion::distributed::remote_scan::remote_scan_exec::RemoteScanExec;
+use crate::datafusion::{
+    distributed::remote_scan::remote_scan_exec::RemoteScanExec,
+    physical_plan::streaming_aggs_exec::state::{SliceSource, StreamingAggsSlice, WindowFile},
+};
 
 #[derive(Debug)]
 pub struct StreamingAggsExec {
-    id: String,
-    start_time: i64,
-    end_time: i64,
+    slice: StreamingAggsSlice,
     input: Arc<dyn ExecutionPlan>,
     /// Cache holding plan properties like equivalences, output partitioning etc.
     cache: Arc<PlanProperties>,
-    cached_files: Vec<Arc<String>>,
-    cached_partition_num: usize,
-    target_partitions: usize,
-    is_complete_cache_hit: bool,
-    aggregate_plan: Arc<AggregateExec>,
+    cached_files: Vec<String>,
+    /// One partition streams the window files; a complete hit has it even when it reads none.
+    cached_partitions: usize,
     cache_buf: Arc<Mutex<CacheBuf>>,
-    overwrite_cache: bool,
-    slice_only: bool,
 }
 
 impl StreamingAggsExec {
-    /// Create a new StreamingAggsExec with explicit cache strategy
-    #[allow(clippy::too_many_arguments)]
+    /// `eq_properties` are those of the cache point this node replaces.
     pub fn new(
-        id: String,
-        start_time: i64,
-        end_time: i64,
-        cached_files: Vec<Arc<String>>,
+        slice: StreamingAggsSlice,
+        cached_files: Vec<String>,
         input: Arc<dyn ExecutionPlan>,
-        target_partitions: usize,
-        is_complete_cache_hit: bool,
-        aggregate_plan: Arc<AggregateExec>,
-        overwrite_cache: bool,
-        slice_only: bool,
+        eq_properties: EquivalenceProperties,
     ) -> Self {
-        let cached_partition_num = if cached_files.is_empty() { 0 } else { 1 };
-        let total_partition_num = if is_complete_cache_hit {
-            // A hit with no file still exposes one empty partition, so the plan above stays valid.
-            1
-        } else {
-            // Partial or no cache: cached partitions + input partitions
-            let input_partitions = input.output_partitioning().partition_count();
-            input_partitions + cached_partition_num
-        };
-
-        let cache = Self::compute_properties(&input, total_partition_num);
-
-        let cached_buf = CacheStream::new(
-            !aggregate_plan.group_expr().is_empty(),
-            aggregate_plan.clone(),
-        );
+        debug_assert_eq!(eq_properties.schema(), &input.schema());
+        let input_partitions = input.output_partitioning().partition_count();
+        let cached_partitions = usize::from(slice.is_complete_hit() || !cached_files.is_empty());
+        let cache = Self::compute_properties(eq_properties, cached_partitions + input_partitions);
 
         Self {
-            id,
-            start_time,
-            end_time,
+            slice,
             input,
             cache,
             cached_files,
-            cached_partition_num,
-            target_partitions,
-            is_complete_cache_hit,
-            aggregate_plan,
-            cache_buf: Arc::new(Mutex::new(CacheBuf {
-                total_partition_num,
-                cached_partition_num,
-                cached_buf,
-            })),
-            overwrite_cache,
-            slice_only,
+            cached_partitions,
+            cache_buf: Arc::new(Mutex::new(CacheBuf::new(input_partitions))),
         }
     }
 
-    pub fn id(&self) -> &str {
-        &self.id
-    }
-
-    pub fn start_time(&self) -> i64 {
-        self.start_time
-    }
-
-    pub fn end_time(&self) -> i64 {
-        self.end_time
-    }
-
-    pub fn target_partitions(&self) -> usize {
-        self.target_partitions
-    }
-
-    pub fn is_complete_cache_hit(&self) -> bool {
-        self.is_complete_cache_hit
-    }
-
-    pub fn cached_files(&self) -> &[Arc<String>] {
+    pub fn cached_files(&self) -> &[String] {
         &self.cached_files
     }
 
-    pub fn aggregate_plan(&self) -> &Arc<AggregateExec> {
-        &self.aggregate_plan
+    fn strategy(&self) -> &'static str {
+        if self.slice.is_complete_hit() {
+            "complete_hit"
+        } else {
+            "miss"
+        }
     }
 
-    pub fn overwrite_cache(&self) -> bool {
-        self.overwrite_cache
-    }
-
-    pub fn slice_only(&self) -> bool {
-        self.slice_only
-    }
-
-    pub(crate) fn output_partitioning_helper(n_partitions: usize) -> Partitioning {
-        Partitioning::UnknownPartitioning(n_partitions)
-    }
-
-    /// This function creates the cache object that stores the plan properties such as schema,
-    /// equivalence properties, ordering, partitioning, etc.
-    pub(crate) fn compute_properties(
-        input: &Arc<dyn ExecutionPlan>,
+    fn compute_properties(
+        mut eq_properties: EquivalenceProperties,
         n_partitions: usize,
     ) -> Arc<PlanProperties> {
-        // Cached partitions come from the same query, so the input's constants hold for them too
-        let mut eq_properties = input.equivalence_properties().clone();
+        // A complete hit has no input to read them from, and window files share the query's SQL.
         eq_properties.clear_orderings();
         eq_properties.clear_per_partition_constants();
-        let output_partitioning = Self::output_partitioning_helper(n_partitions);
         Arc::new(PlanProperties::new(
             eq_properties,
-            // Output Partitioning
-            output_partitioning,
-            // Execution Mode
+            Partitioning::UnknownPartitioning(n_partitions),
             EmissionType::Incremental,
             Boundedness::Bounded,
         ))
@@ -173,37 +104,22 @@ impl StreamingAggsExec {
 
 impl DisplayAs for StreamingAggsExec {
     fn fmt_as(&self, t: DisplayFormatType, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let total_partitions = self.properties().output_partitioning().partition_count();
         match t {
-            DisplayFormatType::Default | DisplayFormatType::Verbose => {
-                let strategy = if self.is_complete_cache_hit {
-                    "complete_hit"
-                } else {
-                    "miss"
-                };
-                write!(
-                    f,
-                    "StreamingAggsExec: streaming_id={}, cache_strategy={strategy}, slice_only={}, cached_partitions={}, total_partitions={}",
-                    self.id,
-                    self.slice_only,
-                    self.cached_partition_num,
-                    self.properties().output_partitioning().partition_count()
-                )
-            }
+            DisplayFormatType::Default | DisplayFormatType::Verbose => write!(
+                f,
+                "StreamingAggsExec: streaming_id={}, cache_strategy={}, slice_only={}, cached_partitions={}, total_partitions={total_partitions}",
+                self.slice.state.id,
+                self.strategy(),
+                self.slice.slice_only,
+                self.cached_partitions,
+            ),
             DisplayFormatType::TreeRender => {
-                let strategy = if self.is_complete_cache_hit {
-                    "complete_hit"
-                } else {
-                    "miss"
-                };
-                _ = writeln!(f, "streaming_id={}", self.id);
-                _ = writeln!(f, "cache_strategy={strategy}",);
-                _ = writeln!(f, "slice_only={}", self.slice_only);
-                _ = writeln!(f, "cached_partitions={}", self.cached_partition_num);
-                _ = writeln!(
-                    f,
-                    "total_partitions={}",
-                    self.properties().output_partitioning().partition_count()
-                );
+                _ = writeln!(f, "streaming_id={}", self.slice.state.id);
+                _ = writeln!(f, "cache_strategy={}", self.strategy());
+                _ = writeln!(f, "slice_only={}", self.slice.slice_only);
+                _ = writeln!(f, "cached_partitions={}", self.cached_partitions);
+                _ = writeln!(f, "total_partitions={total_partitions}");
                 Ok(())
             }
         }
@@ -215,7 +131,6 @@ impl ExecutionPlan for StreamingAggsExec {
         &self,
         _f: &mut dyn FnMut(&Arc<dyn PhysicalExpr>) -> Result<TreeNodeRecursion>,
     ) -> Result<TreeNodeRecursion> {
-        // aggregate_plan columns index its own input schema, not this node's child.
         Ok(TreeNodeRecursion::Continue)
     }
 
@@ -235,17 +150,14 @@ impl ExecutionPlan for StreamingAggsExec {
         self: Arc<Self>,
         children: Vec<Arc<dyn ExecutionPlan>>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
+        let [input] = children.as_slice() else {
+            return internal_err!("StreamingAggsExec expected 1 child, got {}", children.len());
+        };
         Ok(Arc::new(StreamingAggsExec::new(
-            self.id.clone(),
-            self.start_time,
-            self.end_time,
+            self.slice.clone(),
             self.cached_files.clone(),
-            children[0].clone(),
-            self.target_partitions,
-            self.is_complete_cache_hit,
-            self.aggregate_plan.clone(),
-            self.overwrite_cache,
-            self.slice_only,
+            Arc::clone(input),
+            self.cache.eq_properties.clone(),
         )))
     }
 
@@ -254,73 +166,30 @@ impl ExecutionPlan for StreamingAggsExec {
         partition: usize,
         context: Arc<TaskContext>,
     ) -> Result<SendableRecordBatchStream> {
-        // Complete cache hit: only return cached data, never execute input
-        if self.is_complete_cache_hit {
-            log::debug!(
-                "[StreamingAggs streaming_id: {}] Complete cache hit: returning cached data for partition {}/{}",
-                self.id,
-                partition,
-                self.cached_partition_num
-            );
-            if partition < self.cached_partition_num {
-                log::debug!(
-                    "[StreamingAggs streaming_id: {}] EXECUTING with cached files for partition {} (complete cache hit), time_range=[{}, {}], files: {:?}",
-                    self.id,
-                    partition,
-                    self.start_time,
-                    self.end_time,
-                    self.cached_files
-                );
-                // Create a lazy stream that will read cached files on demand
-                return Ok(Box::pin(CachedFileStream::new(
-                    self.id.clone(),
-                    self.cached_files.clone(),
-                    self.input.schema(),
-                )));
-            } else if partition == 0 && self.cached_files.is_empty() {
-                return Ok(Box::pin(EmptyRecordBatchStream::new(self.input.schema())));
-            } else {
-                // This should never happen with complete cache hit
-                return Err(DataFusionError::Internal(format!(
-                    "StreamingAggsExec: Invalid partition {} for complete cache hit with {} cached partitions",
-                    partition, self.cached_partition_num
-                )));
-            }
-        }
-
-        log::debug!(
-            "[StreamingAggs streaming_id: {}] Partial cache hit: partition={}, cached_partitions={}, executing input for new data",
-            self.id,
-            partition,
-            self.cached_partition_num
-        );
-
-        // Partial or no cache: handle both cached and input partitions
-        if partition < self.cached_partition_num {
-            log::debug!(
-                "[StreamingAggs streaming_id: {}] EXECUTING with cached files for partition {} (partial cache hit), time_range=[{}, {}], files: {:?}",
-                self.id,
-                partition,
-                self.start_time,
-                self.end_time,
-                self.cached_files
-            );
+        let cached_partitions = self.cached_partitions;
+        if partition < cached_partitions {
             return Ok(Box::pin(CachedFileStream::new(
-                self.id.clone(),
+                self.slice.state.id.clone(),
                 self.cached_files.clone(),
                 self.input.schema(),
             )));
         }
 
-        // Execute input for missing data
+        let SliceSource::Run(window) = self.slice.source else {
+            return internal_err!("StreamingAggsExec: a complete hit has no input partition");
+        };
+        let input_partition = partition - cached_partitions;
+        // No window is written, so there is nothing to buffer.
+        if window == WindowFile::Skip {
+            return self.input.execute(input_partition, context);
+        }
+
         Ok(Box::pin(MonitorStream::new(
-            self.id.clone(),
-            self.start_time,
-            self.end_time,
+            Arc::clone(&self.slice.state),
+            window,
+            self.slice.range,
             self.cache_buf.clone(),
-            self.input
-                .execute(partition - self.cached_partition_num, context)?,
-            self.overwrite_cache,
+            self.input.execute(input_partition, context)?,
             collect_remote_partial_errs(&self.input)?,
         )))
     }
@@ -341,4 +210,123 @@ fn collect_remote_partial_errs(plan: &Arc<dyn ExecutionPlan>) -> Result<Vec<Arc<
         Ok(TreeNodeRecursion::Jump)
     })?;
     Ok(errs)
+}
+
+#[cfg(test)]
+mod tests {
+    use arrow::{
+        array::{Int64Array, RecordBatch},
+        datatypes::{DataType, Field, Schema},
+    };
+    use datafusion::{
+        datasource::memory::MemorySourceConfig,
+        physical_expr::{AcrossPartitions, ConstExpr, expressions::Column},
+        physical_plan::{ChildrenPropertiesMode, ReplaceChildrenOptions, empty::EmptyExec},
+    };
+    use futures::StreamExt;
+
+    use super::*;
+    use crate::datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsState;
+
+    fn schema() -> Arc<Schema> {
+        Arc::new(Schema::new(vec![Field::new("c", DataType::Int64, false)]))
+    }
+
+    fn exec(files: usize, complete_hit: bool) -> StreamingAggsExec {
+        exec_with(files, complete_hit, EquivalenceProperties::new(schema()))
+    }
+
+    fn exec_with(
+        files: usize,
+        complete_hit: bool,
+        eq_properties: EquivalenceProperties,
+    ) -> StreamingAggsExec {
+        let input_partitions = if complete_hit { 0 } else { 3 };
+        let input = Arc::new(EmptyExec::new(schema()).with_partitions(input_partitions));
+        let files = (0..files).map(|i| format!("{i}.arrow")).collect::<Vec<_>>();
+        let source = if complete_hit {
+            SliceSource::Cached(files.clone())
+        } else {
+            SliceSource::Run(WindowFile::Skip)
+        };
+        let slice = StreamingAggsSlice {
+            state: Arc::new(StreamingAggsState::new(
+                "exec".into(),
+                String::new(),
+                None,
+                false,
+            )),
+            range: [0, 1],
+            source,
+            slice_only: false,
+        };
+        StreamingAggsExec::new(slice, files, input, eq_properties)
+    }
+
+    #[test]
+    fn test_partitions_follow_the_cache_state() {
+        let partitions =
+            |e: StreamingAggsExec| e.properties().output_partitioning().partition_count();
+
+        assert_eq!(partitions(exec(0, false)), 3);
+        assert_eq!(partitions(exec(2, false)), 4);
+        assert_eq!(partitions(exec(2, true)), 1);
+        assert_eq!(partitions(exec(0, true)), 1);
+    }
+
+    #[test]
+    fn test_complete_hit_keeps_its_constants_when_the_child_is_replaced() {
+        let column: Arc<dyn PhysicalExpr> = Arc::new(Column::new("c", 0));
+        let mut eq_properties = EquivalenceProperties::new(schema());
+        eq_properties
+            .add_constants([ConstExpr::new(column, AcrossPartitions::Uniform(None))])
+            .unwrap();
+        let complete_hit: Arc<dyn ExecutionPlan> = Arc::new(exec_with(0, true, eq_properties));
+        assert_eq!(complete_hit.equivalence_properties().constants().len(), 1);
+
+        let child = Arc::new(EmptyExec::new(schema()).with_partitions(0));
+        let options = ReplaceChildrenOptions::new(ChildrenPropertiesMode::Recompute);
+        let replaced = complete_hit.replace_children(vec![child], options).unwrap();
+
+        let constants = replaced.equivalence_properties().constants();
+        assert_eq!(constants.len(), 1);
+        assert_eq!(
+            constants[0].across_partitions,
+            AcrossPartitions::Uniform(None)
+        );
+    }
+
+    #[tokio::test]
+    async fn test_complete_hit_without_files_is_empty() {
+        let stream = exec(0, true)
+            .execute(0, Arc::new(TaskContext::default()))
+            .unwrap();
+
+        assert!(stream.collect::<Vec<_>>().await.is_empty());
+    }
+
+    #[test]
+    fn test_with_new_children_rejects_a_wrong_child_count() {
+        let exec: Arc<dyn ExecutionPlan> = Arc::new(exec(0, false));
+
+        let options = ReplaceChildrenOptions::new(ChildrenPropertiesMode::Recompute);
+
+        let err = exec.replace_children(vec![], options).unwrap_err();
+        assert!(err.to_string().contains("expected 1 child"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn test_skipped_window_is_not_buffered() {
+        let schema = Arc::new(Schema::new(vec![Field::new("c", DataType::Int64, false)]));
+        let batch = RecordBatch::try_new(schema.clone(), vec![Arc::new(Int64Array::from(vec![1]))])
+            .unwrap();
+        let input = MemorySourceConfig::try_new_exec(&[vec![batch]], schema, None).unwrap();
+        let mut exec = exec(0, false);
+        exec.input = input;
+
+        let stream = exec.execute(0, Arc::new(TaskContext::default())).unwrap();
+
+        assert_eq!(stream.collect::<Vec<_>>().await.len(), 1);
+        assert!(exec.cache_buf.lock().take_data().is_empty());
+    }
 }

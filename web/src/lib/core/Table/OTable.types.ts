@@ -140,6 +140,8 @@ export const TABLE_CELL_CLIP_ATTR = "data-o2-cell-clip";
  * style), the same edge line the first data column and toolbar search bar use.
  */
 export const TABLE_CHECKBOX_COL_SIZE = 44;
+/** Width (px) of the expand-chevron column, the left gutter a left-pinned column must clear. */
+export const TABLE_EXPAND_COL_SIZE = 24;
 /**
  * Fixed width (px) of the row-index ("#") column. Fits a 4-digit number at
  * text-xs after the `--spacing-table-edge` left inset (14px) + right padding.
@@ -162,6 +164,8 @@ export const COL = {
   createdAt: 200,
   updatedAt: 200,
   dateAbsolute: 160,
+  // LLM_EVENT_TIME_FORMAT ("MMM d, HH:mm"): its widest value, "May 20, 00:00", plus the cell insets.
+  eventTime: 120,
   duration: 120,
   frequency: 130,
   type: 180,
@@ -574,6 +578,8 @@ export interface OTableProps<TData = any> {
   forbiddenResource?: string;
   /** Text shown when data is empty and not loading */
   emptyMessage?: I18nText;
+  /** Content-sized tables keep a 300px empty-state floor unless false; a one-line empty slot sets false. */
+  emptyFloor?: boolean;
   dense?: boolean;
   /** Short rows (`--table-row-height-compact`) with no cell padding, for small list dialogs; overrides `dense`. */
   compact?: boolean;

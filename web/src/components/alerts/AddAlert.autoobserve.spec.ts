@@ -34,6 +34,10 @@ import {
   serviceKeyOf,
   useRecentlyCreated,
 } from "@/components/autoobserve/insight/bulk/useRecentlyCreated";
+import autoresolveService from "@/services/autoresolve";
+import { axiosReply } from "@/test/unit/helpers/mockService";
+import { autoresolveSummary } from "@/test/unit/helpers/alertAutoResolve";
+import { autoresolveSaved } from "@/test/unit/fixtures/autoresolveSaved";
 import AddAlert from "./AddAlert.vue";
 
 vi.mock("@/aws-exports", async (importOriginal) => {
@@ -154,10 +158,8 @@ const stubs = {
   CompareWithPast: true,
   Advanced: true,
   PreviewAlert: true,
-  AlertSummary: true,
   AnomalyDetectionConfig: true,
   AnomalyAlerting: true,
-  AnomalySummary: true,
   AnomalyDataPreview: true,
   JsonEditor: true,
   InlineSelectFolderDropdown: true,
@@ -227,6 +229,10 @@ describe("AddAlert with an AutoObserve prefill", () => {
     sessionStorage.clear();
     queryClient.clear();
     vi.mocked(toast).mockClear();
+    // The folder list feeds the name suggestion; a name left by an earlier test would change it.
+    vi.mocked(alertsService.listByFolderId)
+      .mockReset()
+      .mockResolvedValue({ data: { list: [] } } as any);
     vi.mocked(alertsService.get_by_alert_id).mockImplementation(
       async () => ({ data: structuredClone(savedAlert) }) as any,
     );
@@ -430,10 +436,58 @@ describe("AddAlert with an AutoObserve prefill", () => {
       await openNoDataPrefill("enterprise", silent);
       vi.mocked(toast).mockClear();
       vi.mocked(alertsService.create_by_alert_id).mockClear();
-      await vm().saveAlertJson(JSON.stringify({ ...vm().formData, destinations: [] }));
+      await vm().saveAlertJson(JSON.stringify({ ...vm().jsonEditorData, destinations: [] }));
       await flushPromises();
       expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
       expect(blockedToast()).toBeDefined();
+    });
+
+    describe("JSON Save with an AutoResolve picked", () => {
+      const zoConfig = store.state.zoConfig;
+      beforeEach(() => {
+        store.state.zoConfig = { ...zoConfig, autoresolve_enabled: true };
+        vi.spyOn(autoresolveService, "getSummary").mockResolvedValue(
+          axiosReply(autoresolveSummary()),
+        );
+        vi.spyOn(autoresolveService, "listSaved").mockResolvedValue(
+          axiosReply({ autoresolve: [autoresolveSaved({ id: "s-scale" })] }),
+        );
+        vi.spyOn(autoresolveService, "addSavedTrigger").mockResolvedValue(
+          axiosReply(autoresolveSaved({ id: "s-scale" })),
+        );
+      });
+      afterEach(() => {
+        store.state.zoConfig = zoConfig;
+        vi.restoreAllMocks();
+      });
+      const pickScale = async () => {
+        await openNoDataPrefill("enterprise", silent);
+        await flushPromises();
+        wrapper!
+          .findComponent({ name: "AlertSettings" })
+          .props("autoResolvePicks")
+          .pick(["s-scale"]);
+        await flushPromises();
+        vi.mocked(toast).mockClear();
+        vi.mocked(alertsService.create_by_alert_id).mockClear();
+      };
+
+      it("counts the pick as a target of a scheduled alert", async () => {
+        await pickScale();
+        await vm().saveAlertJson(JSON.stringify({ ...vm().jsonEditorData, destinations: [] }));
+        await flushPromises();
+        expect(blockedToast()).toBeUndefined();
+      });
+
+      it("does not count it for an alert the JSON makes real-time", async () => {
+        await pickScale();
+        await vm().saveAlertJson(
+          JSON.stringify({ ...vm().jsonEditorData, destinations: [], is_real_time: true }),
+        );
+        await flushPromises();
+        expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+        expect(blockedToast()).toBeDefined();
+      });
     });
 
     describe("a draft the org already has is not saved twice", () => {
@@ -502,7 +556,7 @@ describe("AddAlert with an AutoObserve prefill", () => {
         vi.mocked(alertsService.listByFolderId).mockResolvedValue({ data: { list: [] } } as any);
         vi.mocked(alertsService.create_by_alert_id).mockClear();
         // The JSON check only accepts destinations the form was handed; this draft pages on-call through its incident.
-        await vm().saveAlertJson(JSON.stringify({ ...vm().formData, destinations: [] }));
+        await vm().saveAlertJson(JSON.stringify({ ...vm().jsonEditorData, destinations: [] }));
         await flushPromises();
         await vi.waitFor(() => expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(1));
         await flushPromises();
@@ -517,7 +571,7 @@ describe("AddAlert with an AutoObserve prefill", () => {
           listed(vm().formData.name) as any,
         );
         vi.mocked(alertsService.create_by_alert_id).mockClear();
-        await vm().saveAlertJson(JSON.stringify(vm().formData));
+        await vm().saveAlertJson(JSON.stringify(vm().jsonEditorData));
         await flushPromises();
         expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
         expect(toastMessages().some((m) => String(m).startsWith("Already added as"))).toBe(true);
@@ -591,7 +645,7 @@ describe("AddAlert with an AutoObserve prefill", () => {
           switchDuringCheck(() => {
             store.state.selectedOrganization.identifier = "elsewhere-org";
           });
-          await vm().saveAlertJson(JSON.stringify({ ...vm().formData, destinations: [] }));
+          await vm().saveAlertJson(JSON.stringify({ ...vm().jsonEditorData, destinations: [] }));
           await flushPromises();
           expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
           expect(toastMessages()).toContain("Could not save the alert.");

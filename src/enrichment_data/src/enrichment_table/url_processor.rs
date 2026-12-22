@@ -55,13 +55,23 @@
 //! - CSV parsing handles incomplete lines across chunk boundaries
 //! - Batch processing (10k records) limits in-memory accumulation
 
-use std::sync::LazyLock as Lazy;
+use std::{collections::HashMap, sync::LazyLock as Lazy};
 
 use anyhow::{Result, anyhow};
-use config::{get_config, meta::enrichment_table::*, utils::json};
+use config::{
+    get_config,
+    meta::{
+        enrichment_table::*,
+        secret_refs::{RenderedUrl, mentions_secrets},
+        stream::StreamType,
+    },
+    utils::json,
+};
 use db;
 use futures::StreamExt;
+use infra::redact::Redactor;
 use reqwest::Client;
+use schema::stream_schema_exists;
 use tokio::sync::mpsc;
 
 // ============================================================================
@@ -326,12 +336,12 @@ async fn process_url_jobs(mut rx: mpsc::UnboundedReceiver<EnrichmentUrlJobEvent>
 /// the status check prevents duplicate processing. Only jobs in Pending or Failed status
 /// will proceed past the initial checks.
 async fn process_single_url_job(org_id: &str, table_name: &str) -> Result<()> {
-    use db::enrichment_table::{get_url_jobs_for_table, notify_update, save_url_job};
+    use db::enrichment_table::{get_local_url_jobs_for_table, notify_update, save_url_job};
 
     // ===== MULTI-URL SUPPORT: Process all pending jobs sequentially =====
     // Fetch all jobs for this table. We process them one by one in the order they appear.
     // This ensures data is ingested in a predictable sequence.
-    let all_jobs = get_url_jobs_for_table(org_id, table_name).await?;
+    let all_jobs = get_local_url_jobs_for_table(org_id, table_name).await?;
 
     if all_jobs.is_empty() {
         return Err(anyhow!("No jobs found for {}/{}", org_id, table_name));
@@ -759,18 +769,15 @@ pub async fn check_range_support_for_url(
     org_id: &str,
     table_name: &str,
 ) -> Result<bool> {
-    if let Err(e) = common::utils::ssrf_guard::SsrfGuard::validate_url_with_config_async(url).await
-    {
-        return Err(anyhow!("URL blocked by SSRF guard: {}", e));
-    }
-
-    let cfg = get_config();
-    let timeout = std::time::Duration::from_secs(cfg.enrichment_table.url_fetch_timeout_secs);
-
-    let client = common::utils::ssrf_guard::build_safe_client(Client::builder().timeout(timeout))
-        .map_err(|e| anyhow!("Failed to create HTTP client: {}", e))?;
-
-    check_range_support(&client, url, org_id, table_name).await
+    let (processor, redactor) = job_processor(org_id, table_name, url).await?;
+    let checked = check_range_support(
+        &processor.client,
+        processor.request_url(),
+        org_id,
+        table_name,
+    )
+    .await;
+    redacted(redactor.as_ref(), checked)
 }
 
 /// Checks if the server supports HTTP Range requests.
@@ -798,7 +805,7 @@ async fn check_range_support(
     table_name: &str,
 ) -> Result<bool> {
     // Use HEAD request to check for Accept-Ranges header (no body transfer)
-    let head_response = client.head(url).send().await?;
+    let head_response = client.head(url).send().await.map_err(without_url)?;
 
     if let Some(accept_ranges) = head_response.headers().get("accept-ranges")
         && let Ok(value) = accept_ranges.to_str()
@@ -871,10 +878,11 @@ async fn fetch_headers_only(
         .get(url)
         .header("Range", format!("bytes=0-{}", header_size - 1))
         .send()
-        .await?;
+        .await
+        .map_err(without_url)?;
 
     // Read the small chunk into memory
-    let bytes = response.bytes().await?;
+    let bytes = response.bytes().await.map_err(without_url)?;
 
     // Find first newline to extract header row
     let header_end = bytes.iter().position(|&b| b == b'\n').ok_or_else(|| {
@@ -925,8 +933,11 @@ pub struct UrlCsvProcessor {
     /// error handling for network issues.
     client: Client,
 
-    /// The public URL to fetch the CSV file from.
+    /// The stored URL; with a ref it is the template, the only form logs and errors may show.
     url: String,
+
+    /// The URL requested when `url` holds a ref; never logged or put in an error.
+    rendered: Option<RenderedUrl>,
 
     /// Maximum buffer size in bytes before processing accumulated data.
     /// This limit is critical for preventing OOM on large files. If a single
@@ -964,13 +975,36 @@ impl UrlCsvProcessor {
         Self {
             client,
             url,
+            rendered: None,
             chunk_size,
         }
+    }
+
+    /// A processor for `template` that requests `rendered` on a client that never follows a
+    /// redirect or sends a `Referer`, so the values stay with the host the template names.
+    pub fn rendered(template: String, rendered: RenderedUrl) -> Result<Self> {
+        let cfg = get_config();
+        let timeout = std::time::Duration::from_secs(cfg.enrichment_table.url_fetch_timeout_secs);
+        let client =
+            config::utils::ssrf_guard::build_url_slot_client(Client::builder().timeout(timeout))
+                .map_err(|e| anyhow!("the HTTP client for a secret URL could not be built: {e}"))?;
+        Ok(Self {
+            client,
+            url: template,
+            rendered: Some(rendered),
+            chunk_size: cfg.enrichment_table.url_fetch_max_size_mb * 1024 * 1024,
+        })
     }
 
     /// Returns the URL being processed
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    fn request_url(&self) -> &str {
+        self.rendered
+            .as_ref()
+            .map_or(self.url.as_str(), |rendered| rendered.as_url().as_str())
     }
 
     /// Fetches and parses CSV data from URL, processing each batch with a callback.
@@ -1084,7 +1118,7 @@ impl UrlCsvProcessor {
         let mut total_bytes_in_batch = 0u64;
 
         // Build HTTP GET request with optional Range header for resume
-        let mut request = self.client.get(&self.url);
+        let mut request = self.client.get(self.request_url());
 
         if let Some(start_byte) = resume_from_byte {
             log::info!(
@@ -1105,7 +1139,7 @@ impl UrlCsvProcessor {
         }
 
         // Initiate HTTP request
-        let response = request.send().await?;
+        let response = request.send().await.map_err(without_url)?;
 
         // Handle both full (200) and partial (206) responses
         let status = response.status();
@@ -1146,7 +1180,7 @@ impl UrlCsvProcessor {
         let mut total_bytes_processed = 0u64;
 
         while let Some(chunk_result) = stream.next().await {
-            let chunk = chunk_result?;
+            let chunk = chunk_result.map_err(without_url)?;
             let chunk_len = chunk.len() as u64;
 
             log::debug!(
@@ -1322,7 +1356,12 @@ impl UrlCsvProcessor {
     /// `None` if the header is missing (common with dynamic/chunked responses).
     /// The size can be logged for monitoring but isn't required for processing.
     async fn validate_url(&self) -> Result<Option<u64>> {
-        let response = self.client.head(&self.url).send().await?;
+        let response = self
+            .client
+            .head(self.request_url())
+            .send()
+            .await
+            .map_err(without_url)?;
 
         // Check HTTP status. Anything outside 2xx range is a failure.
         // Common failure codes:
@@ -1365,14 +1404,74 @@ async fn process_enrichment_table_url(
     append_data: bool,
     job: &EnrichmentTableUrlJob,
 ) -> Result<(i64, u64)> {
-    // Literal-IP hosts bypass the client's resolver, so every branch below relies on this check.
-    if let Err(e) = common::utils::ssrf_guard::SsrfGuard::validate_url_with_config_async(url).await
-    {
-        return Err(anyhow!("URL blocked by SSRF guard: {}", e));
-    }
+    let (processor, redactor) = job_processor(org_id, table_name, url).await?;
+    let fetched = fetch_job_url(org_id, table_name, append_data, job, &processor).await;
+    redacted(redactor.as_ref(), fetched)
+}
 
-    // Create CSV processor
-    let processor = UrlCsvProcessor::new(url.to_string());
+/// The processor for one fetch of a job's stored `url`: a ref resolves now, so each fetch reads
+/// its secret again, and the processor requests the rendered URL.
+async fn job_processor(
+    org_id: &str,
+    table_name: &str,
+    url: &str,
+) -> Result<(UrlCsvProcessor, Option<Redactor>)> {
+    if !mentions_secrets(url) {
+        // Literal-IP hosts bypass the client's resolver, so every request relies on this check.
+        common::utils::ssrf_guard::SsrfGuard::validate_url_with_config_async(url)
+            .await
+            .map_err(|e| anyhow!("URL blocked by SSRF guard: {}", e))?;
+        return Ok((UrlCsvProcessor::new(url.to_string()), None));
+    }
+    #[cfg(feature = "enterprise")]
+    {
+        use o2_enterprise::enterprise::secret_refs::enrichment_url;
+
+        let fetch = enrichment_url::resolve(org_id, table_name, url)
+            .await
+            .map_err(|e| anyhow!("the URL's secret reference was refused: {}", e.as_str()))?
+            .ok_or_else(|| anyhow!("the URL's secret reference did not resolve"))?;
+        let checked = common::utils::ssrf_guard::SsrfGuard::validate_url_with_config_async(
+            fetch.url.as_url().as_str(),
+        )
+        .await;
+        if let Err(e) = checked {
+            let reason = fetch.redactor.redact(&e);
+            return Err(anyhow!("URL blocked by SSRF guard: {reason}"));
+        }
+        let processor = UrlCsvProcessor::rendered(url.to_string(), fetch.url)?;
+        Ok((processor, Some(fetch.redactor)))
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org_id, table_name);
+        Err(anyhow!(
+            "the URL holds a {{{{secrets.NAME}}}} reference, which needs the secret store"
+        ))
+    }
+}
+
+/// `result` with the fetched values of `redactor` hidden from its error.
+fn redacted<T>(redactor: Option<&Redactor>, result: Result<T>) -> Result<T> {
+    match redactor {
+        Some(redactor) => result.map_err(|e| anyhow!(redactor.redact(&format!("{e:#}")))),
+        None => result,
+    }
+}
+
+/// A transport error without the URL, which may hold a rendered secret value.
+fn without_url(e: reqwest::Error) -> anyhow::Error {
+    anyhow::Error::from(e.without_url())
+}
+
+async fn fetch_job_url(
+    org_id: &str,
+    table_name: &str,
+    append_data: bool,
+    job: &EnrichmentTableUrlJob,
+    processor: &UrlCsvProcessor,
+) -> Result<(i64, u64)> {
+    let url = processor.url();
 
     // Determine if we should attempt resume
     let should_resume = job.supports_range && job.last_byte_position > 0;
@@ -1387,7 +1486,14 @@ async fn process_enrichment_table_url(
             job.last_byte_position
         );
 
-        match fetch_headers_only(&processor.client, url, org_id, table_name).await {
+        match fetch_headers_only(
+            &processor.client,
+            processor.request_url(),
+            org_id,
+            table_name,
+        )
+        .await
+        {
             Ok(headers) => {
                 log::info!(
                     "[ENRICHMENT::URL] {}/{} - Fetched headers for resume: {:?}",
@@ -1651,10 +1757,6 @@ async fn process_enrichment_table_url(
     );
 
     // Get schema from stream_schema_map
-    use std::collections::HashMap;
-
-    use config::meta::stream::StreamType;
-    use schema::stream_schema_exists;
 
     let mut stream_schema_map: HashMap<String, infra::schema::SchemaCache> = HashMap::new();
     stream_schema_exists(
@@ -1746,8 +1848,6 @@ async fn save_enrichment_batch(
     append_data: bool,
     is_first_batch: bool,
 ) -> Result<(arrow_schema::Schema, i64)> {
-    use std::collections::HashMap;
-
     use config::{
         SIZE_IN_MB, TIMESTAMP_COL_NAME,
         cluster::LOCAL_NODE,
@@ -1755,10 +1855,8 @@ async fn save_enrichment_batch(
         utils::{
             json,
             schema::{format_stream_name, infer_json_schema_from_map},
-            time::BASE_TIME,
         },
     };
-    use schema::{check_for_schema, stream_schema_exists};
 
     let stream_name = format_stream_name(table_name.to_string());
 
@@ -1782,40 +1880,15 @@ async fn save_enrichment_batch(
         return Err(anyhow!(violation));
     }
 
-    // For first batch only, handle schema validation and deletion if not appending
     let mut stream_schema_map: HashMap<String, infra::schema::SchemaCache> = HashMap::new();
-
-    if is_first_batch {
-        let stream_schema = stream_schema_exists(
-            org_id,
-            &stream_name,
-            StreamType::EnrichmentTables,
-            &mut stream_schema_map,
-        )
-        .await;
-
-        if stream_schema.has_fields && !append_data {
-            let start_time = BASE_TIME.timestamp_micros();
-            let now = chrono::Utc::now().timestamp_micros();
-            super::delete_enrichment_table(
-                org_id,
-                &stream_name,
-                StreamType::EnrichmentTables,
-                (start_time, now),
-            )
-            .await;
-            stream_schema_map.remove(&stream_name);
-        }
-    } else {
-        // For subsequent batches, load existing schema
-        stream_schema_exists(
-            org_id,
-            &stream_name,
-            StreamType::EnrichmentTables,
-            &mut stream_schema_map,
-        )
-        .await;
-    }
+    // Only the first batch may replace the table; later batches add to what it wrote.
+    let upload = super::upload::begin_upload(
+        org_id,
+        &stream_name,
+        append_data || !is_first_batch,
+        &mut stream_schema_map,
+    )
+    .await;
 
     super::apply_redaction(org_id, &stream_name, &mut payload).await;
 
@@ -1865,14 +1938,13 @@ async fn save_enrichment_batch(
     }
 
     // Check for schema evolution
-    check_for_schema(
+    super::upload::check_upload_schema(
+        upload,
         org_id,
         &stream_name,
-        StreamType::EnrichmentTables,
         &mut stream_schema_map,
         record_vals,
         timestamp,
-        false,
     )
     .await
     .map_err(|e| anyhow!("Error checking schema: {}", e))?;
@@ -2381,5 +2453,180 @@ mod tests {
         assert_eq!(r2[0].get("a").unwrap().as_str().unwrap(), "4");
         assert_eq!(r2[1].get("b").unwrap().as_str().unwrap(), "8");
         assert_eq!(lo2.len(), 0);
+    }
+
+    /// Runs `task` in a child process with `envs`, because the SSRF allowlist is read once.
+    fn isolated<F: std::future::Future<Output = ()>>(
+        path: &str,
+        envs: &[(&str, &str)],
+        task: impl FnOnce() -> F,
+    ) {
+        let test = path.split_once("::").map_or(path, |(_, test)| test);
+        if std::env::var("O2_SSRF_ISOLATED_TEST").as_deref() == Ok(test) {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(task());
+            return;
+        }
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        for (name, _) in std::env::vars().filter(|(name, _)| name.contains("SSRF")) {
+            command.env_remove(name);
+        }
+        let output = command
+            .args(["--exact", test, "--nocapture"])
+            .env("O2_SSRF_ISOLATED_TEST", test)
+            .envs(envs.iter().copied())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{test} failed in its child process:\n{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// A local server that keeps each request and answers `/hop` with a redirect, `/csv` with a
+    /// one-row CSV and anything else with 400.
+    async fn csv_server() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let kept = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 65536];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let line = request.lines().next().unwrap_or_default().to_string();
+                kept.lock().unwrap().push(request);
+                let (status, extra, body) = if line.contains("/hop ") {
+                    let to = format!("Location: http://127.0.0.1:{port}/landed\r\n");
+                    ("302 Found", to, String::new())
+                } else if line.contains("/csv ") {
+                    ("200 OK", String::new(), "a,b\n1,2\n".to_string())
+                } else {
+                    (
+                        "400 Bad Request",
+                        String::new(),
+                        format!("bad request {line}"),
+                    )
+                };
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(reply.as_bytes()).await;
+            }
+        });
+        (format!("http://127.0.0.1:{port}"), seen)
+    }
+
+    /// The rows fetched from `template` with `{{secrets.P}}` rendered as `value`, or the error.
+    async fn fetch_rendered(template: &str, value: &str) -> Result<usize> {
+        let rendered =
+            config::meta::secret_refs::render_url_template(template, |_| Some(value)).unwrap();
+        let processor = UrlCsvProcessor::rendered(template.to_string(), rendered)?;
+        let rows = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = rows.clone();
+        processor
+            .fetch_and_process_batches("org", "geo", 0, 1 << 20, None, None, |records, _, _, _| {
+                counted.fetch_add(records.len(), std::sync::atomic::Ordering::Relaxed);
+                async { Ok(()) }
+            })
+            .await?;
+        Ok(rows.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    #[test]
+    fn a_rendered_url_is_fetched_without_redirects_and_its_errors_never_show_it() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::a_rendered_url_is_fetched_without_redirects_and_its_errors_never_show_it"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+            ],
+            || async {
+                const VALUE: &str = "csv-path-1234";
+                let (base, seen) = csv_server().await;
+                let template = format!("{base}/data/{{{{secrets.P}}}}/csv");
+                assert_eq!(fetch_rendered(&template, VALUE).await.unwrap(), 1);
+                let requests = seen.lock().unwrap().clone();
+                assert!(
+                    requests[0].starts_with(&format!("GET /data/{VALUE}/csv ")),
+                    "{requests:?}"
+                );
+                assert!(!requests[0].to_lowercase().contains("referer"));
+
+                let hop = format!("{base}/data/{{{{secrets.P}}}}/hop");
+                let refused = fetch_rendered(&hop, VALUE).await.unwrap_err();
+                assert!(!format!("{refused:#}").contains(VALUE), "{refused:#}");
+                let requests = seen.lock().unwrap().clone();
+                assert!(
+                    requests.iter().all(|r| !r.contains("/landed")),
+                    "a redirect is never followed: {requests:?}"
+                );
+
+                let closed = {
+                    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                    format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port())
+                };
+                let down = format!("{closed}/data/{{{{secrets.P}}}}/csv");
+                let failed = fetch_rendered(&down, VALUE).await.unwrap_err();
+                assert!(!format!("{failed:#}").contains(VALUE), "{failed:#}");
+            },
+        );
+    }
+
+    #[tokio::test]
+    async fn a_job_another_region_replayed_here_is_never_fetched_here() {
+        use infra::table::enrichment_table_urls::{self, EnrichmentTableUrlRecord};
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return;
+        }
+        std::fs::create_dir_all(&get_config().common.data_db_dir).unwrap();
+        infra::db_init().await.unwrap();
+        infra::table::migrate().await.unwrap();
+        let org = format!("eu_{}", config::ider::ksuid().to_lowercase());
+        let replayed = EnrichmentTableUrlRecord {
+            id: config::ider::ksuid(),
+            org: org.clone(),
+            name: "geo".into(),
+            url: "https://data.example.com/geo.csv".into(),
+            status: 0,
+            error_message: None,
+            created_at: 1,
+            updated_at: 1,
+            total_bytes_fetched: 0,
+            total_records_processed: 0,
+            retry_count: 0,
+            append_data: false,
+            last_byte_position: 0,
+            supports_range: false,
+            is_local_region: false,
+        };
+        enrichment_table_urls::put(replayed.clone()).await.unwrap();
+        let _ = process_single_url_job(&org, "geo").await;
+        let row = enrichment_table_urls::get_by_id(&replayed.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (
+                row.status,
+                row.updated_at,
+                row.retry_count,
+                row.is_local_region
+            ),
+            (0, 1, 0, false),
+            "the replayed job stays as its own region last wrote it"
+        );
     }
 }

@@ -24,9 +24,10 @@ use config::{
     meta::{
         stream::StreamType,
         telemetry_advisor::{
-            FACTS_STREAM, FINDINGS_STREAM, RETENTION_DAYS, RUN_BUDGET_SECS, RefRole,
+            FACTS_STREAM, FINDINGS_STREAM, LogPattern, RETENTION_DAYS, RUN_BUDGET_SECS, RefRole,
             SAMPLED_STREAM_TYPES, is_product_owned_stream,
         },
+        telemetry_advisor_rules::{pattern_target, validate_target},
     },
     utils::time::{day_micros, hour_micros, now_micros, second_micros},
 };
@@ -54,6 +55,8 @@ use super::{
         validate_ignore, value_fields, visible_objects,
     },
     read_rows,
+    rule_service::condition_sql,
+    rules::{PatternView, PatternsView, pattern_count_query, pattern_filter, total_query},
 };
 use crate::authz::list::{AuthzUnavailable, SITE_TELEMETRY_ADVISOR, Scope, StreamSet};
 
@@ -294,6 +297,56 @@ pub async fn value_fields_of(
     })
 }
 
+/// The latest sample's patterns that have an exact condition, this sample's first.
+pub async fn stream_patterns(
+    org: &str,
+    user: &str,
+    stream_type: StreamType,
+    stream: &str,
+) -> Result<PatternsView, ReadError> {
+    if stream_type != StreamType::Logs {
+        return Err(ReadError::Invalid(format!(
+            "patterns are mined from log streams, not {stream_type}"
+        )));
+    }
+    require_readable(org, user, stream_type, stream).await?;
+    let Some(sample) = latest_sample(org, stream_type, stream).await? else {
+        return Ok(PatternsView::default());
+    };
+    let ts = sample.sample.measured_at;
+    let sql = format!(
+        "SELECT * FROM \"{FACTS_STREAM}\" WHERE kind = 'log_pattern'{} AND _timestamp = {ts}",
+        stream_filter(stream_type, stream)
+    );
+    let rows = read_rows(org, FACTS_STREAM, sql, &["kind", "pattern_key"], ts, ts + 1).await?;
+    let mut patterns: Vec<LogPattern> = rows
+        .into_iter()
+        .filter_map(|row| serde_json::from_value(row).ok())
+        .collect();
+    patterns.sort_by(|a, b| {
+        (b.last_seen, b.pattern_share)
+            .partial_cmp(&(a.last_seen, a.pattern_share))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let schema = infra::schema::get_cache(org, stream, stream_type)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let schema = schema.schema().as_ref().clone();
+    let settings = infra::schema::get_settings(org, stream, stream_type).await;
+    let full_text = infra::schema::get_stream_setting_fts_fields(&settings);
+    let now = now_micros();
+    let mut views = Vec::with_capacity(patterns.len());
+    for pattern in patterns {
+        views.extend(pattern_view(org, stream, pattern, &schema, &full_text, now).await?);
+    }
+    Ok(PatternsView {
+        sampled: true,
+        sample: Some(sample.sample),
+        total: Some(total_query(stream, now)),
+        patterns: views,
+    })
+}
+
 /// Read access is enough: a sample changes nothing on the stream, and its cost is bounded by the
 /// hourly refusal and the node's sampling concurrency.
 pub async fn analyse(
@@ -339,6 +392,10 @@ pub async fn analyse(
                 .to_string(),
         ));
     }
+    let settings = infra::schema::get_settings(org, stream, stream_type)
+        .await
+        .map(|settings| (*settings).clone())
+        .unwrap_or_default();
     let Some(running) = Analysing::start((org.to_string(), stream_type, stream.to_string())) else {
         return Err(ReadError::Conflict(
             "this stream is being analysed now".to_string(),
@@ -353,7 +410,7 @@ pub async fn analyse(
     tokio::spawn(async move {
         let (org, stream_type, stream) = &running.0;
         let stream_key = (*stream_type, stream.clone());
-        match analyse_stream(org, &context, stream_key, &port).await {
+        match analyse_stream(org, &context, stream_key, &settings, &port).await {
             Ok(result) if result.sample.files_sampled == 0 => log::info!(
                 "[telemetry_advisor] org={org} analyse of {stream_type}/{stream}: no files in the last 7 days"
             ),
@@ -637,6 +694,37 @@ pub(super) async fn readable(
         &Scope::every(),
     )
     .await
+}
+
+async fn pattern_view(
+    org: &str,
+    stream: &str,
+    pattern: LogPattern,
+    schema: &arrow_schema::Schema,
+    full_text: &[String],
+    now: i64,
+) -> Result<Option<PatternView>, ReadError> {
+    let target = pattern_target(stream, &pattern.field, &pattern.condition_regex);
+    let valid = (pattern.exact && schema.field_with_name(&pattern.field).is_ok())
+        .then(|| validate_target(org, &target).ok())
+        .flatten();
+    let Some(valid) = valid else {
+        return Ok(None);
+    };
+    let condition = condition_sql(&valid, schema).await?.unwrap_or_default();
+    // match_all reads only full-text fields, so words of another field would drop its rows.
+    let words: Vec<&str> = if full_text.contains(&pattern.field) {
+        pattern.condition_words.split_whitespace().collect()
+    } else {
+        Vec::new()
+    };
+    let filter = pattern_filter(&words, &condition);
+    Ok(Some(PatternView {
+        count: pattern_count_query(stream, &filter, now),
+        logs_filter: filter,
+        target: valid.target,
+        pattern,
+    }))
 }
 
 /// A metric's series hash, sample value and exemplars are not labels.

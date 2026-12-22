@@ -61,3 +61,23 @@ export const drawnQueryIndex = (queries: { config?: { hide?: boolean } }[] | und
 /** Visible queries a one-query chart leaves undrawn. */
 export const undrawnQueryCount = (queries: { config?: { hide?: boolean } }[] | undefined): number =>
   Math.max((queries ?? []).filter((query) => !query?.config?.hide).length - 1, 0);
+
+/** Panel types that can split their breakdown values into a trellis of small charts. */
+export const TRELLIS_TYPES: readonly string[] = ["area", "bar", "h-bar", "line", "scatter"];
+
+export const supportsTrellis = (type: unknown): boolean =>
+  typeof type === "string" && TRELLIS_TYPES.includes(type);
+
+/** A trellis is drawn only from SQL breakdowns, so a layout left on a PromQL panel, another type
+ *  or a query without a breakdown draws nothing and must not hide the legend. */
+export const isTrellisActive = (panel: {
+  type?: unknown;
+  queryType?: unknown;
+  config?: { trellis?: { layout?: unknown } | null } | null;
+  queries?: { fields?: { breakdown?: unknown[] | null } | null }[] | null;
+}): boolean =>
+  supportsTrellis(panel?.type) &&
+  !!panel?.config?.trellis?.layout &&
+  panel?.queryType !== "promql" &&
+  (panel?.queries?.length ?? 0) > 0 &&
+  (panel?.queries ?? []).every((query) => (query?.fields?.breakdown?.length ?? 0) > 0);

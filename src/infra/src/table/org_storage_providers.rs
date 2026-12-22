@@ -16,7 +16,9 @@
 use std::sync::{LazyLock as Lazy, RwLock};
 
 use hashbrown::HashMap;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect, Set, sea_query::OnConflict};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, Set, sea_query::OnConflict,
+};
 use serde::{Deserialize, Serialize};
 
 use super::entity::org_storage_providers::*;
@@ -28,6 +30,9 @@ use crate::{
 
 /// Coordinator prefix of provider events; a Delete on `{OSP_PREFIX}{org_id}` evicts that org.
 pub const OSP_PREFIX: &str = "/org_storage_providers/";
+
+/// Shown in place of a stored key; a key field sent back as this keeps the stored key.
+pub const MASK: &str = "********";
 
 // we cannot use service level cache in infra, and we have a 'if-storage-set' check on a hot path
 // which means we cannot hit the db for non-existing orgs.
@@ -41,6 +46,63 @@ pub enum ProviderType {
     AwsRoleArn,
     GcpCredentials,
     AzureCredentials,
+}
+
+impl ProviderType {
+    /// `data` as a reader sees it: no part of any stored key, so a GET never leaks one.
+    pub fn redact(self, data: &str) -> Result<String, serde_json::Error> {
+        Ok(match self {
+            Self::AwsCredentials => {
+                let mut creds: AwsCredentials = serde_json::from_str(data)?;
+                creds.access_key = masked(&creds.access_key);
+                creds.secret_key = masked(&creds.secret_key);
+                serde_json::to_string(&creds)?
+            }
+            Self::AwsRoleArn => data.to_string(),
+            Self::GcpCredentials => {
+                let mut creds: GcpCredentials = serde_json::from_str(data)?;
+                creds.access_key = masked(&creds.access_key);
+                serde_json::to_string(&creds)?
+            }
+            Self::AzureCredentials => {
+                let mut creds: AzureCredentials = serde_json::from_str(data)?;
+                creds.secret_key = masked(&creds.secret_key);
+                serde_json::to_string(&creds)?
+            }
+        })
+    }
+
+    /// `new` over `existing`; a blank or masked key keeps the stored one.
+    pub fn merge(self, existing: &str, new: &str) -> Result<String, serde_json::Error> {
+        Ok(match self {
+            Self::AwsCredentials => {
+                let mut old: AwsCredentials = serde_json::from_str(existing)?;
+                let new: AwsCredentials = serde_json::from_str(new)?;
+                keep_or_set(&mut old.access_key, new.access_key);
+                keep_or_set(&mut old.secret_key, new.secret_key);
+                serde_json::to_string(&old)?
+            }
+            Self::AwsRoleArn => {
+                let mut old: AwsRoleArn = serde_json::from_str(existing)?;
+                let new: AwsRoleArn = serde_json::from_str(new)?;
+                keep_or_set(&mut old.role_arn, new.role_arn);
+                keep_or_set(&mut old.external_id, new.external_id);
+                serde_json::to_string(&old)?
+            }
+            Self::GcpCredentials => {
+                let mut old: GcpCredentials = serde_json::from_str(existing)?;
+                let new: GcpCredentials = serde_json::from_str(new)?;
+                keep_or_set(&mut old.access_key, new.access_key);
+                serde_json::to_string(&old)?
+            }
+            Self::AzureCredentials => {
+                let mut old: AzureCredentials = serde_json::from_str(existing)?;
+                let new: AzureCredentials = serde_json::from_str(new)?;
+                keep_or_set(&mut old.secret_key, new.secret_key);
+                serde_json::to_string(&old)?
+            }
+        })
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
@@ -120,35 +182,59 @@ impl From<Model> for OrgStorageProvider {
 }
 
 pub async fn add(entry: OrgStorageProvider) -> Result<(), errors::Error> {
-    let cache_entry = entry.clone();
+    add_on(get_orm_client_rw().await, &entry).await?;
+    let mut cache = CACHE.write().unwrap();
+    cache.insert(entry.org_id.clone(), Some(entry));
+    Ok(())
+}
 
+/// [`add`] on the caller's connection; the cache is the caller's to update after commit.
+pub async fn add_on<C: ConnectionTrait>(
+    conn: &C,
+    entry: &OrgStorageProvider,
+) -> Result<(), errors::Error> {
     let encrypted_data = cipher::encrypt_for_org(&entry.org_id, &entry.data).await?;
-
     let model = ActiveModel {
-        org_id: Set(entry.org_id),
+        org_id: Set(entry.org_id.clone()),
         provider_type: Set(entry.provider_type.to_string()),
         created_at: Set(entry.created_at),
         updated_at: Set(entry.updated_at),
         data: Set(encrypted_data),
     };
-
-    let client = get_orm_client_rw().await;
-
     Entity::insert(model)
         .on_conflict(
             OnConflict::column(Column::OrgId)
                 .update_columns([Column::UpdatedAt, Column::Data, Column::ProviderType])
                 .to_owned(),
         )
-        .exec(client)
+        .exec(conn)
         .await?;
-
-    {
-        let mut cache = CACHE.write().unwrap();
-        cache.insert(cache_entry.org_id.clone(), Some(cache_entry.clone()));
-    }
-
     Ok(())
+}
+
+/// The org's row on the caller's connection, decrypted, never from the cache.
+pub async fn get_on<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+) -> Result<Option<OrgStorageProvider>, errors::Error> {
+    let row = Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .one(conn)
+        .await?;
+    decrypted(row).await
+}
+
+/// [`get_on`] with the row locked until the caller's transaction ends.
+pub async fn get_for_update_on<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+) -> Result<Option<OrgStorageProvider>, errors::Error> {
+    let row = Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .lock_exclusive()
+        .one(conn)
+        .await?;
+    decrypted(row).await
 }
 
 pub async fn get_for_org(org_id: &str) -> Result<Option<OrgStorageProvider>, errors::Error> {
@@ -218,6 +304,14 @@ pub fn remove_from_cache(org_id: &str) {
 
 /// Every org's provider; a row that cannot be decrypted is skipped, so the other orgs still load.
 pub async fn list_all() -> Result<Vec<OrgStorageProvider>, errors::Error> {
+    let mut rows = list_all_rows().await?;
+    rows.retain(|row| !row.data.is_empty());
+    Ok(rows)
+}
+
+/// Every org's provider row; one that cannot be decrypted has empty `data`, so its org still
+/// routes to its own (failing) account and never to node storage.
+pub async fn list_all_rows() -> Result<Vec<OrgStorageProvider>, errors::Error> {
     let client = get_orm_client_ro().await;
 
     let res = Entity::find().all(client).await?;
@@ -226,27 +320,32 @@ pub async fn list_all() -> Result<Vec<OrgStorageProvider>, errors::Error> {
 
     for mut t in temp.into_iter() {
         match cipher::decrypt_for_org(&t.org_id, &t.data).await {
-            Ok(decrypted) => {
-                t.data = decrypted;
-                ret.push(t);
+            Ok(decrypted) => t.data = decrypted,
+            Err(e) => {
+                log::error!(
+                    "[org_storage] org={}: its provider row cannot be decrypted, so its storage fails: {e}",
+                    t.org_id
+                );
+                t.data = String::new();
             }
-            Err(e) => log::warn!(
-                "[org_storage] org={}: skipped its provider row, which cannot be decrypted: {e}",
-                t.org_id
-            ),
         }
+        ret.push(t);
     }
 
     Ok(ret)
 }
 
 pub async fn prime_cache() -> Result<(), anyhow::Error> {
-    let all = list_all().await?;
-    let mut cache = CACHE.write().unwrap();
-    for v in all {
-        cache.insert(v.org_id.clone(), Some(v));
-    }
+    prime_cache_with(&list_all_rows().await?);
     Ok(())
+}
+
+/// Fills the cache from rows already read by [`list_all_rows`], so startup reads them once.
+pub fn prime_cache_with(rows: &[OrgStorageProvider]) {
+    let mut cache = CACHE.write().unwrap();
+    for row in rows {
+        cache.insert(row.org_id.clone(), Some(row.clone()));
+    }
 }
 
 /// Deletes the storage provider entry for the given org.
@@ -259,11 +358,97 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), errors::Error> {
     Ok(())
 }
 
+async fn decrypted(row: Option<Model>) -> Result<Option<OrgStorageProvider>, errors::Error> {
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let mut provider = OrgStorageProvider::from(row);
+    provider.data = cipher::decrypt_for_org(&provider.org_id, &provider.data).await?;
+    Ok(Some(provider))
+}
+
+fn masked(v: &str) -> String {
+    if v.is_empty() {
+        String::new()
+    } else {
+        MASK.to_string()
+    }
+}
+
+fn keep_or_set(old: &mut String, new: String) {
+    if !new.is_empty() && new != MASK {
+        *old = new;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use sea_orm::ConnectionTrait;
 
     use super::*;
+
+    const ACCESS: &str = "AKIAIOSFODNN7EXAMPLE";
+    const SECRET: &str = "wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY";
+
+    fn aws(access: &str, secret: &str) -> String {
+        serde_json::to_string(&AwsCredentials {
+            bucket_name: "b".into(),
+            server_url: String::new(),
+            region: "us-east-1".into(),
+            access_key: access.into(),
+            secret_key: secret.into(),
+        })
+        .unwrap()
+    }
+
+    /// Every 3-char window of `key`: the old redaction kept the first and last three.
+    fn leaks(text: &str, key: &str) -> bool {
+        key.as_bytes()
+            .windows(3)
+            .any(|w| text.contains(std::str::from_utf8(w).unwrap()))
+    }
+
+    #[test]
+    fn a_redacted_config_holds_no_part_of_any_key() {
+        let redacted = ProviderType::AwsCredentials
+            .redact(&aws(ACCESS, SECRET))
+            .unwrap();
+        assert!(!leaks(&redacted, ACCESS), "{redacted}");
+        assert!(!leaks(&redacted, SECRET), "{redacted}");
+        assert!(redacted.contains(MASK));
+        let gcp = serde_json::json!({"bucket_name": "b", "server_url": "", "access_key": SECRET});
+        let redacted = ProviderType::GcpCredentials
+            .redact(&gcp.to_string())
+            .unwrap();
+        assert!(!leaks(&redacted, SECRET), "{redacted}");
+        let azure = serde_json::json!({
+            "bucket_name": "b", "server_url": "", "storage_account": "acct", "secret_key": SECRET,
+        });
+        let redacted = ProviderType::AzureCredentials
+            .redact(&azure.to_string())
+            .unwrap();
+        assert!(!leaks(&redacted, SECRET), "{redacted}");
+        assert!(redacted.contains("acct"));
+    }
+
+    #[test]
+    fn a_masked_or_blank_key_keeps_the_stored_one() {
+        let typ = ProviderType::AwsCredentials;
+        let merged = typ.merge(&aws(ACCESS, SECRET), &aws(MASK, "")).unwrap();
+        let merged: AwsCredentials = serde_json::from_str(&merged).unwrap();
+        assert_eq!(
+            (merged.access_key.as_str(), merged.secret_key.as_str()),
+            (ACCESS, SECRET)
+        );
+        let merged = typ
+            .merge(&aws(ACCESS, SECRET), &aws("AKIANEW", MASK))
+            .unwrap();
+        let merged: AwsCredentials = serde_json::from_str(&merged).unwrap();
+        assert_eq!(
+            (merged.access_key.as_str(), merged.secret_key.as_str()),
+            ("AKIANEW", SECRET)
+        );
+    }
 
     /// The global meta store CI configures through `ZO_META_STORE`, migrated once per binary.
     async fn meta_store() -> bool {
@@ -368,6 +553,41 @@ mod tests {
         assert!(
             !minted,
             "the listing minted a DEK for a row it cannot decrypt"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_row_still_routes_its_org_to_its_own_storage() {
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("t_osp_unreadable_{}", config::utils::time::now_micros());
+        add_provider(&org).await;
+        cipher::delete_by_org(&org).await.unwrap();
+        remove_from_cache(&org);
+
+        let primed = prime_cache().await;
+        let routed = get_for_org_from_cache(&org);
+        let node = config::S3 {
+            accounts: "default".to_string(),
+            provider: "aws".to_string(),
+            bucket_name: "node".to_string(),
+            ..Default::default()
+        };
+        let factory = crate::storage::accounts::StorageClientFactory::new_with_config(&node, false);
+        let account =
+            factory.get_name_by_path(&org, &object_store::path::Path::from("files/x.parquet"));
+        delete_by_org(&org).await.unwrap();
+        remove_from_cache(&org);
+        cipher::delete_by_org(&org).await.unwrap();
+
+        primed.unwrap();
+        let routed = routed.expect("an unreadable row let its org fall back to node storage");
+        assert!(routed.data.is_empty(), "no stale or partial config is kept");
+        assert_eq!(
+            account,
+            Some(format!("{org}:default")),
+            "routed to node storage"
         );
     }
 }

@@ -80,7 +80,6 @@ const mockSearchObj = reactive({
     showTraceDetails: false,
     sqlMode: false,
     searchMode: "services-catalog" as string,
-    serviceColors: {} as Record<string, string>,
     redirectedFromLogs: false,
     searchApplied: false,
     metricsRangeFilters: new Map<string, { panelTitle: string; start: number; end: number }>(),
@@ -161,14 +160,9 @@ const mockSearchObj = reactive({
 // ---------------------------------------------------------------------------
 // Mock useTraces composable
 // ---------------------------------------------------------------------------
-const mockGetOrSetServiceColor = vi.fn(
-  (serviceName: string) => mockSearchObj.meta.serviceColors[serviceName] ?? "#9e9e9e",
-);
-
 vi.mock("@/composables/useTraces", () => ({
   default: () => ({
     searchObj: mockSearchObj,
-    getOrSetServiceColor: mockGetOrSetServiceColor,
   }),
 }));
 
@@ -477,7 +471,6 @@ describe("ServicesCatalog", () => {
       value: "default",
     };
     mockSearchObj.meta.searchMode = "services-catalog";
-    mockSearchObj.meta.serviceColors = {};
     mockGetStreams.mockResolvedValue({
       list: [{ name: "default" }, { name: "production" }],
     });

@@ -63,6 +63,17 @@ describe("EnqueueStatusChip", () => {
     expect(wrapper.find('[data-test="enqueue-chip-single"]').text()).toContain("Safety");
   });
 
+  it("shrinks to its cell so a long queue name truncates instead of clipping", () => {
+    const wrapper = mountChip([
+      { queueId: "q1", queueName: "disclosure queue", status: "pending" },
+    ]);
+
+    expect(wrapper.find('[data-test="enqueue-chip-single"]').classes()).toEqual(
+      expect.arrayContaining(["max-w-full", "min-w-0"]),
+    );
+    expect(wrapper.find('[data-test="o-truncated-text"]').exists()).toBe(true);
+  });
+
   it("falls back to the queue id when the name is missing", () => {
     const wrapper = mountChip([{ queueId: "q1", queueName: null, status: "pending" }]);
 

@@ -13,8 +13,6 @@ all response PATCH /api/v2/{org_id}/synthetics/move
 all response DELETE /api/{org_id}/dashboards/{dashboard_id}/annotations
 all response DELETE /api/{org_id}/dashboards/{dashboard_id}/annotations/panels/{timed_annotation_id}
 all response PUT /api/{org_id}/dashboards/{dashboard_id}/annotations/{timed_annotation_id}
-all response GET /api/{org_id}/db_monitoring/query/plans
-all response GET /api/{org_id}/db_monitoring/query/server_metrics
 all summary GET /api/{org_id}/gen_ai/agents
 all response DELETE /api/{org_id}/pipelines/{pipeline_id}/backfill/{job_id}
 all response PUT /api/{org_id}/pipelines/{pipeline_id}/backfill/{job_id}
@@ -99,7 +97,6 @@ oss route POST /api/{org_id}/synthetics/jobs/lease
 oss response GET /api/{org_id}/traces/service_graph/topology/current
 oss route GET /api/{org_id}/traces/service_graph/topology/current
 ent response POST /api/v2/{org_id}/alert_calibration/digests/run
-ent response PATCH /api/v2/{org_id}/workflows/move
 ent response DELETE /api/{org_id}/anomaly_detection/{config_id}/train
 ent summary GET /api/{org_id}/experiments
 ent summary POST /api/{org_id}/experiments

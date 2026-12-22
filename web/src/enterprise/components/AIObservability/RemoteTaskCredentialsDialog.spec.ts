@@ -3,6 +3,8 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import i18n from "@/locales";
+import store from "@/test/unit/helpers/store";
+import SecretPicker from "@/components/secrets/SecretPicker.vue";
 import { queryClient } from "@/composables/query/queryClient";
 import type { RemoteTaskAuthView } from "@/services/remote-tasks.service";
 
@@ -18,7 +20,7 @@ import RemoteTaskCredentialsDialog from "./RemoteTaskCredentialsDialog.vue";
 function mountDialog(auth: RemoteTaskAuthView) {
   return mount(RemoteTaskCredentialsDialog, {
     props: { open: true, orgId: "acme", entityId: "head-1", auth },
-    global: { plugins: [i18n] },
+    global: { plugins: [i18n, store] },
     attachTo: document.body,
   });
 }
@@ -156,6 +158,26 @@ describe("RemoteTaskCredentialsDialog", () => {
       .getAll()
       .filter((m) => JSON.stringify(m.state.variables ?? null).includes("s3cret-typed"));
     expect(leaked).toHaveLength(0);
+    wrapper.unmount();
+  });
+});
+
+describe("RemoteTaskCredentialsDialog secret refs", () => {
+  const refused = "This field can't hold a secret.";
+
+  it.each([
+    [{ type: "bearer", usesSecret: true } as RemoteTaskAuthView, { token: "{{secrets.T}}" }],
+    [
+      { type: "basic", usesSecret: true } as RemoteTaskAuthView,
+      { username: "svc", password: "{{secrets.T}}" },
+    ],
+  ])("offers no picker and refuses a typed ref (%o)", async (auth, values) => {
+    const wrapper = mountDialog(auth);
+    await flushPromises();
+    expect(wrapper.findComponent(SecretPicker).exists()).toBe(false);
+    await fill(wrapper, values);
+    expect(replaceAuth).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain(refused);
     wrapper.unmount();
   });
 });

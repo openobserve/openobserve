@@ -146,8 +146,6 @@ const GROUP_OF: Record<string, ModuleGroupId> = {
   autoresolve: "alerting",
   pipeline: "pipelines",
   function: "pipelines",
-  workflow_folder: "pipelines",
-  workflows: "pipelines",
   synthetic_folder: "monitoring",
   synthetics: "monitoring",
   downtime_folder: "alerting",
@@ -230,7 +228,6 @@ export const TASK_WORDS: Record<string, string[]> = {
   downtime_folder: ["downtime", "mute", "silence", "maintenance"],
   function: ["vrl", "transform", "parse"],
   pipeline: ["pipeline", "ingest", "route", "transform"],
-  workflow_folder: ["workflow", "automation"],
   rumtoken: ["rum", "browser", "frontend", "token"],
   sourcemaps: ["sourcemap", "javascript", "stack trace"],
   synthetic_folder: ["synthetics", "uptime", "probe", "http test"],
@@ -314,8 +311,6 @@ const ICON_OF: Record<string, IconName> = {
   autoresolve: "bolt",
   pipeline: "lan",
   function: "function",
-  workflow_folder: "schema",
-  workflows: "schema",
   synthetic_folder: "radar",
   synthetics: "radar",
   downtime_folder: "notifications-paused",
@@ -383,6 +378,10 @@ export const MODULE_COPY: Record<string, ModuleCopy> = {
   ai_chat_share: {
     labelKey: "iam.modules.labels.ai_chat_share",
     descKey: "iam.modules.descriptions.ai_chat_share",
+  },
+  ai_memory: {
+    labelKey: "iam.modules.labels.ai_memory",
+    descKey: "iam.modules.descriptions.ai_memory",
   },
   ai_toolsets: {
     labelKey: "iam.modules.labels.ai_toolsets",

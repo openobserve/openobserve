@@ -246,7 +246,7 @@
       "excludeFailed": "{name} kon niet uit Beveiliging worden verwijderd",
       "hunt": {
         "title": "Alle beveiligingsbronnen tegelijk doorzoeken",
-        "hint": "Typ een IP-adres, een gebruiker of een host. Elke bron wordt doorzocht met zijn eigen kolommen en elke rij toont uit welke bron die komt.",
+        "hint": "Voer een IP-adres of netwerk, een gebruiker of een host in. Een IP wordt gematcht als bron en bestemming, en in bericht- of padtekst. Elke rij geeft aan uit welke bron het afkomstig is.",
         "noMatches": "Geen resultaten in dit venster",
         "noMatchesHint": "Vergroot het tijdsbereik of zoek in een willekeurig veld in plaats van één soort.",
         "noFields": "Velden verschillen per bron. Kies één bron om de velden ervan te bekijken.",
@@ -263,7 +263,7 @@
         "placeholder": {
           "any": "IP-adres, gebruiker, host of tekst",
           "user": "dave, ACME\\dave of dave{'@'}acme.io",
-          "ip": "185.220.101.47",
+          "ip": "185.220.101.47 of 185.220.101.0/24",
           "host": "Hostnaam"
         },
         "column": {
@@ -271,10 +271,12 @@
           "source": "Bron",
           "user": "Gebruiker",
           "ip": "Bron-IP",
+          "dstIp": "Bestemmings-IP",
           "host": "Host",
           "action": "Actie",
           "outcome": "Uitkomst",
-          "message": "Bericht"
+          "message": "Bericht",
+          "url": "URL of pad"
         }
       }
     },
@@ -456,6 +458,13 @@
         "action": "Actie",
         "object": "Object",
         "host": "Host"
+      },
+      "response": {
+        "inCase": "In zaak",
+        "waiting": "Reactie wacht op goedkeuring | {n} reacties wachten op goedkeuring",
+        "running": "Reactie wordt uitgevoerd",
+        "unavailable": "Reactie niet geladen",
+        "open": "Open"
       }
     },
     "cases": {
@@ -499,7 +508,8 @@
         "overview": "Overzicht",
         "alerts": "Alarmen",
         "timeline": "Tijdlijn",
-        "analysis": "Analyse"
+        "analysis": "Analyse",
+        "response": "Reactie"
       },
       "detections": "Detecties in deze zaak",
       "noDetections": "Nog geen detecties vastgelegd",
@@ -739,7 +749,8 @@
         "showingAll": "Alle rijen worden getoond, inclusief {n} over andere entiteiten | Alle rijen worden getoond, inclusief {n} over andere entiteiten",
         "showAll": "Alle rijen tonen",
         "onlyEntity": "Alleen entiteiten van deze casus",
-        "noneForEntity": "Geen rij in deze melding noemt de entiteiten van deze casus"
+        "noneForEntity": "Geen rij in deze melding noemt de entiteiten van deze casus",
+        "noneInCase": "Geen gebeurtenissen binnen de tijdsperiode van deze zaak"
       },
       "entityCount": {
         "ip": "{n} bron-IP | {n} bron-IP's",
@@ -868,7 +879,40 @@
       "showAllEntities": "Toon alle {label}",
       "moreEntitiesHidden": "en nog {n} meer",
       "showFewerEntities": "Minder tonen",
-      "linkedIncidentTip": "Geëscaleerd naar {n} incidenten"
+      "linkedIncidentTip": "Geëscaleerd naar {n} incidenten",
+      "response": {
+        "analyzing": "Analyseren",
+        "analyzingFor": "Analyseren · {elapsed}",
+        "analysisFailed": "Analyse mislukt",
+        "needsApproval": "Vereist goedkeuring",
+        "responseRunning": "Reactie wordt uitgevoerd",
+        "responseFailed": "Reactie mislukt",
+        "responseUnavailable": "Reactie niet geladen",
+        "countFailed": "Het aantal dat goedkeuring vereist, kon niet worden geladen.",
+        "statusFailed": "De reactiestatussen konden niet worden geladen.",
+        "waitingTip": "Vereist goedkeuring: {n}",
+        "closeWaiting": "De reactie die op goedkeuring wacht, wordt afgewezen.",
+        "closePlanning": "De reactie die wordt gepland, wordt afgewezen zodra het plan klaar is.",
+        "closeRunning": "De reactie die wordt uitgevoerd, wordt afgerond."
+      },
+      "analysis": {
+        "off": "Analyse is hier niet beschikbaar: {reason}",
+        "running": "Analyse loopt · {elapsed}",
+        "runningNote": "Je kunt blijven werken; het resultaat verschijnt hier.",
+        "stage": "Stap {n} van {total}: {stage}",
+        "stop": "Stoppen",
+        "failed": "De analyse is gestopt zonder resultaat.",
+        "earlier": "Eerdere analyses",
+        "report": "rapport",
+        "state": {
+          "running": "Bezig",
+          "waiting_input": "Wachten op antwoord",
+          "completed": "Voltooid",
+          "failed": "Mislukt",
+          "cancelled": "Geannuleerd"
+        },
+        "stepRunning": "bezig"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",
@@ -1732,7 +1776,9 @@
         "done": "Verwijderd: {indicator} | {n} rijen met {indicator} verwijderd",
         "failed": "Kan de indicator niet verwijderen",
         "tooLarge": "{table} heeft {n} rijen, meer dan deze pagina kan lezen, dus de lijst kan niet veilig opnieuw worden geschreven. Bewerk deze op de pagina Verrijkingstabellen.",
+        "unverified": "{table} kon niet volledig worden gelezen, dus kan het niet veilig worden herschreven. Probeer het opnieuw of bewerk het op de pagina Enrichment Tables.",
         "feedHint": "Deze lijst wordt vernieuwd vanuit een feed; verwijder de indicator bij de feed.",
+        "feedUnknown": "Kon niet controleren of deze lijst van een URL wordt gevoed. Laad de pagina opnieuw om indicatoren te verwijderen.",
         "notFound": "{indicator} staat niet meer in {table}; mogelijk is deze al verwijderd."
       },
       "form": {
@@ -1771,6 +1817,7 @@
         "defaultSeverity": "Standaardernst voor rijen zonder ernst",
         "append": "Aan de lijst toevoegen in plaats van deze te vervangen",
         "noIndicatorColumn": "Het bestand heeft geen indicator-kolom",
+        "notVerified": "{table} kon niet volledig worden gecontroleerd, dus er kan nog niets aan worden toegevoegd. Laad de pagina opnieuw en probeer het nog eens.",
         "noValidRows": "Geen enkele rij in het bestand is een herkende indicator",
         "feedTitle": "Abonneren op een feed",
         "feedSubtitle": "De server haalt de CSV op de achtergrond op en houdt de lijst daarmee synchroon.",
@@ -1792,6 +1839,8 @@
       },
       "importCsv": "Een CSV importeren",
       "unreadTables": "Kon {lists} niet lezen; de indicatoren ervan worden niet getoond of doorzocht. | Kon {lists} niet lezen; de indicatoren ervan worden niet getoond of doorzocht.",
+      "listsNotLoaded": "De lijsten zijn nog niet geladen, dus er kan nog niets worden toegevoegd of geïmporteerd. Laad de pagina opnieuw en probeer het nog eens.",
+      "incompleteTables": "{lists} was slechts gedeeltelijk gelezen; sommige indicatoren ontbreken mogelijk hier en in de sweep. | {lists} werden slechts gedeeltelijk gelezen; sommige van hun indicatoren ontbreken mogelijk hier en in de sweep.",
       "noIndicatorColumn": "{lists} heeft geen indicatorkolom, dus geen van de rijen ervan wordt gebruikt. | {lists} hebben geen indicatorkolom, dus geen van hun rijen wordt gebruikt.",
       "skippedRows": "Rijen die geen herkenbare indicatoren zijn, zijn overgeslagen: {detail}.",
       "unreadStreams": "Het schema van {streams} kon niet worden gelezen, dus deze is niet doorzocht. | De schema's van {streams} konden niet worden gelezen, dus deze zijn niet doorzocht.",

@@ -3681,12 +3681,13 @@ mod tests {
     /// Editing a roster never moves who holds it now, and every handover stays where it was.
     #[test]
     fn test_with_roster_keeps_the_holder_and_the_handover_grid() {
+        // (case, roster before, now, roster asked for, turn order expected from now)
+        type Case<'a> = (&'a str, &'a [&'a str], i64, &'a [&'a str], &'a [&'a str]);
+
         let before_first = ANCHOR - MICROS_PER_DAY;
         // Shift index 4 of three people: `b` holds, `c` is next.
         let mid = ANCHOR + 4 * MICROS_PER_WEEK + MICROS_PER_DAY;
         let abc: &[&str] = &["a", "b", "c"];
-        // (case, roster before, now, roster asked for, turn order expected from now)
-        type Case<'a> = (&'a str, &'a [&'a str], i64, &'a [&'a str], &'a [&'a str]);
         let cases: &[Case] = &[
             (
                 "add before the first handover",

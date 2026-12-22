@@ -5,8 +5,16 @@
 GET /.well-known/oauth-authorization-server | OAuth discovery document for MCP agents, not an API
 GET /.well-known/oauth-protected-resource | OAuth discovery document for MCP agents, not an API
 GET /.well-known/oauth-protected-resource/{*resource_path} | OAuth discovery document for MCP agents, not an API
+GET /api/_meta/support_sessions | backend of the staff root-session pages, not a public API
+POST /api/_meta/support_sessions | backend of the staff root-session pages, not a public API
+DELETE /api/_meta/support_sessions/{id} | backend of the staff root-session pages, not a public API
+POST /api/_meta/support_sessions/{id}/approve | backend of the staff root-session pages, not a public API
+POST /api/_meta/support_sessions/{id}/start | backend of the staff root-session pages, not a public API
 GET /api/invites | backend of the cloud org invitation and member pages, not a public API
 DELETE /api/invites/{token} | backend of the cloud org invitation and member pages, not a public API
+ANY /api/v1/mobile | 404 fallback for unknown mobile app paths
+ANY /api/v1/mobile/ | 404 fallback for unknown mobile app paths
+ANY /api/v1/mobile/{*rest} | 404 fallback for unknown mobile app paths
 GET /api/public/ai_chats/{token} | backend of the anonymous shared-chat browser page
 GET /api/public_dashboards/{slug} | backend of the anonymous browser dashboard page
 GET /api/public_dashboards/{slug}/data | backend of the anonymous browser dashboard page
@@ -27,15 +35,17 @@ POST /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/steer | i
 GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/steering | incident RCA run control and live view of the incident page, not a public API
 GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/summary | incident RCA run control and live view of the incident page, not a public API
 GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/thread | incident RCA run control and live view of the incident page, not a public API
+GET /api/v2/{org_id}/autoobserve/folders/writable | folder permission probe of the AutoObserve bulk review drawer, not a public API
+GET /api/v2/{org_id}/autoobserve/settings/paging | paging switch of the AutoObserve live policy panel, not a public API
+PUT /api/v2/{org_id}/autoobserve/settings/paging | paging switch of the AutoObserve live policy panel, not a public API
 POST /api/v2/{org_id}/autoresolve/runs/{run_id}/consume | internal write-back of o2-ai, needs the run token and the internal secret; rate-limit skip list
 POST /api/v2/{org_id}/autoresolve/runs/{run_id}/outcome | internal write-back of o2-ai, needs the run token and the internal secret; rate-limit skip list
 POST /api/v2/{org_id}/autoresolve/runs/{run_id}/plan | internal write-back of o2-ai, needs the run token and the internal secret; rate-limit skip list
 POST /api/v2/{org_id}/autoresolve/runs/{run_id}/steps/{step_id}/result | internal write-back of o2-ai, needs the run token and the internal secret; rate-limit skip list
+POST /api/v2/{org_id}/downtimes/{downtime_id}/test | test notification button of the downtime detail page, not a public API
 GET /api/v2/{org_id}/oncall/ack | browser-only HTML page behind an emailed link
 POST /api/v2/{org_id}/oncall/ack | browser-only form post of the HTML ack page
 POST /api/v2/{org_id}/oncall/ack/voice/{token} | third-party voice provider callback
-POST /api/v2/{org_id}/workflows/hooks/{trigger_id} | third-party callback authenticated by a workflow endpoint credential
-GET /api/v2/{org_id}/workflows/hooks/{trigger_id}/runs/{run_id} | run status for that third-party callback, same credential
 GET /api/{org_id}/ | wire-compatibility handshake used by log shipper agents
 HEAD /api/{org_id}/ | wire-compatibility handshake used by log shipper agents
 GET /api/{org_id}/_data_stream/{name} | wire-compatibility handshake used by log shipper agents
@@ -73,6 +83,7 @@ POST /api/{org_id}/advisor/run | backend of the Telemetry Advisor UI, not a publ
 GET /api/{org_id}/advisor/streams | backend of the Telemetry Advisor UI, not a public API
 POST /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/analyse | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/fields | backend of the Telemetry Advisor UI, not a public API
+GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/patterns | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/usage | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/streams/{stream_type}/{stream_name}/value-fields | backend of the Telemetry Advisor UI, not a public API
 GET /api/{org_id}/advisor/summary | backend of the Telemetry Advisor UI, not a public API
@@ -120,12 +131,19 @@ PATCH /api/{org_id}/ai/shares/{share_id} | backend of the AI assistant pages and
 DELETE /api/{org_id}/ai/shares/{share_id} | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/_discover | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/_resync | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/toolsets/oauth/redirect_uri | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/toolsets/shared_apps/available | backend of the AI assistant pages and chat panel, not a public API
+PUT /api/{org_id}/ai/toolsets/shared_apps/{preset_id} | backend of the AI assistant pages and chat panel, not a public API
+DELETE /api/{org_id}/ai/toolsets/shared_apps/{preset_id} | backend of the AI assistant pages and chat panel, not a public API
 PUT /api/{org_id}/ai/toolsets/{id}/memory | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/{id}/memory/revert | backend of the AI assistant pages and chat panel, not a public API
 GET /api/{org_id}/ai/toolsets/{id}/memory/revisions | backend of the AI assistant pages and chat panel, not a public API
 GET /api/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id} | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/accept | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/discard | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/toolsets/{id}/oauth/disconnect | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/toolsets/{id}/oauth/exchange | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/toolsets/{id}/oauth/start | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/{id}/test | backend of the AI assistant pages and chat panel, not a public API
 GET /api/{org_id}/ai_factory/attribution | hidden single-customer feature (AI Factory), not a public API
 GET /api/{org_id}/ai_factory/dashboards/{name} | hidden single-customer feature (AI Factory), not a public API
@@ -141,7 +159,10 @@ GET /api/{org_id}/ai_factory/tenants | hidden single-customer feature (AI Factor
 GET /api/{org_id}/ai_factory/tenants/{tenant_id} | hidden single-customer feature (AI Factory), not a public API
 GET /api/{org_id}/ai_factory/workloads | hidden single-customer feature (AI Factory), not a public API
 GET /api/{org_id}/ai_factory/workloads/{workload_id} | hidden single-customer feature (AI Factory), not a public API
+POST /api/{org_id}/alerts/templates/preview | live preview of the template and destination editors, not a public API
 GET /api/{org_id}/all_users | backend of the cloud org invitation and member pages, not a public API
+GET /api/{org_id}/anomaly_detection/{config_id}/explore | chart and history reads of the anomaly detection pages, not a public API
+GET /api/{org_id}/anomaly_detection/{config_id}/history | chart and history reads of the anomaly detection pages, not a public API
 GET /api/{org_id}/aws-marketplace/activation-status | browser step of the AWS Marketplace sign-up flow, not a public API
 POST /api/{org_id}/aws-marketplace/link-subscription | browser step of the AWS Marketplace sign-up flow, not a public API
 POST /api/{org_id}/azure-marketplace/link-subscription | browser step of the Azure Marketplace sign-up flow, not a public API
@@ -167,21 +188,39 @@ DELETE /api/{org_id}/cipher_keys/bulk | hidden single-customer feature behind O2
 DELETE /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
 GET /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
 PUT /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
+GET /api/{org_id}/db_monitoring/badges | tab counts of the database monitoring pages, not a public API
+GET /api/{org_id}/db_monitoring/query/plans | per-query read superseded by query/insights, no UI caller, not a public API
+GET /api/{org_id}/db_monitoring/query/server_metrics | per-query read superseded by query/insights, no UI caller, not a public API
 GET /api/{org_id}/domain_management | backend of the sign-in domain settings page, not a public API
 PUT /api/{org_id}/domain_management | backend of the sign-in domain settings page, not a public API
 PUT /api/{org_id}/enable_org_storage | _meta operator action of the org admin console, not a public API
+GET /api/{org_id}/enrichment_tables/status | status column of the enrichment table and threat intel pages, not a public API
 PUT /api/{org_id}/extend_trial_period | _meta operator action of the org admin console, not a public API
 POST /api/{org_id}/external_contract | _meta operator action of the org admin console, not a public API
 PUT /api/{org_id}/external_contract | _meta operator action of the org admin console, not a public API
 DELETE /api/{org_id}/external_contract/{target_org_id} | _meta operator action of the org admin console, not a public API
+GET /api/{org_id}/ingest/recent_rejections | first-event watch of the ingestion setup pages, not a public API
 GET /api/{org_id}/invites | backend of the cloud org invitation and member pages, not a public API
 POST /api/{org_id}/invites | backend of the cloud org invitation and member pages, not a public API
 DELETE /api/{org_id}/invites/{token} | backend of the cloud org invitation and member pages, not a public API
+GET /api/{org_id}/mcp_oauth/blocked_domains | MCP OAuth blocked domains admin, no UI page yet, not a public API
+PUT /api/{org_id}/mcp_oauth/blocked_domains | MCP OAuth blocked domains admin, no UI page yet, not a public API
+DELETE /api/{org_id}/mcp_oauth/grants | MCP OAuth grant and policy admin of the IAM and connected apps pages, not a public API
+GET /api/{org_id}/mcp_oauth/grants | MCP OAuth grant and policy admin of the IAM and connected apps pages, not a public API
+GET /api/{org_id}/mcp_oauth/grants/me | MCP OAuth grant and policy admin of the IAM and connected apps pages, not a public API
+DELETE /api/{org_id}/mcp_oauth/grants/me/{grant_id} | MCP OAuth grant and policy admin of the IAM and connected apps pages, not a public API
+PATCH /api/{org_id}/mcp_oauth/grants/me/{grant_id} | MCP OAuth grant and policy admin of the IAM and connected apps pages, not a public API
+DELETE /api/{org_id}/mcp_oauth/grants/{user_id}/{grant_id} | MCP OAuth grant and policy admin of the IAM and connected apps pages, not a public API
+PATCH /api/{org_id}/mcp_oauth/grants/{user_id}/{grant_id} | MCP OAuth grant and policy admin of the IAM and connected apps pages, not a public API
+GET /api/{org_id}/mcp_oauth/policy | MCP OAuth grant and policy admin of the IAM and connected apps pages, not a public API
+PUT /api/{org_id}/mcp_oauth/policy | MCP OAuth grant and policy admin of the IAM and connected apps pages, not a public API
+DELETE /api/{org_id}/mcp_oauth/users/{user_id}/grants | MCP OAuth grant and policy admin of the IAM and connected apps pages, not a public API
 PUT /api/{org_id}/member_subscription/{invite_token} | backend of the cloud org invitation and member pages, not a public API
 POST /api/{org_id}/org_cleanup_tasks/{target_org_id}/retry | _meta operator action of the org admin console, not a public API
 POST /api/{org_id}/organizations/{target_org_id}/block | _meta operator action of the org admin console, not a public API
 POST /api/{org_id}/organizations/{target_org_id}/unblock | _meta operator action of the org admin console, not a public API
 POST /api/{org_id}/otel/v1/traces | second mount of the published POST /api/{org_id}/v1/traces
+GET /api/{org_id}/overview | backend of the home overview tab, not a public API
 DELETE /api/{org_id}/query_history | backend of the query history of the Logs page, not a public API
 GET /api/{org_id}/query_history | backend of the query history of the Logs page, not a public API
 POST /api/{org_id}/query_history | backend of the query history of the Logs page, not a public API
@@ -191,6 +230,7 @@ GET /api/{org_id}/ratelimit/api_modules | backend of the quota page; rate-limit 
 GET /api/{org_id}/ratelimit/module_list | backend of the quota page; rate-limit skip list
 GET /api/{org_id}/ratelimit/role_list | backend of the quota page; rate-limit skip list
 PUT /api/{org_id}/ratelimit/update | backend of the quota page; rate-limit skip list
+PUT /api/{org_id}/rum/analytics/settings | exclusion settings of the RUM product analytics pages, not a public API
 DELETE /api/{org_id}/sample_data | records the loaded sample data window for the first-run and sample data UI, not a public API
 GET /api/{org_id}/sample_data | records the loaded sample data window for the first-run and sample data UI, not a public API
 PUT /api/{org_id}/sample_data | records the loaded sample data window for the first-run and sample data UI, not a public API
@@ -198,6 +238,7 @@ GET /api/{org_id}/security/access | backend of the Security (SIEM) pages, not a 
 GET /api/{org_id}/security/allowlists | backend of the Security (SIEM) pages, not a public API
 DELETE /api/{org_id}/security/allowlists/{list_id} | backend of the Security (SIEM) pages, not a public API
 PUT /api/{org_id}/security/allowlists/{list_id} | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/assignees | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/audit | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/cases | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/cases/bulk | backend of the Security (SIEM) pages, not a public API
@@ -237,6 +278,19 @@ GET /api/{org_id}/security/suppressions | backend of the Security (SIEM) pages, 
 POST /api/{org_id}/security/suppressions | backend of the Security (SIEM) pages, not a public API
 DELETE /api/{org_id}/security/suppressions/{suppression_id} | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/ueba | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/service_identity/aliases | backend of the service identity settings pages, not a public API
+POST /api/{org_id}/service_identity/aliases | backend of the service identity settings pages, not a public API
+POST /api/{org_id}/service_identity/aliases/_undo | backend of the service identity settings pages, not a public API
+DELETE /api/{org_id}/service_identity/aliases/{alias_key} | backend of the service identity settings pages, not a public API
+PUT /api/{org_id}/service_identity/aliases/{alias_key} | backend of the service identity settings pages, not a public API
+GET /api/{org_id}/service_identity/envs | backend of the service identity settings pages, not a public API
+GET /api/{org_id}/service_identity/overrides | backend of the service identity settings pages, not a public API
+PUT /api/{org_id}/service_identity/overrides | backend of the service identity settings pages, not a public API
+DELETE /api/{org_id}/service_identity/overrides/{rule_key} | backend of the service identity settings pages, not a public API
+GET /api/{org_id}/service_identity/unresolved | backend of the service identity settings pages, not a public API
+POST /api/{org_id}/service_streams/_correlate | page actions of the service streams UI, not a public API
+DELETE /api/{org_id}/service_streams/_reset | page actions of the service streams UI, not a public API
+DELETE /api/{org_id}/service_versions/{version_key} | service version removal, no UI caller, not a public API
 POST /api/{org_id}/settings/domain/request/{id}/approve | backend of the org domain verification settings page, not a public API
 POST /api/{org_id}/settings/domain/request/{id}/reject | backend of the org domain verification settings page, not a public API
 GET /api/{org_id}/settings/domains | backend of the org domain verification settings page, not a public API
@@ -245,6 +299,7 @@ GET /api/{org_id}/settings/domains/requests | backend of the org domain verifica
 POST /api/{org_id}/settings/domains/requests | backend of the org domain verification settings page, not a public API
 POST /api/{org_id}/settings/domains/verify/{domain} | backend of the org domain verification settings page, not a public API
 DELETE /api/{org_id}/settings/domains/{domain} | backend of the org domain verification settings page, not a public API
+POST /api/{org_id}/settings/gen_ai/harness_strip | backend of the GenAI agent settings and trace views, not a public API
 DELETE /api/{org_id}/settings/logo | backend of the org logo settings page, not a public API
 POST /api/{org_id}/settings/logo | backend of the org logo settings page, not a public API
 DELETE /api/{org_id}/settings/logo/text | backend of the org logo settings page, not a public API
@@ -255,6 +310,10 @@ GET /api/{org_id}/settings/sign_in_methods/refused | backend of the sign-in meth
 POST /api/{org_id}/settings/sign_in_methods/refused/{key}/allow | backend of the sign-in methods admin page, not a public API
 POST /api/{org_id}/settings/sign_in_methods/restore | backend of the sign-in methods admin page, not a public API
 POST /api/{org_id}/settings/sign_in_methods/retire | backend of the sign-in methods admin page, not a public API
+POST /api/{org_id}/settings/v2 | writes of the home dashboard pin and dashboard favourites, not a public API
+POST /api/{org_id}/settings/v2/user/{user_id} | writes of the home dashboard pin and dashboard favourites, not a public API
+DELETE /api/{org_id}/settings/v2/user/{user_id}/{key} | writes of the home dashboard pin and dashboard favourites, not a public API
+DELETE /api/{org_id}/settings/v2/{key} | writes of the home dashboard pin and dashboard favourites, not a public API
 POST /api/{org_id}/slack/connection/confirm | backend of the Slack app setup and account-linking UI, not a public API; rate-limit skip list
 POST /api/{org_id}/slack/connectivity | backend of the Slack app setup and account-linking UI, not a public API
 GET /api/{org_id}/slack/insights-settings | backend of the Slack insights settings page, not a public API
@@ -299,6 +358,7 @@ POST /api/{org_id}/sso_bindings/remap | instance-admin tool for SSO identity bin
 POST /api/{org_id}/sso_bindings/republish | instance-admin tool for SSO identity bindings, not a public API
 POST /api/{org_id}/sso_bindings/seed | instance-admin tool for SSO identity bindings, not a public API
 PUT /api/{org_id}/sso_bindings/{id} | instance-admin tool for SSO identity bindings, not a public API
+GET /api/{org_id}/starter_packs/catalog | starter pack catalog read by the header and home pages, not a public API
 POST /api/{org_id}/synthetics/agent-tokens | backend of the synthetics private locations and agent tokens pages, not a public API
 POST /api/{org_id}/synthetics/agent-tokens/rotate | backend of the synthetics private locations and agent tokens pages, not a public API
 PATCH /api/{org_id}/synthetics/agent-tokens/{name} | backend of the synthetics private locations and agent tokens pages, not a public API
@@ -312,18 +372,13 @@ PUT /api/{org_id}/synthetics/locations/{id} | backend of the synthetics private 
 GET /api/{org_id}/synthetics/{id}/artifact | run artifact download of the synthetics run detail page, not a public API
 POST /api/{org_id}/synthetics/{id}/artifacts/presign | run artifact download of the synthetics run detail page, not a public API
 POST /api/{org_id}/traces | second mount of the published POST /api/{org_id}/v1/traces
+GET /api/{org_id}/traces/agent_signals | backend of the AI agent behaviour panel and version compare, not a public API
+POST /api/{org_id}/traces/agent_signals/compare | backend of the AI agent behaviour panel and version compare, not a public API
+GET /api/{org_id}/traces/service_graph/edge/history | service graph edge trend read, no UI caller, not a public API
 GET /api/{org_id}/v1/opamp | OpAMP agent protocol
 POST /api/{org_id}/v1/opamp | OpAMP agent protocol
 POST /api/{org_id}/v1development/profiles | second mount of POST /api/{org_id}/v1/profiles
-DELETE /api/{org_id}/workflows/{id}/http_trigger | backend of the HTTP trigger settings of the workflow editor
-GET /api/{org_id}/workflows/{id}/http_trigger | backend of the HTTP trigger settings of the workflow editor
-PUT /api/{org_id}/workflows/{id}/http_trigger | backend of the HTTP trigger settings of the workflow editor
-POST /api/{org_id}/workflows/{id}/http_trigger/credentials | backend of the HTTP trigger settings of the workflow editor
-DELETE /api/{org_id}/workflows/{id}/http_trigger/credentials/{cred_id} | backend of the HTTP trigger settings of the workflow editor
-GET /api/{org_id}/workflows/{id}/http_trigger/credentials/{cred_id}/secret | backend of the HTTP trigger settings of the workflow editor
-POST /api/{org_id}/workflows/{id}/http_trigger/test | backend of the HTTP trigger settings of the workflow editor
 GET /auth/login | browser-only login redirect
-GET /auth/presigned-url | presigned login link of the sign-in flow, not an API
 GET /config/ | unauthenticated bootstrap of the browser login page
 GET /config/dex_login | browser-only SSO redirect
 GET /config/dex_refresh | browser-only SSO token refresh

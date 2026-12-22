@@ -13,22 +13,13 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mount, flushPromises, type VueWrapper } from "@vue/test-utils";
+import { describe, it, expect, vi } from "vitest";
+import { mount } from "@vue/test-utils";
 import { defineComponent } from "vue";
 import { createStore } from "vuex";
 import config from "@/aws-exports";
 import i18n from "@/locales";
 import AlertDestinationsField from "./AlertDestinationsField.vue";
-
-const listWorkflowsMock = vi.hoisted(() =>
-  vi.fn(async () => ({
-    data: [
-      { id: "wf-1", name: "Escalate", is_draft: false },
-      { id: "wf-2", name: "Unfinished", is_draft: true },
-    ],
-  })),
-);
 
 vi.mock("@/aws-exports", () => ({
   default: { isEnterprise: "true", isCloud: "false" },
@@ -38,33 +29,14 @@ vi.mock("vue-router", () => ({
   useRouter: () => ({ resolve: () => ({ href: "" }) }),
 }));
 
-vi.mock("@/services/workflows", async (importOriginal) => {
-  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
-  return overlayServiceMock(await importOriginal(), {
-    default: {
-      listWorkflows: (...args: any[]) => listWorkflowsMock(...args),
-    },
-  });
-});
-
 const TargetsStub = defineComponent({
   name: "AlertTargetsSelect",
-  props: [
-    "workflowOptions",
-    "workflowsEnabled",
-    "workflowsLocked",
-    "workflowsLicenseLocked",
-    "placeholder",
-    "lockedWorkflowNames",
-  ],
-  emits: ["refresh"],
+  props: ["placeholder", "autoResolveOptions", "autoResolves"],
+  emits: ["refresh", "update:autoResolves"],
   template: "<div />",
 });
 
-function mountField(
-  props: Record<string, unknown> = {},
-  zoConfig: Record<string, unknown> = { workflows_enabled: true },
-) {
+function mountField(props: Record<string, unknown> = {}, zoConfig: Record<string, unknown> = {}) {
   const store = createStore({
     state: {
       selectedOrganization: { identifier: "test-org" },
@@ -72,7 +44,7 @@ function mountField(
     },
   });
   return mount(AlertDestinationsField, {
-    props: { destinations: [], workflows: [], destinationOptions: [], ...props },
+    props: { destinations: [], destinationOptions: [], ...props },
     global: {
       plugins: [i18n, store],
       stubs: { AlertTargetsSelect: TargetsStub, OIcon: true, OTooltip: true },
@@ -80,69 +52,10 @@ function mountField(
   });
 }
 
-describe("AlertDestinationsField workflows", () => {
-  let wrapper: VueWrapper;
-
-  beforeEach(() => {
-    listWorkflowsMock.mockClear();
-  });
-
-  afterEach(() => {
-    wrapper?.unmount();
-  });
-
-  it("offers only published workflows", async () => {
-    wrapper = mountField();
-    await flushPromises();
-
-    const options = wrapper.findComponent(TargetsStub).props("workflowOptions") as any[];
-    expect(options.map((o) => o.value)).toEqual(["wf-1"]);
-  });
-
-  it("shows no locked Create workflow affordance on an OSS build", async () => {
-    (config as any).isEnterprise = "false";
-    try {
-      wrapper = mountField({ supportsWorkflows: true });
-      await flushPromises();
-
-      const targets = wrapper.findComponent(TargetsStub);
-      expect(targets.props("workflowsLocked")).toBe(false);
-      expect(targets.props("workflowsLicenseLocked")).toBe(false);
-    } finally {
-      (config as any).isEnterprise = "true";
-    }
-  });
-
-  it("keeps the locked affordance on an Enterprise build whose license denies workflows", async () => {
-    wrapper = mountField({ supportsWorkflows: true }, { features: { workflows: "locked" } });
-    await flushPromises();
-
-    expect(wrapper.findComponent(TargetsStub).props("workflowsLicenseLocked")).toBe(true);
-  });
-
-  it("serves a reopened form from the cache", async () => {
-    wrapper = mountField();
-    await flushPromises();
-    wrapper.unmount();
-
-    wrapper = mountField();
-    await flushPromises();
-
-    expect(listWorkflowsMock).toHaveBeenCalledTimes(1);
-  });
-
-  // A workflow made in the new tab never expires this tab's cache, so only a forced read shows it.
-  it("re-reads workflows from the server on refresh and asks the parent for destinations", async () => {
-    wrapper = mountField();
-    await flushPromises();
-    expect(listWorkflowsMock).toHaveBeenCalledTimes(1);
-
-    wrapper.findComponent(TargetsStub).vm.$emit("refresh");
-    await flushPromises();
-
-    expect(listWorkflowsMock).toHaveBeenCalledTimes(2);
-    expect(wrapper.emitted("refresh")).toHaveLength(1);
-  });
+it("asks the parent for destinations on refresh", () => {
+  const wrapper = mountField();
+  wrapper.findComponent(TargetsStub).vm.$emit("refresh");
+  expect(wrapper.emitted("refresh")).toHaveLength(1);
 });
 
 describe("AlertDestinationsField status line", () => {
@@ -153,6 +66,19 @@ describe("AlertDestinationsField status line", () => {
 
   it("is not marked required", () => {
     expect(mountField().text()).not.toContain("*");
+  });
+
+  it("renders as a setting row when asked, keeping its label and status line", () => {
+    const wrapper = mountField({ settingRow: true, notifiesNobody: true, showStatus: true });
+    const row = wrapper.findComponent({ name: "OSettingRow" });
+    expect(row.exists()).toBe(true);
+    expect(row.props("label")).toBe(t("alerts.destination"));
+    expect(row.props("fill")).toBe(true);
+    expect(wrapper.find(NOTE).exists()).toBe(true);
+  });
+
+  it("keeps its own side label when not a setting row", () => {
+    expect(mountField().findComponent({ name: "OSettingRow" }).exists()).toBe(false);
   });
 
   it("says no destination is notified when the alert has nowhere to send", () => {
@@ -187,15 +113,10 @@ describe("AlertDestinationsField status line", () => {
     expect(wrapper.find(NOTE).exists()).toBe(false);
   });
 
-  it("counts several destinations and names a single workflow", async () => {
-    const wrapper = mountField({
-      destinations: ["a", "b"],
-      workflows: ["wf-1"],
-      showStatus: true,
-    });
-    await flushPromises();
+  it("counts several destinations", () => {
+    const wrapper = mountField({ destinations: ["a", "b"], showStatus: true });
     expect(wrapper.find(STATUS).text()).toBe(
-      t("alerts.alertSettings.sendsToStatus", { targets: "2 destinations and Escalate" }),
+      t("alerts.alertSettings.sendsToStatus", { targets: "2 destinations" }),
     );
   });
 
@@ -211,28 +132,17 @@ describe("AlertDestinationsField status line", () => {
     ).toBe(sendsToTeam);
   });
 
-  describe("locked targets in the status line", () => {
-    const LOCK_WORKFLOWS = '[data-test="alert-settings-destinations-lock-workflows"]';
+  describe("locked on-call team in the status line", () => {
     const LOCK_ONCALL = '[data-test="alert-settings-destinations-lock-oncall"]';
     const features = (locked: string[]) => ({
       features: Object.fromEntries(locked.map((key) => [key, "locked"])),
-      feature_names: { workflows: "Workflows", oncall: "On-Call" },
-    });
-
-    it("never claims an on-call team for a locked workflow-only alert", () => {
-      const status = mountField(
-        { showStatus: true, workflows: ["wf-1"] },
-        features(["workflows"]),
-      ).find(STATUS);
-      expect(status.text()).not.toContain(t("alerts.alertSettings.oncallTeamTarget"));
-      expect(status.find(LOCK_WORKFLOWS).text()).toBe("Locked: needs Workflows");
-      expect(status.find(LOCK_ONCALL).exists()).toBe(false);
+      feature_names: { oncall: "On-Call" },
     });
 
     it("shows the on-call lock for a kept team, and no claim that it pages", () => {
       const status = mountField(
         { showStatus: true, oncallTeam: "tm" },
-        { ...features(["oncall"]), oncall_enabled: false, workflows_enabled: true },
+        { ...features(["oncall"]), oncall_enabled: false },
       ).find(STATUS);
       expect(status.text()).toBe("Locked: needs On-Call");
       expect(status.find(LOCK_ONCALL).exists()).toBe(true);
@@ -251,58 +161,75 @@ describe("AlertDestinationsField status line", () => {
       }
     });
 
-    it("separates two locks and shows no sends-to sentence", () => {
+    it("keeps the sentence for a destination beside a locked team", () => {
       const status = mountField(
-        { showStatus: true, workflows: ["wf-1"], oncallTeam: "tm" },
-        features(["workflows", "oncall"]),
-      ).find(STATUS);
-      expect(status.findAll("span").map((span) => span.text())).toEqual([
-        "Locked: needs Workflows",
-        "·",
-        "Locked: needs On-Call",
-      ]);
-    });
-
-    it("keeps the sentence for a destination beside a locked workflow", () => {
-      const status = mountField(
-        { showStatus: true, destinations: ["slack-critical"], workflows: ["wf-1"] },
-        features(["workflows"]),
+        { showStatus: true, destinations: ["slack-critical"], oncallTeam: "tm" },
+        { ...features(["oncall"]), oncall_enabled: false },
       ).find(STATUS);
       expect(status.text().replace(/\s+/g, " ")).toBe(
-        `${t("alerts.alertSettings.sendsToStatus", { targets: "slack-critical" })} Locked: needs Workflows`,
+        `${t("alerts.alertSettings.sendsToStatus", { targets: "slack-critical" })} Locked: needs On-Call`,
       );
     });
 
     it("shows no lock for a locked feature the alert does not use", () => {
       const status = mountField(
         { showStatus: true, destinations: ["slack-critical"] },
-        features(["workflows", "oncall"]),
+        features(["oncall"]),
       ).find(STATUS);
-      expect(status.find(LOCK_WORKFLOWS).exists()).toBe(false);
       expect(status.find(LOCK_ONCALL).exists()).toBe(false);
     });
 
-    it("gives an operator-off target the no-destination note and no lock", () => {
-      const note = t("alerts.alertSettings.noDestinationNote");
-      const offWorkflow = mountField(
-        { showStatus: true, workflows: ["wf-1"] },
-        { workflows_enabled: false, oncall_enabled: false },
-      ).find(STATUS);
-      expect(offWorkflow.text()).toBe(note);
-      expect(offWorkflow.find(LOCK_WORKFLOWS).exists()).toBe(false);
+    it("gives an operator-off team the no-destination note and no lock", () => {
+      const status = mountField({ showStatus: true, oncallTeam: "tm" }, { oncall_enabled: false });
+      expect(status.find(STATUS).text()).toBe(t("alerts.alertSettings.noDestinationNote"));
+    });
+  });
 
-      const offTeam = mountField(
-        { showStatus: true, oncallTeam: "tm" },
-        { workflows_enabled: true, oncall_enabled: false },
-      ).find(STATUS);
-      expect(offTeam.text()).toBe(note);
+  describe("AutoResolves in the status line", () => {
+    const AUTORESOLVES = [
+      { label: "Restart payments pods", value: "s1" },
+      { label: "Scale checkout workers", value: "s-scale" },
+    ];
+
+    it("names a single picked AutoResolve beside a destination", () => {
+      const wrapper = mountField({
+        showStatus: true,
+        destinations: ["ops-slack"],
+        autoResolveOptions: AUTORESOLVES,
+        autoResolves: ["s-scale"],
+      });
+      expect(wrapper.find(STATUS).text()).toBe(
+        t("alerts.alertSettings.sendsToStatus", {
+          targets: "ops-slack and Scale checkout workers",
+        }),
+      );
     });
 
-    it("hands the names to the picker", () => {
-      const names = { "wf-1": "Restart pods" };
-      const wrapper = mountField({ lockedTargetNames: names }, features(["workflows"]));
-      expect(wrapper.findComponent(TargetsStub).props("lockedWorkflowNames")).toEqual(names);
+    it("counts several picked AutoResolves", () => {
+      const wrapper = mountField({
+        showStatus: true,
+        autoResolveOptions: AUTORESOLVES,
+        autoResolves: ["s1", "s-scale"],
+      });
+      expect(wrapper.find(STATUS).text()).toBe(
+        t("alerts.alertSettings.sendsToStatus", { targets: "2 AutoResolves" }),
+      );
     });
+
+    it("leaves out picks while the group is not offered", () => {
+      const wrapper = mountField({ showStatus: true, autoResolves: ["s1"] });
+      expect(wrapper.find(STATUS).text()).toBe(t("alerts.alertSettings.noDestinationNote"));
+    });
+  });
+
+  it("hands the AutoResolve group to the picker and its changes to the parent", () => {
+    const options = [{ label: "Restart payments pods", value: "s1" }];
+    const wrapper = mountField({ autoResolveOptions: options, autoResolves: ["s1"] });
+    const picker = wrapper.findComponent(TargetsStub);
+    expect(picker.props("autoResolveOptions")).toEqual(options);
+    expect(picker.props("autoResolves")).toEqual(["s1"]);
+    picker.vm.$emit("update:autoResolves", []);
+    expect(wrapper.emitted("update:autoResolves")).toEqual([[[]]]);
   });
 
   it("stays quiet unless asked, as on the recovery field", () => {

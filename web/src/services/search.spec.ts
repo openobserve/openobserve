@@ -189,6 +189,27 @@ describe("Search Service", () => {
       });
     });
 
+    it("sends a search cancelled by its own traceparent over fetch, so same-origin RUM keeps the id", async () => {
+      const query = { query: { sql: "SELECT * FROM logs" } };
+      await search.search({
+        org_identifier: "o",
+        query,
+        page_type: "traces",
+        traceparent: "tp",
+        cancel_by_traceparent: true,
+      });
+      expect(mockHttp.post.mock.calls[0][2]).toMatchObject({
+        adapter: "fetch",
+        headers: { "User-Agent": false },
+      });
+    });
+
+    it("keeps other callers that pass a traceparent, like Logs, on the default transport", async () => {
+      const query = { query: { sql: "SELECT * FROM logs" } };
+      await search.search({ org_identifier: "o", query, page_type: "logs", traceparent: "tp" });
+      expect(mockHttp.post.mock.calls[0][2]).not.toHaveProperty("adapter");
+    });
+
     it("should respect window.use_cache setting", async () => {
       global.window = { ...originalWindow, use_cache: false } as any;
 

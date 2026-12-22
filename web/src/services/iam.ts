@@ -52,9 +52,10 @@ export const updateGroup = (group: {
 
 // ----------- Roles -------------
 
-export const getRoles = (org_identifier: string) => {
-  const url = `/api/${org_identifier}/roles`;
-  return http().get(url);
+export const getRoles = (org_identifier: string, options?: { targetOrg?: string }) => {
+  const query = options?.targetOrg ? `?target_org=${encodeURIComponent(options.targetOrg)}` : "";
+  const url = `/api/${org_identifier}/roles${query}`;
+  return http().get<string[]>(url);
 };
 
 export const getRole = (role_id: string, org_identifier: string) => {

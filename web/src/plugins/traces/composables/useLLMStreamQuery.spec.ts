@@ -14,6 +14,8 @@
 const mockCancelStreamQuery = vi.fn();
 const mockFetchQueryDataWithHttpStream = vi.fn();
 const mockSearch = vi.hoisted(() => vi.fn());
+const mockDeleteRunningQueries = vi.hoisted(() => vi.fn());
+const mockConfig = vi.hoisted(() => ({ isEnterprise: "false" }));
 const mockStoreState = {
   selectedOrganization: { identifier: "test-org" },
   zoConfig: { sql_base64_enabled: false },
@@ -33,23 +35,32 @@ vi.mock("vuex", () => ({
 vi.mock("@/services/search", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
   return overlayServiceMock(await importOriginal(), {
-    default: { search: mockSearch },
+    default: { search: mockSearch, delete_running_queries: mockDeleteRunningQueries },
   });
 });
 
+vi.mock("@/aws-exports", () => ({ default: mockConfig }));
+
 vi.mock("@/utils/zincutils", () => ({
-  generateTraceContext: vi.fn(() => ({ traceId: "trace-fixed-id" })),
+  generateTraceContext: vi.fn(() => ({
+    traceId: "trace-fixed-id",
+    traceparent: "00-trace-fixed-id-span-01",
+  })),
   b64EncodeUnicode: vi.fn((s: string) => `b64(${s})`),
 }));
 
 // ---------------------------------------------------------------------------
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { IncompleteSearchError } from "@/utils/searchComplete";
 import { useLLMStreamQuery } from "./useLLMStreamQuery";
+import { budgetSpend, type BudgetDef } from "@/utils/alerts/aiBudgets";
 
 beforeEach(() => {
   vi.clearAllMocks();
   mockSearch.mockResolvedValue({ data: { hits: [] } });
+  mockDeleteRunningQueries.mockResolvedValue({ data: [] });
+  mockConfig.isEnterprise = "false";
   // Reset config to default for every test
   mockStoreState.zoConfig.sql_base64_enabled = false;
 });
@@ -84,6 +95,9 @@ describe("useLLMStreamQuery — executeQueryOnce", () => {
         },
       },
       page_type: "logs",
+      traceparent: "00-trace-fixed-id-span-01",
+      cancel_by_traceparent: true,
+      signal: expect.any(AbortSignal),
     });
   });
 
@@ -325,6 +339,40 @@ describe("useLLMStreamQuery — executeQuery: error handling", () => {
   });
 });
 
+// A caller merging several searches must not take a partial one as every row.
+describe("useLLMStreamQuery — executeQuery: incomplete answers", () => {
+  const partialMeta = {
+    type: "search_response_metadata",
+    content: { results: { is_partial: true, hits: [] } },
+  };
+  const hits = { type: "search_response_hits", content: { results: { hits: [{ a: 1 }] } } };
+  it.each([
+    ["a partial result", [partialMeta, hits], { partial: false }],
+    [
+      "a result with a function error",
+      [
+        {
+          type: "search_response_metadata",
+          content: { results: { function_error: ["vrl"], hits: [] } },
+        },
+        hits,
+      ],
+      { partial: false },
+    ],
+    ["a body cut before its end marker", [hits], { partial: true }],
+  ])("rejects %s only when asked to", async (_name, events, end) => {
+    const { executeQuery } = useLLMStreamQuery();
+    const strict = executeQuery("SELECT *", 1, 2, "traces", { rejectIncomplete: true });
+    const lenient = executeQuery("SELECT *", 1, 2);
+    for (const [, callbacks] of mockFetchQueryDataWithHttpStream.mock.calls) {
+      for (const e of events) callbacks.data(null, e);
+      callbacks.complete(null, end);
+    }
+    await expect(strict).rejects.toBeInstanceOf(IncompleteSearchError);
+    await expect(lenient).resolves.toEqual([{ a: 1 }]);
+  });
+});
+
 describe("useLLMStreamQuery — cancelAll", () => {
   // cancelAll fires `cancelStreamQueryBasedOnRequestId` for every
   // currently-active trace ID; an idle composable cancels nothing.
@@ -371,6 +419,69 @@ describe("useLLMStreamQuery — cancelAll", () => {
     cancelAll();
     expect(mockCancelStreamQuery).not.toHaveBeenCalled();
   });
+
+  it("aborts an in-flight full-range search, and a caller's own abort reaches it too", async () => {
+    mockSearch.mockImplementation(() => new Promise(() => {}));
+    const { executeQueryOnce, cancelAll } = useLLMStreamQuery();
+    void executeQueryOnce("SELECT 1", 1, 2);
+    const first: AbortSignal = mockSearch.mock.calls[0][0].signal;
+    expect(first.aborted).toBe(false);
+    cancelAll();
+    expect(first.aborted).toBe(true);
+
+    const caller = new AbortController();
+    void executeQueryOnce("SELECT 2", 1, 2, "traces", caller.signal);
+    const second: AbortSignal = mockSearch.mock.calls[1][0].signal;
+    caller.abort();
+    expect(second.aborted).toBe(true);
+  });
+
+  it("stops the queries on the server by trace id in enterprise builds", () => {
+    mockConfig.isEnterprise = "true";
+    mockSearch.mockImplementation(() => new Promise(() => {}));
+    const { executeQuery, executeQueryOnce, cancelAll } = useLLMStreamQuery({
+      cancelOnServer: true,
+    });
+    executeQuery("SELECT 1", 1, 2);
+    void executeQueryOnce("SELECT 2", 1, 2);
+
+    cancelAll();
+    expect(mockDeleteRunningQueries).toHaveBeenCalledWith("test-org", [
+      "trace-fixed-id",
+      "trace-fixed-id",
+    ]);
+  });
+
+  it("keeps the cancel client-side outside enterprise builds or without cancelOnServer", () => {
+    const oss = useLLMStreamQuery({ cancelOnServer: true });
+    oss.executeQuery("SELECT 1", 1, 2);
+    oss.cancelAll();
+
+    mockConfig.isEnterprise = "true";
+    const local = useLLMStreamQuery();
+    local.executeQuery("SELECT 1", 1, 2);
+    local.cancelAll();
+
+    expect(mockCancelStreamQuery).toHaveBeenCalledTimes(2);
+    expect(mockDeleteRunningQueries).not.toHaveBeenCalled();
+  });
+
+  it("server-cancels requests run under runCancellable only when they are marked onServer", () => {
+    mockConfig.isEnterprise = "true";
+    const { runCancellable, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
+    const seen: AbortSignal[] = [];
+    void runCancellable(({ signal }) => {
+      seen.push(signal);
+      return new Promise(() => {});
+    });
+    cancelAll();
+    expect(seen[0].aborted).toBe(true);
+    expect(mockDeleteRunningQueries).not.toHaveBeenCalled();
+
+    void runCancellable(() => new Promise(() => {}), { onServer: true });
+    cancelAll();
+    expect(mockDeleteRunningQueries).toHaveBeenCalledWith("test-org", ["trace-fixed-id"]);
+  });
 });
 
 describe("useLLMStreamQuery — executeQuery: streaming aggregates", () => {
@@ -382,42 +493,71 @@ describe("useLLMStreamQuery — executeQuery: streaming aggregates", () => {
     type: "search_response_hits",
     content: { results: { hits: rows } },
   });
-  const run = (replies: unknown[], options?: { replaceStreamingAggs?: boolean }) => {
+  const run = (replies: unknown[]) => {
     const { executeQuery } = useLLMStreamQuery();
-    const promise = executeQuery("SELECT 1", 1, 2, "traces", options);
+    const promise = executeQuery("SELECT 1", 1, 2);
     const [, handlers] = mockFetchQueryDataWithHttpStream.mock.calls.at(-1);
     for (const reply of replies) handlers.data({}, reply);
     handlers.complete({});
     return promise;
   };
 
-  it("keeps only each partition's running answer when asked to", async () => {
+  // o2-enterprise#4140: 7 days streamed in parts listed each user once per part.
+  it("returns one row per group, the last partition's totals", async () => {
     await expect(
-      run(
-        [
-          meta(true),
-          hits([{ v: "a", n: 1 }]),
-          meta(true),
-          hits([{ v: "a", n: 4 }]),
-          meta(true),
-          hits([]),
-        ],
-        {
-          replaceStreamingAggs: true,
-        },
-      ),
-    ).resolves.toEqual([{ v: "a", n: 4 }]);
+      run([
+        meta(true),
+        hits([{ user_id: "user-42", cost: 1 }]),
+        meta(true),
+        hits([
+          { user_id: "user-42", cost: 3 },
+          { user_id: "user-101", cost: 2 },
+        ]),
+        meta(true),
+        hits([]),
+      ]),
+    ).resolves.toEqual([
+      { user_id: "user-42", cost: 3 },
+      { user_id: "user-101", cost: 2 },
+    ]);
   });
 
-  it("replaces with each later chunk of one partition when asked to", async () => {
-    await expect(
-      run([meta(true), hits([{ v: "a" }]), hits([{ v: "b" }])], { replaceStreamingAggs: true }),
-    ).resolves.toEqual([{ v: "b" }]);
+  it("reads a budget's spend from the final total, not the first partition", async () => {
+    const budget: BudgetDef = {
+      name: "gpt",
+      scope: "model",
+      value: "gpt-4o",
+      limitUsd: 10,
+      period: "month",
+      stream: "default",
+    };
+    const rows = await run([
+      meta(true),
+      hits([{ gen_ai_response_model: "gpt-4o", spent: 3.03 }]),
+      meta(true),
+      hits([{ gen_ai_response_model: "gpt-4o", spent: 13.86 }]),
+    ]);
+    expect(budgetSpend(budget, rows)).toMatchObject({ spent: 13.86, over: 1 });
   });
 
-  it("still joins every batch for callers that do not ask", async () => {
+  it("joins the hits chunks of one partition's answer", async () => {
     await expect(
-      run([meta(true), hits([{ v: "a" }]), meta(true), hits([{ v: "a" }])]),
-    ).resolves.toEqual([{ v: "a" }, { v: "a" }]);
+      run([
+        meta(true),
+        hits([{ v: "a", n: 1 }]),
+        meta(true),
+        hits([{ v: "a", n: 2 }]),
+        hits([{ v: "b", n: 1 }]),
+      ]),
+    ).resolves.toEqual([
+      { v: "a", n: 2 },
+      { v: "b", n: 1 },
+    ]);
+  });
+
+  it("joins every partition of a query that is not a streaming aggregate", async () => {
+    await expect(
+      run([meta(), hits([{ v: "a" }]), meta(), hits([{ v: "b" }]), hits([{ v: "c" }])]),
+    ).resolves.toEqual([{ v: "a" }, { v: "b" }, { v: "c" }]);
   });
 });

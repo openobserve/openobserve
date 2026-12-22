@@ -92,6 +92,8 @@ export interface FilterBarEditorOptions {
   /** Values offered before the loaded ones for every field, e.g. dashboard `$variables`. */
   extraValues?: Ref<((field: string) => string[]) | undefined>;
   valueLabel?: Ref<((field: string, value: string) => FilterValueLabel | undefined) | undefined>;
+  /** Replaces a field row's type word, e.g. to say the field had no values lately. */
+  fieldDetail?: Ref<((field: string) => I18nText | undefined) | undefined>;
   /** Host rows listed above the fields while the bar is empty and nothing is typed. */
   extraSuggestions?: Ref<FilterBarExtraSection | undefined>;
   selectExtra?: (key: string, event: MouseEvent | KeyboardEvent) => void;
@@ -111,7 +113,7 @@ const CUSTOM_FIELD_KEY = "\u0000custom-field";
 const GROUP_KEY = "\u0000group";
 const EXTRA_KEY_PREFIX = "extra-";
 const PROMQL_LABEL_NAME = /^[A-Za-z_]\w*$/;
-// Engine pages take dotted payload paths (a workflow's `meta.severity`), so SQL names allow what the shorthand parser does.
+// Engine pages take dotted payload paths (`meta.severity`), so SQL names allow what the shorthand parser does.
 const SQL_FIELD_NAME = /^[A-Za-z_@][\w.@-]*$/;
 const EXACT_VALUE_OPERATORS = new Set<FilterOperatorId>(["eq", "neq", "in", "not_in"]);
 // Pattern and text operators take any text on a number column, so only these compare against a number.
@@ -361,7 +363,7 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
       rows.push({
         key: name,
         label: raw(fieldMap.value.get(name)!.label ?? name),
-        detail: t(`filterBar.types.${type}`),
+        detail: options.fieldDetail?.value?.(name) ?? t(`filterBar.types.${type}`),
         icon: TYPE_ICONS[type],
         selected: editPart.value === "field" && editedNode.value?.field === name,
       });
@@ -609,7 +611,10 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
     pendingConnector.value = "AND";
     reset();
     options.commit(next);
-    open.value = !wasEditing;
+    const chain = config.value.chainNext !== false;
+    open.value = !wasEditing && chain;
+    // Not chaining, a line opened between chips is done once its condition lands; an open group stays open.
+    if (!wasEditing && !chain && caretBeforeId.value) moveCaretTo(openGroupId.value, null);
   }
 
   // A new condition keeps the chip's value when it still takes one.

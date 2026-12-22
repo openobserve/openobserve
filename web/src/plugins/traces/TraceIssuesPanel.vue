@@ -41,15 +41,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         }}</span>
         <template v-for="(id, n) in shown(issue)" :key="id ?? `gap-${n}`">
           <span v-if="id === null" class="text-2xs text-text-secondary">{{ `…` }}</span>
-          <button
+          <OButton
             v-else
-            type="button"
-            class="text-2xs text-text-link hover:underline"
+            variant="link"
+            class="text-2xs"
             :data-test="`trace-issue-evidence-${id}`"
             @click="emit('select-span', id)"
           >
             {{ t("traceIssues.call", { n: issue.evidence.indexOf(id) + 1 }) }}
-          </button>
+          </OButton>
         </template>
       </div>
       <span class="text-2xs text-text-secondary">{{ t("traceIssues.ruleSource") }}</span>
@@ -60,6 +60,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { useI18nTyped } from "@/types/i18n";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
+import OButton from "@/lib/core/Button/OButton.vue";
 import type { TraceIssue } from "./traceIssues";
 
 defineProps<{ issues: TraceIssue[] }>();

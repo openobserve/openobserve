@@ -22,8 +22,8 @@ use config::{
         },
         oncall::{
             confidence::{
-                SignalClass, ToolCallRecord, ToolClassMap, ToolClassRule, signal_class,
-                stream_type, toolset_signal_class,
+                EXECUTE_TOOL, SignalClass, ToolCallRecord, ToolClassMap, ToolClassRule,
+                signal_class, stream_type, toolset_signal_class,
             },
             rca_run::{
                 LedgerCall, LedgerTool, RcaSubmit, change_rows, evidence_target, exit_code,
@@ -34,12 +34,10 @@ use config::{
     utils::json::{Map, Value},
 };
 use infra::table::{org_ai_toolsets::OrgToolset, rca_runs};
-use o2_enterprise::enterprise::ai::{
-    chat::batcher::DurableEvent, toolsets::push::normalize_tool_name,
-};
+use o2_enterprise::enterprise::ai::{chat::batcher::DurableEvent, toolsets::push::agent_names};
 
 use super::{
-    projection::{Folded, obj},
+    projection::{Folded, HIDDEN_TOOLS, obj, strip_mcp_prefix},
     rca_thread::{
         SUBMIT_REPORT, ThreadPart, ToolPart, error_text, key_arg, ms_to_us, tool_body, user_text,
     },
@@ -223,20 +221,24 @@ pub(crate) fn decode_run(events: &[DurableEvent]) -> RunTranscript {
 /// The org's MCP toolsets by the name the agent uses, with their `tool_classes`; a read that
 /// fails knows none.
 pub async fn org_tool_classes(org_id: &str) -> ToolClassMap {
-    let filter = infra::table::org_ai_toolsets::ListFilter {
-        name: None,
-        kind: Some("mcp".to_string()),
-    };
-    let rows = match infra::table::org_ai_toolsets::list(org_id, filter, None).await {
-        Ok(rows) => rows,
+    // Unfiltered: a row of another kind can still number an MCP row's agent name.
+    let all = infra::table::org_ai_toolsets::ListFilter::default();
+    match infra::table::org_ai_toolsets::list(org_id, all, None).await {
+        Ok(rows) => tool_classes(&rows),
         Err(e) => {
             log::warn!("[AI] org={org_id}: reading the toolsets failed: {e}");
-            return ToolClassMap::default();
+            ToolClassMap::default()
         }
-    };
+    }
+}
+
+/// The MCP ones of all the org's `rows` by agent name, with their `tool_classes`.
+pub(crate) fn tool_classes(rows: &[OrgToolset]) -> ToolClassMap {
+    let names = agent_names(rows);
     ToolClassMap::new(
-        rows.into_iter()
-            .map(|row| (normalize_tool_name(&row.name), tool_class_rules(&row))),
+        rows.iter()
+            .filter(|row| row.kind == "mcp")
+            .filter_map(|row| Some((names.get(&row.id)?.clone(), tool_class_rules(row)))),
     )
 }
 
@@ -389,17 +391,58 @@ fn tool_record(call: &ToolPart<'_>, classes: &ToolClassMap) -> Option<ToolCallRe
         "error" => false,
         _ => return None,
     };
-    let args = call.args();
-    let key_arg = key_arg(call.tool, &args).unwrap_or_default();
-    let input = Value::Object(args);
-    let signal = match call.vendor(classes.names()) {
-        Some((toolset, tool)) => toolset_signal_class(toolset, tool, &input, classes),
-        None => signal_class(call.tool, &input),
+    let inner_calls = inner_calls(call);
+    let mut inner_tools: Vec<String> = Vec::new();
+    for (name, _) in &inner_calls {
+        if !inner_tools.iter().any(|t| t == name) {
+            inner_tools.push((*name).to_string());
+        }
+    }
+    // A Code Mode call that ran one tool is classed as that tool. When it ran it exactly once and
+    // opencode kept that call's input, the record reads the input as a direct call's would;
+    // otherwise the class is by name only (a SearchSQL reads as logs whatever its `type`), and
+    // `key_arg`, `target` and `stream_type` stay the `execute` call's own.
+    let inner = match inner_tools.as_slice() {
+        [tool] => Some(tool.as_str()),
+        _ => None,
     };
-    let mut target = evidence_target(call.tool, &input);
+    let inner_args = match inner_calls.as_slice() {
+        [(_, Some(args))] => Some(inner_args(args)),
+        _ => None,
+    };
+    let (args_tool, args) = match (inner, inner_args) {
+        (Some(tool), Some(args)) => (tool, args),
+        _ => (call.tool, call.args()),
+    };
+    let key_arg = key_arg(args_tool, &args).unwrap_or_default();
+    let input = Value::Object(args);
+    let signal = match inner {
+        Some(tool) => {
+            let none = Value::Object(Map::new());
+            let class_input = if args_tool == tool { &input } else { &none };
+            match classes.names().split(tool) {
+                Some((toolset, bare)) => toolset_signal_class(toolset, bare, class_input, classes),
+                None => signal_class(tool, class_input),
+            }
+        }
+        None => match call.vendor(classes.names()) {
+            Some((toolset, tool)) => toolset_signal_class(toolset, tool, &input, classes),
+            None => signal_class(call.tool, &input),
+        },
+    };
+    let mut target = evidence_target(args_tool, &input);
     target.signal = signal;
     let empty = Map::new();
     let state = call.state.unwrap_or(&empty);
+    // From here on the record reads the call's own state and output, by its own tool name. For
+    // an `execute` call that limits what its inner calls can show:
+    // - An inner call counts as run when opencode's `status` for it is `completed`. Its entry
+    //   carries no output, so the failure checks a direct call's output gets
+    //   (`completed_call_failure`) cannot run on it; they run only on the `execute` call's own
+    //   state and output, where `execute` is not a tool they check.
+    // - The upgrade to `SignalClass::Change` never applies: `change_rows` reads only a SQL tool's
+    //   output, and the rows here are whatever the `execute` code returned, not one inner SQL
+    //   call's result.
     let body = completed.then(|| tool_body(state));
     let failure = body
         .as_ref()
@@ -440,7 +483,7 @@ fn tool_record(call: &ToolPart<'_>, classes: &ToolClassMap) -> Option<ToolCallRe
         call_id: call.call_id(),
         tool: call.tool.to_string(),
         key_arg,
-        stream_type: stream_type(call.tool, &input),
+        stream_type: stream_type(args_tool, &input),
         success,
         result_count,
         started_at_us: started_at.unwrap_or_default(),
@@ -451,7 +494,49 @@ fn tool_record(call: &ToolPart<'_>, classes: &ToolClassMap) -> Option<ToolCallRe
         observed,
         change_rows,
         result_summary,
+        inner_tools,
     })
+}
+
+/// The tools an `execute` (Code Mode) call's code ran that completed, in order, from
+/// `state.metadata.toolCalls`: each named as a part's tool is, with its input when opencode kept
+/// it. A `tools_call` is unwrapped as a part's is: the call is of its `tool`, with its `args`.
+/// opencode's own `opencode.*` tools and the tools a direct part hides (`HIDDEN_TOOLS`, such as
+/// `tool_search`) are left out. Empty for every other call, including a
+/// direct MCP tool whose name only ends in `execute` (such as `o2_execute`).
+fn inner_calls<'a>(call: &ToolPart<'a>) -> Vec<(&'a str, Option<&'a Map<String, Value>>)> {
+    if call.raw_tool() != Some(EXECUTE_TOOL) {
+        return Vec::new();
+    }
+    call.state
+        .and_then(|s| obj(s.get("metadata")))
+        .and_then(|m| m.get("toolCalls"))
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter(|inner| inner.get("status").and_then(Value::as_str) == Some("completed"))
+        .filter_map(|inner| {
+            let mut name = strip_mcp_prefix(inner.get("tool")?.as_str()?);
+            let mut input = obj(inner.get("input"));
+            if name == "tools_call" {
+                name = strip_mcp_prefix(input.and_then(|i| i.get("tool"))?.as_str()?);
+                input = input.and_then(|i| obj(i.get("args")));
+            }
+            (!name.is_empty() && !name.starts_with("opencode.") && !HIDDEN_TOOLS.contains(&name))
+                .then_some((name, input))
+        })
+        .collect()
+}
+
+/// An inner call's arguments without the `_o2_*` arguments the server adds, such as
+/// `_o2_session` (`SESSION_ARG`).
+fn inner_args(input: &Map<String, Value>) -> Map<String, Value> {
+    input
+        .iter()
+        .filter(|(k, _)| !k.starts_with("_o2_"))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
 }
 
 /// A row's `tool_classes`; none when absent or unreadable, as the toolset itself is still known.
@@ -901,6 +986,396 @@ pub(crate) mod tests {
             })
         );
         assert_eq!(run.tool_log[1].observed, None);
+    }
+
+    /// Code Mode: an `execute` call records the tools its code ran and completed, and a citation
+    /// of one of them by the `execute` call's ref verifies.
+    #[test]
+    fn an_execute_call_records_the_tools_its_code_ran() {
+        use config::meta::oncall::{
+            confidence::{CallLog, UnverifiedReason, call_ref},
+            rca_run::{EvidenceItem, Polarity, Strength, evidence_kind},
+        };
+
+        let mut s = Session::new();
+        s.message("msg_u1", "user", json!({"created": T}));
+        s.message("msg_a1", "assistant", json!({"created": T + 100}));
+        let runs = [
+            json!([
+                {"tool": "o2_SearchSQL", "status": "completed"},
+                {"tool": "opencode.read_mcp_resource", "status": "completed"},
+                {"tool": "o2_SearchSQL", "status": "completed"},
+            ]),
+            json!([
+                {"tool": "o2_SearchSQL", "status": "completed"},
+                {"tool": "o2_PrometheusRangeQuery", "status": "error"},
+            ]),
+            json!([
+                {"tool": "o2_SearchSQL", "status": "completed"},
+                {"tool": "o2_PrometheusRangeQuery", "status": "completed"},
+            ]),
+        ];
+        for (i, tool_calls) in runs.into_iter().enumerate() {
+            s.tool(
+                "msg_a1",
+                &format!("prt_x{i}"),
+                "execute",
+                "completed",
+                json!({"code": "await tools.o2.SearchSQL({})"}),
+                json!({"output": "{}", "metadata": {"toolCalls": tool_calls}}),
+                1_000 + i as i64 * 10,
+                1_005 + i as i64 * 10,
+            );
+        }
+        let run = decode_run(&s.events);
+
+        let inner: Vec<&[String]> = run
+            .tool_log
+            .iter()
+            .map(|r| r.inner_tools.as_slice())
+            .collect();
+        assert_eq!(
+            inner,
+            [
+                &["SearchSQL".to_string()][..],
+                &["SearchSQL".to_string()][..],
+                &["SearchSQL".to_string(), "PrometheusRangeQuery".to_string()][..],
+            ]
+        );
+        assert!(run.tool_log.iter().all(|r| r.tool == "execute"));
+        // One inner tool names the class; two leave the call unclassified.
+        assert_eq!(run.tool_log[0].signal, SignalClass::Logs);
+        assert_eq!(run.tool_log[0].target.signal, SignalClass::Logs);
+        assert_eq!(evidence_kind(&run.tool_log[0]), "SQL");
+        assert_eq!(run.tool_log[2].signal, SignalClass::Unclassified);
+        assert_eq!(evidence_kind(&run.tool_log[2]), "execute");
+
+        let calls = CallLog::new(&run.tool_log);
+        let verify = |tool: &str, part: &str| {
+            calls
+                .verify(&EvidenceItem {
+                    id: "e1".into(),
+                    tool: tool.into(),
+                    call_ref: Some(call_ref(&format!("call_{part}"))),
+                    query: String::new(),
+                    polarity: Polarity::Supports,
+                    strength: Strength::Decisive,
+                    observation: String::new(),
+                    first_cited_seq: 1,
+                })
+                .map(|r| r.call_id.as_str())
+        };
+        assert_eq!(verify("o2_SearchSQL", "prt_x0"), Ok("call_prt_x0"));
+        assert_eq!(verify("o2_PromQL", "prt_x0"), Err(UnverifiedReason::NotRun));
+        assert_eq!(
+            verify("read_mcp_resource", "prt_x0"),
+            Err(UnverifiedReason::NotRun)
+        );
+        // The inner PromQL call errored, so it never ran as far as a citation goes.
+        assert_eq!(
+            verify("o2_PrometheusRangeQuery", "prt_x1"),
+            Err(UnverifiedReason::NotRun)
+        );
+        assert_eq!(
+            verify("o2_PrometheusRangeQuery", "prt_x2"),
+            Ok("call_prt_x2")
+        );
+        assert_eq!(verify("execute", "prt_x1"), Ok("call_prt_x1"));
+    }
+
+    /// An `execute` call that ran one tool once, with its input kept, reads like a direct call.
+    #[test]
+    fn an_execute_call_s_one_inner_input_fills_the_record_like_a_direct_call() {
+        let mut s = Session::new();
+        s.message("msg_u1", "user", json!({"created": T}));
+        s.message("msg_a1", "assistant", json!({"created": T + 100}));
+        let mut sql_input = search_sql(SQL_ERRORS);
+        sql_input["_o2_session"] = json!("secret");
+        let metrics = json!({"type": "metrics", "request_body": {"query": {"sql": "SELECT 1"}}});
+        let runs = [
+            json!([{"tool": "o2_SearchSQL", "status": "completed", "input": sql_input}]),
+            json!([{"tool": "o2_SearchSQL", "status": "completed", "input": metrics}]),
+            // Two calls of one tool: by name only.
+            json!([
+                {"tool": "o2_SearchSQL", "status": "completed", "input": search_sql(SQL_ERRORS)},
+                {"tool": "o2_SearchSQL", "status": "completed", "input": metrics},
+            ]),
+        ];
+        for (i, tool_calls) in runs.into_iter().enumerate() {
+            s.tool(
+                "msg_a1",
+                &format!("prt_x{i}"),
+                "execute",
+                "completed",
+                json!({"code": "await tools.o2.SearchSQL({})"}),
+                json!({"output": "{}", "metadata": {"toolCalls": tool_calls}}),
+                1_000 + i as i64 * 10,
+                1_005 + i as i64 * 10,
+            );
+        }
+        s.tool(
+            "msg_a1",
+            "prt_t1",
+            "o2_SearchSQL",
+            "completed",
+            search_sql(SQL_ERRORS),
+            hits(42),
+            1_100,
+            1_142,
+        );
+        let run = decode_run(&s.events);
+        let (one, by_type, twice, direct) = (
+            &run.tool_log[0],
+            &run.tool_log[1],
+            &run.tool_log[2],
+            &run.tool_log[3],
+        );
+
+        assert_eq!(one.tool, "execute");
+        assert_eq!(one.key_arg, SQL_ERRORS);
+        assert_eq!(one.key_arg, direct.key_arg);
+        assert_eq!(one.stream_type, direct.stream_type);
+        assert_eq!(one.signal, SignalClass::Logs);
+        assert_eq!(one.target, direct.target);
+        assert_eq!(one.target.streams, ["app_logs"]);
+
+        assert_eq!(by_type.signal, SignalClass::Metrics);
+        assert_eq!(by_type.stream_type.as_deref(), Some("metrics"));
+
+        assert_eq!(twice.inner_tools, ["SearchSQL"]);
+        assert_eq!(twice.signal, SignalClass::Logs);
+        assert_eq!(twice.stream_type, None);
+        assert_eq!(twice.target.sql, None);
+        assert_ne!(twice.key_arg, SQL_ERRORS);
+    }
+
+    /// Verifies a citation of `tool` by the ref of part `part`'s call; the cited call's id.
+    fn cite(
+        run: &RunTranscript,
+        tool: &str,
+        part: &str,
+    ) -> Result<String, config::meta::oncall::confidence::UnverifiedReason> {
+        use config::meta::oncall::{
+            confidence::{CallLog, call_ref},
+            rca_run::{EvidenceItem, Polarity, Strength},
+        };
+        CallLog::new(&run.tool_log)
+            .verify(&EvidenceItem {
+                id: "e1".into(),
+                tool: tool.into(),
+                call_ref: Some(call_ref(&format!("call_{part}"))),
+                query: String::new(),
+                polarity: Polarity::Supports,
+                strength: Strength::Decisive,
+                observation: String::new(),
+                first_cited_seq: 1,
+            })
+            .map(|r| r.call_id.clone())
+    }
+
+    /// Code Mode through the O2 MCP's `tools_call`: the inner call is of the tool it names, with
+    /// its `args`, as a direct `tools_call` part is.
+    #[test]
+    fn an_execute_call_s_inner_tools_call_is_the_tool_it_names() {
+        use config::meta::oncall::confidence::UnverifiedReason;
+
+        let mut s = Session::new();
+        s.message("msg_u1", "user", json!({"created": T}));
+        s.message("msg_a1", "assistant", json!({"created": T + 100}));
+        let mut sql_input = search_sql(SQL_ERRORS);
+        sql_input["_o2_session"] = json!("secret");
+        let wrapped = |args: Value| {
+            json!({
+                "tool": "o2_tools_call",
+                "status": "completed",
+                "input": {"tool": "SearchSQL", "args": args},
+            })
+        };
+        let runs = [
+            json!([wrapped(sql_input)]),
+            // A `tools_call` that names no tool ran nothing a citation can name.
+            json!([{"tool": "o2_tools_call", "status": "completed", "input": {"args": {}}}]),
+        ];
+        for (i, tool_calls) in runs.into_iter().enumerate() {
+            s.tool(
+                "msg_a1",
+                &format!("prt_x{i}"),
+                "execute",
+                "completed",
+                json!({"code": "await tools.o2.tools_call({tool: 'SearchSQL', args: {}})"}),
+                json!({"output": "{}", "metadata": {"toolCalls": tool_calls}}),
+                1_000 + i as i64 * 10,
+                1_005 + i as i64 * 10,
+            );
+        }
+        s.tool(
+            "msg_a1",
+            "prt_t1",
+            "o2_tools_call",
+            "completed",
+            json!({"tool": "SearchSQL", "args": search_sql(SQL_ERRORS)}),
+            hits(42),
+            1_100,
+            1_142,
+        );
+        let run = decode_run(&s.events);
+        let (one, unnamed, direct) = (&run.tool_log[0], &run.tool_log[1], &run.tool_log[2]);
+
+        assert_eq!(direct.tool, "SearchSQL");
+        assert_eq!(one.tool, "execute");
+        assert_eq!(one.inner_tools, ["SearchSQL"]);
+        assert_eq!(one.key_arg, SQL_ERRORS);
+        assert_eq!(one.key_arg, direct.key_arg);
+        assert_eq!(one.stream_type, direct.stream_type);
+        assert_eq!(one.signal, SignalClass::Logs);
+        assert_eq!(one.target, direct.target);
+        assert_eq!(
+            cite(&run, "o2_SearchSQL", "prt_x0"),
+            Ok("call_prt_x0".into())
+        );
+        assert_eq!(
+            cite(&run, "o2_tools_call", "prt_x0"),
+            Err(UnverifiedReason::NotRun)
+        );
+
+        assert!(unnamed.inner_tools.is_empty());
+        assert_eq!(
+            cite(&run, "SearchSQL", "prt_x1"),
+            Err(UnverifiedReason::NotRun)
+        );
+    }
+
+    /// The usual O2 MCP pattern in Code Mode, `tool_search` then `tools_call`, is one inner call:
+    /// `tool_search` is hidden as it is for a direct part, so the record reads the SQL call's
+    /// input as a direct call's would.
+    #[test]
+    fn an_execute_call_s_tool_search_is_hidden_like_a_direct_one() {
+        use config::meta::oncall::confidence::UnverifiedReason;
+
+        let mut s = Session::new();
+        s.message("msg_u1", "user", json!({"created": T}));
+        s.message("msg_a1", "assistant", json!({"created": T + 100}));
+        let metrics = json!({"type": "metrics", "request_body": {"query": {"sql": "SELECT 1"}}});
+        let runs = [search_sql(SQL_ERRORS), metrics];
+        for (i, args) in runs.into_iter().enumerate() {
+            s.tool(
+                "msg_a1",
+                &format!("prt_x{i}"),
+                "execute",
+                "completed",
+                json!({"code": "await tools.o2.tool_search({query: 'sql'})"}),
+                json!({"output": "{}", "metadata": {"toolCalls": [
+                    {"tool": "o2_tool_search", "status": "completed", "input": {"query": "sql"}},
+                    {
+                        "tool": "o2_tools_call",
+                        "status": "completed",
+                        "input": {"tool": "SearchSQL", "args": args},
+                    },
+                ]}}),
+                1_000 + i as i64 * 10,
+                1_005 + i as i64 * 10,
+            );
+        }
+        s.tool(
+            "msg_a1",
+            "prt_t1",
+            "o2_SearchSQL",
+            "completed",
+            search_sql(SQL_ERRORS),
+            hits(42),
+            1_100,
+            1_142,
+        );
+        let run = decode_run(&s.events);
+        let (logs, metrics, direct) = (&run.tool_log[0], &run.tool_log[1], &run.tool_log[2]);
+
+        assert_eq!(logs.inner_tools, ["SearchSQL"]);
+        assert_eq!(logs.key_arg, SQL_ERRORS);
+        assert_eq!(logs.key_arg, direct.key_arg);
+        assert_eq!(logs.stream_type, direct.stream_type);
+        assert_eq!(logs.target, direct.target);
+        assert_eq!(logs.signal, SignalClass::Logs);
+        assert_eq!(
+            cite(&run, "o2_SearchSQL", "prt_x0"),
+            Ok("call_prt_x0".into())
+        );
+        assert_eq!(
+            cite(&run, "o2_tool_search", "prt_x0"),
+            Err(UnverifiedReason::NotRun)
+        );
+
+        assert_eq!(metrics.inner_tools, ["SearchSQL"]);
+        assert_eq!(metrics.key_arg, "SELECT 1");
+        assert_eq!(metrics.stream_type.as_deref(), Some("metrics"));
+        assert_eq!(metrics.signal, SignalClass::Metrics);
+        assert_eq!(
+            cite(&run, "o2_SearchSQL", "prt_x1"),
+            Ok("call_prt_x1".into())
+        );
+    }
+
+    /// Code Mode is opencode's own `execute` tool only: a direct MCP tool whose name strips to
+    /// `execute` is a direct call, whatever its state holds.
+    #[test]
+    fn a_direct_tool_named_execute_is_not_code_mode() {
+        use config::meta::oncall::confidence::UnverifiedReason;
+
+        let mut s = Session::new();
+        s.message("msg_u1", "user", json!({"created": T}));
+        s.message("msg_a1", "assistant", json!({"created": T + 100}));
+        let state = json!({
+            "output": "{}",
+            "metadata": {"toolCalls": [
+                {"tool": "o2_SearchSQL", "status": "completed", "input": search_sql(SQL_ERRORS)},
+            ]},
+        });
+        for (part, tool) in [("prt_e1", "o2_execute"), ("prt_x1", "execute")] {
+            s.tool(
+                "msg_a1",
+                part,
+                tool,
+                "completed",
+                json!({"code": "SELECT 1"}),
+                state.clone(),
+                1_000,
+                1_005,
+            );
+        }
+        let run = decode_run(&s.events);
+        let (mcp, code) = (&run.tool_log[0], &run.tool_log[1]);
+
+        assert_eq!(mcp.tool, "execute");
+        assert!(mcp.inner_tools.is_empty());
+        assert_ne!(mcp.signal, SignalClass::Logs);
+        assert_ne!(mcp.key_arg, SQL_ERRORS);
+        assert_eq!(
+            cite(&run, "o2_SearchSQL", "prt_e1"),
+            Err(UnverifiedReason::NotRun)
+        );
+        assert_eq!(cite(&run, "o2_execute", "prt_e1"), Ok("call_prt_e1".into()));
+
+        assert_eq!(code.inner_tools, ["SearchSQL"]);
+        assert_eq!(code.signal, SignalClass::Logs);
+        assert_eq!(
+            cite(&run, "o2_SearchSQL", "prt_x1"),
+            Ok("call_prt_x1".into())
+        );
+    }
+
+    /// Every `_o2_*` argument the server adds is dropped from an inner call's input.
+    #[test]
+    fn an_inner_call_s_args_drop_the_server_s_o2_args() {
+        let input = json!({
+            "sql": "SELECT 1",
+            "_o2_session": "secret",
+            "_o2_trace": "t1",
+            "o2_kept": 1,
+        });
+        let args = inner_args(input.as_object().unwrap());
+        assert_eq!(
+            Value::Object(args),
+            json!({"sql": "SELECT 1", "o2_kept": 1})
+        );
     }
 
     #[test]

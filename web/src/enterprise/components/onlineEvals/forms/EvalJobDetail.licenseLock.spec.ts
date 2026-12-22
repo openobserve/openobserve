@@ -45,9 +45,9 @@ const OTableStub = {
   template: `<div><div v-for="row in data" :key="row.id" class="o-row" @click="$emit('rowClick', row)"><slot name="cell-timestampMs" :row="row" /></div></div>`,
 };
 
-const mountRuns = async (features: Record<string, string>) => {
+const mountRuns = async (features: Record<string, string>, timezone?: string) => {
   const store = createStore({
-    state: { selectedOrganization: { identifier: "org1" }, zoConfig: { features } },
+    state: { selectedOrganization: { identifier: "org1" }, zoConfig: { features }, timezone },
   });
   const wrapper = mount(EvalJobDetail, {
     props: { row: { id: "job-1", scorers: [] } as any, scorers: [], scoreConfigs: [] },
@@ -57,7 +57,6 @@ const mountRuns = async (features: Record<string, string>) => {
         ODrawer: { template: "<div><slot /></div>" },
         OTable: OTableStub,
         DateTimePickerDashboard: true,
-        KpiCardsSkeleton: true,
         OTabs: true,
         OSelect: true,
       },
@@ -96,5 +95,19 @@ describe("EvalJobDetail run rows and the traces license", () => {
         query: expect.objectContaining({ trace_id: "eval-1" }),
       }),
     );
+  });
+});
+
+describe("EvalJobDetail timestamps", () => {
+  it("shows created and updated times in the org time zone", async () => {
+    const wrapper = await mountRuns({}, "Asia/Kolkata");
+    const { formatTimestamp } = (
+      wrapper.vm as unknown as {
+        $: { setupState: { formatTimestamp: (microsOrMs: number) => string } };
+      }
+    ).$.setupState;
+
+    expect(formatTimestamp(1_700_000_000_000_000)).toBe("2023-11-15 03:43:20");
+    expect(formatTimestamp(1_700_000_000_000)).toBe("2023-11-15 03:43:20");
   });
 });

@@ -55,6 +55,7 @@ const dragKey = computed<string>(() => String(props.value));
 const isReorderable = computed<boolean>(
   () => (context?.value.reorderable ?? false) && !isDisabled.value,
 );
+const gripOnHover = computed<boolean>(() => context?.value.reorderGrip === "hover");
 /** This item is the one being dragged → dim it. */
 const isDragging = computed<boolean>(
   () => isReorderable.value && context?.value.draggingValue === dragKey.value,
@@ -183,6 +184,7 @@ const iconSize: Record<NonNullable<ToggleGroupItemProps["size"]>, "xs" | "sm" | 
         'data-disabled:pointer-events-none',
         // Reorderable — `relative` anchors the absolute insertion line below
         isReorderable ? 'relative cursor-grab active:cursor-grabbing' : '',
+        isReorderable && gripOnHover && 'group/otoggle',
         isDragging ? 'opacity-40' : '',
       ]"
       :draggable="isReorderable || undefined"
@@ -198,8 +200,15 @@ const iconSize: Record<NonNullable<ToggleGroupItemProps["size"]>, "xs" | "sm" | 
       />
       <!-- Drag handle — shown only in reorderable mode to signal the item can be
            dragged to reorder. Purely an affordance; the whole item is draggable. -->
+      <span
+        v-if="isReorderable && gripOnHover"
+        aria-hidden="true"
+        class="pointer-events-none absolute inset-y-0 start-0 flex w-2.5 items-center justify-center opacity-0 transition-opacity duration-150 group-hover/otoggle:opacity-40"
+      >
+        <OIcon name="drag-indicator" size="xs" />
+      </span>
       <OIcon
-        v-if="isReorderable"
+        v-else-if="isReorderable"
         name="drag-indicator"
         :size="iconSize[props.size]"
         class="-ms-0.5 shrink-0 opacity-40"

@@ -70,6 +70,7 @@ import { DEFAULT_SLACK_COMMAND } from "@/components/settings/SlackSettings.schem
 import type { Channel, ChannelReadiness } from "@/ts/interfaces/oncall";
 import type { I18nText } from "@/types/i18n";
 import { raw, useI18nTyped } from "@/types/i18n";
+import { shownChannels } from "@/utils/oncall";
 
 const props = withDefaults(
   defineProps<{
@@ -89,13 +90,14 @@ const router = useRouter();
 const store = useStore();
 
 /// The person channels in the order the chips read; webhook is the team's room, not a person's.
-const PERSON_CHANNELS: Channel[] = ["email", "slack", "sms", "voice"];
+const PERSON_CHANNELS: Channel[] = ["email", "push", "slack", "sms", "voice"];
 const PHONE_CHANNELS = new Set<Channel>(["sms", "voice"]);
 
 /// A closed map rather than a built key: an unknown channel must fail to
 /// compile, not render a missing glyph next to a person's name.
 const CHANNEL_ICON: Record<Channel, IconName> = {
   email: "mail",
+  push: "notifications-active",
   slack: "forum",
   sms: "chat",
   voice: "smartphone",
@@ -107,6 +109,8 @@ function channelLabel(channel: Channel): I18nText {
   switch (channel) {
     case "email":
       return t("oncall.channel_email");
+    case "push":
+      return t("oncall.channel_push");
     case "slack":
       return t("oncall.channel_slack");
     case "sms":
@@ -129,10 +133,12 @@ interface Chip {
 }
 
 const chips = computed<Chip[]>(() =>
-  PERSON_CHANNELS.flatMap((channel) => {
-    const c = props.channels.find((r) => r.channel === channel);
-    return c ? [chipOf(c)] : [];
-  }),
+  shownChannels(PERSON_CHANNELS, store.state.zoConfig?.oncall_push_on === true).flatMap(
+    (channel) => {
+      const c = props.channels.find((r) => r.channel === channel);
+      return c ? [chipOf(c)] : [];
+    },
+  ),
 );
 
 function chipOf(c: ChannelReadiness): Chip {

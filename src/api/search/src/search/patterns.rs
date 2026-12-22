@@ -180,7 +180,7 @@ pub async fn extract_patterns(
                         Some(e.to_string()),
                         method.to_string(),
                         uri.path().to_string(),
-                        uri.query().unwrap_or("").to_string(),
+                        config::utils::audit_redact::redact_query(uri.query().unwrap_or("")),
                         String::from_utf8_lossy(&body).to_string(),
                     )
                     .await;

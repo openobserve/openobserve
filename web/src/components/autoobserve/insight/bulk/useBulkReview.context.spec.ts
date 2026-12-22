@@ -32,8 +32,10 @@ vi.mock("@/services/stream", () => ({ default: { schema: api.schema } }));
 vi.mock("@/services/alerts", () => ({ default: { listByFolderId: api.alerts } }));
 vi.mock("@/services/autoobserveFolders", () => ({ default: { writable: api.writable } }));
 const measureBaseline = vi.hoisted(() => vi.fn());
+const hasFieldValues = vi.hoisted(() => vi.fn());
 vi.mock("../targets/baseline", () => ({
   measureBaseline: (...a: unknown[]) => measureBaseline(...a),
+  hasFieldValues: (...a: unknown[]) => hasFieldValues(...a),
 }));
 
 const {
@@ -82,6 +84,7 @@ beforeEach(() => {
   api.writable.mockReset().mockResolvedValue({ data: { folders: {} } });
   setFolderRightsSource(null);
   measureBaseline.mockReset();
+  hasFieldValues.mockReset().mockResolvedValue(true);
 });
 
 afterEach(() => {
@@ -283,6 +286,49 @@ describe("useBulkReview — a threshold is measured over 7 days, else asked for 
     expect(rowOf("a").usual).toBeNull();
     expect(rowOf("a").threshold).toBe(0);
   });
+
+  it.each([
+    ["has values: the week is measured", async () => true, 1, null, true],
+    [
+      "has none: no scan, unticked until a threshold is set",
+      async () => false,
+      0,
+      { code: "noBaseline", kind: "errors" },
+      false,
+    ],
+    [
+      "check fails: the week is measured",
+      async () => Promise.reject(new Error("down")),
+      1,
+      null,
+      true,
+    ],
+  ])(
+    "checks the error field has values before the 7-day scan — %s",
+    async (_case, check, scans, block, ticked) => {
+      api.schema.mockResolvedValue(fields("service_name", "level"));
+      hasFieldValues.mockImplementation(check);
+      measureBaseline.mockResolvedValue(5);
+      openBulkReview({ kind: "errors", rows: [errorsRow("a", null)] });
+      await loadReviewContext("org-a");
+      await flushPromises();
+      expect(hasFieldValues).toHaveBeenCalledWith(
+        "org-a",
+        {
+          stream: { type: "logs", name: "app_logs" },
+          field: "level",
+          where: `"service_name" = 'svc-a'`,
+        },
+        expect.any(AbortSignal),
+      );
+      expect(measureBaseline).toHaveBeenCalledTimes(scans);
+      expect(rowOf("a").block).toEqual(block);
+      expect(review.state.ticked.has("a")).toBe(ticked);
+      expect(rowOf("a").quietDay).toBe(!scans);
+      setRowThreshold("a", 40);
+      expect(review.state.ticked.has("a")).toBe(true);
+    },
+  );
 });
 
 describe("useBulkReview — closing the review stops its measurements (F12)", () => {

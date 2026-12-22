@@ -215,7 +215,7 @@ export const experimentFormDefaults = (
   description: "",
   datasetId,
   sources: [],
-  taskType: "inline_prompt",
+  taskType: prefill.promptId ? "prompt_ref" : "inline_prompt",
   providerId: prefill.providerId ?? "",
   model: prefill.model ?? "",
   systemPrompt: prefill.systemPrompt ?? "",

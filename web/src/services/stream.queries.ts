@@ -73,10 +73,20 @@ export const streamProbeQuery = (org: string, type: string, keyword?: string, of
 };
 
 /** Resolves to the payload, not the axios envelope, so the cache never holds an XHR object; `useStreams` keeps its own copy on purpose. */
-export const streamSchemaQuery = (org: string, streamName: string, type: string) =>
+export const streamSchemaQuery = (
+  org: string,
+  streamName: string,
+  type: string,
+  options?: { silentForbidden?: boolean },
+) =>
   queryOptions({
     queryKey: streamKeys.schema(org, type, streamName),
-    queryFn: async (): Promise<any> => (await stream.schema(org, streamName, type)).data,
+    queryFn: async (): Promise<any> =>
+      (
+        await (options
+          ? stream.schema(org, streamName, type, options)
+          : stream.schema(org, streamName, type))
+      ).data,
     staleTime: MEDIUM_STALE_TIME,
   });
 

@@ -40,6 +40,7 @@ use super::{
 /// Answer given to tool calls when the MCP tool registry was never built.
 const MCP_DISABLED_MESSAGE: &str = "MCP is disabled on this node (ZO_MCP_ENABLED=false)";
 const READ_ONLY_REFUSAL: &str = "OpenObserve changes are not available to AutoResolve.";
+const RUN_SCOPE_REFUSAL: &str = "This tool is not available to AutoResolve.";
 const ROLE_READ_REFUSAL: &str = "This tool changes data, and your role can only read through MCP.";
 const GRANT_READ_REFUSAL: &str = "This connection is read-only. To make changes, reconnect the app and choose What your role allows, or ask an admin of your organization if you can't choose it.";
 
@@ -356,7 +357,7 @@ fn refuse_change(
     access: ToolAccess,
     metadata: &rmcp_openapi::ToolMetadata,
 ) -> Result<(), RpcError> {
-    if access == ToolAccess::ReadOnly && !is_read_only(metadata) {
+    if matches!(access, ToolAccess::ReadOnly(_)) && !is_read_only(metadata) {
         return Err(RpcError {
             code: MCPErrorCode::InvalidRequest,
             message: READ_ONLY_REFUSAL.to_string(),
@@ -408,17 +409,19 @@ fn visible(access: ToolAccess, tools: impl IntoIterator<Item = MCPTool>) -> Vec<
         .collect()
 }
 
-/// A person whose role or connection only reads is told which one refuses a write tool.
+/// A caller is told what refuses the tool: a run's scope, or a person's read-only role or
+/// connection.
 fn callable(access: ToolAccess, tool_name: &str) -> Result<rmcp_openapi::ToolMetadata, RpcError> {
     let metadata = get_tool_metadata(tool_name)
         .ok_or_else(|| RpcError::invalid_params(format!("Unknown tool: {tool_name}")))?;
     if access.allows(tool_name) {
         return Ok(metadata);
     }
-    let message = if access == ToolAccess::GrantReadOnly {
-        GRANT_READ_REFUSAL
-    } else {
-        ROLE_READ_REFUSAL
+    let message = match access {
+        ToolAccess::ReadOnly(_) if is_read_only(&metadata) => RUN_SCOPE_REFUSAL,
+        ToolAccess::ReadOnly(_) => READ_ONLY_REFUSAL,
+        ToolAccess::GrantReadOnly => GRANT_READ_REFUSAL,
+        _ => ROLE_READ_REFUSAL,
     };
     Err(RpcError {
         code: MCPErrorCode::InvalidRequest,
@@ -1938,9 +1941,9 @@ mod tests {
         let change = operation("CreateDashboard", "POST", "/api/{org_id}/dashboards");
         let list = operation("StreamList", "GET", "/api/{org_id}/streams");
         let cases = [
-            ("run token, change", ReadOnly, &change, false),
-            ("run token, GET read", ReadOnly, &list, true),
-            ("run token, search", ReadOnly, &search, true),
+            ("run token, change", ReadOnly(|_, _| true), &change, false),
+            ("run token, GET read", ReadOnly(|_, _| true), &list, true),
+            ("run token, search", ReadOnly(|_, _| true), &search, true),
             ("person, change", Any, &change, true),
         ];
         for (case, access, tool, runs) in cases {

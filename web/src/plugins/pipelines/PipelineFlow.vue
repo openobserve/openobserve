@@ -170,11 +170,7 @@ import type { VueFlowStore } from "@vue-flow/core";
 import { ControlButton } from "@vue-flow/controls";
 import FlowControls from "@/components/flow/FlowControls.vue";
 // import vueFlowConfig from "./vueFlowConfig";
-// Shared, token-driven canvas styling — the SAME file the workflow canvas
-// imports, so the two canvases cannot drift. It owns the vue-flow node chrome
-// and the input/default/output role colours (including their dark variants);
-// PipelineEditor.vue used to carry a private copy of those rules, which is why
-// the two editors' nodes rendered differently in dark mode.
+// Token-driven canvas styling: vue-flow node chrome and the input/default/output role colours.
 import "@/components/flow/flow-canvas.css";
 import CustomNode from "./CustomNode.vue";
 import FlowEdge from "@/components/flow/FlowEdge.vue";

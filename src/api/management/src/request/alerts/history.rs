@@ -86,6 +86,9 @@ const SUCCESS_RESPONSE_MAX_CHARS: usize = 500;
 /// The anomaly reads' run detail columns, each read only once the stream has it.
 const ANOMALY_COLUMNS: [&str; 3] = ["evaluation_took_in_secs", "error", "success_response"];
 
+/// Stored statuses of a run that fired, legacy `completed` included.
+pub(crate) const FIRING_STATUSES: [&str; 3] = ["firing", "completed", "notify_failed"];
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AlertHistoryQuery {
     /// Filter by specific alert name
@@ -391,7 +394,7 @@ pub async fn get_alert_history(
             .instrument(Span::current())
             .await
         {
-            Ok(r) => r.total,
+            Ok(r) => r.total_hits(),
             Err(e) => {
                 // Triggers stream doesn't exist yet — treat as empty.
                 let msg = e.to_string().to_lowercase();
@@ -711,7 +714,7 @@ pub async fn get_alert_history(
         .instrument(Span::current())
         .await
     {
-        Ok(result) => result.total,
+        Ok(result) => result.total_hits(),
         Err(e) => {
             // Triggers stream doesn't exist yet (no alert has ever fired in this org).
             let msg = e.to_string().to_lowercase();
@@ -1388,7 +1391,7 @@ pub(crate) fn outcome_predicate(raw: &str) -> Result<String, String> {
     for outcome in raw.split(',').map(str::trim).filter(|o| !o.is_empty()) {
         let stored: &[&str] = match outcome.to_lowercase().as_str() {
             // A run that matched but failed to notify still fired, as the frontend counts it.
-            "firing" => &["firing", "completed", "notify_failed"],
+            "firing" => &FIRING_STATUSES,
             "normal" => &["normal", "condition_not_satisfied"],
             "error" => &["error", "failed"],
             "succeeded" => &["succeeded"],

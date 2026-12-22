@@ -132,9 +132,13 @@ const pinnedBgClass = computed(() => {
   ];
 });
 
+const leftGutter = inject<{ value: number } | null>("o2TableLeftGutter", null);
+
 const pinOffset = computed(() => {
   if (!isPinned.value) return 0;
-  if (isPinned.value === "left") return props.cell.column.getStart?.("left") ?? 0;
+  if (isPinned.value === "left") {
+    return (props.cell.column.getStart?.("left") ?? 0) + (leftGutter?.value ?? 0);
+  }
   if (isPinned.value === "right") return props.cell.column.getAfter?.("right") ?? 0;
   return 0;
 });
@@ -344,6 +348,7 @@ const cellActionsCtx = inject(OTableCellActionsKey, null);
 const cellDeactivated = ref(false);
 onDeactivated(() => {
   cellDeactivated.value = true;
+  cancelCellActionsOpen();
   if (cellActionsCtx?.activeCellKey.value === props.cell.id) cellActionsCtx.setActiveCell(null);
 });
 onActivated(() => {
@@ -391,8 +396,26 @@ const cellActionsArrowClass = computed(() =>
 // after the bar is clamped to the window.
 const cellActionsArrowStyle = computed(() => ({ left: `${cellActionsArrowX.value}px` }));
 
+// Long enough that cells passing under the pointer during a scroll do not flash the bar.
+const CELL_ACTIONS_DELAY_MS = 150;
+let cellActionsTimer: ReturnType<typeof setTimeout> | null = null;
+function cancelCellActionsOpen() {
+  if (cellActionsTimer) clearTimeout(cellActionsTimer);
+  cellActionsTimer = null;
+}
+onBeforeUnmount(cancelCellActionsOpen);
 function onCellActionsEnter(event: MouseEvent) {
   if (!hasCellActions.value) return;
+  // Back from the open bar: keep it, or its pending close would fire before a delayed open.
+  if (isCellActionActive.value) {
+    cellActionsCtx?.setActiveCell(props.cell.id);
+    return;
+  }
+  cancelCellActionsOpen();
+  cellActionsTimer = setTimeout(() => openCellActions(event), CELL_ACTIONS_DELAY_MS);
+}
+function openCellActions(event: MouseEvent) {
+  cellActionsTimer = null;
   cellActionsPointerX.value = event.clientX ?? 0;
   cellActionsX.value = cellActionsPointerX.value;
   // Pre-placed so the toolbar doesn't flash at the window origin before measurement.
@@ -403,6 +426,7 @@ function onCellActionsEnter(event: MouseEvent) {
   cellActionsCtx?.setActiveCell(props.cell.id);
 }
 function onCellActionsLeave() {
+  cancelCellActionsOpen();
   // Keyboard focus inside the cell or its toolbar keeps it open when the pointer drifts away.
   if (focusToolbarOn.value && focusWithin(document.activeElement)) return;
   if (hasCellActions.value) cellActionsCtx?.setActiveCell(null);
@@ -610,6 +634,7 @@ function onCellFocusIn(event: FocusEvent) {
   if (!focusToolbarOn.value) return;
   if (focusCtx) focusCtx.current.value = props.cell.id;
   if (event.target !== cellEl.value || skipFocusOpen || !hasCellActions.value) return;
+  cancelCellActionsOpen();
   anchorToCell();
   cellActionsBelow.value = false;
   cellActionsCtx?.setActiveCell(props.cell.id);

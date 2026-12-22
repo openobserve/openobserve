@@ -32,21 +32,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OForm :form="form" v-slot="{ isSubmitting }" class="flex min-h-0 flex-1 flex-col">
       <ConstrainedPage size="md" align="left" :padded="false" class="min-h-0 flex-1">
         <div class="flex flex-col gap-6 px-3 py-3">
-          <!-- ── Model Details Card ── -->
-          <div class="border-card-glass-border rounded-default border">
-            <div
-              class="bg-surface-panel border-card-glass-border rounded-t-default flex flex-row items-center justify-between gap-3 border-b px-4 py-2.5"
-            >
-              <div>
-                <OText variant="panel-title" class="text-compact font-semibold">
-                  {{ t("modelPricing.modelDetails") }}
-                </OText>
-                <OText variant="meta" class="text-2xs mt-px block">
-                  {{ t("modelPricing.modelDetailsDesc") }}
-                </OText>
-              </div>
-            </div>
-            <div class="flex flex-row gap-4 px-4 pt-2.5 pb-2 max-md:flex-col max-md:gap-2">
+          <OFormSection
+            variant="plain"
+            :title="t('modelPricing.modelDetails')"
+            :info="t('modelPricing.modelDetailsDesc')"
+          >
+            <div class="flex flex-row gap-4 max-md:flex-col max-md:gap-2">
               <div class="flex-1">
                 <OFormInput
                   name="name"
@@ -102,7 +93,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <!-- Known models the pattern would price if saved -->
             <div
               v-if="capturedPreview.pattern"
-              class="flex flex-col gap-2 px-4 pb-3"
+              class="mt-2 flex flex-col gap-2"
               data-test="model-pricing-captured-models"
             >
               <OText variant="meta" class="text-2xs block">
@@ -138,7 +129,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 "
               />
             </div>
-          </div>
+          </OFormSection>
 
           <!-- Pattern Examples Dialog -->
           <ODialog
@@ -148,96 +139,83 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :title="t('modelPricing.patternExamplesTitle')"
             :sub-title="t('modelPricing.patternExamplesDesc')"
           >
-            <div
-              class="examples-table border-card-glass-border rounded-default overflow-hidden border"
+            <OTable
+              :data="patternExamples"
+              :columns="patternExampleColumns"
+              row-key="match_pattern"
+              pagination="none"
+              sorting="none"
+              selection="none"
+              :show-global-filter="false"
+              :default-columns="false"
+              :fill-height="false"
+              :sticky-header="false"
+              dense
             >
-              <div
-                class="bg-surface-subtle border-card-glass-border text-2xs text-text-secondary grid grid-cols-[11.25rem_1fr_auto] gap-3 border-b px-3 py-1.5 font-bold tracking-[0.06em] uppercase"
-              >
-                <span>{{ t("modelPricing.patternExamplesModelCol") }}</span>
-                <span>{{ t("modelPricing.patternExamplesPatternCol") }}</span>
-              </div>
-              <div
-                v-for="ex in patternExamples"
-                :key="ex.name"
-                class="border-card-glass-border grid grid-cols-[11.25rem_1fr_auto] items-center gap-3 border-b px-3 py-2 text-xs last:border-b-0"
-              >
-                <OText variant="body-strong" class="text-xs">{{ ex.name }}</OText>
-                <!-- Presentation only. The copy button beside it keeps using
-                     @/utils/clipboard: OCode's own `copyable` is
-                     navigator.clipboard-only, which fails silently on HTTP and
-                     inside reka-ui's focus trap. -->
-                <OCode truncate>{{ ex.match_pattern }}</OCode>
+              <template #cell-name="{ row }">
+                <OText variant="body-strong" class="text-xs">{{ row.name }}</OText>
+              </template>
+              <!-- Not `copyable`: navigator.clipboard fails on HTTP and inside the focus trap. -->
+              <template #cell-match_pattern="{ row }">
+                <OCode truncate>{{ row.match_pattern }}</OCode>
+              </template>
+              <template #cell-actions="{ row }">
                 <OButton
                   variant="ghost"
                   size="icon-xs-sq"
-                  class="opacity-40 hover:opacity-100"
-                  :data-test="`model-pricing-example-copy-btn-${ex.name}`"
-                  @click="copyPattern(ex.match_pattern)"
+                  :icon-left="copiedPattern === row.match_pattern ? 'check' : 'content-copy'"
+                  :aria-label="t('modelPricing.copyPattern')"
+                  :data-test="`model-pricing-example-copy-btn-${row.name}`"
+                  @click="copyPattern(row.match_pattern)"
                 >
-                  <OIcon
-                    :name="copiedPattern === ex.match_pattern ? 'check' : 'content-copy'"
-                    size="xs"
-                    :class="copiedPattern === ex.match_pattern ? 'text-status-positive' : ''"
-                  />
                   <OTooltip
                     :side-offset="4"
                     :content="
-                      copiedPattern === ex.match_pattern
+                      copiedPattern === row.match_pattern
                         ? t('modelPricing.copied')
                         : t('modelPricing.copyPattern')
                     "
                   />
                 </OButton>
-              </div>
-            </div>
+              </template>
+            </OTable>
           </ODialog>
 
-          <!-- ── Pricing Tiers ── -->
-          <div class="border-card-glass-border rounded-default border">
-            <div
-              class="bg-surface-panel border-card-glass-border rounded-t-default flex flex-row items-center justify-between gap-3 border-b px-4 py-2.5"
-            >
-              <div class="flex items-center gap-1">
-                <OText variant="panel-title" class="text-compact font-semibold">
-                  {{ t("modelPricing.pricingTiers") }}
-                </OText>
-                <OPopover
-                  v-model:open="tiersHintOpen"
-                  side="bottom"
-                  align="start"
-                  :aria-label="t('modelPricing.aboutPricingTiers')"
-                >
-                  <template #trigger>
-                    <OButton
-                      variant="ghost"
-                      size="xs"
-                      icon-left="info-outline"
-                      data-test="model-pricing-tiers-hint-trigger"
-                    >
-                      <span class="max-md:sr-only">{{ t("modelPricing.aboutPricingTiers") }}</span>
-                    </OButton>
-                  </template>
-                  <p
-                    class="w-96 max-w-[calc(100vw-1.5rem)] p-3 leading-5"
-                    data-test="model-pricing-tiers-hint"
+          <OFormSection variant="plain" :title="t('modelPricing.pricingTiers')">
+            <template #actions>
+              <OPopover
+                v-model:open="tiersHintOpen"
+                side="bottom"
+                align="start"
+                :aria-label="t('modelPricing.aboutPricingTiers')"
+              >
+                <template #trigger>
+                  <OButton
+                    variant="ghost"
+                    size="xs"
+                    icon-left="info-outline"
+                    data-test="model-pricing-tiers-hint-trigger"
                   >
-                    <OText variant="meta">{{ t("modelPricing.pricingTiersDesc") }}</OText>
-                  </p>
-                </OPopover>
-              </div>
-            </div>
+                    <span class="max-md:sr-only">{{ t("modelPricing.aboutPricingTiers") }}</span>
+                  </OButton>
+                </template>
+                <p
+                  class="w-96 max-w-[calc(100vw-1.5rem)] p-3 leading-5"
+                  data-test="model-pricing-tiers-hint"
+                >
+                  <OText variant="meta">{{ t("modelPricing.pricingTiersDesc") }}</OText>
+                </p>
+              </OPopover>
+            </template>
 
-            <div class="flex flex-col gap-3 px-4 pt-2.5 pb-2">
+            <div class="flex flex-col gap-3">
               <div
                 v-for="(tier, idx) in formTiers"
                 :key="idx"
-                class="border-card-glass-border rounded-default overflow-hidden border"
+                class="border-border-default flex flex-col gap-3 not-first:border-t not-first:pt-3"
               >
                 <!-- Tier Header -->
-                <div
-                  class="bg-surface-panel border-card-glass-border flex items-center justify-between gap-2 border-b px-4 py-2"
-                >
+                <div class="flex items-center justify-between gap-2">
                   <div class="flex items-center gap-2">
                     <span
                       class="tier-name-label text-text-secondary shrink-0 text-xs font-medium whitespace-nowrap"
@@ -265,17 +243,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </div>
 
                 <!-- Tier Body -->
-                <div class="tier-body flex flex-col gap-3 p-3 px-4">
+                <div class="tier-body flex flex-col gap-3">
                   <div
                     v-if="idx > 0"
-                    class="rounded-default bg-surface-panel border-card-glass-border border px-3.5 py-3"
+                    class="flex flex-col gap-2"
                     :data-test="`model-pricing-tier-filter-${idx}`"
                   >
-                    <OText variant="section">
-                      {{ t("modelPricing.applyTierWhen") }}
-                    </OText>
-                    <div class="text-2xs text-text-secondary mt-px mb-2">
-                      {{ t("modelPricing.attributeRulesDesc") }}
+                    <div class="flex items-center gap-1">
+                      <OText variant="section">
+                        {{ t("modelPricing.applyTierWhen") }}
+                      </OText>
+                      <span
+                        tabindex="0"
+                        role="img"
+                        class="text-text-secondary inline-flex items-center"
+                        :aria-label="t('modelPricing.attributeRulesDesc')"
+                      >
+                        <OIcon name="info-outline" size="sm" />
+                        <OTooltip
+                          :content="t('modelPricing.attributeRulesDesc')"
+                          max-width="20rem"
+                        />
+                      </span>
                     </div>
                     <FilterBuilder
                       profile="model-pricing"
@@ -298,15 +287,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                   <!-- Recurring UTC time windows (non-default tiers only). Used by
                        providers that bill peak / off-peak rates, e.g. DeepSeek. -->
-                  <div
-                    v-if="idx > 0 && tierWindows(tier).length"
-                    class="rounded-default bg-surface-panel border-card-glass-border border px-3.5 py-3"
-                  >
-                    <OText variant="section">
-                      {{ t("modelPricing.timeWindows") }}
-                    </OText>
-                    <div class="text-2xs text-text-secondary mt-px mb-2">
-                      {{ t("modelPricing.timeWindowsDesc") }}
+                  <div v-if="idx > 0 && tierWindows(tier).length" class="flex flex-col gap-2">
+                    <div class="flex items-center gap-1">
+                      <OText variant="section">
+                        {{ t("modelPricing.timeWindows") }}
+                      </OText>
+                      <span
+                        tabindex="0"
+                        role="img"
+                        class="text-text-secondary inline-flex items-center"
+                        :aria-label="t('modelPricing.timeWindowsDesc')"
+                      >
+                        <OIcon name="info-outline" size="sm" />
+                        <OTooltip :content="t('modelPricing.timeWindowsDesc')" max-width="20rem" />
+                      </span>
                     </div>
                     <!-- Key by INDEX to match the index-based field names — see the
                          price-row comment below for why a stable-id key breaks binding. -->
@@ -461,7 +455,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       <!-- Column headers (only when rows exist) -->
                       <div
                         v-if="tier.prices.length"
-                        class="price-table-head text-2xs text-text-secondary grid grid-cols-[1fr_10rem_auto] gap-2 px-3 py-1.5 font-semibold tracking-[0.01em] max-lg:grid-cols-[1fr_6rem_auto]"
+                        class="price-table-head text-2xs text-text-secondary grid grid-cols-[1fr_10rem_auto] gap-2 py-1.5 font-semibold tracking-[0.01em] max-lg:grid-cols-[1fr_6rem_auto]"
                       >
                         <span>{{ t("modelPricing.usageKeyCol") }}</span>
                         <span>{{ t("modelPricing.colPrice") }}</span>
@@ -479,7 +473,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       <div
                         v-for="(_entry, entryIdx) in tier.prices"
                         :key="entryIdx"
-                        class="price-row grid grid-cols-[1fr_10rem_auto] items-start gap-2 px-3 py-0.5 max-lg:grid-cols-[1fr_6rem_auto]"
+                        class="price-row grid grid-cols-[1fr_10rem_auto] items-start gap-2 py-0.5 max-lg:grid-cols-[1fr_6rem_auto]"
                       >
                         <OFormInput
                           :name="`tiers[${idx}].prices[${entryIdx}].key`"
@@ -526,12 +520,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         size="inline"
                         hide-action
                         :title="t('modelPricing.noPricesDefined')"
-                        :description="t('modelPricing.noPricesDesc')"
                       />
 
                       <!-- Add row (staging draft, form-owned) -->
                       <div
-                        class="price-add-row grid grid-cols-[1fr_10rem_auto] items-center gap-2 px-3 py-1 max-lg:grid-cols-[1fr_6rem_auto]"
+                        class="price-add-row grid grid-cols-[1fr_10rem_auto] items-center gap-2 py-1 max-lg:grid-cols-[1fr_6rem_auto]"
                         :class="{
                           'price-add-row--no-top': !tier.prices.length,
                         }"
@@ -623,13 +616,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 {{ t("modelPricing.addTier") }}
               </OButton>
             </div>
-          </div>
+          </OFormSection>
         </div>
       </ConstrainedPage>
 
       <!-- Footer -->
       <div
-        class="page-footer border-card-glass-border flex h-12.5 shrink-0 items-center justify-end gap-2 border-t px-6"
+        class="page-footer border-card-glass-border px-page-edge flex h-12.5 shrink-0 items-center justify-end gap-2 border-t"
       >
         <OButton
           variant="outline"
@@ -695,6 +688,9 @@ import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormTime from "@/lib/forms/Time/OFormTime.vue";
 import UtcHoursBar, { type UtcHoursWindow } from "@/components/settings/UtcHoursBar.vue";
 import OCode from "@/lib/core/Code/OCode.vue";
+import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
+import OTable from "@/lib/core/Table/OTable.vue";
+import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -753,6 +749,31 @@ const patternExamples = [
   { name: raw("Gemini 2.5 Pro"), match_pattern: "gemini-2.5-pro" },
   { name: raw("GPT-4o Mini"), match_pattern: "gpt-4o-mini" },
 ];
+type PatternExample = (typeof patternExamples)[number];
+
+const patternExampleColumns = computed<OTableColumnDef<PatternExample>[]>(() => [
+  {
+    id: "name",
+    header: t("modelPricing.patternExamplesModelCol"),
+    accessorKey: "name",
+    size: 180,
+    meta: { align: "left", isName: true },
+  },
+  {
+    id: "match_pattern",
+    header: t("modelPricing.patternExamplesPatternCol"),
+    accessorKey: "match_pattern",
+    size: 200,
+    meta: { align: "left", autoWidth: true },
+  },
+  {
+    id: "actions",
+    header: raw(""),
+    size: 48,
+    isAction: true,
+    meta: { align: "center", actionCount: 1 },
+  },
+]);
 
 const orgIdentifier = computed(() => store.state.selectedOrganization?.identifier || "");
 const saveModelPricing = useMutation(() => saveModelPricingMutation(orgIdentifier.value));

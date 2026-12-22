@@ -19,7 +19,7 @@ import { useOrgId } from "@/composables/query";
 import { openAlertReview } from "@/components/alert_calibration/reviewAlert";
 import { requestAlertCreation } from "@/composables/alerts/useAlertCreation";
 import { writeSyntheticPrefill } from "@/utils/synthetics/syntheticPrefill";
-import { loadReviewContext, openBulkReview } from "./bulk/useBulkReview";
+import { openBulkReview } from "./bulk/useBulkReview";
 import type { DismissTarget } from "@/components/alert_calibration/dismissals";
 import type { InsightCta, InsightParts } from "./insightCopy";
 import { resolveDraft } from "./targets/alertDraft";
@@ -64,8 +64,8 @@ export function useInsightActions() {
       return;
     }
     if (cta.target.type === "bulk") {
+      // BulkReviewDrawer loads the review's context when it opens; a second load here would abort that one.
       openBulkReview(cta.target.request);
-      void loadReviewContext(orgId.value);
       return;
     }
     if (pendingId.value) return;

@@ -84,10 +84,11 @@ pub(super) fn apply_index_rules(
     let index_fields: HashSet<String> = settings.index_fields.iter().cloned().collect();
 
     // files written before a field joined FTS have none of its terms in `_all`
+    let fts_fields = settings.match_all_fts_fields(time_range.0);
     let mut index_rule = IndexRule::new(
         index_fields.clone(),
         settings.fts_fields_indexed_since(time_range.0),
-        settings.fts_fields.clone(),
+        fts_fields.to_vec(),
         index_condition_ref.clone(),
     );
     if settings.fts_index_disabled {
@@ -128,8 +129,7 @@ pub(super) fn apply_index_rules(
     }
 
     let rewrite_match_rule = RewriteMatchPhysical::new(
-        settings
-            .fts_fields
+        fts_fields
             .iter()
             .map(|f| {
                 (
@@ -176,7 +176,7 @@ mod tests {
     use std::sync::Arc;
 
     use arrow_schema::{DataType, Field, Schema};
-    use config::{meta::stream::StreamSettings, utils::time::BASE_TIME};
+    use config::{ALL_VALUES_COL_NAME, meta::stream::StreamSettings, utils::time::BASE_TIME};
     use datafusion::{
         execution::{SessionStateBuilder, runtime_env::RuntimeEnvBuilder},
         physical_plan::displayable,
@@ -186,8 +186,9 @@ mod tests {
     use super::*;
     use crate::{
         datafusion::{
-            datasource::empty_table::NewEmptyTable, optimizer::rewrite_histogram::RewriteHistogram,
-            udf::time::histogram,
+            datasource::empty_table::NewEmptyTable,
+            optimizer::rewrite_histogram::RewriteHistogram,
+            udf::{fulltext::match_all::MATCH_ALL_UDF, time::histogram},
         },
         index::Condition,
     };
@@ -289,8 +290,10 @@ mod tests {
             Field::new("_timestamp", DataType::Int64, false),
             Field::new("service", DataType::Utf8, false),
             Field::new("message", DataType::Utf8, false),
+            Field::new(ALL_VALUES_COL_NAME, DataType::Utf8, true),
         ]));
         let ctx = SessionContext::new();
+        ctx.register_udf(MATCH_ALL_UDF.clone());
         let provider = NewEmptyTable::new("default", schema.clone());
         ctx.register_table("default", Arc::new(provider)).unwrap();
         let logical_plan = ctx.state().create_logical_plan(sql).await.unwrap();
@@ -354,6 +357,64 @@ mod tests {
         assert!(index.scan_condition().is_some());
         assert_eq!(index.mode, None);
         assert!(plan_text(&plan).contains("LIKE %timeout%"));
+    }
+
+    #[tokio::test]
+    async fn all_values_is_the_only_match_all_input() {
+        let mut settings = settings_with_fts_added_at(None, 0);
+        settings.settings.as_mut().unwrap().index_all_values = true;
+        settings.fts_fields.push(ALL_VALUES_COL_NAME.into());
+        let start = BASE_TIME.timestamp_micros() + 100;
+        let sql = "SELECT count(*) FROM default WHERE match_all('conn-timeout')";
+
+        let (_, index) = plan_with_settings(sql, (start, start + 10), &settings, &index_on()).await;
+        assert_eq!(index.condition.unwrap().fts_fields, [ALL_VALUES_COL_NAME]);
+        let (scan, _) =
+            plan_with_settings(sql, (start, start + 10), &settings, &IndexInfo::default()).await;
+        let text = plan_text(&scan);
+        assert!(
+            text.contains("_all_values@") && !text.contains("message@"),
+            "{text}"
+        );
+
+        settings
+            .settings
+            .as_mut()
+            .unwrap()
+            .index_fields_updated_at
+            .insert(ALL_VALUES_COL_NAME.into(), start);
+        let (_, before_index) =
+            plan_with_settings(sql, (start - 1, start + 10), &settings, &index_on()).await;
+        assert_eq!(
+            before_index.condition.unwrap().fts_fields,
+            ["message", ALL_VALUES_COL_NAME]
+        );
+        let (before_scan, _) = plan_with_settings(
+            sql,
+            (start - 1, start + 10),
+            &settings,
+            &IndexInfo::default(),
+        )
+        .await;
+        let before_text = plan_text(&before_scan);
+        assert!(
+            before_text.contains("message@") && before_text.contains("_all_values@"),
+            "{before_text}"
+        );
+
+        let (_, after_index) =
+            plan_with_settings(sql, (start, start + 10), &settings, &index_on()).await;
+        assert_eq!(
+            after_index.condition.unwrap().fts_fields,
+            [ALL_VALUES_COL_NAME]
+        );
+        let (after_scan, _) =
+            plan_with_settings(sql, (start, start + 10), &settings, &IndexInfo::default()).await;
+        let after_text = plan_text(&after_scan);
+        assert!(
+            after_text.contains("_all_values@") && !after_text.contains("message@"),
+            "{after_text}"
+        );
     }
 
     #[tokio::test]
@@ -442,6 +503,30 @@ mod tests {
         let (_plan, index) =
             plan_with_index("SELECT * FROM default WHERE service = 'auth'", true).await;
         assert_eq!(index.scan_condition(), index.condition);
+    }
+
+    #[tokio::test]
+    async fn test_apply_index_rules_keeps_sql_timestamp_filter() {
+        let start = BASE_TIME.timestamp_micros();
+        let end = start + 100;
+        let filters = [
+            format!("_timestamp >= {start} AND _timestamp < {end}"),
+            format!("_timestamp >= {}", start + 10),
+            format!(
+                "_timestamp >= {} AND _timestamp < {}",
+                start - 1000,
+                start - 500
+            ),
+            format!("service = 'auth' AND _timestamp < {}", end - 50),
+        ];
+
+        for filter in filters {
+            let sql = format!("SELECT count(*) FROM default WHERE {filter}");
+            let (plan, index) = plan_with_index(&sql, true).await;
+            assert_eq!(index.mode, None, "{sql}");
+            assert!(!index.use_metadata_count(), "{sql}");
+            assert!(plan_text(&plan).contains("_timestamp@"), "{sql}");
+        }
     }
 
     #[test]

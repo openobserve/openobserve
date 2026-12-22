@@ -125,7 +125,6 @@ impl OpenApi for ApiDoc {
         (name = "Announcements", description = "Operator-authored announcement banners shown across organizations (enterprise)"),
         (name = "Alert Calibration", description = "Per-org alert calibration settings and on-demand runs (enterprise)"),
         (name = "Anomaly Detection", description = "Anomaly detection configs, model training and detection history (enterprise)"),
-        (name = "Workflows", description = "Workflow authoring, drafts, runs and run history (enterprise)"),
         (name = "Security", description = "Security sources, OCSF packs, detections, cases and investigation (enterprise)"),
         (name = "AWS Marketplace", description = "AWS Marketplace subscription linking (cloud)"),
         (name = "AnnotationQueues", description = "Annotation queues for human review of LLM traces (enterprise)"),
@@ -191,9 +190,6 @@ struct ApiDocInfo;
     config::meta::stream::UpdateStreamSettings,
     config::meta::stream::SecuritySourceSetting,
     config::meta::gen_ai::GenAiAgentMappingConfig,
-    config::meta::gen_ai::HarnessStripRequest,
-    config::meta::gen_ai::HarnessStripResponse,
-    config::meta::gen_ai::HarnessStripped,
     gen_ai::GenAiAgentListItem,
     gen_ai::GenAiAgentListResponse,
     openobserve_api_management::request::gen_ai_health::DataHealthResponse,
@@ -242,8 +238,6 @@ struct CoreSchemas;
 #[derive(OpenApi)]
 #[openapi(components(schemas(
     // Enrichment Tables
-    config::meta::enrichment_table::EnrichmentTableStatus,
-    config::meta::enrichment_table::EnrichmentTableUrlJob,
     enrichment_table::EnrichmentTableUrlRequest,
     // Dashboards
     openobserve_api_management::models::dashboards::DashboardRequestBody,
@@ -426,9 +420,6 @@ struct AlertSchemas;
     ingestion_common::RecordStatus,
     ingestion_common::StreamStatus,
     ingestion_common::IngestionResponse,
-    meta::ingest_rejections::RecentRejections,
-    meta::ingest_rejections::IngestRejection,
-    meta::ingest_rejections::RejectionReason,
     meta::loki::LokiPushResponse,
     meta::loki::LokiPushRequest,
     meta::loki::LokiStream,
@@ -480,14 +471,9 @@ struct FolderOrgSchemas;
 #[derive(OpenApi)]
 #[openapi(components(schemas(
     // Service Streams (enterprise)
-    service_streams::CorrelationRequest,
-    config::meta::service_streams::CorrelationResponse,
     config::meta::service_streams::DimensionAnalytics,
     config::meta::service_streams::DimensionAnalyticsSummary,
     config::meta::service_streams::CardinalityClass,
-    config::meta::service_streams::RelatedStreams,
-    config::meta::service_streams::SkippedStream,
-    config::meta::service_streams::StreamInfo,
     config::meta::correlation::IdentitySet,
     config::meta::correlation::ServiceIdentityConfig,
     config::meta::correlation::FieldAlias,
@@ -609,7 +595,6 @@ struct FolderOrgSchemas;
     openobserve_core::rum_pa::FilterField,
     openobserve_core::rum_pa::PageOp,
     openobserve_core::rum_pa::PageRule,
-    openobserve_core::rum_pa::PutAppSettings,
     openobserve_core::rum_pa::BuiltinBots,
     openobserve_core::rum_pa::AppSettings,
 )))]
@@ -629,7 +614,6 @@ struct ServiceFleetSchemas;
     openobserve_api_management::request::organization::org::rename_org,
     openobserve_api_management::request::organization::assume_service_account::assume_service_account,
     openobserve_api_management::request::organization::org::org_summary,
-    openobserve_api_management::request::organization::org::org_overview,
     openobserve_api_management::request::organization::org::get_user_passcode,
     openobserve_api_management::request::organization::org::update_user_passcode,
     openobserve_api_management::request::organization::org::get_user_rumtoken,
@@ -639,10 +623,6 @@ struct ServiceFleetSchemas;
     openobserve_api_management::request::organization::settings::create,
     openobserve_api_management::request::organization::system_settings::get_setting,
     openobserve_api_management::request::organization::system_settings::list_settings,
-    openobserve_api_management::request::organization::system_settings::set_org_setting,
-    openobserve_api_management::request::organization::system_settings::set_user_setting,
-    openobserve_api_management::request::organization::system_settings::delete_org_setting,
-    openobserve_api_management::request::organization::system_settings::delete_user_setting,
     openobserve_api_management::request::announcements::get_announcements,
     openobserve_api_management::request::announcements::get_announcements_config,
     openobserve_api_management::request::announcements::set_announcements_config,
@@ -689,7 +669,6 @@ struct ServiceFleetSchemas;
     rum::ingest::log,
     rum::ingest::data,
     rum::ingest::sessionreplay,
-    openobserve_api_management::request::ingest_rejections::recent_rejections,
 ))]
 struct CorePaths;
 
@@ -740,6 +719,8 @@ struct SearchDashboardPaths;
 #[openapi(paths(
     openobserve_api_management::request::alerts::create_alert,
     openobserve_api_management::request::alerts::validate_composite_alert,
+    openobserve_api_management::request::alerts::evaluate::evaluate_alert,
+    openobserve_api_management::request::alerts::library::get_suggestions,
     openobserve_api_management::request::alerts::get_composite_references,
     openobserve_api_management::request::alerts::get_composite_timeline,
     openobserve_api_management::request::alerts::get_alert,
@@ -876,50 +857,32 @@ struct AlertPaths;
     openobserve_api_management::request::db_monitoring::handler::get_dbm_samples,
     openobserve_api_management::request::db_monitoring::handler::get_dbm_activity,
     openobserve_api_management::request::db_monitoring::handler::get_dbm_query_insights,
-    openobserve_api_management::request::db_monitoring::handler::get_dbm_query_plans,
-    openobserve_api_management::request::db_monitoring::handler::get_dbm_query_server_metrics,
     openobserve_api_management::request::db_monitoring::handler::get_dbm_server_queries,
     openobserve_api_management::request::db_monitoring::handler::get_dbm_server_samples,
     openobserve_api_management::request::db_monitoring::handler::get_dbm_instances,
     openobserve_api_management::request::db_monitoring::handler::get_dbm_instance_metrics,
-    openobserve_api_management::request::db_monitoring::handler::get_dbm_badges,
     service_versions::list,
     service_versions::deploys,
     service_versions::verdicts,
     service_versions::services,
     service_versions::compare,
-    service_versions::delete,
 ))]
 struct PipelineAuthzPaths;
 
 #[derive(OpenApi)]
 #[openapi(paths(
-    service_identity::envs,
-    service_identity::unresolved,
-    service_identity::overrides,
-    service_identity::put_override,
-    service_identity::delete_override,
-    service_identity::list_aliases,
-    service_identity::create_alias,
-    service_identity::update_alias,
-    service_identity::delete_alias,
     service_identity::bulk_aliases,
-    service_identity::undo_aliases,
     service_streams::list_services,
     service_streams::get_dimension_analytics,
-    service_streams::correlate_streams,
     service_streams::get_identity_config,
     service_streams::save_identity_config,
-    service_streams::reset_services,
     gen_ai::clear_agent_registry,
     gen_ai::get_agent_mapping,
     gen_ai::list_scored_agents,
     gen_ai::save_agent_mapping,
-    gen_ai::strip_harness_text,
     openobserve_api_management::request::gen_ai_health::get_data_health,
     openobserve_api_management::request::model_pricing::list_unpriced,
     openobserve_api_management::request::alerts::deduplication::get_semantic_groups,
-    openobserve_api_management::request::starter_packs::get_catalog,
     openobserve_api_management::request::metrics_usage::get_metric_usage,
     openobserve_api_management::request::metrics_usage::get_org_metric_usage,
 ))]
@@ -946,7 +909,6 @@ struct SecretIdentityPaths;
     openobserve_api_management::request::downtimes::update_downtime,
     openobserve_api_management::request::downtimes::cancel_downtime,
     openobserve_api_management::request::downtimes::extend_downtime,
-    openobserve_api_management::request::downtimes::test_downtime,
     openobserve_api_management::request::downtimes::move_downtimes,
     openobserve_api_management::request::downtimes::delete_downtime,
     openobserve_api_management::request::fleet::list_collectors,
@@ -1036,7 +998,6 @@ struct SloFleetPaths;
     rum_analytics::update_funnel,
     rum_analytics::delete_funnel,
     rum_analytics::get_app_settings,
-    rum_analytics::put_app_settings,
 ))]
 struct SyntheticsRumPaths;
 
@@ -1066,7 +1027,6 @@ struct SyntheticsRumPaths;
     openobserve_api_management::request::alerts::list_alert_group_transitions,
     openobserve_api_management::request::alerts::list_alert_groups,
     openobserve_api_management::request::alerts::templates::delete_template_bulk,
-    openobserve_api_management::request::alerts::templates::preview_template,
     openobserve_api_management::request::authz::fga::get_resources,
     openobserve_api_management::request::dashboards::delete_dashboard_bulk,
     openobserve_api_management::request::dashboards::reports::delete_report_bulk,
@@ -1150,7 +1110,6 @@ struct BulkSettingsPaths;
     openobserve_api_management::request::users::authentication,
     openobserve_api_management::request::users::delete_bulk,
     openobserve_api_management::request::users::list_roles,
-    openobserve_api_pipelines::request::enrichment_table::get_all_enrichment_table_statuses,
     openobserve_api_pipelines::request::functions::delete_function_bulk,
     openobserve_api_pipelines::request::pipeline::delete_pipeline_bulk,
     openobserve_api_search::promql::format_query_post,
@@ -1180,8 +1139,12 @@ struct StatusPagePaths;
     o2_enterprise::enterprise::ai::toolsets::ToolsetListResponse,
     o2_enterprise::enterprise::ai::toolsets::ToolsetStatus,
     o2_enterprise::enterprise::ai::toolsets::ToolsetState,
+    o2_enterprise::enterprise::ai::toolsets::oauth_code::ToolsetConnection,
     o2_enterprise::enterprise::ai::toolsets::ToolsetKind,
     openobserve_api_management::request::ai::toolsets::ToolsetPatch,
+    o2_enterprise::enterprise::ai::toolsets::shared_app::SharedAppsView,
+    o2_enterprise::enterprise::ai::toolsets::shared_app::SharedAppView,
+    o2_enterprise::enterprise::ai::toolsets::shared_app::SharedAppsSettings,
     common::meta::organization::AiPermissionTier,
     common::meta::organization::AiDataSharingLevel,
     o2_enterprise::enterprise::password_policy::lockout::LockoutState,
@@ -1260,6 +1223,7 @@ struct EnterpriseLlmEvalPaths;
 #[derive(OpenApi)]
 #[openapi(paths(
     openobserve_api_management::request::users::get,
+    openobserve_api_management::request::organization::org::all_organizations,
     openobserve_api_management::request::organization::password_policy::get_policy,
     openobserve_api_management::request::organization::password_policy::set_policy,
     openobserve_api_management::request::organization::password_policy::get_password_complexity,
@@ -1285,22 +1249,8 @@ struct EnterpriseLlmEvalPaths;
     openobserve_api_management::request::anomaly_detection::train_model,
     openobserve_api_management::request::anomaly_detection::cancel_training,
     openobserve_api_management::request::anomaly_detection::detect_anomalies,
-    openobserve_api_management::request::anomaly_detection::get_detection_history,
-    openobserve_api_management::request::anomaly_detection::get_explore,
     openobserve_api_management::request::alerts::history::get_all_anomaly_history,
     openobserve_api_management::request::alerts::history_summary::get_alert_history_summary,
-    openobserve_api_management::request::workflows::save_workflow,
-    openobserve_api_management::request::workflows::list_workflows,
-    openobserve_api_management::request::workflows::move_workflows,
-    openobserve_api_management::request::workflows::delete_workflows,
-    openobserve_api_management::request::workflows::update_workflows,
-    openobserve_api_management::request::workflows::test_workflow,
-    openobserve_api_management::request::workflows::trigger_workflow,
-    openobserve_api_management::request::workflows::get_workflow_errors,
-    openobserve_api_management::request::workflows::retry_workflow,
-    openobserve_api_management::request::workflows::enable_workflow,
-    openobserve_api_management::request::workflows::get_workflow_history,
-    openobserve_api_management::request::workflows::promote_draft,
 ))]
 struct EnterpriseOpsPaths;
 
@@ -1308,18 +1258,6 @@ struct EnterpriseOpsPaths;
 #[derive(OpenApi)]
 #[openapi(paths(
     openobserve_api_management::request::ai::events::events,
-    crate::handler::http::request::mcp_oauth::admin::list_my_grants,
-    crate::handler::http::request::mcp_oauth::admin::revoke_my_grant,
-    crate::handler::http::request::mcp_oauth::admin::narrow_my_grant,
-    crate::handler::http::request::mcp_oauth::admin::list_grants,
-    crate::handler::http::request::mcp_oauth::admin::revoke_all_grants,
-    crate::handler::http::request::mcp_oauth::admin::revoke_grant,
-    crate::handler::http::request::mcp_oauth::admin::narrow_grant,
-    crate::handler::http::request::mcp_oauth::admin::revoke_user_grants,
-    crate::handler::http::request::mcp_oauth::admin::get_policy,
-    crate::handler::http::request::mcp_oauth::admin::put_policy,
-    crate::handler::http::request::mcp_oauth::admin::get_blocked_domains,
-    crate::handler::http::request::mcp_oauth::admin::put_blocked_domains,
     openobserve_api_management::request::ai::chat::chat,
     openobserve_api_management::request::ai::chat::chat_stream,
     openobserve_api_management::request::ai::chat::feedback,
@@ -1331,6 +1269,8 @@ struct EnterpriseOpsPaths;
     openobserve_api_management::request::ai::toolsets::create,
     openobserve_api_management::request::ai::toolsets::delete,
     openobserve_api_management::request::ai::toolsets::prebuilt,
+    openobserve_api_management::request::ai::toolsets::shared_apps,
+    openobserve_api_management::request::ai::toolsets::shared_apps_settings,
     openobserve_api_management::request::ai::toolsets::get,
     openobserve_api_management::request::ai::toolsets::list,
     openobserve_api_management::request::ai::toolsets::list_for_agent,
@@ -1405,6 +1345,22 @@ struct EnterpriseDatasetPaths;
     openobserve_api_management::request::oncall::create_team,
     openobserve_api_management::request::oncall::create_unavailability,
     openobserve_api_management::request::oncall::delete_contact,
+    openobserve_api_management::request::oncall::devices::delete_member_device,
+    openobserve_api_management::request::oncall::devices::delete_my_device,
+    openobserve_api_management::request::oncall::devices::get_relay_status,
+    openobserve_api_management::request::oncall::devices::list_member_devices,
+    openobserve_api_management::request::oncall::devices::list_my_devices,
+    openobserve_api_management::request::oncall::devices::put_my_device,
+    openobserve_api_management::request::oncall::devices::test_my_device,
+    openobserve_api_management::request::oncall::pairing::approve_pairing,
+    openobserve_api_management::request::oncall::pairing::create_pairing,
+    openobserve_api_management::request::oncall::pairing::get_pairing,
+    openobserve_api_management::request::mobile::pair,
+    openobserve_api_management::request::mobile::login,
+    openobserve_api_management::request::mobile::refresh_token,
+    openobserve_api_management::request::mobile::sign_out,
+    openobserve_api_management::request::mobile::receipts,
+    openobserve_api_management::request::mobile::acknowledge,
     openobserve_api_management::request::oncall::delete_override,
     openobserve_api_management::request::oncall::delete_ownership_rule,
     openobserve_api_management::request::oncall::delete_team,
@@ -1516,13 +1472,9 @@ struct EnterpriseOnCallPaths;
     openobserve_api_search::search::query_manager::cancel_query,
     openobserve_api_search::search::query_manager::query_status,
     openobserve_api_search::search::search_inspector::get_search_profile,
-    openobserve_core::traces::agent_signals::api::compare_agent_versions,
-    openobserve_core::traces::agent_signals::api::get_agent_signals,
-    openobserve_core::traces::service_graph::api::get_edge_history,
     openobserve_api_management::request::autoobserve::entity_types,
     openobserve_api_management::request::autoobserve::coverage,
     openobserve_api_management::request::autoobserve::coverage_history,
-    openobserve_api_management::request::autoobserve::writable_folders,
     openobserve_api_management::request::autoobserve::stream_volume,
     openobserve_api_management::request::autoobserve::suggestions,
     openobserve_api_management::request::autoobserve::decisions::preview_decision,
@@ -1535,8 +1487,6 @@ struct EnterpriseOnCallPaths;
     openobserve_api_management::request::autoobserve::incidents::list_incidents,
     openobserve_api_management::request::autoobserve::review::get_review,
     openobserve_api_management::request::autoobserve::review::put_verdict,
-    openobserve_api_management::request::autoobserve::paging::get_paging_settings,
-    openobserve_api_management::request::autoobserve::paging::put_paging_settings,
     openobserve_api_management::request::autoresolve::runs::get_summary,
     openobserve_api_management::request::autoresolve::runs::list_runs,
     openobserve_api_management::request::autoresolve::runs::get_incident,
@@ -1545,6 +1495,7 @@ struct EnterpriseOnCallPaths;
     openobserve_api_management::request::autoresolve::runs::get_run_live_stream,
     openobserve_api_management::request::autoresolve::runs::approve_run,
     openobserve_api_management::request::autoresolve::runs::decline_run,
+    openobserve_api_management::request::autoresolve::runs::unblock_run,
     openobserve_api_management::request::autoresolve::runs::replan_run,
     openobserve_api_management::request::autoresolve::runs::post_verdict,
     openobserve_api_management::request::autoresolve::runs::add_connection,
@@ -1553,6 +1504,7 @@ struct EnterpriseOnCallPaths;
     openobserve_api_management::request::autoresolve::saved::get_saved,
     openobserve_api_management::request::autoresolve::saved::update_saved,
     openobserve_api_management::request::autoresolve::saved::delete_saved,
+    openobserve_api_management::request::autoresolve::saved::stop_standing,
     openobserve_api_management::request::autoresolve::saved::add_saved_trigger,
     openobserve_api_management::request::autoresolve::saved::set_saved_trigger_enabled,
     openobserve_api_management::request::autoresolve::saved::remove_saved_trigger,
@@ -1578,7 +1530,6 @@ struct EnterpriseAutoPaths;
     openobserve_api_management::request::organization::org::get_paid_overage_status,
     openobserve_api_management::request::organization::org::set_paid_overage_status,
     openobserve_api_management::request::cloud::billings::get_ai_usage,
-    openobserve_api_management::request::organization::org::all_organizations,
     openobserve_api_management::request::organization::org::initiate_org_deletion,
     openobserve_api_management::request::organization::org::set_quota_usage_limit,
 ))]
@@ -1841,16 +1792,8 @@ mod experiment_tests {
         }
         let delete = &paths[format!("{anomaly}/{{config_id}}").as_str()]["delete"];
         assert_eq!(delete["x-o2-mcp"]["requires_confirmation"], true);
-        let history = &paths[format!("{anomaly}/{{config_id}}/history").as_str()]["get"];
-        assert_eq!(history["x-o2-mcp"]["enabled"], false);
-        for path in [
-            anomaly.to_string(),
-            format!("{anomaly}/{{config_id}}/history"),
-        ] {
-            let body =
-                &paths[path.as_str()]["get"]["responses"]["200"]["content"]["application/json"];
-            assert_eq!(body["schema"]["type"], "array", "{path}");
-        }
+        let body = &paths[anomaly]["get"]["responses"]["200"]["content"]["application/json"];
+        assert_eq!(body["schema"]["type"], "array", "{anomaly}");
     }
 
     #[test]
@@ -1929,11 +1872,7 @@ mod tests {
     ];
 
     #[cfg(feature = "enterprise")]
-    const GATED_MODULE_PREFIXES: &[&str] = &[
-        "/{org_id}/anomaly_detection",
-        "/{org_id}/workflows",
-        "/v2/{org_id}/workflows",
-    ];
+    const GATED_MODULE_PREFIXES: &[&str] = &["/{org_id}/anomaly_detection"];
 
     /// Spelled as the merged spec does; the router's own placeholder names differ.
     #[cfg(feature = "enterprise")]
@@ -1950,57 +1889,6 @@ mod tests {
             "delete",
         ),
         ("/api/{org_id}/anomaly_detection/{config_id}/detect", "post"),
-        ("/api/{org_id}/anomaly_detection/{config_id}/history", "get"),
-        ("/api/{org_id}/anomaly_detection/{config_id}/explore", "get"),
-        ("/api/{org_id}/workflows", "get"),
-        ("/api/{org_id}/workflows", "post"),
-        ("/api/v2/{org_id}/workflows/move", "patch"),
-        ("/api/{org_id}/workflows/test", "post"),
-        ("/api/{org_id}/workflows/{id}", "put"),
-        ("/api/{org_id}/workflows/{id}", "delete"),
-        ("/api/{org_id}/workflows/{id}/trigger", "post"),
-        ("/api/{org_id}/workflows/{id}/errors/{run_id}", "get"),
-        ("/api/{org_id}/workflows/{id}/retry", "post"),
-        ("/api/{org_id}/workflows/{id}/enable", "put"),
-        ("/api/{org_id}/workflows/{id}/history", "get"),
-        ("/api/{org_id}/workflows/promote/{id}", "post"),
-        ("/api/{org_id}/workflows/{id}/http_trigger", "get"),
-        ("/api/{org_id}/workflows/{id}/http_trigger", "put"),
-        ("/api/{org_id}/workflows/{id}/http_trigger", "delete"),
-        (
-            "/api/{org_id}/workflows/{id}/http_trigger/credentials",
-            "post",
-        ),
-        (
-            "/api/{org_id}/workflows/{id}/http_trigger/credentials/{cred_id}",
-            "delete",
-        ),
-        (
-            "/api/{org_id}/workflows/{id}/http_trigger/credentials/{cred_id}/secret",
-            "get",
-        ),
-        ("/api/{org_id}/workflows/{id}/http_trigger/test", "post"),
-    ];
-
-    /// Canonical `ApiGroupOperation` values; anything else is an alias or drops the route.
-    #[cfg(feature = "enterprise")]
-    const RATELIMIT_OPERATIONS: &[&str] = &["list", "get", "create", "update", "delete"];
-
-    /// Runs stay `create` so a flood of triggers cannot throttle ordinary edits in `update`.
-    #[cfg(feature = "enterprise")]
-    const WORKFLOWS_RATELIMIT: &[(&str, &str, &str)] = &[
-        ("/api/{org_id}/workflows", "post", "create"),
-        ("/api/{org_id}/workflows", "get", "list"),
-        ("/api/v2/{org_id}/workflows/move", "patch", "update"),
-        ("/api/{org_id}/workflows/{id}", "delete", "delete"),
-        ("/api/{org_id}/workflows/{id}", "put", "update"),
-        ("/api/{org_id}/workflows/test", "post", "create"),
-        ("/api/{org_id}/workflows/{id}/trigger", "post", "create"),
-        ("/api/{org_id}/workflows/{id}/errors/{run_id}", "get", "get"),
-        ("/api/{org_id}/workflows/{id}/retry", "post", "create"),
-        ("/api/{org_id}/workflows/{id}/enable", "put", "update"),
-        ("/api/{org_id}/workflows/{id}/history", "get", "get"),
-        ("/api/{org_id}/workflows/promote/{id}", "post", "update"),
     ];
 
     #[cfg(feature = "enterprise")]
@@ -2089,7 +1977,7 @@ mod tests {
         None
     }
 
-    /// `get(` inside a handler path such as `workflows::get_workflow_errors` is not a verb binding.
+    /// `get(` inside a handler path such as `anomaly_detection::get_config` is not a verb binding.
     #[cfg(feature = "enterprise")]
     fn binds_method(bindings: &str, method: &str) -> bool {
         let needle = format!("{method}(");
@@ -2111,12 +1999,6 @@ mod tests {
             path.strip_prefix(prefix)
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         })
-    }
-
-    /// The HTTP-trigger routes are served outside cloud but never published.
-    #[cfg(feature = "enterprise")]
-    fn published_in_this_edition(path: &str) -> bool {
-        !path.contains("/http_trigger")
     }
 
     #[cfg(feature = "enterprise")]
@@ -2153,15 +2035,23 @@ mod tests {
         routes
     }
 
+    /// Served routes kept out of the spec on purpose, keyed like `registered_gated_routes`.
+    #[cfg(feature = "enterprise")]
+    fn excluded_gated_routes() -> BTreeSet<(String, String)> {
+        include_str!("openapi_coverage/excluded_routes.txt")
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .filter_map(|line| line.split(" | ").next()?.split_once(' '))
+            .map(|(method, path)| (erase_placeholders(path), method.to_lowercase()))
+            .collect()
+    }
+
     #[cfg(feature = "enterprise")]
     fn assert_documented_statuses(expected: &[(&str, &str, &[&str])]) {
         let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
         let paths = spec.get("paths").unwrap().as_object().unwrap();
         let mut wrong = Vec::new();
         for (path, method, statuses) in expected {
-            if !published_in_this_edition(path) {
-                continue;
-            }
             let Some(operation) = paths.get(*path).and_then(|item| item.get(*method)) else {
                 wrong.push(format!("{method} {path}: absent from the spec"));
                 continue;
@@ -2272,15 +2162,15 @@ mod tests {
         "GetPasswordComplexity", "GetPasswordPolicy",
         "GetPlaygroundSnapshot", "GetRemoteTask", "GetRemoteTaskDraft",
         "GetRemoteTaskSigningStatus", "GetRemoteTaskStats", "GetRoleUsers", "GetScoreConfig",
-        "GetScoreConfigQualityTimeline", "GetScorer", "getWorkflowHistory", "list_prompt_activity",
+        "GetScoreConfigQualityTimeline", "GetScorer", "list_prompt_activity",
         "list_prompt_versions", "list_prompts", "list_toolsets", "ListAlertCalibrationDismissals",
         "ListAlertCalibrationRuns", "ListAlertCalibrationRunsForAlert",
         "ListAnnotationQueueItemReviews", "ListAnnotationQueueItems", "ListAnnotationQueues",
         "ListDatasetItems", "ListDatasets", "ListEvalJobs", "ListExperimentResultRows",
         "ListExperiments", "ListOcsfPacks", "ListRemoteTasks", "ListRemoteTaskVersions",
         "ListScoreConfigQuality", "ListScoreConfigQualityScores", "ListScoreConfigs",
-        "ListScoreConfigVersions", "ListScorers", "ListScorerVersions", "listWorkflowErrors",
-        "listWorkflows", "resolve_prompt", "UserGet",
+        "ListScoreConfigVersions", "ListScorers", "ListScorerVersions", "resolve_prompt",
+        "UserGet",
     ];
 
     /// Read tools the OSS spec documents whose routes only an enterprise router mounts.
@@ -2420,7 +2310,7 @@ mod tests {
     fn autoresolve_scope_admits_every_read_tool_not_kept_out() {
         use axum::http::Method;
         use openobserve_api_common::auth::delegation::in_autoresolve_scope;
-        use openobserve_mcp::tools::{enabled_tool_names, is_read_only_route};
+        use openobserve_mcp::tools::{enabled_tool_names, is_read_only_route, scope_path};
 
         #[allow(unused_mut)]
         let mut kept_out = AUTORESOLVE_KEPT_OUT.to_vec();
@@ -2443,14 +2333,9 @@ mod tests {
                 continue;
             }
             checked += 1;
-            let relative: Vec<&str> = path
-                .trim_start_matches("/api/")
-                .split('/')
-                .map(|s| if s.starts_with('{') { "zz" } else { s })
-                .collect();
             let admitted = in_autoresolve_scope(
                 &Method::from_bytes(method.as_bytes()).unwrap(),
-                &relative.join("/"),
+                &scope_path(path),
             );
             if admitted == kept_out.contains(&id.as_str()) {
                 drift.push(format!("{id}: {method} {path}"));
@@ -2593,7 +2478,12 @@ mod tests {
         assert!(op.is_object(), "PATCH toolsets/{{id}} is not documented");
         assert_eq!(op["x-o2-mcp"]["enabled"], false);
         let schemas = spec["components"]["schemas"].as_object().unwrap();
-        for name in ["ToolsetResponse", "ToolsetStatus", "ToolsetState"] {
+        for name in [
+            "ToolsetResponse",
+            "ToolsetStatus",
+            "ToolsetState",
+            "ToolsetConnection",
+        ] {
             assert!(schemas.contains_key(name), "schema {name} missing");
         }
     }
@@ -2608,21 +2498,6 @@ mod tests {
                 op["responses"].get(status).is_some(),
                 "query_exemplars {status}"
             );
-        }
-    }
-
-    #[test]
-    fn recent_rejections_path_and_schemas_are_registered() {
-        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
-        let op = &spec["paths"]["/api/{org_id}/ingest/recent_rejections"]["get"];
-        assert_eq!(op["operationId"], "GetRecentIngestRejections", "{op}");
-        assert_eq!(
-            op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
-            "#/components/schemas/RecentRejections"
-        );
-        let schemas = spec["components"]["schemas"].as_object().unwrap();
-        for name in ["RecentRejections", "IngestRejection", "RejectionReason"] {
-            assert!(schemas.contains_key(name), "schema {name} missing");
         }
     }
 
@@ -2743,6 +2618,30 @@ mod tests {
             .map(|error| format!("{error} at {}", error.instance_path()))
             .collect();
         assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    #[test]
+    fn alert_condition_value_accepts_numbers_and_strings() {
+        use utoipa::PartialSchema;
+
+        let components = serde_json::to_value(ApiDoc::openapi()).unwrap()["components"].clone();
+        for schema in [
+            config::meta::alerts::Condition::schema(),
+            openobserve_api_management::models::alerts::Condition::schema(),
+        ] {
+            let mut root = serde_json::to_value(schema).unwrap();
+            root["components"] = components.clone();
+            let validator = jsonschema::draft202012::new(&root).unwrap();
+            for value in [
+                serde_json::json!(0),
+                serde_json::json!(2.5),
+                serde_json::json!("x"),
+            ] {
+                let condition =
+                    serde_json::json!({"column": "value", "operator": ">=", "value": value});
+                assert!(validator.is_valid(&condition), "{condition}");
+            }
+        }
     }
 
     #[cfg(not(feature = "enterprise"))]
@@ -3084,7 +2983,6 @@ mod tests {
         let paths = spec.get("paths").unwrap().as_object().unwrap();
         let missing: Vec<_> = GATED_MODULE_ROUTES
             .iter()
-            .filter(|(path, _)| published_in_this_edition(path))
             .filter(|(path, method)| paths.get(*path).and_then(|p| p.get(*method)).is_none())
             .collect();
         assert!(
@@ -3106,7 +3004,11 @@ mod tests {
             .iter()
             .map(|(path, method)| (erase_placeholders(path), (*method).to_string()))
             .collect();
-        let unlisted: Vec<_> = registered.difference(&listed).collect();
+        let excluded = excluded_gated_routes();
+        let unlisted: Vec<_> = registered
+            .difference(&listed)
+            .filter(|route| !excluded.contains(*route))
+            .collect();
         let unregistered: Vec<_> = listed.difference(&registered).collect();
         assert!(
             unlisted.is_empty() && unregistered.is_empty(),
@@ -3122,9 +3024,6 @@ mod tests {
         let paths = spec.get("paths").unwrap().as_object().unwrap();
         let mut invalid = Vec::new();
         for (path, method) in GATED_MODULE_ROUTES {
-            if !published_in_this_edition(path) {
-                continue;
-            }
             let Some(operation) = paths.get(*path).and_then(|p| p.get(*method)) else {
                 invalid.push(format!("{method} {path}: absent from the spec"));
                 continue;
@@ -3155,7 +3054,6 @@ mod tests {
         let by_id = "/api/{org_id}/anomaly_detection/{config_id}";
         let train = "/api/{org_id}/anomaly_detection/{config_id}/train";
         let detect = "/api/{org_id}/anomaly_detection/{config_id}/detect";
-        let history = "/api/{org_id}/anomaly_detection/{config_id}/history";
         let bulk_history = "/api/{org_id}/anomaly_detection/history";
         assert_documented_statuses(&[
             (base, "get", &["200", "403", "500"]),
@@ -3166,185 +3064,8 @@ mod tests {
             (train, "post", &["200", "403", "404", "500"]),
             (train, "delete", &["200", "403", "404", "500"]),
             (detect, "post", &["200", "403", "404", "500"]),
-            (history, "get", &["200", "403", "500"]),
             (bulk_history, "get", &["200", "400", "403", "500"]),
         ]);
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[test]
-    fn workflows_document_the_statuses_their_handlers_return() {
-        let base = "/api/{org_id}/workflows";
-        let by_id = "/api/{org_id}/workflows/{id}";
-        assert_documented_statuses(&[
-            (base, "post", &["200", "400", "403", "500"]),
-            (base, "get", &["200", "403", "404", "500"]),
-            (
-                "/api/v2/{org_id}/workflows/move",
-                "patch",
-                &["200", "400", "403", "404", "500"],
-            ),
-            (by_id, "delete", &["200", "400", "404", "500"]),
-            (by_id, "put", &["200", "400", "500"]),
-            ("/api/{org_id}/workflows/test", "post", &["200", "400"]),
-            (
-                "/api/{org_id}/workflows/{id}/trigger",
-                "post",
-                &["200", "400", "409"],
-            ),
-            (
-                "/api/{org_id}/workflows/{id}/errors/{run_id}",
-                "get",
-                &["200", "400", "500"],
-            ),
-            (
-                "/api/{org_id}/workflows/{id}/retry",
-                "post",
-                &["200", "400"],
-            ),
-            (
-                "/api/{org_id}/workflows/{id}/enable",
-                "put",
-                &["200", "400"],
-            ),
-            (
-                "/api/{org_id}/workflows/{id}/history",
-                "get",
-                &["200", "400", "500"],
-            ),
-            (
-                "/api/{org_id}/workflows/promote/{id}",
-                "post",
-                &["201", "400", "403", "500"],
-            ),
-        ]);
-    }
-
-    /// An undeclared query param the handler branches on is unreachable from a generated client.
-    #[cfg(feature = "enterprise")]
-    #[test]
-    fn workflows_declare_the_query_params_their_handlers_read() {
-        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
-        let paths = spec.get("paths").unwrap().as_object().unwrap();
-        let by_id = "/api/{org_id}/workflows/{id}";
-        let expected: &[(&str, &str, &[&str])] = &[
-            ("/api/{org_id}/workflows", "post", &["folder", "draft"]),
-            (
-                "/api/{org_id}/workflows",
-                "get",
-                &["folder", "all_folders", "search_substring"],
-            ),
-            (by_id, "delete", &["draft"]),
-            (by_id, "put", &["draft"]),
-            ("/api/{org_id}/workflows/test", "post", &["draft"]),
-            ("/api/{org_id}/workflows/{id}/enable", "put", &["value"]),
-            (
-                "/api/{org_id}/workflows/{id}/history",
-                "get",
-                &["start_time", "end_time"],
-            ),
-            (
-                "/api/{org_id}/workflows/promote/{id}",
-                "post",
-                &["trigger_type", "folder"],
-            ),
-        ];
-        let mut wrong = Vec::new();
-        for (path, method, names) in expected {
-            let Some(operation) = paths.get(*path).and_then(|p| p.get(*method)) else {
-                wrong.push(format!("{method} {path}: absent from the spec"));
-                continue;
-            };
-            let declared: BTreeSet<&str> = operation
-                .get("parameters")
-                .and_then(|p| p.as_array())
-                .into_iter()
-                .flatten()
-                .filter(|p| p.get("in").and_then(|i| i.as_str()) == Some("query"))
-                .filter_map(|p| p.get("name").and_then(|n| n.as_str()))
-                .collect();
-            let read: BTreeSet<&str> = names.iter().copied().collect();
-            if declared != read {
-                wrong.push(format!(
-                    "{method} {path}: declares {declared:?}, handler reads {read:?}"
-                ));
-            }
-        }
-        let enable = &paths["/api/{org_id}/workflows/{id}/enable"]["put"];
-        if enable.get("requestBody").is_some() {
-            wrong.push("put .../enable: declares a body the handler never reads".to_string());
-        }
-        assert!(wrong.is_empty(), "{wrong:#?}");
-    }
-
-    /// The handler extracts `Json<Vec<Value>>`, so an object body is rejected before it runs.
-    #[cfg(feature = "enterprise")]
-    #[test]
-    fn workflow_trigger_body_is_documented_as_an_array() {
-        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
-        let body = &spec["paths"]["/api/{org_id}/workflows/{id}/trigger"]["post"]["requestBody"];
-        let schema = &body["content"]["application/json"]["schema"];
-        assert_eq!(schema["type"], "array", "{body}");
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[test]
-    fn workflows_ratelimit_labels_name_their_own_module_and_a_canonical_operation() {
-        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
-        let paths = spec.get("paths").unwrap().as_object().unwrap();
-        let mut wrong = Vec::new();
-        for (path, method, operation) in WORKFLOWS_RATELIMIT {
-            if !published_in_this_edition(path) {
-                continue;
-            }
-            let Some(op) = paths.get(*path).and_then(|p| p.get(*method)) else {
-                wrong.push(format!("{method} {path}: absent from the spec"));
-                continue;
-            };
-            let label = &op["x-o2-ratelimit"];
-            if label["module"] != "Workflows" || label["operation"] != *operation {
-                wrong.push(format!(
-                    "{method} {path}: {label}, expected Workflows/{operation}"
-                ));
-            }
-        }
-        // Other modules already use labels outside the five, so only workflows paths are checked.
-        for (path, item) in paths.iter().filter(|(path, _)| path.contains("/workflows")) {
-            for (method, op) in item.as_object().unwrap() {
-                let Some(operation) = op["x-o2-ratelimit"]["operation"].as_str() else {
-                    continue;
-                };
-                if !RATELIMIT_OPERATIONS.contains(&operation) {
-                    wrong.push(format!(
-                        "{method} {path}: operation {operation:?} is not canonical"
-                    ));
-                }
-            }
-        }
-        assert!(wrong.is_empty(), "{wrong:#?}");
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[test]
-    fn workflow_list_and_history_document_an_array_of_objects() {
-        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
-        for path in [
-            "/api/{org_id}/workflows",
-            "/api/{org_id}/workflows/{id}/history",
-        ] {
-            let ok = &spec["paths"][path]["get"]["responses"]["200"];
-            let schema = &ok["content"]["application/json"]["schema"];
-            assert_eq!(schema["type"], "array", "{path}: {ok}");
-            let name = schema["items"]["$ref"]
-                .as_str()
-                .and_then(|r| r.strip_prefix("#/components/schemas/"))
-                .unwrap_or_else(|| panic!("{path}: {ok}"));
-            let item = &spec["components"]["schemas"][name];
-            assert!(
-                item["type"] == "object" || item["allOf"].is_array(),
-                "{path}: {item}"
-            );
-        }
     }
 
     #[cfg(feature = "enterprise")]
@@ -3369,7 +3090,7 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[test]
     fn a_chained_call_after_a_route_is_not_read_as_one_of_its_verbs() {
-        let call = normalize("\"/{org_id}/workflows\",get(h)).layer(post(x))");
+        let call = normalize("\"/{org_id}/anomaly_detection\",get(h)).layer(post(x))");
         let arguments = balanced_arguments(&call).expect("the route call must close");
         assert!(binds_method(arguments, "get"));
         assert!(!binds_method(arguments, "post"));
@@ -3381,7 +3102,7 @@ mod tests {
         assert!(binds_method("get(routes::post(state))", "get"));
         assert!(!binds_method("get(routes::post(state))", "post"));
         assert!(!binds_method(
-            "get(workflows::get_workflow_errors)",
+            "get(anomaly_detection::delete_config)",
             "delete"
         ));
     }
@@ -3389,25 +3110,24 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[test]
     fn a_sibling_module_sharing_a_name_prefix_is_not_gated() {
-        assert!(under_gated_prefix("/{org_id}/workflows"));
-        assert!(under_gated_prefix("/{org_id}/workflows/{id}"));
-        assert!(!under_gated_prefix("/{org_id}/workflows_v3"));
+        assert!(under_gated_prefix("/{org_id}/anomaly_detection"));
+        assert!(under_gated_prefix(
+            "/{org_id}/anomaly_detection/{config_id}"
+        ));
+        assert!(!under_gated_prefix("/{org_id}/anomaly_detection_v3"));
     }
 
     #[test]
     fn p4_r4_rum_analytics_settings_routes_and_schemas_are_registered() {
         let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
         let settings = &spec["paths"]["/api/{org_id}/rum/analytics/settings"];
-        for (method, statuses) in [("get", &["200"][..]), ("put", &["200", "400", "409"][..])] {
-            let op = &settings[method];
-            assert!(op.is_object(), "{method} settings missing");
-            for status in statuses {
-                assert!(op["responses"].get(*status).is_some(), "{method} {status}");
-            }
-        }
+        let op = &settings["get"];
+        assert!(op.is_object(), "get settings missing");
+        assert!(op["responses"].get("200").is_some(), "get 200");
         let schemas = spec["components"]["schemas"].as_object().unwrap();
-        for name in ["AppSettings", "PutAppSettings"] {
-            assert!(schemas.contains_key(name), "schema {name} missing");
-        }
+        assert!(
+            schemas.contains_key("AppSettings"),
+            "schema AppSettings missing"
+        );
     }
 }

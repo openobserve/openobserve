@@ -105,14 +105,6 @@ describe("buildRoleModules - grouping", () => {
     });
   });
 
-  it("groups workflows with pipelines", () => {
-    const modules = buildRoleModules([
-      { key: "workflows", parent: "workflow_folder", has_entities: true },
-    ]);
-    expect(modules[0].group).toBe("pipelines");
-    expect(modules[0].icon).toBe("schema");
-  });
-
   // Synthetic Environments arrived after the group map was written; unmapped, it would sit under Other.
   it("groups prompt protected labels with LLM observability", () => {
     const modules = buildRoleModules([{ key: "prompt_label", parent: "", has_entities: false }]);
@@ -179,9 +171,7 @@ describe("buildRoleModules - assistant groups", () => {
     expect(LLM.map(groupOf)).toEqual(LLM.map(() => "llmObservability"));
     expect(GROUP_ORDER_V2.indexOf("assistant")).toBe(GROUP_ORDER_V2.indexOf("alerting") + 1);
     expect(GROUP_ORDER_V2.indexOf("assistant")).toBeLessThan(GROUP_ORDER_V2.indexOf("access"));
-    expect(Object.keys(MODULE_COPY).sort()).toEqual(
-      ASSISTANT.filter((key) => key !== "ai_memory").sort(),
-    );
+    expect(Object.keys(MODULE_COPY).sort()).toEqual([...ASSISTANT].sort());
   });
 
   it("starts the order with Data and keeps Fleet before Access", () => {

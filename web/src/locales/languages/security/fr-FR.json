@@ -246,7 +246,7 @@
       "excludeFailed": "Impossible de retirer {name} de Sécurité",
       "hunt": {
         "title": "Rechercher dans toutes les sources de sécurité à la fois",
-        "hint": "Saisissez une adresse IP, un utilisateur ou un hôte. Chaque source est interrogée avec ses propres colonnes, et chaque ligne indique de quelle source elle provient.",
+        "hint": "Saisissez une adresse IP ou un réseau, un utilisateur ou un hôte. Une IP est mise en correspondance comme source, destination, et dans le texte du message ou du chemin. Chaque ligne indique la source dont elle provient.",
         "noMatches": "Aucune correspondance dans cette période",
         "noMatchesHint": "Élargissez la plage de temps ou recherchez dans n'importe quel champ plutôt que dans un seul type.",
         "noFields": "Les champs diffèrent selon la source. Choisissez une source pour parcourir ses champs.",
@@ -263,7 +263,7 @@
         "placeholder": {
           "any": "Adresse IP, utilisateur, hôte ou texte",
           "user": "dave, ACME\\dave ou dave{'@'}acme.io",
-          "ip": "185.220.101.47",
+          "ip": "185.220.101.47 ou 185.220.101.0/24",
           "host": "Nom d'hôte"
         },
         "column": {
@@ -271,10 +271,12 @@
           "source": "Source",
           "user": "Utilisateur",
           "ip": "IP source",
+          "dstIp": "IP de destination",
           "host": "Hôte",
           "action": "Action",
           "outcome": "Résultat",
-          "message": "Message"
+          "message": "Message",
+          "url": "URL ou chemin"
         }
       }
     },
@@ -456,6 +458,13 @@
         "action": "Action",
         "object": "Objet",
         "host": "Hôte"
+      },
+      "response": {
+        "inCase": "Dans un dossier",
+        "waiting": "Réponse en attente d’approbation | {n} réponses en attente d’approbation",
+        "running": "Réponse en cours",
+        "unavailable": "Réponse non chargée",
+        "open": "Ouvrir"
       }
     },
     "cases": {
@@ -499,7 +508,8 @@
         "overview": "Vue d'ensemble",
         "alerts": "Alertes",
         "timeline": "Chronologie",
-        "analysis": "Analyse"
+        "analysis": "Analyse",
+        "response": "Réponse"
       },
       "detections": "Détections dans ce cas",
       "noDetections": "Aucune détection enregistrée pour l'instant",
@@ -739,7 +749,8 @@
         "showingAll": "Toutes les lignes sont affichées, dont {n} concernant d'autres entités | Toutes les lignes sont affichées, dont {n} concernant d'autres entités",
         "showAll": "Afficher toutes les lignes",
         "onlyEntity": "Uniquement les entités de ce cas",
-        "noneForEntity": "Aucune ligne de ce déclenchement ne désigne les entités de ce cas"
+        "noneForEntity": "Aucune ligne de ce déclenchement ne désigne les entités de ce cas",
+        "noneInCase": "Aucun événement dans l'intervalle de temps de ce cas"
       },
       "entityCount": {
         "ip": "{n} IP source | {n} IP sources",
@@ -868,7 +879,40 @@
       "showAllEntities": "Afficher tous les {label}",
       "moreEntitiesHidden": "et {n} de plus",
       "showFewerEntities": "Afficher moins",
-      "linkedIncidentTip": "Escaladé vers {n} incidents"
+      "linkedIncidentTip": "Escaladé vers {n} incidents",
+      "response": {
+        "analyzing": "Analyse en cours",
+        "analyzingFor": "Analyse en cours · {elapsed}",
+        "analysisFailed": "Échec de l’analyse",
+        "needsApproval": "Approbation requise",
+        "responseRunning": "Réponse en cours",
+        "responseFailed": "Échec de la réponse",
+        "responseUnavailable": "Réponse non chargée",
+        "countFailed": "Le nombre de réponses nécessitant une approbation n’a pas pu être chargé.",
+        "statusFailed": "Les statuts des réponses n’ont pas pu être chargés.",
+        "waitingTip": "Approbation requise : {n}",
+        "closeWaiting": "La réponse en attente d’approbation sera refusée.",
+        "closePlanning": "La réponse en cours de planification sera refusée lorsque son plan sera prêt.",
+        "closeRunning": "La réponse en cours s’achèvera."
+      },
+      "analysis": {
+        "off": "L’analyse n’est pas disponible ici : {reason}",
+        "running": "Analyse en cours · {elapsed}",
+        "runningNote": "Vous pouvez continuer à travailler ; le résultat apparaîtra ici.",
+        "stage": "Étape {n} sur {total} : {stage}",
+        "stop": "Arrêter",
+        "failed": "L’analyse s’est arrêtée sans résultat.",
+        "earlier": "Analyses précédentes",
+        "report": "Rapport",
+        "state": {
+          "running": "En cours",
+          "waiting_input": "En attente d’une réponse",
+          "completed": "Terminé",
+          "failed": "Échec",
+          "cancelled": "Annulé"
+        },
+        "stepRunning": "en cours d'exécution"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",
@@ -1732,7 +1776,9 @@
         "done": "Indicateur {indicator} supprimé | {n} lignes contenant {indicator} supprimées",
         "failed": "Impossible de supprimer l’indicateur",
         "tooLarge": "{table} contient {n} lignes, soit plus que ce que cette page peut lire ; elle ne peut donc pas être réécrite en toute sécurité. Modifiez-la dans la page Tables d’enrichissement.",
+        "unverified": "{table} n'a pas pu être lue entièrement, elle ne peut donc pas être réécrite en toute sécurité. Réessayez ou modifiez-la sur la page Tables d'enrichissement.",
         "feedHint": "Cette liste est actualisée depuis un flux ; supprimez l’indicateur à la source du flux.",
+        "feedUnknown": "Impossible de vérifier si cette liste est alimentée depuis une URL. Rechargez la page pour supprimer des indicateurs.",
         "notFound": "{indicator} n’est plus présent dans {table} ; il a peut-être déjà été supprimé."
       },
       "form": {
@@ -1771,6 +1817,7 @@
         "defaultSeverity": "Sévérité par défaut des lignes sans sévérité",
         "append": "Ajouter à la liste au lieu de la remplacer",
         "noIndicatorColumn": "Le fichier n’a pas de colonne d’indicateur",
+        "notVerified": "{table} n'a pas pu être vérifiée entièrement, rien ne peut donc encore y être ajouté. Rechargez la page et réessayez.",
         "noValidRows": "Aucune ligne du fichier n’est un indicateur reconnu",
         "feedTitle": "S’abonner à un flux",
         "feedSubtitle": "Le serveur récupère le CSV en arrière-plan et maintient la liste synchronisée avec ce dernier.",
@@ -1792,6 +1839,8 @@
       },
       "importCsv": "Importer un CSV",
       "unreadTables": "Impossible de lire {lists} ; ses indicateurs ne sont ni affichés ni analysés. | Impossible de lire {lists} ; leurs indicateurs ne sont ni affichés ni analysés.",
+      "listsNotLoaded": "Les listes ne sont pas encore chargées, rien ne peut donc encore être ajouté ou importé. Rechargez la page et réessayez.",
+      "incompleteTables": "{lists} n'a été lue qu'en partie ; certains de ses indicateurs peuvent manquer ici et lors du balayage. | {lists} n'ont été lues qu'en partie ; certains de leurs indicateurs peuvent manquer ici et lors du balayage.",
       "noIndicatorColumn": "{lists} n'a pas de colonne d'indicateur, donc aucune de ses lignes n'est utilisée. | {lists} n'ont pas de colonne d'indicateur, donc aucune de leurs lignes n'est utilisée.",
       "skippedRows": "Les lignes qui ne sont pas des indicateurs reconnaissables ont été ignorées : {detail}.",
       "unreadStreams": "Le schéma de {streams} n'a pas pu être lu, donc il n'a pas été analysé. | Les schémas de {streams} n'ont pas pu être lus, donc ils n'ont pas été analysés.",

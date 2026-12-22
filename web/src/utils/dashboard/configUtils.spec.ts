@@ -44,6 +44,8 @@ import {
   pruneDependentOptions,
 } from "./configUtils";
 
+const TRELLIS_QUERIES = [{ fields: { breakdown: [{ alias: "k8s_namespace" }] } }];
+
 describe("configUtils", () => {
   describe("shouldShowLegendValues", () => {
     const panel = (type: string, show_legends: boolean) => ({
@@ -155,7 +157,7 @@ describe("configUtils", () => {
       expect(shouldApplyChartAlign(dashboardPanelData)).toBe(false);
     });
 
-    it("should return false when trellis layout is enabled", () => {
+    it("ignores a trellis layout left on a pie, which cannot draw one", () => {
       const dashboardPanelData = {
         data: {
           type: "pie",
@@ -163,13 +165,95 @@ describe("configUtils", () => {
             show_legends: true,
             legends_position: "right",
             legends_type: "plain",
-            trellis: { layout: "grid" },
+            trellis: { layout: "auto" },
           },
         },
       };
 
-      expect(shouldApplyChartAlign(dashboardPanelData)).toBe(false);
+      expect(shouldApplyChartAlign(dashboardPanelData)).toBe(true);
     });
+  });
+
+  describe("legend options with a trellis layout left on a type without trellis", () => {
+    it.each(["pie", "donut", "stacked", "h-stacked", "area-stacked"])(
+      "shows every legend option on %s",
+      (type) => {
+        const legendData = (legends_position: string | null) => ({
+          data: {
+            type,
+            config: {
+              show_legends: true,
+              legends_position,
+              legends_type: "plain",
+              trellis: { layout: "auto" },
+            },
+          },
+        });
+
+        expect(shouldShowLegendsToggle(legendData(null))).toBe(true);
+        expect(shouldShowLegendPosition(legendData(null))).toBe(true);
+        expect(shouldShowLegendType(legendData(null))).toBe(true);
+        expect(shouldShowLegendHeight(legendData("bottom"))).toBe(true);
+        expect(shouldShowLegendWidth(legendData("right"))).toBe(true);
+      },
+    );
+
+    it("still hides the legend toggle on a trellis type with trellis on", () => {
+      const dashboardPanelData = {
+        data: {
+          type: "bar",
+          queries: TRELLIS_QUERIES,
+          config: { show_legends: true, trellis: { layout: "auto" } },
+        },
+      };
+
+      expect(shouldShowLegendsToggle(dashboardPanelData)).toBe(false);
+    });
+
+    it("judges the trellis from the shown queries, as the preview draws it", () => {
+      const panel = (hiddenQueries: number[]) => ({
+        data: {
+          type: "line",
+          queries: [...TRELLIS_QUERIES, { fields: { breakdown: [] } }],
+          config: { show_legends: true, trellis: { layout: "auto" } },
+        },
+        layout: { hiddenQueries },
+      });
+
+      expect(shouldShowLegendsToggle(panel([1]))).toBe(false);
+      expect(shouldShowLegendsToggle(panel([]))).toBe(true);
+      expect(shouldShowLegendsToggle(panel([0, 1]))).toBe(true);
+    });
+
+    it.each([
+      ["sql", [{ fields: { breakdown: [] } }]],
+      ["sql", [{ fields: { breakdown: [{ alias: "a" }] } }, { fields: { breakdown: [] } }]],
+      ["sql", []],
+      ["promql", TRELLIS_QUERIES],
+    ])(
+      "shows every legend option on a line (%s) that cannot draw its trellis",
+      (queryType, queries) => {
+        const legendData = (legends_position: string | null) => ({
+          data: {
+            type: "line",
+            queryType,
+            queries,
+            config: {
+              show_legends: true,
+              legends_position,
+              legends_type: "plain",
+              trellis: { layout: "auto" },
+            },
+          },
+        });
+
+        expect(shouldShowLegendsToggle(legendData(null))).toBe(true);
+        expect(shouldShowLegendPosition(legendData(null))).toBe(true);
+        expect(shouldShowLegendType(legendData(null))).toBe(true);
+        expect(shouldShowLegendHeight(legendData("bottom"))).toBe(true);
+        expect(shouldShowLegendWidth(legendData("right"))).toBe(true);
+      },
+    );
   });
 
   describe("shouldShowGridlines", () => {
@@ -404,6 +488,7 @@ describe("configUtils", () => {
       const dashboardPanelData = {
         data: {
           type: "line",
+          queries: TRELLIS_QUERIES,
           config: { trellis: { layout: "grid" } },
         },
       };
@@ -543,6 +628,7 @@ describe("configUtils", () => {
       const dashboardPanelData = {
         data: {
           type: "line",
+          queries: TRELLIS_QUERIES,
           config: {
             show_legends: true,
             trellis: { layout: "grid" },
@@ -685,6 +771,7 @@ describe("configUtils", () => {
       const dashboardPanelData = {
         data: {
           type: "line",
+          queries: TRELLIS_QUERIES,
           config: {
             show_legends: true,
             trellis: { layout: "grid" },
@@ -797,6 +884,7 @@ describe("configUtils", () => {
       const dashboardPanelData = {
         data: {
           type: "line",
+          queries: TRELLIS_QUERIES,
           config: {
             show_legends: true,
             legends_position: "right",
@@ -927,6 +1015,7 @@ describe("configUtils", () => {
       const dashboardPanelData = {
         data: {
           type: "line",
+          queries: TRELLIS_QUERIES,
           config: {
             show_legends: true,
             legends_position: "bottom",
@@ -1094,6 +1183,7 @@ describe("configUtils", () => {
         const dashboardPanelData = {
           data: {
             type: "line",
+            queries: TRELLIS_QUERIES,
             config: {
               show_legends: true,
               trellis: { layout },
@@ -1103,7 +1193,7 @@ describe("configUtils", () => {
 
         const result = shouldShowLegendsToggle(dashboardPanelData);
 
-        if (layout === null) {
+        if (layout === null || layout === undefined) {
           expect(result).toBe(true);
         } else {
           expect(result).toBe(false);

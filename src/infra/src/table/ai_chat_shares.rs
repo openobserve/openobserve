@@ -662,8 +662,9 @@ mod tests {
 
     #[tokio::test]
     async fn org_listing_spans_creators_and_leaving_revokes_the_leavers_shares() {
-        let db = db().await;
         const BOB_SID: &str = "11234567-89ab-7def-8123-456789abcdef";
+
+        let db = db().await;
         crate::table::ai_chat_sessions::get_or_create_with(&db, ORG, SID, ALICE, "a@x", "o2", 1)
             .await
             .unwrap();

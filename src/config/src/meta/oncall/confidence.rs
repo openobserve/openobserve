@@ -117,6 +117,10 @@ const LINE_RANGE_ARGS: [&str; 2] = ["start_line", "end_line"];
 /// The longest key argument a tool record keeps; citations are cut the same way.
 pub const KEY_ARG_MAX_BYTES: usize = 4 * 1024;
 
+/// The tool a Code Mode call runs: its code calls other tools, listed in its record's
+/// `inner_tools`.
+pub const EXECUTE_TOOL: &str = "execute";
+
 /// Characters of a call ref; o2-ai's `call-ref.mjs` derives the same ref from the same `callID`.
 const CALL_REF_ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 const CALL_REF_LEN: usize = 6;
@@ -278,9 +282,30 @@ pub struct ToolCallRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change_rows: Option<String>,
     pub result_summary: String,
+    /// For an `execute` call: the distinct tools its code ran that completed, named as `tool`
+    /// is. Empty for every other call, and in records written before this field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inner_tools: Vec<String>,
 }
 
 impl ToolCallRecord {
+    /// The tool that names the call's class: an `execute` call's one inner tool, else `tool`.
+    pub fn class_tool(&self) -> &str {
+        match self.inner_tools.as_slice() {
+            [inner] if self.tool == EXECUTE_TOOL => inner,
+            _ => &self.tool,
+        }
+    }
+
+    /// Whether the call ran `tool` (bare, `o2_` stripped): by name, by a toolset call's own
+    /// tool, or as a completed tool inside an `execute` call.
+    fn ran(&self, tool: &str) -> bool {
+        let named =
+            |name: &str| name == tool || toolset_tool(name).map(|(_, bare)| bare) == Some(tool);
+        named(&self.tool)
+            || (self.tool == EXECUTE_TOOL && self.inner_tools.iter().any(|inner| named(inner)))
+    }
+
     /// The observed data timestamps, else the queried range unless the result had no rows.
     pub fn data_window(&self) -> Option<TimeWindow> {
         self.observed.or(
@@ -381,7 +406,7 @@ impl<'a> CallLog<'a> {
             return Err(UnverifiedReason::Ambiguous);
         }
         let tool = item.tool.strip_prefix("o2_").unwrap_or(&item.tool);
-        if !(first.tool == tool || toolset_tool(&first.tool).map(|(_, bare)| bare) == Some(tool)) {
+        if !first.ran(tool) {
             return Err(UnverifiedReason::NotRun);
         }
         records
@@ -1487,6 +1512,121 @@ mod tests {
         assert_eq!(verify(PROM, Some(call_ref("c4")), ""), Ok(("c4", 7)));
     }
 
+    /// A Code Mode `execute` call verifies a citation of a tool its code ran and completed.
+    #[test]
+    fn an_execute_ref_cites_the_tools_its_code_ran() {
+        let code = |id: &str, inner: &[&str], success: bool| ToolCallRecord {
+            inner_tools: inner.iter().map(|t| t.to_string()).collect(),
+            ..rec(
+                id,
+                EXECUTE_TOOL,
+                "await tools.o2.SearchSQL({})",
+                json!({}),
+                1,
+                success,
+            )
+        };
+        let log = [
+            code("x1", &[SQL], true),
+            // The inner call that errored is not listed.
+            code("x2", &[], true),
+            code("x3", &[SQL], false),
+            code("x4", &[SQL, "github_get_commit"], true),
+        ];
+        let calls = CallLog::new(&log);
+        let verify = |tool: &str, id: &str| {
+            calls
+                .verify(&EvidenceItem {
+                    id: "e1".into(),
+                    tool: tool.into(),
+                    call_ref: Some(call_ref(id)),
+                    query: String::new(),
+                    polarity: Polarity::Supports,
+                    strength: Strength::Decisive,
+                    observation: String::new(),
+                    first_cited_seq: 1,
+                })
+                .map(|r| r.call_id.as_str())
+        };
+        assert_eq!(verify("o2_SearchSQL", "x1"), Ok("x1"));
+        assert_eq!(verify(SQL, "x1"), Ok("x1"));
+        assert_eq!(verify("o2_PromQL", "x1"), Err(UnverifiedReason::NotRun));
+        assert_eq!(verify(PROM, "x1"), Err(UnverifiedReason::NotRun));
+        assert_eq!(verify(SQL, "x2"), Err(UnverifiedReason::NotRun));
+        assert_eq!(verify(SQL, "x3"), Err(UnverifiedReason::Failed));
+        assert_eq!(verify("get_commit", "x4"), Ok("x4"));
+        // Citing `execute` itself is unchanged.
+        assert_eq!(verify(EXECUTE_TOOL, "x1"), Ok("x1"));
+        assert_eq!(verify(EXECUTE_TOOL, "x2"), Ok("x2"));
+        // Only an `execute` call's inner tools count.
+        let other = [ToolCallRecord {
+            inner_tools: vec![SQL.into()],
+            ..prom("p1", "up", 1)
+        }];
+        let calls = CallLog::new(&other);
+        let item = EvidenceItem {
+            id: "e1".into(),
+            tool: SQL.into(),
+            call_ref: Some(call_ref("p1")),
+            query: String::new(),
+            polarity: Polarity::Supports,
+            strength: Strength::Decisive,
+            observation: String::new(),
+            first_cited_seq: 1,
+        };
+        assert_eq!(calls.verify(&item), Err(UnverifiedReason::NotRun));
+        // A ref two calls share stays ambiguous when one of them is an `execute` call, whichever
+        // tool is cited; a ref no call has is not run.
+        let shared = [
+            code("call_20569", &[SQL], true),
+            ToolCallRecord {
+                inner_tools: Vec::new(),
+                ..rec("call_23557", SQL, "SELECT 1", json!({}), 2, true)
+            },
+        ];
+        assert_eq!(call_ref("call_20569"), call_ref("call_23557"));
+        let calls = CallLog::new(&shared);
+        for tool in [SQL, "o2_SearchSQL", EXECUTE_TOOL] {
+            let cite = |call_ref: String| EvidenceItem {
+                call_ref: Some(call_ref),
+                tool: tool.into(),
+                ..item.clone()
+            };
+            assert_eq!(
+                calls.verify(&cite(call_ref("call_20569"))).map(|_| ()),
+                Err(UnverifiedReason::Ambiguous)
+            );
+            assert_eq!(
+                calls.verify(&cite("aaaaaa".into())).map(|_| ()),
+                Err(UnverifiedReason::NotRun)
+            );
+        }
+        // The class comes from the one inner tool only.
+        assert_eq!(log[0].class_tool(), SQL);
+        assert_eq!(log[1].class_tool(), EXECUTE_TOOL);
+        assert_eq!(log[3].class_tool(), EXECUTE_TOOL);
+    }
+
+    #[test]
+    fn records_without_inner_tools_still_read() {
+        let record = logs("c1", "SELECT 1", 1);
+        let mut json = serde_json::to_value(&record).unwrap();
+        assert!(json.get("inner_tools").is_none());
+        json.as_object_mut().unwrap().remove("inner_tools");
+        let read: ToolCallRecord = serde_json::from_value(json).unwrap();
+        assert_eq!(read, record);
+        let code = ToolCallRecord {
+            inner_tools: vec![SQL.into()],
+            ..rec("x1", EXECUTE_TOOL, "", json!({}), 1, true)
+        };
+        let json = serde_json::to_value(&code).unwrap();
+        assert_eq!(json["inner_tools"], json!([SQL]));
+        assert_eq!(
+            serde_json::from_value::<ToolCallRecord>(json).unwrap(),
+            code
+        );
+    }
+
     #[test]
     fn a_diff_read_names_the_change_by_pr_number_or_sha() {
         for (reference, key_arg, names) in [
@@ -2007,6 +2147,17 @@ mod tests {
     /// Floors, bases, high conditions, caps, min(claimed, graded), same class once.
     #[test]
     fn the_grade_follows_the_table() {
+        // (case, calls, verdict, graded, band, reasons, decisive classes)
+        type GradeCase<'a> = (
+            &'a str,
+            Vec<LedgerCall>,
+            SubmittedVerdict,
+            Confidence,
+            Confidence,
+            Vec<GradeReason>,
+            Vec<SignalClass>,
+        );
+
         use Confidence::*;
         use GradeReason::*;
         let h = Confidence::High;
@@ -2051,16 +2202,6 @@ mod tests {
             "No change history",
         ));
 
-        // (case, calls, verdict, graded, band, reasons, decisive classes)
-        type GradeCase<'a> = (
-            &'a str,
-            Vec<LedgerCall>,
-            SubmittedVerdict,
-            Confidence,
-            Confidence,
-            Vec<GradeReason>,
-            Vec<SignalClass>,
-        );
         let cases: Vec<GradeCase> = vec![
             (
                 "cause unknown",
@@ -2345,6 +2486,18 @@ mod tests {
     /// Each root cause is graded on its own evidence; the run takes the lowest cause band.
     #[test]
     fn several_root_causes_are_graded_one_by_one() {
+        // (case, calls, run graded, run reasons, run classes, causes, evidence reason, next)
+        type SeveralCase<'a> = (
+            &'a str,
+            Vec<LedgerCall>,
+            Confidence,
+            Vec<GradeReason>,
+            Vec<SignalClass>,
+            Vec<CauseGrade>,
+            &'a str,
+            Option<&'a str>,
+        );
+
         use Confidence::*;
         use SignalClass as S;
         let ruled_out = hyp(
@@ -2365,17 +2518,6 @@ mod tests {
             graded,
             decisive_classes: classes,
         };
-        // (case, calls, run graded, run reasons, run classes, causes, evidence reason, next)
-        type SeveralCase<'a> = (
-            &'a str,
-            Vec<LedgerCall>,
-            Confidence,
-            Vec<GradeReason>,
-            Vec<SignalClass>,
-            Vec<CauseGrade>,
-            &'a str,
-            Option<&'a str>,
-        );
         let cases: Vec<SeveralCase> = vec![
             (
                 "high and medium",

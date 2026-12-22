@@ -68,7 +68,6 @@ export const MANUAL_CONFIG = `receivers:
       listen_address: 0.0.0.0:1514
 
 processors:
-  batch: {}
   # The receiver leaves the octet count in front of the raw line in the body.
   transform/syslog:
     log_statements:
@@ -85,16 +84,21 @@ exporters:
     headers:
       Authorization: Basic {token}
       stream-name: vmware_syslog
+    # Limited in bytes, because log lines vary in length. Batches being sent or retried count too.
+    sending_queue:
+      sizer: bytes
+      queue_size: 33554432
+      batch:
+        sizer: items
 
 service:
   pipelines:
     metrics:
       receivers: [vcenter]
-      processors: [batch]
       exporters: [otlp_http/metrics]
     logs:
       receivers: [syslog]
-      processors: [transform/syslog, batch]
+      processors: [transform/syslog]
       exporters: [otlp_http/syslog]`;
 
 const UNIX_RUN = `printf 'vCenter password: ' && IFS= read -rs VCENTER_PASSWORD && echo && export VCENTER_PASSWORD \\

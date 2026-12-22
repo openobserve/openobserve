@@ -1,8 +1,20 @@
 // Copyright 2026 OpenObserve Inc.
 
+import { expect } from '@playwright/test';
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const { openNavFlyoutChild } = require('../commonActions.js');
+import {
+  expandOptionalSettings,
+  expectAlertFilterBuilder,
+  goToAlertSection,
+  openAlertBuilder,
+  openNewAlertForm,
+  selectAlertStreamName,
+  selectAlertStreamType,
+} from './alertSectionHelpers.js';
 const { FilterBuilderDriver } = require('../generalPages/filterBuilderPage.js');
+const { getAuthHeaders, getOrgIdentifier } = require('../../playwright-tests/utils/cloud-auth.js');
+import { selectOSelectOption } from './oselectHelpers.js';
 
 export class AlertsFormValidationPage {
   /**
@@ -38,6 +50,7 @@ export class AlertsFormValidationPage {
     //   -popover → dropdown panel
     //   -error   → error message span
     this.destTemplateSelectError = '[data-test="add-destination-template-select-error"]';
+    this.destTemplateSelect = '[data-test="add-destination-template-select"]';
 
     // ── AddDestination — URL field ───────────────────────────────────────────
     // OInput data-test="add-destination-url-input" generates -field / -error
@@ -55,6 +68,7 @@ export class AlertsFormValidationPage {
     // OInput data-test="slack-webhook-url-input" generates -field / -error
     this.slackWebhookField = '[data-test="slack-webhook-url-input-field"]';
     this.slackWebhookError = '[data-test="slack-webhook-url-input-error"]';
+    this.slackSetupMethodWebhook = '[data-test="slack-setup-method-webhook"]';
 
     // ── Templates list ───────────────────────────────────────────────────────
     this.addTemplateBtn   = '[data-test="template-list-add-btn"]';
@@ -68,6 +82,7 @@ export class AlertsFormValidationPage {
     // ── AddTemplate — body editor (data-test on the wrapper div) ────────────
     this.templateBodyEditorTitle = '[data-test="add-template-body-input-title"]';
     this.templateBodyEditor      = '[data-test="template-body-editor"]';
+    this.templateModeCustomTab   = '[data-test="tab-custom"]';
 
     // ── AddTemplate — action buttons ─────────────────────────────────────────
     this.templateSubmitBtn = '[data-test="add-template-submit-btn"]';
@@ -94,19 +109,14 @@ export class AlertsFormValidationPage {
     this.toastError   = '[data-test-variant="error"]';
     this.toastSuccess = '[data-test-variant="success"]';
     this.toastMessage = '[data-test="o-toast-message"]';
+    this.importJsonEmptyMessage = 'JSON string is empty';
+    this.alertImportNothingMessage = 'Choose a valid JSON file or paste JSON to import';
 
     // ── Alert wizard — navigation ─────────────────────────────────────────────
-    // Add Alert button on the Alerts list page
-    this.alertListAddBtn = '[data-test="alert-list-add-alert-btn"]';
-    // Redesigned form uses OToggleGroup tabs (no Next button). The default
-    // active tab is "condition", which already renders FilterCondition,
-    // QueryConfig and AlertSettings content once a stream is selected.
-    this.alertTabCondition = '[data-test="add-alert-tab-condition"]';
 
     // ── AlertSettings (step 3 of alert wizard) ───────────────────────────────
     this.alertSettingsSilenceDuration = '[data-test="alert-settings-silence-duration-input-field"]';
-    this.alertSettingsSilenceError    = '[data-test="alert-settings-silence-duration-input-error"]';
-    this.alertDestinationsSelect      = '[data-test="alert-destinations-select-popover"]';
+    this.alertSettingsSilenceError    = '[data-test="alert-settings-silence-error"]';
     this.alertRefreshDestinationsBtn  = '[data-test="alert-settings-refresh-destinations-btn"]';
 
     // ── QueryConfig (step 2 of alert wizard) ─────────────────────────────────
@@ -120,9 +130,6 @@ export class AlertsFormValidationPage {
     // ── Alert wizard step 1 stream selectors ─────────────────────────────────
     this.wizardStreamTypeDropdown     = '[data-test="add-alert-stream-type-select-dropdown"]';
     this.wizardStreamNameDropdown     = '[data-test="add-alert-stream-name-select-dropdown"]';
-    // OSelect popovers — options carry `data-test-value` for value-specific picks
-    this.wizardStreamTypePopover      = '[data-test="add-alert-stream-type-select-dropdown-popover"]';
-    this.wizardStreamNamePopover      = '[data-test="add-alert-stream-name-select-dropdown-popover"]';
     this.wizardStreamTypeTrigger      = '[data-test="add-alert-stream-type-select-dropdown-trigger"]';
     this.wizardStreamNameTrigger      = '[data-test="add-alert-stream-name-select-dropdown-trigger"]';
     this.alertQueryEditor             = '[data-test="query-editor"]:visible';
@@ -130,6 +137,9 @@ export class AlertsFormValidationPage {
     // ── Condition builder (shared FilterBuilder, prefix "alert-conditions") ──
     this.conditions = new FilterBuilderDriver(page, 'alert-conditions');
     this.conditionsError = '[data-test="alert-conditions-error"]';
+    this.conditionsClear = '[data-test="alert-conditions-clear"]';
+    this.conditionsEmptyRow = '[data-test="alert-conditions-empty-row"]';
+    this.conditionsFieldRows = '[data-test^="alert-conditions-suggest-item-"]';
   }
 
   // ── Navigation helpers ─────────────────────────────────────────────────────
@@ -195,13 +205,9 @@ export class AlertsFormValidationPage {
     await selector.waitFor({ state: 'visible', timeout: 10000 });
     // Prebuilt cards expose data-type="<type.id>" (slack/custom/…) — pick by id.
     await selector.locator('[data-test="destination-type-card"][data-type="slack"]').click();
-    // Slack opens on the guided flow — OAuth on Cloud, the manifest stepper on enterprise —
-    // and neither renders a webhook field. This spec validates the webhook URL, so pick that
-    // method rather than depending on which deployment's default is showing.
-    const webhookMethod = this.page.locator('[data-test="slack-setup-method-webhook"]').first();
-    if (await webhookMethod.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await webhookMethod.click({ timeout: 10000 }).catch(() => {});
-    }
+    // Cloud and enterprise default to a guided method with no webhook field; the
+    // webhook card renders on every edition (SlackDestinationSetup.vue), so pick it.
+    await this.page.locator(this.slackSetupMethodWebhook).first().click({ timeout: 10000 });
     await this.page.locator(this.slackWebhookField).waitFor({ state: 'visible', timeout: 10000 });
   }
 
@@ -213,6 +219,31 @@ export class AlertsFormValidationPage {
   async fillDestinationName(name) {
     testLogger.info('Filling destination name', { name });
     await this.page.locator(this.destNameInputField).fill(name);
+  }
+
+  async selectDestinationTemplate(templateName) {
+    testLogger.info('Selecting destination template', { templateName });
+    await selectOSelectOption(this.page, this.destTemplateSelect, templateName, { search: true });
+  }
+
+  /** Reads the saved destination back from the API, the real effect of a create. */
+  async getSavedDestination(name) {
+    const baseUrl = process.env.ZO_BASE_URL || 'http://localhost:5080';
+    const res = await this.page.request.get(
+      `${baseUrl}/api/${getOrgIdentifier()}/alerts/destinations/${encodeURIComponent(name)}`,
+      { headers: getAuthHeaders() },
+    );
+    expect(res.status(), `GET destination ${name}`).toBe(200);
+    return res.json();
+  }
+
+  async deleteDestinationViaApi(name) {
+    const baseUrl = process.env.ZO_BASE_URL || 'http://localhost:5080';
+    const res = await this.page.request.delete(
+      `${baseUrl}/api/${getOrgIdentifier()}/alerts/destinations/${encodeURIComponent(name)}`,
+      { headers: getAuthHeaders() },
+    );
+    expect(res.status(), `DELETE destination ${name}`).toBe(200);
   }
 
   async fillDestinationUrl(url) {
@@ -231,6 +262,10 @@ export class AlertsFormValidationPage {
 
   async waitForDestinationUrlError() {
     await this.page.locator(this.destUrlError).waitFor({ state: 'visible', timeout: 5000 });
+  }
+
+  async waitForDestinationTemplateError() {
+    await this.page.locator(this.destTemplateSelectError).waitFor({ state: 'visible', timeout: 5000 });
   }
 
   async waitForSlackWebhookError() {
@@ -257,13 +292,11 @@ export class AlertsFormValidationPage {
 
   async fillTemplateBodyViaEditor(content) {
     testLogger.info('Filling template body via Monaco editor');
-    // Templates v2: a new template opens in the guided "content" mode, where
-    // the raw Monaco body editor does not exist — it lives under the "custom"
-    // tab. Switch there first (no-op safety check for older UIs without tabs).
-    const customTab = this.page.locator('[data-test="tab-custom"]');
-    if (await customTab.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await customTab.click();
-    }
+    // A new template opens in "content" mode; the raw Monaco body lives under the
+    // always-rendered "custom" mode tab (AddTemplate.vue add-template-mode-tabs).
+    const customTab = this.page.locator(this.templateModeCustomTab);
+    await customTab.click({ timeout: 10000 });
+    await expect(customTab).toHaveAttribute('data-state', 'on', { timeout: 5000 });
     // Drive Monaco via window.monaco — typing char-by-char triggers Monaco's
     // bracket/quote auto-close and mangles the JSON. setValue writes the literal
     // string and fires onDidChangeModelContent so the editor's v-model updates.
@@ -310,6 +343,10 @@ export class AlertsFormValidationPage {
     await this.page.locator(this.alertImportJsonBtn).click();
   }
 
+  async expectEmptyAlertImportRefused() {
+    await this.expectEmptyImportRefused(this.alertImportJsonBtn, this.alertImportNothingMessage);
+  }
+
   async switchToAlertFileTab() {
     testLogger.info('Switching to file import tab (Alert)');
     await this.page.locator(this.alertImportJsonFileTab).click();
@@ -330,10 +367,29 @@ export class AlertsFormValidationPage {
     await this.page.locator(this.destImportJsonBtn).click();
   }
 
+  async expectEmptyDestinationImportRefused() {
+    await this.expectEmptyImportRefused(this.destImportJsonBtn);
+  }
+
   async switchToDestinationFileTab() {
     testLogger.info('Switching to file import tab (Destination)');
     await this.page.locator(this.destImportJsonFileTab).click();
     await this.page.locator(this.destImportFileInput).waitFor({ state: 'visible', timeout: 5000 });
+  }
+
+  /**
+   * BaseImport disables Import only mid-import, so an empty editor or file tab is refused on click:
+   * en-US alerts.import.nothingToImport for alerts, alert_destinations.import.jsonStringEmpty for destinations.
+   */
+  async expectEmptyImportRefused(importBtnSelector, message = this.importJsonEmptyMessage) {
+    const importBtn = this.page.locator(importBtnSelector);
+    await expect(importBtn).toBeEnabled();
+    await importBtn.click();
+    await expect(
+      this.page.locator(this.toastError).filter({ hasText: message }).first(),
+    ).toBeVisible({ timeout: 8000 });
+    // The refusal resets BaseImport's importing flag and stays on the import page.
+    await expect(importBtn).toBeEnabled();
   }
 
   // ── Locator getters ────────────────────────────────────────────────────────
@@ -352,7 +408,6 @@ export class AlertsFormValidationPage {
   // ── AlertSettings locator getters ────────────────────────────────────────
   getAlertSettingsSilenceDurationLocator() { return this.page.locator(this.alertSettingsSilenceDuration); }
   getAlertSettingsSilenceErrorLocator()    { return this.page.locator(this.alertSettingsSilenceError); }
-  getAlertDestinationsSelectLocator()      { return this.page.locator(this.alertDestinationsSelect); }
   getAlertRefreshDestinationsBtnLocator()  { return this.page.locator(this.alertRefreshDestinationsBtn); }
 
   // ── QueryConfig locator getters ───────────────────────────────────────────
@@ -390,35 +445,30 @@ export class AlertsFormValidationPage {
   async addFilterCondition(position = 0, operator = '=', value = 'e2e') {
     testLogger.info('Adding a condition through the condition builder', { position, operator });
     // A text field: a number field refuses text such as 'e2e' for `=`.
+    await goToAlertSection(this.page, 'watch');
+    await expectAlertFilterBuilder(this.page);
     await this.conditions.addConditionOnListedField(position, operator, value, { type: 'Text' });
   }
 
   // ── Alert wizard helpers ───────────────────────────────────────────────────
 
-  /**
-   * Navigates to the Alerts list and opens the Add Alert wizard.
-   */
+  /** Navigates to the Alerts list and opens the blank form through the starter menu. */
   async openAddAlertWizard() {
-    testLogger.info('Opening Add Alert wizard');
+    testLogger.info('Opening the new alert form');
     await this.navigateToAlertsList();
-    await this.page.locator(this.alertListAddBtn).waitFor({ state: 'visible', timeout: 10000 });
-    await this.page.locator(this.alertListAddBtn).click();
+    await openNewAlertForm(this.page);
   }
 
-  /**
-   * Clicks the Next button in the alert wizard to advance from step 1 to step 2.
-   *
-   * The redesigned alert form is no longer a multi-step wizard with a Next
-   * button. It is a single tabbed form whose default active tab ("condition")
-   * already renders the FilterCondition / QueryConfig / AlertSettings content
-   * once a stream type + name are chosen. This method now simply ensures that
-   * the condition tab is the active tab so the downstream assertions resolve.
-   */
+  /** No wizard Next any more: Build It Myself swaps the "Count events" sentence for the mode, filter and threshold rows. */
   async clickWizardNext() {
-    testLogger.info('Ensuring condition tab is active (no wizard Next button)');
-    const conditionTab = this.page.locator(this.alertTabCondition);
-    await conditionTab.waitFor({ state: 'visible', timeout: 10000 });
-    await conditionTab.click();
+    testLogger.info('Opening Build It Myself (no wizard Next button)');
+    await openAlertBuilder(this.page);
+    await expectAlertFilterBuilder(this.page);
+  }
+
+  /** Cooldown ("Notify at most every") and the other scheduled extras sit in section 2's folded optional settings. */
+  async openOptionalConditionSettings() {
+    await expandOptionalSettings(this.page, 'condition');
   }
 
   /**
@@ -429,40 +479,45 @@ export class AlertsFormValidationPage {
     await this.conditions.toggleConnector('1');
   }
 
-  // OSelect option factories — pick by `data-test-value` (§4) rather than text.
-  getWizardStreamTypeOption(value) {
-    return this.page.locator(
-      `[data-test="add-alert-stream-type-select-dropdown-option"][data-test-value="${value}"]`,
-    );
-  }
-
-  getWizardStreamNameOption(value) {
-    return this.page.locator(
-      `[data-test="add-alert-stream-name-select-dropdown-option"][data-test-value="${value}"]`,
-    );
-  }
-
   async selectWizardStreamType(typeLabel) {
     testLogger.info('Selecting alert wizard stream type: ' + typeLabel);
     // streamTypes are the lowercase values logs/metrics/traces (AddAlert.vue)
     const value = typeLabel.trim().toLowerCase();
-    await this.page.locator(this.wizardStreamTypeDropdown).click();
-    await this.page.locator(this.wizardStreamTypePopover).waitFor({ state: 'visible', timeout: 10000 });
-    await this.getWizardStreamTypeOption(value).click();
+    await selectAlertStreamType(this.page, value);
   }
 
   async selectWizardStreamName(streamName) {
     testLogger.info('Selecting alert wizard stream name: ' + streamName);
-    await this.page.locator(this.wizardStreamNameDropdown).click();
-    await this.page.locator(this.wizardStreamNamePopover).waitFor({ state: 'visible', timeout: 10000 });
-    await this.getWizardStreamNameOption(streamName).click();
+    await selectAlertStreamName(this.page, streamName);
   }
 
   /**
    * Opens the builder's field picker for a new condition.
    */
+  /**
+   * The alert builder is horizontal since 48e220f385 (QueryConfig layout="horizontal"), so an empty rule is the
+   * bar input alone: no Where row, no condition token and no Clear.
+   */
+  async expectEmptyConditionBuilder() {
+    await goToAlertSection(this.page, 'watch');
+    await expect(this.conditions.root).toBeVisible();
+    await expect(this.conditions.chips).toHaveCount(0);
+    await expect(this.page.locator(this.conditionsClear)).toHaveCount(0);
+    await expect(this.page.locator(this.conditionsEmptyRow)).toHaveCount(0);
+    await expect(this.conditions.barInput).toBeVisible();
+    await expect(this.conditions.barInput).toBeEnabled();
+  }
+
+  /** The picker the bar input opened lists the stream's fields. */
+  async expectFieldPickerListsFields() {
+    await expect(this.conditions.suggestList).toBeVisible();
+    await expect(this.page.locator(this.conditionsFieldRows).first()).toBeVisible();
+  }
+
   async openFilterConditionColumnPopover() {
     testLogger.info('Opening the condition builder field picker');
+    await goToAlertSection(this.page, 'watch');
+    await expectAlertFilterBuilder(this.page);
     await this.conditions.openNewCondition();
   }
 }

@@ -325,6 +325,29 @@ describe("IncidentRCAAnalysis", () => {
     });
   });
 
+  describe("AutoResolve new-run request", () => {
+    const AutoResolveStub = {
+      name: "IncidentAutoResolve",
+      props: { compose: Boolean },
+      emits: ["composed"],
+      template: "<div data-test='autoresolve-stub' :data-compose='compose' />",
+    };
+
+    it("stays pending across the remount when the analysis arrives, until a section opens it", async () => {
+      wrapper = mountPanel({ rca: null }, { IncidentAutoResolve: AutoResolveStub });
+      await wrapper.setProps({ autoresolveCompose: 1 });
+      expect(byTest(wrapper, "autoresolve-stub").attributes("data-compose")).toBe("true");
+
+      await wrapper.setProps(completedProps());
+      const section = wrapper.findComponent(AutoResolveStub);
+      expect(section.attributes("data-compose")).toBe("true");
+
+      section.vm.$emit("composed");
+      await flushPromises();
+      expect(byTest(wrapper, "autoresolve-stub").attributes("data-compose")).toBe("false");
+    });
+  });
+
   describe("TH40 K: no run", () => {
     it.each(["analysis", "report"])(
       "the %s tab shows the Analyze button only, and emits a fresh trigger",

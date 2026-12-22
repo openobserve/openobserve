@@ -49,6 +49,10 @@ use crate::{
     search::error_utils::map_error_to_http_response,
 };
 
+/// Metric Checks [`authorize_metrics`] keeps in flight at once.
+#[cfg(feature = "enterprise")]
+const METRIC_CHECK_CONCURRENCY: usize = 16;
+
 #[cfg(any(feature = "enterprise", test))]
 #[derive(Debug, PartialEq)]
 enum MetricGrants {
@@ -74,7 +78,7 @@ impl MetricGrants {
         )
     }
 
-    /// Grants name a metric by its OpenFGA id, as `check_stream_permissions` checks it.
+    /// Grants name a metric by its OpenFGA id, as `check_metric_permissions` checks it.
     fn allows(&self, metric: &str) -> bool {
         match self {
             Self::All => true,
@@ -1531,24 +1535,72 @@ async fn check_metric_permissions(
     user_id: &str,
     names: impl IntoIterator<Item = String>,
 ) -> Option<Response> {
-    let mut checked = HashSet::new();
-    for name in names {
-        if !checked.insert(name.clone()) {
-            continue;
-        }
-        if let Some(res) = openobserve_core::authz::check_stream_permissions(
-            &name,
-            org_id,
-            user_id,
-            &StreamType::Metrics,
-            openobserve_core::authz::StreamPermissionResourceType::Search,
-        )
+    let mut names = names.into_iter().peekable();
+    if names.peek().is_none() || db::user::is_root_user(user_id) {
+        return None;
+    }
+    // With RBAC off the batch sends no Check, so a non-member is refused here.
+    if openobserve_core::users::get_user(Some(org_id), user_id)
         .await
-        {
-            return Some(res);
+        .is_none()
+    {
+        return Some(MetaHttpResponse::forbidden("Unauthorized Access"));
+    }
+    let checker = openobserve_core::authz::active_checker();
+    authorize_metrics(checker.as_ref(), org_id, user_id, names).await
+}
+
+/// One Check per distinct metric, in parallel: 403 when one is denied, 503 when OpenFGA cannot
+/// answer. An org-wide probe would add calls for a custom role, so none is sent.
+#[cfg(feature = "enterprise")]
+async fn authorize_metrics(
+    checker: &dyn openobserve_core::authz::StreamAccessChecker,
+    org_id: &str,
+    user_id: &str,
+    names: impl IntoIterator<Item = String>,
+) -> Option<Response> {
+    use openobserve_core::authz::{TypedStream, list};
+
+    if !checker.enforces_rbac().await
+        || checker.is_root(user_id).await
+        || checker.is_root_or_admin(org_id, user_id).await
+    {
+        return None;
+    }
+    let wanted: HashSet<String> = names.into_iter().collect();
+    let answers = futures::stream::iter(wanted)
+        .map(|name| async move {
+            let stream = TypedStream {
+                org_id: org_id.to_string(),
+                stream_type: StreamType::Metrics,
+                name,
+            };
+            let (allowed, denials) =
+                list::error_denials_of(checker.can_read_stream(user_id, &stream)).await;
+            (allowed, denials.first())
+        })
+        .buffer_unordered(METRIC_CHECK_CONCURRENCY);
+    metric_permission_response(answers).await
+}
+
+#[cfg(feature = "enterprise")]
+async fn metric_permission_response(
+    mut answers: impl futures::Stream<Item = (bool, Option<unavailable::UnavailableReason>)> + Unpin,
+) -> Option<Response> {
+    // An outage leaves the query undecided until all other metrics have been checked.
+    let mut first_outage = None;
+    while let Some((allowed, outage)) = answers.next().await {
+        match (allowed, outage) {
+            (true, _) => {}
+            (false, None) => return Some(MetaHttpResponse::forbidden("Unauthorized Access")),
+            (false, Some(reason)) => {
+                first_outage.get_or_insert(reason);
+            }
         }
     }
-    None
+    first_outage.map(|reason| {
+        unavailable::unavailable_response(unavailable::SITE_STREAM_CHECK, reason.into())
+    })
 }
 
 /// No `match[]` reads no metric (`get_series` answers `[]`), so it needs no grant.
@@ -2062,6 +2114,133 @@ mod tests {
             !flat.contains(concat!("if user.is_external", " && !")),
             "a metric permission check must not depend on how the user signed in"
         );
+        assert!(
+            !text.contains(concat!("authz::check_stream_", "permissions(")),
+            "metrics must be authorized in one batch, not one Check per metric"
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn metric_fake(user: &str, granted: &[&str]) -> openobserve_core::authz::FakeStreamChecker {
+        let fake = openobserve_core::authz::FakeStreamChecker::default();
+        for name in granted {
+            fake.grant_read(
+                user,
+                &openobserve_core::authz::TypedStream {
+                    org_id: "promql_authz_org".to_string(),
+                    stream_type: StreamType::Metrics,
+                    name: name.to_string(),
+                },
+            );
+        }
+        fake
+    }
+
+    #[cfg(feature = "enterprise")]
+    async fn authorize(
+        fake: &openobserve_core::authz::FakeStreamChecker,
+        user: &str,
+        names: &[&str],
+    ) -> Option<Response> {
+        let names = names.iter().map(|name| name.to_string());
+        authorize_metrics(fake, "promql_authz_org", user, names).await
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn metrics_all_allowed_pass_and_one_denied_metric_answers_403() {
+        use openobserve_core::authz::list::ListMode;
+
+        let user = "promql-authz-deny@example.com";
+        for mode in [ListMode::Off, ListMode::On] {
+            let fake = metric_fake(user, &["up", "cpu"]);
+            fake.set_list_mode(user, mode);
+            assert!(authorize(&fake, user, &["up", "cpu"]).await.is_none());
+            let resp = authorize(&fake, user, &["up", "cpu", "mem"]).await;
+            assert_eq!(resp.map(|r| r.status()), Some(StatusCode::FORBIDDEN));
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn metrics_outage_answers_503_not_403() {
+        use openobserve_core::authz::list::{ListMode, UnavailableReason};
+
+        let user = "promql-authz-outage@example.com";
+        for mode in [ListMode::Off, ListMode::On] {
+            let fake = metric_fake(user, &["up", "cpu"]);
+            fake.set_list_mode(user, mode);
+            fake.fail_every_call(user, UnavailableReason::Timeout);
+            let resp = authorize(&fake, user, &["up", "cpu"])
+                .await
+                .expect("an outage must not allow");
+            assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE, "{mode:?}");
+            assert_eq!(resp.headers()["x-o2-authz"], "unavailable", "{mode:?}");
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_metric_denial_decides_the_query_in_either_completion_order() {
+        let outage = (false, Some(unavailable::UnavailableReason::Timeout));
+        let denied = (false, None);
+        for answers in [[outage, denied], [denied, outage]] {
+            let response = metric_permission_response(futures::stream::iter(answers)).await;
+            assert_eq!(response.map(|r| r.status()), Some(StatusCode::FORBIDDEN));
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn metrics_named_twice_are_checked_once() {
+        let user = "promql-authz-dedup@example.com";
+        let fake = metric_fake(user, &["up", "cpu"]);
+        assert!(
+            authorize(&fake, user, &["up", "cpu", "up", "up"])
+                .await
+                .is_none()
+        );
+        assert_eq!(fake.calls(user).streams, 2);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_custom_role_reading_two_metrics_sends_two_calls_in_every_mode() {
+        use openobserve_core::authz::list::{ListMode, SMALL_REQUEST_OBJECTS};
+
+        let user = "promql-authz-calls@example.com";
+        for mode in [ListMode::Off, ListMode::Shadow, ListMode::On] {
+            let fake = metric_fake(user, &["up", "cpu"]);
+            fake.set_list_mode(user, mode);
+            fake.set_small_request_objects(user, SMALL_REQUEST_OBJECTS);
+            assert!(authorize(&fake, user, &["up", "cpu"]).await.is_none());
+            let calls = fake.calls(user);
+            let sent = calls.streams + calls.org_wide.len() + calls.total();
+            assert_eq!((sent, calls.streams), (2, 2), "{mode:?}");
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn metrics_read_org_wide_still_pass_without_an_org_wide_probe() {
+        let user = "promql-authz-wide@example.com";
+        let fake = metric_fake(user, &[]);
+        fake.grant_read_all(user, "promql_authz_org", StreamType::Metrics);
+        assert!(authorize(&fake, user, &["a", "b", "c"]).await.is_none());
+        let calls = fake.calls(user);
+        assert_eq!((calls.org_wide.len(), calls.streams), (0, 3));
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn metrics_of_root_and_org_admin_send_no_check() {
+        let fake = metric_fake("other@example.com", &[]);
+        fake.grant_root("root@example.com");
+        fake.grant_admin("promql_authz_org", "admin@example.com");
+        for user in ["root@example.com", "admin@example.com"] {
+            assert!(authorize(&fake, user, &["up", "cpu"]).await.is_none());
+            assert_eq!(fake.calls(user).streams, 0, "{user}");
+        }
     }
 
     #[tokio::test]

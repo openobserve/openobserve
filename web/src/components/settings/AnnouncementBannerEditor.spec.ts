@@ -18,6 +18,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import i18n from "@/locales";
 import announcements from "@/services/announcements";
+import AnnouncementBannerEditor from "./AnnouncementBannerEditor.vue";
 import AnnouncementBannerEditorForm from "./AnnouncementBannerEditorForm.vue";
 import { makeBannerSchema } from "./AnnouncementBannerEditor.schema";
 import { emptyDraft, type BannerDraft, type BannerStyle } from "./announcementDrafts";
@@ -34,7 +35,12 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: (...args: any[]) => moc
 const mockPush = vi.fn();
 vi.mock("vue-router", async () => {
   const actual = await vi.importActual<any>("vue-router");
-  return { ...actual, useRouter: () => ({ push: mockPush }), onBeforeRouteLeave: vi.fn() };
+  return {
+    ...actual,
+    useRouter: () => ({ push: mockPush }),
+    useRoute: () => ({ query: {} }),
+    onBeforeRouteLeave: vi.fn(),
+  };
 });
 
 const service = announcements as unknown as Record<string, ReturnType<typeof vi.fn>>;
@@ -637,5 +643,39 @@ describe("AnnouncementBannerEditorForm", () => {
       others: [critical],
     });
     expect(document.querySelector(hidden)).toBeNull();
+  });
+});
+
+describe("AnnouncementBannerEditor", () => {
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    vi.clearAllMocks();
+    service.getConfig.mockResolvedValue({ data: { banners: [] } });
+  });
+
+  const mountEditor = async () => {
+    const wrapper = mount(AnnouncementBannerEditor, {
+      global: { plugins: [i18n], provide: { store } },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    return wrapper;
+  };
+
+  it("does not read the announcement config while another org is selected", async () => {
+    store.state.selectedOrganization.identifier = "acme";
+    try {
+      await mountEditor();
+
+      expect(service.getConfig).not.toHaveBeenCalled();
+    } finally {
+      store.state.selectedOrganization.identifier = "_meta";
+    }
+  });
+
+  it("reads the announcement config from the meta org while it is selected", async () => {
+    await mountEditor();
+
+    expect(service.getConfig).toHaveBeenCalledWith("_meta");
   });
 });

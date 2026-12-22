@@ -12,10 +12,11 @@ import "cluster/common.proto";
 import "cluster/search.proto";
 
 message PhysicalPlanNode {
+  reserved 3;
+  reserved "streaming_aggs";
   oneof plan {
     NewEmptyExecNode          empty_exec = 1;
     AggregateTopkExecNode aggregate_topk = 2;
-    StreamingAggsExecNode streaming_aggs = 3;
     TmpExecNode                 tmp_exec = 4;
     EnrichmentExecNode    enrichment_exec = 5;
     DeduplicationExecNode deduplication_exec = 6;
@@ -62,18 +63,6 @@ message AggregateTopkExecNode {
   uint64       limit = 3;
   // Inverted so a node without this field keeps NULLS FIRST, the old heap order.
   bool    nulls_last = 4;
-}
-
-message StreamingAggsExecNode {
-  string                                  id = 1;
-  int64                           start_time = 2;
-  int64                             end_time = 3;
-  uint64                   target_partitions = 4;
-  bool                 is_complete_cache_hit = 5;
-  repeated string               cached_files = 6;
-  datafusion.PhysicalPlanNode aggregate_plan = 7;
-  bool                        overwrite_cache = 8;
-  bool                             slice_only = 9;
 }
 
 // Search request

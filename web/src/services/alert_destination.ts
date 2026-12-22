@@ -78,6 +78,9 @@ export interface JiraTestIssueResponse {
   url: string;
 }
 
+const destinationPath = (org: string, name: string) =>
+  `/api/${encodeURIComponent(org)}/alerts/destinations/${encodeURIComponent(name)}`;
+
 const destination = {
   create: ({ org_identifier, data, module }: any) => {
     let url = `/api/${org_identifier}/alerts/destinations`;
@@ -91,17 +94,19 @@ const destination = {
         return res;
       });
   },
-  update: ({ org_identifier, destination_name, data, module }: any) => {
+  // `revision` is the ETag the form loaded; the server refuses the save with 412 if it is stale.
+  update: ({ org_identifier, destination_name, data, module, revision }: any) => {
     let url = `/api/${org_identifier}/alerts/destinations/${encodeURIComponent(destination_name)}`;
     if (module) {
       url += `?module=${module}`;
     }
-    return http()
-      .put(url, data)
-      .then((res) => {
-        analytics.track("alert_destination_updated", { module: module || "alert" });
-        return res;
-      });
+    const put = revision
+      ? http().put(url, data, { headers: { "If-Match": revision } })
+      : http().put(url, data);
+    return put.then((res) => {
+      analytics.track("alert_destination_updated", { module: module || "alert" });
+      return res;
+    });
   },
   list: ({ org_identifier, page_num, page_size, desc, sort_by, module, include_usage }: any) => {
     // Construct the base URL with required parameters
@@ -167,6 +172,13 @@ const destination = {
         analytics.track("alert_destination_slack_connected");
         return res;
       }),
+  /** The saved destination and its ETag, which an update sends back as `If-Match`. */
+  getWithRevision: async (org: string, name: string) => {
+    const res = await http().get<Record<string, unknown>>(destinationPath(org, name), {
+      silentForbidden: true,
+    });
+    return { destination: res.data, revision: String(res.headers?.etag ?? "") };
+  },
   // The browser cannot call Jira directly, so lookups and the test issue go through the server.
   jiraSetup: <T>(org_identifier: string, data: JiraSetupRequest) =>
     http().post<T>(
@@ -178,11 +190,15 @@ const destination = {
   // `test()` above (which only exercises raw URL/webhook connectivity), this
   // reaches the destination's actual endpoint and requires destination write
   // permission.
-  testSend: ({ org_identifier, destination_name, data }: any) => {
+  testSend: (
+    { org_identifier, destination_name, data }: any,
+    options?: { silentForbidden?: boolean },
+  ) => {
     return http()
       .post(
         `/api/${org_identifier}/alerts/destinations/${encodeURIComponent(destination_name)}/test_send`,
         data,
+        options,
       )
       .then((res) => {
         analytics.track("alert_template_test_sent");

@@ -51,6 +51,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @update:state="(state) => setState(i, state)"
         />
       </div>
+      <div v-if="secretsOffered" class="mt-5 max-md:mt-0">
+        <SecretPicker
+          :destination-url="destinationUrl"
+          :suggested-name="suggestSecretName('mcp', row.key || field)"
+          :data-test="`${testId}-${i}-picker`"
+          @pick="(name: string) => pickSecret(i, name)"
+        />
+      </div>
       <OButton
         variant="ghost"
         size="icon-circle-sm"
@@ -89,6 +97,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed } from "vue";
 
+import SecretPicker from "@/components/secrets/SecretPicker.vue";
+import config from "@/aws-exports";
+import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
+import { secretRef } from "@/components/secrets/secretRefs";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { FormContextValue } from "@/lib/forms/Form/OForm.types";
@@ -125,6 +137,8 @@ const props = withDefaults(
     testId?: string;
     /** `false` while the server would refuse a stored value, so Keep current would only restore a refusal. */
     keepable?: boolean;
+    /** The URL the values are sent to, for the picker's compatibility check. */
+    destinationUrl?: string;
   }>(),
   {
     field: "headers",
@@ -133,10 +147,12 @@ const props = withDefaults(
     help: undefined,
     testId: "ai-toolset-header",
     keepable: true,
+    destinationUrl: "",
   },
 );
 
 const { t } = useI18nTyped();
+const secretsOffered = config.isEnterprise === "true";
 const labels = computed(() => LABELS[props.field === "auth.params" ? "param" : "header"]);
 
 // A kept secret is restored by key, so renaming one would silently drop it.
@@ -149,5 +165,13 @@ function setState(i: number, state: SecretInputState) {
   const stored = props.rows[i]?.stored;
   if (state === "unchanged" && stored)
     props.form.setFieldValue(`mcp.${props.field}[${i}].key`, stored);
+}
+
+// A typed prefix such as `Bearer ` stays in front of the reference.
+function pickSecret(i: number, name: string) {
+  const row = props.rows[i];
+  const typed = row?.state === "unchanged" ? "" : (row?.value ?? "");
+  if (row?.state === "unchanged") setState(i, "replacing");
+  props.form.setFieldValue(`mcp.${props.field}[${i}].value`, typed + secretRef(name));
 }
 </script>

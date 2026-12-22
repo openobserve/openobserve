@@ -34,6 +34,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         density === 'roomy'
           ? 'pt-4 pb-[calc(var(--o-composer-h,0rem)+1rem)]'
           : 'pt-3 pb-[calc(var(--o-composer-h,0rem)+0.75rem)]',
+        jumpShown && 'scroll-pb-[calc(var(--o-composer-h,0rem)+4.75rem)]',
       ]"
       :data-tabbed="tabbedIn ? '' : undefined"
       @keydown="scroll.onKeydown"
@@ -241,6 +242,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <slot name="cards" />
         <!-- After the latest answer and any card it raised, apart from the answer's own body -->
         <AssistantFollowUps v-if="followUps.length" :items="followUps" @pick="pickFollowUp" />
+      </div>
+      <!-- While Jump to latest shows, the log ends in a band that takes the clicks; the scroll padding lifts a tabbed-to control above it.
+           Sticky insets count from the log's padding, so the offset cancels its density part; with no height of its own it moves no line. -->
+      <div
+        v-if="jumpShown"
+        aria-hidden="true"
+        :class="['sticky z-40 -mx-4 h-0', density === 'roomy' ? '-bottom-4' : '-bottom-3']"
+        data-test="assistant-transcript-jump-band"
+      >
+        <div class="from-surface-base absolute inset-x-0 bottom-0 h-19 bg-linear-to-t from-80%" />
       </div>
     </section>
     <div

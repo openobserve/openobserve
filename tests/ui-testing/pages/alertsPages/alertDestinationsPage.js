@@ -934,8 +934,8 @@ export class AlertDestinationsPage {
             await this.page.waitForTimeout(500);
 
             // This helper only knows how to clear alerts; any other blocker kind (synthetic
-            // check, pipeline, escalation policy, team channel, composite alert, workflow,
-            // anomaly detection config) — or a message it could not parse at all — fails loudly
+            // check, pipeline, escalation policy, team channel, composite alert, anomaly
+            // detection config) — or a message it could not parse at all — fails loudly
             // instead of silently reporting success.
             const unclearable = blockers.filter((b) => !b.kind.startsWith('alert'));
             if (blockers.length === 0 || unclearable.length > 0) {

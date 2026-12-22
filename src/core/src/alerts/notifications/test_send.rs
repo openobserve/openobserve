@@ -42,12 +42,20 @@ use config::{
             notification_kind::{NotificationKind, PlatformAction},
         },
         destinations::DestinationType,
+        secret_refs::mentions_secrets,
     },
 };
+use infra::redact::Redactor;
 
 use super::{
-    context::NotificationContext, format::derive_channel_format, platform::platform_of,
-    preview::synthetic_context, render::render, resolve::resolve_content, send::SendError,
+    context::NotificationContext,
+    format::derive_channel_format,
+    platform::platform_of,
+    preview::synthetic_context,
+    render::render,
+    resolve::resolve_content,
+    secret_headers::{self, SecretRefused},
+    send::SendError,
 };
 use crate::alerts::alert::dispatch_test_message;
 pub use crate::alerts::notifications::render::RenderedMessage;
@@ -75,6 +83,8 @@ pub enum TestSendError {
     InvalidContent(String),
     /// A live send of this kind skips the destination's platform, so the test does not send.
     PlatformSkipped(NotificationKind),
+    /// A header ref the caller may not send, or one the store could not read.
+    SecretRef(SecretRefused),
 }
 
 impl std::fmt::Display for TestSendError {
@@ -92,6 +102,7 @@ impl std::fmt::Display for TestSendError {
                 f,
                 "Not sent: a live {kind} notification skips this destination's platform"
             ),
+            Self::SecretRef(refused) => write!(f, "{refused}"),
         }
     }
 }
@@ -209,11 +220,12 @@ fn test_context(kind: NotificationKind) -> NotificationContext {
     }
 }
 
-/// Sends the `[TEST] `-marked message; tests call [`build_test_message`] to skip the network.
-/// Charges `user_id`'s rate limit only after validation and rendering pass.
+/// Sends the `[TEST] `-marked message to the saved destination `dest_name`; tests call
+/// [`build_test_message`] to skip the network. Charges the rate limit only once checks pass.
 pub async fn test_send(
     org_id: &str,
     user_id: &str,
+    dest_name: &str,
     dest_type: &DestinationType,
     spec: &ContentSpec,
     kind: NotificationKind,
@@ -229,13 +241,39 @@ pub async fn test_send(
             .map_err(|e| TestSendError::DispatchFailed(e.to_string()));
     }
     let (title, rendered) = build_test_message_with_title(dest_type, spec, kind)?;
+    // A test renders a sample, never the destination's metadata, so its refs are not fetched.
+    let dest_type = &without_metadata_refs(dest_type);
     email_reaches_a_member(org_id, dest_type)
         .await
-        .map_err(|e| TestSendError::DispatchFailed(dispatch_error_text(&e)))?;
-    check_rate_limit(user_id)?;
-    dispatch_test_message(org_id, dest_type, &title, rendered)
+        .map_err(|e| TestSendError::DispatchFailed(dispatch_error_text(&e, None)))?;
+    secret_headers::check_unsent(org_id, user_id, dest_name, dest_type)
         .await
-        .map_err(|e| TestSendError::DispatchFailed(dispatch_error_text(&e)))
+        .map_err(TestSendError::SecretRef)?;
+    check_rate_limit(user_id)?;
+    let resolved = secret_headers::resolve_send_type(org_id, dest_name, dest_type)
+        .await
+        .map_err(TestSendError::SecretRef)?;
+    let (dest_type, values) = match resolved {
+        Some((with_values, values)) => (with_values, Some(std::sync::Arc::new(values))),
+        None => (dest_type.clone(), None),
+    };
+    let sent = dispatch_test_message(org_id, &dest_type, &title, rendered);
+    let sent = match &values {
+        Some(values) => secret_headers::scoped(values, sent).await,
+        None => sent.await,
+    };
+    let redactor = values.as_deref().map(secret_headers::Sent::redactor);
+    sent.map(|sent| redactor.map_or(sent.clone(), |r| r.redact(&sent)))
+        .map_err(|e| TestSendError::DispatchFailed(dispatch_error_text(&e, redactor)))
+}
+
+/// `dest_type` without the metadata values that hold a `{{secrets.NAME}}` ref.
+fn without_metadata_refs(dest_type: &DestinationType) -> DestinationType {
+    let mut kept = dest_type.clone();
+    if let DestinationType::Http(endpoint) = &mut kept {
+        endpoint.metadata.retain(|_, v| !mentions_secrets(v));
+    }
+    kept
 }
 
 /// Fails when an email destination has no org-member recipient left, so a test that would
@@ -250,16 +288,19 @@ pub(crate) async fn email_reaches_a_member(
     Ok(())
 }
 
-/// The dispatch error with the receiver's body cut short, and an HTML page left out.
-fn dispatch_error_text(e: &anyhow::Error) -> String {
+/// The dispatch error with the receiver's body cut short, and an HTML page left out; values
+/// `redactor` covers are hidden before the cut, so no part of one survives it.
+fn dispatch_error_text(e: &anyhow::Error, redactor: Option<&Redactor>) -> String {
+    let hide = |text: String| redactor.map_or(text.clone(), |r| r.redact(&text));
     let Some(SendError::Rejected {
         status,
         body: Some(body),
     }) = e.downcast_ref::<SendError>()
     else {
-        return e.to_string();
+        return hide(e.to_string());
     };
-    let body = body.trim();
+    let body = hide(body.trim().to_string());
+    let body = body.as_str();
     if body.starts_with('<') {
         return format!("sent error status: {status} (the receiver returned an HTML page)");
     }
@@ -501,6 +542,7 @@ mod tests {
         let invalid = test_send(
             "default",
             &user,
+            "slack",
             &slack_dest(),
             &bad,
             NotificationKind::Alert,
@@ -510,6 +552,7 @@ mod tests {
         let skipped = test_send(
             "default",
             &user,
+            "pagerduty",
             &platform_dest("pagerduty"),
             &sample_spec(),
             NotificationKind::Downtime,
@@ -532,7 +575,10 @@ mod tests {
 
     #[test]
     fn a_receiver_html_page_is_left_out_of_the_error() {
-        let text = dispatch_error_text(&rejected("<!doctype html><html><body>no</body></html>"));
+        let text = dispatch_error_text(
+            &rejected("<!doctype html><html><body>no</body></html>"),
+            None,
+        );
         assert_eq!(
             text,
             "sent error status: 405 Method Not Allowed (the receiver returned an HTML page)"
@@ -542,20 +588,32 @@ mod tests {
     #[test]
     fn a_long_receiver_body_is_cut_and_a_short_one_kept() {
         let long = "x".repeat(MAX_ERROR_BODY_CHARS + 50);
-        let text = dispatch_error_text(&rejected(&long));
+        let text = dispatch_error_text(&rejected(&long), None);
         assert!(text.ends_with('…'), "{text}");
         assert_eq!(
             text.chars().count(),
             "sent error status: 405 Method Not Allowed, err: ".len() + MAX_ERROR_BODY_CHARS + 1
         );
         assert_eq!(
-            dispatch_error_text(&rejected("bad token")),
+            dispatch_error_text(&rejected("bad token"), None),
             "sent error status: 405 Method Not Allowed, err: bad token"
         );
         assert_eq!(
-            dispatch_error_text(&anyhow::anyhow!("dns failed")),
+            dispatch_error_text(&anyhow::anyhow!("dns failed"), None),
             "dns failed"
         );
+    }
+
+    #[test]
+    fn an_echoed_header_value_is_hidden_before_the_body_is_cut() {
+        let value = "store-value-1234";
+        let redactor = Redactor::for_attempt([value]);
+        // The cut would split the value, so hiding after it would leave a prefix behind.
+        let pad = "y".repeat(MAX_ERROR_BODY_CHARS - 4);
+        let text = dispatch_error_text(&rejected(&format!("{pad}{value}")), Some(&redactor));
+        assert!(!text.contains("stor"), "{text}");
+        let text = dispatch_error_text(&anyhow::anyhow!("echo Bearer {value}"), Some(&redactor));
+        assert_eq!(text, "echo Bearer [REDACTED]");
     }
 
     // The remaining rate-limit tests use `check_rate_limit_at` with an

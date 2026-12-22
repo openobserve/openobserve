@@ -260,7 +260,7 @@ pub async fn save_enrichment_table_from_url(
     Json(body): Json<EnrichmentTableUrlRequest>,
 ) -> Response {
     use config::meta::enrichment_table::{EnrichmentTableStatus, EnrichmentTableUrlJob};
-    use db::enrichment_table::{delete_url_job, get_url_jobs_for_table, save_url_job};
+    use db::enrichment_table::{get_url_jobs_for_table, save_url_jobs_as};
     use enrichment_data::enrichment_table::url_processor::trigger_url_job_processing;
 
     let request_body = body;
@@ -308,6 +308,12 @@ pub async fn save_enrichment_table_from_url(
 
         if let Err(err_msg) = SsrfGuard::validate_url_with_config(&request_body.url) {
             return MetaHttpResponse::bad_request(err_msg);
+        }
+        #[cfg(not(feature = "enterprise"))]
+        if config::meta::secret_refs::mentions_secrets(&request_body.url) {
+            return MetaHttpResponse::bad_request(
+                "A {{secrets.NAME}} reference in a URL needs the secret store",
+            );
         }
     }
 
@@ -430,6 +436,10 @@ pub async fn save_enrichment_table_from_url(
     // 2. retry=true: Retry all existing jobs from scratch (reset their state)
     // 3. Neither: Update mode - replace all jobs with this new URL
 
+    // Update mode without append replaces the table's jobs, in the same transaction as the save.
+    let replace_existing =
+        !resume && !retry && !replace_failed && !append_data && !existing_jobs.is_empty();
+
     let jobs_to_save: Vec<EnrichmentTableUrlJob> = if resume {
         // ===== SCENARIO 1: RESUME =====
         // Find failed job with matching URL that supports Range requests
@@ -540,20 +550,6 @@ pub async fn save_enrichment_table_from_url(
             table_name
         );
 
-        // Delete all existing job records if in replace mode
-        if !append_data
-            && !existing_jobs.is_empty()
-            && let Err(e) = delete_url_job(&org_id, &table_name).await
-        {
-            log::error!(
-                "[ENRICHMENT::URL] Failed to delete existing jobs for {}/{}: {}",
-                org_id,
-                table_name,
-                e
-            );
-            // Continue anyway - we'll create the new job
-        }
-
         vec![EnrichmentTableUrlJob::new(
             org_id.clone(),
             table_name.clone(),
@@ -562,14 +558,32 @@ pub async fn save_enrichment_table_from_url(
         )]
     };
 
+    #[cfg(feature = "enterprise")]
+    let user_id = user_email.user_id.as_str();
+    #[cfg(not(feature = "enterprise"))]
+    let user_id = "";
+
     // ===== CHECK RANGE REQUEST SUPPORT & PERSIST JOBS =====
-    // For each job, check Range support (if needed) and save to database
-    let mut saved_job_count = 0;
+    // For each job, check Range support (if needed), then save them all to the database
+    let mut jobs = Vec::with_capacity(jobs_to_save.len());
     for mut job in jobs_to_save {
         // Check Range support only for new jobs (not resume or retry)
         // Resume: already has cached value
         // Retry: already checked before, reuse the value
         if !resume && !retry {
+            // The probe resolves the URL's refs, so the caller's use right is checked first.
+            #[cfg(feature = "enterprise")]
+            if let Err(e) =
+                o2_enterprise::enterprise::secret_refs::enrichment_url::validate_unsaved(
+                    &org_id,
+                    user_id,
+                    &table_name,
+                    &job.url,
+                )
+                .await
+            {
+                return openobserve_core::http::secret_ref_response(e.as_str(), &e.to_string());
+            }
             let supports_range = {
                 use enrichment_data::enrichment_table::url_processor::check_range_support_for_url;
                 match check_range_support_for_url(&job.url, &org_id, &table_name).await {
@@ -600,21 +614,27 @@ pub async fn save_enrichment_table_from_url(
             job.supports_range = supports_range;
         }
 
-        // ===== PERSIST JOB TO DATABASE =====
-        // Save job to database before triggering processing.
-        // This ordering is critical - see comments in original single-job flow.
-        if let Err(e) = save_url_job(&job).await {
-            log::error!(
-                "[ENRICHMENT::URL] Failed to save job {} for {}/{}: {}",
-                job.id,
-                org_id,
-                table_name,
-                e
-            );
-            return MetaHttpResponse::internal_error("Failed to save job");
-        }
+        jobs.push(job);
+    }
 
-        saved_job_count += 1;
+    // ===== PERSIST JOBS TO DATABASE =====
+    // Save jobs to database before triggering processing.
+    if let Err(e) = save_url_jobs_as(user_id, &org_id, &table_name, &jobs, replace_existing).await {
+        #[cfg(feature = "enterprise")]
+        if let Some(code) = e.downcast_ref::<o2_enterprise::enterprise::secret_store::SecretError>()
+        {
+            return openobserve_core::http::secret_ref_response(code.as_str(), &code.to_string());
+        }
+        log::error!(
+            "[ENRICHMENT::URL] Failed to save jobs for {}/{}: {}",
+            org_id,
+            table_name,
+            e
+        );
+        return MetaHttpResponse::internal_error("Failed to save job");
+    }
+    let saved_job_count = jobs.len();
+    for job in &jobs {
         log::info!(
             "[ENRICHMENT::URL] Saved job {} for {}/{} (URL: {})",
             job.id,
@@ -658,32 +678,6 @@ pub async fn save_enrichment_table_from_url(
     }))
 }
 
-/// GetAllEnrichmentTableStatuses
-#[utoipa::path(
-    get,
-    path = "/{org_id}/enrichment_tables/status",
-    context_path = "/api",
-    tag = "Functions",
-    operation_id = "GetAllEnrichmentTableStatuses",
-    summary = "Get all enrichment table statuses for an organization",
-    description = "Get the status of all enrichment tables (both file and URL-based) for an organization in a single request",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    responses(
-        (status = StatusCode::OK, description = "Statuses retrieved", body = HashMap<String, Vec<config::meta::enrichment_table::EnrichmentTableUrlJob>>),
-        (status = StatusCode::BAD_REQUEST, description = "Bad Request", body = String),
-        (status = StatusCode::FORBIDDEN, description = "Forbidden", body = String),
-        (status = StatusCode::INTERNAL_SERVER_ERROR, description = "Internal Server Error", body = String),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Enrichment Table", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_all_enrichment_table_statuses(
     Path(org_id): Path<String>,
     openobserve_api_common::extractors::Headers(_user_email): openobserve_api_common::extractors::Headers<
@@ -724,6 +718,31 @@ pub async fn get_all_enrichment_table_statuses(
     #[cfg(not(feature = "enterprise"))]
     let permitted_tables: Option<Vec<String>> = None;
 
+    // One list call, so the write check never loops per table; it ignores `list_only_permitted`
+    // because a reader must never see the literal URL.
+    #[cfg(feature = "enterprise")]
+    let writable_tables: Option<Vec<String>> = {
+        use o2_openfga::meta::mapping::OFGA_MODELS;
+
+        match db::authz::list_permitted_objects(
+            &org_id,
+            &_user_email.user_id,
+            "PUT",
+            OFGA_MODELS
+                .get("enrichment_tables")
+                .map_or("enrichment_tables", |model| model.key),
+        )
+        .await
+        {
+            Ok(table_list) => table_list,
+            Err(e) => {
+                return MetaHttpResponse::forbidden(e.to_string());
+            }
+        }
+    };
+    #[cfg(not(feature = "enterprise"))]
+    let writable_tables: Option<Vec<String>> = None;
+
     // ===== FETCH ALL URL JOBS FOR THIS ORG =====
     // This returns all URL-based enrichment table jobs in a single query.
     // Much more efficient than N separate queries for N tables.
@@ -759,7 +778,10 @@ pub async fn get_all_enrichment_table_statuses(
                 Vec<config::meta::enrichment_table::EnrichmentTableUrlJob>,
             > = HashMap::new();
 
-            for job in filtered_jobs {
+            for mut job in filtered_jobs {
+                if !may_write(writable_tables.as_deref(), &org_id, &job.table_name) {
+                    job.url = reader_url(&job.url);
+                }
                 job_map
                     .entry(job.table_name.clone())
                     .or_insert_with(Vec::new)
@@ -776,6 +798,34 @@ pub async fn get_all_enrichment_table_statuses(
             );
             MetaHttpResponse::internal_error("Failed to retrieve enrichment table statuses")
         }
+    }
+}
+
+/// Whether the writable list (`None`: no RBAC filter) covers `table`.
+fn may_write(writable: Option<&[String]>, org_id: &str, table: &str) -> bool {
+    writable.is_none_or(|tables| {
+        tables.contains(&format!("enrichment_table:_all_{org_id}"))
+            || tables.contains(&format!("enrichment_table:{table}"))
+    })
+}
+
+/// A job URL as a reader without the write right sees it: the origin and the names of its refs,
+/// never the literal path, query or username.
+fn reader_url(url: &str) -> String {
+    // The fetcher's parser decides where the path starts (`\` too), so the origin comes from it.
+    let origin = match url::Url::parse(url).map(|parsed| parsed.origin()) {
+        Ok(origin @ url::Origin::Tuple(..)) => origin.ascii_serialization(),
+        _ => String::new(),
+    };
+    let names: Vec<String> = config::meta::secret_refs::parse_refs(url)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|token| format!("{{{{secrets.{}}}}}", token.name))
+        .collect();
+    if names.is_empty() {
+        origin
+    } else {
+        format!("{origin} ({})", names.join(", "))
     }
 }
 
@@ -815,6 +865,35 @@ async fn upload_refusal(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_reader_without_the_write_right_sees_only_the_origin_and_ref_names() {
+        use super::reader_url;
+        assert_eq!(
+            reader_url("https://u:pw@data.example.com:8443/p/{{secrets.PATH}}?k={{secrets.KEY}}"),
+            "https://data.example.com:8443 ({{secrets.PATH}}, {{secrets.KEY}})"
+        );
+        assert_eq!(
+            reader_url("https://data.example.com/export.csv?sig=literal-sig-77"),
+            "https://data.example.com"
+        );
+        let shown = reader_url("https://data.example.com/{{secrets.KEY}}/private-path?x=1");
+        assert!(!shown.contains("private-path"), "{shown}");
+        assert!(!reader_url("not a url literal-77").contains("literal-77"));
+        let shown = reader_url("https://data.example.com\\private-path/{{secrets.KEY}}");
+        assert_eq!(shown, "https://data.example.com ({{secrets.KEY}})");
+    }
+
+    #[test]
+    fn the_write_right_is_read_from_one_list() {
+        use super::may_write;
+        let one = ["enrichment_table:geo".to_string()];
+        assert!(may_write(Some(&one), "acme", "geo"));
+        assert!(!may_write(Some(&one), "acme", "ips"));
+        let all = ["enrichment_table:_all_acme".to_string()];
+        assert!(may_write(Some(&all), "acme", "ips"));
+        assert!(may_write(None, "acme", "ips"), "no RBAC filter");
+    }
+
     use super::*;
 
     #[test]

@@ -132,16 +132,16 @@
                 data-test="ai-remote-task-form-auth-header-input"
               />
 
-              <OFormInput
+              <SecretValueFormInput
                 v-if="authType === 'bearer' || authType === 'api_key_header'"
                 name="token"
-                type="password"
                 revealable
                 :label="t('aiObservability.remoteTasks.form.tokenLabel')"
                 :placeholder="t('aiObservability.remoteTasks.form.tokenPlaceholder')"
                 size="sm"
                 :disabled="mode === 'edit'"
                 :required="mode === 'create'"
+                refuses-refs
                 data-test="ai-remote-task-form-token-input"
               />
 
@@ -159,14 +159,14 @@
                   />
                 </div>
                 <div class="min-w-0 flex-1">
-                  <OFormInput
+                  <SecretValueFormInput
                     name="password"
-                    type="password"
                     revealable
                     :label="t('aiObservability.remoteTasks.form.passwordLabel')"
                     size="sm"
                     :disabled="mode === 'edit'"
                     :required="mode === 'create'"
+                    refuses-refs
                     data-test="ai-remote-task-form-password-input"
                   />
                 </div>
@@ -498,6 +498,7 @@ import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
+import SecretValueFormInput from "@/components/secrets/SecretValueFormInput.vue";
 import OFormTextarea from "@/lib/forms/Input/OFormTextarea.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";

@@ -19,7 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- With a config open the page header is the detail header, as on the other detail pages. -->
     <OPageHeader
       :title="!configId && sectionHeader ? sectionHeader.title : header.title"
-      :subtitle="!configId && sectionHeader ? sectionHeader.subtitle : header.subtitle"
+      :subtitle="header.subtitle"
       :icon="configId ? undefined : (sectionHeader?.icon ?? 'star-rate')"
       :back="
         configId
@@ -51,7 +51,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template v-if="showOneClick" #actions-overflow>
         <OButton
           variant="outline"
-          size="sm-toolbar"
+          size="sm"
           data-test="quality-one-click-btn"
           @click="oneClickOpen = true"
         >
@@ -79,21 +79,41 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="bg-card-glass-bg flex min-h-0 flex-1 flex-col overflow-hidden"
         data-test="quality-body"
       >
-        <!-- The list's search sits above the scope bar, as on Insights. -->
-        <div v-if="!configId" class="px-page-edge shrink-0 pt-2">
-          <OSearchInput
-            v-model="search"
-            class="w-full"
-            :placeholder="t('onlineEvals.quality.table.searchPlaceholder')"
-            data-test="quality-configs-search"
-          />
-        </div>
         <!-- Env, Agent and Version scope the list and the detail alike; the detail adds its scope toggle. -->
         <div
           class="px-page-edge flex shrink-0 flex-wrap items-center gap-2 py-2"
           data-test="quality-scope-bar"
         >
           <slot name="filters" />
+          <OStatStrip
+            v-if="!configId && (listLoading || tiles.total > 0)"
+            :items="tileItems"
+            :loading="listLoading"
+            compact
+            selectable
+            :row="false"
+            :selected-key="tileFilter ?? TILE_ALL"
+            :default-key="TILE_ALL"
+            class="max-md:order-last"
+            data-test="quality-tiles"
+            @select="onTileSelect"
+          />
+          <!-- Search and the picker wrap as one, so the picker never strands on a line of its own. -->
+          <div v-if="!configId" class="flex min-w-48 flex-1 items-center gap-2">
+            <OSearchInput
+              v-model="search"
+              class="min-w-0 flex-1"
+              :placeholder="t('onlineEvals.quality.table.searchPlaceholder')"
+              data-test="quality-configs-search"
+            />
+            <OTableColumnToggle
+              :columns="qualityColumns"
+              :column-visibility="columnVisibility"
+              :has-resized-columns="configsTableRef?.hasResizedColumns ?? false"
+              @update:column-visibility="setColumnVisibility"
+              @reset:column-sizes="configsTableRef?.resetColumnSizes()"
+            />
+          </div>
           <OToggleGroup
             v-if="configId && scopeOptions.length > 2"
             :model-value="scope"
@@ -116,38 +136,42 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OToggleGroupItem>
           </OToggleGroup>
         </div>
-        <QualityConfigDetail
-          v-if="configId"
-          :config-id="configId"
-          :row="selectedRow"
-          :config="selectedConfig"
-          :scope="scope"
-          :only="only"
-          :date-window="dateWindow"
-          :agent-params="agentParams"
-          :enabled="enabled"
-          :initial-page="restoredPage"
-          :initial-score-id="restoredScoreId"
-          :initial-filter="restoredFilter"
-          @back="closeConfig"
-          @update:only="(value) => updateQuery({ only: value === 'all' ? undefined : value })"
-          @status="(status) => (detailStatus = status)"
-          @position="updatePosition"
-        />
-        <QualityConfigsTable
-          v-else
-          v-model:tile-filter="tileFilter"
-          v-model:search="search"
-          :rows="visibleRows"
-          :tiles="tiles"
-          :loading="listQuery.isPending.value || configsLoading"
-          :forbidden="tableForbidden"
-          :load-error="!!listQuery.error.value && listStatus !== 403"
-          @open="openConfig"
-          :agent="agent ?? null"
-          @one-click="oneClickOpen = true"
-          @retry="retryList"
-        />
+        <AiCancelGate data-test="quality-cancelled">
+          <QualityConfigDetail
+            v-if="configId"
+            :config-id="configId"
+            :row="selectedRow"
+            :config="selectedConfig"
+            :scope="scope"
+            :only="only"
+            :date-window="dateWindow"
+            :agent-params="agentParams"
+            :enabled="enabled"
+            :initial-page="restoredPage"
+            :initial-score-id="restoredScoreId"
+            :initial-filter="restoredFilter"
+            @back="closeConfig"
+            @update:only="(value) => updateQuery({ only: value === 'all' ? undefined : value })"
+            @status="(status) => (detailStatus = status)"
+            @position="updatePosition"
+          />
+          <QualityConfigsTable
+            v-else
+            ref="configsTableRef"
+            v-model:tile-filter="tileFilter"
+            v-model:search="search"
+            :column-visibility="columnVisibility"
+            :score-configs="scoreConfigs"
+            :rows="visibleRows"
+            :loading="listLoading"
+            :forbidden="tableForbidden"
+            :load-error="!!listQuery.error.value && listStatus !== 403"
+            @open="openConfig"
+            :agent="agent ?? null"
+            @one-click="oneClickOpen = true"
+            @retry="retryList"
+          />
+        </AiCancelGate>
       </section>
     </OPageLockedBody>
     <!-- Outside the header: the phone's More menu unmounts its content on close. -->
@@ -164,22 +188,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import OPageLockedBody from "@/lib/core/PageLayout/OPageLockedBody.vue";
 import { computed, ref, toRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useOrgId } from "@/composables/query/useOrgId";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import AiSectionTabs from "@/enterprise/components/AIObservability/AiSectionTabs.vue";
+import AiCancelGate from "@/enterprise/components/AIObservability/AiCancelGate.vue";
+import { useAiViewKey } from "@/enterprise/composables/useAiCancelView";
 import { useAiSectionTabs } from "@/enterprise/components/AIObservability/aiSectionTabs";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
-import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import type {
   EvalTargetScope,
   QualityAgentParams,
   ScoreConfig,
 } from "@/services/online-evals.service";
-import { useQualityList, type DateWindow } from "./composables/useQualityList";
+import {
+  useQualityList,
+  type DateWindow,
+  type QualityTileFilter,
+} from "./composables/useQualityList";
 import { dataTypeOf, entityId } from "./utils/evalEntity";
 import { thresholdForConfig } from "./utils/scoreThreshold";
 import { parseTabFromRoute } from "./utils/routeSync";
@@ -195,6 +224,12 @@ import {
   type QualityScope,
 } from "./utils/qualityFormat";
 import QualityConfigsTable from "./quality/QualityConfigsTable.vue";
+import { QUALITY_TABLE_ID, useQualityColumns } from "./quality/useQualityColumns";
+import OStatStrip from "@/lib/data/StatStrip/OStatStrip.vue";
+import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";
+import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
+import OTableColumnToggle from "@/lib/core/Table/sub-components/OTableColumnToggle.vue";
+import useExternalColumnToggle from "@/composables/useExternalColumnToggle";
 import QualityConfigDetail from "./quality/QualityConfigDetail.vue";
 import OneClickEvalDialog from "./OneClickEvalDialog.vue";
 
@@ -234,6 +269,54 @@ const { listQuery, rows, visibleRows, tiles, tileFilter, listStatus } = useQuali
   agentParams: toRef(props, "agentParams"),
   enabled: toRef(props, "enabled"),
 });
+const listLoading = computed(() => listQuery.isPending.value || props.configsLoading);
+
+const TILE_ALL = "all";
+const tileItems = computed<StatItem[]>(() => [
+  {
+    key: "attention",
+    label: t("onlineEvals.quality.tiles.attention"),
+    value: tiles.value.attention,
+    icon: "report-problem",
+    tone: tiles.value.attention > 0 ? "warning" : "neutral",
+    description: t("onlineEvals.quality.tiles.attentionTooltip"),
+    dataTest: "quality-tile-attention",
+  },
+  {
+    key: "withoutResult",
+    label: t("onlineEvals.quality.tiles.withoutResult"),
+    value: tiles.value.withoutResult,
+    icon: "help-outline",
+    tone: tiles.value.withoutResult > 0 ? "warning" : "neutral",
+    // No rows yet is not the all-clear.
+    description: listLoading.value ? undefined : withoutResultReasons.value,
+    dataTest: "quality-tile-without-result",
+  },
+  {
+    key: TILE_ALL,
+    label: t("onlineEvals.summaryAll"),
+    value: tiles.value.total,
+    icon: "format-list-bulleted",
+    tone: "primary",
+    dataTest: "quality-tile-all",
+  },
+]);
+// One filter at a time: picking the active chip again, or All, clears it.
+function onTileSelect(key: string) {
+  const picked: QualityTileFilter | null =
+    key === "attention" || key === "withoutResult" ? key : null;
+  tileFilter.value = picked === tileFilter.value ? null : picked;
+}
+
+/** The non-zero reasons a config gives no result, or the all-clear line. */
+const withoutResultReasons = computed(() => {
+  const { noScores, noThreshold } = tiles.value;
+  const parts = [
+    noScores && t("onlineEvals.quality.tiles.noScores", { count: noScores }, noScores),
+    noThreshold && t("onlineEvals.quality.tiles.noThreshold", { count: noThreshold }, noThreshold),
+  ].filter((part): part is I18nText => !!part);
+  return raw((parts.length ? parts : [t("onlineEvals.quality.tiles.allGiveResult")]).join(" · "));
+});
 // The quality read returns an empty list, not a 403, to users without config read.
 const tableForbidden = computed(
   () => listStatus.value === 403 || (!!props.configsForbidden && rows.value.length === 0),
@@ -258,6 +341,9 @@ watch(
 
 // The table unmounts while a config is open, so the page keeps its search, as it keeps the tile filter.
 const search = ref("");
+const qualityColumns = useQualityColumns();
+const { columnVisibility, setColumnVisibility } = useExternalColumnToggle(QUALITY_TABLE_ID);
+const configsTableRef = ref<InstanceType<typeof QualityConfigsTable> | null>(null);
 
 // The detail view lives in the URL, so a reload or a shared link opens the same view.
 const configId = computed(() => (typeof route.query.config === "string" ? route.query.config : ""));
@@ -288,7 +374,7 @@ const header = computed(() => {
   if (!configId.value) {
     return {
       title: t("aiObservability.nav.quality"),
-      subtitle: t("aiObservability.subtitle.quality"),
+      subtitle: undefined,
       dataType: null,
       version: null,
     };
@@ -302,6 +388,8 @@ const header = computed(() => {
     version: row?.version ?? config?.version ?? null,
   };
 });
+
+useAiViewKey(() => [configId.value, scope.value, only.value]);
 
 /** All, then each scope with scores; the toggle shows only when there are two or more. */
 const scopeOptions = computed(() => {

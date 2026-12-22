@@ -71,7 +71,6 @@ impl RowsCacheKey {
         if input.cache == CacheMode::Skip
             || query.from != 0
             || !get_config().common.result_cache_enabled
-            || query.track_total_hits
             || query.analyze_profile
             || !super::is_time_range_cacheable(stream_type)
         {
@@ -597,9 +596,6 @@ mod tests {
             key(&clusters, StreamType::Logs).unwrap()
         );
 
-        input.req.query.track_total_hits = true;
-        assert!(key(&input, StreamType::Logs).is_none());
-        input.req.query.track_total_hits = false;
         input.cache = CacheMode::Skip;
         assert!(key(&input, StreamType::Logs).is_none());
     }

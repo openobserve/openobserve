@@ -97,12 +97,12 @@ describe("TracesGroupBySelect", () => {
     expect(count(1234)).toBe("· ~1.2K groups");
   });
 
-  it("caps a long field name and keeps the full name in its title", () => {
+  it("caps a long field name and shows the full label in a tooltip once cut", () => {
     const field = "resource_attributes_k8s_deployment_name_long";
     const w = mountSelect({ modelValue: field, fields: [field] });
     const label = w.get('[data-test="traces-group-by-chip-field"]');
     expect(label.classes()).toEqual(expect.arrayContaining(["max-w-56", "truncate"]));
-    expect(label.attributes("title")).toBe(field);
+    expect(label.findComponent({ name: "OTooltip" }).props("overflowOnly")).toBe(true);
   });
 
   it("emits a newly picked field and ignores the current one", () => {

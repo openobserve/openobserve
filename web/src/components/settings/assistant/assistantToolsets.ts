@@ -14,12 +14,27 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { toolsetBadges, type ToolsetBadge } from "@/components/ai_toolsets/toolPicker";
+import {
+  defaultParams,
+  renderUrl,
+  type AuthMethod,
+  type Preset,
+  type PresetAuthOption,
+} from "@/components/ai_toolsets/presets";
+import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import type { ToolsetKind } from "@/services/ai_toolsets";
 import type { I18nKey } from "@/types/i18n";
 
 export type ToolsetKindId = ToolsetKind;
 
-export type ToolsetHealth = "ok" | "failing" | "never" | "disabled";
+/** An OAuth sign-in's token refresh that is running, retrying after a failure, or has failed. */
+export type ToolsetRefresh = "refreshing" | "retrying" | "failed";
+
+/** An OAuth sign-in that is gone: rejected by the vendor, or never made or disconnected. */
+export type ToolsetSignIn = "reconnect" | "unconnected";
+
+export type ToolsetHealth =
+  "ok" | "failing" | "never" | "disabled" | ToolsetRefresh | ToolsetSignIn;
 
 /** One toolset as the list shows it; the health fields are present only on a server that reports them. */
 export interface ToolsetRow {
@@ -27,9 +42,16 @@ export interface ToolsetRow {
   name: string;
   kind: ToolsetKindId;
   description: string;
+  /** The name the agent calls it by, as the server reports it. */
   agentName: string;
+  /** Its name collides with an older toolset's, so only a rename lets the agent update its memory. */
+  renameNeeded?: boolean;
   enabled?: boolean;
   health?: "ok" | "failing" | "never";
+  /** Shown instead of the health while the sign-in's refresh is not OK. */
+  refresh?: ToolsetRefresh;
+  /** Shown instead of the health while the OAuth sign-in is missing. */
+  signIn?: ToolsetSignIn;
   failingSince?: number;
   lastError?: string;
   lastUsedAt?: number;
@@ -55,6 +77,30 @@ const SERVER_STATES: Record<string, ToolsetRow["health"]> = {
   never_used: "never",
 };
 
+const REFRESH_STATES: Record<string, ToolsetRefresh> = {
+  refreshing: "refreshing",
+  retrying: "retrying",
+  failed: "failed",
+};
+
+const SIGN_IN_STATES: Record<string, ToolsetSignIn> = {
+  reconnect_required: "reconnect",
+  not_connected: "unconnected",
+};
+
+/** How the list shows a missing sign-in. */
+export const SIGN_IN_TAGS: Record<ToolsetSignIn, { variant: BadgeVariant; key: I18nKey }> = {
+  reconnect: { variant: "error-soft", key: "assistant.toolsets.status.reconnectRequired" },
+  unconnected: { variant: "default-outline", key: "aiToolset.oauth.notConnected" },
+};
+
+/** How the list and the sign-in panel show each refresh state. */
+export const REFRESH_TAGS: Record<ToolsetRefresh, { variant: BadgeVariant; key: I18nKey }> = {
+  refreshing: { variant: "default-outline", key: "assistant.toolsets.status.refreshing" },
+  retrying: { variant: "warning-soft", key: "assistant.toolsets.status.refreshRetrying" },
+  failed: { variant: "error-soft", key: "assistant.toolsets.status.refreshFailed" },
+};
+
 export const KIND_LABEL_KEYS: Record<ToolsetKindId, I18nKey> = {
   mcp: "assistant.toolsets.kinds.mcp",
   skill: "assistant.toolsets.kinds.skill",
@@ -69,6 +115,19 @@ const text = (value: unknown): string | undefined =>
 
 const time = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+
+/** The MCP URL a shared app serves, or `null` when the preset can't share one (the server's rule). */
+export function sharedAppUrl(preset: Preset | null | undefined): string | null {
+  const code = presetOAuthCode(preset);
+  if (!preset?.url_template || !code?.authorize_url || !code.token_url) return null;
+  if (presetAuthOption(preset, "headers")) return null;
+  const params = defaultParams(preset);
+  const url = renderUrl(preset.url_template, params);
+  const complete = (preset.url_template.match(/\{(\w+)\}/g) ?? []).every(
+    (name) => !!params[name.slice(1, -1)],
+  );
+  return complete ? url : null;
+}
 
 /** The name the agent sees, computed exactly as the server does so previews and clashes match. */
 export function agentNameOf(name: string): string {
@@ -102,8 +161,9 @@ function parseToolsetRow(value: unknown): ToolsetRow | null {
     name,
     kind: kind as ToolsetKindId,
     description: text(value.description) ?? "",
-    agentName: agentNameOf(name),
+    agentName: text(value.agent_name) || agentNameOf(name),
   };
+  if (value.rename_needed === true) row.renameNeeded = true;
   if (typeof value.enabled === "boolean") row.enabled = value.enabled;
   if (value.region_only === true) row.regionOnly = true;
   if (value.needs_credentials === true) row.needsCredentials = true;
@@ -123,12 +183,32 @@ function readStatus(row: ToolsetRow, status: unknown): void {
     row.enabled ??= false;
     return;
   }
+  const refresh = refreshOf(status);
+  if (refresh) row.refresh = refresh;
+  const signIn = signInOf(status);
+  if (signIn) row.signIn = signIn;
   const health = SERVER_STATES[status.state];
   if (!health) return;
   row.health = health;
   if (health !== "failing") return;
   row.failingSince = time(status.since);
   row.lastError = text(status.last_error);
+}
+
+/** The refresh state in a toolset's `status.connection`; OK and the sign-in states are not one. */
+export function refreshOf(status: unknown): ToolsetRefresh | undefined {
+  if (!isRecord(status) || typeof status.connection !== "string") return undefined;
+  return Object.hasOwn(REFRESH_STATES, status.connection)
+    ? REFRESH_STATES[status.connection]
+    : undefined;
+}
+
+/** The missing sign-in in a toolset's `status.connection`: reconnect required or not connected. */
+export function signInOf(status: unknown): ToolsetSignIn | undefined {
+  if (!isRecord(status) || typeof status.connection !== "string") return undefined;
+  return Object.hasOwn(SIGN_IN_STATES, status.connection)
+    ? SIGN_IN_STATES[status.connection]
+    : undefined;
 }
 
 /** The server reports health when any record carries its status or its enable flag. */
@@ -139,14 +219,7 @@ export function hasToolsetHealth(rows: ToolsetRow[]): boolean {
 /** Never inferred from `last_used_at`: a used toolset may be failing now. */
 export function healthOf(row: ToolsetRow): ToolsetHealth {
   if (row.enabled === false) return "disabled";
-  return row.health ?? "never";
-}
-
-/** Agent names reached by more than one toolset, where one hides the other. */
-export function clashingNames(rows: ToolsetRow[]): Set<string> {
-  const seen = new Map<string, number>();
-  for (const row of rows) seen.set(row.agentName, (seen.get(row.agentName) ?? 0) + 1);
-  return new Set([...seen].filter(([, count]) => count > 1).map(([agent]) => agent));
+  return row.refresh ?? row.signIn ?? row.health ?? "never";
 }
 
 /** Search covers the label a person reads for the kind, not its raw id. */
@@ -154,4 +227,41 @@ export function matchesToolset(row: ToolsetRow, query: string, kindLabel: string
   const q = query.trim().toLowerCase();
   if (!q) return true;
   return [row.name, row.description, kindLabel].some((field) => field.toLowerCase().includes(q));
+}
+
+/** A preset's methods in its own order; the first is the default. */
+export const presetAuthOptions = (preset: Preset | null | undefined): PresetAuthOption[] =>
+  preset?.auth_options ?? [];
+
+const presetAuthOption = <T extends AuthMethod>(
+  preset: Preset | null | undefined,
+  type: T,
+): Extract<PresetAuthOption, { type: T }> | undefined =>
+  presetAuthOptions(preset).find(
+    (option): option is Extract<PresetAuthOption, { type: T }> => option.type === type,
+  );
+
+/** The authorization-code defaults of a preset; the one place they are read from the preset. */
+export function presetOAuthCode(
+  preset: Preset | null | undefined,
+): { authorize_url?: string; token_url?: string; scope?: string } | undefined {
+  const option = presetAuthOption(preset, "oauth_authorization_code");
+  if (!option) return undefined;
+  const { authorize_url, token_url, scope } = option;
+  return { authorize_url, token_url, scope };
+}
+
+export function presetOAuthClientCredentials(
+  preset: Preset | null | undefined,
+): { token_url?: string; scope?: string } | undefined {
+  const option = presetAuthOption(preset, "oauth_client_credentials");
+  return option && { token_url: option.token_url, scope: option.scope };
+}
+
+/** The method a stored `auth` was saved with; no `auth` means a static token. */
+export function storedAuthMethod(auth: unknown): AuthMethod {
+  const type = (auth as { type?: unknown } | null | undefined)?.type;
+  return type === "oauth_authorization_code" || type === "oauth_client_credentials"
+    ? type
+    : "headers";
 }

@@ -223,6 +223,10 @@ pub(crate) fn store_value(dek: &[u8], value: &str) -> anyhow::Result<String> {
     if value.is_empty() {
         return Ok(String::new());
     }
+    // A shared variable has no single destination to bind a ref to, so it holds none.
+    if config::meta::secret_refs::mentions_secrets(value) {
+        anyhow::bail!("validation: a shared variable cannot hold a secret ref (ref_not_allowed)");
+    }
     encrypt_secret(dek, value)
 }
 
@@ -259,6 +263,13 @@ mod dek_tests {
         let dek = vec![3u8; 64];
         assert_eq!(store_value(&dek, "").unwrap(), "");
         assert!(!encrypt_secret(&dek, "").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_shared_variable_value_never_holds_a_ref() {
+        let dek = vec![7u8; 64];
+        let error = store_value(&dek, "{{secrets.K}}").unwrap_err().to_string();
+        assert!(error.contains("ref_not_allowed"), "{error}");
     }
 
     #[test]

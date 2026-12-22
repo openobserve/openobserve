@@ -521,6 +521,26 @@ mod tests {
 
     #[test]
     fn test_topn_collector() {
+        fn run<K: OrdKey>(
+            searcher: &tantivy::Searcher,
+            fields: &[&str],
+            k: usize,
+            max_groups: usize,
+            ascend: bool,
+            dense_limit: usize,
+        ) -> Vec<(Vec<String>, u64)> {
+            let fields: Vec<String> = fields.iter().map(|s| s.to_string()).collect();
+            searcher
+                .search(
+                    &AllQuery,
+                    &TopNCollector::<K>::new(fields, 10, ascend)
+                        .with_k(k)
+                        .with_max_groups(max_groups)
+                        .with_dense_limit(dense_limit),
+                )
+                .unwrap()
+        }
+
         let mut schema_builder = SchemaBuilder::new();
         let opts = TextOptions::default().set_fast(tantivy::tokenizer::RAW_TOKENIZER_NAME);
         let f0 = schema_builder.add_text_field("f0", opts.clone());
@@ -554,26 +574,6 @@ mod tests {
 
         let searcher = index.reader().unwrap().searcher();
         let row = |strs: &[&str], count: u64| (strs.iter().map(|s| s.to_string()).collect(), count);
-
-        fn run<K: OrdKey>(
-            searcher: &tantivy::Searcher,
-            fields: &[&str],
-            k: usize,
-            max_groups: usize,
-            ascend: bool,
-            dense_limit: usize,
-        ) -> Vec<(Vec<String>, u64)> {
-            let fields: Vec<String> = fields.iter().map(|s| s.to_string()).collect();
-            searcher
-                .search(
-                    &AllQuery,
-                    &TopNCollector::<K>::new(fields, 10, ascend)
-                        .with_k(k)
-                        .with_max_groups(max_groups)
-                        .with_dense_limit(dense_limit),
-                )
-                .unwrap()
-        }
 
         // dense_limit usize::MAX forces the dense counting array, 0 forces the hash map;
         // both must produce identical results

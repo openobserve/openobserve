@@ -412,6 +412,19 @@ describe("Logs Index", async () => {
     );
   });
 
+  it("Should keep a double quote inside a single-quoted literal when converting to SQL mode", async () => {
+    wrapper.vm.searchObj.data.stream.selectedStream = ["stream1"];
+    wrapper.vm.searchObj.data.stream.selectedStreamFields = [{ name: "message" }];
+    wrapper.vm.searchObj.data.stream.interestingFieldList = ["message"];
+    wrapper.vm.searchObj.meta.quickMode = true;
+    wrapper.vm.searchObj.data.query = `message LIKE '%"%'`;
+
+    await wrapper.vm.setQuery(true);
+    await flushPromises();
+
+    expect(wrapper.vm.searchObj.data.query).toContain(`WHERE message LIKE '%"%'`);
+  });
+
   it("Should select only each stream's own interesting fields when converting several streams to SQL mode", async () => {
     wrapper.vm.searchObj.data.stream.selectedStream = ["foo", "bar"];
     wrapper.vm.searchObj.data.stream.selectedStreamFields = [
@@ -1181,6 +1194,29 @@ describe("Logs Index", async () => {
 
     expect(wrapper.vm.searchObj.data.query).toBe("");
     expect(wrapper.vm.searchObj.data.editorValue).toBe("");
+  });
+
+  it("fullSQLMode false clears an AI-written SELECT even while the AI bar (nlpMode) stays open", async () => {
+    try {
+      wrapper.vm.searchObj.shouldIgnoreWatcher = true;
+      wrapper.vm.searchObj.meta.sqlMode = true;
+      await flushPromises();
+
+      const aiSql = "-- show error logs\nSELECT * FROM \"k8s_e2e_logs\" WHERE level = 'error'";
+      wrapper.vm.searchObj.meta.nlpMode = true;
+      wrapper.vm.searchObj.data.query = aiSql;
+      wrapper.vm.searchObj.data.editorValue = aiSql;
+      wrapper.vm.searchObj.meta.sqlModeEditTransition = false;
+
+      wrapper.vm.searchObj.meta.sqlMode = false;
+      await flushPromises();
+
+      expect(wrapper.vm.searchObj.data.query).toBe("");
+      expect(wrapper.vm.searchObj.data.editorValue).toBe("");
+    } finally {
+      wrapper.vm.searchObj.meta.nlpMode = false;
+      wrapper.vm.searchObj.shouldIgnoreWatcher = false;
+    }
   });
 
   it("fullSQLMode true -> must NOT overwrite the restored query while a URL/share-link restore is in progress (shouldIgnoreWatcher guard)", async () => {

@@ -543,30 +543,6 @@ pub async fn get_app_settings(Path(org_id): Path<String>, query: Q) -> Response 
     }
 }
 
-#[utoipa::path(
-    put,
-    path = "/{org_id}/rum/analytics/settings",
-    context_path = "/api",
-    tag = "Product Analytics",
-    operation_id = "PutRumAppSettings",
-    summary = "Save an app's exclusions at the version the caller read; 0 creates",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("app" = String, Query, description = "RUM application name"),
-    ),
-    request_body(content = PutAppSettings, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Saved", body = AppSettings),
-        (status = 400, description = "Invalid body, rules or app", body = RumPaErrorBody),
-        (status = 409, description = "version_conflict with the current settings", body = RumPaErrorBody),
-        (status = 500, description = "Internal error", body = RumPaErrorBody),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "RUM Product Analytics", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Save a RUM app's exclusion settings", "category": "rum"}))
-    )
-)]
 pub async fn put_app_settings(
     Path(org_id): Path<String>,
     query: Q,
