@@ -1126,6 +1126,8 @@
       "createForbidden": "Voor het maken van een detectie is de Security-machtiging nodig",
       "columnsForbidden": "Voor het toevoegen van de kolommen die deze regel leest is de Security-auteursmachtiging nodig, op een Security-bron die je kunt lezen",
       "columnsFailed": "Kan de kolommen die deze regel leest niet toevoegen",
+      "columnsRefused": "Kan de kolommen die deze regel leest niet toevoegen: {reason}",
+      "unseenNotSource": "{stream} is geen Security-bron, dus de kolommen die deze regel leest ({fields}) kunnen niet worden toegevoegd. Neem de stream eerst op in de Security-bronnen.",
       "preview": {
         "run": "Voorvertoning op historie",
         "hint": "Voert de regel uit over het gekozen bereik zoals de planner dat doet en toont wat zou zijn afgegaan",

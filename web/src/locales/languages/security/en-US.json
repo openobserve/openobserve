@@ -1126,6 +1126,8 @@
       "createForbidden": "Creating a detection needs the Security permission",
       "columnsForbidden": "Adding the columns this rule reads needs the Security author permission, on a Security source you can read",
       "columnsFailed": "Could not add the columns this rule reads",
+      "columnsRefused": "Could not add the columns this rule reads: {reason}",
+      "unseenNotSource": "{stream} is not a Security source, so the columns this rule reads ({fields}) cannot be added. Include the stream in Security sources first.",
       "preview": {
         "run": "Preview on history",
         "hint": "Runs the rule over the chosen range the way the scheduler does and says what would have fired",

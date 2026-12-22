@@ -813,6 +813,66 @@ pub async fn merge_with_change(
     rx.await.map_err(|e| Error::Message(e.to_string()))
 }
 
+/// Appends to the stored latest schema only the fields it lacks, under the schema row's update
+/// lock, so a field another writer created meanwhile keeps its type; returns the fields added.
+pub async fn add_missing_fields(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    fields: Vec<Field>,
+) -> Result<Vec<Field>> {
+    let key = mk_key(org_id, stream_type, stream_name);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let db = infra_db::get_db().await;
+    db.get_for_update(
+        &key.clone(),
+        infra_db::NEED_WATCH,
+        None,
+        Box::new(move |value| {
+            let Some(value) = value else {
+                return Err(Error::Message(format!("no schema for {key}")));
+            };
+            let mut schemas: Vec<Schema> = json::from_slice(&value)?;
+            let Some(latest) = schemas.last_mut() else {
+                return Err(Error::Message(format!(
+                    "Error parsing latest schema for schema: {key}"
+                )));
+            };
+            let added = missing_fields(latest, &fields);
+            if added.is_empty() {
+                let _ = tx.send(added);
+                return Ok(None);
+            }
+            let mut merged: Vec<Field> =
+                latest.fields().iter().map(|f| f.as_ref().clone()).collect();
+            merged.extend(added.iter().cloned());
+            merged.sort_by(|a, b| a.name().cmp(b.name()));
+            *latest = Schema::new(merged).with_metadata(latest.metadata().clone());
+            let latest = latest.clone();
+            let _ = tx.send(added);
+            Ok(Some((
+                Some(json::to_vec(&vec![latest]).unwrap().into()),
+                None,
+            )))
+        }),
+    )
+    .await?;
+    rx.await.map_err(|e| Error::Message(e.to_string()))
+}
+
+/// The fields `schema` does not have yet, the first spelling of each name winning.
+pub fn missing_fields(schema: &Schema, fields: &[Field]) -> Vec<Field> {
+    let mut out: Vec<Field> = Vec::new();
+    for field in fields {
+        if schema.field_with_name(field.name()).is_err()
+            && !out.iter().any(|f| f.name() == field.name())
+        {
+            out.push(field.clone());
+        }
+    }
+    out
+}
+
 pub async fn update_setting(
     org_id: &str,
     stream_name: &str,
@@ -1245,6 +1305,18 @@ fn user_data_org(key: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_missing_fields_never_retypes_an_existing_field() {
+        let schema = Schema::new(vec![Field::new("event_id", DataType::Int64, true)]);
+        let wanted = vec![
+            Field::new("event_id", DataType::Utf8, true),
+            Field::new("eventtype", DataType::Utf8, true),
+            Field::new("eventtype", DataType::Int64, true),
+        ];
+        let added = missing_fields(&schema, &wanted);
+        assert_eq!(added, vec![Field::new("eventtype", DataType::Utf8, true)]);
+    }
 
     #[tokio::test]
     async fn test_count_cached_versions_since_skips_creation_and_includes_boundary() {

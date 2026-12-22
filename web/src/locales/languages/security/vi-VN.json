@@ -1126,6 +1126,8 @@
       "createForbidden": "Tạo phát hiện cần quyền Bảo mật",
       "columnsForbidden": "Thêm các cột mà quy tắc này đọc cần quyền tác giả Bảo mật, trên một nguồn Bảo mật mà bạn có thể đọc",
       "columnsFailed": "Không thể thêm các cột mà quy tắc này đọc",
+      "columnsRefused": "Không thể thêm các cột mà quy tắc này đọc: {reason}",
+      "unseenNotSource": "{stream} không phải là nguồn Bảo mật, nên không thể thêm các cột mà quy tắc này đọc ({fields}). Hãy đưa luồng vào nguồn Bảo mật trước.",
       "preview": {
         "run": "Xem trước trên lịch sử",
         "hint": "Chạy quy tắc trên khoảng đã chọn theo cách bộ lập lịch thực hiện và cho biết những gì sẽ được kích hoạt",

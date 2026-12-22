@@ -1126,6 +1126,8 @@
       "createForbidden": "Crear una detección requiere el permiso de Seguridad",
       "columnsForbidden": "Añadir las columnas que lee esta regla requiere el permiso de autor de Seguridad, en una fuente de Seguridad que puedas leer",
       "columnsFailed": "No se pudieron añadir las columnas que lee esta regla",
+      "columnsRefused": "No se pudieron añadir las columnas que lee esta regla: {reason}",
+      "unseenNotSource": "{stream} no es una fuente de Seguridad, así que no se pueden añadir las columnas que lee esta regla ({fields}). Incluye primero el stream en las fuentes de Seguridad.",
       "preview": {
         "run": "Vista previa sobre el historial",
         "hint": "Ejecuta la regla sobre el rango elegido igual que lo hace el programador e indica qué se habría disparado",

@@ -1126,6 +1126,8 @@
       "createForbidden": "创建检测需要安全权限",
       "columnsForbidden": "添加此规则读取的列需要对你可读取的安全数据源拥有安全作者权限",
       "columnsFailed": "无法添加此规则读取的列",
+      "columnsRefused": "无法添加此规则读取的列：{reason}",
+      "unseenNotSource": "{stream} 不是安全数据源，因此无法添加此规则读取的列（{fields}）。请先将该流纳入安全数据源。",
       "preview": {
         "run": "在历史数据上预览",
         "hint": "按调度器的方式在选定的时间范围内运行该规则，并说明哪些会触发",

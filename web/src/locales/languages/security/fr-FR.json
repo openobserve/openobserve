@@ -1126,6 +1126,8 @@
       "createForbidden": "La création d'une détection nécessite l'autorisation Security",
       "columnsForbidden": "L'ajout des colonnes lues par cette règle nécessite l'autorisation d'auteur Security, sur une source Security que vous pouvez lire",
       "columnsFailed": "Impossible d'ajouter les colonnes lues par cette règle",
+      "columnsRefused": "Impossible d'ajouter les colonnes lues par cette règle : {reason}",
+      "unseenNotSource": "{stream} n'est pas une source Security, les colonnes lues par cette règle ({fields}) ne peuvent donc pas être ajoutées. Incluez d'abord le flux dans les sources Security.",
       "preview": {
         "run": "Aperçu sur l'historique",
         "hint": "Exécute la règle sur la plage choisie comme le fait le planificateur et indique ce qui se serait déclenché",

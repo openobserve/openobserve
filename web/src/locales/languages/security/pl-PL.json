@@ -1126,6 +1126,8 @@
       "createForbidden": "Utworzenie detekcji wymaga uprawnienia Security",
       "columnsForbidden": "Dodanie kolumn odczytywanych przez tę regułę wymaga uprawnienia autora Security do źródła Security, które możesz odczytać",
       "columnsFailed": "Nie udało się dodać kolumn odczytywanych przez tę regułę",
+      "columnsRefused": "Nie udało się dodać kolumn odczytywanych przez tę regułę: {reason}",
+      "unseenNotSource": "{stream} nie jest źródłem Security, więc nie można dodać kolumn odczytywanych przez tę regułę ({fields}). Najpierw dodaj strumień do źródeł Security.",
       "preview": {
         "run": "Podgląd na historii",
         "hint": "Uruchamia regułę w wybranym zakresie tak jak harmonogram i pokazuje, co by się wyzwoliło",

@@ -1126,6 +1126,8 @@
       "createForbidden": "Creare un rilevamento richiede il permesso Sicurezza",
       "columnsForbidden": "Aggiungere le colonne lette da questa regola richiede il permesso di autore Sicurezza, su una sorgente Sicurezza che puoi leggere",
       "columnsFailed": "Impossibile aggiungere le colonne lette da questa regola",
+      "columnsRefused": "Impossibile aggiungere le colonne lette da questa regola: {reason}",
+      "unseenNotSource": "{stream} non è una sorgente Sicurezza, quindi le colonne lette da questa regola ({fields}) non possono essere aggiunte. Includi prima lo stream nelle sorgenti Sicurezza.",
       "preview": {
         "run": "Esegui l'anteprima sullo storico",
         "hint": "Esegue la regola sull'intervallo scelto come farebbe lo scheduler e indica cosa sarebbe scattato",

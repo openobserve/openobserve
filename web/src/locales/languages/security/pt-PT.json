@@ -1126,6 +1126,8 @@
       "createForbidden": "Criar uma deteção requer a permissão de Segurança",
       "columnsForbidden": "Adicionar as colunas que esta regra lê requer a permissão de autor de Segurança, numa fonte de Segurança que possa ler",
       "columnsFailed": "Não foi possível adicionar as colunas que esta regra lê",
+      "columnsRefused": "Não foi possível adicionar as colunas que esta regra lê: {reason}",
+      "unseenNotSource": "{stream} não é uma fonte de Segurança, por isso as colunas que esta regra lê ({fields}) não podem ser adicionadas. Inclua primeiro o stream nas fontes de Segurança.",
       "preview": {
         "run": "Pré-visualizar no histórico",
         "hint": "Executa a regra no intervalo escolhido tal como o agendador e indica o que teria disparado",

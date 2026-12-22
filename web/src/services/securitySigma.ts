@@ -373,6 +373,8 @@ const securitySigma = {
     http().post<AddedColumns>(
       `/api/${org}/security/sources/${encodeURIComponent(stream)}/columns`,
       { fields: fields.map((f) => ({ name: f.name, type: f.type })) },
+      // A refusal here may be about the stream, not a grant, so the dialog explains it itself.
+      { skipAccessToast: true },
     ),
 };
 

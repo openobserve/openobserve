@@ -3,6 +3,7 @@
 import commonService from "@/services/common";
 import { folderKeys } from "@/services/common.querykeys";
 import { queryClient } from "@/composables/query/queryClient";
+import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 
 /** Looked up by name, so it is an identifier and never translated. */
 export const DETECTIONS_FOLDER_NAME = "Security Detections";
@@ -35,6 +36,17 @@ export const detectionStepFailureKey = (step: DetectionSaveStep, forbidden: bool
   }
   return forbidden ? "siem.detections.createForbidden" : "siem.detections.createFailed";
 };
+
+/** A failed save step's message: the server's reason, kept in the column step's context. */
+export function detectionFailureMessage(
+  t: TranslateFn,
+  error: unknown,
+  step: DetectionSaveStep,
+): I18nText {
+  const { reason, forbidden } = detectionSaveFailure(error);
+  if (!reason) return t(detectionStepFailureKey(step, forbidden));
+  return step === "columns" ? t("siem.detections.columnsRefused", { reason }) : raw(reason);
+}
 
 /** The "Security Detections" alert folder, created when missing; "default" when the user may not create it. */
 export async function detectionFolderId(org: string): Promise<string> {

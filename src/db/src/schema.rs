@@ -77,6 +77,32 @@ pub async fn merge_with_change(
     Ok(ret)
 }
 
+/// [infra::schema::add_missing_fields], replicated to the super cluster as [merge] is.
+pub async fn add_missing_fields(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    fields: Vec<Field>,
+) -> Result<Vec<Field>, anyhow::Error> {
+    let added = infra::schema::add_missing_fields(org_id, stream_name, stream_type, fields).await?;
+
+    // super cluster
+    #[cfg(feature = "enterprise")]
+    if !added.is_empty() && get_o2_config().super_cluster.enabled {
+        let key = mk_key(org_id, stream_type, stream_name);
+        o2_enterprise::enterprise::super_cluster::queue::schema_merge(
+            &key,
+            json::to_vec(&Schema::new(added.clone())).unwrap().into(),
+            infra::db::NEED_WATCH,
+            None,
+        )
+        .await
+        .map_err(|e| Error::Message(e.to_string()))?;
+    }
+
+    Ok(added)
+}
+
 pub async fn update_setting(
     org_id: &str,
     stream_name: &str,

@@ -1126,6 +1126,8 @@
       "createForbidden": "Algılama oluşturmak için Güvenlik izni gerekir",
       "columnsForbidden": "Bu kuralın okuduğu sütunları eklemek, okuyabildiğiniz bir Güvenlik kaynağında Güvenlik yazar izni gerektirir",
       "columnsFailed": "Bu kuralın okuduğu sütunlar eklenemedi",
+      "columnsRefused": "Bu kuralın okuduğu sütunlar eklenemedi: {reason}",
+      "unseenNotSource": "{stream} bir Güvenlik kaynağı değil, bu nedenle bu kuralın okuduğu sütunlar ({fields}) eklenemez. Önce akışı Güvenlik kaynaklarına ekleyin.",
       "preview": {
         "run": "Geçmişte önizle",
         "hint": "Kuralı, zamanlayıcının yaptığı gibi seçilen aralıkta çalıştırır ve neyin tetikleneceğini söyler",

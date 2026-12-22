@@ -1126,6 +1126,8 @@
       "createForbidden": "탐지를 생성하려면 Security 권한이 필요합니다",
       "columnsForbidden": "이 규칙이 읽는 열을 추가하려면 읽을 수 있는 Security 소스에 대한 Security 작성자 권한이 필요합니다",
       "columnsFailed": "이 규칙이 읽는 열을 추가할 수 없습니다",
+      "columnsRefused": "이 규칙이 읽는 열을 추가할 수 없습니다: {reason}",
+      "unseenNotSource": "{stream}은(는) Security 소스가 아니므로 이 규칙이 읽는 열({fields})을 추가할 수 없습니다. 먼저 스트림을 Security 소스에 포함하세요.",
       "preview": {
         "run": "이력으로 미리보기",
         "hint": "선택한 범위에서 스케줄러와 같은 방식으로 규칙을 실행하고 무엇이 발생했을지 보여줍니다",

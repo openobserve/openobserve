@@ -1126,6 +1126,8 @@
       "createForbidden": "検知を作成するには Security 権限が必要です",
       "columnsForbidden": "このルールが読む列を追加するには、読み取り可能な Security ソースに対する Security 作成者権限が必要です",
       "columnsFailed": "このルールが読む列を追加できませんでした",
+      "columnsRefused": "このルールが読む列を追加できませんでした: {reason}",
+      "unseenNotSource": "{stream} は Security ソースではないため、このルールが読む列 ({fields}) を追加できません。先にストリームを Security ソースに含めてください。",
       "preview": {
         "run": "履歴でプレビュー",
         "hint": "選択した範囲でスケジューラーと同じ方法でルールを実行し、何が発火したかを表示します",

@@ -48,12 +48,16 @@ describe("securitySigma service", () => {
       { name: "event_id", type: "Int64" },
       { name: "process_name", type: "Utf8" },
     ]);
-    expect(client.post).toHaveBeenCalledWith("/api/acme/security/sources/win%2Fsec/columns", {
-      fields: [
-        { name: "event_id", type: "Int64" },
-        { name: "process_name", type: "Utf8" },
-      ],
-    });
+    expect(client.post).toHaveBeenCalledWith(
+      "/api/acme/security/sources/win%2Fsec/columns",
+      {
+        fields: [
+          { name: "event_id", type: "Int64" },
+          { name: "process_name", type: "Utf8" },
+        ],
+      },
+      { skipAccessToast: true },
+    );
     expect(client.put).not.toHaveBeenCalled();
   });
 

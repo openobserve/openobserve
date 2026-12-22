@@ -1126,6 +1126,8 @@
       "createForbidden": "Zum Erstellen einer Erkennung ist die Security-Berechtigung erforderlich",
       "columnsForbidden": "Zum Hinzufügen der Spalten, die diese Regel liest, ist die Security-Autorenberechtigung für eine lesbare Security-Quelle erforderlich",
       "columnsFailed": "Die Spalten, die diese Regel liest, konnten nicht hinzugefügt werden",
+      "columnsRefused": "Die Spalten, die diese Regel liest, konnten nicht hinzugefügt werden: {reason}",
+      "unseenNotSource": "{stream} ist keine Security-Quelle, daher können die Spalten, die diese Regel liest ({fields}), nicht hinzugefügt werden. Nehmen Sie den Stream zuerst in die Security-Quellen auf.",
       "preview": {
         "run": "Vorschau im Verlauf",
         "hint": "Führt die Regel wie der Scheduler über den gewählten Bereich aus und gibt an, was ausgelöst worden wäre.",
