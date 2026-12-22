@@ -87,16 +87,6 @@ pub async fn schema(
         stream_name = format_stream_name(stream_name);
     }
     let stream_type = get_stream_type_from_request(&query).unwrap_or_default();
-    #[cfg(feature = "enterprise")]
-    if let Some(denied) = openobserve_core::authz::check_security_gate(
-        &org_id,
-        &_user_email.user_id,
-        &[(stream_name.as_str(), stream_type)],
-    )
-    .await
-    {
-        return denied;
-    }
     // Hidden like it is from listing and search: its schema is not for users.
     let schema = if config::meta::self_reporting::ai_chat::is_protected_ai_chat_stream(&stream_name)
     {
@@ -114,6 +104,18 @@ pub async fn schema(
         )
             .into_response();
     };
+    // Gated on the settings of the schema returned, which may be newer than the settings cache.
+    #[cfg(feature = "enterprise")]
+    if stream_type == StreamType::Logs
+        && let Some(denied) = openobserve_core::authz::check_security_gate_on_settings(
+            &org_id,
+            &_user_email.user_id,
+            &[(stream_name.as_str(), schema.settings.security.as_ref())],
+        )
+        .await
+    {
+        return denied;
+    }
     schema.inherited_retention_days =
         db::organization::stream_retention_days(&org_id, stream_type, &stream_name, 0)
             .await

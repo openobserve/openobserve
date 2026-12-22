@@ -1441,7 +1441,27 @@ pub async fn check_security_gate(
     user_id: &str,
     streams: &[(&str, StreamType)],
 ) -> Option<Response> {
-    match crate::security::try_security_gate(org_id, user_id, streams).await {
+    security_gate_response(crate::security::try_security_gate(org_id, user_id, streams).await)
+}
+
+/// [`check_security_gate`] on settings the caller already holds, such as a schema it returns.
+#[cfg(feature = "enterprise")]
+pub async fn check_security_gate_on_settings(
+    org_id: &str,
+    user_id: &str,
+    sources: &[(&str, Option<&config::meta::stream::SecuritySourceSetting>)],
+) -> Option<Response> {
+    security_gate_response(
+        crate::security::try_security_gate_on_settings(org_id, user_id, sources).await,
+    )
+}
+
+/// The response for a Security gate answer: none when it passes, 403 or 503 otherwise.
+#[cfg(feature = "enterprise")]
+pub fn security_gate_response(
+    answer: Result<Option<String>, AuthzUnavailable>,
+) -> Option<Response> {
+    match answer {
         Ok(None) => None,
         Ok(Some(stream)) => Some(MetaHttpResponse::forbidden(
             crate::security::security_source_refusal(&stream),

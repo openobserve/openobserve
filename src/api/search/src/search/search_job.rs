@@ -34,9 +34,7 @@ use {
     },
     crate::search::{
         query_manager::cancel_in_cluster,
-        utils::{
-            StreamPermissionResourceType, check_cipher_key_permissions, check_stream_permissions,
-        },
+        utils::{StreamPermissionResourceType, check_cipher_key_permissions},
     },
     axum::http::HeaderMap,
     config::{
@@ -672,7 +670,7 @@ async fn cancel_job_inner(org_id: &str, job_id: &str, user_id: &str) -> Response
     let job = job.unwrap();
 
     // check permissions
-    if let Some(res) = check_permissions(&job, org_id, user_id).await {
+    if let Some(res) = check_manage_permissions(&job, org_id, user_id).await {
         return res;
     }
     if let Some(res) = check_job_owner(&job, org_id, user_id).await {
@@ -720,19 +718,46 @@ fn check_license(job: &JobModel) -> Option<Response> {
 // check permissions
 #[cfg(feature = "enterprise")]
 async fn check_permissions(job: &JobModel, org_id: &str, user_id: &str) -> Option<Response> {
+    check_job_streams(job, org_id, user_id, true).await
+}
+
+// Stopping or deleting one's own job reads no data, so the Security gate does not apply.
+#[cfg(feature = "enterprise")]
+async fn check_manage_permissions(job: &JobModel, org_id: &str, user_id: &str) -> Option<Response> {
+    check_job_streams(job, org_id, user_id, false).await
+}
+
+#[cfg(feature = "enterprise")]
+async fn check_job_streams(
+    job: &JobModel,
+    org_id: &str,
+    user_id: &str,
+    security_gate: bool,
+) -> Option<Response> {
     let stream_type = StreamType::from(job.stream_type.as_str());
     if let Ok(req) = json::from_str::<Request>(&job.payload) {
-        if let Some(res) = crate::search::check_sql_stream_permissions(
-            &req.query.sql,
+        let sql = &req.query.sql;
+        let trace_id = &job.trace_id;
+        let resource = StreamPermissionResourceType::Search;
+        let refused = match crate::search::check_sql_stream_grants(
+            sql,
             org_id,
             user_id,
             stream_type,
-            StreamPermissionResourceType::Search,
-            &job.trace_id,
+            resource,
+            trace_id,
         )
         .await
         {
-            return Some(res);
+            Some(res) => Some(res),
+            None if security_gate => {
+                crate::search::check_sql_security_gate(sql, org_id, user_id, stream_type, trace_id)
+                    .await
+            }
+            None => None,
+        };
+        if refused.is_some() {
+            return refused;
         }
         return crate::search::check_query_fn_permissions(
             org_id,
@@ -743,7 +768,7 @@ async fn check_permissions(job: &JobModel, org_id: &str, user_id: &str) -> Optio
     }
     let stream_names: Vec<String> = json::from_str(&job.stream_names).unwrap();
     for stream_name in stream_names.iter() {
-        if let Some(res) = check_stream_permissions(
+        if let Some(res) = openobserve_core::authz::check_stream_grant(
             stream_name,
             org_id,
             user_id,
@@ -755,7 +780,14 @@ async fn check_permissions(job: &JobModel, org_id: &str, user_id: &str) -> Optio
             return Some(res);
         }
     }
-    None
+    if !security_gate {
+        return None;
+    }
+    let streams: Vec<_> = stream_names
+        .iter()
+        .map(|name| (name.as_str(), stream_type))
+        .collect();
+    openobserve_core::authz::check_security_gate(org_id, user_id, &streams).await
 }
 
 // A job stores what its submitter could read, so its results may hold raw protected values.
@@ -854,6 +886,24 @@ mod tests {
             job_stream_names(r#"SELECT * FROM "default""#, "t").ok(),
             Some(vec!["default".to_string()])
         );
+    }
+
+    #[test]
+    fn cancelling_or_deleting_a_job_skips_the_security_gate() {
+        let text = include_str!("search_job.rs");
+        let start = text
+            .find("async fn cancel_job_inner(")
+            .expect("cancel_job_inner");
+        let body = &text[start..];
+        let body = &body[..body.find("\n}\n").expect("fn end")];
+        assert!(body.contains("check_manage_permissions("));
+        assert!(!body.contains("check_permissions(&job"));
+        for handler in ["pub async fn cancel_job(", "pub async fn delete_job("] {
+            let start = text.find(handler).expect("handler");
+            let body = &text[start..];
+            let body = &body[..body.find("\n}\n").expect("fn end")];
+            assert!(body.contains("cancel_job_inner("), "{handler}");
+        }
     }
 
     async fn meta_store() -> bool {

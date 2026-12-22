@@ -377,20 +377,28 @@ pub async fn get_settings(
     stream_name: &str,
     stream_type: StreamType,
 ) -> Option<Arc<StreamSettings>> {
+    try_get_settings(org_id, stream_name, stream_type)
+        .await
+        .ok()
+        .flatten()
+}
+
+/// [`get_settings`], with a failed schema read as `Err` instead of a stream without settings.
+pub async fn try_get_settings(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+) -> Result<Option<Arc<StreamSettings>>> {
     let key = format!("{org_id}/{stream_type}/{stream_name}");
 
     // Try to get from the lock-free snapshot first
     if let Some(settings) = get_stream_settings_atomic(&key) {
-        return Some(settings);
+        return Ok(Some(settings));
     }
 
     // Get from DB without holding any locks
-    let settings = get(org_id, stream_name, stream_type)
-        .await
-        .ok()
-        .as_ref()
-        .and_then(unwrap_stream_settings)
-        .map(Arc::new);
+    let settings =
+        unwrap_stream_settings(&get(org_id, stream_name, stream_type).await?).map(Arc::new);
 
     // Only acquire write lock if we have settings to update
     if let Some(ref s) = settings {
@@ -403,7 +411,7 @@ pub async fn get_settings(
         drop(w);
     }
 
-    settings
+    Ok(settings)
 }
 
 pub async fn get_flatten_level(org_id: &str, stream_name: &str, stream_type: StreamType) -> u32 {
