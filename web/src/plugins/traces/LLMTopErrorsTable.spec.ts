@@ -141,11 +141,11 @@ describe("LLMTopErrorsTable", () => {
     expect(wrapper.emitted("empty")?.at(-1)).toEqual([false]);
   });
 
-  it("keeps the rows already shown when Cancel stops a later load", async () => {
+  it("keeps the rows already shown when Cancel stops a refresh", async () => {
     executeQuery.mockResolvedValueOnce([{ message: "boom", traces: 1, last_seen: 1 }]);
     const wrapper = await mountTable();
     executeQuery.mockReturnValueOnce(new Promise(() => {}));
-    await wrapper.setProps({ endTime: 120_000 });
+    await wrapper.setProps({ startTime: 60_001, endTime: 60_002, refreshKey: 1 });
     expect(cancelAll).toHaveBeenCalledTimes(1);
     cancelHandlers.at(-1)?.();
     await flushPromises();
@@ -153,6 +153,19 @@ describe("LLMTopErrorsTable", () => {
     expect(wrapper.find('[data-test="empty"]').text()).toBe(
       "aiObservability.panels.topErrors.empty",
     );
+  });
+
+  it("does not keep another selection's rows when Cancel stops the refresh of one that never answered", async () => {
+    executeQuery.mockResolvedValueOnce([{ message: "boom", traces: 1, last_seen: 1 }]);
+    const wrapper = await mountTable("agent = 'a'");
+    executeQuery.mockReturnValue(new Promise(() => {}));
+    await wrapper.setProps({ agentFilter: "agent = 'b'" });
+    await wrapper.setProps({ refreshKey: 1 });
+    cancelHandlers.at(-1)?.();
+    await flushPromises();
+    expect(wrapper.findAll('[data-test^="row-"]')).toHaveLength(0);
+    expect(wrapper.find('[data-test="empty"]').text()).toBe("emptyState.searchCancelled.title");
+    expect(wrapper.emitted("empty")?.at(-1)).toEqual([false]);
   });
 
   it("still says it could not load when Cancel stops the refresh of a failed load", async () => {

@@ -105,9 +105,10 @@ const rows = ref<any[]>([]);
 const loading = ref(false);
 const failed = ref(false);
 const partialReasons = ref<string[] | null>(null);
-// A Cancel before the first answer leaves nothing known, which is not "no failing tools".
+// A Cancel before this selection's first answer leaves nothing known, which is not "no failing tools".
 const cancelled = ref(false);
 let landed = false;
+let lastSpan = 0;
 // Nothing to list: the card shrinks to its header so a healthy window costs no space.
 const isEmpty = computed(
   () => !loading.value && !failed.value && !cancelled.value && rows.value.length === 0,
@@ -162,6 +163,10 @@ async function load() {
   const forced = props.refreshKey !== lastRefreshKey;
   lastRefreshKey = props.refreshKey;
   if (!props.streamName || !props.startTime || !props.endTime) return;
+  // Only a refresh keeps the selection; Cancel must not leave another one's rows on this one.
+  const span = props.endTime - props.startTime;
+  if (!forced || span !== lastSpan) landed = false;
+  lastSpan = span;
   const orgId = store.state.selectedOrganization?.identifier ?? "";
   const ck = `${props.panel.id}::${selectionKey(orgId, props.streamName, props.agentFilter ?? "", props.startTime, props.endTime)}`;
   const cached = !forced ? panelTableCache.get(ck) : undefined;
@@ -200,6 +205,7 @@ async function load() {
     rows.value = [];
     partialReasons.value = null;
     failed.value = true;
+    landed = true;
     console.error(`[LLM panel ${props.panel.id}] fetch error`, e);
   } finally {
     if (mine === seq) loading.value = false;
@@ -219,7 +225,12 @@ onUnmounted(() => {
 useAiOnCancel(() => {
   seq++;
   cancelAll();
-  if (loading.value && !landed) cancelled.value = true;
+  if (loading.value && !landed) {
+    rows.value = [];
+    partialReasons.value = null;
+    failed.value = false;
+    cancelled.value = true;
+  }
   loading.value = false;
 });
 

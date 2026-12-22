@@ -63,6 +63,8 @@ function scopeKey(orgId: string, p: DataHealthParams): string {
   ]);
 }
 
+const spanOf = (p?: DataHealthParams) => (p ? p.end_time - p.start_time : 0);
+
 /** Sample trace ids per check, as the server returned them. */
 function samplesOf(res: DataHealthResponse): DataHealthSamples {
   return Object.fromEntries(res.checks.map((c) => [c.id, c.samples ?? []]));
@@ -87,8 +89,7 @@ export function useLLMDataHealth() {
   type Scope = { orgId: string; params: DataHealthParams };
   let last: Scope | null = null;
   let lastKey = "";
-  // What showed before the load in flight; Cancel puts it back so samples match the restored check.
-  let shown: {
+  interface Shown {
     health: DataHealthResponse | null;
     checkedWindow: TimeWindow | null;
     key: string;
@@ -96,7 +97,8 @@ export function useLLMDataHealth() {
     samples: DataHealthSamples | null;
     error: boolean;
     unsupported: boolean;
-  } = {
+  }
+  const NOTHING_SHOWN: Shown = {
     health: null,
     checkedWindow: null,
     key: "",
@@ -105,6 +107,10 @@ export function useLLMDataHealth() {
     error: false,
     unsupported: false,
   };
+  // What showed before the load in flight; Cancel puts it back so samples match the restored check.
+  let shown = NOTHING_SHOWN;
+  // The load in flight is for another selection than `shown`, not a refresh of it.
+  let selectionChanged = false;
 
   function clearSamples() {
     samplesSeq++;
@@ -147,6 +153,9 @@ export function useLLMDataHealth() {
         error: error.value,
         unsupported: unsupported.value,
       };
+    // A refresh of a selection that never answered must not put the one before it back.
+    else if (selectionChanged) shown = NOTHING_SHOWN;
+    selectionChanged = !params.refresh || spanOf(params) !== spanOf(last?.params);
     if (key !== lastKey) {
       // Another scope's answer must not show while this one loads.
       health.value = null;

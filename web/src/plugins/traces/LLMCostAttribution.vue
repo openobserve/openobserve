@@ -75,7 +75,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :show-global-filter="false"
         :fill-height="false"
         pagination="none"
-        :empty-message="failed ? t('llmAttribution.loadFailed') : t('llmAttribution.empty')"
+        :empty-message="
+          failed
+            ? t('llmAttribution.loadFailed')
+            : cancelled
+              ? t('emptyState.searchCancelled.title')
+              : t('llmAttribution.empty')
+        "
         data-test="llm-cost-attribution-table"
         :row-class="(row: Row) => (row.kind === 'value' ? '' : '!cursor-default')"
         @row-click="onRowClick"
@@ -182,6 +188,10 @@ const schemaColumns = ref<Set<string>>(new Set());
 const hits = ref<AttributionHit[]>([]);
 const loading = ref(false);
 const failed = ref(false);
+// A Cancel before this selection's first answer leaves nothing known, which is not "no usage".
+const cancelled = ref(false);
+let landed = false;
+let lastSpan = 0;
 const partialReasons = ref<string[] | null>(null);
 let seq = 0;
 let lastRefreshKey = props.refreshKey;
@@ -343,6 +353,8 @@ async function load() {
     hits.value = rows;
     partialReasons.value = reasons;
     failed.value = isFailed;
+    cancelled.value = false;
+    landed = true;
     shownDim = by;
   };
   if (!stream) {
@@ -395,9 +407,17 @@ function pickDim(next: FilterDim) {
 }
 
 // One watcher, so a stream change that also moves the scope loads once, after the stream's schema is known.
-watch(() => [props.stream, props.scope, props.startTime, props.endTime, props.refreshKey], load, {
-  immediate: true,
-});
+watch(
+  () => [props.stream, props.scope, props.startTime, props.endTime, props.refreshKey],
+  () => {
+    // Only a refresh keeps the selection; Cancel must not leave another one's rows on this one.
+    const span = props.endTime - props.startTime;
+    if (props.refreshKey === lastRefreshKey || span !== lastSpan) landed = false;
+    lastSpan = span;
+    load();
+  },
+  { immediate: true },
+);
 onBeforeUnmount(() => {
   seq++;
   cancelAll();
@@ -407,6 +427,12 @@ useAiOnCancel(() => {
   seq++;
   cancelAll();
   dim.value = shownDim;
+  if (!landed) {
+    hits.value = [];
+    partialReasons.value = null;
+    failed.value = false;
+    cancelled.value = true;
+  }
   loading.value = false;
 });
 defineExpose({ cancelAll });

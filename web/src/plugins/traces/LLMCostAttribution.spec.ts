@@ -199,6 +199,26 @@ describe("LLMCostAttribution after Cancel", () => {
     expect(executeQuery).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    { name: "keeps the rows a refresh was to replace", switchFirst: false },
+    {
+      name: "does not keep another selection's rows under one that never answered",
+      switchFirst: true,
+    },
+  ])("$name", async ({ switchFirst }) => {
+    respond([hit("gpt-4o", 6)]);
+    const wrapper = await mountPanel();
+    executeQuery.mockReturnValue(new Promise(() => {}));
+    if (switchFirst) await wrapper.setProps({ scope: "agent = 'b'" });
+    await wrapper.setProps({ startTime: 60_001, endTime: 60_002, refreshKey: 1 });
+    cancelHandlers.at(-1)?.();
+    await flushPromises();
+    expect(wrapper.find('[data-test="row-v:gpt-4o"]').exists()).toBe(!switchFirst);
+    expect(wrapper.findComponent({ name: "OTable" }).props("emptyMessage")).toBe(
+      switchFirst ? "emptyState.searchCancelled.title" : "llmAttribution.empty",
+    );
+  });
+
   it("still says it could not load when it stops the refresh of a failed load", async () => {
     executeQuery.mockRejectedValueOnce(new Error("boom"));
     const wrapper = await mountPanel();

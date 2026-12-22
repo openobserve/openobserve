@@ -162,6 +162,26 @@ describe("useLLMDataHealth — scope changes", () => {
     expect([h.error.value, h.unsupported.value]).toEqual([true, true]);
   });
 
+  it.each([
+    { name: "another agent", moved: { agent: "b" } },
+    { name: "a longer window", moved: { end_time: 600_000, refresh: true } },
+  ])(
+    "a cancelled refresh does not put the last check back under $name that never answered",
+    async ({ moved }) => {
+      const h = useLLMDataHealth();
+      getDataHealth.mockResolvedValueOnce(response());
+      await h.fetchHealth("org", params);
+      getDataHealth.mockReturnValue(new Promise(() => {}));
+      void h.fetchHealth("org", { ...params, ...moved });
+      void h.fetchHealth("org", { ...params, ...moved, refresh: true });
+      void h.fetchHealth("org", { ...params, ...moved, refresh: true });
+      h.cancel();
+      expect(h.health.value).toBeNull();
+      expect(h.checkedWindow.value).toBeNull();
+      expect(h.loading.value).toBe(false);
+    },
+  );
+
   it("a cancelled check of a moved window puts the last check back", async () => {
     const h = useLLMDataHealth();
     getDataHealth.mockResolvedValueOnce(response());
