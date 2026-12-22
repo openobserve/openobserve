@@ -21810,6 +21810,7 @@
         "skip": "Atla",
         "submit": "Tamamla ve sonraki",
         "submitted": "Değerlendirme gönderildi",
+        "submitting": "Değerlendirme kaydediliyor…",
         "submitError": "Değerlendirme gönderilemedi",
         "distill": {
           "title": "Veri kümesine damıt",

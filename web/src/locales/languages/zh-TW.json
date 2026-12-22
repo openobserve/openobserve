@@ -21805,6 +21805,7 @@
         "skip": "跳過",
         "submit": "完成並前往下一筆",
         "submitted": "審核已提交",
+        "submitting": "正在儲存審核…",
         "submitError": "提交審核失敗",
         "distill": {
           "title": "精煉至資料集",

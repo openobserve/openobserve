@@ -21810,6 +21810,7 @@
         "skip": "跳过",
         "submit": "完成并继续下一个",
         "submitted": "审核已提交",
+        "submitting": "正在保存审核…",
         "submitError": "提交审核失败",
         "distill": {
           "title": "提炼到数据集",

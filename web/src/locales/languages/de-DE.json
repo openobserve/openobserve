@@ -21810,6 +21810,7 @@
         "skip": "Überspringen",
         "submit": "Abschließen & weiter",
         "submitted": "Bewertung übermittelt",
+        "submitting": "Bewertung wird gespeichert…",
         "submitError": "Bewertung konnte nicht übermittelt werden",
         "distill": {
           "title": "In Dataset destillieren",

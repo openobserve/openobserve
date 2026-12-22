@@ -20,9 +20,10 @@
 // first-user-turn preview and demotes the id to secondary text; an item whose
 // trace carried no recognizable input keeps the id as its only label.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { flushPromises, mount } from "@vue/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import { purgeAllQueries, purgeOrgQueries } from "@/composables/query/queryClient";
 
 const mockGetQueue = vi.fn();
 const mockListItems = vi.fn();
@@ -69,7 +70,7 @@ vi.mock("vue-i18n", () => ({
 }));
 
 vi.mock("@/lib/core/PageLayout/OPageLayout.vue", () => ({
-  default: { name: "OPageLayout", template: `<div><slot /></div>` },
+  default: { name: "OPageLayout", template: `<div><slot name="actions" /><slot /></div>` },
 }));
 
 import QueueWorkbenchPage from "./QueueWorkbenchPage.vue";
@@ -128,6 +129,9 @@ async function mountPage(features: Record<string, string> = {}) {
   return wrapper;
 }
 
+// Mounted pages share the review writes and the window key handler.
+enableAutoUnmount(afterEach);
+
 beforeEach(() => {
   mockGetQueue.mockReset().mockResolvedValue({
     id: "q1",
@@ -140,6 +144,7 @@ beforeEach(() => {
   mockGetItemDetail.mockReset().mockRejectedValue(new Error("no detail"));
   mockPushToDataset.mockReset();
   mockSubmitReview.mockReset();
+  purgeAllQueries();
 });
 
 describe("QueueWorkbenchPage item navigator", () => {
@@ -417,6 +422,182 @@ describe("QueueWorkbenchPage writes that settle late", () => {
     ]);
     expect(state.currentItem.id).toBe("b");
     expect(state.draft.sc1).toBe(0.5);
+  });
+
+  const STATUS = '[data-test="ai-queue-workbench-review-status"]';
+  const payloads = () => mockSubmitReview.mock.calls.map((call) => ({ item: call[2], ...call[3] }));
+
+  /** Submits item a with a score and comment, then opens item b while the write is in flight. */
+  async function submitAndLeave(items = [item({ id: "a" }), item({ id: "b" })]) {
+    const write = Promise.withResolvers<void>();
+    mockSubmitReview.mockReturnValueOnce(write.promise);
+    const mounted = await mountScored(items);
+    const { state } = mounted;
+    state.setDraftValue("sc1", 1);
+    state.comment = "too long";
+    void state.submit();
+    state.selectItem(1);
+    await flushPromises();
+    return { ...mounted, write };
+  }
+
+  it.each(["button", "keyboard"])(
+    "sends one review when the reviewer comes back by %s before the save settles",
+    async (how) => {
+      const write = Promise.withResolvers<void>();
+      mockSubmitReview.mockReturnValueOnce(write.promise);
+      const { wrapper, state } = await mountScored([item({ id: "a" }), item({ id: "b" })]);
+      const go = async (direction: "next" | "prev") => {
+        if (how === "button") {
+          await wrapper.find(`[data-test="ai-queue-workbench-${direction}"]`).trigger("click");
+        } else {
+          const key = direction === "next" ? "ArrowRight" : "ArrowLeft";
+          window.dispatchEvent(new KeyboardEvent("keydown", { key }));
+        }
+        await flushPromises();
+      };
+      state.setDraftValue("sc1", 1);
+      void state.submit();
+      await go("next");
+      expect(state.currentItem.id).toBe("b");
+      expect(wrapper.find(STATUS).exists()).toBe(false);
+      await go("prev");
+      expect(state.currentItem.id).toBe("a");
+
+      state.setDraftValue("sc1", 0.2);
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      void state.submit();
+      await flushPromises();
+      expect(mockSubmitReview).toHaveBeenCalledOnce();
+      expect(wrapper.find(STATUS).text()).toBe("aiObservability.queues.workbench.submitting");
+
+      write.resolve();
+      await flushPromises();
+      expect(state.items[0].status).toBe("reviewed");
+      expect(state.submitting).toBe(false);
+    },
+  );
+
+  it("sends one review when automatic advance returns to an item that is still saving", async () => {
+    const { state, write } = await submitAndLeave();
+    mockSubmitReview.mockResolvedValueOnce(undefined);
+    state.setDraftValue("sc1", 0.5);
+    await state.submit();
+    await flushPromises();
+    expect(state.items[1].status).toBe("reviewed");
+    expect(state.currentItem.id).toBe("a");
+
+    state.setDraftValue("sc1", 0.2);
+    void state.submit();
+    await flushPromises();
+    expect(payloads().map((sent) => sent.item)).toEqual(["a", "b"]);
+    write.resolve();
+    await flushPromises();
+  });
+
+  it("restores a failed review on return and retries it under the same submission id", async () => {
+    const { wrapper, state, write } = await submitAndLeave();
+    expect(state.comment).toBe("");
+    write.reject(new Error("500"));
+    await flushPromises();
+    expect(state.draft.sc1).toBeUndefined();
+
+    state.selectItem(0);
+    await flushPromises();
+    expect(state.draft.sc1).toBe(1);
+    expect(state.comment).toBe("too long");
+    expect(wrapper.find(STATUS).text()).toBe("aiObservability.queues.workbench.submitError");
+    mockSubmitReview.mockResolvedValueOnce(undefined);
+    await state.submit();
+
+    const [first, retry] = payloads();
+    expect(retry).toEqual(first);
+    expect(state.items[0].status).toBe("reviewed");
+    expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }])).not.toContain("too long");
+  });
+
+  it("keeps edits made after the submit when that submit fails", async () => {
+    const { state, write } = await submitAndLeave();
+    state.selectItem(0);
+    await flushPromises();
+    state.setDraftValue("sc1", 0.2);
+    state.comment = "newer";
+    state.selectItem(1);
+    await flushPromises();
+    write.reject(new Error("500"));
+    await flushPromises();
+
+    state.selectItem(0);
+    await flushPromises();
+    expect(state.draft.sc1).toBe(0.2);
+    expect(state.comment).toBe("newer");
+    mockSubmitReview.mockResolvedValueOnce(undefined);
+    await state.submit();
+    const [first, second] = payloads();
+    expect(second.submissionId).not.toBe(first.submissionId);
+  });
+
+  it("drops the draft once its review is saved", async () => {
+    const { state, write } = await submitAndLeave();
+    write.resolve();
+    await flushPromises();
+    state.selectItem(0);
+    await flushPromises();
+    expect(state.draft.sc1).toBeUndefined();
+    expect(state.comment).toBe("");
+  });
+
+  it("still blocks a second review, and marks the first, after the workbench reopens", async () => {
+    const { wrapper, write } = await submitAndLeave();
+    wrapper.unmount();
+    const { state } = await mountScored([item({ id: "a" }), item({ id: "b" })]);
+    expect(state.currentItem.id).toBe("a");
+    expect(state.comment).toBe("too long");
+    void state.submit();
+    await flushPromises();
+    expect(mockSubmitReview).toHaveBeenCalledOnce();
+
+    write.resolve();
+    await flushPromises();
+    expect(state.items[0].status).toBe("reviewed");
+    expect(state.currentItem.id).toBe("b");
+  });
+
+  it("does not offer an item again when its save lands while the item list reloads", async () => {
+    const { wrapper, write } = await submitAndLeave();
+    wrapper.unmount();
+    const list = Promise.withResolvers<ReturnType<typeof item>[]>();
+    mockListItems.mockReturnValueOnce(list.promise);
+    const reopened = await mountPage();
+    write.resolve();
+    await flushPromises();
+    list.resolve([item({ id: "a" }), item({ id: "b" })]);
+    await flushPromises();
+    const state = (reopened.vm as any).$.setupState;
+    expect(state.items[0].status).toBe("reviewed");
+    expect(state.currentItem.id).toBe("b");
+  });
+
+  it.each([
+    ["an organisation switch", () => purgeOrgQueries("test-org", "other-org")],
+    ["logout", () => purgeAllQueries()],
+  ])("forgets failed and saving drafts on %s", async (_name, purge) => {
+    const { wrapper, state, write } = await submitAndLeave();
+    mockSubmitReview.mockRejectedValueOnce(new Error("500"));
+    state.setDraftValue("sc1", 0.5);
+    state.comment = "b draft";
+    await state.submit();
+    wrapper.unmount();
+    purge();
+    write.reject(new Error("500"));
+    await flushPromises();
+
+    const reopened = await mountScored([item({ id: "a" }), item({ id: "b" })]);
+    expect(reopened.state.comment).toBe("");
+    expect(reopened.state.draft.sc1).toBeUndefined();
+    reopened.state.selectItem(1);
+    await flushPromises();
+    expect(reopened.state.comment).toBe("");
   });
 
   it("reports a failed dataset push after its drawer was dismissed", async () => {

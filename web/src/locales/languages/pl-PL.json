@@ -21810,6 +21810,7 @@
         "skip": "Pomiń",
         "submit": "Zakończ i przejdź dalej",
         "submitted": "Recenzja wysłana",
+        "submitting": "Zapisywanie recenzji…",
         "submitError": "Nie udało się wysłać recenzji",
         "distill": {
           "title": "Wyodrębnij do zbioru danych",

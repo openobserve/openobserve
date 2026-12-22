@@ -21809,6 +21809,7 @@
         "skip": "Skip",
         "submit": "Complete & next",
         "submitted": "Review submitted",
+        "submitting": "Saving review…",
         "submitError": "Failed to submit review",
         "distill": {
           "title": "Distill to dataset",

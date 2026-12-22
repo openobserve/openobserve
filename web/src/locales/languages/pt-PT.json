@@ -21810,6 +21810,7 @@
         "skip": "Saltar",
         "submit": "Concluir e seguinte",
         "submitted": "Revisão enviada",
+        "submitting": "A guardar revisão…",
         "submitError": "Falha ao enviar revisão",
         "distill": {
           "title": "Destilar para conjunto de dados",
