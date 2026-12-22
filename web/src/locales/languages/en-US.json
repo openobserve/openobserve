@@ -34262,6 +34262,8 @@
       "saveFailed": "The destination could not be saved.",
       "switched": "{name} now posts through the {product} app",
       "switchedBack": "{name} posts through its webhook again",
+      "switchBackTitle": "Switch back to webhook?",
+      "switchBackMessage": "{name} will stop posting through the Slack app and post through its saved webhook again. Acknowledge, Mute and Investigate buttons will no longer appear on its messages. Its name, template and alerts stay the same.",
       "switchFailed": "Could not switch {name}: {reason}",
       "switchedAll": "{count} destination switched | {count} destinations switched",
       "switchThisDetail": "Switch it to the {product} app for Acknowledge, Mute and Investigate buttons. Its name, template and alerts stay the same; Switch back restores the webhook."
