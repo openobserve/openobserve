@@ -206,7 +206,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 />
               </router-link>
               <OTooltip
-                v-if="canView('dashboards')"
+                v-if="canView('dashboards', 'dashboards')"
                 :content="lockedReason('dashboards')"
                 :disabled="!isLocked('dashboards')"
               >
@@ -325,7 +325,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               {{ t("home.alertTitle") }}
             </span>
             <OButton
-              v-if="canView('alertList')"
+              v-if="canView('alertList', 'alerts')"
               variant="ghost"
               size="icon-circle"
               class="relative"
@@ -399,7 +399,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               {{ t("home.pipelineTitle") }}
             </span>
             <OButton
-              v-if="canView('pipelines')"
+              v-if="canView('pipelines', 'pipelines')"
               variant="ghost"
               size="icon-circle"
               class="relative"
@@ -501,6 +501,7 @@ import { formatEventCount } from "@/utils/formatters";
 import { summaryHasUserData } from "@/utils/internalStreams";
 import { ALERT_LIST_ALL_FOLDERS, ALERT_LIST_ALL_STATES } from "@/utils/alerts/alertListLink";
 import { chartColor } from "@/utils/chartTheme";
+import { featureState } from "@/utils/featureGate";
 import CustomChartRenderer from "@/components/dashboards/panels/CustomChartRenderer.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
@@ -591,7 +592,7 @@ const exploreRows = computed(() =>
         label: t("menu.report"),
       },
     ] as ExploreRow[]
-  ).filter((row) => canView(row.name)),
+  ).filter((row) => canView(row.name, row.feature)),
 );
 
 const summary = ref<any>([]);
@@ -955,11 +956,26 @@ const orgId = computed(() => store.state.selectedOrganization?.identifier);
 // the user's edition/feature/RBAC gate allows it, so `hasRoute` is the same
 // signal the nav flyout filters its children by (see navGroups.ts). This keeps
 // the rail from ever offering a page the user has no way to reach.
-const canView = (name: string) => router.hasRoute(name);
-const showResources = computed(() => canView("functionList") || canView("dashboards"));
-const showExplore = computed(() =>
-  ["logs", "traces", "metrics", "RUM", "incidentList", "reports"].some((n) => canView(n)),
+// The left nav also hides a route when its parent rail entry (navGroups `requires`) is hidden.
+const RAIL_NAME: Record<string, string> = {
+  RUM: "rum",
+  logstreams: "streams",
+  pipelines: "pipeline",
+  functionList: "pipeline",
+};
+const hiddenMenus = computed(
+  () => new Set<string>((store.state.zoConfig?.custom_hide_menus ?? "").split(",")),
 );
+// The backend turns a listed feature key (e.g. `incidents`) into a `hidden` feature state.
+const canView = (name: string, feature?: string) =>
+  router.hasRoute(name) &&
+  !(feature && featureState(store.state.zoConfig?.features, feature) === "hidden") &&
+  !hiddenMenus.value.has(name) &&
+  !hiddenMenus.value.has(RAIL_NAME[name] ?? name);
+const showResources = computed(
+  () => canView("functionList") || canView("dashboards", "dashboards"),
+);
+const showExplore = computed(() => exploreRows.value.length > 0);
 
 // Initial load
 const onThemeColorChanged = () => {
