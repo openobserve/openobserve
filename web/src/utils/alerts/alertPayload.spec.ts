@@ -57,6 +57,15 @@ describe("alertPayload", () => {
       ...overrides,
     });
 
+    it.each([
+      ["true", false],
+      ["false", true],
+    ])("is_real_time=%s sends creates_incident=%s from a ticked form", (isRealTime, expected) => {
+      const form = { ...createBaseFormData(), is_real_time: isRealTime, creates_incident: true };
+      const payload = getAlertPayload(form as any, createBaseContext() as any);
+      expect(payload.creates_incident).toBe(expected);
+    });
+
     it.each([0, 0.5, 4])(
       "normalizes rule Multi only with positive pending (%s minutes)",
       (pending) => {
