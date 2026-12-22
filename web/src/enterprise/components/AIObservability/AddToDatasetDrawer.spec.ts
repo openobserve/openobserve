@@ -22,6 +22,8 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
+import { queryClient } from "@/composables/query/queryClient";
+import { llmDatasetKeys } from "@/services/llm-datasets.service.querykeys";
 
 const mockListDatasets = vi.fn();
 const mockAddTelemetryItem = vi.fn();
@@ -125,6 +127,24 @@ describe("AddToDatasetDrawer", () => {
     await flushPromises();
     expect(mockListDatasets).toHaveBeenLastCalledWith("other-org");
     expect(second.find(".o-form-select").attributes("data-count")).toBe("0");
+  });
+
+  it("keeps item counts stale when a read from before the add lands after the drawer is gone", async () => {
+    const key = llmDatasetKeys.list("race-org");
+    const read = Promise.withResolvers<object[]>();
+    mockListDatasets.mockReturnValueOnce(read.promise);
+    const wrapper = await mountDrawer({ orgId: "race-org" });
+    const add = Promise.withResolvers<object>();
+    mockAddTelemetryItem.mockReturnValueOnce(add.promise);
+    void (wrapper.vm as any).$.setupState.save({ datasetId: "ds-1", expectedOutput: "", tags: [] });
+    await flushPromises();
+    wrapper.unmount();
+
+    add.resolve({ id: "item-1" });
+    await flushPromises();
+    read.resolve([]);
+    await flushPromises();
+    expect(queryClient.getQueryState(key)).toMatchObject({ data: [], isInvalidated: true });
   });
 
   it("does not load anything while closed", async () => {

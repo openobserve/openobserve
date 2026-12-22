@@ -647,6 +647,29 @@ describe("DiscoveryPage add to queue", () => {
     expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
   });
 
+  it("keeps queue counts stale when a read from before the add lands after the page is left", async () => {
+    const wrapper = await mountPage();
+    const state = (wrapper.vm as any).$.setupState;
+    const key = llmQueueKeys.list("test-org");
+    queryClient.removeQueries({ queryKey: key });
+    const read = Promise.withResolvers<object[]>();
+    const add = Promise.withResolvers<number>();
+    mockListQueues.mockReturnValueOnce(read.promise);
+    mockAddToQueue.mockReturnValueOnce(add.promise);
+    state.loadQueues();
+    await flushPromises();
+    void state.addToQueue({ id: "q1", name: "Safety" }, [state.items[0]]);
+    await flushPromises();
+    wrapper.unmount();
+
+    add.resolve(1);
+    await flushPromises();
+    read.resolve([]);
+    await flushPromises();
+    expect(queryClient.getQueryState(key)).toMatchObject({ data: [], isInvalidated: true });
+    expect(mockToast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
+  });
+
   describe("queue controls follow the shared eval gate", () => {
     const evalsEnabled = (w: Awaited<ReturnType<typeof mountPage>>) =>
       (w.vm as unknown as { $: { setupState: { evalsEnabled: boolean } } }).$.setupState

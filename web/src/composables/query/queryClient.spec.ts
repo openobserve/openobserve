@@ -66,6 +66,65 @@ describe("a mutation's stales meta", () => {
   });
 });
 
+describe("a write that settles while a read of its scope is running", () => {
+  async function setup(name: string) {
+    const { queryClient } = await import("./queryClient");
+    const { QueryObserver } = await import("@tanstack/query-core");
+    const read = Promise.withResolvers<string[]>();
+    const queryFn = vi.fn().mockReturnValueOnce(read.promise).mockResolvedValue(["new"]);
+    const options = { queryKey: [name, "list"], queryFn, staleTime: Infinity };
+    const write = (meta: object) =>
+      queryClient
+        .getMutationCache()
+        .build(queryClient, { mutationFn: async () => "ok", meta })
+        .execute(undefined);
+    return { queryClient, QueryObserver, read, queryFn, options, write };
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it.each([["invalidates"], ["stales"]])(
+    "leaves an unwatched %s scope stale, and still answers whoever awaits the read",
+    async (kind) => {
+      const { queryClient, read, options, write } = await setup(`race-${kind}`);
+      const awaited = queryClient.fetchQuery(options);
+      await write({ [kind]: [[`race-${kind}`]] });
+      read.resolve(["old"]);
+      await expect(awaited).resolves.toEqual(["old"]);
+      await settle();
+      expect(queryClient.getQueryState(options.queryKey)?.isInvalidated).toBe(true);
+      await expect(queryClient.fetchQuery(options)).resolves.toEqual(["new"]);
+    },
+  );
+
+  it("reads a watched scope again when its first read started before the write", async () => {
+    const { queryClient, QueryObserver, read, queryFn, options, write } = await setup("race-live");
+    const observer = new QueryObserver(queryClient, options);
+    const errors = vi.fn();
+    const unsubscribe = observer.subscribe((result) => result.error && errors(result.error));
+    await write({ invalidates: [["race-live"]] });
+    read.resolve(["old"]);
+    await settle();
+    expect(observer.getCurrentResult().data).toEqual(["new"]);
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    expect(errors).not.toHaveBeenCalled();
+    unsubscribe();
+  });
+
+  it("reads a watched scope once more, not twice, when the write replaced a refetch", async () => {
+    const { queryClient, QueryObserver, read, queryFn, options, write } = await setup("race-re");
+    queryClient.setQueryData(options.queryKey, ["cached"]);
+    const observer = new QueryObserver(queryClient, options);
+    const unsubscribe = observer.subscribe(() => {});
+    void observer.refetch();
+    await write({ invalidates: [["race-re"]] });
+    read.resolve(["old"]);
+    await settle();
+    expect(observer.getCurrentResult().data).toEqual(["new"]);
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    unsubscribe();
+  });
+});
+
 describe("shouldRetryQuery", () => {
   it("fails a permission-service outage at once, so a list leaves its skeleton", async () => {
     const { shouldRetryQuery } = await import("./queryClient");
