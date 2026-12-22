@@ -20,19 +20,28 @@ function compareVersions(a, b) {
   return i < 0 ? 0 : x[i] - y[i];
 }
 
-// "Re-run failed jobs" can leave one record per attempt; only the newest describes the shard's final result.
+// Several attempts leave one folder each and the newest is the final result; download-artifact
+// extracts a lone match straight into `dir`, with no folder.
 function readShardRecord(dir) {
   const attempts = (fs.existsSync(dir) ? fs.readdirSync(dir) : [])
     .map((name) => ({ name, attempt: Number((name.match(/^last-run-RUM-attempt-(\d+)$/) || [])[1]) }))
     .filter((r) => r.attempt)
     .sort((a, b) => b.attempt - a.attempt);
-  if (!attempts.length) return { status: null, tested: null };
+  const recordDir = attempts.length ? path.join(dir, attempts[0].name) : dir;
   const read = (file) => {
-    const full = path.join(dir, attempts[0].name, file);
+    const full = path.join(recordDir, file);
     return fs.existsSync(full) ? fs.readFileSync(full, "utf8") : null;
   };
   const tested = read(RECORD_FILE);
   return { status: (read("job-status") || "").trim() || null, tested: tested && JSON.parse(tested) };
+}
+
+// A shard that never started or was cancelled leaves no record; one that ran must have, so that is an error.
+function resultWithoutRecord(run, repo, runId) {
+  const jq = '.jobs[] | select(.name == "e2e / RUM") | .conclusion';
+  const conclusion = run("gh", ["api", "--paginate", `repos/${repo}/actions/runs/${runId}/jobs?per_page=100`, "--jq", jq]).trim();
+  if (["", "skipped", "cancelled"].includes(conclusion)) return conclusion || "not run";
+  throw new Error(`the RUM shard ran (${conclusion}) but its result record is missing`);
 }
 
 function sampleFiles(dir) {
@@ -60,7 +69,7 @@ function bumpPin(dir, version) {
 
 function decide({ status, tested }, pin) {
   const no = (reason) => ({ version: null, reason });
-  if (status !== "success") return no(`the RUM shard did not pass (result: ${status || "no record"})`);
+  if (status !== "success") return no(`the RUM shard did not pass (result: ${status})`);
   if (!tested) return no("the RUM shard passed but did not record which SDK it tested");
   const { version, replayVerified } = tested;
   if (typeof version !== "string" || !VERSION_RE.test(version))
@@ -81,8 +90,10 @@ function alreadyProposed(run, repo, version) {
   return pr ? `already proposed in ${pr.html_url} (${pr.state})` : null;
 }
 
-function plan({ run, repo, recordsDir, sampleDir = SAMPLE_DIR }) {
-  const verdict = decide(readShardRecord(recordsDir), readPin(sampleDir));
+function plan({ run, repo, runId, recordsDir, sampleDir = SAMPLE_DIR }) {
+  const record = readShardRecord(recordsDir);
+  if (!record.status) record.status = resultWithoutRecord(run, repo, runId);
+  const verdict = decide(record, readPin(sampleDir));
   const existing = verdict.version && alreadyProposed(run, repo, verdict.version);
   return existing ? { version: null, reason: existing } : verdict;
 }
@@ -134,9 +145,9 @@ function openPr({ run, warn, repo, version, runUrl, token, sampleDir = SAMPLE_DI
 
 function main([command, recordsDir]) {
   const run = (cmd, args) => execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
-  const { GITHUB_REPOSITORY: repo, VERSION: version, RUN_URL: runUrl, GH_TOKEN: token } = process.env;
+  const { GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: runId, VERSION: version, RUN_URL: runUrl, GH_TOKEN: token } = process.env;
   if (command === "plan" && recordsDir) {
-    const { version: next, reason } = plan({ run, repo, recordsDir });
+    const { version: next, reason } = plan({ run, repo, runId, recordsDir });
     console.log(`::notice title=Browser SDK bump::${next ? "Opening a PR" : "No PR"}: ${reason}`);
     fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${next || ""}\n`);
   } else if (command === "open") {

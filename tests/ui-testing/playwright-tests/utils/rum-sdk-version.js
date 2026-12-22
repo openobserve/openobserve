@@ -5,14 +5,8 @@
 // README, or CDN lookup failed — the committed pin is always a valid answer.
 //
 // CDN path (script tags served from browsersdk.openobserve.ai):
-//   1. RUM_SDK_VERSION env var — explicit override.
-//   2. RUM_SDK_TRACK_LATEST=true (nightly CI) — latest version in the
-//      browser-sdk repo README (the CDN itself has no "latest" alias):
-//      https://github.com/openobserve/browser-sdk/blob/openobserve/README.md
-//   3. Default: the version pinned in the committed sample HTML
-//      (fixtures/rum/cdn-sample), so a new SDK release cannot fail PRs.
-//   An override or latest version is PROBED against the live CDN first; if it
-//   is not served, the pin is used.
+//   The pin in fixtures/rum/cdn-sample, so a new SDK release cannot fail PRs. RUM_SDK_VERSION overrides it;
+//   RUM_SDK_TRACK_LATEST=true (nightly) uses the README latest, as the CDN has no "latest" alias.
 //
 // NPM path (@openobserve/browser-rum + @openobserve/browser-logs):
 //   Hermetic by default — the fixture builds from the exact versions pinned in
@@ -99,10 +93,8 @@ async function readmeLatestVersion(page) {
 }
 
 /**
- * Resolve the CDN bundle version to test — best-effort with a committed
- * pinned fallback. RUM_SDK_VERSION wins, then the README latest if
- * RUM_SDK_TRACK_LATEST=true; either is verified against the live CDN first,
- * so an unpublished version just degrades to the committed pin.
+ * Resolve the CDN bundle version to test. Anything but the pin is probed
+ * against the live CDN first, so an unpublished version degrades to the pin.
  * @param {import('@playwright/test').Page} page any live page (used for HTTP)
  * @returns {Promise<string|null>} version like "0.3.4", or null for "as pinned"
  */

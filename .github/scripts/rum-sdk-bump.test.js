@@ -17,14 +17,15 @@ function scratch(t) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+function writeRecord(dir, { status, tested }) {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "job-status"), `${status}\n`);
+  if (tested) fs.writeFileSync(path.join(dir, "rum-sdk-tested.json"), JSON.stringify(tested));
+  return dir;
+}
 function records(t, attempts) {
   const dir = scratch(t);
-  for (const [n, { status, tested }] of Object.entries(attempts)) {
-    const d = path.join(dir, `last-run-RUM-attempt-${n}`);
-    fs.mkdirSync(d);
-    fs.writeFileSync(path.join(d, "job-status"), `${status}\n`);
-    if (tested) fs.writeFileSync(path.join(d, "rum-sdk-tested.json"), JSON.stringify(tested));
-  }
+  for (const [n, record] of Object.entries(attempts)) writeRecord(path.join(dir, `last-run-RUM-attempt-${n}`), record);
   return dir;
 }
 function samples(t, pin = PIN) {
@@ -64,7 +65,6 @@ test("nothing is proposed otherwise, and the reason says why", () => {
     [green("0.4.5", false), /replay was not verified/],
     [{ ...green("0.4.5"), status: "failure" }, /did not pass \(result: failure\)/],
     [{ ...green("0.4.5"), status: "cancelled" }, /did not pass/],
-    [{ status: null, tested: null }, /no record/],
     [{ status: "success", tested: null }, /did not record/],
     [green("0.4.5; rm -rf /"), /not x\.y\.z/],
     [green(null), /not x\.y\.z/],
@@ -80,6 +80,23 @@ test("the newest attempt decides, never an earlier green one", (t) => {
   const dir = records(t, { 2: green("0.4.5"), 10: { status: "failure", tested: null } });
   assert.strictEqual(readShardRecord(dir).status, "failure");
   assert.deepStrictEqual(readShardRecord(path.join(dir, "missing")), { status: null, tested: null });
+});
+
+test("a lone attempt, extracted without a folder, is read the same way", (t) => {
+  const planLoose = (record) =>
+    plan({ ...fakeRun(), repo: REPO, runId: "1", recordsDir: writeRecord(scratch(t), record), sampleDir: samples(t) });
+  assert.strictEqual(planLoose(green("0.4.5")).version, "0.4.5");
+  const failed = planLoose({ ...green("0.4.5"), status: "failure" });
+  assert.strictEqual(failed.version, null);
+  assert.match(failed.reason, /did not pass \(result: failure\)/);
+});
+
+test("a missing record is an error only when the RUM shard ran", (t) => {
+  const planMissing = (conclusion) =>
+    plan({ ...fakeRun({ "actions/runs/1/jobs": conclusion }), repo: REPO, runId: "1", recordsDir: scratch(t), sampleDir: samples(t) });
+  for (const ran of ["success\n", "failure\n"]) assert.throws(() => planMissing(ran), /record is missing/);
+  assert.match(planMissing("").reason, /result: not run/);
+  assert.match(planMissing("cancelled\n").reason, /result: cancelled/);
 });
 
 test("plan proposes a version only when no branch or PR for it exists", (t) => {

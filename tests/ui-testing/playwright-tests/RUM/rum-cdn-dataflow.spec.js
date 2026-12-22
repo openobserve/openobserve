@@ -4,11 +4,8 @@
  * Proves the full RUM pipeline using the REAL browser SDK (not synthetic POSTs):
  *   1. Create / read a RUM token from the token API (mirrors the Ingestion UI).
  *   2. Serve the committed `fixtures/rum/cdn-sample` app, templated with that
- *      token, loading the CDN bundles from browsersdk.openobserve.ai. The
- *      version is the one pinned in the committed sample HTML, unless
- *      RUM_SDK_VERSION or RUM_SDK_TRACK_LATEST=true selects another
- *      (utils/rum-sdk-version.js); that one is probed against the CDN and
- *      falls back to the pin if unavailable.
+ *      token, loading the CDN bundles from browsersdk.openobserve.ai.
+ *      The version is the sample's pin unless utils/rum-sdk-version.js picks another.
  *   3. Load it in a real browser, drive deterministic interactions, and let the
  *      SDK emit genuine beacons.
  *   4. Verify data flow in THREE layers:

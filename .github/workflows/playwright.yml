@@ -1567,6 +1567,7 @@ jobs:
     continue-on-error: true
     runs-on: ubuntu-latest
     permissions:
+      actions: read  # the RUM job's conclusion, when it left no record
       contents: read
       pull-requests: read
     steps:
