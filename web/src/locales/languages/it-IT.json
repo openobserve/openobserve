@@ -41741,10 +41741,8 @@
       "fieldsNamed": "Campi indicati",
       "advice": "Consiglio",
       "effect": "Effetto",
-      "values": "Valori",
-      "valuesHelp": "Valori distinti tra le righe campionate",
       "valueOf": "Valore di {field}",
-      "rows24h": "Righe, 24 h",
+      "rows7d": "Righe, 7 giorni",
       "service": "Servizio",
       "spans24h": "Span, 24 h",
       "errors": "Errori",
@@ -41785,7 +41783,7 @@
       "patternCoverage": "I modelli di testo coprono {covered} degli ultimi {days} giorni",
       "queries": "Query: ultimi {days} giorni",
       "sizes": "{queries} · Dimensioni: {files} file campionati negli ultimi 7 giorni, {time}",
-      "values": "Righe: ultime 24 ore, interrogate quando apri un campo",
+      "values": "Valori degli ultimi 7 giorni",
       "spans": "Span: ultime 24 ore, interrogati quando apri questa scheda"
     },
     "fields": {
@@ -41815,11 +41813,9 @@
       "patternsReason": "I pattern dei log vengono estratti da un campione di righe, che questo stream non ha ancora."
     },
     "values": {
-      "about": "Informazioni su questi campi",
-      "fieldsLine": "Campi con al massimo 50 valori distinti nel campione",
-      "noFields": "Nessun campo con pochi valori nel campione",
+      "noFields": "Questo stream non ha campi di testo",
       "pick": "Seleziona un campo",
-      "noRows": "Nessuna riga nelle ultime 24 ore",
+      "noRows": "Nessuna riga negli ultimi 7 giorni",
       "other": "Altri valori",
       "empty": "(vuoto)",
       "viewRecords": "Visualizza i record corrispondenti in Log"
@@ -41910,7 +41906,7 @@
       "frequency": "Frequenza di esecuzione",
       "frequencyHelp": "Con quale frequenza viene aggiornata l'analisi.",
       "window": "Intervallo di analisi",
-      "windowHelp": "Fino a quanto indietro vengono conteggiati query e volume; non utilizzato significa che nulla l'ha usato in questo periodo. Dimensioni e rilevamenti sensibili provengono da un campione degli ultimi 7 giorni, mentre la distribuzione dei valori mostra le ultime 24 ore.",
+      "windowHelp": "Fino a quanto indietro vengono conteggiati query e volume; non utilizzato significa che nulla l'ha usato in questo periodo. Dimensioni e rilevamenti sensibili provengono da un campione degli ultimi 7 giorni, mentre la distribuzione dei valori mostra le ultimi 7 giorni.",
       "hours": "{count} ora | {count} ore",
       "days": "{count} giorno | {count} giorni",
       "save": "Salva",

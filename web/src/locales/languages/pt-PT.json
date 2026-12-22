@@ -41741,10 +41741,8 @@
       "fieldsNamed": "Campos que referencia",
       "advice": "Sugestão",
       "effect": "Efeito",
-      "values": "Valores",
-      "valuesHelp": "Valores distintos entre as linhas amostradas",
       "valueOf": "Valor de {field}",
-      "rows24h": "Linhas, 24 h",
+      "rows7d": "Linhas, 7 dias",
       "service": "Serviço",
       "spans24h": "Spans, 24 h",
       "errors": "Erros",
@@ -41785,7 +41783,7 @@
       "patternCoverage": "Os padrões de texto abrangem {covered} dos últimos {days} dias",
       "queries": "Consultas: últimos {days} dias",
       "sizes": "{queries} · Tamanhos: {files} ficheiros amostrados dos últimos 7 dias, {time}",
-      "values": "Linhas: últimas 24 horas, consultadas quando abre um campo",
+      "values": "Valores dos últimos 7 dias",
       "spans": "Spans: últimas 24 horas, consultados quando abre este separador"
     },
     "fields": {
@@ -41815,11 +41813,9 @@
       "patternsReason": "Os padrões de logs são extraídos de uma amostra de linhas, que este stream ainda não tem."
     },
     "values": {
-      "about": "Sobre estes campos",
-      "fieldsLine": "Campos com no máximo 50 valores distintos na amostra",
-      "noFields": "Nenhum campo com poucos valores na amostra",
+      "noFields": "Esta stream não tem campos de texto",
       "pick": "Escolha um campo",
-      "noRows": "Nenhuma linha nas últimas 24 horas",
+      "noRows": "Nenhuma linha nos últimos 7 dias",
       "other": "Outros valores",
       "empty": "(vazio)",
       "viewRecords": "Ver registos correspondentes em Logs"
@@ -41910,7 +41906,7 @@
       "frequency": "Frequência de execução",
       "frequencyHelp": "Com que frequência a análise é atualizada.",
       "window": "Janela de análise",
-      "windowHelp": "Até onde as consultas e o volume são contabilizados; não utilizado significa que nada o utilizou neste período. Os tamanhos e as deteções sensíveis provêm de uma amostra dos últimos 7 dias, e a distribuição de valores mostra as últimas 24 horas.",
+      "windowHelp": "Até onde as consultas e o volume são contabilizados; não utilizado significa que nada o utilizou neste período. Os tamanhos e as deteções sensíveis provêm de uma amostra dos últimos 7 dias, e a distribuição de valores mostra as últimos 7 dias.",
       "hours": "{count} hora | {count} horas",
       "days": "{count} dia | {count} dias",
       "save": "Guardar",

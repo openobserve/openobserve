@@ -41745,10 +41745,8 @@
       "fieldsNamed": "Fields it names",
       "advice": "Advice",
       "effect": "Effect",
-      "values": "Values",
-      "valuesHelp": "Distinct values among the sampled rows",
       "valueOf": "Value of {field}",
-      "rows24h": "Rows, 24 h",
+      "rows7d": "Rows, 7 days",
       "service": "Service",
       "spans24h": "Spans, 24 h",
       "errors": "Errors",
@@ -41789,7 +41787,7 @@
       "patternCoverage": "Text patterns cover {covered} of the last {days} days",
       "queries": "Queries: last {days} days",
       "sizes": "{queries} · Sizes: {files} files sampled from the last 7 days, {time}",
-      "values": "Rows: last 24 hours, queried when you open a field",
+      "values": "Values from the last 7 days",
       "spans": "Spans: last 24 hours, queried when you open this tab"
     },
     "fields": {
@@ -41819,11 +41817,9 @@
       "patternsReason": "Log patterns are mined from a sample of rows, which this stream does not have yet."
     },
     "values": {
-      "about": "About these fields",
-      "fieldsLine": "Fields with at most 50 distinct values in the sample",
-      "noFields": "No field with few values in the sample",
+      "noFields": "This stream has no string fields",
       "pick": "Pick a field",
-      "noRows": "No rows in the last 24 hours",
+      "noRows": "No rows in the last 7 days",
       "other": "Other values",
       "empty": "(empty)",
       "viewRecords": "View matching records in Logs"
@@ -41914,7 +41910,7 @@
       "frequency": "Run frequency",
       "frequencyHelp": "How often the analysis is refreshed.",
       "window": "Analysis window",
-      "windowHelp": "How far back queries and volume are counted; unused means nothing used it in this period. Sizes and sensitive findings come from a sample of the last 7 days, and value distribution shows the last 24 hours.",
+      "windowHelp": "How far back queries and volume are counted; unused means nothing used it in this period. Sizes and sensitive findings come from a sample of the last 7 days, and value distribution shows the last 7 days.",
       "hours": "{count} hour | {count} hours",
       "days": "{count} day | {count} days",
       "save": "Save",

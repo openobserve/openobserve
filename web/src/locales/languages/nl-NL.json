@@ -41741,10 +41741,8 @@
       "fieldsNamed": "Velden die het noemt",
       "advice": "Advies",
       "effect": "Effect",
-      "values": "Waarden",
-      "valuesHelp": "Unieke waarden onder de bemonsterde rijen",
       "valueOf": "Waarde van {field}",
-      "rows24h": "Rijen, 24 u",
+      "rows7d": "Rijen, 7 dagen",
       "service": "Service",
       "spans24h": "Spans, 24 u",
       "errors": "Fouten",
@@ -41785,7 +41783,7 @@
       "patternCoverage": "Tekstpatronen zijn geanalyseerd voor {covered} van de afgelopen {days} dagen",
       "queries": "Query's: laatste {days} dagen",
       "sizes": "{queries} · Groottes: {files} bestanden gesampled uit de laatste 7 dagen, {time}",
-      "values": "Rijen: laatste 24 uur, opgevraagd wanneer je een veld opent",
+      "values": "Waarden van de laatste 7 dagen",
       "spans": "Spans: laatste 24 uur, opgevraagd wanneer je dit tabblad opent"
     },
     "fields": {
@@ -41815,11 +41813,9 @@
       "patternsReason": "Logpatronen worden gewonnen uit een steekproef van rijen, die deze stream nog niet heeft."
     },
     "values": {
-      "about": "Over deze velden",
-      "fieldsLine": "Velden met maximaal 50 distincte waarden in het sample",
-      "noFields": "Geen veld met weinig waarden in het sample",
+      "noFields": "Deze stream heeft geen tekstvelden",
       "pick": "Kies een veld",
-      "noRows": "Geen rijen in de laatste 24 uur",
+      "noRows": "Geen rijen in de laatste 7 dagen",
       "other": "Andere waarden",
       "empty": "(leeg)",
       "viewRecords": "Bekijk overeenkomende records in logs"
@@ -41910,7 +41906,7 @@
       "frequency": "Uitvoeringsfrequentie",
       "frequencyHelp": "Hoe vaak de analyse wordt vernieuwd.",
       "window": "Analyseperiode",
-      "windowHelp": "Hoe ver terug query's en volume worden geteld; ongebruikt betekent dat er in deze periode niets gebruik van heeft gemaakt. Groottes en gevoelige bevindingen komen uit een steekproef van de laatste 7 dagen, en de waardeverdeling toont de laatste 24 uur.",
+      "windowHelp": "Hoe ver terug query's en volume worden geteld; ongebruikt betekent dat er in deze periode niets gebruik van heeft gemaakt. Groottes en gevoelige bevindingen komen uit een steekproef van de laatste 7 dagen, en de waardeverdeling toont de laatste 7 dagen.",
       "hours": "{count} uur | {count} uur",
       "days": "{count} dag | {count} dagen",
       "save": "Opslaan",
