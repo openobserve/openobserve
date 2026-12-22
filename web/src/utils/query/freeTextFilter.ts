@@ -21,8 +21,9 @@ import { quoteSqlIdentifierIfNeeded, stripSqlIdentifierQuotes } from "@/utils/qu
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 import { maskedSpanEnd, stripCommentLines } from "@/utils/query/sqlComments";
 import { skipLeadingBrackets, unwrapStatement } from "@/utils/query/sqlBrackets";
+import { isAuthoredStatement, isLineComment, skipTrivia } from "@/utils/query/authoredStatement";
 
-export { stripCommentLines };
+export { isAuthoredStatement, stripCommentLines };
 
 export const DEFAULT_TOKEN_LIMITS: TokenLimits = { min: 2, max: 64 };
 
@@ -385,18 +386,6 @@ export function quoteFreeTextPhrase(raw: string): string {
   return `'${escapeSingleQuotes(raw.trim())}'`;
 }
 
-export function isAuthoredStatement(raw: string): boolean {
-  const text = unwrapStatement(raw);
-  const word = leadingWord(text);
-  if (word === "select" || word === "with") return true;
-  if (word !== "explain") return false;
-  // A bare "explain" is a field name; only a plan keyword after it makes a statement.
-  const start = skipTrivia(text, 0, false);
-  return (
-    start !== null && /^explain\s+(?:analyze|verbose|format|select|with)\b/i.test(text.slice(start))
-  );
-}
-
 export function looksLikeSqlStatement(raw: string, lookup?: StreamLookup): boolean {
   if (!isAuthoredStatement(raw)) return false;
   if (!lookup) return true;
@@ -628,17 +617,6 @@ function exclusionOf(tok: Token, rule: TermRule): string | null {
     : null;
 }
 
-function isLineComment(raw: string, i: number, dashWords: boolean): boolean {
-  if (!raw.startsWith("--", i)) return false;
-  let start = i;
-  let end = i + 2;
-  while (raw[start - 1] === "-") start--;
-  while (raw[end] === "-") end++;
-  const wordAfter = /[\p{L}\p{N}_]/u.test(raw[end] ?? "");
-  if (dashWords && wordAfter && end - start === 2) return false;
-  return !(/[\p{L}\p{N}_]/u.test(raw[start - 1] ?? "") && wordAfter);
-}
-
 // SQL reads -- as a comment, so a spaceless --word is an exclusion only in a one-line text search.
 function dashWordsIn(raw: string): boolean {
   if (raw.trim().includes("\n")) return false;
@@ -676,25 +654,6 @@ function lex(raw: string, dashWords: boolean): Lexed[] | null {
     i = lexed.end;
   }
   return mergeCaseSpans(mergeParenSpans(tokens, raw), raw);
-}
-
-function skipTrivia(raw: string, i: number, dashWords: boolean): number | null {
-  let j = i;
-  while (j < raw.length) {
-    if (/\s/.test(raw[j])) {
-      j++;
-    } else if (isLineComment(raw, j, dashWords)) {
-      const newline = raw.indexOf("\n", j);
-      j = newline < 0 ? raw.length : newline;
-    } else if (raw.startsWith("/*", j)) {
-      const close = raw.indexOf("*/", j + 2);
-      if (close < 0) return null;
-      j = close + 2;
-    } else {
-      break;
-    }
-  }
-  return j;
 }
 
 function lexOne(raw: string, i: number, quoteAllowed: boolean, dashWords: boolean): Lexed | null {
@@ -1469,12 +1428,6 @@ function bareIdentifier(node: AstNode | undefined): string | null {
   const column = node.column as { expr?: { type?: string; value?: unknown } } | string | undefined;
   if (typeof column !== "object" || column?.expr?.type !== "default") return null;
   return typeof column.expr.value === "string" ? column.expr.value : null;
-}
-
-function leadingWord(raw: string): string {
-  const start = skipTrivia(raw, 0, false);
-  if (start === null) return "";
-  return (raw.slice(start).match(/^[A-Za-z_]+/)?.[0] ?? "").toLowerCase();
 }
 
 function fromStreamName(raw: string): string | null {
