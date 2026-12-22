@@ -1779,8 +1779,6 @@
         "confirm": "Remover",
         "done": "Removido {indicator} | Removidas {n} linhas com {indicator}",
         "failed": "Não foi possível remover o indicador",
-        "tooLarge": "{table} tem {n} linhas, mais do que esta página consegue ler, pelo que não pode ser reescrita em segurança. Edite-a na página Tabelas de enriquecimento.",
-        "unverified": "{table} não pôde ser lida na totalidade, pelo que não pode ser reescrita em segurança. Tente novamente ou edite-a na página Tabelas de enriquecimento.",
         "feedHint": "Esta lista é atualizada a partir de um feed; remova o indicador no feed.",
         "feedUnknown": "Não foi possível verificar se esta lista é alimentada a partir de um URL. Recarregue a página para remover indicadores.",
         "notFound": "{indicator} já não está em {table}; pode já ter sido removido."
@@ -1833,7 +1831,6 @@
         "allPresent": "Todos os indicadores já estão em {table}",
         "addedSkippedDupes": "Adicionado {n} indicador a {table}; {dupes} já existia | Adicionados {n} indicadores a {table}; {dupes} já existiam",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} não tem uma coluna indicator, ioc ou value, pelo que não é possível adicionar-lhe indicadores. Escolha outra lista.",
         "replaceTitle": "Substituir a lista",
         "replaceMessage": "Importar com a opção de acrescentar desativada substitui {table} por completo: todas as linhas existentes, as suas colunas e definições são removidas e apenas ficam os indicadores deste ficheiro.",
         "replaceConfirm": "Substituir",

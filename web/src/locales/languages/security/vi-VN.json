@@ -1779,8 +1779,6 @@
         "confirm": "Xóa",
         "done": "Đã xóa {indicator} | Đã xóa {n} hàng chứa {indicator}",
         "failed": "Không thể xóa chỉ báo",
-        "tooLarge": "{table} có {n} hàng, nhiều hơn mức trang này có thể đọc, nên không thể ghi lại một cách an toàn. Hãy chỉnh sửa trên trang Enrichment Tables.",
-        "unverified": "{table} không thể được đọc hoàn toàn, vì vậy không thể ghi lại an toàn. Hãy thử lại hoặc chỉnh sửa nó trên trang Bảng làm giàu.",
         "feedHint": "Danh sách này được làm mới từ feed; hãy xóa chỉ báo tại feed.",
         "feedUnknown": "Không thể kiểm tra xem danh sách này có được nạp từ URL hay không. Hãy tải lại trang để xóa các chỉ báo.",
         "notFound": "{indicator} không còn trong {table}; có thể nó đã bị xóa trước đó."
@@ -1833,7 +1831,6 @@
         "allPresent": "Mọi chỉ báo đều đã có trong {table}",
         "addedSkippedDupes": "Đã thêm {n} chỉ báo vào {table}; {dupes} đã có sẵn | Đã thêm {n} chỉ báo vào {table}; {dupes} đã có sẵn",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} không có cột indicator, ioc hoặc value, nên không thể thêm chỉ báo vào đó. Hãy chọn danh sách khác.",
         "replaceTitle": "Thay thế danh sách",
         "replaceMessage": "Nhập với chế độ nối thêm đã tắt sẽ thay thế toàn bộ {table}: mọi hàng hiện có, các cột và cài đặt của nó đều bị xóa và chỉ còn các chỉ báo của tệp này.",
         "replaceConfirm": "Thay thế",

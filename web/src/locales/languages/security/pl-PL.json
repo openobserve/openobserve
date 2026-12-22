@@ -1779,8 +1779,6 @@
         "confirm": "Usuń",
         "done": "Usunięto {indicator} | Usunięto {n} wierszy zawierających {indicator}",
         "failed": "Nie udało się usunąć wskaźnika",
-        "tooLarge": "{table} ma {n} wierszy, więcej niż ta strona może odczytać, więc nie można bezpiecznie zapisać jej ponownie. Edytuj ją na stronie Tabele wzbogacania.",
-        "unverified": "Nie można w pełni odczytać tabeli {table}, więc nie można jej bezpiecznie nadpisać. Spróbuj ponownie lub edytuj ją na stronie Tabele wzbogacania.",
         "feedHint": "Ta lista jest odświeżana z kanału; usuń wskaźnik w źródle kanału.",
         "feedUnknown": "Nie można sprawdzić, czy ta lista jest zasilana z adresu URL. Odśwież stronę, aby usunąć wskaźniki.",
         "notFound": "{indicator} nie znajduje się już w {table}; być może został już usunięty."
@@ -1833,7 +1831,6 @@
         "allPresent": "Wszystkie wskaźniki znajdują się już w {table}",
         "addedSkippedDupes": "Dodano {n} wskaźnik do {table}; {dupes} już tam było | Dodano {n} wskaźników do {table}; {dupes} już tam było",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} nie ma kolumny indicator, ioc ani value, więc nie można do niej dodać wskaźników. Wybierz inną listę.",
         "replaceTitle": "Zastąp listę",
         "replaceMessage": "Import z wyłączonym dołączaniem zastępuje {table} w całości: wszystkie istniejące wiersze, ich kolumny i ustawienia zostaną usunięte, a pozostaną tylko wskaźniki z tego pliku.",
         "replaceConfirm": "Zastąp",

@@ -1779,8 +1779,6 @@
         "confirm": "Rimuovi",
         "done": "Rimosso {indicator} | Rimosse {n} righe contenenti {indicator}",
         "failed": "Impossibile rimuovere l'indicatore",
-        "tooLarge": "{table} ha {n} righe, più di quante questa pagina possa leggere, quindi non può essere riscritta in modo sicuro. Modificala nella pagina Tabelle di arricchimento.",
-        "unverified": "{table} non è stato letto completamente, quindi non può essere riscritto in sicurezza. Riprova oppure modificalo nella pagina Tabelle di arricchimento.",
         "feedHint": "Questo elenco viene aggiornato da un feed; rimuovi l'indicatore dal feed.",
         "feedUnknown": "Impossibile verificare se questa lista è alimentata da un URL. Ricarica la pagina per rimuovere gli indicatori.",
         "notFound": "{indicator} non è più in {table}; potrebbe essere già stato rimosso."
@@ -1833,7 +1831,6 @@
         "allPresent": "Tutti gli indicatori sono già in {table}",
         "addedSkippedDupes": "Aggiunto {n} indicatore a {table}; {dupes} già presenti | Aggiunti {n} indicatori a {table}; {dupes} già presenti",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} non ha una colonna indicator, ioc o value, quindi non è possibile aggiungervi indicatori. Scegli un altro elenco.",
         "replaceTitle": "Sostituisci l'elenco",
         "replaceMessage": "L'importazione con l'aggiunta disattivata sostituisce interamente {table}: ogni riga esistente, le sue colonne e le impostazioni vengono rimosse e restano solo gli indicatori di questo file.",
         "replaceConfirm": "Sostituisci",

@@ -2,7 +2,7 @@
 SPDX-License-Identifier: AGPL-3.0-or-later -->
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onBeforeUnmount } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
@@ -13,7 +13,7 @@ import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OFormFile from "@/lib/forms/File/OFormFile.vue";
 import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import threatIntel, { RemoveRefused, type IntelTable } from "@/services/threat_intel";
+import threatIntel, { type IntelTable } from "@/services/threat_intel";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import securityIntel, {
   MAX_LIST_INDICATORS,
@@ -37,8 +37,6 @@ const props = defineProps<{
   tables: IntelTable[];
   /** `type:indicator` keys already in each list, for de-duplication. */
   existingKeys: Record<string, string[]>;
-  /** Stored columns per list; an append must use exactly these. */
-  tableColumns: Record<string, string[]>;
   /** Lists whose stored rows or feed status the page could not confirm; nothing may be appended. */
   unwritableTables: string[];
   /** The page's list inventory is loaded; until then nothing about the target is known. */
@@ -53,6 +51,10 @@ const { canAuthor } = useSecurityAccess();
 const shown = computed(() => props.open && canAuthor.value);
 const { confirm } = useConfirmDialog();
 const FORM_ID = "security-intel-import-form";
+let disposed = false;
+onBeforeUnmount(() => (disposed = true));
+/** The page closed or the org changed since `org` was pinned, so a write would land elsewhere. */
+const stale = (org: string) => disposed || store.state.selectedOrganization?.identifier !== org;
 
 const schema = makeIntelImportSchema(t, () => props.mode);
 const defaults = computed(() =>
@@ -79,8 +81,8 @@ function refuseUnready() {
 }
 
 async function onSubmit(value: IntelImportForm) {
-  if (!canAuthor.value || refuseUnready()) return;
-  const org = store.state.selectedOrganization.identifier;
+  const org: string = store.state.selectedOrganization?.identifier ?? "";
+  if (!canAuthor.value || !org || refuseUnready()) return;
   const table = intelTableName(value.list);
   const existing = props.tables.find((tb) => tb.name === table);
   // An append needs the list's columns, current indicators and feed status, all confirmed.
@@ -91,7 +93,7 @@ async function onSubmit(value: IntelImportForm) {
   try {
     if (props.mode === "url") {
       if (!value.append && !(await replaceConfirmed(org, table, !!existing))) return;
-      if (refuseUnready()) return;
+      if (stale(org) || refuseUnready()) return;
       // A file-fed list cannot become a feed (and vice versa) — the server refuses.
       await threatIntel.importUrl(org, table, value.url.trim(), value.append);
       toast({ variant: "success", message: t("siem.intel.form.feedQueued", { table }) });
@@ -157,13 +159,14 @@ async function onSubmit(value: IntelImportForm) {
       }
       parsed.indicators = fresh;
       if (!value.append && !(await replaceConfirmed(org, table, !!existing))) return;
-      if (refuseUnready()) return;
+      if (stale(org) || refuseUnready()) return;
       // A refresh while the file was checked can find the list no longer confirmed.
       if (value.append && props.unwritableTables.includes(table)) {
         toast({ variant: "error", message: t("siem.intel.form.notVerified", { table }) });
         return;
       }
-      await threatIntel.upload(org, table, fresh, value.append, props.tableColumns[table] ?? []);
+      if (value.append) await threatIntel.addIndicators(org, table, fresh);
+      else await threatIntel.replaceList(org, table, fresh);
       toast({
         variant: parsed.invalid ? "warning" : "success",
         message: parsed.invalid
@@ -184,10 +187,7 @@ async function onSubmit(value: IntelImportForm) {
   } catch (e: any) {
     toast({
       variant: "error",
-      message:
-        e instanceof RemoveRefused
-          ? t("siem.intel.form.noIndicatorColumnIn", { table })
-          : (e?.response?.data?.message ?? e?.message ?? t("siem.intel.form.saveFailed")),
+      message: e?.response?.data?.message ?? e?.message ?? t("siem.intel.form.saveFailed"),
     });
   }
 }

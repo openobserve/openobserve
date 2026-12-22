@@ -1779,8 +1779,6 @@
         "confirm": "Entfernen",
         "done": "{indicator} entfernt | {n} Zeilen mit {indicator} entfernt",
         "failed": "Der Indikator konnte nicht entfernt werden",
-        "tooLarge": "{table} hat {n} Zeilen – mehr, als diese Seite lesen kann, daher kann die Tabelle nicht sicher neu geschrieben werden. Bearbeiten Sie sie auf der Seite „Enrichment-Tabellen“.",
-        "unverified": "{table} konnte nicht vollständig gelesen werden, daher kann es nicht sicher neu geschrieben werden. Versuchen Sie es erneut oder bearbeiten Sie es auf der Seite Enrichment Tables.",
         "feedHint": "Diese Liste wird aus einem Feed aktualisiert; entfernen Sie den Indikator im Feed.",
         "feedUnknown": "Es konnte nicht geprüft werden, ob diese Liste über eine URL gespeist wird. Laden Sie die Seite neu, um Indikatoren zu entfernen.",
         "notFound": "{indicator} ist nicht mehr in {table} enthalten; möglicherweise wurde der Eintrag bereits entfernt."
@@ -1833,7 +1831,6 @@
         "allPresent": "Jeder Indikator ist bereits in {table}.",
         "addedSkippedDupes": "{n} Indikator zu {table} hinzugefügt; {dupes} bereits vorhanden | {n} Indikatoren zu {table} hinzugefügt; {dupes} bereits vorhanden",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} hat keine Spalte „indicator“, „ioc“ oder „value“, daher können keine Indikatoren hinzugefügt werden. Wählen Sie eine andere Liste.",
         "replaceTitle": "Liste ersetzen",
         "replaceMessage": "Beim Import mit deaktiviertem Anhängen wird {table} vollständig ersetzt: Alle vorhandenen Zeilen, ihre Spalten und Einstellungen werden entfernt, und nur die Indikatoren dieser Datei bleiben erhalten.",
         "replaceConfirm": "Ersetzen",

@@ -1779,8 +1779,6 @@
         "confirm": "Kaldır",
         "done": "{indicator} kaldırıldı | {indicator} içeren {n} satır kaldırıldı",
         "failed": "Gösterge kaldırılamadı",
-        "tooLarge": "{table} {n} satır içeriyor; bu, bu sayfanın okuyabileceğinden daha fazla olduğundan güvenli şekilde yeniden yazılamaz. Zenginleştirme Tabloları sayfasında düzenleyin.",
-        "unverified": "{table} tamamen okunamadı, bu nedenle güvenli bir şekilde yeniden yazılamıyor. Tekrar deneyin veya Zenginleştirme Tabloları sayfasında düzenleyin.",
         "feedHint": "Bu liste bir beslemeden yenilenir; göstergeyi besleme tarafında kaldırın.",
         "feedUnknown": "Bu listenin bir URL'den beslenip beslenmediği denetlenemedi. Göstergeleri kaldırmak için sayfayı yeniden yükleyin.",
         "notFound": "{indicator} artık {table} içinde değil; daha önce kaldırılmış olabilir."
@@ -1833,7 +1831,6 @@
         "allPresent": "Tüm göstergeler zaten {table} içinde",
         "addedSkippedDupes": "{table} içine {n} gösterge eklendi; {dupes} tanesi zaten vardı | {table} içine {n} gösterge eklendi; {dupes} tanesi zaten vardı",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} içinde indicator, ioc veya value sütunu yok, bu nedenle gösterge eklenemez. Başka bir liste seçin.",
         "replaceTitle": "Listeyi değiştir",
         "replaceMessage": "Ekleme kapalıyken içe aktarma {table} tablosunu tamamen değiştirir: mevcut tüm satırlar, sütunları ve ayarları kaldırılır ve yalnızca bu dosyanın göstergeleri kalır.",
         "replaceConfirm": "Değiştir",

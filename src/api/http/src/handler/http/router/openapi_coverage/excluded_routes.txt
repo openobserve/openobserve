@@ -260,6 +260,8 @@ POST /api/{org_id}/security/entities | backend of the Security (SIEM) pages, not
 POST /api/{org_id}/security/entities/detail | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/entities/graph | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/events/search | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/intel/lists/{table}/indicators | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/intel/lists/{table}/indicators/remove | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/intel/sightings | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/intel/sweep | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/intel/validate | backend of the Security (SIEM) pages, not a public API

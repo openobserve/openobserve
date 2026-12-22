@@ -1779,8 +1779,6 @@
         "confirm": "Supprimer",
         "done": "Indicateur {indicator} supprimé | {n} lignes contenant {indicator} supprimées",
         "failed": "Impossible de supprimer l’indicateur",
-        "tooLarge": "{table} contient {n} lignes, soit plus que ce que cette page peut lire ; elle ne peut donc pas être réécrite en toute sécurité. Modifiez-la dans la page Tables d’enrichissement.",
-        "unverified": "{table} n'a pas pu être lue entièrement, elle ne peut donc pas être réécrite en toute sécurité. Réessayez ou modifiez-la sur la page Tables d'enrichissement.",
         "feedHint": "Cette liste est actualisée depuis un flux ; supprimez l’indicateur à la source du flux.",
         "feedUnknown": "Impossible de vérifier si cette liste est alimentée depuis une URL. Rechargez la page pour supprimer des indicateurs.",
         "notFound": "{indicator} n’est plus présent dans {table} ; il a peut-être déjà été supprimé."
@@ -1833,7 +1831,6 @@
         "allPresent": "Tous les indicateurs sont déjà dans {table}",
         "addedSkippedDupes": "{n} indicateur ajouté à {table} ; {dupes} déjà présent | {n} indicateurs ajoutés à {table} ; {dupes} déjà présents",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} n'a pas de colonne indicator, ioc ou value, il est donc impossible d'y ajouter des indicateurs. Choisissez une autre liste.",
         "replaceTitle": "Remplacer la liste",
         "replaceMessage": "Un import avec l'ajout désactivé remplace entièrement {table} : toutes les lignes existantes ainsi que ses colonnes et ses paramètres sont supprimés, et seuls les indicateurs de ce fichier restent.",
         "replaceConfirm": "Remplacer",

@@ -1779,8 +1779,6 @@
         "confirm": "削除",
         "done": "{indicator} を削除しました | {indicator} を含む {n} 行を削除しました",
         "failed": "インジケーターを削除できませんでした",
-        "tooLarge": "{table} には {n} 行があり、このページで読み取れる上限を超えているため、安全に書き戻せません。エンリッチメントテーブルページで編集してください。",
-        "unverified": "{table} を完全に読み取れなかったため、安全に書き換えることができません。もう一度試すか、エンリッチメントテーブルページで編集してください。",
         "feedHint": "このリストはフィードから更新されています。インジケーターはフィード側で削除してください。",
         "feedUnknown": "このリストが URL から供給されているかどうかを確認できませんでした。インジケーターを削除するにはページを再読み込みしてください。",
         "notFound": "{indicator} は {table} に存在しません。すでに削除された可能性があります。"
@@ -1833,7 +1831,6 @@
         "allPresent": "すべてのインジケーターはすでに {table} にあります",
         "addedSkippedDupes": "{table} に {n} 件のインジケーターを追加しました。{dupes} 件はすでに存在します | {table} に {n} 件のインジケーターを追加しました。{dupes} 件はすでに存在します",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} には indicator、ioc、value 列がないため、インジケーターを追加できません。別のリストを選択してください。",
         "replaceTitle": "リストを置き換える",
         "replaceMessage": "追加モードをオフにしてインポートすると、{table} は完全に置き換えられます。既存のすべての行、その列と設定が削除され、このファイルのインジケーターだけが残ります。",
         "replaceConfirm": "置き換える",
