@@ -32,11 +32,7 @@ def _healthz(client: OpenObserveClient) -> int:
 
 
 def test_parallel_streaming_searches_and_plain_requests_all_answer(client: OpenObserveClient):
-    """openobserve#16600: a span guard held across awaits made a finishing search panic whichever request ran next on that worker.
-
-    Smoke only: a panic is not visible over HTTP, so this checks every stream completes cleanly, no connection drops,
-    and the server still answers a search after each batch.
-    """
+    """openobserve#16600 smoke only: a panic is not visible over HTTP, so streams must finish cleanly and the server keep answering."""
     sql = 'SELECT * FROM "stream_pytest_data"'
     for _ in range(BATCHES):
         with ThreadPoolExecutor(max_workers=PARALLEL * 2) as pool:
