@@ -39,7 +39,7 @@ pub(crate) struct ResolvedSearch {
     pub(crate) sql: Arc<Sql>,
     pub(crate) chunk_finish: ChunkFinish,
     pub(crate) vrl: Option<SearchVrl>,
-    /// The row count a folded search is cut back to.
+    /// The default limit, when the search fetches one row past it to report a cut.
     pub(crate) row_cap: Option<usize>,
 }
 
@@ -95,7 +95,7 @@ impl ChunkFinish {
 }
 
 /// Resolves the SQL, filling in the search type, size and histogram interval, and returns it with
-/// a folded search's row cap.
+/// the row cap.
 async fn resolve_sql(
     input: &mut SearchInput,
 ) -> Result<(Sql, Option<usize>), infra::errors::Error> {
@@ -122,23 +122,17 @@ async fn resolve_sql(
 
     let default_limit = get_config().limit.query_default_limit;
     let whole_window = input.mode == SearchMode::WholeWindow;
-    let limit = req.query.size;
-    // Only these fetch one row past the default limit, to report that the limit cut rows off.
-    let looks_ahead =
-        input.mode == SearchMode::FoldedPartitions || (sql.limit_clause.is_some() && !whole_window);
-    let row_cap = (looks_ahead && limit <= 0 && limit > QUERY_WITH_NO_LIMIT && default_limit > 0)
-        .then_some(default_limit as usize);
-    match limit {
-        n if n > 0 => {}
-        _ if looks_ahead => {
-            if let Some(cap) = row_cap {
-                req.query.size = cap as i64 + 1;
-            }
-        }
-        // A whole window keeps 0, so the leader still marks rows past the default limit capped.
-        0 if !whole_window => req.query.size = default_limit,
-        _ => {}
-    }
+    let reports_cut = input.mode == SearchMode::FoldedPartitions || sql.limit_clause.is_some();
+    let (size, row_cap) = match req.query.size {
+        n if n > 0 || n <= QUERY_WITH_NO_LIMIT => (n, None),
+        // The leader applies the default limit to a whole window and reports the cut itself.
+        n if whole_window => (n, None),
+        // One row past the default limit shows that it cut rows off.
+        _ if reports_cut && default_limit > 0 => (default_limit + 1, Some(default_limit as usize)),
+        0 if !reports_cut => (default_limit, None),
+        n => (n, None),
+    };
+    req.query.size = size;
 
     Ok((sql, row_cap))
 }
