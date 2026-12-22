@@ -257,6 +257,8 @@ describe("Advisor lists", () => {
     expect(items("l", "drop")).toEqual(["unused_field/l/a", "unused_field/l/b"]);
     expect(items("l", "redact")).toHaveLength(2);
     expect(items("l", "ignore")).toHaveLength(4);
+    expect(items("l", "open")).toEqual(["sensitive", "fields"]);
+    expect(items("m", "open")).toEqual(["usage"]);
     expect(actions.map((a) => a.id)).toEqual(["redact", "drop", "retention", "open", "ignore"]);
     const table = wrapper.findComponent(OTable);
     const stream = (table.props("data") as any[]).find((r) => r.stream_name === "l");

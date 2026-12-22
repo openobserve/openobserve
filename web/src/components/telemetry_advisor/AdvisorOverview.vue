@@ -237,7 +237,12 @@ import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
 import AdvisorOverviewFindings from "./AdvisorOverviewFindings.vue";
 import AdvisorRedactionDialog from "./AdvisorRedactionDialog.vue";
 import { isRedactionSet, markRedactionSet } from "./advisorRedactionMarks";
-import { streamLocation, streamSettingsLocation, subTabFor } from "./advisorRoute";
+import {
+  streamLocation,
+  streamSettingsLocation,
+  subTabFor,
+  type StreamSubTab,
+} from "./advisorRoute";
 import { dropTargetOf, openDrop } from "./advisorRule";
 import {
   evidenceOf,
@@ -388,15 +393,12 @@ const dropsOf = (row: StreamRow) =>
 // With a problem filter on, Open goes to that problem's tab, not the stream's first one.
 const openKind = (row: StreamRow) =>
   kind.value !== "all" && row.kinds.some((k) => k.kind === kind.value) ? kind.value : row.main.kind;
-const toStream = (row: StreamRow) =>
-  router.push(
-    streamLocation(
-      orgId.value,
-      row.stream_type,
-      row.stream_name,
-      subTabFor(openKind(row), row.stream_type),
-    ),
-  );
+const toTab = (row: StreamRow, tab: StreamSubTab) =>
+  router.push(streamLocation(orgId.value, row.stream_type, row.stream_name, tab));
+const openTabs = (row: StreamRow): StreamSubTab[] =>
+  kind.value !== "all" && row.kinds.some((k) => k.kind === kind.value)
+    ? [subTabFor(kind.value, row.stream_type)]
+    : [...new Set(row.kinds.map((k) => subTabFor(k.kind, row.stream_type)))];
 // Same colours as the advisorFindingKind tags in badgeGroups.ts.
 const KIND_DOT: Partial<Record<FindingKind, string>> = {
   sensitive_field: "bg-badge-error-soft-text",
@@ -476,7 +478,13 @@ const rowActions = computed<OTableRowAction<StreamRow>[]>(() => [
     label: t("telemetryAdvisor.actions.open"),
     icon: "arrow-forward",
     inline: true,
-    onSelect: (row) => toStream(row),
+    // One finding row used to open its own tab; a stream row offers each of those tabs.
+    items: (row) =>
+      openTabs(row).map((tab) => ({
+        id: tab,
+        label: t(`telemetryAdvisor.sub.${tab}`),
+        onSelect: () => toTab(row, tab),
+      })),
   },
   {
     id: "ignore",
