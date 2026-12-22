@@ -361,6 +361,63 @@ describe("SQL line: each style setting", () => {
   });
 });
 
+describe("soft y min and max with series on another axis", () => {
+  const values = { api: [5, 6, 7], web: [-40, 50, 600] };
+
+  it("SQL: the left axis widens only to its own series, the right one to its own", async () => {
+    const options = await runSQL(
+      sqlPanel("line", {
+        y_axis_min: 0,
+        y_axis_max: 10,
+        ...overrides(styled("web", { yAxis: "right" })),
+      }),
+      timeRows(values),
+    );
+    const [left, right] = options.yAxis;
+    expect(left).toMatchObject({ min: 0, max: 10 });
+    expect(right).toMatchObject({ min: -40, max: 600 });
+  });
+
+  it("PromQL: the left axis widens only to its own series, the right one to its own", async () => {
+    const options = await runPromQL(
+      promPanel("line", {
+        y_axis_min: 0,
+        y_axis_max: 10,
+        ...overrides(styled("web", { yAxis: "right" })),
+      }),
+      promData(values),
+    );
+    const [left, right] = options.yAxis;
+    expect(left).toMatchObject({ min: 0, max: 10 });
+    expect(right).toMatchObject({ min: -40, max: 600 });
+  });
+
+  it("a series on a hidden axis no longer widens the left axis", async () => {
+    const options = await runSQL(
+      sqlPanel("line", { y_axis_max: 10, ...overrides(styled("web", { yAxis: "hidden" })) }),
+      timeRows(values),
+    );
+    expect(options.yAxis[0].max).toBe(10);
+  });
+
+  it("the left axis still widens to its own data above the soft max", async () => {
+    const options = await runSQL(
+      sqlPanel("line", { y_axis_max: 4, ...overrides(styled("web", { yAxis: "right" })) }),
+      timeRows(values),
+    );
+    expect(options.yAxis[0].max).toBe(7);
+  });
+
+  it("without a soft min or max the left axis is left to ECharts", async () => {
+    const options = await runSQL(
+      sqlPanel("line", overrides(styled("web", { yAxis: "right" }))),
+      timeRows(values),
+    );
+    expect(options.yAxis[0].min).toBeUndefined();
+    expect(options.yAxis[0].max).toBeUndefined();
+  });
+});
+
 describe("matching and precedence", () => {
   it("a regex override styles every matching series", async () => {
     const options = await runSQL(
@@ -652,6 +709,69 @@ describe("with main's stacked-chart behaviour", () => {
     expect(right.min).toBeUndefined();
   });
 
+  it("a stacking group spread over both y-axes stacks and totals each axis apart", async () => {
+    const options = await runSQL(
+      stackedPanel(
+        overrides(
+          styled("api", { stackGroup: "g" }),
+          styled("web", { stackGroup: "g" }),
+          styled("db", { stackGroup: "g", yAxis: "right" }),
+        ),
+      ),
+      timeStackRows(),
+    );
+    expect(named(options, "api").stack).toBe("g");
+    expect(named(options, "web").stack).toBe("g");
+    expect(named(options, "db").stack).not.toBe("g");
+    const html = options.tooltip.formatter(params(options));
+    // api 8 + web 5 on the left; db 1 stacks alone on the right, so no total counts it.
+    expect(html).toContain(": 13ms");
+    expect(html).not.toContain(": 14ms");
+    expect(options.yAxis[0].max).toBeUndefined();
+  });
+
+  it("the default stack moved to the right axis does not stack on the left one", async () => {
+    const options = await runSQL(
+      stackedPanel(overrides(styled("db", { yAxis: "right" }))),
+      timeStackRows(),
+    );
+    const [api, web, db] = ["api", "web", "db"].map((name) => named(options, name));
+    expect(api.stack).toBe(web.stack);
+    expect(db.stack).not.toBe(api.stack);
+    const html = options.tooltip.formatter(params(options));
+    expect(html).toContain(": 13ms");
+    expect(html).not.toContain(": 14ms");
+  });
+
+  it("ECharts draws a right-axis series from its own zero, not on top of the left stack", async () => {
+    const options = await runSQL(
+      stackedPanel(
+        overrides(
+          styled("api", { stackGroup: "g" }),
+          styled("db", { stackGroup: "g", yAxis: "right" }),
+        ),
+      ),
+      timeStackRows(),
+    );
+    const chart = echarts.init(null as any, null, {
+      renderer: "svg",
+      ssr: true,
+      width: 800,
+      height: 400,
+    });
+    chart.setOption({ animation: false, ...options });
+    const model: any = chart.getModel();
+    const data = model
+      .getSeries()
+      .find((s: any) => s.name === "db")
+      .getData();
+    const top = data.getCalculationInfo("stackResultDimension");
+    const tops = [0, 1, 2].map((i) => data.get(top, i));
+    chart.dispose();
+    // Stacked on api's 12, 6, 8 these would be 16, 8, 9.
+    expect(tops).toEqual([4, 2, 1]);
+  });
+
   it("a series override's fill opacity wins over the panel fill opacity; others keep the panel's", async () => {
     const options = await runSQL(
       sqlPanel("area", { fill_opacity: 60, ...overrides(styled("api", { fillOpacity: 10 })) }),
@@ -803,5 +923,21 @@ describe("applySeriesStyleOverrides", () => {
       config: overrides(styled("api", { hideFrom: { chart: true } })),
     });
     expect(options.legend).toEqual({ show: false, selected: { api: false } });
+  });
+
+  it("soft bounds skip gaps and read object points when a series moves to another axis", () => {
+    const options = {
+      yAxis: { type: "value" },
+      series: [
+        { name: "api", type: "line", data: [[1, null], [2, "-"], { value: [3, 15] }] },
+        { name: "web", type: "line", data: [[1, 700]] },
+      ],
+    } as any;
+    applySeriesStyleOverrides(options, {
+      type: "line",
+      config: { y_axis_min: 10, y_axis_max: 5, ...overrides(styled("web", { yAxis: "right" })) },
+    });
+    expect(options.yAxis[0]).toMatchObject({ min: 10, max: 15 });
+    expect(options.yAxis[1]).toMatchObject({ min: 10, max: 700 });
   });
 });
