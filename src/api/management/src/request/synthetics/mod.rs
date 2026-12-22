@@ -2571,7 +2571,7 @@ async fn require_org_admin(org_id: &str, user_id: &str) -> Result<(), Response> 
     context_path = "/api",
     tag = "Synthetics",
     operation_id = "ListSyntheticsAgentTokens",
-    summary = "List the org's private-agent (o2syn_) tokens (values masked)",
+    summary = "List the org's private-agent (o2syn_) tokens with their raw values",
     security(("Authorization" = [])),
     params(("org_id" = String, Path, description = "Organization name")),
     responses(
@@ -2869,6 +2869,55 @@ mod tests {
             for (i, resp) in responses.iter().enumerate() {
                 assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{email} handler {i}");
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn admin_and_root_can_use_every_agent_token_handler() {
+        use axum::{Json, extract::Path, http::StatusCode};
+        use config::meta::user::UserRole;
+        use openobserve_api_common::extractors::Headers;
+
+        std::fs::create_dir_all(&config::get_config().common.data_db_dir).unwrap();
+        infra::db_init().await.unwrap();
+        infra::table::migrate().await.unwrap();
+        let root = "root@agent-token.test";
+        seed_token_caller(config::DEFAULT_ORG, root, UserRole::Root);
+        let admin = "admin@agent-token.test";
+        let now = config::utils::time::now_micros();
+        for (email, org) in [
+            (admin, format!("agent-token-admin-{now}")),
+            (root, format!("agent-token-root-{now}")),
+        ] {
+            if email == admin {
+                seed_token_caller(&org, email, UserRole::Admin);
+            }
+            let path = || Path(org.clone());
+            let caller = || {
+                Headers(crate::service::auth::UserEmail {
+                    user_id: email.to_string(),
+                })
+            };
+            let create = super::CreateAgentTokenRequest {
+                name: "eu".to_string(),
+                location_id: None,
+            };
+            let named = Path((org.clone(), "eu".to_string()));
+            let disable = super::SetAgentTokenEnabledRequest { enabled: false };
+            let responses = [
+                super::create_agent_token(path(), caller(), Json(create)).await,
+                super::rotate_agent_token(path(), caller(), Json(Default::default())).await,
+                super::set_agent_token_enabled(named, caller(), Json(disable)).await,
+                super::list_agent_tokens(path(), caller()).await,
+            ];
+            for (i, resp) in responses.iter().enumerate() {
+                assert_eq!(resp.status(), StatusCode::OK, "{email} handler {i}");
+            }
+            let tokens = openobserve_synthetics::service::list_agent_tokens(&org)
+                .await
+                .unwrap();
+            assert_eq!(tokens.len(), 2, "{email}");
+            assert!(tokens.iter().any(|t| t.name == "eu" && !t.enabled));
         }
     }
 
