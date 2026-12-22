@@ -35,6 +35,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       {{ t("telemetryAdvisor.effect.drops.cutShort") }}
     </OBanner>
     <OBanner
+      v-else-if="drops.state === 'no_points'"
+      variant="info"
+      dense
+      data-test="telemetry-advisor-merge-drops-no-points"
+    >
+      {{ t("telemetryAdvisor.effect.drops.noPoints") }}
+    </OBanner>
+    <OBanner
       v-else-if="drops.state === 'not_readable'"
       variant="info"
       dense
@@ -77,6 +85,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <li v-for="reason in drops.count.reasons" :key="reason.error">{{ reasonLine(reason) }}</li>
       </ul>
+      <OBanner
+        v-if="drops.count.collectors > 1"
+        variant="warning"
+        dense
+        data-test="telemetry-advisor-merge-drops-collectors"
+      >
+        {{
+          t("telemetryAdvisor.effect.drops.collectors", {
+            count: raw(formatCount(drops.count.collectors)),
+          })
+        }}
+      </OBanner>
       <OText
         v-if="drops.count.restarts"
         variant="body"

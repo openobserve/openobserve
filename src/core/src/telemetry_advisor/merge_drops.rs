@@ -86,26 +86,19 @@ fn drop_queries(
     changed_at: i64,
     now: i64,
 ) -> DropsView {
-    let has = |schema: &Schema, column: &str| schema.field_with_name(column).is_ok();
+    let has = |schema: &Schema, columns: &[&str]| {
+        columns
+            .iter()
+            .all(|column| schema.field_with_name(column).is_ok())
+    };
     let processor = branch_components(rule_id)
         .into_iter()
         .find(|component| component.starts_with("transform/"));
-    let (Some(processor), true) = (
-        processor,
-        [INSTANCE, START, PROCESSOR]
-            .iter()
-            .all(|column| has(processors, column))
-            && [INSTANCE, START].iter().all(|column| has(points, column)),
-    ) else {
+    let (Some(processor), true) = (processor, has(processors, &[INSTANCE, START, PROCESSOR]))
+    else {
         return DropsView::NotSent;
     };
     let any_merge = processor.strip_suffix(rule_id).unwrap_or(&processor);
-    // The Collector sends `error` only once a point was dropped.
-    let error = if has(points, ERROR) {
-        format!("COALESCE({ERROR}, '')")
-    } else {
-        "''".to_string()
-    };
     let query = |sql: String| CountQuery {
         sql,
         start_time: changed_at.max(now - day_micros(DROPS_DAYS)),
@@ -114,16 +107,27 @@ fn drop_queries(
     };
     DropsView::Query {
         processors: query(format!(
-            "SELECT {INSTANCE} AS instance, {START} AS started, {PROCESSOR} AS processor FROM {} WHERE {PROCESSOR} LIKE '{any_merge}%' GROUP BY {INSTANCE}, {START}, {PROCESSOR}",
+            "SELECT {INSTANCE} AS instance, {START} AS started, {PROCESSOR} AS processor, MAX(_timestamp) AS seen FROM {} WHERE {PROCESSOR} LIKE '{any_merge}%' GROUP BY {INSTANCE}, {START}, {PROCESSOR}",
             quote_identifier(PROCESSOR_STREAM)
         )),
-        // The highest value, not an increase: the first drop creates its series at 1.
-        points: query(format!(
-            "SELECT {INSTANCE} AS instance, {START} AS started, {error} AS error, MAX(value) AS points, MAX(_timestamp) AS seen FROM {} GROUP BY instance, started, error",
-            quote_identifier(POINTS_STREAM)
-        )),
+        points: has(points, &[INSTANCE, START]).then(|| query(points_sql(has(points, &[ERROR])))),
         processor,
     }
+}
+
+/// Groups by the columns: a stream with a column named as an alias would group by that column.
+fn points_sql(has_error: bool) -> String {
+    // The Collector sends `error` only once a point was dropped.
+    let (error, group) = if has_error {
+        (format!("COALESCE({ERROR}, '')"), format!(", {ERROR}"))
+    } else {
+        ("''".to_string(), String::new())
+    };
+    // The highest value, not an increase: the first drop creates its series at 1.
+    format!(
+        "SELECT {INSTANCE} AS instance, {START} AS started, {error} AS error, MAX(value) AS points, MAX(_timestamp) AS seen FROM {} GROUP BY {INSTANCE}, {START}{group}",
+        quote_identifier(POINTS_STREAM)
+    )
 }
 
 #[cfg(test)]
@@ -142,7 +146,7 @@ mod tests {
         Schema::new(fields)
     }
 
-    fn queries(points: &[&str], changed_at: i64) -> (CountQuery, CountQuery, String) {
+    fn queries(points: &[&str], changed_at: i64) -> (CountQuery, Option<CountQuery>, String) {
         let processors = schema(&[INSTANCE, START, PROCESSOR]);
         match drop_queries("r1", &processors, &schema(points), changed_at, NOW) {
             DropsView::Query {
@@ -170,24 +174,25 @@ mod tests {
     #[test]
     fn a_stream_without_an_error_yet_is_still_counted() {
         let (_, points, _) = queries(&[INSTANCE, START], NOW - 1);
-        assert!(points.sql.contains("'' AS error"), "{}", points.sql);
-        let (_, points, _) = queries(&[INSTANCE, START, ERROR], NOW - 1);
+        let sql = points.unwrap().sql;
+        assert!(sql.contains("'' AS error"), "{sql}");
         assert!(
-            points.sql.contains("COALESCE(error, '') AS error"),
-            "{}",
-            points.sql
+            sql.ends_with("GROUP BY service_instance_id, start_time"),
+            "{sql}"
+        );
+        let (_, points, _) = queries(&[INSTANCE, START, ERROR], NOW - 1);
+        let sql = points.unwrap().sql;
+        assert!(sql.contains("COALESCE(error, '') AS error"), "{sql}");
+        assert!(
+            sql.ends_with("GROUP BY service_instance_id, start_time, error"),
+            "{sql}"
         );
     }
 
     #[test]
     fn missing_telemetry_is_not_sent_rather_than_a_count() {
-        let all = schema(&[INSTANCE, START, PROCESSOR]);
-        for (processors, points) in [
-            (Schema::empty(), Schema::empty()),
-            (all.clone(), Schema::empty()),
-            (Schema::empty(), schema(&[INSTANCE, START])),
-            (all, schema(&[INSTANCE])),
-        ] {
+        for processors in [Schema::empty(), schema(&[INSTANCE, PROCESSOR])] {
+            let points = schema(&[INSTANCE, START]);
             assert_eq!(
                 drop_queries("r1", &processors, &points, 0, NOW),
                 DropsView::NotSent
@@ -196,11 +201,18 @@ mod tests {
     }
 
     #[test]
+    fn a_collector_that_reports_but_counted_no_point_yet_is_still_looked_for() {
+        assert_eq!(queries(&[], NOW - 1).1, None);
+    }
+
+    #[test]
     fn the_searches_start_at_the_change_and_read_at_most_seven_days() {
         let (processors, points, _) = queries(&[INSTANCE, START], NOW - day_micros(1));
+        let points = points.unwrap();
         assert_eq!(points.start_time, NOW - day_micros(1));
         assert_eq!(processors.start_time, points.start_time);
         let (_, points, _) = queries(&[INSTANCE, START], NOW - day_micros(60));
+        let points = points.unwrap();
         assert_eq!(
             (points.start_time, points.end_time),
             (NOW - day_micros(7), NOW)

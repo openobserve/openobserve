@@ -370,8 +370,8 @@ pub enum DropsView {
     Query {
         /// The merge processors each Collector runs, per start of the Collector.
         processors: CountQuery,
-        /// The points it counted, per start and error.
-        points: CountQuery,
+        /// The points it counted, per start and error; absent until some Collector counted one.
+        points: Option<CountQuery>,
         /// The rule's own processor in the first search.
         processor: String,
     },

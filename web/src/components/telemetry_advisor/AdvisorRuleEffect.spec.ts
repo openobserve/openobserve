@@ -146,6 +146,13 @@ describe("AdvisorRuleEffect of a label merge", () => {
     }
   });
 
+  it("asks for no telemetry block when the Collector already reports", async () => {
+    answers.processors = [{ instance: "a", started: STARTED, processor: PROCESSOR }];
+    const wrapper = await mountEffect({ ...counted, points: null });
+    expect(wrapper.find(at("merge-drops-no-points")).exists()).toBe(true);
+    expect(wrapper.find(at("merge-drops-yaml")).exists()).toBe(false);
+  });
+
   it("offers a Fleet rule no telemetry block, because Fleet sets it", async () => {
     const wrapper = await mountEffect({ state: "not_sent" }, "fleet");
     expect(wrapper.find(at("merge-drops-not-sent")).exists()).toBe(true);

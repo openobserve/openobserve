@@ -579,7 +579,7 @@ export interface EffectMeasure {
 export type DropsView =
   | { state: "not_sent" }
   | { state: "not_readable"; streams: string[] }
-  | { state: "query"; processors: CountQuery; points: CountQuery; processor: string };
+  | { state: "query"; processors: CountQuery; points: CountQuery | null; processor: string };
 
 export interface PreviewBody {
   target: RuleTarget;

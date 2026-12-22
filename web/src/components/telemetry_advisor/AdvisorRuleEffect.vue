@@ -264,7 +264,8 @@ watch(
     if (measures.value) {
       searches.push([before, next.before], [after, next.after]);
       if (next.drops?.state === "query") {
-        searches.push([processors, next.drops.processors], [points, next.drops.points]);
+        searches.push([processors, next.drops.processors]);
+        if (next.drops.points) searches.push([points, next.drops.points]);
       }
     }
     for (const [search, query] of searches) {
@@ -302,13 +303,12 @@ const mergeDrops = computed<MergeDrops | null>(() => {
   const drops = measure.value?.drops;
   if (!drops) return null;
   if (drops.state !== "query") return drops;
-  const searches = [processors, points];
+  const searches = drops.points ? [processors, points] : [processors];
   const failure = searches.find((search) => search.state.value === "error");
   if (failure) return { state: "failed", error: failure.error.value };
   if (searches.some((search) => search.state.value !== "done")) return { state: "loading" };
   if (searches.some((search) => search.partial.value)) return { state: "cut_short" };
-  const count = dropCount(processors.hits.value, points.hits.value, drops.processor);
-  return count ? { state: "counted", count } : { state: "not_sent" };
+  return dropCount(processors.hits.value, drops.points ? points.hits.value : [], drops.processor);
 });
 
 const explainLine = computed(() => {
