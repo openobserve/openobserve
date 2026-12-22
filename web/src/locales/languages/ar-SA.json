@@ -14852,6 +14852,8 @@
       "alertUpdatedNoDestination": "تم تحديث التنبيه بدون وجهة.",
       "editConflict": "تم تغيير هذا التنبيه منذ أن فتحته. أعد التحميل لعرض أحدث إصدار؛ ستفقد تعديلاتك غير المحفوظة هنا.",
       "reloadAlert": "إعادة التحميل",
+      "saveFailedNoResponse": "تعذر حفظ التنبيه. تحقق من اتصالك وحاول مرة أخرى.",
+      "saveFailedWithStatus": "تعذر حفظ التنبيه (HTTP {status}). حاول مرة أخرى.",
       "alertSaved": "تم حفظ التنبيه بنجاح.",
       "alertSavedNoDestination": "تم حفظ التنبيه بدون وجهة.",
       "cloneAnomalyFailed": "فشل استنساخ كشف الشذوذ.",

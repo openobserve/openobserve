@@ -14850,6 +14850,8 @@
       "alertUpdatedNoDestination": "Alert updated without a destination.",
       "editConflict": "This alert was changed since you opened it. Reload to see the latest version; your unsaved edits here will be lost.",
       "reloadAlert": "Reload",
+      "saveFailedNoResponse": "Couldn't save the alert. Check your connection and try again.",
+      "saveFailedWithStatus": "Couldn't save the alert (HTTP {status}). Try again.",
       "alertSaved": "Alert saved successfully.",
       "alertSavedNoDestination": "Alert saved without a destination.",
       "cloneAnomalyFailed": "Failed to clone anomaly detection",

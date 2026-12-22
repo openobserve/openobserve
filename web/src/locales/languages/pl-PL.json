@@ -14852,6 +14852,8 @@
       "alertUpdatedNoDestination": "Alert zaktualizowany bez miejsca docelowego.",
       "editConflict": "Ten alert został zmieniony od chwili jego otwarcia. Przeładuj, aby zobaczyć najnowszą wersję; Twoje niezapisane zmiany zostaną utracone.",
       "reloadAlert": "Przeładuj",
+      "saveFailedNoResponse": "Nie udało się zapisać alertu. Sprawdź połączenie i spróbuj ponownie.",
+      "saveFailedWithStatus": "Nie udało się zapisać alertu (HTTP {status}). Spróbuj ponownie.",
       "alertSaved": "Alert zapisany pomyślnie.",
       "alertSavedNoDestination": "Alert zapisany bez miejsca docelowego.",
       "cloneAnomalyFailed": "Nie udało się sklonować wykrywania anomalii",

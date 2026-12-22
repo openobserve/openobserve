@@ -14852,6 +14852,8 @@
       "alertUpdatedNoDestination": "Avviso aggiornato senza una destinazione.",
       "editConflict": "Questo avviso è stato modificato dopo la sua apertura. Ricarica per vedere la versione più recente; le modifiche non salvate andranno perse.",
       "reloadAlert": "Ricarica",
+      "saveFailedNoResponse": "Impossibile salvare l'avviso. Controlla la connessione e riprova.",
+      "saveFailedWithStatus": "Impossibile salvare l'avviso (HTTP {status}). Riprova.",
       "alertSaved": "Avviso salvato con successo.",
       "alertSavedNoDestination": "Avviso salvato senza una destinazione.",
       "cloneAnomalyFailed": "Impossibile clonare il rilevamento anomalie",

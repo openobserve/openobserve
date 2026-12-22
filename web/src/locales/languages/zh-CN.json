@@ -14852,6 +14852,8 @@
       "alertUpdatedNoDestination": "告警已更新，但未设置目标。",
       "editConflict": "此告警在您打开后已被修改。请重新加载以查看最新版本；您在此处未保存的编辑将丢失。",
       "reloadAlert": "重新加载",
+      "saveFailedNoResponse": "无法保存告警。请检查您的连接并重试。",
+      "saveFailedWithStatus": "无法保存告警（HTTP {status}）。请重试。",
       "alertSaved": "告警保存成功。",
       "alertSavedNoDestination": "告警已保存，但未设置目标。",
       "cloneAnomalyFailed": "克隆异常检测失败",

@@ -7653,6 +7653,8 @@
       "invalidSqlQueryLower": "62d63a6d143ea9bc",
       "promqlQueryEmpty": "a89ee8df0165399c",
       "reloadAlert": "bdc090ec61e3fcfc",
+      "saveFailedNoResponse": "8e12edf0cdfaf1c0",
+      "saveFailedWithStatus": "e59b268a2344c479",
       "selectAllColumnsNotAllowed": "8c3d031e5165211d",
       "sqlPreviewPlaceholder": "ae26af5bc45445dd",
       "sqlQueryEmpty": "6204fa47f37e297f",

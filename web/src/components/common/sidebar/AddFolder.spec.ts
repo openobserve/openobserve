@@ -343,6 +343,34 @@ describe("AddFolder.vue", () => {
     });
   });
 
+  describe("rename with the real form", () => {
+    it("keeps a folder without an icon iconless when it is renamed", async () => {
+      const { updateFolderByType } = await import("@/utils/commons");
+      wrapper = mount(AddFolder, {
+        props: { open: true, folderId: "folder-1", editMode: true, type: "alerts" },
+        attachTo: document.body,
+        global: {
+          plugins: [i18n],
+          mocks: { $store: store },
+          provide: { store: store },
+          stubs: { ODialog: ODialogStub },
+        },
+      });
+      await flushPromises();
+
+      // "production" maps to a suggested icon when creating a folder.
+      await wrapper.find('[data-test="dashboard-folder-add-name"] input').setValue("production");
+      await flushPromises();
+      await wrapper.find("form").trigger("submit");
+
+      await vi.waitFor(() => expect(updateFolderByType).toHaveBeenCalled());
+      expect((updateFolderByType as any).mock.calls[0][2]).toMatchObject({
+        name: "production",
+        icon: null,
+      });
+    });
+  });
+
   describe("onSubmit — error handling", () => {
     it("does not emit update:open on create failure", async () => {
       const { createFolderByType } = await import("@/utils/commons");
