@@ -2470,6 +2470,13 @@ pub struct SetAgentTokenEnabledRequest {
 
 // Token handlers require an org admin on top of the folder route check: `?folder=` can satisfy
 // that check, yet every token authorizes runners across the whole org.
+async fn require_org_admin(org_id: &str, user_id: &str) -> Result<(), Response> {
+    if openobserve_core::users::is_org_admin(org_id, user_id).await {
+        Ok(())
+    } else {
+        Err(MetaHttpResponse::forbidden("Admin or Root role required"))
+    }
+}
 
 #[utoipa::path(
     get,
@@ -2489,7 +2496,13 @@ pub struct SetAgentTokenEnabledRequest {
         ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
-pub async fn list_agent_tokens(Path(org_id): Path<String>) -> Response {
+pub async fn list_agent_tokens(
+    Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if let Err(resp) = require_org_admin(&org_id, &user_email.user_id).await {
+        return resp;
+    }
     match openobserve_synthetics::service::list_agent_tokens(&org_id).await {
         Ok(tokens) => MetaHttpResponse::json(serde_json::json!({ "tokens": tokens })),
         Err(e) => {
@@ -2525,6 +2538,9 @@ pub async fn create_agent_token(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<CreateAgentTokenRequest>,
 ) -> Response {
+    if let Err(resp) = require_org_admin(&org_id, &user_email.user_id).await {
+        return resp;
+    }
     match openobserve_synthetics::service::create_agent_token(
         &org_id,
         &body.name,
@@ -2572,6 +2588,9 @@ pub async fn rotate_agent_token(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<RotateAgentTokenRequest>,
 ) -> Response {
+    if let Err(resp) = require_org_admin(&org_id, &user_email.user_id).await {
+        return resp;
+    }
     match openobserve_synthetics::service::rotate_agent_token(
         &org_id,
         body.name,
@@ -2617,8 +2636,12 @@ pub async fn rotate_agent_token(
 )]
 pub async fn set_agent_token_enabled(
     Path((org_id, name)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
     Json(body): Json<SetAgentTokenEnabledRequest>,
 ) -> Response {
+    if let Err(resp) = require_org_admin(&org_id, &user_email.user_id).await {
+        return resp;
+    }
     match openobserve_synthetics::service::set_agent_token_enabled(&org_id, &name, body.enabled)
         .await
     {
@@ -2801,6 +2824,95 @@ pub async fn list_locations(
 
 #[cfg(test)]
 mod tests {
+    fn seed_token_caller(org_id: &str, email: &str, role: config::meta::user::UserRole) {
+        use common::infra::config::{ORG_USERS, USERS};
+        USERS.insert(
+            email.to_string(),
+            infra::table::users::UserRecord {
+                email: email.to_string(),
+                first_name: String::new(),
+                last_name: String::new(),
+                password: String::new(),
+                salt: String::new(),
+                is_root: false,
+                password_ext: None,
+                user_type: config::meta::user::UserType::Internal,
+                created_at: 0,
+                updated_at: 0,
+                must_reset_password: false,
+                password_reset_reason: None,
+                flagged_at: None,
+                password_updated_at: None,
+            },
+        );
+        ORG_USERS.insert(
+            format!("{org_id}/{email}"),
+            infra::table::org_users::OrgUserRecord {
+                email: email.to_string(),
+                org_id: org_id.to_string(),
+                role,
+                token: String::new(),
+                rum_token: None,
+                created_at: 0,
+                allow_static_token: false,
+            },
+        );
+    }
+
+    #[tokio::test]
+    async fn only_an_admin_of_the_path_org_passes_the_agent_token_gate() {
+        use config::meta::user::UserRole;
+        let email = "gate-admin@agent-token.test";
+        seed_token_caller("agent-token-own", email, UserRole::Admin);
+        seed_token_caller("agent-token-other", email, UserRole::Editor);
+        assert!(
+            super::require_org_admin("agent-token-own", email)
+                .await
+                .is_ok()
+        );
+        let denied = super::require_org_admin("agent-token-other", email)
+            .await
+            .unwrap_err();
+        assert_eq!(denied.status(), axum::http::StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn every_agent_token_handler_refuses_a_non_admin() {
+        use axum::{Json, extract::Path, http::StatusCode};
+        use config::meta::user::UserRole;
+        use openobserve_api_common::extractors::Headers;
+
+        let org = "agent-token-refuse";
+        for (email, role) in [
+            ("sa@agent-token.test", UserRole::ServiceAccount),
+            ("viewer@agent-token.test", UserRole::Viewer),
+            ("editor@agent-token.test", UserRole::Editor),
+        ] {
+            seed_token_caller(org, email, role);
+            let path = || Path(org.to_string());
+            let caller = || {
+                Headers(crate::service::auth::UserEmail {
+                    user_id: email.to_string(),
+                })
+            };
+            let create = super::CreateAgentTokenRequest {
+                name: "eu".to_string(),
+                location_id: None,
+            };
+            let named = Path((org.to_string(), "eu".to_string()));
+            let disable = super::SetAgentTokenEnabledRequest { enabled: false };
+            let responses = [
+                super::list_agent_tokens(path(), caller()).await,
+                super::create_agent_token(path(), caller(), Json(create)).await,
+                super::rotate_agent_token(path(), caller(), Json(Default::default())).await,
+                super::set_agent_token_enabled(named, caller(), Json(disable)).await,
+            ];
+            for (i, resp) in responses.iter().enumerate() {
+                assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{email} handler {i}");
+            }
+        }
+    }
+
     use config::meta::self_reporting::usage::{UsageData, UsageEvent};
     use openobserve_synthetics::{
         job_api::{AckResponse, AlertDecision},
