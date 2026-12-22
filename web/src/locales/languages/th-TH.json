@@ -21082,6 +21082,7 @@
         "submit": "เสร็จสิ้นและถัดไป",
         "submitted": "Review submitted",
         "submitting": "กำลังบันทึกรีวิว…",
+        "rescore": "ยังไม่ได้บันทึกรีวิว การตั้งค่าคะแนนของคิวเปลี่ยนไป คะแนนบางส่วนจึงถูกล้าง โปรดให้คะแนนอีกครั้ง",
         "submitError": "Failed to submit review",
         "distill": {
           "title": "สกัดเป็นชุดข้อมูล",

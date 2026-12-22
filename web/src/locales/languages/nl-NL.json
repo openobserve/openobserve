@@ -21084,6 +21084,7 @@
         "submit": "Voltooien en volgende",
         "submitted": "Beoordeling verzonden",
         "submitting": "Beoordeling opslaan…",
+        "rescore": "Beoordeling niet opgeslagen. De score-instellingen van de wachtrij zijn gewijzigd, dus sommige scores zijn gewist. Geef ze opnieuw.",
         "submitError": "Beoordeling verzenden mislukt",
         "distill": {
           "title": "Destilleren naar dataset",

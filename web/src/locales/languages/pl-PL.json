@@ -21084,6 +21084,7 @@
         "submit": "Zakończ i przejdź dalej",
         "submitted": "Recenzja wysłana",
         "submitting": "Zapisywanie recenzji…",
+        "rescore": "Recenzja nie została zapisana. Ustawienia ocen w kolejce uległy zmianie, więc niektóre oceny wyczyszczono. Wystaw je ponownie.",
         "submitError": "Nie udało się wysłać recenzji",
         "distill": {
           "title": "Wyodrębnij do zbioru danych",

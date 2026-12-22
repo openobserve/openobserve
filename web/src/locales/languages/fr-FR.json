@@ -21084,6 +21084,7 @@
         "submit": "Terminer et suivant",
         "submitted": "Évaluation soumise",
         "submitting": "Enregistrement de l'évaluation…",
+        "rescore": "Évaluation non enregistrée. Les paramètres de notation de la file ont changé et certaines notes ont été effacées. Attribuez-les à nouveau.",
         "submitError": "Échec de l'envoi de l'examen",
         "distill": {
           "title": "Distiller vers un jeu de données",

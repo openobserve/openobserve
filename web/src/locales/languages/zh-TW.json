@@ -21079,6 +21079,7 @@
         "submit": "完成並前往下一筆",
         "submitted": "審核已提交",
         "submitting": "正在儲存審核…",
+        "rescore": "審核未儲存。佇列的評分設定已變更，部分評分已清除。請重新評分。",
         "submitError": "提交審核失敗",
         "distill": {
           "title": "精煉至資料集",

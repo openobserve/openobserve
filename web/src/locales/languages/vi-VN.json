@@ -21084,6 +21084,7 @@
         "submit": "Hoàn tất & tiếp theo",
         "submitted": "Đã gửi đánh giá",
         "submitting": "Đang lưu đánh giá…",
+        "rescore": "Chưa lưu đánh giá. Cài đặt điểm của hàng đợi đã thay đổi nên một số điểm đã bị xóa. Hãy chấm lại.",
         "submitError": "Không thể gửi đánh giá",
         "distill": {
           "title": "Chưng cất vào bộ dữ liệu",

@@ -627,7 +627,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   {{
                     submitting
                       ? t("aiObservability.queues.workbench.submitting")
-                      : t("aiObservability.queues.workbench.submitError")
+                      : scoresCleared && scoredCount < boundConfigs.length
+                        ? t("aiObservability.queues.workbench.rescore")
+                        : t("aiObservability.queues.workbench.submitError")
                   }}
                 </span>
                 <div class="flex items-center gap-2">
@@ -787,6 +789,7 @@ import {
   submitQueueReviewMutation,
 } from "@/services/llm-queues.service.queries";
 import { useMutation, useQuery } from "@tanstack/vue-query";
+import { isEqual } from "lodash-es";
 import { toggleFullscreen as domToggleFullscreen } from "@/utils/dom";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import {
@@ -883,6 +886,8 @@ function syncFullscreen() {
 type ScoreValue = number | string;
 const draft = reactive<Record<string, ScoreValue | undefined>>({});
 const comment = ref("");
+// Restoring a draft dropped scores that no longer match the queue's score configs.
+const scoresCleared = ref(false);
 
 const currentItem = computed<LlmQueueItem | null>(() => items.value[currentIndex.value] ?? null);
 const keyOf = (item: LlmQueueItem) => reviewKey(orgId.value, queueId.value, item.id);
@@ -1078,12 +1083,16 @@ const itemTitle = computed(() => {
 
 // The item the live draft belongs to; the org and queue can change before the draft is swapped.
 let draftKey: string | null = null;
+// The score config version each live score was given for, by config id.
+let draftRowIds: Record<string, string> = {};
 
 function liveDraft(): ReviewDraft {
   return {
     scores: { ...draft },
     comment: comment.value,
     submissionId: currentSubmissionId.value,
+    rowIds: draftRowIds,
+    scoresCleared: scoresCleared.value,
   };
 }
 
@@ -1098,13 +1107,24 @@ function openDraft() {
   stashDraft();
   draftKey = currentItem.value ? keyOf(currentItem.value) : null;
   const kept = draftKey === null ? null : reviewWrites.get(draftKey)?.draft;
+  draftRowIds = Object.fromEntries(
+    (queue.value?.scoreConfigs ?? []).map((binding) => [binding.scoreConfigId, binding.rowId]),
+  );
   for (const key of Object.keys(draft)) delete draft[key];
-  Object.assign(draft, kept?.scores);
   comment.value = kept?.comment ?? "";
-  currentSubmissionId.value = kept?.submissionId ?? null;
+  scoresCleared.value = kept?.scoresCleared ?? false;
+  // A score belongs to one config version, so a changed queue makes this a different submission.
+  currentSubmissionId.value = kept && isEqual(kept.rowIds, draftRowIds) ? kept.submissionId : null;
+  for (const [id, value] of Object.entries(kept?.scores ?? {})) {
+    if (kept?.rowIds[id] === draftRowIds[id]) draft[id] = value;
+    else if (id in draftRowIds && value !== undefined) scoresCleared.value = true;
+  }
   priorExpanded.value = false;
   contextExpanded.value = false;
 }
+
+// A review saved after `currentReviews` was read; distilling must cite it, not an earlier one.
+const unlistedSubmissionId = ref("");
 
 let detailRequest = 0;
 async function loadCurrentItem() {
@@ -1112,6 +1132,7 @@ async function loadCurrentItem() {
   const request = ++detailRequest;
   currentDetail.value = null;
   currentReviews.value = [];
+  unlistedSubmissionId.value = "";
   if (!item) return;
 
   detailLoading.value = true;
@@ -1130,6 +1151,22 @@ async function loadCurrentItem() {
     toast({ variant: "error", message: t("aiObservability.queues.detail.loadError") });
   } finally {
     if (request === detailRequest) detailLoading.value = false;
+  }
+}
+
+/** Adds a review saved for the item on screen to its reviews, without reloading the item. */
+async function showSavedReview(itemId: string, submissionId: string) {
+  // An answer still on its way may have been read before the save.
+  const reload = detailLoading.value;
+  if (reload) void loadCurrentItem();
+  unlistedSubmissionId.value = submissionId;
+  if (reload) return;
+  const request = detailRequest;
+  try {
+    const reviews = await llmQueuesService.listReviews(orgId.value, queueId.value, itemId);
+    if (request === detailRequest) currentReviews.value = reviews;
+  } catch {
+    // Distilling already cites the saved review; only the list of earlier reviews is behind.
   }
 }
 
@@ -1187,6 +1224,7 @@ async function submit() {
   const key = keyOf(item);
   const submissionId = currentSubmissionId.value ?? generateSubmissionId();
   currentSubmissionId.value = submissionId;
+  scoresCleared.value = false;
   startReviewWrite(key, submissionId, liveDraft());
   try {
     await submitReview.mutateAsync({
@@ -1234,6 +1272,7 @@ watch(
       toast({ variant: "success", message: t("aiObservability.queues.workbench.submitted") });
       // Newer edits stay on screen; advancing would drop them.
       if (currentSubmissionId.value === write.submissionId) advance();
+      else void showSavedReview(item.id, write.submissionId);
     }
   },
   { flush: "sync" },
@@ -1278,9 +1317,11 @@ const datasetOptions = computed(() =>
 );
 
 /** The submission the golden is attributed to — the most recent one on this item. */
-const adjudicationSubmissionId = computed(
-  () => currentReviews.value[currentReviews.value.length - 1]?.submissionId ?? "",
-);
+const adjudicationSubmissionId = computed(() => {
+  const ids = currentReviews.value.map((review) => review.submissionId);
+  const saved = unlistedSubmissionId.value;
+  return saved && !ids.includes(saved) ? saved : (ids.at(-1) ?? "");
+});
 
 const distillBlockedReason = computed(() => {
   const item = currentItem.value;
@@ -1381,6 +1422,11 @@ watch(distillOpen, (open) => {
   if (!open && (distillTarget !== null || distilling.value)) closeDistill();
 });
 
+// A review saved while the drawer is open becomes the one the golden is attributed to.
+watch(adjudicationSubmissionId, (id) => {
+  if (distillTarget && id) distillTarget.reviewSubmissionId = id;
+});
+
 watch([orgId, queueId, () => currentItem.value?.id], () => {
   if (distillOpen.value) closeDistill();
 });
@@ -1470,13 +1516,23 @@ function openTrace() {
   if (traceId) router.push({ name: "traceDetails", query: { ...query, trace_id: traceId } });
 }
 
+// Controls that act on Enter themselves. A radio does not, so Enter there still submits.
+const ENTER_CONTROLS =
+  'button:not([role="radio"]), a[href], summary, [contenteditable="true"], ' +
+  '[role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="option"]';
+
 function onKeydown(event: KeyboardEvent) {
   if (distillOpen.value) return;
-  const element = event.target as HTMLElement | null;
+  const element = event.target instanceof Element ? event.target : null;
   if (element && /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName)) return;
+  if (event.key === "Enter") {
+    if (canSubmit.value && !element?.closest(ENTER_CONTROLS)) void submit();
+    return;
+  }
+  // A radio group moves its own selection with the arrows.
+  if (event.defaultPrevented) return;
   if (event.key === "ArrowLeft") selectItem(currentIndex.value - 1);
   else if (event.key === "ArrowRight") selectItem(currentIndex.value + 1);
-  else if (event.key === "Enter" && canSubmit.value) void submit();
 }
 
 onMounted(() => {

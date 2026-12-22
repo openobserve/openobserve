@@ -20,6 +20,10 @@ export interface ReviewDraft {
   scores: Record<string, number | string | undefined>;
   comment: string;
   submissionId: string | null;
+  /** The score config row each score was given for, by config id. */
+  rowIds: Record<string, string>;
+  /** Scores were dropped on an earlier restore and may still be missing. */
+  scoresCleared: boolean;
 }
 
 export interface ReviewWrite {
