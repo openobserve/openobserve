@@ -16,11 +16,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <h3 class="flex items-center gap-2">
-    <span class="bg-accent h-4 w-1 shrink-0 rounded-full" aria-hidden="true" />
-    <OText variant="card-title"><slot /></OText>
+    <OText variant="card-title" as="span"><slot /></OText>
+    <OTag
+      v-if="outdated"
+      variant="amber-soft"
+      size="sm"
+      data-test="telemetry-advisor-section-outdated"
+      >{{ t("telemetryAdvisor.rule.outdated") }}</OTag
+    >
+    <slot name="info" />
   </h3>
 </template>
 
 <script setup lang="ts">
 import OText from "@/lib/core/Typography/OText.vue";
+import OTag from "@/lib/core/Badge/OTag.vue";
+import { useI18nTyped } from "@/types/i18n";
+
+defineProps<{ outdated?: boolean }>();
+
+const { t } = useI18nTyped();
 </script>

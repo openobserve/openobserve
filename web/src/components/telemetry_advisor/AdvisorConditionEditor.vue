@@ -19,10 +19,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div
       v-for="(term, index) in terms"
       :key="index"
-      class="flex items-center gap-2 max-md:flex-wrap"
+      class="flex items-start gap-2 max-md:flex-wrap"
       :data-test="`telemetry-advisor-condition-term-${index}`"
     >
-      <OText variant="meta" class="w-10 shrink-0 text-right">{{
+      <OText variant="meta" class="h-8.5 w-10 shrink-0 content-center text-right">{{
         index === 0 ? t("telemetryAdvisor.rule.where") : t("telemetryAdvisor.rule.and")
       }}</OText>
       <div class="w-40 shrink-0 max-md:min-w-0 max-md:flex-1">
@@ -56,32 +56,37 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               ? t('telemetryAdvisor.rule.listValue')
               : t('telemetryAdvisor.rule.value')
           "
+          :error="!!errors?.[index]"
+          :error-message="errors?.[index]"
           :data-test="`telemetry-advisor-condition-value-${index}`"
-          @update:model-value="update(index, { value: String($event ?? '') })"
+          @update:model-value="update(index, { value: String($event ?? ''), visited: false })"
+          @blur="update(index, { visited: true })"
         />
       </div>
-      <OButton
-        variant="ghost"
-        size="icon-sm"
-        icon-left="close"
-        :disabled="terms.length === 1"
-        :aria-label="t('telemetryAdvisor.rule.removeTerm')"
-        :data-test="`telemetry-advisor-condition-remove-${index}`"
-        @click="remove(index)"
-      >
-        <OTooltip side="left" :content="t('telemetryAdvisor.rule.removeTerm')" />
-      </OButton>
+      <div class="flex h-8.5 items-center">
+        <OButton
+          variant="ghost"
+          size="icon-sm"
+          icon-left="close"
+          :disabled="terms.length === 1"
+          :aria-label="t('telemetryAdvisor.rule.removeCondition')"
+          :data-test="`telemetry-advisor-condition-remove-${index}`"
+          @click="remove(index)"
+        >
+          <OTooltip side="left" :content="t('telemetryAdvisor.rule.removeCondition')" />
+        </OButton>
+      </div>
     </div>
     <div class="flex items-center gap-2 ps-12">
       <OButton
-        variant="ghost-neutral"
+        variant="outline"
         size="sm"
         icon-left="add"
         :disabled="terms.length >= MAX_TERMS"
         data-test="telemetry-advisor-condition-add"
         @click="add"
       >
-        {{ t("telemetryAdvisor.rule.addTerm") }}
+        {{ t("telemetryAdvisor.rule.addCondition") }}
       </OButton>
       <div class="ms-auto flex items-center gap-2">
         <slot name="actions" />
@@ -97,7 +102,7 @@ import OInput from "@/lib/forms/Input/OInput.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import {
   RULE_OPERATORS,
   isWordOperator,
@@ -109,7 +114,11 @@ import {
 /** The server joins at most this many terms. */
 const MAX_TERMS = 10;
 
-const props = defineProps<{ fields: string[] }>();
+const props = defineProps<{
+  fields: string[];
+  /** The message under each term's value box, by term index. */
+  errors?: (I18nText | undefined)[];
+}>();
 const terms = defineModel<EditableTerm[]>({ required: true });
 
 const { t } = useI18nTyped();
