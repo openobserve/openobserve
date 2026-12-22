@@ -972,7 +972,9 @@ const canView = (name: string, feature?: string) =>
   !(feature && featureState(store.state.zoConfig?.features, feature) === "hidden") &&
   !hiddenMenus.value.has(name) &&
   !hiddenMenus.value.has(RAIL_NAME[name] ?? name);
-const showResources = computed(() => canView("functionList") || canView("dashboards", "dashboards"));
+const showResources = computed(
+  () => canView("functionList") || canView("dashboards", "dashboards"),
+);
 const showExplore = computed(() => exploreRows.value.length > 0);
 
 // Initial load
