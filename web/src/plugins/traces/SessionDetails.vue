@@ -116,7 +116,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- Scrollable body — owns its own scroll so the header above stays fixed.
          Pads itself horizontally (the card has no px) so focus rings on edge
          controls aren't clipped by the scroll container's overflow. -->
-        <div class="px-page-edge flex min-h-0 flex-1 flex-col overflow-y-auto pt-2.5">
+        <div
+          ref="pageScrollRef"
+          class="px-page-edge flex min-h-0 flex-1 flex-col overflow-y-auto pt-2.5"
+        >
           <!-- A phone's title row has no room for the ids, so they lead the body in full. -->
           <div v-if="detail && isMobile" class="flex min-w-0 flex-wrap gap-2 pb-2.5">
             <SessionIdentityChips
@@ -850,8 +853,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         </div>
                         <ThreadView
                           v-else
+                          v-model:find-opened="findOpened"
                           :spans="sessionSpans"
                           :show-summary="false"
+                          :scroller="pageScrollRef"
                           condense-turns
                           clamp-messages
                           @span-selected="onSpanSelected"
@@ -1217,6 +1222,7 @@ import {
   buildTurnDetail,
   classify,
   classifyCacheUse,
+  spanKey,
   spanToolCalls,
   type TurnCacheUse,
 } from "./threadView.utils";
@@ -1274,6 +1280,7 @@ const router = useRouter();
 const store = useStore();
 
 const { fetchSession, fetchSessionSpans, cancelAll } = useSessions();
+const pageScrollRef = ref<HTMLElement | null>(null);
 const detail = ref<SessionDetail | null>(null);
 const traces = shallowRef<SessionTraceRow[]>([]);
 const loading = ref(false);
@@ -1688,7 +1695,7 @@ const cacheCalls = computed(() => {
 const cacheByTrace = computed<Record<string, TurnCacheUse>>(() => {
   const out: Record<string, TurnCacheUse> = {};
   for (const s of sessionSpans.value) {
-    const use = cacheUses.value.get(String(s.span_id));
+    const use = cacheUses.value.get(spanKey(s));
     if (use) out[String(s.trace_id)] = addCacheUse(out[String(s.trace_id)], use);
   }
   return out;
@@ -1878,6 +1885,8 @@ function toggleTurn(traceId: string) {
 const viewMode = ref<"collapsed" | "pretty">("collapsed");
 const sessionSpans = shallowRef<Record<string, unknown>[]>([]);
 let unmounted = false;
+// Loading more turns replaces the Pretty thread, and the browser's find bar can be open all the time.
+const findOpened = ref(false);
 
 const harnessRules = ref<HarnessPatternRule[]>([]);
 const revealedHarness = ref<Set<string>>(new Set());
@@ -2052,6 +2061,7 @@ async function loadOlderTurns() {
 function setViewMode(mode: unknown) {
   if (mode !== "collapsed" && mode !== "pretty") return;
   viewMode.value = mode;
+  findOpened.value = false;
   if (mode === "pretty") loadSessionSpans();
 }
 

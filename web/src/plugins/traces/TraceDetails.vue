@@ -1369,7 +1369,13 @@ import { escapeSingleQuotes } from "@/utils/queryUtils";
 import useNotifications from "@/composables/useNotifications";
 import { parseUsageDetails, parseCostDetails, hasTracePreview, isLLMTrace } from "@/utils/llmUtils";
 import { formatTimestamp, useTraceProcessing } from "@/composables/traces/useTraceProcessing";
-import { classify, classifyCacheUse, hasLLMPayload, spanTimeBounds } from "./threadView.utils";
+import {
+  classify,
+  classifyCacheUse,
+  hasLLMPayload,
+  spanKey,
+  spanTimeBounds,
+} from "./threadView.utils";
 import { useWarmCacheModels } from "./composables/useWarmCacheModels";
 import {
   attributeSteps,
@@ -2060,14 +2066,17 @@ export default defineComponent({
     });
 
     const warmCacheModels = useWarmCacheModels(currentTraceStreamName, spanList);
-    const cacheUses = computed(() =>
-      Object.fromEntries(
-        classifyCacheUse(
-          (spanList.value || []).filter((s: any) => classify(s) === "llm_turn"),
-          warmCacheModels.value,
-        ),
-      ),
-    );
+    // The tree shows one trace, so a span id names its row.
+    const cacheUses = computed(() => {
+      const calls = (spanList.value || []).filter((s: any) => classify(s) === "llm_turn");
+      const uses = classifyCacheUse(calls, warmCacheModels.value);
+      return Object.fromEntries(
+        calls.flatMap((s: any) => {
+          const use = uses.get(spanKey(s));
+          return use ? [[String(s.span_id), use]] : [];
+        }),
+      );
+    });
 
     // Check if service streams feature is enabled
     const serviceStreamsEnabled = computed(() => {

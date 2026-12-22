@@ -84,8 +84,8 @@ vi.mock("./SessionRibbon.vue", () => ({
 vi.mock("./ThreadView.vue", () => ({
   default: {
     name: "ThreadView",
-    props: ["spans", "showSummary", "condenseTurns"],
-    emits: ["spanSelected"],
+    props: ["spans", "showSummary", "condenseTurns", "findOpened"],
+    emits: ["spanSelected", "update:findOpened"],
     template: `<div data-test="thread-view-stub"><slot v-if="!spans.length" name="empty" /></div>`,
   },
 }));
@@ -879,6 +879,31 @@ describe("SessionDetails — turn rows", () => {
     expect(wrapper.find("[data-test='session-detail-kpi-errors']").text()).not.toContain(
       "errorsNoneLoaded",
     );
+  });
+
+  it("tells the Pretty thread that older turns bring back that the find bar can be open", async () => {
+    const newer = makeTrace({ traceId: "t-new", startTimeMicros: 1700000002000000000 });
+    const older = makeTrace({ traceId: "t-old", startTimeMicros: 1700000001000000000 });
+    const detail = makeDetail({ turns: 2 });
+    mockFetchSession.mockResolvedValueOnce({ detail, traces: [newer], hasOlder: true });
+    mockFetchSession.mockResolvedValueOnce({ detail, traces: [older, newer], hasOlder: false });
+    const wrapper = await mountComponent();
+    const setViewMode = async (mode: string) => {
+      (wrapper.vm as unknown as { setViewMode: (m: string) => void }).setViewMode(mode);
+      await flushPromises();
+    };
+    const thread = () => wrapper.findComponent({ name: "ThreadView" });
+    await setViewMode("pretty");
+    const first = thread().vm;
+    first.$emit("update:findOpened", true);
+    await wrapper.find("[data-test='session-load-older-turns-btn']").trigger("click");
+    await flushPromises();
+    expect(thread().vm).not.toBe(first);
+    expect(thread().props("findOpened")).toBe(true);
+
+    await setViewMode("collapsed");
+    await setViewMode("pretty");
+    expect(thread().props("findOpened")).toBe(false);
   });
 
   it("drops an in-flight older page once a refresh starts", async () => {
