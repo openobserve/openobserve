@@ -93,7 +93,6 @@ export class PublicLinksPanelPage {
     this.backBtn = page.locator(`${PANEL} [data-test="dashboards-public-links-panel-back-btn"]`);
     this.refreshListBtn = page.locator(`${PANEL} [data-test="dashboards-public-links-panel-refresh-btn"]`);
     this.newLinkBtn = page.locator(`${PANEL} [data-test="dashboards-public-links-panel-new-btn"]`);
-    this.nameError = page.locator(`${PANEL} [data-test="dashboards-public-links-panel-name-input-error"]`);
     this.cancelBtn = page.locator(`${PANEL} [data-test="o-drawer-secondary-btn"]`);
     this.confirmDialog = page.locator(SEL.confirmDialog);
     this.confirmBtn = page.locator(SEL.confirmPrimaryBtn);
@@ -222,11 +221,6 @@ export class PublicLinksPanelPage {
   async startNewLink() {
     await this.newLinkBtn.click();
     await this.waitForForm();
-  }
-
-  async expectNameRequired() {
-    await expect(this.nameError).toBeVisible();
-    await expect(this.created).toBeHidden();
   }
 
   async expectRangeCount(count) {

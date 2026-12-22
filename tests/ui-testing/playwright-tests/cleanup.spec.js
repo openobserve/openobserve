@@ -136,8 +136,8 @@ test.describe("Pre-Test Cleanup", () => {
       ['test_folder_a_', 'test_folder_b_', 'test_special_chars_', 'test_folder_sched_', 'bulk_test_folder_', 'cancel_folder_']
     ).catch(e => testLogger.warn(`Report folder cleanup incomplete: ${e.message}`));
 
-    // Public links outlive a deleted dashboard and count toward the org's link limit, so they go first.
-    await pm.apiCleanup.cleanupPublicLinks([/^e2e_pl_/]); // dashboard-public-links.spec.js
+    // Leftover links count toward the org's link limit. The e2e_pl_ prefix is reserved for dashboard-public-links.spec.js.
+    await pm.apiCleanup.cleanupPublicLinks([/^e2e_pl_/]);
 
     // Default-folder dashboards owned by any test user; another owner's dashboard is never swept.
     await pm.apiCleanup.cleanupDashboards();

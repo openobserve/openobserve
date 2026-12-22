@@ -88,7 +88,7 @@ async function fillDashboardWithLinks(dashboardId, namePrefix) {
     try {
       await api.createPublicLink(dashboardId, `${namePrefix}_${made}`);
     } catch (error) {
-      if (/limit/i.test(error.message)) return made;
+      if (/This dashboard has reached its limit of \d+ public links/.test(error.message)) return made;
       throw error;
     }
   }

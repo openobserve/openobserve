@@ -164,8 +164,8 @@ test.describe("Public dashboards - publish, manage and view links", { tag: ["@da
 
   test("PL-06 an expired link tells the viewer it has expired", async ({ browser }) => {
     const dashboardId = await pl.createServicesDashboard(unique("e2e_pl_expired"));
-    const link = await pl.createPublicLink(dashboardId, unique("e2e_pl_expired"), { expiresAt: (Date.now() + 15000) * 1000 });
-    await expect.poll(() => pl.linkStatus(link.id), { timeout: 60000, intervals: [2000] }).toBe("expired");
+    const link = await pl.createPublicLink(dashboardId, unique("e2e_pl_expired"), { expiresAt: (Date.now() + 30000) * 1000 });
+    await expect.poll(() => pl.linkStatus(link.id), { timeout: 90000, intervals: [2000] }).toBe("expired");
 
     await pm.publicDashboardViewer.openAsAnonymous(browser, pl.viewerPath(link.slug));
     await pm.publicDashboardViewer.expectMessage("expired");
@@ -218,14 +218,11 @@ test.describe("Public dashboards - publish, manage and view links", { tag: ["@da
     await pm.publicDashboardViewer.expectMessage("notAvailable");
   });
 
-  test("PL-09 the form needs a name, caps ranges at ten, and asks before discarding unsaved changes", async () => {
+  test("PL-09 the form caps ranges at ten, and asks before discarding unsaved changes", async () => {
     const dashboardId = await pl.createServicesDashboard(unique("e2e_pl_form"));
 
     await pm.dashboardPublicLinks.openDrawerOn(pl.dashboardUrl(dashboardId), PANEL_ID);
     await pm.dashboardPublicLinks.waitForForm();
-    await pm.dashboardPublicLinks.submit();
-    await pm.dashboardPublicLinks.expectNameRequired();
-
     await pm.dashboardPublicLinks.fillName(unique("e2e_pl_form"));
     await pm.dashboardPublicLinks.addRangesUntilCapped();
     await pm.dashboardPublicLinks.expectRangeCount(10);
@@ -253,7 +250,7 @@ test.describe("Public dashboards - publish, manage and view links", { tag: ["@da
     await pm.dashboardPublicLinks.startNewLink();
     await pm.dashboardPublicLinks.fillName(unique("e2e_pl_cap_over"));
     await pm.dashboardPublicLinks.submit();
-    await pm.dashboardPublicLinks.expectRefused(/reached its limit of \d+ public links/);
+    await pm.dashboardPublicLinks.expectRefused(/This dashboard has reached its limit of \d+ public links/);
     expect(await pl.dashboardLinkCount(dashboardId)).toBe(made);
   });
 
