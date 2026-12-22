@@ -149,7 +149,17 @@ impl VisitorMut for ColumnVisitor<'_> {
         let is_outermost = !self.outer_query_visited;
         self.outer_query_visited = true;
         if is_outermost && let Some(clause) = &query.limit_clause {
-            self.limit = Some(literal_limit(clause).unwrap_or(0));
+            self.limit = Some(match clause {
+                LimitClause::LimitOffset {
+                    limit:
+                        Some(Expr::Value(ValueWithSpan {
+                            value: Value::Number(n, _),
+                            ..
+                        })),
+                    ..
+                } => n.to_string().parse().unwrap_or(0),
+                _ => 0,
+            });
         }
         ControlFlow::Continue(())
     }
@@ -190,20 +200,6 @@ fn select_item_at_ordinal<'a>(expr: &Expr, projection: &'a [SelectItem]) -> Opti
     };
     let ordinal = ordinal.to_string().parse::<usize>().ok()?;
     projection.get(ordinal.checked_sub(1)?)
-}
-
-fn literal_limit(clause: &LimitClause) -> Option<i64> {
-    let LimitClause::LimitOffset {
-        limit: Some(Expr::Value(limit)),
-        ..
-    } = clause
-    else {
-        return None;
-    };
-    let Value::Number(n, _) = &limit.value else {
-        return None;
-    };
-    n.to_string().parse().ok()
 }
 
 #[cfg(test)]
