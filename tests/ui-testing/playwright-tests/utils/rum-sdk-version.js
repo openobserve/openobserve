@@ -5,14 +5,14 @@
 // README, or CDN lookup failed — the committed pin is always a valid answer.
 //
 // CDN path (script tags served from browsersdk.openobserve.ai):
-//   1. Latest version published in the browser-sdk repo README — the source
-//      of truth for CDN releases (the CDN itself has no "latest" alias):
+//   1. RUM_SDK_VERSION env var — explicit override.
+//   2. RUM_SDK_TRACK_LATEST=true (nightly CI) — latest version in the
+//      browser-sdk repo README (the CDN itself has no "latest" alias):
 //      https://github.com/openobserve/browser-sdk/blob/openobserve/README.md
-//   2. RUM_SDK_VERSION env var — manual override / offline fallback.
-//   Every candidate is PROBED against the live CDN before being accepted; an
-//   unprovisioned/unreachable candidate falls back to the version pinned in
-//   the committed sample HTML (fixtures/rum/cdn-sample), and finally to null
-//   (= serve the sample as committed).
+//   3. Default: the version pinned in the committed sample HTML
+//      (fixtures/rum/cdn-sample), so a new SDK release cannot fail PRs.
+//   An override or latest version is PROBED against the live CDN first; if it
+//   is not served, the pin is used.
 //
 // NPM path (@openobserve/browser-rum + @openobserve/browser-logs):
 //   Hermetic by default — the fixture builds from the exact versions pinned in
@@ -97,23 +97,25 @@ async function readmeLatestVersion(page) {
 
 /**
  * Resolve the CDN bundle version to test — best-effort with a committed
- * pinned fallback. Candidates (README latest, RUM_SDK_VERSION) are verified
- * against the live CDN before being accepted, so an unpublished "latest"
- * never turns the suite red; it just degrades to the committed pin.
+ * pinned fallback. RUM_SDK_VERSION wins, then the README latest if
+ * RUM_SDK_TRACK_LATEST=true; either is verified against the live CDN first,
+ * so an unpublished version just degrades to the committed pin.
  * @param {import('@playwright/test').Page} page any live page (used for HTTP)
  * @returns {Promise<string|null>} version like "0.3.4", or null for "as pinned"
  */
 async function resolveCdnSdkVersion(page) {
   const pinned = pinnedCdnSdkVersion();
-  const candidates = [];
-  const readmeLatest = await readmeLatestVersion(page);
-  if (readmeLatest) candidates.push({ version: readmeLatest, source: 'browser-sdk README' });
+  let version = null;
+  let source = null;
   if (process.env.RUM_SDK_VERSION) {
-    candidates.push({ version: process.env.RUM_SDK_VERSION, source: 'RUM_SDK_VERSION env' });
+    version = process.env.RUM_SDK_VERSION;
+    source = 'RUM_SDK_VERSION env';
+  } else if (process.env.RUM_SDK_TRACK_LATEST === 'true') {
+    version = await readmeLatestVersion(page);
+    source = 'browser-sdk README';
   }
 
-  for (const { version, source } of candidates) {
-    if (pinned && version === pinned) break; // same as the pin — nothing to rewrite
+  if (version && version !== pinned) {
     if (await cdnServesVersion(page, version)) {
       testLogger.info('CDN SDK version resolved', { version, source });
       return version;

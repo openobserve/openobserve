@@ -79,6 +79,8 @@ env:
   # Allow alert destinations to target localhost so the test validation stream
   # (http://localhost:5080/api/.../..._json) is not blocked by the SSRF guard.
   ZO_SSRF_ALLOW_LOOPBACK: true
+  # Only the nightly tests the newest browser SDK; PRs use the pinned one so a bad SDK release cannot block them.
+  RUM_SDK_TRACK_LATEST: ${{ github.event_name == 'schedule' }}
 
 jobs:
   check_changes:
