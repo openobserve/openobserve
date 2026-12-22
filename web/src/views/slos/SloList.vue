@@ -1096,8 +1096,9 @@ async function load(orgId?: string | null, folderId?: string, force = false) {
 }
 
 function onFolderChange(folderId: string) {
-  if (folderId === activeFolderId.value) return;
+  // A click on any folder, the open one included, returns the search to that folder.
   searchAcrossFolders.value = false;
+  if (folderId === activeFolderId.value) return;
   // A folder switch starts a new list: page 1 in table and URL alike.
   currentPage.value = 1;
   const { page: _page, ...carriedQuery } = route.query;

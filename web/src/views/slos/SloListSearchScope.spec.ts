@@ -93,6 +93,15 @@ describe("SloList search scope toggle", () => {
     expect(columnIds()).not.toContain("crossFolder");
   });
 
+  it("returns to the folder scope on a click on the open folder", async () => {
+    await mountList();
+    await wrapper.find('[data-test="slos-slolist-search-all-folders"]').trigger("click");
+    expect(wrapper.vm.searchAcrossFolders).toBe(true);
+    wrapper.vm.onFolderChange(wrapper.vm.activeFolderId);
+    await flushPromises();
+    expect(wrapper.vm.searchAcrossFolders).toBe(false);
+  });
+
   it("drops the selection when the scope changes", async () => {
     await mountList();
     wrapper.vm.selectedIds = ["a"];
