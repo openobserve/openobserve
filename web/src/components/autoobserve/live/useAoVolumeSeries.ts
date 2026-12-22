@@ -18,10 +18,7 @@ import { useStore } from "vuex";
 import { useQuery } from "@tanstack/vue-query";
 import { LIVE_STALE_TIME } from "@/composables/query/cachePolicy";
 import { autoobserveKeys } from "@/services/autoobserve.querykeys";
-import autoobserveVolume, {
-  VOLUME_MAX_IDS,
-  type VolumeSeriesList,
-} from "@/services/autoobserveVolume";
+import autoobserveVolume, { VOLUME_MAX_IDS } from "@/services/autoobserveVolume";
 import { baselineStates, volumeId, type IssueBaselineState } from "./issueBaseline";
 import type { IssueStream, IssueWindow } from "./issueSeries";
 
@@ -31,84 +28,7 @@ const UNAVAILABLE = [404, 405];
 const statusOf = (error: unknown): number | null =>
   (error as { response?: { status?: number } } | null)?.response?.status ?? null;
 
-interface VolumeAsk {
-  ids: string[];
-  resolve: (list: VolumeSeriesList) => void;
-  reject: (error: unknown) => void;
-}
-
-interface VolumeBatch {
-  org: string;
-  fromUs: number;
-  toUs: number;
-  asks: VolumeAsk[];
-}
-
-interface VolumeChunk {
-  ids: string[];
-  asks: VolumeAsk[];
-}
-
-// The route takes one window for all its ids, so only asks for the same window share a request.
-const pending = new Map<string, VolumeBatch>();
-
-/** Asks packed into requests of at most 50 ids; one ask never splits, as it names at most 50. */
-const volumeChunks = (asks: VolumeAsk[]): VolumeChunk[] => {
-  const out: { ids: Set<string>; asks: VolumeAsk[] }[] = [];
-  for (const ask of asks) {
-    let last = out[out.length - 1];
-    const fresh = last ? ask.ids.filter((id) => !last.ids.has(id)) : ask.ids;
-    if (!last || last.ids.size + fresh.length > VOLUME_MAX_IDS) {
-      last = { ids: new Set(), asks: [] };
-      out.push(last);
-    }
-    for (const id of ask.ids) last.ids.add(id);
-    last.asks.push(ask);
-  }
-  return out.map((c) => ({ ids: [...c.ids], asks: c.asks }));
-};
-
-const sendChunk = async (batch: VolumeBatch, chunk: VolumeChunk) => {
-  try {
-    const { data } = await autoobserveVolume.streams(
-      batch.org,
-      chunk.ids,
-      batch.fromUs,
-      batch.toUs,
-    );
-    for (const ask of chunk.asks) {
-      const wanted = new Set(ask.ids);
-      ask.resolve({
-        series: data.series.filter((s) => wanted.has(`${s.stream_type}/${s.stream_name}`)),
-        denied: data.denied.filter((id) => wanted.has(id)),
-      });
-    }
-  } catch (e) {
-    // One stream can fail a shared request, so each card asks alone and fails only on its own error.
-    if (chunk.asks.length === 1) chunk.asks[0].reject(e);
-    else for (const ask of chunk.asks) void sendChunk(batch, { ids: ask.ids, asks: [ask] });
-  }
-};
-
-const flushVolume = () => {
-  const batches = [...pending.values()];
-  pending.clear();
-  for (const batch of batches) {
-    for (const chunk of volumeChunks(batch.asks)) void sendChunk(batch, chunk);
-  }
-};
-
-// Cards mounted in one render ask in the same tick, so the page sends one request per window.
-const batchedVolume = (org: string, ids: string[], fromUs: number, toUs: number) =>
-  new Promise<VolumeSeriesList>((resolve, reject) => {
-    if (!pending.size) queueMicrotask(flushVolume);
-    const key = `${org}|${fromUs}|${toUs}`;
-    const batch = pending.get(key) ?? { org, fromUs, toUs, asks: [] };
-    batch.asks.push({ ids, resolve, reject });
-    pending.set(key, batch);
-  });
-
-/** The engine's usual level for up to 50 streams over one incident window, batched per window. */
+/** The engine's usual level for up to 50 streams over one incident window, in one request. */
 export const useAoVolumeSeries = (
   streams: MaybeRefOrGetter<IssueStream[]>,
   window: MaybeRefOrGetter<IssueWindow | null>,
@@ -128,7 +48,14 @@ export const useAoVolumeSeries = (
       ),
       queryFn: async () => {
         try {
-          return await batchedVolume(org.value, ids.value, w!.startMs * 1000, w!.endMs * 1000);
+          return (
+            await autoobserveVolume.streams(
+              org.value,
+              ids.value,
+              w!.startMs * 1000,
+              w!.endMs * 1000,
+            )
+          ).data;
         } catch (e) {
           if (UNAVAILABLE.includes(statusOf(e) ?? 0)) return null;
           throw e;
