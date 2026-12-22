@@ -14182,8 +14182,17 @@
             "managed_db": "托管数据库",
             "pod": "Pod",
             "workload": "工作负载",
-            "k8s_node": "Kubernetes 节点"
+            "k8s_node": "Kubernetes 节点",
+            "net_device": "网络设备"
           },
+          "reason": {
+            "seenDownBy": "被 {count} 个邻居检测到离线 | 被 {count} 个邻居检测到离线",
+            "isolated": "已隔离"
+          },
+          "cableDown": "{cables} 条链路中有 {down} 条中断 | {cables} 条链路中有 {down} 条中断",
+          "chassisId": "机箱 ID：{value}",
+          "address": "地址：{value}",
+          "moreNetwork": "另有 {count} 个异常邻居或连接的主机未显示 | 另有 {count} 个异常邻居或连接的主机未显示",
           "cluster": "集群：{value}",
           "namespace": "命名空间：{value}",
           "controller": "控制器：{kind}",
@@ -14223,7 +14232,9 @@
           "related": "可能相关"
         },
         "evidence": {
-          "errors": "从 {client} 到 {server} 的调用自 {time} 起失败。"
+          "errors": "从 {client} 到 {server} 的调用自 {time} 起失败。",
+          "ports_down": "{client} 与 {server} 之间的链路自 {time} 起中断。",
+          "cut_off": "{server} 自 {time} 起与网络断开。"
         },
         "viewOnMap": "在事件地图上查看",
         "serviceMapTab": "服务图",
@@ -19561,7 +19572,8 @@
         "managed_db": "托管数据库",
         "pod": "Pod",
         "workload": "工作负载",
-        "k8s_node": "Kubernetes 节点"
+        "k8s_node": "Kubernetes 节点",
+        "net_device": "网络设备"
       },
       "loading": "正在加载服务图...",
       "retry": "重试",

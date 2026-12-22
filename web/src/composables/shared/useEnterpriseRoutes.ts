@@ -412,13 +412,13 @@ const useEnterpriseRoutes = () => {
   );
 
   if (config.isEnterprise == "true") {
-    // The Incident Map draws on the service graph, which is enterprise-only.
+    // The map is enterprise-only and needs no traces: devices and hosts draw without them.
     routes.push(
       withLicenseFeature("incidents", {
         path: "incident-map",
         name: "incidentMap",
         component: () => import("@/views/IncidentMap/IncidentMapPage.vue"),
-        meta: { titleKey: "menu.incidentMap", alsoLicenseFeature: "traces" },
+        meta: { titleKey: "menu.incidentMap" },
         beforeEnter: withFeatureGate("incidents", routeGuard),
       }),
     );

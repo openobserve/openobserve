@@ -746,12 +746,13 @@ describe("useEnterpriseRoutes.ts", () => {
       expect(find(useEnterpriseRoutes(), name).meta.licenseFeature).toBe(feature);
     });
 
-    it("locks the Incident Map page when either Incidents or Traces is locked", () => {
+    it("locks the Incident Map page by Incidents alone, so an org with no traces opens it", () => {
       const meta = find(useEnterpriseRoutes(), "incidentMap").meta;
-      expect(meta).toMatchObject({ licenseFeature: "incidents", alsoLicenseFeature: "traces" });
+      expect(meta).toMatchObject({ licenseFeature: "incidents" });
+      expect(meta).not.toHaveProperty("alsoLicenseFeature");
       const lockedBy = (...keys: string[]) =>
         routeLockedFeature({ meta }, (key) => keys.includes(key));
-      expect(lockedBy("traces")).toBe("traces");
+      expect(lockedBy("traces")).toBeNull();
       expect(lockedBy("incidents")).toBe("incidents");
       expect(lockedBy()).toBeNull();
     });

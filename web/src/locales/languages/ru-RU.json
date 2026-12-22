@@ -14182,8 +14182,17 @@
             "managed_db": "Управляемая база данных",
             "pod": "Под",
             "workload": "Рабочая нагрузка",
-            "k8s_node": "Узел Kubernetes"
+            "k8s_node": "Узел Kubernetes",
+            "net_device": "Сетевое устройство"
           },
+          "reason": {
+            "seenDownBy": "Недоступность замечена у {count} соседа | Недоступность замечена у {count} соседей",
+            "isolated": "Изолирован"
+          },
+          "cableDown": "{down} из {cables} канала не работает | {down} из {cables} каналов не работает",
+          "chassisId": "ID шасси: {value}",
+          "address": "Адрес: {value}",
+          "moreNetwork": "{count} ещё неисправный сосед или подключённый хост не показан | {count} ещё неисправных соседей или подключённых хостов не показано",
           "cluster": "Кластер: {value}",
           "namespace": "Пространство имён: {value}",
           "controller": "Контроллер: {kind}",
@@ -14223,7 +14232,9 @@
           "related": "Возможно, связано"
         },
         "evidence": {
-          "errors": "Вызовы от {client} к {server} завершаются ошибкой с {time}."
+          "errors": "Вызовы от {client} к {server} завершаются ошибкой с {time}.",
+          "ports_down": "Каналы между {client} и {server} недоступны с {time}.",
+          "cut_off": "{server} отрезан от сети с {time}."
         },
         "viewOnMap": "Открыть на карте инцидентов",
         "serviceMapTab": "Карта сервисов",
@@ -19561,7 +19572,8 @@
         "managed_db": "Управляемые базы данных",
         "pod": "Поды",
         "workload": "Рабочие нагрузки",
-        "k8s_node": "Узлы Kubernetes"
+        "k8s_node": "Узлы Kubernetes",
+        "net_device": "Сетевые устройства"
       },
       "loading": "Загрузка графа сервисов...",
       "retry": "Повторить",

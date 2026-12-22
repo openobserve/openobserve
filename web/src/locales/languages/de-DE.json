@@ -14182,8 +14182,17 @@
             "managed_db": "Verwaltete Datenbank",
             "pod": "Pod",
             "workload": "Workload",
-            "k8s_node": "Kubernetes-Knoten"
+            "k8s_node": "Kubernetes-Knoten",
+            "net_device": "Netzwerkgerät"
           },
+          "reason": {
+            "seenDownBy": "Von {count} Nachbar als ausgefallen erkannt | Von {count} Nachbarn als ausgefallen erkannt",
+            "isolated": "Isoliert"
+          },
+          "cableDown": "{down} von {cables} Link ausgefallen | {down} von {cables} Links ausgefallen",
+          "chassisId": "Chassis-ID: {value}",
+          "address": "Adresse: {value}",
+          "moreNetwork": "{count} weiterer fehlerhafter Nachbar oder angeschlossener Host nicht angezeigt | {count} weitere fehlerhafte Nachbarn oder angeschlossene Hosts nicht angezeigt",
           "cluster": "Cluster: {value}",
           "namespace": "Namespace: {value}",
           "controller": "Controller: {kind}",
@@ -14223,7 +14232,9 @@
           "related": "Möglicherweise zusammenhängend"
         },
         "evidence": {
-          "errors": "Aufrufe von {client} an {server} schlagen seit {time} fehl."
+          "errors": "Aufrufe von {client} an {server} schlagen seit {time} fehl.",
+          "ports_down": "Links zwischen {client} und {server} seit {time} ausgefallen.",
+          "cut_off": "{server} seit {time} vom Netzwerk getrennt."
         },
         "viewOnMap": "Auf der Vorfall-Karte anzeigen",
         "serviceMapTab": "Service-Map",
@@ -19561,7 +19572,8 @@
         "managed_db": "Verwaltete Datenbanken",
         "pod": "Pods",
         "workload": "Workloads",
-        "k8s_node": "Kubernetes-Knoten"
+        "k8s_node": "Kubernetes-Knoten",
+        "net_device": "Netzwerkgeräte"
       },
       "loading": "Lade Service-Graph...",
       "retry": "Wiederholen",
