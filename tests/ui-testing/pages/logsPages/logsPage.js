@@ -6011,15 +6011,8 @@ export class LogsPage {
     }
 
     async enableQuickModeIfDisabled() {
-        // Fast pre-check: the "interesting fields" toggle item (data-test
-        // "logs-interesting-fields-btn") is rendered by FieldListPagination ONLY in the
-        // no-user-defined-schema branch AND only when showQuickMode is true, so its
-        // presence is a reliable "quick mode already on" signal. It is intentionally
-        // absent on user-defined-schema streams (cloud/enterprise) — in that case we
-        // fall through and verify the actual switch state via the utilities menu.
-        const quickModeIndicator = this.page.locator(
-            '[data-test="logs-interesting-fields-btn"]',
-        ).first();
+        // The field list footer offers the interesting-fields toggle only in quick mode, with or without a defined schema.
+        const quickModeIndicator = this.page.locator(this.interestingFieldsToggleBtn).first();
         // NOTE: the user-defined-schema toggle group (data-test
         // "logs-page-field-list-user-defined-schema-toggle") is NOT a reliable
         // quick-mode signal — FieldListPagination renders it whenever the stream
@@ -6040,6 +6033,7 @@ export class LogsPage {
         // inner button data-test="logs-search-bar-quick-mode-switch-btn" with data-state="checked|unchecked".
         const quickModeItem = this.page.locator('[data-test="logs-search-bar-menu-quick-mode-toggle-btn"]');
         const quickModeSwitch = this.page.locator('[data-test="logs-search-bar-quick-mode-switch"]');
+        const quickModeSwitchState = quickModeSwitch.locator('[data-test$="-btn"]');
         let enabled = false;
         for (let attempt = 0; attempt < 3; attempt++) {
             await this.page.keyboard.press('Escape').catch(() => {});
@@ -6051,22 +6045,20 @@ export class LogsPage {
             if (!menuOpened) continue;
 
             // Read OSwitch state via data-test on the inner button.
-            const state = await quickModeSwitch
-                .locator('[data-test$="-btn"]')
+            const state = await quickModeSwitchState
                 .getAttribute('data-state')
                 .catch(() => null);
-            if (state === 'checked') {
-                await this.page.keyboard.press('Escape').catch(() => {});
-                enabled = true;
-                break;
+            if (state !== 'checked') {
+                // Click the inner OSwitch — its @click.stop handler invokes handleQuickMode
+                // synchronously regardless of the ODropdownItem select event timing.
+                await quickModeSwitch.first().click({ force: true });
             }
-
-            // Click the inner OSwitch — its @click.stop handler invokes handleQuickMode
-            // synchronously regardless of the ODropdownItem select event timing.
-            await quickModeSwitch.first().click({ force: true });
+            // A forced click can miss while the menu animates, so only the switch's own state counts.
+            enabled = await expect(quickModeSwitchState)
+                .toHaveAttribute('data-state', 'checked', { timeout: 4000 })
+                .then(() => true).catch(() => false);
             await this.page.keyboard.press('Escape').catch(() => {});
-            enabled = true;
-            break;
+            if (enabled) break;
         }
 
         if (!enabled) {
@@ -6077,15 +6069,7 @@ export class LogsPage {
         // popper still intercepts pointer events on the page (query editor clicks fail).
         await quickModeItem.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
 
-        // Confirm Quick Mode actually took effect: the per-field interesting (star)
-        // buttons only render when searchObj.meta.quickMode is true. Wait for one to
-        // surface (best-effort — ensureFieldIsInteresting has its own retry loop that
-        // re-applies the field-search filter if the button hasn't appeared yet).
-        await this.page
-            .locator('[data-test^="log-search-index-list-interesting-"]')
-            .first()
-            .waitFor({ state: 'attached', timeout: 8000 })
-            .catch(() => {});
+        await expect(quickModeIndicator, 'Quick mode must show its field list toggle').toBeVisible({ timeout: 15000 });
     }
 
     async clickTimestampField() {
