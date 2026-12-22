@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import type { RouteLocationRaw } from "vue-router";
+import type { LocationQuery, RouteLocationRaw } from "vue-router";
 import type { ResourceHit, ResourceKind } from "@/ts/interfaces/resources";
 import { newPaletteIntent } from "@/utils/paletteIntent";
 import { syntheticsResultsRoute } from "@/utils/synthetics/routes";
@@ -185,8 +185,34 @@ export function isStreamPick(page: string, stream: unknown): boolean {
 const creationById = Object.fromEntries(
   CREATION_ACTIONS.map((action) => [action.id, action]),
 ) as Record<CreationActionId, CreationAction>;
-export function creationRoute(kind: CreationActionId, org: string): RouteLocationRaw {
-  return creationById[kind].route(org, newPaletteIntent());
+/** Where the user is now; a create pick on that same page keeps its folder, page and filters. */
+export interface CurrentRoute {
+  name?: unknown;
+  query: LocationQuery;
+}
+// The page consumes its add intent; a leftover one must not re-open a flow on the next pick.
+const INTENT_KEYS = ["action", "palette_intent"];
+/** A create pick on the page you are on keeps that page's folder, page and filters. */
+export function keepPageState(target: RouteLocationRaw, current?: CurrentRoute): RouteLocationRaw {
+  if (
+    !current ||
+    typeof target !== "object" ||
+    !("name" in target) ||
+    target.name !== current.name ||
+    current.query.org_identifier !== (target.query as LocationQuery | undefined)?.org_identifier
+  )
+    return target;
+  const kept = Object.fromEntries(
+    Object.entries(current.query).filter(([key]) => !INTENT_KEYS.includes(key)),
+  );
+  return { ...target, query: { ...kept, ...(target.query as LocationQuery | undefined) } };
+}
+export function creationRoute(
+  kind: CreationActionId,
+  org: string,
+  current?: CurrentRoute,
+): RouteLocationRaw {
+  return keepPageState(creationById[kind].route(org, newPaletteIntent()), current);
 }
 export function recentVisitRoute(visit: RecentVisit, org: string): RouteLocationRaw | null {
   if (visit.kind === "page")

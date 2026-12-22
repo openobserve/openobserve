@@ -33,6 +33,7 @@ import { extraIngestionPages } from "./ingestionPages";
 import { createPaletteEnv } from "./pageTable";
 import {
   MATCHED_ROW_CAP,
+  foldText as fold,
   intentTerm,
   isQuestion,
   matchesTopic,
@@ -45,7 +46,13 @@ import { CREATION_ACTIONS } from "./creationActions";
 import { useResourceSearch, retryable } from "@/composables/useResourceSearch";
 import { queryClient } from "@/composables/query/queryClient";
 import { templatesQuery } from "@/services/alert_templates.queries";
-import { resourceRoute, creationRoute, recentVisitRoute, markStreamPick } from "./resourceRoutes";
+import {
+  resourceRoute,
+  creationRoute,
+  keepPageState,
+  recentVisitRoute,
+  markStreamPick,
+} from "./resourceRoutes";
 import { useRecentlyViewed } from "./useRecentlyViewed";
 import { KIND_LABELS, KIND_ICONS, enabledResourceKinds } from "./presentation";
 import useBreakpoint from "@/composables/useBreakpoint";
@@ -75,7 +82,8 @@ const peerKinds = computed(() =>
     !!store.state.zoConfig?.synthetics_enabled,
   ),
 );
-const fold = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+// The handle is typed literally, so separators must not shorten it to a prefix of "@autobot".
+const plainFold = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const query = ref("");
 const picked = ref<ResourceKind[]>([]);
 const autobotAvailable = useAutobotAvailable();
@@ -85,10 +93,10 @@ const autobotQuestion = computed<string | null>(() => {
   if (!autobotAvailable.value) return null;
   const text = query.value.trimStart();
   const word = text.split(/\s/, 1)[0];
-  const handle = `@${fold(t("brand.autobot"))}`;
-  if (!word.startsWith("@") || !handle.startsWith(fold(word))) return null;
+  const handle = `@${plainFold(t("brand.autobot"))}`;
+  if (!word.startsWith("@") || !handle.startsWith(plainFold(word))) return null;
   const rest = text.slice(word.length).trim();
-  return fold(word) === handle || !rest ? rest : null;
+  return plainFold(word) === handle || !rest ? rest : null;
 });
 const asking = computed(() => autobotQuestion.value !== null);
 const filtering = computed(() => picked.value.length > 0);
@@ -161,7 +169,6 @@ const pages = computed<PalettePage[]>(() => {
 const pagesLoading = computed(
   () => props.open && !asking.value && (!props.links.length || !configCurrent.value),
 );
-const matches = (text: string) => fold(text).includes(fold(query.value.trim()));
 interface Entry {
   id: string;
   name: I18nText;
@@ -190,12 +197,20 @@ const metaText = (entry: Entry) =>
     .filter(Boolean)
     .join(" · ");
 // The assistant is a panel with no route, so it joins the pages as a row that opens it.
-type PageEntry = Entry | (Omit<Entry, "route"> & { route: null });
+type PageEntry = (Entry | (Omit<Entry, "route"> & { route: null })) & { leaf?: string };
 type Row = Pick<Entry, "id">;
 const ASK_ROW: Row = { id: "ask-autobot" };
 const autobotPage = computed<PageEntry[]>(() =>
   autobotAvailable.value && query.value.trim()
-    ? [{ id: "autobot:", name: t("brand.askAutobot"), icon: "assistant-spark", route: null }]
+    ? [
+        {
+          id: "autobot:",
+          name: t("brand.askAutobot"),
+          leaf: t("brand.autobot"),
+          icon: "assistant-spark",
+          route: null,
+        },
+      ]
     : [],
 );
 // A cached empty list is how the Alerts list disables its New alert button.
@@ -215,23 +230,30 @@ const listedPages = computed<PalettePage[]>(() => {
   return pages.value.filter((page) => !(page.needsTemplate && missing));
 });
 const pageQuery = computed(() => queryFor(listedPages.value));
-const rankedPages = computed<PalettePage[]>(() =>
-  rankMatches(listedPages.value, pageQuery.value, fold),
+// Ranked with the pages, so it sits where its name matches the query and trails an equal match.
+const pageMatches = computed<PageEntry[]>(() =>
+  rankMatches<PageEntry>([...listedPages.value, ...autobotPage.value], pageQuery.value, fold),
 );
-const pageMatches = computed<PageEntry[]>(() => [
-  ...autobotPage.value.filter((p) => matches(`${p.name} ${p.id}`)),
-  ...rankedPages.value,
-]);
 const pageCap = computed(() => rowLimit(pageMatches.value, pageQuery.value, fold, MATCHED_ROW_CAP));
 const shownPages = computed(() => pageMatches.value.slice(0, pageCap.value));
+// An option that opens a create form is a create pick, so it keeps the page's own state too.
+const opensCreateForm = (route: unknown): route is RouteLocationRaw =>
+  !!route &&
+  typeof route === "object" &&
+  (route as { query?: Record<string, unknown> }).query?.action === "add";
 const pageEntries = computed<PageEntry[]>(() => {
   if (filtering.value) return [];
-  const ranked = new Map(rankedPages.value.map((page) => [page.id, page]));
+  const current = router.currentRoute.value;
+  const listed = new Map(listedPages.value.map((page) => [page.id, page]));
   return shownPages.value.map((entry) => {
-    const page = ranked.get(entry.id);
-    return page?.topicSub && !page.sub && matchesTopic(page, pageQuery.value, fold)
-      ? { ...entry, sub: page.topicSub }
-      : entry;
+    const page = listed.get(entry.id);
+    const shown =
+      page?.topicSub && !page.sub && matchesTopic(page, pageQuery.value, fold)
+        ? { ...entry, sub: page.topicSub }
+        : entry;
+    return opensCreateForm(shown.route)
+      ? { ...shown, route: keepPageState(shown.route, current) }
+      : shown;
   });
 });
 const actionRows = computed<Entry[]>(() => {
@@ -248,7 +270,7 @@ const actionRows = computed<Entry[]>(() => {
     const where = host.metaOrg ?? org.value;
     const location = action.route(where, "") as { name: string };
     if (!router.hasRoute(location.name) || !(typed || action.core)) return [];
-    const route = creationRoute(action.id, where);
+    const route = creationRoute(action.id, where, router.currentRoute.value);
     if (!host.metaOrg && isPaywalled(route)) return [];
     return [
       {
@@ -401,9 +423,12 @@ const results = computed<ResourceSearchResponse | undefined>(() => {
   if (search.data.value) return search.data.value;
   if (!held.value || search.error.value || (!hasQuery.value && !filtering.value)) return undefined;
   const text = fold(query.value.trim());
-  const hits = held.value.hits.filter((hit) =>
-    fold(`${hit.name} ${hit.id} ${hit.folder_name ?? ""}`).includes(text),
-  );
+  const hits =
+    !text && query.value.trim()
+      ? []
+      : held.value.hits.filter((hit) =>
+          fold(`${hit.name} ${hit.id} ${hit.folder_name ?? ""}`).includes(text),
+        );
   return { ...held.value, hits };
 });
 // Placeholder rows keep the place of an answer when there is nothing visible to hold, even after an earlier answer.

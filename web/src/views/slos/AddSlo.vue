@@ -593,7 +593,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import { makeAddSloSchema } from "./AddSlo.schema";
 import { scrollToFirstError } from "@/lib/forms/Form/scrollToFirstError";
@@ -672,17 +672,6 @@ const form = reactive<any>({
   // inside a folder lands in it, not in default.
   folder_id: (route.query.folder as string) || "default",
 });
-
-// Command K can pick a type while the form is already open.
-watchPaletteOption(
-  router,
-  () => route.query,
-  "sli_type",
-  (type) => {
-    if (!isEdit.value && isSliType(type)) form.sli_type = String(type);
-  },
-  { immediate: true, routeName: () => route.name },
-);
 
 const groupByList = ref<string[]>([]);
 const isGrouped = computed(() => groupByList.value.length > 0);
@@ -1445,6 +1434,23 @@ const sloDraft = useEditorDraft<SloDraftData>({
   },
   base: () => (isEdit.value ? serverSlo : undefined),
   save: () => save({ navigate: false }),
+});
+
+// A Command K type applies only to a form the user has not edited, or one the last pick left as is.
+let pickedForm: string | null = null;
+async function applyPickedType(type: unknown) {
+  if (isEdit.value || !isSliType(type) || type === form.sli_type) return;
+  const untouched =
+    !sloDraft.hasUnsavedChanges() || JSON.stringify(sloDraftSnapshot()) === pickedForm;
+  if (!untouched) return;
+  form.sli_type = String(type);
+  // The type's own watchers normalise defaults on the next tick; the seed must include them.
+  await nextTick();
+  pickedForm = JSON.stringify(sloDraftSnapshot());
+}
+watchPaletteOption(router, () => route.query, "sli_type", applyPickedType, {
+  immediate: true,
+  routeName: () => route.name,
 });
 
 onMounted(async () => {

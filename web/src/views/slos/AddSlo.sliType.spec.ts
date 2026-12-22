@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fillField } from "@/test/unit/helpers/fillField";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { h } from "vue";
 import { RouterView, createMemoryHistory, createRouter } from "vue-router";
@@ -125,6 +126,51 @@ describe("AddSlo type from the URL", () => {
     await flushPromises();
     expect(sliType()).toBe("time_slice");
     expect(router.currentRoute.value.query).toEqual({ sli_type: "time_slice" });
+  });
+
+  describe("a Command K pick while the form is open", () => {
+    const form = () => (wrapper!.findComponent(AddSlo).vm as any).form;
+
+    it("switches the type of a form nothing was typed into, and of one the last pick left", async () => {
+      const router = await open("/slos/add");
+      document.dispatchEvent(new Event("keydown", { bubbles: true }));
+      await router.push("/slos/add?sli_type=time_slice&palette_intent=a");
+      await flushPromises();
+      expect(sliType()).toBe("time_slice");
+      await router.push("/slos/add?sli_type=alert&palette_intent=b");
+      await flushPromises();
+      expect(sliType()).toBe("alert");
+    });
+
+    it("keeps the type and the query of a form the user has filled in", async () => {
+      const router = await open("/slos/add");
+      await fillField("slos-addslo-name", "checkout latency");
+      form().config.good_expr = "status < 500";
+      await router.push("/slos/add?sli_type=time_slice&palette_intent=a");
+      await flushPromises();
+      expect(sliType()).toBe("count");
+      expect(form().name).toBe("checkout latency");
+      expect(form().config.good_expr).toBe("status < 500");
+    });
+
+    it("stops following picks once the user typed after a pick", async () => {
+      const router = await open("/slos/add");
+      await router.push("/slos/add?sli_type=time_slice&palette_intent=a");
+      await flushPromises();
+      await fillField("slos-addslo-name", "mine");
+      await router.push("/slos/add?sli_type=alert&palette_intent=b");
+      await flushPromises();
+      expect(sliType()).toBe("time_slice");
+      expect(form().name).toBe("mine");
+    });
+
+    it("drops the nonce of a pick it ignored", async () => {
+      const router = await open("/slos/add");
+      await fillField("slos-addslo-name", "mine");
+      await router.push("/slos/add?sli_type=alert&palette_intent=a");
+      await flushPromises();
+      expect(router.currentRoute.value.query.palette_intent).toBeUndefined();
+    });
   });
 
   it("keeps the saved SLO's own type when editing", async () => {
