@@ -16,7 +16,7 @@
 import { describe, expect, it } from "vitest";
 import { dropCount, type MergeDrops } from "./mergeDrops";
 
-const RULE = "transform/o2_advisor_r1";
+const RULE = "cumulativetodelta/o2_advisor_r1";
 /** Seconds as the Collector's start time: nanoseconds as text. */
 const at = (secs: number, nanos = 0) => String(BigInt(secs) * 1_000_000_000n + BigInt(nanos));
 const runs = (started: string, instance = "a", processor = RULE, seen = 0) => ({
@@ -79,7 +79,7 @@ describe("dropCount", () => {
   it("leaves out other Collectors, and starts from before the rule", () => {
     const count = counted(
       dropCount(
-        [runs(at(200)), runs(at(100), "a", "transform/o2_advisor_r2")],
+        [runs(at(200)), runs(at(100), "a", "cumulativetodelta/o2_advisor_r2")],
         [
           read(at(100), 40, "delta.ErrOutOfOrder"),
           read(at(200), 4),
@@ -96,9 +96,9 @@ describe("dropCount", () => {
       dropCount(
         [
           runs(at(100)),
-          runs(at(100), "a", "transform/o2_advisor_gone"),
+          runs(at(100), "a", "cumulativetodelta/o2_advisor_gone"),
           runs(at(200)),
-          runs(at(200), "a", "transform/o2_advisor_r2"),
+          runs(at(200), "a", "cumulativetodelta/o2_advisor_r2"),
         ],
         [read(at(200), 1)],
         RULE,

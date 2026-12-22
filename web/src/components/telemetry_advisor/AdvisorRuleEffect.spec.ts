@@ -62,7 +62,7 @@ vi.mock("@/composables/telemetryAdvisor/useAdvisorLiveSearch", async () => {
 const DAY = 86_400_000_000;
 const NOW = 1_797_900_000_000_000;
 const STARTED = String(BigInt(NOW - DAY) * 1000n);
-const PROCESSOR = "transform/o2_advisor_r1";
+const PROCESSOR = "cumulativetodelta/o2_advisor_r1";
 const query = (sql: string, start: number, end: number) => ({
   sql,
   start_time: start,

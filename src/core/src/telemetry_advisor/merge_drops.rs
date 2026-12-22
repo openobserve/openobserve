@@ -38,6 +38,8 @@ const INSTANCE: &str = "service_instance_id";
 const START: &str = "start_time";
 const PROCESSOR: &str = "processor";
 const ERROR: &str = "error";
+/// Only a merge rule adds this processor; a field rule names its own `transform` the same way.
+const MERGE_ONLY: &str = "cumulativetodelta/";
 /// The searches read at most this many days; a counter still holds all since its Collector started.
 const DROPS_DAYS: i64 = 7;
 
@@ -93,7 +95,7 @@ fn drop_queries(
     };
     let processor = branch_components(rule_id)
         .into_iter()
-        .find(|component| component.starts_with("transform/"));
+        .find(|component| component.starts_with(MERGE_ONLY));
     let (Some(processor), true) = (processor, has(processors, &[INSTANCE, START, PROCESSOR]))
     else {
         return DropsView::NotSent;
@@ -133,6 +135,7 @@ fn points_sql(has_error: bool) -> String {
 #[cfg(test)]
 mod tests {
     use arrow_schema::{DataType, Field};
+    use config::meta::telemetry_advisor_rules::{RuleKind, processor_id};
 
     use super::*;
 
@@ -161,14 +164,22 @@ mod tests {
     #[test]
     fn the_rules_collector_is_found_by_the_processor_its_config_defines() {
         let (processors, _, processor) = queries(&[INSTANCE, START, ERROR], NOW - 1);
-        assert_eq!(processor, "transform/o2_advisor_r1");
+        assert_eq!(processor, "cumulativetodelta/o2_advisor_r1");
         assert!(
             processors
                 .sql
-                .contains("processor LIKE 'transform/o2_advisor_%'"),
+                .contains("processor LIKE 'cumulativetodelta/o2_advisor_%'"),
             "{}",
             processors.sql
         );
+    }
+
+    #[test]
+    fn a_field_rule_on_the_collector_is_not_counted_as_a_merge() {
+        for kind in [RuleKind::Field, RuleKind::Rows, RuleKind::Aggregation] {
+            let own = processor_id(kind, "r1");
+            assert!(!own.starts_with(MERGE_ONLY), "{own}");
+        }
     }
 
     #[test]
