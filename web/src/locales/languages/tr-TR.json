@@ -41795,7 +41795,7 @@
       "patternCoverage": "Metin kalıpları son {days} günün {covered} gününü kapsıyor",
       "queries": "Sorgular: son {days} gün",
       "sizes": "{queries} · Boyutlar: son 7 günden {files} dosya örneklendi, {time}",
-      "values": "Son 7 günün değerleri",
+      "values": "Son 7 güne ait değerler",
       "spans": "Span'ler: son 24 saat, bu sekmeyi açtığınızda sorgulanır"
     },
     "fields": {
@@ -41918,7 +41918,7 @@
       "frequency": "Çalıştırma sıklığı",
       "frequencyHelp": "Analizin ne sıklıkla yenilendiği.",
       "window": "Analiz penceresi",
-      "windowHelp": "Sorguların ve hacmin ne kadar geriye dönük sayıldığı; kullanılmayan, bu dönemde hiçbir şeyin onu kullanmadığı anlamına gelir. Boyutlar ve hassas bulgular son 7 günün bir örnekleminden gelir; değer dağılımı ise son 7 günü gösterir.",
+      "windowHelp": "Sorguların ve hacmin ne kadar geriye gidilerek sayılacağını belirler; kullanılmıyor, bu dönemde hiçbir şeyin onu kullanmadığı anlamına gelir. Boyutlar ve hassas bulgular son 7 günden alınan bir örnekten gelir, değer dağılımı ise son 7 günü gösterir.",
       "hours": "{count} saat | {count} saat",
       "days": "{count} gün | {count} gün",
       "save": "Kaydet",

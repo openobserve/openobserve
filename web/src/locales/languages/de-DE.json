@@ -41795,7 +41795,7 @@
       "patternCoverage": "Textmuster decken {covered} der letzten {days} Tage ab",
       "queries": "Abfragen: letzte {days} Tage",
       "sizes": "{queries} · Größen: {files} Dateien aus den letzten 7 Tagen beprobt, {time}",
-      "values": "Werte der letzten 7 Tage",
+      "values": "Werte aus den letzten 7 Tagen",
       "spans": "Spans: letzte 24 Stunden, abgefragt beim Öffnen dieses Tabs"
     },
     "fields": {
@@ -41918,7 +41918,7 @@
       "frequency": "Ausführungshäufigkeit",
       "frequencyHelp": "Wie oft die Analyse aktualisiert wird.",
       "window": "Analysezeitraum",
-      "windowHelp": "Wie weit zurück Abfragen und Volumen gezählt werden; ungenutzt bedeutet, dass nichts es in diesem Zeitraum verwendet hat. Größen und sensible Befunde stammen aus einer Stichprobe der letzten 7 Tage, und die Werteverteilung zeigt die letzten 7 Tage.",
+      "windowHelp": "Wie weit zurück Abfragen und Volumen gezählt werden; unbenutzt bedeutet, dass es in diesem Zeitraum nicht verwendet wurde. Größen und sensible Befunde stammen aus einer Stichprobe der letzten 7 Tage, und die Wertverteilung zeigt die letzten 7 Tage.",
       "hours": "{count} Stunde | {count} Stunden",
       "days": "{count} Tag | {count} Tage",
       "save": "Speichern",

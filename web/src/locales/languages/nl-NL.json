@@ -41795,7 +41795,7 @@
       "patternCoverage": "Tekstpatronen zijn geanalyseerd voor {covered} van de afgelopen {days} dagen",
       "queries": "Query's: laatste {days} dagen",
       "sizes": "{queries} · Groottes: {files} bestanden gesampled uit de laatste 7 dagen, {time}",
-      "values": "Waarden van de laatste 7 dagen",
+      "values": "Waarden uit de laatste 7 dagen",
       "spans": "Spans: laatste 24 uur, opgevraagd wanneer je dit tabblad opent"
     },
     "fields": {
@@ -41918,7 +41918,7 @@
       "frequency": "Uitvoeringsfrequentie",
       "frequencyHelp": "Hoe vaak de analyse wordt vernieuwd.",
       "window": "Analyseperiode",
-      "windowHelp": "Hoe ver terug query's en volume worden geteld; ongebruikt betekent dat er in deze periode niets gebruik van heeft gemaakt. Groottes en gevoelige bevindingen komen uit een steekproef van de laatste 7 dagen, en de waardeverdeling toont de laatste 7 dagen.",
+      "windowHelp": "Hoe ver terug query's en volume worden geteld; ongebruikt betekent dat niets het in deze periode heeft gebruikt. Groottes en gevoelige bevindingen komen uit een steekproef van de laatste 7 dagen, en waardeverdeling toont de laatste 7 dagen.",
       "hours": "{count} uur | {count} uur",
       "days": "{count} dag | {count} dagen",
       "save": "Opslaan",

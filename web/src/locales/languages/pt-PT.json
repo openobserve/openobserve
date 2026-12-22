@@ -41827,7 +41827,7 @@
     "values": {
       "noFields": "Nenhum campo com poucos valores na amostra",
       "pick": "Escolha um campo",
-      "noRows": "Nenhuma linha nos últimos 7 dias",
+      "noRows": "Sem linhas nos últimos 7 dias",
       "other": "Outros valores",
       "empty": "(vazio)",
       "viewRecords": "Ver registos correspondentes em Logs"
@@ -41918,7 +41918,7 @@
       "frequency": "Frequência de execução",
       "frequencyHelp": "Com que frequência a análise é atualizada.",
       "window": "Janela de análise",
-      "windowHelp": "Até onde as consultas e o volume são contabilizados; não utilizado significa que nada o utilizou neste período. Os tamanhos e as deteções sensíveis provêm de uma amostra dos últimos 7 dias, e a distribuição de valores mostra as últimos 7 dias.",
+      "windowHelp": "Até onde as consultas e o volume são contabilizados; não utilizado significa que nada o utilizou neste período. Os tamanhos e as constatações sensíveis vêm de uma amostra dos últimos 7 dias, e a distribuição de valores mostra os últimos 7 dias.",
       "hours": "{count} hora | {count} horas",
       "days": "{count} dia | {count} dias",
       "save": "Guardar",

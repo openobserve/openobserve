@@ -41918,7 +41918,7 @@
       "frequency": "Frequenza di esecuzione",
       "frequencyHelp": "Con quale frequenza viene aggiornata l'analisi.",
       "window": "Intervallo di analisi",
-      "windowHelp": "Fino a quanto indietro vengono conteggiati query e volume; non utilizzato significa che nulla l'ha usato in questo periodo. Dimensioni e rilevamenti sensibili provengono da un campione degli ultimi 7 giorni, mentre la distribuzione dei valori mostra le ultimi 7 giorni.",
+      "windowHelp": "Quanto indietro vengono conteggiate query e volume; inutilizzato significa che nulla lo ha utilizzato in questo periodo. Dimensioni e rilevazioni sensibili provengono da un campione degli ultimi 7 giorni, mentre la distribuzione dei valori mostra gli ultimi 7 giorni.",
       "hours": "{count} ora | {count} ore",
       "days": "{count} giorno | {count} giorni",
       "save": "Salva",

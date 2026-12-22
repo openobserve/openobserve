@@ -42325,7 +42325,7 @@
       "queriesPlain": "80d2e18c7da9f0be",
       "reason": "f81ab834de5f8491",
       "recommendations": "0738ee00b61bc3af",
-      "rows24h": "24c0f362dd8f225e",
+      "rows7d": "b249c983ff6f0933",
       "rowsPerDay": "ed6141997ae8f561",
       "sampleShare": "cc46228b82321a08",
       "samplesPerDay": "c3e8e7f2e4d0cf7b",
@@ -42344,8 +42344,6 @@
       "template": "0575f29df888a27e",
       "type": "baaddf70fb5d432b",
       "valueOf": "de17d73a9a84e3c3",
-      "values": "53b09e104f608daa",
-      "valuesHelp": "dfe038327b16d618",
       "volumePerDay": "367635771aadecdd"
     },
     "detail": {
@@ -42651,7 +42649,7 @@
       "queries": "8ec78ca7198bf40a",
       "sizes": "4b34747e7abce27d",
       "spans": "3768abe986c907cb",
-      "values": "9115b7accfb4a0dc"
+      "values": "efa9177eba2881e9"
     },
     "redaction": {
       "createsPattern": "51d0385462ef6b21",
@@ -42868,7 +42866,7 @@
       "subtitle": "f8aabf4e0ef1ee15",
       "title": "0d8938c1a337ae78",
       "window": "0fb4558d2246b859",
-      "windowHelp": "a5f3a4ed11d5bf2b"
+      "windowHelp": "08ee65fd7405f887"
     },
     "status": {
       "failed": "84d2e0f86b8b9031",
@@ -42922,11 +42920,9 @@
       "unparsed": "67c459bd79169cb3"
     },
     "values": {
-      "about": "b3da88d0f0805eae",
       "empty": "d29a0939bcb51176",
-      "fieldsLine": "d7d3f328decb0e85",
-      "noFields": "8b95dca804cd31cd",
-      "noRows": "08896df945f0cd27",
+      "noFields": "a07712937b96053f",
+      "noRows": "03388685f396461a",
       "other": "2d51d447e8e380bd",
       "pick": "f9e3e7edd8bdc918",
       "viewRecords": "534015ee61f2373d"

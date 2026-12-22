@@ -41827,7 +41827,7 @@
     "values": {
       "noFields": "Aucun champ avec peu de valeurs dans l'échantillon",
       "pick": "Choisir un champ",
-      "noRows": "Aucune ligne sur les 7 derniers jours",
+      "noRows": "Aucune ligne au cours des 7 derniers jours",
       "other": "Autres valeurs",
       "empty": "(vide)",
       "viewRecords": "Afficher les enregistrements correspondants dans Logs"
@@ -41918,7 +41918,7 @@
       "frequency": "Fréquence d'exécution",
       "frequencyHelp": "Fréquence à laquelle l'analyse est actualisée.",
       "window": "Fenêtre d'analyse",
-      "windowHelp": "Période sur laquelle les requêtes et le volume sont comptés ; « unused » signifie que rien ne l'a utilisé durant cette période. Les tailles et les constats sensibles proviennent d'un échantillon des 7 derniers jours, et la distribution des valeurs porte sur les 7 derniers jours.",
+      "windowHelp": "Période sur laquelle les requêtes et le volume sont comptabilisés ; « inutilisé » signifie que rien ne l'a utilisé pendant cette période. Les tailles et les constats de sensibilité proviennent d'un échantillon des 7 derniers jours, et la distribution des valeurs porte sur les 7 derniers jours.",
       "hours": "{count} heure | {count} heures",
       "days": "{count} jour | {count} jours",
       "save": "Enregistrer",
