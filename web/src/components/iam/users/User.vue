@@ -117,7 +117,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
           <template #empty>
             <OEmptyState
-              v-if="loadFailed"
+              v-if="loadFailed && !rows.length"
               size="hero"
               preset="load-error"
               data-test="iam-users-load-error"

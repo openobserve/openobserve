@@ -1607,6 +1607,20 @@ describe("User load failure and subtitle", () => {
     expect(presets()).not.toContain("no-users");
   });
 
+  it("shows the filtered empty state, not load-error, when a refresh fails with rows on screen", async () => {
+    mockUsers.orgUsers.mockResolvedValue({
+      data: { data: [{ email: "a@example.com", role: "admin", is_external: false }] },
+    } as any);
+    wrapper = mountUser();
+    await flushPromises();
+    mockUsers.orgUsers.mockRejectedValue({ response: { status: 500 } } as any);
+    await wrapper.vm.refreshUsers().catch(() => {});
+    wrapper.vm.filterQuery = "no-such-user";
+    await flushPromises();
+    expect(presets()).not.toContain("load-error");
+    expect(presets()).toContain("no-users");
+  });
+
   it("still loads role options when the first member load fails", async () => {
     mockUsers.orgUsers.mockRejectedValue({ response: { status: 500 } } as any);
     wrapper = mountUser();
