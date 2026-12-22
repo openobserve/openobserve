@@ -506,7 +506,7 @@ fn page_session(hit: &json::Value) -> Option<PageSession> {
     tag = "Traces",
     operation_id = "GetSessionDetails",
     summary = "Get session turn details",
-    description = "Retrieves per-turn trace summaries for a single LLM session. The response uses the same trace-summary hit shape as the trace latest endpoint, but aggregates each matched trace across all spans so turn status reflects child span errors.",
+    description = "Retrieves per-turn trace summaries for a single LLM session. The response uses the same trace-summary hit shape as the trace latest endpoint, but aggregates each matched trace across all spans so turn status reflects child span errors. Each turn's gen_ai_input_messages holds its prompt from the last user message on, not the whole conversation. is_partial is true when a node or the session time index answered incompletely, so some turns may be missing.",
     security(
         ("Authorization"= [])
     ),
@@ -516,7 +516,7 @@ fn page_session(hit: &json::Value) -> Option<PageSession> {
         ("session_id" = String, Query, description = "Session/conversation id"),
         ("from" = i64, Query, description = "from"),
         ("size" = i64, Query, description = "size"),
-        ("start_time" = Option<i64>, Query, description = "Caller range start in microseconds; optional, must be supplied together with end_time. The effective range is the union of this range and the indexed session range — it is never narrowed."),
+        ("start_time" = Option<i64>, Query, description = "Caller range start in microseconds; optional, must be supplied together with end_time. Turns are found in the union of this range and the indexed session range, which is never narrowed; each returned turn's spans may be read from that turn's own indexed range."),
         ("end_time" = Option<i64>, Query, description = "Caller range end in microseconds; optional, must be supplied together with start_time"),
         ("hint_ts" = Option<i64>, Query, description = "Optional time hint in microseconds for the session time index lookup"),
         ("timeout" = Option<i64>, Query, description = "timeout, seconds"),
@@ -527,7 +527,7 @@ fn page_session(hit: &json::Value) -> Option<PageSession> {
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get per-turn trace summaries for a single LLM session by session_id.", "category": "traces"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get per-turn trace summaries for a single LLM session by session_id. Each turn's prompt starts at its last user message; check is_partial for incomplete results.", "category": "traces"})),
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"}))
     )
 )]
