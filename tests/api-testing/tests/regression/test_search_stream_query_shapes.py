@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Generator
 from datetime import UTC, datetime
@@ -39,7 +40,11 @@ def shaped_stream(client: OpenObserveClient) -> Generator[tuple[str, list[dict],
     failed = sum(s.get("failed", 0) for s in resp.json().get("status", []))
     if failed:
         client.streams.delete(name)
-        pytest.skip(f"{failed} rows refused: the oldest bucket is 40h back and needs ZO_INGEST_ALLOWED_UPTO >= 41")
+        msg = f"{failed} rows refused: the oldest bucket is 40h back and needs ZO_INGEST_ALLOWED_UPTO >= 41"
+        # a CI shard that loses the wide ingest window must go red, not silently skip
+        if os.environ.get("CI"):
+            pytest.fail(msg)
+        pytest.skip(msg)
 
     def stored() -> bool:
         resp = client.search.sql(f'SELECT count(*) AS c FROM "{name}"', minutes=60 * 48, raise_for_status=False)
