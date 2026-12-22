@@ -18,8 +18,6 @@ import { HOSTS_MEMORY_STATES } from "./hostsQueries";
 
 export type HostStatus = "ACTIVE" | "INACTIVE" | "UNKNOWN";
 
-export type HostKind = "kubernetes" | "other";
-
 /** One series key seen on a machine: a collector pod on Kubernetes, the hostname elsewhere. */
 export interface HostPod {
   host_name: string;
@@ -41,7 +39,13 @@ export interface HostRow {
   k8s_node_uid: string | null;
   k8s_node_name: string | null;
   cluster: string | null;
-  kind: HostKind;
+  kubernetes: boolean;
+  /** The host's own label, else the cloud of its node; null when neither reports one. */
+  cloud: string | null;
+  /** This and the two below are null unless the host sent its own cloud label. */
+  machineSize: string | null;
+  region: string | null;
+  instanceId: string | null;
   os_type: string | null;
   /** What the Host column shows: the node when we know it, else the series key. */
   display_name: string;
@@ -69,15 +73,29 @@ export interface VectorEntry {
   value?: readonly [number, string];
 }
 
-export interface LastSeenHit {
+interface ClusterHit {
+  k8s_cluster?: string | null;
+  k8s_cluster_name?: string | null;
+  last_seen?: number;
+}
+
+export interface LastSeenHit extends ClusterHit {
   host_name?: string;
   k8s_node_name?: string | null;
   k8s_node_uid?: string | null;
-  k8s_cluster?: string | null;
-  k8s_cluster_name?: string | null;
   os_type?: string | null;
   first_seen?: number;
-  last_seen?: number;
+}
+
+export interface NodeCloudHit extends ClusterHit {
+  node?: string;
+  provider_id?: string;
+}
+
+export interface PodNodeHit extends ClusterHit {
+  host_name?: string;
+  k8s_node_name?: string;
+  k8s_node_uid?: string | null;
 }
 
 /** The answers of one refresh; a failed value query is an empty list. */
@@ -96,9 +114,17 @@ export interface HostsAnswers {
   diskTotal: VectorEntry[];
   load: VectorEntry[];
   cores: VectorEntry[];
+  nodeClouds: NodeCloudHit[];
+  /** The nodes of pods whose own samples name none. */
+  podNodes: PodNodeHit[];
 }
 
 type StateValues = Map<string, Map<string, number>>;
+
+/** Read from one label set: without a cloud label, host_id is the operating system's machine id. */
+type Place = Pick<HostRow, "cloud" | "machineSize" | "region" | "instanceId">;
+
+const NO_PLACE: Place = { cloud: null, machineSize: null, region: null, instanceId: null };
 
 interface Sighting {
   host: string;
@@ -107,12 +133,13 @@ interface Sighting {
   node: string | null;
   cluster: string | null;
   os: string | null;
+  place: Place | null;
   firstSeenUs: number | null;
   lastSeenUs: number | null;
   ownsSamples: boolean;
 }
 
-type SightingLabels = Pick<Sighting, "node" | "cluster" | "os">;
+const LABELS = ["node", "cluster", "os"] as const satisfies ReadonlyArray<keyof Sighting>;
 
 /** One host's memory reading: the % and the byte pair always come from the SAME source. */
 interface MemoryReading {
@@ -142,6 +169,13 @@ const NO_DISK: DiskReading = {
   diskDevice: null,
 };
 
+/** The start of a node's provider ID; other schemes, such as k3s, name no cloud. */
+const CLOUD_OF_SCHEME = new Map([
+  ["aws", "aws"],
+  ["gce", "gcp"],
+  ["azure", "azure"],
+]);
+
 // A sample this close to the range start only shows where the range starts, not where the pod did.
 const START_MARGIN_US = 2 * 60 * 1_000_000;
 
@@ -161,13 +195,16 @@ export function joinHosts(answers: HostsAnswers): { rows: HostRow[]; rawFleet: b
   const rawFleet = [...load.values()].some((value) => value > 1);
 
   const machines = new Map<string, Sighting[]>();
-  for (const sighting of sightingsOf(answers)) {
-    const key = sighting.uid ?? sighting.host;
+  const sightings = sightingsOf(answers);
+  const uids = uidsByNode(sightings);
+  for (const sighting of sightings) {
+    const key = sighting.uid ?? uids.get(nodeKey(sighting)) ?? sighting.host;
     const pods = machines.get(key);
     if (pods) pods.push(sighting);
     else machines.set(key, [sighting]);
   }
 
+  const clouds = cloudsByNode(answers.nodeClouds);
   const rows: HostRow[] = [];
   for (const [rowKey, pods] of machines) {
     const hasCpu = (pod: Sighting) => pod.ownsSamples && cpu.has(pod.host);
@@ -179,10 +216,14 @@ export function joinHosts(answers: HostsAnswers): { rows: HostRow[]; rawFleet: b
         a.host.localeCompare(b.host),
     );
     const chosen = pods[0];
-    const label = (key: keyof SightingLabels) => pods.find((pod) => pod[key])?.[key] ?? null;
+    const label = (key: "uid" | (typeof LABELS)[number]) =>
+      pods.find((pod) => pod[key])?.[key] ?? null;
     const own = <T>(source: Map<string, T>) =>
       chosen.ownsSamples ? source.get(chosen.host) : undefined;
+    const uid = label("uid");
     const node = label("node");
+    const cluster = label("cluster");
+    const place = pods.find((pod) => pod.place)?.place ?? NO_PLACE;
     const memory = readMemory(own(memUtilization), own(memUsage));
     const hostLoad = own(load) ?? null;
     const hostCores = own(cores) ?? null;
@@ -196,10 +237,13 @@ export function joinHosts(answers: HostsAnswers): { rows: HostRow[]; rawFleet: b
         startUs: answers.cut ? null : provenStart(pod, pods, answers.start),
         ownsSamples: pod.ownsSamples,
       })),
-      k8s_node_uid: chosen.uid,
+      k8s_node_uid: uid,
       k8s_node_name: node,
-      cluster: label("cluster"),
-      kind: node || chosen.uid ? "kubernetes" : "other",
+      cluster,
+      // Never the platform label: on Oracle Cloud it says Kubernetes for a plain machine too.
+      kubernetes: !!(uid || node || cluster),
+      ...place,
+      cloud: place.cloud ?? clouds.get(nodeKey({ cluster, node })) ?? null,
       os_type: label("os"),
       // A pod name identifies the collector, not the machine, so prefer the node.
       display_name: node ?? chosen.host,
@@ -253,8 +297,46 @@ const newest = (a: number | null, b: number | null) =>
 const oldest = (a: number | null, b: number | null) =>
   a == null ? b : b == null ? a : Math.min(a, b);
 
+const clusterOf = (labels: { k8s_cluster?: unknown; k8s_cluster_name?: unknown }) => {
+  const cluster = labels.k8s_cluster || labels.k8s_cluster_name;
+  return cluster ? String(cluster) : null;
+};
+
+/** "" unless both are known: a node name alone repeats across clusters. */
+const nodeKey = ({ cluster, node }: { cluster: string | null; node?: string | null }) =>
+  cluster && node ? JSON.stringify([cluster, node]) : "";
+
+/** An unknown value contradicts nothing. */
+const agree = (a?: string | null, b?: string | null) => !a || !b || a === b;
+
+const liveThenNewest = (a: Sighting, b: Sighting) =>
+  Number(b.live) - Number(a.live) || (b.lastSeenUs ?? 0) - (a.lastSeenUs ?? 0);
+
+const newestFirst = <T extends ClusterHit>(hits: T[]) =>
+  [...hits].sort((a, b) => Number(b.last_seen) - Number(a.last_seen));
+
+/** The machine behind each node name; a reused name means the live machine, then the newest. */
+function uidsByNode(sightings: Sighting[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const sighting of sightings.filter((s) => s.uid).sort(liveThenNewest)) {
+    const key = nodeKey(sighting);
+    if (key && !out.has(key)) out.set(key, sighting.uid!);
+  }
+  return out;
+}
+
+function cloudsByNode(hits: NodeCloudHit[]): Map<string, string | undefined> {
+  const out = new Map<string, string | undefined>();
+  for (const hit of newestFirst(hits)) {
+    const key = nodeKey({ cluster: clusterOf(hit), node: hit.node });
+    if (!key || !hit.provider_id || out.has(key)) continue;
+    out.set(key, CLOUD_OF_SCHEME.get(hit.provider_id.split("://")[0]));
+  }
+  return out;
+}
+
 /** One entry per pod AND machine, so a pod name seen on two machines keeps two histories. */
-function sightingsOf({ liveness, lastSeen }: HostsAnswers): Sighting[] {
+function sightingsOf({ liveness, lastSeen, podNodes }: HostsAnswers): Sighting[] {
   const sightings = new Map<string, Sighting>();
   const see = (host: string, labels: Record<string, unknown>) => {
     const text = (key: string) => (labels[key] ? String(labels[key]) : null);
@@ -269,6 +351,7 @@ function sightingsOf({ liveness, lastSeen }: HostsAnswers): Sighting[] {
         node: null,
         cluster: null,
         os: null,
+        place: null,
         firstSeenUs: null,
         lastSeenUs: null,
         ownsSamples: false,
@@ -277,25 +360,48 @@ function sightingsOf({ liveness, lastSeen }: HostsAnswers): Sighting[] {
     }
     // The first non-empty label wins, so callers go live first, then newest first.
     sighting.node ??= text("k8s_node_name");
-    sighting.cluster ??= text("k8s_cluster") ?? text("k8s_cluster_name");
+    sighting.cluster ??= clusterOf(labels);
     sighting.os ??= text("os_type");
+    const cloud = text("cloud_provider");
+    if (cloud)
+      sighting.place ??= {
+        cloud,
+        machineSize: text("host_type") ?? text("azure_vm_size"),
+        region: text("cloud_region"),
+        instanceId: text("host_id"),
+      };
     return sighting;
   };
 
   for (const { metric } of liveness) {
     if (metric?.host_name) see(metric.host_name, metric).live = true;
   }
-  const hits = lastSeen
-    .filter((hit) => Number(hit.last_seen) > 0)
-    .sort((a, b) => Number(b.last_seen) - Number(a.last_seen));
-  for (const hit of hits) {
+  for (const hit of newestFirst(lastSeen.filter((hit) => Number(hit.last_seen) > 0))) {
     if (!hit.host_name) continue;
     const sighting = see(hit.host_name, { ...hit });
     sighting.lastSeenUs = newest(sighting.lastSeenUs, Number(hit.last_seen));
     const first = Number(hit.first_seen);
     if (first > 0) sighting.firstSeenUs = oldest(sighting.firstSeenUs, first);
   }
-  return ownSamples([...sightings.values()]);
+  const owned = ownSamples([...sightings.values()]);
+  const nodes = new Map<string | undefined, PodNodeHit[]>();
+  for (const hit of newestFirst(podNodes)) {
+    const same = nodes.get(hit.host_name);
+    if (same) same.push(hit);
+    else nodes.set(hit.host_name, [hit]);
+  }
+  for (const pod of owned) {
+    if (!pod.ownsSamples || pod.node) continue;
+    // A pod name can repeat, so an answer from another cluster or machine is not about this pod.
+    const hit = nodes
+      .get(pod.host)
+      ?.find((h) => agree(pod.cluster, clusterOf(h)) && agree(pod.uid, h.k8s_node_uid));
+    if (!hit) continue;
+    pod.node = hit.k8s_node_name || null;
+    pod.cluster ??= clusterOf(hit);
+    pod.uid ??= hit.k8s_node_uid || null;
+  }
+  return owned;
 }
 
 // Value queries return only host_name, so of two machines with one pod name the live one gets the values.
@@ -308,9 +414,7 @@ function ownSamples(sightings: Sighting[]): Sighting[] {
   }
   const out: Sighting[] = [];
   for (const same of byName.values()) {
-    same.sort(
-      (a, b) => Number(b.live) - Number(a.live) || (b.lastSeenUs ?? 0) - (a.lastSeenUs ?? 0),
-    );
+    same.sort(liveThenNewest);
     const known = same.filter((s) => s.uid);
     const nameless = same.find((s) => !s.uid);
     if (known.length && nameless) absorb(known[0], nameless);
@@ -324,9 +428,8 @@ function ownSamples(sightings: Sighting[]): Sighting[] {
 /** The same pod reported without its machine id, e.g. before that label started arriving. */
 function absorb(into: Sighting, from: Sighting) {
   into.live ||= from.live;
-  into.node ??= from.node;
-  into.cluster ??= from.cluster;
-  into.os ??= from.os;
+  for (const label of LABELS) into[label] ??= from[label];
+  into.place ??= from.place;
   into.firstSeenUs = oldest(into.firstSeenUs, from.firstSeenUs);
   into.lastSeenUs = newest(into.lastSeenUs, from.lastSeenUs);
 }

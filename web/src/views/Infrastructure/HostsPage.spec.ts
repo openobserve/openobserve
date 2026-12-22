@@ -70,7 +70,11 @@ const makeRow = (over: any = {}) => ({
   ],
   k8s_node_uid: null,
   cluster: null,
-  kind: "other",
+  kubernetes: false,
+  cloud: null,
+  machineSize: null,
+  region: null,
+  instanceId: null,
   host_name: over.host_name ?? "web-01",
   display_name: over.host_name ?? "web-01",
   k8s_node_name: null,
@@ -100,7 +104,8 @@ const facet = (entries: Record<string, number>, visible = true) => ({
 const emptyFacets = () => ({
   total: 0,
   status: [],
-  kind: facet({}, false),
+  cloud: facet({}, false),
+  kubernetes: facet({}, false),
   os: facet({}, false),
 });
 
@@ -114,12 +119,14 @@ const hostsListState = {
   multiCluster: ref(false),
   banners: ref({ liveness: false, lastSeen: false, capped: false, partial: false }),
   pageError: ref<string | null>(null),
+  settling: ref(false),
   trends: ref(new Map()),
   trendState: ref("idle"),
   loadFailed: ref(false),
   nameFilter: ref(""),
   statusFilter: ref(""),
-  kindFilter: ref<string[]>([]),
+  cloudFilter: ref<string[]>([]),
+  kubernetesFilter: ref<string[]>([]),
   osFilter: ref<string[]>([]),
   filterCount: ref(0),
   filtered: ref(false),
@@ -207,12 +214,10 @@ const drawerStub = {
     "hostName",
     "displayName",
     "status",
-    "osType",
+    "row",
     "range",
     "lastSeenUs",
     "state",
-    "kind",
-    "cluster",
     "endUs",
     "newerPod",
     "missingPod",
@@ -220,10 +225,11 @@ const drawerStub = {
     "notice",
     "podStartUs",
     "listedFromUs",
+    "settling",
   ],
   emits: ["close"],
   template:
-    "<div data-test='host-drawer-stub' :data-host='hostName' :data-display-name='displayName' :data-os='osType' :data-last-seen-us='lastSeenUs' />",
+    "<div data-test='host-drawer-stub' :data-host='hostName' :data-display-name='displayName' :data-os='row?.os_type' :data-last-seen-us='lastSeenUs' />",
 };
 
 const depsStub = {
@@ -323,6 +329,7 @@ describe("HostsPage", () => {
     hostsListState.rows.value = [];
     hostsListState.filteredRows.value = [];
     hostsListState.pagedRows.value = [];
+    hostsListState.settling.value = false;
     isMobile.value = false;
     fetchStreamMock.mockReset();
     hostsListState.banners.value = {
@@ -341,7 +348,8 @@ describe("HostsPage", () => {
     hostsListState.pageError.value = null;
     hostsListState.nameFilter.value = "";
     hostsListState.statusFilter.value = "";
-    hostsListState.kindFilter.value = [];
+    hostsListState.cloudFilter.value = [];
+    hostsListState.kubernetesFilter.value = [];
     hostsListState.osFilter.value = [];
     hostsListState.page.value = 1;
     hostsListState.sortBy.value = null;
@@ -700,7 +708,7 @@ describe("HostsPage", () => {
         makeRow({
           host_name: "pod-a",
           display_name: "node-1",
-          kind: "kubernetes",
+          kubernetes: true,
           cluster: "east",
         }),
       ];
@@ -728,25 +736,85 @@ describe("HostsPage", () => {
       expect(wrapper.find('[data-test="hosts-load-trend-web-01-sparkline"]').exists()).toBe(true);
     });
 
-    it("drops the badge below the name rather than cut the name", async () => {
+    it("drops the badges below the name rather than cut the name", async () => {
+      hostsListState.pagedRows.value = [makeRow({ cloud: "aws" })];
       wrapper = await mountPage();
-      const badge = wrapper.find('[data-test="hosts-kind-web-01"]').element;
+      const badge = wrapper.find('[data-test="hosts-cloud-web-01"]').element;
       expect(badge.parentElement!.className).toContain("flex-wrap");
       const name = wrapper.find('[data-test="hosts-row-web-01"]');
       expect(badge.parentElement!.firstElementChild!.contains(name.element)).toBe(true);
       expect(name.classes()).toContain("whitespace-normal!");
     });
 
-    it("tells a Kubernetes node from another host", async () => {
-      hostsListState.pagedRows.value = [
-        makeRow({ host_name: "pod-a", display_name: "node-1", kind: "kubernetes" }),
-        makeRow({ host_name: "vm-1" }),
-      ];
-      wrapper = await mountPage();
-      expect(wrapper.find('[data-test="hosts-kind-pod-a"]').text()).toBe("Kubernetes node");
-      expect(wrapper.find('[data-test="hosts-kind-vm-1"]').text()).toBe("Other host");
-      // Its name is already the first line.
-      expect(wrapper.find('[data-test="hosts-pod-vm-1"]').exists()).toBe(false);
+    describe("where the host runs", () => {
+      const byTest = (id: string) => wrapper.find(`[data-test="${id}"]`);
+      const render = async (over: Record<string, unknown>) => {
+        hostsListState.pagedRows.value = [makeRow({ host_name: "h", ...over })];
+        wrapper = await mountPage();
+      };
+
+      it("shows the cloud first, then Kubernetes, each with its logo", async () => {
+        await render({ cloud: "aws", kubernetes: true });
+        const [cloud, kubernetes] = [byTest("hosts-cloud-h"), byTest("hosts-kubernetes-h")];
+        expect(cloud.text()).toBe("AWS");
+        expect(kubernetes.text()).toBe("Kubernetes node");
+        expect(
+          cloud.element.compareDocumentPosition(kubernetes.element) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        for (const badge of [cloud, kubernetes]) {
+          expect(badge.find("svg").exists()).toBe(true);
+          // The dark-theme plate, without which the AWS word cannot be read there.
+          expect(badge.find(".bg-glyph-plate").attributes("aria-hidden")).toBe("true");
+        }
+      });
+
+      it("shows a cloud it does not know as sent, without a logo", async () => {
+        await render({ cloud: "acme" });
+        expect(byTest("hosts-cloud-h").text()).toBe("acme");
+        expect(byTest("hosts-cloud-h").find("svg").exists()).toBe(false);
+        expect(byTest("hosts-kubernetes-h").exists()).toBe(false);
+      });
+
+      it("shows no badge without a cloud or Kubernetes, and says so on the second line", async () => {
+        await render({});
+        expect(byTest("hosts-cloud-h").exists()).toBe(false);
+        expect(byTest("hosts-kubernetes-h").exists()).toBe(false);
+        expect(byTest("hosts-pod-h").text()).toBe("Cloud not reported");
+      });
+
+      it.each([
+        [{ machineSize: "t3.medium", region: "us-east-2" }, "t3.medium · us-east-2"],
+        [{ region: "us-east-2" }, "us-east-2"],
+      ])("shows size and region under a cloud machine: %j", async (over, line) => {
+        await render({ cloud: "aws", ...over });
+        expect(byTest("hosts-pod-h").text()).toBe(line);
+      });
+
+      it("adds no second line to a cloud machine that sent neither", async () => {
+        await render({ cloud: "aws" });
+        expect(byTest("hosts-pod-h").exists()).toBe(false);
+      });
+
+      it("keeps the pod under a Kubernetes node, whatever its cloud", async () => {
+        const node = { kubernetes: true, display_name: "node-1", region: "us-east-2" };
+        await render({ ...node, cloud: "aws" });
+        expect(byTest("hosts-pod-h").text()).toBe("h");
+        wrapper.unmount();
+        await render(node);
+        expect(byTest("hosts-pod-h").text()).toBe("h");
+      });
+
+      it.each([
+        ["linux", "Linux"],
+        ["windows", "Windows"],
+        ["darwin", "macOS"],
+        ["aix", "aix"],
+        [null, "—"],
+      ])("shows the OS %s as %s", async (os_type, shown) => {
+        await render({ os_type });
+        expect(byTest("hosts-os-h").text()).toBe(shown);
+      });
     });
   });
 
@@ -932,7 +1000,7 @@ describe("HostsPage", () => {
           makeRow({
             host_name: "pod-new",
             display_name: "node-a",
-            kind: "kubernetes",
+            kubernetes: true,
             rowKey: "uid-1",
             hostNames: [pod("pod-new")],
           }),
@@ -942,7 +1010,7 @@ describe("HostsPage", () => {
         expect(wrapper.findComponent({ name: "HostDetailDrawer" }).props()).toMatchObject({
           hostName: "pod-gone",
           displayName: "node-a",
-          kind: "kubernetes",
+          row: { kubernetes: true },
           status: "UNKNOWN",
           notice: "pod-unchecked",
           missingPod: null,
@@ -965,7 +1033,8 @@ describe("HostsPage", () => {
       wrapper = await mountPage({
         name: "web",
         status: "ACTIVE",
-        kind: "other",
+        cloud: ["aws", "not-reported"],
+        kubernetes: "no",
         os: ["linux", "windows"],
         page: "2",
         pageSize: "100",
@@ -974,12 +1043,42 @@ describe("HostsPage", () => {
       });
       expect(hostsListState.nameFilter.value).toBe("web");
       expect(hostsListState.statusFilter.value).toBe("ACTIVE");
-      expect(hostsListState.kindFilter.value).toEqual(["other"]);
+      expect(hostsListState.cloudFilter.value).toEqual(["aws", "not-reported"]);
+      expect(hostsListState.kubernetesFilter.value).toEqual(["no"]);
       expect(hostsListState.osFilter.value).toEqual(["linux", "windows"]);
       expect(hostsListState.page.value).toBe(2);
       expect(hostsListState.pageSize.value).toBe(100);
       expect(hostsListState.sortBy.value).toBe("memoryPct");
       expect(hostsListState.sortDesc.value).toBe(false);
+    });
+
+    it.each([
+      ["kubernetes", ["yes"]],
+      ["other", ["no"]],
+      [
+        ["kubernetes", "other"],
+        ["yes", "no"],
+      ],
+    ])("opens an old link's kind %s and writes it as kubernetes", async (kind, picked) => {
+      wrapper = await mountPage({ kind, os: "linux" });
+      expect(hostsListState.kubernetesFilter.value).toEqual(picked);
+      const { kubernetes, ...rest } = router.currentRoute.value.query;
+      expect([kubernetes].flat()).toEqual(picked);
+      expect([rest.os].flat()).toEqual(["linux"]);
+      expect(rest).not.toHaveProperty("kind");
+    });
+
+    it("ignores a value the Kubernetes filter does not have, in old and new links", async () => {
+      wrapper = await mountPage({ kind: "nonsense", kubernetes: "maybe" });
+      expect(hostsListState.kubernetesFilter.value).toEqual([]);
+    });
+
+    it("rewrites an old link opened while the page is up", async () => {
+      wrapper = await mountPage();
+      await router.push({ query: { kind: "other" } });
+      await flushPromises();
+      expect(hostsListState.kubernetesFilter.value).toEqual(["no"]);
+      expect(router.currentRoute.value.query).toEqual({ kubernetes: ["no"] });
     });
 
     it("keeps a pre-rename ?sort=host_name bookmark sorting the Host column", async () => {
@@ -1044,17 +1143,19 @@ describe("HostsPage", () => {
     it("follows Back and Forward for every filter", async () => {
       wrapper = await mountPage();
       await router.push({
-        query: { kind: "other", os: ["linux", "windows"], pageSize: "20" },
+        query: { cloud: "aws", kubernetes: "no", os: ["linux", "windows"], pageSize: "20" },
       });
       await flushPromises();
-      expect(hostsListState.kindFilter.value).toEqual(["other"]);
+      expect(hostsListState.cloudFilter.value).toEqual(["aws"]);
+      expect(hostsListState.kubernetesFilter.value).toEqual(["no"]);
       expect(hostsListState.osFilter.value).toEqual(["linux", "windows"]);
       expect(hostsListState.pageSize.value).toBe(20);
       router.back();
       await flushPromises();
       await new Promise((r) => setTimeout(r, 0));
       await flushPromises();
-      expect(hostsListState.kindFilter.value).toEqual([]);
+      expect(hostsListState.cloudFilter.value).toEqual([]);
+      expect(hostsListState.kubernetesFilter.value).toEqual([]);
       expect(hostsListState.osFilter.value).toEqual([]);
       expect(hostsListState.pageSize.value).toBe(50);
     });
@@ -1065,7 +1166,7 @@ describe("HostsPage", () => {
       await flushPromises();
       expect(router.currentRoute.value.query.page).toBe("3");
       // A narrowed result set on a stale ?page would render a false-empty table.
-      hostsListState.kindFilter.value = ["other"];
+      hostsListState.cloudFilter.value = ["aws"];
       await flushPromises();
       await flushPromises();
       expect(hostsListState.page.value).toBe(1);
@@ -1082,12 +1183,14 @@ describe("HostsPage", () => {
       hostsListState.nameFilter.value = "db";
       hostsListState.sortBy.value = "disk";
       hostsListState.statusFilter.value = "INACTIVE";
-      hostsListState.kindFilter.value = ["other"];
+      hostsListState.cloudFilter.value = ["aws"];
+      hostsListState.kubernetesFilter.value = ["no"];
       hostsListState.osFilter.value = ["windows"];
       await flushPromises();
       expect(router.currentRoute.value.query).toMatchObject({
         status: "INACTIVE",
-        kind: ["other"],
+        cloud: ["aws"],
+        kubernetes: ["no"],
       });
       expect(router.currentRoute.value.query.name).toBe("db");
       expect(router.currentRoute.value.query.sort).toBe("disk");
@@ -1127,6 +1230,45 @@ describe("HostsPage", () => {
       expect(empty.text()).toContain("No hosts match");
       await empty.find("button").trigger("click");
       expect(hostsListState.clearFilters).toHaveBeenCalledTimes(1);
+    });
+
+    describe("while names and clouds are still on their way", () => {
+      const tableLoading = () => wrapper.findComponent({ name: "OTable" }).props("loading");
+      beforeEach(() => {
+        hostsListState.settling.value = true;
+        hostsListState.filtered.value = true;
+      });
+
+      it("shows the table loading, not the empty state, when no row matches yet", async () => {
+        wrapper = await mountPage({}, { OTable: false });
+        const empty = () => wrapper.find('[data-test="hosts-empty-match"]').exists();
+        const hosts = () => wrapper.findAll('[data-test^="hosts-row-"]').length;
+        expect([tableLoading(), hosts(), empty()]).toEqual([false, 3, false]);
+        hostsListState.pagedRows.value = [];
+        hostsListState.filteredRows.value = [];
+        await flushPromises();
+        // The rows it showed before do not match, so they must not stay on screen.
+        expect([tableLoading(), hosts(), empty()]).toEqual([true, 0, false]);
+        hostsListState.settling.value = false;
+        await flushPromises();
+        expect([tableLoading(), empty()]).toEqual([false, true]);
+      });
+
+      it("tells the host panel until they land", async () => {
+        wrapper = await mountPage({ host: "web-01" });
+        const drawer = wrapper.findComponent({ name: "HostDetailDrawer" });
+        expect(drawer.props("settling")).toBe(true);
+        hostsListState.settling.value = false;
+        await flushPromises();
+        expect(drawer.props("settling")).toBe(false);
+      });
+
+      it("never holds an empty fleet in loading", async () => {
+        hostsListState.pagedRows.value = [];
+        hostsListState.fleetSize.value = 0;
+        wrapper = await mountPage();
+        expect(tableLoading()).toBe(false);
+      });
     });
 
     it("blames the range, not the filters, when the fleet itself is empty", async () => {
@@ -1260,6 +1402,8 @@ describe("HostsPage", () => {
         host_id: "uid-1",
         name: "web",
         status: "ACTIVE",
+        cloud: "aws",
+        kubernetes: "yes",
         kind: "other",
         os: "linux",
         page: "2",
@@ -1272,7 +1416,8 @@ describe("HostsPage", () => {
       await flushPromises();
       expect(router.currentRoute.value.query).toEqual({});
       expect(hostsListState.nameFilter.value).toBe("");
-      expect(hostsListState.kindFilter.value).toEqual([]);
+      expect(hostsListState.cloudFilter.value).toEqual([]);
+      expect(hostsListState.kubernetesFilter.value).toEqual([]);
       expect(hostsListState.sortBy.value).toBeNull();
       expect(hostsListState.pageSize.value).toBe(50);
       // The old org's hosts and requests go before the new ones are asked for.
