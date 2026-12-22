@@ -21,7 +21,7 @@ use datafusion::{
         Result,
         tree_node::{TreeNode, TreeNodeRecursion, TreeNodeVisitor},
     },
-    physical_expr::{ScalarFunctionExpr, expressions::Column},
+    physical_expr::ScalarFunctionExpr,
     physical_plan::{
         ExecutionPlan, PhysicalExpr, aggregates::AggregateExec, filter::FilterExec,
         projection::ProjectionExec, sorts::sort_preserving_merge::SortPreservingMergeExec,
@@ -30,8 +30,11 @@ use datafusion::{
 use hashbrown::HashSet;
 
 use crate::datafusion::physical_optimizer::{
-    index_optimizer::utils::{aggregate_input_drops_rows, is_complex_plan},
-    utils::{get_column_name, is_column},
+    index_optimizer::utils::{
+        aggregate_input_drops_rows, aggregate_output, grouped_index_field, is_complex_plan,
+        reads_scan_columns,
+    },
+    utils::get_column_name,
 };
 
 #[rustfmt::skip]
@@ -87,7 +90,8 @@ impl<'n> TreeNodeVisitor<'n> for SimpleDistinctVisitor {
                 && fetch > 0
                 && sort_merge.expr().len() == 1
                 && sort_merge.expr().iter().collect::<Vec<_>>().len() == 1
-                && is_column(&sort_merge.expr().first().expr)
+                && aggregate_output(&sort_merge.expr().first().expr, sort_merge.input())
+                    .is_some_and(|(_, output)| output == 0)
             {
                 self.simple_distinct = Some((
                     "".to_string(), // Will be set when we find the group by field
@@ -106,19 +110,13 @@ impl<'n> TreeNodeVisitor<'n> for SimpleDistinctVisitor {
                 && aggregate.aggr_expr().is_empty()
                 && !aggregate_input_drops_rows(aggregate)
                 && let Some((group_expr, _)) = aggregate.group_expr().expr().first()
+                && let Some(field) = grouped_index_field(aggregate, group_expr, &self.index_fields)
             {
-                let column_name = get_column_name(group_expr);
-                if is_column(group_expr) && self.index_fields.contains(column_name) {
-                    // Update the simple_distinct with the correct field name
-                    if let Some(simple_distinct) = &mut self.simple_distinct {
-                        self.simple_distinct = Some((
-                            column_name.to_string(),
-                            simple_distinct.1,
-                            simple_distinct.2,
-                        ));
-                    }
-                    return Ok(TreeNodeRecursion::Continue);
+                // Update the simple_distinct with the correct field name
+                if let Some(simple_distinct) = &mut self.simple_distinct {
+                    simple_distinct.0 = field.to_string();
                 }
+                return Ok(TreeNodeRecursion::Continue);
             }
             // if not simple distinct, stop visiting
             self.simple_distinct = None;
@@ -126,19 +124,7 @@ impl<'n> TreeNodeVisitor<'n> for SimpleDistinctVisitor {
         } else if let Some(projection) = node.downcast_ref::<ProjectionExec>() {
             // Check ProjectionExec for the structure: [index_field]
             let exprs = projection.expr();
-            // below the aggregate the distinct field must pass through under its own name, or
-            // the index is read for a different field than the one the query groups by
-            let renames_field = self.simple_distinct.as_ref().is_some_and(|(field, ..)| {
-                !field.is_empty()
-                    && exprs.first().is_some_and(|expr| {
-                        // a bare column only: a cast changes the values and their order
-                        expr.expr
-                            .downcast_ref::<Column>()
-                            .is_none_or(|column| column.name() != field)
-                            || expr.alias != *field
-                    })
-            });
-            if exprs.len() == 1 && !renames_field {
+            if exprs.len() == 1 {
                 // First expression should be the index field
                 // We'll validate this in the AggregateExec
                 return Ok(TreeNodeRecursion::Continue);
@@ -152,7 +138,8 @@ impl<'n> TreeNodeVisitor<'n> for SimpleDistinctVisitor {
                 self.simple_distinct
                     .as_ref()
                     .is_some_and(|(field, ..)| *field == column)
-            }) {
+            }) && reads_scan_columns(filter.predicate(), filter.input())
+            {
                 return Ok(TreeNodeRecursion::Continue);
             }
             // If projection doesn't have exactly 2 expressions, stop visiting
@@ -256,6 +243,15 @@ mod tests {
             // a cast below the aggregate changes the values the query groups and orders by
             (
                 "select name from (select cast(name as bigint) as name from t) s group by name order by name asc limit 10",
+                None,
+            ),
+            // the index returns the first names, which need not have the first computed values
+            (
+                "select name from t group by name order by cast(name as bigint) asc limit 10",
+                None,
+            ),
+            (
+                "select upper(name) as upper_name from t group by name order by upper_name asc limit 10",
                 None,
             ),
             // str_match on another index field filters rows, not the distinct field's terms

@@ -538,6 +538,30 @@ fn is_index_aggregate(sql: &str) -> bool {
     counts && !sql.contains(" IS ") && !sql.contains("CAST")
 }
 
+/// Queries that group or sort by a computed column with the name of a stored one.
+fn computed_column_queries() -> Vec<String> {
+    let mut queries = vec![
+        "SELECT _timestamp, agent FROM (SELECT -_timestamp AS _timestamp, agent FROM default) \
+         ORDER BY _timestamp DESC LIMIT 7"
+            .to_string(),
+    ];
+    for (field, expr) in [("agent", "user_id"), ("tokens", "CAST(tokens AS BOOLEAN)")] {
+        let rows = format!("(SELECT _timestamp, {expr} AS {field} FROM default)");
+        queries.push(format!(
+            "SELECT {field}, count(*) AS cnt FROM {rows} \
+             GROUP BY {field} ORDER BY cnt DESC, {field} ASC LIMIT 3"
+        ));
+        queries.push(format!(
+            "SELECT {field} FROM {rows} GROUP BY {field} ORDER BY {field} LIMIT 10"
+        ));
+        queries.push(format!(
+            "SELECT histogram(_timestamp) AS ts, {field}, count(*) AS cnt FROM {rows} \
+             GROUP BY ts, {field}"
+        ));
+    }
+    queries
+}
+
 #[tokio::test]
 async fn test_index_answers_match_the_rows() {
     let org = format!("index_answers_{}", rand::random::<u32>());
@@ -608,7 +632,12 @@ async fn check_answers(org: String) {
     let schema = batches[0].schema();
     let empty = NewEmptyTable::new("default", schema.clone()).with_partitions(4);
     let ctx = context(Arc::new(empty)).await;
-    let queries = [filtered_queries(), outer_filter_queries()].concat();
+    let queries = [
+        filtered_queries(),
+        outer_filter_queries(),
+        computed_column_queries(),
+    ]
+    .concat();
     let mut wrong = Vec::new();
     for source in &sources {
         let partitions = source.rows.iter().map(|batch| vec![batch.clone()]);

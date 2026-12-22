@@ -46,7 +46,7 @@ use parking_lot::Mutex;
 use crate::{
     datafusion::{
         physical_optimizer::{
-            index_optimizer::utils::{passes_every_row, reads_scan_columns},
+            index_optimizer::utils::{is_index_column, passes_every_row, reads_scan_columns},
             utils::{extract_string_literal, get_column_name, is_value},
         },
         udf::{
@@ -406,50 +406,6 @@ fn is_canonical_text(value: &str, data_type: &DataType) -> bool {
         DataType::Boolean => matches!(value, "true" | "false"),
         _ => false,
     }
-}
-
-fn is_index_column(expr: &Arc<dyn PhysicalExpr>, schema: &Schema) -> bool {
-    if expr.downcast_ref::<Column>().is_some() {
-        expr.data_type(schema)
-            .is_ok_and(|dt| is_tantivy_indexed_type(&dt))
-    } else if let Some(cast) = expr.downcast_ref::<CastExpr>() {
-        is_index_column(cast.expr(), schema)
-            && cast
-                .expr()
-                .data_type(schema)
-                .is_ok_and(|src| is_byte_preserving_cast(&src, cast.cast_type()))
-    } else {
-        false
-    }
-}
-
-// Other Arrow types are indexed as empty strings in tantivy_utils::index_builder.
-fn is_tantivy_indexed_type(dt: &DataType) -> bool {
-    matches!(
-        dt,
-        DataType::Utf8
-            | DataType::LargeUtf8
-            | DataType::Utf8View
-            | DataType::Int64
-            | DataType::UInt64
-            | DataType::Float64
-            | DataType::Boolean
-    )
-}
-
-// Only casts that preserve stored term bytes can safely query Tantivy or bloom.
-fn is_byte_preserving_cast(from: &DataType, to: &DataType) -> bool {
-    if !is_tantivy_indexed_type(from) {
-        return false;
-    }
-    from == to
-        || matches!(
-            (from, to),
-            (
-                DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View,
-                DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View,
-            )
-        )
 }
 
 // only `col [I]LIKE '%x%'` on a plain column, since the index stores the uncast value
