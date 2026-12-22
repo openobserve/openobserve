@@ -38,7 +38,12 @@ import {
 } from "@/composables/security/useDetectionPreview";
 import alertsService from "@/services/alerts";
 import analytics from "@/services/product_analytics";
-import { detectionFolderId, detectionSaveFailure } from "@/utils/security/detectionFolder";
+import {
+  detectionFolderId,
+  detectionSaveFailure,
+  detectionStepFailureKey,
+  type DetectionSaveStep,
+} from "@/utils/security/detectionFolder";
 import { invalidateSiemDetections } from "@/composables/security/useSiemDetections";
 import { useSecurityAccess } from "@/composables/security/useSecurityAccess";
 import destinationService from "@/services/alert_destination";
@@ -485,10 +490,9 @@ watch(
 );
 
 // A 403 carries the reason, such as a missing Security permission, so it is shown as sent.
-function createErrorMessage(e: unknown) {
+function createErrorMessage(e: unknown, step: DetectionSaveStep) {
   const { reason, forbidden } = detectionSaveFailure(e);
-  if (reason) return raw(reason);
-  return forbidden ? t("siem.detections.createForbidden") : t("siem.detections.createFailed");
+  return reason ? raw(reason) : t(detectionStepFailureKey(step, forbidden));
 }
 
 const preview = useDetectionPreview();
@@ -612,9 +616,12 @@ async function save(value: NewDetectionForm) {
     await saveEdit(props.edit, value);
     return;
   }
+  let step: DetectionSaveStep = "create";
   try {
     if (unseenFields.value.length) {
+      step = "columns";
       await securitySigma.addColumns(props.orgId, pickedStream.value, unseenFields.value);
+      step = "create";
     }
     // The alerts API stores SQL unchecked, and a query that cannot plan errors on every run.
     const failure = await preview.validate(props.orgId, payload.query_condition.sql);
@@ -639,7 +646,7 @@ async function save(value: NewDetectionForm) {
     emit("created", payload.name);
     emit("update:open", false);
   } catch (e: any) {
-    const message = createErrorMessage(e);
+    const message = createErrorMessage(e, step);
     saveFailure.value = message;
     toast({ variant: "error", message });
   }
@@ -647,9 +654,12 @@ async function save(value: NewDetectionForm) {
 
 /** The server recompiles the edited rule, so the stored Sigma and the SQL it runs change together. */
 async function saveEdit(target: DetectionEditTarget, value: NewDetectionForm) {
+  let step: DetectionSaveStep = "create";
   try {
     if (unseenFields.value.length) {
+      step = "columns";
       await securitySigma.addColumns(props.orgId, pickedStream.value, unseenFields.value);
+      step = "create";
     }
     const res = await securitySigma.updateDetection(props.orgId, target.alertId, {
       rule_yaml: customYaml.value,
@@ -669,7 +679,7 @@ async function saveEdit(target: DetectionEditTarget, value: NewDetectionForm) {
     emit("updated", res.data?.name ?? target.name);
     emit("update:open", false);
   } catch (e: any) {
-    const message = createErrorMessage(e);
+    const message = createErrorMessage(e, step);
     saveFailure.value = message;
     toast({ variant: "error", message });
   }

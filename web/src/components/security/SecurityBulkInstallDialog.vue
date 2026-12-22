@@ -35,6 +35,8 @@ import {
   DETECTIONS_FOLDER_NAME,
   detectionFolderId,
   detectionSaveFailure,
+  detectionStepFailureKey,
+  type DetectionSaveStep,
 } from "@/utils/security/detectionFolder";
 import {
   targetKey,
@@ -227,10 +229,9 @@ watch(
 
 const preview = useDetectionPreview();
 
-function failureReason(e: unknown): I18nText {
+function failureReason(e: unknown, step: DetectionSaveStep = "create"): I18nText {
   const { reason, forbidden } = detectionSaveFailure(e);
-  if (reason) return raw(reason);
-  return forbidden ? t("siem.detections.createForbidden") : t("siem.detections.createFailed");
+  return reason ? raw(reason) : t(detectionStepFailureKey(step, forbidden));
 }
 
 const backfillChosen = form.useStore((s: { values: BulkInstallForm }) => !!s.values.backfill);

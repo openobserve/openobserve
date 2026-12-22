@@ -1124,6 +1124,8 @@
       "notifyFailingHint": "Diese Regel wurde ausgelöst, aber ihre letzte Benachrichtigung konnte nicht zugestellt werden. Prüfen Sie die Ziele im Verlauf.",
       "correlationWindow": "Durch die Zeitspanne der Korrelation festgelegt",
       "createForbidden": "Zum Erstellen einer Erkennung ist die Security-Berechtigung erforderlich",
+      "columnsForbidden": "Zum Hinzufügen der Spalten, die diese Regel liest, ist die Security-Autorenberechtigung für eine lesbare Security-Quelle erforderlich",
+      "columnsFailed": "Die Spalten, die diese Regel liest, konnten nicht hinzugefügt werden",
       "preview": {
         "run": "Vorschau im Verlauf",
         "hint": "Führt die Regel wie der Scheduler über den gewählten Bereich aus und gibt an, was ausgelöst worden wäre.",

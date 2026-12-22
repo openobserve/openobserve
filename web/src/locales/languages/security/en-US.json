@@ -1124,6 +1124,8 @@
       "notifyFailingHint": "This rule fired but its last notification could not be delivered. Check its destinations in History.",
       "correlationWindow": "Set by the correlation's timespan",
       "createForbidden": "Creating a detection needs the Security permission",
+      "columnsForbidden": "Adding the columns this rule reads needs the Security author permission, on a Security source you can read",
+      "columnsFailed": "Could not add the columns this rule reads",
       "preview": {
         "run": "Preview on history",
         "hint": "Runs the rule over the chosen range the way the scheduler does and says what would have fired",

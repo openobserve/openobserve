@@ -2642,6 +2642,7 @@ fn service_route_table() -> Router {
             .route("/{org_id}/security/sources/{stream_name}/include", post(security::sources::set_inclusion))
             .route("/{org_id}/security/sources/{stream_name}/source_type", post(security::sources::set_source_type))
             .route("/{org_id}/security/sources/{stream_name}/schema", get(security::sources::get_source_schema))
+            .route("/{org_id}/security/sources/{stream_name}/columns", post(security::sources::add_columns))
             // Sigma catalog, compiler and ATT&CK coverage: reads, compile is POST only for the body
             .route("/{org_id}/security/sigma/catalog", get(security::sigma::get_catalog))
             .route("/{org_id}/security/sigma/compile", post(security::sigma::compile))

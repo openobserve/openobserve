@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     sync::{Arc, LazyLock, Mutex},
 };
@@ -25,13 +26,18 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use config::{
+    ALL_VALUES_COL_NAME, ID_COL_NAME, O2_INGEST_TS_COL_NAME, ORIGINAL_DATA_COL_NAME,
+    TIMESTAMP_COL_NAME,
     meta::{
         function::Transform,
         pipeline::Pipeline,
         search::Request as SearchRequest,
-        stream::{SecuritySourceSetting, StreamType, UpdateStreamSettings},
+        stream::{
+            SecuritySourceSetting, StreamField, StreamType, UpdateSettingsWrapper,
+            UpdateStreamSettings,
+        },
     },
-    utils::{sql::quote_identifier, time::now_micros},
+    utils::{flatten::format_label_name_cow, sql::quote_identifier, time::now_micros},
 };
 use o2_enterprise::enterprise::security::{
     ocsf::severity::{SeveritySql, severity_sql},
@@ -52,7 +58,8 @@ use o2_enterprise::enterprise::security::{
         listing::{SourceListing, StreamInput, build_listing},
         selection::{
             CLASSIFIER_ACTOR, ClassifyCandidate, ClassifyMemo, StreamRef, StreamVerdict,
-            classify_queue, judge_stream, manual_type_update, unmatched_verdict, verdict_update,
+            classify_queue, judge_stream, manual_type_update, source_reason, unmatched_verdict,
+            verdict_update,
         },
     },
 };
@@ -82,6 +89,19 @@ const SAMPLE_ROWS: i64 = 30;
 /// A day, so a source that is quiet this hour still classifies from its rows.
 const SAMPLE_WINDOW_US: i64 = 24 * 3_600_000_000;
 const CONCURRENCY: usize = 2;
+/// Most columns one request may add; a Sigma rule reads far fewer.
+const MAX_NEW_COLUMNS: usize = 50;
+const MAX_COLUMN_NAME_CHARS: usize = 256;
+/// The types the Sigma compiler creates a rule's unseen columns with.
+const COLUMN_TYPES: [&str; 2] = ["Utf8", "Int64"];
+/// Columns ingestion owns; a request naming one leaves it alone.
+const RESERVED_COLUMNS: [&str; 5] = [
+    TIMESTAMP_COL_NAME,
+    ID_COL_NAME,
+    ORIGINAL_DATA_COL_NAME,
+    ALL_VALUES_COL_NAME,
+    O2_INGEST_TS_COL_NAME,
+];
 
 /// What this node last learned per (org, stream), so a classify pass skips settled streams.
 static CLASSIFY_MEMO: LazyLock<Mutex<HashMap<(String, String), ClassifyMemo>>> =
@@ -183,6 +203,20 @@ pub struct SourcesResponse {
     pub listing: SourceListing,
     /// False when the caller may read no logs stream, so an empty list is a missing grant.
     pub streams_readable: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ColumnsRequest {
+    pub fields: Vec<StreamField>,
+}
+
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct ColumnsResponse {
+    pub added: Vec<String>,
+    /// Already in the schema, so left as they are.
+    pub present: Vec<String>,
+    /// Owned by ingestion, so never created here.
+    pub reserved: Vec<String>,
 }
 
 pub async fn list_sources(
@@ -443,6 +477,56 @@ pub async fn set_source_type(
     match store_setting(&org_id, &user_id, &stream_name, setting).await {
         Ok(setting) => Json(SourceTypeResponse { setting }).into_response(),
         Err(resp) => resp,
+    }
+}
+
+/// Creates the columns a detection reads before any event carries them, on a Security source only.
+pub async fn add_columns(
+    Path((org_id, stream_name)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+    Json(req): Json<ColumnsRequest>,
+) -> Response {
+    let user_id = user_email.user_id;
+    if let Err(denied) = require(&org_id, &user_id, "POST").await {
+        return denied;
+    }
+    let fields = match checked_columns(req.fields) {
+        Ok(fields) => fields,
+        Err(message) => return MetaHttpResponse::bad_request(message),
+    };
+    let lock = stream_lock(&org_id, &stream_name);
+    let _guard = lock.lock().await;
+    let Some(settings) = infra::schema::get_settings(&org_id, &stream_name, StreamType::Logs).await
+    else {
+        return MetaHttpResponse::not_found("Stream not found");
+    };
+    // Without the Streams update grant, this route may only shape what Security already reads.
+    if source_reason(settings.security.as_ref()).is_none() {
+        return MetaHttpResponse::forbidden("Columns can be added only to a Security source");
+    }
+    if let Err(denied) = super::guard_stream_reads(&org_id, &user_id, [stream_name.as_str()]).await
+    {
+        return denied;
+    }
+    let schema = match infra::schema::get(&org_id, &stream_name, StreamType::Logs).await {
+        Ok(schema) => schema,
+        Err(e) => return MetaHttpResponse::internal_error(e),
+    };
+    let (add, outcome) = plan_columns(fields, |name| schema.field_with_name(name).is_ok());
+    if add.is_empty() {
+        return Json(outcome).into_response();
+    }
+    let update = UpdateStreamSettings {
+        fields: UpdateSettingsWrapper {
+            add,
+            remove: Vec::new(),
+        },
+        ..Default::default()
+    };
+    match stream::update_stream_settings(&org_id, &stream_name, StreamType::Logs, update).await {
+        Ok(resp) if resp.status() == StatusCode::OK => Json(outcome).into_response(),
+        Ok(resp) => resp,
+        Err(e) => MetaHttpResponse::internal_error(e),
     }
 }
 
@@ -857,6 +941,61 @@ async fn store_setting_as(
 /// `match_all()` needs a full-text field, which vendor logs lack until every value is indexed.
 fn all_values_indexed(setting: Option<&SecuritySourceSetting>) -> Option<bool> {
     o2_enterprise::enterprise::security::streams::admits_security_read(setting).then_some(true)
+}
+
+/// The request's columns, deduplicated, with each type in its canonical spelling.
+fn checked_columns(fields: Vec<StreamField>) -> Result<Vec<StreamField>, String> {
+    if fields.len() > MAX_NEW_COLUMNS {
+        return Err(format!(
+            "At most {MAX_NEW_COLUMNS} columns can be added at once"
+        ));
+    }
+    let mut out: Vec<StreamField> = Vec::with_capacity(fields.len());
+    for field in fields {
+        // The stored name must be the one the detection SQL reads, so no rewrite is accepted.
+        let valid = !field.name.is_empty()
+            && field.name.chars().count() <= MAX_COLUMN_NAME_CHARS
+            && matches!(format_label_name_cow(&field.name), Cow::Borrowed(_));
+        if !valid {
+            return Err(format!("Invalid column name {:?}", field.name));
+        }
+        let Some(data_type) = COLUMN_TYPES
+            .iter()
+            .find(|t| t.eq_ignore_ascii_case(&field.r#type))
+        else {
+            return Err(format!(
+                "Column {} has unsupported type {:?}",
+                field.name, field.r#type
+            ));
+        };
+        if !out.iter().any(|f| f.name == field.name) {
+            out.push(StreamField {
+                name: field.name,
+                r#type: data_type.to_string(),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Splits checked columns into those to create and the outcome to report for every one.
+fn plan_columns(
+    fields: Vec<StreamField>,
+    exists: impl Fn(&str) -> bool,
+) -> (Vec<StreamField>, ColumnsResponse) {
+    let mut outcome = ColumnsResponse::default();
+    let mut add = Vec::new();
+    for field in fields {
+        if RESERVED_COLUMNS.contains(&field.name.as_str()) {
+            outcome.reserved.push(field.name);
+        } else if exists(&field.name) {
+            outcome.present.push(field.name);
+        } else {
+            outcome.added.push(field.name.clone());
+            add.push(field);
+        }
+    }
+    (add, outcome)
 }
 
 fn new_id() -> String {
@@ -1624,6 +1763,80 @@ mod tests {
         }
     }
 
+    fn column(name: &str, data_type: &str) -> StreamField {
+        StreamField {
+            name: name.to_string(),
+            r#type: data_type.to_string(),
+        }
+    }
+
+    #[test]
+    fn test_checked_columns_refuse_names_the_stream_would_rewrite() {
+        for name in ["", "EventID", "process.name", "a b", &"x".repeat(257)] {
+            assert!(
+                checked_columns(vec![column(name, "Utf8")]).is_err(),
+                "{name:?}"
+            );
+        }
+        assert!(checked_columns(vec![column("event_id", "Utf8")]).is_ok());
+    }
+
+    #[test]
+    fn test_checked_columns_accept_only_the_compilers_types() {
+        for data_type in ["Float64", "Boolean", "Binary", "", "Utf8; DROP"] {
+            assert!(
+                checked_columns(vec![column("x", data_type)]).is_err(),
+                "{data_type:?}"
+            );
+        }
+        let checked = checked_columns(vec![
+            column("a", "utf8"),
+            column("b", "INT64"),
+            column("a", "Utf8"),
+        ])
+        .unwrap();
+        let types: Vec<(&str, &str)> = checked
+            .iter()
+            .map(|f| (f.name.as_str(), f.r#type.as_str()))
+            .collect();
+        assert_eq!(types, [("a", "Utf8"), ("b", "Int64")]);
+    }
+
+    #[test]
+    fn test_checked_columns_cap_one_request() {
+        let many: Vec<StreamField> = (0..=MAX_NEW_COLUMNS)
+            .map(|i| column(&format!("c{i}"), "Utf8"))
+            .collect();
+        assert!(checked_columns(many[..MAX_NEW_COLUMNS].to_vec()).is_ok());
+        assert!(checked_columns(many).is_err());
+    }
+
+    #[test]
+    fn test_plan_columns_leaves_reserved_and_existing_columns_alone() {
+        let (add, outcome) = plan_columns(
+            vec![
+                column(TIMESTAMP_COL_NAME, "Int64"),
+                column(ALL_VALUES_COL_NAME, "Utf8"),
+                column("message", "Utf8"),
+                column("event_id", "Int64"),
+            ],
+            |name| name == "message",
+        );
+        assert_eq!(add.len(), 1);
+        assert_eq!(add[0].name, "event_id");
+        assert_eq!(
+            outcome,
+            ColumnsResponse {
+                added: vec!["event_id".to_string()],
+                present: vec!["message".to_string()],
+                reserved: vec![
+                    TIMESTAMP_COL_NAME.to_string(),
+                    ALL_VALUES_COL_NAME.to_string()
+                ],
+            }
+        );
+    }
+
     #[test]
     fn test_stream_lock_is_shared_per_stream() {
         let a = stream_lock("o", "s");
@@ -2120,6 +2333,142 @@ mod tests {
             assert_status(resp, StatusCode::BAD_REQUEST).await;
             assert_eq!(functions_and_pipelines(&org).await, before);
             assert_eq!(before, (0, 0));
+        }
+
+        async fn add(org: &str, user: &str, fields: Value) -> (StatusCode, Value) {
+            let req: ColumnsRequest =
+                serde_json::from_value(serde_json::json!({ "fields": fields })).unwrap();
+            body_json(
+                add_columns(
+                    Path((org.to_string(), "web".to_string())),
+                    as_user(user),
+                    Json(req),
+                )
+                .await,
+            )
+            .await
+        }
+
+        async fn included_web(security: &[&'static str]) -> (String, String) {
+            let (org, user) = org_with_stream(security).await;
+            write_security(
+                &org,
+                "web",
+                SecuritySourceSetting {
+                    included: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await;
+            (org, user)
+        }
+
+        async fn has_column(org: &str, name: &str) -> bool {
+            for _ in 0..100 {
+                let schema = infra::schema::get(org, "web", StreamType::Logs)
+                    .await
+                    .unwrap();
+                if schema.field_with_name(name).is_ok() {
+                    return true;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            false
+        }
+
+        #[tokio::test]
+        async fn test_adding_columns_needs_the_security_author_grant() {
+            let (org, user) = included_web(&["GET", "PUT"]).await;
+            let (status, body) = add(
+                &org,
+                &user,
+                serde_json::json!([{"name": "event_id", "type": "Int64"}]),
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        }
+
+        #[tokio::test]
+        async fn test_columns_are_added_only_to_a_security_source() {
+            let (org, user) = org_with_stream(&["GET", "POST"]).await;
+            let (status, body) = add(
+                &org,
+                &user,
+                serde_json::json!([{"name": "event_id", "type": "Int64"}]),
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+            let schema = infra::schema::get(&org, "web", StreamType::Logs)
+                .await
+                .unwrap();
+            assert!(schema.field_with_name("event_id").is_err());
+        }
+
+        #[tokio::test]
+        async fn test_an_invalid_column_is_refused_and_nothing_is_added() {
+            let (org, user) = included_web(&["GET", "POST"]).await;
+            let (status, body) = add(
+                &org,
+                &user,
+                serde_json::json!([
+                    {"name": "event_id", "type": "Int64"},
+                    {"name": "Bad Name", "type": "Utf8"}
+                ]),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+            let schema = infra::schema::get(&org, "web", StreamType::Logs)
+                .await
+                .unwrap();
+            assert!(schema.field_with_name("event_id").is_err());
+        }
+
+        #[tokio::test]
+        async fn test_existing_and_reserved_columns_are_a_no_op() {
+            let (org, user) = included_web(&["GET", "POST"]).await;
+            let (status, body) = add(
+                &org,
+                &user,
+                serde_json::json!([
+                    {"name": "message", "type": "Utf8"},
+                    {"name": "_timestamp", "type": "Int64"}
+                ]),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body["added"], serde_json::json!([]));
+            assert_eq!(body["present"], serde_json::json!(["message"]));
+            assert_eq!(body["reserved"], serde_json::json!(["_timestamp"]));
+        }
+
+        #[tokio::test]
+        async fn test_an_author_adds_a_security_sources_new_columns() {
+            let (org, user) = included_web(&["GET", "POST"]).await;
+            let (status, body) = add(
+                &org,
+                &user,
+                serde_json::json!([
+                    {"name": "event_id", "type": "Int64"},
+                    {"name": "process_name", "type": "Utf8"},
+                    {"name": "message", "type": "Utf8"}
+                ]),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(
+                body["added"],
+                serde_json::json!(["event_id", "process_name"])
+            );
+            assert_eq!(body["present"], serde_json::json!(["message"]));
+            assert!(has_column(&org, "event_id").await);
+            assert!(has_column(&org, "process_name").await);
+            let schema = infra::schema::get(&org, "web", StreamType::Logs)
+                .await
+                .unwrap();
+            assert_eq!(
+                schema.field_with_name("event_id").unwrap().data_type(),
+                &arrow_schema::DataType::Int64
+            );
         }
     }
 }

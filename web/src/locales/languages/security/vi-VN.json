@@ -1124,6 +1124,8 @@
       "notifyFailingHint": "Quy tắc này đã kích hoạt nhưng thông báo gần nhất không gửi được. Hãy kiểm tra các đích nhận trong Lịch sử.",
       "correlationWindow": "Được xác định bởi khoảng thời gian của tương quan",
       "createForbidden": "Tạo phát hiện cần quyền Bảo mật",
+      "columnsForbidden": "Thêm các cột mà quy tắc này đọc cần quyền tác giả Bảo mật, trên một nguồn Bảo mật mà bạn có thể đọc",
+      "columnsFailed": "Không thể thêm các cột mà quy tắc này đọc",
       "preview": {
         "run": "Xem trước trên lịch sử",
         "hint": "Chạy quy tắc trên khoảng đã chọn theo cách bộ lập lịch thực hiện và cho biết những gì sẽ được kích hoạt",

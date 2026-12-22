@@ -271,6 +271,7 @@ POST /api/{org_id}/security/sources/classify | backend of the Security (SIEM) pa
 POST /api/{org_id}/security/sources/match | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/sources/types | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/sources/{stream_name}/attach | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/sources/{stream_name}/columns | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/sources/{stream_name}/detach | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/sources/{stream_name}/include | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/sources/{stream_name}/schema | backend of the Security (SIEM) pages, not a public API

@@ -70,6 +70,13 @@ export interface UnseenField {
   type: string;
 }
 
+/** Columns a Security source gained, and those it already had or ingestion owns. */
+export interface AddedColumns {
+  added: string[];
+  present: string[];
+  reserved: string[];
+}
+
 /** One group a detection firing fired on, and the events behind it. */
 export interface EvidenceGroup {
   values: Record<string, unknown>;
@@ -363,9 +370,10 @@ const securitySigma = {
     http().delete(`/api/${org}/security/allowlists/${encodeURIComponent(listId)}`),
   /** Creates columns a detection reads before any event carries them, so its query plans. */
   addColumns: (org: string, stream: string, fields: UnseenField[]) =>
-    http().put(`/api/${org}/streams/${encodeURIComponent(stream)}/settings?type=logs`, {
-      fields: { add: fields.map((f) => ({ name: f.name, type: f.type })) },
-    }),
+    http().post<AddedColumns>(
+      `/api/${org}/security/sources/${encodeURIComponent(stream)}/columns`,
+      { fields: fields.map((f) => ({ name: f.name, type: f.type })) },
+    ),
 };
 
 export default securitySigma;

@@ -1124,6 +1124,8 @@
       "notifyFailingHint": "此规则已触发，但其最近一次通知未能送达。请在“历史”中检查其通知目标。",
       "correlationWindow": "由关联规则的时间跨度决定",
       "createForbidden": "创建检测需要安全权限",
+      "columnsForbidden": "添加此规则读取的列需要对你可读取的安全数据源拥有安全作者权限",
+      "columnsFailed": "无法添加此规则读取的列",
       "preview": {
         "run": "在历史数据上预览",
         "hint": "按调度器的方式在选定的时间范围内运行该规则，并说明哪些会触发",

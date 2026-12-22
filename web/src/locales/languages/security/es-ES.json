@@ -1124,6 +1124,8 @@
       "notifyFailingHint": "Esta regla se activó, pero no se pudo entregar su última notificación. Revisa sus destinos en Historial.",
       "correlationWindow": "Lo define el intervalo de tiempo de la correlación",
       "createForbidden": "Crear una detección requiere el permiso de Seguridad",
+      "columnsForbidden": "Añadir las columnas que lee esta regla requiere el permiso de autor de Seguridad, en una fuente de Seguridad que puedas leer",
+      "columnsFailed": "No se pudieron añadir las columnas que lee esta regla",
       "preview": {
         "run": "Vista previa sobre el historial",
         "hint": "Ejecuta la regla sobre el rango elegido igual que lo hace el programador e indica qué se habría disparado",

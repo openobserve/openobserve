@@ -1124,6 +1124,8 @@
       "notifyFailingHint": "Cette règle s'est déclenchée, mais sa dernière notification n'a pas pu être livrée. Vérifiez ses destinations dans l'historique.",
       "correlationWindow": "Défini par la durée de la corrélation",
       "createForbidden": "La création d'une détection nécessite l'autorisation Security",
+      "columnsForbidden": "L'ajout des colonnes lues par cette règle nécessite l'autorisation d'auteur Security, sur une source Security que vous pouvez lire",
+      "columnsFailed": "Impossible d'ajouter les colonnes lues par cette règle",
       "preview": {
         "run": "Aperçu sur l'historique",
         "hint": "Exécute la règle sur la plage choisie comme le fait le planificateur et indique ce qui se serait déclenché",

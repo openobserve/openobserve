@@ -1124,6 +1124,8 @@
       "notifyFailingHint": "此規則已觸發，但其最近一次通知未能送達。請在「歷程記錄」中檢查其通知目標。",
       "correlationWindow": "由關聯規則的時間跨度決定",
       "createForbidden": "建立偵測需要安全權限",
+      "columnsForbidden": "新增此規則讀取的欄位需要對你可讀取的安全資料來源擁有安全作者權限",
+      "columnsFailed": "無法新增此規則讀取的欄位",
       "preview": {
         "run": "以歷史資料預覽",
         "hint": "依排程器的方式在所選範圍內執行規則，並說明會觸發哪些項目",

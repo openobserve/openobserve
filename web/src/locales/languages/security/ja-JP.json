@@ -1124,6 +1124,8 @@
       "notifyFailingHint": "このルールは発火しましたが、最後の通知を配信できませんでした。履歴で通知先を確認してください。",
       "correlationWindow": "相関ルールの期間で決まります",
       "createForbidden": "検知を作成するには Security 権限が必要です",
+      "columnsForbidden": "このルールが読む列を追加するには、読み取り可能な Security ソースに対する Security 作成者権限が必要です",
+      "columnsFailed": "このルールが読む列を追加できませんでした",
       "preview": {
         "run": "履歴でプレビュー",
         "hint": "選択した範囲でスケジューラーと同じ方法でルールを実行し、何が発火したかを表示します",

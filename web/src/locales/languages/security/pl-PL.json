@@ -1124,6 +1124,8 @@
       "notifyFailingHint": "Ta reguła została wyzwolona, ale ostatniego powiadomienia nie udało się dostarczyć. Sprawdź jej miejsca docelowe w Historii.",
       "correlationWindow": "Ustalany przez przedział czasu korelacji",
       "createForbidden": "Utworzenie detekcji wymaga uprawnienia Security",
+      "columnsForbidden": "Dodanie kolumn odczytywanych przez tę regułę wymaga uprawnienia autora Security do źródła Security, które możesz odczytać",
+      "columnsFailed": "Nie udało się dodać kolumn odczytywanych przez tę regułę",
       "preview": {
         "run": "Podgląd na historii",
         "hint": "Uruchamia regułę w wybranym zakresie tak jak harmonogram i pokazuje, co by się wyzwoliło",

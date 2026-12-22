@@ -1124,6 +1124,8 @@
       "notifyFailingHint": "이 규칙은 발생했지만 마지막 알림을 전달하지 못했습니다. 기록에서 알림 대상을 확인하세요.",
       "correlationWindow": "상관 규칙의 시간 범위로 정해집니다",
       "createForbidden": "탐지를 생성하려면 Security 권한이 필요합니다",
+      "columnsForbidden": "이 규칙이 읽는 열을 추가하려면 읽을 수 있는 Security 소스에 대한 Security 작성자 권한이 필요합니다",
+      "columnsFailed": "이 규칙이 읽는 열을 추가할 수 없습니다",
       "preview": {
         "run": "이력으로 미리보기",
         "hint": "선택한 범위에서 스케줄러와 같은 방식으로 규칙을 실행하고 무엇이 발생했을지 보여줍니다",

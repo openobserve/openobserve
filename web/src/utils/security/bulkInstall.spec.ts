@@ -141,6 +141,33 @@ describe("runBulkInstall", () => {
     expect(order).toEqual(["add", "validate"]);
   });
 
+  it("reports a refused column add as the column step and saves nothing", async () => {
+    const res = compiled();
+    res.compiled!.unseenFields = [{ name: "eventtype", type: "Utf8" }];
+    const failureReason = vi.fn((_e: unknown, step: string) => raw(step));
+    const d = deps({
+      compile: vi.fn(async () => res),
+      addColumns: vi.fn(async () => Promise.reject({ response: { status: 403 } })),
+      failureReason,
+    });
+    const [result] = await runBulkInstall([target(rule("a"))], settings, d);
+    expect(result.status).toBe("failed");
+    expect(result.reason).toBe("columns");
+    expect(failureReason).toHaveBeenCalledWith({ response: { status: 403 } }, "columns");
+    expect(d.validate).not.toHaveBeenCalled();
+    expect(d.create).not.toHaveBeenCalled();
+  });
+
+  it("reports a refused save as the create step", async () => {
+    const failureReason = vi.fn((_e: unknown, step: string) => raw(step));
+    const d = deps({
+      create: vi.fn(async () => Promise.reject({ response: { status: 403 } })),
+      failureReason,
+    });
+    const [result] = await runBulkInstall([target(rule("a"))], settings, d);
+    expect(result.reason).toBe("create");
+  });
+
   it("creates exactly what the dialog builder produces, in the chosen folder", async () => {
     const d = deps();
     const results = await runBulkInstall([target(rule("a"))], settings, d);

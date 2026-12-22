@@ -1124,6 +1124,8 @@
       "notifyFailingHint": "Questa regola è scattata ma l'ultima notifica non ha potuto essere consegnata. Controlla le sue destinazioni in Cronologia.",
       "correlationWindow": "Definito dall'intervallo di tempo della correlazione",
       "createForbidden": "Creare un rilevamento richiede il permesso Sicurezza",
+      "columnsForbidden": "Aggiungere le colonne lette da questa regola richiede il permesso di autore Sicurezza, su una sorgente Sicurezza che puoi leggere",
+      "columnsFailed": "Impossibile aggiungere le colonne lette da questa regola",
       "preview": {
         "run": "Esegui l'anteprima sullo storico",
         "hint": "Esegue la regola sull'intervallo scelto come farebbe lo scheduler e indica cosa sarebbe scattato",

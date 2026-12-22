@@ -11,6 +11,7 @@ import { raw, type I18nText } from "@/types/i18n";
 
 import { blockedReason } from "./compileText";
 import { buildDetectionAlert } from "./detection";
+import type { DetectionSaveStep } from "./detectionFolder";
 
 export interface BulkTarget {
   rule: CatalogRule;
@@ -59,7 +60,7 @@ export interface BulkDeps {
   create: (payload: Record<string, any>, folderId: string) => Promise<void>;
   /** Names already taken in the org; a detection never reuses one. */
   takenNames: Set<string>;
-  failureReason: (error: unknown) => I18nText;
+  failureReason: (error: unknown, step: DetectionSaveStep) => I18nText;
   messages: { duplicate: (name: string) => I18nText; correlationBlocked: I18nText };
   concurrency?: number;
 }
@@ -77,6 +78,7 @@ async function installOne(
     stream: target.stream,
     name: "",
   };
+  let step: DetectionSaveStep = "create";
   try {
     const schema = await schemaOf(target.stream);
     const res = await deps.compile({
@@ -124,7 +126,11 @@ async function installOne(
     }
     deps.takenNames.add(name);
     const unseen = compiled.unseenFields ?? [];
-    if (unseen.length && deps.addColumns) await deps.addColumns(target.stream, unseen);
+    if (unseen.length && deps.addColumns) {
+      step = "columns";
+      await deps.addColumns(target.stream, unseen);
+      step = "create";
+    }
     const failure = await deps.validate(payload.query_condition.sql);
     if (failure) {
       deps.takenNames.delete(name);
@@ -138,7 +144,7 @@ async function installOne(
     }
     return { ...base, name, status: "installed", reason: raw("") };
   } catch (e) {
-    return { ...base, status: "failed", reason: deps.failureReason(e) };
+    return { ...base, status: "failed", reason: deps.failureReason(e, step) };
   }
 }
 

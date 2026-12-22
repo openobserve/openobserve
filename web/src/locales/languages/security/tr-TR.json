@@ -1124,6 +1124,8 @@
       "notifyFailingHint": "Bu kural tetiklendi ancak son bildirimi iletilemedi. Hedeflerini Geçmiş sekmesinden kontrol edin.",
       "correlationWindow": "Korelasyonun zaman aralığına göre belirlenir",
       "createForbidden": "Algılama oluşturmak için Güvenlik izni gerekir",
+      "columnsForbidden": "Bu kuralın okuduğu sütunları eklemek, okuyabildiğiniz bir Güvenlik kaynağında Güvenlik yazar izni gerektirir",
+      "columnsFailed": "Bu kuralın okuduğu sütunlar eklenemedi",
       "preview": {
         "run": "Geçmişte önizle",
         "hint": "Kuralı, zamanlayıcının yaptığı gibi seçilen aralıkta çalıştırır ve neyin tetikleneceğini söyler",

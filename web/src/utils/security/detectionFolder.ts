@@ -25,6 +25,17 @@ export const detectionSaveFailure = (error: unknown): { reason?: string; forbidd
   return { reason, forbidden: isForbidden(error) };
 };
 
+/** Which save step failed: adding a rule's new columns, or compiling, checking and storing it. */
+export type DetectionSaveStep = "columns" | "create";
+
+/** The message for a refused step that carried no reason of its own. */
+export const detectionStepFailureKey = (step: DetectionSaveStep, forbidden: boolean) => {
+  if (step === "columns") {
+    return forbidden ? "siem.detections.columnsForbidden" : "siem.detections.columnsFailed";
+  }
+  return forbidden ? "siem.detections.createForbidden" : "siem.detections.createFailed";
+};
+
 /** The "Security Detections" alert folder, created when missing; "default" when the user may not create it. */
 export async function detectionFolderId(org: string): Promise<string> {
   try {
