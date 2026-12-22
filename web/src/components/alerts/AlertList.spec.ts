@@ -1914,12 +1914,15 @@ describe("AlertList - row actions keep the view", () => {
     expect(tag().exists()).toBe(false);
   });
 
-  it("leaves a forbidden pause unflipped, with no row message and no toast from the page", async () => {
+  it.each([
+    ["forbidden", { status: 403 }],
+    ["unavailable", { status: 503, data: { error_code: "authz_unavailable" } }],
+  ])("keeps the row unchanged without a page toast when pause is %s", async (_, response) => {
     const wrapper = await mountOnPageTwo(null);
     const central = vi.fn();
     setMutationNotifier(central);
     try {
-      alertsSvc.toggle_state_by_alert_id.mockRejectedValueOnce({ response: { status: 403 } });
+      alertsSvc.toggle_state_by_alert_id.mockRejectedValueOnce({ response });
       await toggleBtn(wrapper, "Alert 6").trigger("click");
       await flushPromises();
 
@@ -1962,6 +1965,25 @@ describe("AlertList - row actions keep the view", () => {
     } finally {
       setMutationNotifier(() => {});
     }
+  });
+
+  it.each([
+    ["outage", { error_code: "authz_unavailable" }, 0],
+    ["ordinary failure", {}, 1],
+  ])("keeps only the failed folder selected after a partial bulk %s", async (_, data, errors) => {
+    const wrapper = await mountOnPageTwo(null);
+    wrapper.vm.filteredResults.find((r: any) => r.alert_id === "alert-7").folder_name = {
+      id: "ops",
+    };
+    wrapper.vm.selectedAlertIds = ["alert-6", "alert-7"];
+    await flushPromises();
+    alertsSvc.bulkToggleState
+      .mockResolvedValueOnce({ data: {} })
+      .mockRejectedValueOnce({ response: { status: 503, data } });
+    await wrapper.vm.bulkToggleAlerts("pause");
+    await flushPromises();
+    expect(wrapper.vm.selectedAlertIds).toEqual(["alert-7"]);
+    expect(errorToasts()).toHaveLength(errors);
   });
 
   it("toasts a partly refused bulk pause and keeps only the failed rows selected", async () => {
@@ -2048,20 +2070,26 @@ describe("AlertList - row actions keep the view", () => {
     },
   );
 
-  it("raises no toast when the whole bulk request is forbidden, and keeps every row selected", async () => {
-    const wrapper = await mountOnPageTwo(null);
-    wrapper.vm.selectedAlertIds = ["alert-6", "alert-7"];
-    await flushPromises();
-    alertsSvc.bulkToggleState.mockRejectedValueOnce({ response: { status: 403 } });
+  it.each([
+    ["forbidden", { status: 403 }],
+    ["unavailable", { status: 503, data: { error_code: "authz_unavailable" } }],
+  ])(
+    "raises no toast when the whole bulk request is %s, and keeps every row selected",
+    async (_, response) => {
+      const wrapper = await mountOnPageTwo(null);
+      wrapper.vm.selectedAlertIds = ["alert-6", "alert-7"];
+      await flushPromises();
+      alertsSvc.bulkToggleState.mockRejectedValueOnce({ response });
 
-    await wrapper.vm.bulkToggleAlerts("pause");
-    await flushPromises();
+      await wrapper.vm.bulkToggleAlerts("pause");
+      await flushPromises();
 
-    expect(errorToasts()).toHaveLength(0);
-    expect(wrapper.find('[data-test="alert-list-bulk-error"]').exists()).toBe(false);
-    expect(wrapper.vm.filteredResults.find((r: any) => r.name === "Alert 6").enabled).toBe(true);
-    expect(wrapper.vm.selectedAlertIds).toEqual(["alert-6", "alert-7"]);
-  });
+      expect(errorToasts()).toHaveLength(0);
+      expect(wrapper.find('[data-test="alert-list-bulk-error"]').exists()).toBe(false);
+      expect(wrapper.vm.filteredResults.find((r: any) => r.name === "Alert 6").enabled).toBe(true);
+      expect(wrapper.vm.selectedAlertIds).toEqual(["alert-6", "alert-7"]);
+    },
+  );
 
   it("shows no toast when the whole bulk pause lands", async () => {
     const wrapper = await mountOnPageTwo(null);

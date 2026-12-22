@@ -50,9 +50,13 @@ impl QueryGauge {
     }
 
     pub fn running(org_id: &str) -> Self {
-        let mut gauge = Self::pending(org_id);
-        gauge.mark_running();
-        gauge
+        metrics::QUERY_RUNNING_NUMS
+            .with_label_values(&[org_id])
+            .inc();
+        Self {
+            org_id: org_id.to_string(),
+            running: true,
+        }
     }
 
     pub fn mark_running(&mut self) {

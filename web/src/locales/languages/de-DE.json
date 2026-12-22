@@ -36301,7 +36301,7 @@
       "existsAll": "Dieser Alarm wurde bereits hinzugefügt, daher gibt es nichts hinzuzufügen. | Alle {count} Alarme in dieser Liste wurden bereits hinzugefügt, daher gibt es nichts hinzuzufügen.",
       "existsSome": "{count} wurde bereits hinzugefügt und wird ausgelassen. | {count} wurden bereits hinzugefügt und werden ausgelassen.",
       "skipped": "{count} existierte bereits und wurde übersprungen. | {count} existierten bereits und wurden übersprungen.",
-      "create": "Alarme hinzufügen",
+      "createCount": "{count} Alarm hinzufügen | {count} Alarme hinzufügen",
       "cancel": "Abbrechen",
       "close": "Schließen",
       "status": {
@@ -36335,7 +36335,8 @@
       "waiting": {
         "measuring": "Messung läuft: {waiting} von {count} Alarm… | Messung läuft: {waiting} von {count} Alarmen…",
         "checking": "Prüfung läuft: {waiting} von {count} Alarm… | Prüfung läuft: {waiting} von {count} Alarmen…",
-        "both": "Prüfe {checking} und messe {measuring} von {count} Alarmen…"
+        "both": "Prüfe {checking} und messe {measuring} von {count} Alarmen…",
+        "skip": "Jetzt hinzufügen, um ihn zu überspringen. | Jetzt hinzufügen, um sie zu überspringen."
       }
     },
     "decisions": {
@@ -36717,8 +36718,10 @@
       "latencyReason": "AutoObserve hat in den letzten 7 Tagen keine übliche Latenz für {service} gefunden. Legen Sie einen Schwellenwert fest, um diesen Alarm hinzuzufügen.",
       "measuring": "Übliches Niveau wird über 7 Tage gemessen…",
       "noUsual": "Keine in 7 Tagen",
+      "noUsualDay": "Keine an 1 Tag",
       "notMeasured": "Nicht gemessen",
       "timedOut": "Die Messung hat zu lange gedauert. Legen Sie einen Schwellenwert fest.",
+      "quietDay": "Keine Fehler im letzten Tag. Legen Sie einen Schwellenwert fest.",
       "placeholder": "Schwellenwert festlegen",
       "placeholderShort": "Wert festlegen",
       "required": "Schwellenwert festlegen",
@@ -41691,8 +41694,6 @@
       "empty": "Leer",
       "avgValue": "Durchschn. Wert",
       "index": "Index",
-      "distinct": "Eindeutige Werte in Stichprobe",
-      "distinctHelp": "Eindeutige Werte unter den beprobten Zeilen; bei einem Label mit mehr Werten ist der Wert eine Untergrenze",
       "filterRefs": "Filterreferenzen",
       "filterRefsHelp": "Wie oft Abfragen im Zeitfenster das Feld als Bedingung nutzten. Eine Abfrage mit match_all() zählt für jedes Volltextfeld, sodass eine Abfrage doppelt zählen kann; dies ist keine Anzahl an Suchvorgängen.",
       "grouped": "Gruppiert nach",
@@ -42149,6 +42150,54 @@
       "matched": "{count} Zeile entspricht dieser Bedingung in den letzten 7 Tagen ({share} des Streams) | {count} Zeilen entsprechen dieser Bedingung in den letzten 7 Tagen ({share} des Streams)",
       "dayValue": "{count} Zeile | {count} Zeilen",
       "estimate": "≈ {count}"
+    },
+    "merge": {
+      "open": "Zusammenführung analysieren",
+      "title": "Labels zusammenführen",
+      "subTitle": "Vorschau für das Zusammenführen von {count} Label; nichts wird geändert. | Vorschau für das Zusammenführen von {count} Labels; nichts wird geändert.",
+      "saves": "Was das Zusammenführen einspart",
+      "period": "Ungefähre aktive Zeitreihen in der letzten {minutes} Minute: {range}. | Ungefähre aktive Zeitreihen in den letzten {minutes} Minuten: {range}.",
+      "notCounted": "Nicht gezählt.",
+      "now": "Jetzt",
+      "after": "Danach",
+      "saved": "Eingesparte Zeitreihen",
+      "noneSaved": "Keine Zeitreihen eingespart",
+      "madeOf": "Jede Zeitreihe ist eine Kombination dieser Labelwerte",
+      "showAllLabels": "Alle {count} Labels anzeigen",
+      "showFewerLabels": "Weniger Labels anzeigen",
+      "values": "Eindeutige Werte",
+      "state": "Nach dem Zusammenführen",
+      "merged": "Zusammengeführt",
+      "stays": "Bleibt",
+      "changes": "Was sich ändern würde (letzter {days} Tag) | Was sich ändern würde (letzte {days} Tage)",
+      "changesBoth": "Andere Ergebnisse für {objects} und {searches}.",
+      "changesOne": "Andere Ergebnisse für {what}.",
+      "savedObjects": "{count} gespeichertes Objekt | {count} gespeicherte Objekte",
+      "changesNone": "Keine geprüfte Suche und kein geprüftes gespeichertes Objekt liest die zusammengeführten Labels.",
+      "noSearches": "Keine Suche hat diese Metrik gelesen.",
+      "searchesNaming": "{count} Suche filtert, gruppiert oder verknüpft nach {labels}. | {count} Suchen filtern, gruppieren oder verknüpfen nach {labels}.",
+      "searchesAllLabels": "{count} Suche hängt von jedem Label ab: Sie zeigt jede Zeitreihe wie gespeichert, vergleicht Zeitreihen oder kombiniert sie mit Funktionen wie {functions} statt {sum}. | {count} Suchen hängen von jedem Label ab: Sie zeigen jede Zeitreihe wie gespeichert, vergleichen Zeitreihen oder kombinieren sie mit Funktionen wie {functions} statt {sum}.",
+      "searchesUnchanged": "{count} Suche summiert Zeitreihen nur nach Labels, die bleiben; ihr Ergebnis ändert sich nicht. | {count} Suchen summieren Zeitreihen nur nach Labels, die bleiben; ihr Ergebnis ändert sich nicht.",
+      "why": "Warum",
+      "namesLabels": "Verwendet {labels}",
+      "keepsAllLabels": "Hängt von jedem Label ab",
+      "hiddenObjects": "{count} weiteres gespeichertes Objekt würde sich ändern; Sie haben keine Berechtigung, es zu öffnen. | {count} weitere gespeicherte Objekte würden sich ändern; Sie haben keine Berechtigung, sie zu öffnen.",
+      "unaffectedObjects": "Kein anderes geprüftes gespeichertes Objekt liest diese Metrik. | {count} anderes gespeichertes Objekt liest diese Metrik und behält sein Ergebnis. | {count} andere gespeicherte Objekte lesen diese Metrik und behalten ihr Ergebnis.",
+      "gaps": "Was diese Analyse nicht sehen konnte",
+      "gap": {
+        "noRecentData": "Zeitreihen nicht gezählt: Die Metrik hatte in der letzten {minutes} Minute keine Samples. | Zeitreihen nicht gezählt: Die Metrik hatte in den letzten {minutes} Minuten keine Samples.",
+        "estimateStopped": "Das Zählen der Zeitreihen wurde abgebrochen: {reason}",
+        "historyDays": "Der Abfrageverlauf wurde für {days} von {expected} Tagen auf Labels gelesen.",
+        "unparsedSearches": "{count} Suche dieser Metrik konnte nicht geparst werden. | {count} Suchen dieser Metrik konnten nicht geparst werden.",
+        "searchesNotRead": "{count} Suche über dem täglichen Leselimit wurde nicht gelesen. | {count} Suchen über dem täglichen Leselimit wurden nicht gelesen.",
+        "objectsUnknown": "{count} gespeichertes Objekt liest diese Metrik in einer Abfrage, die nicht auf Labels gelesen werden konnte. | {count} gespeicherte Objekte lesen diese Metrik in Abfragen, die nicht auf Labels gelesen werden konnten.",
+        "objectsNotScanned": "Noch kein abgeschlossener Lauf hat die gespeicherten Objekte gescannt.",
+        "runErrors": "Der letzte Lauf endete mit Fehlern, daher fehlen möglicherweise einige Angaben: {error}",
+        "objectsNotChecked": "Diese Arten gespeicherter Objekte werden nicht geprüft: {kinds}.",
+        "labelLookups": "Label- und Zeitreihenabfragen über die Prometheus API werden nicht aufgezeichnet.",
+        "attributeMapping": "Aus welchem Collector-Attribut jedes Label stammt, ist nicht bestätigt.",
+        "notACounter": "Nur kumulative Zähler werden aggregiert; diese Metrik ist ein {type}."
+      }
     }
   },
   "secrets": {

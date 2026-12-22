@@ -36301,7 +36301,7 @@
       "existsAll": "此告警已添加，因此无需再添加。 | 此列表中的全部 {count} 个告警均已添加，因此无需再添加。",
       "existsSome": "已有 {count} 个被添加，已排除在外。 | 已有 {count} 个被添加，已排除在外。",
       "skipped": "{count} 个已存在并已跳过。 | {count} 个已存在并已跳过。",
-      "create": "添加告警",
+      "createCount": "添加 {count} 个告警 | 添加 {count} 个告警",
       "cancel": "取消",
       "close": "关闭",
       "status": {
@@ -36335,7 +36335,8 @@
       "waiting": {
         "measuring": "正在测量 {waiting}/{count} 个告警… | 正在测量 {waiting}/{count} 个告警…",
         "checking": "正在检查 {waiting}/{count} 个告警… | 正在检查 {waiting}/{count} 个告警…",
-        "both": "正在检查 {checking} 个、测量 {measuring} 个，共 {count} 个告警…"
+        "both": "正在检查 {checking} 个、测量 {measuring} 个，共 {count} 个告警…",
+        "skip": "立即添加即可跳过。| 立即添加即可跳过。"
       }
     },
     "decisions": {
@@ -36717,8 +36718,10 @@
       "latencyReason": "AutoObserve 在过去 7 天内未找到 {service} 的常规延迟。请设置阈值以添加此告警。",
       "measuring": "正在测量过去 7 天的常规水平…",
       "noUsual": "7 天内无",
+      "noUsualDay": "1 天内没有",
       "notMeasured": "未测量",
       "timedOut": "测量耗时过长。请设置阈值。",
+      "quietDay": "过去一天内没有错误。请设置阈值。",
       "placeholder": "设置阈值",
       "placeholderShort": "设置值",
       "required": "设置阈值",
@@ -41691,8 +41694,6 @@
       "empty": "空值",
       "avgValue": "平均值",
       "index": "索引",
-      "distinct": "样本中不同值",
-      "distinctHelp": "抽样行中的不同值数量；取值更多的标签显示的是下限",
       "filterRefs": "过滤器引用",
       "filterRefsHelp": "窗口内将该字段用作查询条件的次数。使用 match_all() 的查询会对每个全文检索字段各计一次，因此同一查询可能被计两次；这不是搜索次数。",
       "grouped": "分组依据",
@@ -42149,6 +42150,54 @@
       "matched": "最近 7 天有 {count} 行匹配此条件（占数据流的 {share}） | 最近 7 天有 {count} 行匹配此条件（占数据流的 {share}）",
       "dayValue": "{count} 行 | {count} 行",
       "estimate": "≈ {count}"
+    },
+    "merge": {
+      "open": "分析合并",
+      "title": "合并标签",
+      "subTitle": "合并 {count} 个标签的预览，不会做任何更改。 | 合并 {count} 个标签的预览，不会做任何更改。",
+      "saves": "合并能节省什么",
+      "period": "最近 {minutes} 分钟内的活跃序列（近似值）：{range}。 | 最近 {minutes} 分钟内的活跃序列（近似值）：{range}。",
+      "notCounted": "未统计。",
+      "now": "当前",
+      "after": "合并后",
+      "saved": "节省的序列",
+      "noneSaved": "没有节省任何序列",
+      "madeOf": "每条序列是这些标签取值的一种组合",
+      "showAllLabels": "显示全部 {count} 个标签",
+      "showFewerLabels": "收起标签",
+      "values": "唯一值数",
+      "state": "合并后",
+      "merged": "已合并",
+      "stays": "保留",
+      "changes": "将发生的变化（最近 {days} 天） | 将发生的变化（最近 {days} 天）",
+      "changesBoth": "{objects}和{searches}的结果会改变。",
+      "changesOne": "{what}的结果会改变。",
+      "savedObjects": "{count} 个已保存对象 | {count} 个已保存对象",
+      "changesNone": "已检查的搜索和已保存对象都没有读取被合并的标签。",
+      "noSearches": "没有搜索读取过此指标。",
+      "searchesNaming": "{count} 个搜索按 {labels} 进行过滤、分组或关联。 | {count} 个搜索按 {labels} 进行过滤、分组或关联。",
+      "searchesAllLabels": "{count} 个搜索依赖所有标签：它们按存储原样显示每条序列、比较序列，或使用 {functions} 等函数而非 {sum} 来组合序列。 | {count} 个搜索依赖所有标签：它们按存储原样显示每条序列、比较序列，或使用 {functions} 等函数而非 {sum} 来组合序列。",
+      "searchesUnchanged": "{count} 个搜索只按保留的标签对序列求和，结果不会改变。 | {count} 个搜索只按保留的标签对序列求和，结果不会改变。",
+      "why": "原因",
+      "namesLabels": "使用 {labels}",
+      "keepsAllLabels": "依赖所有标签",
+      "hiddenObjects": "还有 {count} 个已保存对象会发生变化；你没有打开它的权限。 | 还有 {count} 个已保存对象会发生变化；你没有打开它们的权限。",
+      "unaffectedObjects": "其他已检查的已保存对象均未读取此指标。 | 另有 {count} 个已保存对象读取此指标，且结果保持不变。 | 另有 {count} 个已保存对象读取此指标，且结果保持不变。",
+      "gaps": "此分析未能看到的内容",
+      "gap": {
+        "noRecentData": "未统计序列：最近 {minutes} 分钟内该指标没有样本。 | 未统计序列：最近 {minutes} 分钟内该指标没有样本。",
+        "estimateStopped": "序列统计已停止：{reason}",
+        "historyDays": "已按标签读取 {expected} 天中 {days} 天的查询历史。",
+        "unparsedSearches": "此指标有 {count} 次搜索无法解析。 | 此指标有 {count} 次搜索无法解析。",
+        "searchesNotRead": "超出每日读取上限的 {count} 次搜索未被读取。 | 超出每日读取上限的 {count} 次搜索未被读取。",
+        "objectsUnknown": "有 {count} 个已保存对象在无法读取标签的查询中读取此指标。 | 有 {count} 个已保存对象在无法读取标签的查询中读取此指标。",
+        "objectsNotScanned": "尚无已完成的运行扫描过已保存对象。",
+        "runErrors": "上次运行以错误结束，因此可能缺少部分信息：{error}",
+        "objectsNotChecked": "不会检查以下类型的已保存对象：{kinds}。",
+        "labelLookups": "通过 Prometheus API 进行的标签和序列查找不会被记录。",
+        "attributeMapping": "尚未确认每个标签来自哪个收集器属性。",
+        "notACounter": "仅聚合累积计数器；此指标是 {type}。"
+      }
     }
   },
   "secrets": {

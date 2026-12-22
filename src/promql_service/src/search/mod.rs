@@ -190,7 +190,7 @@ pub async fn search_with(
 
     // Check work group (OSS uses dist_lock, Enterprise uses WorkGroup::Short)
     #[cfg(not(feature = "enterprise"))]
-    let _lock = check_work_group(query_tracker, deadline, "metrics")
+    let _lock = check_work_group(query_tracker, &req.org_id, deadline, "metrics")
         .await
         .map_err(|e| Error::ErrorCode(ErrorCodes::ServerInternalError(e.to_string())))?;
 

@@ -15,7 +15,7 @@
 
 use std::time::Instant;
 
-use config::{get_config, meta::cluster::Node};
+use config::{get_config, meta::cluster::Node, metrics};
 use infra::{
     dist_lock,
     errors::{Error, Result},
@@ -24,7 +24,7 @@ use infra::{
 #[cfg(feature = "enterprise")]
 use {
     crate::QueryPhase,
-    config::{meta::search::SearchEventType, metrics},
+    config::meta::search::SearchEventType,
     infra::errors::ErrorCodes,
     o2_enterprise::enterprise::search::{WorkGroup, work_group::ConcurrencyStatus},
     tokio::sync::oneshot,
@@ -115,6 +115,7 @@ impl QueueAdmission<'_> {
 )]
 pub async fn check_work_group(
     query_tracker: &QueryTracker,
+    org_id: &str,
     deadline: Instant,
     caller: &str,
 ) -> Result<DeferredLock> {
@@ -127,7 +128,9 @@ pub async fn check_work_group(
     let locker = if cfg.common.local_mode || !cfg.common.feature_query_queue_enabled {
         None
     } else {
-        let secs = secs_left(deadline).unwrap_or(1);
+        let Some(secs) = secs_left(deadline) else {
+            return Err(queue_timeout(trace_id, org_id, caller));
+        };
         dist_lock::lock_with_trace_id(trace_id, &locker_key, secs)
             .await
             .map_err(|e| Error::Message(e.to_string()))?
@@ -260,13 +263,13 @@ pub async fn work_group_checking(
 #[cfg(not(feature = "enterprise"))]
 pub async fn acquire_work_group_lock(
     query_tracker: &QueryTracker,
-    _req: &PartitionRequest,
+    req: &PartitionRequest,
     deadline: Instant,
     caller: &str,
     _nodes: &[Node],
     _file_id_list_vec: &[&FileId],
 ) -> Result<DeferredLock> {
-    check_work_group(query_tracker, deadline, caller).await
+    check_work_group(query_tracker, &req.org_id, deadline, caller).await
 }
 
 #[cfg(feature = "enterprise")]
@@ -478,7 +481,6 @@ fn secs_left(deadline: Instant) -> Option<u64> {
     (!left.is_zero()).then(|| (left.as_millis().max(1) as u64).div_ceil(1000))
 }
 
-#[cfg(feature = "enterprise")]
 fn queue_timeout(trace_id: &str, org_id: &str, caller: &str) -> Error {
     metrics::QUERY_TIMEOUT_NUMS
         .with_label_values(&[org_id])
