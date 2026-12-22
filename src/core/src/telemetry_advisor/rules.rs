@@ -54,7 +54,7 @@ pub const EFFECT_CHART_DAYS: i64 = 30;
 /// Distinct past search texts a `rows` preview reads.
 pub const DEPENDENCY_TEXTS: usize = 1_000;
 
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RuleView {
     pub id: String,
     pub stream_type: String,
@@ -100,7 +100,7 @@ impl RuleView {
 }
 
 /// A search the UI runs on `_search_stream` as an Advisor search, between the two times.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CountQuery {
     pub sql: String,
     pub start_time: i64,
@@ -110,13 +110,13 @@ pub struct CountQuery {
     pub filter: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SnippetView {
     pub sender: String,
     pub yaml: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct CollectorView {
     pub snippets: Vec<SnippetView>,
     pub not_translatable: Option<String>,
@@ -125,7 +125,7 @@ pub struct CollectorView {
 }
 
 /// The manual pipeline path; `not_offered` says why a kind has none.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct PipelineView {
     pub kept_condition: Option<ConditionGroup>,
     pub kept_text: Option<String>,
@@ -138,7 +138,7 @@ pub struct PipelineView {
 }
 
 /// `create` a pipeline for the stream, or `extend` the Advisor's own.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PipelinePlan {
     pub action: String,
     pub pipeline_id: Option<String>,
@@ -183,7 +183,7 @@ pub struct PipelineRemoval {
 }
 
 /// What stopping a rule changed besides removing it from the list.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case", tag = "outcome")]
 pub enum StopView {
     /// Nothing else: the user applied the rule by hand, or it was already undone.
@@ -200,7 +200,7 @@ pub enum StopView {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FleetTargetView {
     pub pipeline: String,
     /// `exclusive`, `shared` or `unresolved`.
@@ -210,7 +210,7 @@ pub struct FleetTargetView {
     pub has_processor: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FleetConfigView {
     pub config_id: String,
     pub description: String,
@@ -222,7 +222,7 @@ pub struct FleetConfigView {
     pub targets: Vec<FleetTargetView>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct FleetTargetsView {
     pub available: bool,
     pub reason: Option<String>,
@@ -230,7 +230,7 @@ pub struct FleetTargetsView {
 }
 
 /// The edited configuration and its diff; `refused` says why the snippet is the way instead.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FleetDiffView {
     pub config_id: String,
     pub pipeline: String,
@@ -240,7 +240,7 @@ pub struct FleetDiffView {
     pub refused: Option<String>,
 }
 
-#[derive(Clone, Debug, serde::Deserialize, utoipa::IntoParams)]
+#[derive(Clone, Debug, serde::Deserialize)]
 pub struct FleetTargetsQuery {
     pub kind: RuleKind,
     pub stream_type: StreamType,
@@ -250,7 +250,7 @@ pub struct FleetTargetsQuery {
 }
 
 /// A Fleet rule's place between draft and rollout.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FleetEffectView {
     pub config_id: String,
     pub pipeline: Option<String>,
@@ -261,7 +261,7 @@ pub struct FleetEffectView {
     pub started_at: Option<i64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DependentObject {
     pub object_kind: String,
     pub object_id: String,
@@ -271,14 +271,14 @@ pub struct DependentObject {
     pub reason: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DependentQuery {
     pub text: String,
     pub queries: u64,
 }
 
 /// What the rule would take data from; it is always shown and cannot be turned off.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct DependencyView {
     pub window_days: i32,
     pub objects: Vec<DependentObject>,
@@ -304,7 +304,7 @@ pub struct DependencyView {
 }
 
 /// Stored figures: the stream's volume as of the last run, the field's from the latest sample.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct StoredFigures {
     pub volume_measured_at: Option<i64>,
     pub bytes_per_day: f64,
@@ -317,7 +317,7 @@ pub struct StoredFigures {
     pub field_avg_value_bytes: Option<f64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PreviewView {
     /// The id "I've applied it" registers, which the snippet's processor already carries.
     pub rule_id: String,
@@ -332,7 +332,7 @@ pub struct PreviewView {
     pub pipeline: PipelineView,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct EffectView {
     pub rule: RuleView,
     pub fleet: Option<FleetEffectView>,
@@ -341,7 +341,7 @@ pub struct EffectView {
 }
 
 /// The UI runs `before` and `after` with the same SQL and derives the state from the two.
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct EffectMeasure {
     pub before: CountQuery,
     pub after: CountQuery,
@@ -357,7 +357,7 @@ pub struct EffectQueries {
 }
 
 /// One log stream's patterns from its latest sample, with the searches the page runs.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct PatternsView {
     pub sampled: bool,
     pub sample: Option<StreamSample>,
@@ -367,7 +367,7 @@ pub struct PatternsView {
 }
 
 /// A stored pattern with an exact condition, with its count search and rule.
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PatternView {
     #[serde(flatten)]
     pub pattern: LogPattern,
