@@ -206,6 +206,34 @@ describe("NewIncidentDialog", () => {
     );
   });
 
+  it("clears the service search when reopened", async () => {
+    vi.useFakeTimers();
+    wrapper = mountDialog();
+    await flushPromises();
+    const trigger = wrapper.find('[data-test="incident-new-incident-service"] button');
+    await trigger.trigger("keydown", { key: "c" });
+    await trigger.trigger("keydown", { key: "h" });
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    expect(serviceVersions.services).toHaveBeenLastCalledWith(
+      "default",
+      { q: "ch", limit: 50 },
+      expect.anything(),
+    );
+
+    await wrapper.setProps({ open: false });
+    // Drop the cached unfiltered list so reopening has to ask the server again.
+    queryClient.clear();
+    await wrapper.setProps({ open: true });
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    expect(serviceVersions.services).toHaveBeenLastCalledWith(
+      "default",
+      { q: undefined, limit: 50 },
+      expect.anything(),
+    );
+  });
+
   it("lists unique service names, sorted", async () => {
     wrapper = mountDialog();
     await flushPromises();

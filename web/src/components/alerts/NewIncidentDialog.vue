@@ -203,6 +203,7 @@ watch(
     if (!isOpen) return;
     form.reset();
     placeChosen = false;
+    serviceSearch.value = "";
   },
 );
 
