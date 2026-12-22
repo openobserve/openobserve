@@ -1154,6 +1154,7 @@ async function loadCurrentItem() {
   }
 }
 
+let reviewsRequest = 0;
 /** Adds a review saved for the item on screen to its reviews, without reloading the item. */
 async function showSavedReview(itemId: string, submissionId: string) {
   // An answer still on its way may have been read before the save.
@@ -1161,10 +1162,11 @@ async function showSavedReview(itemId: string, submissionId: string) {
   if (reload) void loadCurrentItem();
   unlistedSubmissionId.value = submissionId;
   if (reload) return;
-  const request = detailRequest;
+  const detail = detailRequest;
+  const request = ++reviewsRequest;
   try {
     const reviews = await llmQueuesService.listReviews(orgId.value, queueId.value, itemId);
-    if (request === detailRequest) currentReviews.value = reviews;
+    if (detail === detailRequest && request === reviewsRequest) currentReviews.value = reviews;
   } catch {
     // Distilling already cites the saved review; only the list of earlier reviews is behind.
   }

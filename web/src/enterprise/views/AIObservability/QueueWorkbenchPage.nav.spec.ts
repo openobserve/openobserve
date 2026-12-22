@@ -761,6 +761,30 @@ describe("QueueWorkbenchPage writes that settle late", () => {
     expect(state.canDistill).toBe(true);
   });
 
+  it("keeps the newest review listed when the refresh of an earlier save answers last", async () => {
+    const { state, write, submissionId } = await saveUnderNewerEdits([]);
+    const listed = (id: string) => ({ submissionId: id, scores: [], comments: null });
+    const [early, late] = [Promise.withResolvers<object[]>(), Promise.withResolvers<object[]>()];
+    mockListReviews.mockReturnValueOnce(early.promise).mockReturnValueOnce(late.promise);
+    write.resolve();
+    await flushPromises();
+
+    const second = Promise.withResolvers<void>();
+    mockSubmitReview.mockReturnValueOnce(second.promise);
+    void state.submit();
+    await flushPromises();
+    state.setDraftValue("sc1", 0.4);
+    second.resolve();
+    await flushPromises();
+    const secondId = payloads()[1].submissionId;
+
+    late.resolve([listed(submissionId), listed(secondId)]);
+    await flushPromises();
+    early.resolve([listed(submissionId)]);
+    await flushPromises();
+    expect(state.currentReviews).toEqual([listed(submissionId), listed(secondId)]);
+  });
+
   it("moves an open distillation to the review that was saved meanwhile", async () => {
     const { state, write, submissionId } = await saveUnderNewerEdits([{ submissionId: "older" }]);
     state.openDistill();
