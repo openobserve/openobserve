@@ -704,7 +704,7 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           filter: blob:none
       - name: Selection contract tests
-        run: node --test .github/scripts/build-ci-matrix.test.js .github/scripts/e2e-results-tree.test.js .github/scripts/entry-guard-lookup.test.js
+        run: node --test .github/scripts/build-ci-matrix.test.js .github/scripts/e2e-results-tree.test.js .github/scripts/entry-guard-lookup.test.js .github/scripts/rum-sdk-bump.test.js
       - id: gen
         env:
           # Smoke selection runs on PR pushes; the merge queue no longer runs Playwright, so the
@@ -1178,6 +1178,7 @@ jobs:
           rm -rf shard-record && mkdir shard-record
           printf '%s\n' "$JOB_STATUS" > shard-record/job-status
           if [ -f test-results/.last-run.json ]; then cp test-results/.last-run.json shard-record/; fi
+          if [ -f test-results/rum-sdk-tested.json ]; then cp test-results/rum-sdk-tested.json shard-record/; fi
 
       - name: Upload failed-test list for re-runs
         if: ${{ !cancelled() }}
@@ -1555,6 +1556,42 @@ jobs:
               bash .github/scripts/o2-report.sh ci_test_results "$FLAKY_FILE"
             fi
           fi
+
+  # After a nightly whose RUM shard passed on a newer browser SDK, proposes that SDK as the new pin.
+  propose_rum_sdk_bump:
+    timeout-minutes: 10
+    name: Propose browser SDK bump
+    needs: [ui_integration_tests]
+    if: ${{ !cancelled() && github.event_name == 'schedule' && github.repository == 'openobserve/openobserve' && needs.ui_integration_tests.result != 'skipped' }}
+    # A failure here shows on this job but must not turn the nightly run red.
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # main, not the tested commit: the pin may have moved while the shards ran.
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Download the RUM shard's result record
+        uses: actions/download-artifact@v5
+        with:
+          path: ${{ runner.temp }}/rum-records
+          pattern: last-run-RUM-attempt-*
+      - name: Decide whether to bump
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/rum-sdk-bump.js plan "$RUNNER_TEMP/rum-records"
+      - name: Open the bump PR
+        if: steps.plan.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ secrets.ORG_ADMIN_TOKEN }}   # PAT: a PR opened with GITHUB_TOKEN starts no CI
+          VERSION: ${{ steps.plan.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node .github/scripts/rum-sdk-bump.js open
 
   playwright_summary:
     # A mirror may wait for the auto-merge placeholder, which only the full-matrix run completes.

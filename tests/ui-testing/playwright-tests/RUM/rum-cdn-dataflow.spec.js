@@ -44,7 +44,7 @@ const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 const { startFixtureServer } = require('../../fixtures/rum/serve.js');
 const { getOrCreateRumToken } = require('../utils/rum-token-api.js');
-const { resolveCdnSdkVersion } = require('../utils/rum-sdk-version.js');
+const { resolveCdnSdkVersion, recordTestedCdnSdk } = require('../utils/rum-sdk-version.js');
 const { waitForStreamRows } = require('../utils/rum-stream-verify.js');
 const {
   driveRumSampleInteractions,
@@ -98,6 +98,8 @@ test.describe('RUM CDN Data Flow', () => {
     const page = await browser.newPage();
     rumToken = await getOrCreateRumToken(page);
     sdkVersion = await resolveCdnSdkVersion(page);
+    // Reset here so a retry never keeps an earlier attempt's "verified".
+    recordTestedCdnSdk(sdkVersion, false);
     await page.close();
     expect(rumToken, 'RUM token should be available').toBeTruthy();
 
@@ -294,6 +296,7 @@ test.describe('RUM CDN Data Flow', () => {
 
     expect(hits.length, `_sessionreplay should contain segments for session ${sessionId}`)
       .toBeGreaterThan(0);
+    recordTestedCdnSdk(sdkVersion, true);
   });
 
   // ==========================================================================

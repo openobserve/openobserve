@@ -33,6 +33,9 @@ const SAMPLE_INDEX_HTML = path.resolve(
   '../../fixtures/rum/cdn-sample/index.html',
 );
 
+// Copied into the shard's result record by playwright.yml and read by .github/scripts/rum-sdk-bump.js.
+const TESTED_SDK_FILE = path.resolve(__dirname, '../../test-results/rum-sdk-tested.json');
+
 /** Highest x.y.z among the given version strings (numeric compare per part). */
 function maxSemver(versions) {
   const parse = (v) => v.split('.').map((n) => parseInt(n, 10));
@@ -167,8 +170,18 @@ function resolveNpmSdkVersion() {
   return null;
 }
 
+/** Records which CDN SDK this run tested (null = the pin) and whether session replay was verified on it. */
+function recordTestedCdnSdk(sdkVersion, replayVerified) {
+  fs.mkdirSync(path.dirname(TESTED_SDK_FILE), { recursive: true });
+  fs.writeFileSync(
+    TESTED_SDK_FILE,
+    JSON.stringify({ version: sdkVersion || pinnedCdnSdkVersion(), replayVerified }),
+  );
+}
+
 module.exports = {
   resolveCdnSdkVersion,
+  recordTestedCdnSdk,
   resolveNpmSdkVersion,
   pinnedCdnSdkVersion,
   maxSemver,
