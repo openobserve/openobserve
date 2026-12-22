@@ -1306,7 +1306,9 @@
       "keepInBrowser": "Keep in this browser",
       "leaveMessageInBrowser": "{entity} kaydedin, değişikliklerinizi bu tarayıcıda tutun veya atın.",
       "retentionInBrowser": "Değişiklikler bu tarayıcıda {days} gün boyunca veya oturumu kapatana kadar saklanır. Her türden yalnızca en yeni {max} tanesi saklanır.",
-      "dotUndated": "Unsaved draft"
+      "dotUndated": "Unsaved draft",
+      "changedOnServerRefused": "Taslağınız kaydedildikten sonra bu {entity} değiştirildi, bu nedenle taslağı kaydetme isteği reddedilecek. En son sürümü düzenlemek için \"Sıfırdan başla\" seçeneğini seçin.",
+      "changedOnServerRefusedInBrowser": "Değişiklikleriniz bu tarayıcıda tutulduktan sonra bu {entity} değiştirildi, bu nedenle kaydetme isteği reddedilecek. En son sürümü düzenlemek için \"Sıfırdan başla\" seçeneğini seçin."
     },
     "justNow": "az önce"
   },
@@ -25460,7 +25462,8 @@
           "ne": "eşit değildir",
           "not_contains": "içermez"
         },
-        "title": "HTTP İsteği"
+        "title": "HTTP İsteği",
+        "followRedirectsRefHint": "Gizli bilgiler yalnızca yönlendirmeler takip edilmediğinde gönderilir. Kullanmak için bunu kapatın."
       },
       "port": "Bağlantı noktası",
       "ssh": {
@@ -42389,35 +42392,34 @@
     "storeDisabledDesc": "Lisansınız gizli değer deposunu içermiyor veya bu küme bunu çalıştıramıyor. Yöneticinizle iletişime geçin.",
     "emptyTitle": "Henüz gizli değer yok",
     "emptyDesc": "Bir değeri bir kez depolayın, ardından adıyla başvurun. Değerler yalnızca yazılabilir: kimse bunları geri okuyamaz.",
-    "emptyActionDesc": "Bir değer depolayın veya bir bulut gizli değer yöneticisine işaret edin",
+    "emptyActionDesc": "OpenObserve içinde bir değer saklayın veya harici bir kasabadan bir değer bağlayın",
     "search": "Gizli değerlerde ara",
     "colName": "Ad",
     "colDescription": "Açıklama",
-    "colSource": "Kaynak",
+    "colSource": "Şurada saklandı",
     "colUsedBy": "Kullanan",
     "colUpdated": "Güncellendi",
-    "sourceLocal": "Yerel",
-    "sourceCloud": "Bulut gizli değeri",
+    "sourceExternal": "Harici kasa",
     "sourceCell": "{provider} · {backend}",
     "updatedBy": "{time}, {user} tarafından",
     "saved": "{name} gizli değeri kaydedildi",
     "drawer": {
       "addTitle": "Yeni gizli değer",
       "editTitle": "Gizli değeri düzenle",
+      "viewTitle": "Gizli değer",
       "name": "Ad",
       "nameHelp": "Harf, rakam ve _ karakterleri; harf veya _ ile başlamalı. Daha sonra değiştirilemez.",
       "namePlaceholder": "örn. {example}",
       "readOnlyHelp": "Değiştirilemez.",
       "description": "Açıklama",
       "descriptionPlaceholder": "Bu değerin kullanım amacı",
-      "source": "Kaynak",
-      "sourceLocal": "Yerel değer",
-      "sourceCloud": "Bulut gizli değeri",
+      "source": "Şurada saklandı",
+      "sourceExternal": "Harici kasa",
       "sourceHelp": "Daha sonra değiştirilemez.",
-      "sourceCloudHelp": "Kullanıldığında harici bir kasadan okunur. Daha sonra değiştirilemez.",
-      "sourceNoManageHelp": "Bulut gizli değeri harici kasa yönetimi iznini gerektirir. Daha sonra değiştirilemez.",
+      "sourceExternalHelp": "Her kullanıldığında harici kasadan okunur. Daha sonra değiştirilemez.",
+      "sourceNoManageHelp": "Harici kasa gizli bilgileri için harici kasa yönetim izni gerekir. Sonradan değiştirilemez.",
       "value": "Değer",
-      "valueHelp": "Yalnızca yazılabilir. Çok kısa değerler yanıtlarda maskelenmez.",
+      "valueHelp": "Yalnızca yazılabilir. 4 bayttan kısa değerler yanıtlarda veya günlüklerde maskelenmez.",
       "valuePlaceholder": "Değer girin",
       "showValue": "Değeri göster",
       "hideValue": "Değeri gizle",
@@ -42439,7 +42441,8 @@
       "versionHelpAzure": "Sürüm kimliği.",
       "jsonKey": "JSON anahtarı",
       "jsonKeyHelp": "JSON gizli bilgi için: tek bir üst düzey alan.",
-      "pointerReadonly": "Bu gizli bilginin nereden okunacağını değiştirmek için harici kasa yönetimi izni gerekir."
+      "pointerReadonly": "Bu gizli bilginin nereden okunacağını değiştirmek için harici kasa yönetimi izni gerekir.",
+      "shortValueWarning": "{name} 4 bayttan kısa olduğu için yanıtlarda ve günlüklerde maskelenmez."
     },
     "errors": {
       "nameInvalid": "Harf, rakam ve _ kullanın; harf veya _ ile başlayın.",
@@ -42463,7 +42466,7 @@
     },
     "backends": {
       "emptyTitle": "Henüz harici kasa yok",
-      "emptyDesc": "Harici kasa, OpenObserve'un gizli bilgileri okuduğu bir bulut hesabıdır. Yalnızca okur; oraya hiçbir zaman yazmaz.",
+      "emptyDesc": "Harici kasa, OpenObserve'un gizli bilgileri okuduğu bir gizli bilgi yöneticisi hesabıdır. Yalnızca okur; oraya hiçbir zaman yazmaz.",
       "emptyActionDesc": "{first}, {second} veya {third}",
       "search": "Harici kasalarda ara",
       "forbiddenDesc": "Harici kasaları yönetmek için ayrı bir izin gerekir. Erişiminiz olması gerektiğini düşünüyorsanız yöneticinizle iletişime geçin.",
@@ -42579,7 +42582,13 @@
         "insecureTransport": "Gizli bilgi yalnızca https üzerinden gönderilir.",
         "refTypo": "Bir referansı boşluk olmadan {example} olarak yazın.",
         "storeDisabled": "Gizli bilgiler burada kullanılamıyor.",
-        "fieldRefused": "Bu alan bir gizli bilgi tutamaz."
+        "fieldRefused": "Bu alan bir gizli bilgi tutamaz.",
+        "followsRedirects": "Gizli bilgi yalnızca yönlendirmeleri takip etmeyen bir kontrol tarafından gönderilir. \"Yönlendirmeleri takip et\" seçeneğini kapatın.",
+        "nameAmbiguous": "Adları yalnızca büyük/küçük harf bakımından farklı olan iki gizli değer bu referansla eşleşiyor. Birini yeniden adlandırın.",
+        "authzUnavailable": "İzinler denetlenemedi. Birkaç dakika sonra yeniden deneyin.",
+        "fetchUnavailable": "Harici kasaya ulaşılamadı. Birkaç dakika sonra yeniden deneyin.",
+        "fetchFailed": "Başvurulan bir gizli değer harici kasasından okunamadı.",
+        "slackRefNotAllowed": "Gizli bilgi deposundan yalnızca istemci gizli anahtarı gelebilir."
       }
     },
     "platform": {

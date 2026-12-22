@@ -1306,7 +1306,9 @@
       "keepInBrowser": "Keep in this browser",
       "leaveMessageInBrowser": "Guarde o {entity}, mantenha as suas alterações neste navegador ou descarte-as.",
       "retentionInBrowser": "As alterações são mantidas neste navegador durante {days} dias, ou até terminar sessão. Apenas as {max} mais recentes de cada tipo são mantidas.",
-      "dotUndated": "Unsaved draft"
+      "dotUndated": "Unsaved draft",
+      "changedOnServerRefused": "A definição de {entity} foi alterada depois de o seu rascunho ter sido guardado, por isso guardar o rascunho será recusado. Escolha «Começar de novo» para editar a versão mais recente.",
+      "changedOnServerRefusedInBrowser": "A definição de {entity} foi alterada depois de as suas alterações terem sido mantidas neste navegador, por isso guardá-las será recusado. Escolha «Começar de novo» para editar a versão mais recente."
     },
     "justNow": "agora mesmo"
   },
@@ -25460,7 +25462,8 @@
           "ne": "diferente de",
           "not_contains": "não contém"
         },
-        "title": "Pedido HTTP"
+        "title": "Pedido HTTP",
+        "followRedirectsRefHint": "Os segredos só são enviados quando os redirecionamentos não são seguidos. Desative esta opção para os usar."
       },
       "port": "Porta",
       "ssh": {
@@ -42389,35 +42392,34 @@
     "storeDisabledDesc": "A sua licença não inclui o armazenamento de segredos ou este cluster não o consegue executar. Contacte o seu administrador.",
     "emptyTitle": "Ainda não existem segredos",
     "emptyDesc": "Armazene um valor uma vez e, depois, referencie-o pelo nome. Os valores são apenas de escrita: ninguém os pode ler.",
-    "emptyActionDesc": "Armazene um valor ou aponte para um gestor de segredos na cloud",
+    "emptyActionDesc": "Armazene um valor no OpenObserve ou associe um a partir de um cofre externo",
     "search": "Pesquisar segredos",
     "colName": "Nome",
     "colDescription": "Descrição",
-    "colSource": "Origem",
+    "colSource": "Armazenado em",
     "colUsedBy": "Utilizado por",
     "colUpdated": "Atualizado",
-    "sourceLocal": "Local",
-    "sourceCloud": "Segredo na cloud",
+    "sourceExternal": "Cofre externo",
     "sourceCell": "{provider} · {backend}",
     "updatedBy": "{time} por {user}",
     "saved": "Segredo {name} guardado",
     "drawer": {
       "addTitle": "Novo segredo",
       "editTitle": "Editar segredo",
+      "viewTitle": "Segredo",
       "name": "Nome",
       "nameHelp": "Letras, dígitos e _, começando por uma letra ou _. Não pode ser alterado posteriormente.",
       "namePlaceholder": "p. ex. {example}",
       "readOnlyHelp": "Não pode ser alterado.",
       "description": "Descrição",
       "descriptionPlaceholder": "Para que serve este valor",
-      "source": "Origem",
-      "sourceLocal": "Valor local",
-      "sourceCloud": "Segredo na cloud",
+      "source": "Armazenado em",
+      "sourceExternal": "Cofre externo",
       "sourceHelp": "Não pode ser alterado posteriormente.",
-      "sourceCloudHelp": "Lido a partir de um cofre externo quando é utilizado. Não pode ser alterado posteriormente.",
-      "sourceNoManageHelp": "O segredo na cloud requer a permissão de gestão de cofres externos. Não pode ser alterado posteriormente.",
+      "sourceExternalHelp": "Lido a partir do cofre externo sempre que é utilizado. Não pode ser alterado posteriormente.",
+      "sourceNoManageHelp": "Os segredos de cofres externos requerem a permissão de gestão de cofres externos. Não podem ser alterados posteriormente.",
       "value": "Valor",
-      "valueHelp": "Apenas de escrita. Valores muito curtos não são mascarados nas respostas.",
+      "valueHelp": "Apenas de escrita. Os valores com menos de 4 bytes não são mascarados nas respostas nem nos logs.",
       "valuePlaceholder": "Introduza o valor",
       "showValue": "Mostrar valor",
       "hideValue": "Ocultar valor",
@@ -42439,7 +42441,8 @@
       "versionHelpAzure": "ID da versão.",
       "jsonKey": "Chave JSON",
       "jsonKeyHelp": "Para um segredo JSON: um campo de nível superior.",
-      "pointerReadonly": "Alterar a origem de leitura deste segredo requer a permissão de gestão de cofres externos."
+      "pointerReadonly": "Alterar a origem de leitura deste segredo requer a permissão de gestão de cofres externos.",
+      "shortValueWarning": "{name} tem menos de 4 bytes, por isso não é mascarado nas respostas nem nos registos."
     },
     "errors": {
       "nameInvalid": "Utilize letras, dígitos e _, começando por uma letra ou _.",
@@ -42463,7 +42466,7 @@
     },
     "backends": {
       "emptyTitle": "Ainda não existem cofres externos",
-      "emptyDesc": "Um cofre externo é uma conta na nuvem a partir da qual o OpenObserve lê segredos. Apenas lê; nunca escreve lá.",
+      "emptyDesc": "Um cofre externo é uma conta de gestor de segredos a partir da qual o OpenObserve lê segredos. Apenas lê; nunca escreve lá.",
       "emptyActionDesc": "{first}, {second} ou {third}",
       "search": "Pesquisar cofres externos",
       "forbiddenDesc": "A gestão de cofres externos requer uma permissão própria. Contacte o seu administrador se acredita que deve ter acesso.",
@@ -42579,7 +42582,13 @@
         "insecureTransport": "Um segredo é enviado apenas por https.",
         "refTypo": "Escreva uma referência como {example}, sem espaços.",
         "storeDisabled": "Os segredos não estão disponíveis aqui.",
-        "fieldRefused": "Este campo não pode conter um segredo."
+        "fieldRefused": "Este campo não pode conter um segredo.",
+        "followsRedirects": "Um segredo só é enviado por uma verificação que não segue redirecionamentos. Desative «Seguir redirecionamentos».",
+        "nameAmbiguous": "Dois segredos correspondem a esta referência porque os nomes diferem apenas em maiúsculas e minúsculas. Mude o nome de um deles.",
+        "authzUnavailable": "Não foi possível verificar as permissões. Tente novamente dentro de alguns minutos.",
+        "fetchUnavailable": "Não foi possível contactar o cofre externo. Tente novamente dentro de alguns minutos.",
+        "fetchFailed": "Não foi possível ler um segredo referenciado a partir do seu cofre externo.",
+        "slackRefNotAllowed": "Apenas o segredo do cliente pode vir do armazenamento de segredos."
       }
     },
     "platform": {

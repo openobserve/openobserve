@@ -1306,7 +1306,9 @@
       "keepInBrowser": "Conserver dans ce navigateur",
       "leaveMessageInBrowser": "Enregistrez cet élément ({entity}), conservez vos modifications dans ce navigateur, ou abandonnez-les.",
       "retentionInBrowser": "Les modifications sont conservées dans ce navigateur pendant {days} jours, ou jusqu'à votre déconnexion. Seules les {max} plus récentes de chaque type sont conservées.",
-      "dotUndated": "Brouillon non enregistré"
+      "dotUndated": "Brouillon non enregistré",
+      "changedOnServerRefused": "Cet élément ({entity}) a été modifié après l'enregistrement de votre brouillon : l'enregistrement du brouillon sera donc refusé. Choisissez « Repartir de zéro » pour modifier la dernière version.",
+      "changedOnServerRefusedInBrowser": "Cet élément ({entity}) a été modifié après la conservation de vos modifications dans ce navigateur : leur enregistrement sera donc refusé. Choisissez « Repartir de zéro » pour modifier la dernière version."
     },
     "justNow": "à l'instant"
   },
@@ -25460,7 +25462,8 @@
           "ne": "n'est pas égal à",
           "not_contains": "ne contient pas"
         },
-        "title": "Requête HTTP"
+        "title": "Requête HTTP",
+        "followRedirectsRefHint": "Les secrets ne sont envoyés que si les redirections ne sont pas suivies. Désactivez cette option pour les utiliser."
       },
       "port": "Port",
       "ssh": {
@@ -42389,35 +42392,34 @@
     "storeDisabledDesc": "Votre licence n’inclut pas le magasin de secrets, ou ce cluster ne peut pas l’exécuter. Contactez votre administrateur.",
     "emptyTitle": "Aucun secret pour l’instant",
     "emptyDesc": "Stockez une valeur une fois, puis référencez-la par son nom. Les valeurs sont en écriture seule : personne ne peut les relire.",
-    "emptyActionDesc": "Stockez une valeur ou pointez vers un gestionnaire de secrets cloud",
+    "emptyActionDesc": "Stockez une valeur dans OpenObserve, ou liez-en une depuis un coffre-fort externe",
     "search": "Rechercher des secrets",
     "colName": "Nom",
     "colDescription": "Description",
-    "colSource": "Source",
+    "colSource": "Stocké dans",
     "colUsedBy": "Utilisé par",
     "colUpdated": "Mis à jour",
-    "sourceLocal": "Local",
-    "sourceCloud": "Secret cloud",
+    "sourceExternal": "Coffre externe",
     "sourceCell": "{provider} · {backend}",
     "updatedBy": "{time} par {user}",
     "saved": "Secret {name} enregistré",
     "drawer": {
       "addTitle": "Nouveau secret",
       "editTitle": "Modifier le secret",
+      "viewTitle": "Secret",
       "name": "Nom",
       "nameHelp": "Lettres, chiffres et _, commençant par une lettre ou _. Ne pourra pas être modifié par la suite.",
       "namePlaceholder": "ex. {example}",
       "readOnlyHelp": "Ne peut pas être modifié.",
       "description": "Description",
       "descriptionPlaceholder": "À quoi sert cette valeur",
-      "source": "Source",
-      "sourceLocal": "Valeur locale",
-      "sourceCloud": "Secret cloud",
+      "source": "Stocké dans",
+      "sourceExternal": "Coffre externe",
       "sourceHelp": "Ne pourra pas être modifié par la suite.",
-      "sourceCloudHelp": "Lu depuis un coffre externe lors de son utilisation. Ne pourra pas être modifié par la suite.",
-      "sourceNoManageHelp": "Le secret cloud nécessite l’autorisation de gestion des coffres externes. Ne pourra pas être modifié par la suite.",
+      "sourceExternalHelp": "Lu depuis le coffre externe à chaque utilisation. Ne pourra pas être modifié par la suite.",
+      "sourceNoManageHelp": "Les secrets du coffre-fort externe nécessitent la permission de gestion du coffre-fort externe. Non modifiable ultérieurement.",
       "value": "Valeur",
-      "valueHelp": "En écriture seule. Les valeurs très courtes ne sont pas masquées dans les réponses.",
+      "valueHelp": "En écriture seule. Les valeurs inférieures à 4 octets ne sont pas masquées dans les réponses ou les logs.",
       "valuePlaceholder": "Saisir la valeur",
       "showValue": "Afficher la valeur",
       "hideValue": "Masquer la valeur",
@@ -42439,7 +42441,8 @@
       "versionHelpAzure": "ID de version.",
       "jsonKey": "Clé JSON",
       "jsonKeyHelp": "Pour un secret JSON : un champ de premier niveau.",
-      "pointerReadonly": "Modifier la source de lecture de ce secret nécessite l'autorisation de gestion du coffre externe."
+      "pointerReadonly": "Modifier la source de lecture de ce secret nécessite l'autorisation de gestion du coffre externe.",
+      "shortValueWarning": "{name} fait moins de 4 octets : il n'est donc pas masqué dans les réponses ni dans les journaux."
     },
     "errors": {
       "nameInvalid": "Utilisez des lettres, des chiffres et _, et commencez par une lettre ou _.",
@@ -42463,7 +42466,7 @@
     },
     "backends": {
       "emptyTitle": "Aucun coffre-fort externe pour le moment",
-      "emptyDesc": "Un coffre-fort externe correspond à un compte cloud depuis lequel OpenObserve lit des secrets. Il ne fait que lire ; il n'y écrit jamais.",
+      "emptyDesc": "Un coffre-fort externe est un compte de gestionnaire de secrets dont OpenObserve lit les secrets. Il ne fait que lire ; il n'y écrit jamais.",
       "emptyActionDesc": "{first}, {second} ou {third}",
       "search": "Rechercher des coffres-forts externes",
       "forbiddenDesc": "La gestion des coffres-forts externes nécessite une autorisation dédiée. Contactez votre administrateur si vous pensez devoir y avoir accès.",
@@ -42579,7 +42582,13 @@
         "insecureTransport": "Un secret est envoyé uniquement via https.",
         "refTypo": "Écrivez une référence sous la forme {example}, sans espaces.",
         "storeDisabled": "Les secrets ne sont pas disponibles ici.",
-        "fieldRefused": "Ce champ ne peut pas contenir de secret."
+        "fieldRefused": "Ce champ ne peut pas contenir de secret.",
+        "followsRedirects": "Un secret n'est envoyé que par un test qui ne suit pas les redirections. Désactivez « Suivre les redirections ».",
+        "nameAmbiguous": "Deux secrets correspondent à cette référence car leurs noms ne diffèrent que par la casse. Renommez l'un d'eux.",
+        "authzUnavailable": "Impossible de vérifier les autorisations. Réessayez dans quelques minutes.",
+        "fetchUnavailable": "Le coffre externe est injoignable. Réessayez dans quelques minutes.",
+        "fetchFailed": "Impossible de lire un secret référencé depuis son coffre externe.",
+        "slackRefNotAllowed": "Seul le secret client peut provenir du coffre de secrets."
       }
     },
     "platform": {

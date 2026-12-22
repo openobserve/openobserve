@@ -1306,7 +1306,9 @@
       "keepInBrowser": "Keep in this browser",
       "leaveMessageInBrowser": "Salva {entity}, conserva le modifiche in questo browser oppure scartale.",
       "retentionInBrowser": "Le modifiche vengono conservate in questo browser per {days} giorni o fino a quando non esci. Vengono conservate solo le {max} più recenti di ciascun tipo.",
-      "dotUndated": "Unsaved draft"
+      "dotUndated": "Unsaved draft",
+      "changedOnServerRefused": "Questo {entity} ha subito modifiche dopo il salvataggio della tua bozza, quindi il salvataggio della bozza verrà rifiutato. Scegli «Inizia da zero» per modificare la versione più recente.",
+      "changedOnServerRefusedInBrowser": "Questo {entity} ha subito modifiche dopo che le tue modifiche sono state conservate in questo browser, quindi il loro salvataggio verrà rifiutato. Scegli «Inizia da zero» per modificare la versione più recente."
     },
     "justNow": "adesso"
   },
@@ -25460,7 +25462,8 @@
           "ne": "diverso da",
           "not_contains": "non contiene"
         },
-        "title": "Richiesta HTTP"
+        "title": "Richiesta HTTP",
+        "followRedirectsRefHint": "I segreti vengono inviati solo se i reindirizzamenti non vengono seguiti. Disattiva questa opzione per usarli."
       },
       "port": "Porta",
       "ssh": {
@@ -42389,35 +42392,34 @@
     "storeDisabledDesc": "La tua licenza non include l'archivio dei segreti o questo cluster non è in grado di eseguirlo. Contatta l'amministratore.",
     "emptyTitle": "Ancora nessun segreto",
     "emptyDesc": "Memorizza un valore una volta, poi fai riferimento a esso per nome. I valori sono in sola scrittura: nessuno può rileggerli.",
-    "emptyActionDesc": "Memorizza un valore o punta a un gestore di segreti cloud",
+    "emptyActionDesc": "Archivia un valore in OpenObserve oppure collegane uno da un vault esterno",
     "search": "Cerca segreti",
     "colName": "Nome",
     "colDescription": "Descrizione",
-    "colSource": "Origine",
+    "colSource": "Archiviato in",
     "colUsedBy": "Usato da",
     "colUpdated": "Aggiornato",
-    "sourceLocal": "Locale",
-    "sourceCloud": "Segreto cloud",
+    "sourceExternal": "Vault esterno",
     "sourceCell": "{provider} · {backend}",
     "updatedBy": "{time} da {user}",
     "saved": "Segreto {name} salvato",
     "drawer": {
       "addTitle": "Nuovo segreto",
       "editTitle": "Modifica segreto",
+      "viewTitle": "Segreto",
       "name": "Nome",
       "nameHelp": "Lettere, cifre e _; deve iniziare con una lettera o _. Non può essere modificato in seguito.",
       "namePlaceholder": "es. {example}",
       "readOnlyHelp": "Non può essere modificato.",
       "description": "Descrizione",
       "descriptionPlaceholder": "A cosa serve questo valore",
-      "source": "Origine",
-      "sourceLocal": "Valore locale",
-      "sourceCloud": "Segreto cloud",
+      "source": "Archiviato in",
+      "sourceExternal": "Vault esterno",
       "sourceHelp": "Non può essere modificato in seguito.",
-      "sourceCloudHelp": "Letto da un vault esterno quando viene usato. Non può essere modificato in seguito.",
-      "sourceNoManageHelp": "Il segreto cloud richiede l'autorizzazione di gestione dei vault esterni. Non può essere modificato in seguito.",
+      "sourceExternalHelp": "Letto dal vault esterno ogni volta che viene usato. Non può essere modificato in seguito.",
+      "sourceNoManageHelp": "I segreti di un vault esterno richiedono l'autorizzazione di gestione del vault esterno. Non possono essere modificati in seguito.",
       "value": "Valore",
-      "valueHelp": "Solo scrittura. I valori molto brevi non vengono mascherati nelle risposte.",
+      "valueHelp": "Solo scrittura. I valori più corti di 4 byte non vengono mascherati nelle risposte o nei log.",
       "valuePlaceholder": "Inserisci valore",
       "showValue": "Mostra valore",
       "hideValue": "Nascondi valore",
@@ -42439,7 +42441,8 @@
       "versionHelpAzure": "ID versione.",
       "jsonKey": "Chiave JSON",
       "jsonKeyHelp": "Per un segreto JSON: un campo di primo livello.",
-      "pointerReadonly": "Per cambiare l'origine da cui viene letto questo segreto, è necessaria l'autorizzazione di gestione del vault esterno."
+      "pointerReadonly": "Per cambiare l'origine da cui viene letto questo segreto, è necessaria l'autorizzazione di gestione del vault esterno.",
+      "shortValueWarning": "{name} è più corto di 4 byte, quindi non viene mascherato nelle risposte né nei log."
     },
     "errors": {
       "nameInvalid": "Usa lettere, cifre e _, iniziando con una lettera o _.",
@@ -42463,7 +42466,7 @@
     },
     "backends": {
       "emptyTitle": "Ancora nessun vault esterno",
-      "emptyDesc": "Un vault esterno è un account cloud da cui OpenObserve legge segreti. Legge soltanto; non scrive mai lì.",
+      "emptyDesc": "Un vault esterno è un account di un gestore di segreti da cui OpenObserve legge i segreti. Legge soltanto; non vi scrive mai.",
       "emptyActionDesc": "{first}, {second} o {third}",
       "search": "Cerca vault esterni",
       "forbiddenDesc": "La gestione dei vault esterni richiede un'autorizzazione dedicata. Contatta l'amministratore se ritieni di dover avere accesso.",
@@ -42579,7 +42582,13 @@
         "insecureTransport": "Un segreto viene inviato solo tramite https.",
         "refTypo": "Scrivi un riferimento come {example}, senza spazi.",
         "storeDisabled": "I segreti non sono disponibili qui.",
-        "fieldRefused": "Questo campo non può contenere un segreto."
+        "fieldRefused": "Questo campo non può contenere un segreto.",
+        "followsRedirects": "Un segreto viene inviato solo da un controllo che non segue i reindirizzamenti. Disattiva «Segui reindirizzamenti».",
+        "nameAmbiguous": "Due segreti corrispondono a questo riferimento perché i loro nomi differiscono solo per maiuscole e minuscole. Rinominane uno.",
+        "authzUnavailable": "Impossibile verificare le autorizzazioni. Riprova tra qualche minuto.",
+        "fetchUnavailable": "Impossibile raggiungere il vault esterno. Riprova tra qualche minuto.",
+        "fetchFailed": "Impossibile leggere un segreto referenziato dal suo vault esterno.",
+        "slackRefNotAllowed": "Solo il client secret può provenire dall'archivio dei segreti."
       }
     },
     "platform": {

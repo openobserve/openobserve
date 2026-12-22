@@ -1306,7 +1306,9 @@
       "keepInBrowser": "Keep in this browser",
       "leaveMessageInBrowser": "Save the {entity}, keep your changes in this browser, or discard them.",
       "retentionInBrowser": "Changes are kept in this browser for {days} days, or until you sign out. Only the {max} newest of each kind are kept.",
-      "dotUndated": "Unsaved draft"
+      "dotUndated": "Unsaved draft",
+      "changedOnServerRefused": "This {entity} was changed after your draft was saved, so saving the draft will be refused. Choose Start fresh to edit the latest version.",
+      "changedOnServerRefusedInBrowser": "This {entity} was changed after your changes were kept in this browser, so saving them will be refused. Choose Start fresh to edit the latest version."
     },
     "justNow": "just now"
   },
@@ -25458,7 +25460,8 @@
           "ne": "not equals",
           "not_contains": "does not contain"
         },
-        "title": "HTTP Request"
+        "title": "HTTP Request",
+        "followRedirectsRefHint": "Secrets are sent only when redirects are not followed. Turn this off to use them."
       },
       "port": "Port",
       "ssh": {
@@ -42393,35 +42396,34 @@
     "storeDisabledDesc": "Your licence doesn't include the secret store, or this cluster can't run it. Contact your administrator.",
     "emptyTitle": "No secrets yet",
     "emptyDesc": "Store a value once, then reference it by name. Values are write-only: nobody can read them back.",
-    "emptyActionDesc": "Store a value, or point at a cloud secret manager",
+    "emptyActionDesc": "Store a value in OpenObserve, or link one from an external vault",
     "search": "Search secrets",
     "colName": "Name",
     "colDescription": "Description",
-    "colSource": "Source",
+    "colSource": "Stored in",
     "colUsedBy": "Used by",
     "colUpdated": "Updated",
-    "sourceLocal": "Local",
-    "sourceCloud": "Cloud secret",
+    "sourceExternal": "External vault",
     "sourceCell": "{provider} · {backend}",
     "updatedBy": "{time} by {user}",
     "saved": "Secret {name} saved",
     "drawer": {
       "addTitle": "New secret",
       "editTitle": "Edit secret",
+      "viewTitle": "Secret",
       "name": "Name",
       "nameHelp": "Letters, digits and _, starting with a letter or _. Can't be changed later.",
       "namePlaceholder": "e.g. {example}",
       "readOnlyHelp": "Can't be changed.",
       "description": "Description",
       "descriptionPlaceholder": "What this value is for",
-      "source": "Source",
-      "sourceLocal": "Local value",
-      "sourceCloud": "Cloud secret",
+      "source": "Stored in",
+      "sourceExternal": "External vault",
       "sourceHelp": "Can't be changed later.",
-      "sourceCloudHelp": "Read from an external vault when used. Can't be changed later.",
-      "sourceNoManageHelp": "Cloud secret needs the external vault management permission. Can't be changed later.",
+      "sourceExternalHelp": "Read from the external vault each time it's used. Can't be changed later.",
+      "sourceNoManageHelp": "External vault secrets need the external vault management permission. Can't be changed later.",
       "value": "Value",
-      "valueHelp": "Write-only. Very short values are not masked in replies.",
+      "valueHelp": "Write-only. Values shorter than 4 bytes are not masked in replies or logs.",
       "valuePlaceholder": "Enter value",
       "showValue": "Show value",
       "hideValue": "Hide value",
@@ -42443,7 +42445,8 @@
       "versionHelpAzure": "Version ID.",
       "jsonKey": "JSON key",
       "jsonKeyHelp": "For a JSON secret: one top-level field.",
-      "pointerReadonly": "Changing where this secret is read from needs the external vault management permission."
+      "pointerReadonly": "Changing where this secret is read from needs the external vault management permission.",
+      "shortValueWarning": "{name} is shorter than 4 bytes, so it is not masked in replies or logs."
     },
     "errors": {
       "nameInvalid": "Use letters, digits and _, starting with a letter or _.",
@@ -42467,7 +42470,7 @@
     },
     "backends": {
       "emptyTitle": "No external vaults yet",
-      "emptyDesc": "An external vault is one cloud account OpenObserve reads secrets from. It only reads; it never writes there.",
+      "emptyDesc": "An external vault is a secret manager account OpenObserve reads secrets from. It only reads; it never writes there.",
       "emptyActionDesc": "{first}, {second} or {third}",
       "search": "Search external vaults",
       "forbiddenDesc": "Managing external vaults needs its own permission. Contact your administrator if you believe you should have access.",
@@ -42583,7 +42586,13 @@
         "insecureTransport": "A secret is sent only over https.",
         "refTypo": "Write a reference as {example}, with no spaces.",
         "storeDisabled": "Secrets aren't available here.",
-        "fieldRefused": "This field can't hold a secret."
+        "fieldRefused": "This field can't hold a secret.",
+        "followsRedirects": "A secret is sent only by a check that does not follow redirects. Turn off Follow redirects.",
+        "nameAmbiguous": "Two secrets match this reference because their names differ only in case. Rename one of them.",
+        "authzUnavailable": "Permissions couldn't be checked. Try again in a few minutes.",
+        "fetchUnavailable": "The external vault couldn't be reached. Try again in a few minutes.",
+        "fetchFailed": "A referenced secret couldn't be read from its external vault.",
+        "slackRefNotAllowed": "Only the client secret can come from the secret store."
       }
     },
     "platform": {

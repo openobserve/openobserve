@@ -1104,13 +1104,19 @@ describe("AddDestination - prebuilt (single form, no nested <form>)", () => {
       "slack",
       credentials,
       "prebuilt_default",
+      undefined,
     );
 
     form.setFieldValue("template", "prebuilt_slack");
     await nextTick();
     await wrapper.find(testBtn).trigger("click");
     await flushPromises();
-    expect(hoisted.mockTestPrebuilt).toHaveBeenLastCalledWith("slack", credentials, undefined);
+    expect(hoisted.mockTestPrebuilt).toHaveBeenLastCalledWith(
+      "slack",
+      credentials,
+      undefined,
+      undefined,
+    );
   });
 
   it("create: sends a picked prebuilt_default as the template override", async () => {

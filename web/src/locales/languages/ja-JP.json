@@ -1306,7 +1306,9 @@
       "keepInBrowser": "Keep in this browser",
       "leaveMessageInBrowser": "{entity}を保存するか、変更をこのブラウザに保持するか、破棄してください。",
       "retentionInBrowser": "変更はこのブラウザに {days} 日間、またはサインアウトするまで保持されます。各種類につき最新の {max} 件のみが保持されます。",
-      "dotUndated": "Unsaved draft"
+      "dotUndated": "Unsaved draft",
+      "changedOnServerRefused": "この{entity}は下書きの保存後に変更されたため、下書きの保存は拒否されます。最新バージョンを編集するには「新規に開始」を選択してください。",
+      "changedOnServerRefusedInBrowser": "この{entity}は変更内容がこのブラウザーに保持された後に変更されたため、保存は拒否されます。最新バージョンを編集するには「新規に開始」を選択してください。"
     },
     "justNow": "たった今"
   },
@@ -25460,7 +25462,8 @@
           "ne": "等しくない",
           "not_contains": "含まない"
         },
-        "title": "HTTPリクエスト"
+        "title": "HTTPリクエスト",
+        "followRedirectsRefHint": "シークレットは、リダイレクトをフォローしない場合にのみ送信されます。使用するにはこれをオフにしてください。"
       },
       "port": "ポート",
       "ssh": {
@@ -42389,35 +42392,34 @@
     "storeDisabledDesc": "ライセンスにシークレットストアが含まれていないか、このクラスターでは実行できません。管理者に問い合わせてください。",
     "emptyTitle": "シークレットはまだありません",
     "emptyDesc": "値を一度保存し、名前で参照します。値は書き込み専用のため、誰も読み戻すことはできません。",
-    "emptyActionDesc": "値を保存するか、クラウドシークレットマネージャーを指定します",
+    "emptyActionDesc": "OpenObserve に値を保存するか、外部ボールトから値をリンクします",
     "search": "シークレットを検索",
     "colName": "名前",
     "colDescription": "説明",
-    "colSource": "ソース",
+    "colSource": "保存先",
     "colUsedBy": "使用元",
     "colUpdated": "更新日時",
-    "sourceLocal": "ローカル",
-    "sourceCloud": "クラウドシークレット",
+    "sourceExternal": "外部ボールト",
     "sourceCell": "{provider} · {backend}",
     "updatedBy": "{time} に {user} が更新",
     "saved": "シークレット {name} を保存しました",
     "drawer": {
       "addTitle": "新しいシークレット",
       "editTitle": "シークレットを編集",
+      "viewTitle": "シークレット",
       "name": "名前",
       "nameHelp": "使用できる文字は英字、数字、_ で、先頭は英字または _ である必要があります。後から変更できません。",
       "namePlaceholder": "例: {example}",
       "readOnlyHelp": "変更できません。",
       "description": "説明",
       "descriptionPlaceholder": "この値の用途",
-      "source": "ソース",
-      "sourceLocal": "ローカル値",
-      "sourceCloud": "クラウドシークレット",
+      "source": "保存先",
+      "sourceExternal": "外部ボールト",
       "sourceHelp": "後から変更できません。",
-      "sourceCloudHelp": "使用時に外部ボールトから読み取ります。後から変更できません。",
-      "sourceNoManageHelp": "クラウドシークレットには外部ボールトの管理権限が必要です。後から変更できません。",
+      "sourceExternalHelp": "使用するたびに外部ボールトから読み取ります。後から変更できません。",
+      "sourceNoManageHelp": "外部ボールトのシークレットには外部ボールト管理権限が必要です。後から変更できません。",
       "value": "値",
-      "valueHelp": "書き込み専用です。非常に短い値は応答でマスクされません。",
+      "valueHelp": "書き込み専用です。4 バイト未満の値は、応答やログでマスクされません。",
       "valuePlaceholder": "値を入力",
       "showValue": "値を表示",
       "hideValue": "値を非表示",
@@ -42439,7 +42441,8 @@
       "versionHelpAzure": "バージョン ID。",
       "jsonKey": "JSON キー",
       "jsonKeyHelp": "JSON シークレットの場合: トップレベルのフィールドを1つ指定します。",
-      "pointerReadonly": "このシークレットの読み取り元を変更するには、外部 Vault の管理権限が必要です。"
+      "pointerReadonly": "このシークレットの読み取り元を変更するには、外部 Vault の管理権限が必要です。",
+      "shortValueWarning": "{name} は 4 バイト未満のため、応答やログでマスクされません。"
     },
     "errors": {
       "nameInvalid": "英字、数字、_ を使用し、先頭は英字または _ にしてください。",
@@ -42463,7 +42466,7 @@
     },
     "backends": {
       "emptyTitle": "外部 Vault はまだありません",
-      "emptyDesc": "外部 Vault は、OpenObserve がシークレットを読み取るための1つのクラウドアカウントです。読み取りのみを行い、書き込みは行いません。",
+      "emptyDesc": "外部ボールトは、OpenObserve がシークレットを読み取るシークレットマネージャーアカウントです。読み取りのみを行い、書き込みは決して行いません。",
       "emptyActionDesc": "{first}、{second}、または {third}",
       "search": "外部 Vault を検索",
       "forbiddenDesc": "外部 Vault の管理には専用の権限が必要です。アクセス権が必要と思われる場合は、管理者にお問い合わせください。",
@@ -42579,7 +42582,13 @@
         "insecureTransport": "シークレットは https 経由でのみ送信されます。",
         "refTypo": "参照は {example} のように、スペースなしで記述してください。",
         "storeDisabled": "ここではシークレットを利用できません。",
-        "fieldRefused": "このフィールドにはシークレットを指定できません。"
+        "fieldRefused": "このフィールドにはシークレットを指定できません。",
+        "followsRedirects": "シークレットは、リダイレクトをフォローしないチェックでのみ送信されます。「リダイレクトをフォロー」をオフにしてください。",
+        "nameAmbiguous": "名前の大文字と小文字だけが異なる 2 つのシークレットがこの参照に一致します。どちらかの名前を変更してください。",
+        "authzUnavailable": "権限を確認できませんでした。数分後にもう一度お試しください。",
+        "fetchUnavailable": "外部ボールトに接続できませんでした。数分後にもう一度お試しください。",
+        "fetchFailed": "参照されたシークレットを外部ボールトから読み取れませんでした。",
+        "slackRefNotAllowed": "シークレットストアから取得できるのはクライアントシークレットのみです。"
       }
     },
     "platform": {
