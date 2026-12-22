@@ -50,8 +50,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :options="serviceOptions"
         searchable
         creatable
+        :search-debounce="SEARCH_DEBOUNCE_MS"
         required
         data-test="incident-new-incident-service"
+        @search="serviceSearch = $event"
         @create="onCreateService"
       />
       <OFormSelect
@@ -86,7 +88,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import { isAxiosError } from "axios";
@@ -112,6 +114,9 @@ import {
 } from "./NewIncidentDialog.schema";
 
 const FORM_ID = "new-incident-form";
+const SEARCH_DEBOUNCE_MS = 300;
+const SERVICE_LIMIT = 50;
+const PLACE_LIMIT = 100;
 
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{
@@ -124,9 +129,14 @@ const store = useStore();
 const org = useOrgId();
 const user = computed(() => String(store.state.userInfo?.email || ""));
 
-const catalog = useQuery(
+// An explicit limit keeps servicesQuery to one page instead of paging the whole catalog.
+const serviceSearch = ref("");
+const suggestions = useQuery(
   computed(() => ({
-    ...servicesQuery(org.value, user.value),
+    ...servicesQuery(org.value, user.value, {
+      q: serviceSearch.value.trim() || undefined,
+      limit: SERVICE_LIMIT,
+    }),
     enabled: props.open,
   })),
 );
@@ -141,6 +151,12 @@ const form = useOForm<NewIncidentForm>({
 const service = form.useStore((state) => state.values.service);
 const place = form.useStore((state) => state.values.where_key);
 
+const catalog = useQuery(
+  computed(() => ({
+    ...servicesQuery(org.value, user.value, { service: service.value.trim(), limit: PLACE_LIMIT }),
+    enabled: props.open && Boolean(service.value.trim()),
+  })),
+);
 const rows = computed(() => catalog.data.value?.services ?? []);
 const knownPlaces = computed(() =>
   versionPlaces(
@@ -157,7 +173,7 @@ const severityOptions = [
 ];
 
 const serviceOptions = computed(() => {
-  const names = new Set(rows.value.map((row) => row.service));
+  const names = new Set((suggestions.data.value?.services ?? []).map((row) => row.service));
   if (service.value) names.add(service.value);
   return [...names]
     .sort((a, b) => a.localeCompare(b))

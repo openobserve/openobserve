@@ -150,6 +150,9 @@ describe("NewIncidentDialog", () => {
   });
 
   afterEach(() => {
+    for (const [, params] of (serviceVersions.services as any).mock.calls)
+      expect(params.limit).toEqual(expect.any(Number));
+    vi.useRealTimers();
     wrapper?.unmount();
     queryClient.clear();
   });
@@ -162,6 +165,45 @@ describe("NewIncidentDialog", () => {
     await wrapper.setProps({ open: true });
     await flushPromises();
     expect(serviceVersions.services).toHaveBeenCalledTimes(1);
+    expect(serviceVersions.services).toHaveBeenCalledWith(
+      "default",
+      { q: undefined, limit: 50 },
+      expect.anything(),
+    );
+  });
+
+  it("asks for the places of the chosen service only", async () => {
+    wrapper = mountDialog();
+    await flushPromises();
+    expect(serviceVersions.services).toHaveBeenCalledTimes(1);
+
+    await fill({ service: "web" });
+    expect(serviceVersions.services).toHaveBeenCalledTimes(2);
+    expect(serviceVersions.services).toHaveBeenLastCalledWith(
+      "default",
+      { service: "web", limit: 100 },
+      expect.anything(),
+    );
+  });
+
+  it("searches services by the typed text after a pause", async () => {
+    vi.useFakeTimers();
+    wrapper = mountDialog();
+    await flushPromises();
+    const trigger = wrapper.find('[data-test="incident-new-incident-service"] button');
+    await trigger.trigger("keydown", { key: "c" });
+    await trigger.trigger("keydown", { key: "h" });
+    await flushPromises();
+    expect(serviceVersions.services).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    expect(serviceVersions.services).toHaveBeenCalledTimes(2);
+    expect(serviceVersions.services).toHaveBeenLastCalledWith(
+      "default",
+      { q: "ch", limit: 50 },
+      expect.anything(),
+    );
   });
 
   it("lists unique service names, sorted", async () => {
@@ -366,7 +408,7 @@ describe("NewIncidentDialog", () => {
     });
     await queryClient.invalidateQueries();
     await flushPromises();
-    expect(serviceVersions.services).toHaveBeenCalledTimes(2);
+    expect(serviceVersions.services).toHaveBeenCalledTimes(4);
     expect(wrapper.vm.form.state.values.where_key).toBe("default");
   });
 
