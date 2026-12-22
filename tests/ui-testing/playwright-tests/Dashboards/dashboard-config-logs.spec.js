@@ -25,6 +25,7 @@ import {
   setupLogsPanelWithConfig,
 } from "./utils/configPanelHelpers.js";
 const testLogger = require("../utils/test-logger.js");
+const { deleteDashboardsTitled } = require("../utils/dashboard-seed-api.js");
 
 // Feature: Logs panel type (PR #15927), a log list from custom SQL with field, order, time, wrap and JSON options.
 // Known open bugs are tracked in #17298.
@@ -46,6 +47,14 @@ const RAIL_BY_LVL = { err: "error", warn: "warning" };
 
 test.describe.configure({ mode: "parallel" });
 
+// Inline cleanup runs only when the test body passes, so a failed test would leak its dashboard.
+let dashboardName;
+
+test.afterEach(async ({ page }) => {
+  if (dashboardName) await deleteDashboardsTitled(page, "default", dashboardName);
+  dashboardName = undefined;
+});
+
 test.describe("ConfigPanel — Logs Panel Settings", () => {
   let run;
 
@@ -61,7 +70,7 @@ test.describe("ConfigPanel — Logs Panel Settings", () => {
       const pm = new PageManager(page);
       const configs = pm.dashboardPanelConfigs;
       const logsPanel = pm.dashboardLogsPanel;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupLogsPanelWithConfig(page, pm, dashboardName, { streamName: STREAM });
       await pm.chartTypeSelector.expectChartTypeSelected("logs");
@@ -109,7 +118,7 @@ test.describe("ConfigPanel — Logs Panel Settings", () => {
     async ({ page }) => {
       const pm = new PageManager(page);
       const logsPanel = pm.dashboardLogsPanel;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupLogsPanelWithConfig(page, pm, dashboardName, { streamName: STREAM, sql: logsPanelRowsSql(run.runId, { limit: 8 }) });
       await logsPanel.waitForRows(8);
@@ -140,7 +149,7 @@ test.describe("ConfigPanel — Logs Panel Settings", () => {
       const configs = pm.dashboardPanelConfigs;
       const selector = pm.chartTypeSelector;
       const logsPanel = pm.dashboardLogsPanel;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupLogsPanelWithConfig(page, pm, dashboardName, { streamName: STREAM });
 
@@ -185,7 +194,7 @@ test.describe("ConfigPanel — Logs Panel Settings", () => {
       const configs = pm.dashboardPanelConfigs;
       const actions = pm.dashboardPanelActions;
       const logsPanel = pm.dashboardLogsPanel;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
       const seqs = [0, 1, 2, 3, 4, 5];
 
       await setupLogsPanelWithConfig(page, pm, dashboardName, { streamName: STREAM, sql: logsPanelRowsSql(run.runId, { limit: 6 }) });
@@ -251,7 +260,7 @@ test.describe("ConfigPanel — Logs Panel Settings", () => {
       const configs = pm.dashboardPanelConfigs;
       const actions = pm.dashboardPanelActions;
       const logsPanel = pm.dashboardLogsPanel;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
       // Row 0 and the 2,000-character line.
       const sql = logsPanelSeqSql(run.runId, [0, LOGS_PANEL_LONG_SEQ]);
 
@@ -301,7 +310,7 @@ test.describe("ConfigPanel — Logs Panel Settings", () => {
       const pm = new PageManager(page);
       const configs = pm.dashboardPanelConfigs;
       const logsPanel = pm.dashboardLogsPanel;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
       const payloads = ["XSS-IMG", "XSS-SVG", "XSS-SCRIPT"];
       const sql = logsPanelSeqSql(run.runId, LOGS_PANEL_XSS_SEQS);
 
@@ -346,7 +355,7 @@ test.describe("ConfigPanel — Logs Panel Settings", () => {
       const configs = pm.dashboardPanelConfigs;
       const selector = pm.chartTypeSelector;
       const logsPanel = pm.dashboardLogsPanel;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
       const sql = logsPanelRowsSql(run.runId, { limit: 4 });
 
       await setupLogsPanelWithConfig(page, pm, dashboardName, { streamName: STREAM, sql });
@@ -381,7 +390,7 @@ test.describe("ConfigPanel — Logs Panel Settings", () => {
       const selector = pm.chartTypeSelector;
       const actions = pm.dashboardPanelActions;
       const logsPanel = pm.dashboardLogsPanel;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupLogsPanelWithConfig(page, pm, dashboardName, {
         streamName: STREAM,
@@ -410,7 +419,7 @@ test.describe("ConfigPanel — Logs Panel Settings", () => {
     async ({ page }) => {
       const pm = new PageManager(page);
       const logsPanel = pm.dashboardLogsPanel;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupLogsPanelWithConfig(page, pm, dashboardName, { streamName: STREAM, sql: logsPanelRowsSql(run.runId, { limit: 30 }) });
       await pm.dashboardPanelActions.savePanel();
@@ -429,7 +438,7 @@ test.describe("ConfigPanel — Logs Panel Settings", () => {
     async ({ page }) => {
       const pm = new PageManager(page);
       const selector = pm.chartTypeSelector;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await ingestion(page);
       await setupTestDashboard(page, pm, dashboardName);

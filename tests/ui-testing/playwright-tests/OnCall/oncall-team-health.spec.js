@@ -38,6 +38,7 @@
 
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
+const { getUserEmail } = require('../utils/cloud-auth.js');
 const PageManager = require('../../pages/page-manager.js');
 const {
   isOnCallAvailable,
@@ -335,10 +336,10 @@ test.describe('On-call team health', {
     tag: ['@P1'],
   }, async ({ page }, testInfo) => {
     const name = uniqueName(`${workerPrefix(testInfo)}_reach`);
-    const me = process.env.ZO_ROOT_USER_EMAIL;
+    const me = getUserEmail();
     test.skip(
       !me || !/@example\.(com|org|net)$/i.test(me),
-      'needs a reserved-domain root user (CI runs as root@example.com); this run signs in with a deliverable address',
+      'needs a reserved-domain signed-in user (CI runs as root@example.com); this run signs in with a deliverable address',
     );
     await requireMailSink(test);
 

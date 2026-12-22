@@ -1,6 +1,7 @@
 // REST seeding for the chart-point explorer spec (PR #16428): one logs, one traces and one metrics
 // stream of its own, and one dashboard whose four panels each open a different explorer.
-const { getAuthHeaders, getOrgIdentifier } = require('../../utils/cloud-auth.js');
+const path = require('path');
+const { getAuthHeaders, getOrgIdentifier, isCloudEnvironment, sessionFetch } = require('../../utils/cloud-auth.js');
 const testLogger = require('../../utils/test-logger.js');
 const { ingestLogRowsAndWaitForCount, deleteDashboardQuietly, deleteStreamQuietly } = require('../../utils/regression-seed-api.js');
 const { ingestOtlpTraces, waitForSearch, stringAttr } = require('../../utils/traces-api.js');
@@ -178,7 +179,7 @@ function dashboardPayload(run) {
 }
 
 async function createDashboard(payload) {
-  const res = await fetch(`${BASE()}/api/${ORG()}/dashboards?folder=default`, {
+  const res = await sessionFetch(`${BASE()}/api/${ORG()}/dashboards?folder=default`, {
     method: 'POST',
     headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -187,6 +188,11 @@ async function createDashboard(payload) {
   if (!res.ok) throw new Error(`create dashboard ${res.status}: ${JSON.stringify(body)}`);
   const inner = body[`v${body.version}`] || body;
   return inner.dashboardId || inner.dashboard_id;
+}
+
+/** APIRequestContext for seeding; on cloud the ingest-only passcode cannot search, so it carries the saved login session. */
+function newSeedRequestContext(playwright) {
+  return playwright.request.newContext(isCloudEnvironment() ? { storageState: path.join(__dirname, '../../utils/auth/user.json') } : {});
 }
 
 /** Seed the three streams, wait until each is searchable, then create the dashboard. `request` is an APIRequestContext. */
@@ -225,6 +231,7 @@ module.exports = {
   METRIC_HOST,
   PANELS,
   newRun,
+  newSeedRequestContext,
   seedPointExplorerData,
   cleanupPointExplorerData,
   dashboardUrl,

@@ -19,6 +19,7 @@ import PageManager from "../../../pages/page-manager.js";
 import { setupTestDashboard, cleanupTestDashboard } from "../../Dashboards/utils/dashCreation.js";
 const { safeWaitForNetworkIdle } = require("../../utils/wait-helpers.js");
 const testLogger = require("../../utils/test-logger.js");
+const { deleteDashboardsTitled } = require("../../utils/dashboard-seed-api.js");
 
 // The colliding pair: SHORT_VAR is defined first on purpose, because definition
 // order is what used to decide the (wrong) winner.
@@ -152,6 +153,14 @@ async function getExecutedQueryForWhere(page, pm, whereClause) {
 // ============================================================================
 // A. HTML panel content (processVariableContent)
 // ============================================================================
+// Inline cleanup runs only when the test body passes, so a failed test would leak its dashboard.
+let dashboardName;
+
+test.afterEach(async ({ page }) => {
+  if (dashboardName) await deleteDashboardsTitled(page, "default", dashboardName);
+  dashboardName = undefined;
+});
+
 test.describe(
   "A - Prefix-colliding variables in HTML panels",
   {
@@ -175,7 +184,7 @@ test.describe(
       { tag: ["@bug-14479", "@smoke", "@P0"] },
       async ({ page }) => {
         const pm = new PageManager(page);
-        const dashboardName = `Dash_PrefixHtml_${Date.now()}`;
+        dashboardName = `Dash_PrefixHtml_${Date.now()}`;
         const panelName =
           pm.dashboardPanelActions.generateUniquePanelName("prefix-html");
 
@@ -209,7 +218,7 @@ test.describe(
       { tag: ["@bug-14479", "@functional", "@P0"] },
       async ({ page }) => {
         const pm = new PageManager(page);
-        const dashboardName = `Dash_PrefixOrder_${Date.now()}`;
+        dashboardName = `Dash_PrefixOrder_${Date.now()}`;
         const panelName =
           pm.dashboardPanelActions.generateUniquePanelName("prefix-order");
 
@@ -239,7 +248,7 @@ test.describe(
       { tag: ["@bug-14479", "@functional", "@P1"] },
       async ({ page }) => {
         const pm = new PageManager(page);
-        const dashboardName = `Dash_PrefixSyntax_${Date.now()}`;
+        dashboardName = `Dash_PrefixSyntax_${Date.now()}`;
         const panelName =
           pm.dashboardPanelActions.generateUniquePanelName("prefix-syntax");
 
@@ -271,7 +280,7 @@ test.describe(
       { tag: ["@bug-14479", "@functional", "@P1"] },
       async ({ page }) => {
         const pm = new PageManager(page);
-        const dashboardName = `Dash_PrefixLiteral_${Date.now()}`;
+        dashboardName = `Dash_PrefixLiteral_${Date.now()}`;
         const panelName =
           pm.dashboardPanelActions.generateUniquePanelName("prefix-literal");
 
@@ -299,7 +308,7 @@ test.describe(
       { tag: ["@bug-14479", "@functional", "@P2"] },
       async ({ page }) => {
         const pm = new PageManager(page);
-        const dashboardName = `Dash_PrefixNoRescan_${Date.now()}`;
+        dashboardName = `Dash_PrefixNoRescan_${Date.now()}`;
         const panelName =
           pm.dashboardPanelActions.generateUniquePanelName("prefix-norescan");
 
@@ -350,7 +359,7 @@ test.describe(
       { tag: ["@bug-14479", "@smoke", "@P0"] },
       async ({ page }) => {
         const pm = new PageManager(page);
-        const dashboardName = `Dash_PrefixSql_${Date.now()}`;
+        dashboardName = `Dash_PrefixSql_${Date.now()}`;
         const panelName =
           pm.dashboardPanelActions.generateUniquePanelName("prefix-sql");
 
@@ -391,7 +400,7 @@ test.describe(
       { tag: ["@bug-14479", "@smoke", "@P0"] },
       async ({ page }) => {
         const pm = new PageManager(page);
-        const dashboardName = `Dash_PrefixRange_${Date.now()}`;
+        dashboardName = `Dash_PrefixRange_${Date.now()}`;
         const panelName =
           pm.dashboardPanelActions.generateUniquePanelName("prefix-range");
 

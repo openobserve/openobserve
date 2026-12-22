@@ -415,6 +415,8 @@ export interface RuleView {
 /** A search the UI runs on `_search_stream` as an Advisor search. */
 export interface CountQuery {
   sql: string;
+  /** SQL that is true for a row the rule drops; only a rows preview has it. */
+  filter?: string;
   start_time: number;
   end_time: number;
 }
@@ -574,6 +576,12 @@ export interface TrackBody {
   path: RulePath;
 }
 
+/** What stopping a rule changed besides removing it from the list. */
+export type StopResult =
+  | { outcome: "record_only" | "pipeline_changed" }
+  | { outcome: "draft_changed"; config_id: string }
+  | { outcome: "version_published"; config_id: string; version: number };
+
 export interface FleetTargetsParams {
   kind: RuleKind;
   stream_type: AdvisorStreamType;
@@ -645,7 +653,7 @@ const telemetryAdvisor = {
     http().get<RuleView[]>(`${base(org)}/rules`, { signal }),
   trackRule: (org: string, body: TrackBody) => http().post<RuleView>(`${base(org)}/rules`, body),
   stopTracking: (org: string, id: string) =>
-    http().delete(`${base(org)}/rules/${encodeURIComponent(id)}`),
+    http().delete<StopResult>(`${base(org)}/rules/${encodeURIComponent(id)}`),
   fleetTargets: (org: string, params: FleetTargetsParams, signal?: AbortSignal) =>
     http().get<FleetTargetsView>(`${base(org)}/rules/fleet-targets`, { params, signal }),
   fleetDiff: (org: string, body: FleetDiffBody, signal?: AbortSignal) =>

@@ -130,14 +130,14 @@ test.describe('Database Monitoring', () => {
       // what this originally caught: treating "no badge" as "nothing to
       // reconcile" let the test pass while comparing nothing at all.
       const apiRows = await dbm.apiCount(tab === 'tableHealth' ? 'table_health' : 'activity', {});
+      expect(apiRows, `${tab}: the API count read failed, so the badge cannot be reconciled`).not.toBeNull();
       if (apiRows) {
         expect(
           badge,
           `${tab} has ${apiRows} rows in the API but rendered no badge — the strip's fan-out never resolved`,
         ).not.toBeNull();
       } else if (badge === null) {
-        testLogger.info(`${tab}: no data and no badge — this engine has no feed for it`);
-        return;
+        test.skip(true, `${tab}: the API has 0 rows and the strip shows no badge — this org has no ${tab} feed to reconcile`);
       }
 
       // The defect this pins: badge 5, table "No table statistics yet".
