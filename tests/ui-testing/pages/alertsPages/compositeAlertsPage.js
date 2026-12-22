@@ -638,15 +638,21 @@ export class CompositeAlertsPage {
     const rows = this.previewStepRows();
     const result = rows.last();
     await expect(result).toContainText(new RegExp(`${expression}\\s*→\\s*(True|False)$`));
-    const operands = (await rows.allTextContents()).slice(0, -1);
-    expect(operands.length, 'one row per operand').toBeGreaterThan(0);
-    const truths = operands.map((text) => {
-      const match = /→\s*(true|false)$/.exec(text.trim());
-      expect(match, `operand row must end in →true or →false: ${text}`).not.toBeNull();
-      return match[1] === 'true';
-    });
-    const expected = truths.every(Boolean) ? 'True' : 'False';
-    await expect(result).toContainText(new RegExp(`${expression}\\s*→\\s*${expected}$`));
+    // Operand truths flip once the scheduler evaluates the new alerts, so read operands and result from one render.
+    await expect(async () => {
+      const texts = await rows.allTextContents();
+      const operands = texts.slice(0, -1);
+      expect(operands.length, 'one row per operand').toBeGreaterThan(0);
+      const truths = operands.map((text) => {
+        const match = /→\s*(true|false)$/.exec(text.trim());
+        expect(match, `operand row must end in →true or →false: ${text}`).not.toBeNull();
+        return match[1] === 'true';
+      });
+      const expected = truths.every(Boolean) ? 'True' : 'False';
+      expect(texts[texts.length - 1].trim(), 'result row must equal AND of the operand rows').toMatch(
+        new RegExp(`${expression}\\s*→\\s*${expected}$`)
+      );
+    }).toPass({ timeout: 30000 });
   }
 
   previewWarning(code) {
