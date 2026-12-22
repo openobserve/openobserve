@@ -20,7 +20,6 @@ use config::{
     meta::{
         search::Response,
         self_reporting::usage::{RequestStats, UsageType},
-        sql::resolve_stream_names,
         stream::StreamType,
     },
     utils::time::now_micros,
@@ -35,6 +34,8 @@ pub(crate) struct SearchUsage {
     /// None when the input does not report its search type.
     stats: Option<RequestStats>,
     org_id: String,
+    /// The stream names, comma separated.
+    streams: String,
     stream_type: StreamType,
     start: Instant,
     partitions: usize,
@@ -48,7 +49,7 @@ pub(crate) struct SearchUsage {
 
 impl SearchUsage {
     /// `start` is when the search began, so the row's response time covers resolving it too.
-    pub(crate) fn new(input: &SearchInput, start: Instant) -> Self {
+    pub(crate) fn new(input: &SearchInput, streams: String, start: Instant) -> Self {
         let req = &input.req;
         let stats = input
             .usage
@@ -67,6 +68,7 @@ impl SearchUsage {
         Self {
             stats,
             org_id: input.org_id.clone(),
+            streams,
             stream_type: input.stream_type,
             start,
             partitions: 0,
@@ -132,21 +134,13 @@ impl Drop for SearchUsage {
             return;
         };
 
-        let sql = stats.request_body.as_deref().unwrap_or_default();
-        let streams = match resolve_stream_names(sql) {
-            Ok(v) => v.join(","),
-            Err(e) => {
-                log::error!("ParseSQLError(report_usage: parse sql error: {e:?})");
-                "".to_string()
-            }
-        };
         let num_fn = u16::from(stats.function.is_some());
         // Stamped when written, not when the search began: metering reads each time window once,
         // and ingestion refuses old rows, so a long search's row would never be billed.
         record_request_usage_stats(
             stats,
             &self.org_id,
-            &streams,
+            &self.streams,
             self.stream_type,
             UsageType::Search,
             num_fn,
@@ -197,7 +191,7 @@ mod tests {
         let input = SearchInput::new("trace", "org", StreamType::Logs, req)
             .with_user_id(Some("u@example.com"))
             .with_dashboard_info(Some(dashboard()));
-        SearchUsage::new(&input, Instant::now())
+        SearchUsage::new(&input, "logs".to_string(), Instant::now())
     }
 
     fn partition(rows: usize, size: usize, cached_ratio: usize, work_group: &str) -> Response {
@@ -325,7 +319,7 @@ mod tests {
         let internal_row = |search_type| {
             let req = request(search_type, None);
             let input = SearchInput::internal("trace", "org", StreamType::Logs, req);
-            let mut usage = SearchUsage::new(&input, Instant::now());
+            let mut usage = SearchUsage::new(&input, "logs".to_string(), Instant::now());
             usage.add((100, 400), &partition(1, 10, 0, "short"));
             usage.take_row()
         };

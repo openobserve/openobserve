@@ -28,8 +28,11 @@ use std::{sync::Arc, time::Instant};
 
 use config::{
     cluster::LOCAL_NODE,
-    meta::search::{
-        CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response, StreamResponses,
+    meta::{
+        search::{
+            CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response, StreamResponses,
+        },
+        sql::TableReferenceExt,
     },
 };
 use tokio::sync::mpsc;
@@ -83,6 +86,9 @@ impl<'a> PartitionedSearch<'a> {
         resolved: ResolvedSearch,
         start: Instant,
     ) -> Self {
+        let streams = resolved.sql.stream_names.iter().map(|s| s.stream_name());
+        let streams = streams.collect::<Vec<_>>().join(",");
+
         Self {
             input,
             emit,
@@ -96,7 +102,7 @@ impl<'a> PartitionedSearch<'a> {
             scan_size: 0,
             scan_records: 0,
             records: 0,
-            usage: SearchUsage::new(input, start),
+            usage: SearchUsage::new(input, streams, start),
         }
     }
 
