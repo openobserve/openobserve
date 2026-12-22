@@ -14182,8 +14182,17 @@
             "managed_db": "관리형 데이터베이스",
             "pod": "파드",
             "workload": "워크로드",
-            "k8s_node": "쿠버네티스 노드"
+            "k8s_node": "쿠버네티스 노드",
+            "net_device": "네트워크 장치"
           },
+          "reason": {
+            "seenDownBy": "이웃 {count}개에서 다운으로 감지됨 | 이웃 {count}개에서 다운으로 감지됨",
+            "isolated": "격리됨"
+          },
+          "cableDown": "{cables}개 링크 중 {down}개 다운 | {cables}개 링크 중 {down}개 다운",
+          "chassisId": "섀시 ID: {value}",
+          "address": "주소: {value}",
+          "moreNetwork": "표시되지 않은 비정상 이웃 또는 연결된 호스트 {count}개 더 있음 | 표시되지 않은 비정상 이웃 또는 연결된 호스트 {count}개 더 있음",
           "cluster": "클러스터: {value}",
           "namespace": "네임스페이스: {value}",
           "controller": "컨트롤러: {kind}",
@@ -14223,7 +14232,9 @@
           "related": "관련 가능성"
         },
         "evidence": {
-          "errors": "{time}부터 {client}에서 {server}로의 호출이 실패하고 있습니다."
+          "errors": "{time}부터 {client}에서 {server}로의 호출이 실패하고 있습니다.",
+          "ports_down": "{time}부터 {client}와 {server} 간 링크가 다운되었습니다.",
+          "cut_off": "{time}부터 {server}가 네트워크에서 단절되었습니다."
         },
         "viewOnMap": "인시던트 맵에서 보기",
         "serviceMapTab": "서비스 맵",
@@ -19561,7 +19572,8 @@
         "managed_db": "관리형 데이터베이스",
         "pod": "파드",
         "workload": "워크로드",
-        "k8s_node": "쿠버네티스 노드"
+        "k8s_node": "쿠버네티스 노드",
+        "net_device": "네트워크 장치"
       },
       "loading": "서비스 그래프 로딩 중...",
       "retry": "재시도",

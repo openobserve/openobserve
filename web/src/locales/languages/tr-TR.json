@@ -14182,8 +14182,17 @@
             "managed_db": "Yönetilen veritabanı",
             "pod": "Pod",
             "workload": "İş yükü",
-            "k8s_node": "Kubernetes düğümü"
+            "k8s_node": "Kubernetes düğümü",
+            "net_device": "Ağ cihazı"
           },
+          "reason": {
+            "seenDownBy": "{count} komşu tarafından kapalı görüldü | {count} komşu tarafından kapalı görüldü",
+            "isolated": "İzole"
+          },
+          "cableDown": "{cables} bağlantıdan {down} tanesi kapalı | {cables} bağlantıdan {down} tanesi kapalı",
+          "chassisId": "Şasi Kimliği: {value}",
+          "address": "Adres: {value}",
+          "moreNetwork": "{count} sağlıksız komşu veya bağlı ana bilgisayar daha gösterilmiyor | {count} sağlıksız komşu veya bağlı ana bilgisayar daha gösterilmiyor",
           "cluster": "Küme: {value}",
           "namespace": "Ad alanı: {value}",
           "controller": "Denetleyici: {kind}",
@@ -14223,7 +14232,9 @@
           "related": "Muhtemelen ilişkili"
         },
         "evidence": {
-          "errors": "{client} ile {server} arasındaki çağrılar {time} tarihinden beri başarısız."
+          "errors": "{client} ile {server} arasındaki çağrılar {time} tarihinden beri başarısız.",
+          "ports_down": "{client} ile {server} arasındaki bağlantılar {time} tarihinden beri kapalı.",
+          "cut_off": "{server}, {time} tarihinden beri ağdan kopuk."
         },
         "viewOnMap": "Vaka Haritasında Görüntüle",
         "serviceMapTab": "Hizmet haritası",
@@ -19561,7 +19572,8 @@
         "managed_db": "Yönetilen veritabanları",
         "pod": "Podlar",
         "workload": "İş yükleri",
-        "k8s_node": "Kubernetes düğümleri"
+        "k8s_node": "Kubernetes düğümleri",
+        "net_device": "Ağ cihazları"
       },
       "loading": "Hizmet grafiği yükleniyor...",
       "retry": "Tekrar dene",

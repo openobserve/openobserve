@@ -14182,8 +14182,17 @@
             "managed_db": "Zarządzana baza danych",
             "pod": "Pod",
             "workload": "Obciążenie",
-            "k8s_node": "Węzeł Kubernetes"
+            "k8s_node": "Węzeł Kubernetes",
+            "net_device": "Urządzenie sieciowe"
           },
+          "reason": {
+            "seenDownBy": "Wykryte jako niedostępne przez {count} sąsiada | Wykryte jako niedostępne przez {count} sąsiadów",
+            "isolated": "Odizolowane"
+          },
+          "cableDown": "{down} z {cables} łącza niedostępne | {down} z {cables} łączy niedostępnych",
+          "chassisId": "Identyfikator chassis: {value}",
+          "address": "Adres: {value}",
+          "moreNetwork": "Nie wyświetlono {count} dodatkowego niesprawnego sąsiada ani podłączonego hosta | Nie wyświetlono {count} dodatkowych niesprawnych sąsiadów ani podłączonych hostów",
           "cluster": "Klaster: {value}",
           "namespace": "Przestrzeń nazw: {value}",
           "controller": "Kontroler: {kind}",
@@ -14223,7 +14232,9 @@
           "related": "Możliwy związek"
         },
         "evidence": {
-          "errors": "Wywołania z {client} do {server} kończą się niepowodzeniem od {time}."
+          "errors": "Wywołania z {client} do {server} kończą się niepowodzeniem od {time}.",
+          "ports_down": "Łącza między {client} i {server} niedostępne od {time}.",
+          "cut_off": "{server} odcięty od sieci od {time}."
         },
         "viewOnMap": "Zobacz na mapie incydentów",
         "serviceMapTab": "Mapa usług",
@@ -19561,7 +19572,8 @@
         "managed_db": "Zarządzane bazy danych",
         "pod": "Pody",
         "workload": "Obciążenia",
-        "k8s_node": "Węzły Kubernetes"
+        "k8s_node": "Węzły Kubernetes",
+        "net_device": "Urządzenia sieciowe"
       },
       "loading": "Ładowanie grafu usług...",
       "retry": "Ponów",

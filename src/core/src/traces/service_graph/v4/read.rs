@@ -360,11 +360,20 @@ pub async fn range(
 pub async fn range_fetched(
     org: &str,
     query: &str,
-    (start, end, step): (i64, i64, i64),
+    range: (i64, i64, i64),
     timeout_secs: i64,
 ) -> Result<Fetched<Vec<RangeValue>>, anyhow::Error> {
-    let range = (start, end, step);
-    let response = run_query(org, query, range, CallerKind::Interactive, timeout_secs).await?;
+    range_fetched_as(org, query, range, (CallerKind::Interactive, timeout_secs)).await
+}
+
+/// [range_fetched] for a caller that is not a request: the linker's pass runs as `Background`.
+pub async fn range_fetched_as(
+    org: &str,
+    query: &str,
+    (start, end, step): (i64, i64, i64),
+    (kind, timeout_secs): (CallerKind, i64),
+) -> Result<Fetched<Vec<RangeValue>>, anyhow::Error> {
+    let response = run_query(org, query, (start, end, step), kind, timeout_secs).await?;
     matrix_of(response, query)
 }
 

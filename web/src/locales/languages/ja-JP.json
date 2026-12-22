@@ -14182,8 +14182,17 @@
             "managed_db": "マネージドデータベース",
             "pod": "Pod",
             "workload": "ワークロード",
-            "k8s_node": "Kubernetes ノード"
+            "k8s_node": "Kubernetes ノード",
+            "net_device": "ネットワークデバイス"
           },
+          "reason": {
+            "seenDownBy": "{count} 台の隣接機器からダウンを検出 | {count} 台の隣接機器からダウンを検出",
+            "isolated": "分離"
+          },
+          "cableDown": "{cables} 本中 {down} 本のリンクがダウン | {cables} 本中 {down} 本のリンクがダウン",
+          "chassisId": "シャーシ ID: {value}",
+          "address": "アドレス: {value}",
+          "moreNetwork": "他に {count} 台の異常な隣接デバイスまたは接続ホストが非表示です | 他に {count} 台の異常な隣接デバイスまたは接続ホストが非表示です",
           "cluster": "クラスター: {value}",
           "namespace": "名前空間: {value}",
           "controller": "コントローラー: {kind}",
@@ -14223,7 +14232,9 @@
           "related": "関連している可能性"
         },
         "evidence": {
-          "errors": "{time} 以降、{client} から {server} への呼び出しが失敗しています。"
+          "errors": "{time} 以降、{client} から {server} への呼び出しが失敗しています。",
+          "ports_down": "{client} と {server} の間のリンクが {time} からダウンしています。",
+          "cut_off": "{server} は {time} からネットワークから切断されています。"
         },
         "viewOnMap": "インシデントマップで表示",
         "serviceMapTab": "サービスマップ",
@@ -19561,7 +19572,8 @@
         "managed_db": "マネージドデータベース",
         "pod": "Pod",
         "workload": "ワークロード",
-        "k8s_node": "Kubernetes ノード"
+        "k8s_node": "Kubernetes ノード",
+        "net_device": "ネットワークデバイス"
       },
       "loading": "サービスグラフを読み込んでいます...",
       "retry": "再試行",

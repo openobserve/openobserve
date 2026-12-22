@@ -307,6 +307,8 @@ import serviceGraphService from "@/services/service_graph";
 import ChartRenderer from "@/components/dashboards/panels/ChartRenderer.vue";
 import ServiceGraphSidePanel from "./ServiceGraphNodeSidePanel.vue";
 import {
+  cableDownColor,
+  cableLinksText,
   convertServiceGraphToTree,
   convertServiceGraphToNetwork,
   restingEdgeOpacity,
@@ -862,6 +864,12 @@ export default defineComponent({
               count: kindCounts.value.managed_db,
               toggleable: true,
             },
+            {
+              key: "net_device",
+              label: t("traces.serviceGraph.kind.net_device"),
+              count: kindCounts.value.net_device,
+              toggleable: true,
+            },
           ]
         : []),
     ]);
@@ -1140,6 +1148,7 @@ export default defineComponent({
         hoveredNodeId,
         (edge) => restingEdgeOpacity(badges, edge.from, edge.to),
         (edge) => bends.get(`${edge.from}|||${edge.to}`) ?? 0,
+        cableDownColor(isDark.value),
       );
       // A merge replaces the whole links array, so the incident arrows must ride along.
       if (overlayDraw.value?.links.length) {
@@ -1459,6 +1468,12 @@ export default defineComponent({
               )
             : undefined;
         const edge = drawnEdge ?? findIncomingEdgeForNode(childName, parentName, edges);
+        if (edge?.edge_kind === "cabled" && edge.cables != null) {
+          resetToTextTooltip();
+          tooltipEl.textContent = cableLinksText(t, edge.cables, edge.down ?? 0);
+          positionTooltip(mouseX, mouseY);
+          return;
+        }
         // An entity edge carries no calls, so it has no numbers to show.
         if (!edge || edge.edge_kind) {
           tooltipEl.style.display = "none";

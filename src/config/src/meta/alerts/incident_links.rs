@@ -200,6 +200,7 @@ pub enum InfraKind {
     Pod,
     Workload,
     K8sNode,
+    NetDevice,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -219,6 +220,8 @@ pub enum InfraEdgeKind {
     Member,
     /// Undirected: UDP flows have no direction.
     Flow,
+    /// Undirected: a cable between two network devices, or a device and a host.
+    Cabled,
 }
 
 /// An infrastructure entity drawn beside the graph nodes.
@@ -248,9 +251,19 @@ pub struct InfraNode {
     pub state: Option<InfraState>,
     pub suspect: bool,
     pub reasons: Vec<String>,
-    /// Workloads: unhealthy or anchored pods the cap left out.
+    /// Left out by the cap: a workload's pods, a device's neighbours or hosts, a host's
+    /// unhealthy devices.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more: Option<u32>,
+    /// Network devices: the LLDP chassis id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chassis_id: Option<String>,
+    /// Network devices: the address the collector reads them at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// Network devices: whether a server is attached to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -258,6 +271,24 @@ pub struct InfraEdge {
     pub from: String,
     pub to: String,
     pub kind: InfraEdgeKind,
+    /// `cabled` edges: the ports between the two ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cables: Option<u32>,
+    /// `cabled` edges: the cables that were down at some step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub down: Option<u32>,
+}
+
+impl InfraEdge {
+    pub fn new(from: String, to: String, kind: InfraEdgeKind) -> Self {
+        Self {
+            from,
+            to,
+            kind,
+            cables: None,
+            down: None,
+        }
+    }
 }
 
 /// The `infra` block of a topology response.
@@ -496,12 +527,15 @@ mod tests {
                     suspect: false,
                     reasons: vec![],
                     more: None,
+                    chassis_id: None,
+                    address: None,
+                    edge: None,
                 }],
-                edges: vec![InfraEdge {
-                    from: "orders".to_string(),
-                    to: "aws-rds:us-east-1/orders-db".to_string(),
-                    kind: InfraEdgeKind::ServedBy,
-                }],
+                edges: vec![InfraEdge::new(
+                    "orders".to_string(),
+                    "aws-rds:us-east-1/orders-db".to_string(),
+                    InfraEdgeKind::ServedBy,
+                )],
                 named: BTreeMap::from([(
                     "aws-rds:us-east-1/orders-db".to_string(),
                     vec!["a".to_string()],
@@ -590,6 +624,9 @@ mod tests {
             suspect: false,
             reasons: vec!["restarts:3".to_string()],
             more: Some(4),
+            chassis_id: None,
+            address: None,
+            edge: None,
         };
         assert_eq!(
             serde_json::to_value(&node).unwrap(),
@@ -611,5 +648,58 @@ mod tests {
         for key in ["cluster", "namespace", "controller", "more"] {
             assert!(json.get(key).is_none(), "{key}");
         }
+    }
+
+    #[test]
+    fn a_net_device_and_a_cable_serialize_in_the_contract_shape() {
+        assert_eq!(
+            serde_json::to_value(InfraKind::NetDevice).unwrap(),
+            "net_device"
+        );
+        assert_eq!(
+            serde_json::to_value(InfraEdgeKind::Cabled).unwrap(),
+            "cabled"
+        );
+        let node = InfraNode {
+            id: "net:00:aa".to_string(),
+            kind: InfraKind::NetDevice,
+            label: "leaf-3".to_string(),
+            cluster: None,
+            namespace: None,
+            controller: None,
+            provider: None,
+            role: None,
+            region: None,
+            state: Some(InfraState::Failing),
+            suspect: false,
+            reasons: vec!["isolated".to_string(), "seen_down_by:4".to_string()],
+            more: Some(2),
+            chassis_id: Some("00:aa".to_string()),
+            address: Some("10.0.0.3".to_string()),
+            edge: Some(true),
+        };
+        assert_eq!(
+            serde_json::to_value(&node).unwrap(),
+            serde_json::json!({
+                "id": "net:00:aa", "kind": "net_device", "label": "leaf-3",
+                "state": "failing", "suspect": false,
+                "reasons": ["isolated", "seen_down_by:4"], "more": 2,
+                "chassis_id": "00:aa", "address": "10.0.0.3", "edge": true
+            })
+        );
+        let cable = InfraEdge {
+            cables: Some(4),
+            down: Some(2),
+            ..InfraEdge::new("net:a".into(), "net:b".into(), InfraEdgeKind::Cabled)
+        };
+        assert_eq!(
+            serde_json::to_value(&cable).unwrap(),
+            serde_json::json!({
+                "from": "net:a", "to": "net:b", "kind": "cabled", "cables": 4, "down": 2
+            })
+        );
+        let plain = InfraEdge::new("a".into(), "b".into(), InfraEdgeKind::RunsOn);
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(json.get("cables").is_none() && json.get("down").is_none());
     }
 }

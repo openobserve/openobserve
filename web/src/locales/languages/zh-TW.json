@@ -14177,8 +14177,17 @@
             "managed_db": "受管資料庫",
             "pod": "Pod",
             "workload": "工作負載",
-            "k8s_node": "Kubernetes 節點"
+            "k8s_node": "Kubernetes 節點",
+            "net_device": "網路設備"
           },
+          "reason": {
+            "seenDownBy": "被 {count} 個鄰居偵測為離線 | 被 {count} 個鄰居偵測為離線",
+            "isolated": "已隔離"
+          },
+          "cableDown": "{cables} 條連線中有 {down} 條中斷 | {cables} 條連線中有 {down} 條中斷",
+          "chassisId": "機箱 ID：{value}",
+          "address": "位址：{value}",
+          "moreNetwork": "另有 {count} 個不健康的鄰居或連接主機未顯示 | 另有 {count} 個不健康的鄰居或連接主機未顯示",
           "cluster": "叢集：{value}",
           "namespace": "命名空間：{value}",
           "controller": "控制器：{kind}",
@@ -14218,7 +14227,9 @@
           "related": "可能相關"
         },
         "evidence": {
-          "errors": "從 {client} 到 {server} 的呼叫自 {time} 起持續失敗。"
+          "errors": "從 {client} 到 {server} 的呼叫自 {time} 起持續失敗。",
+          "ports_down": "{client} 與 {server} 之間的連線自 {time} 起中斷。",
+          "cut_off": "{server} 自 {time} 起與網路中斷連線。"
         },
         "viewOnMap": "在事件地圖上檢視",
         "serviceMapTab": "服務地圖",
@@ -19556,7 +19567,8 @@
         "managed_db": "受管資料庫",
         "pod": "Pod",
         "workload": "工作負載",
-        "k8s_node": "Kubernetes 節點"
+        "k8s_node": "Kubernetes 節點",
+        "net_device": "網路設備"
       },
       "loading": "正在載入服務圖表...",
       "retry": "重試",

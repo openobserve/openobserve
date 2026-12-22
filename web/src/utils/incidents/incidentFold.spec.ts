@@ -468,4 +468,33 @@ describe("foldAnchors", () => {
       pathNodes: new Set(["gateway", "mon"]),
     });
   });
+
+  it("resolves a cable hop's labels as no service, though a service bears the same name", () => {
+    const overlay: Pick<IncidentOverlay, "incidents" | "links"> = {
+      incidents: [],
+      links: [
+        {
+          from: "a",
+          to: "b",
+          kind: "likely_cause",
+          updated_at: 1,
+          path: [
+            {
+              kind: "cable",
+              client: "gateway",
+              server: "Monitoring",
+              client_node: "net:gateway",
+              server_node: "net:monitoring",
+              trace_stream: "",
+              evidence: [],
+            },
+            { kind: "call", client: "web", server: "gateway", trace_stream: "d", evidence: [] },
+          ],
+        },
+      ],
+    };
+    const full = { nodes: [node("mon", { label: "Monitoring" }), node("gateway"), node("web")] };
+
+    expect(foldAnchors(overlay, full).pathNodes).toEqual(new Set(["web", "gateway"]));
+  });
 });
