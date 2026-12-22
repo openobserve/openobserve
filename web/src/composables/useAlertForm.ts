@@ -762,6 +762,13 @@ export function useAlertForm(
   /** Write a single (possibly nested, dot/bracket-path) field into the ONE form. */
   const setF = (path: string, value: any): void => form.setFieldValue(path as any, value);
 
+  // Counts only names the user typed, so a prefill can tell them from the auto-namer's writes.
+  let typedNameCount = 0;
+  const setTypedName = (name: string): void => {
+    typedNameCount++;
+    setF("name", name);
+  };
+
   /** Reset the whole form (edit-prefill / post-save reset) to a complete alert
    *  object, re-seeding the form-only extras (logGroupBy / _meta). */
   const resetForm = (obj: any): void => form.reset(withFormExtras(obj));
@@ -2257,6 +2264,7 @@ export function useAlertForm(
       // Mutate a LOCAL working copy, then seed the ONE form with a single
       // resetForm (Rule ③ — `formData` is a readonly read-view).
       const data: any = cloneDeep(formData.value);
+      const typedBeforeWait = typedNameCount;
 
       if (prefill.name) data.name = prefill.name;
 
@@ -2293,6 +2301,8 @@ export function useAlertForm(
       });
       if (seeded.aggregation) isAggregationEnabled.value = true;
       if (seeded.vrl) showVrlFunction.value = true;
+      // The header name stays editable while the schema loads, and a name typed then must survive the reset.
+      if (typedNameCount !== typedBeforeWait) data.name = form.state.values.name;
 
       // The form copied into `data` still carries the old hold display, which a reset keeps.
       const hold = pendingPeriodDisplay(data);
@@ -3653,6 +3663,7 @@ export function useAlertForm(
     form,
     visibleFieldMeta,
     setF,
+    setTypedName,
     resetForm,
 
     // Methods

@@ -28,6 +28,7 @@ import { buildPrefillFromAssistant } from "@/utils/alerts/prefill/fromAssistant"
 
 const SERDE_COLUMN = "cost___serde_json__private__number";
 
+const streamList = vi.hoisted(() => ({ ready: Promise.resolve() }));
 vi.mock("@/composables/useStreams", () => ({
   default: () => ({
     getStream: vi.fn().mockResolvedValue({
@@ -36,7 +37,7 @@ vi.mock("@/composables/useStreams", () => ({
         { name: "cost___serde_json__private__number", type: "Utf8" },
       ],
     }),
-    getStreams: vi.fn().mockResolvedValue({ list: [{ name: "app_logs" }] }),
+    getStreams: vi.fn(() => streamList.ready.then(() => ({ list: [{ name: "app_logs" }] }))),
   }),
 }));
 vi.mock("@/composables/useFunctions", () => ({
@@ -160,6 +161,7 @@ describe("useAlertForm in the alert page", () => {
 
   beforeEach(() => {
     route.value.query = {};
+    streamList.ready = Promise.resolve();
   });
   afterEach(() => {
     wrapper?.unmount();
@@ -220,6 +222,59 @@ describe("useAlertForm in the alert page", () => {
     await save();
     const sent = vi.mocked(alertsService.create_by_alert_id).mock.calls[0][1] as any;
     expect(sent.pending_period_sec).toBe(seconds);
+  });
+
+  describe("a panel prefill still loading the stream list", () => {
+    const sql = 'SELECT count(*) AS "zo_sql_val" FROM "app_logs"';
+    let release: () => void;
+
+    const openHeld = async () => {
+      route.value.query = { prefill: "panel" };
+      sessionStorage.setItem(
+        ALERT_PREFILL_KEY,
+        JSON.stringify(
+          normalizePrefill({
+            source: "panel",
+            sourceLabel: "Unnamed Panel",
+            name: "Alert_from_Unnamed_Panel",
+            streamType: "logs",
+            streamName: "app_logs",
+            queryType: "sql",
+            sql,
+          } as any),
+        ),
+      );
+      streamList.ready = new Promise<void>((resolve) => (release = resolve));
+      await open();
+      expect(wrapper.vm.isLoadingPrefill).toBe(true);
+    };
+    const finish = async () => {
+      release();
+      await vi.waitFor(() => expect(wrapper.vm.isLoadingPrefill).toBe(false));
+      await flushPromises();
+    };
+
+    it("keeps a name the user typed while it loads", async () => {
+      await openHeld();
+      wrapper.vm.onHeaderNameInput("typed_alert");
+      await finish();
+      expect(wrapper.vm.formData).toMatchObject({
+        name: "typed_alert",
+        stream_type: "logs",
+        stream_name: "app_logs",
+        query_condition: { type: "sql", sql },
+      });
+    });
+
+    it("names the alert after the prefill when the name was left alone", async () => {
+      await openHeld();
+      await finish();
+      expect(wrapper.vm.formData).toMatchObject({
+        name: "Alert_from_Unnamed_Panel",
+        stream_name: "app_logs",
+        query_condition: { type: "sql", sql },
+      });
+    });
   });
 
   describe.each(["create_by_alert_id", "update_by_alert_id"] as const)(

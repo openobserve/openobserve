@@ -2711,7 +2711,7 @@ export default defineComponent({
       await alertForm.handleSave();
     };
     const onHeaderNameInput = (name: string) => {
-      alertForm.setF("name", name);
+      alertForm.setTypedName(name);
       alertAutoName.markManual();
     };
     // The header has no field of its own to leave, so committing it shows the name's error.
