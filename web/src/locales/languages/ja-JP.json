@@ -21083,6 +21083,7 @@
         "skip": "スキップ",
         "submit": "完了して次へ",
         "submitted": "レビューが送信されました",
+        "submitting": "レビューを保存中…",
         "submitError": "レビューの送信に失敗しました",
         "distill": {
           "title": "データセットへ蒸留",

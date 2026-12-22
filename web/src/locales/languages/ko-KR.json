@@ -21083,6 +21083,7 @@
         "skip": "건너뛰기",
         "submit": "완료 후 다음",
         "submitted": "검토 제출됨",
+        "submitting": "검토 저장 중…",
         "submitError": "검토 제출 실패",
         "distill": {
           "title": "데이터셋으로 증류",

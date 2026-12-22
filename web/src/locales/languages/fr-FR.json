@@ -21083,6 +21083,7 @@
         "skip": "Passer",
         "submit": "Terminer et suivant",
         "submitted": "Évaluation soumise",
+        "submitting": "Enregistrement de l'évaluation…",
         "submitError": "Échec de l'envoi de l'examen",
         "distill": {
           "title": "Distiller vers un jeu de données",

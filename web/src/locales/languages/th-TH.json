@@ -21081,6 +21081,7 @@
         "skip": "Skip",
         "submit": "เสร็จสิ้นและถัดไป",
         "submitted": "Review submitted",
+        "submitting": "กำลังบันทึกรีวิว…",
         "submitError": "Failed to submit review",
         "distill": {
           "title": "สกัดเป็นชุดข้อมูล",

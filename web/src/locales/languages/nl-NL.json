@@ -21083,6 +21083,7 @@
         "skip": "Overslaan",
         "submit": "Voltooien en volgende",
         "submitted": "Beoordeling verzonden",
+        "submitting": "Beoordeling opslaan…",
         "submitError": "Beoordeling verzenden mislukt",
         "distill": {
           "title": "Destilleren naar dataset",

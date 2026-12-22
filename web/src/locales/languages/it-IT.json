@@ -21083,6 +21083,7 @@
         "skip": "Salta",
         "submit": "Completa e vai al successivo",
         "submitted": "Revisione inviata",
+        "submitting": "Salvataggio della revisione…",
         "submitError": "Invio della revisione non riuscito",
         "distill": {
           "title": "Distilla nel dataset",
