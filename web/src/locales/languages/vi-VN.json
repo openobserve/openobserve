@@ -1306,7 +1306,9 @@
       "keepInBrowser": "Keep in this browser",
       "leaveMessageInBrowser": "Lưu {entity}, giữ các thay đổi của bạn trong trình duyệt này, hoặc hủy bỏ chúng.",
       "retentionInBrowser": "Các thay đổi được giữ trong trình duyệt này trong {days} ngày, hoặc cho đến khi bạn đăng xuất. Chỉ {max} bản mới nhất của mỗi loại được giữ lại.",
-      "dotUndated": "Unsaved draft"
+      "dotUndated": "Unsaved draft",
+      "changedOnServerRefused": "{entity} này đã bị thay đổi sau khi bản nháp của bạn được lưu, nên việc lưu bản nháp sẽ bị từ chối. Chọn \"Bắt đầu mới\" để chỉnh sửa phiên bản mới nhất.",
+      "changedOnServerRefusedInBrowser": "{entity} này đã bị thay đổi sau khi các thay đổi của bạn được giữ trong trình duyệt này, nên việc lưu chúng sẽ bị từ chối. Chọn \"Bắt đầu mới\" để chỉnh sửa phiên bản mới nhất."
     },
     "justNow": "vừa xong"
   },
@@ -25460,7 +25462,8 @@
           "ne": "không bằng",
           "not_contains": "không chứa"
         },
-        "title": "Yêu cầu HTTP"
+        "title": "Yêu cầu HTTP",
+        "followRedirectsRefHint": "Secret chỉ được gửi khi không theo chuyển hướng. Hãy tắt tùy chọn này để dùng chúng."
       },
       "port": "Cổng",
       "ssh": {
@@ -42389,35 +42392,34 @@
     "storeDisabledDesc": "Giấy phép của bạn không bao gồm kho bí mật hoặc cụm này không thể chạy nó. Hãy liên hệ quản trị viên.",
     "emptyTitle": "Chưa có bí mật nào",
     "emptyDesc": "Lưu một giá trị một lần, sau đó tham chiếu nó theo tên. Các giá trị chỉ ghi: không ai có thể đọc lại chúng.",
-    "emptyActionDesc": "Lưu một giá trị hoặc trỏ đến trình quản lý bí mật trên đám mây",
+    "emptyActionDesc": "Lưu một giá trị trong OpenObserve hoặc liên kết một giá trị từ kho bí mật bên ngoài",
     "search": "Tìm kiếm bí mật",
     "colName": "Tên",
     "colDescription": "Mô tả",
-    "colSource": "Nguồn",
+    "colSource": "Lưu trữ tại",
     "colUsedBy": "Được sử dụng bởi",
     "colUpdated": "Cập nhật",
-    "sourceLocal": "Cục bộ",
-    "sourceCloud": "Bí mật đám mây",
+    "sourceExternal": "Kho bí mật bên ngoài",
     "sourceCell": "{provider} · {backend}",
     "updatedBy": "{time} bởi {user}",
     "saved": "Đã lưu bí mật {name}",
     "drawer": {
       "addTitle": "Bí mật mới",
       "editTitle": "Chỉnh sửa bí mật",
+      "viewTitle": "Bí mật",
       "name": "Tên",
       "nameHelp": "Chữ cái, chữ số và _, bắt đầu bằng một chữ cái hoặc _. Không thể thay đổi sau này.",
       "namePlaceholder": "vd. {example}",
       "readOnlyHelp": "Không thể thay đổi.",
       "description": "Mô tả",
       "descriptionPlaceholder": "Giá trị này dùng để làm gì",
-      "source": "Nguồn",
-      "sourceLocal": "Giá trị cục bộ",
-      "sourceCloud": "Bí mật đám mây",
+      "source": "Lưu trữ tại",
+      "sourceExternal": "Kho bí mật bên ngoài",
       "sourceHelp": "Không thể thay đổi sau này.",
-      "sourceCloudHelp": "Được đọc từ kho bí mật bên ngoài khi sử dụng. Không thể thay đổi sau này.",
-      "sourceNoManageHelp": "Bí mật đám mây cần quyền quản lý kho bí mật bên ngoài. Không thể thay đổi sau này.",
+      "sourceExternalHelp": "Được đọc từ kho bí mật bên ngoài mỗi lần sử dụng. Không thể thay đổi sau này.",
+      "sourceNoManageHelp": "Bí mật trong kho bí mật bên ngoài cần quyền quản lý kho bí mật bên ngoài. Không thể thay đổi sau này.",
       "value": "Giá trị",
-      "valueHelp": "Chỉ ghi. Các giá trị rất ngắn không được che trong phản hồi.",
+      "valueHelp": "Chỉ ghi. Giá trị ngắn hơn 4 byte không được che trong phản hồi hoặc nhật ký.",
       "valuePlaceholder": "Nhập giá trị",
       "showValue": "Hiện giá trị",
       "hideValue": "Ẩn giá trị",
@@ -42439,7 +42441,8 @@
       "versionHelpAzure": "ID phiên bản.",
       "jsonKey": "Khóa JSON",
       "jsonKeyHelp": "Đối với secret JSON: một trường cấp cao nhất.",
-      "pointerReadonly": "Việc thay đổi nơi đọc secret này cần quyền quản lý kho lưu trữ bên ngoài."
+      "pointerReadonly": "Việc thay đổi nơi đọc secret này cần quyền quản lý kho lưu trữ bên ngoài.",
+      "shortValueWarning": "{name} ngắn hơn 4 byte nên không được che trong phản hồi hoặc nhật ký."
     },
     "errors": {
       "nameInvalid": "Dùng chữ cái, chữ số và _, bắt đầu bằng chữ cái hoặc _.",
@@ -42463,7 +42466,7 @@
     },
     "backends": {
       "emptyTitle": "Chưa có kho lưu trữ ngoài nào",
-      "emptyDesc": "Kho lưu trữ ngoài là một tài khoản đám mây mà OpenObserve đọc secret từ đó. Nó chỉ đọc, không bao giờ ghi vào đó.",
+      "emptyDesc": "Kho bí mật bên ngoài là một tài khoản trình quản lý bí mật mà OpenObserve đọc bí mật từ đó. Nó chỉ đọc, không bao giờ ghi vào đó.",
       "emptyActionDesc": "{first}, {second} hoặc {third}",
       "search": "Tìm kiếm kho lưu trữ ngoài",
       "forbiddenDesc": "Quản lý kho lưu trữ ngoài cần quyền riêng. Liên hệ quản trị viên nếu bạn cho rằng mình cần có quyền truy cập.",
@@ -42579,7 +42582,13 @@
         "insecureTransport": "Secret chỉ được gửi qua https.",
         "refTypo": "Viết tham chiếu dưới dạng {example}, không có dấu cách.",
         "storeDisabled": "Secret không khả dụng ở đây.",
-        "fieldRefused": "Trường này không thể chứa secret."
+        "fieldRefused": "Trường này không thể chứa secret.",
+        "followsRedirects": "Secret chỉ được gửi bởi kiểm tra không theo chuyển hướng. Hãy tắt \"Theo chuyển hướng\".",
+        "nameAmbiguous": "Hai bí mật khớp với tham chiếu này vì tên chỉ khác nhau ở chữ hoa chữ thường. Hãy đổi tên một trong hai.",
+        "authzUnavailable": "Không thể kiểm tra quyền. Hãy thử lại sau vài phút.",
+        "fetchUnavailable": "Không thể kết nối kho bí mật bên ngoài. Hãy thử lại sau vài phút.",
+        "fetchFailed": "Không thể đọc bí mật được tham chiếu từ kho bí mật bên ngoài.",
+        "slackRefNotAllowed": "Chỉ client secret mới có thể lấy từ kho bí mật."
       }
     },
     "platform": {

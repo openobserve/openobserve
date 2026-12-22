@@ -1779,14 +1779,8 @@ pub async fn job_resolve(
         Err(e) => {
             if let Some(cfg_err) = e.downcast_ref::<openobserve_synthetics::job_api::ConfigError>()
             {
-                return settle_config_error(
-                    &org_id,
-                    &req_job_id,
-                    &caller,
-                    presented.as_ref(),
-                    cfg_err,
-                )
-                .await;
+                return settle_config_error(&req_job_id, &caller, presented.as_ref(), cfg_err)
+                    .await;
             }
             if let Some(response) = as_attempt_error_response(&e) {
                 return response;
@@ -1806,7 +1800,6 @@ pub async fn job_resolve(
 
 /// Settles the job as a config error: it alerts, is not billed, and tells the probe to stop.
 async fn settle_config_error(
-    org_id: &str,
     job_id: &str,
     caller: &JobCaller,
     presented: Option<&PresentedLease>,
@@ -1826,32 +1819,17 @@ async fn settle_config_error(
         steps_executed: 0,
         steps_defined: 0,
         browser_ms: 0,
+        node_writes_result: true,
     };
-    let stored = match process_ack(ack, caller).await {
-        Ok(outcome) if !outcome.applied => {
-            return attempt_error_response(&AttemptError::Superseded);
-        }
-        Ok(outcome) => outcome.result_stored,
+    match process_ack(ack, caller).await {
+        Ok(outcome) if !outcome.applied => attempt_error_response(&AttemptError::Superseded),
+        Ok(_) => config_error_response(err),
         Err(e) => {
             tracing::error!(job_id, "[synthetics] job_resolve: config-error ack: {e}");
             // 5xx so the probe retries the resolve and the settlement runs again.
-            return MetaHttpResponse::internal_error(format!(
-                "config-error settlement failed: {e}"
-            ));
+            MetaHttpResponse::internal_error(format!("config-error settlement failed: {e}"))
         }
-    };
-    if stored {
-        return config_error_response(err);
     }
-    if let Err(e) =
-        openobserve_synthetics::job_api::report_config_error_result(org_id, job_id, err).await
-    {
-        tracing::error!(
-            job_id,
-            "[synthetics] job_resolve: config-error result row: {e}"
-        );
-    }
-    config_error_response(err)
 }
 
 fn config_error_response(err: &openobserve_synthetics::job_api::ConfigError) -> Response {
@@ -2792,6 +2770,320 @@ pub async fn list_locations(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "enterprise")]
+    mod lease_retry {
+        use axum::{Json, extract::Path, http::StatusCode};
+        use config::meta::{
+            folder::{Folder, FolderType},
+            organization::OrganizationType,
+            synthetics::{Synthetic, SyntheticType},
+        };
+        use infra::{
+            db::get_orm_client_rw,
+            table::{
+                entity::synthetics_jobs::{ActiveModel, Entity},
+                folders, organizations, synthetics_checks,
+                synthetics_jobs::{LEASE_TOKEN_PREFIX, LeaseIssuer},
+                synthetics_locations,
+                synthetics_probe_tokens::token_sha256,
+                synthetics_runs,
+            },
+        };
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_admin, licensed, local_secret, meta_store,
+        };
+        use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+
+        async fn public_location(org: &str) -> String {
+            location_of_kind(org, synthetics_locations::KIND_PUBLIC).await
+        }
+
+        async fn location_of_kind(org: &str, kind: &str) -> String {
+            let id = config::ider::ksuid();
+            synthetics_locations::add(&synthetics_locations::SyntheticsLocationRecord {
+                id: id.clone(),
+                org_id: Some(org.into()),
+                kind: kind.into(),
+                provider: "agent".into(),
+                region: "dc1".into(),
+                label: "dc1".into(),
+                pool: config::ider::ksuid(),
+                enabled: true,
+                created_at: 1,
+                updated_at: 1,
+            })
+            .await
+            .unwrap();
+            id
+        }
+
+        async fn check_with_ref(org: &str, location: &str) -> Synthetic {
+            check_with_ref_also_at(org, location, &[]).await
+        }
+
+        /// Validated at `location` only; `also_at` is added after, so a later location edit is
+        /// what the resolve sees.
+        async fn check_with_ref_also_at(
+            org: &str,
+            location: &str,
+            also_at: &[String],
+        ) -> Synthetic {
+            let folder = Folder {
+                folder_id: "default".into(),
+                name: "default".into(),
+                description: "default".into(),
+                icon: None,
+            };
+            let (folder_id, ..) = folders::get_or_create(org, folder, FolderType::Synthetics)
+                .await
+                .unwrap();
+            let check = Synthetic {
+                id: config::ider::ksuid(),
+                name: "lease-retry".into(),
+                folder_id: folder_id.to_string(),
+                check_type: SyntheticType::Http,
+                target: "https://api.example.com/health".into(),
+                locations: vec![location.to_owned()],
+                config: serde_json::json!({
+                    "method": "GET",
+                    "follow_redirects": false,
+                    "headers": [{"name": "X-Key", "value": "Bearer {{secrets.K}}"}],
+                }),
+                ..Default::default()
+            };
+            let conn = get_orm_client_rw().await;
+            o2_enterprise::enterprise::synthetics::secret_refs::validate(
+                conn,
+                org,
+                "owner@example.com",
+                &check.id,
+                &check,
+            )
+            .await
+            .unwrap();
+            let mut check = check;
+            check.locations.extend_from_slice(also_at);
+            synthetics_checks::create(conn, org, check, true)
+                .await
+                .unwrap()
+        }
+
+        /// A job the dispatcher leased, and the Basic header its runner sends; `withheld` when the
+        /// dispatcher sent its runner no ingest token.
+        async fn dispatched_job(
+            org: &str,
+            check: &Synthetic,
+            location: &str,
+            withheld: bool,
+        ) -> (String, String) {
+            let conn = get_orm_client_rw().await;
+            let now = config::utils::time::now_micros();
+            let (id, run_id) = (config::ider::ksuid(), config::ider::ksuid());
+            synthetics_runs::insert_run(
+                conn,
+                synthetics_runs::InsertRunParams {
+                    id: &run_id,
+                    synthetics_id: &check.id,
+                    org_id: org,
+                    scheduled_ts: now,
+                    trigger_type: "manual",
+                    job_count: 1,
+                    created_at: now,
+                },
+            )
+            .await
+            .unwrap();
+            let token = format!("{LEASE_TOKEN_PREFIX}{id}.{}", "a".repeat(43));
+            ActiveModel {
+                id: Set(id.clone()),
+                synthetics_id: Set(check.id.clone()),
+                synthetics_name: Set(check.name.clone()),
+                org_id: Set(org.into()),
+                location: Set(location.into()),
+                pool: Set("pool".into()),
+                scheduled_ts: Set(now),
+                valid_until: Set(now + 600_000_000),
+                status: Set(1),
+                claimed_at: Set(Some(now)),
+                lease_expires_at: Set(Some(now + 600_000_000)),
+                dispatch_attempts: Set(1),
+                run_id: Set(run_id),
+                steps_configured: Set(1),
+                metadata: Set("{}".into()),
+                lease_token_sha256: Set(Some(token_sha256(&token))),
+                lease_issuer: Set(Some(LeaseIssuer::Dispatcher.as_str().into())),
+                ..Default::default()
+            }
+            .insert(conn)
+            .await
+            .unwrap();
+            if withheld {
+                let leased = infra::table::synthetics_jobs::get_by_id(conn, &id)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                openobserve_synthetics::job_api::record_ingest_withheld(
+                    conn,
+                    &leased,
+                    Some(&token_sha256(&token)),
+                )
+                .await
+                .unwrap();
+            }
+            let basic = config::utils::base64::encode(&format!("lease:{token}"));
+            (id, format!("Basic {basic}"))
+        }
+
+        #[tokio::test]
+        async fn a_failed_result_row_keeps_the_lease_valid_for_the_repeated_ack() {
+            if !meta_store().await {
+                return;
+            }
+            licensed(as_admin(failed_row_case())).await;
+        }
+
+        async fn failed_row_case() {
+            let org = format!("lr_{}", config::ider::ksuid().to_lowercase());
+            let _ = organizations::add(&org, &org, OrganizationType::Custom).await;
+            let location = public_location(&org).await;
+            local_secret(&org, "K", "lease-retry-val").await;
+            let check = check_with_ref(&org, &location).await;
+
+            // A runner the dispatcher handed the ingest token is never leased the ref's value.
+            let (unstamped, auth) = dispatched_job(&org, &check, &location, false).await;
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert(axum::http::header::AUTHORIZATION, auth.parse().unwrap());
+            let token = headers[axum::http::header::AUTHORIZATION].to_str().unwrap();
+            let lease = config::utils::base64::basic_password(token).unwrap();
+            let refused = super::super::job_resolve(
+                Path(org.clone()),
+                headers,
+                Json(serde_json::json!({"job_id": unstamped, "lease_token": lease})),
+            )
+            .await;
+            assert_eq!(refused.status(), StatusCode::CONFLICT);
+
+            let (job_id, auth) = dispatched_job(&org, &check, &location, true).await;
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert(axum::http::header::AUTHORIZATION, auth.parse().unwrap());
+            let token = headers[axum::http::header::AUTHORIZATION].to_str().unwrap();
+            let lease = config::utils::base64::basic_password(token).unwrap();
+
+            let resolved = super::super::job_resolve(
+                Path(org.clone()),
+                headers.clone(),
+                Json(serde_json::json!({"job_id": job_id, "lease_token": lease})),
+            )
+            .await;
+            assert_eq!(resolved.status(), StatusCode::OK);
+
+            // The org has no ingest token, so the node cannot store the row.
+            for _ in 0..2 {
+                let acked = super::super::job_ack(
+                    Path(org.clone()),
+                    headers.clone(),
+                    Json(serde_json::json!({"job_id": job_id, "status": "down"})),
+                )
+                .await;
+                assert_eq!(acked.status(), StatusCode::INTERNAL_SERVER_ERROR);
+                let row = Entity::find_by_id(&job_id)
+                    .one(get_orm_client_rw().await)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(row.status, 1, "the lease still authenticates the repeat");
+            }
+        }
+
+        #[tokio::test]
+        async fn a_config_error_with_an_unstored_result_row_stays_retryable() {
+            if !meta_store().await {
+                return;
+            }
+            licensed(as_admin(config_error_case())).await;
+        }
+
+        async fn config_error_case() {
+            let org = format!("ce_{}", config::ider::ksuid().to_lowercase());
+            organizations::add(&org, &org, OrganizationType::Custom)
+                .await
+                .unwrap();
+            let location = public_location(&org).await;
+            let private = location_of_kind(&org, synthetics_locations::KIND_PRIVATE).await;
+            local_secret(&org, "K", "config-error-val").await;
+            // A ref on a check that also runs on a private agent is refused as a config error.
+            let check = check_with_ref_also_at(&org, &location, &[private]).await;
+            let (job_id, auth) = dispatched_job(&org, &check, &location, true).await;
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert(axum::http::header::AUTHORIZATION, auth.parse().unwrap());
+            let token = headers[axum::http::header::AUTHORIZATION].to_str().unwrap();
+            let lease = config::utils::base64::basic_password(token).unwrap();
+            let request = serde_json::json!({"job_id": job_id, "lease_token": lease});
+
+            let Ok(caller) = super::super::authorize_job_caller(&headers, &org).await else {
+                panic!("the dispatched lease authenticates");
+            };
+            let refused = openobserve_synthetics::job_api::resolve(
+                serde_json::from_value(request.clone()).unwrap(),
+                &caller,
+            )
+            .await
+            .err()
+            .expect("the private location refuses the ref");
+            let refused = refused
+                .downcast_ref::<openobserve_synthetics::job_api::ConfigError>()
+                .expect("a config error");
+            assert_eq!(
+                refused.status_reason,
+                openobserve_synthetics::job_api::REASON_CONFIG_SECRET_REFUSED
+            );
+            assert!(
+                refused
+                    .message
+                    .ends_with(config::meta::synthetics::SECRET_PRIVATE_LOCATION),
+                "{}",
+                refused.message
+            );
+
+            // The org has no ingest token, so the config-error result row is never stored.
+            for _ in 0..2 {
+                let resolved = super::super::job_resolve(
+                    Path(org.clone()),
+                    headers.clone(),
+                    Json(request.clone()),
+                )
+                .await;
+                assert_eq!(resolved.status(), StatusCode::INTERNAL_SERVER_ERROR);
+                let body = axum::body::to_bytes(resolved.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let body = String::from_utf8_lossy(&body);
+                assert!(
+                    body.contains("config-error settlement failed")
+                        && body.contains("no enabled ingest token"),
+                    "{body}"
+                );
+                let row = Entity::find_by_id(&job_id)
+                    .one(get_orm_client_rw().await)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(row.status, 1, "the job settles only once its row is stored");
+            }
+        }
+    }
+
+    use config::meta::self_reporting::usage::{UsageData, UsageEvent};
+    use openobserve_synthetics::{
+        job_api::{AckResponse, AlertDecision},
+        service::composition::CompositionError as CE,
+    };
+
+    use super::{
+        ReferencedByQuery, admit_listable, composition_error_response, lacks_listable_default,
+        retain_listable, stamp_undefined_placeholders,
+    };
+
     fn seed_token_caller(org_id: &str, email: &str, role: config::meta::user::UserRole) {
         use common::infra::config::{ORG_USERS, USERS};
         USERS.insert(
@@ -2951,17 +3243,6 @@ mod tests {
         );
         assert!(body.contains("outcome.error"));
     }
-
-    use config::meta::self_reporting::usage::{UsageData, UsageEvent};
-    use openobserve_synthetics::{
-        job_api::{AckResponse, AlertDecision},
-        service::composition::CompositionError as CE,
-    };
-
-    use super::{
-        ReferencedByQuery, admit_listable, composition_error_response, lacks_listable_default,
-        retain_listable, stamp_undefined_placeholders,
-    };
 
     /// An update body as a client sends it; `template` is left out when `None`.
     fn update_body(template: Option<serde_json::Value>) -> super::SyntheticUpdate {
@@ -3424,181 +3705,5 @@ mod tests {
             references[1]["undefined_placeholders"],
             serde_json::json!(["PROMO_CODE"])
         );
-    }
-
-    #[cfg(feature = "enterprise")]
-    mod lease_retry {
-        use axum::{Json, extract::Path, http::StatusCode};
-        use config::meta::{
-            folder::{Folder, FolderType},
-            organization::OrganizationType,
-            synthetics::{Synthetic, SyntheticType},
-        };
-        use infra::{
-            db::get_orm_client_rw,
-            table::{
-                entity::synthetics_jobs::{ActiveModel, Entity},
-                folders, organizations, synthetics_checks,
-                synthetics_jobs::{LEASE_TOKEN_PREFIX, LeaseIssuer},
-                synthetics_locations,
-                synthetics_probe_tokens::token_sha256,
-                synthetics_runs,
-            },
-        };
-        use o2_enterprise::enterprise::secret_store::test_utils::{
-            as_admin, licensed, local_secret, meta_store,
-        };
-        use sea_orm::{ActiveModelTrait, EntityTrait, Set};
-
-        async fn public_location(org: &str) -> String {
-            let id = config::ider::ksuid();
-            synthetics_locations::add(&synthetics_locations::SyntheticsLocationRecord {
-                id: id.clone(),
-                org_id: Some(org.into()),
-                kind: synthetics_locations::KIND_PUBLIC.into(),
-                provider: "agent".into(),
-                region: "dc1".into(),
-                label: "dc1".into(),
-                pool: config::ider::ksuid(),
-                enabled: true,
-                created_at: 1,
-                updated_at: 1,
-            })
-            .await
-            .unwrap();
-            id
-        }
-
-        async fn check_with_ref(org: &str, location: &str) -> Synthetic {
-            let folder = Folder {
-                folder_id: "default".into(),
-                name: "default".into(),
-                description: "default".into(),
-                icon: None,
-            };
-            let (folder_id, ..) = folders::get_or_create(org, folder, FolderType::Synthetics)
-                .await
-                .unwrap();
-            let check = Synthetic {
-                id: config::ider::ksuid(),
-                name: "lease-retry".into(),
-                folder_id: folder_id.to_string(),
-                check_type: SyntheticType::Http,
-                target: "https://api.example.com/health".into(),
-                locations: vec![location.to_owned()],
-                config: serde_json::json!({
-                    "method": "GET",
-                    "follow_redirects": false,
-                    "headers": [{"name": "X-Key", "value": "Bearer {{secrets.K}}"}],
-                }),
-                ..Default::default()
-            };
-            let conn = get_orm_client_rw().await;
-            o2_enterprise::enterprise::synthetics::secret_refs::validate(
-                conn,
-                org,
-                "owner@example.com",
-                &check.id,
-                &check,
-            )
-            .await
-            .unwrap();
-            synthetics_checks::create(conn, org, check, true)
-                .await
-                .unwrap()
-        }
-
-        /// A job the dispatcher leased, and the Basic header its runner sends.
-        async fn dispatched_job(org: &str, check: &Synthetic, location: &str) -> (String, String) {
-            let conn = get_orm_client_rw().await;
-            let now = config::utils::time::now_micros();
-            let (id, run_id) = (config::ider::ksuid(), config::ider::ksuid());
-            synthetics_runs::insert_run(
-                conn,
-                synthetics_runs::InsertRunParams {
-                    id: &run_id,
-                    synthetics_id: &check.id,
-                    org_id: org,
-                    scheduled_ts: now,
-                    trigger_type: "manual",
-                    job_count: 1,
-                    created_at: now,
-                },
-            )
-            .await
-            .unwrap();
-            let token = format!("{LEASE_TOKEN_PREFIX}{id}.{}", "a".repeat(43));
-            ActiveModel {
-                id: Set(id.clone()),
-                synthetics_id: Set(check.id.clone()),
-                synthetics_name: Set(check.name.clone()),
-                org_id: Set(org.into()),
-                location: Set(location.into()),
-                pool: Set("pool".into()),
-                scheduled_ts: Set(now),
-                valid_until: Set(now + 600_000_000),
-                status: Set(1),
-                claimed_at: Set(Some(now)),
-                lease_expires_at: Set(Some(now + 600_000_000)),
-                dispatch_attempts: Set(1),
-                run_id: Set(run_id),
-                steps_configured: Set(1),
-                metadata: Set("{}".into()),
-                lease_token_sha256: Set(Some(token_sha256(&token))),
-                lease_issuer: Set(Some(LeaseIssuer::Dispatcher.as_str().into())),
-                ..Default::default()
-            }
-            .insert(conn)
-            .await
-            .unwrap();
-            let basic = config::utils::base64::encode(&format!("lease:{token}"));
-            (id, format!("Basic {basic}"))
-        }
-
-        #[tokio::test]
-        async fn a_failed_result_row_keeps_the_lease_valid_for_the_repeated_ack() {
-            if !meta_store().await {
-                return;
-            }
-            licensed(as_admin(failed_row_case())).await;
-        }
-
-        async fn failed_row_case() {
-            let org = format!("lr_{}", config::ider::ksuid().to_lowercase());
-            let _ = organizations::add(&org, &org, OrganizationType::Custom).await;
-            let location = public_location(&org).await;
-            local_secret(&org, "K", "lease-retry-val").await;
-            let check = check_with_ref(&org, &location).await;
-            let (job_id, auth) = dispatched_job(&org, &check, &location).await;
-            let mut headers = axum::http::HeaderMap::new();
-            headers.insert(axum::http::header::AUTHORIZATION, auth.parse().unwrap());
-            let token = headers[axum::http::header::AUTHORIZATION].to_str().unwrap();
-            let lease = config::utils::base64::basic_password(token).unwrap();
-
-            let resolved = super::super::job_resolve(
-                Path(org.clone()),
-                headers.clone(),
-                Json(serde_json::json!({"job_id": job_id, "lease_token": lease})),
-            )
-            .await;
-            assert_eq!(resolved.status(), StatusCode::OK);
-
-            // The org has no ingest token, so the node cannot store the row.
-            for _ in 0..2 {
-                let acked = super::super::job_ack(
-                    Path(org.clone()),
-                    headers.clone(),
-                    Json(serde_json::json!({"job_id": job_id, "status": "down"})),
-                )
-                .await;
-                assert_eq!(acked.status(), StatusCode::INTERNAL_SERVER_ERROR);
-                let row = Entity::find_by_id(&job_id)
-                    .one(get_orm_client_rw().await)
-                    .await
-                    .unwrap()
-                    .unwrap();
-                assert_eq!(row.status, 1, "the lease still authenticates the repeat");
-            }
-        }
     }
 }

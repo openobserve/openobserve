@@ -1306,7 +1306,9 @@
       "keepInBrowser": "Keep in this browser",
       "leaveMessageInBrowser": "Sla de {entity} op, bewaar je wijzigingen in deze browser, of verwerp ze.",
       "retentionInBrowser": "Wijzigingen worden {days} dagen in deze browser bewaard, of totdat je uitlogt. Alleen de {max} nieuwste van elke soort worden bewaard.",
-      "dotUndated": "Unsaved draft"
+      "dotUndated": "Unsaved draft",
+      "changedOnServerRefused": "Deze {entity} is gewijzigd nadat je concept is opgeslagen, dus het opslaan van het concept wordt geweigerd. Kies 'Opnieuw beginnen' om de nieuwste versie te bewerken.",
+      "changedOnServerRefusedInBrowser": "Deze {entity} is gewijzigd nadat je wijzigingen in deze browser zijn bewaard, dus het opslaan ervan wordt geweigerd. Kies 'Opnieuw beginnen' om de nieuwste versie te bewerken."
     },
     "justNow": "zojuist"
   },
@@ -25460,7 +25462,8 @@
           "ne": "niet gelijk aan",
           "not_contains": "bevat niet"
         },
-        "title": "HTTP-verzoek"
+        "title": "HTTP-verzoek",
+        "followRedirectsRefHint": "Geheimen worden alleen verzonden als doorverwijzingen niet worden gevolgd. Zet dit uit om ze te gebruiken."
       },
       "port": "Poort",
       "ssh": {
@@ -42389,35 +42392,34 @@
     "storeDisabledDesc": "Je licentie omvat geen secret store, of dit cluster kan die niet draaien. Neem contact op met je beheerder.",
     "emptyTitle": "Nog geen secrets",
     "emptyDesc": "Sla een waarde één keer op en verwijs er daarna naar bij naam. Waarden zijn write-only: niemand kan ze teruglezen.",
-    "emptyActionDesc": "Sla een waarde op of verwijs naar een cloud-secretmanager",
+    "emptyActionDesc": "Sla een waarde op in OpenObserve of koppel er een uit een externe vault",
     "search": "Secrets zoeken",
     "colName": "Naam",
     "colDescription": "Beschrijving",
-    "colSource": "Bron",
+    "colSource": "Opgeslagen in",
     "colUsedBy": "Gebruikt door",
     "colUpdated": "Bijgewerkt",
-    "sourceLocal": "Lokaal",
-    "sourceCloud": "Cloud-secret",
+    "sourceExternal": "Externe vault",
     "sourceCell": "{provider} · {backend}",
     "updatedBy": "{time} door {user}",
     "saved": "Secret {name} opgeslagen",
     "drawer": {
       "addTitle": "Nieuw secret",
       "editTitle": "Secret bewerken",
+      "viewTitle": "Geheim",
       "name": "Naam",
       "nameHelp": "Letters, cijfers en _, beginnend met een letter of _. Kan later niet worden gewijzigd.",
       "namePlaceholder": "bijv. {example}",
       "readOnlyHelp": "Kan niet worden gewijzigd.",
       "description": "Beschrijving",
       "descriptionPlaceholder": "Waarvoor deze waarde is",
-      "source": "Bron",
-      "sourceLocal": "Lokale waarde",
-      "sourceCloud": "Cloud-secret",
+      "source": "Opgeslagen in",
+      "sourceExternal": "Externe vault",
       "sourceHelp": "Kan later niet worden gewijzigd.",
-      "sourceCloudHelp": "Wordt bij gebruik uit een externe vault gelezen. Kan later niet worden gewijzigd.",
-      "sourceNoManageHelp": "Cloud-secret vereist de bevoegdheid om externe vaults te beheren. Kan later niet worden gewijzigd.",
+      "sourceExternalHelp": "Wordt bij elk gebruik uit de externe vault gelezen. Kan later niet worden gewijzigd.",
+      "sourceNoManageHelp": "Secrets uit een externe vault vereisen de bevoegdheid om externe vaults te beheren. Kan later niet worden gewijzigd.",
       "value": "Waarde",
-      "valueHelp": "Alleen schrijven. Zeer korte waarden worden niet gemaskeerd in antwoorden.",
+      "valueHelp": "Alleen schrijven. Waarden korter dan 4 bytes worden niet gemaskeerd in antwoorden of logs.",
       "valuePlaceholder": "Voer waarde in",
       "showValue": "Waarde tonen",
       "hideValue": "Waarde verbergen",
@@ -42439,7 +42441,8 @@
       "versionHelpAzure": "Versie-ID.",
       "jsonKey": "JSON-sleutel",
       "jsonKeyHelp": "Voor een JSON-geheim: één veld op het hoogste niveau.",
-      "pointerReadonly": "Om te wijzigen waar dit geheim wordt gelezen, is de beheermachtiging voor de externe vault nodig."
+      "pointerReadonly": "Om te wijzigen waar dit geheim wordt gelezen, is de beheermachtiging voor de externe vault nodig.",
+      "shortValueWarning": "{name} is korter dan 4 bytes en wordt daarom niet gemaskeerd in antwoorden of logs."
     },
     "errors": {
       "nameInvalid": "Gebruik letters, cijfers en _, beginnend met een letter of _.",
@@ -42463,7 +42466,7 @@
     },
     "backends": {
       "emptyTitle": "Nog geen externe vaults",
-      "emptyDesc": "Een externe vault is één cloudaccount waaruit OpenObserve geheimen leest. Het leest alleen; het schrijft er nooit.",
+      "emptyDesc": "Een externe vault is een account bij een secretmanager waaruit OpenObserve geheimen leest. Het leest alleen; het schrijft er nooit.",
       "emptyActionDesc": "{first}, {second} of {third}",
       "search": "Externe vaults zoeken",
       "forbiddenDesc": "Voor het beheren van externe vaults is een aparte bevoegdheid nodig. Neem contact op met je beheerder als je denkt dat je toegang zou moeten hebben.",
@@ -42579,7 +42582,13 @@
         "insecureTransport": "Een geheim wordt alleen via https verzonden.",
         "refTypo": "Schrijf een verwijzing als {example}, zonder spaties.",
         "storeDisabled": "Geheimen zijn hier niet beschikbaar.",
-        "fieldRefused": "Dit veld kan geen geheim bevatten."
+        "fieldRefused": "Dit veld kan geen geheim bevatten.",
+        "followsRedirects": "Een geheim wordt alleen verzonden door een controle die geen doorverwijzingen volgt. Zet 'Doorverwijzingen volgen' uit.",
+        "nameAmbiguous": "Twee geheimen komen overeen met deze verwijzing omdat hun namen alleen in hoofdletters verschillen. Hernoem er een.",
+        "authzUnavailable": "Machtigingen konden niet worden gecontroleerd. Probeer het over een paar minuten opnieuw.",
+        "fetchUnavailable": "De externe vault is niet bereikbaar. Probeer het over een paar minuten opnieuw.",
+        "fetchFailed": "Een geheim waarnaar wordt verwezen, kon niet uit de externe vault worden gelezen.",
+        "slackRefNotAllowed": "Alleen het clientgeheim kan uit de geheimenopslag komen."
       }
     },
     "platform": {

@@ -401,6 +401,7 @@ tower-http = { version = "0.6", features = [
 http = "1.4"
 http-body = "1.0"
 http-body-util = "0.1"
+aho-corasick = "1.1"
 anyhow = "1.0"
 arc-swap = "1.8"
 argon2 = { version = "0.5", features = ["alloc", "password-hash"] }
@@ -437,6 +438,9 @@ aws-sdk-sts = { version = "1", default-features = false, features = [
     "behavior-version-latest",
     "default-https-client",
     "rt-tokio",
+] }
+aws-smithy-http-client = { version = "1", default-features = false, features = [
+    "rustls-aws-lc",
 ] }
 aws-smithy-types = { version = "1", features = ["http-body-1-x"] }
 base64 = "0.22"

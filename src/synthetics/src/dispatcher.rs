@@ -371,7 +371,10 @@ async fn mark_failure(
         })
         .to_string(),
     );
-    let proof = lease_sha256.map_or(CompletionProof::Tokenless, CompletionProof::Lease);
+    let proof = lease_sha256.map_or(
+        CompletionProof::Tokenless(row.dispatch_attempts),
+        CompletionProof::Lease,
+    );
     let acked = match complete_attempt(
         db,
         &row.id,
@@ -604,6 +607,15 @@ async fn invoke_probe(lease: synthetics_jobs::Lease, stop: crate::StopToken) {
     };
 
     let holds_refs = crate::job_api::node_writes_result(&row).await;
+    if holds_refs {
+        let db = get_orm_client_rw().await;
+        let stamped =
+            crate::job_api::record_ingest_withheld(db, &row, lease_sha256.as_deref()).await;
+        if let Err(e) = stamped {
+            // Unstamped, resolve refuses this attempt its refs and the lease expires to a requeue.
+            tracing::error!(job_id = %row.id, "[synthetics dispatcher] ingest-withheld stamp: {e}");
+        }
+    }
     let payload = lambda_payload(
         &row,
         probe_token.as_deref(),

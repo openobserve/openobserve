@@ -1306,7 +1306,9 @@
       "keepInBrowser": "Keep in this browser",
       "leaveMessageInBrowser": "保存 {entity}，将更改保留在此浏览器中，或丢弃更改。",
       "retentionInBrowser": "更改会在此浏览器中保留 {days} 天，或保留到您退出登录。每种类型仅保留最新的 {max} 个。",
-      "dotUndated": "Unsaved draft"
+      "dotUndated": "Unsaved draft",
+      "changedOnServerRefused": "此{entity}在您的草稿保存之后被更改，因此保存草稿将被拒绝。选择“重新开始”以编辑最新版本。",
+      "changedOnServerRefusedInBrowser": "此{entity}在您的更改保存在此浏览器之后被更改，因此保存将被拒绝。选择“重新开始”以编辑最新版本。"
     },
     "justNow": "刚刚"
   },
@@ -25460,7 +25462,8 @@
           "ne": "不等于",
           "not_contains": "不包含"
         },
-        "title": "HTTP 请求"
+        "title": "HTTP 请求",
+        "followRedirectsRefHint": "仅在不跟随重定向时才会发送密钥。关闭此项即可使用密钥。"
       },
       "port": "端口",
       "ssh": {
@@ -42389,35 +42392,34 @@
     "storeDisabledDesc": "您的许可证不包含密钥存储，或此集群无法运行它。请联系管理员。",
     "emptyTitle": "尚无密钥",
     "emptyDesc": "只需存储一次值，之后按名称引用。值为只写：任何人都无法读回。",
-    "emptyActionDesc": "存储一个值，或指向云密钥管理器",
+    "emptyActionDesc": "在 OpenObserve 中存储一个值，或从外部保管库关联一个值",
     "search": "搜索密钥",
     "colName": "名称",
     "colDescription": "描述",
-    "colSource": "来源",
+    "colSource": "存储位置",
     "colUsedBy": "使用方",
     "colUpdated": "更新时间",
-    "sourceLocal": "本地",
-    "sourceCloud": "云密钥",
+    "sourceExternal": "外部保管库",
     "sourceCell": "{provider} · {backend}",
     "updatedBy": "{time} 由 {user}",
     "saved": "密钥 {name} 已保存",
     "drawer": {
       "addTitle": "新建密钥",
       "editTitle": "编辑密钥",
+      "viewTitle": "密钥",
       "name": "名称",
       "nameHelp": "字母、数字和 _，以字母或 _ 开头。之后无法更改。",
       "namePlaceholder": "例如 {example}",
       "readOnlyHelp": "无法更改。",
       "description": "描述",
       "descriptionPlaceholder": "此值的用途",
-      "source": "来源",
-      "sourceLocal": "本地值",
-      "sourceCloud": "云密钥",
+      "source": "存储位置",
+      "sourceExternal": "外部保管库",
       "sourceHelp": "之后无法更改。",
-      "sourceCloudHelp": "使用时从外部保管库读取。之后无法更改。",
-      "sourceNoManageHelp": "云密钥需要外部保管库管理权限。之后无法更改。",
+      "sourceExternalHelp": "每次使用时从外部保管库读取。之后无法更改。",
+      "sourceNoManageHelp": "外部保管库密钥需要外部保管库管理权限。之后无法更改。",
       "value": "值",
-      "valueHelp": "只写。极短的值在回复中不会进行掩码处理。",
+      "valueHelp": "只写。短于 4 字节的值不会在响应或日志中被遮盖。",
       "valuePlaceholder": "输入值",
       "showValue": "显示值",
       "hideValue": "隐藏值",
@@ -42439,7 +42441,8 @@
       "versionHelpAzure": "版本 ID。",
       "jsonKey": "JSON 键",
       "jsonKeyHelp": "对于 JSON 密钥：一个顶层字段。",
-      "pointerReadonly": "更改此密钥的读取来源需要外部 vault 管理权限。"
+      "pointerReadonly": "更改此密钥的读取来源需要外部 vault 管理权限。",
+      "shortValueWarning": "{name} 短于 4 字节，因此不会在响应或日志中被遮盖。"
     },
     "errors": {
       "nameInvalid": "使用字母、数字和 _，并以字母或 _ 开头。",
@@ -42463,7 +42466,7 @@
     },
     "backends": {
       "emptyTitle": "尚无外部保管库",
-      "emptyDesc": "外部保管库是 OpenObserve 从中读取密钥的一个云账户。它只读取，从不写入。",
+      "emptyDesc": "外部保管库是 OpenObserve 从中读取密钥的一个密钥管理器账户。它只读取，从不写入。",
       "emptyActionDesc": "{first}、{second} 或 {third}",
       "search": "搜索外部保管库",
       "forbiddenDesc": "管理外部保管库需要单独的权限。如果您认为应有访问权限，请联系管理员。",
@@ -42579,7 +42582,13 @@
         "insecureTransport": "密钥仅通过 https 发送。",
         "refTypo": "请按 {example} 的格式写入引用，不要包含空格。",
         "storeDisabled": "此处不提供密钥功能。",
-        "fieldRefused": "此字段不能存放密钥。"
+        "fieldRefused": "此字段不能存放密钥。",
+        "followsRedirects": "只有不跟随重定向的检查才会发送密钥。请关闭“跟随重定向”。",
+        "nameAmbiguous": "有两个密钥与此引用匹配，因为它们的名称仅大小写不同。请重命名其中一个。",
+        "authzUnavailable": "无法检查权限。请几分钟后重试。",
+        "fetchUnavailable": "无法连接外部保管库。请几分钟后重试。",
+        "fetchFailed": "无法从外部保管库读取所引用的密钥。",
+        "slackRefNotAllowed": "只有客户端密钥可以来自密钥存储。"
       }
     },
     "platform": {

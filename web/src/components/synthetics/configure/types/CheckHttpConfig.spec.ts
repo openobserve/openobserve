@@ -400,6 +400,40 @@ describe("CheckHttpConfig", () => {
     });
   });
 
+  // ── Redirects and secret refs ──
+
+  describe("follow redirects hint", () => {
+    const HINT = '[data-test="synthetics-check-http-follow-redirects-hint"]';
+    const withRef = (follow: boolean): ProtocolCheck => ({
+      ...mockProtocolCheckHttp,
+      http: {
+        ...mockHttpConfig,
+        follow_redirects: follow,
+        headers: [{ name: "Authorization", value: "Bearer {{secrets.API_TOKEN}}" }],
+      },
+    });
+
+    it("explains the refusal while redirects are followed and the check holds a ref", async () => {
+      expect(wrapper.find(HINT).exists()).toBe(false);
+      await wrapper.setProps({ check: withRef(true) });
+      expect(wrapper.find(HINT).text()).toBe(
+        "synthetics.protocolConfig.http.followRedirectsRefHint",
+      );
+      await wrapper.setProps({ check: withRef(false) });
+      expect(wrapper.find(HINT).exists()).toBe(false);
+    });
+
+    it("counts a ref in the auth password too", async () => {
+      await wrapper.setProps({
+        check: {
+          ...mockProtocolCheckHttp,
+          auth: { type: "basic", username: "u", password: "{{secrets.PW}}" },
+        },
+      });
+      expect(wrapper.find(HINT).exists()).toBe(true);
+    });
+  });
+
   // ── Body textarea change ──────────────────────────────────────────────────────
 
   describe("body textarea change", () => {

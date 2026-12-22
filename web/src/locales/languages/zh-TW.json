@@ -1306,7 +1306,9 @@
       "keepInBrowser": "Keep in this browser",
       "leaveMessageInBrowser": "儲存{entity}、將您的變更保留在此瀏覽器中，或捨棄變更。",
       "retentionInBrowser": "變更會保留在此瀏覽器中 {days} 天，或直到您登出為止。每種類型僅保留最新的 {max} 個。",
-      "dotUndated": "Unsaved draft"
+      "dotUndated": "Unsaved draft",
+      "changedOnServerRefused": "這個{entity}在您的草稿儲存後已被變更，因此儲存草稿將會被拒絕。選擇「重新開始」以編輯最新版本。",
+      "changedOnServerRefusedInBrowser": "這個{entity}在您的變更保留在此瀏覽器後已被變更，因此儲存將會被拒絕。選擇「重新開始」以編輯最新版本。"
     },
     "justNow": "剛剛"
   },
@@ -25455,7 +25457,8 @@
           "ne": "不等於",
           "not_contains": "不包含"
         },
-        "title": "HTTP 請求"
+        "title": "HTTP 請求",
+        "followRedirectsRefHint": "僅在不跟隨重新導向時才會傳送密鑰。關閉此項即可使用密鑰。"
       },
       "port": "埠口",
       "ssh": {
@@ -42384,35 +42387,34 @@
     "storeDisabledDesc": "您的授權不包含密鑰儲存區，或此叢集無法執行它。請聯絡您的管理員。",
     "emptyTitle": "尚無密鑰",
     "emptyDesc": "儲存一次值，之後以名稱參照。值為唯寫：任何人都無法讀回。",
-    "emptyActionDesc": "儲存一個值，或指向雲端密鑰管理員",
+    "emptyActionDesc": "在 OpenObserve 中儲存一個值，或從外部金庫連結一個值",
     "search": "搜尋密鑰",
     "colName": "名稱",
     "colDescription": "描述",
-    "colSource": "來源",
+    "colSource": "儲存位置",
     "colUsedBy": "使用於",
     "colUpdated": "更新時間",
-    "sourceLocal": "本機",
-    "sourceCloud": "雲端密鑰",
+    "sourceExternal": "外部金庫",
     "sourceCell": "{provider} · {backend}",
     "updatedBy": "{time}，由 {user}",
     "saved": "密鑰 {name} 已儲存",
     "drawer": {
       "addTitle": "新增密鑰",
       "editTitle": "編輯密鑰",
+      "viewTitle": "密鑰",
       "name": "名稱",
       "nameHelp": "字母、數字與 _，以字母或 _ 開頭。之後無法變更。",
       "namePlaceholder": "例如 {example}",
       "readOnlyHelp": "無法變更。",
       "description": "描述",
       "descriptionPlaceholder": "此值的用途",
-      "source": "來源",
-      "sourceLocal": "本機值",
-      "sourceCloud": "雲端密鑰",
+      "source": "儲存位置",
+      "sourceExternal": "外部金庫",
       "sourceHelp": "之後無法變更。",
-      "sourceCloudHelp": "使用時從外部金庫讀取。之後無法變更。",
-      "sourceNoManageHelp": "雲端密鑰需要外部金庫管理權限。之後無法變更。",
+      "sourceExternalHelp": "每次使用時從外部金庫讀取。之後無法變更。",
+      "sourceNoManageHelp": "外部金庫密鑰需要外部金庫管理權限。之後無法變更。",
       "value": "值",
-      "valueHelp": "唯寫。非常短的值在回覆中不會被遮罩。",
+      "valueHelp": "僅限寫入。短於 4 位元組的值不會在回應或記錄中被遮蔽。",
       "valuePlaceholder": "輸入值",
       "showValue": "顯示值",
       "hideValue": "隱藏值",
@@ -42434,7 +42436,8 @@
       "versionHelpAzure": "版本 ID。",
       "jsonKey": "JSON 鍵",
       "jsonKeyHelp": "若為 JSON 密鑰：一個頂層欄位。",
-      "pointerReadonly": "變更此密鑰的讀取來源需要外部 vault 管理權限。"
+      "pointerReadonly": "變更此密鑰的讀取來源需要外部 vault 管理權限。",
+      "shortValueWarning": "{name} 短於 4 位元組，因此不會在回應或記錄中被遮蔽。"
     },
     "errors": {
       "nameInvalid": "使用字母、數字與 _，且以字母或 _ 開頭。",
@@ -42458,7 +42461,7 @@
     },
     "backends": {
       "emptyTitle": "尚無外部保存庫",
-      "emptyDesc": "外部保存庫是 OpenObserve 讀取密鑰的單一雲端帳戶。它只會讀取，絕不寫入。",
+      "emptyDesc": "外部金庫是 OpenObserve 讀取密鑰的密鑰管理員帳戶。它只會讀取，絕不寫入。",
       "emptyActionDesc": "{first}、{second} 或 {third}",
       "search": "搜尋外部保存庫",
       "forbiddenDesc": "管理外部保存庫需要專屬權限。若您認為應有存取權，請聯絡您的管理員。",
@@ -42574,7 +42577,13 @@
         "insecureTransport": "密鑰僅透過 https 傳送。",
         "refTypo": "請將參照寫成 {example}，不含空格。",
         "storeDisabled": "此處無法使用密鑰。",
-        "fieldRefused": "此欄位無法存放密鑰。"
+        "fieldRefused": "此欄位無法存放密鑰。",
+        "followsRedirects": "只有不跟隨重新導向的檢查才會傳送密鑰。請關閉「跟隨重新導向」。",
+        "nameAmbiguous": "有兩個密鑰符合此參照，因為它們的名稱只有大小寫不同。請重新命名其中一個。",
+        "authzUnavailable": "無法檢查權限。請幾分鐘後再試。",
+        "fetchUnavailable": "無法連線外部金庫。請幾分鐘後再試。",
+        "fetchFailed": "無法從外部金庫讀取所參照的密鑰。",
+        "slackRefNotAllowed": "只有用戶端密鑰可以來自密鑰儲存庫。"
       }
     },
     "platform": {

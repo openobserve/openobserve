@@ -1306,7 +1306,9 @@
       "keepInBrowser": "Keep in this browser",
       "leaveMessageInBrowser": "Zapisz {entity}, zachowaj zmiany w tej przeglądarce lub je odrzuć.",
       "retentionInBrowser": "Zmiany są przechowywane w tej przeglądarce przez {days} dni lub do wylogowania. Zachowywanych jest tylko {max} najnowszych każdego rodzaju.",
-      "dotUndated": "Unsaved draft"
+      "dotUndated": "Unsaved draft",
+      "changedOnServerRefused": "Obiekt {entity} został zmieniony po zapisaniu Twojego szkicu, więc zapisanie szkicu zostanie odrzucone. Wybierz „Zacznij od nowa”, aby edytować najnowszą wersję.",
+      "changedOnServerRefusedInBrowser": "Obiekt {entity} został zmieniony po zachowaniu Twoich zmian w tej przeglądarce, więc ich zapisanie zostanie odrzucone. Wybierz „Zacznij od nowa”, aby edytować najnowszą wersję."
     },
     "justNow": "przed chwilą"
   },
@@ -25460,7 +25462,8 @@
           "ne": "nie równa się",
           "not_contains": "nie zawiera"
         },
-        "title": "Żądanie HTTP"
+        "title": "Żądanie HTTP",
+        "followRedirectsRefHint": "Sekrety są wysyłane tylko wtedy, gdy przekierowania nie są śledzone. Wyłącz tę opcję, aby ich użyć."
       },
       "port": "Port",
       "ssh": {
@@ -42389,35 +42392,34 @@
     "storeDisabledDesc": "Twoja licencja nie obejmuje magazynu sekretów lub ten klaster nie może go uruchomić. Skontaktuj się z administratorem.",
     "emptyTitle": "Nie ma jeszcze sekretów",
     "emptyDesc": "Zapisz wartość raz, a następnie odwołuj się do niej po nazwie. Wartości są tylko do zapisu: nikt nie może ich ponownie odczytać.",
-    "emptyActionDesc": "Zapisz wartość lub wskaż menedżera sekretów w chmurze",
+    "emptyActionDesc": "Zapisz wartość w OpenObserve lub połącz ją z zewnętrznego sejfu",
     "search": "Szukaj sekretów",
     "colName": "Nazwa",
     "colDescription": "Opis",
-    "colSource": "Źródło",
+    "colSource": "Przechowywane w",
     "colUsedBy": "Używane przez",
     "colUpdated": "Zaktualizowano",
-    "sourceLocal": "Lokalny",
-    "sourceCloud": "Sekret w chmurze",
+    "sourceExternal": "Zewnętrzny sejf",
     "sourceCell": "{provider} · {backend}",
     "updatedBy": "{time} przez {user}",
     "saved": "Zapisano sekret {name}",
     "drawer": {
       "addTitle": "Nowy sekret",
       "editTitle": "Edytuj sekret",
+      "viewTitle": "Sekret",
       "name": "Nazwa",
       "nameHelp": "Litery, cyfry i _, zaczynając od litery lub _. Nie można tego później zmienić.",
       "namePlaceholder": "np. {example}",
       "readOnlyHelp": "Nie można zmienić.",
       "description": "Opis",
       "descriptionPlaceholder": "Do czego służy ta wartość",
-      "source": "Źródło",
-      "sourceLocal": "Wartość lokalna",
-      "sourceCloud": "Sekret w chmurze",
+      "source": "Przechowywane w",
+      "sourceExternal": "Zewnętrzny sejf",
       "sourceHelp": "Nie można tego później zmienić.",
-      "sourceCloudHelp": "Odczyt z zewnętrznego sejfu podczas użycia. Nie można tego później zmienić.",
-      "sourceNoManageHelp": "Sekret w chmurze wymaga uprawnienia do zarządzania zewnętrznymi sejfami. Nie można tego później zmienić.",
+      "sourceExternalHelp": "Odczytywane z zewnętrznego sejfu przy każdym użyciu. Nie można tego później zmienić.",
+      "sourceNoManageHelp": "Sekrety z zewnętrznego sejfu wymagają uprawnienia do zarządzania zewnętrznymi sejfami. Nie można tego później zmienić.",
       "value": "Wartość",
-      "valueHelp": "Tylko do zapisu. Bardzo krótkie wartości nie są maskowane w odpowiedziach.",
+      "valueHelp": "Tylko do zapisu. Wartości krótsze niż 4 bajty nie są maskowane w odpowiedziach ani w logach.",
       "valuePlaceholder": "Wprowadź wartość",
       "showValue": "Pokaż wartość",
       "hideValue": "Ukryj wartość",
@@ -42439,7 +42441,8 @@
       "versionHelpAzure": "Identyfikator wersji.",
       "jsonKey": "Klucz JSON",
       "jsonKeyHelp": "W przypadku sekretu JSON: jedno pole najwyższego poziomu.",
-      "pointerReadonly": "Zmiana miejsca odczytu tego sekretu wymaga uprawnienia do zarządzania zewnętrznym sejfem."
+      "pointerReadonly": "Zmiana miejsca odczytu tego sekretu wymaga uprawnienia do zarządzania zewnętrznym sejfem.",
+      "shortValueWarning": "{name} ma mniej niż 4 bajty, więc nie jest maskowany w odpowiedziach ani w logach."
     },
     "errors": {
       "nameInvalid": "Używaj liter, cyfr i _, zaczynając od litery lub _.",
@@ -42463,7 +42466,7 @@
     },
     "backends": {
       "emptyTitle": "Brak zewnętrznych sejfów",
-      "emptyDesc": "Zewnętrzny sejf to jedno konto w chmurze, z którego OpenObserve odczytuje sekrety. Tylko odczytuje; nigdy tam nie zapisuje.",
+      "emptyDesc": "Zewnętrzny sejf to konto menedżera sekretów, z którego OpenObserve odczytuje sekrety. Tylko odczytuje; nigdy tam nie zapisuje.",
       "emptyActionDesc": "{first}, {second} lub {third}",
       "search": "Szukaj zewnętrznych sejfów",
       "forbiddenDesc": "Zarządzanie zewnętrznymi sejfami wymaga osobnego uprawnienia. Skontaktuj się z administratorem, jeśli uważasz, że powinieneś mieć dostęp.",
@@ -42579,7 +42582,13 @@
         "insecureTransport": "Sekret jest wysyłany tylko przez https.",
         "refTypo": "Zapisz odwołanie jako {example}, bez spacji.",
         "storeDisabled": "Sekrety nie są tutaj dostępne.",
-        "fieldRefused": "To pole nie może zawierać sekretu."
+        "fieldRefused": "To pole nie może zawierać sekretu.",
+        "followsRedirects": "Sekret jest wysyłany tylko przez test, który nie podąża za przekierowaniami. Wyłącz „Podążaj za przekierowaniami”.",
+        "nameAmbiguous": "Do tego odwołania pasują dwa sekrety, ponieważ ich nazwy różnią się tylko wielkością liter. Zmień nazwę jednego z nich.",
+        "authzUnavailable": "Nie udało się sprawdzić uprawnień. Spróbuj ponownie za kilka minut.",
+        "fetchUnavailable": "Nie można połączyć się z zewnętrznym sejfem. Spróbuj ponownie za kilka minut.",
+        "fetchFailed": "Nie udało się odczytać sekretu z jego zewnętrznego sejfu.",
+        "slackRefNotAllowed": "Tylko sekret klienta może pochodzić z magazynu sekretów."
       }
     },
     "platform": {

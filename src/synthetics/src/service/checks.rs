@@ -801,6 +801,10 @@ async fn update_synthetic_under_lock(
         }
         pk.or_else(|| Some(body.folder_id.clone()))
     } else {
+        // An update that names no folder keeps the stored one; "" would fail the folder FK.
+        if let Some(stored) = &old_folder_pk {
+            body.folder_id = stored.clone();
+        }
         None
     };
 
@@ -829,6 +833,17 @@ async fn validate_secret_refs<C: sea_orm::ConnectionTrait>(
     body: &Synthetic,
 ) -> anyhow::Result<()> {
     if config::meta::synthetics::secret_ref_slots(body).is_empty() {
+        // A save with refs prunes the records of texts it dropped; with none left, drop them all.
+        #[cfg(feature = "enterprise")]
+        return o2_enterprise::enterprise::secret_store::forget_validations(
+            conn,
+            org_id,
+            o2_enterprise::enterprise::secret_store::Consumer::Synthetic,
+            id,
+        )
+        .await
+        .map_err(anyhow::Error::new);
+        #[cfg(not(feature = "enterprise"))]
         return Ok(());
     }
     #[cfg(feature = "enterprise")]
@@ -1322,6 +1337,78 @@ mod tests {
         body.confirm_failures = Some(true);
         keep_stored_settings(&mut body, &stored);
         assert_eq!(body.confirm_failures, Some(true));
+    }
+
+    #[tokio::test]
+    async fn an_update_that_names_no_folder_keeps_the_stored_one() {
+        use sea_orm::{ConnectionTrait, Schema};
+        let org = "org-k85";
+        let db = db_with_synthetics_defaults().await;
+        // An enterprise build drops the check's ref records in the save transaction.
+        let backend = db.get_database_backend();
+        db.execute(
+            backend
+                .build(&Schema::new(backend).create_table_from_entity(
+                    infra::table::entity::secret_ref_validations::Entity,
+                )),
+        )
+        .await
+        .unwrap();
+        let stored = Synthetic {
+            org_id: org.into(),
+            folder_id: "folder-1".into(),
+            ..check("c", SyntheticType::Http)
+        };
+        synthetics_checks::create(&db, org, stored.clone(), true)
+            .await
+            .unwrap();
+        let body = Synthetic {
+            folder_id: String::new(),
+            ..stored
+        };
+        let (old, new, saved) = update_synthetic_under_lock(&db, org, "c", body, "u@x")
+            .await
+            .unwrap();
+        assert_eq!(old.as_deref(), Some("folder-1"));
+        assert_eq!(new, None);
+        assert_eq!(saved.folder_id, "folder-1");
+        let row = synthetics_checks::get(&db, org, "c")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.folder_id, "folder-1");
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_save_that_drops_its_last_ref_forgets_the_checks_ref_records() {
+        use infra::table::secret_ref_validations as validations;
+        use o2_enterprise::enterprise::secret_store::test_utils::meta_store;
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("org-k16-{}", config::ider::ksuid().to_lowercase());
+        let consumer = "synthetic";
+        let conn = infra::db::get_orm_client_rw().await;
+        let record = |object_id: &str| validations::Model {
+            org_id: org.clone(),
+            consumer: consumer.into(),
+            object_id: object_id.into(),
+            slot: "auth.token".into(),
+            text_digest: "d1".into(),
+            validated_by: "u@x".into(),
+            validated_at: 1,
+        };
+        validations::upsert_in(conn, record("c")).await.unwrap();
+        validations::upsert_in(conn, record("other")).await.unwrap();
+
+        super::validate_secret_refs(conn, &org, "u@x", "c", &check("c", SyntheticType::Http))
+            .await
+            .unwrap();
+        let left = validations::list_for_object(conn, &org, consumer, "c").await;
+        assert!(left.unwrap().is_empty());
+        let other = validations::list_for_object(conn, &org, consumer, "other").await;
+        assert_eq!(other.unwrap().len(), 1);
     }
 
     #[tokio::test]
