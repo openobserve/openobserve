@@ -36,6 +36,7 @@ use datafusion::{
         filter::{FilterExec, FilterExecBuilder},
         limit::LocalLimitExec,
         projection::ProjectionExec,
+        windows::{BoundedWindowAggExec, WindowAggExec},
     },
 };
 use hashbrown::HashSet;
@@ -114,6 +115,8 @@ impl PhysicalOptimizerRule for IndexRule {
             self.index_condition.clone(),
         );
         rewriter.match_all = self.match_all;
+        rewriter.has_window = plan
+            .exists(|node| Ok(node.is::<BoundedWindowAggExec>() || node.is::<WindowAggExec>()))?;
         let plan = plan.rewrite(&mut rewriter).data()?;
 
         // If no filter was found at all (e.g., SELECT count(*) FROM table),
@@ -157,6 +160,8 @@ struct IndexOptimizer {
     // set to true when the plan contains a FilterExec
     has_filter: bool,
     is_remove_filter: bool,
+    // set to true when the plan contains a window function
+    has_window: bool,
     optimizer_enabled: bool,
     match_all: bool,
 }
@@ -178,6 +183,7 @@ impl IndexOptimizer {
             is_remove_filter: config::get_config()
                 .search
                 .feature_query_remove_filter_with_index,
+            has_window: false,
             optimizer_enabled: config::get_config()
                 .search
                 .inverted_index_count_optimizer_enabled,
@@ -201,6 +207,7 @@ impl IndexOptimizer {
             can_optimize: false,
             has_filter: false,
             is_remove_filter,
+            has_window: false,
             optimizer_enabled,
             match_all: true,
         }
@@ -223,6 +230,11 @@ impl TreeNodeRewriter for IndexOptimizer {
                 if !reads_scan_columns(expr, input) {
                     other_conditions.push(expr.clone());
                 } else if is_expr_valid_for_index(expr, &self.index_fields, self.match_all) {
+                    // with `x = 1` the planner sorts the rows of a window by the other keys only,
+                    // so this filter has to stay below the window
+                    if self.has_window && is_equality(expr) {
+                        other_conditions.push(expr.clone());
+                    }
                     let condition = Condition::from_physical_expr(expr);
                     index_conditions.add_condition(condition);
                 } else if let Some(condition) = fts_like_condition(expr, &self.like_fts_fields) {
@@ -244,7 +256,7 @@ impl TreeNodeRewriter for IndexOptimizer {
 
             if is_remove_filter {
                 // the scan applies the request range, so a filter left here came from the SQL
-                if self.optimizer_enabled && other_conditions.is_empty() {
+                if self.optimizer_enabled && other_conditions.is_empty() && !self.has_window {
                     self.can_optimize = true;
                 }
                 let plan = construct_filter_exec(filter, other_conditions)?;
@@ -255,6 +267,11 @@ impl TreeNodeRewriter for IndexOptimizer {
         }
         Ok(Transformed::no(node))
     }
+}
+
+fn is_equality(expr: &Arc<dyn PhysicalExpr>) -> bool {
+    expr.downcast_ref::<BinaryExpr>()
+        .is_some_and(|expr| expr.op() == &Operator::Eq)
 }
 
 fn construct_filter_exec(
@@ -389,7 +406,7 @@ fn fts_like_condition(
 mod tests {
     use std::sync::Arc;
 
-    use arrow::array::{Int64Array, RecordBatch, StringArray};
+    use arrow::array::{ArrayRef, Int64Array, RecordBatch, StringArray};
     use arrow_schema::{DataType, Field, FieldRef, Schema};
     use datafusion::{
         catalog::MemTable,
@@ -399,7 +416,7 @@ mod tests {
             expressions::{BinaryExpr, Column, Literal},
         },
         physical_optimizer::PhysicalOptimizerRule,
-        physical_plan::displayable,
+        physical_plan::{collect, displayable},
         prelude::SessionContext,
         scalar::ScalarValue,
     };
@@ -1115,6 +1132,65 @@ mod tests {
                 assert_eq!(condition, Some(vec![expected]), "{sql}");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn test_index_rule_keeps_the_partition_filter_of_a_window() {
+        let batch = RecordBatch::try_from_iter([
+            (
+                "_timestamp",
+                Arc::new(Int64Array::from(vec![1, 2, 3])) as ArrayRef,
+            ),
+            (
+                "name",
+                Arc::new(StringArray::from(vec!["a", "a", "b"])) as ArrayRef,
+            ),
+        ])
+        .unwrap();
+        let ctx = SessionContext::new();
+        ctx.register_batch("t", batch).unwrap();
+
+        // the second frame needs all rows of the partition, so another operator runs it
+        for frame in ["ORDER BY _timestamp DESC", ""] {
+            let sql = format!(
+                "SELECT name, count(*) OVER (PARTITION BY name {frame}) AS n FROM t \
+                 WHERE name = 'a'"
+            );
+            let plan = ctx.sql(&sql).await.unwrap();
+            let plan = plan.create_physical_plan().await.unwrap();
+            let index_condition = Arc::new(Mutex::new(None));
+            let rule = IndexRule::new(
+                HashSet::from(["name".to_string()]),
+                HashSet::new(),
+                vec![],
+                index_condition.clone(),
+            );
+            let plan = rule.optimize(plan, &ConfigOptions::default()).unwrap();
+
+            // the index still narrows the scan
+            let condition = index_condition.lock().clone().map(|c| c.conditions);
+            let expected = Condition::Equal("name".to_string(), "a".to_string());
+            assert_eq!(condition, Some(vec![expected]), "{sql}");
+            assert!(!rule.can_optimize(), "{sql}");
+            let batches = collect(plan, ctx.task_ctx()).await.unwrap();
+            let rows: usize = batches.iter().map(RecordBatch::num_rows).sum();
+            assert_eq!(rows, 2, "{sql}");
+        }
+
+        // no other filter fixes a sort key, so the index alone still answers it
+        let sql = "SELECT count(*) OVER (PARTITION BY name) FROM t WHERE name IN ('a', 'c')";
+        let plan = ctx.sql(sql).await.unwrap();
+        let plan = plan.create_physical_plan().await.unwrap();
+        let rule = IndexRule::new(
+            HashSet::from(["name".to_string()]),
+            HashSet::new(),
+            vec![],
+            Default::default(),
+        );
+        let plan = rule.optimize(plan, &ConfigOptions::default()).unwrap();
+        let plan = displayable(plan.as_ref()).indent(false).to_string();
+        assert!(!plan.contains("FilterExec"), "{plan}");
+        assert!(!rule.can_optimize());
     }
 
     #[tokio::test]
