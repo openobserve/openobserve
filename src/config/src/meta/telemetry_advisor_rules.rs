@@ -94,6 +94,20 @@ impl RulePath {
     }
 }
 
+impl std::str::FromStr for RulePath {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "fleet" => Ok(Self::Fleet),
+            "collector_manual" => Ok(Self::CollectorManual),
+            "pipeline" => Ok(Self::Pipeline),
+            "pipeline_manual" => Ok(Self::PipelineManual),
+            other => Err(format!("unknown rule path {other}")),
+        }
+    }
+}
+
 /// What a rule drops: `condition` for `rows`, `field` for `field`, neither for `stream`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -340,8 +354,7 @@ pub fn advisor_pipeline_condition(
         conditions: kept.conditions,
     };
     let mut rules = existing.map(|g| g.conditions.clone()).unwrap_or_default();
-    // Stop tracking leaves the group in the pipeline, so applying the rule again must not repeat
-    // it.
+    // A rule once taken off the list without being turned off left its group here.
     if !rules.contains(&rule) {
         rules.push(rule);
     }

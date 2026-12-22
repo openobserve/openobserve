@@ -42062,12 +42062,24 @@
       "stopTitle": "Xóa quy tắc này khỏi danh sách?",
       "stopMessage": {
         "collector_manual": "Việc này không tắt việc loại bỏ. Dữ liệu vẫn sẽ bị loại bỏ. Để tắt, hãy xóa khối khỏi cấu hình của bên gửi.",
-        "pipeline": "Việc này không tắt việc loại bỏ. Dữ liệu vẫn sẽ bị loại bỏ. Để tắt, hãy mở pipeline của Advisor và xóa quy tắc ở đó.",
-        "pipeline_manual": "Việc này không tắt việc loại bỏ. Dữ liệu vẫn sẽ bị loại bỏ. Để tắt, hãy xóa điều kiện hoặc hàm khỏi pipeline của luồng.",
-        "fleet": "Việc này không tắt việc loại bỏ. Dữ liệu vẫn sẽ bị loại bỏ. Để tắt, hãy xuất bản phiên bản trước của cấu hình trong Fleet."
+        "pipeline_manual": "Việc này không tắt việc loại bỏ. Dữ liệu vẫn sẽ bị loại bỏ. Để tắt, hãy xóa điều kiện hoặc hàm khỏi pipeline của luồng."
       },
       "stopped": "Đã xóa quy tắc khỏi danh sách",
       "stopFailed": "Không thể xóa quy tắc khỏi danh sách: {message}",
+      "turnOff": "Tắt",
+      "turnOffTitle": "Tắt quy tắc này?",
+      "turnOffMessage": {
+        "pipeline": "Advisor sẽ xóa quy tắc này khỏi pipeline của mình, nên dữ liệu mới không còn bị loại bỏ. Dữ liệu đã bị loại bỏ không thể khôi phục.",
+        "fleet": "Advisor sẽ xóa quy tắc này khỏi cấu hình Fleet và xuất bản một phiên bản mới. Việc loại bỏ sẽ dừng khi bạn triển khai phiên bản đó trong Fleet. Nếu quy tắc chỉ nằm trong bản nháp của bạn, chỉ bản nháp thay đổi. Dữ liệu đã bị loại bỏ không thể khôi phục."
+      },
+      "turnedOff": {
+        "pipeline_changed": "Đã tắt quy tắc; dữ liệu mới không còn bị loại bỏ",
+        "draft_changed": "Đã xóa quy tắc khỏi bản nháp Fleet của bạn",
+        "version_published": "Đã xuất bản phiên bản {version} không có quy tắc. Hãy triển khai trong Fleet để dừng việc loại bỏ.",
+        "record_only": "Quy tắc đã không còn ở đó nên chỉ được xóa khỏi danh sách",
+        "fleet_record_only": "Cấu hình Fleet không còn quy tắc này nên nó chỉ được xóa khỏi danh sách. Nếu các collector vẫn chạy phiên bản cũ, hãy triển khai phiên bản mới nhất."
+      },
+      "turnOffFailed": "Không thể tắt quy tắc: {message}",
       "pending": "Đang chờ",
       "streamDeleted": "Đã xóa stream",
       "emptyStart": "Bắt đầu bằng Loại bỏ trên một đề xuất trong Tổng quan. Mỗi quy tắc bạn áp dụng sẽ xuất hiện ở đây.",
@@ -42113,12 +42125,12 @@
       },
       "openFleet": "Mở trong Fleet",
       "openPipeline": "Mở pipeline",
-      "streamDeleted": "Luồng {stream} đã bị xóa nên không có gì để đo. Hãy xóa quy tắc khỏi danh sách khi bạn không còn cần đến nó.",
+      "streamDeleted": "Luồng {stream} đã bị xóa nên không có gì để đo.",
       "leftBehind": {
         "collector_manual": "Khối vẫn nằm trong cấu hình của bên gửi; hãy xóa ở đó nếu không còn bên gửi nào ghi vào stream này.",
         "pipeline_manual": "Điều kiện hoặc hàm vẫn nằm trong pipeline, và sẽ hoạt động lại nếu một stream có tên này được tạo; hãy xóa ở đó nếu bạn không còn cần đến.",
-        "fleet": "Thay đổi vẫn nằm trong cấu hình Fleet; hãy xuất bản một phiên bản không có thay đổi này nếu bạn không còn cần đến.",
-        "pipeline": "Pipeline của Advisor không bị xóa cùng stream và sẽ hoạt động lại nếu một stream có tên này được tạo; hãy xóa nó trong Pipeline nếu bạn không còn cần đến."
+        "fleet": "Thay đổi vẫn nằm trong cấu hình Fleet. Hãy tắt quy tắc để xuất bản một phiên bản không có thay đổi này.",
+        "pipeline": "Pipeline của Advisor không bị xóa cùng stream và sẽ hoạt động lại nếu một stream có tên này được tạo. Hãy tắt quy tắc để xóa nó khỏi pipeline."
       },
       "state": {
         "in_effect": "Đang có hiệu lực",
@@ -42148,8 +42160,8 @@
       "undo": {
         "collector_manual": "Để hoàn tác, hãy xóa khối khỏi cấu hình của bên gửi.",
         "pipeline_manual": "Để hoàn tác, hãy xóa điều kiện hoặc hàm khỏi pipeline của stream.",
-        "fleet": "Để hoàn tác, hãy xuất bản phiên bản trước của cấu hình trong Fleet.",
-        "pipeline": "Để hoàn tác, hãy xóa điều kiện khỏi pipeline của Advisor, hoặc tắt pipeline."
+        "fleet": "Để hoàn tác, hãy tắt quy tắc: Advisor sẽ xuất bản một phiên bản không có quy tắc, sau đó bạn triển khai trong Fleet.",
+        "pipeline": "Để hoàn tác, hãy tắt quy tắc: Advisor sẽ xóa nó khỏi pipeline của mình."
       },
       "fleet": {
         "draft_in_fleet": "Bản nháp trong Fleet",

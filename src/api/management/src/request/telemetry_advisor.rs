@@ -39,7 +39,7 @@ use openobserve_core::{
         },
         rules::{
             EffectView, FleetDiffView, FleetTargetsQuery, FleetTargetsView, PatternsView,
-            PreviewView, RuleView,
+            PreviewView, RuleView, StopView,
         },
     },
 };
@@ -893,15 +893,17 @@ pub async fn track_advisor_rule(
     context_path = "/api",
     tag = "Telemetry Advisor",
     operation_id = "StopTrackingTelemetryAdvisorRule",
-    summary = "Stop tracking a rule",
-    description = "Removes the rule from the Advisor. It undoes nothing: the change at the sender or in the pipeline stays.",
+    summary = "Turn off or stop tracking a rule",
+    description = "Turns off a rule the Advisor wrote, then removes it from the Advisor. A rule in the Advisor's pipeline is taken out of it. A Fleet rule is taken out of the configuration, which is published as a new version for the user to roll out; an unpublished one is taken out of the caller's draft. A rule applied by hand is only removed from the Advisor: the change at the sender or in the pipeline stays.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("rule_id" = String, Path, description = "Rule id"),
     ),
     responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
+        (status = 200, description = "Success", content_type = "application/json", body = StopView),
+        (status = 400, description = "Fleet refuses the configuration without the rule", content_type = "application/json", body = Object),
+        (status = 409, description = "The rule is still being applied, or the pipeline, function or configuration has to be changed by hand", content_type = "application/json", body = Object),
         (status = 404, description = "Disabled, no such rule, or a stream the caller cannot read", content_type = "application/json", body = Object),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
         (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
@@ -921,10 +923,11 @@ pub async fn stop_tracking_advisor_rule(
         if let Some(disabled) = deployment_disabled() {
             return disabled;
         }
-        match rule_service::stop_tracking(&org_id, &user.user_id, &rule_id).await {
-            Ok(()) => MetaHttpResponse::ok("stopped tracking"),
-            Err(error) => read_error(error),
-        }
+        let rights = match rights(&org_id, &user.user_id).await {
+            Ok(rights) => rights,
+            Err(unavailable) => return unavailable,
+        };
+        read_response(rule_service::stop_tracking(&org_id, &user.user_id, &rule_id, rights).await)
     }
     #[cfg(not(feature = "enterprise"))]
     {
@@ -1124,17 +1127,23 @@ async fn rights(org_id: &str, user_id: &str) -> Result<Rights, Response> {
     let (
         fleet_read,
         fleet_write,
+        fleet_publish,
         pipeline_create,
         pipeline_update,
+        pipeline_delete,
         function_create,
         function_update,
+        function_delete,
     ) = tokio::join!(
         try_org_wide_allows(org_id, user_id, "fleet_configs", "GET"),
         try_org_wide_allows(org_id, user_id, "fleet_configs", "PUT"),
+        try_org_wide_allows(org_id, user_id, "fleet_configs", "POST"),
         try_org_wide_allows(org_id, user_id, "pipelines", "POST"),
         try_org_wide_allows(org_id, user_id, "pipelines", "PUT"),
+        try_org_wide_allows(org_id, user_id, "pipelines", "DELETE"),
         try_org_wide_allows(org_id, user_id, "functions", "POST"),
         try_org_wide_allows(org_id, user_id, "functions", "PUT"),
+        try_org_wide_allows(org_id, user_id, "functions", "DELETE"),
     );
     let unavailable = |e| {
         openobserve_core::authz::unavailable::unavailable_response(
@@ -1145,10 +1154,13 @@ async fn rights(org_id: &str, user_id: &str) -> Result<Rights, Response> {
     Ok(Rights {
         fleet_read: fleet_read.map_err(unavailable)?,
         fleet_write: fleet_write.map_err(unavailable)?,
+        fleet_publish: fleet_publish.map_err(unavailable)?,
         pipeline_create: pipeline_create.map_err(unavailable)?,
         pipeline_update: pipeline_update.map_err(unavailable)?,
+        pipeline_delete: pipeline_delete.map_err(unavailable)?,
         function_create: function_create.map_err(unavailable)?,
         function_update: function_update.map_err(unavailable)?,
+        function_delete: function_delete.map_err(unavailable)?,
     })
 }
 

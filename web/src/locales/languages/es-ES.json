@@ -42062,12 +42062,24 @@
       "stopTitle": "¿Quitar esta regla de la lista?",
       "stopMessage": {
         "collector_manual": "Esto no desactiva el descarte. Los datos se seguirán descartando. Para desactivarlo, quita el bloque de la configuración del emisor.",
-        "pipeline": "Esto no desactiva el descarte. Los datos se seguirán descartando. Para desactivarlo, abre la pipeline del Advisor y quita allí la regla.",
-        "pipeline_manual": "Esto no desactiva el descarte. Los datos se seguirán descartando. Para desactivarlo, quita la condición o la función de la pipeline del stream.",
-        "fleet": "Esto no desactiva el descarte. Los datos se seguirán descartando. Para desactivarlo, publica en Fleet la versión anterior de la configuración."
+        "pipeline_manual": "Esto no desactiva el descarte. Los datos se seguirán descartando. Para desactivarlo, quita la condición o la función de la pipeline del stream."
       },
       "stopped": "Regla quitada de la lista",
       "stopFailed": "No se pudo quitar la regla de la lista: {message}",
+      "turnOff": "Desactivar",
+      "turnOffTitle": "¿Desactivar esta regla?",
+      "turnOffMessage": {
+        "pipeline": "El Advisor quita esta regla de su pipeline, por lo que los datos nuevos ya no se descartan. Los datos ya descartados no se pueden recuperar.",
+        "fleet": "El Advisor quita esta regla de la configuración de Fleet y publica una versión nueva. El descarte se detiene cuando despliegues esa versión en Fleet. Si la regla solo está en tu borrador, solo cambia el borrador. Los datos ya descartados no se pueden recuperar."
+      },
+      "turnedOff": {
+        "pipeline_changed": "Regla desactivada; los datos nuevos ya no se descartan",
+        "draft_changed": "Regla quitada de tu borrador de Fleet",
+        "version_published": "Versión {version} publicada sin la regla. Despliégala en Fleet para detener el descarte.",
+        "record_only": "La regla ya no estaba, así que solo se quitó de la lista",
+        "fleet_record_only": "La configuración de Fleet ya no contiene la regla, así que solo se quitó de la lista. Si los collectors aún ejecutan una versión anterior, despliega la última."
+      },
+      "turnOffFailed": "No se pudo desactivar la regla: {message}",
       "pending": "Pendiente",
       "streamDeleted": "Stream eliminado",
       "emptyStart": "Empiece con Descartar en una recomendación del Resumen. Cada regla que aplique aparecerá aquí.",
@@ -42113,12 +42125,12 @@
       },
       "openFleet": "Abrir en Fleet",
       "openPipeline": "Abrir la pipeline",
-      "streamDeleted": "El stream {stream} se eliminó, así que no hay nada que medir. Quita la regla de la lista cuando ya no la necesites.",
+      "streamDeleted": "El stream {stream} se eliminó, así que no hay nada que medir.",
       "leftBehind": {
         "collector_manual": "El bloque permanece en la configuración del emisor; quítelo allí si ningún emisor escribe ya en este stream.",
         "pipeline_manual": "La condición o la función permanece en el pipeline, que vuelve a actuar si se crea un stream con este nombre; quítela allí si ya no la necesita.",
-        "fleet": "El cambio permanece en la configuración de Fleet; publique una versión sin él si ya no lo necesita.",
-        "pipeline": "La pipeline del Advisor no se eliminó con el stream y vuelve a actuar si se crea un stream con este nombre; elimínela en Pipelines si ya no la necesita."
+        "fleet": "El cambio permanece en la configuración de Fleet. Desactiva la regla para publicar una versión sin él.",
+        "pipeline": "La pipeline del Advisor no se eliminó con el stream y vuelve a actuar si se crea un stream con este nombre. Desactiva la regla para quitarla de la pipeline."
       },
       "state": {
         "in_effect": "En vigor",
@@ -42148,8 +42160,8 @@
       "undo": {
         "collector_manual": "Para deshacerlo, quite el bloque de la configuración del emisor.",
         "pipeline_manual": "Para deshacerlo, quite la condición o la función del pipeline del stream.",
-        "fleet": "Para deshacerlo, publica la versión anterior de la configuración en Fleet.",
-        "pipeline": "Para deshacerlo, quita la condición de la pipeline del Advisor o desactiva la pipeline."
+        "fleet": "Para deshacer, desactiva la regla: el Advisor publica una versión sin ella, que luego despliegas en Fleet.",
+        "pipeline": "Para deshacer, desactiva la regla: el Advisor la quita de su pipeline."
       },
       "fleet": {
         "draft_in_fleet": "Borrador en Fleet",

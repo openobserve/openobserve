@@ -42062,12 +42062,24 @@
       "stopTitle": "要将此规则从列表中移除吗？",
       "stopMessage": {
         "collector_manual": "这不会关闭丢弃。数据仍会被丢弃。 要关闭它，请从发送端的配置中移除该代码块。",
-        "pipeline": "这不会关闭丢弃。数据仍会被丢弃。 要关闭它，请打开 Advisor 的流水线并在那里移除该规则。",
-        "pipeline_manual": "这不会关闭丢弃。数据仍会被丢弃。 要关闭它，请从流的流水线中移除条件或函数。",
-        "fleet": "这不会关闭丢弃。数据仍会被丢弃。 要关闭它，请在 Fleet 中发布该配置的上一个版本。"
+        "pipeline_manual": "这不会关闭丢弃。数据仍会被丢弃。 要关闭它，请从流的流水线中移除条件或函数。"
       },
       "stopped": "已将规则从列表中移除",
       "stopFailed": "无法将规则从列表中移除：{message}",
+      "turnOff": "关闭",
+      "turnOffTitle": "要关闭此规则吗？",
+      "turnOffMessage": {
+        "pipeline": "Advisor 会从它的流水线中移除此规则，新数据不再被丢弃。已丢弃的数据无法恢复。",
+        "fleet": "Advisor 会从 Fleet 配置中移除此规则并发布一个新版本。在 Fleet 中上线该版本后，丢弃才会停止。如果规则只在你的草稿中，则只修改草稿。已丢弃的数据无法恢复。"
+      },
+      "turnedOff": {
+        "pipeline_changed": "规则已关闭，新数据不再被丢弃",
+        "draft_changed": "已从你的 Fleet 草稿中移除规则",
+        "version_published": "已发布不含该规则的版本 {version}。请在 Fleet 中上线该版本以停止丢弃。",
+        "record_only": "规则早已不在原处，仅从列表中移除",
+        "fleet_record_only": "Fleet 配置中已没有该规则，因此仅从列表中移除。如果采集器仍在运行旧版本，请上线最新版本。"
+      },
+      "turnOffFailed": "无法关闭规则：{message}",
       "pending": "待处理",
       "streamDeleted": "数据流已删除",
       "emptyStart": "先在概览中对某条建议选择“丢弃”。你应用的每条规则随后会显示在这里。",
@@ -42113,12 +42125,12 @@
       },
       "openFleet": "在 Fleet 中打开",
       "openPipeline": "打开流水线",
-      "streamDeleted": "流 {stream} 已被删除，因此没有可测量的内容。不再需要时，请将该规则从列表中移除。",
+      "streamDeleted": "流 {stream} 已被删除，因此没有可测量的内容。",
       "leftBehind": {
         "collector_manual": "该块仍保留在发送端的配置中；如果已没有发送端写入此数据流，请在那里移除。",
         "pipeline_manual": "该条件或函数仍保留在 Pipeline 中，如果创建了同名数据流，它会再次生效；如不再需要，请在那里移除。",
-        "fleet": "该更改仍保留在 Fleet 配置中；如不再需要，请发布一个不含该更改的版本。",
-        "pipeline": "顾问的流水线未随数据流一起删除，如果创建了同名数据流，它会再次生效；如不再需要，请在“流水线”中删除。"
+        "fleet": "该更改仍保留在 Fleet 配置中。关闭规则即可发布一个不含该更改的版本。",
+        "pipeline": "Advisor 的流水线未随数据流一起删除，如果创建了同名数据流，它会再次生效。关闭规则即可将其从流水线中移除。"
       },
       "state": {
         "in_effect": "已生效",
@@ -42148,8 +42160,8 @@
       "undo": {
         "collector_manual": "如需撤销，请从发送端的配置中移除该块。",
         "pipeline_manual": "如需撤销，请从数据流的 Pipeline 中移除该条件或函数。",
-        "fleet": "如需撤销，请在 Fleet 中发布该配置的上一个版本。",
-        "pipeline": "如需撤销，请从顾问的流水线中移除该条件，或停用该流水线。"
+        "fleet": "如需撤销，请关闭规则：Advisor 会发布一个不含该规则的版本，然后由你在 Fleet 中上线。",
+        "pipeline": "如需撤销，请关闭规则：Advisor 会从它的流水线中移除该规则。"
       },
       "fleet": {
         "draft_in_fleet": "Fleet 中的草稿",

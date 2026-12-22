@@ -42062,12 +42062,24 @@
       "stopTitle": "Diese Regel aus der Liste entfernen?",
       "stopMessage": {
         "collector_manual": "Dadurch wird das Verwerfen nicht beendet. Die Daten werden weiterhin verworfen. Um es zu beenden, entfernen Sie den Block aus der Konfiguration des Senders.",
-        "pipeline": "Dadurch wird das Verwerfen nicht beendet. Die Daten werden weiterhin verworfen. Um es zu beenden, öffnen Sie die Pipeline des Advisors und entfernen Sie dort die Regel.",
-        "pipeline_manual": "Dadurch wird das Verwerfen nicht beendet. Die Daten werden weiterhin verworfen. Um es zu beenden, entfernen Sie die Bedingung oder Funktion aus der Pipeline des Streams.",
-        "fleet": "Dadurch wird das Verwerfen nicht beendet. Die Daten werden weiterhin verworfen. Um es zu beenden, veröffentlichen Sie in Fleet die vorherige Version der Konfiguration."
+        "pipeline_manual": "Dadurch wird das Verwerfen nicht beendet. Die Daten werden weiterhin verworfen. Um es zu beenden, entfernen Sie die Bedingung oder Funktion aus der Pipeline des Streams."
       },
       "stopped": "Regel aus der Liste entfernt",
       "stopFailed": "Die Regel konnte nicht aus der Liste entfernt werden: {message}",
+      "turnOff": "Deaktivieren",
+      "turnOffTitle": "Diese Regel deaktivieren?",
+      "turnOffMessage": {
+        "pipeline": "Der Advisor entfernt diese Regel aus seiner Pipeline, sodass neue Daten nicht mehr verworfen werden. Bereits verworfene Daten können nicht wiederhergestellt werden.",
+        "fleet": "Der Advisor entfernt diese Regel aus der Fleet-Konfiguration und veröffentlicht eine neue Version. Das Verwerfen endet, sobald Sie diese Version in Fleet ausrollen. Steht die Regel nur in Ihrem Entwurf, wird nur der Entwurf geändert. Bereits verworfene Daten können nicht wiederhergestellt werden."
+      },
+      "turnedOff": {
+        "pipeline_changed": "Regel deaktiviert; neue Daten werden nicht mehr verworfen",
+        "draft_changed": "Regel aus Ihrem Fleet-Entwurf entfernt",
+        "version_published": "Version {version} ohne die Regel veröffentlicht. Rollen Sie sie in Fleet aus, um das Verwerfen zu beenden.",
+        "record_only": "Die Regel war bereits entfernt und wurde nur aus der Liste genommen",
+        "fleet_record_only": "Die Fleet-Konfiguration enthält die Regel nicht mehr, daher wurde sie nur aus der Liste genommen. Falls Collectors noch eine ältere Version ausführen, rollen Sie die neueste aus."
+      },
+      "turnOffFailed": "Die Regel konnte nicht deaktiviert werden: {message}",
       "pending": "Ausstehend",
       "streamDeleted": "Stream gelöscht",
       "emptyStart": "Beginnen Sie mit „Verwerfen“ bei einer Empfehlung in der Übersicht. Jede Regel, die Sie anwenden, erscheint dann hier.",
@@ -42113,12 +42125,12 @@
       },
       "openFleet": "In Fleet öffnen",
       "openPipeline": "Pipeline öffnen",
-      "streamDeleted": "Der Stream {stream} wurde gelöscht, daher gibt es nichts zu messen. Entfernen Sie die Regel aus der Liste, sobald Sie sie nicht mehr brauchen.",
+      "streamDeleted": "Der Stream {stream} wurde gelöscht, daher gibt es nichts zu messen.",
       "leftBehind": {
         "collector_manual": "Der Block bleibt in der Konfiguration des Senders; entfernen Sie ihn dort, wenn kein Sender mehr in diesen Stream schreibt.",
         "pipeline_manual": "Die Bedingung oder Funktion bleibt in der Pipeline, die wieder greift, wenn ein Stream mit diesem Namen angelegt wird; entfernen Sie sie dort, wenn Sie sie nicht mehr benötigen.",
-        "fleet": "Die Änderung bleibt in der Fleet-Konfiguration; veröffentlichen Sie eine Version ohne sie, wenn Sie sie nicht mehr benötigen.",
-        "pipeline": "Die Pipeline des Advisors wurde nicht mit dem Stream gelöscht und greift wieder, wenn ein Stream mit diesem Namen angelegt wird; löschen Sie sie unter Pipelines, wenn Sie sie nicht mehr benötigen."
+        "fleet": "Die Änderung bleibt in der Fleet-Konfiguration. Deaktivieren Sie die Regel, um eine Version ohne sie zu veröffentlichen.",
+        "pipeline": "Die Pipeline des Advisors wurde nicht mit dem Stream gelöscht und greift wieder, wenn ein Stream mit diesem Namen angelegt wird. Deaktivieren Sie die Regel, um sie aus der Pipeline zu entfernen."
       },
       "state": {
         "in_effect": "Wirksam",
@@ -42148,8 +42160,8 @@
       "undo": {
         "collector_manual": "Entfernen Sie zum Rückgängigmachen den Block aus der Konfiguration des Senders.",
         "pipeline_manual": "Entfernen Sie zum Rückgängigmachen die Bedingung oder Funktion aus der Pipeline des Streams.",
-        "fleet": "Zum Rückgängigmachen die vorherige Version der Konfiguration in Fleet veröffentlichen.",
-        "pipeline": "Zum Rückgängigmachen die Bedingung aus der Pipeline des Advisors entfernen oder die Pipeline deaktivieren."
+        "fleet": "Zum Rückgängigmachen die Regel deaktivieren: Der Advisor veröffentlicht eine Version ohne sie, die Sie dann in Fleet ausrollen.",
+        "pipeline": "Zum Rückgängigmachen die Regel deaktivieren: Der Advisor entfernt sie aus seiner Pipeline."
       },
       "fleet": {
         "draft_in_fleet": "Entwurf in Fleet",

@@ -55,9 +55,9 @@ use super::{
     rules::{
         ADVISOR_PIPELINE_PREFIX, AdvisorShape, FleetConfigView, FleetDiffView, FleetEffectView,
         FleetTargetView, FleetTargetsQuery, FleetTargetsView, PipelinePlan, PipelineSlot, RuleView,
-        advisor_function_name, advisor_pipeline, advisor_pipeline_id, advisor_shape,
-        another_is_applying, drop_fields_of, drop_fields_vrl, is_rule_id, next_drop_fields,
-        shared_function_refusal, slot_of,
+        advisor_function_name, advisor_pipeline, advisor_pipeline_id, another_is_applying,
+        drop_fields_of, drop_fields_vrl, is_rule_id, next_drop_fields, shared_function_refusal,
+        slot_of,
     },
     service::require_readable,
 };
@@ -72,10 +72,13 @@ const _: () = assert!(APPLY_TIMEOUT.as_secs() * 1_000_000 * 4 <= PENDING_STALE_M
 pub struct Rights {
     pub fleet_read: bool,
     pub fleet_write: bool,
+    pub fleet_publish: bool,
     pub pipeline_create: bool,
     pub pipeline_update: bool,
+    pub pipeline_delete: bool,
     pub function_create: bool,
     pub function_update: bool,
+    pub function_delete: bool,
 }
 
 /// The Advisor's drop-fields function of a stream, as read before a `field` rule is added.
@@ -86,7 +89,7 @@ enum FunctionSlot {
 }
 
 /// The function write a `field` rule needs before its pipeline names the function.
-enum FunctionWrite {
+pub(super) enum FunctionWrite {
     Keep,
     Create(Transform),
     Update(Transform, String),
@@ -104,7 +107,7 @@ impl WriteCheck<Transform> for UnchangedFunction<'_> {
         match db::functions::get(self.org, &function.name).await {
             Ok(stored) if stored.function == self.read => Ok(()),
             _ => Err(MetaHttpResponse::conflict(format!(
-                "the function {} changed while the Advisor was editing it; preview again",
+                "the function {} changed while the Advisor was editing it; try again",
                 function.name
             ))),
         }
@@ -275,7 +278,7 @@ pub async fn pipeline_slot(org: &str, valid: &ValidTarget) -> Result<PipelineSlo
     let slot = slot_of(user_pipeline(org, stream).await?, org, stream, change);
     if field
         && !matches!(slot, PipelineSlot::Blocked(_))
-        && let Some(reason) = function_shared(org, stream).await
+        && let Some(reason) = function_shared(org, stream, "delete the field by hand").await
     {
         return Ok(PipelineSlot::Blocked(reason));
     }
@@ -312,46 +315,6 @@ pub fn plan_of(
         ),
         PipelineSlot::Blocked(reason) => (None, Some(reason.clone())),
     }
-}
-
-/// Confirms a pending pipeline rule whose write landed after its apply gave up; whether it did.
-/// A Fleet rule is confirmed in its draft's transaction, so a pending one never landed.
-pub async fn confirm_if_landed(
-    org: &str,
-    rule: &advisor_rules::Model,
-    valid: &ValidTarget,
-) -> Result<bool, ReadError> {
-    let Some(id) = &rule.pipeline_id else {
-        return Ok(false);
-    };
-    let stream = rule.stream_name.as_str();
-    let params = StreamParams::new(org, stream, StreamType::Logs);
-    let Some(shape) = infra::pipeline::get_by_stream(&params)
-        .await
-        .map_err(anyhow::Error::from)?
-        .into_iter()
-        .find(|p| &p.id == id)
-        .and_then(|p| advisor_shape(&p, org, stream))
-    else {
-        return Ok(false);
-    };
-    let landed = match (&valid.target.field, shape.function) {
-        (Some(field), Some(_)) if valid.target.kind == RuleKind::Field => matches!(
-            function_slot(org, stream).await?,
-            Ok(FunctionSlot::Ours(fields, _)) if fields.contains(field)
-        ),
-        _ => match (advisor_pipeline_condition(None, valid), shape.condition) {
-            (Some(wanted), Some(stored)) => wanted
-                .conditions
-                .iter()
-                .all(|w| stored.conditions.contains(w)),
-            _ => false,
-        },
-    };
-    if landed {
-        confirm(org, &rule.id).await?;
-    }
-    Ok(landed)
 }
 
 /// Where a Fleet rule stands; `None` when the configuration is gone.
@@ -540,7 +503,7 @@ async fn apply_pipeline(
     }
 }
 
-async fn user_pipeline(org: &str, stream: &str) -> Result<Option<Pipeline>, ReadError> {
+pub(super) async fn user_pipeline(org: &str, stream: &str) -> Result<Option<Pipeline>, ReadError> {
     let params = StreamParams::new(org, stream, StreamType::Logs);
     Ok(infra::pipeline::get_by_stream(&params)
         .await
@@ -550,14 +513,16 @@ async fn user_pipeline(org: &str, stream: &str) -> Result<Option<Pipeline>, Read
 }
 
 /// Why the drop-fields function cannot be written, as another pipeline runs it or may run it.
-async fn function_shared(org: &str, stream: &str) -> Option<String> {
+pub(super) async fn function_shared(org: &str, stream: &str, by_hand: &str) -> Option<String> {
     let name = advisor_function_name(org, stream);
     match crate::functions::get_dependencies(org, &name).await {
-        Ok(used_by) => shared_function_refusal(&name, &used_by, &advisor_pipeline_id(org, stream)),
+        Ok(used_by) => {
+            shared_function_refusal(&name, &used_by, &advisor_pipeline_id(org, stream), by_hand)
+        }
         Err(e) => {
             log::error!("[telemetry_advisor] could not list the pipelines using {org}/{name}: {e}");
             Some(format!(
-                "the Advisor could not check which pipelines use the function {name}; try again, or delete the field by hand"
+                "the Advisor could not check which pipelines use the function {name}; try again, or {by_hand}"
             ))
         }
     }
@@ -588,7 +553,7 @@ async fn refuse_racing_apply(
 }
 
 /// The function is written first, because a pipeline can only name a saved function.
-async fn write_pipeline(
+pub(super) async fn write_pipeline(
     org: &str,
     stream: &str,
     pipeline_id: &str,
@@ -619,20 +584,26 @@ async fn write_pipeline(
     }
 }
 
-/// The stream's drop-fields function, or why the Advisor no longer edits it.
-async fn function_slot(org: &str, stream: &str) -> Result<Result<FunctionSlot, String>, ReadError> {
-    let name = advisor_function_name(org, stream);
-    let stored = match db::functions::get(org, &name).await {
-        Ok(stored) => stored,
+pub(super) async fn stored_function(org: &str, name: &str) -> Result<Option<Transform>, ReadError> {
+    match db::functions::get(org, name).await {
+        Ok(stored) => Ok(Some(stored)),
         Err(e)
             if matches!(
                 e.downcast_ref::<InfraError>(),
                 Some(InfraError::DbError(DbError::KeyNotExists(_)))
             ) =>
         {
-            return Ok(Ok(FunctionSlot::Missing));
+            Ok(None)
         }
-        Err(e) => return Err(e.into()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The stream's drop-fields function, or why the Advisor no longer edits it.
+async fn function_slot(org: &str, stream: &str) -> Result<Result<FunctionSlot, String>, ReadError> {
+    let name = advisor_function_name(org, stream);
+    let Some(stored) = stored_function(org, &name).await? else {
+        return Ok(Ok(FunctionSlot::Missing));
     };
     Ok(match drop_fields_of(&stored.function) {
         Some(fields) if stored.is_vrl() => Ok(FunctionSlot::Ours(fields, stored.function)),
@@ -640,6 +611,17 @@ async fn function_slot(org: &str, stream: &str) -> Result<Result<FunctionSlot, S
             "the function {name} was changed by hand, so the Advisor no longer edits it; delete the field by hand"
         )),
     })
+}
+
+pub(super) fn drop_function(name: String, fields: &[String]) -> Transform {
+    Transform {
+        function: drop_fields_vrl(fields),
+        name,
+        params: "row".to_string(),
+        num_args: 0,
+        trans_type: Some(0),
+        streams: None,
+    }
 }
 
 fn function_write(
@@ -656,14 +638,7 @@ fn function_write(
     let Some(fields) = next_drop_fields(&stored, in_use, field) else {
         return Ok(FunctionWrite::Keep);
     };
-    let transform = Transform {
-        function: drop_fields_vrl(&fields),
-        name,
-        params: "row".to_string(),
-        num_args: 0,
-        trans_type: Some(0),
-        streams: None,
-    };
+    let transform = drop_function(name, &fields);
     match read {
         None if !rights.function_create => Err(ReadError::Forbidden(
             "creating a function needs the functions create permission".to_string(),
@@ -676,7 +651,7 @@ fn function_write(
     }
 }
 
-async fn save_function(org: &str, write: FunctionWrite) -> Result<(), ReadError> {
+pub(super) async fn save_function(org: &str, write: FunctionWrite) -> Result<(), ReadError> {
     let (name, saved) = match write {
         FunctionWrite::Keep => return Ok(()),
         FunctionWrite::Create(transform) => (
@@ -825,7 +800,7 @@ async fn fleet_edit(
 }
 
 /// Fleet's own validation and the org's restricted components decide whether a draft is offered.
-async fn checked<C: sea_orm::ConnectionTrait>(
+pub(super) async fn checked<C: sea_orm::ConnectionTrait>(
     conn: &C,
     org: &str,
     edited: String,
@@ -940,11 +915,11 @@ fn changed(config_id: &str) -> ReadError {
     ))
 }
 
-fn pipeline_error(e: crate::pipeline::db::PipelineError) -> ReadError {
+pub(super) fn pipeline_error(e: crate::pipeline::db::PipelineError) -> ReadError {
     use crate::pipeline::db::PipelineError;
     match e {
         PipelineError::Modified(_) => ReadError::Conflict(
-            "the pipeline changed while the Advisor was editing it; preview again".to_string(),
+            "the pipeline changed while the Advisor was editing it; try again".to_string(),
         ),
         PipelineError::StreamInUse => {
             ReadError::Conflict("another pipeline now reads this stream; preview again".to_string())
@@ -999,7 +974,7 @@ fn not_droppable() -> ReadError {
     ReadError::Invalid("the rule has no condition a pipeline can drop by".to_string())
 }
 
-fn fleet_unavailable(allowed: bool) -> Option<String> {
+pub(super) fn fleet_unavailable(allowed: bool) -> Option<String> {
     if ensure_enabled().is_err() {
         return Some("Fleet management is off for this deployment.".to_string());
     }

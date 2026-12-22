@@ -42057,12 +42057,24 @@
       "stopTitle": "要將此規則從清單中移除嗎？",
       "stopMessage": {
         "collector_manual": "這不會關閉捨棄。資料仍會被捨棄。 若要關閉，請從傳送端的設定中移除該區塊。",
-        "pipeline": "這不會關閉捨棄。資料仍會被捨棄。 若要關閉，請開啟 Advisor 的管線並在那裡移除該規則。",
-        "pipeline_manual": "這不會關閉捨棄。資料仍會被捨棄。 若要關閉，請從串流的管線中移除條件或函式。",
-        "fleet": "這不會關閉捨棄。資料仍會被捨棄。 若要關閉，請在 Fleet 中發布該設定的上一個版本。"
+        "pipeline_manual": "這不會關閉捨棄。資料仍會被捨棄。 若要關閉，請從串流的管線中移除條件或函式。"
       },
       "stopped": "已將規則從清單中移除",
       "stopFailed": "無法將規則從清單中移除：{message}",
+      "turnOff": "關閉",
+      "turnOffTitle": "要關閉此規則嗎？",
+      "turnOffMessage": {
+        "pipeline": "Advisor 會從它的管線中移除此規則，新資料不再被捨棄。已捨棄的資料無法復原。",
+        "fleet": "Advisor 會從 Fleet 組態中移除此規則並發佈一個新版本。在 Fleet 中推出該版本後，捨棄才會停止。如果規則只在你的草稿中，則只修改草稿。已捨棄的資料無法復原。"
+      },
+      "turnedOff": {
+        "pipeline_changed": "規則已關閉，新資料不再被捨棄",
+        "draft_changed": "已從你的 Fleet 草稿中移除規則",
+        "version_published": "已發佈不含該規則的版本 {version}。請在 Fleet 中推出該版本以停止捨棄。",
+        "record_only": "規則早已不在原處，僅從清單中移除",
+        "fleet_record_only": "Fleet 組態中已沒有該規則，因此僅從清單中移除。如果收集器仍在執行舊版本，請推出最新版本。"
+      },
+      "turnOffFailed": "無法關閉規則：{message}",
       "pending": "待處理",
       "streamDeleted": "串流已刪除",
       "emptyStart": "先在總覽中對某條建議選擇「捨棄」。您套用的每條規則隨後會顯示在這裡。",
@@ -42108,12 +42120,12 @@
       },
       "openFleet": "在 Fleet 中開啟",
       "openPipeline": "開啟管線",
-      "streamDeleted": "串流 {stream} 已被刪除，因此沒有可測量的內容。不再需要時，請將該規則從清單中移除。",
+      "streamDeleted": "串流 {stream} 已被刪除，因此沒有可測量的內容。",
       "leftBehind": {
         "collector_manual": "該區塊仍保留在傳送端的設定中；如果已沒有傳送端寫入此串流，請在那裡移除。",
         "pipeline_manual": "該條件或函式仍保留在 Pipeline 中，如果建立了同名串流，它會再次生效；如不再需要，請在那裡移除。",
-        "fleet": "該變更仍保留在 Fleet 組態中；如不再需要，請發佈一個不含該變更的版本。",
-        "pipeline": "顧問的管線未隨串流一起刪除，如果建立了同名串流，它會再次生效；如不再需要，請在「管線」中刪除。"
+        "fleet": "該變更仍保留在 Fleet 組態中。關閉規則即可發佈一個不含該變更的版本。",
+        "pipeline": "Advisor 的管線未隨串流一起刪除，如果建立了同名串流，它會再次生效。關閉規則即可將其從管線中移除。"
       },
       "state": {
         "in_effect": "已生效",
@@ -42143,8 +42155,8 @@
       "undo": {
         "collector_manual": "如需復原，請從傳送端的設定中移除該區塊。",
         "pipeline_manual": "如需復原，請從串流的 Pipeline 中移除該條件或函式。",
-        "fleet": "如需復原，請在 Fleet 中發佈該組態的上一個版本。",
-        "pipeline": "如需復原，請從顧問的管線中移除該條件，或停用該管線。"
+        "fleet": "如需復原，請關閉規則：Advisor 會發佈一個不含該規則的版本，然後由你在 Fleet 中推出。",
+        "pipeline": "如需復原，請關閉規則：Advisor 會從它的管線中移除該規則。"
       },
       "fleet": {
         "draft_in_fleet": "Fleet 中的草稿",

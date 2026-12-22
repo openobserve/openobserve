@@ -42062,12 +42062,24 @@
       "stopTitle": "Bu kural listeden kaldırılsın mı?",
       "stopMessage": {
         "collector_manual": "Bu, bırakmayı kapatmaz. Veriler bırakılmaya devam eder. Kapatmak için bloğu göndericinin yapılandırmasından kaldırın.",
-        "pipeline": "Bu, bırakmayı kapatmaz. Veriler bırakılmaya devam eder. Kapatmak için Advisor'ın işlem hattını açın ve kuralı orada kaldırın.",
-        "pipeline_manual": "Bu, bırakmayı kapatmaz. Veriler bırakılmaya devam eder. Kapatmak için koşulu veya işlevi akışın işlem hattından kaldırın.",
-        "fleet": "Bu, bırakmayı kapatmaz. Veriler bırakılmaya devam eder. Kapatmak için yapılandırmanın önceki sürümünü Fleet'te yayımlayın."
+        "pipeline_manual": "Bu, bırakmayı kapatmaz. Veriler bırakılmaya devam eder. Kapatmak için koşulu veya işlevi akışın işlem hattından kaldırın."
       },
       "stopped": "Kural listeden kaldırıldı",
       "stopFailed": "Kural listeden kaldırılamadı: {message}",
+      "turnOff": "Kapat",
+      "turnOffTitle": "Bu kural kapatılsın mı?",
+      "turnOffMessage": {
+        "pipeline": "Advisor bu kuralı kendi işlem hattından kaldırır; yeni veriler artık bırakılmaz. Daha önce bırakılan veriler geri getirilemez.",
+        "fleet": "Advisor bu kuralı Fleet yapılandırmasından kaldırır ve yeni bir sürüm yayımlar. Bırakma, bu sürümü Fleet'te dağıttığınızda durur. Kural yalnızca taslağınızdaysa yalnızca taslak değişir. Daha önce bırakılan veriler geri getirilemez."
+      },
+      "turnedOff": {
+        "pipeline_changed": "Kural kapatıldı; yeni veriler artık bırakılmıyor",
+        "draft_changed": "Kural Fleet taslağınızdan kaldırıldı",
+        "version_published": "Kuralı içermeyen {version} sürümü yayımlandı. Bırakmayı durdurmak için Fleet'te dağıtın.",
+        "record_only": "Kural zaten yerinde yoktu, bu yüzden yalnızca listeden kaldırıldı",
+        "fleet_record_only": "Fleet yapılandırmasında kural artık yok, bu yüzden yalnızca listeden kaldırıldı. Toplayıcılar hâlâ eski bir sürümü çalıştırıyorsa en son sürümü dağıtın."
+      },
+      "turnOffFailed": "Kural kapatılamadı: {message}",
       "pending": "Beklemede",
       "streamDeleted": "Akış silindi",
       "emptyStart": "Genel Bakış'ta bir önerinin Bırak düğmesiyle başlayın. Uyguladığınız her kural burada görünür.",
@@ -42113,12 +42125,12 @@
       },
       "openFleet": "Fleet'te aç",
       "openPipeline": "İşlem hattını aç",
-      "streamDeleted": "{stream} akışı silindi, bu yüzden ölçülecek bir şey yok. Artık gerek kalmadığında kuralı listeden kaldırın.",
+      "streamDeleted": "{stream} akışı silindi, bu yüzden ölçülecek bir şey yok.",
       "leftBehind": {
         "collector_manual": "Blok göndericinin yapılandırmasında kalır; bu akışa artık hiçbir gönderici yazmıyorsa oradan kaldırın.",
         "pipeline_manual": "Koşul veya işlev pipeline'da kalır ve bu adla bir akış oluşturulursa yeniden çalışır; artık gerekmiyorsa oradan kaldırın.",
-        "fleet": "Değişiklik Fleet yapılandırmasında kalır; artık gerekmiyorsa onu içermeyen bir sürüm yayımlayın.",
-        "pipeline": "Advisor'ın işlem hattı akışla birlikte silinmedi ve bu adla bir akış oluşturulursa yeniden çalışır; artık gerekmiyorsa İşlem hatları bölümünden silin."
+        "fleet": "Değişiklik Fleet yapılandırmasında kalır. Onu içermeyen bir sürüm yayımlamak için kuralı kapatın.",
+        "pipeline": "Advisor'ın işlem hattı akışla birlikte silinmedi ve bu adla bir akış oluşturulursa yeniden çalışır. Kuralı işlem hattından kaldırmak için kapatın."
       },
       "state": {
         "in_effect": "Etkili",
@@ -42148,8 +42160,8 @@
       "undo": {
         "collector_manual": "Geri almak için bloğu göndericinin yapılandırmasından kaldırın.",
         "pipeline_manual": "Geri almak için koşulu veya işlevi akışın pipeline'ından kaldırın.",
-        "fleet": "Geri almak için yapılandırmanın önceki sürümünü Fleet'te yayımlayın.",
-        "pipeline": "Geri almak için koşulu Advisor'ın işlem hattından kaldırın veya işlem hattını devre dışı bırakın."
+        "fleet": "Geri almak için kuralı kapatın: Advisor kuralı içermeyen bir sürüm yayımlar, siz de onu Fleet'te dağıtırsınız.",
+        "pipeline": "Geri almak için kuralı kapatın: Advisor onu işlem hattından kaldırır."
       },
       "fleet": {
         "draft_in_fleet": "Fleet'te taslak",

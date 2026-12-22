@@ -42066,12 +42066,24 @@
       "stopTitle": "Remove this rule from the list?",
       "stopMessage": {
         "collector_manual": "This does not turn the drop off. Data will still be dropped. To turn it off, remove the block from the sender's configuration.",
-        "pipeline": "This does not turn the drop off. Data will still be dropped. To turn it off, open the Advisor's pipeline and remove the rule there.",
-        "pipeline_manual": "This does not turn the drop off. Data will still be dropped. To turn it off, remove the condition or function from the stream's pipeline.",
-        "fleet": "This does not turn the drop off. Data will still be dropped. To turn it off, publish the previous version of the configuration in Fleet."
+        "pipeline_manual": "This does not turn the drop off. Data will still be dropped. To turn it off, remove the condition or function from the stream's pipeline."
       },
       "stopped": "Removed the rule from the list",
       "stopFailed": "Could not remove the rule from the list: {message}",
+      "turnOff": "Turn off",
+      "turnOffTitle": "Turn off this rule?",
+      "turnOffMessage": {
+        "pipeline": "The Advisor removes this rule from its pipeline, so new data is no longer dropped. Data already dropped cannot be recovered.",
+        "fleet": "The Advisor removes this rule from the Fleet configuration and publishes a new version. The drop stops when you roll that version out in Fleet. If the rule is only in your draft, only the draft changes. Data already dropped cannot be recovered."
+      },
+      "turnedOff": {
+        "pipeline_changed": "Rule turned off; new data is no longer dropped",
+        "draft_changed": "Removed the rule from your Fleet draft",
+        "version_published": "Published version {version} without the rule. Roll it out in Fleet to stop the drop.",
+        "record_only": "The rule was already gone, so it was only removed from the list",
+        "fleet_record_only": "The Fleet configuration no longer has the rule, so it was only removed from the list. If collectors still run an older version, roll out the latest one."
+      },
+      "turnOffFailed": "Could not turn the rule off: {message}",
       "pending": "Pending",
       "streamDeleted": "Stream deleted",
       "emptyStart": "Start with Drop on a recommendation in the Overview. Each rule you apply then appears here.",
@@ -42117,12 +42129,12 @@
       },
       "openFleet": "Open in Fleet",
       "openPipeline": "Open the pipeline",
-      "streamDeleted": "The stream {stream} was deleted, so there is nothing to measure. Remove the rule from the list once you no longer need it.",
+      "streamDeleted": "The stream {stream} was deleted, so there is nothing to measure.",
       "leftBehind": {
         "collector_manual": "The block stays in the sender's configuration; remove it there if no sender writes this stream any more.",
         "pipeline_manual": "The condition or function stays in the pipeline, which acts again if a stream of this name is created; remove it there if you no longer need it.",
-        "fleet": "The change stays in the Fleet configuration; publish a version without it if you no longer need it.",
-        "pipeline": "The Advisor's pipeline was not deleted with the stream and acts again if a stream of this name is created; delete it in Pipelines if you no longer need it."
+        "fleet": "The change stays in the Fleet configuration. Turn the rule off to publish a version without it.",
+        "pipeline": "The Advisor's pipeline was not deleted with the stream, and acts again if a stream of this name is created. Turn the rule off to remove it from the pipeline."
       },
       "state": {
         "in_effect": "In effect",
@@ -42152,8 +42164,8 @@
       "undo": {
         "collector_manual": "To undo, remove the block from the sender's configuration.",
         "pipeline_manual": "To undo, remove the condition or function from the stream's pipeline.",
-        "fleet": "To undo, publish the previous version of the configuration in Fleet.",
-        "pipeline": "To undo, remove the condition from the Advisor's pipeline, or disable the pipeline."
+        "fleet": "To undo, turn the rule off: the Advisor publishes a version without it, which you then roll out in Fleet.",
+        "pipeline": "To undo, turn the rule off: the Advisor removes it from its pipeline."
       },
       "fleet": {
         "draft_in_fleet": "Draft in Fleet",

@@ -42062,12 +42062,24 @@
       "stopTitle": "Deze regel uit de lijst verwijderen?",
       "stopMessage": {
         "collector_manual": "Hiermee stopt het verwijderen niet. Gegevens worden nog steeds verwijderd. Om het uit te zetten, verwijdert u het blok uit de configuratie van de verzender.",
-        "pipeline": "Hiermee stopt het verwijderen niet. Gegevens worden nog steeds verwijderd. Om het uit te zetten, opent u de pipeline van de Advisor en verwijdert u daar de regel.",
-        "pipeline_manual": "Hiermee stopt het verwijderen niet. Gegevens worden nog steeds verwijderd. Om het uit te zetten, verwijdert u de voorwaarde of functie uit de pipeline van de stream.",
-        "fleet": "Hiermee stopt het verwijderen niet. Gegevens worden nog steeds verwijderd. Om het uit te zetten, publiceert u in Fleet de vorige versie van de configuratie."
+        "pipeline_manual": "Hiermee stopt het verwijderen niet. Gegevens worden nog steeds verwijderd. Om het uit te zetten, verwijdert u de voorwaarde of functie uit de pipeline van de stream."
       },
       "stopped": "Regel uit de lijst verwijderd",
       "stopFailed": "De regel kon niet uit de lijst worden verwijderd: {message}",
+      "turnOff": "Uitschakelen",
+      "turnOffTitle": "Deze regel uitschakelen?",
+      "turnOffMessage": {
+        "pipeline": "De Advisor haalt deze regel uit zijn pipeline, zodat nieuwe gegevens niet meer worden verwijderd. Al verwijderde gegevens kunnen niet worden hersteld.",
+        "fleet": "De Advisor haalt deze regel uit de Fleet-configuratie en publiceert een nieuwe versie. Het verwijderen stopt zodra u die versie in Fleet uitrolt. Staat de regel alleen in uw concept, dan verandert alleen het concept. Al verwijderde gegevens kunnen niet worden hersteld."
+      },
+      "turnedOff": {
+        "pipeline_changed": "Regel uitgeschakeld; nieuwe gegevens worden niet meer verwijderd",
+        "draft_changed": "Regel uit uw Fleet-concept gehaald",
+        "version_published": "Versie {version} zonder de regel gepubliceerd. Rol die uit in Fleet om het verwijderen te stoppen.",
+        "record_only": "De regel was al weg en is alleen uit de lijst verwijderd",
+        "fleet_record_only": "De Fleet-configuratie bevat de regel niet meer, dus die is alleen uit de lijst verwijderd. Draaien collectors nog een oudere versie, rol dan de nieuwste uit."
+      },
+      "turnOffFailed": "De regel kon niet worden uitgeschakeld: {message}",
       "pending": "In behandeling",
       "streamDeleted": "Stream verwijderd",
       "emptyStart": "Begin met Verwijderen bij een aanbeveling in het Overzicht. Elke regel die u toepast, verschijnt dan hier.",
@@ -42113,12 +42125,12 @@
       },
       "openFleet": "Openen in Fleet",
       "openPipeline": "De pipeline openen",
-      "streamDeleted": "De stream {stream} is verwijderd, dus er valt niets te meten. Verwijder de regel uit de lijst zodra u haar niet meer nodig hebt.",
+      "streamDeleted": "De stream {stream} is verwijderd, dus er valt niets te meten.",
       "leftBehind": {
         "collector_manual": "Het blok blijft in de configuratie van de verzender; verwijder het daar als geen verzender meer naar deze stream schrijft.",
         "pipeline_manual": "De voorwaarde of functie blijft in de pipeline, die weer werkt als er een stream met deze naam wordt aangemaakt; verwijder die daar als die niet meer nodig is.",
-        "fleet": "De wijziging blijft in de Fleet-configuratie; publiceer een versie zonder de wijziging als die niet meer nodig is.",
-        "pipeline": "De pipeline van de Advisor is niet samen met de stream verwijderd en werkt weer als er een stream met deze naam wordt aangemaakt; verwijder die in Pipelines als die niet meer nodig is."
+        "fleet": "De wijziging blijft in de Fleet-configuratie. Schakel de regel uit om een versie zonder de wijziging te publiceren.",
+        "pipeline": "De pipeline van de Advisor is niet samen met de stream verwijderd en werkt weer als er een stream met deze naam wordt aangemaakt. Schakel de regel uit om die uit de pipeline te halen."
       },
       "state": {
         "in_effect": "Van kracht",
@@ -42148,8 +42160,8 @@
       "undo": {
         "collector_manual": "Verwijder om ongedaan te maken het blok uit de configuratie van de verzender.",
         "pipeline_manual": "Verwijder om ongedaan te maken de voorwaarde of functie uit de pipeline van de stream.",
-        "fleet": "Publiceer om ongedaan te maken de vorige versie van de configuratie in Fleet.",
-        "pipeline": "Verwijder om ongedaan te maken de voorwaarde uit de pipeline van de Advisor, of schakel de pipeline uit."
+        "fleet": "Schakel de regel uit om dit ongedaan te maken: de Advisor publiceert een versie zonder de regel, die u daarna in Fleet uitrolt.",
+        "pipeline": "Schakel de regel uit om dit ongedaan te maken: de Advisor haalt die uit zijn pipeline."
       },
       "fleet": {
         "draft_in_fleet": "Concept in Fleet",

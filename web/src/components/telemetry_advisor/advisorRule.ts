@@ -19,6 +19,7 @@ import type {
   ConditionTerm,
   FindingView,
   RuleKind,
+  RulePath,
   RuleTarget,
   StoredFigures,
 } from "@/services/telemetry_advisor";
@@ -49,6 +50,10 @@ export type WordOperator = Exclude<RuleOperator, SymbolOperator>;
 const SYMBOLS: readonly string[] = ["=", "!=", ">", ">=", "<", "<="];
 export const isWordOperator = (op: string): op is WordOperator =>
   (RULE_OPERATORS as readonly string[]).includes(op) && !SYMBOLS.includes(op);
+
+/** The Advisor made the change itself, so it can also turn the rule off. */
+export const writtenByAdvisor = (path: RulePath): path is "pipeline" | "fleet" =>
+  path === "pipeline" || path === "fleet";
 
 const NO_VALUE: RuleOperator[] = ["is_null", "is_not_null", "is_empty", "is_not_empty"];
 const LIST: RuleOperator[] = ["in", "not_in"];

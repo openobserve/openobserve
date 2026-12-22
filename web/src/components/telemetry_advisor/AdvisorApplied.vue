@@ -134,11 +134,12 @@ import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { formatOrgTime } from "@/utils/formatters";
-import { serverMessage, type RuleView } from "@/services/telemetry_advisor";
+import { serverMessage, type RuleView, type StopResult } from "@/services/telemetry_advisor";
 import { advisorRulesQuery, stopTrackingMutation } from "@/services/telemetry_advisor.queries";
 import analytics from "@/services/product_analytics";
 import AdvisorRuleEffect from "./AdvisorRuleEffect.vue";
-import { advisorLocation, pipelineEditorLocation } from "./advisorRoute";
+import { advisorLocation, fleetConfigLocation, pipelineEditorLocation } from "./advisorRoute";
+import { writtenByAdvisor } from "./advisorRule";
 import { useUpdatedAt } from "./useUpdatedAt";
 
 const { t } = useI18nTyped();
@@ -213,8 +214,12 @@ const rowActions = computed(() => [
   },
   {
     id: "stop",
-    label: t("telemetryAdvisor.applied.stop"),
-    icon: "remove-circle-outline" as const,
+    label: (row: RuleView) =>
+      writtenByAdvisor(row.path)
+        ? t("telemetryAdvisor.applied.turnOff")
+        : t("telemetryAdvisor.applied.stop"),
+    icon: (row: RuleView) =>
+      writtenByAdvisor(row.path) ? ("toggle-off" as const) : ("remove-circle-outline" as const),
     loading: (row: RuleView) => stop.isPending.value && stop.variables.value === row.id,
     onSelect: (row: RuleView): void => void stopTracking(row),
   },
@@ -230,27 +235,65 @@ const onEmptyAction = () => {
 };
 const refresh = () => void rulesQuery.refetch();
 
-/** Whether the rule is no longer tracked. */
-async function stopTracking(row: RuleView): Promise<boolean> {
-  const ok = await confirm({
+function confirmOptions(row: RuleView) {
+  if (writtenByAdvisor(row.path)) {
+    return {
+      title: t("telemetryAdvisor.applied.turnOffTitle"),
+      message: t(`telemetryAdvisor.applied.turnOffMessage.${row.path}`),
+      confirmLabel: t("telemetryAdvisor.applied.turnOff"),
+    };
+  }
+  return {
     title: t("telemetryAdvisor.applied.stopTitle"),
     message: row.stream_deleted
       ? t(`telemetryAdvisor.effect.leftBehind.${row.path}`)
       : t(`telemetryAdvisor.applied.stopMessage.${row.path}`),
     confirmLabel: t("telemetryAdvisor.applied.stop"),
-    focusCancel: true,
-  });
-  if (!ok) return false;
-  try {
-    await stop.mutateAsync(row.id);
-    analytics.track("telemetry_advisor_rule_untracked", { kind: row.kind });
+  };
+}
+
+function toastStopped(row: RuleView, result: StopResult) {
+  if (!writtenByAdvisor(row.path)) {
     toast({ message: t("telemetryAdvisor.applied.stopped"), variant: "success" });
+    return;
+  }
+  if (row.path === "fleet" && result.outcome === "record_only") {
+    toast({ message: t("telemetryAdvisor.applied.turnedOff.fleet_record_only"), variant: "info" });
+    return;
+  }
+  if (result.outcome !== "version_published") {
+    toast({
+      message: t(`telemetryAdvisor.applied.turnedOff.${result.outcome}`),
+      variant: "success",
+    });
+    return;
+  }
+  toast({
+    message: t("telemetryAdvisor.applied.turnedOff.version_published", {
+      version: result.version,
+    }),
+    variant: "success",
+    action: {
+      label: t("telemetryAdvisor.effect.openFleet"),
+      handler: () => void router.push(fleetConfigLocation(orgId.value, result.config_id)),
+    },
+  });
+}
+
+/** Whether the rule is no longer tracked. */
+async function stopTracking(row: RuleView): Promise<boolean> {
+  if (!(await confirm({ ...confirmOptions(row), focusCancel: true }))) return false;
+  try {
+    const result = await stop.mutateAsync(row.id);
+    analytics.track("telemetry_advisor_rule_untracked", { kind: row.kind });
+    toastStopped(row, result);
     return true;
   } catch (error) {
+    const message = raw(serverMessage(error) ?? "");
     toast({
-      message: t("telemetryAdvisor.applied.stopFailed", {
-        message: raw(serverMessage(error) ?? ""),
-      }),
+      message: writtenByAdvisor(row.path)
+        ? t("telemetryAdvisor.applied.turnOffFailed", { message })
+        : t("telemetryAdvisor.applied.stopFailed", { message }),
       variant: "error",
     });
     return false;

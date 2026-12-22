@@ -42062,12 +42062,24 @@
       "stopTitle": "Remover esta regra da lista?",
       "stopMessage": {
         "collector_manual": "Isto não desativa o descarte. Os dados continuarão a ser descartados. Para o desativar, remova o bloco da configuração do emissor.",
-        "pipeline": "Isto não desativa o descarte. Os dados continuarão a ser descartados. Para o desativar, abra a pipeline do Advisor e remova aí a regra.",
-        "pipeline_manual": "Isto não desativa o descarte. Os dados continuarão a ser descartados. Para o desativar, remova a condição ou a função da pipeline do stream.",
-        "fleet": "Isto não desativa o descarte. Os dados continuarão a ser descartados. Para o desativar, publique no Fleet a versão anterior da configuração."
+        "pipeline_manual": "Isto não desativa o descarte. Os dados continuarão a ser descartados. Para o desativar, remova a condição ou a função da pipeline do stream."
       },
       "stopped": "Regra removida da lista",
       "stopFailed": "Não foi possível remover a regra da lista: {message}",
+      "turnOff": "Desativar",
+      "turnOffTitle": "Desativar esta regra?",
+      "turnOffMessage": {
+        "pipeline": "O Advisor remove esta regra da sua pipeline, pelo que os novos dados deixam de ser descartados. Os dados já descartados não podem ser recuperados.",
+        "fleet": "O Advisor remove esta regra da configuração do Fleet e publica uma nova versão. O descarte para quando implementar essa versão no Fleet. Se a regra estiver apenas no seu rascunho, só o rascunho é alterado. Os dados já descartados não podem ser recuperados."
+      },
+      "turnedOff": {
+        "pipeline_changed": "Regra desativada; os novos dados deixam de ser descartados",
+        "draft_changed": "Regra removida do seu rascunho do Fleet",
+        "version_published": "Versão {version} publicada sem a regra. Implemente-a no Fleet para parar o descarte.",
+        "record_only": "A regra já não existia, pelo que foi apenas removida da lista",
+        "fleet_record_only": "A configuração do Fleet já não contém a regra, pelo que foi apenas removida da lista. Se os coletores ainda executarem uma versão anterior, implemente a mais recente."
+      },
+      "turnOffFailed": "Não foi possível desativar a regra: {message}",
       "pending": "Pendente",
       "streamDeleted": "Stream eliminada",
       "emptyStart": "Comece com Descartar numa recomendação da Visão geral. Cada regra que aplicar aparece depois aqui.",
@@ -42113,12 +42125,12 @@
       },
       "openFleet": "Abrir no Fleet",
       "openPipeline": "Abrir a pipeline",
-      "streamDeleted": "O stream {stream} foi eliminado, por isso não há nada para medir. Remova a regra da lista quando já não precisar dela.",
+      "streamDeleted": "O stream {stream} foi eliminado, por isso não há nada para medir.",
       "leftBehind": {
         "collector_manual": "O bloco permanece na configuração do emissor; remova-o aí se nenhum emissor escrever mais nesta stream.",
         "pipeline_manual": "A condição ou a função permanece na pipeline, que volta a atuar se for criada uma stream com este nome; remova-a aí se já não precisar dela.",
-        "fleet": "A alteração permanece na configuração do Fleet; publique uma versão sem ela se já não precisar dela.",
-        "pipeline": "A pipeline do Advisor não foi eliminada com a stream e volta a atuar se for criada uma stream com este nome; elimine-a em Pipelines se já não precisar dela."
+        "fleet": "A alteração permanece na configuração do Fleet. Desative a regra para publicar uma versão sem ela.",
+        "pipeline": "A pipeline do Advisor não foi eliminada com a stream e volta a atuar se for criada uma stream com este nome. Desative a regra para a remover da pipeline."
       },
       "state": {
         "in_effect": "Em vigor",
@@ -42148,8 +42160,8 @@
       "undo": {
         "collector_manual": "Para anular, remova o bloco da configuração do emissor.",
         "pipeline_manual": "Para anular, remova a condição ou a função da pipeline da stream.",
-        "fleet": "Para anular, publique a versão anterior da configuração no Fleet.",
-        "pipeline": "Para anular, remova a condição da pipeline do Advisor ou desative a pipeline."
+        "fleet": "Para anular, desative a regra: o Advisor publica uma versão sem ela, que depois implementa no Fleet.",
+        "pipeline": "Para anular, desative a regra: o Advisor remove-a da sua pipeline."
       },
       "fleet": {
         "draft_in_fleet": "Rascunho no Fleet",
