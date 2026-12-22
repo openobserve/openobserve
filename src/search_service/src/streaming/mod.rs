@@ -73,6 +73,9 @@ struct PartitionedSearch<'a> {
     progress: TimeProgress,
     row_cap: Option<usize>,
     plan: PartitionPlan,
+    /// What waits for the next chunk: the cost of a streaming aggs slice that sends nothing, or
+    /// the page so far of an array VRL.
+    pending: Option<Response>,
     scan_size: usize,
     scan_records: usize,
     /// Rows sent, for the summary log.
@@ -91,6 +94,7 @@ impl<'a> PartitionedSearch<'a> {
             progress: TimeProgress::new((input.req.query.start_time, input.req.query.end_time)),
             row_cap: resolved.row_cap,
             plan: PartitionPlan::Whole([input.req.query.start_time, input.req.query.end_time]),
+            pending: None,
             scan_size: 0,
             scan_records: 0,
             records: 0,
@@ -121,7 +125,6 @@ impl<'a> PartitionedSearch<'a> {
 
         self.plan = partition::plan_partitions(input, self.sql.clone()).await?;
         let streaming_aggs = self.plan.streaming_aggs().is_some();
-        let array_vrl = self.vrl.as_ref().is_some_and(SearchVrl::is_result_array);
         let ranges = self.plan.ranges();
         log::info!(
             "[SEARCH_STREAM trace_id {trace_id}] Found {} partitions: {ranges:?}, streaming aggs: {streaming_aggs}",
@@ -129,9 +132,6 @@ impl<'a> PartitionedSearch<'a> {
         );
 
         let partition_num = ranges.len();
-        // What a partition does not send waits here for the next chunk: the cost of a streaming
-        // aggs slice, or the page so far of an array VRL.
-        let mut pending: Option<Response> = None;
         for (idx, [start_time, end_time]) in ranges.into_iter().enumerate() {
             let last = idx + 1 == partition_num;
             let mut part_req = req.clone();
@@ -146,30 +146,15 @@ impl<'a> PartitionedSearch<'a> {
             };
 
             let source = self.plan.source(idx);
-            let (mut res, fetched) = self
+            let (res, fetched) = self
                 .fetch_partition(source, &part_trace_id, &part_req)
                 .await?;
             self.report_usage(&part_trace_id, &part_req, &res, fetched)
                 .await;
 
-            let sends = self.plan.sends(idx);
-            if sends {
-                self.cut_to_page(&mut res, last);
-            }
-            merge_chunk(&mut pending, res, streaming_aggs);
-
-            // An array VRL runs once, on the whole page.
-            let (due, window) = if array_vrl {
-                let window = (req.query.start_time, req.query.end_time);
-                (last || self.pagination.is_full(), window)
-            } else {
-                (sends, (start_time, end_time))
-            };
-            if let Some(mut res) = pending.take_if(|_| due) {
-                self.run_vrl(&mut res)?;
-                if !self.send_chunk(res, window).await {
-                    break;
-                }
+            let window = (start_time, end_time);
+            if !self.send_partition(res, idx, window, last).await? {
+                break;
             }
 
             let percent = self.progress.advance(start_time, end_time);
@@ -279,6 +264,36 @@ impl<'a> PartitionedSearch<'a> {
             fetched.started_at(),
         )
         .await;
+    }
+
+    /// Sends partition `idx`'s share of the page, except that an array VRL runs once, on the whole
+    /// page. False once the client has left.
+    async fn send_partition(
+        &mut self,
+        mut res: Response,
+        idx: usize,
+        window: (i64, i64),
+        last: bool,
+    ) -> Result<bool, infra::errors::Error> {
+        let sends = self.plan.sends(idx);
+        if sends {
+            self.cut_to_page(&mut res, last);
+        }
+        merge_chunk(&mut self.pending, res, self.plan.streaming_aggs().is_some());
+
+        let (due, window) = if self.vrl.as_ref().is_some_and(SearchVrl::is_result_array) {
+            let query = &self.input.req.query;
+            let whole = (query.start_time, query.end_time);
+            (last || self.pagination.is_full(), whole)
+        } else {
+            (sends, window)
+        };
+        let Some(mut res) = self.pending.take_if(|_| due) else {
+            return Ok(true);
+        };
+
+        self.run_vrl(&mut res)?;
+        Ok(self.send_chunk(res, window).await)
     }
 
     /// Cuts a partition result down to its share of the requested page, which counts rows before
