@@ -33,7 +33,6 @@ pub struct ColumnVisitor<'a> {
     pub schemas: &'a HashMap<TableReference, Arc<SchemaCache>>,
     pub group_by: Vec<String>,
     pub order_by: Vec<(String, OrderBy)>, // field_name, order_by
-    pub offset: Option<i64>,
     pub limit: Option<i64>,
     pub is_wildcard: bool,
     pub is_distinct: bool,
@@ -50,7 +49,6 @@ impl<'a> ColumnVisitor<'a> {
             schemas,
             group_by: Vec::new(),
             order_by: Vec::new(),
-            offset: None,
             limit: None,
             is_wildcard: false,
             is_distinct: false,
@@ -149,29 +147,17 @@ impl VisitorMut for ColumnVisitor<'_> {
         // Only the outermost LIMIT bounds the result, not a CTE, subquery or set-op branch's.
         let is_outermost = !self.outer_query_visited;
         self.outer_query_visited = true;
-        let mut has_limit = false;
         if is_outermost
-            && let Some(limit_clause) = query.limit_clause.as_ref()
-            && let LimitClause::LimitOffset { limit, offset, .. } = limit_clause
+            && let Some(LimitClause::LimitOffset {
+                limit: Some(limit), ..
+            }) = query.limit_clause.as_ref()
+            && let Expr::Value(ValueWithSpan {
+                value: Value::Number(n, _),
+                ..
+            }) = limit
+            && let Ok(num) = n.to_string().parse::<i64>()
         {
-            if let Some(limit) = limit.as_ref()
-                && let Expr::Value(ValueWithSpan { value, span: _ }) = limit
-                && let Value::Number(n, _) = value
-                && let Ok(num) = n.to_string().parse::<i64>()
-            {
-                has_limit = true;
-                self.limit = Some(num);
-            }
-            if let Some(offset) = offset.as_ref()
-                && let Expr::Value(ValueWithSpan { value, span: _ }) = &offset.value
-                && let Value::Number(n, _) = value
-                && let Ok(num) = n.to_string().parse::<i64>()
-            {
-                self.offset = Some(num);
-            }
-        }
-        if has_limit && self.offset.is_none() {
-            self.offset = Some(0);
+            self.limit = Some(num);
         }
         ControlFlow::Continue(())
     }
@@ -375,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn test_column_visitor_limit_and_offset() {
+    fn test_column_visitor_limit_ignores_offset() {
         let sql = "SELECT * FROM users LIMIT 100 OFFSET 50";
         let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
@@ -387,7 +373,6 @@ mod tests {
         let _ = statement.visit(&mut visitor);
 
         assert_eq!(visitor.limit, Some(100));
-        assert_eq!(visitor.offset, Some(50));
     }
 
     #[test]
@@ -519,24 +504,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_column_visitor_limit_no_explicit_offset_defaults_to_zero() {
-        // LIMIT with no OFFSET → offset defaults to 0
-        let sql = "SELECT * FROM users LIMIT 5";
-        let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
-            .unwrap()
-            .pop()
-            .unwrap();
-
-        let schemas = make_schemas();
-        let mut visitor = ColumnVisitor::new(&schemas);
-        let _ = statement.visit(&mut visitor);
-
-        assert_eq!(visitor.limit, Some(5));
-        assert_eq!(visitor.offset, Some(0));
-    }
-
-    fn visit_limit(sql: &str) -> (Option<i64>, Option<i64>) {
+    fn visit_limit(sql: &str) -> Option<i64> {
         let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()
@@ -544,7 +512,7 @@ mod tests {
         let schemas = make_schemas();
         let mut visitor = ColumnVisitor::new(&schemas);
         let _ = statement.visit(&mut visitor);
-        (visitor.limit, visitor.offset)
+        visitor.limit
     }
 
     #[test]
@@ -552,19 +520,19 @@ mod tests {
         let cases = [
             (
                 "WITH a AS (SELECT name FROM users LIMIT 10) SELECT * FROM a",
-                (None, None),
+                None,
             ),
             (
                 "SELECT name FROM users WHERE age IN (SELECT age FROM users LIMIT 3 OFFSET 1)",
-                (None, None),
+                None,
             ),
             (
                 "(SELECT name FROM users LIMIT 5) UNION ALL (SELECT name FROM users LIMIT 7)",
-                (None, None),
+                None,
             ),
             (
                 "SELECT name FROM users UNION ALL SELECT name FROM users LIMIT 20",
-                (Some(20), Some(0)),
+                Some(20),
             ),
         ];
         for (sql, expected) in cases {
