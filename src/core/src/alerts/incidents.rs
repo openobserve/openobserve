@@ -2697,33 +2697,6 @@ pub async fn open_manual_incident(
     Ok((id, created))
 }
 
-#[cfg(feature = "enterprise")]
-fn manual_incident_comment(
-    service: &str,
-    request: &config::meta::alerts::incidents::ManualIncidentRequest,
-) -> String {
-    let set = |value: &str| !value.trim().is_empty();
-    let mut body = String::new();
-    if set(&request.summary) {
-        body.push_str(&format!("{}\n\n", request.summary));
-    }
-    body.push_str(service);
-    if set(&request.version) {
-        body.push_str(&format!(" {}", request.version));
-    }
-    body.push_str(&format!(" in {}", request.where_key));
-    if set(&request.env) {
-        body.push_str(&format!(" ({})", request.env));
-    }
-    if set(&request.baseline_version) {
-        body.push_str(&format!(" vs {}", request.baseline_version));
-    }
-    if set(&request.link) {
-        body.push_str(&format!("\n{}", request.link));
-    }
-    body
-}
-
 /// External-event twin of [`correlate_alert_to_incident`].
 ///
 /// Feeds an externally-ingested alert (from the External Alert Sources feature)
@@ -3108,6 +3081,33 @@ pub async fn try_auto_resolve_incident_for_external_alert(
         external_alert_ids.len()
     );
     Ok(Some(incident.id))
+}
+
+#[cfg(feature = "enterprise")]
+fn manual_incident_comment(
+    service: &str,
+    request: &config::meta::alerts::incidents::ManualIncidentRequest,
+) -> String {
+    let set = |value: &str| !value.trim().is_empty();
+    let mut body = String::new();
+    if set(&request.summary) {
+        body.push_str(&format!("{}\n\n", request.summary));
+    }
+    body.push_str(service);
+    if set(&request.version) {
+        body.push_str(&format!(" {}", request.version));
+    }
+    body.push_str(&format!(" in {}", request.where_key));
+    if set(&request.env) {
+        body.push_str(&format!(" ({})", request.env));
+    }
+    if set(&request.baseline_version) {
+        body.push_str(&format!(" vs {}", request.baseline_version));
+    }
+    if set(&request.link) {
+        body.push_str(&format!("\n{}", request.link));
+    }
+    body
 }
 
 /// The lock stripe for one org's security case on `group_values`.

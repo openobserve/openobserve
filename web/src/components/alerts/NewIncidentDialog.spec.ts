@@ -51,7 +51,15 @@ import store from "@/test/unit/helpers/store";
 
 const ODialogStub = {
   name: "ODialog",
-  props: ["open", "title", "formId", "primaryButtonLabel", "secondaryButtonLabel"],
+  props: {
+    open: Boolean,
+    title: String,
+    formId: String,
+    primaryButtonLabel: String,
+    secondaryButtonLabel: String,
+    persistent: { type: Boolean, default: false },
+    showClose: { type: Boolean, default: true },
+  },
   emits: ["update:open", "click:secondary"],
   template: '<div v-if="open" data-test="dialog-stub"><slot /></div>',
 };
@@ -332,6 +340,44 @@ describe("NewIncidentDialog", () => {
     resolve({ data: { services: [row("web", "k8s:c1/shop")], verdict_counts: {} } });
     await flushPromises();
     expect(wrapper.vm.form.state.values.where_key).toBe("env:prod");
+  });
+
+  it("keeps a place explicitly set to default when the catalog is refetched", async () => {
+    wrapper = mountDialog();
+    await flushPromises();
+    await fill({ service: "web" });
+    expect(wrapper.vm.form.state.values.where_key).toBe("k8s:c1/shop");
+    await fill({ where_key: "default" });
+
+    (serviceVersions.services as any).mockResolvedValue({
+      data: {
+        services: [row("web", "k8s:c1/shop"), row("cart", "k8s:c1/cart")],
+        verdict_counts: {},
+      },
+    });
+    await queryClient.invalidateQueries();
+    await flushPromises();
+    expect(serviceVersions.services).toHaveBeenCalledTimes(2);
+    expect(wrapper.vm.form.state.values.where_key).toBe("default");
+  });
+
+  it("cannot be dismissed while the incident is being created", async () => {
+    let resolve: (value: unknown) => void = () => {};
+    (serviceVersions.openIncident as any).mockReturnValue(new Promise((r) => (resolve = r)));
+    wrapper = mountDialog();
+    await flushPromises();
+    const dialog = () => wrapper.findComponent({ name: "ODialog" });
+    expect(dialog().props("persistent")).toBe(false);
+    expect(dialog().props("showClose")).toBe(true);
+
+    await fill({ title: "T", service: "web" });
+    await wrapper.find("form").trigger("submit");
+    await vi.waitFor(() => expect(dialog().props("persistent")).toBe(true));
+    expect(dialog().props("showClose")).toBe(false);
+
+    resolve({ data: { incident_id: "i-1", created: true } });
+    await vi.waitFor(() => expect(dialog().props("persistent")).toBe(false));
+    expect(dialog().props("showClose")).toBe(true);
   });
 
   it("resets the form to its defaults when reopened", async () => {

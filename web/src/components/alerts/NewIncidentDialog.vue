@@ -22,6 +22,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :form-id="FORM_ID"
     :primary-button-label="t('common.create')"
     :secondary-button-label="t('common.cancel')"
+    :persistent="saving"
+    :show-close="!saving"
     data-test="incident-new-incident-dialog"
     @update:open="emit('update:open', $event)"
     @click:secondary="emit('update:open', false)"
@@ -128,6 +130,7 @@ const catalog = useQuery(
   })),
 );
 const write = useMutation(() => createIncidentMutation(org.value));
+const saving = computed(() => write.isPending.value);
 
 const form = useOForm<NewIncidentForm>({
   defaultValues: newIncidentDefaults(),
@@ -168,17 +171,21 @@ const placeOptions = computed(() => {
 });
 
 // Picking a service resets the place: its only known place, else the default.
-// A catalog refresh must not overwrite a place the user chose.
+// A catalog refresh refills only a place this watcher set, never one the user chose.
+let autoPlace = "default";
 watch([service, rows], ([name], [previousName]) => {
-  if (name === previousName && place.value !== "default") return;
+  if (name === previousName && place.value !== autoPlace) return;
   const places = knownPlaces.value;
-  form.setFieldValue("where_key", name && places.length === 1 ? places[0].key : "default");
+  autoPlace = name && places.length === 1 ? places[0].key : "default";
+  form.setFieldValue("where_key", autoPlace);
 });
 
 watch(
   () => props.open,
   (isOpen) => {
-    if (isOpen) form.reset();
+    if (!isOpen) return;
+    form.reset();
+    autoPlace = newIncidentDefaults().where_key;
   },
 );
 
