@@ -100,7 +100,7 @@ export interface InfraNode {
   address?: string;
   /** Network devices: whether a server hangs off it, which sets its column. */
   edge?: boolean;
-  /** Workloads: unhealthy or anchored pods the cap left out; devices: neighbors or hosts. */
+  /** Left out by the cap: a workload's pods, a device's neighbors or hosts, a host's unhealthy devices. */
   more?: number;
 }
 
@@ -413,12 +413,10 @@ export function overlayView(
     if (hasCableHop(link)) {
       const hops = cableEnds(link);
       // Each cable hop runs from the end the link's cause sits on to the end its effect sits on.
-      const [cause, effect] = [link.from, link.to].map(
-        (id) =>
-          new Set(
-            incidentById.has(id) ? incidentNodeIds(incidentById.get(id)!, nodeForService) : [],
-          ),
-      );
+      const [cause, effect] = [link.from, link.to].map((id) => {
+        const inc = incidentById.get(id);
+        return new Set(inc ? incidentNodeIds(inc, nodeForService) : []);
+      });
       for (const [client, server] of hops) {
         const [source, target] =
           cause.has(client) || effect.has(server) ? [client, server] : [server, client];

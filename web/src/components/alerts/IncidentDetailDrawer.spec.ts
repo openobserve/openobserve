@@ -2912,6 +2912,19 @@ describe("IncidentDetailDrawer.vue", () => {
       });
     });
 
+    it("opens the map from the Service graph button without the Traces licence", async () => {
+      store.state.zoConfig.features = { traces: "locked" };
+      await mountIncident();
+      const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+      const button = wrapper.get('[data-test="incident-overview-service-graph"]');
+
+      expect(button.attributes("aria-disabled")).toBeUndefined();
+      expect(button.find('[data-test="o-icon"]').exists()).toBe(false);
+      await button.trigger("click");
+
+      expect(push).toHaveBeenLastCalledWith(expect.objectContaining({ name: "incidentMap" }));
+    });
+
     it("puts the Service map tab after Activity and opens the map on it", async () => {
       await mountIncident();
 
