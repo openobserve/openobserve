@@ -2906,7 +2906,6 @@ mod tests {
             };
             let create = super::CreateAgentTokenRequest {
                 name: "eu".to_string(),
-                location_id: None,
             };
             let named = Path((org.to_string(), "eu".to_string()));
             let disable = super::SetAgentTokenEnabledRequest { enabled: false };
@@ -2950,7 +2949,6 @@ mod tests {
             };
             let create = super::CreateAgentTokenRequest {
                 name: "eu".to_string(),
-                location_id: None,
             };
             let named = Path((org.clone(), "eu".to_string()));
             let disable = super::SetAgentTokenEnabledRequest { enabled: false };
