@@ -1345,7 +1345,7 @@ describe("LLMInsightsDashboard — scope resolution", () => {
     expect(card.attributes("data-versions")).toBe("2@200,1@100");
   });
 
-  it("does not mount panels or query KPIs when the selected agent stream is excluded or absent", async () => {
+  it("does not mount panels or query KPIs when the selected agent stream is excluded", async () => {
     mockRouteQuery.type = "agent";
     mockGetStreams.mockResolvedValue({
       list: [
@@ -1360,6 +1360,101 @@ describe("LLMInsightsDashboard — scope resolution", () => {
     expect(mockFetchAll).not.toHaveBeenCalled();
     expect(panelMounts).toEqual([]);
     expect(wrapper.find("[data-test='llm-insights-empty']").exists()).toBe(true);
+  });
+});
+
+describe("LLMInsightsDashboard — forced refresh", () => {
+  const agent = (name: string, stream = "default") =>
+    ({ name, env: "prod", version: "1", source_stream: stream }) as unknown as GenAiAgentListItem;
+  const edition = config.isEnterprise;
+
+  beforeEach(() => {
+    config.isEnterprise = "true";
+  });
+  afterEach(() => {
+    config.isEnterprise = edition;
+    mockFetchAll.mockImplementation(async () => ({ kpi: {}, sparklines: {} }));
+  });
+
+  it("keeps the picked agent when a second refresh supersedes one still loading the agents", async () => {
+    delete mockRouteQuery.type;
+    mockListAgents.mockResolvedValue({ agents: [agent("first"), agent("picked")] });
+    const wrapper = mountDashboard();
+    await flushPromises();
+    await (wrapper.vm as any).refresh(undefined, undefined, false);
+    await flushPromises();
+    (wrapper.vm as any).selectedAgentName = "picked";
+    await flushPromises();
+
+    const slow = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+    mockListAgents.mockReturnValueOnce(slow.promise);
+    const older = (wrapper.vm as any).refresh(1_700_002_000_000_000, 1_700_003_000_000_000);
+    await flushPromises();
+    const newer = (wrapper.vm as any).refresh(1_700_004_000_000_000, 1_700_005_000_000_000);
+    await flushPromises();
+    slow.resolve({ agents: [agent("first")] });
+    await Promise.all([older, newer]);
+    await flushPromises();
+
+    expect((wrapper.vm as any).selectedAgentName).toBe("picked");
+    expect((mockFetchAll.mock.calls.at(-1) as unknown[])[1]).toBe(1_700_004_000_000_000);
+    expect((mockFetchAll.mock.calls.at(-1) as any[])[3]).toMatchObject({ name: "picked" });
+  });
+
+  it("loads an agent whose stream appeared after the page opened", async () => {
+    delete mockRouteQuery.type;
+    mockListAgents.mockResolvedValue({ agents: [agent("a", "default")] });
+    const wrapper = mountDashboard();
+    await flushPromises();
+    await (wrapper.vm as any).refresh(undefined, undefined, false);
+    await flushPromises();
+
+    mockListAgents.mockResolvedValue({ agents: [agent("b", "late")] });
+    mockFetchAll.mockClear();
+    await (wrapper.vm as any).refresh();
+    await flushPromises();
+
+    expect((mockFetchAll.mock.calls.at(-1) as unknown[])?.[0]).toBe("late");
+    expect(wrapper.find('[data-test="llm-insights-empty"]').exists()).toBe(false);
+  });
+
+  it("loads only the newest window when the stream, window and org change mid-load", async () => {
+    mockGetStreams.mockResolvedValue({
+      list: ["default", "other"].map((name) => ({ name, settings: { is_llm_stream: true } })),
+    });
+    const wrapper = mountDashboard();
+    await flushPromises();
+    const landings: Array<() => void> = [];
+    mockFetchAll.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          const n = landings.length;
+          landings.push(() => resolve({ kpi: { n }, sparklines: {} } as any));
+        }),
+    );
+    void (wrapper.vm as any).refresh(1_700_002_000_000_000, 1_700_003_000_000_000, false);
+    await flushPromises();
+    (wrapper.vm as any).activeStream = "other";
+    await flushPromises();
+    void (wrapper.vm as any).refresh(1_700_004_000_000_000, 1_700_005_000_000_000, false);
+    await flushPromises();
+    mockStoreState.selectedOrganization = { identifier: "org-b" };
+    void (wrapper.vm as any).refresh(1_700_004_000_000_000, 1_700_005_000_000_000, false);
+    await flushPromises();
+    // The oldest lands last.
+    for (const land of [...landings].reverse()) land();
+    await flushPromises();
+    mockFetchAll.mockClear();
+
+    await (wrapper.vm as any).refresh(1_700_004_000_000_000, 1_700_005_000_000_000, false);
+    expect(mockFetchAll).not.toHaveBeenCalled();
+    expect(mockRestore).toHaveBeenLastCalledWith(expect.objectContaining({ kpi: { n: 2 } }));
+
+    // Neither superseded load left an entry behind.
+    mockStoreState.selectedOrganization = { identifier: "test-org" };
+    void (wrapper.vm as any).refresh(1_700_004_000_000_000, 1_700_005_000_000_000, false);
+    await flushPromises();
+    expect(mockFetchAll).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -30,7 +30,7 @@ vi.mock("vuex", () => ({ useStore: () => ({ state: { timezone: "UTC" } }) }));
 vi.mock("vue-i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 
 vi.mock("./LLMPanelCard.vue", () => ({
-  default: { name: "LLMPanelCard", template: "<div><slot /></div>" },
+  default: { name: "LLMPanelCard", props: ["partialReasons"], template: "<div><slot /></div>" },
 }));
 
 vi.mock("@/lib/core/Table/OTable.vue", () => ({
@@ -177,5 +177,64 @@ describe("LLMTopErrorsTable", () => {
     await flushPromises();
     expect(executeQuery).toHaveBeenCalledTimes(2);
     expect(wrapper.find('[data-test="message"]').text()).toBe("fresh");
+  });
+
+  const partialAnswer =
+    (rows: unknown[], reason: string) =>
+    async (...args: unknown[]) => {
+      const opts = args[4] as { rejectIncomplete?: boolean; onIncomplete?: (r: string[]) => void };
+      if (opts?.rejectIncomplete) throw new Error("incomplete");
+      opts?.onIncomplete?.([reason]);
+      return rows;
+    };
+  const warning = (w: Awaited<ReturnType<typeof mountTable>>) =>
+    w.findComponent({ name: "LLMPanelCard" }).props("partialReasons");
+
+  it("shows a partial answer with its reason, asks again on return, then caches the complete one", async () => {
+    executeQuery.mockImplementationOnce(
+      partialAnswer([{ message: "a", traces: 1, last_seen: 1 }], "clamped to 24h"),
+    );
+    const first = await mountTable();
+    expect(first.findAll('[data-test^="row-"]')).toHaveLength(1);
+    expect(warning(first)).toEqual(["clamped to 24h"]);
+    first.unmount();
+
+    executeQuery.mockResolvedValueOnce([
+      { message: "a", traces: 1, last_seen: 1 },
+      { message: "b", traces: 1, last_seen: 1 },
+    ]);
+    const second = await mountTable();
+    expect(executeQuery).toHaveBeenCalledTimes(2);
+    expect(second.findAll('[data-test^="row-"]')).toHaveLength(2);
+    expect(warning(second)).toBeNull();
+    second.unmount();
+
+    const third = await mountTable();
+    expect(executeQuery).toHaveBeenCalledTimes(2);
+    expect(third.findAll('[data-test^="row-"]')).toHaveLength(2);
+  });
+
+  it("ignores a partial answer that lands after a newer window's", async () => {
+    let landOld: () => void = () => {};
+    executeQuery.mockImplementationOnce(
+      (...args: any[]) =>
+        new Promise((resolve) => {
+          landOld = () => {
+            args[4]?.onIncomplete?.(["old window"]);
+            resolve([
+              { message: "a", traces: 1, last_seen: 1 },
+              { message: "b", traces: 1, last_seen: 1 },
+            ]);
+          };
+        }),
+    );
+    const wrapper = await mountTable();
+    executeQuery.mockResolvedValueOnce([{ message: "b", traces: 1, last_seen: 1 }]);
+    await wrapper.setProps({ endTime: 120_000 });
+    await flushPromises();
+    landOld();
+    await flushPromises();
+    expect(wrapper.findAll('[data-test^="row-"]')).toHaveLength(1);
+    expect(warning(wrapper)).toBeNull();
   });
 });

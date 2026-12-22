@@ -16,7 +16,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <!-- Spans with no value land in an Unattributed row so the shares add up. -->
 <template>
-  <LLMPanelCard :title="t('llmAttribution.title')" data-test="llm-cost-attribution">
+  <LLMPanelCard
+    :title="t('llmAttribution.title')"
+    :partial-reasons="partialReasons"
+    data-test="llm-cost-attribution"
+  >
     <template #actions>
       <OToggleGroup :model-value="dim" @update:model-value="(v) => (dim = v as FilterDim)">
         <OToggleGroupItem
@@ -178,6 +182,7 @@ const schemaColumns = ref<Set<string>>(new Set());
 const hits = ref<AttributionHit[]>([]);
 const loading = ref(false);
 const failed = ref(false);
+const partialReasons = ref<string[] | null>(null);
 let seq = 0;
 let lastRefreshKey = props.refreshKey;
 
@@ -335,6 +340,7 @@ async function load() {
   failed.value = false;
   if (!stream) {
     hits.value = [];
+    partialReasons.value = null;
     return;
   }
   if (schema?.stream !== stream) schema = { stream, columns: streamColumns(stream) };
@@ -343,6 +349,7 @@ async function load() {
   schemaColumns.value = known;
   if (!known.has(column)) {
     hits.value = [];
+    partialReasons.value = null;
     loading.value = false;
     return;
   }
@@ -351,6 +358,7 @@ async function load() {
   const cached = !forced ? costAttributionCache.get(ck) : undefined;
   if (cached !== undefined) {
     hits.value = cached;
+    partialReasons.value = null;
     loading.value = false;
     return;
   }
@@ -359,14 +367,19 @@ async function load() {
       by === "model"
         ? costByModelSql(stream, scope, cols)
         : costByDimensionSql(stream, column, scope, cols);
-    const rows = await executeQuery(sql, startTime, endTime, "traces", { rejectIncomplete: true });
+    let reasons: string[] | null = null;
+    const rows = await executeQuery(sql, startTime, endTime, "traces", {
+      onIncomplete: (why) => (reasons = why),
+    });
     if (mine === seq) {
-      costAttributionCache.set(ck, rows, cacheGen);
+      if (!reasons) costAttributionCache.set(ck, rows, cacheGen);
       hits.value = rows;
+      partialReasons.value = reasons;
     }
   } catch (e) {
     if (mine !== seq) return;
     hits.value = [];
+    partialReasons.value = null;
     failed.value = true;
     console.error("[LLM cost attribution] fetch error", e);
   } finally {

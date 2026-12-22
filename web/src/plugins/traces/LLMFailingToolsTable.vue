@@ -15,7 +15,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <LLMPanelCard :title="t(panel.titleKey)" data-test="llm-failing-tools">
+  <LLMPanelCard
+    :title="t(panel.titleKey)"
+    :partial-reasons="partialReasons"
+    data-test="llm-failing-tools"
+  >
     <!-- An empty panel draws as an empty dashboard panel does. -->
     <OEmptyState
       v-if="isEmpty"
@@ -100,6 +104,7 @@ const { executeQuery, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
 const rows = ref<any[]>([]);
 const loading = ref(false);
 const failed = ref(false);
+const partialReasons = ref<string[] | null>(null);
 // A Cancel before the first answer leaves nothing known, which is not "no failing tools".
 const cancelled = ref(false);
 let landed = false;
@@ -162,6 +167,7 @@ async function load() {
   const cached = !forced ? panelTableCache.get(ck) : undefined;
   if (cached !== undefined) {
     rows.value = cached;
+    partialReasons.value = null;
     landed = true;
     loading.value = false;
     failed.value = false;
@@ -180,16 +186,19 @@ async function load() {
       interval: "",
       agentFilter: props.agentFilter,
     });
+    let reasons: string[] | null = null;
     const hits = (await executeQuery(sql, props.startTime, props.endTime, "traces", {
-      rejectIncomplete: true,
+      onIncomplete: (why) => (reasons = why),
     })) as any[];
     if (mine !== seq) return;
-    panelTableCache.set(ck, hits, cacheGen);
+    if (!reasons) panelTableCache.set(ck, hits, cacheGen);
     rows.value = hits;
+    partialReasons.value = reasons;
     landed = true;
   } catch (e) {
     if (mine !== seq) return;
     rows.value = [];
+    partialReasons.value = null;
     failed.value = true;
     console.error(`[LLM panel ${props.panel.id}] fetch error`, e);
   } finally {

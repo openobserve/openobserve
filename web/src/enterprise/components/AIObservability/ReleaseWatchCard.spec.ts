@@ -134,4 +134,42 @@ describe("ReleaseWatchCard", () => {
     await flushPromises();
     expect(mockExecuteQuery).not.toHaveBeenCalled();
   });
+
+  const windowRow = { traces: 50, failed: 1, sessions: 40, cost: 4, p95_us: 1000 };
+  const pairProps = () => ({
+    variants: [variant("1", 1_700_000_000_000_000), variant("2", 1_700_100_000_000_000)],
+    stream: "s1",
+  });
+
+  it("shows partial numbers with a warning, and asks again instead of caching them", async () => {
+    mockExecuteQuery.mockImplementation((async (...args: any[]) => {
+      if (args[4]?.rejectIncomplete) throw new Error("incomplete");
+      args[4]?.onIncomplete?.(["clamped to 24h"]);
+      return [windowRow];
+    }) as any);
+    const first = mount(ReleaseWatchCard, { props: pairProps() });
+    await flushPromises();
+    expect(first.find('[data-test="release-watch-card"]').exists()).toBe(true);
+    expect(first.find('[data-test="llm-partial-chip"]').exists()).toBe(true);
+    const calls = mockExecuteQuery.mock.calls.length;
+    first.unmount();
+
+    mockExecuteQuery.mockImplementation((async () => [windowRow]) as any);
+    const second = mount(ReleaseWatchCard, { props: pairProps() });
+    await flushPromises();
+    expect(mockExecuteQuery.mock.calls.length).toBe(calls * 2);
+    expect(second.find('[data-test="llm-partial-chip"]').exists()).toBe(false);
+  });
+
+  it("keeps the card, marked partial, when only the failure-message query fails", async () => {
+    mockGetStream.mockResolvedValue({ schema: [{ name: "status_message" }] });
+    mockExecuteQuery.mockImplementation((async (sql: string) => {
+      if (sql.includes("status_message")) throw new Error("boom");
+      return [windowRow];
+    }) as any);
+    const wrapper = mount(ReleaseWatchCard, { props: pairProps() });
+    await flushPromises();
+    expect(wrapper.find('[data-test="release-watch-card"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="llm-partial-chip"]').exists()).toBe(true);
+  });
 });

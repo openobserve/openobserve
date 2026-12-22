@@ -42,7 +42,7 @@ vi.mock("vue-i18n", () => ({
 vi.mock("./LLMPanelCard.vue", () => ({
   default: {
     name: "LLMPanelCard",
-    props: ["subtitle"],
+    props: ["subtitle", "partialReasons"],
     template: `<div><span data-test="subtitle">{{ subtitle }}</span><slot name="actions" /><slot /></div>`,
   },
 }));
@@ -236,5 +236,27 @@ describe("LLMCostAttribution dimensions", () => {
     const wrapper = await mountPanel();
     expect(wrapper.find('[data-test="llm-cost-attribution-unset"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="row-v:u_1"]').exists()).toBe(true);
+  });
+});
+
+describe("LLMCostAttribution partial answers", () => {
+  it("shows partial rows with their reason and does not cache them", async () => {
+    executeQuery.mockImplementationOnce(async (...args: any[]) => {
+      if (args[4]?.rejectIncomplete) throw new Error("incomplete");
+      args[4]?.onIncomplete?.(["clamped to 24h"]);
+      return result([hit("acme", 6)]);
+    });
+    const first = await mountPanel();
+    expect(first.find('[data-test="row-v:acme"]').exists()).toBe(true);
+    expect(first.findComponent({ name: "LLMPanelCard" }).props("partialReasons")).toEqual([
+      "clamped to 24h",
+    ]);
+    first.unmount();
+
+    respond([hit("acme", 6), hit("globex", 3)]);
+    const second = await mountPanel();
+    expect(executeQuery).toHaveBeenCalledTimes(2);
+    expect(second.find('[data-test="row-v:globex"]').exists()).toBe(true);
+    expect(second.findComponent({ name: "LLMPanelCard" }).props("partialReasons")).toBeNull();
   });
 });

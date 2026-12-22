@@ -1019,7 +1019,6 @@ async function loadReleaseVersions() {
     compareSeq++;
     releaseVersionKey = "";
     inFlightReleaseVersions.clear();
-    await queryClient.cancelQueries({ queryKey: genAiAgentKeys.all(orgId) });
     await queryClient.invalidateQueries({
       queryKey: genAiAgentKeys.all(orgId),
       refetchType: "none",
@@ -1105,8 +1104,10 @@ const searchBarRef = ref<{ focus: () => void } | null>(null);
 const streamStats = ref<Record<string, StreamSizeStats>>({});
 // Streams flagged as LLM-only never need the notice: every span there is one the page reads.
 const llmOnlyStreams = ref<string[]>([]);
+// Streams the user marked as not LLM. An agent's stream missing from the list is newer than it, not excluded.
+const excludedStreams = ref<string[]>([]);
 const hasEligibleStream = computed(
-  () => !!effectiveStream.value && availableStreams.value.includes(effectiveStream.value),
+  () => !!effectiveStream.value && !excludedStreams.value.includes(effectiveStream.value),
 );
 // "Pick an agent" holds the page in Agent mode until the user chooses one in the picker.
 const awaitingAgentPick = ref(false);
@@ -1641,6 +1642,9 @@ async function loadTraceStreams() {
     if (disposed) return;
     const list = res?.list || [];
     const llmStreams = list.filter((stream: any) => stream?.settings?.is_llm_stream !== false);
+    excludedStreams.value = list
+      .filter((stream: any) => stream?.settings?.is_llm_stream === false)
+      .map((stream: any) => stream.name);
     streamStats.value = Object.fromEntries(
       llmStreams.map((stream: any) => [stream.name, stream.stats ?? {}]),
     );
@@ -1978,7 +1982,6 @@ async function loadInsights(
       inFlightReleaseVersions.clear();
       const orgId = store.state.selectedOrganization?.identifier;
       if (orgId) {
-        await queryClient.cancelQueries({ queryKey: genAiAgentKeys.all(orgId) });
         await queryClient.invalidateQueries({
           queryKey: genAiAgentKeys.all(orgId),
           refetchType: "none",
@@ -2047,7 +2050,7 @@ async function loadInsights(
 
     // Stream comes from the agent (Agent tab) or the picker (Stream tab).
     const stream = effectiveStream.value;
-    if (!stream || !availableStreams.value.includes(stream)) {
+    if (!hasEligibleStream.value) {
       clearDataHealth();
       return;
     }

@@ -37,6 +37,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             : t("releaseWatch.clean")
         }}
       </OBadge>
+      <LLMPartialChip v-if="partialReasons" :reasons="partialReasons" />
       <span class="text-2xs text-text-secondary">
         {{
           t("releaseWatch.firstSeen", {
@@ -130,6 +131,7 @@ import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import useStreams from "@/composables/useStreams";
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
+import LLMPartialChip from "@/plugins/traces/LLMPartialChip.vue";
 import { useLLMStreamQuery } from "@/plugins/traces/composables/useLLMStreamQuery";
 import { quantizeRange } from "@/composables/query/queryClient";
 import { formatTimeWithSuffix } from "@/utils/zincutils";
@@ -174,6 +176,7 @@ const pair = computed(() => watchPair(props.variants));
 const measures = ref<{ prev: WindowMeasures; next: WindowMeasures } | null>(null);
 const metrics = ref<WatchMetric[]>([]);
 const introduced = ref<Array<{ cls: string; traces: number }>>([]);
+const partialReasons = ref<string[] | null>(null);
 const muted = ref(false);
 let seq = 0;
 let lastRefreshKey = props.refreshKey;
@@ -277,6 +280,7 @@ async function load() {
     measures.value = cached.measures;
     metrics.value = cached.metrics;
     introduced.value = cached.introduced;
+    partialReasons.value = null;
     return;
   }
   const cacheGen = releaseWatchCache.getGeneration();
@@ -284,33 +288,39 @@ async function load() {
   if (mine !== seq) return;
   const fields: string[] = (schema?.schema ?? []).map((f: any) => f.name);
   const hasMsg = fields.includes("status_message");
-  const run = (sql: string, w: { start: number; end: number }) =>
+  let incomplete = false;
+  const reasons = new Set<string>();
+  const markIncomplete = (why: string[]) => {
+    incomplete = true;
+    why.forEach((reason) => reasons.add(reason));
+  };
+  // One failed query costs its own numbers, not the whole card.
+  const run = (sql: string, w: { start: number; end: number }): Promise<any[] | null> =>
     sql
-      ? (executeQuery(sql, w.start, w.end, "traces", { rejectIncomplete: true }) as Promise<any[]>)
+      ? executeQuery(sql, w.start, w.end, "traces", { onIncomplete: markIncomplete }).catch((e) => {
+          markIncomplete(e instanceof Error && e.message ? [e.message] : []);
+          return null;
+        })
       : Promise.resolve([]);
-  let prevRow: any[];
-  let nextRow: any[];
-  let prevMsgs: any[];
-  let nextMsgs: any[];
-  try {
-    [prevRow, nextRow, prevMsgs, nextMsgs] = await Promise.all([
-      run(versionWindowSql(props.stream, p.prev), wp),
-      run(versionWindowSql(props.stream, p.next), wn),
-      run(versionFailuresSql(props.stream, p.prev, hasMsg), wp),
-      run(versionFailuresSql(props.stream, p.next, hasMsg), wn),
-    ]);
-  } catch {
-    return;
-  }
+  const [prevRow, nextRow, prevMsgs, nextMsgs] = await Promise.all([
+    run(versionWindowSql(props.stream, p.prev), wp),
+    run(versionWindowSql(props.stream, p.next), wn),
+    run(versionFailuresSql(props.stream, p.prev, hasMsg), wp),
+    run(versionFailuresSql(props.stream, p.next, hasMsg), wn),
+  ]);
   if (mine !== seq) return;
-  const nextMeasures = { prev: toMeasures(prevRow[0]), next: toMeasures(nextRow[0]) };
+  const nextMeasures = { prev: toMeasures(prevRow?.[0]), next: toMeasures(nextRow?.[0]) };
   const nextMetrics = compareWindows(nextMeasures.prev, nextMeasures.next);
-  const nextIntroduced = introducedClasses(
-    prevMsgs.map((r) => String(r.msg ?? "")),
-    nextMsgs.map((r) => String(r.msg ?? "")),
-    errorClass,
-  );
-  if (schema !== null) {
+  // Without the previous version's messages every failure would read as new.
+  const nextIntroduced =
+    prevMsgs && nextMsgs
+      ? introducedClasses(
+          prevMsgs.map((r) => String(r.msg ?? "")),
+          nextMsgs.map((r) => String(r.msg ?? "")),
+          errorClass,
+        )
+      : [];
+  if (schema !== null && !incomplete) {
     releaseWatchCache.set(
       ck,
       { measures: nextMeasures, metrics: nextMetrics, introduced: nextIntroduced },
@@ -320,6 +330,7 @@ async function load() {
   measures.value = nextMeasures;
   metrics.value = nextMetrics;
   introduced.value = nextIntroduced;
+  partialReasons.value = incomplete ? [...reasons] : null;
 }
 
 // Keyed by both variants' identity and first_seen so a rollout update or env switch reloads cleanly.

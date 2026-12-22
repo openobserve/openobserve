@@ -28,6 +28,13 @@ export function searchFailed(body: Record<string, unknown> | undefined): boolean
   return body?.is_partial === true || hasMessage(body?.function_error) || hasMessage(body?.error);
 }
 
+/** The server's own words for why an answer is incomplete, such as a clamped time range. */
+export function failureReasons(body: Record<string, unknown> | undefined): string[] {
+  return [body?.function_error, body?.error]
+    .flat()
+    .filter((reason): reason is string => typeof reason === "string" && reason !== "");
+}
+
 function hasMessage(value: unknown): boolean {
   if (Array.isArray(value)) return value.some((item) => item !== "" && item != null);
   return value !== undefined && value !== null && value !== "" && value !== false;
