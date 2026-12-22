@@ -32,7 +32,7 @@ use o2_enterprise::enterprise::security::{
 };
 
 use crate::authz::{
-    Denial, StreamAccessChecker, StreamAccessDenied,
+    Denial, QuerySource, StreamAccessChecker, StreamAccessDenied,
     list::{
         AuthzUnavailable, OrgWideCheck, SITE_SECURITY_SOURCES, Scope, StreamSet, UnavailableReason,
         answer_in_mode, security_sources_query, stream_outcomes_for_query, unavailable,
@@ -217,6 +217,15 @@ pub async fn try_security_gate_on_settings(
     gate_settings(&ProductionGate, org_id, user_id, sources).await
 }
 
+/// [`try_security_gate`] over every logs stream `sources` read, each in its own org, for a save or
+/// dry run a user starts; scheduled runs never call it.
+pub async fn try_security_gate_on_sources(
+    user_id: &str,
+    sources: &[QuerySource],
+) -> Result<Option<String>, AuthzUnavailable> {
+    gate_sources(&ProductionGate, user_id, sources).await
+}
+
 /// Drops from `streams` the Security sources a reader without Security read may not list.
 /// An OpenFGA outage hides them, as a refused grant would.
 pub async fn hide_gated_sources<T>(
@@ -258,6 +267,36 @@ pub async fn gate_streams(
         }
     }
     decide(env, org_id, user_id, gated).await
+}
+
+/// [`try_security_gate_on_sources`] against `env`, sharing one Security answer per org.
+pub async fn gate_sources(
+    env: &dyn SecurityGateEnv,
+    user_id: &str,
+    sources: &[QuerySource],
+) -> Result<Option<String>, AuthzUnavailable> {
+    let resolved = crate::authz::resolve_query_sources(sources);
+    let mut by_org: Vec<(String, Vec<(String, StreamType)>)> = Vec::new();
+    for stream in resolved.streams {
+        let entry = (stream.name, stream.stream_type);
+        match by_org.iter_mut().find(|(org, _)| *org == stream.org_id) {
+            Some((_, streams)) => streams.push(entry),
+            None => by_org.push((stream.org_id, vec![entry])),
+        }
+    }
+    with_security_reads(async {
+        for (org_id, streams) in &by_org {
+            let streams: Vec<(&str, StreamType)> = streams
+                .iter()
+                .map(|(name, t)| (name.as_str(), *t))
+                .collect();
+            if let Some(stream) = gate_streams(env, org_id, user_id, &streams).await? {
+                return Ok(Some(stream));
+            }
+        }
+        Ok(None)
+    })
+    .await
 }
 
 /// [`try_security_gate_on_settings`] against `env`.
@@ -1190,6 +1229,56 @@ mod tests {
         );
     }
 
+    fn sql(org_id: &str, sql: &str) -> QuerySource {
+        QuerySource::Sql {
+            org_id: org_id.to_string(),
+            sql: sql.to_string(),
+            default_type: StreamType::Logs,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_saved_or_dry_run_query_on_a_source_needs_security_read() {
+        let env = FakeGate::new();
+        let source = [sql("org", r#"SELECT count(*) FROM "okta_auth""#)];
+        let plain = [sql("org", r#"SELECT count(*) FROM "app_logs""#)];
+        assert_eq!(
+            gate_sources(&env, "sre", &source).await,
+            Ok(Some("okta_auth".to_string()))
+        );
+        assert_eq!(gate_sources(&env, "sre", &plain).await, Ok(None));
+        let granted = FakeGate {
+            security: Ok(true),
+            ..FakeGate::new()
+        };
+        assert_eq!(gate_sources(&granted, "sre", &source).await, Ok(None));
+        let admin = FakeGate {
+            admin: true,
+            ..FakeGate::new()
+        };
+        assert_eq!(gate_sources(&admin, "sre", &source).await, Ok(None));
+    }
+
+    #[tokio::test]
+    async fn a_source_in_another_org_is_gated_and_metrics_are_not() {
+        let env = FakeGate::new();
+        let sources = [
+            sql("org_a", r#"SELECT * FROM "app_logs""#),
+            sql("org_b", r#"SELECT * FROM "okta_auth""#),
+            sql("org_c", r#"SELECT * FROM "okta_auth""#),
+        ];
+        assert_eq!(
+            gate_sources(&env, "sre", &sources).await,
+            Ok(Some("okta_auth".to_string()))
+        );
+        assert_eq!(env.security_reads(), 1);
+        let metrics = [QuerySource::PromQl {
+            org_id: "org".to_string(),
+            query: "okta_auth".to_string(),
+        }];
+        assert_eq!(gate_sources(&env, "sre", &metrics).await, Ok(None));
+    }
+
     #[test]
     fn scheduled_searches_never_reach_the_gate() {
         let paths = [
@@ -1202,12 +1291,18 @@ mod tests {
                 include_str!("../../search_service/src/lib.rs"),
             ),
             ("alerts/mod.rs", include_str!("alerts/mod.rs")),
+            (
+                "alerts/scheduler/handlers.rs",
+                include_str!("alerts/scheduler/handlers.rs"),
+            ),
         ];
         for (file, text) in paths {
             for gate in [
                 "check_stream_permissions",
                 "try_security_gate",
                 "check_security_gate",
+                "guard_write",
+                "guard_loaded",
             ] {
                 assert!(!text.contains(gate), "{file} must not call {gate}");
             }
