@@ -31,6 +31,7 @@ const mockListScoreConfigs = vi.fn();
 const mockGetItemDetail = vi.fn();
 const mockPushToDataset = vi.fn();
 const mockSubmitReview = vi.fn();
+const mockListReviews = vi.fn();
 
 vi.mock("@/services/llm-queues.service", () => ({
   default: {
@@ -38,7 +39,7 @@ vi.mock("@/services/llm-queues.service", () => ({
     listItems: (...args: any[]) => mockListItems(...args),
     listScoreConfigOptions: (...args: any[]) => mockListScoreConfigs(...args),
     getItemDetail: (...args: any[]) => mockGetItemDetail(...args),
-    listReviews: vi.fn().mockResolvedValue([]),
+    listReviews: (...args: any[]) => mockListReviews(...args),
     pushToDataset: (...args: any[]) => mockPushToDataset(...args),
     submitReview: (...args: any[]) => mockSubmitReview(...args),
   },
@@ -74,6 +75,7 @@ vi.mock("@/lib/core/PageLayout/OPageLayout.vue", () => ({
 }));
 
 import QueueWorkbenchPage from "./QueueWorkbenchPage.vue";
+import { reviewWrites } from "./reviewWrites";
 
 function item(overrides: Record<string, unknown>) {
   return {
@@ -95,8 +97,12 @@ function item(overrides: Record<string, unknown>) {
 }
 
 // The lock composable loads before this file's vuex mock, so it reads the real injected store.
-async function mountPage(features: Record<string, string> = {}) {
+async function mountPage(
+  features: Record<string, string> = {},
+  stubs: Record<string, unknown> = {},
+) {
   const wrapper = mount(QueueWorkbenchPage, {
+    attachTo: document.body,
     global: {
       provide: { store: { state: { zoConfig: { features } } } },
       stubs: {
@@ -122,6 +128,7 @@ async function mountPage(features: Record<string, string> = {}) {
         },
         ReviewContentBox: true,
         "i18n-t": true,
+        ...stubs,
       },
     },
   });
@@ -144,7 +151,10 @@ beforeEach(() => {
   mockGetItemDetail.mockReset().mockRejectedValue(new Error("no detail"));
   mockPushToDataset.mockReset();
   mockSubmitReview.mockReset();
+  mockListReviews.mockReset().mockResolvedValue([]);
   purgeAllQueries();
+  // A purge keeps the lock of a write that never settles.
+  reviewWrites.clear();
 });
 
 describe("QueueWorkbenchPage item navigator", () => {
@@ -336,16 +346,24 @@ describe("QueueWorkbenchPage writes that settle late", () => {
     reviews: [{ submissionId: `sub-${id}`, scores: [], comments: null, createdAt: 10 }],
   });
 
-  async function mountScored(items: ReturnType<typeof item>[]) {
+  const BINDING = { rowId: "r1", scoreConfigId: "sc1", version: 1, name: "Helpfulness" };
+
+  async function mountScored(
+    items: ReturnType<typeof item>[],
+    {
+      scoreConfigs = [BINDING],
+      stubs = {},
+    }: { scoreConfigs?: (typeof BINDING)[]; stubs?: Record<string, unknown> } = {},
+  ) {
     mockGetQueue.mockResolvedValue({
       id: "q1",
       name: "Helpfulness review",
-      scoreConfigs: [{ rowId: "r1", scoreConfigId: "sc1", version: 1, name: "Helpfulness" }],
+      scoreConfigs,
       targetDatasetId: "ds-1",
     });
     mockListItems.mockResolvedValue(items);
     mockGetItemDetail.mockImplementation(async (_org, _queue, id: string) => detailOf(id));
-    const wrapper = await mountPage();
+    const wrapper = await mountPage({}, stubs);
     vi.mocked(toast).mockClear();
     return { wrapper, state: (wrapper.vm as any).$.setupState };
   }
@@ -598,6 +616,211 @@ describe("QueueWorkbenchPage writes that settle late", () => {
     reopened.state.selectItem(1);
     await flushPromises();
     expect(reopened.state.comment).toBe("");
+  });
+
+  // Real buttons, so a key press starts at the element that has focus.
+  const REAL_CONTROLS = {
+    OButton: false,
+    OTab: { template: `<button type="button" role="tab"><slot /></button>` },
+    ORadio: { template: `<button type="button" role="radio" />` },
+    ORadioGroup: { template: `<div><slot /></div>` },
+  };
+  const press = (target: EventTarget, key: string) =>
+    target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+
+  it("leaves Enter to the focused button or link, and submits from anywhere else", async () => {
+    mockSubmitReview.mockRejectedValueOnce(new Error("500"));
+    const { wrapper, state } = await mountScored([item({ id: "a" }), item({ id: "b" })], {
+      stubs: REAL_CONTROLS,
+    });
+    state.setDraftValue("sc1", 1);
+    await state.submit();
+    await flushPromises();
+    mockSubmitReview.mockClear();
+
+    const outside = document.createElement("div");
+    outside.innerHTML = `<a href="#x"><span>link</span></a><div role="menuitem"></div>`;
+    document.body.append(outside);
+    const names: string[] = [];
+    for (const control of [
+      ...wrapper.element.querySelectorAll("button, a[href]"),
+      ...outside.querySelectorAll("a span, [role='menuitem']"),
+    ]) {
+      press(control, "Enter");
+      names.push(control.getAttribute("data-test") ?? control.tagName);
+    }
+    outside.remove();
+    await flushPromises();
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "ai-queue-workbench-skip",
+        "ai-queue-workbench-submit",
+        "ai-queue-workbench-next",
+        "ai-queue-workbench-open-trace",
+        "ai-queue-workbench-nav-item-1",
+        "SPAN",
+      ]),
+    );
+    expect(mockSubmitReview).not.toHaveBeenCalled();
+
+    mockSubmitReview.mockReturnValue(new Promise(() => {}));
+    press(document.body, "Enter");
+    await flushPromises();
+    expect(mockSubmitReview).toHaveBeenCalledOnce();
+  });
+
+  it("submits on Enter from a radio, which has no action of its own for it", async () => {
+    const { wrapper, state } = await mountScored([item({ id: "a" })], {
+      scoreConfigs: [{ ...BINDING, dataType: "boolean" } as typeof BINDING],
+      stubs: REAL_CONTROLS,
+    });
+    state.setDraftValue("sc1", "true");
+    mockSubmitReview.mockReturnValue(new Promise(() => {}));
+    press(wrapper.get('[role="radio"]').element, "Enter");
+    await flushPromises();
+    expect(mockSubmitReview).toHaveBeenCalledOnce();
+  });
+
+  it("stays on the item when a control already used the arrow key", async () => {
+    const { wrapper, state } = await mountScored([item({ id: "a" }), item({ id: "b" })]);
+    wrapper.element.addEventListener("keydown", (event: Event) => event.preventDefault());
+    press(wrapper.element, "ArrowRight");
+    expect(state.currentItem.id).toBe("a");
+    press(document.body, "ArrowRight");
+    expect(state.currentItem.id).toBe("b");
+  });
+
+  /** Submits item a, edits it again before the save settles, then lets the save succeed. */
+  async function saveUnderNewerEdits(earlier: { submissionId: string }[]) {
+    const write = Promise.withResolvers<void>();
+    mockSubmitReview.mockReturnValueOnce(write.promise);
+    const mounted = await mountScored([
+      item({ id: "a", status: earlier.length ? "reviewed" : "pending" }),
+      item({ id: "b" }),
+    ]);
+    const { state } = mounted;
+    mockGetItemDetail.mockResolvedValue({ ...detailOf("a"), reviews: earlier });
+    state.selectItem(0);
+    await flushPromises();
+    state.setDraftValue("sc1", 1);
+    void state.submit();
+    await flushPromises();
+    state.setDraftValue("sc1", 0.2);
+    const { submissionId } = mockSubmitReview.mock.calls[0][3];
+    return { ...mounted, write, submissionId };
+  }
+
+  const pushedReview = () => mockPushToDataset.mock.calls.at(-1)?.[3].reviewSubmissionId;
+
+  it.each([
+    ["a first review", []],
+    ["a repeated review", [{ submissionId: "older", scores: [], comments: null, submittedAt: 1 }]],
+  ])("distills %s that was saved under newer edits", async (_name, earlier) => {
+    const { state, write, submissionId } = await saveUnderNewerEdits(earlier);
+    const saved = { submissionId, reviewer: "me", scores: [], comments: null, submittedAt: 2 };
+    mockListReviews.mockResolvedValueOnce([...earlier, saved]);
+    write.resolve();
+    await flushPromises();
+    expect(state.currentItem.id).toBe("a");
+    expect(state.draft.sc1).toBe(0.2);
+    expect(state.currentReviews).toEqual([...earlier, saved]);
+
+    mockPushToDataset.mockResolvedValueOnce({ created: true });
+    state.openDistill();
+    state.distillExpected = "golden";
+    await state.confirmDistill();
+    expect(pushedReview()).toBe(submissionId);
+  });
+
+  it("distills the saved review when the review list cannot be read again", async () => {
+    const { state, write, submissionId } = await saveUnderNewerEdits([]);
+    mockListReviews.mockRejectedValueOnce(new Error("500"));
+    write.resolve();
+    await flushPromises();
+    mockPushToDataset.mockResolvedValueOnce({ created: true });
+    state.openDistill();
+    state.distillExpected = "golden";
+    await state.confirmDistill();
+    expect(pushedReview()).toBe(submissionId);
+  });
+
+  it("shows the saved review when an item read before the save answers after it", async () => {
+    const { state, write, submissionId } = await saveUnderNewerEdits([]);
+    state.selectItem(1);
+    await flushPromises();
+    const early = Promise.withResolvers<object>();
+    mockGetItemDetail.mockReturnValueOnce(early.promise);
+    const reviews = [{ submissionId, scores: [], comments: null, submittedAt: 2 }];
+    mockGetItemDetail.mockResolvedValueOnce({ ...detailOf("a"), reviews });
+    state.selectItem(0);
+    write.resolve();
+    await flushPromises();
+    early.resolve({ ...detailOf("a"), reviews: [] });
+    await flushPromises();
+    expect(state.currentReviews).toEqual(reviews);
+    expect(state.canDistill).toBe(true);
+  });
+
+  it("moves an open distillation to the review that was saved meanwhile", async () => {
+    const { state, write, submissionId } = await saveUnderNewerEdits([{ submissionId: "older" }]);
+    state.openDistill();
+    state.distillExpected = "golden";
+    write.resolve();
+    await flushPromises();
+    mockPushToDataset.mockResolvedValueOnce({ created: true });
+    await state.confirmDistill();
+    expect(pushedReview()).toBe(submissionId);
+  });
+
+  const SECOND = { rowId: "r2", scoreConfigId: "sc2", version: 1, name: "Tone" };
+
+  /** A failed review of item a with two scores, reopened with other bindings on the queue. */
+  async function reopenWith(scoreConfigs: (typeof BINDING)[]) {
+    mockSubmitReview.mockRejectedValueOnce(new Error("500"));
+    const first = await mountScored([item({ id: "a" })], { scoreConfigs: [BINDING, SECOND] });
+    first.state.setDraftValue("sc1", 1);
+    first.state.setDraftValue("sc2", 0.5);
+    first.state.comment = "too long";
+    await first.state.submit();
+    first.wrapper.unmount();
+    return mountScored([item({ id: "a" })], { scoreConfigs });
+  }
+
+  const RESCORE = "aiObservability.queues.workbench.rescore";
+
+  it("clears a restored score whose config version changed, and says so", async () => {
+    const changed = { ...BINDING, rowId: "r1v2", version: 2 };
+    const { wrapper, state } = await reopenWith([changed, SECOND]);
+    expect({ ...state.draft }).toEqual({ sc2: 0.5 });
+    expect(state.comment).toBe("too long");
+    expect(state.canSubmit).toBe(false);
+    expect(wrapper.find(STATUS).text()).toBe(RESCORE);
+
+    wrapper.unmount();
+    const again = await mountScored([item({ id: "a" })], { scoreConfigs: [changed, SECOND] });
+    expect(again.wrapper.find(STATUS).text()).toBe(RESCORE);
+
+    again.state.setDraftValue("sc1", 0.7);
+    await flushPromises();
+    expect(again.wrapper.find(STATUS).text()).toBe("aiObservability.queues.workbench.submitError");
+    mockSubmitReview.mockResolvedValueOnce(undefined);
+    await again.state.submit();
+    const [first, retry] = payloads();
+    expect(retry.scores).toEqual([
+      { scoreConfigRowId: "r1v2", value: 0.7 },
+      { scoreConfigRowId: "r2", value: 0.5 },
+    ]);
+    expect(retry.submissionId).not.toBe(first.submissionId);
+  });
+
+  it("sends a restored draft as a new submission when a score left the queue", async () => {
+    const { wrapper, state } = await reopenWith([BINDING]);
+    expect({ ...state.draft }).toEqual({ sc1: 1 });
+    expect(wrapper.find(STATUS).text()).toBe("aiObservability.queues.workbench.submitError");
+    mockSubmitReview.mockResolvedValueOnce(undefined);
+    await state.submit();
+    const [first, retry] = payloads();
+    expect(retry.submissionId).not.toBe(first.submissionId);
   });
 
   it("reports a failed dataset push after its drawer was dismissed", async () => {

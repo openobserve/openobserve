@@ -21811,6 +21811,7 @@
         "submit": "Completa e vai al successivo",
         "submitted": "Revisione inviata",
         "submitting": "Salvataggio della revisione…",
+        "rescore": "Revisione non salvata. Le impostazioni di punteggio della coda sono cambiate, quindi alcuni punteggi sono stati cancellati. Assegnali di nuovo.",
         "submitError": "Invio della revisione non riuscito",
         "distill": {
           "title": "Distilla nel dataset",

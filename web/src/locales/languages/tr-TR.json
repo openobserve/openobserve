@@ -21811,6 +21811,7 @@
         "submit": "Tamamla ve sonraki",
         "submitted": "Değerlendirme gönderildi",
         "submitting": "Değerlendirme kaydediliyor…",
+        "rescore": "Değerlendirme kaydedilmedi. Kuyruğun puan ayarları değiştiği için bazı puanlar silindi. Bunları yeniden puanlayın.",
         "submitError": "Değerlendirme gönderilemedi",
         "distill": {
           "title": "Veri kümesine damıt",

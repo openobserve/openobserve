@@ -21811,6 +21811,7 @@
         "submit": "Concluir e seguinte",
         "submitted": "Revisão enviada",
         "submitting": "A guardar revisão…",
+        "rescore": "Revisão não guardada. As definições de pontuação da fila mudaram, pelo que algumas pontuações foram limpas. Pontue-as novamente.",
         "submitError": "Falha ao enviar revisão",
         "distill": {
           "title": "Destilar para conjunto de dados",

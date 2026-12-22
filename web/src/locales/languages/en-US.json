@@ -21810,6 +21810,7 @@
         "submit": "Complete & next",
         "submitted": "Review submitted",
         "submitting": "Saving review…",
+        "rescore": "Review not saved. The queue's score settings changed, so some scores were cleared. Score them again.",
         "submitError": "Failed to submit review",
         "distill": {
           "title": "Distill to dataset",

@@ -21811,6 +21811,7 @@
         "submit": "Completar y siguiente",
         "submitted": "Revisión enviada",
         "submitting": "Guardando revisión…",
+        "rescore": "Revisión no guardada. La configuración de puntuación de la cola cambió, por lo que se borraron algunas puntuaciones. Vuelva a puntuarlas.",
         "submitError": "No se pudo enviar la revisión",
         "distill": {
           "title": "Destilar en conjunto de datos",
