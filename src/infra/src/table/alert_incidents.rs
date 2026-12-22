@@ -441,7 +441,8 @@ enum Rank {
     Rest,
 }
 
-/// One distinct `(labels, row_labels)` pair of an incident's firings, at its newest firing.
+/// One distinct `labels` (first pass) or `(labels, row_labels)` pair (rest pass) of an
+/// incident's firings, at its newest firing.
 struct FiringGroup {
     incident_id: String,
     labels: Option<String>,
@@ -450,7 +451,7 @@ struct FiringGroup {
     has_rows: bool,
     fired_at: i64,
     rank: usize,
-    /// How many such pairs the incident has in all.
+    /// How many such groups the incident has in all.
     count: usize,
 }
 
@@ -810,32 +811,46 @@ fn firing_statement(
         values: Vec::new(),
     };
     let ids = sql.list(incident_ids);
+    // The first pass keeps one set per incident, so it groups by labels alone and leaves the
+    // row_labels text unread.
+    let pair = |a: &str| match rank {
+        Rank::First => (
+            format!(
+                "CAST(NULL AS TEXT) AS row_labels, MAX(CASE WHEN {a}row_labels IS NULL THEN 0 ELSE 1 END) AS has_rows"
+            ),
+            String::new(),
+        ),
+        Rank::Rest => (
+            format!(
+                "{a}row_labels AS row_labels, CASE WHEN {a}row_labels IS NULL THEN 0 ELSE 1 END AS has_rows"
+            ),
+            format!(", {a}row_labels"),
+        ),
+    };
     let sets = match query {
         FiringQuery::InWindow(start, end) => {
             let (from, to) = (sql.bind(start), sql.bind(end));
+            let (rows, by) = pair("");
             format!(
-                "WITH g AS (SELECT incident_id, labels, row_labels, MAX(alert_fired_at) AS t FROM alert_incident_alerts WHERE incident_id IN ({ids}) AND alert_fired_at >= {from} AND alert_fired_at <= {to} GROUP BY incident_id, labels, row_labels)"
+                "WITH g AS (SELECT incident_id, labels, {rows}, MAX(alert_fired_at) AS t FROM alert_incident_alerts WHERE incident_id IN ({ids}) AND alert_fired_at >= {from} AND alert_fired_at <= {to} GROUP BY incident_id, labels{by})"
             )
         }
         FiringQuery::Latest(end) => {
             let to = sql.bind(end);
+            let (rows, by) = pair("a.");
             format!(
-                "WITH last AS (SELECT incident_id, MAX(alert_fired_at) AS t FROM alert_incident_alerts WHERE incident_id IN ({ids}) AND alert_fired_at <= {to} GROUP BY incident_id), g AS (SELECT a.incident_id AS incident_id, a.labels AS labels, a.row_labels AS row_labels, MAX(a.alert_fired_at) AS t FROM alert_incident_alerts a JOIN last l ON a.incident_id = l.incident_id AND a.alert_fired_at = l.t GROUP BY a.incident_id, a.labels, a.row_labels)"
+                "WITH last AS (SELECT incident_id, MAX(alert_fired_at) AS t FROM alert_incident_alerts WHERE incident_id IN ({ids}) AND alert_fired_at <= {to} GROUP BY incident_id), g AS (SELECT a.incident_id AS incident_id, a.labels AS labels, {rows}, MAX(a.alert_fired_at) AS t FROM alert_incident_alerts a JOIN last l ON a.incident_id = l.incident_id AND a.alert_fired_at = l.t GROUP BY a.incident_id, a.labels{by})"
             )
         }
     };
     let subject = sql.bind(subject.unwrap_or_default());
     let limit = limit.map_or_else(String::new, |n| format!(" LIMIT {}", sql.bind(n as i64)));
-    let own_rows = match rank {
-        Rank::First => "CAST(NULL AS TEXT)",
-        Rank::Rest => "row_labels",
-    };
     let wanted = match rank {
         Rank::First => "rn = 1",
-        Rank::Rest => "(rn > 1 OR row_labels IS NOT NULL)",
+        Rank::Rest => "(rn > 1 OR has_rows = 1)",
     };
     sql.text = format!(
-        "{sets}, r AS (SELECT incident_id, labels, row_labels, t, ROW_NUMBER() OVER (PARTITION BY incident_id ORDER BY t DESC, labels, row_labels) AS rn, COUNT(*) OVER (PARTITION BY incident_id) AS total FROM g) SELECT incident_id, labels, {own_rows} AS row_labels, CAST(CASE WHEN row_labels IS NULL THEN 0 ELSE 1 END AS BIGINT) AS has_rows, t, rn, total FROM r WHERE {wanted} ORDER BY CASE WHEN incident_id = {subject} THEN 0 ELSE 1 END, rn, incident_id{limit}"
+        "{sets}, r AS (SELECT incident_id, labels, row_labels, has_rows, t, ROW_NUMBER() OVER (PARTITION BY incident_id ORDER BY t DESC, labels, row_labels) AS rn, COUNT(*) OVER (PARTITION BY incident_id) AS total FROM g) SELECT incident_id, labels, row_labels, CAST(has_rows AS BIGINT) AS has_rows, t, rn, total FROM r WHERE {wanted} ORDER BY CASE WHEN incident_id = {subject} THEN 0 ELSE 1 END, rn, incident_id{limit}"
     );
     sea_orm::Statement::from_sql_and_values(sql.backend, sql.text, sql.values)
 }
