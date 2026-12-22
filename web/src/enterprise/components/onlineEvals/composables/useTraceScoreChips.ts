@@ -16,10 +16,8 @@
 import { onScopeDispose, ref } from "vue";
 import { useStore } from "vuex";
 import { QueryObserver, type QueryKey } from "@tanstack/vue-query";
-import {
-  isCancelledRequest,
-  useLLMStreamQuery,
-} from "@/plugins/traces/composables/useLLMStreamQuery";
+import { isCancelledRequest } from "@/plugins/traces/composables/useLLMStreamQuery";
+import searchService from "@/services/search";
 import { type ScoreConfig } from "@/services/online-evals.service";
 import {
   scoreConfigsQuery,
@@ -29,10 +27,14 @@ import {
 import { onlineEvalKeys } from "@/services/online-evals.service.querykeys";
 import { queryClient } from "@/composables/query/queryClient";
 import { readQuery } from "@/composables/query/readQuery";
+import { IncompleteSearchError, isCompleteSearch } from "@/utils/searchComplete";
+import { b64EncodeUnicode } from "@/utils/zincutils";
 import {
+  TRACE_SCORES_LIMIT,
   buildTargetScoreKeysSql,
   buildTargetScoresSql,
   scoreCandidatesSql,
+  targetScoresLimit,
   type TraceScoreScope,
 } from "../utils/traceScoreSql";
 import { scoreHealthy, thresholdForConfig } from "../utils/scoreThreshold";
@@ -122,7 +124,6 @@ async function readScores(lookup: ScoreLookup, startTimeUs: number, force: boole
 /** A failed lookup resolves to no chips plus `failed`, so the caller can say so instead of "not scored". */
 export function useTraceScoreChips() {
   const store = useStore();
-  const { executeQueryOnce } = useLLMStreamQuery();
   const chips = ref<TraceScoreChip[]>([]);
   const loading = ref(false);
   const failed = ref(false);
@@ -135,8 +136,25 @@ export function useTraceScoreChips() {
   }, true);
 
   // The streaming endpoint evaluates window functions per slice, which can rank a stale row first.
-  const readOnce = (sql: string, startTimeUs: number, endTimeUs: number) =>
-    executeQueryOnce(sql, Math.max(0, Math.floor(startTimeUs) - 1), endTimeUs, "logs");
+  async function readOnce(
+    orgId: string,
+    query: { sql: string; start_time: number; end_time: number; size: number },
+    useIndex = true,
+  ): Promise<Record<string, unknown>[]> {
+    const useBase64 = store.state.zoConfig?.sql_base64_enabled;
+    const { data } = await searchService.search({
+      org_identifier: orgId,
+      query: {
+        query: { ...query, sql: useBase64 ? b64EncodeUnicode(query.sql) : query.sql, from: 0 },
+        ...(useBase64 ? { encoding: "base64" } : {}),
+        ...(useIndex ? {} : { use_index: false }),
+      },
+      page_type: "logs",
+    });
+    // A row missing from either step can leave an older score looking like the latest.
+    if (!isCompleteSearch(data)) throw new IncompleteSearchError("Incomplete score search");
+    return data.hits;
+  }
 
   /** Two steps: ranking needs every version of an evaluation, but only the evaluations this target has. */
   async function fetchScores(
@@ -151,15 +169,28 @@ export function useTraceScoreChips() {
       queryClient.getQueryData<TargetScores>(onlineEvalKeys.targetScores(orgId, scope, targetId))
         ?.startTimeUs ?? startTimeUs,
     );
-    const endTimeUs = Date.now() * 1000;
-    const keyRows = await readOnce(buildTargetScoreKeysSql(scope, targetId), since, endTimeUs);
-    const rows = keyRows.length
-      ? await readOnce(
-          buildTargetScoresSql(scope, targetId, scoreCandidatesSql(keyRows)),
-          since,
-          endTimeUs,
-        )
-      : [];
+    const range = {
+      start_time: Math.max(0, Math.floor(since) - 1),
+      end_time: Date.now() * 1000,
+    };
+    const keyRows = await readOnce(orgId, {
+      ...range,
+      sql: buildTargetScoreKeysSql(scope, targetId),
+      size: TRACE_SCORES_LIMIT,
+    });
+    if (!keyRows.length) return { startTimeUs: since, rows: [] };
+
+    const candidates = scoreCandidatesSql(keyRows);
+    const rows = await readOnce(
+      orgId,
+      {
+        ...range,
+        sql: buildTargetScoresSql(scope, targetId, candidates),
+        size: targetScoresLimit(scope),
+      },
+      // Without a key list the index would drop other traces' newer versions before the ranking.
+      candidates !== null,
+    );
     return { startTimeUs: since, rows };
   }
 

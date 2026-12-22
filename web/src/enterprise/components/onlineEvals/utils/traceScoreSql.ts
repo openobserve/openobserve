@@ -23,7 +23,10 @@ export const TRACE_SCORES_LIMIT = 10000;
 const SPAN_SCORES_LIMIT = 100;
 
 /** Past this many evaluations the key list makes the SQL too long, so every score in the window is ranked instead. */
-const MAX_LISTED_KEYS = 1000;
+export const MAX_LISTED_KEYS = 1000;
+
+export const targetScoresLimit = (scope: TraceScoreScope): number =>
+  scope === "trace" ? TRACE_SCORES_LIMIT : SPAN_SCORES_LIMIT;
 
 const targetFilter = (scope: TraceScoreScope, targetId: string): string =>
   `CAST(${scope === "span" ? "span_id" : "trace_id"} AS VARCHAR) = ${sqlLiteral(targetId)}`;
@@ -41,12 +44,19 @@ export function buildTargetScoreKeysSql(scope: TraceScoreScope, targetId: string
 /** Matches every version of the evaluations in `keyRows`, whichever trace it names; null when they cannot be listed. */
 export function scoreCandidatesSql(keyRows: { evaluation_key?: unknown }[]): string | null {
   const keys = new Set(keyRows.map((row) => String(row.evaluation_key ?? "")));
+  const keyless = keys.delete("");
   if (keyRows.length >= TRACE_SCORES_LIMIT || keys.size > MAX_LISTED_KEYS) return null;
-  // Legacy rows have no key and are ranked by a derived one, so all of them stay in.
-  const legacy = keys.delete("") ? ["NULLIF(CAST(evaluation_key AS VARCHAR), '') IS NULL"] : [];
   const listed = keys.size
     ? [`CAST(evaluation_key AS VARCHAR) IN (${[...keys].map(sqlLiteral).join(", ")})`]
     : [];
+  // A row without a key ranks under a derived "legacy…" one, which any such row or a stored key of that text can share.
+  const legacy =
+    keyless || [...keys].some((key) => key.startsWith("legacy"))
+      ? [
+          "NULLIF(CAST(evaluation_key AS VARCHAR), '') IS NULL",
+          "CAST(evaluation_key AS VARCHAR) LIKE 'legacy%'",
+        ]
+      : [];
   return [...listed, ...legacy].join(" OR ");
 }
 
@@ -61,6 +71,6 @@ export function buildTargetScoresSql(
     "SELECT *",
     `FROM ${latestScoresFromSql(targetFilter(scope, targetId), candidates)}`,
     "ORDER BY _timestamp DESC",
-    `LIMIT ${scope === "trace" ? TRACE_SCORES_LIMIT : SPAN_SCORES_LIMIT}`,
+    `LIMIT ${targetScoresLimit(scope)}`,
   ].join("\n");
 }

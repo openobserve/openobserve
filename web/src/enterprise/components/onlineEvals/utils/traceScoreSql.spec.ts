@@ -15,6 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  MAX_LISTED_KEYS,
   TRACE_SCORES_LIMIT,
   buildTargetScoreKeysSql,
   buildTargetScoresSql,
@@ -47,17 +48,25 @@ describe("scoreCandidatesSql", () => {
     ).toBe("CAST(evaluation_key AS VARCHAR) IN ('a', 'o''k')");
   });
 
-  it("keeps every legacy row when the target has one without a key", () => {
-    const noKey = "NULLIF(CAST(evaluation_key AS VARCHAR), '') IS NULL";
-    expect(scoreCandidatesSql([{}, { evaluation_key: "" }])).toBe(noKey);
+  it("keeps every row that can share a derived legacy key when the target has one", () => {
+    const legacy =
+      "NULLIF(CAST(evaluation_key AS VARCHAR), '') IS NULL OR CAST(evaluation_key AS VARCHAR) LIKE 'legacy%'";
+    expect(scoreCandidatesSql([{}, { evaluation_key: "" }])).toBe(legacy);
     expect(scoreCandidatesSql([{ evaluation_key: null }, { evaluation_key: "a" }])).toBe(
-      `CAST(evaluation_key AS VARCHAR) IN ('a') OR ${noKey}`,
+      `CAST(evaluation_key AS VARCHAR) IN ('a') OR ${legacy}`,
     );
+    for (const key of ["legacy:1", "legacy-row:1:trace"]) {
+      expect(scoreCandidatesSql([{ evaluation_key: key }])).toBe(
+        `CAST(evaluation_key AS VARCHAR) IN ('${key}') OR ${legacy}`,
+      );
+    }
   });
 
   it("gives up on a list that may be cut or is too long, so nothing is left out of the ranking", () => {
     const keys = (n: number) => Array.from({ length: n }, (_, i) => ({ evaluation_key: `k${i}` }));
+    expect(MAX_LISTED_KEYS).toBe(1000);
     expect(scoreCandidatesSql(keys(1000))).not.toBeNull();
+    expect(scoreCandidatesSql([...keys(1000), {}])).not.toBeNull();
     expect(scoreCandidatesSql(keys(1001))).toBeNull();
     expect(
       scoreCandidatesSql(

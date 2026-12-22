@@ -15,20 +15,21 @@
 
 // @vitest-environment jsdom
 
-const mockExecuteQueryOnce = vi.fn();
-vi.mock("@/plugins/traces/composables/useLLMStreamQuery", () => ({
-  isCancelledRequest: (e: { name?: string } | null) => e?.name === "AbortError",
-  useLLMStreamQuery: () => ({
-    executeQuery: vi.fn(),
-    executeQueryOnce: mockExecuteQueryOnce,
-    cancelAll: vi.fn(),
-  }),
+// `mockRows` answers one search with its hits; `mockSearch` sees the whole request and can answer with any body.
+const mockRows = vi.fn();
+const mockSearch = vi.fn();
+vi.mock("@/services/search", () => ({
+  default: { search: (request: unknown) => mockSearch(request) },
 }));
 
+const mockState = {
+  selectedOrganization: { identifier: "acme" },
+  zoConfig: { sql_base64_enabled: false },
+};
 // The scores query module reaches the app store through the streaming search, so vuex stays real apart from useStore.
 vi.mock("vuex", async (importOriginal) => ({
   ...(await importOriginal<typeof import("vuex")>()),
-  useStore: () => ({ state: { selectedOrganization: { identifier: "acme" } } }),
+  useStore: () => ({ state: mockState }),
 }));
 
 const mockListScoreConfigs = vi.fn();
@@ -40,16 +41,24 @@ import { effectScope } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useTraceScoreChips } from "./useTraceScoreChips";
 import { queryClient } from "@/composables/query/queryClient";
+import { MAX_LISTED_KEYS, TRACE_SCORES_LIMIT } from "../utils/traceScoreSql";
+import { b64EncodeUnicode } from "@/utils/zincutils";
 
 beforeEach(() => {
   queryClient.clear();
-  mockExecuteQueryOnce.mockReset();
+  mockState.selectedOrganization = { identifier: "acme" };
+  mockState.zoConfig.sql_base64_enabled = false;
+  mockRows.mockReset();
+  mockSearch.mockReset();
+  mockSearch.mockImplementation(async ({ query: { query } }) => ({
+    data: { hits: await mockRows(query.sql, query.start_time, query.end_time) },
+  }));
   mockListScoreConfigs.mockReset();
 });
 
 describe("useTraceScoreChips", () => {
   it("resolves a chip per score, preferring the score config's display name, description, and reasoning", async () => {
-    mockExecuteQueryOnce.mockResolvedValue([
+    mockRows.mockResolvedValue([
       {
         scorer_id: "scorer-1",
         score_config_id: "cfg-quality",
@@ -93,7 +102,7 @@ describe("useTraceScoreChips", () => {
   });
 
   it("resolves to no chips and flags the failure, never throws, when the score query fails", async () => {
-    mockExecuteQueryOnce.mockRejectedValue({ response: { status: 503 } });
+    mockRows.mockRejectedValue({ response: { status: 503 } });
     mockListScoreConfigs.mockResolvedValue([]);
 
     const { chips, failed, load } = useTraceScoreChips();
@@ -105,7 +114,7 @@ describe("useTraceScoreChips", () => {
 
   // A non-LLM org has no `_llm_scores` stream: nothing was scored, which is not a failed lookup.
   it("reads a missing scores stream as no scores, not a failure", async () => {
-    mockExecuteQueryOnce.mockRejectedValue({ response: { status: 400, data: { code: 20002 } } });
+    mockRows.mockRejectedValue({ response: { status: 400, data: { code: 20002 } } });
     mockListScoreConfigs.mockResolvedValue([]);
 
     const { chips, failed, load } = useTraceScoreChips();
@@ -117,17 +126,17 @@ describe("useTraceScoreChips", () => {
 
   it("clears the failure when a retry succeeds", async () => {
     mockListScoreConfigs.mockResolvedValue([]);
-    mockExecuteQueryOnce.mockRejectedValueOnce({ response: { status: 503 } });
+    mockRows.mockRejectedValueOnce({ response: { status: 503 } });
     const { failed, load } = useTraceScoreChips();
     await load("span", "span-1", 1_000_000);
     expect(failed.value).toBe(true);
-    mockExecuteQueryOnce.mockResolvedValueOnce([]);
+    mockRows.mockResolvedValueOnce([]);
     await load("span", "span-1", 1_000_000);
     expect(failed.value).toBe(false);
   });
 
   it("resolves to no chips, never throws, when the score-config lookup fails", async () => {
-    mockExecuteQueryOnce.mockResolvedValue([{ scorer_id: "s1", value_numeric: 1 }]);
+    mockRows.mockResolvedValue([{ scorer_id: "s1", value_numeric: 1 }]);
     mockListScoreConfigs.mockRejectedValue(new Error("network error"));
 
     const { chips, load } = useTraceScoreChips();
@@ -150,13 +159,13 @@ describe("useTraceScoreChips", () => {
     const { chips, load } = useTraceScoreChips();
     await load("span", "", 1_000_000);
 
-    expect(mockExecuteQueryOnce).not.toHaveBeenCalled();
+    expect(mockRows).not.toHaveBeenCalled();
     expect(chips.value).toEqual([]);
   });
 
   // An eval job score and a manual annotation for one dimension are both returned; only the newer may show.
   it("collapses multiple rows for the same scorer to the single most recent value", async () => {
-    mockExecuteQueryOnce.mockResolvedValue([
+    mockRows.mockResolvedValue([
       {
         scorer_id: "correctness-judge",
         score_config_id: "cfg-correctness",
@@ -192,7 +201,7 @@ describe("useTraceScoreChips", () => {
   });
 
   it("marks a score failing by its config's rule and keeps one chip per scorer and step of the run", async () => {
-    mockExecuteQueryOnce.mockResolvedValue([
+    mockRows.mockResolvedValue([
       {
         score_config_id: "cfg-help",
         value_numeric: 0,
@@ -237,7 +246,7 @@ describe("useTraceScoreChips", () => {
     mockListScoreConfigs.mockResolvedValue([]);
     const older = Promise.withResolvers<unknown[]>();
     const newer = Promise.withResolvers<unknown[]>();
-    mockExecuteQueryOnce.mockImplementation((sql: string) =>
+    mockRows.mockImplementation((sql: string) =>
       sql.includes("'trace-a'") ? older.promise : newer.promise,
     );
     const { chips, loading, load } = useTraceScoreChips();
@@ -259,7 +268,7 @@ describe("useTraceScoreChips", () => {
 describe("useTraceScoreChips lookup", () => {
   const START_US = 1_700_000_000_000_000;
   const isKeysSql = (sql: string) => sql.startsWith("SELECT evaluation_key");
-  const lookups = () => mockExecuteQueryOnce.mock.calls.filter(([sql]) => isKeysSql(sql)).length;
+  const lookups = () => mockRows.mock.calls.filter(([sql]) => isKeysSql(sql)).length;
 
   // One reader as a component holds it: its scope ends when the component unmounts.
   function reader() {
@@ -274,7 +283,7 @@ describe("useTraceScoreChips lookup", () => {
       a: [{ evaluation_key: "ka", score_config_id: "a", value_numeric: 1, _timestamp: 1 }],
       b: [{ evaluation_key: "kb", score_config_id: "b", value_numeric: 1, _timestamp: 1 }],
     };
-    mockExecuteQueryOnce.mockImplementation(
+    mockRows.mockImplementation(
       async (sql: string) => rowsByTrace[/trace_id AS VARCHAR\) = '(\w+)'/.exec(sql)![1]] ?? [],
     );
   });
@@ -283,8 +292,8 @@ describe("useTraceScoreChips lookup", () => {
     const header = reader();
     await header.load("trace", "a", START_US);
 
-    expect(mockExecuteQueryOnce).toHaveBeenCalledTimes(2);
-    const [keys, rank] = mockExecuteQueryOnce.mock.calls;
+    expect(mockRows).toHaveBeenCalledTimes(2);
+    const [keys, rank] = mockRows.mock.calls;
     expect(isKeysSql(keys[0])).toBe(true);
     expect(rank[0]).toContain("CAST(evaluation_key AS VARCHAR) IN ('ka')");
     expect(rank.slice(1)).toEqual(keys.slice(1));
@@ -294,7 +303,7 @@ describe("useTraceScoreChips lookup", () => {
   it("asks nothing more about a trace without scores", async () => {
     const header = reader();
     await header.load("trace", "unscored", START_US);
-    expect(mockExecuteQueryOnce).toHaveBeenCalledTimes(1);
+    expect(mockRows).toHaveBeenCalledTimes(1);
     expect(header.failed.value).toBe(false);
   });
 
@@ -318,13 +327,13 @@ describe("useTraceScoreChips lookup", () => {
     await reader().load("trace", "a", START_US + 60_000_000);
     await reader().load("trace", "a", START_US);
     expect(lookups()).toBe(2);
-    expect(mockExecuteQueryOnce.mock.lastCall![1]).toBe(START_US - 1);
+    expect(mockRows.mock.lastCall![1]).toBe(START_US - 1);
   });
 
   it("keeps the whole window when a zoomed reader refreshes the shared lookup", async () => {
     await reader().load("trace", "a", START_US);
     await reader().load("trace", "a", START_US + 60_000_000, true);
-    expect(mockExecuteQueryOnce.mock.lastCall![1]).toBe(START_US - 1);
+    expect(mockRows.mock.lastCall![1]).toBe(START_US - 1);
   });
 
   it("asks again when the trace is reopened, so a score that landed since shows", async () => {
@@ -347,7 +356,7 @@ describe("useTraceScoreChips lookup", () => {
 
   it("asks again when the trace was closed before its lookup answered", async () => {
     const answer = Promise.withResolvers<unknown[]>();
-    mockExecuteQueryOnce.mockReturnValueOnce(answer.promise);
+    mockRows.mockReturnValueOnce(answer.promise);
     const header = reader();
     const closed = header.load("trace", "a", START_US);
     header.close();
@@ -361,7 +370,7 @@ describe("useTraceScoreChips lookup", () => {
 
   it("starts a new lookup after an annotation, even while an older one is on its way", async () => {
     const before = Promise.withResolvers<unknown[]>();
-    mockExecuteQueryOnce.mockReturnValueOnce(before.promise);
+    mockRows.mockReturnValueOnce(before.promise);
     const header = reader();
     const opened = header.load("trace", "a", START_US);
     const step = reader();
@@ -375,8 +384,8 @@ describe("useTraceScoreChips lookup", () => {
 
   it("never shows the previous trace's scores while both readers switch quickly", async () => {
     const answers = { a: Promise.withResolvers<void>(), b: Promise.withResolvers<void>() };
-    const answerAtOnce = mockExecuteQueryOnce.getMockImplementation()!;
-    mockExecuteQueryOnce.mockImplementation(async (sql: string) => {
+    const answerAtOnce = mockRows.getMockImplementation()!;
+    mockRows.mockImplementation(async (sql: string) => {
       await answers[sql.includes("= 'a'") ? "a" : "b"].promise;
       return answerAtOnce(sql);
     });
@@ -396,5 +405,120 @@ describe("useTraceScoreChips lookup", () => {
     snapshot();
     expect(seen).toEqual(["b", "b"]);
     expect(lookups()).toBe(2);
+  });
+
+  const complete = (hits: Record<string, unknown>[]) => ({ data: { hits } });
+  const score = (key: string, more: Record<string, unknown> = {}) => ({
+    evaluation_key: key,
+    score_config_id: key,
+    value_numeric: 1,
+    _timestamp: 1,
+    ...more,
+  });
+  const requests = () => mockSearch.mock.calls.map(([request]) => request);
+
+  it("ranks listed evaluations with the index on, up to exactly the key limit", async () => {
+    const keys = Array.from({ length: MAX_LISTED_KEYS }, (_, i) => score(`k${i}`));
+    mockSearch.mockResolvedValueOnce(complete(keys)).mockResolvedValueOnce(complete([score("k0")]));
+    const header = reader();
+    await header.load("trace", "a", START_US);
+
+    const [first, second] = requests();
+    for (const { query } of [first, second]) expect(query).not.toHaveProperty("use_index");
+    expect(second.query.query.sql).toContain("'k999')");
+    expect(header.chips.value.map((c) => c.key)).toEqual(["k0"]);
+  });
+
+  it.each([
+    ["one key more than the limit", (i: number) => `k${i}`, MAX_LISTED_KEYS + 1],
+    ["a key read that may be cut", () => "k", TRACE_SCORES_LIMIT],
+  ])("ranks every score without the index after %s", async (_, keyAt, count) => {
+    const keys = Array.from({ length: count }, (_, i) => score(keyAt(i)));
+    mockSearch.mockResolvedValueOnce(complete(keys)).mockResolvedValueOnce(complete([score("k")]));
+    const header = reader();
+    await header.load("trace", "a", START_US);
+
+    const [first, second] = requests();
+    expect(first.query).not.toHaveProperty("use_index");
+    expect(second.query.use_index).toBe(false);
+    expect(second.query.query.sql).not.toContain("evaluation_key AS VARCHAR) IN (");
+    expect(header.chips.value.map((c) => c.key)).toEqual(["k"]);
+  });
+
+  const incomplete: [string, Record<string, unknown>][] = [
+    ["partial", { hits: [score("ka")], is_partial: true }],
+    ["function error", { hits: [score("ka")], function_error: ["range clamped"] }],
+    ["error", { hits: [score("ka")], error: "node lost" }],
+    ["missing hits", {}],
+  ];
+  it.each(incomplete)(
+    "fails, with a working retry, on a %s answer to either step",
+    async (_, body) => {
+      const header = reader();
+      mockSearch.mockResolvedValueOnce({ data: body });
+      await header.load("trace", "a", START_US);
+      expect(mockSearch).toHaveBeenCalledTimes(1);
+      expect([header.failed.value, header.chips.value]).toEqual([true, []]);
+
+      mockSearch
+        .mockResolvedValueOnce(complete([score("ka")]))
+        .mockResolvedValueOnce({ data: body });
+      await header.load("trace", "a", START_US);
+      expect(mockSearch).toHaveBeenCalledTimes(3);
+      expect([header.failed.value, header.chips.value]).toEqual([true, []]);
+
+      await header.load("trace", "a", START_US);
+      expect(header.failed.value).toBe(false);
+      expect(header.chips.value.map((c) => c.key)).toEqual(["a"]);
+    },
+  );
+
+  it("asks the same organisation in both steps when the user switches between them", async () => {
+    mockSearch.mockImplementationOnce(async () => {
+      mockState.selectedOrganization = { identifier: "other" };
+      return complete([score("ka")]);
+    });
+    await reader().load("trace", "a", START_US);
+    expect(requests().map((r) => r.org_identifier)).toEqual(["acme", "acme"]);
+
+    await reader().load("trace", "a", START_US);
+    expect(requests().map((r) => r.org_identifier)).toEqual(["acme", "acme", "other", "other"]);
+  });
+
+  it("shows a re-score that lands between the steps, and a new evaluation only after a refresh", async () => {
+    const ledger = [score("ka", { value_numeric: 0.1 })];
+    let landing = () => {
+      ledger[0] = score("ka", { value_numeric: 0.9, _timestamp: 2 });
+      ledger.push(score("late"));
+    };
+    mockSearch.mockImplementation(async ({ query: { query } }) => {
+      if (!isKeysSql(query.sql)) {
+        return complete(ledger.filter((r) => query.sql.includes(`'${r.evaluation_key}'`)));
+      }
+      const keys = complete([...ledger]);
+      landing();
+      landing = () => {};
+      return keys;
+    });
+    const header = reader();
+    const shown = () => header.chips.value.map((c) => [c.key, c.value]);
+    await header.load("trace", "a", START_US);
+    expect(shown()).toEqual([["ka", "0.90"]]);
+
+    await header.load("trace", "a", START_US, true);
+    expect(shown()).toEqual([
+      ["ka", "0.90"],
+      ["late", "1.00"],
+    ]);
+  });
+
+  it("encodes the SQL of both steps where the server asks for it", async () => {
+    mockState.zoConfig.sql_base64_enabled = true;
+    mockSearch.mockResolvedValue(complete([score("ka")]));
+    await reader().load("trace", "a", START_US);
+    for (const { query } of requests()) expect(query.encoding).toBe("base64");
+    expect(b64EncodeUnicode("SELECT evaluation_key")).toBe(
+      requests()[0].query.query.sql.slice(0, 28),
+    );
   });
 });

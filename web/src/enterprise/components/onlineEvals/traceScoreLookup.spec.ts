@@ -15,10 +15,13 @@
 
 // @vitest-environment jsdom
 
-const mockExecuteQueryOnce = vi.fn();
-vi.mock("@/plugins/traces/composables/useLLMStreamQuery", () => ({
-  isCancelledRequest: () => false,
-  useLLMStreamQuery: () => ({ executeQueryOnce: mockExecuteQueryOnce }),
+const mockRows = vi.fn();
+vi.mock("@/services/search", () => ({
+  default: {
+    search: async ({ query }: { query: { query: { sql: string } } }) => ({
+      data: { hits: await mockRows(query.query.sql) },
+    }),
+  },
 }));
 
 vi.mock("@/services/online-evals.service", () => ({
@@ -42,13 +45,13 @@ vi.mock("vue-router", async (importOriginal) => ({
 
 const START_US = 1_700_000_000_000_000;
 const lookups = () =>
-  mockExecuteQueryOnce.mock.calls.filter(([sql]) => sql.startsWith("SELECT evaluation_key")).length;
+  mockRows.mock.calls.filter(([sql]) => sql.startsWith("SELECT evaluation_key")).length;
 
 describe("one trace open", () => {
   beforeEach(() => {
     queryClient.clear();
-    mockExecuteQueryOnce.mockReset();
-    mockExecuteQueryOnce.mockImplementation(async (sql: string) => {
+    mockRows.mockReset();
+    mockRows.mockImplementation(async (sql: string) => {
       const trace = /trace_id AS VARCHAR\) = '([^']+)'/.exec(sql)![1];
       return [
         {
