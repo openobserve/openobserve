@@ -48,7 +48,7 @@ export const usePagination = () => {
     fnParsedSQL,
     hasAggregation,
     isLimitQuery,
-    getOuterLimit,
+    getSqlPageSize,
     isDistinctQuery,
     isWithQuery,
     addTraceId,
@@ -102,14 +102,9 @@ export const usePagination = () => {
         }
         //if the query has limit then we need to set the size to the limit and we are doing it as we also don't support pagination for limit
         if (isLimitQuery(parsedSQL)) {
-          const limit: any = getOuterLimit(parsedSQL);
-          queryReq.query.size = limit.value[0].value;
+          queryReq.query.size = getSqlPageSize(parsedSQL);
           searchObj.meta.resultGrid.showPagination = false;
           //searchObj.meta.resultGrid.rowsPerPage = queryReq.query.size;
-
-          if (limit.separator == "offset") {
-            queryReq.query.from = limit.value[1].value || 0;
-          }
           delete queryReq.query.track_total_hits;
         }
 

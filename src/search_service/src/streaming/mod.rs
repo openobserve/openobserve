@@ -336,6 +336,8 @@ impl<'a> PartitionedSearch<'a> {
         }
 
         self.finish.apply(&mut res);
+        // Partitions are searched from 0, so say which `from` the page was cut with.
+        res.from = self.input.req.query.from;
 
         self.scan_size += res.scan_size;
         self.scan_records += res.scan_records;
@@ -581,6 +583,7 @@ mod tests {
     #[tokio::test]
     async fn the_page_is_cut_before_the_vrl() {
         let mut req = Request::default();
+        req.query.from = 1;
         req.query.size = 2;
         let input = SearchInput::new("t", "org", StreamType::Logs, req);
         let send = async |vrl: &str, partitions: &[&[i64]]| {
@@ -603,7 +606,7 @@ mod tests {
 
             let mut chunks = Vec::new();
             while let Some(Ok(StreamResponses::SearchResponse { results, .. })) = rx.recv().await {
-                assert_eq!(results.total, results.hits.len());
+                assert_eq!((results.total, results.from), (results.hits.len(), 1));
                 let rows = results.hits.iter().map(|h| h["a"].as_i64().unwrap());
                 chunks.push(rows.collect::<Vec<_>>());
             }
@@ -611,12 +614,12 @@ mod tests {
         };
 
         let row = "if .a == 4 { abort }";
-        assert_eq!(send(row, &[&[4, 3, 2, 1]]).await, [[3]]);
-        assert_eq!(send(row, &[&[5], &[3, 2]]).await, [[5], [3]]);
+        assert_eq!(send(row, &[&[6, 4, 3, 2, 1]]).await, [[3]]);
+        assert_eq!(send(row, &[&[6, 5], &[3, 2]]).await, [[5], [3]]);
 
         // An array VRL runs once, on the page of every partition.
         let array = "#ResultArray#\n. = append(array!(.), [{\"a\": 9}])";
-        assert_eq!(send(array, &[&[3], &[2, 1]]).await, [[3, 2, 9]]);
+        assert_eq!(send(array, &[&[6, 3], &[2, 1]]).await, [[3, 2, 9]]);
     }
 
     #[test]
