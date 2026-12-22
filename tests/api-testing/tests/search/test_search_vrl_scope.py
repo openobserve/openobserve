@@ -1,4 +1,4 @@
-"""Where a search's VRL runs: before the page cut of each query, and never on field values (openobserve#17839)."""
+"""Where a search's VRL runs: on the page cut from the rows, and never on field values (openobserve#17839)."""
 
 from __future__ import annotations
 
@@ -40,14 +40,14 @@ def _window(now: int) -> tuple[int, int]:
 
 
 def _stream_hits(
-    client: OpenObserveClient, stream: str, now: int, size: int, query_fn: str | None = None
+    client: OpenObserveClient, stream: str, now: int, size: int, query_fn: str | None = None, offset: int = 0
 ) -> list[dict[str, Any]]:
     start, end = _window(now)
     query: dict[str, Any] = {
         "sql": f'SELECT * FROM "{stream}"',
         "start_time": start,
         "end_time": end,
-        "from": 0,
+        "from": offset,
         "size": size,
     }
     if query_fn:
@@ -95,9 +95,20 @@ def test_values_stream_ignores_the_page_vrl(client: OpenObserveClient, vrl_strea
     assert _values(client, stream, now, vrl) == {"k0": 9, "k1": 8, "k2": 8}
 
 
-@pytest.mark.parametrize("size", [3, 5])
-def test_result_array_rows_are_cut_to_the_page_size(client: OpenObserveClient, vrl_stream: tuple[str, int], size: int):
-    """openobserve#17839: a #ResultArray# VRL runs before the page cut, so rows it adds never overflow `size`."""
+def test_a_row_vrl_drops_rows_from_its_page_alone(client: OpenObserveClient, vrl_stream: tuple[str, int]):
+    """`from` and `size` count rows before the VRL, so pages neither repeat nor skip rows and are not refilled."""
     stream, now = vrl_stream
+    drop_odd = "if mod(to_int!(.seq), 2) == 1 { abort }\n."
+    pages = [[h["seq"] for h in _stream_hits(client, stream, now, 10, drop_odd, start)] for start in (0, 10, 20)]
+    assert pages == [[0, 2, 4, 6, 8], [10, 12, 14, 16, 18], [20, 22, 24]]
+
+
+@pytest.mark.parametrize("size", [3, 8])
+def test_a_result_array_vrl_runs_once_on_the_page(client: OpenObserveClient, vrl_stream: tuple[str, int], size: int):
+    """A #ResultArray# VRL sees the whole page even across partitions, and the rows it adds are all returned."""
+    stream, now = vrl_stream
+    count = "#ResultArray#\n. = [{\"rows\": length(array!(.))}]\n."
+    assert [h["rows"] for h in _stream_hits(client, stream, now, size, count)] == [size]
+
     seqs = [h["seq"] for h in _stream_hits(client, stream, now, size, FANOUT_VRL)]
-    assert seqs == [i // 2 for i in range(size)], seqs
+    assert seqs == [i // 2 for i in range(size * 2)], seqs

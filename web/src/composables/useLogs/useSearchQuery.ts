@@ -468,6 +468,8 @@ export const useSearchQuery = (t: TranslateFn) => {
     searchObj.data.histogramQuery.query.size = -1;
     delete searchObj.data.histogramQuery.query.quick_mode;
     delete searchObj.data.histogramQuery.query.from;
+    // The VRL is written for log rows, so it could drop or change the histogram's buckets.
+    delete searchObj.data.histogramQuery.query.query_fn;
     delete searchObj.data.histogramQuery.aggs;
     delete queryReq.aggs;
 

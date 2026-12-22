@@ -25,7 +25,8 @@ use config::{
 use infra::errors::Error;
 use vector_enrichment::TableRegistry;
 
-/// A request's VRL, which the engine runs on each chunk after the sort and before the page cut.
+/// A request's VRL, which the engine runs on each chunk's share of the page, or once on the whole
+/// page for an array VRL.
 pub(crate) struct SearchVrl {
     vrl: String,
     result_array: bool,
@@ -57,6 +58,10 @@ impl SearchVrl {
             org_id: org_id.to_string(),
             stream_names,
         })
+    }
+
+    pub(crate) fn is_result_array(&self) -> bool {
+        self.result_array
     }
 
     /// Fails when an array VRL returns no array, so no caller takes the rows it left as its output.

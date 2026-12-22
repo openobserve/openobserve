@@ -339,6 +339,7 @@ describe("useSearchHistogramManager", () => {
           from: 0,
           size: 100,
           quick_mode: true,
+          query_fn: "LmEgPSAx",
           action_id: "action-123",
         },
       };
@@ -356,6 +357,7 @@ describe("useSearchHistogramManager", () => {
       expect(queryReq.query.track_total_hits).toBe(true);
       expect(queryReq.query.from).toBeUndefined();
       expect(queryReq.query.quick_mode).toBeUndefined();
+      expect(queryReq.query.query_fn).toBeUndefined();
       expect(queryReq.query.action_id).toBeUndefined();
       expect(buildWebSocketPayload).toHaveBeenCalled();
       expect(initializeSearchConnection).toHaveBeenCalled();

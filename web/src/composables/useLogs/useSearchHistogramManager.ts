@@ -207,6 +207,8 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
       queryReq.query.size = 0;
       delete queryReq.query.from;
       delete queryReq.query.quick_mode;
+      // The VRL is written for log rows, so it could drop or change the count row.
+      delete queryReq.query.query_fn;
       if (queryReq.query.action_id) delete queryReq.query.action_id;
 
       queryReq.query.track_total_hits = true;

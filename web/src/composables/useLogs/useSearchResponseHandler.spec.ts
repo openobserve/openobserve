@@ -992,6 +992,11 @@ describe("useSearchResponseHandler", () => {
 
       const queryReq = { query: { size: 3, from: 0 } };
 
+      // A search with a VRL asked for no extra row, so there is none to trim.
+      const withVrl = { query: { ...queryReq.query, query_fn: "LmEgPSAx" } };
+      responseHandler.trimPageCountExtraHit(withVrl as any, 3);
+      expect(mockState.searchObj.data.queryResults.hits.length).toBe(3);
+
       responseHandler.trimPageCountExtraHit(queryReq as any, 3);
 
       expect(mockState.searchObj.data.queryResults.hits.length).toBe(2);

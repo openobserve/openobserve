@@ -281,7 +281,12 @@ export const useSearchConnection = (t: TranslateFn) => {
       payload.onError = callbacks.onError;
       payload.onComplete = callbacks.onComplete;
 
-      if (shouldGetPageCount(queryReq) && searchObj.meta.refreshInterval == 0) {
+      // A VRL may drop the extra row, so its absence would not mean there is no next page.
+      if (
+        shouldGetPageCount(queryReq) &&
+        !queryReq.query.query_fn &&
+        searchObj.meta.refreshInterval == 0
+      ) {
         queryReq.query.size = queryReq.query.size + 1;
       }
 

@@ -289,13 +289,13 @@ export const useSearchResponseHandler = () => {
     if (searchObj.meta.refreshInterval == 0) {
       const parsedSQL = fnParsedSQL();
       if (
-        shouldGetPageCount(payload.queryReq, parsedSQL) &&
+        countsPageFromHits(payload.queryReq, parsedSQL) &&
         response.content.results.total === payload.queryReq.query.size
       ) {
         searchObj.data.queryResults.pageCountTotal =
           payload.queryReq.query.size * searchObj.data.resultGrid.currentPage;
       } else if (
-        shouldGetPageCount(payload.queryReq, parsedSQL) &&
+        countsPageFromHits(payload.queryReq, parsedSQL) &&
         response.content.results.total != payload.queryReq.query.size
       ) {
         searchObj.data.queryResults.pageCountTotal =
@@ -315,6 +315,10 @@ export const useSearchResponseHandler = () => {
     if (isPagination) refreshPagination(true);
   };
 
+  // Rows a VRL changed say nothing about the next page, so only the count query sets the total.
+  const countsPageFromHits = (queryReq: SearchRequestPayload, parsedSQL: any): boolean =>
+    !queryReq.query.query_fn && shouldGetPageCount(queryReq, parsedSQL);
+
   const updatePageCountTotal = (
     queryReq: SearchRequestPayload,
     currentHits: number,
@@ -322,10 +326,10 @@ export const useSearchResponseHandler = () => {
   ) => {
     try {
       const parsedSQL = fnParsedSQL();
-      if (shouldGetPageCount(queryReq, parsedSQL) && total === queryReq.query.size) {
+      if (countsPageFromHits(queryReq, parsedSQL) && total === queryReq.query.size) {
         searchObj.data.queryResults.pageCountTotal =
           searchObj.meta.resultGrid.rowsPerPage * searchObj.data.resultGrid.currentPage + 1;
-      } else if (shouldGetPageCount(queryReq, parsedSQL) && total !== queryReq.query.size) {
+      } else if (countsPageFromHits(queryReq, parsedSQL) && total !== queryReq.query.size) {
         searchObj.data.queryResults.pageCountTotal =
           searchObj.meta.resultGrid.rowsPerPage *
             Math.max(searchObj.data.resultGrid.currentPage - 1, 0) +
@@ -339,7 +343,7 @@ export const useSearchResponseHandler = () => {
   const trimPageCountExtraHit = (queryReq: SearchRequestPayload, total: any) => {
     try {
       const parsedSQL = fnParsedSQL();
-      if (shouldGetPageCount(queryReq, parsedSQL) && total === queryReq.query.size) {
+      if (countsPageFromHits(queryReq, parsedSQL) && total === queryReq.query.size) {
         searchObj.data.queryResults.hits = searchObj.data.queryResults.hits.slice(
           0,
           searchObj.data.queryResults.hits.length - 1,

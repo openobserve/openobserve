@@ -18,13 +18,13 @@ use config::{
     utils::sql::is_explain_query,
 };
 
-/// The `from`/`size` page a request asks for, counted across partitions.
+/// The `from`/`size` page a request asks for, counted across partitions in rows before the VRL.
 pub(crate) struct Pagination {
     /// Rows the page asks for; only positive sizes cap the page.
     pub(crate) req_size: i64,
     /// The request's size, which an EXPLAIN still fetches with although nothing caps it.
     fetch_size: i64,
-    curr_res_size: i64,
+    pub(crate) curr_res_size: i64,
     /// Pagination restarts at the first partition and skips `from` rows across partitions.
     hits_to_skip: i64,
     /// Every streaming aggs chunk holds all rows so far, so each one skips `from` again.
