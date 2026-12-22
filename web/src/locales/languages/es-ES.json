@@ -14182,8 +14182,17 @@
             "managed_db": "Base de datos gestionada",
             "pod": "Pod",
             "workload": "Carga de trabajo",
-            "k8s_node": "Nodo de Kubernetes"
+            "k8s_node": "Nodo de Kubernetes",
+            "net_device": "Dispositivo de red"
           },
+          "reason": {
+            "seenDownBy": "Visto caído por {count} vecino | Visto caído por {count} vecinos",
+            "isolated": "Aislado"
+          },
+          "cableDown": "{down} de {cables} enlace caído | {down} de {cables} enlaces caídos",
+          "chassisId": "ID de chasis: {value}",
+          "address": "Dirección: {value}",
+          "moreNetwork": "{count} vecino o host adjunto en mal estado más no mostrado | {count} vecinos o hosts adjuntos en mal estado más no mostrados",
           "cluster": "Clúster: {value}",
           "namespace": "Namespace: {value}",
           "controller": "Controlador: {kind}",
@@ -14223,7 +14232,9 @@
           "related": "Posiblemente relacionado"
         },
         "evidence": {
-          "errors": "Las llamadas de {client} a {server} están fallando desde {time}."
+          "errors": "Las llamadas de {client} a {server} están fallando desde {time}.",
+          "ports_down": "Enlaces entre {client} y {server} caídos desde {time}.",
+          "cut_off": "{server} desconectado de la red desde {time}."
         },
         "viewOnMap": "Ver en el mapa de incidentes",
         "serviceMapTab": "Mapa de servicios",
@@ -19561,7 +19572,8 @@
         "managed_db": "Bases de datos gestionadas",
         "pod": "Pods",
         "workload": "Cargas de trabajo",
-        "k8s_node": "Nodos de Kubernetes"
+        "k8s_node": "Nodos de Kubernetes",
+        "net_device": "Dispositivos de red"
       },
       "loading": "Cargando gráfico de servicio...",
       "retry": "Reintentar",

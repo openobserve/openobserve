@@ -14182,8 +14182,17 @@
             "managed_db": "قاعدة بيانات مُدارة",
             "pod": "Pod",
             "workload": "عبء العمل",
-            "k8s_node": "عقدة Kubernetes"
+            "k8s_node": "عقدة Kubernetes",
+            "net_device": "جهاز الشبكة"
           },
+          "reason": {
+            "seenDownBy": "رُصد انقطاعه لدى {count} جار | رُصد انقطاعه لدى {count} جيران",
+            "isolated": "معزول"
+          },
+          "cableDown": "{down} من {cables} وصلة معطلة | {down} من {cables} وصلات معطلة",
+          "chassisId": "معرّف الهيكل: {value}",
+          "address": "العنوان: {value}",
+          "moreNetwork": "لم يُعرض {count} جار إضافي غير سليم أو مضيف متصل | لم يُعرض {count} جيران إضافيون غير سليمين أو مضيفون متصلون",
           "cluster": "العنقود: {value}",
           "namespace": "مساحة الاسم: {value}",
           "controller": "المتحكم: {kind}",
@@ -14223,7 +14232,9 @@
           "related": "قد يكون مرتبطًا"
         },
         "evidence": {
-          "errors": "الاستدعاءات من {client} إلى {server} تفشل منذ {time}."
+          "errors": "الاستدعاءات من {client} إلى {server} تفشل منذ {time}.",
+          "ports_down": "الروابط بين {client} و{server} معطلة منذ {time}.",
+          "cut_off": "{server} مقطوع عن الشبكة منذ {time}."
         },
         "viewOnMap": "عرض على خريطة الحوادث",
         "serviceMapTab": "خريطة الخدمة",
@@ -19561,7 +19572,8 @@
         "managed_db": "قواعد البيانات المُدارة",
         "pod": "Pods",
         "workload": "أعباء العمل",
-        "k8s_node": "عقد Kubernetes"
+        "k8s_node": "عقد Kubernetes",
+        "net_device": "أجهزة الشبكة"
       },
       "loading": "رسم بياني خدمة التحميل...",
       "retry": "إعادة المحاولة",

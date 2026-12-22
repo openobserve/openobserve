@@ -14182,8 +14182,17 @@
             "managed_db": "Cơ sở dữ liệu được quản lý",
             "pod": "Pod",
             "workload": "Workload",
-            "k8s_node": "Node Kubernetes"
+            "k8s_node": "Node Kubernetes",
+            "net_device": "Thiết bị mạng"
           },
+          "reason": {
+            "seenDownBy": "Bị {count} láng giềng ghi nhận ngừng hoạt động | Bị {count} láng giềng ghi nhận ngừng hoạt động",
+            "isolated": "Bị cô lập"
+          },
+          "cableDown": "{down} trong {cables} liên kết ngừng hoạt động | {down} trong {cables} liên kết ngừng hoạt động",
+          "chassisId": "ID khung máy: {value}",
+          "address": "Địa chỉ: {value}",
+          "moreNetwork": "Còn {count} láng giềng hoặc máy chủ gắn kèm không khỏe mạnh khác không được hiển thị | Còn {count} láng giềng hoặc máy chủ gắn kèm không khỏe mạnh khác không được hiển thị",
           "cluster": "Cluster: {value}",
           "namespace": "Namespace: {value}",
           "controller": "Controller: {kind}",
@@ -14223,7 +14232,9 @@
           "related": "Có thể liên quan"
         },
         "evidence": {
-          "errors": "Các cuộc gọi từ {client} đến {server} đang lỗi từ {time}."
+          "errors": "Các cuộc gọi từ {client} đến {server} đang lỗi từ {time}.",
+          "ports_down": "Liên kết giữa {client} và {server} đã ngừng hoạt động từ {time}.",
+          "cut_off": "{server} bị ngắt khỏi mạng từ {time}."
         },
         "viewOnMap": "Xem trên Bản đồ sự cố",
         "serviceMapTab": "Bản đồ dịch vụ",
@@ -19561,7 +19572,8 @@
         "managed_db": "Cơ sở dữ liệu được quản lý",
         "pod": "Pod",
         "workload": "Workload",
-        "k8s_node": "Node Kubernetes"
+        "k8s_node": "Node Kubernetes",
+        "net_device": "Thiết bị mạng"
       },
       "loading": "Đang tải biểu đồ dịch vụ...",
       "retry": "Thử lại",
