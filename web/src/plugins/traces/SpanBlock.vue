@@ -52,7 +52,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            the bar itself — that would rebase them onto the span. -->
       <div
         class="relative flex w-full cursor-pointer flex-nowrap items-center"
-        @click="selectSpan(span.spanId)"
         data-test="span-block-select-trigger"
       >
         <div
@@ -178,6 +177,37 @@ const BAR_LABEL_TOP_REM = "-0.25rem";
  */
 const BAR_LABEL_ABOVE_REM = "-1rem";
 
+// One shared ResizeObserver across all virtualized rows prevents O(rows) observer churn during scroll.
+const rowResizeCallbacks = new WeakMap<Element, (width: number) => void>();
+const containerWidthCache = new WeakMap<Element, number>();
+let sharedRowResizeObserver: ResizeObserver | null = null;
+
+// Key width cache on TraceTree's shared virtualizer container, not SpanBlock's per-row wrapper.
+function getSharedTimelineContainer(el: Element): Element | null {
+  return el.closest(".span-row")?.parentElement?.parentElement ?? el.parentElement;
+}
+
+function observeRowWidth(el: Element, cb: (width: number) => void): () => void {
+  rowResizeCallbacks.set(el, cb);
+  if (!sharedRowResizeObserver && typeof ResizeObserver !== "undefined") {
+    sharedRowResizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const width = entry.contentRect.width;
+        const container = getSharedTimelineContainer(entry.target);
+        if (container && width > 0) {
+          containerWidthCache.set(container, width);
+        }
+        rowResizeCallbacks.get(entry.target)?.(width);
+      }
+    });
+  }
+  sharedRowResizeObserver?.observe(el);
+  return () => {
+    rowResizeCallbacks.delete(el);
+    sharedRowResizeObserver?.unobserve(el);
+  };
+}
+
 /*
  * Tick height is `h-3` (12px) in the markup above — 1.5x this surface's 8px span
  * bar, so every tick overhangs it by 2px above and below.
@@ -246,7 +276,7 @@ export default defineComponent({
     const { searchObj } = useTraces();
     const spanBlock: any = ref(null);
     const spanBlockWidth = ref(0);
-    let _resizeObserver: ResizeObserver | null = null;
+    let stopResizeObserver: (() => void) | null = null;
     let _debounceTimer: ReturnType<typeof setTimeout> | null = null;
     const onePixelPercent = ref(0);
     const defocusSpan = computed(() => {
@@ -386,40 +416,44 @@ export default defineComponent({
       // pre-selected span is owned by TraceTree (virtualizer scrollToIndex).
 
       if (spanBlock.value) {
-        // Measure once, synchronously. The observer's callback is debounced by
-        // 300ms, so without this the row spends a third of a second at
-        // `spanBlockWidth === 0`, where the cluster threshold is 0 and every
-        // event renders as its own overlapping tick. Rows are virtualized and
-        // remount on scroll, so that burst would repeat for every row that
-        // scrolls into view.
-        onResize();
+        const container = getSharedTimelineContainer(spanBlock.value);
+        const cachedWidth = container ? containerWidthCache.get(container) : undefined;
+        if (cachedWidth && cachedWidth > 0) {
+          spanBlockWidth.value = cachedWidth;
+        } else if (typeof ResizeObserver === "undefined") {
+          onResize();
+        }
 
-        _resizeObserver = new ResizeObserver(() => {
-          if (_debounceTimer) clearTimeout(_debounceTimer);
-          _debounceTimer = setTimeout(() => onResize(), 300);
+        stopResizeObserver = observeRowWidth(spanBlock.value, (width) => {
+          const nextWidth = width > 0 ? width : (spanBlock.value?.clientWidth ?? 0);
+          if (_debounceTimer) {
+            clearTimeout(_debounceTimer);
+            _debounceTimer = null;
+          }
+          if (nextWidth === spanBlockWidth.value) return;
+          if (spanBlockWidth.value === 0 && nextWidth > 0) {
+            spanBlockWidth.value = nextWidth;
+            return;
+          }
+          _debounceTimer = setTimeout(() => {
+            _debounceTimer = null;
+            spanBlockWidth.value = width > 0 ? width : (spanBlock.value?.clientWidth ?? 0);
+          }, 300);
         });
-        _resizeObserver.observe(spanBlock.value);
       }
     });
 
     watch(
-      () => props.span.startTimeUs,
+      () => [
+        props.span?.startTimeUs,
+        props.baseTracePosition?.startTimeUs,
+        props.baseTracePosition?.durationUs,
+      ],
       () => {
         leftPosition.value = getLeftPosition();
       },
       {
         immediate: true,
-      },
-    );
-
-    watch(
-      () => props.baseTracePosition,
-      () => {
-        leftPosition.value = getLeftPosition();
-      },
-      {
-        immediate: true,
-        deep: true,
       },
     );
 
@@ -516,12 +550,18 @@ export default defineComponent({
     };
 
     const onResize = () => {
-      spanBlockWidth.value = spanBlock.value.clientWidth;
+      const width = spanBlock.value?.clientWidth ?? 0;
+      spanBlockWidth.value = width;
+      const container = spanBlock.value ? getSharedTimelineContainer(spanBlock.value) : null;
+      if (container && width > 0) {
+        containerWidthCache.set(container, width);
+      }
     };
 
     onBeforeUnmount(() => {
       if (_debounceTimer) clearTimeout(_debounceTimer);
-      _resizeObserver?.disconnect();
+      stopResizeObserver?.();
+      stopResizeObserver = null;
     });
 
     const onSpanHover = () => {
