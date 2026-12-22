@@ -110,7 +110,9 @@ impl<'a> PartitionedSearch<'a> {
         let req = &input.req;
 
         if input.mode != SearchMode::WholeWindow {
-            self.plan = partition::plan_partitions(input, self.sql.clone()).await?;
+            // An array VRL waits for the last answer, so earlier ones would only add their flags.
+            let answers_once = input.mode == SearchMode::FoldedPartitions || self.has_array_vrl();
+            self.plan = partition::plan_partitions(input, self.sql.clone(), answers_once).await?;
         }
         let streaming_aggs = self.plan.streaming_aggs().is_some();
         let ranges = self.plan.ranges();
@@ -278,6 +280,11 @@ impl<'a> PartitionedSearch<'a> {
 
         self.pagination.skip(res, streaming_aggs);
         self.pagination.take(res, streaming_aggs);
+
+        // An all-NULL row takes its slot of the page, so it goes only once the page is cut.
+        res.hits
+            .retain(|hit| hit.as_object().is_none_or(|row| !row.is_empty()));
+        res.total = res.hits.len();
     }
 
     /// Holds results until a chunk is due: a row VRL runs on each partition that `sends`, an array
@@ -291,7 +298,7 @@ impl<'a> PartitionedSearch<'a> {
     ) -> Result<bool, infra::errors::Error> {
         merge_chunk(&mut self.held, res, self.plan.streaming_aggs().is_some());
 
-        let array_vrl = self.vrl.as_ref().is_some_and(SearchVrl::is_result_array);
+        let array_vrl = self.has_array_vrl();
         let due = if array_vrl { done } else { sends };
         let Some(mut page) = self.held.take_if(|_| due) else {
             return Ok(true);
@@ -317,6 +324,10 @@ impl<'a> PartitionedSearch<'a> {
             window
         };
         Ok(self.emit.chunk(page, streaming_id, window).await)
+    }
+
+    fn has_array_vrl(&self) -> bool {
+        self.vrl.as_ref().is_some_and(SearchVrl::is_result_array)
     }
 
     fn run_vrl(&self, res: &mut Response) -> Result<(), infra::errors::Error> {
@@ -550,6 +561,14 @@ mod tests {
         by_row.cut_to_page(&mut res, 2);
         assert!(by_row.send_page(res, (0, 0), true, false).await.unwrap());
         assert_eq!(sent().await, (vec![3], 1));
+
+        // An all-NULL row takes a slot of the page, but is not sent.
+        let mut with_null = run("");
+        let mut res = rows(&[4, 3]);
+        res.hits[0] = serde_json::json!({});
+        with_null.cut_to_page(&mut res, 2);
+        assert!(with_null.pagination.is_full());
+        assert_eq!((res.hits.len(), res.total), (1, 1));
 
         // An array VRL waits for both partitions, then sees their page once.
         let mut by_array = run("#ResultArray#\n. = append(array!(.), [{\"a\": 9}])");

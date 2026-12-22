@@ -107,11 +107,12 @@ pub(crate) enum PartitionSource {
 }
 
 /// Cuts a search's window into partitions around the cached aggregation and row results its
-/// cache mode lets it read.
+/// cache mode lets it read; `answers_once` makes an aggregation answer at its last slice alone.
 #[tracing::instrument(name = "service:search_partition", skip_all)]
 pub(crate) async fn plan_partitions(
     input: &SearchInput,
     sql: Arc<Sql>,
+    answers_once: bool,
 ) -> Result<PartitionPlan, Error> {
     let (trace_id, org_id, req) = (input.trace_id.as_str(), input.org_id.as_str(), &input.req);
     let user_id = input.user_id.as_deref();
@@ -162,7 +163,9 @@ pub(crate) async fn plan_partitions(
         ]));
     }
 
-    let Some(run) = prepare_streaming_aggregate(trace_id, input, &ctx, fields).await? else {
+    let Some(run) =
+        prepare_streaming_aggregate(trace_id, input, &ctx, fields, answers_once).await?
+    else {
         log::info!(
             "[trace_id {trace_id}] search_partition: return single partition because the aggregation cache declined the query"
         );

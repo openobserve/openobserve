@@ -45,7 +45,7 @@ pub(super) fn build(
     let batches = batches.iter().collect::<Vec<_>>();
     let rows = record_batches_to_json_rows(&batches)
         .map_err(|e| Error::ErrorCode(ErrorCodes::ServerInternalError(e.to_string())))?;
-    for row in rows.into_iter().filter(|v| !v.is_empty()) {
+    for row in rows {
         res.add_hit(json::Value::Object(row));
     }
 

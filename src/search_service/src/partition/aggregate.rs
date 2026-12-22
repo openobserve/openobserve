@@ -42,7 +42,7 @@ use crate::{
         },
         request::PartitionRequest,
     },
-    input::{CacheMode, SearchInput, SearchMode},
+    input::{CacheMode, SearchInput},
     partition::sql_context::PartitionSqlContext,
     sql::{Sql, histogram::mentions_histogram},
 };
@@ -52,8 +52,8 @@ use crate::{
 pub(crate) struct StreamingAggsRun {
     pub(crate) state: Arc<StreamingAggsState>,
     pub(crate) slices: Vec<([i64; 2], SliceSource)>,
-    /// Per slice: it merges every earlier window and sends the answer so far. Each answer
-    /// re-reads all earlier windows, so a fold answers once and a stream at Fibonacci slices.
+    /// Per slice: it sends the answer so far. Each answer re-reads all earlier windows, so a fold
+    /// or an array VRL answers once and any other stream at Fibonacci slices.
     answers: Vec<bool>,
 }
 
@@ -61,11 +61,11 @@ impl StreamingAggsRun {
     pub(crate) fn new(
         state: StreamingAggsState,
         slices: Vec<([i64; 2], SliceSource)>,
-        folded: bool,
+        answers_once: bool,
     ) -> Self {
         let count = slices.len();
         let answers = (1..=count)
-            .map(|n| n == count || (!folded && is_fibonacci(n)))
+            .map(|n| n == count || (!answers_once && is_fibonacci(n)))
             .collect();
         Self {
             state: Arc::new(state),
@@ -160,6 +160,7 @@ pub(crate) async fn prepare_streaming_aggregate(
     input: &SearchInput,
     ctx: &PartitionSqlContext,
     agg_cache_fields: &[String],
+    answers_once: bool,
 ) -> Result<Option<StreamingAggsRun>, Error> {
     let req = &input.req;
     let org_id = &ctx.sql.org_id;
@@ -245,8 +246,7 @@ pub(crate) async fn prepare_streaming_aggregate(
         digest,
         input.cache == CacheMode::Refresh,
     );
-    let folded = input.mode == SearchMode::FoldedPartitions;
-    Ok(Some(StreamingAggsRun::new(state, slices, folded)))
+    Ok(Some(StreamingAggsRun::new(state, slices, answers_once)))
 }
 
 pub(crate) fn cardinality_fields(
@@ -343,9 +343,10 @@ mod tests {
         run.slice(1);
         assert_eq!(run.state.files(), ["a.arrow", "b.arrow"]);
 
-        let answering = |folded| {
+        let answering = |answers_once| {
             let slices = vec![([0, 1], SliceSource::Run(WindowFile::QueryLocal)); 120];
-            let plan = PartitionPlan::Aggregate(StreamingAggsRun::new(state(), slices, folded));
+            let plan =
+                PartitionPlan::Aggregate(StreamingAggsRun::new(state(), slices, answers_once));
             (0..120)
                 .filter(|&idx| plan.sends(idx))
                 .map(|idx| idx + 1)

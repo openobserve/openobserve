@@ -18,7 +18,8 @@ use config::{
     utils::sql::is_explain_query,
 };
 
-/// The `from`/`size` page a request asks for, counted across partitions in rows before the VRL.
+/// The `from`/`size` page a request asks for, counted across partitions in rows before the VRL,
+/// all-NULL ones included.
 pub(crate) struct Pagination {
     /// Rows the page asks for; only positive sizes cap the page.
     pub(crate) req_size: i64,

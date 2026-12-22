@@ -26,7 +26,9 @@ pub(crate) fn sort_unordered_chunk(res: &mut Response, fallback_order_by_col: Op
     if res.order_by.is_some() {
         return;
     }
-    let Some(row) = res.hits.first().and_then(Value::as_object) else {
+    // An all-NULL row has no keys to pick a column from.
+    let mut rows = res.hits.iter().filter_map(Value::as_object);
+    let Some(row) = rows.find(|row| !row.is_empty()) else {
         return;
     };
 
@@ -152,11 +154,12 @@ mod tests {
     fn test_order_search_results_with_fallback_column() {
         let mut response = create_test_response();
         response.order_by = None;
+        response.hits.insert(0, json!({}));
 
         let mut result = response.clone();
         sort_unordered_chunk(&mut result, Some("timestamp"));
 
-        // Should use fallback column with descending order
+        // Should use fallback column with descending order, also past an all-NULL first row
         assert_eq!(result.order_by, Some(OrderBy::Desc));
         assert_eq!(result.order_by_metadata.len(), 1);
         assert_eq!(result.order_by_metadata[0].0, "timestamp");
