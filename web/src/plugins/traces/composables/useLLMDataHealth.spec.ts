@@ -150,6 +150,18 @@ describe("useLLMDataHealth — scope changes", () => {
     expect(h.loading.value).toBe(false);
   });
 
+  it("a cancelled rerun of a failed check still says it failed", async () => {
+    const h = useLLMDataHealth();
+    getDataHealth.mockRejectedValueOnce({ isAxiosError: true, response: { status: 404 } });
+    await h.fetchHealth("org", params);
+    getDataHealth.mockReturnValueOnce(new Promise(() => {}));
+    void h.fetchHealth("org", { ...params, refresh: true });
+    expect(h.error.value).toBe(false);
+
+    h.cancel();
+    expect([h.error.value, h.unsupported.value]).toEqual([true, true]);
+  });
+
   it("a cancelled check of a moved window puts the last check back", async () => {
     const h = useLLMDataHealth();
     getDataHealth.mockResolvedValueOnce(response());

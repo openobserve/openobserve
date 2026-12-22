@@ -32,6 +32,11 @@ vi.mock("vuex", () => ({
   useStore: () => ({ state: { selectedOrganization: { identifier: "o" } } }),
 }));
 
+const { cancelHandlers } = vi.hoisted(() => ({ cancelHandlers: [] as Array<() => void> }));
+vi.mock("@/enterprise/composables/useAiCancelView", () => ({
+  useAiOnCancel: (handler: () => void) => cancelHandlers.push(handler),
+}));
+
 const push = vi.fn();
 vi.mock("vue-router", () => ({ useRouter: () => ({ push }) }));
 
@@ -50,7 +55,7 @@ vi.mock("./LLMPanelCard.vue", () => ({
 vi.mock("@/lib/core/Table/OTable.vue", () => ({
   default: {
     name: "OTable",
-    props: ["data"],
+    props: ["data", "emptyMessage"],
     template: `<div><div v-for="row in data" :key="row.key" :data-test="'row-' + row.key">
       <slot name="cell-value" :row="row" /></div></div>`,
   },
@@ -172,6 +177,38 @@ describe("LLMCostAttribution dimension switch", () => {
     expect(executeQuery).toHaveBeenCalledTimes(2);
     expect(wrapper.find('[data-test="row-v:u_1"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="row-v:gpt-4o"]').exists()).toBe(false);
+  });
+});
+
+describe("LLMCostAttribution after Cancel", () => {
+  it("returns to the dimension whose rows are shown", async () => {
+    respond([hit("gpt-4o", 6)]);
+    const wrapper = await mountPanel();
+    executeQuery.mockReturnValue(new Promise(() => {}));
+    const toggle = wrapper.findComponent(OToggleGroup);
+    toggle.vm.$emit("update:modelValue", "user");
+    await flushPromises();
+    expect(toggle.props("modelValue")).toBe("user");
+    expect(executeQuery).toHaveBeenCalledTimes(2);
+
+    cancelHandlers.at(-1)?.();
+    await flushPromises();
+    expect(toggle.props("modelValue")).toBe("model");
+    expect(wrapper.find('[data-test="row-v:gpt-4o"]').exists()).toBe(true);
+    // Going back asks for nothing.
+    expect(executeQuery).toHaveBeenCalledTimes(2);
+  });
+
+  it("still says it could not load when it stops the refresh of a failed load", async () => {
+    executeQuery.mockRejectedValueOnce(new Error("boom"));
+    const wrapper = await mountPanel();
+    executeQuery.mockReturnValue(new Promise(() => {}));
+    await wrapper.setProps({ refreshKey: 1 });
+    cancelHandlers.at(-1)?.();
+    await flushPromises();
+    expect(wrapper.findComponent({ name: "OTable" }).props("emptyMessage")).toBe(
+      "llmAttribution.loadFailed",
+    );
   });
 });
 

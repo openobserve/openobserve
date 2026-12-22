@@ -135,7 +135,10 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import useStreams from "@/composables/useStreams";
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
 import LLMPartialChip from "@/plugins/traces/LLMPartialChip.vue";
-import { useLLMStreamQuery } from "@/plugins/traces/composables/useLLMStreamQuery";
+import {
+  DEFAULT_QUERY_ROWS,
+  useLLMStreamQuery,
+} from "@/plugins/traces/composables/useLLMStreamQuery";
 import { quantizeRange } from "@/composables/query/queryClient";
 import { formatTimeWithSuffix } from "@/utils/zincutils";
 import { formatCost } from "@/utils/llmUtils";
@@ -310,6 +313,8 @@ async function load() {
     };
     try {
       answer.rows = await executeQuery(sql, w.start, w.end, "traces", { onIncomplete: cutShort });
+      // A full page may have left rows out, and nothing else tells.
+      if (answer.rows.length >= DEFAULT_QUERY_ROWS) cutShort([]);
     } catch (e) {
       cutShort(e instanceof Error && e.message ? [e.message] : []);
       answer.rows = null;

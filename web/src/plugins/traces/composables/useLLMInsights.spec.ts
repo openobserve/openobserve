@@ -167,6 +167,88 @@ describe("useLLMInsights — partial answers", () => {
   });
 });
 
+describe("useLLMInsights — a cancelled load leaves what was shown", () => {
+  // Query order: the histogram, the counts, the usage totals, the agent-only usage, P95.
+  const start = async (api: ReturnType<typeof useLLMInsights>) => {
+    const from = mockFetchQueryDataWithHttpStream.mock.calls.length;
+    const load = api.fetchAll("default", 100, 200);
+    await flushPromises();
+    const queries = mockFetchQueryDataWithHttpStream.mock.calls
+      .slice(from)
+      .map(([, callbacks]: any) => callbacks);
+    return { load, queries };
+  };
+  const answer = (queries: any[], cost: number, p95: number) => {
+    driveKpiHits(queries[2], { total_cost: cost });
+    driveKpiHits(queries[4], { p95_duration: p95 });
+  };
+  const shown = (api: ReturnType<typeof useLLMInsights>) => ({
+    cost: api.kpi.value.totalCost,
+    p95: api.kpi.value.p95DurationMicros,
+    p95Unavailable: api.p95Unavailable.value,
+    partialReasons: api.partialReasons.value,
+    error: api.error.value,
+  });
+
+  it.each([
+    {
+      name: "a partial answer's warning",
+      end: (queries: any[]) =>
+        queries.forEach((q, i) => q.complete(null, i === 0 ? { partial: true } : undefined)),
+      expected: { cost: 1, p95: 5, p95Unavailable: false, partialReasons: [], error: null },
+    },
+    {
+      name: "a failed P95",
+      end: (queries: any[]) => {
+        failQuery(queries[4], { message: "p95 failed" });
+        queries.slice(0, 4).forEach((q) => q.complete());
+      },
+      expected: { cost: 1, p95: 0, p95Unavailable: true, partialReasons: null, error: null },
+    },
+    {
+      name: "a failed load's error",
+      end: (queries: any[]) => {
+        failQuery(queries[0], { message: "boom" });
+        queries.slice(1).forEach((q) => q.complete());
+      },
+      expected: { cost: 0, p95: 0, p95Unavailable: false, partialReasons: null, error: "boom" },
+    },
+  ])("keeps $name", async ({ end, expected }) => {
+    const api = useLLMInsights();
+    const first = await start(api);
+    answer(first.queries, 1, 5);
+    end(first.queries);
+    await first.load;
+    expect(shown(api)).toEqual(expected);
+
+    // A second refresh over a running one must not take the running one's cleared state for the shown one.
+    await start(api);
+    const { queries } = await start(api);
+    // P95 alone is not a load's result, so it does not land next to the older numbers.
+    driveKpiHits(queries[4], { p95_duration: 9 });
+    queries[4].complete();
+    await flushPromises();
+    api.cancelAll();
+    expect(shown(api)).toEqual(expected);
+  });
+
+  it("shows no P95, rather than the older load's, when only P95 was still running", async () => {
+    const api = useLLMInsights();
+    const first = await start(api);
+    answer(first.queries, 1, 5);
+    first.queries.forEach((q) => q.complete());
+    await first.load;
+
+    const { queries } = await start(api);
+    driveKpiHits(queries[2], { total_cost: 2 });
+    queries.slice(0, 4).forEach((q) => q.complete());
+    await flushPromises();
+    expect(api.loading.value).toBe(false);
+    api.cancelAll();
+    expect(shown(api)).toMatchObject({ cost: 2, p95: 0, p95Unavailable: true });
+  });
+});
+
 describe("useLLMInsights — fetchAll early returns", () => {
   // The dashboard's onMounted fires before stream selection / time
   // resolution finishes. Bail without firing any network call so we

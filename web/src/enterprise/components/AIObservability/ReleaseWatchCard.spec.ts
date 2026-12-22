@@ -16,6 +16,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import type * as Vuex from "vuex";
+import type * as StreamQuery from "@/plugins/traces/composables/useLLMStreamQuery";
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
 import { clearInsightsCaches } from "@/plugins/traces/llmInsightsCache";
 import { releaseWatchMuteKey } from "./releaseWatch";
@@ -24,7 +25,8 @@ import { releaseWatchMuteKey } from "./releaseWatch";
 const mockExecuteQuery = vi.fn(() => new Promise<unknown[]>(() => {}));
 const mockCancelAll = vi.fn();
 const mockGetStream = vi.fn().mockResolvedValue({ schema: [] });
-vi.mock("@/plugins/traces/composables/useLLMStreamQuery", () => ({
+vi.mock("@/plugins/traces/composables/useLLMStreamQuery", async (importOriginal) => ({
+  ...(await importOriginal<typeof StreamQuery>()),
   useLLMStreamQuery: () => ({ executeQuery: mockExecuteQuery, cancelAll: mockCancelAll }),
 }));
 vi.mock("@/composables/useStreams", () => ({
@@ -232,6 +234,25 @@ describe("ReleaseWatchCard", () => {
         expect(card.has("release-watch-verdict")).toBe(true);
       },
     );
+  });
+
+  it.each([
+    { rows: 999, introduced: true },
+    // The page is full, so the previous version may have failed this way in a trace left out.
+    { rows: 1000, introduced: false },
+  ])("names a new failure after $rows previous messages: $introduced", async (previous) => {
+    mockGetStream.mockResolvedValue({ schema: [{ name: "status_message" }] });
+    mockExecuteQuery.mockImplementation((async (sql: string) => {
+      if (!sql.includes("status_message")) return [windowRow];
+      return sql.includes("gen_ai_agent_version = '1'")
+        ? Array.from({ length: previous.rows }, () => ({ msg: "timeout" }))
+        : [{ msg: "quota exceeded" }];
+    }) as any);
+    const wrapper = mount(ReleaseWatchCard, { props: pairProps() });
+    await flushPromises();
+    const has = (id: string) => wrapper.find(`[data-test="${id}"]`).exists();
+    expect(has("release-watch-introduced")).toBe(previous.introduced);
+    expect(has("llm-partial-chip")).toBe(!previous.introduced);
   });
 
   it("keeps the card, marked partial, when only the failure-message query fails", async () => {

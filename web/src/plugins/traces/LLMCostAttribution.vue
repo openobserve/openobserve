@@ -22,7 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="llm-cost-attribution"
   >
     <template #actions>
-      <OToggleGroup :model-value="dim" @update:model-value="(v) => (dim = v as FilterDim)">
+      <OToggleGroup :model-value="dim" @update:model-value="(v) => pickDim(v as FilterDim)">
         <OToggleGroupItem
           v-for="d in DIMS"
           :key="d"
@@ -185,6 +185,8 @@ const failed = ref(false);
 const partialReasons = ref<string[] | null>(null);
 let seq = 0;
 let lastRefreshKey = props.refreshKey;
+// The dimension of the rows shown; Cancel returns the toggle to it.
+let shownDim: FilterDim = dim.value;
 
 const columnPresent = computed(() => schemaColumns.value.has(FILTER_COLUMNS[dim.value]));
 const result = computed(() => toAttributionRows(hits.value));
@@ -337,10 +339,14 @@ async function load() {
   const by = dim.value;
   const column = FILTER_COLUMNS[by];
   loading.value = !!stream;
-  failed.value = false;
+  const show = (rows: AttributionHit[], reasons: string[] | null = null, isFailed = false) => {
+    hits.value = rows;
+    partialReasons.value = reasons;
+    failed.value = isFailed;
+    shownDim = by;
+  };
   if (!stream) {
-    hits.value = [];
-    partialReasons.value = null;
+    show([]);
     return;
   }
   if (schema?.stream !== stream) schema = { stream, columns: streamColumns(stream) };
@@ -348,8 +354,7 @@ async function load() {
   if (mine !== seq) return;
   schemaColumns.value = known;
   if (!known.has(column)) {
-    hits.value = [];
-    partialReasons.value = null;
+    show([]);
     loading.value = false;
     return;
   }
@@ -357,8 +362,7 @@ async function load() {
   const ck = `${by}::${selectionKey(org(), stream, scope, startTime, endTime)}`;
   const cached = !forced ? costAttributionCache.get(ck) : undefined;
   if (cached !== undefined) {
-    hits.value = cached;
-    partialReasons.value = null;
+    show(cached);
     loading.value = false;
     return;
   }
@@ -373,26 +377,27 @@ async function load() {
     });
     if (mine === seq) {
       if (!reasons) costAttributionCache.set(ck, rows, cacheGen);
-      hits.value = rows;
-      partialReasons.value = reasons;
+      show(rows, reasons);
     }
   } catch (e) {
     if (mine !== seq) return;
-    hits.value = [];
-    partialReasons.value = null;
-    failed.value = true;
+    show([], null, true);
     console.error("[LLM cost attribution] fetch error", e);
   } finally {
     if (mine === seq) loading.value = false;
   }
 }
 
+function pickDim(next: FilterDim) {
+  if (next === dim.value) return;
+  dim.value = next;
+  load();
+}
+
 // One watcher, so a stream change that also moves the scope loads once, after the stream's schema is known.
-watch(
-  () => [props.stream, dim.value, props.scope, props.startTime, props.endTime, props.refreshKey],
-  load,
-  { immediate: true },
-);
+watch(() => [props.stream, props.scope, props.startTime, props.endTime, props.refreshKey], load, {
+  immediate: true,
+});
 onBeforeUnmount(() => {
   seq++;
   cancelAll();
@@ -401,6 +406,7 @@ onBeforeUnmount(() => {
 useAiOnCancel(() => {
   seq++;
   cancelAll();
+  dim.value = shownDim;
   loading.value = false;
 });
 defineExpose({ cancelAll });

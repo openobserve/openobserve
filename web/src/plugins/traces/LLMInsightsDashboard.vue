@@ -204,7 +204,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :sparklines-a="versionCompare.sparklinesA.value"
       :sparklines-b="versionCompare.sparklinesB.value"
       :sampled-note="versionCompare.sampledNote.value"
-      :loading="versionCompare.loadingA.value || versionCompare.loadingB.value"
+      :loading="versionCompare.loading.value"
       class="flex-1 overflow-y-auto pb-3"
       data-test="llm-insights-compare-view"
       @exit="exitCompareMode"
@@ -1225,7 +1225,8 @@ async function applySearch(query: string) {
 
 watch(error, async (e) => {
   const query = searchQuery.value;
-  if (!e || !query || compareMode.value) return;
+  // Cancel puts the last load's error back, and that load already checked its filter.
+  if (!e || !query || compareMode.value || cancelledSeq === loadSeq) return;
   const mine = ++searchSeq;
   const overlay = ++overlaySeq;
   checkingFilter.value = true;
@@ -1356,6 +1357,8 @@ async function onCompareRun(payload: {
   if (pairKey !== lastComparePairKey.value) {
     lastComparePairKey.value = pairKey;
     versionCompare.setPair(payload.a, payload.b);
+  } else {
+    versionCompare.updatePair(payload.a, payload.b);
   }
   const sharedWindow =
     payload.align === "sameWallClock" ? { start: props.startTime, end: props.endTime } : undefined;
@@ -1966,6 +1969,8 @@ let loadedAgentKey = "";
 let resolvingLoad = -1;
 // A load whose awaits resolve after a newer load began must not fetch, or its stale numbers win the tiles.
 let loadSeq = 0;
+// `loadSeq` as the last Cancel left it.
+let cancelledSeq = -1;
 
 // Single fetch entry point. Always pulls from the current props (which the
 // parent keeps in sync via `recomputeInsightsTimeRange`). Stream selector
@@ -2073,6 +2078,8 @@ async function loadInsights(
     // A large non-agent scan waits for "Pick an agent" or "Run anyway"; nothing queries meanwhile.
     if (largeStreamHold(start, end) !== null) {
       cancelAll();
+      // Another selection's failure must not cover this one's notice.
+      error.value = null;
       clearDataHealth();
       return;
     }
@@ -2195,14 +2202,12 @@ watch(
   { flush: "sync" },
 );
 // The header's Cancel/Refresh: the whole load and a compare run, not just the KPI summary.
-const loading = computed(
-  () => loadInFlight.value || versionCompare.loadingA.value || versionCompare.loadingB.value,
-);
+const loading = computed(() => loadInFlight.value || versionCompare.loading.value);
 
 // The header's Cancel; the agents request is shared, so it runs on and only its result is dropped.
 function cancel() {
   // A load still waiting on the stream list or the agents must not go on to fetch.
-  loadSeq++;
+  cancelledSeq = ++loadSeq;
   dropAgentsLoad();
   loadInFlight.value = false;
   switching.value = false;

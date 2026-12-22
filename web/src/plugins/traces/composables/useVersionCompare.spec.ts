@@ -26,6 +26,7 @@ vi.mock("./useLLMInsights", () => ({
         totalCost: 0,
         p95DurationMicros: 0,
       }),
+      sparklines: ref({ cost: [], tokens: [], traces: [1], p95Micros: [], errorRate: [] }),
       loading: ref(false),
       p95Loading: ref(false),
       error: ref(null),
@@ -332,6 +333,43 @@ describe("useVersionCompare — a run that cannot finish writes no result", () =
     await act(vc);
     expect(vc.result.value).toBeNull();
     expect(vc.sampledNote.value).toBeNull();
+  });
+});
+
+describe("useVersionCompare — a cancelled run leaves what was shown", () => {
+  it("puts the windows and sparklines back next to the result, and loads until the raw samples land", async () => {
+    const vc = useVersionCompare();
+    const version = (last_seen: number) => makeAgent({ version: "1.5.0", last_seen });
+    const previous = makeAgent({ version: "1.4.0", first_seen: 800 * H, last_seen: 900 * H });
+    vc.setPair(version(1000 * H), previous);
+    await vc.run("traces_stream");
+    const shown = {
+      result: vc.result.value,
+      windows: vc.windows.value,
+      a: vc.sparklinesA.value,
+      b: vc.sparklinesB.value,
+      note: vc.sampledNote.value,
+    };
+    expect(shown.result).not.toBeNull();
+    expect(vc.loading.value).toBe(false);
+
+    vc.updatePair(version(1010 * H), previous);
+    mockFetchRawSample.mockImplementation(() => new Promise(() => {}));
+    void vc.run("traces_stream");
+    mockInstances[0].sparklines.value = { ...shown.a, traces: [2] };
+    await vi.waitFor(() => expect(mockFetchRawSample).toHaveBeenCalledTimes(4));
+    expect(vc.windows.value).not.toEqual(shown.windows);
+    expect(vc.loading.value).toBe(true);
+
+    vc.cancel();
+    expect(vc.loading.value).toBe(false);
+    expect({
+      result: vc.result.value,
+      windows: vc.windows.value,
+      a: vc.sparklinesA.value,
+      b: vc.sparklinesB.value,
+      note: vc.sampledNote.value,
+    }).toEqual(shown);
   });
 });
 

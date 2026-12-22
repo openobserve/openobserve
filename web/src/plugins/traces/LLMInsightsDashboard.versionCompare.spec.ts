@@ -459,6 +459,58 @@ describe("LLMInsightsDashboard — compare mode surfaces", () => {
   });
 });
 
+describe("LLMInsightsDashboard — compare after a refresh", () => {
+  const LAST_SEEN = AGENT_V15.last_seen + 3_600_000_000;
+  // Compare skips P95, so its fetches are told from the page's own.
+  const compareRuns = () =>
+    (mockFetchAll.mock.calls as any[][]).filter((call) => call[6]?.includeLatency === false);
+  const refreshInCompare = async () => {
+    const wrapper = mountDashboard();
+    await flushPromises();
+    await (wrapper.vm as any).loadInsights();
+    await flushPromises();
+    await wrapper.find('[data-test="llm-insights-compare-entry"]').trigger("click");
+    await flushPromises();
+    const view = wrapper.findComponent({ name: "VersionCompareView" });
+    expect(view.props("result")).not.toBeNull();
+    mockFetchAll.mockClear();
+    return {
+      view,
+      refresh: async () => {
+        await (wrapper.vm as any).refresh();
+        await flushPromises();
+      },
+    };
+  };
+
+  it("compares up to when each version was last seen now, keeping the result meanwhile", async () => {
+    const { view, refresh } = await refreshInCompare();
+    mockListVersionsForCompare.mockResolvedValue([
+      { ...AGENT_V15, last_seen: LAST_SEEN },
+      AGENT_V14,
+    ]);
+    const shown: unknown[] = [];
+    mockFetchAll.mockImplementation(async () => {
+      shown.push(view.props("result"));
+      return { kpi: {}, sparklines: {} };
+    });
+    await refresh();
+    expect(compareRuns()).toHaveLength(2);
+    expect(compareRuns().map((call) => call[3].last_seen)).toContain(LAST_SEEN);
+    expect(shown).not.toContain(null);
+  });
+
+  it("keeps the versions compared when the refreshed list fails", async () => {
+    const { view, refresh } = await refreshInCompare();
+    const listed = view.props("versionList");
+    mockListVersionsForCompare.mockRejectedValue(new Error("boom"));
+    await refresh();
+    expect(view.props("versionList")).toEqual(listed);
+    expect(view.props("result")).not.toBeNull();
+    expect(compareRuns()).toHaveLength(0);
+  });
+});
+
 describe("LLMInsightsDashboard — sameWallClock shared window (C1)", () => {
   it("passes the page window as sharedWindow and re-runs on date-picker change while in sameWallClock", async () => {
     const wrapper = mountDashboard();

@@ -205,7 +205,6 @@ async function load() {
   }
   const cacheGen = panelTableCache.getGeneration();
   loading.value = true;
-  failed.value = false;
   cancelled.value = false;
   try {
     const sql = renderPanelSql(props.panel.query.sql, {
@@ -223,6 +222,7 @@ async function load() {
     if (!reasons) panelTableCache.set(ck, hits, cacheGen);
     rows.value = hits;
     partialReasons.value = reasons;
+    failed.value = false;
     landed = true;
   } catch (e) {
     if (mine !== seq) return;

@@ -80,9 +80,9 @@ const mockHealthCancel = vi.fn();
 // The panels' own queries (failing tools, cost attribution) and their unmount cancel.
 const mockPanelQuery = vi.fn(async (): Promise<unknown[]> => []);
 const mockPanelCancelAll = vi.fn();
-const mockCompareLoadingA = ref(false);
+const mockCompareLoading = ref(false);
 const mockCompareCancel = vi.fn(() => {
-  mockCompareLoadingA.value = false;
+  mockCompareLoading.value = false;
 });
 
 vi.mock("./composables/useLLMInsights", () => ({
@@ -128,8 +128,7 @@ vi.mock("./composables/useLLMStreamQuery", () => ({
 
 vi.mock("./composables/useVersionCompare", () => ({
   useVersionCompare: () => ({
-    loadingA: mockCompareLoadingA,
-    loadingB: ref(false),
+    loading: mockCompareLoading,
     cancel: mockCompareCancel,
     windows: ref(null),
     result: ref(null),
@@ -141,6 +140,7 @@ vi.mock("./composables/useVersionCompare", () => ({
     errorA: ref(null),
     errorB: ref(null),
     setPair: vi.fn(),
+    updatePair: vi.fn(),
     run: vi.fn(),
   }),
 }));
@@ -292,7 +292,7 @@ beforeEach(() => {
   queryClient.clear();
   mockP95Unavailable.value = false;
   mockPanelQuery.mockImplementation(async () => []);
-  mockCompareLoadingA.value = false;
+  mockCompareLoading.value = false;
   panelMounts = [];
   for (const k of Object.keys(mockRouteQuery)) delete mockRouteQuery[k];
   mockRouteQuery.type = "stream";
@@ -859,7 +859,7 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
     expect(vm.lastRunAt).toBe(stamp);
 
     vm.compareMode = true;
-    mockCompareLoadingA.value = true;
+    mockCompareLoading.value = true;
     expect(vm.loading).toBe(true);
     vm.cancel();
     expect(mockCompareCancel).toHaveBeenCalled();
@@ -1641,6 +1641,20 @@ describe("LLMInsightsDashboard — search filter", () => {
     expect(state.rejectedSearch).toBe("");
   });
 
+  it("asks nothing when Cancel puts the last load's error back", async () => {
+    mockRouteQuery.q = "model = 'm'";
+    const wrapper = mountDashboard();
+    await flushPromises();
+    mockPanelQuery.mockClear();
+    mockCancelAll.mockImplementationOnce(() => {
+      mockError.value = "query failed";
+    });
+    (wrapper.vm as unknown as { cancel: () => void }).cancel();
+    await flushPromises();
+    expect(mockPanelQuery).not.toHaveBeenCalled();
+    expect(checkState(wrapper).checkingFilter).toBe(false);
+  });
+
   it("keeps the filter-check overlay up while a newer check still runs", async () => {
     mockRouteQuery.q = "gen_ai.x = 1";
     const wrapper = mountDashboard();
@@ -1997,6 +2011,19 @@ describe("LLMInsightsDashboard — large stream notice", () => {
     expect(wrapper.findAll('[data-test="llm-insights-not-run"]').length).toBeGreaterThan(0);
     expect(wrapper.find('[data-test="llm-schema-panel"]').exists()).toBe(false);
     expect(mockFetchAll).not.toHaveBeenCalled();
+  });
+
+  it("shows the notice, not the failure of the selection before it", async () => {
+    mockGetStreams.mockResolvedValue({ list: [bigStream(300 * 1024)] });
+    mockHasLoadedOnce.value = true;
+    mockError.value = "query failed";
+    const wrapper = mountDashboard({ streamName: "big" });
+    await flushPromises();
+    await (wrapper.vm as any).refresh(START, END, false);
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="llm-insights-empty-error"]').exists()).toBe(false);
+    expect(wrapper.findAll('[data-test="llm-insights-not-run"]').length).toBeGreaterThan(0);
   });
 
   it("runs the page and remembers the choice after Run anyway", async () => {

@@ -112,6 +112,22 @@ describe("LLMFailingToolsTable", () => {
     );
   });
 
+  it("still says it could not load when Cancel stops the refresh of a failed load", async () => {
+    executeQuery.mockResolvedValueOnce([{ tool: "grep", calls: 2, failures: 1 }]);
+    const wrapper = await mountTable();
+    executeQuery.mockRejectedValueOnce(new Error("boom"));
+    await wrapper.setProps({ refreshKey: 1 });
+    await flushPromises();
+    executeQuery.mockReturnValueOnce(new Promise(() => {}));
+    await wrapper.setProps({ refreshKey: 2 });
+    cancelHandlers.at(-1)?.();
+    await flushPromises();
+    expect(wrapper.find('[data-test="empty"]').text()).toBe(
+      "aiObservability.panels.failingTools.loadFailed",
+    );
+    expect(wrapper.emitted("empty")?.at(-1)).toEqual([false]);
+  });
+
   it("draws an empty panel as an empty dashboard panel: the shared inline empty state", async () => {
     executeQuery.mockResolvedValue([]);
     const wrapper = await mountTable();

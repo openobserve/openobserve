@@ -31,7 +31,7 @@ import {
   type CompareAgentVersionsResponse,
   type ErrorDiff,
 } from "@/services/gen-ai-agent-mapping.service";
-import { useLLMInsights } from "./useLLMInsights";
+import { useLLMInsights, type LLMSparklineSeries } from "./useLLMInsights";
 import { cancelQueriesOnServer } from "./useLLMStreamQuery";
 import {
   resolveCompareWindows,
@@ -103,6 +103,14 @@ export function useVersionCompare() {
   const rawSampleSettle = new Map<string, () => void>();
   // Bumped by every run() and cancel() (setPair cancels); a run that finds it changed writes nothing.
   let runToken = 0;
+  // True until the run's result lands, its raw samples included.
+  const running = ref(false);
+  // What a run moves before its result lands; Cancel puts it back next to the result still shown.
+  let before: {
+    windows: CompareWindows | null;
+    sparklinesA: LLMSparklineSeries;
+    sparklinesB: LLMSparklineSeries;
+  } | null = null;
 
   const a = ref<GenAiAgentListItem | null>(null) as Ref<GenAiAgentListItem | null>;
   const b = ref<GenAiAgentListItem | null>(null) as Ref<GenAiAgentListItem | null>;
@@ -128,6 +136,12 @@ export function useVersionCompare() {
     errorDiff.value = null;
     armA.error.value = null;
     armB.error.value = null;
+  }
+
+  /** The same two versions as listed now, e.g. with a later `last_seen`; the result stays until the next run. */
+  function updatePair(variantA: GenAiAgentListItem, variantB: GenAiAgentListItem) {
+    a.value = variantA;
+    b.value = variantB;
   }
 
   /**
@@ -228,6 +242,8 @@ export function useVersionCompare() {
       vb.first_seen == null ||
       vb.last_seen == null
     ) {
+      // This run cannot start, and the one it replaces may no longer land.
+      cancel();
       armA.error.value =
         va.first_seen == null || va.last_seen == null
           ? "Missing first/last seen"
@@ -251,6 +267,12 @@ export function useVersionCompare() {
     // manual branch already returns natural windows as the baseline.
     if (manualWindows?.a) resolved.a = manualWindows.a;
     if (manualWindows?.b) resolved.b = manualWindows.b;
+    running.value = true;
+    before ??= {
+      windows: windows.value,
+      sparklinesA: armA.sparklines.value,
+      sparklinesB: armB.sparklines.value,
+    };
     // Keep the same object reference when the resolved windows are unchanged, so
     // downstream consumers (arm cards, chart header, overlay-chart mode) don't
     // re-render on a no-op align switch — only a genuine window change (e.g.
@@ -316,24 +338,18 @@ export function useVersionCompare() {
     if (!live()) return;
     // An arm's KPI fetch failed: the previous result belongs to another window, so clear it.
     if (!snapshotA || !snapshotB) {
-      result.value = null;
-      errorDiff.value = null;
-      sampledNote.value = null;
+      settle(null);
       return;
     }
 
     const useEndpoint = !!endpointResponse && endpointHasSufficientLatencyAndCost(endpointResponse);
 
     if (useEndpoint && endpointResponse) {
-      result.value = buildCompareResultFromEndpoint(
-        armA.kpi.value,
-        armB.kpi.value,
-        endpointResponse,
-        resolved,
-      );
       // No raw scan on this path — nothing to disclose as sample-capped.
-      sampledNote.value = null;
-      errorDiff.value = endpointResponse.error_diff ?? null;
+      settle(
+        buildCompareResultFromEndpoint(armA.kpi.value, armB.kpi.value, endpointResponse, resolved),
+        { errors: endpointResponse.error_diff },
+      );
       return;
     }
 
@@ -365,21 +381,24 @@ export function useVersionCompare() {
 
     // Raw-sample fallback path has no error diff (only the sketch-merge
     // endpoint computes it).
-    errorDiff.value = null;
-
-    result.value = buildCompareResult(
-      armA.kpi.value,
-      armB.kpi.value,
-      samplesA,
-      samplesB,
-      resolved,
-      1,
-    );
-
     // Sample-cap disclosure: latency/cost intervals only ever see up to
     // SAMPLE_CAP randomly-sampled traces per arm, regardless of traceCount —
     // surface that so the numbers aren't mistaken for exhaustive.
-    sampledNote.value = t("aiObservability.versionCompare.sampledNote", { cap: SAMPLE_CAP });
+    settle(buildCompareResult(armA.kpi.value, armB.kpi.value, samplesA, samplesB, resolved, 1), {
+      note: t("aiObservability.versionCompare.sampledNote", { cap: SAMPLE_CAP }),
+    });
+  }
+
+  /** Ends the run: its result and all that describes the result change together. */
+  function settle(
+    landed: CompareResult | null,
+    about: { errors?: ErrorDiff | null; note?: string } = {},
+  ) {
+    result.value = landed;
+    errorDiff.value = about.errors ?? null;
+    sampledNote.value = about.note ?? null;
+    before = null;
+    running.value = false;
   }
 
   // Both arms plus any in-flight raw-sample fetch outlive the component otherwise; the consumer must call this on unmount.
@@ -401,10 +420,18 @@ export function useVersionCompare() {
     );
     armA.cancelAll();
     armB.cancelAll();
+    if (before && result.value) {
+      windows.value = before.windows;
+      armA.sparklines.value = before.sparklinesA;
+      armB.sparklines.value = before.sparklinesB;
+    }
+    before = null;
+    running.value = false;
   }
 
   return {
     setPair,
+    updatePair,
     align,
     run,
     cancel,
@@ -416,8 +443,7 @@ export function useVersionCompare() {
     // fetch. Populated once `run()`'s fetchAll passes resolve.
     sparklinesA: armA.sparklines,
     sparklinesB: armB.sparklines,
-    loadingA: armA.loading,
-    loadingB: armB.loading,
+    loading: running,
     errorA: armA.error,
     errorB: armB.error,
     windows,

@@ -128,6 +128,11 @@ export function useLLMInsights() {
   const settleCancelled = new Map<string, () => void>();
   // Bumped per fetchAll so a slower earlier load can't overwrite a newer selection's tiles.
   let fetchSeq = 0;
+  // What a running load cleared; Cancel puts it back, as the numbers it belongs to are still the ones shown.
+  let shown: { error: string | null; p95Unavailable: boolean } = {
+    error: null,
+    p95Unavailable: false,
+  };
 
   /** Stops this instance's in-flight queries on the server and settles their promises. */
   function abortActive() {
@@ -146,6 +151,10 @@ export function useLLMInsights() {
     // Results of the cancelled queries must not land or be cached.
     fetchSeq++;
     abortActive();
+    if (loading.value) {
+      error.value = shown.error;
+      p95Unavailable.value = shown.p95Unavailable;
+    }
     loading.value = false;
     p95Loading.value = false;
   }
@@ -419,20 +428,29 @@ export function useLLMInsights() {
     const isLatest = () => seq === fetchSeq;
     // The load this one supersedes resolves null; its queries stop scanning on the server.
     abortActive();
+    if (!loading.value) shown = { error: error.value, p95Unavailable: p95Unavailable.value };
     loading.value = true;
     p95Loading.value = includeLatency;
     p95Unavailable.value = false;
-    partialReasons.value = null;
     error.value = null;
 
     // The returned snapshot (KPI cache) is built from these, never from the shared refs.
     const own: {
       summary?: LLMSummary;
       p95: number;
-      p95Failed?: boolean;
+      p95Missing: boolean;
       p95Partial: string[] | null;
-    } = { p95: 0, p95Partial: null };
+    } = { p95: 0, p95Missing: includeLatency, p95Partial: null };
     const cutShort = () => mergeReasons(own.summary?.partialReasons ?? null, own.p95Partial);
+    // Numbers, their warning and a missing P95 change together, and never next to another load's.
+    const show = () => {
+      if (!isLatest() || !own.summary) return;
+      sparklines.value = own.summary.series;
+      kpi.value = { ...EMPTY_KPI, ...own.summary.totals, p95DurationMicros: own.p95 };
+      p95Unavailable.value = own.p95Missing;
+      partialReasons.value = cutShort();
+      hasLoadedOnce.value = true;
+    };
 
     // Resolves independently of P95 so the strip never waits on the slower query.
     const summaryPromise = fetchSummary(
@@ -445,18 +463,7 @@ export function useLLMInsights() {
     )
       .then((summary) => {
         own.summary = summary;
-        if (!isLatest()) return;
-        const { totals, series } = summary;
-        sparklines.value = series;
-        // Preserve whatever the (independent) P95 query has set so far — it's
-        // patched into `p95DurationMicros` separately when it resolves.
-        kpi.value = {
-          ...EMPTY_KPI,
-          ...totals,
-          p95DurationMicros: kpi.value.p95DurationMicros,
-        };
-        partialReasons.value = cutShort();
-        hasLoadedOnce.value = true;
+        show();
       })
       .catch((e: any) => {
         if (!isLatest()) return;
@@ -472,19 +479,15 @@ export function useLLMInsights() {
       ? fetchLatency(streamName, startTime, endTime, agent, extraFilter)
           .then((latency) => {
             own.p95 = latency.p95;
+            own.p95Missing = false;
             own.p95Partial = latency.partialReasons;
           })
           .catch((e: any) => {
             console.error("LLM Insights P95 fetch error:", e);
-            own.p95 = 0;
-            own.p95Failed = true;
           })
           .finally(() => {
-            if (!isLatest()) return;
-            kpi.value = { ...kpi.value, p95DurationMicros: own.p95 };
-            p95Unavailable.value = !!own.p95Failed;
-            partialReasons.value = cutShort();
-            p95Loading.value = false;
+            show();
+            if (isLatest()) p95Loading.value = false;
           })
       : Promise.resolve();
 

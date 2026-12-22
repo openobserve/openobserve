@@ -36,6 +36,9 @@ const net = vi.hoisted(() => ({
   /** Queries this matches answer as cut short. */
   partial: null as RegExp | null,
   hits: [] as unknown[],
+  /** Queries this matches wait in `held` until the test answers them. */
+  hold: null as RegExp | null,
+  held: [] as Array<(hits?: unknown[], results?: Record<string, unknown>) => void>,
 }));
 const UNPRICED = vi.hoisted(() => ({
   id: "unpriced_models",
@@ -54,19 +57,22 @@ vi.mock("@/composables/useStreamingSearch", () => ({
       const statements: string[] = Array.isArray(query.sql) ? query.sql : [query.sql];
       net.sql.push(...statements.map((s: any) => (typeof s === "string" ? s : s.sql)));
       const cutShort = statements.some((s: any) => net.partial?.test(s?.sql ?? s));
-      queueMicrotask(() => {
+      const answer = (
+        hits: unknown[] = net.hits,
+        results: Record<string, unknown> = cutShort ? { is_partial: true } : {},
+      ) => {
         handlers.data(payload, {
           type: "search_response_hits",
-          content: {
-            results: {
-              hits: net.hits,
-              ...(cutShort ? { is_partial: true } : {}),
-            },
-          },
+          content: { results: { hits, ...results } },
         });
         handlers.data(payload, { type: "end" });
         handlers.complete(payload, { type: "end" });
-      });
+      };
+      if (net.hold && statements.some((s: any) => net.hold?.test(s?.sql ?? s))) {
+        net.held.push(answer);
+      } else {
+        queueMicrotask(answer);
+      }
     },
     cancelStreamQueryBasedOnRequestId: () => {},
   }),
@@ -98,6 +104,8 @@ vi.mock("@/composables/useLogs/logsUtils", () => ({
 // The services run for real, so their request sharing and response unwrapping are part of the count.
 vi.mock("@/services/http", () => ({
   default: () => ({
+    // Cancel stops the queries on the server.
+    put: async () => ({ data: {} }),
     get: async (url: string, { params }: { params?: Record<string, any> } = {}) => {
       const path = url.split("?")[0];
       if (path.endsWith("/gen_ai/data_health")) {
@@ -254,6 +262,8 @@ describe("LLMInsightsDashboard — requests to the server", () => {
     net.holdVersions = false;
     net.heldVersions = [];
     net.partial = null;
+    net.hold = null;
+    net.held = [];
     net.hits = [{ ts: "2026-10-12T09:50:00", request_count: 1, trace_count: 37 }];
     global.IntersectionObserver = vi.fn(function (this: any, callback: any) {
       this.observe = () => callback([{ isIntersecting: true }]);
@@ -339,6 +349,23 @@ describe("LLMInsightsDashboard — requests to the server", () => {
     void (page.vm as any).refresh();
     await settle();
     expect(empty()).toBe(true);
+  });
+
+  it("keeps the warning with the partial numbers when a refresh is cancelled", async () => {
+    net.hits = [];
+    net.partial = /as request_count/;
+    open();
+    await settle();
+
+    net.hold = /as request_count/;
+    void (page.vm as any).refresh();
+    await settle();
+    expect(net.held).toHaveLength(1);
+    (page.vm as any).cancel();
+    await settle();
+    expect(page.find('[data-test="llm-insights-empty"]').exists()).toBe(false);
+    expect(page.find('[data-test="llm-insights-kpi-traces"]').exists()).toBe(true);
+    expect(page.find('[data-test="llm-partial-chip"]').exists()).toBe(true);
   });
 
   it("a refresh never keeps the versions a request from before it answers with", async () => {

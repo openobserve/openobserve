@@ -277,7 +277,11 @@ const versionOptions = computed<SelectOption[]>(() =>
 
 // Sort deduped versions so "current" and "previous" are distinct regardless of bucket count.
 function seedDefaults() {
-  if (selectedA.value && selectedB.value) return;
+  if (selectedA.value && selectedB.value) {
+    // A refreshed list moves the windows of the versions compared.
+    if (ran && armAMeta.value && armBMeta.value && seenKey() !== ran.seen) requestRun(ran.manual);
+    return;
+  }
   const listed = new Set(uniqueVersions.value.map((v) => v.version));
   const preset = props.initialPair;
   if (preset && preset.a !== preset.b && listed.has(preset.a) && listed.has(preset.b)) {
@@ -434,13 +438,20 @@ const methodNote = computed(() => {
   return raw([clamp, props.sampledNote ?? ""].filter(Boolean).join(" "));
 });
 
-function requestRun(manual?: {
+interface ManualWindows {
   a?: { start: number; end: number };
   b?: { start: number; end: number };
-}) {
+}
+// What the last requested run was based on.
+let ran: { seen: string; manual?: ManualWindows } | null = null;
+const seenKey = () =>
+  JSON.stringify([armAMeta.value, armBMeta.value].map((v) => [v?.first_seen, v?.last_seen]));
+
+function requestRun(manual?: ManualWindows) {
   const a = armAMeta.value;
   const b = armBMeta.value;
   if (!a || !b) return;
+  ran = { seen: seenKey(), manual };
   emit("run", { a, b, align: align.value, manual });
 }
 

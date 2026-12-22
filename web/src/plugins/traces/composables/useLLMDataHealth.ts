@@ -94,7 +94,17 @@ export function useLLMDataHealth() {
     key: string;
     last: Scope | null;
     samples: DataHealthSamples | null;
-  } = { health: null, checkedWindow: null, key: "", last: null, samples: null };
+    error: boolean;
+    unsupported: boolean;
+  } = {
+    health: null,
+    checkedWindow: null,
+    key: "",
+    last: null,
+    samples: null,
+    error: false,
+    unsupported: false,
+  };
 
   function clearSamples() {
     samplesSeq++;
@@ -134,6 +144,8 @@ export function useLLMDataHealth() {
         key: lastKey,
         last,
         samples: samples.value,
+        error: error.value,
+        unsupported: unsupported.value,
       };
     if (key !== lastKey) {
       // Another scope's answer must not show while this one loads.
@@ -192,6 +204,8 @@ export function useLLMDataHealth() {
     loading.value = false;
     health.value = shown.health;
     checkedWindow.value = shown.checkedWindow;
+    error.value = shown.error;
+    unsupported.value = shown.unsupported;
     lastKey = shown.key;
     last = shown.last;
     clearSamples();

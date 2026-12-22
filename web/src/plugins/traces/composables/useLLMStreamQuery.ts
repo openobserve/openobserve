@@ -64,6 +64,9 @@ export function isCancelledRequest(error: unknown): boolean {
   return name === "CanceledError" || name === "AbortError";
 }
 
+/** Rows asked for when the SQL has no LIMIT. The server sends no notice when it cuts rows off at this size. */
+export const DEFAULT_QUERY_ROWS = 1000;
+
 /** SQL over the streaming search for the AI pages; `cancelAll` stops every query this instance started, in the query manager too with `cancelOnServer`. */
 export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
   const store = useStore();
@@ -108,7 +111,7 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
 
   function querySize(sql: string): number {
     const limitMatch = sql.match(/\bLIMIT\s+(\d+)\b/i);
-    return limitMatch ? parseInt(limitMatch[1], 10) : 1000;
+    return limitMatch ? parseInt(limitMatch[1], 10) : DEFAULT_QUERY_ROWS;
   }
 
   /**
