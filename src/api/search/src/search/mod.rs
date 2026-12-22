@@ -876,12 +876,12 @@ pub(crate) async fn check_sql_stream_permissions(
     if let Some(refusal) = calibration_refusal(&streams, trace_id) {
         return Some(refusal.response);
     }
-    for (stream, stream_type) in streams {
-        if let Some(res) = check_stream_permissions(
-            &stream,
+    for (stream, stream_type) in &streams {
+        if let Some(res) = openobserve_core::authz::check_stream_grant(
+            stream,
             org_id,
             user_id,
-            &stream_type,
+            stream_type,
             permission_resource_type,
         )
         .await
@@ -889,7 +889,8 @@ pub(crate) async fn check_sql_stream_permissions(
             return Some(res);
         }
     }
-    None
+    let streams: Vec<_> = streams.iter().map(|(s, t)| (s.as_str(), *t)).collect();
+    openobserve_core::authz::check_security_gate(org_id, user_id, &streams).await
 }
 
 /// Every text a `query_fn` may run as: the value and each base64 layer under it, each once.

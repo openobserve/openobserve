@@ -402,7 +402,7 @@ pub async fn get_source_schema(
         "type".to_string(),
         "logs".to_string(),
     )]));
-    crate::request::stream::schema(Path((org_id, stream_name)), query).await
+    crate::request::stream::schema(Path((org_id, stream_name)), Headers(user_email), query).await
 }
 
 pub async fn set_inclusion(

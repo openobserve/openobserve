@@ -17,7 +17,10 @@
 
 use std::{collections::HashSet, future::Future};
 
-use config::meta::stream::{SecuritySourceSetting, StreamType};
+use config::meta::{
+    stream::{SecuritySourceSetting, StreamType},
+    user::UserRole,
+};
 use o2_enterprise::enterprise::security::{
     audit, intel::is_intel_list, streams::admits_security_read,
 };
@@ -72,6 +75,112 @@ pub async fn try_security_source_readable(
         return Ok(false);
     }
     try_security_allowed(org_id, user_id, "GET").await
+}
+
+/// The first of `streams` the Security data gate holds back from a reader without Security read.
+pub fn gated_source<'a>(
+    gate_on: bool,
+    licensed: bool,
+    streams: impl IntoIterator<Item = (&'a str, Option<&'a SecuritySourceSetting>)>,
+) -> Option<&'a str> {
+    if !gate_on {
+        return None;
+    }
+    streams
+        .into_iter()
+        .find(|(_, setting)| source_admitted(licensed, *setting))
+        .map(|(name, _)| name)
+}
+
+/// The refusal for a user without Security read who reads the Security source `stream`.
+pub fn security_source_refusal(stream: &str) -> String {
+    format!(
+        "Stream '{stream}' is a Security source: reading it needs the Security read permission (security GET)"
+    )
+}
+
+/// The stream the gate refuses among `streams`, or `None`; one Security check at most, and only
+/// when a Security source is read. An OpenFGA outage is `Err`.
+pub async fn try_security_gate(
+    org_id: &str,
+    user_id: &str,
+    streams: &[(&str, StreamType)],
+) -> Result<Option<String>, AuthzUnavailable> {
+    let gate_on = o2_enterprise::enterprise::common::config::get_config()
+        .siem_detection
+        .stream_gate;
+    if !gate_on || !streams.iter().any(|(_, t)| *t == StreamType::Logs) {
+        return Ok(None);
+    }
+    let licensed = security_licensed();
+    if !licensed || db::user::is_root_user(user_id) {
+        return Ok(None);
+    }
+    let mut settings = Vec::with_capacity(streams.len());
+    for (name, _) in streams.iter().filter(|(_, t)| *t == StreamType::Logs) {
+        settings.push((
+            *name,
+            infra::schema::get_settings(org_id, name, StreamType::Logs).await,
+        ));
+    }
+    let gated = gated_source(
+        gate_on,
+        licensed,
+        settings
+            .iter()
+            .map(|(name, s)| (*name, s.as_ref().and_then(|s| s.security.as_ref()))),
+    );
+    security_gate_with(
+        gated,
+        is_org_admin(org_id, user_id),
+        try_security_allowed(org_id, user_id, "GET"),
+    )
+    .await
+}
+
+/// [`try_security_gate`] once the gated stream is known; neither future runs without one.
+pub async fn security_gate_with(
+    gated: Option<&str>,
+    exempt: impl Future<Output = bool>,
+    security_read: impl Future<Output = Result<bool, AuthzUnavailable>>,
+) -> Result<Option<String>, AuthzUnavailable> {
+    let Some(stream) = gated else {
+        return Ok(None);
+    };
+    if exempt.await || security_read.await? {
+        return Ok(None);
+    }
+    Ok(Some(stream.to_string()))
+}
+
+/// Drops from `streams` the Security sources a reader without Security read may not list.
+/// An OpenFGA outage hides them, as a refused grant would.
+pub async fn hide_gated_sources<T>(
+    org_id: &str,
+    user_id: &str,
+    streams: &mut Vec<T>,
+    source: impl Fn(&T) -> Option<(&str, Option<&SecuritySourceSetting>)>,
+) {
+    let gate_on = o2_enterprise::enterprise::common::config::get_config()
+        .siem_detection
+        .stream_gate;
+    let licensed = security_licensed();
+    let gated = gated_source(gate_on, licensed, streams.iter().filter_map(&source)).is_some();
+    if !gated || db::user::is_root_user(user_id) {
+        return;
+    }
+    let exempt = is_org_admin(org_id, user_id).await
+        || try_security_allowed(org_id, user_id, "GET")
+            .await
+            .unwrap_or_else(|err| {
+                log::warn!(
+                    "[SECURITY] stream list: Security read check for {user_id} failed: {err}"
+                );
+                false
+            });
+    if !exempt {
+        retain_ungated(streams, licensed, source);
+    }
 }
 
 /// Drops the stream denials Security read covers, so only streams outside the sources remain.
@@ -239,6 +348,21 @@ pub async fn admit_security_sources_once_with<F: Future<Output = Option<Security
         admitted.clear();
     }
     Ok(admitted)
+}
+
+/// Keeps the streams `source` does not mark as an admitted Security source.
+fn retain_ungated<T>(
+    streams: &mut Vec<T>,
+    licensed: bool,
+    source: impl Fn(&T) -> Option<(&str, Option<&SecuritySourceSetting>)>,
+) {
+    streams.retain(|s| source(s).is_none_or(|(_, setting)| !source_admitted(licensed, setting)));
+}
+
+async fn is_org_admin(org_id: &str, user_id: &str) -> bool {
+    crate::users::get_user(Some(org_id), user_id)
+        .await
+        .is_some_and(|user| matches!(user.role, UserRole::Root | UserRole::Admin))
 }
 
 async fn security_covers(user_id: &str, denial: &Denial) -> Result<bool, AuthzUnavailable> {
@@ -529,5 +653,142 @@ mod tests {
             try_intel_list_write_allowed("org", &stranger, "ioc_bad_ips", "POST").await,
             Ok(false)
         );
+    }
+
+    fn included() -> SecuritySourceSetting {
+        SecuritySourceSetting {
+            included: Some(true),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_gate_holds_back_only_admitted_security_sources() {
+        let source = included();
+        let classifier_only = SecuritySourceSetting {
+            verdict: Some(config::meta::stream::SecurityVerdict::Auto),
+            ..Default::default()
+        };
+        assert_eq!(
+            gated_source(true, true, [("okta_auth", Some(&source))]),
+            Some("okta_auth")
+        );
+        assert_eq!(gated_source(true, true, [("app_logs", None)]), None);
+        assert_eq!(
+            gated_source(true, true, [("noisy", Some(&classifier_only))]),
+            None
+        );
+    }
+
+    #[test]
+    fn the_gate_is_off_with_the_flag_or_without_the_license() {
+        let source = included();
+        assert_eq!(
+            gated_source(false, true, [("okta_auth", Some(&source))]),
+            None
+        );
+        assert_eq!(
+            gated_source(true, false, [("okta_auth", Some(&source))]),
+            None
+        );
+    }
+
+    #[test]
+    fn a_multi_stream_query_is_gated_when_any_stream_is_a_source() {
+        let source = included();
+        let streams = [
+            ("app_logs", None),
+            ("aws_cloudtrail", Some(&source)),
+            ("nginx", None),
+        ];
+        assert_eq!(gated_source(true, true, streams), Some("aws_cloudtrail"));
+        assert_eq!(
+            gated_source(true, true, [("app_logs", None), ("nginx", None)]),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn an_ungated_query_sends_no_security_check() {
+        let answer = security_gate_with(
+            None,
+            async { panic!("an ungated query must not look up the role") },
+            async { panic!("an ungated query must not ask OpenFGA") },
+        )
+        .await;
+        assert_eq!(answer, Ok(None));
+    }
+
+    #[tokio::test]
+    async fn root_and_admins_pass_the_gate_without_a_security_check() {
+        let answer = security_gate_with(Some("okta_auth"), async { true }, async {
+            panic!("an exempt user must not ask OpenFGA")
+        })
+        .await;
+        assert_eq!(answer, Ok(None));
+    }
+
+    #[tokio::test]
+    async fn the_gate_follows_the_security_grant() {
+        let granted = security_gate_with(Some("okta_auth"), async { false }, async { Ok(true) });
+        assert_eq!(granted.await, Ok(None));
+        let refused = security_gate_with(Some("okta_auth"), async { false }, async { Ok(false) });
+        assert_eq!(refused.await, Ok(Some("okta_auth".to_string())));
+        let outage = security_gate_with(Some("okta_auth"), async { false }, async {
+            Err(UnavailableReason::Timeout.into())
+        });
+        assert_eq!(outage.await, Err(UnavailableReason::Timeout.into()));
+    }
+
+    #[test]
+    fn the_refusal_names_the_stream_and_the_security_permission() {
+        let message = security_source_refusal("okta_auth");
+        assert!(message.contains("okta_auth"));
+        assert!(message.contains("Security read permission"));
+    }
+
+    #[test]
+    fn the_stream_list_drops_only_security_sources() {
+        let source = included();
+        let mut streams = vec![
+            ("okta_auth", StreamType::Logs, Some(source.clone())),
+            ("app_logs", StreamType::Logs, None),
+            ("okta_auth", StreamType::Metrics, Some(source)),
+        ];
+        retain_ungated(&mut streams, true, |(name, stream_type, setting)| {
+            (*stream_type == StreamType::Logs).then_some((*name, setting.as_ref()))
+        });
+        let kept: Vec<_> = streams.iter().map(|(n, t, _)| (*n, *t)).collect();
+        assert_eq!(
+            kept,
+            [
+                ("app_logs", StreamType::Logs),
+                ("okta_auth", StreamType::Metrics)
+            ]
+        );
+    }
+
+    #[test]
+    fn scheduled_searches_never_reach_the_gate() {
+        let paths = [
+            (
+                "grpc_search.rs",
+                include_str!("../../search_service/src/grpc_search.rs"),
+            ),
+            (
+                "search_service/lib.rs",
+                include_str!("../../search_service/src/lib.rs"),
+            ),
+            ("alerts/mod.rs", include_str!("alerts/mod.rs")),
+        ];
+        for (file, text) in paths {
+            for gate in [
+                "check_stream_permissions",
+                "try_security_gate",
+                "check_security_gate",
+            ] {
+                assert!(!text.contains(gate), "{file} must not call {gate}");
+            }
+        }
     }
 }
