@@ -1775,7 +1775,7 @@
       "remove": {
         "action": "Usuń",
         "title": "Usuń wskaźnik",
-        "message": "Usunąć {indicator} z {table}? Lista zostanie odczytana i zapisana ponownie bez niego, a każdy inny wiersz pozostanie w postaci zapisanej. Operacja nie jest atomowa: wskaźniki dodane do {table} przez kogokolwiek innego w czasie jej wykonywania zostaną utracone.",
+        "message": "Usunąć {indicator} z {table}? Serwer usuwa każdy wiersz z tym wskaźnikiem i zachowuje wszystkie pozostałe wiersze i kolumny. Zmiany w {table} są wykonywane po kolei, a nieudane usunięcie przywraca listę.",
         "confirm": "Usuń",
         "done": "Usunięto {indicator} | Usunięto {n} wierszy zawierających {indicator}",
         "failed": "Nie udało się usunąć wskaźnika",

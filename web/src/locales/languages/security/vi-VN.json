@@ -1775,7 +1775,7 @@
       "remove": {
         "action": "Xóa",
         "title": "Xóa chỉ báo",
-        "message": "Xóa {indicator} khỏi {table}? Danh sách được đọc và ghi lại mà không có nó, giữ nguyên mọi hàng khác như đã lưu. Thao tác này không nguyên tử: các chỉ báo do người khác thêm vào {table} trong khi thao tác này chạy sẽ bị mất.",
+        "message": "Xóa {indicator} khỏi {table}? Máy chủ xóa mọi hàng chứa chỉ báo này và giữ nguyên mọi hàng và cột khác. Các thay đổi đối với {table} được thực hiện lần lượt, và nếu xóa thất bại, danh sách sẽ được khôi phục.",
         "confirm": "Xóa",
         "done": "Đã xóa {indicator} | Đã xóa {n} hàng chứa {indicator}",
         "failed": "Không thể xóa chỉ báo",

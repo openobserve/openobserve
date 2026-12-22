@@ -68,11 +68,15 @@ impl TableWriteLock {
         }
     }
 
-    /// False once the distributed lock expired or passed to another holder.
-    pub fn is_held(&self) -> bool {
+    /// False once the distributed lock expired or passed to another holder, asked of the lock
+    /// store itself, since the keep-alive's lost signal can lag a takeover.
+    pub async fn is_held(&self) -> bool {
         match &self.held {
-            Held::Local(_) => true,
-            Held::Distributed(_, lost) => lost.as_ref().is_none_or(|lost| !*lost.borrow()),
+            Held::Local(_) | Held::Distributed(None, _) => true,
+            Held::Distributed(Some(locker), lost) => {
+                lost.as_ref().is_none_or(|lost| !*lost.borrow())
+                    && locker.owned_revision().await.is_ok()
+            }
         }
     }
 
@@ -116,7 +120,7 @@ mod tests {
     async fn test_a_released_lock_leaves_no_entry_behind() {
         let table = format!("ioc_gone_{}", config::ider::generate_trace_id());
         let lock = TableWriteLock::acquire("org", &table).await.unwrap();
-        assert!(lock.is_held());
+        assert!(lock.is_held().await);
         lock.release().await;
         let again = TableWriteLock::acquire("org", "ioc_other").await.unwrap();
         let kept = LOCAL_LOCKS

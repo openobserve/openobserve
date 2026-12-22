@@ -1775,7 +1775,7 @@
       "remove": {
         "action": "Kaldır",
         "title": "Göstergeyi kaldır",
-        "message": "{indicator} öğesi {table} içinden kaldırılsın mı? Liste, bu olmadan okunur ve geri yazılır; diğer tüm satırlar saklandığı gibi kalır. Bu atomik değildir: bu işlem çalışırken başka biri tarafından {table} tablosuna eklenen göstergeler kaybolur.",
+        "message": "{indicator} öğesi {table} içinden kaldırılsın mı? Sunucu bu göstergeyi içeren her satırı kaldırır ve diğer tüm satır ve sütunları korur. {table} üzerindeki değişiklikler birer birer çalışır ve başarısız bir kaldırma listeyi geri yükler.",
         "confirm": "Kaldır",
         "done": "{indicator} kaldırıldı | {indicator} içeren {n} satır kaldırıldı",
         "failed": "Gösterge kaldırılamadı",

@@ -1775,7 +1775,7 @@
       "remove": {
         "action": "Entfernen",
         "title": "Indikator entfernen",
-        "message": "{indicator} aus {table} entfernen? Die Liste wird gelesen und ohne den Eintrag zurückgeschrieben, wobei alle anderen Zeilen unverändert bleiben. Dies ist nicht atomar: Indikatoren, die währenddessen von anderen zu {table} hinzugefügt werden, gingen verloren.",
+        "message": "{indicator} aus {table} entfernen? Der Server entfernt jede Zeile mit diesem Indikator und behält alle anderen Zeilen und Spalten. Änderungen an {table} laufen nacheinander, und eine fehlgeschlagene Entfernung stellt die Liste wieder her.",
         "confirm": "Entfernen",
         "done": "{indicator} entfernt | {n} Zeilen mit {indicator} entfernt",
         "failed": "Der Indikator konnte nicht entfernt werden",

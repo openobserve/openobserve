@@ -1775,7 +1775,7 @@
       "remove": {
         "action": "Remove",
         "title": "Remove indicator",
-        "message": "Remove {indicator} from {table}? The list is read and written back without it, keeping every other row as stored. This is not atomic: indicators added to {table} by anyone else while this runs would be lost.",
+        "message": "Remove {indicator} from {table}? The server removes every row holding it and keeps every other row and column. Edits to {table} run one at a time, and a failed removal puts the list back.",
         "confirm": "Remove",
         "done": "Removed {indicator} | Removed {n} rows holding {indicator}",
         "failed": "Could not remove the indicator",

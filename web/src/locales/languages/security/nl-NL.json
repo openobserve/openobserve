@@ -1775,7 +1775,7 @@
       "remove": {
         "action": "Verwijderen",
         "title": "Indicator verwijderen",
-        "message": "Verwijder {indicator} uit {table}? De lijst wordt gelezen en zonder deze indicator teruggeschreven, waarbij elke andere rij blijft zoals opgeslagen. Dit is niet atomair: indicatoren die iemand anders tijdens deze bewerking aan {table} toevoegt, gaan verloren.",
+        "message": "Verwijder {indicator} uit {table}? De server verwijdert elke rij met deze indicator en behoudt alle andere rijen en kolommen. Wijzigingen aan {table} worden één voor één uitgevoerd, en een mislukte verwijdering zet de lijst terug.",
         "confirm": "Verwijderen",
         "done": "Verwijderd: {indicator} | {n} rijen met {indicator} verwijderd",
         "failed": "Kan de indicator niet verwijderen",

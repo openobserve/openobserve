@@ -1775,7 +1775,7 @@
       "remove": {
         "action": "Quitar",
         "title": "Quitar indicador",
-        "message": "¿Quitar {indicator} de {table}? La lista se lee y se vuelve a escribir sin él, manteniendo el resto de las filas tal como están almacenadas. Esto no es atómico: los indicadores que cualquier otra persona añada a {table} mientras se ejecuta se perderán.",
+        "message": "¿Quitar {indicator} de {table}? El servidor quita cada fila que lo contiene y conserva el resto de filas y columnas. Los cambios en {table} se aplican de uno en uno y, si la eliminación falla, la lista se restaura.",
         "confirm": "Quitar",
         "done": "Se quitó {indicator} | Se quitaron {n} filas que contenían {indicator}",
         "failed": "No se pudo quitar el indicador",

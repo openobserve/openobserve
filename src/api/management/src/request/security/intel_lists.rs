@@ -24,8 +24,8 @@ use o2_enterprise::enterprise::security::intel::{
     is_intel_list,
     lists::{
         AddIndicatorsRequest, LIST_COLUMNS, ListWriteError, ListWriteResponse,
-        RemoveIndicatorsRequest, Row, check_add, check_remove, data_columns, plan_add, plan_remove,
-        stored_rows,
+        RemoveIndicatorsRequest, Row, check_add, check_remove, data_columns, fingerprints,
+        plan_add, plan_remove, stored_rows,
     },
 };
 use openobserve_api_common::extractors::Headers;
@@ -72,7 +72,7 @@ pub(crate) trait ListStore: Send + Sync + 'static {
         append: bool,
     ) -> impl Future<Output = Result<(), Response>> + Send;
     /// False once the lock passed to another writer, so a destructive write must not start.
-    fn holds(&self, lock: &TableWriteLock) -> bool {
+    fn holds(&self, lock: &TableWriteLock) -> impl Future<Output = bool> + Send {
         lock.is_held()
     }
 }
@@ -133,7 +133,7 @@ impl ListStore for StoredTables {
 
     async fn read(&self, org_id: &str, table: &str) -> anyhow::Result<Vec<Row>> {
         let values =
-            enrichment_data::enrichment_table::runtime::read_complete(org_id, table).await?;
+            enrichment_data::enrichment_table::snapshot::read_complete(org_id, table).await?;
         Ok(values
             .into_iter()
             .filter_map(|value| match value {
@@ -314,30 +314,38 @@ async fn locked<S: ListStore>(store: &S, lock: &TableWriteLock, job: &Job) -> Re
     if planned_rows.is_empty() {
         return MetaHttpResponse::json::<ListWriteResponse>(res);
     }
-    if !store.holds(lock) {
+    if !store.holds(lock).await {
         return MetaHttpResponse::service_unavailable(format!(
             "Threat-intel list {table} changed hands during the edit; nothing was written"
         ));
     }
-    let expected = planned_rows.len() + if append { rows.len() } else { 0 };
+    let before = fingerprints(&rows);
+    let mut expected = fingerprints(&planned_rows);
+    if append {
+        for (row, n) in &before {
+            *expected.entry(row.clone()).or_default() += n;
+        }
+    }
     let written = store.write(lock, org_id, table, planned_rows, append).await;
-    let after = store.read(org_id, table).await.map(|now| now.len());
+    // The rows stored are compared cell by cell, so a masked or dropped indicator is not success.
+    let after = store
+        .read(org_id, table)
+        .await
+        .map(|now| fingerprints(&now));
     match (written, after) {
-        (Ok(()), Ok(n)) if n == expected => MetaHttpResponse::json::<ListWriteResponse>(res),
-        // A refused write that left the list as it was needs no repair.
-        (Err(refused), Ok(n)) if n == rows.len() => refused,
+        (Ok(()), Ok(now)) if now == expected => MetaHttpResponse::json::<ListWriteResponse>(res),
+        (Err(refused), Ok(now)) if now == before => refused,
         (written, after) => {
             let why = match (written, after) {
                 (Err(refused), _) => format!("the write failed ({})", refused.status()),
-                (Ok(()), Ok(n)) => format!("{n} rows were stored, not {expected}"),
+                (Ok(()), Ok(_)) => "the stored rows differ from the rows written".to_string(),
                 (Ok(()), Err(e)) => format!("the stored list could not be confirmed: {e}"),
             };
-            if existed {
+            // Only a replace deleted the stored rows; an append never puts an intact list at risk.
+            if existed && !append {
                 restore(store, lock, org_id, table, &columns, &rows, &why).await
             } else {
-                MetaHttpResponse::internal_error(format!(
-                    "Creating threat-intel list {table} failed: {why}"
-                ))
+                failed(org_id, table, &why, "the list was not rewritten; check it")
             }
         }
     }
@@ -353,13 +361,8 @@ async fn restore<S: ListStore>(
     original: &[Row],
     why: &str,
 ) -> Response {
-    let fail = |outcome: &str| {
-        log::error!("[SECURITY] threat-intel list {org_id}/{table}: {why}; {outcome}");
-        MetaHttpResponse::internal_error(format!(
-            "Editing threat-intel list {table} failed because {why}; {outcome}"
-        ))
-    };
-    if !store.holds(lock) {
+    let fail = |outcome: &str| failed(org_id, table, why, outcome);
+    if !store.holds(lock).await {
         return fail(
             "another writer took the list, so it was not restored; check it and re-import",
         );
@@ -372,9 +375,18 @@ async fn restore<S: ListStore>(
         ));
     }
     match store.read(org_id, table).await {
-        Ok(now) if now.len() == original.len() => fail("the list was restored unchanged"),
+        Ok(now) if fingerprints(&now) == fingerprints(original) => {
+            fail("the list was restored unchanged")
+        }
         _ => fail("restoring it could not be confirmed; check the list and re-import it"),
     }
+}
+
+fn failed(org_id: &str, table: &str, why: &str, outcome: &str) -> Response {
+    log::error!("[SECURITY] threat-intel list {org_id}/{table}: {why}; {outcome}");
+    MetaHttpResponse::internal_error(format!(
+        "Editing threat-intel list {table} failed because {why}; {outcome}"
+    ))
 }
 
 fn not_found(table: &str) -> Response {
@@ -419,6 +431,10 @@ mod tests {
         /// How many of the next writes report success but store one row fewer.
         lossy: AtomicUsize,
         unreadable: AtomicBool,
+        /// Reads fail once a write ran, as when storage goes down mid-request.
+        unreadable_after_write: AtomicBool,
+        /// Writes store every indicator masked, as a redaction rule would.
+        masking: AtomicBool,
         lock_lost: AtomicBool,
         no_edit_right: AtomicBool,
         write_delay_ms: AtomicUsize,
@@ -498,6 +514,14 @@ mod tests {
             append: bool,
         ) -> Result<(), Response> {
             self.writes.lock().unwrap().push(append);
+            if self.unreadable_after_write.load(Ordering::SeqCst) {
+                self.unreadable.store(true, Ordering::SeqCst);
+            }
+            if self.masking.load(Ordering::SeqCst) {
+                for row in &mut rows {
+                    row.insert("indicator".into(), json!("[REDACTED]"));
+                }
+            }
             let delay = self.write_delay_ms.load(Ordering::SeqCst) as u64;
             if !append && let Some(t) = self.tables.lock().unwrap().get_mut(table) {
                 t.1.clear();
@@ -519,8 +543,8 @@ mod tests {
             Ok(())
         }
 
-        fn holds(&self, lock: &TableWriteLock) -> bool {
-            !self.lock_lost.load(Ordering::SeqCst) && lock.is_held()
+        async fn holds(&self, lock: &TableWriteLock) -> bool {
+            !self.lock_lost.load(Ordering::SeqCst) && lock.is_held().await
         }
     }
 
@@ -714,14 +738,42 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_a_write_reported_ok_but_short_is_caught_and_restored() {
+    async fn test_a_short_rewrite_is_caught_and_restored() {
         let store = list();
         store.lossy.store(1, Ordering::SeqCst);
-        let res = write_list(store.clone(), adding(&["9.9.9.9", "8.8.8.8"])).await;
+        let res = write_list(store.clone(), removing("5.6.7.8")).await;
         assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
         let msg = message(res).await;
-        assert!(msg.contains("3 rows were stored, not 4"), "{msg}");
+        assert!(msg.contains("differ from the rows written"), "{msg}");
         assert!(msg.contains("restored unchanged"), "{msg}");
+        assert_eq!(indicators(&store.rows("ioc_list")), ["1.2.3.4", "5.6.7.8"]);
+    }
+
+    #[tokio::test]
+    async fn test_an_add_stored_differently_is_an_error_and_never_rewrites_the_list() {
+        for (masking, lossy) in [(true, 0), (false, 1)] {
+            let store = list();
+            store.masking.store(masking, Ordering::SeqCst);
+            store.lossy.store(lossy, Ordering::SeqCst);
+            let res = write_list(store.clone(), adding(&["9.9.9.9", "8.8.8.8"])).await;
+            assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR, "{masking}");
+            assert!(message(res).await.contains("not rewritten"));
+            assert_eq!(*store.writes.lock().unwrap(), vec![true]);
+            assert_eq!(
+                &indicators(&store.rows("ioc_list"))[..2],
+                ["1.2.3.4", "5.6.7.8"]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_a_failed_append_that_cannot_be_checked_leaves_the_list_alone() {
+        let store = list();
+        store.failing.store(1, Ordering::SeqCst);
+        store.unreadable_after_write.store(true, Ordering::SeqCst);
+        let res = write_list(store.clone(), adding(&["9.9.9.9"])).await;
+        assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(*store.writes.lock().unwrap(), vec![true]);
         assert_eq!(indicators(&store.rows("ioc_list")), ["1.2.3.4", "5.6.7.8"]);
     }
 

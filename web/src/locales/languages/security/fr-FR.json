@@ -1775,7 +1775,7 @@
       "remove": {
         "action": "Supprimer",
         "title": "Supprimer l’indicateur",
-        "message": "Supprimer {indicator} de {table} ? La liste est lue puis réécrite sans cet indicateur, en conservant chaque autre ligne telle qu’elle est stockée. Cette opération n’est pas atomique : les indicateurs ajoutés à {table} par quiconque pendant son exécution seraient perdus.",
+        "message": "Supprimer {indicator} de {table} ? Le serveur supprime chaque ligne qui le contient et conserve toutes les autres lignes et colonnes. Les modifications de {table} s’appliquent une à une, et une suppression qui échoue rétablit la liste.",
         "confirm": "Supprimer",
         "done": "Indicateur {indicator} supprimé | {n} lignes contenant {indicator} supprimées",
         "failed": "Impossible de supprimer l’indicateur",

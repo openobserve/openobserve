@@ -1775,7 +1775,7 @@
       "remove": {
         "action": "Rimuovi",
         "title": "Rimuovi indicatore",
-        "message": "Rimuovere {indicator} da {table}? L'elenco viene letto e riscritto senza di esso, mantenendo ogni altra riga come memorizzata. L'operazione non è atomica: gli indicatori aggiunti a {table} da altri durante l'esecuzione andrebbero persi.",
+        "message": "Rimuovere {indicator} da {table}? Il server rimuove ogni riga che lo contiene e conserva tutte le altre righe e colonne. Le modifiche a {table} vengono applicate una alla volta e una rimozione non riuscita ripristina l'elenco.",
         "confirm": "Rimuovi",
         "done": "Rimosso {indicator} | Rimosse {n} righe contenenti {indicator}",
         "failed": "Impossibile rimuovere l'indicatore",

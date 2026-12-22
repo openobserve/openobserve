@@ -229,16 +229,12 @@ pub mod remote {
 
     /// Merge and upload data to remote
     pub async fn merge_and_upload_to_remote(org_id: &str, table_name: &str) -> Result<()> {
-        // Moving rows from the database to files must not interleave with a list rewrite.
-        let lock = crate::enrichment_table::write_lock::TableWriteLock::acquire_if_guarded(
-            org_id, table_name,
-        )
-        .await?;
-        let res = merge_unlocked(org_id, table_name).await;
-        if let Some(lock) = lock {
-            lock.release().await;
+        // Its delete removes every batch of the table, so it would take a newer writer's append;
+        // threat-intel lists are small and stay in the database.
+        if crate::enrichment_table::write_lock::is_guarded(table_name) {
+            return Ok(());
         }
-        res
+        merge_unlocked(org_id, table_name).await
     }
 
     pub async fn store(
@@ -1342,5 +1338,23 @@ mod tests {
         let value_type_no_ts = Values::RecordBatch(vec![batch3]);
         let max_ts_no_ts = value_type_no_ts.last_updated_at();
         assert_eq!(max_ts_no_ts, 0);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_the_merge_job_leaves_a_threat_intel_list_in_the_database() {
+        crate::meta_store().await;
+        let table = format!("ioc_merge_{}", config::ider::generate_trace_id());
+        let batch = serde_json::to_vec(&serde_json::json!([{ "indicator": "1.1.1.1" }])).unwrap();
+        infra::table::enrichment_tables::add("org", &table, batch, 10)
+            .await
+            .unwrap();
+        remote::merge_and_upload_to_remote("org", &table)
+            .await
+            .unwrap();
+        let left = infra::table::enrichment_tables::get_by_org_and_name("org", &table)
+            .await
+            .unwrap();
+        assert_eq!(left.len(), 1);
     }
 }
