@@ -60,7 +60,7 @@ use super::{
 use crate::traces::service_graph::v4::read::{M_HOST_LOAD, instant_fetched, q_host_reports};
 
 /// What a series costs the request's budget besides its labels.
-pub(super) const SERIES_OVERHEAD_BYTES: usize = 32;
+const SERIES_OVERHEAD_BYTES: usize = 32;
 
 /// Stages 5 to 7 read together: the drawn services' placement, hosts' liveness, pods and flows;
 /// the linker reads nothing here, and `before` is what stages 1 to 3 read.

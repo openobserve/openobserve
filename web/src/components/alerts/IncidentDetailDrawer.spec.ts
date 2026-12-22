@@ -2918,6 +2918,7 @@ describe("IncidentDetailDrawer.vue", () => {
       const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
       const button = wrapper.get('[data-test="incident-overview-service-graph"]');
 
+      expect(wrapper.find('[data-test="incident-overview-service-link"]').exists()).toBe(false);
       expect(button.attributes("aria-disabled")).toBeUndefined();
       expect(button.find('[data-test="o-icon"]').exists()).toBe(false);
       await button.trigger("click");
