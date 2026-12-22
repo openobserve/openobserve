@@ -263,7 +263,9 @@ pub fn generate_physical_optimizer_rules(
                 rules.push(generate_remote_scan_rules(req, sql, context));
             }
             PhysicalOptimizerContext::AggregateTopk => {
-                rules.push(Arc::new(AggregateTopkRule::new(req.limit)));
+                // Top-k can undercount, which only a LIMIT in the SQL accepts, not a page size.
+                let limit = sql.limit_clause.unwrap_or(0);
+                rules.push(Arc::new(AggregateTopkRule::new(limit)));
             }
             PhysicalOptimizerContext::StreamingAggregation(context) => {
                 if let Some(context) = context {
@@ -894,6 +896,7 @@ mod tests {
         let sorted_by_time = !config::utils::sql::is_complex_query(sql).unwrap();
         let meta = Sql {
             sorted_by_time,
+            limit_clause: sql.ends_with("LIMIT 21").then_some(21),
             ..test_sql()
         };
         let ctx = SearchContextBuilder::new()
@@ -1066,6 +1069,18 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    }
+
+    #[tokio::test]
+    async fn test_only_a_sql_limit_cuts_an_aggregate_to_its_top_groups() {
+        let sql = "SELECT event_name, count(*) AS c FROM t GROUP BY event_name ORDER BY c DESC";
+        for (sql, cuts) in [(sql.to_string(), false), (format!("{sql} LIMIT 21"), true)] {
+            let plan = plan_with_every_rule(&sql, false, None, false)
+                .await
+                .unwrap();
+            let shown = displayable(plan.as_ref()).indent(false).to_string();
+            assert_eq!(shown.contains("AggregateTopkExec"), cuts, "{sql}\n{shown}");
+        }
     }
 
     #[tokio::test]
