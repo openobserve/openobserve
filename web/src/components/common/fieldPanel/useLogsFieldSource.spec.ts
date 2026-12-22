@@ -13,6 +13,8 @@ import { useHideInternalStreams } from "@/composables/useHideInternalStreams";
 import { b64DecodeUnicode } from "@/utils/zincutils";
 import { LOGS_FIELD_VALUES_PARITY } from "@/test/unit/mockData/logsFieldValuesParity";
 import useLogsFieldSource, {
+  followGridRuns,
+  followPatternsRun,
   QUICK_PICK_LIMIT,
   quoteSchemaFieldsInWhere,
   type LogsFieldSource,
@@ -1334,6 +1336,60 @@ describe("useLogsFieldSource", () => {
       );
     });
 
+    it("keeps filtering several streams once the first run rewrote the text as match_all", () => {
+      const body = [{ name: "body", type: "Utf8" }, ...SCHEMA];
+      const settings = { full_text_search_keys: ["body"] };
+      seed([
+        stream("fts_a", { schema: body, settings }),
+        stream("fts_b", { schema: body, settings }),
+      ]);
+      const asked = () => {
+        sent.length = 0;
+        source.markStaleFields(source.noteRun());
+        open("level", ["fts_a", "fts_b"]);
+        const sql = decodeSql();
+        settle();
+        return sql;
+      };
+      searchObj.data.query = "failed";
+      const first = asked();
+      expect(first).toEqual([
+        ["fts_a", `SELECT * FROM "fts_a" WHERE match_all('failed')`],
+        ["fts_b", `SELECT * FROM "fts_b" WHERE match_all('failed')`],
+      ]);
+      searchObj.data.query = "match_all('failed')";
+      source.markStaleFields(source.noteRun());
+      expect(source.valuesStatus?.(field("level"))).toBeNull();
+      expect(asked()).toEqual(first);
+      searchObj.data.query = "method='GET'";
+      expect(asked()).toEqual([
+        ["fts_a", `SELECT * FROM "fts_a"`],
+        ["fts_b", `SELECT * FROM "fts_b"`],
+      ]);
+    });
+
+    it("asks a rewritten text filter only of the streams that have its fields, as the grid does", async () => {
+      const settings = { full_text_search_keys: ["body"] };
+      const columns = (...names: string[]) => names.map((name) => ({ name, type: "Utf8" }));
+      seed([
+        stream("fts_a", { schema: columns("body", "level", "pod"), settings }),
+        stream("fts_b", { schema: columns("body", "level", "other"), settings }),
+      ]);
+      await extract();
+      searchObj.data.query = "match_all('failed') AND pod='a'";
+      open("level", ["fts_a", "fts_b"]);
+      expect(decodeSql()).toEqual([
+        ["fts_a", `SELECT * FROM "fts_a" WHERE match_all('failed') AND pod = 'a'`],
+      ]);
+
+      sent.length = 0;
+      open("other", ["fts_b"]);
+      expect(sent).toEqual([]);
+      expect(source.fieldValues.value.other.errMsg).toBe(
+        "Filter is not valid for selected streams.",
+      );
+    });
+
     it("never opens a field without values or a full-text field while the config hides its values", () => {
       seed([stream("s1")]);
       source.openField(field("_timestamp", { showValues: false }));
@@ -1355,6 +1411,23 @@ describe("useLogsFieldSource", () => {
       await nextTick();
       expect(source.expandedFields.value).toEqual([]);
       expect(source.fieldValues.value).toEqual({});
+    });
+
+    it("drops the stale marks with the open fields on a stream change", async () => {
+      seed([stream("s1")]);
+      await nextTick();
+      searchObj.data.query = "level='error'";
+      source.markStaleFields(source.noteRun());
+      open("method", ["s1"]);
+      settle();
+      await nextTick();
+      searchObj.data.query = "level='warn'";
+      source.markStaleFields(source.noteRun());
+      expect(source.valuesStatus?.(field("method"))).toBe("stale");
+      searchObj.data.stream.selectedStream = ["s2"];
+      await nextTick();
+      expect(source.expandedFields.value).toEqual([]);
+      expect(source.valuesStatus?.(field("method"))).toBeNull();
     });
 
     it("keeps open fields when the page sorts the selected streams in place", async () => {
@@ -1386,12 +1459,180 @@ describe("useLogsFieldSource", () => {
       });
     });
 
+    describe("counts after a run", () => {
+      // A run is noted when it starts and marks the open fields once it succeeds.
+      const run = () => {
+        source.markStaleFields(source.noteRun());
+      };
+      const status = (name: string) => source.valuesStatus?.(field(name)) ?? null;
+      const failAll = () =>
+        inFlight
+          .splice(0)
+          .forEach(({ payload, handlers }) => handlers.error(payload, new Error("boom")));
+
+      beforeEach(async () => {
+        seed([stream("s1")]);
+        await nextTick();
+        searchObj.data.query = "level='error'";
+        run();
+        open("method", ["s1"]);
+        settle([[{ zo_sql_key: "GET", zo_sql_num: 5 }]]);
+        sent.length = 0;
+      });
+
+      it("marks an open field after a run its request differs from, without fetching", () => {
+        searchObj.data.query = "level='warn'";
+        run();
+        expect(status("method")).toBe("stale");
+        expect(sent).toEqual([]);
+        expect(source.fieldValues.value.method.values).toEqual([{ key: "GET", count: 5 }]);
+      });
+
+      it("marks an open field after a run over another absolute range", () => {
+        searchObj.data.datetime = { type: "absolute", startTime: 1, endTime: 2 };
+        run();
+        expect(status("method")).toBe("stale");
+      });
+
+      it("leaves a field alone when the run changed only that field's own condition", () => {
+        open("level", ["s1"]);
+        settle();
+        searchObj.data.query = "level='warn'";
+        run();
+        expect(status("level")).toBeNull();
+        expect(status("method")).toBe("stale");
+      });
+
+      it("leaves the fields alone when an auto run repeats the same relative period", () => {
+        searchObj.data.datetime = { type: "relative", relativeTimePeriod: "15m" };
+        run();
+        source.closeField("method");
+        open("method", ["s1"]);
+        settle();
+        run();
+        expect(status("method")).toBeNull();
+      });
+
+      it.each([
+        ["spacing", "level  =   'error'"],
+        ["wrapping parentheses", "(level='error')"],
+        ["a comment", "level='error' -- mine"],
+      ])("leaves the fields alone when only %s changed", (_label, query) => {
+        searchObj.data.query = query;
+        run();
+        expect(status("method")).toBeNull();
+      });
+
+      it("leaves the fields alone when only the case of AND changed, never when a value's did", async () => {
+        searchObj.data.query = "level='error' and service_name='a'";
+        run();
+        source.closeField("method");
+        open("method", ["s1"]);
+        settle();
+        await nextTick();
+        searchObj.data.query = "level='error' AND service_name='a'";
+        run();
+        expect(status("method")).toBeNull();
+        searchObj.data.query = "level='Error' AND service_name='a'";
+        run();
+        expect(status("method")).toBe("stale");
+      });
+
+      it("reads SQL mode turned on for the same search as the same counts", () => {
+        searchObj.meta.sqlMode = true;
+        searchObj.data.query = `SELECT * FROM "s1" WHERE level='error'`;
+        run();
+        expect(status("method")).toBeNull();
+      });
+
+      it("knows the columns SQL mode writes for quick mode, and marks an edit of them", async () => {
+        searchObj.meta.quickMode = true;
+        searchObj.data.stream.interestingFieldList = ["level", "method"];
+        run();
+        source.closeField("method");
+        open("method", ["s1"]);
+        settle();
+        await nextTick();
+        searchObj.meta.sqlMode = true;
+        searchObj.data.query = `SELECT level,method FROM "s1" WHERE level='error'`;
+        run();
+        expect(status("method")).toBeNull();
+        searchObj.data.query = `SELECT level FROM "s1" WHERE level='error'`;
+        run();
+        expect(status("method")).toBe("stale");
+      });
+
+      it.each([
+        ["the columns", `SELECT level FROM "s1" WHERE level='error'`],
+        ["ORDER BY", `SELECT * FROM "s1" WHERE level='error' ORDER BY level`],
+        ["LIMIT", `SELECT * FROM "s1" WHERE level='error' LIMIT 5`],
+      ])("marks a run that changed %s", (_label, query) => {
+        searchObj.meta.sqlMode = true;
+        searchObj.data.query = query;
+        run();
+        expect(status("method")).toBe("stale");
+      });
+
+      it("recounts a stale field for the last run on refresh, not for the unrun editor text", async () => {
+        searchObj.data.query = "level='warn'";
+        run();
+        searchObj.data.query = "level='debug'";
+        source.refreshValues?.("method");
+        expect(status("method")).toBe("refreshing");
+        expect(decodeSql()).toEqual([["s1", `SELECT * FROM "s1" WHERE "level" = 'warn'`]]);
+        settle([[{ zo_sql_key: "POST", zo_sql_num: 2 }]]);
+        await nextTick();
+        expect(status("method")).toBeNull();
+        expect(source.fieldValues.value.method.values).toEqual([{ key: "POST", count: 2 }]);
+      });
+
+      it("keeps the old counts dimmed with the refresh offered again when a recount fails", async () => {
+        searchObj.data.query = "level='warn'";
+        run();
+        source.refreshValues?.("method");
+        failAll();
+        await nextTick();
+        expect(status("method")).toBe("failed");
+        expect(source.fieldValues.value.method.values).toEqual([{ key: "GET", count: 5 }]);
+        sent.length = 0;
+        source.refreshValues?.("method");
+        expect(status("method")).toBe("refreshing");
+        settle([[{ zo_sql_key: "POST", zo_sql_num: 2 }]]);
+        await nextTick();
+        expect(status("method")).toBeNull();
+      });
+
+      it("loads a field opened after an unrun region or cluster change for the run's", () => {
+        searchObj.meta.regions = ["eu-west"];
+        searchObj.meta.clusters = ["c2"];
+        open("service_name", ["s1"]);
+        expect(sent.map((request) => [request.regions, request.clusters])).toEqual([
+          [["us-east"], ["c1"]],
+        ]);
+        run();
+        expect(status("method")).toBe("stale");
+      });
+
+      it("loads a field opened after an unrun edit for the last run, with no mark", async () => {
+        searchObj.data.query = "method='GET'";
+        open("service_name", ["s1"]);
+        expect(decodeSql()).toEqual([["s1", `SELECT * FROM "s1" WHERE "level" = 'error'`]]);
+        settle();
+        await nextTick();
+        expect(status("service_name")).toBeNull();
+        run();
+        expect(status("service_name")).toBe("stale");
+      });
+    });
+
     describe("whole-stream caption", () => {
       const caption = async (query: string, streams = ["s1"]) => {
         seed((query.includes('"s2"') ? ["s1", "s2"] : ["s1"]).map((name) => stream(name)));
         await nextTick();
         searchObj.meta.sqlMode = true;
         searchObj.data.query = query;
+        source.markStaleFields(source.noteRun());
+        searchObj.data.query = `SELECT * FROM "s1"`;
         open("level", streams);
         return source.valuesCaption?.(field("level", { streams })) ?? null;
       };
@@ -1416,7 +1657,7 @@ describe("useLogsFieldSource", () => {
           "a UNION over one stream",
           `SELECT * FROM "s1" WHERE level = 'x' UNION ALL SELECT * FROM "s1" WHERE level = 'y'`,
         ],
-      ])("says the counts cover the whole stream for a query with %s", async (_label, query) => {
+      ])("says the counts cover the whole stream after a run with %s", async (_label, query) => {
         expect(await caption(query)).toEqual({
           text: "Counts ignore your filters and cover the whole stream in the current range",
           testId: "logs-field-values-whole-stream-caption",
@@ -1442,6 +1683,7 @@ describe("useLogsFieldSource", () => {
         seed([stream("s1")]);
         await nextTick();
         searchObj.data.query = `method IN (SELECT method FROM "s1" WHERE code = 500)`;
+        source.markStaleFields(source.noteRun());
         open("level", ["s1"]);
         expect(source.valuesCaption?.(field("level"))).not.toBeNull();
       });
@@ -1451,6 +1693,7 @@ describe("useLogsFieldSource", () => {
           await caption(`SELECT * FROM "s1" WHERE method IN (SELECT method FROM "s1")`),
         ).not.toBeNull();
         searchObj.data.query = `SELECT * FROM "s1" WHERE level = 'x'`;
+        source.markStaleFields(source.noteRun());
         expect(source.valuesCaption?.(field("level"))).not.toBeNull();
         source.closeField("level");
         expect(source.valuesCaption?.(field("level"))).toBeNull();
@@ -1730,6 +1973,73 @@ describe("useLogsFieldSource", () => {
       expect(panel.find('[data-test="logs-search-subfield-add-method-a"]').exists()).toBe(true);
       expect(checkboxesOf(panel, "method")).toHaveLength(0);
       panel.unmount();
+    });
+  });
+
+  describe("following the page's runs", () => {
+    let ids: number;
+    const follower = () => ({
+      noteRun: vi.fn(() => ++ids),
+      markStaleFields: vi.fn(),
+    });
+    beforeEach(() => {
+      ids = 0;
+    });
+
+    it("marks for the grid run noted last once it succeeds, never for a failed one, and stops listening", () => {
+      const listeners = new Set<(run: { error: unknown }) => void>();
+      const settle = (error: unknown) => listeners.forEach((listener) => listener({ error }));
+      const onRunSettled = (listener: (run: { error: unknown }) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      };
+      const runs = follower();
+      const grid = followGridRuns(runs, onRunSettled);
+      settle(null);
+      expect(runs.markStaleFields).not.toHaveBeenCalled();
+      grid.note({});
+      settle({});
+      expect(runs.markStaleFields).not.toHaveBeenCalled();
+      grid.note({});
+      grid.note({});
+      settle(null);
+      expect(runs.markStaleFields).toHaveBeenCalledTimes(1);
+      expect(runs.markStaleFields).toHaveBeenCalledWith(3);
+      settle(null);
+      expect(runs.markStaleFields).toHaveBeenCalledTimes(1);
+      grid.stop();
+      expect(listeners.size).toBe(0);
+    });
+
+    it("lands a cancelled run only when it brought rows, and never one that already failed", () => {
+      let settle: (run: { error: unknown }) => void = () => undefined;
+      const runs = follower();
+      const grid = followGridRuns(runs, (listener) => {
+        settle = listener;
+        return () => undefined;
+      });
+      grid.note({});
+      grid.cancelled(false);
+      grid.note({});
+      settle({ error: {} });
+      grid.cancelled(true);
+      expect(runs.markStaleFields).not.toHaveBeenCalled();
+      grid.note({ tick: true });
+      expect(runs.noteRun).toHaveBeenLastCalledWith({ tick: true });
+      grid.cancelled(true);
+      expect(runs.markStaleFields).toHaveBeenCalledTimes(1);
+      expect(runs.markStaleFields).toHaveBeenCalledWith(3);
+    });
+
+    it("marks for a Patterns run by its own id only when it succeeds", async () => {
+      const runs = follower();
+      await followPatternsRun(runs, async () => undefined);
+      expect(runs.markStaleFields).not.toHaveBeenCalled();
+      await followPatternsRun(runs, async () => true, { manual: true });
+      expect(runs.noteRun).toHaveBeenCalledTimes(2);
+      expect(runs.noteRun).toHaveBeenLastCalledWith({ manual: true });
+      expect(runs.markStaleFields).toHaveBeenCalledTimes(1);
+      expect(runs.markStaleFields).toHaveBeenCalledWith(2);
     });
   });
 

@@ -862,7 +862,19 @@ const fieldSource = useTracesFieldSource({
   onGroupByChange: (field: string) => onGroupByChange(field),
 });
 // Only once the new stream's fields and query are final, or open fields fetch from a half-applied state.
-const refreshOpenFieldValues = () => fieldSource.refreshOpenFieldValues();
+const refreshOpenFieldValues = () => {
+  openFieldsOwner = fieldsOwner;
+  fieldSource.refreshOpenFieldValues();
+};
+// Open fields are never refetched by a run; each one whose counts predate it offers its own refresh.
+watch(
+  () => searchObj.loading,
+  (loading, wasLoading) => {
+    if (wasLoading && !loading) fieldSource.markStaleFields();
+  },
+  // The grouped run sets loading back within one tick, which a deferred watcher never sees.
+  { flush: "sync" },
+);
 const { getStreams, getStream } = useStreams(t);
 const chartRedrawTimeout = ref(null);
 const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
@@ -902,6 +914,8 @@ let lastSettledViewKey = "";
 let shownPage = 0;
 // The org and stream the rail's fields were read for; only a reload of the same stream may keep them.
 let fieldsOwner = "";
+// The owner the open fields' values were last read for; a load that lands another one refreshes them.
+let openFieldsOwner = "";
 let fieldsLoadSeq = 0;
 // The parser only shapes the search's filter, so it loads alongside the stream list and the search waits for it.
 let parserReady: Promise<unknown> = Promise.resolve();
@@ -996,6 +1010,7 @@ async function getStreamList(): Promise<{ fieldsReady: Promise<void> } | null> {
     // Wrapped, because an async function returning a promise would wait for it.
     const fieldsReady = extractFields().then(() => {
       if (generation !== pageGeneration) return;
+      if (fieldsOwner && fieldsOwner !== openFieldsOwner) refreshOpenFieldValues();
       // Restore filter chips from the editor value; the search itself is owned by loadPageData().
       if (searchObj.data.editorValue && searchObj.data.stream.selectedStreamFields.length)
         nextTick(() => {
@@ -1525,6 +1540,7 @@ async function getQueryData(
   isSort: boolean = false,
   recordRun: boolean = false,
   lookupId?: string | null,
+  manual: boolean = false,
 ) {
   let boundTraceId: string | null = null;
   try {
@@ -1652,6 +1668,7 @@ async function getQueryData(
       sqlRanView.value = searchObj.meta.sqlMode ? searchObj.meta.searchMode : null;
       dropStaleSelection();
       searchObj.meta.lastRunSignature = tracesSearchRunSignature(searchObj);
+      fieldSource.noteRun({ manual });
     }
     let sqlPaged = false;
     if (submittedSql && searchObj.meta.searchMode === "spans") {
@@ -1700,6 +1717,7 @@ async function getQueryData(
       // Loading flips back in this tick, so the results' watcher never dates this run or clears its notice.
       searchObj.meta.lastRunAt = Date.now();
       if (!searchObj.meta.chartRefreshFailed) searchObj.meta.refreshFailedAt = null;
+      fieldSource.landRun();
       searchObj.loading = false;
       // The Groups table loads its own rows; the count chips above it still come from the count.
       refreshResultCount();
@@ -1964,6 +1982,8 @@ async function getQueryData(
           if (!isPagination && tracesRequestState[searchTraceId]) {
             if (!searchObj.meta.chartRefreshFailed) searchObj.meta.refreshFailedAt = null;
             lastSettledViewKey = dispatchViewKey;
+            // A run that ran out of memory with no rows completes with only an error.
+            if (!searchObj.data.errorMsg) fieldSource.landRun();
           }
           searchObj.loading = false;
           currentSearchTraceId = null;
@@ -2602,11 +2622,11 @@ onActivated(async () => {
 });
 
 /** Runs the search; `record` is false for runs no user asked for, such as a page landing. */
-const runQueryFn = (record = true, lookupId?: string | null) => {
+const runQueryFn = (record = true, lookupId?: string | null, manual = false) => {
   searchObj.data.resultGrid.currentPage = pendingUrlPage ?? 0;
   pendingUrlPage = null;
   searchObj.runQuery = false;
-  getQueryData(false, false, record, lookupId);
+  getQueryData(false, false, record, lookupId, manual);
 };
 
 /** What a run records once it settles, captured when it is dispatched. */
@@ -3197,7 +3217,7 @@ const searchData = (source: "run" | "auto" | "landing" = "run") => {
     source === "run" && searchObj.meta.searchMode === "traces" && !searchObj.meta.sqlMode
       ? exactTraceId(searchObj.data.editorValue?.trim(), tracesParser.value)
       : null;
-  runQueryFn(source !== "landing", lookupId);
+  runQueryFn(source !== "landing", lookupId, source === "run");
 
   analytics.track("traces_search_run", {
     stream_name: searchObj.data.stream.selectedStream.value,

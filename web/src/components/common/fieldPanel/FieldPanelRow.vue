@@ -102,8 +102,39 @@
         </OButton>
       </template>
     </template>
-    <template v-if="showInteresting" #trailing>
-      <span class="contents">
+    <template v-if="showInteresting || showRefreshSpot" #trailing>
+      <span v-if="showRefreshSpot" class="contents" @click.stop>
+        <OButton
+          v-if="valuesStatus"
+          ref="refreshButton"
+          variant="ghost-warning"
+          size="icon"
+          class="gap-0!"
+          :loading="valuesStatus === 'refreshing'"
+          :spinner="false"
+          :aria-label="refreshLabel"
+          :data-test="`field-panel-row-refresh-values-${field.name}`"
+          @click="emit('refresh-values', field.name)"
+        >
+          <span
+            v-if="valuesStatus === 'refreshing'"
+            class="contents"
+            aria-hidden="true"
+            :data-test="`field-panel-row-values-updating-${field.name}`"
+          >
+            <OSpinner size="xs" instant />
+          </span>
+          <OIcon v-else name="refresh" size="sm" class="text-icon-chip-warning-text" />
+          <OTooltip :content="refreshLabel" />
+        </OButton>
+        <span
+          v-else
+          class="size-6 shrink-0"
+          aria-hidden="true"
+          :data-test="`field-panel-row-refresh-done-${field.name}`"
+        />
+      </span>
+      <span v-if="showInteresting" class="contents">
         <OButton
           :data-test="`log-search-index-list-interesting-${field.name}-field-btn`"
           variant="ghost-neutral"
@@ -121,14 +152,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OFieldRow from "@/lib/lists/FieldList/OFieldRow.vue";
 import OFieldLabel from "@/lib/lists/FieldList/OFieldLabel.vue";
-import type { ChipSpec, FieldAction, PanelField } from "./fieldPanel.types";
+import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
+import type { ChipSpec, FieldAction, FieldValuesStatus, PanelField } from "./fieldPanel.types";
 
 // Pages whose e2e suites address rows by the logs ids; any other page's rows are scoped by its prefix.
 const LOGS_ROW_ID_PAGES = new Set([
@@ -155,6 +187,7 @@ const props = withDefaults(
     filterBlocked?: boolean;
     groupBy?: boolean;
     grouped?: boolean;
+    valuesStatus?: FieldValuesStatus | null;
   }>(),
   {
     expandable: false,
@@ -169,6 +202,7 @@ const props = withDefaults(
     filterBlocked: false,
     groupBy: false,
     grouped: false,
+    valuesStatus: null,
   },
 );
 
@@ -178,6 +212,7 @@ const emit = defineEmits<{
   "toggle-interesting": [field: PanelField];
   chip: [field: PanelField, target: string];
   "group-by": [name: string];
+  "refresh-values": [name: string];
 }>();
 
 const { t } = useI18nTyped();
@@ -218,6 +253,38 @@ const showLockedColumn = computed(
 
 const showInteresting = computed(
   () => props.actions.includes("interesting") && props.field.isSchemaField && !isTimestamp.value,
+);
+
+const REFRESH_LABELS = {
+  stale: "search.refreshStaleCounts",
+  refreshing: "search.updatingCounts",
+  failed: "search.retryCountsRefresh",
+} as const;
+const refreshLabel = computed(() => t(REFRESH_LABELS[props.valuesStatus ?? "stale"]));
+
+const LATE_CLICK_MS = 1000;
+const refreshButton = ref<InstanceType<typeof OButton> | null>(null);
+// A double click may outlast a fast refresh, so its spot goes on taking clicks for a moment.
+const absorbingClicks = ref(false);
+const showRefreshSpot = computed(() => !!props.valuesStatus || absorbingClicks.value);
+let absorbTimer: ReturnType<typeof setTimeout> | undefined;
+onBeforeUnmount(() => clearTimeout(absorbTimer));
+
+watch(
+  () => props.valuesStatus,
+  (status, previous) => {
+    clearTimeout(absorbTimer);
+    absorbingClicks.value = !status && previous === "refreshing";
+    if (absorbingClicks.value) {
+      absorbTimer = setTimeout(() => (absorbingClicks.value = false), LATE_CLICK_MS);
+    }
+    const button = refreshButton.value?.$el as HTMLElement | undefined;
+    if (status || !button || document.activeElement !== button) return;
+    const expander = button
+      .closest(".o-field-list__row")
+      ?.querySelector<HTMLElement>(".o-field-list__row-button");
+    void nextTick(() => expander?.focus());
+  },
 );
 
 const columnLabel = computed(() =>
