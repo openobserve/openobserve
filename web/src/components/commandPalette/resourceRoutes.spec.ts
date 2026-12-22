@@ -64,6 +64,53 @@ describe("Command K resource destinations", () => {
   it("gives repeated creation intents distinct nonces", () => {
     expect(creationRoute("dashboard", "acme")).not.toEqual(creationRoute("dashboard", "acme"));
   });
+  it("keeps the folder, page and filters of the page it is picked on", () => {
+    const current = {
+      name: "alertList",
+      query: { org_identifier: "acme", folder: "X", page: "3", search: "cpu", action: "update" },
+    };
+    const route = creationRoute("folder:alerts", "acme", current) as {
+      name: string;
+      query: Record<string, string>;
+    };
+    expect(route.name).toBe("alertList");
+    expect(route.query).toMatchObject({
+      org_identifier: "acme",
+      folder: "X",
+      page: "3",
+      search: "cpu",
+      action: "addFolder",
+    });
+    expect(typeof route.query.palette_intent).toBe("string");
+  });
+  it("starts from the action's own query on another page, another org or without a current route", () => {
+    const own = creationRoute("folder:alerts", "acme") as { query: Record<string, string> };
+    expect(Object.keys(own.query).sort()).toEqual(["action", "org_identifier", "palette_intent"]);
+    const elsewhere = creationRoute("folder:alerts", "acme", {
+      name: "dashboards",
+      query: { org_identifier: "acme", folder: "X" },
+    }) as { query: Record<string, string> };
+    expect(elsewhere.query.folder).toBeUndefined();
+    const otherOrg = creationRoute("folder:alerts", "acme", {
+      name: "alertList",
+      query: { org_identifier: "other", folder: "X" },
+    }) as { query: Record<string, string> };
+    expect(otherOrg.query.folder).toBeUndefined();
+  });
+  it("never carries a leftover add intent of the current page into a plain create route", () => {
+    const route = creationRoute("alert:anomaly", "acme", {
+      name: "addAnomalyDetection",
+      query: {
+        org_identifier: "acme",
+        tab: "anomalyDetection",
+        palette_intent: "old",
+        action: "add",
+      },
+    }) as { query: Record<string, string> };
+    expect(route.query.palette_intent).toBeUndefined();
+    expect(route.query.action).toBeUndefined();
+    expect(route.query.tab).toBe("anomalyDetection");
+  });
   it("copies only allowlisted references and rejects mismatched identities", () => {
     expect(
       sanitizeResourceHit({

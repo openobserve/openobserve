@@ -31,6 +31,12 @@ export interface Rankable {
   topics?: string[];
 }
 
+// Path and word separators: a typed path and a label's own arrow or dash then compare alike.
+const SEPARATORS = /[\s/\\_\-:>\u203a\u2013\u2014]+/gu;
+
+export const foldText = (text: string): string =>
+  text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(SEPARATORS, " ").trim();
+
 const isWordChar = (char: string | undefined) => !!char && /[\p{L}\p{N}]/u.test(char);
 
 function startsWord(text: string, query: string): boolean {
@@ -122,7 +128,8 @@ export function rankMatches<T extends Rankable>(
   fold: (_text: string) => string,
 ): T[] {
   const folded = fold(query.trim());
-  if (!folded) return items;
+  // A query of only separators names nothing, where an empty one lists everything.
+  if (!folded) return query.trim() ? [] : items;
   const ranked = items
     .map((item, index) => ({ item, index, rank: tier(item, folded, fold) }))
     .filter(({ rank }) => rank >= 0);

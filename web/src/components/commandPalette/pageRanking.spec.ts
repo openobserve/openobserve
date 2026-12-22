@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BROWSE_ROW_CAP,
+  foldText as paletteFold,
   MATCHED_ROW_CAP,
   intentTerm,
   isQuestion,
@@ -269,5 +270,61 @@ describe("isQuestion", () => {
       "alerts that fire at night",
     ])
       expect(isQuestion(text), text).toBe(false);
+  });
+});
+
+describe("fold", () => {
+  it("reads separators as spaces and drops accents, case and edge spaces", () => {
+    expect(paletteFold("  Alerts › Destinations ")).toBe("alerts destinations");
+    for (const typed of [
+      "alerts/destinations",
+      "alerts\\destinations",
+      "alerts-destinations",
+      "alerts_destinations",
+      "alerts:destinations",
+      "alerts > destinations",
+      "alerts \u2013 destinations",
+      "alerts\u2014destinations",
+      "alerts//destinations/",
+    ])
+      expect(paletteFold(typed), typed).toBe("alerts destinations");
+    expect(paletteFold("Café")).toBe("cafe");
+    expect(paletteFold("@autobot")).toBe("@autobot");
+  });
+
+  it("ranks a slashed or dashed query like the spaced one", () => {
+    const items = [
+      row("alertList:", "Alerts › All Alerts", { leaf: "All Alerts" }),
+      row("alertDestinations:", "Alerts › Destinations", { leaf: "Destinations" }),
+      row("alertTemplates:", "Alerts › Templates", { leaf: "Templates" }),
+    ];
+    const by = (query: string) => rankMatches(items, query, paletteFold).map((item) => item.id);
+    expect(by("alerts destinations")[0]).toBe("alertDestinations:");
+    for (const typed of ["alerts/destinations", "alerts-destinations", "alerts > destinations"])
+      expect(by(typed), typed).toEqual(by("alerts destinations"));
+    expect(by("alerts/")).toEqual(by("alerts"));
+  });
+
+  it("matches an id or keyword that holds a separator with or without it", () => {
+    const items = [
+      row("query_management:", "Settings › Queries", { keywords: ["api-key", "cancel query"] }),
+      row("other:", "Other"),
+    ];
+    for (const typed of [
+      "query_management",
+      "query-management",
+      "query management",
+      "api-key",
+      "api key",
+    ])
+      expect(
+        rankMatches(items, typed, paletteFold).map((item) => item.id),
+        typed,
+      ).toEqual(["query_management:"]);
+  });
+
+  it("matches nothing for a query made only of separators", () => {
+    expect(rankMatches([row("a:", "A")], " / - ", paletteFold)).toEqual([]);
+    expect(rankMatches([row("a:", "A")], "  ", paletteFold)).toHaveLength(1);
   });
 });

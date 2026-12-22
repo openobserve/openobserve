@@ -676,6 +676,49 @@ describe("Command K palette", () => {
       );
     });
 
+    it("ranks the assistant among the pages by relevance, not always first", async () => {
+      const { wrapper } = await setup([...resourceRouteNames, "autoobserve", "autoresolve"]);
+      await wrapper.setProps({
+        links: [
+          { name: "functionList", title: raw("Functions"), icon: "code", link: "/functions" },
+          { name: "autoobserve", title: raw("AutoObserve"), icon: "radar", link: "/autoobserve" },
+          { name: "autoresolve", title: raw("AutoResolve"), icon: "bolt", link: "/autoresolve" },
+        ],
+      });
+      await flushPromises();
+      const pageIds = () =>
+        [...document.querySelectorAll<HTMLElement>('[data-test^="command-entry-"]')].map((el) =>
+          el.getAttribute("data-test"),
+        );
+      await search("auto");
+      const ids = pageIds();
+      const ask = ids.indexOf("command-entry-autobot:");
+      expect(ids).toContain("command-entry-autoobserve:");
+      expect(ids).toContain("command-entry-autoresolve:");
+      expect(ask).toBeGreaterThan(ids.indexOf("command-entry-autoobserve:"));
+      expect(ask).toBeGreaterThan(ids.indexOf("command-entry-autoresolve:"));
+      await search("a");
+      expect(pageIds()[0]).not.toBe("command-entry-autobot:");
+      for (const typed of ["autobot", "ask", "ask auto"]) {
+        await search(typed);
+        expect(pageIds()[0], typed).toBe("command-entry-autobot:");
+      }
+    });
+
+    it("still leads with the Ask row for a question and when nothing else matches", async () => {
+      await setup();
+      await search("how do I connect cursor");
+      expect(askRow()).not.toBeNull();
+      expect(options()[0]).toBe(askRow());
+      vi.mocked(resources.search).mockResolvedValue({
+        hits: [],
+        sources: [{ type: "function", status: "complete", has_more: false }],
+        took_ms: 0,
+      });
+      await search("zzzqqq");
+      expect(askRow()).not.toBeNull();
+    });
+
     it("searches as usual for other @ words", async () => {
       await setup();
       await search(`${handle.slice(0, 4)} slow`);
@@ -1078,6 +1121,114 @@ describe("Command K pages table and create rows", () => {
         await search(`${verb} alert`);
         expect(createRows(), verb).toContain(enUS.alerts.add);
       }
+    });
+
+    it("keeps the folder and filters of the page when a create row is picked on that page", async () => {
+      const { router } = await withMcp();
+      await router.push("/alertList?org_identifier=acme&folder=X&page=2&search=cpu");
+      await search("new alert folder");
+      const row = document.querySelector<HTMLElement>(
+        '[data-test="command-entry-create:folder:alerts"]',
+      );
+      expect(row?.textContent).toContain(enUS.commandPalette.newAlertFolder);
+      expect(row?.getAttribute("href")).toContain("folder=X");
+      row!.click();
+      await flushPromises();
+      expect(router.currentRoute.value).toMatchObject({
+        name: "alertList",
+        query: {
+          org_identifier: "acme",
+          folder: "X",
+          page: "2",
+          search: "cpu",
+          action: "addFolder",
+        },
+      });
+      expect(typeof router.currentRoute.value.query.palette_intent).toBe("string");
+    });
+
+    it("keeps the page number when an option that opens a create form is picked on that page", async () => {
+      const { router } = await withMcp();
+      await router.push("/alertDestinations?org_identifier=acme&page=3");
+      await search("new alert destination slack");
+      const row = [...document.querySelectorAll<HTMLElement>('[data-test^="command-entry-"]')].find(
+        (el) =>
+          el.textContent?.includes("Slack") && el.getAttribute("href")?.includes("action=add"),
+      );
+      expect(row).toBeDefined();
+      expect(row!.getAttribute("href")).toContain("page=3");
+      row!.click();
+      await flushPromises();
+      expect(router.currentRoute.value.query).toMatchObject({
+        page: "3",
+        action: "add",
+        type: "slack",
+      });
+    });
+
+    it("keeps a half-typed handle with a separator a search, not a question for the assistant", async () => {
+      await withMcp();
+      await search("@auto/");
+      const row = document.querySelector('[data-test="command-entry-ask-autobot"]');
+      expect(row?.textContent).toContain("@auto/");
+    });
+
+    it("opens a create row from another page with only its own query", async () => {
+      const { router } = await withMcp();
+      await router.push("/logs?org_identifier=acme&folder=X");
+      await search("new alert folder");
+      const row = document.querySelector<HTMLElement>(
+        '[data-test="command-entry-create:folder:alerts"]',
+      );
+      row!.click();
+      await flushPromises();
+      expect(router.currentRoute.value.query.folder).toBeUndefined();
+      expect(router.currentRoute.value.query.action).toBe("addFolder");
+    });
+
+    it("reads slashes, dashes and arrows between words as spaces", async () => {
+      await withMcp();
+      await search("alerts destinations");
+      const expected = pageRows();
+      expect(expected.length).toBeGreaterThan(0);
+      for (const typed of [
+        "alerts/destinations",
+        "alerts-destinations",
+        "alerts > destinations",
+        "alerts › destinations",
+        "alerts_destinations",
+        "alerts\\destinations",
+        "alerts / destinations /",
+        "alerts:destinations",
+      ]) {
+        await search(typed);
+        expect(pageRows(), typed).toEqual(expected);
+      }
+      await search("alerts/");
+      const bare = pageRows();
+      await search("alerts");
+      expect(bare).toEqual(pageRows());
+    });
+
+    it("finds a page by its id typed with or without the separator", async () => {
+      await withMcp();
+      await search("alertDestinations");
+      const byName = pageRows();
+      expect(byName.length).toBeGreaterThan(0);
+      await search("alertDestinations:");
+      expect(pageRows()).toEqual(byName);
+      await search("query-management");
+      const hyphen = pageRows();
+      await search("query management");
+      expect(pageRows()).toEqual(hyphen);
+      await search("query_management");
+      expect(pageRows()).toEqual(hyphen);
+    });
+
+    it("shows nothing for a query made only of separators", async () => {
+      await withMcp();
+      await search("/ - >");
+      expect(pageRows()).toEqual([]);
     });
 
     it("lists the create actions ahead of the pages while a verb leads the query", async () => {

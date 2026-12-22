@@ -14,7 +14,7 @@ import { PUBLIC_LINKS_FOLDER_ID } from "@/utils/dashboard/pseudoFolders";
 import { ingestionSearchIndex } from "@/utils/ingestionSearchIndex";
 import { extraIngestionPages } from "./ingestionPages";
 import { palettePages, pageId, type PalettePage } from "./palettePages";
-import { MATCHED_ROW_CAP, rankMatches } from "./pageRanking";
+import { MATCHED_ROW_CAP, foldText as fold, rankMatches } from "./pageRanking";
 import { PAGE_TABLE, createPaletteEnv, type PaletteEnvOptions } from "./pageTable";
 import { OPTION_ROWS } from "./optionRows";
 import { CREATION_ACTIONS } from "./creationActions";
@@ -589,7 +589,6 @@ describe("page table gates", () => {
   });
 });
 
-const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const REAL_RAIL: [string, string][] = [
   ["home", "menu.home"],
   ["logs", "menu.search"],
