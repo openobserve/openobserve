@@ -17,7 +17,6 @@
 //! one `Response`, so dropping that future stops the search.
 
 use config::{
-    TIMESTAMP_COL_NAME,
     meta::search::{PARTIAL_ERROR_RESPONSE_MESSAGE, Response, StreamResponses},
     utils::json,
 };
@@ -92,7 +91,9 @@ pub(crate) async fn collect_multi(
     }
 
     let mut multi = Response::new(from, size);
-    merge_query_results(&mut multi, responses, total_queries, per_query_response);
+    for res in responses {
+        merge_query_result(&mut multi, res, per_query_response);
+    }
 
     multi.trace_id = trace_id;
     multi.cached_ratio /= total_queries;
@@ -221,34 +222,8 @@ async fn collect_query_chunks(
     (responses, failures, cancelled)
 }
 
-/// Merges the results in query order. Flat hits are sorted newest first, unless they come from a
-/// single query whose SQL orders them.
-fn merge_query_results(
-    multi: &mut Response,
-    responses: Vec<Response>,
-    total_queries: usize,
-    per_query: bool,
-) {
-    let ordered_by_sql =
-        total_queries == 1 && responses.first().is_some_and(|r| r.order_by.is_some());
-
-    for res in responses {
-        merge_query_result(multi, res, per_query);
-    }
-
-    if per_query || ordered_by_sql {
-        return;
-    }
-
-    multi.hits.sort_by(
-        |a, b| match (a.get(TIMESTAMP_COL_NAME), b.get(TIMESTAMP_COL_NAME)) {
-            (Some(a), Some(b)) => b.as_i64().cmp(&a.as_i64()),
-            _ => std::cmp::Ordering::Equal,
-        },
-    );
-}
-
-/// Adds one query's result to the multi response, its hits as one array with `per_query`.
+/// Adds one query's result to the multi response, its hits as one array with `per_query`. Flat hits
+/// keep their SQL's order, query after query.
 fn merge_query_result(multi: &mut Response, res: Response, per_query: bool) {
     add_cost(multi, &res);
     multi.total = multi.total.max(res.total);
@@ -293,7 +268,7 @@ fn add_cost(acc: &mut Response, other: &Response) {
 
 #[cfg(test)]
 mod tests {
-    use config::{meta::sql::OrderBy, utils::json::json};
+    use config::utils::json::json;
 
     use super::*;
 
@@ -377,20 +352,15 @@ mod tests {
     }
 
     #[test]
-    fn flat_hits_keep_the_sql_order_of_a_single_query_only() {
-        let hits = vec![json!({"_timestamp": 1}), json!({"_timestamp": 2})];
-        let first_timestamp = |order_by, total_queries| {
-            let mut responses = vec![Response::default(); total_queries];
-            responses[0] = chunk(hits.clone(), 1);
-            responses[0].order_by = order_by;
+    fn flat_hits_keep_each_query_s_order_in_query_order() {
+        let first = vec![json!({"_timestamp": 1}), json!({"_timestamp": 3})];
+        let second = vec![json!({"_timestamp": 2})];
 
-            let mut multi = Response::default();
-            merge_query_results(&mut multi, responses, total_queries, false);
-            multi.hits[0]["_timestamp"].as_i64()
-        };
-        assert_eq!(first_timestamp(Some(OrderBy::Asc), 1), Some(1));
-        assert_eq!(first_timestamp(None, 1), Some(2));
-        assert_eq!(first_timestamp(Some(OrderBy::Asc), 2), Some(2));
+        let mut multi = Response::default();
+        for hits in [first.clone(), second.clone()] {
+            merge_query_result(&mut multi, chunk(hits, 1), false);
+        }
+        assert_eq!(multi.hits, [first, second].concat());
     }
 
     #[test]
