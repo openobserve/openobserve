@@ -1609,6 +1609,10 @@ async fn first_missing_role<'a>(
     roles: impl IntoIterator<Item = &'a String>,
 ) -> Result<Option<&'a String>, anyhow::Error> {
     for role in roles {
+        // Standard roles have no ownership tuple, so existence cannot be read for them.
+        if crate::common::meta::user::is_standard_role(role) {
+            continue;
+        }
         if !o2_openfga::authorizer::roles::role_exists(org_id, role).await? {
             return Ok(Some(role));
         }
