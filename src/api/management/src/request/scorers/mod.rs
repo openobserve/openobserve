@@ -692,9 +692,7 @@ async fn run_scorer_test(
                     score_config_info,
                 )
                 .await
-                .map_err(|e| {
-                    ScorerError::InfraError(infra::errors::Error::Message(e.to_string()))
-                })?;
+                .map_err(judge_prepare_error)?;
 
             match prepared.run(&attrs).await {
                 Ok(output) => {
@@ -806,6 +804,14 @@ async fn run_scorer_test(
                 }
             }
         }
+    }
+}
+
+/// Prepare resolves the provider key ref, so a refused ref keeps its store code.
+fn judge_prepare_error(error: anyhow::Error) -> ScorerError {
+    match error.downcast_ref::<SecretError>() {
+        Some(code) => ScorerError::SecretRef(*code),
+        None => ScorerError::InfraError(infra::errors::Error::Message(error.to_string())),
     }
 }
 
@@ -938,6 +944,21 @@ mod tests {
             let resp = scorer_error_response(err);
             assert_eq!(resp.status().as_u16(), expected);
         }
+    }
+
+    #[tokio::test]
+    async fn a_refused_judge_provider_key_ref_keeps_its_store_code() {
+        let refused = scorer_error_response(judge_prepare_error(anyhow::Error::from(
+            SecretError::UseDenied,
+        )));
+        assert_eq!(refused.status().as_u16(), 403);
+        let body = axum::body::to_bytes(refused.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["secret_error"], "use_denied");
+        let other = judge_prepare_error(anyhow::anyhow!("db down"));
+        assert_eq!(scorer_error_response(other).status().as_u16(), 500);
     }
 
     #[test]

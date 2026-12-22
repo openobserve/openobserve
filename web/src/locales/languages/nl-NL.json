@@ -14852,6 +14852,8 @@
       "alertUpdatedNoDestination": "Alarm bijgewerkt zonder bestemming.",
       "editConflict": "Dit alarm is gewijzigd sinds je het hebt geopend. Herlaad om de nieuwste versie te zien; je niet-opgeslagen wijzigingen hier gaan verloren.",
       "reloadAlert": "Herladen",
+      "saveFailedNoResponse": "Kon het alarm niet opslaan. Controleer je verbinding en probeer het opnieuw.",
+      "saveFailedWithStatus": "Kon het alarm niet opslaan (HTTP {status}). Probeer het opnieuw.",
       "alertSaved": "Melding succesvol opgeslagen.",
       "alertSavedNoDestination": "Alarm opgeslagen zonder bestemming.",
       "cloneAnomalyFailed": "Kan anomaliedetectie niet klonen",
@@ -17441,7 +17443,8 @@
     "preview": "voorsmaak",
     "test": "Test",
     "saved": "Bestemming succesvol opgeslagen",
-    "staleSave": "Iemand heeft deze bestemming opgeslagen nadat je die hebt geopend, dus je wijzigingen zijn niet opgeslagen. De opgeslagen bestemming is nu geladen; maak je wijzigingen opnieuw.",
+    "staleSave": "Niet opgeslagen: door iemand anders gewijzigd. Opnieuw geladen; voer je wijzigingen opnieuw uit.",
+    "readOnlySave": "Je kunt deze bestemming bekijken, maar niet wijzigen.",
     "customWebhook": "Op maat (Webhook)",
     "customEmail": "Aangepast (e-mail)",
     "custom": "Op maat",
@@ -29116,6 +29119,14 @@
       "drawerRequests": "Requests",
       "drawerLimits": "Limieten",
       "eventsUnscoped": "Alle clusters — events zijn niet gelabeld per cluster",
+      "eventsSource": "Bron: {stream}",
+      "eventsSourceTip": "Gebeurtenissen voor {cluster} worden gelezen uit {stream}.",
+      "eventsEmptyTitle": "Geen gebeurtenissen voor {cluster} in {stream}",
+      "eventsEmptyHint": "Probeer een breder tijdbereik, of controleer of de collector gebeurtenissen naar {stream} stuurt.",
+      "eventsOpenInLogs": "Openen in logs",
+      "eventsNoStreamTitle": "Geen stream met gebeurtenissen gevonden",
+      "eventsNoStreamHint": "Er is geen leesbare stream met de naam {default} of {pattern}. Stuur Kubernetes-gebeurtenissen vanuit de collector naar een van deze streams, of vraag een beheerder om toegang.",
+      "eventsStreamCandidates": "{default} of {pattern}",
       "drawerAddresses": "Adressen",
       "drawerOs": "OS",
       "drawerOsImage": "OS-image",
@@ -29284,6 +29295,7 @@
       "drawerEvents": "Gebeurtenissen",
       "drawerEventsUnscoped": "Gebeurtenissen hebben geen clusterlabel",
       "drawerEventsEmpty": "Geen gebeurtenissen gevonden in dit tijdsbereik",
+      "drawerEventsEmptyIn": "Geen gebeurtenissen gevonden in {stream} voor dit tijdbereik",
       "drawerReason": "Reden",
       "drawerSource": "Bron",
       "drawerCount": "Aantal",
@@ -29312,8 +29324,8 @@
       "mapLabelsHeaderNodes": "Labels (gezien op {k} van {n} nodes)",
       "mapLabelsNoneSeenPods": "Geen podlabels gezien in de afgelopen 24 uur",
       "mapLabelsNoneSeenNodes": "Geen nodelabels gezien in de afgelopen 24 uur",
-      "mapLabelsNoStream": "Labels vereisen Kubernetes-objecten in k8s_events",
-      "mapLabelsUnscoped": "Labels niet beschikbaar: k8s_events heeft geen clusterlabel",
+      "mapLabelsNoStream": "Geen stream met gebeurtenissen gevonden",
+      "mapLabelsUnscoped": "{stream} heeft geen clusterlabel",
       "mapLabelsNoData": "Labels niet beschikbaar: geen kaartgegevens",
       "mapLabelsLoading": "Labels laden…",
       "mapLabelsFailed": "Labels konden niet worden geladen (query mislukt)",
@@ -37064,7 +37076,8 @@
           "requests": "Requests ({window})"
         },
         "more": "+{count} meer",
-        "eventsNoStream": "Geen leesbare k8s_events-stream bevat pod-gebeurtenissen.",
+        "eventsNoStream": "Geen leesbare {stream}-stream bevat pod-gebeurtenissen.",
+        "eventsManyStreams": "Pod-gebeurtenissen zijn verspreid over meerdere streams. Open logs en kies de stream voor dit cluster.",
         "logsNoStream": "Geen log stream bevat de naam- en namespacevelden van deze pod.",
         "logsNoClusterField": "Deze log stream heeft geen clusterveld; logs van gelijknamige pods in andere clusters kunnen worden meegenomen",
         "linkFailed": "De pod-link kon niet worden geopend. Probeer het opnieuw.",
@@ -41667,10 +41680,28 @@
       "empty": "Geen openstaande aanbevelingen",
       "emptyHelp": "Ranglijsten en verdelingen staan in de tabbladen Logs, Metrieken en Traces.",
       "unusedReason": "Geen zoekopdracht en geen gecontroleerd opgeslagen object in {days} dag | Geen zoekopdracht en geen gecontroleerd opgeslagen object in {days} dagen",
-      "perDay": {
-        "logs": "{count} rij / dag | {count} rijen / dag",
-        "metrics": "{count} sample / dag | {count} samples / dag",
-        "traces": "{count} span / dag | {count} spans / dag"
+      "more": "+{count} meer",
+      "capped": "De lijst toont de eerste {count} bevindingen",
+      "count": {
+        "sensitive_field": "{count} gevoelig veld | {count} gevoelige velden",
+        "unused_field": "{count} ongebruikt veld | {count} ongebruikte velden",
+        "index_remove": "{count} index om te verwijderen | {count} indexen om te verwijderen"
+      },
+      "evidence": {
+        "sensitive": "{fields} bevatten persoonsgegevens",
+        "unusedFields": "{fields} niet gebruikt",
+        "indexRemove": "Index op {fields} niet gebruikt",
+        "unusedStream": "{days} dag niet gezocht of gebruikt | {days} dagen niet gezocht of gebruikt",
+        "perDay": "{size}/dag"
+      },
+      "findings": {
+        "wholeStream": "Hele stream",
+        "label": "Bevindingen in {stream}"
+      },
+      "child": {
+        "hits": "{hits} van {sampled} gesamplede rij | {hits} van {sampled} gesamplede rijen",
+        "redact": "Dit veld maskeren",
+        "ignore": "Deze bevinding negeren"
       }
     },
     "columns": {
@@ -41725,7 +41756,9 @@
       "filtersHelp": "Filterverwijzingen: hoe vaak query's in het venster het veld als voorwaarde gebruikten. Een query met match_all() telt mee voor elk full-textveld, dus één query kan dubbel tellen; dit is geen aantal zoekopdrachten.",
       "shareOfSpans": "Aandeel spans",
       "samplesPerDay": "Samples / dag",
-      "queriesPlain": "Query's"
+      "queriesPlain": "Query's",
+      "problems": "Problemen",
+      "problem": "Probleem"
     },
     "streams": {
       "all": "Alle",
@@ -42332,7 +42365,7 @@
       "sourceCloudHelp": "Wordt bij gebruik uit een externe vault gelezen. Kan later niet worden gewijzigd.",
       "sourceNoManageHelp": "Cloud-secret vereist de bevoegdheid om externe vaults te beheren. Kan later niet worden gewijzigd.",
       "value": "Waarde",
-      "valueHelp": "Alleen schrijven. Minimaal 4 tekens.",
+      "valueHelp": "Alleen schrijven. Zeer korte waarden worden niet gemaskeerd in antwoorden.",
       "valuePlaceholder": "Voer waarde in",
       "showValue": "Waarde tonen",
       "hideValue": "Waarde verbergen",
@@ -42360,8 +42393,8 @@
       "nameInvalid": "Gebruik letters, cijfers en _, beginnend met een letter of _.",
       "nameTaken": "Er bestaat al een geheim met deze naam.",
       "nameReferenced": "Iets verwijst al naar deze naam. Kies een andere naam.",
-      "valueTooShort": "Gebruik minimaal 4 tekens.",
       "backendRequired": "Kies een externe vault.",
+      "locatorRequired": "Geef aan waar het geheim in de kluis staat.",
       "notFound": "Dit geheim of deze externe vault bestaat niet meer.",
       "forbiddenLead": "Je hebt geen toestemming om dit geheim te wijzigen.",
       "forbiddenDetail": "Neem contact op met je beheerder als je denkt dat je toegang zou moeten hebben.",
@@ -42386,7 +42419,7 @@
       "colProvider": "Provider",
       "colConfiguration": "Configuratie",
       "colUpdated": "Bijgewerkt",
-      "azureConfig": "{cloud} cloud · tenant {tenant}",
+      "azureConfig": "{cloud}-cloud · tenant {tenant}",
       "cloudPublic": "Openbaar",
       "cloudUsgov": "Amerikaanse overheid",
       "cloudChina": "China",
@@ -42474,6 +42507,8 @@
       "createPersists": "Het geheim wordt nu aangemaakt, zelfs als je dit formulier verlaat zonder op te slaan.",
       "valueHelp": "Alleen schrijven. Niemand kan het teruglezen.",
       "uses": "Wordt gebruikt door {names}.",
+      "usesNoRedirect": "Gebruikt {names}. Omleidingen worden niet gevolgd.",
+      "noRedirect": "Omleidingen worden niet gevolgd.",
       "row": {
         "noUse": "Je kunt dit geheim niet gebruiken",
         "insecure": "Wordt alleen via https verzonden"

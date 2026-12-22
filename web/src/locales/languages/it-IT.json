@@ -14852,6 +14852,8 @@
       "alertUpdatedNoDestination": "Avviso aggiornato senza una destinazione.",
       "editConflict": "Questo avviso è stato modificato dopo la sua apertura. Ricarica per vedere la versione più recente; le modifiche non salvate andranno perse.",
       "reloadAlert": "Ricarica",
+      "saveFailedNoResponse": "Impossibile salvare l'avviso. Controlla la connessione e riprova.",
+      "saveFailedWithStatus": "Impossibile salvare l'avviso (HTTP {status}). Riprova.",
       "alertSaved": "Avviso salvato con successo.",
       "alertSavedNoDestination": "Avviso salvato senza una destinazione.",
       "cloneAnomalyFailed": "Impossibile clonare il rilevamento anomalie",
@@ -17441,7 +17443,8 @@
     "preview": "Anteprima",
     "test": "Test",
     "saved": "Destinazione salvata con successo",
-    "staleSave": "Qualcuno ha salvato questa destinazione dopo che l'hai aperta, quindi le tue modifiche non sono state salvate. La destinazione salvata è ora caricata; apporta di nuovo le modifiche.",
+    "staleSave": "Non salvato: modificato da qualcun altro. Ricaricato; ripeti le modifiche.",
+    "readOnlySave": "Puoi visualizzare questa destinazione, ma non modificarla.",
     "customWebhook": "Personalizzato (Webhook)",
     "customEmail": "Personalizzato (email)",
     "custom": "Personalizzato",
@@ -29116,6 +29119,14 @@
       "drawerRequests": "Richieste",
       "drawerLimits": "Limiti",
       "eventsUnscoped": "Tutti i cluster — gli eventi non sono etichettati per cluster",
+      "eventsSource": "Origine: {stream}",
+      "eventsSourceTip": "Gli eventi per {cluster} vengono letti da {stream}.",
+      "eventsEmptyTitle": "Nessun evento per {cluster} in {stream}",
+      "eventsEmptyHint": "Prova un intervallo di tempo più ampio o verifica che il collector invii eventi a {stream}.",
+      "eventsOpenInLogs": "Apri nei log",
+      "eventsNoStreamTitle": "Nessuno stream di eventi trovato",
+      "eventsNoStreamHint": "Nessuno stream leggibile si chiama {default} o {pattern}. Invia gli eventi Kubernetes dal collector a uno di essi o chiedi l'accesso a un amministratore.",
+      "eventsStreamCandidates": "{default} o {pattern}",
       "drawerAddresses": "Indirizzi",
       "drawerOs": "OS",
       "drawerOsImage": "Immagine OS",
@@ -29284,6 +29295,7 @@
       "drawerEvents": "Eventi",
       "drawerEventsUnscoped": "Gli eventi non hanno etichette di cluster",
       "drawerEventsEmpty": "Nessun evento trovato in questo intervallo di tempo",
+      "drawerEventsEmptyIn": "Nessun evento trovato in {stream} per questo intervallo di tempo",
       "drawerReason": "Motivo",
       "drawerSource": "Origine",
       "drawerCount": "Conteggio",
@@ -29312,8 +29324,8 @@
       "mapLabelsHeaderNodes": "Etichette (viste su {k} di {n} nodi)",
       "mapLabelsNoneSeenPods": "Nessuna etichetta di pod vista nelle ultime 24 ore",
       "mapLabelsNoneSeenNodes": "Nessuna etichetta di nodo vista nelle ultime 24 ore",
-      "mapLabelsNoStream": "Le etichette richiedono oggetti Kubernetes in k8s_events",
-      "mapLabelsUnscoped": "Etichette non disponibili: k8s_events non ha un'etichetta di cluster",
+      "mapLabelsNoStream": "Nessuno stream di eventi trovato",
+      "mapLabelsUnscoped": "{stream} non ha l'etichetta cluster",
       "mapLabelsNoData": "Etichette non disponibili: nessun dato della mappa",
       "mapLabelsLoading": "Caricamento etichette…",
       "mapLabelsFailed": "Impossibile caricare le etichette (query non riuscita)",
@@ -37064,7 +37076,8 @@
           "requests": "Richieste ({window})"
         },
         "more": "+{count} altri",
-        "eventsNoStream": "Nessuno stream k8s_events leggibile contiene eventi dei pod.",
+        "eventsNoStream": "Nessuno stream {stream} leggibile contiene eventi dei pod.",
+        "eventsManyStreams": "Gli eventi dei pod sono distribuiti su più stream. Apri i log e seleziona lo stream per questo cluster.",
         "logsNoStream": "Nessuno stream di log contiene i campi nome e namespace di questo pod.",
         "logsNoClusterField": "Questo stream di log non ha un campo cluster; potrebbero essere inclusi log di pod con lo stesso nome in altri cluster",
         "linkFailed": "Impossibile aprire il link del pod. Riprova.",
@@ -41667,10 +41680,28 @@
       "empty": "Nessun suggerimento aperto",
       "emptyHelp": "Le classifiche e le distribuzioni sono nelle schede Log, Metriche e Tracce.",
       "unusedReason": "Nessuna ricerca e nessun oggetto salvato controllato in {days} giorno | Nessuna ricerca e nessun oggetto salvato controllato in {days} giorni",
-      "perDay": {
-        "logs": "{count} riga / giorno | {count} righe / giorno",
-        "metrics": "{count} campione / giorno | {count} campioni / giorno",
-        "traces": "{count} span / giorno | {count} span / giorno"
+      "more": "+{count} altri",
+      "capped": "L'elenco mostra i primi {count} risultati",
+      "count": {
+        "sensitive_field": "{count} campo sensibile | {count} campi sensibili",
+        "unused_field": "{count} campo inutilizzato | {count} campi inutilizzati",
+        "index_remove": "{count} indice da rimuovere | {count} indici da rimuovere"
+      },
+      "evidence": {
+        "sensitive": "{fields} contengono dati personali",
+        "unusedFields": "{fields} non usati",
+        "indexRemove": "Indice su {fields} non usato",
+        "unusedStream": "Non cercato né usato in {days} giorno | Non cercato né usato in {days} giorni",
+        "perDay": "{size}/giorno"
+      },
+      "findings": {
+        "wholeStream": "Intero stream",
+        "label": "Rilevamenti in {stream}"
+      },
+      "child": {
+        "hits": "{hits} su {sampled} riga campionata | {hits} su {sampled} righe campionate",
+        "redact": "Oscura questo campo",
+        "ignore": "Ignora questo rilevamento"
       }
     },
     "columns": {
@@ -41725,7 +41756,9 @@
       "filtersHelp": "Riferimenti di filtro: quante volte le query nella finestra hanno usato il campo come condizione. Una query con match_all() conta per ogni campo full-text, quindi una query può contare due volte; non è un numero di ricerche.",
       "shareOfSpans": "Quota di span",
       "samplesPerDay": "Campioni / giorno",
-      "queriesPlain": "Query"
+      "queriesPlain": "Query",
+      "problems": "Problemi",
+      "problem": "Problema"
     },
     "streams": {
       "all": "Tutti",
@@ -42332,7 +42365,7 @@
       "sourceCloudHelp": "Letto da un vault esterno quando viene usato. Non può essere modificato in seguito.",
       "sourceNoManageHelp": "Il segreto cloud richiede l'autorizzazione di gestione dei vault esterni. Non può essere modificato in seguito.",
       "value": "Valore",
-      "valueHelp": "In sola scrittura. Almeno 4 caratteri.",
+      "valueHelp": "Solo scrittura. I valori molto brevi non vengono mascherati nelle risposte.",
       "valuePlaceholder": "Inserisci valore",
       "showValue": "Mostra valore",
       "hideValue": "Nascondi valore",
@@ -42360,8 +42393,8 @@
       "nameInvalid": "Usa lettere, cifre e _, iniziando con una lettera o _.",
       "nameTaken": "Esiste già un segreto con questo nome.",
       "nameReferenced": "Qualcosa fa già riferimento a questo nome. Scegline un altro.",
-      "valueTooShort": "Usa almeno 4 caratteri.",
       "backendRequired": "Seleziona un vault esterno.",
+      "locatorRequired": "Indica dove è archiviato il segreto nel vault.",
       "notFound": "Questo segreto o vault esterno non esiste più.",
       "forbiddenLead": "Non hai l'autorizzazione per modificare questo segreto.",
       "forbiddenDetail": "Contatta l'amministratore se ritieni di dover avere accesso.",
@@ -42386,7 +42419,7 @@
       "colProvider": "Provider",
       "colConfiguration": "Configurazione",
       "colUpdated": "Aggiornato",
-      "azureConfig": "{cloud} cloud · tenant {tenant}",
+      "azureConfig": "Cloud {cloud} · tenant {tenant}",
       "cloudPublic": "Pubblico",
       "cloudUsgov": "Governo degli Stati Uniti",
       "cloudChina": "Cina",
@@ -42474,6 +42507,8 @@
       "createPersists": "Il segreto viene creato ora, anche se esci dal modulo senza salvare.",
       "valueHelp": "Sola scrittura. Nessuno può leggerlo nuovamente.",
       "uses": "Utilizzato da {names}.",
+      "usesNoRedirect": "Usa {names}. I reindirizzamenti non vengono seguiti.",
+      "noRedirect": "I reindirizzamenti non vengono seguiti.",
       "row": {
         "noUse": "Non puoi usare questo segreto",
         "insecure": "Inviato solo tramite https"

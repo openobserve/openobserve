@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   makeRemoteTaskSchema,
+  refRefusedFields,
   remoteTaskFormDefaults,
   remoteTaskToFormValues,
   toCreatePayload,
@@ -109,6 +110,15 @@ describe("makeRemoteTaskSchema", () => {
     expect(issuePaths(values({ [field]: value } as Partial<RemoteTaskFormValues>))).toContain(
       field,
     );
+  });
+
+  it("refuses ref text in every write-only auth and signing field, never in a header value", () => {
+    const ref = "{{secrets.TASK_KEY}}";
+    expect(issuePaths(values({ authType: "bearer", token: ref }))).toContain("token");
+    const basic = issuePaths(values({ authType: "basic", username: ref, password: ref }));
+    expect(basic).toEqual(expect.arrayContaining(["username", "password"]));
+    expect(issuePaths(values({ signingEnabled: true, signingKey: ref }))).toContain("signingKey");
+    expect(refRefusedFields(values({ headers: [{ key: "X-Api-Key", value: ref }] }))).toEqual([]);
   });
 
   // The form generates the key the moment signing is switched on, so an empty

@@ -99,10 +99,22 @@ it("opens Pod events on k8s_events and warns when no stream qualifies", async ()
   await wrapper.find('[data-test="svcver-evidence-podLogs-c1/otel-demo/a"]').trigger("click");
   await flushPromises();
   expect(mocks.toast.mock.calls.map(([call]) => call.message)).toEqual([
-    "serviceVersions.compare.pods.eventsNoStream",
+    `serviceVersions.compare.pods.eventsNoStream ${JSON.stringify({
+      stream: `infra.k8s2.eventsStreamCandidates ${JSON.stringify({ default: "k8s_events", pattern: "*_k8s_events" })}`,
+    })}`,
     "serviceVersions.compare.pods.logsNoStream",
   ]);
   expect(mocks.push).toHaveBeenCalledTimes(1);
+});
+it("tells several team events streams apart from none", async () => {
+  mocks.streams = ["team_a_k8s_events", "team_b_k8s_events"];
+  const wrapper = render([pod("a", 6_000_000)]);
+  await wrapper.find('[data-test="svcver-evidence-podEvents-pods"]').trigger("click");
+  await flushPromises();
+  expect(mocks.toast.mock.calls.map(([call]) => call.message)).toEqual([
+    "serviceVersions.compare.pods.eventsManyStreams",
+  ]);
+  expect(mocks.push).not.toHaveBeenCalled();
 });
 it("shows each pod status and readiness, a dash when absent, and zero requests", () => {
   const wrapper = render([

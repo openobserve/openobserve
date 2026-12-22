@@ -535,8 +535,10 @@ import {
   parseSampleMetadata,
   placeholderToken,
 } from "./remoteTaskContent";
+import { refusedFieldText } from "@/components/secrets/secretRefs";
 import {
   makeRemoteTaskSchema,
+  refRefusedFields,
   remoteTaskFormDefaults,
   remoteTaskToFormValues,
   toCreatePayload,
@@ -777,6 +779,11 @@ async function runCandidateTest() {
       return;
     }
     const values = form.state.values as RemoteTaskFormValues;
+    if (refRefusedFields(values).length) {
+      testState.value = "failed";
+      testError.value = refusedFieldText(t);
+      return;
+    }
     const result = await remoteTasksService.testCandidate(orgId.value, {
       ...toCreatePayload(values),
       ...currentSample(),

@@ -67,6 +67,8 @@ export interface EditorDraft<T = unknown> {
   savedAt: number;
   data: T;
   baseHash?: string;
+  /** The server revision (ETag) the draft was written against. */
+  revision?: string;
   redactedPaths?: string[];
   /** The `key`/`name`/`id` of the list entry each redacted path sits in, so restore can find it by label. */
   redactedLabels?: Record<string, string>;
@@ -79,6 +81,7 @@ export interface EditorDraftInput<T = unknown> {
   /** Puts back an earlier draft as it was; a new draft is stamped now. */
   savedAt?: number;
   baseHash?: string;
+  revision?: string;
   redactedPaths?: string[];
   redactedLabels?: Record<string, string>;
   changedRedactedPaths?: string[];
@@ -452,6 +455,7 @@ export const writeEditorDraft = <T>(
       savedAt,
       data: input.data,
       ...(input.baseHash ? { baseHash: input.baseHash } : {}),
+      ...(input.revision ? { revision: input.revision } : {}),
       ...(input.redactedPaths?.length ? { redactedPaths: input.redactedPaths } : {}),
       ...(input.redactedLabels && Object.keys(input.redactedLabels).length
         ? { redactedLabels: input.redactedLabels }

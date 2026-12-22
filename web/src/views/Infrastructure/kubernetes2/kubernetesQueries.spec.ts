@@ -24,9 +24,11 @@ import {
   VIEW_QUERIES,
   detailQueries,
   familyOf,
+  isEventsStream,
   mapQueries,
   podTrendQuery,
   queryText,
+  quoteStream,
   type QueryId,
 } from "./kubernetesQueries";
 
@@ -285,5 +287,19 @@ describe("kubernetesQueries", () => {
       expect(stats("pvcsBad")).toContain('phase!="Bound"');
       expect(stats("hpasBad")).toContain('condition="ScalingLimited",status="true"');
     });
+  });
+});
+
+describe("events stream names", () => {
+  it("accepts k8s_events and any <team>_k8s_events, nothing else", () => {
+    expect(["k8s_events", "team_a_k8s_events", "x_k8s_events"].every(isEventsStream)).toBe(true);
+    expect(["k8s_events_archive", "xk8s_events", "k8s-events", "events"].some(isEventsStream)).toBe(
+      false,
+    );
+  });
+
+  it("quotes a stream as a SQL identifier, doubling embedded quotes", () => {
+    expect(quoteStream("k8s_events")).toBe('"k8s_events"');
+    expect(quoteStream('a"; DROP --')).toBe('"a""; DROP --"');
   });
 });

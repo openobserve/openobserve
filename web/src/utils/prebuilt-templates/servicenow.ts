@@ -67,7 +67,7 @@ export const servicenowTemplate = {
       urgency: "2",
       impact: "2",
       priority: "2",
-      assignment_group: "{assignment_group}",
+      assignment_group: "{credential_assignmentGroup}",
       caller_id: "openobserve",
       contact_type: "alert",
       work_notes: "Incident created automatically by OpenObserve alert system",

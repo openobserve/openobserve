@@ -14852,6 +14852,8 @@
       "alertUpdatedNoDestination": "تم تحديث التنبيه بدون وجهة.",
       "editConflict": "تم تغيير هذا التنبيه منذ أن فتحته. أعد التحميل لعرض أحدث إصدار؛ ستفقد تعديلاتك غير المحفوظة هنا.",
       "reloadAlert": "إعادة التحميل",
+      "saveFailedNoResponse": "تعذر حفظ التنبيه. تحقق من اتصالك وحاول مرة أخرى.",
+      "saveFailedWithStatus": "تعذر حفظ التنبيه (HTTP {status}). حاول مرة أخرى.",
       "alertSaved": "تم حفظ التنبيه بنجاح.",
       "alertSavedNoDestination": "تم حفظ التنبيه بدون وجهة.",
       "cloneAnomalyFailed": "فشل استنساخ كشف الشذوذ.",
@@ -17441,7 +17443,8 @@
     "preview": "معاينة",
     "test": "اختبار",
     "saved": "تم حفظ الوجهة بنجاح",
-    "staleSave": "قام شخص ما بحفظ هذه الوجهة بعد أن فتحتها، لذا لم يتم حفظ تغييراتك. تم الآن تحميل الوجهة المحفوظة؛ أجرِ تغييراتك مرة أخرى.",
+    "staleSave": "لم يتم الحفظ: غيّره شخص آخر. أُعيد التحميل؛ أعد تطبيق تغييراتك.",
+    "readOnlySave": "يمكنك عرض هذه الوجهة ولكن لا يمكنك تغييرها.",
     "customWebhook": "المخصص (Webhook)",
     "customEmail": "مخصص (البريد الإلكتروني)",
     "custom": "العرف",
@@ -29116,6 +29119,14 @@
       "drawerRequests": "الطلبات",
       "drawerLimits": "الحدود",
       "eventsUnscoped": "جميع العناقيد — الأحداث غير موسومة بعلامة العنقود",
+      "eventsSource": "المصدر: {stream}",
+      "eventsSourceTip": "تُقرأ أحداث {cluster} من {stream}.",
+      "eventsEmptyTitle": "لا توجد أحداث لـ {cluster} في {stream}",
+      "eventsEmptyHint": "جرّب نطاقًا زمنيًا أوسع، أو تحقق من أن المجمّع يرسل الأحداث إلى {stream}.",
+      "eventsOpenInLogs": "فتح في السجلات",
+      "eventsNoStreamTitle": "لم يُعثر على تدفق أحداث",
+      "eventsNoStreamHint": "لا يوجد تدفق قابل للقراءة يحمل الاسم {default} أو {pattern}. أرسل أحداث Kubernetes من المجمّع إلى أحدهما، أو اطلب من المسؤول منحك صلاحية الوصول.",
+      "eventsStreamCandidates": "{default} أو {pattern}",
       "drawerAddresses": "العناوين",
       "drawerOs": "نظام التشغيل",
       "drawerOsImage": "صورة نظام التشغيل",
@@ -29284,6 +29295,7 @@
       "drawerEvents": "الأحداث",
       "drawerEventsUnscoped": "الأحداث لا تحمل تسمية العنقود",
       "drawerEventsEmpty": "لا توجد أحداث في هذا النطاق الزمني",
+      "drawerEventsEmptyIn": "لم يتم العثور على أحداث في {stream} ضمن هذا النطاق الزمني",
       "drawerReason": "السبب",
       "drawerSource": "المصدر",
       "drawerCount": "العدد",
@@ -29312,8 +29324,8 @@
       "mapLabelsHeaderNodes": "التسميات (ظاهرة في العُقد: {k} من أصل {n})",
       "mapLabelsNoneSeenPods": "لم تُرصد تسميات بودات خلال آخر 24 ساعة",
       "mapLabelsNoneSeenNodes": "لم تُرصد تسميات عُقد خلال آخر 24 ساعة",
-      "mapLabelsNoStream": "تحتاج التسميات إلى كائنات Kubernetes في k8s_events",
-      "mapLabelsUnscoped": "التسميات غير متاحة: لا يحتوي k8s_events على تسمية العنقود",
+      "mapLabelsNoStream": "لم يُعثر على تدفق أحداث",
+      "mapLabelsUnscoped": "لا يحتوي {stream} على تسمية العنقود",
       "mapLabelsNoData": "التسميات غير متاحة: لا توجد بيانات خريطة",
       "mapLabelsLoading": "جارٍ تحميل التسميات…",
       "mapLabelsFailed": "تعذّر تحميل التسميات (فشل الاستعلام)",
@@ -37064,7 +37076,8 @@
           "requests": "الطلبات ({window})"
         },
         "more": "+{count} أخرى",
-        "eventsNoStream": "لا يوجد تدفق k8s_events قابل للقراءة يحمل أحداث البودات.",
+        "eventsNoStream": "لا يوجد تدفق {stream} قابل للقراءة يحمل أحداث Pod.",
+        "eventsManyStreams": "أحداث Pod موزعة على عدة تدفقات. افتح السجلات واختر التدفق الخاص بهذا العنقود.",
         "logsNoStream": "لا يوجد تدفق سجلات يحمل حقلي اسم البود ومساحة الاسم.",
         "logsNoClusterField": "لا يحتوي تدفق السجلات هذا على حقل العنقود؛ قد تُضمَّن سجلات من بودات تحمل الاسم نفسه في عناقيد أخرى",
         "linkFailed": "تعذّر فتح رابط البود. حاول مرة أخرى.",
@@ -41667,10 +41680,28 @@
       "empty": "لا توجد توصيات مفتوحة",
       "emptyHelp": "توجد التصنيفات والتوزيعات في تبويبات السجلات والمقاييس والتتبع.",
       "unusedReason": "لا بحث ولا كائن محفوظ تم فحصه خلال {days} يوم | لا بحث ولا كائن محفوظ تم فحصه خلال {days} أيام",
-      "perDay": {
-        "logs": "{count} صف / يوم | {count} صفًا / يوم",
-        "metrics": "{count} عينة / يوم | {count} عينات / يوم",
-        "traces": "{count} span / يوم | {count} spans / يوم"
+      "more": "+{count} أخرى",
+      "capped": "تعرض القائمة أول {count} نتيجة",
+      "count": {
+        "sensitive_field": "حقل حساس واحد ({count}) | {count} حقول حساسة",
+        "unused_field": "حقل غير مستخدم ({count}) | {count} حقول غير مستخدمة",
+        "index_remove": "فهرس للإزالة ({count}) | {count} فهارس للإزالة"
+      },
+      "evidence": {
+        "sensitive": "{fields} تحتوي على بيانات شخصية",
+        "unusedFields": "{fields} غير مستخدمة",
+        "indexRemove": "الفهرس على {fields} غير مستخدم",
+        "unusedStream": "لم يُبحث فيه أو يُستخدم منذ {days} يوم | لم يُبحث فيه أو يُستخدم منذ {days} أيام",
+        "perDay": "{size}/يوم"
+      },
+      "findings": {
+        "wholeStream": "كامل التدفق",
+        "label": "النتائج في {stream}"
+      },
+      "child": {
+        "hits": "{hits} من {sampled} صف في العينة | {hits} من {sampled} صفوف في العينة",
+        "redact": "إخفاء هذا الحقل",
+        "ignore": "تجاهل هذه النتيجة"
       }
     },
     "columns": {
@@ -41725,7 +41756,9 @@
       "filtersHelp": "مراجع التصفية: عدد المرات التي استخدمت فيها الاستعلامات في الفترة الحقل شرطًا. يُحتسب الاستعلام الذي يحتوي على match_all() لكل حقل نصي كامل، لذا قد يُحتسب استعلام واحد مرتين؛ وهذا ليس عدد عمليات البحث.",
       "shareOfSpans": "حصة spans",
       "samplesPerDay": "عينات / يوم",
-      "queriesPlain": "الاستعلامات"
+      "queriesPlain": "الاستعلامات",
+      "problems": "المشكلات",
+      "problem": "المشكلة"
     },
     "streams": {
       "all": "الكل",
@@ -42332,7 +42365,7 @@
       "sourceCloudHelp": "يُقرأ من خزنة خارجية عند الاستخدام. لا يمكن تغييره لاحقًا.",
       "sourceNoManageHelp": "يتطلب السر السحابي إذن إدارة الخزائن الخارجية. لا يمكن تغييره لاحقًا.",
       "value": "القيمة",
-      "valueHelp": "للكتابة فقط. 4 أحرف على الأقل.",
+      "valueHelp": "للكتابة فقط. القيم القصيرة جدًا لا تُخفى في الردود.",
       "valuePlaceholder": "أدخل القيمة",
       "showValue": "إظهار القيمة",
       "hideValue": "إخفاء القيمة",
@@ -42360,8 +42393,8 @@
       "nameInvalid": "استخدم أحرفًا وأرقامًا و_، مع البدء بحرف أو _.",
       "nameTaken": "يوجد سر بهذا الاسم بالفعل.",
       "nameReferenced": "هناك شيء يشير إلى هذا الاسم بالفعل. اختر اسمًا آخر.",
-      "valueTooShort": "استخدم 4 أحرف على الأقل.",
       "backendRequired": "اختر خزنة خارجية.",
+      "locatorRequired": "أدخل موقع تخزين السر في الخزنة.",
       "notFound": "هذا السر أو الخزنة الخارجية لم يعد موجودًا.",
       "forbiddenLead": "ليس لديك إذن لتغيير هذا السر.",
       "forbiddenDetail": "تواصل مع المسؤول إذا كنت تعتقد أنه ينبغي أن يكون لديك حق الوصول.",
@@ -42474,6 +42507,8 @@
       "createPersists": "يتم إنشاء السر الآن، حتى إذا غادرت هذا النموذج دون حفظ.",
       "valueHelp": "للكتابة فقط. لا يمكن لأحد قراءته مرة أخرى.",
       "uses": "يُستخدم في {names}.",
+      "usesNoRedirect": "يستخدم {names}. لا تتم متابعة عمليات إعادة التوجيه.",
+      "noRedirect": "لا تتم متابعة عمليات إعادة التوجيه.",
       "row": {
         "noUse": "لا يمكنك استخدام هذا السر",
         "insecure": "يُرسل عبر https فقط"

@@ -411,7 +411,7 @@ export const useRoleEntityLoaders = (deps: LoaderDeps) => {
   // The grant object is `secrets:<id>`; the name is only the label.
   const getSecrets = async () => {
     const org = store.state.selectedOrganization.identifier;
-    const list = (await queryClient.fetchQuery(secretsListQuery(org))).map((s) => ({
+    const list = (await queryClient.fetchQuery(secretsListQuery(org))).secrets.map((s) => ({
       id: s.id,
       name: s.name,
     }));

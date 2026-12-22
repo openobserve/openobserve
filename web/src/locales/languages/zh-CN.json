@@ -14852,6 +14852,8 @@
       "alertUpdatedNoDestination": "告警已更新，但未设置目标。",
       "editConflict": "此告警在您打开后已被修改。请重新加载以查看最新版本；您在此处未保存的编辑将丢失。",
       "reloadAlert": "重新加载",
+      "saveFailedNoResponse": "无法保存告警。请检查您的连接并重试。",
+      "saveFailedWithStatus": "无法保存告警（HTTP {status}）。请重试。",
       "alertSaved": "告警保存成功。",
       "alertSavedNoDestination": "告警已保存，但未设置目标。",
       "cloneAnomalyFailed": "克隆异常检测失败",
@@ -17441,7 +17443,8 @@
     "preview": "预览",
     "test": "测试",
     "saved": "目标已成功保存",
-    "staleSave": "在您打开此目标后，有人保存了此目标，因此您的更改未保存。现已加载已保存的目标；请重新进行更改。",
+    "staleSave": "未保存：已被他人修改。已重新加载；请重新进行更改。",
+    "readOnlySave": "您可以查看此目标，但不能更改。",
     "customWebhook": "自定义（Webhook）",
     "customEmail": "自定义（电子邮件）",
     "custom": "自定义",
@@ -29116,6 +29119,14 @@
       "drawerRequests": "请求",
       "drawerLimits": "限制",
       "eventsUnscoped": "所有集群 — 事件未标记集群",
+      "eventsSource": "来源：{stream}",
+      "eventsSourceTip": "{cluster} 的事件从 {stream} 读取。",
+      "eventsEmptyTitle": "{stream} 中没有 {cluster} 的事件",
+      "eventsEmptyHint": "请尝试扩大时间范围，或检查采集器是否将事件发送到 {stream}。",
+      "eventsOpenInLogs": "在日志中打开",
+      "eventsNoStreamTitle": "未找到事件数据流",
+      "eventsNoStreamHint": "没有名为 {default} 或 {pattern} 的可读数据流。请通过采集器将 Kubernetes 事件发送到其中之一，或联系管理员申请访问权限。",
+      "eventsStreamCandidates": "{default} 或 {pattern}",
       "drawerAddresses": "地址",
       "drawerOs": "操作系统",
       "drawerOsImage": "操作系统镜像",
@@ -29284,6 +29295,7 @@
       "drawerEvents": "事件",
       "drawerEventsUnscoped": "事件没有集群标签",
       "drawerEventsEmpty": "在此时间范围内未找到事件",
+      "drawerEventsEmptyIn": "此时间范围内在 {stream} 中未找到事件",
       "drawerReason": "原因",
       "drawerSource": "来源",
       "drawerCount": "数量",
@@ -29312,8 +29324,8 @@
       "mapLabelsHeaderNodes": "标签（在 {k}/{n} 个节点上出现）",
       "mapLabelsNoneSeenPods": "过去 24 小时内未看到 Pod 标签",
       "mapLabelsNoneSeenNodes": "过去 24 小时内未看到节点标签",
-      "mapLabelsNoStream": "标签需要 k8s_events 中的 Kubernetes 对象",
-      "mapLabelsUnscoped": "标签不可用：k8s_events 没有集群标签",
+      "mapLabelsNoStream": "未找到事件数据流",
+      "mapLabelsUnscoped": "{stream} 没有集群标签",
       "mapLabelsNoData": "标签不可用：没有地图数据",
       "mapLabelsLoading": "正在加载标签…",
       "mapLabelsFailed": "无法加载标签（查询失败）",
@@ -37064,7 +37076,8 @@
           "requests": "请求数（{window}）"
         },
         "more": "+{count} 个",
-        "eventsNoStream": "没有可读取的 k8s_events 数据流包含 Pod 事件。",
+        "eventsNoStream": "没有可读的 {stream} 数据流包含 Pod 事件。",
+        "eventsManyStreams": "Pod 事件分散在多个数据流中。请打开日志并选择此集群对应的数据流。",
         "logsNoStream": "没有日志数据流包含此 Pod 的名称和命名空间字段。",
         "logsNoClusterField": "此日志数据流没有集群字段；可能会包含其他集群中同名 Pod 的日志",
         "linkFailed": "无法打开 Pod 链接。请重试。",
@@ -41667,10 +41680,28 @@
       "empty": "没有未处理的建议",
       "emptyHelp": "排名和分布位于日志、指标和追踪标签页中。",
       "unusedReason": "{days} 天内没有搜索，也没有被检查过的已保存对象 | {days} 天内没有搜索，也没有被检查过的已保存对象",
-      "perDay": {
-        "logs": "{count} 行 / 天 | {count} 行 / 天",
-        "metrics": "{count} 个样本 / 天 | {count} 个样本 / 天",
-        "traces": "{count} 个 span / 天 | {count} 个 span / 天"
+      "more": "另外 {count} 项",
+      "capped": "列表显示前 {count} 条发现",
+      "count": {
+        "sensitive_field": "{count} 个敏感字段 | {count} 个敏感字段",
+        "unused_field": "{count} 个未使用字段 | {count} 个未使用字段",
+        "index_remove": "{count} 个待删除索引 | {count} 个待删除索引"
+      },
+      "evidence": {
+        "sensitive": "{fields} 包含个人数据",
+        "unusedFields": "{fields} 未使用",
+        "indexRemove": "{fields} 上的索引未使用",
+        "unusedStream": "{days} 天内未被搜索或使用 | {days} 天内未被搜索或使用",
+        "perDay": "{size}/天"
+      },
+      "findings": {
+        "wholeStream": "整个流",
+        "label": "{stream} 中的发现"
+      },
+      "child": {
+        "hits": "抽样的 {sampled} 行中有 {hits} 行 | 抽样的 {sampled} 行中有 {hits} 行",
+        "redact": "遮盖此字段",
+        "ignore": "忽略此发现"
       }
     },
     "columns": {
@@ -41725,7 +41756,9 @@
       "filtersHelp": "过滤引用：时间窗口内查询将该字段用作条件的次数。带 match_all() 的查询会对每个全文字段计数，因此一个查询可能计两次；这不是搜索次数。",
       "shareOfSpans": "span 占比",
       "samplesPerDay": "样本 / 天",
-      "queriesPlain": "查询"
+      "queriesPlain": "查询",
+      "problems": "问题",
+      "problem": "问题"
     },
     "streams": {
       "all": "全部",
@@ -42332,7 +42365,7 @@
       "sourceCloudHelp": "使用时从外部保管库读取。之后无法更改。",
       "sourceNoManageHelp": "云密钥需要外部保管库管理权限。之后无法更改。",
       "value": "值",
-      "valueHelp": "只写。至少 4 个字符。",
+      "valueHelp": "只写。极短的值在回复中不会进行掩码处理。",
       "valuePlaceholder": "输入值",
       "showValue": "显示值",
       "hideValue": "隐藏值",
@@ -42360,8 +42393,8 @@
       "nameInvalid": "使用字母、数字和 _，并以字母或 _ 开头。",
       "nameTaken": "已存在同名密钥。",
       "nameReferenced": "已有内容引用此名称。请选择其他名称。",
-      "valueTooShort": "至少使用 4 个字符。",
       "backendRequired": "请选择外部保管库。",
+      "locatorRequired": "请输入密钥在保管库中的存储位置。",
       "notFound": "此密钥或外部保管库已不存在。",
       "forbiddenLead": "您无权更改此密钥。",
       "forbiddenDetail": "如果您认为应有访问权限，请联系管理员。",
@@ -42474,6 +42507,8 @@
       "createPersists": "密钥现已创建，即使您未保存就离开此表单也是如此。",
       "valueHelp": "只写。任何人都无法读回。",
       "uses": "用于 {names}。",
+      "usesNoRedirect": "使用 {names}。不跟随重定向。",
+      "noRedirect": "不跟随重定向。",
       "row": {
         "noUse": "您无法使用此密钥",
         "insecure": "仅通过 https 发送"
