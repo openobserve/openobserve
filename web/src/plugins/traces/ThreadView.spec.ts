@@ -485,7 +485,8 @@ describe("ThreadView", () => {
         props: {
           toolCalls: [
             { span_id: "first", gen_ai_output_messages: result },
-            { span_id: "second", gen_ai_input_messages: args },
+            { span_id: "second", gen_ai_input_messages: args, gen_ai_output_messages: args },
+            { span_id: "third", gen_ai_output_messages: "[broken]" },
           ],
         },
       });
@@ -496,6 +497,10 @@ describe("ThreadView", () => {
         await calls.get('[data-test="thread-tool-show-json-first"]').trigger("click");
         expect(calls.text()).toContain("payload 8");
         expect(parse.mock.calls.filter(([input]) => input === result)).toHaveLength(1);
+        expect(parse).not.toHaveBeenCalledWith("[broken]");
+        await calls.get('[data-test="thread-tool-third"] .thread-tool-row').trigger("click");
+        expect(calls.get('[data-test="thread-tool-third"]').text()).toContain("[broken]");
+        expect(parse.mock.calls.filter(([input]) => input === "[broken]")).toHaveLength(1);
       } finally {
         parse.mockRestore();
         calls.unmount();
