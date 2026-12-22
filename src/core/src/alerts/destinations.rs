@@ -335,6 +335,8 @@ pub async fn save_in(
                 if config::meta::secret_refs::has_encoded_ref(&endpoint.url) {
                     return Err(DestinationError::SecretRef("ref_typo"));
                 }
+                config::meta::servicenow::check(endpoint)
+                    .map_err(DestinationError::ServiceNowSignIn)?;
                 // Validate the URL (incl. DNS) before saving, so a fire never reaches an
                 // internal service through a destination saved with a malicious URL.
                 if let Err(e) =
@@ -1366,6 +1368,113 @@ mod tests {
             msg.contains("ingest-pipe"),
             "should name the pipeline: {msg}"
         );
+    }
+
+    #[tokio::test]
+    async fn an_incomplete_servicenow_sign_in_is_refused_before_the_write() {
+        meta_store().await;
+        let (org_id, name) = ("test_org_sn_sign_in", "sn");
+        let mut dest = http_destination(org_id, name, "https://acme.service-now.invalid/x");
+        if let Module::Alert {
+            destination_type: DestinationType::Http(endpoint),
+            ..
+        } = &mut dest.module
+        {
+            endpoint.destination_type = Some("servicenow".into());
+            endpoint
+                .metadata
+                .insert("servicenow_auth".into(), "basic".into());
+        }
+        let refused = save("", dest, true).await.unwrap_err();
+        assert!(
+            matches!(&refused, DestinationError::ServiceNowSignIn(why)
+                if why.contains("servicenow_username")),
+            "{refused:?}"
+        );
+        let stored = infra::table::destinations::get(org_id, name).await;
+        assert!(stored.unwrap().is_none(), "nothing was written");
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn every_servicenow_sender_gets_the_basic_credential_the_store_resolved() {
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_admin, fetch_audits, licensed, local_secret, save_destination_refs,
+        };
+
+        use crate::alerts::notifications::{secret_headers, test_send};
+        if !o2_enterprise::enterprise::secret_store::test_utils::meta_store().await {
+            return;
+        }
+        let org = format!("sn_{}", config::ider::ksuid().to_lowercase());
+        local_secret(&org, "SN_PW", "pw-1234").await;
+        let mut dest = http_destination(&org, "sn", "https://acme.service-now.invalid/incident");
+        let Module::Alert {
+            destination_type, ..
+        } = &mut dest.module
+        else {
+            unreachable!()
+        };
+        let DestinationType::Http(endpoint) = destination_type else {
+            unreachable!()
+        };
+        endpoint.destination_type = Some("servicenow".into());
+        endpoint.metadata = [
+            ("servicenow_auth", "basic"),
+            ("servicenow_username", "abcd"),
+            ("servicenow_password", "{{secrets.SN_PW}}"),
+        ]
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .into();
+        let (endpoint, sn) = (endpoint.clone(), destination_type.clone());
+        save_destination_refs(&org, &dest).await;
+
+        let credential = config::utils::base64::encode("abcd:pw-1234");
+        let sent = |endpoint: &Endpoint| {
+            let headers = endpoint.headers.clone().unwrap_or_default();
+            assert_eq!(headers["Authorization"], format!("Basic {credential}"));
+            assert!(!endpoint.metadata.contains_key("servicenow_password"));
+            Ok(format!("saw {credential}"))
+        };
+        let fired = secret_headers::send_resolved(&org, "sn", &sn, async |sn| match sn {
+            DestinationType::Http(endpoint) => sent(endpoint),
+            _ => unreachable!(),
+        });
+        assert_eq!(licensed(fired).await.unwrap(), "saw [REDACTED]");
+        let closed = secret_headers::send_endpoint(&org, "sn", &endpoint, async |e| sent(e));
+        assert_eq!(licensed(closed).await.unwrap(), "saw [REDACTED]");
+
+        // An unsaved form names no row, so the saver's use right is what lets it resolve.
+        let form = licensed(as_admin(async {
+            secret_headers::check_unsent(&org, "u", "", &sn).await?;
+            secret_headers::resolve_send_type(&org, "", &sn).await
+        }));
+        let (form, values) = form.await.unwrap().expect("a resolved form");
+        let body = test_send::render_form_body(
+            r#"{"who":"{servicenow_username}","pw":"{servicenow_password}"}"#,
+            &sn,
+            &form,
+        );
+        assert_eq!(body, r#"{"who":"abcd","pw":"{servicenow_password}"}"#);
+        let DestinationType::Http(form) = form else {
+            unreachable!()
+        };
+        sent(&form).unwrap();
+        let shown = values.redactor().redact("abcd:pw-1234");
+        assert_eq!(shown, "[REDACTED]");
+
+        let spec = config::meta::alerts::content_spec::ContentSpec {
+            title: "t".into(),
+            body: "b".into(),
+            ..Default::default()
+        };
+        let kind = config::meta::alerts::notification_kind::NotificationKind::Alert;
+        let tested = test_send(&org, "u", "sn", &sn, &spec, kind);
+        let (tested, audits) = licensed(fetch_audits(as_admin(tested))).await;
+        let why = tested.expect_err("the host does not exist").to_string();
+        assert!(!why.contains("not resolved"), "{why}");
+        assert_eq!(audits.len(), 1, "{audits:?}");
+        assert_eq!(audits[0]["slot"], "metadata.servicenow_password");
     }
 
     #[cfg(feature = "enterprise")]

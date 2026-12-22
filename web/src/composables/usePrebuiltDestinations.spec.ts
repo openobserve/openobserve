@@ -439,7 +439,7 @@ describe("usePrebuiltDestinations", () => {
       });
     });
 
-    it("refuses a ServiceNow login holding a ref before sending, since it is base64-encoded here", async () => {
+    it("refuses a ServiceNow password ref before sending on an OSS build, which has no store", async () => {
       const { testDestination } = usePrebuiltDestinations();
       const result = await testDestination("servicenow", {
         instanceUrl: "https://acme.service-now.com/api/now/table/incident",
@@ -447,6 +447,17 @@ describe("usePrebuiltDestinations", () => {
         password: "{{secrets.SNOW_PASSWORD}}",
       });
       expect(result.success).toBe(false);
+      expect(result.error).toBe("This field can't hold a secret.");
+      expect(mockDestTest).not.toHaveBeenCalled();
+    });
+
+    it("refuses a ServiceNow username holding a ref before sending", async () => {
+      const { testDestination } = usePrebuiltDestinations();
+      const result = await testDestination("servicenow", {
+        instanceUrl: "https://acme.service-now.com/api/now/table/incident",
+        username: "{{secrets.SNOW_USER}}",
+        password: "typed",
+      });
       expect(result.error).toBe("This field can't hold a secret.");
       expect(mockDestTest).not.toHaveBeenCalled();
     });
@@ -473,6 +484,24 @@ describe("usePrebuiltDestinations", () => {
 
       expect(result.success).toBe(false);
       expect(lastTestResult.value?.success).toBe(false);
+    });
+
+    it.each([
+      ["insecure_transport", "A secret is sent only over https."],
+      [undefined, "Request failed with status code 400"],
+      ["some_new_code", "Request failed with status code 400"],
+    ])("a Test refused with secret_error %s shows %s", async (secret_error, text) => {
+      mockGetSystemTemplates.mockResolvedValue({ data: [] });
+      mockDestTest.mockRejectedValue(
+        Object.assign(new Error("Request failed with status code 400"), {
+          response: { status: 400, data: { message: "server text", secret_error } },
+        }),
+      );
+
+      const { testDestination } = usePrebuiltDestinations();
+      const result = await testDestination("slack", makeSlackCredentials());
+
+      expect(result).toMatchObject({ success: false, error: text });
     });
 
     it("sets isTestInProgress to false even when an error is thrown", async () => {

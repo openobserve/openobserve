@@ -43,6 +43,7 @@ use config::{
         },
         destinations::DestinationType,
         secret_refs::mentions_secrets,
+        servicenow::{PASSWORD_KEY, SignIn},
     },
 };
 use infra::redact::Redactor;
@@ -287,11 +288,16 @@ pub fn render_form_body(
     super::custom::apply_custom_template(template, &ctx, false)
 }
 
-/// `dest_type` without the metadata values that hold a `{{secrets.NAME}}` ref.
+/// `dest_type` without the metadata values that hold a `{{secrets.NAME}}` ref no request needs.
 fn without_metadata_refs(dest_type: &DestinationType) -> DestinationType {
     let mut kept = dest_type.clone();
     if let DestinationType::Http(endpoint) = &mut kept {
-        endpoint.metadata.retain(|_, v| !mentions_secrets(v));
+        // The ServiceNow password is the request's credential, never text in the message.
+        let basic = SignIn::of(endpoint) == Ok(Some(SignIn::Basic));
+        let signs_in = |key: &str| basic && key == PASSWORD_KEY;
+        endpoint
+            .metadata
+            .retain(|k, v| signs_in(k) || !mentions_secrets(v));
     }
     kept
 }
@@ -616,6 +622,41 @@ mod tests {
         assert_eq!(body["routing_key"], "pd-{alert_name}");
         assert_eq!(body["severity"], "critical");
         assert_eq!(body["summary"], "Sample CPU alert");
+    }
+
+    #[test]
+    fn a_saved_servicenow_test_keeps_its_password_and_shows_the_refusal_text() {
+        let secret = "{{secrets.K}}".to_string();
+        let kept = |kind: &str| {
+            let dest = DestinationType::Http(Endpoint {
+                destination_type: Some(kind.into()),
+                metadata: [
+                    ("servicenow_auth".to_string(), "basic".to_string()),
+                    (PASSWORD_KEY.to_string(), secret.clone()),
+                    ("credential_note".to_string(), secret.clone()),
+                ]
+                .into(),
+                ..Default::default()
+            });
+            let DestinationType::Http(endpoint) = without_metadata_refs(&dest) else {
+                unreachable!()
+            };
+            let mut keys: Vec<String> = endpoint.metadata.into_keys().collect();
+            keys.sort();
+            keys
+        };
+        assert_eq!(kept("servicenow"), ["servicenow_auth", PASSWORD_KEY]);
+        assert_eq!(kept("webhook"), ["servicenow_auth"]);
+
+        let rejected = SendError::Rejected {
+            status: reqwest::StatusCode::UNAUTHORIZED,
+            body: None,
+        };
+        let refused = anyhow::Error::from(rejected).context("ServiceNow refused the API key");
+        assert_eq!(
+            dispatch_error_text(&refused, None),
+            "ServiceNow refused the API key"
+        );
     }
 
     #[test]

@@ -50,6 +50,9 @@ export interface Selection {
 // The server grammar (`secret_refs.rs` STORE_REF); a near miss is the server's to refuse.
 const REF = /\{\{secrets\.([A-Za-z_][A-Za-z0-9_]{0,127})\}\}/g;
 
+// A ref or a near miss of one, as the server's `mentions_secrets` reads it.
+const REF_LIKE = /\{\{\s*secrets?\s*\./i;
+
 /** The ref text for a secret; names match without case, so the ref is written upper-cased. */
 export const secretRef = (name: string): string => `{{secrets.${foldSecretName(name)}}}`;
 
@@ -70,6 +73,15 @@ export function splitRefs(text: string): RefSegment[] {
 export const refNames = (text: string): string[] => [...text.matchAll(REF)].map((m) => m[1]);
 
 export const hasRef = (text: string): boolean => refNames(text).length > 0;
+
+/** Whether `text` holds a ref or a misspelt one, for a field whose text the server never sees. [pure] */
+export const mentionsSecrets = (text: string): boolean => REF_LIKE.test(text);
+
+/** Whether `text` is exactly one ref and nothing else but outer whitespace. [pure] */
+export const isSingleRef = (text: string): boolean => {
+  const parts = splitRefs(text.trim());
+  return parts.length === 1 && !!parts[0].ref;
+};
 
 /**
  * Whether `text` is only refs, whitespace and at most a leading scheme word set off by
