@@ -43,16 +43,27 @@ export function useAutoResolveSavedList() {
   const refused = computed(() => [403, 404].includes(autoresolveErrorStatus(list.error.value)));
   const shown = computed(() => enabled.value && !list.isPending.value && !refused.value);
   const byAlert = computed(() => savedByAlert(shown.value ? (list.data.value ?? []) : NONE));
+  // Still reading, or failed for another reason than no access: what starts from an alert is unknown.
+  const unsure = computed(
+    () =>
+      enabled.value &&
+      !!orgId.value &&
+      !refused.value &&
+      (list.isPending.value || list.isError.value),
+  );
 
   return {
     /** AutoResolve is on for this build and org, whatever the list answered. */
     enabled,
     refused,
     shown,
+    unsure,
     /** The list was read, so a saved AutoResolve absent from it is not linked. */
     loaded: computed(() => shown.value && list.data.value !== undefined),
     /** Every saved AutoResolve of the org; none while the list draws nothing of them. */
     listed: computed(() => (shown.value ? (list.data.value ?? NONE) : NONE)),
     savedFor: (alertId: string) => byAlert.value.get(alertId) ?? NONE,
+    /** Reads the list again; resolves with the new answer. */
+    reload: () => list.refetch(),
   };
 }

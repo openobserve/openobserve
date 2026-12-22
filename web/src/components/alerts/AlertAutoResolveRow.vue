@@ -25,7 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-if="link"
           :model-value="pending ?? link.enabled"
           :aria-label="t('alerts.autoresolve.row.switch', { name: raw(saved.name) })"
-          :disabled="busy || !canAct"
+          :disabled="busy || locked || !canAct"
           off-tone="neutral"
           data-test="alert-autoresolve-row-switch"
           @update:model-value="(value) => onSwitch(value === true)"
@@ -130,7 +130,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OButton
           variant="outline"
           size="xs"
-          :disabled="busy || !canAct || !link"
+          :disabled="busy || locked || !canAct || !link"
           :aria-label="t('alerts.autoresolve.row.removeName', { name: raw(saved.name) })"
           data-test="alert-autoresolve-row-remove"
           @click="confirmRemove = true"
@@ -149,6 +149,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
           </template>
           <ODropdownItem
+            v-if="!hideRuns"
             icon-left="play-arrow"
             :disabled="busy"
             data-test="alert-autoresolve-row-run-now"
@@ -159,7 +160,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <ODropdownItem
             v-if="canAct && canEdit"
             icon-left="swap-horiz"
-            :disabled="busy"
+            :disabled="busy || locked"
             data-test="alert-autoresolve-row-swap"
             @select="emit('swap', saved)"
           >
@@ -210,6 +211,7 @@ import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
+import { useAlertAutoResolveLock } from "@/components/alerts/useAlertAutoResolveAttach";
 import AutoResolvePausedLine from "@/components/autoresolve/AutoResolvePausedLine.vue";
 import AutoResolveRemovedConnection from "@/components/autoresolve/AutoResolveRemovedConnection.vue";
 import AutoResolveRemoveLinkDialog from "@/components/autoresolve/AutoResolveRemoveLinkDialog.vue";
@@ -247,8 +249,10 @@ const props = withDefaults(
     canAct: boolean;
     /** Shown inside a drawer, so the confirm does not dim the page again. */
     nested?: boolean;
+    /** Leaves out the last run and Run now, for an alert whose runs show on its cases. */
+    hideRuns?: boolean;
   }>(),
-  { nested: false },
+  { nested: false, hideRuns: false },
 );
 
 const emit = defineEmits<{ edit: [saved: AutoResolveSaved]; swap: [saved: AutoResolveSaved] }>();
@@ -277,11 +281,11 @@ const runs = useQuery(() =>
       page_size: 1,
     }),
     {
-      enabled: !!orgId.value,
+      enabled: !!orgId.value && !props.hideRuns,
     },
   ),
 );
-const lastRun = computed(() => runs.data.value?.runs[0] ?? null);
+const lastRun = computed(() => (props.hideRuns ? null : (runs.data.value?.runs[0] ?? null)));
 
 const attachedLine = computed<I18nText | null>(() => {
   const by = link.value?.approved_by;
@@ -299,6 +303,7 @@ const runNow = useMutation(() =>
 const busy = computed(
   () => setEnabled.isPending.value || remove.isPending.value || runNow.isPending.value,
 );
+const { locked, hold } = useAlertAutoResolveLock(() => props.alert.id);
 
 const refusal = ref<I18nText | null>(null);
 const refuse = (err: unknown) => (refusal.value = savedRefusal(err, t));
@@ -310,10 +315,10 @@ const onSwitch = (enabled: boolean) => {
   if (!link.value) return;
   refusal.value = null;
   pending.value = enabled;
-  setEnabled.mutate(
-    { id: props.saved.id, triggerId: link.value.id, enabled },
-    { onError: refuse, onSettled: () => (pending.value = null) },
-  );
+  const triggerId = link.value.id;
+  void hold(() => setEnabled.mutateAsync({ id: props.saved.id, triggerId, enabled }))
+    .catch(refuse)
+    .finally(() => (pending.value = null));
 };
 
 const confirmRemove = ref(false);
@@ -321,7 +326,8 @@ const confirmRemove = ref(false);
 const onRemove = () => {
   if (!link.value) return;
   refusal.value = null;
-  remove.mutate({ id: props.saved.id, triggerId: link.value.id }, { onError: refuse });
+  const triggerId = link.value.id;
+  void hold(() => remove.mutateAsync({ id: props.saved.id, triggerId })).catch(refuse);
 };
 
 const openRun = (id: string) =>

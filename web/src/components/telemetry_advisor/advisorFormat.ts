@@ -105,3 +105,11 @@ export const groupTotal = (groups: LiveGroup[]) => groups.reduce((sum, g) => sum
 export function isObjectKind(kind: string): kind is ObjectKind {
   return (OBJECT_KINDS as readonly string[]).includes(kind);
 }
+
+/** The change in series a merge makes, as a whole percentage of the series before it. */
+export function mergeChange(before: number, after: number): string {
+  if (!before) return "—";
+  const pct = Math.round(((after - before) / before) * 100);
+  if (pct === 0) return "0%";
+  return `${pct > 0 ? "+" : "−"}${Math.abs(pct)}%`;
+}

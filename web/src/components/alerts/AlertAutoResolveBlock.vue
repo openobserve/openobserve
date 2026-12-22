@@ -47,6 +47,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :alert="alert"
         :can-act="canAct"
         :nested="nested"
+        :hide-runs="hideRuns"
         @edit="(view) => emit('edit', view)"
         @swap="(view) => emit('swap', view)"
       />
@@ -67,6 +68,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             size="sm"
             class="ms-auto"
             :loading="retrying"
+            :disabled="locked"
             data-test="alert-autoresolve-block-retry"
             @click="emit('retry')"
           >
@@ -85,7 +87,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <slot name="runs" />
 
     <section
-      v-if="canAct"
+      v-if="canAct && !(single && (runner || notAttached))"
       :class="[
         'flex flex-col gap-3',
         rows.length || notAttached || $slots.runs ? 'border-border-subtle border-t pt-4' : '',
@@ -104,7 +106,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useQuery } from "@tanstack/vue-query";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -112,6 +114,7 @@ import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import AlertAutoResolveAddBox from "@/components/alerts/AlertAutoResolveAddBox.vue";
 import AlertAutoResolveRow from "@/components/alerts/AlertAutoResolveRow.vue";
+import { useAlertAutoResolveLock } from "@/components/alerts/useAlertAutoResolveAttach";
 import { useOrgId } from "@/composables/query/useOrgId";
 import {
   autoresolveErrorMessage,
@@ -120,9 +123,10 @@ import {
 } from "@/services/autoresolve";
 import { autoresolveSavedListQuery } from "@/services/autoresolve.queries";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import type {
-  AlertAutoResolveNotAttached,
-  AlertAutoResolveTarget,
+import {
+  incidentRunner,
+  type AlertAutoResolveNotAttached,
+  type AlertAutoResolveTarget,
 } from "@/utils/autoresolve/alertAutoResolve";
 
 const props = withDefaults(
@@ -135,8 +139,12 @@ const props = withDefaults(
     nested?: boolean;
     notAttached?: AlertAutoResolveNotAttached | null;
     retrying?: boolean;
+    /** Passed to each row: no last run and no Run now. */
+    hideRuns?: boolean;
+    /** The alert runs one AutoResolve, so the add box leaves once one is attached. */
+    single?: boolean;
   }>(),
-  { nested: false, notAttached: null, retrying: false },
+  { nested: false, notAttached: null, retrying: false, hideRuns: false, single: false },
 );
 
 const emit = defineEmits<{
@@ -155,11 +163,28 @@ const attached = useQuery(() =>
   }),
 );
 const rows = computed(() => attached.data.value ?? []);
+// The server counts only enabled links toward the one AutoResolve; a paused one leaves room.
+const runner = computed(() => incidentRunner(rows.value, props.alert));
 const loadError = computed<I18nText>(() => {
   const error = attached.error.value;
   const message = autoresolveForbiddenMessage(error) ?? autoresolveErrorMessage(error);
   return message ? raw(message) : t("alerts.autoresolve.block.loadFailed");
 });
+
+const { locked, attached: endRetry } = useAlertAutoResolveLock(() => props.alert.id);
+// Another session may fill the failed swap's place; only a fresh read, not a stale row, says so.
+watch(
+  () => attached.data.value,
+  (now = []) => {
+    const pick = props.notAttached?.saved.id;
+    const landed = props.alert.creates_incident
+      ? incidentRunner(now, props.alert)
+      : now.some((s) => s.id === pick);
+    if (pick && landed) {
+      endRetry();
+    }
+  },
+);
 
 const addBox = ref<InstanceType<typeof AlertAutoResolveAddBox> | null>(null);
 
@@ -168,5 +193,7 @@ defineExpose({
   add: () => addBox.value?.add(),
   canAdd: computed(() => addBox.value?.canAdd ?? false),
   adding: computed(() => addBox.value?.adding ?? false),
+  /** The text box for another AutoResolve is shown. */
+  offersAdd: computed(() => !!addBox.value),
 });
 </script>

@@ -23,7 +23,13 @@ vi.mock("@/composables/useStreamingSearch", () => ({
   }),
 }));
 
-const { BASELINE_LOOKBACK_US, forgetBaselines, measureBaseline } = await import("./baseline");
+const {
+  BASELINE_LOOKBACK_US,
+  VALUES_LOOKBACK_US,
+  forgetBaselines,
+  hasFieldValues,
+  measureBaseline,
+} = await import("./baseline");
 const { b64DecodeUnicode } = await import("@/utils/zincutils");
 
 const ERRORS = {
@@ -144,5 +150,59 @@ describe("measureBaseline (F1)", () => {
     stop.abort();
     expect(await measureBaseline("demo-org", ERRORS, stop.signal)).toBeNull();
     expect(api.fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("hasFieldValues: an errors row's field must hold a value before its week is measured", () => {
+  const PROBE = {
+    stream: { type: "logs", name: "app_logs" },
+    field: "level",
+    where: `"service_name" = 'pg'`,
+  };
+  const QUICK = 1_800_000_000;
+  const values = (...keys: (string | null)[]) => ({
+    hits: [{ field: "level", values: keys.map((zo_sql_key) => ({ zo_sql_key, zo_sql_num: "9" })) }],
+  });
+
+  it.each([
+    ["set in the last 30 minutes", [values(null, "error")], true, [QUICK]],
+    ["only ever empty", [values(null), values(null, "")], false, [QUICK, VALUES_LOOKBACK_US]],
+    ["set earlier in the day", [values(null), values("warn")], true, [QUICK, VALUES_LOOKBACK_US]],
+    ["unreadable", ["fail", "fail"], null, [QUICK, VALUES_LOOKBACK_US]],
+    ["cut short before any value", ["cut", "cut"], null, [QUICK, VALUES_LOOKBACK_US]],
+    ["shortened by the server", ["short", "short"], null, [QUICK, VALUES_LOOKBACK_US]],
+    ["marked partial on its metadata", ["meta", "meta"], null, [QUICK, VALUES_LOOKBACK_US]],
+  ])("%s", async (_case, reads, expected, windows) => {
+    let read = 0;
+    api.fetch.mockImplementation((_req: unknown, handlers: any) => {
+      const results = reads[read++];
+      if (results === "fail") return handlers.error();
+      const cut = results === "cut";
+      const short = results === "short";
+      if (results === "meta") {
+        handlers.data(null, {
+          type: "search_response_metadata",
+          content: { results: { is_partial: true } },
+        });
+      }
+      handlers.data(null, {
+        type: "search_response_hits",
+        content: {
+          results: typeof results === "string" ? { ...values(null), is_partial: short } : results,
+        },
+      });
+      handlers.complete(null, { type: "end", traceId: "t", partial: cut });
+    });
+    expect(await hasFieldValues("demo-org", PROBE)).toBe(expected);
+    const reqs = api.fetch.mock.calls.map((call) => call[0] as any);
+    await hasFieldValues("demo-org", PROBE);
+    expect(api.fetch.mock.calls.length > reqs.length).toBe(expected === null);
+    expect(reqs.map((r) => r.queryReq.end_time - r.queryReq.start_time)).toEqual(windows);
+    for (const r of reqs) {
+      expect(r.type).toBe("values");
+      expect(b64DecodeUnicode(r.queryReq.sql)).toBe(
+        `SELECT * FROM "app_logs" WHERE ${PROBE.where}`,
+      );
+    }
   });
 });

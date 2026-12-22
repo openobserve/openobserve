@@ -39,6 +39,8 @@ import { andList } from "@/utils/autoresolve/autoresolveText";
 const props = defineProps<{
   /** The saved AutoResolves that start from the row's alert; none draws nothing. */
   saved: readonly AutoResolveSaved[];
+  /** The row is a Security detection, so the tooltip says detection. */
+  detection?: boolean;
 }>();
 
 const emit = defineEmits<{ open: [] }>();
@@ -47,6 +49,7 @@ const { t } = useI18nTyped();
 
 const names = computed(() => {
   const all = props.saved.map((saved) => saved.name);
-  return t("alerts.autoresolve.chip", { count: all.length, names: andList(all, t) }, all.length);
+  const key = props.detection ? "alerts.autoresolve.detection.chip" : "alerts.autoresolve.chip";
+  return t(key, { count: all.length, names: andList(all, t) }, all.length);
 });
 </script>

@@ -33,8 +33,9 @@ use openobserve_core::{
     auth::UserEmail,
     telemetry_advisor::{
         read::{
-            AnalyseView, FieldParams, FieldsView, FindingParams, FindingView, IgnoreRequest, Page,
-            StreamParams, StreamView, SummaryView, UsageView, ValueFieldsView,
+            AnalyseView, FieldParams, FieldsView, FindingParams, FindingView, IgnoreRequest,
+            LabelMergeParams, Page, StreamParams, StreamView, SummaryView, UsageView,
+            ValueFieldsView,
         },
         rules::{
             EffectView, FleetDiffView, FleetTargetsQuery, FleetTargetsView, PatternsView,
@@ -49,6 +50,7 @@ use {
     config::meta::{stream::StreamType, telemetry_advisor::ANALYSED_STREAM_TYPES},
     o2_enterprise::enterprise::telemetry_advisor::{self, TelemetryAdvisorError},
     openobserve_core::telemetry_advisor::{
+        label_merge,
         read::ReadError,
         rule_apply::{self, Rights},
         rule_service, service,
@@ -546,6 +548,31 @@ pub async fn list_advisor_log_patterns(
     #[cfg(not(feature = "enterprise"))]
     {
         drop((org_id, stream_type, stream_name, user));
+        not_enterprise()
+    }
+}
+
+pub async fn get_advisor_label_merge(
+    Path((org_id, stream_type, stream_name)): Path<(String, String, String)>,
+    Query(params): Query<LabelMergeParams>,
+    Headers(user): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Some(disabled) = deployment_disabled() {
+            return disabled;
+        }
+        if analysed_type(&stream_type).ok() != Some(StreamType::Metrics) {
+            return read_error(ReadError::Invalid(format!(
+                "labels are merged on metric streams, not {stream_type}"
+            )));
+        }
+        let view = label_merge::label_merge(&org_id, &user.user_id, &stream_name, &params);
+        read_response(view.await)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        drop((org_id, stream_type, stream_name, params, user));
         not_enterprise()
     }
 }
@@ -1238,6 +1265,7 @@ mod tests {
             list_advisor_stream_fields(stream(), Query(FieldParams::default()), user()).await,
             list_advisor_value_fields(stream(), user()).await,
             list_advisor_log_patterns(stream(), user()).await,
+            get_advisor_label_merge(stream(), Query(LabelMergeParams::default()), user()).await,
             analyse_advisor_stream(stream(), user()).await,
             list_advisor_ignores(org(), user()).await,
             restore_advisor_finding(Path(("acme".into(), "i1".into())), user()).await,

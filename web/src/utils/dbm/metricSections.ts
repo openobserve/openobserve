@@ -40,9 +40,11 @@ import { normalizeInstanceHost } from "./instanceMetrics";
 import {
   buildDbmPromqlPanelSchema,
   buildDbmSqlPanelSchema,
+  dbmColumnAbsent,
   dbmPromqlSelector,
   dbmSqlEscape,
   type DbmMetricsScope,
+  type DbmStreamColumns,
 } from "./metricsPanels";
 import { escapeRegExp, promqlEscape } from "@/utils/query/promQLUtils";
 
@@ -59,6 +61,8 @@ export interface DbmSectionPanelDef {
   rate?: boolean;
   /** sql-server: the SELECT value expression. */
   valueExpr?: string;
+  /** sql-server: the stream columns `valueExpr` reads; the chart is withheld while the stream lacks one. */
+  valueColumns?: readonly string[];
   /** sql-rate: the cumulative counter column the per-bucket rate is diffed from. */
   counter?: string;
   /** sql-rate: cumulative denominator column — value becomes Δcounter × scale / Δdivisor. */
@@ -286,6 +290,7 @@ export const DBM_METRIC_SECTIONS: readonly DbmSectionDef[] = [
         key: "blksHit",
         source: "sql-server",
         valueExpr: "SUM(o2_dbm_shared_blks_hit)",
+        valueColumns: ["o2_dbm_shared_blks_hit"],
         byDims: ["query", "database"],
         unit: "numbers",
       },
@@ -293,6 +298,7 @@ export const DBM_METRIC_SECTIONS: readonly DbmSectionDef[] = [
         key: "blksRead",
         source: "sql-server",
         valueExpr: "SUM(o2_dbm_shared_blks_read)",
+        valueColumns: ["o2_dbm_shared_blks_read"],
         byDims: ["query", "database"],
         unit: "numbers",
       },
@@ -300,6 +306,7 @@ export const DBM_METRIC_SECTIONS: readonly DbmSectionDef[] = [
         key: "blksDirtied",
         source: "sql-server",
         valueExpr: "SUM(o2_dbm_shared_blks_dirtied)",
+        valueColumns: ["o2_dbm_shared_blks_dirtied"],
         byDims: ["query", "database"],
         unit: "numbers",
       },
@@ -390,6 +397,15 @@ export function catalogConsumedStreams(streamNames: Set<string>): Set<string> {
     }
   }
   return consumed;
+}
+
+/** The first column the chart measures that a known set lacks, or null when the chart can query. */
+export function dbmSectionMissingColumn(
+  def: DbmSectionPanelDef,
+  columns: DbmStreamColumns,
+): string | null {
+  const measured = [def.counter, def.divideBy, ...(def.valueColumns ?? [])];
+  return measured.find((column) => column && dbmColumnAbsent(columns, column)) ?? null;
 }
 
 /** One catalog panel at one slicer position, as a self-querying schema. */

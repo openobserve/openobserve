@@ -32,10 +32,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="border-border-subtle flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-2"
     >
       <OTag type="autoresolveRunState" :value="shownState" size="sm" />
-      <span class="text-text-heading text-sm font-semibold wrap-anywhere">
+      <span
+        :class="[
+          'text-text-heading text-sm font-semibold',
+          wrapHeader ? 'min-w-0 wrap-break-word' : 'wrap-anywhere',
+        ]"
+      >
         {{ summary.name || summary.goal }}
       </span>
-      <span class="text-text-secondary min-w-0 flex-1 truncate text-xs">
+      <span
+        :class="[
+          'text-text-secondary min-w-0 text-xs',
+          wrapHeader ? 'grow wrap-break-word' : 'flex-1 truncate',
+        ]"
+      >
         {{ startedLine }}
       </span>
       <RouterLink
@@ -246,6 +256,10 @@ import {
 const props = defineProps<{
   /** The run as the response lists it; the live stream fills in the rest. */
   summary: AutoResolveResponseRun;
+  /** The header wraps instead of cutting who started the run. */
+  wrapHeader?: boolean;
+  /** Display names by alert id, for a run a detection of the case started. */
+  alertNames?: ReadonlyMap<string, string>;
 }>();
 
 const { t } = useI18nTyped();
@@ -261,9 +275,16 @@ const waiting = computed(() => shownState.value === "waiting_approval");
 const failed = computed(() => shownState.value === "failed" || shownState.value === "step_failed");
 const stepsOpen = ref(true);
 
+const startedBy = computed(() => {
+  const id = props.summary.trigger.alert_id;
+  const name = id ? props.alertNames?.get(id) : undefined;
+  return name
+    ? t("autoresolve.response.case.startedByDetection", { name: raw(name) })
+    : raw(props.summary.trigger.label);
+});
 const startedLine = computed(() =>
   t("autoresolve.response.run.started", {
-    by: raw(props.summary.trigger.label),
+    by: startedBy.value,
     ago: raw(formatRelativeCompact(props.summary.created_at_us / 1000, now.value)),
   }),
 );

@@ -316,11 +316,16 @@ const useHttpStreaming = () => {
         // A cancel aborts the body read; a dropped trace owes no toast and no error.
         if (!traceMap.value[traceId]) return;
         // Native fetch skips the axios interceptor, so the shared outage toast is raised here.
-        if (isAuthzOutage(response.status, response.headers?.get("x-o2-authz"), body))
-          notifyAuthzUnavailable();
-        if (body === NOT_JSON) throw response;
+        const outage = isAuthzOutage(response.status, response.headers?.get("x-o2-authz"), body);
+        if (outage) notifyAuthzUnavailable();
+        if (body === NOT_JSON && !outage) throw response;
+        const details = body === NOT_JSON ? withErrorFields(response) : body;
         // A PromQL body carries its own `status: "error"`, which must not hide the HTTP status.
-        onError(traceId, { ...body, status: response.status });
+        onError(traceId, {
+          ...details,
+          status: response.status,
+          ...(outage && { error_code: "authz_unavailable" }),
+        });
         return;
       }
 

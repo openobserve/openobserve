@@ -41,6 +41,7 @@ use usage_reporting::report_request_usage_stats;
 
 pub use self::multi::{QueryError, stream_multi_search};
 use self::{
+    collect::merge_chunk,
     emit::Emitter,
     page::Pagination,
     progress::TimeProgress,
@@ -49,16 +50,11 @@ use self::{
 };
 pub use crate::vrl::is_result_array_skip_vrl;
 use crate::{
-    cache::rows::RowsCacheKey,
     cluster::{self, UsageReport, search_role},
     datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsSlice,
     input::{SearchInput, SearchMode, Usage},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    partition::{
-        self, PartitionPlan,
-        aggregate::StreamingAggsRun,
-        by_time::{RowsPartition, RowsSource},
-    },
+    partition::{self, PartitionPlan, PartitionSource},
     vrl::SearchVrl,
 };
 
@@ -74,10 +70,7 @@ struct PartitionedSearch<'a> {
     pagination: Pagination,
     progress: TimeProgress,
     row_cap: Option<usize>,
-    /// Set once the partitions run as streaming aggs; every chunk then carries its id.
-    streaming: Option<StreamingAggsRun>,
-    /// Set when the row cache cut the partitions.
-    rows_cache: Option<RowsCacheKey>,
+    plan: PartitionPlan,
     scan_size: usize,
     scan_records: usize,
     /// Rows sent, for the summary log.
@@ -94,8 +87,7 @@ impl<'a> PartitionedSearch<'a> {
             pagination: Pagination::new(&input.req),
             progress: TimeProgress::new((input.req.query.start_time, input.req.query.end_time)),
             row_cap: resolved.row_cap,
-            streaming: None,
-            rows_cache: None,
+            plan: PartitionPlan::Whole([input.req.query.start_time, input.req.query.end_time]),
             scan_size: 0,
             scan_records: 0,
             records: 0,
@@ -105,7 +97,7 @@ impl<'a> PartitionedSearch<'a> {
     /// Searches the whole window at once and sends the result as the search shaped it.
     async fn run_whole_window(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
-        let mut res = self.search_once(&input.trace_id, &input.req, None).await?;
+        let mut res = self.search(&input.trace_id, &input.req, None).await?;
         self.run_vrl(&mut res)?;
 
         let window = (input.req.query.start_time, input.req.query.end_time);
@@ -120,35 +112,19 @@ impl<'a> PartitionedSearch<'a> {
         let trace_id = &input.trace_id;
         let req = &input.req;
 
-        let plan = partition::plan_partitions(input).await?;
-
-        let uncached = |range| RowsPartition {
-            range,
-            source: RowsSource::Uncached,
-        };
-        let partitions = match plan {
-            PartitionPlan::Whole => vec![uncached([req.query.start_time, req.query.end_time])],
-            PartitionPlan::ByTime { parts, rows_cache } => {
-                self.rows_cache = rows_cache;
-                parts
-            }
-            PartitionPlan::Aggregate(run) => {
-                let parts = run.ranges().map(uncached).collect();
-                self.streaming = Some(run);
-                parts
-            }
-        };
-        let streaming_aggs = self.streaming.is_some();
-        // A fold keeps only the last streaming aggs chunk, so earlier slices need not merge.
-        let folded = input.mode == SearchMode::FoldedPartitions;
+        self.plan = partition::plan_partitions(input).await?;
+        let streaming_aggs = self.plan.streaming_aggs().is_some();
+        let ranges = self.plan.ranges();
         log::info!(
-            "[SEARCH_STREAM trace_id {trace_id}] Found {} partitions: {partitions:?}, streaming aggs: {streaming_aggs}",
-            partitions.len(),
+            "[SEARCH_STREAM trace_id {trace_id}] Found {} partitions: {ranges:?}, streaming aggs: {streaming_aggs}",
+            ranges.len(),
         );
 
-        let partition_num = partitions.len();
-        for (idx, part) in partitions.iter().enumerate() {
-            let [start_time, end_time] = part.range;
+        let partition_num = ranges.len();
+        // A partition that sends nothing leaves its result here; the next chunk sent carries its
+        // cost, which the UI sums per chunk.
+        let mut pending: Option<Response> = None;
+        for (idx, [start_time, end_time]) in ranges.into_iter().enumerate() {
             let last = idx + 1 == partition_num;
             let mut part_req = req.clone();
             part_req.query.start_time = start_time;
@@ -161,23 +137,25 @@ impl<'a> PartitionedSearch<'a> {
                 format!("{trace_id}-{idx}")
             };
 
-            let streaming = self
-                .streaming
-                .as_ref()
-                .map(|run| run.slice(idx, folded && !last));
-            let (mut res, cache_hit_at) = self
-                .fetch_partition(part, &part_trace_id, &part_req, streaming)
+            let source = self.plan.source(idx);
+            let (res, cache_hit_at) = self
+                .fetch_partition(source, &part_trace_id, &part_req)
                 .await?;
+            merge_chunk(&mut pending, res, streaming_aggs);
 
-            self.cut_to_page(&mut res)?;
-            if let Some(started_at) = cache_hit_at
-                && self.usage_report().reports(part_req.search_type)
-            {
-                let streams = &self.finish.all_streams;
-                report_cache_hit(input, streams, &part_trace_id, &part_req, &res, started_at).await;
-            }
-            if !self.send_chunk(res, (start_time, end_time), last).await {
-                break;
+            if self.plan.sends(idx) {
+                let mut res = pending.take().unwrap_or_default();
+                self.cut_to_page(&mut res)?;
+                if let Some(started_at) = cache_hit_at
+                    && self.usage_report().reports(part_req.search_type)
+                {
+                    let streams = &self.finish.all_streams;
+                    report_cache_hit(input, streams, &part_trace_id, &part_req, &res, started_at)
+                        .await;
+                }
+                if !self.send_chunk(res, (start_time, end_time), last).await {
+                    break;
+                }
             }
 
             let percent = self.progress.advance(start_time, end_time);
@@ -208,45 +186,43 @@ impl<'a> PartitionedSearch<'a> {
         Ok(())
     }
 
-    /// Reads a cached cell, else searches the partition and caches it when it is whole cells; a
-    /// cell read from the cache also returns when its read started, for its usage row.
+    /// Searches a partition, or reads its cached cells and else caches it when it is whole
+    /// cells; a cell read from the cache also returns when its read started, for its usage row.
     async fn fetch_partition(
         &self,
-        part: &RowsPartition,
+        source: PartitionSource,
         trace_id: &str,
         req: &Request,
-        streaming: Option<StreamingAggsSlice>,
     ) -> Result<(Response, Option<i64>), infra::errors::Error> {
-        let Some(key) = &self.rows_cache else {
-            return Ok((self.search_once(trace_id, req, streaming).await?, None));
+        let key = match source {
+            PartitionSource::Search(slice) => {
+                return Ok((self.search(trace_id, req, slice).await?, None));
+            }
+            PartitionSource::CachedRows(key, cells) => {
+                let started_at = now_micros();
+                let start = Instant::now();
+                if let Some(mut res) = key.read_cells(&cells, req.query.size).await {
+                    res.set_took(start.elapsed().as_millis() as usize);
+                    res.set_trace_id(trace_id.to_string());
+                    return Ok((res, Some(started_at)));
+                }
+                key
+            }
+            PartitionSource::RowsCell(key) => key,
         };
 
-        let need = req.query.size;
-        if let RowsSource::Cached(cells) = &part.source {
-            let started_at = now_micros();
-            let start = Instant::now();
-            if let Some(mut res) = key.read_cells(cells, need).await {
-                res.set_took(start.elapsed().as_millis() as usize);
-                res.set_trace_id(trace_id.to_string());
-                return Ok((res, Some(started_at)));
-            }
-        }
-
-        if part.source == RowsSource::Uncached {
-            return Ok((self.search_once(trace_id, req, streaming).await?, None));
-        }
-
         // Cached cells that miss are searched again as one cell that supersedes them.
+        let need = req.query.size;
         let mut cell_req = req.clone();
         cell_req.query.size = key.cell_rows();
-        let mut res = self.search_once(trace_id, &cell_req, streaming).await?;
-        key.write(part.range, &res);
+        let mut res = self.search(trace_id, &cell_req, None).await?;
+        key.write([req.query.start_time, req.query.end_time], &res);
         key.fit(&mut res, need);
         Ok((res, None))
     }
 
     /// Searches one partition; the search writes its usage row.
-    async fn search_once(
+    async fn search(
         &self,
         trace_id: &str,
         req: &Request,
@@ -271,7 +247,7 @@ impl<'a> PartitionedSearch<'a> {
 
     /// Cuts a partition result down to its share of the requested page.
     fn cut_to_page(&mut self, res: &mut Response) -> Result<(), infra::errors::Error> {
-        let streaming_aggs = self.streaming.is_some();
+        let streaming_aggs = self.plan.streaming_aggs().is_some();
 
         // Sorted first, so the cut rows are the ones the chunk order puts last. The VRL sees only
         // the rows this partition fetched, so the rows it drops are refilled by later partitions
@@ -302,8 +278,9 @@ impl<'a> PartitionedSearch<'a> {
 
         // A streaming aggs chunk is replaced by the next, so only the last one is capped, else it
         // reads partial.
+        let streaming_aggs = self.plan.streaming_aggs();
         if let Some(cap) = self.row_cap {
-            if self.streaming.is_none() {
+            if streaming_aggs.is_none() {
                 apply_row_cap(&mut res, cap, self.records);
             } else if last {
                 apply_row_cap(&mut res, cap, 0);
@@ -313,18 +290,14 @@ impl<'a> PartitionedSearch<'a> {
         self.scan_size += res.scan_size;
         self.scan_records += res.scan_records;
         // A streaming aggs chunk holds every row so far, so it replaces the count.
-        if self.streaming.is_some() {
+        if streaming_aggs.is_some() {
             self.records = res.hits.len();
         } else {
             self.records += res.hits.len();
         }
 
         self.emit
-            .chunk(
-                res,
-                self.streaming.as_ref().map(|run| run.state.id.as_str()),
-                window,
-            )
+            .chunk(res, streaming_aggs.map(|run| run.state.id.as_str()), window)
             .await
     }
 }
@@ -472,8 +445,6 @@ async fn report_cache_hit(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use config::meta::{
         search::{Request, Response, StreamResponses},
         stream::StreamType,
@@ -483,11 +454,14 @@ mod tests {
     use tracing_subscriber::Registry;
 
     use super::{
-        CAPPED_RESULTS_MSG, ChunkFinish, Emitter, PARTIAL_ERROR_RESPONSE_MESSAGE,
-        PartitionedSearch, ResolvedSearch, SearchInput, SearchVrl, StreamingAggsRun,
-        add_partial_error_message, apply_range_warning, apply_row_cap, stream_search,
+        CAPPED_RESULTS_MSG, ChunkFinish, Emitter, PARTIAL_ERROR_RESPONSE_MESSAGE, PartitionPlan,
+        PartitionedSearch, ResolvedSearch, SearchInput, SearchVrl, add_partial_error_message,
+        apply_range_warning, apply_row_cap, stream_search,
     };
-    use crate::datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsState;
+    use crate::{
+        datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsState,
+        partition::aggregate::StreamingAggsRun,
+    };
 
     fn resolved(vrl: Option<SearchVrl>, row_cap: Option<usize>) -> ResolvedSearch {
         ResolvedSearch {
@@ -587,10 +561,7 @@ mod tests {
         let resolved = resolved(None, Some(2));
         let mut run = PartitionedSearch::new(&input, Emitter::new("t".to_string(), tx), resolved);
         let state = StreamingAggsState::new("s".into(), String::new(), None, false);
-        run.streaming = Some(StreamingAggsRun {
-            state: Arc::new(state),
-            slices: Vec::new(),
-        });
+        run.plan = PartitionPlan::Aggregate(StreamingAggsRun::new(state, Vec::new(), false));
 
         let rows = |n: usize| Response {
             hits: (0..n).map(|a| serde_json::json!({ "a": a })).collect(),

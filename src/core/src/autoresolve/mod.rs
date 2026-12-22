@@ -323,6 +323,20 @@ impl RunSubject {
         }
     }
 
+    /// A person's run on a security case acts on the case's entities and its newest firing.
+    pub(crate) async fn scope(
+        &self,
+        org: &str,
+        context: &mut Option<Value>,
+    ) -> Result<(), AutoResolveError> {
+        match (self, context.as_mut()) {
+            (Self::Incident(id), Some(context)) => {
+                triggers::scope_to_security_case(org, id, context).await
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// The run's `(incident_id, alert_id)`.
     pub(crate) fn into_ids(self) -> (Option<String>, Option<String>) {
         match self {
@@ -882,7 +896,8 @@ pub(crate) async fn fail_unstarted(run: &RunRow, e: &AutoResolveError) {
     }
 }
 
-/// [start_person_run] on the incident given, with `unblock` in the run's context when set.
+/// [start_person_run] on the subject given, scoped by [RunSubject::scope], or with `unblock` in
+/// the run's context when set.
 async fn start_person_run_with(
     org: &str,
     user_email: &str,
@@ -897,8 +912,13 @@ async fn start_person_run_with(
     };
     let connections = validate_connections(&source, org, connection_ids, &HashMap::new()).await?;
     let mut context = subject.context(org).await?;
-    if let (Some(context), Some(unblock)) = (context.as_mut(), unblock) {
-        context["unblock"] = unblock;
+    match unblock {
+        Some(unblock) => {
+            if let Some(context) = context.as_mut() {
+                context["unblock"] = unblock;
+            }
+        }
+        None => subject.scope(org, &mut context).await?,
     }
     let (incident_id, alert_id) = subject.into_ids();
     let started = start_run_for(
