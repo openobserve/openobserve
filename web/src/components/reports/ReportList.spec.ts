@@ -279,6 +279,18 @@ describe("ReportList", () => {
       expect(presets).not.toContain("no-reports");
     });
 
+    it("keeps the filtered empty state when a refresh fails with reports on screen", async () => {
+      await flushPromises();
+      vi.mocked(reports.listByFolderId).mockRejectedValue({ response: { status: 500 } });
+      await (wrapper.vm as any).refreshReports()?.catch?.(() => {});
+      (wrapper.vm as any).filterQuery = "no-such-report";
+      await flushPromises();
+      const presets = wrapper
+        .findAllComponents({ name: "OEmptyState" })
+        .map((c) => c.props("preset"));
+      expect(presets).not.toContain("load-error");
+    });
+
     it("does not show load-error on a 403", async () => {
       await mountFailing(403);
       const presets = wrapper

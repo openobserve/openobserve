@@ -582,7 +582,10 @@ const forbidden = computed(() => {
   return forbiddenState(e) || e?.status === 403;
 });
 
-const loadFailed = computed(() => reportsList.isError.value && !forbidden.value);
+// A failed refetch keeps the last rows, so the error shows only when nothing loaded.
+const loadFailed = computed(
+  () => reportsList.isError.value && !forbidden.value && !reportsList.data.value?.length,
+);
 
 const isLoadingReports = ref(true);
 const fetching = reportsList.isFetching;
