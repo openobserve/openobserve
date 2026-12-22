@@ -284,20 +284,34 @@ interface ReleasedChartState {
 }
 
 // Re-creating a released chart costs an init and a full draw, so a scroll back pays one per frame.
-const recreateQueue = new Set<() => void>();
+const recreateQueue = new Map<() => void, Element>();
 let recreateFrame = 0;
+// A long jump queues panels it only passed as well, so the ones on screen are picked first.
+const nearestRecreate = () => {
+  let nearest: (() => void) | undefined;
+  let nearestGap = Infinity;
+  for (const [task, box] of recreateQueue) {
+    const { top, bottom } = box.getBoundingClientRect();
+    const gap = Math.max(0, top - window.innerHeight, -bottom);
+    if (gap < nearestGap) [nearest, nearestGap] = [task, gap];
+  }
+  return nearest;
+};
 const runNextRecreate = () => {
   recreateFrame = 0;
-  const [next] = recreateQueue;
+  const next = nearestRecreate();
   if (!next) return;
   recreateQueue.delete(next);
   next();
   if (recreateQueue.size) recreateFrame = requestAnimationFrame(runNextRecreate);
 };
-const queueRecreate = (task: () => void) => {
-  recreateQueue.add(task);
+const queueRecreate = (task: () => void, box: Element) => {
+  recreateQueue.set(task, box);
   if (!recreateFrame) recreateFrame = requestAnimationFrame(runNextRecreate);
 };
+
+// Print waits for no frame, and a chart that never finishes (a moving layout) must not hold it up.
+const PRINT_DRAW_LIMIT_MS = 1000;
 
 // The dashboard scrolls inside an element, and an IntersectionObserver margin only widens its root.
 const scrollRootOf = (el: Element): Element | null => {
@@ -1241,6 +1255,7 @@ export default defineComponent({
     let farFromViewport = false;
     let optionsChangedWhileReleased = false;
     let releasedState: ReleasedChartState | null = null;
+    let drawnForPrint = false;
     let releaseObserver: IntersectionObserver | null = null;
     let recreateObserver: IntersectionObserver | null = null;
 
@@ -1461,6 +1476,8 @@ export default defineComponent({
       releaseObserver?.disconnect();
       recreateObserver?.disconnect();
       recreateQueue.delete(recreateReleasedChart);
+      window.removeEventListener("beforeprint", drawForPrint);
+      window.removeEventListener("afterprint", releaseAfterPrint);
 
       cleanupChart();
     });
@@ -1580,6 +1597,44 @@ export default defineComponent({
       releasedState = null;
     }
 
+    // A chart draws over several frames, so run them all now, with every animation jumped to its end.
+    const drawAllFrames = () => {
+      let finished = false;
+      const onFinished = () => (finished = true);
+      chart.on("finished", onFinished);
+      const { animation, storage } = chart.getZr();
+      const deadline = performance.now() + PRINT_DRAW_LIMIT_MS;
+      while (!finished && performance.now() < deadline) {
+        animation.update();
+        storage.traverse((element: any) => element.stopAnimation(undefined, true));
+      }
+      chart.off("finished", onFinished);
+    };
+
+    // Chrome prints a canvas drawn during beforeprint as vector commands, whose clear wipes other panels.
+    // Pixelated rendering is what makes it print the bitmap instead.
+    const setPrintBitmap = (on: boolean) =>
+      chartRef.value?.querySelectorAll("canvas").forEach((canvas: HTMLCanvasElement) => {
+        canvas.style.imageRendering = on ? "pixelated" : "";
+      });
+
+    const drawForPrint = () => {
+      // A kept-alive page that is not shown stays mounted outside the document.
+      if (!released || !chartRef.value?.isConnected) return;
+      recreateReleasedChart();
+      if (!chart) return;
+      drawAllFrames();
+      setPrintBitmap(true);
+      drawnForPrint = true;
+    };
+
+    const releaseAfterPrint = () => {
+      if (!drawnForPrint) return;
+      drawnForPrint = false;
+      setPrintBitmap(false);
+      releaseIfFar();
+    };
+
     // Released beyond about two viewports, re-created within about one, so a scroll jitter never churns.
     const observeRelease = () => {
       const box: HTMLElement | null = chartRef.value;
@@ -1599,13 +1654,15 @@ export default defineComponent({
       recreateObserver = new IntersectionObserver(
         (entries) => {
           if (entries[entries.length - 1].isIntersecting && released) {
-            queueRecreate(recreateReleasedChart);
+            queueRecreate(recreateReleasedChart, box);
           }
         },
         { root, rootMargin: "100% 0% 100% 0%" },
       );
       releaseObserver.observe(box);
       recreateObserver.observe(box);
+      window.addEventListener("beforeprint", drawForPrint);
+      window.addEventListener("afterprint", releaseAfterPrint);
     };
 
     // A panel far away when its load ends is released then.

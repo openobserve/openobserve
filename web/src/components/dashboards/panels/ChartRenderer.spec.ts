@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { describe, expect, it, beforeEach, vi, afterEach } from "vitest";
+import { onTestFinished, describe, expect, it, beforeEach, vi, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { KeepAlive, defineComponent, h, reactive, ref } from "vue";
 import ChartRenderer from "./ChartRenderer.vue";
@@ -918,11 +918,13 @@ describe("ChartRenderer", () => {
       expect(global.removeEventListener).toHaveBeenCalledWith("resize", expect.any(Function));
     });
 
-    it("releases a far grid chart and re-creates it a frame after it nears, with its legend, zoom and theme", async () => {
-      const observers: { callback: (entries: any[]) => void; margin?: string }[] = [];
+    const mountInGrid = async (panelIds: string[]) => {
+      const observers: { callback: (entries: any[]) => void; margin?: string; box?: Element }[] =
+        [];
       global.IntersectionObserver = vi.fn(function (callback: any, options: any) {
-        observers.push({ callback, margin: options?.rootMargin });
-        return { observe: vi.fn(), disconnect: vi.fn() };
+        const observer: (typeof observers)[number] = { callback, margin: options?.rootMargin };
+        observers.push(observer);
+        return { observe: (box: Element) => (observer.box = box), disconnect: vi.fn() };
       }) as any;
       const frames: (() => void)[] = [];
       vi.spyOn(window, "requestAnimationFrame").mockImplementation((frame) =>
@@ -934,11 +936,17 @@ describe("ChartRenderer", () => {
       const gridChart = mount(
         defineComponent({
           setup: () => () =>
-            h("div", { class: "grid-stack-item", "gs-id": "p1" }, [
-              h(ChartRenderer, { data, renderType: "canvas" }),
-            ]),
+            h(
+              "div",
+              panelIds.map((id) =>
+                h("div", { class: "grid-stack-item", "gs-id": id }, [
+                  h(ChartRenderer, { data, renderType: "canvas" }),
+                ]),
+              ),
+            ),
         }),
         {
+          attachTo: document.body,
           global: {
             plugins: [i18n],
             provide: { store, hoveredSeriesState: mockHoveredSeriesState },
@@ -946,7 +954,22 @@ describe("ChartRenderer", () => {
         },
       );
       await flushPromises();
+      const boxes = gridChart.findAll('[data-test="chart-renderer"]').map((box) => box.element);
+      const scroll = (margin: string, isIntersecting: boolean, box = boxes[0]) =>
+        observers
+          .find((observer) => observer.margin === margin && observer.box === box)!
+          .callback([{ isIntersecting }]);
       const chart = vi.mocked(echartsInit).mock.results.at(-1)?.value as any;
+      chart.getModel = () => undefined;
+      onTestFinished(() => {
+        gridChart.unmount();
+        delete chart.getModel;
+      });
+      return { gridChart, chart, boxes, frames, scroll };
+    };
+
+    it("releases a far grid chart and re-creates it a frame after it nears, with its legend, zoom and theme", async () => {
+      const { gridChart, chart, frames, scroll } = await mountInGrid(["p1"]);
       chart.getModel = () => ({
         getSeriesByIndex: () => ({ subType: "line" }),
         getComponent: () => undefined,
@@ -955,8 +978,6 @@ describe("ChartRenderer", () => {
           if (type === "dataZoom") visit({ subType: "inside", getPercentRange: () => [20, 60] }, 0);
         },
       });
-      const scroll = (margin: string, isIntersecting: boolean) =>
-        observers.find((observer) => observer.margin === margin)!.callback([{ isIntersecting }]);
       // The suite's own non-grid chart also re-inits on the theme change.
       const gridInits = () =>
         vi.mocked(echartsInit).mock.calls.filter(([el]) => gridChart.element.contains(el as Node))
@@ -996,8 +1017,72 @@ describe("ChartRenderer", () => {
       scroll("100% 0% 100% 0%", true);
       frames.shift()!();
       expect(drawnTooltip()).toMatchObject(themed);
+    });
+
+    it("re-creates the released chart nearest the viewport first", async () => {
+      const { boxes, frames, scroll } = await mountInGrid(["below", "far", "shown"]);
+      const tops = [window.innerHeight + 50, -900, 100];
+      boxes.forEach((box, index) => {
+        scroll("200% 0% 200% 0%", false, box);
+        vi.spyOn(box, "getBoundingClientRect").mockReturnValue({
+          top: tops[index],
+          bottom: tops[index] + 200,
+        } as DOMRect);
+      });
+      vi.mocked(echartsInit).mockClear();
+      boxes.forEach((box) => scroll("100% 0% 100% 0%", true, box));
+      while (frames.length) frames.shift()!();
+
+      expect(vi.mocked(echartsInit).mock.calls.map(([box]) => boxes.indexOf(box as any))).toEqual([
+        2, 0, 1,
+      ]);
+    });
+
+    it("draws a released chart to its last frame for the browser's print, then releases it again", async () => {
+      const { gridChart, chart, boxes, scroll } = await mountInGrid(["shown", "far"]);
+      const zr = chart.getZr();
+      onTestFinished(() => {
+        vi.mocked(echartsInit).mockReset().mockReturnValue(chart);
+        delete zr.animation;
+        delete zr.storage;
+      });
+      const runningElement = { stopAnimation: vi.fn() };
+      let frame = 0;
+      zr.animation = {
+        update: vi.fn(() => {
+          if (++frame < 3) return;
+          chart.on.mock.calls.findLast(([event]: any[]) => event === "finished")[1]();
+        }),
+      };
+      zr.storage = { traverse: (visit: (element: any) => void) => visit(runningElement) };
+      vi.mocked(echartsInit).mockImplementation((box) => {
+        box!.appendChild(document.createElement("canvas"));
+        return chart;
+      });
+      const print = (event: string) =>
+        vi
+          .mocked(global.addEventListener)
+          .mock.calls.filter(([type]) => type === event)
+          .forEach(([, listener]) => (listener as () => void)());
+      const rendering = (box: Element) => box.querySelector("canvas")?.style.imageRendering;
+
+      scroll("200% 0% 200% 0%", false, boxes[1]);
+      vi.mocked(echartsInit).mockClear();
+      print("beforeprint");
+
+      expect(vi.mocked(echartsInit).mock.calls.map(([box]) => box)).toEqual([boxes[1]]);
+      expect(zr.animation.update).toHaveBeenCalledTimes(3);
+      expect(runningElement.stopAnimation).toHaveBeenCalledWith(undefined, true);
+      expect(rendering(boxes[1])).toBe("pixelated");
+
+      chart.dispose.mockClear();
+      print("afterprint");
+      expect(chart.dispose).toHaveBeenCalledTimes(1);
+      expect(rendering(boxes[1])).toBe("");
+
       gridChart.unmount();
-      delete chart.getModel;
+      expect(global.removeEventListener).toHaveBeenCalledWith("beforeprint", expect.any(Function));
+      expect(global.removeEventListener).toHaveBeenCalledWith("afterprint", expect.any(Function));
     });
   });
 
