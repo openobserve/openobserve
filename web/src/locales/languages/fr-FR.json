@@ -41813,7 +41813,7 @@
       "patternsReason": "Les motifs de logs sont extraits d'un échantillon de lignes, que ce flux n'a pas encore."
     },
     "values": {
-      "noFields": "Ce stream n'a aucun champ texte",
+      "noFields": "Aucun champ avec peu de valeurs dans l'échantillon",
       "pick": "Choisir un champ",
       "noRows": "Aucune ligne sur les 7 derniers jours",
       "other": "Autres valeurs",

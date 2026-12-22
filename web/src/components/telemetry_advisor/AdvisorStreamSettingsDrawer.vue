@@ -27,21 +27,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import { useQueryClient } from "@tanstack/vue-query";
 import SchemaIndex from "@/components/logstream/schema.vue";
 import type { AdvisorStreamType } from "@/services/telemetry_advisor";
-import { telemetryAdvisorKeys } from "@/services/telemetry_advisor.querykeys";
 
 const props = defineProps<{
   stream: string;
   streamType: AdvisorStreamType;
-  orgId: string;
   tab?: "schemaSettings" | "configuration" | "redButton";
   open: boolean;
 }>();
 const emit = defineEmits<{ "update:open": [value: boolean] }>();
 
-const queryClient = useQueryClient();
 const initialData = () => ({
   name: props.stream,
   schema: [] as unknown[],
@@ -52,14 +48,7 @@ const schemaData = ref(initialData());
 watch(
   () => props.open,
   (open) => {
-    if (open) {
-      schemaData.value = initialData();
-      return;
-    }
-    void queryClient.invalidateQueries({ queryKey: telemetryAdvisorKeys.results(props.orgId) });
-    void queryClient.invalidateQueries({
-      queryKey: telemetryAdvisorKeys.stream(props.orgId, props.streamType, props.stream),
-    });
+    if (open) schemaData.value = initialData();
   },
 );
 </script>

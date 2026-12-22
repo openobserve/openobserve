@@ -41817,7 +41817,7 @@
       "patternsReason": "Log patterns are mined from a sample of rows, which this stream does not have yet."
     },
     "values": {
-      "noFields": "This stream has no string fields",
+      "noFields": "No field with few values in the sample",
       "pick": "Pick a field",
       "noRows": "No rows in the last 7 days",
       "other": "Other values",

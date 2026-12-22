@@ -41813,7 +41813,7 @@
       "patternsReason": "Os padrões de logs são extraídos de uma amostra de linhas, que este stream ainda não tem."
     },
     "values": {
-      "noFields": "Esta stream não tem campos de texto",
+      "noFields": "Nenhum campo com poucos valores na amostra",
       "pick": "Escolha um campo",
       "noRows": "Nenhuma linha nos últimos 7 dias",
       "other": "Outros valores",

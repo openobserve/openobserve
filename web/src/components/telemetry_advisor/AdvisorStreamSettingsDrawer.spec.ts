@@ -17,7 +17,6 @@ import { mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 import { queryClient } from "@/composables/query/queryClient";
 import SchemaIndex from "@/components/logstream/schema.vue";
-import { telemetryAdvisorKeys } from "@/services/telemetry_advisor.querykeys";
 import AdvisorStreamSettingsDrawer from "./AdvisorStreamSettingsDrawer.vue";
 
 vi.mock("@/components/logstream/schema.vue", () => ({
@@ -25,13 +24,12 @@ vi.mock("@/components/logstream/schema.vue", () => ({
 }));
 
 describe("AdvisorStreamSettingsDrawer", () => {
-  it("opens the settings on the asked tab and refreshes the advisor when it closes", async () => {
+  it("opens the settings on the asked tab and reloads nothing when it closes", async () => {
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
     const wrapper = mount(AdvisorStreamSettingsDrawer, {
       props: {
         stream: "app",
         streamType: "logs",
-        orgId: "acme",
         tab: "configuration",
         open: false,
       },
@@ -46,10 +44,7 @@ describe("AdvisorStreamSettingsDrawer", () => {
     drawer.vm.$emit("close");
     expect(wrapper.emitted("update:open")).toEqual([[false]]);
     await wrapper.setProps({ open: false });
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: telemetryAdvisorKeys.results("acme") });
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: telemetryAdvisorKeys.stream("acme", "logs", "app"),
-    });
+    expect(invalidate).not.toHaveBeenCalled();
     wrapper.unmount();
     invalidate.mockRestore();
   });

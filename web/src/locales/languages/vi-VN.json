@@ -41813,7 +41813,7 @@
       "patternsReason": "Các mẫu log được khai thác từ một mẫu các hàng, mà luồng này chưa có."
     },
     "values": {
-      "noFields": "Stream này không có trường văn bản",
+      "noFields": "Không có trường nào có ít giá trị trong mẫu",
       "pick": "Chọn một trường",
       "noRows": "Không có dòng nào trong 7 ngày qua",
       "other": "Giá trị khác",

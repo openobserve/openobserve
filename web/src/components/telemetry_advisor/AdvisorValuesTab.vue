@@ -41,20 +41,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
       <div class="flex min-h-0 flex-1 max-md:flex-col">
         <div
-          class="border-border-default bg-surface-panel flex h-full w-72 shrink-0 flex-col border-e pt-2.5 [--spacing-page-edge:0.5rem] max-md:w-full"
+          class="border-border-default bg-surface-panel flex h-full w-72 shrink-0 flex-col border-e pt-2.5 [--spacing-page-edge:0.5rem] max-md:h-auto max-md:max-h-60 max-md:w-full max-md:border-e-0 max-md:border-b"
         >
           <OFieldList
             v-model:search="search"
             :fields="fields"
             :search-placeholder="t('telemetryAdvisor.fields.search')"
-            :loading="sampleLoading || schemaLoading"
+            :loading="sampleLoading"
             :show-pagination="false"
             keyboard
             @row-click="(row: FieldItem) => pick(row.name)"
           >
             <template #field-row="{ row }">
               <OFieldRow :highlight="row.name === selected">
-                <OFieldLabel :field="row as FieldItem" show-type-icon />
+                <OFieldLabel :field="row" show-type-icon />
               </OFieldRow>
             </template>
             <template #empty>
@@ -91,7 +91,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :show-global-filter="false"
             :frame="false"
             sorting="client"
-            @column-visibility-change="(v: Record<string, boolean>) => (hidden = v)"
             :loading="
               sampleLoading || (live.state.value === 'running' && !live.groups.value.length)
             "
@@ -127,10 +126,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <OTooltip side="left" :content="t('telemetryAdvisor.values.viewRecords')" />
               </OButton>
             </template>
-            <template v-if="otherGroup" #body-end>
+            <template v-if="otherCount" #body-end>
               <tr data-test="telemetry-advisor-values-other">
                 <td
-                  v-for="col in shownColumns"
+                  v-for="col in valueColumns"
                   :key="col.id"
                   :data-test="`telemetry-advisor-values-other-${col.id}`"
                   class="text-text-body border-table-row-divider px-2 py-2 align-middle first:ps-3.5"
@@ -141,15 +140,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   }}</span>
                   <OProgressBar
                     v-else-if="col.id === 'share'"
-                    :value="share(otherGroup!.count)"
+                    :value="share(otherCount)"
                     size="sm"
                     class="w-full"
                   />
-                  <template v-else-if="col.id === 'rows'">{{
-                    formatCount(otherGroup!.count)
-                  }}</template>
+                  <template v-else-if="col.id === 'rows'">{{ formatCount(otherCount) }}</template>
                   <template v-else-if="col.id === 'pct'">{{
-                    formatShare(share(otherGroup!.count))
+                    formatShare(share(otherCount))
                   }}</template>
                 </td>
               </tr>
@@ -182,7 +179,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { useQuery } from "@tanstack/vue-query";
 import { useRouter } from "vue-router";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
@@ -201,11 +197,11 @@ import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { formatCount } from "@/utils/formatters";
 import type { AdvisorStreamType } from "@/services/telemetry_advisor";
-import { streamSchemaQuery } from "@/services/stream.queries";
 import { useStreamSample } from "@/composables/telemetryAdvisor/useStreamSample";
 import {
   useAdvisorLiveSearch,
   valuesSearch,
+  VALUES_DAYS,
   type LiveGroup,
 } from "@/composables/telemetryAdvisor/useAdvisorLiveSearch";
 import AdvisorNotAnalysed from "./AdvisorNotAnalysed.vue";
@@ -218,21 +214,18 @@ const props = defineProps<{ streamType: AdvisorStreamType; stream: string }>();
 const { t } = useI18nTyped();
 const router = useRouter();
 const orgId = useOrgId();
-const { sampled, loading: sampleLoading } = useStreamSample(
+const {
+  sampleQuery,
+  sampled,
+  loading: sampleLoading,
+} = useStreamSample(
   () => props.streamType,
   () => props.stream,
 );
-const schemaQuery = useQuery(() => ({
-  ...streamSchemaQuery(orgId.value, props.stream, props.streamType),
-  enabled: !!orgId.value && sampled.value,
-}));
-const schemaLoading = computed(() => schemaQuery.isPending.value && sampled.value);
 const search = ref("");
-// The values query groups strings; other types are left out, as is the time column.
+// The sample keeps only low-cardinality string fields, so the values query stays small.
 const fields = computed<FieldItem[]>(() =>
-  ((schemaQuery.data.value?.schema ?? []) as { name: string; type: string }[])
-    .filter((c) => c.type === "Utf8" && c.name !== "_timestamp")
-    .sort((x, y) => x.name.localeCompare(y.name)),
+  (sampleQuery.data.value?.fields ?? []).map((f) => ({ name: f.field, type: f.field_type })),
 );
 const live = useAdvisorLiveSearch(() => orgId.value);
 const ranAt = ref<number | null>(null);
@@ -255,7 +248,7 @@ watch(
 
 // "Other values" sits below the table, so no sort can move it off the last line.
 const rankedGroups = computed(() => live.groups.value.filter((g) => !g.other));
-const otherGroup = computed(() => live.groups.value.find((g) => g.other));
+const otherCount = computed(() => live.groups.value.find((g) => g.other)?.count ?? 0);
 const total = computed(() => groupTotal(live.groups.value));
 const share = (n: number) => (total.value ? n / total.value : 0);
 
@@ -281,17 +274,14 @@ const valueColumns = computed<OTableColumnDef<LiveGroup>[]>(() => [
     id: "pct",
     header: t("telemetryAdvisor.columns.share"),
     accessorFn: (r) => formatShare(share(r.count)),
-    sortable: true,
-    sortingFn: (a, b) => a.count - b.count,
     size: 80,
     meta: { align: "right" },
   },
   { id: "actions", header: t("common.actions"), isAction: true, meta: { actionCount: 2 } },
 ]);
 
-const hidden = ref<Record<string, boolean>>({});
-const shownColumns = computed(() => valueColumns.value.filter((c) => hidden.value[c.id] !== false));
-
 const openLogs = (value: string | null) =>
-  router.push(logsLocation(orgId.value, props.stream, valueWhere(selected.value, value)));
+  router.push(
+    logsLocation(orgId.value, props.stream, valueWhere(selected.value, value), VALUES_DAYS),
+  );
 </script>

@@ -41813,7 +41813,7 @@
       "patternsReason": "Wzorce logów są wyznaczane z próbki wierszy, której ten strumień jeszcze nie ma."
     },
     "values": {
-      "noFields": "Ten strumień nie ma pól tekstowych",
+      "noFields": "Brak pola z niewieloma wartościami w próbce",
       "pick": "Wybierz pole",
       "noRows": "Brak wierszy w ostatnich 7 dniach",
       "other": "Inne wartości",

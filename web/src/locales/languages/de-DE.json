@@ -41813,7 +41813,7 @@
       "patternsReason": "Logmuster werden aus einer Stichprobe von Zeilen gewonnen, die dieser Stream noch nicht hat."
     },
     "values": {
-      "noFields": "Dieser Stream hat keine Textfelder",
+      "noFields": "Kein Feld mit wenigen Werten in der Stichprobe",
       "pick": "Feld auswählen",
       "noRows": "Keine Zeilen in den letzten 7 Tagen",
       "other": "Andere Werte",

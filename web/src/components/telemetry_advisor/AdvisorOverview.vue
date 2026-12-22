@@ -202,7 +202,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-model:open="settingsOpen"
       :stream="settingsTarget.stream_name"
       :stream-type="settingsTarget.stream_type"
-      :org-id="orgId"
       tab="configuration"
     />
     <AdvisorIgnoreDialog v-if="selected" v-model:open="ignoreOpen" :finding="selected" />

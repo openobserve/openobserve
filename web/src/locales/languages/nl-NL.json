@@ -41813,7 +41813,7 @@
       "patternsReason": "Logpatronen worden gewonnen uit een steekproef van rijen, die deze stream nog niet heeft."
     },
     "values": {
-      "noFields": "Deze stream heeft geen tekstvelden",
+      "noFields": "Geen veld met weinig waarden in het sample",
       "pick": "Kies een veld",
       "noRows": "Geen rijen in de laatste 7 dagen",
       "other": "Andere waarden",

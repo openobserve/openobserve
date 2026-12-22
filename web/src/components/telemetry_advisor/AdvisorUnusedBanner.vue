@@ -28,7 +28,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-model:open="settingsOpen"
       :stream="finding.stream_name"
       :stream-type="finding.stream_type"
-      :org-id="orgId"
       tab="configuration"
     />
     <template #actions>

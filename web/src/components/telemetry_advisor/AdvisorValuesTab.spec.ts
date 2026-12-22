@@ -20,9 +20,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/locales";
 import AdvisorValuesTab from "./AdvisorValuesTab.vue";
 
-const { run, schema, groups } = vi.hoisted(() => ({
+const { run, push, sample, groups } = vi.hoisted(() => ({
   run: vi.fn(),
-  schema: vi.fn(),
+  push: vi.fn(),
+  sample: { value: null as unknown },
   groups: { value: [] as unknown[] },
 }));
 
@@ -30,16 +31,19 @@ vi.mock("@/composables/query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/composables/query")>()),
   useOrgId: () => ref("acme"),
 }));
-vi.mock("vue-router", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("vue-router", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@/composables/telemetryAdvisor/useStreamSample", () => ({
   useStreamSample: () => ({
-    sampleQuery: { data: ref(null) },
+    sampleQuery: {
+      data: {
+        get value() {
+          return sample.value;
+        },
+      },
+    },
     sampled: ref(true),
     loading: ref(false),
   }),
-}));
-vi.mock("@/services/stream.queries", () => ({
-  streamSchemaQuery: () => ({ queryKey: ["schema"], queryFn: schema }),
 }));
 vi.mock("@/composables/telemetryAdvisor/useAdvisorLiveSearch", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/composables/telemetryAdvisor/useAdvisorLiveSearch")>()),
@@ -57,14 +61,14 @@ vi.mock("@/composables/telemetryAdvisor/useAdvisorLiveSearch", async (importOrig
 }));
 
 const render = async () => {
-  schema.mockResolvedValue({
-    schema: [
-      { name: "_timestamp", type: "Int64" },
-      { name: "event", type: "Utf8" },
-      { name: "age", type: "Int64" },
-      { name: "city", type: "Utf8" },
+  sample.value = {
+    sampled: true,
+    fields: [
+      { field: "city", field_type: "Utf8", null_ratio: 0, distinct_in_sample: 4 },
+      { field: "event", field_type: "Utf8", null_ratio: 0, distinct_in_sample: 3 },
+      { field: "path", field_type: "Utf8View", null_ratio: 0, distinct_in_sample: 9 },
     ],
-  });
+  };
   const wrapper = mount(AdvisorValuesTab, {
     props: { streamType: "logs", stream: "app" },
     global: { plugins: [i18n, [VueQueryPlugin, { queryClient: new QueryClient() }]] },
@@ -76,12 +80,13 @@ const render = async () => {
 describe("AdvisorValuesTab", () => {
   afterEach(() => vi.clearAllMocks());
 
-  it("lists the string fields of the schema as rows, with no table and no values count", async () => {
+  it("lists the sampled fields as rows, with no table and no values count", async () => {
     const wrapper = await render();
     const rows = wrapper.findAll('[data-test^="o-field-list-row-"]');
     expect(rows.map((r) => r.attributes("data-test"))).toEqual([
       "o-field-list-row-city",
       "o-field-list-row-event",
+      "o-field-list-row-path",
     ]);
     expect(wrapper.find('[data-test="telemetry-advisor-value-fields"]').exists()).toBe(false);
     expect(wrapper.text()).toContain("Values from the last 7 days");
@@ -121,6 +126,15 @@ describe("AdvisorValuesTab", () => {
     const other = wrapper.find('[data-test="telemetry-advisor-values-other"]');
     const headers = wrapper.findAll('[data-test="telemetry-advisor-values-table"] thead th');
     expect(other.findAll("td")).toHaveLength(headers.length);
+    wrapper.unmount();
+  });
+
+  it("opens matching records over the same 7 days the values cover", async () => {
+    groups.value = [{ key: "a", count: 5, errors: 0, other: false }];
+    const wrapper = await render();
+    await wrapper.find('[data-test="telemetry-advisor-values-logs-a"]').trigger("click");
+    const { from, to } = push.mock.calls[0][0].query;
+    expect(Number(to) - Number(from)).toBe(7 * 86_400_000_000);
     wrapper.unmount();
   });
 });

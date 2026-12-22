@@ -149,7 +149,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-model:open="settingsOpen"
       :stream="stream"
       :stream-type="streamType"
-      :org-id="orgId"
     />
     <AdvisorIgnoreDialog v-if="ignoring" v-model:open="ignoreOpen" :finding="ignoring" />
   </OPageLayout>

@@ -27,7 +27,7 @@ import {
 export type { LiveGroup };
 
 const DAY_MICROS = 86_400_000_000;
-const VALUES_DAYS = 7;
+export const VALUES_DAYS = 7;
 const TOP_VALUES = 20;
 const TOP_SERVICES = 200;
 
