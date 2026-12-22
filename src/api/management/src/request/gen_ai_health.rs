@@ -18,17 +18,16 @@
 //! plus the per-model unpriced / approximate listing behind Model Pricing's Unpriced tab.
 //!
 //! The checks run on request against the trace stream and are cached in memory for
-//! [`CACHE_TTL_MICROS`] per (org, stream, scope, window after the caller's max query range,
-//! rounded to the minute): Insights loads them on every visit, and a short cache keeps
-//! refreshes cheap without a scheduled job or a results stream. A stream whose schema lacks a
-//! column is handled per check, never an error.
+//! [`CACHE_TTL_MICROS`] per (org, stream, scope, exact window after the caller's max query
+//! range): a short cache keeps repeated loads of one window cheap without a scheduled job or a
+//! results stream. A stream whose schema lacks a column is handled per check, never an error.
 
-use std::{
-    collections::HashMap,
-    sync::{LazyLock, Mutex},
-};
+mod cache;
+
+use std::sync::LazyLock;
 
 use axum::{extract::Path, response::Response};
+use cache::{CachedResult, ResultCache};
 use config::{
     meta::{
         model_pricing::{COST_STATUS_COLUMN, CostStatus, MatchKind},
@@ -45,8 +44,6 @@ use utoipa::{IntoParams, ToSchema};
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 const CACHE_TTL_MICROS: i64 = 60 * 1_000_000;
-const CACHE_MAX_ENTRIES: usize = 512;
-const WINDOW_QUANTUM_MICROS: i64 = 60 * 1_000_000;
 const MAX_SAMPLES: usize = 3;
 /// Recent matching spans scanned for sample trace ids; deduped in Rust down to `MAX_SAMPLES`.
 const SAMPLE_SCAN_ROWS: usize = 100;
@@ -122,6 +119,12 @@ pub struct ModelUsage {
     pub tokens: i64,
 }
 
+impl ModelUsage {
+    fn heap_bytes(&self) -> usize {
+        self.model.as_ref().map_or(0, String::capacity)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct HealthCheck {
     pub id: CheckId,
@@ -164,6 +167,18 @@ impl HealthCheck {
             samples: include_samples.then(Vec::new),
         }
     }
+
+    fn heap_bytes(&self) -> usize {
+        let models = self
+            .models
+            .as_ref()
+            .map_or(0, |models| vec_bytes(models, ModelUsage::heap_bytes));
+        let samples = self
+            .samples
+            .as_ref()
+            .map_or(0, |samples| vec_bytes(samples, String::capacity));
+        models + samples
+    }
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -171,6 +186,16 @@ pub struct DataHealthResponse {
     /// When the checks ran, microseconds.
     pub checked_at: i64,
     pub checks: Vec<HealthCheck>,
+}
+
+impl CachedResult for DataHealthResponse {
+    fn checked_at(&self) -> i64 {
+        self.checked_at
+    }
+
+    fn heap_bytes(&self) -> usize {
+        vec_bytes(&self.checks, HealthCheck::heap_bytes)
+    }
 }
 
 /// How a check selects affected spans on a given stream schema.
@@ -230,6 +255,11 @@ const CHECK_IDS: [CheckId; 4] = [
     CheckId::ZeroDurationSpans,
     CheckId::MissingSessionId,
 ];
+
+/// The heap bytes of `items`: its buffer, and what each item owns outside it.
+fn vec_bytes<T>(items: &Vec<T>, item_bytes: impl Fn(&T) -> usize) -> usize {
+    items.capacity() * std::mem::size_of::<T>() + items.iter().map(item_bytes).sum::<usize>()
+}
 
 fn quote_ident(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\"\""))
@@ -709,74 +739,24 @@ async fn compute_checks(
     Ok(checks)
 }
 
-/// A cached value and the time it was computed, for the [`CACHE_TTL_MICROS`] caches here.
-trait CheckedAt {
-    fn checked_at(&self) -> i64;
-}
+static HEALTH_CACHE: LazyLock<ResultCache<DataHealthResponse>> = LazyLock::new(ResultCache::new);
 
-impl CheckedAt for DataHealthResponse {
-    fn checked_at(&self) -> i64 {
-        self.checked_at
-    }
-}
-
-type TtlCache<V> = LazyLock<Mutex<HashMap<String, V>>>;
-
-static CACHE: TtlCache<DataHealthResponse> = LazyLock::new(|| Mutex::new(HashMap::new()));
-
-/// Keyed by the window after the caller's max query range, so callers with different range
-/// limits never share an entry.
+/// Keyed by the exact window after the caller's max query range, so an entry never answers for
+/// spans outside the window its caller asked for or may read.
 fn cache_key(org_id: &str, q: &DataHealthQuery, window: &Window) -> String {
-    format!(
-        "{org_id}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}",
+    // A JSON array escapes its strings, so no value can run into the next one.
+    json::json!([
+        org_id,
         q.stream_name,
-        q.agent.as_deref().unwrap_or(""),
-        q.agent_id.as_deref().unwrap_or(""),
-        q.env.as_deref().unwrap_or(""),
-        q.version.as_deref().unwrap_or(""),
-        window.start / WINDOW_QUANTUM_MICROS,
-        window.end / WINDOW_QUANTUM_MICROS,
+        non_empty(&q.agent),
+        non_empty(&q.agent_id),
+        non_empty(&q.env),
+        non_empty(&q.version),
+        window.start,
+        window.end,
         q.include_samples,
-    )
-}
-
-fn cache_get<V: CheckedAt + Clone>(
-    cache: &Mutex<HashMap<String, V>>,
-    key: &str,
-    now: i64,
-) -> Option<V> {
-    let cache = cache.lock().unwrap_or_else(|e| e.into_inner());
-    cache
-        .get(key)
-        .filter(|r| now - r.checked_at() < CACHE_TTL_MICROS)
-        .cloned()
-}
-
-/// Inserts `value`, first dropping expired entries and then, if the map is still full, only
-/// the oldest entry, so one new scope never evicts every warm one.
-fn insert_bounded<V: CheckedAt>(
-    cache: &mut HashMap<String, V>,
-    key: String,
-    value: V,
-    max_entries: usize,
-) {
-    let now = value.checked_at();
-    cache.retain(|_, r| now - r.checked_at() < CACHE_TTL_MICROS);
-    if cache.len() >= max_entries
-        && !cache.contains_key(&key)
-        && let Some(oldest) = cache
-            .iter()
-            .min_by_key(|(_, r)| r.checked_at())
-            .map(|(k, _)| k.clone())
-    {
-        cache.remove(&oldest);
-    }
-    cache.insert(key, value);
-}
-
-fn cache_put<V: CheckedAt>(cache: &Mutex<HashMap<String, V>>, key: String, value: V) {
-    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
-    insert_bounded(&mut cache, key, value, CACHE_MAX_ENTRIES);
+    ])
+    .to_string()
 }
 
 fn validate_window(start_time: i64, end_time: i64) -> Result<(), &'static str> {
@@ -863,17 +843,12 @@ pub async fn get_data_health(
     .await;
     let key = cache_key(&org_id, &query, &window);
     let now = now_micros();
-    if !query.refresh
-        && let Some(cached) = cache_get(&CACHE, &key, now)
-    {
-        return MetaHttpResponse::json(cached);
-    }
-    let result = async {
+    let compute = async {
         if query.include_samples && !query.refresh {
             let mut aggregate_query = query.clone();
             aggregate_query.include_samples = false;
             let aggregate_key = cache_key(&org_id, &aggregate_query, &window);
-            if let Some(mut cached) = cache_get(&CACHE, &aggregate_key, now) {
+            if let Some(mut cached) = HEALTH_CACHE.get(&aggregate_key, now) {
                 populate_samples(&org_id, user_id, &query, &window, &mut cached.checks).await?;
                 return Ok::<_, anyhow::Error>(cached);
             }
@@ -883,13 +858,14 @@ pub async fn get_data_health(
             checked_at: now,
             checks,
         })
-    }
-    .await;
+    };
+    let result = if query.refresh {
+        HEALTH_CACHE.refresh(key, compute).await
+    } else {
+        HEALTH_CACHE.get_or_compute(key, now, compute).await
+    };
     match result {
-        Ok(resp) => {
-            cache_put(&CACHE, key, resp.clone());
-            MetaHttpResponse::json(resp)
-        }
+        Ok(resp) => MetaHttpResponse::json(resp),
         Err(e) => {
             log::error!(
                 "[gen_ai_health] checks failed for {org_id}/{}: {e}",
@@ -922,6 +898,12 @@ pub struct UnpricedModelRow {
     pub agents: Vec<String>,
     /// Distinct agent names behind the row, including those past the cap.
     pub agent_count: i64,
+}
+
+impl UnpricedModelRow {
+    fn heap_bytes(&self) -> usize {
+        self.model.as_ref().map_or(0, String::capacity) + vec_bytes(&self.agents, String::capacity)
+    }
 }
 
 /// The spans the Unpriced tab lists: marked unpriced or approximate. `free` spans have a price.
@@ -1038,43 +1020,39 @@ struct CachedUnpriced {
     listing: UnpricedModels,
 }
 
-impl CheckedAt for CachedUnpriced {
+impl CachedResult for CachedUnpriced {
     fn checked_at(&self) -> i64 {
         self.checked_at
     }
+
+    fn heap_bytes(&self) -> usize {
+        vec_bytes(&self.listing.rows, UnpricedModelRow::heap_bytes)
+    }
 }
 
-static UNPRICED_CACHE: TtlCache<CachedUnpriced> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static UNPRICED_CACHE: LazyLock<ResultCache<CachedUnpriced>> = LazyLock::new(ResultCache::new);
 
-/// Keyed by org, stream and the window after the caller's max query range, to the minute.
+/// Keyed by org, stream and the exact window after the caller's max query range.
 fn unpriced_cache_key(org_id: &str, stream: &str, window: &Window) -> String {
-    format!(
-        "{org_id}\u{1f}{stream}\u{1f}{}\u{1f}{}",
-        window.start / WINDOW_QUANTUM_MICROS,
-        window.end / WINDOW_QUANTUM_MICROS,
-    )
+    json::json!([org_id, stream, window.start, window.end]).to_string()
 }
 
 /// The cached listing under `key` when it is younger than [`CACHE_TTL_MICROS`], else the
-/// result of `compute`, cached on success.
+/// result of `compute`, cached on success and shared by concurrent callers.
 async fn cached_unpriced(
     key: String,
     now: i64,
     compute: impl Future<Output = Result<UnpricedModels, anyhow::Error>>,
 ) -> Result<UnpricedModels, anyhow::Error> {
-    if let Some(cached) = cache_get(&UNPRICED_CACHE, &key, now) {
-        return Ok(cached.listing);
-    }
-    let listing = compute.await?;
-    cache_put(
-        &UNPRICED_CACHE,
-        key,
-        CachedUnpriced {
-            checked_at: now,
-            listing: listing.clone(),
-        },
-    );
-    Ok(listing)
+    let cached = UNPRICED_CACHE
+        .get_or_compute(key, now, async {
+            Ok(CachedUnpriced {
+                checked_at: now,
+                listing: compute.await?,
+            })
+        })
+        .await?;
+    Ok(cached.listing)
 }
 
 /// Models in `stream` that ingest marked unpriced or approximate during the window, cached
@@ -1736,23 +1714,97 @@ mod tests {
     }
 
     #[test]
-    fn cache_key_rounds_the_window_to_the_minute() {
+    fn requests_share_a_key_only_for_the_same_window_and_scope() {
         let mut a = query();
         a.start_time = 120_000_000;
         a.end_time = 180_000_001;
         let wa = Window::clamped(a.start_time, a.end_time, 0);
+        for (start, end) in [
+            (a.start_time + 1, a.end_time),
+            (a.start_time, a.end_time + 1),
+        ] {
+            let other = Window::clamped(start, end, 0);
+            assert_ne!(cache_key("o", &a, &wa), cache_key("o", &a, &other));
+            assert_ne!(
+                unpriced_cache_key("o", "s", &wa),
+                unpriced_cache_key("o", "s", &other)
+            );
+        }
         let mut b = a.clone();
-        b.start_time += 1_000_000;
-        let wb = Window::clamped(b.start_time, b.end_time, 0);
-        assert_eq!(cache_key("o", &a, &wa), cache_key("o", &b, &wb));
+        assert_eq!(cache_key("o", &a, &wa), cache_key("o", &b, &wa));
         b.agent = Some("x".into());
-        assert_ne!(cache_key("o", &a, &wa), cache_key("o", &b, &wb));
+        assert_ne!(cache_key("o", &a, &wa), cache_key("o", &b, &wa));
         let mut c = a.clone();
         c.agent_id = Some("x".into());
         assert_ne!(cache_key("o", &a, &wa), cache_key("o", &c, &wa));
         let mut d = a.clone();
         d.include_samples = true;
         assert_ne!(cache_key("o", &a, &wa), cache_key("o", &d, &wa));
+    }
+
+    #[test]
+    fn orgs_and_streams_never_share_a_key() {
+        let window = Window::clamped(120_000_000, 180_000_000, 0);
+        let q = query();
+        let mut other = q.clone();
+        other.stream_name = "other".into();
+        assert_ne!(cache_key("a", &q, &window), cache_key("b", &q, &window));
+        assert_ne!(cache_key("a", &q, &window), cache_key("a", &other, &window));
+        let unpriced = |org, stream| unpriced_cache_key(org, stream, &window);
+        assert_ne!(unpriced("a", "s"), unpriced("b", "s"));
+        assert_ne!(unpriced("a", "s"), unpriced("a", "t"));
+    }
+
+    #[test]
+    fn a_separator_inside_a_value_does_not_join_two_scopes() {
+        let window = Window::clamped(120_000_000, 180_000_000, 0);
+        let key = |stream: &str, agent: Option<&str>, agent_id: Option<&str>| {
+            let mut q = query();
+            q.stream_name = stream.into();
+            q.agent = agent.map(Into::into);
+            q.agent_id = agent_id.map(Into::into);
+            cache_key("o", &q, &window)
+        };
+        for sep in ["\u{1f}", "\",\"", ",", "\\", "\0"] {
+            assert_ne!(
+                key("s", Some("a"), Some(&format!("b{sep}c"))),
+                key("s", Some(&format!("a{sep}b")), Some("c")),
+                "{sep:?}"
+            );
+            assert_ne!(
+                unpriced_cache_key("a", &format!("b{sep}c"), &window),
+                unpriced_cache_key(&format!("a{sep}b"), "c", &window),
+                "{sep:?}"
+            );
+        }
+        assert_ne!(key("s", Some("null"), None), key("s", None, None));
+        // The query reads an empty filter as no filter.
+        assert_eq!(key("s", Some(""), None), key("s", None, None));
+    }
+
+    #[test]
+    fn heap_bytes_count_every_owned_buffer() {
+        let empty = DataHealthResponse {
+            checked_at: 0,
+            checks: vec![],
+        };
+        assert_eq!(empty.heap_bytes(), 0);
+        let mut check = HealthCheck::new(CheckId::UnpricedModels, 1, 1, true);
+        check.models = Some(vec![usage(Some("model-a"), 1, 1), usage(None, 1, 1)]);
+        check.samples = Some(vec!["trace-1".to_string()]);
+        let owned = 2 * std::mem::size_of::<ModelUsage>()
+            + "model-a".len()
+            + std::mem::size_of::<String>()
+            + "trace-1".len();
+        assert_eq!(check.heap_bytes(), owned);
+        let response = DataHealthResponse {
+            checked_at: 0,
+            checks: vec![check],
+        };
+        assert_eq!(
+            response.heap_bytes(),
+            std::mem::size_of::<HealthCheck>() + owned
+        );
     }
 
     #[test]
@@ -1771,65 +1823,6 @@ mod tests {
             cache_key("o", &q, &capped),
             cache_key("o", &q, &capped_again)
         );
-    }
-
-    fn resp(checked_at: i64) -> DataHealthResponse {
-        DataHealthResponse {
-            checked_at,
-            checks: vec![],
-        }
-    }
-
-    #[test]
-    fn a_full_cache_evicts_expired_then_only_the_oldest() {
-        let now = 10 * CACHE_TTL_MICROS;
-        let mut cache = HashMap::new();
-        insert_bounded(&mut cache, "old".into(), resp(now - 3), 3);
-        insert_bounded(&mut cache, "mid".into(), resp(now - 2), 3);
-        insert_bounded(&mut cache, "new".into(), resp(now - 1), 3);
-        // Full: the oldest goes, the warm entries stay.
-        insert_bounded(&mut cache, "next".into(), resp(now), 3);
-        let mut keys: Vec<_> = cache.keys().cloned().collect();
-        keys.sort();
-        assert_eq!(keys, ["mid", "new", "next"]);
-        // Replacing a present key evicts nothing.
-        insert_bounded(&mut cache, "mid".into(), resp(now), 3);
-        assert_eq!(cache.len(), 3);
-        // Expired entries are dropped before any live one.
-        insert_bounded(
-            &mut cache,
-            "late".into(),
-            resp(now - 1 + CACHE_TTL_MICROS),
-            3,
-        );
-        let mut keys: Vec<_> = cache.keys().cloned().collect();
-        keys.sort();
-        assert_eq!(keys, ["late", "mid", "next"]);
-    }
-
-    #[test]
-    fn an_insert_drops_every_expired_entry_and_keeps_every_live_one() {
-        let now = 10 * CACHE_TTL_MICROS;
-        let mut cache = HashMap::new();
-        insert_bounded(&mut cache, "live".into(), resp(now - 1), 4);
-        insert_bounded(
-            &mut cache,
-            "staler".into(),
-            resp(now - CACHE_TTL_MICROS - 5),
-            4,
-        );
-        insert_bounded(
-            &mut cache,
-            "stale".into(),
-            resp(now - CACHE_TTL_MICROS - 3),
-            4,
-        );
-        assert_eq!(cache.len(), 3);
-        // Not full, so only the TTL sweep can remove anything.
-        insert_bounded(&mut cache, "next".into(), resp(now), 4);
-        let mut keys: Vec<_> = cache.keys().cloned().collect();
-        keys.sort();
-        assert_eq!(keys, ["live", "next"]);
     }
 
     #[tokio::test]
