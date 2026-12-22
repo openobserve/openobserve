@@ -81,7 +81,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 orgId,
                 row.stream_type,
                 row.stream_name,
-                subTabFor(row.main.kind, row.stream_type),
+                subTabFor(openKind(row), row.stream_type),
               )
             "
             aria-current="false"
@@ -385,13 +385,16 @@ const dropsOf = (row: StreamRow) =>
     const target = dropTargetOf(f);
     return target ? [{ finding: f, target }] : [];
   });
+// With a problem filter on, Open goes to that problem's tab, not the stream's first one.
+const openKind = (row: StreamRow) =>
+  kind.value !== "all" && row.kinds.some((k) => k.kind === kind.value) ? kind.value : row.main.kind;
 const toStream = (row: StreamRow) =>
   router.push(
     streamLocation(
       orgId.value,
       row.stream_type,
       row.stream_name,
-      subTabFor(row.main.kind, row.stream_type),
+      subTabFor(openKind(row), row.stream_type),
     ),
   );
 // Same colours as the advisorFindingKind tags in badgeGroups.ts.
