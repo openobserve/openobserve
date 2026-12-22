@@ -371,9 +371,10 @@ test.describe('Functions Import & Export testcases', { tag: ['@functions-import-
     await pm.functionsImportExport.setImportJsonViaMonaco(
       JSON.stringify({ name, function: '. = .', params: 'row', transType: 0 }),
     );
-    await pm.functionsImportExport.runImport();
+    await pm.functionsImportExport.runImportAndWaitForList();
 
-    // Import redirects back to the list on its own; the row is there already.
+    // The server returns functions unordered and the list pages at 20, so on a busy org the row can sit on any page.
+    await pm.functionsPage.searchFunction(name);
     await pm.functionsPage.expectFunctionInList(name);
     expect(await page.evaluate(() => window.__o2NoReloadMarker === true)).toBe(true);
     testLogger.info('Test completed');
@@ -467,7 +468,8 @@ test.describe('Functions Import & Export testcases', { tag: ['@functions-import-
     const pipelineName = `fn_e2e_pl_${Date.now()}`;
 
     await pm.apiCleanup.createFunction(name, '.original = true', org);
-    createdPipelineIds.push(await pm.apiCleanup.createPipelineUsingFunction(pipelineName, name, 'e2e_automate', org));
+    // A realtime pipeline reroutes its source stream's ingest, so it must not sit on the shared e2e_automate.
+    createdPipelineIds.push(await pm.apiCleanup.createPipelineUsingFunction(pipelineName, name, `${pipelineName}_src`, org));
 
     await pm.functionsImportExport.navigateToImport(org);
     await pm.functionsImportExport.setImportJsonViaMonaco(

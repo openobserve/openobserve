@@ -41882,7 +41882,7 @@
       "pattern": "Motif",
       "regex": "Expression régulière",
       "createsPattern": "Ce motif provient de la liste propre à l’Advisor. Il est d’abord ajouté aux motifs de votre organisation.",
-      "note": "Enregistré dans les paramètres du flux. L'ingestion ne modifie que les données stockées à partir de maintenant.",
+      "note": "Enregistré dans les paramètres du flux. Les modifications d'ingestion ne s'appliquent qu'aux données stockées à partir de maintenant.",
       "done": "Masquage enregistré. Le champ disparaît des constats lors de la prochaine exécution.",
       "failed": "Impossible d’enregistrer le masquage : {message}",
       "redact": "Masquer"
@@ -41977,7 +41977,7 @@
       },
       "checked": "Nous avons vérifié : tableaux de bord, alertes, pipelines et recherches des {days} derniers jours",
       "checkedObjects": "Nous avons vérifié : tableaux de bord, alertes et pipelines",
-      "why": "Pourquoi c'est recommandé : {reason}",
+      "why": "Pourquoi ceci est recommandé : {reason}",
       "reason": {
         "names_field": "Utilise un champ de la règle",
         "reads_stream": "Lit ce flux",
@@ -42009,17 +42009,17 @@
       "pathTitle": "Où la supprimer",
       "atSender": "Chez l'émetteur",
       "inPipeline": "Dans un pipeline",
-      "senderNote": "Ajoutez ce bloc à votre émetteur, puis cliquez sur « Je l'ai appliquée ».",
-      "pipelineNote": "Ajoutez au pipeline temps réel du flux un nœud de condition qui conserve un enregistrement lorsqu'une de ces conditions est vraie, puis cliquez sur « Je l'ai appliquée ». L'ingestion est toujours comptabilisée.",
+      "senderNote": "Ajoutez ce bloc à votre expéditeur, puis cliquez sur « Je l'ai appliqué ».",
+      "pipelineNote": "Ajoutez un nœud de condition au pipeline temps réel du flux qui conserve un enregistrement lorsque l'une de ces conditions est vraie, puis cliquez sur « Je l'ai appliqué ». L'ingestion reste facturée.",
       "vrlNote": "Ajoutez cette fonction au pipeline temps réel du flux, puis cliquez sur « Je l'ai appliquée ». L'ingestion reste facturée.",
       "tracked": "La règle est suivie sous Appliquées",
       "trackFailed": "Impossible d'enregistrer la règle : {message}",
       "saveDraft": "Enregistrer comme brouillon Fleet",
       "otherSenders": "Pour un émetteur que Fleet ne gère pas, ajoutez le même bloc à la main.",
-      "pipelineCreate": "Le Conseiller crée le pipeline {name} pour supprimer ces lignes. Il occupe le seul emplacement de pipeline du flux. L'ingestion est toujours comptabilisée.",
-      "pipelineExtend": "Le Conseiller ajoute cette règle à son pipeline {name}. L'ingestion est toujours comptabilisée.",
-      "pipelineCreateField": "Le Conseiller crée le pipeline {name} pour supprimer ce champ. Il occupe le seul emplacement de pipeline du flux. L'ingestion est toujours comptabilisée.",
-      "pipelineExtendField": "Le Conseiller supprime ce champ dans son pipeline {name}. L'ingestion est toujours comptabilisée.",
+      "pipelineCreate": "Le Conseiller crée le pipeline {name} pour supprimer ces lignes. Il occupe l'unique emplacement de pipeline du flux. L'ingestion reste facturée.",
+      "pipelineExtend": "Le Conseiller ajoute cette règle à son pipeline {name}. L'ingestion reste facturée.",
+      "pipelineCreateField": "Le Conseiller crée le pipeline {name} pour supprimer ce champ. Il occupe l'unique emplacement de pipeline du flux. L'ingestion reste facturée.",
+      "pipelineExtendField": "Le Conseiller supprime ce champ dans son pipeline {name}. L'ingestion reste facturée.",
       "draftSaved": "Enregistré comme brouillon Fleet et suivi dans Appliquées. Publiez-le et déployez-le dans Fleet.",
       "pipelineSaved": "Le pipeline est enregistré et la règle est suivie dans Appliquées",
       "outdated": "Obsolète",
@@ -42082,12 +42082,24 @@
       "stopTitle": "Retirer cette règle de la liste ?",
       "stopMessage": {
         "collector_manual": "Cela ne désactive pas l'abandon. Les données seront toujours écartées. Pour le désactiver, retirez le bloc de la configuration de l'émetteur.",
-        "pipeline": "Cela ne désactive pas l'abandon. Les données seront toujours écartées. Pour le désactiver, ouvrez le pipeline de l'Advisor et retirez-y la règle.",
-        "pipeline_manual": "Cela ne désactive pas l'abandon. Les données seront toujours écartées. Pour le désactiver, retirez la condition ou la fonction du pipeline du flux.",
-        "fleet": "Cela ne désactive pas l'abandon. Les données seront toujours écartées. Pour le désactiver, publiez dans Fleet la version précédente de la configuration."
+        "pipeline_manual": "Cela ne désactive pas l'abandon. Les données seront toujours écartées. Pour le désactiver, retirez la condition ou la fonction du pipeline du flux."
       },
-      "stopped": "Règle retirée de la liste",
+      "stopped": "La règle a été retirée de la liste",
       "stopFailed": "Impossible de retirer la règle de la liste : {message}",
+      "turnOff": "Désactiver",
+      "turnOffTitle": "Désactiver cette règle ?",
+      "turnOffMessage": {
+        "pipeline": "L'Advisor retire cette règle de son pipeline : les nouvelles données ne sont plus écartées. Les données déjà écartées ne peuvent pas être récupérées.",
+        "fleet": "L'Advisor retire cette règle de la configuration Fleet et publie une nouvelle version. L'abandon cesse lorsque vous déployez cette version dans Fleet. Si la règle ne figure que dans votre brouillon, seul le brouillon change. Les données déjà écartées ne peuvent pas être récupérées."
+      },
+      "turnedOff": {
+        "pipeline_changed": "Règle désactivée ; les nouvelles données ne sont plus écartées",
+        "draft_changed": "Règle retirée de votre brouillon Fleet",
+        "version_published": "Version {version} publiée sans la règle. Déployez-la dans Fleet pour arrêter l'abandon.",
+        "record_only": "La règle n'était déjà plus présente ; elle a seulement été retirée de la liste",
+        "fleet_record_only": "La configuration Fleet ne contient plus la règle ; elle a seulement été retirée de la liste. Si des collecteurs exécutent encore une version antérieure, déployez la dernière."
+      },
+      "turnOffFailed": "Impossible de désactiver la règle : {message}",
       "pending": "En attente",
       "streamDeleted": "Flux supprimé",
       "emptyStart": "Commencez par Écarter sur une recommandation de la Vue d'ensemble. Chaque règle appliquée apparaît ensuite ici.",
@@ -42133,12 +42145,12 @@
       },
       "openFleet": "Ouvrir dans Fleet",
       "openPipeline": "Ouvrir le pipeline",
-      "streamDeleted": "Le flux {stream} a été supprimé, il n'y a donc rien à mesurer. Retirez la règle de la liste quand vous n'en avez plus besoin.",
+      "streamDeleted": "Le flux {stream} a été supprimé, il n'y a donc rien à mesurer.",
       "leftBehind": {
         "collector_manual": "Le bloc reste dans la configuration de l'émetteur ; retirez-le à cet endroit si plus aucun émetteur n'écrit dans ce flux.",
         "pipeline_manual": "La condition ou la fonction reste dans le pipeline, qui agit de nouveau si un flux portant ce nom est créé ; retirez-la à cet endroit si vous n'en avez plus besoin.",
-        "fleet": "La modification reste dans la configuration Fleet ; publiez une version sans elle si vous n'en avez plus besoin.",
-        "pipeline": "Le pipeline de l'Advisor n'a pas été supprimé avec le flux et agit de nouveau si un flux portant ce nom est créé ; supprimez-le dans Pipelines si vous n'en avez plus besoin."
+        "fleet": "La modification reste dans la configuration de Fleet. Désactivez la règle pour publier une version sans elle.",
+        "pipeline": "Le pipeline du Conseiller n'a pas été supprimé avec le flux et agira de nouveau si un flux portant ce nom est créé. Désactivez la règle pour le retirer du pipeline."
       },
       "state": {
         "in_effect": "En vigueur",
@@ -42168,8 +42180,8 @@
       "undo": {
         "collector_manual": "Pour annuler, retirez le bloc de la configuration de l'émetteur.",
         "pipeline_manual": "Pour annuler, retirez la condition ou la fonction du pipeline du flux.",
-        "fleet": "Pour annuler, publiez la version précédente de la configuration dans Fleet.",
-        "pipeline": "Pour annuler, retirez la condition du pipeline de l'Advisor ou désactivez le pipeline."
+        "fleet": "Pour annuler, désactivez la règle : le Conseiller publie une version sans elle, que vous déployez ensuite dans Fleet.",
+        "pipeline": "Pour annuler, désactivez la règle : le Conseiller la retire de son pipeline."
       },
       "fleet": {
         "draft_in_fleet": "Brouillon dans Fleet",

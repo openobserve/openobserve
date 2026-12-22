@@ -57,7 +57,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </template>
       <template #cell-kind="{ row }">
-        <OTag type="advisorFindingKind" :value="row.kind" />
+        <OTag
+          type="advisorFindingKind"
+          :value="row.kind"
+          :variant="row.kind === 'sensitive_field' ? 'amber-soft' : undefined"
+        />
       </template>
       <template #cell-target="{ row }">
         <AdvisorTarget :finding="row" />

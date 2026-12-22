@@ -164,7 +164,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="telemetry-advisor-effect-stop"
           @click="emit('stop', rule)"
         >
-          {{ t("telemetryAdvisor.applied.stop") }}
+          {{
+            writtenByAdvisor(rule.path)
+              ? t("telemetryAdvisor.applied.turnOff")
+              : t("telemetryAdvisor.applied.stop")
+          }}
         </OButton>
       </div>
     </template>
@@ -190,8 +194,15 @@ import { advisorRuleEffectQuery } from "@/services/telemetry_advisor.queries";
 import { useAdvisorSearch } from "@/composables/telemetryAdvisor/useAdvisorLiveSearch";
 import AdvisorDailyChart from "./AdvisorDailyChart.vue";
 import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
-import { bytesPerUnit, dailyQuantities, effectOf, measured, type Effect } from "./advisorRule";
-import { pipelineEditorLocation } from "./advisorRoute";
+import {
+  bytesPerUnit,
+  dailyQuantities,
+  effectOf,
+  measured,
+  writtenByAdvisor,
+  type Effect,
+} from "./advisorRule";
+import { fleetConfigLocation, pipelineEditorLocation } from "./advisorRoute";
 
 type CardTone = "success-soft" | "amber-soft" | "default-soft";
 interface Card {
@@ -453,11 +464,7 @@ const periodLine = computed(() => {
 const openFleet = () => {
   const fleet = view.value?.fleet;
   if (!fleet) return;
-  void router.push({
-    name: "fleetConfigEditor",
-    params: { id: fleet.config_id },
-    query: { org_identifier: orgId.value },
-  });
+  void router.push(fleetConfigLocation(orgId.value, fleet.config_id));
 };
 
 const openPipeline = () =>

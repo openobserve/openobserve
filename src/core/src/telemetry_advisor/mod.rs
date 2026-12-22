@@ -24,6 +24,8 @@ pub mod read;
 pub mod rule_apply;
 #[cfg(feature = "enterprise")]
 pub mod rule_service;
+#[cfg(feature = "enterprise")]
+mod rule_undo;
 pub mod rules;
 pub mod sample_io;
 pub mod sensitive_patterns;

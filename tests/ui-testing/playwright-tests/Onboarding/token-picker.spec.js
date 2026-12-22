@@ -1,33 +1,22 @@
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
-const { getAuthHeaders, getOrgIdentifier } = require('../utils/cloud-auth.js');
-
-const baseUrl = () => process.env.ZO_BASE_URL.replace(/\/$/, '');
+const { ensureEnabledIngestionToken, setIngestionTokenEnabled } = require('../../pages/iamPages/ingestionTokensPage.js');
+const { getOrgIdentifier } = require('../utils/cloud-auth.js');
 
 test.describe('Code block token link opens the header token picker', () => {
     test.describe.configure({ mode: 'serial' });
-    const tokenName = `e2e_tp_${Date.now()}`;
+    // Tokens have no DELETE route, so one fixed name is reused and re-enabled rather than one left per run.
+    const tokenName = 'e2e_tp_picker';
     let tokenValue = '';
 
     test.beforeAll(async ({ request }) => {
-        const orgId = getOrgIdentifier();
-        const res = await request.post(`${baseUrl()}/api/${orgId}/ingestion-tokens`, {
-            headers: getAuthHeaders(),
-            data: { name: tokenName, description: 'token picker e2e' },
-        });
-        expect(res.ok()).toBeTruthy();
-        const body = await res.json();
-        tokenValue = body?.data?.token ?? '';
+        tokenValue = await ensureEnabledIngestionToken(request, tokenName, 'token picker e2e');
         expect(tokenValue).not.toBe('');
     });
 
     test.afterAll(async ({ request }) => {
-        const orgId = getOrgIdentifier();
-        await request.patch(`${baseUrl()}/api/${orgId}/ingestion-tokens/${encodeURIComponent(tokenName)}`, {
-            headers: getAuthHeaders(),
-            data: { enabled: false },
-        }).catch(() => {});
+        await setIngestionTokenEnabled(request, tokenName, false).catch(() => {});
     });
 
     test('switching the token updates name, mask and copied token without reload', {

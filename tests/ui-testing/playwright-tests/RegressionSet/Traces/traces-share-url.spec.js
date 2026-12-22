@@ -11,8 +11,10 @@ test.describe("Traces shared URL", () => {
 
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
-    await navigateToBase(page);
     pm = new PageManager(page);
+    // Share stays disabled until Run only with Auto Run off; config is read at app load, so pin it before navigating.
+    await pm.tracesPage.pinAutoQueryEnabled(false);
+    await navigateToBase(page);
     await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
 
     // forceScenario: the badge renders only when errorCount > 0, and a random draw can yield none.

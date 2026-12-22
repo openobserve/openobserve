@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 use config::{
     meta::{
         alerts::{ConditionGroup, ConditionItem, LogicalOperator},
+        function::Transform,
         pipeline::{
             Pipeline, PipelineDependencyItem, PipelineKind,
             components::{ConditionParams, Edge, FunctionParams, Node, NodeData, PipelineSource},
@@ -27,7 +28,8 @@ use config::{
         stream::{StreamParams, StreamType},
         telemetry_advisor::{LogPattern, RefRole, StreamSample},
         telemetry_advisor_rules::{
-            DraftToken, RuleKind, RuleTarget, ValidTarget, describe, kept_condition,
+            DraftToken, RuleKind, RuleTarget, ValidTarget, advisor_pipeline_condition, describe,
+            kept_condition,
         },
     },
     utils::{
@@ -52,7 +54,7 @@ pub const EFFECT_CHART_DAYS: i64 = 30;
 /// Distinct past search texts a `rows` preview reads.
 pub const DEPENDENCY_TEXTS: usize = 1_000;
 
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RuleView {
     pub id: String,
     pub stream_type: String,
@@ -98,7 +100,7 @@ impl RuleView {
 }
 
 /// A search the UI runs on `_search_stream` as an Advisor search, between the two times.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CountQuery {
     pub sql: String,
     pub start_time: i64,
@@ -108,13 +110,13 @@ pub struct CountQuery {
     pub filter: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SnippetView {
     pub sender: String,
     pub yaml: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct CollectorView {
     pub snippets: Vec<SnippetView>,
     pub not_translatable: Option<String>,
@@ -123,7 +125,7 @@ pub struct CollectorView {
 }
 
 /// The manual pipeline path; `not_offered` says why a kind has none.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct PipelineView {
     pub kept_condition: Option<ConditionGroup>,
     pub kept_text: Option<String>,
@@ -136,7 +138,7 @@ pub struct PipelineView {
 }
 
 /// `create` a pipeline for the stream, or `extend` the Advisor's own.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PipelinePlan {
     pub action: String,
     pub pipeline_id: Option<String>,
@@ -160,7 +162,45 @@ pub enum PipelineSlot {
     Blocked(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+/// What turning a rule off does to the Advisor's pipeline.
+#[derive(Debug, PartialEq)]
+pub enum PipelineUndo {
+    /// The pipeline does not drop by the rule, so there is nothing to undo.
+    Nothing,
+    /// The user has to take the rule out by hand, and why.
+    Refused(String),
+    Remove(Box<PipelineRemoval>),
+}
+
+/// The Advisor's pipeline without one rule; an empty `after` means the rule was the last one.
+#[derive(Debug, PartialEq)]
+pub struct PipelineRemoval {
+    pub pipeline: Pipeline,
+    pub before: AdvisorShape,
+    pub after: AdvisorShape,
+    /// A `field` rule: the fields the function still deletes.
+    pub fields: Option<Vec<String>>,
+}
+
+/// What stopping a rule changed besides removing it from the list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "outcome")]
+pub enum StopView {
+    /// Nothing else: the user applied the rule by hand, or it was already undone.
+    RecordOnly,
+    PipelineChanged,
+    /// The rule was in the caller's unpublished Fleet draft only.
+    DraftChanged {
+        config_id: String,
+    },
+    /// Collectors keep dropping until the user rolls this version out.
+    VersionPublished {
+        config_id: String,
+        version: i64,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FleetTargetView {
     pub pipeline: String,
     /// `exclusive`, `shared` or `unresolved`.
@@ -170,7 +210,7 @@ pub struct FleetTargetView {
     pub has_processor: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FleetConfigView {
     pub config_id: String,
     pub description: String,
@@ -182,7 +222,7 @@ pub struct FleetConfigView {
     pub targets: Vec<FleetTargetView>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct FleetTargetsView {
     pub available: bool,
     pub reason: Option<String>,
@@ -190,7 +230,7 @@ pub struct FleetTargetsView {
 }
 
 /// The edited configuration and its diff; `refused` says why the snippet is the way instead.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FleetDiffView {
     pub config_id: String,
     pub pipeline: String,
@@ -200,7 +240,7 @@ pub struct FleetDiffView {
     pub refused: Option<String>,
 }
 
-#[derive(Clone, Debug, serde::Deserialize, utoipa::IntoParams)]
+#[derive(Clone, Debug, serde::Deserialize)]
 pub struct FleetTargetsQuery {
     pub kind: RuleKind,
     pub stream_type: StreamType,
@@ -210,7 +250,7 @@ pub struct FleetTargetsQuery {
 }
 
 /// A Fleet rule's place between draft and rollout.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FleetEffectView {
     pub config_id: String,
     pub pipeline: Option<String>,
@@ -221,7 +261,7 @@ pub struct FleetEffectView {
     pub started_at: Option<i64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DependentObject {
     pub object_kind: String,
     pub object_id: String,
@@ -231,14 +271,14 @@ pub struct DependentObject {
     pub reason: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DependentQuery {
     pub text: String,
     pub queries: u64,
 }
 
 /// What the rule would take data from; it is always shown and cannot be turned off.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct DependencyView {
     pub window_days: i32,
     pub objects: Vec<DependentObject>,
@@ -264,7 +304,7 @@ pub struct DependencyView {
 }
 
 /// Stored figures: the stream's volume as of the last run, the field's from the latest sample.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct StoredFigures {
     pub volume_measured_at: Option<i64>,
     pub bytes_per_day: f64,
@@ -277,7 +317,7 @@ pub struct StoredFigures {
     pub field_avg_value_bytes: Option<f64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PreviewView {
     /// The id "I've applied it" registers, which the snippet's processor already carries.
     pub rule_id: String,
@@ -292,7 +332,7 @@ pub struct PreviewView {
     pub pipeline: PipelineView,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct EffectView {
     pub rule: RuleView,
     pub fleet: Option<FleetEffectView>,
@@ -301,7 +341,7 @@ pub struct EffectView {
 }
 
 /// The UI runs `before` and `after` with the same SQL and derives the state from the two.
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct EffectMeasure {
     pub before: CountQuery,
     pub after: CountQuery,
@@ -317,7 +357,7 @@ pub struct EffectQueries {
 }
 
 /// One log stream's patterns from its latest sample, with the searches the page runs.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct PatternsView {
     pub sampled: bool,
     pub sample: Option<StreamSample>,
@@ -327,7 +367,7 @@ pub struct PatternsView {
 }
 
 /// A stored pattern with an exact condition, with its count search and rule.
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PatternView {
     #[serde(flatten)]
     pub pattern: LogPattern,
@@ -648,12 +688,79 @@ pub fn shared_function_refusal(
     function: &str,
     used_by: &[PipelineDependencyItem],
     own_id: &str,
+    by_hand: &str,
 ) -> Option<String> {
     used_by.iter().any(|p| p.id != own_id).then(|| {
         format!(
-            "the function {function} is also used by another pipeline, which a change would affect; delete the field by hand"
+            "the function {function} is also used by another pipeline, which a change would affect; {by_hand}"
         )
     })
+}
+
+/// How to take the rule out of `stored`, the stream's user pipeline; `function` is the stream's
+/// drop-fields function.
+pub fn pipeline_undo(
+    stored: Option<Pipeline>,
+    function: Option<&Transform>,
+    org: &str,
+    valid: &ValidTarget,
+) -> PipelineUndo {
+    let stream = valid.target.stream_name.as_str();
+    let Some(pipeline) = stored.filter(|p| p.id == advisor_pipeline_id(org, stream)) else {
+        return PipelineUndo::Nothing;
+    };
+    if !drops_by(&pipeline, function, org, valid) {
+        return PipelineUndo::Nothing;
+    }
+    let name = &pipeline.name;
+    if !pipeline.enabled {
+        return PipelineUndo::Refused(format!(
+            "the Advisor's pipeline {name} is paused; resume it, or remove the rule from it by hand, then turn the rule off again"
+        ));
+    }
+    let rule = pipeline_group(valid);
+    let as_written = |shape: &AdvisorShape| {
+        valid.target.kind != RuleKind::Rows
+            || shape
+                .condition
+                .as_ref()
+                .zip(rule.as_ref())
+                .is_some_and(|(group, rule)| group.conditions.contains(rule))
+    };
+    let Some(before) = advisor_shape(&pipeline, org, stream).filter(as_written) else {
+        return PipelineUndo::Refused(format!(
+            "the Advisor's pipeline {name} was changed by hand, so the Advisor no longer edits it; remove the rule from it by hand, then turn the rule off again"
+        ));
+    };
+    let mut after = before.clone();
+    let mut fields = None;
+    if let Some(field) = &valid.target.field {
+        let Some(mut left) = function
+            .filter(|f| f.is_vrl())
+            .and_then(|f| drop_fields_of(&f.function))
+        else {
+            return PipelineUndo::Refused(format!(
+                "the function {} was changed by hand, so the Advisor no longer edits it; remove the field from it by hand, then turn the rule off again",
+                advisor_function_name(org, stream)
+            ));
+        };
+        left.retain(|f| f != field);
+        if left.is_empty() {
+            after.function = None;
+        }
+        fields = Some(left);
+    } else if let Some(rule) = rule {
+        after.condition = after.condition.and_then(|mut group| {
+            group.conditions.retain(|c| c != &rule);
+            (!group.conditions.is_empty()).then_some(group)
+        });
+    }
+    PipelineUndo::Remove(Box::new(PipelineRemoval {
+        pipeline,
+        before,
+        after,
+        fields,
+    }))
 }
 
 /// The fields the function must delete once `field` is added; `None` when `stored` already does.
@@ -733,6 +840,62 @@ fn del_field(line: &str) -> Option<String> {
     (!field.is_empty() && format!("del(.{})", vrl_path(&field)) == line).then_some(field)
 }
 
+/// The one group a `rows` rule adds to the Advisor's keep condition.
+fn pipeline_group(valid: &ValidTarget) -> Option<ConditionItem> {
+    advisor_pipeline_condition(None, valid)?.conditions.pop()
+}
+
+/// Whether the pipeline may still drop by the rule, also after a user changed what was written.
+fn drops_by(
+    pipeline: &Pipeline,
+    function: Option<&Transform>,
+    org: &str,
+    valid: &ValidTarget,
+) -> bool {
+    let active = || pipeline.nodes.iter().filter(|n| !n.is_disabled);
+    match (valid.target.kind, &valid.target.field) {
+        (RuleKind::Rows, _) => kept_condition(valid).is_some_and(|kept| {
+            active().any(|n| {
+                matches!(&n.data, NodeData::Condition(ConditionParams::V2 { conditions })
+                    if holds_terms(&conditions.conditions, &kept.conditions))
+            })
+        }),
+        (RuleKind::Field, Some(field)) => {
+            let name = advisor_function_name(org, &valid.target.stream_name);
+            active().any(|n| matches!(&n.data, NodeData::Function(f) if f.name == name))
+                && function.is_some_and(|f| match drop_fields_of(&f.function) {
+                    Some(fields) => fields.contains(field),
+                    // Code a user wrote can delete the field in any form that names it.
+                    None => names_field(&f.function, field),
+                })
+        }
+        _ => false,
+    }
+}
+
+/// Whether one group holds every term of `wanted`; terms a user added beside them do not matter.
+fn holds_terms(items: &[ConditionItem], wanted: &[ConditionItem]) -> bool {
+    let same = |a: &ConditionItem, b: &ConditionItem| match (a, b) {
+        (ConditionItem::Condition(a), ConditionItem::Condition(b)) => {
+            a.column == b.column && a.operator == b.operator && a.value == b.value
+        }
+        _ => a == b,
+    };
+    wanted.iter().all(|w| items.iter().any(|i| same(i, w)))
+        || items.iter().any(|item| {
+            matches!(item, ConditionItem::Group { conditions, .. }
+                if holds_terms(conditions, wanted))
+        })
+}
+
+/// Whether the code holds `field` as a whole word, so `id` is not found in `valid`.
+fn names_field(code: &str, field: &str) -> bool {
+    let in_word = |c: char| c.is_alphanumeric() || c == '_';
+    code.match_indices(field).any(|(at, _)| {
+        !code[..at].ends_with(in_word) && !code[at + field.len()..].starts_with(in_word)
+    })
+}
+
 fn stream_hash(org: &str, stream: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(format!("{org}\n{stream}"));
@@ -747,7 +910,7 @@ mod tests {
     use config::meta::{
         alerts::{ConditionItem, ConditionItemCondition, LogicalOperator, Operator},
         stream::StreamType,
-        telemetry_advisor_rules::{advisor_pipeline_condition, quoted_literal, validate_target},
+        telemetry_advisor_rules::{quoted_literal, validate_target},
     };
     use serde_json::{Map, Value, json};
 
@@ -1148,7 +1311,7 @@ mod tests {
                     name: format!("name-{id}"),
                 })
                 .collect();
-            shared_function_refusal("advisor_drop_fields_app", &used_by, &own)
+            shared_function_refusal("advisor_drop_fields_app", &used_by, &own, "do it by hand")
         };
         assert_eq!(refusal(&[]), None, "a leftover function");
         assert_eq!(refusal(&[&own]), None, "only the Advisor's pipeline");
@@ -1156,6 +1319,213 @@ mod tests {
             let reason = refusal(used_by).unwrap();
             assert!(reason.contains("used by another pipeline"), "{reason}");
             assert!(!reason.contains("p1"), "{reason}");
+        }
+    }
+
+    fn field(name: &str) -> ValidTarget {
+        validate_target(
+            "acme",
+            &RuleTarget {
+                kind: RuleKind::Field,
+                stream_type: StreamType::Logs,
+                stream_name: "app".into(),
+                condition: None,
+                field: Some(name.into()),
+            },
+        )
+        .unwrap()
+    }
+
+    fn drop_function(body: &str) -> Transform {
+        Transform {
+            function: body.into(),
+            name: advisor_function_name("acme", "app"),
+            params: "row".into(),
+            num_args: 0,
+            trans_type: Some(0),
+            streams: None,
+        }
+    }
+
+    /// The Advisor's pipeline of `app` with these `rows` rules, and its function if `fields`.
+    fn stored(rules: &[&ValidTarget], fields: bool) -> Pipeline {
+        let condition = rules
+            .iter()
+            .fold(None, |group: Option<ConditionGroup>, rule| {
+                advisor_pipeline_condition(group.as_ref(), rule)
+            });
+        let shape = AdvisorShape {
+            condition,
+            function: fields.then(|| advisor_function_name("acme", "app")),
+        };
+        advisor_pipeline(&advisor_pipeline_id("acme", "app"), "acme", "app", &shape)
+    }
+
+    fn removal(undo: PipelineUndo) -> PipelineRemoval {
+        match undo {
+            PipelineUndo::Remove(removal) => *removal,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn turning_a_rows_rule_off_leaves_the_other_rules() {
+        let debug = rows(vec![term("level", Operator::EqualTo, json!("debug"))]);
+        let timeout = rows(vec![term("body", Operator::Contains, json!("timeout"))]);
+        let both = stored(&[&debug, &timeout], false);
+        let left = removal(pipeline_undo(Some(both), None, "acme", &debug));
+        assert_eq!(
+            left.after.condition,
+            advisor_pipeline_condition(None, &timeout)
+        );
+        assert_eq!(left.fields, None);
+
+        let last = removal(pipeline_undo(
+            Some(stored(&[&debug], false)),
+            None,
+            "acme",
+            &debug,
+        ));
+        assert_eq!(last.after, AdvisorShape::default(), "the pipeline goes");
+
+        let with_function = removal(pipeline_undo(
+            Some(stored(&[&debug], true)),
+            Some(&drop_function("del(.host)\n .")),
+            "acme",
+            &debug,
+        ));
+        assert_eq!(with_function.after.condition, None);
+        assert_eq!(with_function.after.function, with_function.before.function);
+    }
+
+    #[test]
+    fn turning_a_field_rule_off_leaves_the_other_fields() {
+        let debug = rows(vec![term("level", Operator::EqualTo, json!("debug"))]);
+        let two = drop_function("del(.host)\ndel(.trace_id) \n .");
+        let left = removal(pipeline_undo(
+            Some(stored(&[], true)),
+            Some(&two),
+            "acme",
+            &field("host"),
+        ));
+        assert_eq!(left.fields, Some(vec!["trace_id".to_string()]));
+        assert_eq!(left.after, left.before, "the pipeline still runs it");
+
+        let one = drop_function("del(.host) \n .");
+        let last = removal(pipeline_undo(
+            Some(stored(&[], true)),
+            Some(&one),
+            "acme",
+            &field("host"),
+        ));
+        assert_eq!(last.fields, Some(Vec::new()));
+        assert_eq!(last.after, AdvisorShape::default());
+
+        let beside_rows = removal(pipeline_undo(
+            Some(stored(&[&debug], true)),
+            Some(&one),
+            "acme",
+            &field("host"),
+        ));
+        assert_eq!(beside_rows.after.function, None);
+        assert_eq!(beside_rows.after.condition, beside_rows.before.condition);
+    }
+
+    #[test]
+    fn a_rule_the_pipeline_no_longer_holds_needs_no_undo() {
+        let debug = rows(vec![term("level", Operator::EqualTo, json!("debug"))]);
+        let timeout = rows(vec![term("body", Operator::Contains, json!("timeout"))]);
+        let host = drop_function("del(.host) \n .");
+        let undo =
+            |pipeline, rule: &ValidTarget| pipeline_undo(pipeline, Some(&host), "acme", rule);
+        assert_eq!(undo(None, &debug), PipelineUndo::Nothing);
+        assert_eq!(
+            undo(Some(stored(&[&timeout], false)), &debug),
+            PipelineUndo::Nothing
+        );
+        assert_eq!(
+            undo(Some(stored(&[&debug], true)), &field("level")),
+            PipelineUndo::Nothing
+        );
+        assert_eq!(
+            undo(Some(stored(&[&debug], false)), &field("host")),
+            PipelineUndo::Nothing,
+            "the pipeline does not run the function"
+        );
+        assert_eq!(
+            pipeline_undo(
+                Some(stored(&[], true)),
+                Some(&drop_function(".env = \"prod\"\n .")),
+                "acme",
+                &field("host")
+            ),
+            PipelineUndo::Nothing,
+            "the user took the field out of a changed function"
+        );
+        assert!(names_field("del(.id) # x", "id"));
+        assert!(!names_field(".valid = .id_2", "id"));
+        let mut edited = stored(&[&debug], false);
+        if let NodeData::Condition(ConditionParams::V2 { conditions }) = &mut edited.nodes[1].data
+            && let ConditionItem::Group { conditions, .. } = &mut conditions.conditions[0]
+        {
+            conditions[1] = term("level", Operator::NotEqualTo, json!("trace"));
+        }
+        assert_eq!(
+            undo(Some(edited), &debug),
+            PipelineUndo::Nothing,
+            "it drops another value now"
+        );
+        let mut someone_elses = stored(&[&debug], false);
+        someone_elses.id = "p1".into();
+        assert_eq!(undo(Some(someone_elses), &debug), PipelineUndo::Nothing);
+        let mut disabled = stored(&[&debug], false);
+        disabled.nodes[1].is_disabled = true;
+        assert_eq!(undo(Some(disabled), &debug), PipelineUndo::Nothing);
+    }
+
+    #[test]
+    fn a_rule_in_a_paused_or_changed_pipeline_is_left_to_the_user() {
+        let debug = rows(vec![term("level", Operator::EqualTo, json!("debug"))]);
+        let refused = |pipeline, function: &str, rule: &ValidTarget| match pipeline_undo(
+            Some(pipeline),
+            Some(&drop_function(function)),
+            "acme",
+            rule,
+        ) {
+            PipelineUndo::Refused(reason) => reason,
+            other => panic!("{other:?}"),
+        };
+        let mut paused = stored(&[&debug], false);
+        paused.enabled = false;
+        assert!(refused(paused, "", &debug).contains("is paused"));
+
+        let mut nested = stored(&[&debug], false);
+        if let NodeData::Condition(ConditionParams::V2 { conditions }) = &mut nested.nodes[1].data {
+            conditions.conditions = vec![ConditionItem::Group {
+                logical_operator: LogicalOperator::Or,
+                conditions: conditions.conditions.clone(),
+            }];
+        }
+        assert!(refused(nested, "", &debug).contains("was changed by hand"));
+
+        let mut widened = stored(&[&debug], false);
+        if let NodeData::Condition(ConditionParams::V2 { conditions }) = &mut widened.nodes[1].data
+            && let ConditionItem::Group { conditions, .. } = &mut conditions.conditions[0]
+        {
+            conditions.push(term("env", Operator::EqualTo, json!("prod")));
+        }
+        assert!(refused(widened, "", &debug).contains("was changed by hand"));
+
+        for body in [
+            "del(.host)\n.env = \"prod\"\n .",
+            "del(.host) # drop host\n .",
+            "if .env == \"dev\" { del(.host) }\n .",
+        ] {
+            let reason = refused(stored(&[], true), body, &field("host"));
+            assert!(
+                reason.contains("the function advisor_drop_fields_app was changed by hand"),
+                "{reason}"
+            );
         }
     }
 

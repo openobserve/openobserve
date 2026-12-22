@@ -41882,7 +41882,7 @@
       "pattern": "Wzorzec",
       "regex": "Wyrażenie regularne",
       "createsPattern": "Ten wzorzec pochodzi z własnej listy Advisor. Najpierw zostanie dodany do wzorców Twojej organizacji.",
-      "note": "Zapisywane w ustawieniach strumienia. Ingestia zmienia tylko dane zapisane od teraz.",
+      "note": "Zapisano w ustawieniach strumienia. Zmiany w pozyskiwaniu danych dotyczą tylko danych zapisywanych od teraz.",
       "done": "Redakcja zapisana. Pole zniknie z wyników przy następnym uruchomieniu.",
       "failed": "Nie udało się zapisać redakcji: {message}",
       "redact": "Zredaguj"
@@ -41977,7 +41977,7 @@
       },
       "checked": "Sprawdziliśmy: pulpity, alerty, potoki i wyszukiwania z ostatnich {days} dni",
       "checkedObjects": "Sprawdziliśmy: pulpity, alerty i potoki",
-      "why": "Dlaczego to zalecane: {reason}",
+      "why": "Dlaczego to jest zalecane: {reason}",
       "reason": {
         "names_field": "Używa pola reguły",
         "reads_stream": "Odczytuje ten strumień",
@@ -42009,17 +42009,17 @@
       "pathTitle": "Gdzie to odrzucić",
       "atSender": "U nadawcy",
       "inPipeline": "W potoku",
-      "senderNote": "Dodaj ten blok do nadawcy, a potem kliknij „Zastosowałem to”.",
-      "pipelineNote": "Dodaj do potoku czasu rzeczywistego strumienia węzeł warunku, który zachowuje rekord, gdy spełniony jest dowolny z tych warunków, a następnie kliknij Zastosowałem to. Pobieranie danych nadal jest liczone.",
+      "senderNote": "Dodaj ten blok do nadawcy, a następnie kliknij Zastosowałem.",
+      "pipelineNote": "Dodaj węzeł warunku do potoku czasu rzeczywistego strumienia, który zachowuje rekord, gdy którykolwiek z tych warunków jest spełniony, a następnie kliknij Zastosowałem. Pozyskiwanie danych jest nadal rozliczane.",
       "vrlNote": "Dodaj tę funkcję do potoku czasu rzeczywistego strumienia, a następnie kliknij Zastosowałem to. Ingestia nadal jest rozliczana.",
       "tracked": "Reguła jest śledzona w Zastosowanych",
       "trackFailed": "Nie udało się zarejestrować reguły: {message}",
       "saveDraft": "Zapisz jako wersję roboczą Fleet",
       "otherSenders": "W przypadku nadawcy, którym Fleet nie zarządza, dodaj ten sam blok ręcznie.",
-      "pipelineCreate": "Advisor tworzy potok {name}, aby odrzucać te wiersze. Zajmuje on jedyne miejsce na potok w strumieniu. Pobieranie danych nadal jest liczone.",
-      "pipelineExtend": "Advisor dodaje tę regułę do swojego potoku {name}. Pobieranie danych nadal jest liczone.",
-      "pipelineCreateField": "Advisor tworzy potok {name}, aby odrzucać to pole. Zajmuje on jedyne miejsce na potok w strumieniu. Pobieranie danych nadal jest liczone.",
-      "pipelineExtendField": "Advisor odrzuca to pole w swoim potoku {name}. Pobieranie danych nadal jest liczone.",
+      "pipelineCreate": "Advisor tworzy potok {name}, aby odrzucić te wiersze. Zajmuje jedyne miejsce na potok w strumieniu. Pozyskiwanie danych jest nadal rozliczane.",
+      "pipelineExtend": "Advisor dodaje tę regułę do swojego potoku {name}. Pozyskiwanie danych jest nadal rozliczane.",
+      "pipelineCreateField": "Advisor tworzy potok {name}, aby usunąć to pole. Zajmuje jedyne miejsce na potok w strumieniu. Pozyskiwanie danych jest nadal rozliczane.",
+      "pipelineExtendField": "Advisor usuwa to pole w swoim potoku {name}. Pozyskiwanie danych jest nadal rozliczane.",
       "draftSaved": "Zapisano jako wersję roboczą Fleet i śledzono w Zastosowane. Opublikuj i wdróż ją w Fleet.",
       "pipelineSaved": "Potok został zapisany, a reguła jest śledzona w Zastosowane",
       "outdated": "Nieaktualna",
@@ -42082,12 +42082,24 @@
       "stopTitle": "Usunąć tę regułę z listy?",
       "stopMessage": {
         "collector_manual": "To nie wyłącza odrzucania. Dane nadal będą odrzucane. Aby je wyłączyć, usuń blok z konfiguracji nadawcy.",
-        "pipeline": "To nie wyłącza odrzucania. Dane nadal będą odrzucane. Aby je wyłączyć, otwórz potok Advisora i usuń tam regułę.",
-        "pipeline_manual": "To nie wyłącza odrzucania. Dane nadal będą odrzucane. Aby je wyłączyć, usuń warunek lub funkcję z potoku strumienia.",
-        "fleet": "To nie wyłącza odrzucania. Dane nadal będą odrzucane. Aby je wyłączyć, opublikuj w Fleet poprzednią wersję konfiguracji."
+        "pipeline_manual": "To nie wyłącza odrzucania. Dane nadal będą odrzucane. Aby je wyłączyć, usuń warunek lub funkcję z potoku strumienia."
       },
       "stopped": "Usunięto regułę z listy",
       "stopFailed": "Nie udało się usunąć reguły z listy: {message}",
+      "turnOff": "Wyłącz",
+      "turnOffTitle": "Wyłączyć tę regułę?",
+      "turnOffMessage": {
+        "pipeline": "Advisor usunie tę regułę ze swojego potoku, więc nowe dane nie będą już odrzucane. Już odrzuconych danych nie można odzyskać.",
+        "fleet": "Advisor usunie tę regułę z konfiguracji Fleet i opublikuje nową wersję. Odrzucanie ustanie, gdy wdrożysz tę wersję w Fleet. Jeśli reguła jest tylko w Twojej wersji roboczej, zmieni się tylko ona. Już odrzuconych danych nie można odzyskać."
+      },
+      "turnedOff": {
+        "pipeline_changed": "Wyłączono regułę; nowe dane nie są już odrzucane",
+        "draft_changed": "Usunięto regułę z Twojej wersji roboczej w Fleet",
+        "version_published": "Opublikowano wersję {version} bez tej reguły. Wdróż ją w Fleet, aby zatrzymać odrzucanie.",
+        "record_only": "Reguły już tam nie było, więc usunięto ją tylko z listy",
+        "fleet_record_only": "Konfiguracja Fleet nie zawiera już tej reguły, więc usunięto ją tylko z listy. Jeśli kolektory nadal używają starszej wersji, wdróż najnowszą."
+      },
+      "turnOffFailed": "Nie udało się wyłączyć reguły: {message}",
       "pending": "Oczekuje",
       "streamDeleted": "Strumień usunięty",
       "emptyStart": "Zacznij od Odrzuć przy rekomendacji w Przeglądzie. Każda zastosowana reguła pojawi się tutaj.",
@@ -42133,12 +42145,12 @@
       },
       "openFleet": "Otwórz we Fleet",
       "openPipeline": "Otwórz potok",
-      "streamDeleted": "Strumień {stream} został usunięty, więc nie ma czego mierzyć. Usuń regułę z listy, gdy nie będzie już potrzebna.",
+      "streamDeleted": "Strumień {stream} został usunięty, więc nie ma czego mierzyć.",
       "leftBehind": {
         "collector_manual": "Blok pozostaje w konfiguracji nadawcy; usuń go tam, jeśli żaden nadawca nie zapisuje już do tego strumienia.",
         "pipeline_manual": "Warunek lub funkcja pozostaje w potoku, który znów zadziała, jeśli zostanie utworzony strumień o tej nazwie; usuń je tam, jeśli nie są już potrzebne.",
-        "fleet": "Zmiana pozostaje w konfiguracji Fleet; opublikuj wersję bez niej, jeśli nie jest już potrzebna.",
-        "pipeline": "Potok Advisora nie został usunięty razem ze strumieniem i znów zadziała, jeśli zostanie utworzony strumień o tej nazwie; usuń go w sekcji Potoki, jeśli nie jest już potrzebny."
+        "fleet": "Zmiana pozostaje w konfiguracji Fleet. Wyłącz regułę, aby opublikować wersję bez niej.",
+        "pipeline": "Potok Advisora nie został usunięty wraz ze strumieniem i zadziała ponownie, jeśli zostanie utworzony strumień o tej nazwie. Wyłącz regułę, aby usunąć ją z potoku."
       },
       "state": {
         "in_effect": "Obowiązuje",
@@ -42168,8 +42180,8 @@
       "undo": {
         "collector_manual": "Aby cofnąć, usuń blok z konfiguracji nadawcy.",
         "pipeline_manual": "Aby cofnąć, usuń warunek lub funkcję z potoku strumienia.",
-        "fleet": "Aby cofnąć, opublikuj w Fleet poprzednią wersję konfiguracji.",
-        "pipeline": "Aby cofnąć, usuń warunek z potoku Advisora lub wyłącz potok."
+        "fleet": "Aby cofnąć, wyłącz regułę: Advisor opublikuje wersję bez niej, którą następnie wdrożysz w Fleet.",
+        "pipeline": "Aby cofnąć, wyłącz regułę: Advisor usunie ją ze swojego potoku."
       },
       "fleet": {
         "draft_in_fleet": "Wersja robocza w Fleet",

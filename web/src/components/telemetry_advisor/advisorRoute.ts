@@ -106,6 +106,12 @@ export const pipelineEditorLocation = (org: string, id: string): RouteLocationRa
   query: { id, org_identifier: org },
 });
 
+export const fleetConfigLocation = (org: string, id: string): RouteLocationRaw => ({
+  name: "fleetConfigEditor",
+  params: { id },
+  query: { org_identifier: org },
+});
+
 export const streamLocation = (
   org: string,
   type: AdvisorStreamType,
