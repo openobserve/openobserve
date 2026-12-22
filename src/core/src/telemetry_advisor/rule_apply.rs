@@ -57,7 +57,7 @@ use super::{
         FleetTargetView, FleetTargetsQuery, FleetTargetsView, PipelinePlan, PipelineSlot, RuleView,
         advisor_function_name, advisor_pipeline, advisor_pipeline_id, advisor_shape,
         another_is_applying, drop_fields_of, drop_fields_vrl, is_rule_id, next_drop_fields,
-        slot_of,
+        shared_function_refusal, slot_of,
     },
     service::require_readable,
 };
@@ -272,12 +272,14 @@ pub async fn pipeline_slot(org: &str, valid: &ValidTarget) -> Result<PipelineSlo
         return Ok(PipelineSlot::Blocked(reason));
     }
     let change = if field { "function" } else { "condition" };
-    Ok(slot_of(
-        user_pipeline(org, stream).await?,
-        org,
-        stream,
-        change,
-    ))
+    let slot = slot_of(user_pipeline(org, stream).await?, org, stream, change);
+    if field
+        && !matches!(slot, PipelineSlot::Blocked(_))
+        && let Some(reason) = function_shared(org, stream).await
+    {
+        return Ok(PipelineSlot::Blocked(reason));
+    }
+    Ok(slot)
 }
 
 /// What a plan shows the user before they choose the pipeline path.
@@ -545,6 +547,20 @@ async fn user_pipeline(org: &str, stream: &str) -> Result<Option<Pipeline>, Read
         .map_err(anyhow::Error::from)?
         .into_iter()
         .find(Pipeline::is_user))
+}
+
+/// Why the drop-fields function cannot be written, as another pipeline runs it or may run it.
+async fn function_shared(org: &str, stream: &str) -> Option<String> {
+    let name = advisor_function_name(org, stream);
+    match crate::functions::get_dependencies(org, &name).await {
+        Ok(used_by) => shared_function_refusal(&name, &used_by, &advisor_pipeline_id(org, stream)),
+        Err(e) => {
+            log::error!("[telemetry_advisor] could not list the pipelines using {org}/{name}: {e}");
+            Some(format!(
+                "the Advisor could not check which pipelines use the function {name}; try again, or delete the field by hand"
+            ))
+        }
+    }
 }
 
 /// Refuses to reset a leftover function that another apply may be putting into use.

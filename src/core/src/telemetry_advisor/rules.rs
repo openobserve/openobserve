@@ -21,7 +21,7 @@ use config::{
     meta::{
         alerts::{ConditionGroup, ConditionItem, LogicalOperator},
         pipeline::{
-            Pipeline, PipelineKind,
+            Pipeline, PipelineDependencyItem, PipelineKind,
             components::{ConditionParams, Edge, FunctionParams, Node, NodeData, PipelineSource},
         },
         stream::{StreamParams, StreamType},
@@ -642,6 +642,20 @@ pub fn slot_of(stored: Option<Pipeline>, org: &str, stream: &str, change: &str) 
     }
 }
 
+/// Why the Advisor leaves `function` alone: a pipeline other than `own_id` runs it too.
+/// Other pipelines are not named, as the caller may lack the right to see them.
+pub fn shared_function_refusal(
+    function: &str,
+    used_by: &[PipelineDependencyItem],
+    own_id: &str,
+) -> Option<String> {
+    used_by.iter().any(|p| p.id != own_id).then(|| {
+        format!(
+            "the function {function} is also used by another pipeline, which a change would affect; delete the field by hand"
+        )
+    })
+}
+
 /// The fields the function must delete once `field` is added; `None` when `stored` already does.
 /// A function the pipeline does not run is a leftover, so its fields are not carried over.
 pub fn next_drop_fields(stored: &[String], in_use: bool, field: &str) -> Option<Vec<String>> {
@@ -1121,6 +1135,28 @@ mod tests {
         let other_stream = advisor_pipeline_id("acme", "app2");
         let foreign = advisor_pipeline(&other_stream, "acme", "app", &shape);
         assert!(blocked(&foreign).contains("already has the pipeline"));
+    }
+
+    #[test]
+    fn a_function_another_pipeline_runs_is_left_alone() {
+        let own = advisor_pipeline_id("acme", "app");
+        let refusal = |ids: &[&str]| {
+            let used_by: Vec<_> = ids
+                .iter()
+                .map(|id| PipelineDependencyItem {
+                    id: id.to_string(),
+                    name: format!("name-{id}"),
+                })
+                .collect();
+            shared_function_refusal("advisor_drop_fields_app", &used_by, &own)
+        };
+        assert_eq!(refusal(&[]), None, "a leftover function");
+        assert_eq!(refusal(&[&own]), None, "only the Advisor's pipeline");
+        for used_by in [&["p1"][..], &[&own, "p1"]] {
+            let reason = refusal(used_by).unwrap();
+            assert!(reason.contains("used by another pipeline"), "{reason}");
+            assert!(!reason.contains("p1"), "{reason}");
+        }
     }
 
     #[test]

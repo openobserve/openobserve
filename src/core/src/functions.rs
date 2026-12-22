@@ -556,7 +556,7 @@ pub async fn get_pipeline_dependencies(
     Ok(MetaHttpResponse::json(PipelineDependencyResponse { list }))
 }
 
-async fn get_dependencies(
+pub(crate) async fn get_dependencies(
     org_id: &str,
     func_name: &str,
 ) -> Result<Vec<PipelineDependencyItem>, infra::errors::Error> {
