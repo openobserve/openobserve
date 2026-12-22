@@ -479,7 +479,8 @@ const inlinePromptConfig = computed<PromptConfig>(() => ({
   tools: null,
   responseFormat: null,
 }));
-const RESULTS_PAGE_SIZE = 100;
+// The server's maximum. It reads the whole run for every row page, so fewer pages cost less.
+const RESULTS_PAGE_SIZE = 1_000;
 const resultRows = ref<ExperimentResultRow[]>([]);
 const rowSearch = ref("");
 const statusFilter = ref("");
@@ -492,6 +493,9 @@ const selectedRowDetail = ref<ExperimentRowDetail | null>(null);
 const SLOT_RETRY_POLL_INTERVAL_MS = 2_000;
 let slotRetryPollTimer: ReturnType<typeof setTimeout> | null = null;
 let slotRetryPollGeneration = 0;
+let slotRetryRead: AbortController | null = null;
+let rowDetailRead: AbortController | null = null;
+let left = false;
 
 // Real browser back when there's history to pop — returns to the Experiments
 // list with whatever filter (e.g. a dataset) the user actually arrived
@@ -1043,11 +1047,14 @@ useShortcuts([
 ]);
 
 // `quiet` is the live poll's read: it shows no loading, never interrupts the user's own read, and a failure waits for the next poll.
-async function refresh(quiet = false) {
-  if (!orgId.value || !experimentId.value) return;
-  if (quiet && (loading.value || rowsLoading.value)) {
+// Resolves to whether this read landed.
+async function refresh(quiet = false): Promise<boolean> {
+  if (left || !orgId.value || !experimentId.value) return false;
+  // The read in flight schedules the next poll when it settles.
+  if (quiet && refreshRead) return false;
+  if (quiet && rowsLoading.value) {
     scheduleLivePoll();
-    return;
+    return false;
   }
   const mine = ++refreshRun;
   const rowsMine = ++rowsRun;
@@ -1064,21 +1071,24 @@ async function refresh(quiet = false) {
       llmExperimentsService.get(
         orgId.value,
         experimentId.value,
-        { resultPage: 1, resultPageSize: 1 },
+        { resultPage: 1, resultPageSize: 0 },
         controller.signal,
       ),
       fetchAllResultRows(controller.signal),
     ]);
-    if (mine !== refreshRun) return;
+    if (mine !== refreshRun) return false;
     detail.value = nextDetail;
     // A sort or filter changed during a poll reads its own rows.
     if (rowsMine === rowsRun) resultRows.value = rows;
     lastRunAt.value = Date.now();
+    return true;
   } catch (error: any) {
-    if (mine !== refreshRun) return;
+    if (mine !== refreshRun) return false;
     if (!quiet) showLoadError(error);
     scheduleLivePoll();
+    return false;
   } finally {
+    if (mine === refreshRun) refreshRead = null;
     if (mine === refreshRun && !quiet) {
       loading.value = false;
       rowsLoading.value = false;
@@ -1105,24 +1115,35 @@ const { schedule: scheduleLivePoll } = useExperimentLivePoll(
 watch(detail, () => scheduleLivePoll());
 
 async function openRow(row: { rowId: string }) {
-  await loadRowDetail(row.rowId);
-  rowDrawerOpen.value = true;
+  if (await loadRowDetail(row.rowId)) rowDrawerOpen.value = true;
 }
 
-async function loadRowDetail(rowId: string) {
+// Resolves to whether this is still the row the user asked for last.
+async function loadRowDetail(rowId: string): Promise<boolean> {
+  rowDetailRead?.abort();
+  slotRetryRead?.abort();
+  const read = new AbortController();
+  rowDetailRead = read;
   try {
-    selectedRowDetail.value = await llmExperimentsService.getRow(
+    const rowDetail = await llmExperimentsService.getRow(
       orgId.value,
       experimentId.value,
       rowId,
+      read.signal,
     );
+    if (read.signal.aborted) return false;
+    selectedRowDetail.value = rowDetail;
   } catch (error: any) {
+    if (read.signal.aborted) return false;
     toast({
       variant: "error",
       message:
         raw(error?.response?.data?.message) || t("aiObservability.experiments.detail.loadError"),
     });
+  } finally {
+    if (rowDetailRead === read) rowDetailRead = null;
   }
+  return true;
 }
 
 function openTrace(execution: ExperimentExecution) {
@@ -1137,6 +1158,7 @@ function openTrace(execution: ExperimentExecution) {
 async function retryRowSlot(slot: ExperimentResultSlot) {
   if (slot.taskStatus !== "error") return;
   retryingRow.value = true;
+  const [org, experiment] = [orgId.value, experimentId.value];
   try {
     const queued = await retrySlotWrite.mutateAsync({
       experimentId: experimentId.value,
@@ -1144,7 +1166,9 @@ async function retryRowSlot(slot: ExperimentResultSlot) {
       trialIndex: slot.trialIndex,
       idempotencyKey: globalThis.crypto.randomUUID(),
     });
-    if (selectedRowDetail.value?.rowId === slot.rowId) {
+    // The page can close or move to another run while the request is out; polling then would never end.
+    const stillHere = !left && org === orgId.value && experiment === experimentId.value;
+    if (stillHere && selectedRowDetail.value?.rowId === slot.rowId) {
       selectedRowDetail.value = {
         ...selectedRowDetail.value,
         trials: selectedRowDetail.value.trials.map((trial) =>
@@ -1160,8 +1184,10 @@ async function retryRowSlot(slot: ExperimentResultSlot) {
         ),
       };
     }
-    startSlotRetryPolling(slot.rowId);
-    slotRetryActive.value = true;
+    if (stillHere) {
+      startSlotRetryPolling(slot.rowId);
+      slotRetryActive.value = true;
+    }
     toast({ variant: "success", message: t("aiObservability.experiments.retrySuccess") });
   } catch (error: any) {
     toast({
@@ -1175,11 +1201,17 @@ async function retryRowSlot(slot: ExperimentResultSlot) {
 
 function stopSlotRetryPolling() {
   slotRetryPollGeneration += 1;
+  slotRetryRead?.abort();
   slotRetryActive.value = false;
   if (slotRetryPollTimer !== null) {
     globalThis.clearTimeout(slotRetryPollTimer);
     slotRetryPollTimer = null;
   }
+}
+
+function stopRowReads() {
+  stopSlotRetryPolling();
+  rowDetailRead?.abort();
 }
 
 function startSlotRetryPolling(rowId: string) {
@@ -1195,41 +1227,45 @@ function scheduleSlotRetryPoll(rowId: string, generation: number) {
 }
 
 async function pollSlotRetry(rowId: string, generation: number) {
-  const refreshSelectedRow = selectedRowDetail.value?.rowId === rowId;
+  const read = new AbortController();
+  slotRetryRead = read;
+  let rowStillPending = true;
+  let runRead = false;
 
   try {
-    const [nextDetail, rows, nextRowDetail] = await Promise.all([
-      llmExperimentsService.get(orgId.value, experimentId.value, {
-        resultPage: 1,
-        resultPageSize: 1,
-      }),
-      fetchAllResultRows(),
-      refreshSelectedRow
-        ? llmExperimentsService.getRow(orgId.value, experimentId.value, rowId)
-        : Promise.resolve(null),
-    ]);
-
-    if (generation !== slotRetryPollGeneration) return;
-
-    detail.value = nextDetail;
-    resultRows.value = rows;
-    if (nextRowDetail && selectedRowDetail.value?.rowId === rowId) {
-      selectedRowDetail.value = nextRowDetail;
+    // The user's own row read wins; this one looks again on the next poll.
+    let rowKnown = !rowDetailRead;
+    if (rowKnown && selectedRowDetail.value?.rowId === rowId) {
+      const nextRowDetail = await llmExperimentsService.getRow(
+        orgId.value,
+        experimentId.value,
+        rowId,
+        read.signal,
+      );
+      if (generation !== slotRetryPollGeneration) return;
+      rowKnown = !read.signal.aborted;
+      if (rowKnown && selectedRowDetail.value?.rowId === rowId) {
+        selectedRowDetail.value = nextRowDetail;
+      }
     }
+    rowStillPending =
+      !rowKnown ||
+      (selectedRowDetail.value?.rowId === rowId &&
+        selectedRowDetail.value.trials.some(
+          (trial) =>
+            ["queued", "pending", "in_progress"].includes(trial.taskStatus) ||
+            trial.scores.some((score) => ["pending", "in_progress"].includes(score.status)),
+        ));
+    // Starts once the row's state is known, so the table cannot keep rows older than a settled row.
+    // It shares the live poll's read, so neither one overwrites the other's newer rows.
+    runRead = await refresh(true);
   } catch {
     // Keep polling durable queued work after a transient refresh failure.
   }
 
   if (generation !== slotRetryPollGeneration) return;
 
-  const rowStillPending =
-    selectedRowDetail.value?.rowId === rowId &&
-    selectedRowDetail.value.trials.some(
-      (trial) =>
-        ["queued", "pending", "in_progress"].includes(trial.taskStatus) ||
-        trial.scores.some((score) => ["pending", "in_progress"].includes(score.status)),
-    );
-  if (rowStillPending) {
+  if (rowStillPending || !runRead) {
     scheduleSlotRetryPoll(rowId, generation);
   } else {
     slotRetryActive.value = false;
@@ -1309,9 +1345,10 @@ async function runAction(
 watch([orgId, experimentId], () => refresh(), { immediate: true });
 watch([sortByDispersion, highDispersionOnly], refreshRows);
 watch(orgId, loadScoreConfigs, { immediate: true });
-watch([orgId, experimentId], stopSlotRetryPolling);
+watch([orgId, experimentId], stopRowReads);
 onUnmounted(() => {
-  stopSlotRetryPolling();
+  left = true;
+  stopRowReads();
   cancelReads();
 });
 </script>

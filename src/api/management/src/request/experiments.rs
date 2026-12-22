@@ -832,7 +832,6 @@ pub async fn get_experiment(
         openobserve_core::llm_evaluations::experiments::runner::DEFAULT_RESULT_PAGE_SIZE,
     );
     if result_page == 0
-        || result_page_size == 0
         || result_page_size
             > openobserve_core::llm_evaluations::experiments::runner::MAX_RESULT_PAGE_SIZE
     {
@@ -1145,7 +1144,8 @@ pub async fn list_experiment_result_rows(
     );
     if page == 0
         || page_size == 0
-        || page_size > openobserve_core::llm_evaluations::experiments::runner::MAX_RESULT_PAGE_SIZE
+        || page_size
+            > openobserve_core::llm_evaluations::experiments::runner::MAX_RESULT_ROW_PAGE_SIZE
     {
         return MetaHttpResponse::bad_request("Invalid Experiment row pagination");
     }
@@ -1162,28 +1162,31 @@ pub async fn list_experiment_result_rows(
         log::error!("[Experiment] failed to initialize score stream for {experiment_id}: {error}");
         return MetaHttpResponse::internal_error("Failed to load Experiment rows");
     }
-    let slots = match experiments::slot_set_existing(&org_id, &experiment).await {
+    let (slots, evidence, score_configs, scorer_definitions) = tokio::join!(
+        experiments::slot_set_existing(&org_id, &experiment),
+        openobserve_core::llm_evaluations::experiments::runner::row_evidence(&experiment),
+        infra::table::score_configs::get_all_by_org(&org_id),
+        experiments::scorer_definitions(&org_id, &experiment),
+    );
+    let slots = match slots {
         Ok(slots) => slots,
         Err(error) => return experiment_error_response(error),
     };
-    let evidence =
-        match openobserve_core::llm_evaluations::experiments::runner::results(&experiment).await {
-            Ok(evidence) => evidence,
-            Err(error) => {
-                log::error!(
-                    "[Experiment] failed to load row evidence for {experiment_id}: {error}"
-                );
-                return MetaHttpResponse::internal_error("Failed to load Experiment rows");
-            }
-        };
-    let score_configs = match infra::table::score_configs::get_all_by_org(&org_id).await {
+    let evidence = match evidence {
+        Ok(evidence) => evidence,
+        Err(error) => {
+            log::error!("[Experiment] failed to load row evidence for {experiment_id}: {error}");
+            return MetaHttpResponse::internal_error("Failed to load Experiment rows");
+        }
+    };
+    let score_configs = match score_configs {
         Ok(configs) => configs,
         Err(error) => {
             log::error!("[Experiment] failed to load Score Configs for {experiment_id}: {error}");
             return MetaHttpResponse::internal_error("Failed to load Experiment rows");
         }
     };
-    let scorer_definitions = match experiments::scorer_definitions(&org_id, &experiment).await {
+    let scorer_definitions = match scorer_definitions {
         Ok(definitions) => definitions,
         Err(error) => {
             log::error!(
@@ -1889,6 +1892,38 @@ mod tests {
             experiment_result_row_status(&rows[0]),
             ExperimentSlotStatus::TaskFailed
         ));
+    }
+
+    /// Callers still paging by 100 must see the same rows, in the same order, as one large page.
+    #[test]
+    fn small_row_pages_join_into_the_large_page() {
+        for total in [0, 1, 100, 101, 1_000] {
+            let rows = || {
+                (0..total)
+                    .map(|index| result_row(index, (index * 37 % 100) as f64 / 100.0, false))
+                    .collect::<Vec<_>>()
+            };
+            for sort in [
+                ExperimentResultRowSortBody::Dataset,
+                ExperimentResultRowSortBody::DispersionDesc,
+            ] {
+                let large = paginate_experiment_result_rows(rows(), 1, 1_000, sort, false);
+                assert_eq!(large.pagination.total_rows, total);
+                assert!(!large.pagination.has_more);
+
+                let mut joined = Vec::new();
+                for page in 1.. {
+                    let small = paginate_experiment_result_rows(rows(), page, 100, sort, false);
+                    assert_eq!(small.pagination.total_rows, total);
+                    joined.extend(small.rows.into_iter().map(|row| row.row_index));
+                    if !small.pagination.has_more {
+                        break;
+                    }
+                }
+                let large = large.rows.into_iter().map(|row| row.row_index);
+                assert_eq!(large.collect::<Vec<_>>(), joined);
+            }
+        }
     }
 
     #[test]

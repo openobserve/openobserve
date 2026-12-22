@@ -1,5 +1,6 @@
 // Copyright 2026 OpenObserve Inc.
 
+import { mount } from "@vue/test-utils";
 import { ref } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Prompt, PromptVersion } from "@/services/llm-prompts.service";
@@ -14,6 +15,9 @@ vi.mock("@/plugins/traces/composables/useLLMStreamQuery", () => ({
   useLLMStreamQuery: () => queryMocks,
 }));
 
+const list = vi.hoisted(() => vi.fn());
+vi.mock("@/services/llm-experiments.service", () => ({ default: { list } }));
+
 import { usePromptAnalytics } from "./usePromptAnalytics";
 
 describe("usePromptAnalytics", () => {
@@ -21,6 +25,7 @@ describe("usePromptAnalytics", () => {
     queryMocks.executeQuery.mockReset().mockResolvedValue([]);
     queryMocks.executeQueryOnce.mockReset().mockResolvedValue([]);
     queryMocks.cancelAll.mockReset();
+    list.mockReset();
   });
 
   it("queries trace streams that do not contain error_type", async () => {
@@ -139,5 +144,67 @@ describe("usePromptAnalytics", () => {
     const analytics = usePromptAnalytics(prompt, version, ref("default"), ref("24h"), ref(true));
 
     await vi.waitFor(() => expect(analytics.lastRunAt.value).not.toBeNull());
+  });
+
+  describe("experiment evidence", () => {
+    const experiment = (id: string) => ({ id, task: { type: "inline_prompt" } });
+
+    it("keeps the newest version's evidence when an older read answers last", async () => {
+      const pending: Array<(rows: unknown[]) => void> = [];
+      list.mockImplementation(() => new Promise((resolve) => pending.push(resolve)));
+      const prompt = ref({ name: "qa_prompt", entityId: "prompt-1" } as Prompt);
+      const version = ref({ version: 2, contentHash: "hash" } as PromptVersion);
+      const analytics = usePromptAnalytics(prompt, version, ref(""), ref("24h"), ref(true));
+
+      const older = analytics.loadExperimentEvidence("acme");
+      const newer = analytics.loadExperimentEvidence("acme");
+      expect(list.mock.calls[0][1].signal.aborted).toBe(true);
+      pending[2]([experiment("new")]);
+      pending[3]([experiment("new"), experiment("match")]);
+      await newer;
+      pending[0]([experiment("old")]);
+      pending[1]([]);
+      await older;
+
+      expect(analytics.evidence.value.map((row) => [row.experiment.id, row.kind])).toEqual([
+        ["new", "managed"],
+        ["match", "content_match"],
+      ]);
+    });
+
+    it("stays quiet when a superseded read is aborted, and reports a real failure", async () => {
+      const prompt = ref({ name: "qa_prompt", entityId: "prompt-1" } as Prompt);
+      const version = ref({ version: 2, contentHash: "hash" } as PromptVersion);
+      const analytics = usePromptAnalytics(prompt, version, ref(""), ref("24h"), ref(true));
+      list.mockImplementation(
+        (_org: string, options: { signal: AbortSignal }) =>
+          new Promise((_, reject) =>
+            options.signal.addEventListener("abort", () => reject(new Error("canceled"))),
+          ),
+      );
+      const superseded = analytics.loadExperimentEvidence("acme");
+      list.mockRejectedValue(new Error("down"));
+
+      await expect(analytics.loadExperimentEvidence("acme")).rejects.toThrow("down");
+      await expect(superseded).resolves.toBeUndefined();
+    });
+
+    it("aborts the evidence read when the panel is left", async () => {
+      list.mockReturnValue(new Promise(() => {}));
+      const prompt = ref({ name: "qa_prompt", entityId: "prompt-1" } as Prompt);
+      const version = ref({ version: 2, contentHash: "hash" } as PromptVersion);
+      const panel = mount({
+        setup() {
+          const analytics = usePromptAnalytics(prompt, version, ref(""), ref("24h"), ref(true));
+          void analytics.loadExperimentEvidence("acme");
+          return () => null;
+        },
+      });
+      const signal = list.mock.calls.at(-1)?.[1].signal as AbortSignal;
+      expect(signal.aborted).toBe(false);
+
+      panel.unmount();
+      expect(signal.aborted).toBe(true);
+    });
   });
 });

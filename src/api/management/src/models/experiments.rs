@@ -55,6 +55,7 @@ pub enum ExperimentResultRowSortBody {
 #[serde(rename_all = "camelCase")]
 pub struct ExperimentResultRowPageQuery {
     pub page: Option<usize>,
+    /// Rows per page, 1 to 1000; 50 by default.
     pub page_size: Option<usize>,
     pub sort: Option<ExperimentResultRowSortBody>,
     pub high_dispersion_only: Option<bool>,
@@ -120,6 +121,7 @@ pub struct ExperimentListQuery {
 pub struct ExperimentDetailQuery {
     pub sample_size: Option<usize>,
     pub result_page: Option<usize>,
+    /// Slots per page, up to 100; 50 by default. 0 returns the summary without slots.
     pub result_page_size: Option<usize>,
 }
 

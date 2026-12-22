@@ -73,7 +73,34 @@ import ExperimentDetailPage from "@/enterprise/views/AIObservability/ExperimentD
 import { queryClient } from "@/composables/query/queryClient";
 import { experimentKeys } from "@/services/llm-experiments.querykeys";
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => (resolve = settle));
+  return { promise, resolve };
+}
+
+function rowDetail(rowId: string, taskStatus: ExperimentResultSlot["taskStatus"] = "ok") {
+  const shared = { rowId, logicalId: "case-1", input: "question", expectedOutput: null };
+  const trial = {
+    ...shared,
+    trialIndex: 0,
+    status: taskStatus === "ok" ? "completed" : "pending",
+    taskStatus,
+    execution: null,
+    scores: [],
+  } as ExperimentResultSlot;
+  return {
+    ...shared,
+    experimentId: "exp-1",
+    snapshot: { datasetId: "ds-1", datasetVersion: 1, datasetWriteVersion: 1 },
+    navigation: { rowIndex: 0, totalRows: 1, previousRowId: null, nextRowId: null },
+    trials: [trial],
+    scoreSummaries: [],
+  } as ExperimentRowDetail;
+}
+
 beforeEach(() => {
+  route.params.id = "exp-1";
   get.mockClear();
   getRow.mockReset();
   getRow.mockResolvedValue(undefined);
@@ -197,6 +224,258 @@ describe("ExperimentDetailPage", () => {
 
     await vi.advanceTimersByTimeAsync(60_000);
     expect(get.mock.calls.length).toBeGreaterThan(calls);
+    wrapper.unmount();
+  });
+
+  it("never runs two live polls at once, even when the tab is shown again", async () => {
+    vi.useFakeTimers();
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "running" })));
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+
+    const slow = deferred<ExperimentDetail>();
+    get.mockReturnValue(slow.promise);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(get).toHaveBeenCalledTimes(2);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(get).toHaveBeenCalledTimes(2);
+    expect((get.mock.calls[1][3] as AbortSignal).aborted).toBe(false);
+
+    slow.resolve(makeExperimentDetail(makeExperiment({ status: "running", name: "slow run" })));
+    await flushPromises();
+    expect(wrapper.text()).toContain("slow run");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(get.mock.calls.length).toBeGreaterThan(2);
+    wrapper.unmount();
+  });
+
+  // A retried slot can finish between two polls and leave both completed counts as they were.
+  it("re-reads rows on a poll whose progress counts did not move", async () => {
+    vi.useFakeTimers();
+    const running = makeExperiment({
+      status: "running",
+      executionProgress: { completed: 1, total: 2, percentage: 50 } as any,
+    });
+    const page = (status: string) => ({
+      rows: [
+        {
+          rowIndex: 0,
+          rowId: "row-1",
+          logicalId: "case-1",
+          input: "question",
+          expectedOutput: null,
+          trialCount: 1,
+          status,
+          output: null,
+          scoreSummaries: [],
+          p50LatencyMs: null,
+          errorMessage: null,
+          dispersion: null,
+        },
+      ],
+      pagination: { page: 1, pageSize: 1_000, totalRows: 1, hasMore: false },
+    });
+    get.mockResolvedValue(makeExperimentDetail(running));
+    listRows.mockResolvedValue(page("task_failed"));
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+    const rows = () => (wrapper.vm as any).$.setupState.resultRows;
+    expect(rows()[0].status).toBe("task_failed");
+
+    get.mockResolvedValue(makeExperimentDetail({ ...running }));
+    listRows.mockResolvedValue(page("completed"));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(rows()[0].status).toBe("completed");
+    wrapper.unmount();
+  });
+
+  it("keeps the user's refresh when an older poll answers after it", async () => {
+    vi.useFakeTimers();
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "running" })));
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+
+    const older = deferred<ExperimentDetail>();
+    get.mockReturnValueOnce(older.promise);
+    await vi.advanceTimersByTimeAsync(5_000);
+    get.mockResolvedValue(
+      makeExperimentDetail(makeExperiment({ status: "completed", name: "newer answer" })),
+    );
+    await wrapper.get('[data-test="ai-experiment-detail-refresh-btn"]').trigger("click");
+    await flushPromises();
+    expect((get.mock.calls[1][3] as AbortSignal).aborted).toBe(true);
+
+    older.resolve(makeExperimentDetail(makeExperiment({ status: "running", name: "older one" })));
+    await flushPromises();
+    expect(wrapper.text()).toContain("newer answer");
+    expect(wrapper.text()).not.toContain("older one");
+    wrapper.unmount();
+  });
+
+  it("keeps the user's refresh when an older slot-retry poll answers after it", async () => {
+    vi.useFakeTimers();
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "completed" })));
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+    const older = deferred<ExperimentDetail>();
+    get.mockReturnValueOnce(older.promise);
+    (wrapper.vm as any).$.setupState.startSlotRetryPolling("row-1");
+    await vi.advanceTimersByTimeAsync(2_000);
+    get.mockResolvedValue(
+      makeExperimentDetail(makeExperiment({ status: "completed", name: "newer answer" })),
+    );
+    await wrapper.get('[data-test="ai-experiment-detail-refresh-btn"]').trigger("click");
+    await flushPromises();
+
+    older.resolve(makeExperimentDetail(makeExperiment({ status: "completed", name: "older one" })));
+    await flushPromises();
+    expect(wrapper.text()).toContain("newer answer");
+    expect(wrapper.text()).not.toContain("older one");
+    wrapper.unmount();
+  });
+
+  it("ends slot-retry polling only after a run read that started once the row settled", async () => {
+    vi.useFakeTimers();
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "running" })));
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+    const state = (wrapper.vm as any).$.setupState;
+    await vi.advanceTimersByTimeAsync(3_500);
+    state.startSlotRetryPolling("row-1");
+
+    const live = deferred<ExperimentDetail>();
+    get.mockReturnValueOnce(live.promise);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(get).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(get).toHaveBeenCalledTimes(2);
+
+    live.resolve(makeExperimentDetail(makeExperiment({ status: "completed", name: "stale" })));
+    get.mockResolvedValue(
+      makeExperimentDetail(makeExperiment({ status: "completed", name: "settled" })),
+    );
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(get).toHaveBeenCalledTimes(3);
+    expect(wrapper.text()).toContain("settled");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(get).toHaveBeenCalledTimes(3);
+    wrapper.unmount();
+  });
+
+  it("aborts every read of a slot-retry poll once the page is left", async () => {
+    vi.useFakeTimers();
+    const settledRow = { rowId: "row-1", trials: [] };
+    const never = () => new Promise(() => {});
+    const signalOf = (read: typeof get) => read.mock.calls.at(-1)?.at(-1) as AbortSignal;
+    for (const rowPending of [true, false]) {
+      get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "completed" })));
+      const wrapper = mount(ExperimentDetailPage);
+      await flushPromises();
+      const state = (wrapper.vm as any).$.setupState;
+      state.selectedRowDetail = settledRow;
+      get.mockImplementation(never);
+      listRows.mockImplementation(never);
+      if (rowPending) getRow.mockImplementation(never);
+      else getRow.mockResolvedValue(settledRow);
+      const [gets, rowReads] = [get.mock.calls.length, getRow.mock.calls.length];
+      state.startSlotRetryPolling("row-1");
+      await vi.advanceTimersByTimeAsync(2_000);
+      const pending = rowPending ? [getRow] : [get, listRows];
+      expect(pending.map((read) => signalOf(read).aborted)).not.toContain(true);
+      expect(get.mock.calls.length).toBe(gets + (rowPending ? 0 : 1));
+
+      wrapper.unmount();
+      expect(pending.map((read) => signalOf(read).aborted)).not.toContain(false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(getRow.mock.calls.length).toBe(rowReads + 1);
+      listRows.mockResolvedValue({
+        rows: [],
+        pagination: { page: 1, pageSize: 1_000, totalRows: 0, hasMore: false },
+      });
+    }
+  });
+
+  it.each(["leaves the page", "opens another run"])(
+    "starts no slot-retry polling when the user %s before the retry is accepted",
+    async (action) => {
+      vi.useFakeTimers();
+      get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "completed" })));
+      const wrapper = mount(ExperimentDetailPage);
+      await flushPromises();
+      const state = (wrapper.vm as any).$.setupState;
+      state.selectedRowDetail = rowDetail("row-1", "error");
+      const [trial] = state.selectedRowDetail.trials;
+      const accepted = deferred<object>();
+      retrySlot.mockReturnValue(accepted.promise);
+      const retry = state.retryRowSlot(trial);
+      await flushPromises();
+
+      if (action === "leaves the page") wrapper.unmount();
+      else route.params.id = "exp-2";
+      await flushPromises();
+      const reads = get.mock.calls.length;
+      accepted.resolve({ status: "queued" });
+      await retry;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(get).toHaveBeenCalledTimes(reads);
+      expect(getRow).not.toHaveBeenCalled();
+      wrapper.unmount();
+    },
+  );
+
+  it("reads nothing when a cancel is accepted after the page is left", async () => {
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "running" })));
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+    const { runAction } = (wrapper.vm as any).$.setupState;
+    const accepted = deferred<void>();
+    const cancel = runAction(() => accepted.promise, { success: "done", error: "failed" });
+    wrapper.unmount();
+    const reads = get.mock.calls.length;
+    accepted.resolve();
+    await cancel;
+    expect(get).toHaveBeenCalledTimes(reads);
+  });
+
+  it("shows the row opened last, whichever read answers first", async () => {
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "completed" })));
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+    const state = (wrapper.vm as any).$.setupState;
+    const first = deferred<object>();
+    getRow.mockReturnValueOnce(first.promise);
+    getRow.mockResolvedValueOnce(rowDetail("row-2"));
+
+    const opened = [state.openRow({ rowId: "row-1" }), state.openRow({ rowId: "row-2" })];
+    await flushPromises();
+    first.resolve(rowDetail("row-1"));
+    await Promise.all(opened);
+    expect(state.selectedRowDetail.rowId).toBe("row-2");
+    wrapper.unmount();
+  });
+
+  it("keeps the row the user re-opened when an older slot-retry read answers after it", async () => {
+    vi.useFakeTimers();
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "completed" })));
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+    const state = (wrapper.vm as any).$.setupState;
+    state.selectedRowDetail = rowDetail("row-1", "queued");
+    const older = deferred<object>();
+    getRow.mockReturnValueOnce(older.promise);
+    getRow.mockResolvedValue(rowDetail("row-1"));
+    state.startSlotRetryPolling("row-1");
+    await vi.advanceTimersByTimeAsync(2_000);
+    await state.openRow({ rowId: "row-1" });
+    older.resolve(rowDetail("row-1", "queued"));
+    await flushPromises();
+    expect(state.selectedRowDetail.trials[0].taskStatus).toBe("ok");
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(getRow).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(getRow).toHaveBeenCalledTimes(3);
     wrapper.unmount();
   });
 
@@ -638,13 +917,13 @@ describe("ExperimentDetailPage", () => {
     expect(get).toHaveBeenCalledWith(
       "acme",
       "exp-1",
-      expect.objectContaining({ resultPage: 1, resultPageSize: 1 }),
+      expect.objectContaining({ resultPage: 1, resultPageSize: 0 }),
       expect.any(AbortSignal),
     );
     expect(listRows).toHaveBeenCalledWith(
       "acme",
       "exp-1",
-      expect.objectContaining({ page: 1, pageSize: 100, sort: "dataset" }),
+      expect.objectContaining({ page: 1, pageSize: 1_000, sort: "dataset" }),
       expect.any(AbortSignal),
     );
     expect(wrapper.find('[data-test="ai-experiment-detail-sort-dispersion"]').exists()).toBe(false);
@@ -672,12 +951,12 @@ describe("ExperimentDetailPage", () => {
       Promise.resolve(
         options.page === 1
           ? {
-              rows: Array.from({ length: 100 }, (_, index) => row(index, "completed")),
-              pagination: { page: 1, pageSize: 100, totalRows: 101, hasMore: true },
+              rows: Array.from({ length: 1_000 }, (_, index) => row(index, "completed")),
+              pagination: { page: 1, pageSize: 1_000, totalRows: 1_001, hasMore: true },
             }
           : {
-              rows: [row(100, "task_failed")],
-              pagination: { page: 2, pageSize: 100, totalRows: 101, hasMore: false },
+              rows: [row(1_000, "task_failed")],
+              pagination: { page: 2, pageSize: 1_000, totalRows: 1_001, hasMore: false },
             },
       ),
     );
@@ -696,11 +975,11 @@ describe("ExperimentDetailPage", () => {
     expect(listRows).toHaveBeenCalledWith(
       "acme",
       "exp-1",
-      expect.objectContaining({ page: 2, pageSize: 100 }),
+      expect.objectContaining({ page: 2, pageSize: 1_000 }),
       expect.any(AbortSignal),
     );
     expect(wrapper.get('[data-test="ai-experiment-detail-table"]').attributes("data-rows")).toBe(
-      "101",
+      "1001",
     );
     wrapper.unmount();
   });
@@ -899,7 +1178,7 @@ describe("ExperimentDetailPage", () => {
 
     expect(get).toHaveBeenCalledTimes(initialGetCalls + 1);
     expect(listRows).toHaveBeenCalledTimes(initialListCalls + 1);
-    expect(getRow).toHaveBeenCalledWith("acme", "exp-1", "row-1");
+    expect(getRow).toHaveBeenCalledWith("acme", "exp-1", "row-1", expect.any(AbortSignal));
     expect(state.detail?.experiment.executionStatus).toBe("failed");
     expect(state.selectedRowDetail?.trials[0]).toMatchObject({
       taskStatus: "ok",
@@ -1086,7 +1365,7 @@ describe("ExperimentDetailPage", () => {
 
     await wrapper.get("tbody tr").trigger("click");
     await flushPromises();
-    expect(getRow).toHaveBeenCalledWith("acme", "exp-1", "row-1");
+    expect(getRow).toHaveBeenCalledWith("acme", "exp-1", "row-1", expect.any(AbortSignal));
 
     listRows.mockClear();
     await sortButton.trigger("click");
