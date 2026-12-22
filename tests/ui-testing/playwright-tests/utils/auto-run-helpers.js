@@ -66,14 +66,14 @@ function trackSearches(page) {
   };
 }
 
-async function ingestRows(request, org, stream, rows) {
+async function ingestRows(request, org, stream, rows, { resendDropped = false } = {}) {
   const headers = { ...getAuthHeaders(), 'Content-Type': 'application/json' };
   const retryDeadline = Date.now() + INGEST_RETRY_BUDGET_MS;
   for (let i = 0; i < rows.length; i += 2000) {
     const response = await ingestWithRetry(() => request.post(`${ingestBase(apiBase())}/api/${org}/${stream}/_json`, {
       headers,
       data: rows.slice(i, i + 2000),
-    }), { label: `ingest ${stream}`, deadline: retryDeadline });
+    }), { label: `ingest ${stream}`, deadline: retryDeadline, resendDropped });
     if (!response.ok()) throw new Error(`ingest failed: ${response.status()} ${await response.text()}`);
   }
 }
@@ -201,6 +201,13 @@ async function deleteStreamOrFail(request, org, stream, type = "logs") {
   }
 }
 
+/** Like deleteStreamOrFail, but a 404 (the test never got as far as creating the stream) counts as already clean. */
+async function deleteStreamIfPresent(request, org, stream, type = "logs") {
+  const response = await request.delete(`${apiBase()}/api/${org}/streams/${stream}?type=${type}`, { headers: getAuthHeaders() });
+  if (response.status() === 200 || response.status() === 404) return;
+  throw new Error(`deleting ${type} stream ${stream} failed: ${response.status()} ${await response.text()}`);
+}
+
 async function deleteSavedViewOrFail(request, org, viewId) {
   const response = await request.delete(`${apiBase()}/api/${org}/savedviews/${viewId}`, {
     headers: getAuthHeaders(),
@@ -306,6 +313,7 @@ function chartTotal(hits) {
 module.exports = {
   MINUTE_US,
   deleteStreamOrFail,
+  deleteStreamIfPresent,
   deleteSavedViewOrFail,
   createShortUrl,
   yesterdayAtUs,

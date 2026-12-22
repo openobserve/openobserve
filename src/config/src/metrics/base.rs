@@ -1797,7 +1797,7 @@ pub static PIPELINE_EXPORTED_BYTES: Lazy<IntCounterVec> = Lazy::new(|| {
         )
         .namespace(NAMESPACE)
         .const_labels(create_const_labels()),
-        &["destination"],
+        &["organization", "destination"],
     )
     .expect("Metric created")
 });

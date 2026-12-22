@@ -54,6 +54,9 @@ pub struct TestDestinationRequest {
     pub method: Option<String>,
     pub headers: Option<HashMap<String, String>>,
     pub body: Option<String>,
+    /// The form's metadata; when sent, `body` is a template the server renders on a sample alert.
+    #[serde(default)]
+    pub metadata: Option<HashMap<String, String>>,
     pub skip_tls_verify: Option<bool>,
     /// Destination type: "http" (default) or "email"
     #[serde(rename = "type", default)]
@@ -199,21 +202,38 @@ async fn test_http_destination(
             error: Some("HTTP destination must have a url".to_string()),
         });
     }
+    let metadata = test_req.metadata.take();
     let endpoint = config::meta::destinations::Endpoint {
         url: test_req.url.clone(),
         skip_tls_verify: test_req.skip_tls_verify.unwrap_or(false),
         headers: test_req.headers.take().map(|h| h.into_iter().collect()),
+        metadata: metadata
+            .iter()
+            .flatten()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
         ..Default::default()
     };
-    let form = config::meta::destinations::DestinationType::Http(endpoint);
-    if let Err(refused) = secret_headers::check_unsent(org_id, user_id, "", &form).await {
+    let unsent = config::meta::destinations::DestinationType::Http(endpoint);
+    if let Err(refused) = secret_headers::check_unsent(org_id, user_id, "", &unsent).await {
         return secret_ref_response(refused.0, &refused.to_string());
     }
-    let resolved = match secret_headers::resolve_send_type(org_id, "", &form).await {
+    let resolved = match secret_headers::resolve_send_type(org_id, "", &unsent).await {
         Ok(resolved) => resolved,
         Err(refused) => return secret_ref_response(refused.0, &refused.to_string()),
     };
-    let (form, sent) = resolved.map_or((form, None), |(t, s)| (t, Some(std::sync::Arc::new(s))));
+    let (form, sent) = match resolved {
+        Some((t, s)) => (t, Some(std::sync::Arc::new(s))),
+        None => (unsent.clone(), None),
+    };
+    if metadata.is_some() {
+        let template = test_req.body.take().unwrap_or_default();
+        test_req.body = Some(
+            openobserve_core::alerts::notifications::test_send::render_form_body(
+                &template, &unsent, &form,
+            ),
+        );
+    }
     if let config::meta::destinations::DestinationType::Http(endpoint) = form {
         test_req.headers = endpoint.headers.map(|h| h.into_iter().collect());
     }
@@ -1208,6 +1228,7 @@ mod tests {
             recipients: None,
             template: None,
             slack_app: None,
+            metadata: None,
         };
         let user = Headers(UserEmail {
             user_id: "tester@example.com".to_string(),
@@ -1294,6 +1315,7 @@ mod tests {
             recipients: None,
             template: None,
             slack_app: None,
+            metadata: None,
         };
         let user = Headers(UserEmail {
             user_id: "member@example.com".to_string(),
@@ -1437,6 +1459,7 @@ mod tests {
                     recipients: None,
                     template: None,
                     slack_app: None,
+                    metadata: None,
                 };
                 let (unresolved, outcome) = send_test_request("default", &req).await;
                 assert_eq!(outcome, OutboundOutcome::NotSent, "{unresolved:?}");

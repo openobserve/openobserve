@@ -134,6 +134,7 @@ import {
 import { createAlertsContextProvider, contextRegistry } from "@/composables/contextProviders";
 import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import { isAuthzOutageError } from "@/utils/authzOutage";
 import { invalidateSiemDetections } from "@/composables/security/useSiemDetections";
 import { useOForm } from "@/lib/forms/Form/useOForm";
 import { shownFieldMeta } from "@/composables/alerts/shownFieldError";
@@ -2127,10 +2128,16 @@ export function useAlertForm(
       });
       return;
     }
-    if (err.response?.status !== HTTP_FORBIDDEN) {
+    if (err.response?.status !== HTTP_FORBIDDEN && !isAuthzOutageError(err)) {
+      const data = err.response?.data;
+      const serverText = data?.message || data?.error || (typeof data === "string" ? data : "");
       toast({
         variant: "error",
-        message: err.response?.data?.message || err.response?.data?.error || err.response?.data,
+        message:
+          raw(serverText) ||
+          (err.response
+            ? t("alerts.messages.saveFailedWithStatus", { status: raw(err.response.status) })
+            : t("alerts.messages.saveFailedNoResponse")),
       });
     }
   };

@@ -172,6 +172,26 @@ describe("AddCipherKey.vue", () => {
       expect(wrapper.emitted("cancel:hideform")).toBeTruthy();
     });
 
+    it("shows a refused secret ref on a 403 but leaves a plain 403 to the access boundary", async () => {
+      const { toast } = await import("@/lib/feedback/Toast/useToast");
+      const forbidden = (data: Record<string, unknown>) =>
+        Object.assign(new Error("forbidden"), { status: 403, response: { status: 403, data } });
+      wrapper = await createWrapper();
+      fillValidLocal(wrapper);
+      (CipherKeysService.create as any).mockRejectedValueOnce(
+        forbidden({ secret_error: "use_denied", message: "x" }),
+      );
+      await submit(wrapper);
+      const errors = () => (toast as any).mock.calls.filter(([o]: any) => o.variant === "error");
+      expect(errors()).toHaveLength(1);
+      expect(errors()[0][0].message).toBe(i18n.global.t("secrets.ref.error.useDenied"));
+
+      (toast as any).mockClear();
+      (CipherKeysService.create as any).mockRejectedValueOnce(forbidden({ message: "no" }));
+      await submit(wrapper);
+      expect(errors()).toHaveLength(0);
+    });
+
     it("does NOT create when the local secret is missing", async () => {
       wrapper = await createWrapper();
       setField(wrapper, "name", "my-cipher-key");

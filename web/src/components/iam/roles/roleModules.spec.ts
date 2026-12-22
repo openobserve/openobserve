@@ -118,6 +118,15 @@ describe("buildRoleModules - grouping", () => {
     expect(modules[0].icon).toBe("edit-note");
   });
 
+  it("groups secrets and external vaults with cipher keys", () => {
+    const modules = buildRoleModules([
+      { key: "cipher_keys", parent: "", has_entities: true },
+      { key: "secrets", parent: "", has_entities: true },
+      { key: "secret_backends", parent: "", has_entities: true },
+    ]);
+    expect(modules.map((m) => m.group)).toEqual(["data", "data", "data"]);
+  });
+
   it("groups synthetic environments with monitoring", () => {
     const modules = buildRoleModules([
       { key: "synthetic_environment", parent: "", has_entities: true },

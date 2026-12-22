@@ -27,26 +27,22 @@ use ::search::datafusion::{
 };
 use config::{
     TIMESTAMP_COL_NAME, ider,
-    meta::search::{
-        self, CardinalityLevel, Interval, RawStreams, generate_aggregation_search_interval,
-    },
+    meta::search::{self, CardinalityLevel, Interval, generate_aggregation_search_interval},
     utils::{
         sql::is_explain_query,
         time::{now_micros, second_micros},
     },
 };
-use datafusion::common::TableReference;
 use infra::errors::Error;
 
 use crate::{
     datafusion::{
-        physical_optimizer::sdr_redact::redaction_digest,
         physical_plan::streaming_aggs_exec::state::{
             SliceSource, StreamingAggsSlice, StreamingAggsState,
         },
-        request::Request,
+        request::PartitionRequest,
     },
-    input::{CacheMode, SearchInput},
+    input::{CacheMode, SearchInput, SearchMode},
     partition::sql_context::PartitionSqlContext,
     sql::{Sql, histogram::mentions_histogram},
 };
@@ -56,16 +52,36 @@ use crate::{
 pub(crate) struct StreamingAggsRun {
     pub(crate) state: Arc<StreamingAggsState>,
     pub(crate) slices: Vec<([i64; 2], SliceSource)>,
+    /// Per slice: it merges every earlier window and sends the answer so far. Each answer
+    /// re-reads all earlier windows, so a fold answers once and a stream at Fibonacci slices.
+    answers: Vec<bool>,
 }
 
 impl StreamingAggsRun {
-    pub(crate) fn ranges(&self) -> impl Iterator<Item = [i64; 2]> + '_ {
-        self.slices.iter().map(|(range, _)| *range)
+    pub(crate) fn new(
+        state: StreamingAggsState,
+        slices: Vec<([i64; 2], SliceSource)>,
+        folded: bool,
+    ) -> Self {
+        let count = slices.len();
+        let answers = (1..=count)
+            .map(|n| n == count || (!folded && is_fibonacci(n)))
+            .collect();
+        Self {
+            state: Arc::new(state),
+            slices,
+            answers,
+        }
+    }
+
+    /// Whether slice `idx` sends an answer; the other slices only write their own window.
+    pub(crate) fn answers(&self, idx: usize) -> bool {
+        self.answers[idx]
     }
 
     /// The streaming aggregation part of slice `idx`'s request. Call it in slice order: it
     /// registers the slice's cached windows, which this slice and every later one read.
-    pub(crate) fn slice(&self, idx: usize, slice_only: bool) -> StreamingAggsSlice {
+    pub(crate) fn slice(&self, idx: usize) -> StreamingAggsSlice {
         let (range, source) = &self.slices[idx];
         if let SliceSource::Cached(files) = source {
             for file in files {
@@ -77,7 +93,7 @@ impl StreamingAggsRun {
             state: Arc::clone(&self.state),
             range: *range,
             source: source.clone(),
-            slice_only,
+            slice_only: !self.answers[idx],
         }
     }
 }
@@ -111,17 +127,13 @@ pub(crate) async fn agg_cache_group_by_fields(
 /// Fails a streaming search whose redaction differs from the one its cache key was built with,
 /// since its results would land under the other class's key; a retry re-partitions.
 pub fn check_streaming_redaction(
-    org_id: &str,
-    stream_type: config::meta::stream::StreamType,
+    sql: &Sql,
     streaming: Option<&StreamingAggsState>,
-    streams: &[TableReference],
-    raw_streams: &RawStreams,
 ) -> Result<(), Error> {
     let Some(state) = streaming else {
         return Ok(());
     };
-    let current = redaction_digest(org_id, stream_type, streams, Some(raw_streams));
-    if state.redaction_digest != current {
+    if state.redaction_digest != sql.redaction_digest() {
         return Err(Error::Message(
             "search-time redaction changed while the query ran; run it again".to_string(),
         ));
@@ -148,7 +160,6 @@ pub(crate) async fn prepare_streaming_aggregate(
     input: &SearchInput,
     ctx: &PartitionSqlContext,
     agg_cache_fields: &[String],
-    raw_streams: &RawStreams,
 ) -> Result<Option<StreamingAggsRun>, Error> {
     let req = &input.req;
     let org_id = &ctx.sql.org_id;
@@ -190,12 +201,7 @@ pub(crate) async fn prepare_streaming_aggregate(
     }
 
     let streaming_id = ider::ksuid();
-    let digest = redaction_digest(
-        org_id,
-        stream_type,
-        &ctx.sql.stream_names,
-        Some(raw_streams),
-    );
+    let digest = ctx.sql.redaction_digest();
     let hashed_query = get_aggregation_cache_key(
         &req.query.sql,
         &req.regions,
@@ -239,10 +245,8 @@ pub(crate) async fn prepare_streaming_aggregate(
         digest,
         input.cache == CacheMode::Refresh,
     );
-    Ok(Some(StreamingAggsRun {
-        state: Arc::new(state),
-        slices,
-    }))
+    let folded = input.mode == SearchMode::FoldedPartitions;
+    Ok(Some(StreamingAggsRun::new(state, slices, folded)))
 }
 
 pub(crate) fn cardinality_fields(
@@ -264,7 +268,7 @@ async fn plan_cache_point(sql: &Sql) -> Result<Option<CachePoint>, Error> {
     }
     let sql = Arc::new(sql.clone());
     let ctx = SearchContextBuilder::new()
-        .build(&Request::default(), &sql)
+        .build(&PartitionRequest::default(), &sql)
         .await?;
     register_table(&ctx, &sql).await?;
     let plan = ctx.state().create_logical_plan(&sql.sql).await?;
@@ -292,13 +296,23 @@ fn histogram_zone_is_pinned(req: &search::Request) -> bool {
         && query.timezone == req.query.timezone
 }
 
+fn is_fibonacci(n: usize) -> bool {
+    let (mut a, mut b) = (1, 2);
+    while a < n {
+        (a, b) = (b, a + b);
+    }
+    a == n
+}
+
 #[cfg(test)]
 mod tests {
-    use config::meta::stream::StreamType;
+    use config::meta::{search::RawStreams, stream::StreamType};
     use datafusion::common::TableReference;
 
     use super::*;
-    use crate::datafusion::physical_plan::streaming_aggs_exec::state::WindowFile;
+    use crate::{
+        datafusion::physical_plan::streaming_aggs_exec::state::WindowFile, partition::PartitionPlan,
+    };
 
     #[test]
     fn a_cheap_aggregation_skips_the_cache_only_within_two_days() {
@@ -313,42 +327,62 @@ mod tests {
 
     #[test]
     fn a_slice_registers_its_cached_windows_for_itself_and_later_slices() {
-        let run = StreamingAggsRun {
-            state: Arc::new(StreamingAggsState::new(
-                "run".into(),
-                String::new(),
-                None,
-                false,
-            )),
-            slices: vec![
-                ([0, 1], SliceSource::Run(WindowFile::QueryLocal)),
-                (
-                    [1, 2],
-                    SliceSource::Cached(vec!["a.arrow".into(), "b.arrow".into()]),
-                ),
-            ],
-        };
+        let state = || StreamingAggsState::new("run".into(), String::new(), None, false);
+        let slices = vec![
+            ([0, 1], SliceSource::Run(WindowFile::QueryLocal)),
+            (
+                [1, 2],
+                SliceSource::Cached(vec!["a.arrow".into(), "b.arrow".into()]),
+            ),
+        ];
+        let run = StreamingAggsRun::new(state(), slices, false);
 
-        run.slice(0, false);
+        run.slice(0);
         assert!(run.state.files().is_empty());
-        run.slice(1, false);
-        run.slice(1, false);
+        run.slice(1);
+        run.slice(1);
         assert_eq!(run.state.files(), ["a.arrow", "b.arrow"]);
+
+        let answering = |folded| {
+            let slices = vec![([0, 1], SliceSource::Run(WindowFile::QueryLocal)); 120];
+            let plan = PartitionPlan::Aggregate(StreamingAggsRun::new(state(), slices, folded));
+            (0..120)
+                .filter(|&idx| plan.sends(idx))
+                .map(|idx| idx + 1)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(answering(false), [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 120]);
+        assert_eq!(answering(true), [120]);
+        assert!(!run.slice(0).slice_only);
     }
 
     #[test]
     fn a_streaming_search_must_match_its_partition_redaction() {
-        let streams = [TableReference::from("app")];
-        let raw = RawStreams::default();
-        let check = |state: Option<&StreamingAggsState>| {
-            check_streaming_redaction("org", StreamType::Logs, state, &streams, &raw)
+        let sql = Sql {
+            sql: "SELECT count(*) FROM app".to_string(),
+            is_complex: false,
+            org_id: "org".to_string(),
+            stream_type: StreamType::Logs,
+            stream_names: vec![TableReference::from("app")],
+            equal_items: Default::default(),
+            columns: Default::default(),
+            aliases: vec![],
+            schemas: Default::default(),
+            limit_clause: None,
+            time_range: (0, 0),
+            order_by: vec![],
+            histogram_interval: None,
+            timezone: None,
+            histogram_offset: None,
+            sorted_by_time: true,
+            raw_streams: RawStreams::default(),
         };
+        let check = |state: Option<&StreamingAggsState>| check_streaming_redaction(&sql, state);
         let with_digest =
             |digest| StreamingAggsState::new("sdr".into(), String::new(), digest, false);
 
         assert!(check(None).is_ok());
-        let current = redaction_digest("org", StreamType::Logs, &streams, Some(&raw));
-        assert!(check(Some(&with_digest(current))).is_ok());
+        assert!(check(Some(&with_digest(sql.redaction_digest()))).is_ok());
         let stale = with_digest(Some("sdr=logs/app=stale".to_string()));
         assert!(check(Some(&stale)).is_err());
     }

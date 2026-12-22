@@ -22,7 +22,7 @@ import i18n from "@/locales";
 import type { FindingParams } from "@/services/telemetry_advisor";
 import AdvisorIndexTab from "./AdvisorIndexTab.vue";
 
-const { findings } = vi.hoisted(() => ({ findings: vi.fn() }));
+const { findings, push } = vi.hoisted(() => ({ findings: vi.fn(), push: vi.fn() }));
 
 vi.mock("@/composables/query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/composables/query")>()),
@@ -33,7 +33,7 @@ vi.mock("@/composables/telemetryAdvisor/useAdvisorRights", () => ({
 }));
 vi.mock("vue-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("vue-router")>()),
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push }),
 }));
 vi.mock("@/services/telemetry_advisor", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/services/telemetry_advisor")>();
@@ -128,5 +128,36 @@ describe("AdvisorIndexTab", () => {
       wrapper.unmount();
       queryClient.clear();
     }
+  });
+
+  it("opens the stream settings for index advice and Logs for query advice", async () => {
+    const items = [
+      { kind: "index_remove", finding_key: "a", stream_type: "logs", field: "host" },
+      { kind: "query_use_match_all", finding_key: "b", stream_type: "logs", field: "message" },
+    ];
+    findings.mockResolvedValue({ data: { items, total: 2, page: 1, page_size: 20 } });
+    const wrapper = shallowMount(AdvisorIndexTab, {
+      props: { streamType: "logs", stream: "app", windowDays: 30 },
+      global: {
+        plugins: [i18n, [VueQueryPlugin, { queryClient: new QueryClient() }]],
+        stubs: {
+          OTable: {
+            props: ["data", "rowActions"],
+            template: `<div><button
+              v-for="row in data"
+              :key="row.finding_key"
+              :data-test="'o2-table-row-action-open-' + row.field"
+              @click="rowActions.find((a) => a.id === 'open').onSelect(row)"
+            >{{ rowActions.find((a) => a.id === 'open').label(row) }}</button></div>`,
+          },
+        },
+      },
+    });
+    await flushPromises();
+    await wrapper.get('[data-test="o2-table-row-action-open-host"]').trigger("click");
+    expect(push).toHaveBeenLastCalledWith(expect.objectContaining({ name: "logstreams" }));
+    await wrapper.get('[data-test="o2-table-row-action-open-message"]').trigger("click");
+    expect(push).toHaveBeenLastCalledWith(expect.objectContaining({ name: "logs" }));
+    wrapper.unmount();
   });
 });

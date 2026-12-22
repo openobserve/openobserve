@@ -47,6 +47,12 @@ export interface SecretItem {
   can_use: boolean;
 }
 
+export interface SecretListResponse {
+  secrets: SecretItem[];
+  /** Whether the caller may create a secret; absent means yes. */
+  can_create?: boolean;
+}
+
 export interface CreateSecretRequest {
   name: string;
   description: string;
@@ -114,7 +120,7 @@ const backend = (org: string, id: string) => `${backends(org)}/${encodeURICompon
 const quiet = { silentForbidden: true };
 
 const secrets = {
-  list: (org: string) => http().get<{ secrets: SecretItem[] }>(base(org), quiet),
+  list: (org: string) => http().get<SecretListResponse>(base(org), quiet),
   create: (org: string, body: CreateSecretRequest) => http().post(base(org), body, quiet),
   update: (org: string, id: string, body: UpdateSecretRequest) =>
     http().put(one(org, id), body, quiet),

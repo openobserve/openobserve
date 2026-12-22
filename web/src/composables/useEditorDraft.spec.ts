@@ -426,6 +426,28 @@ describe("useEditorDraft", () => {
       expect(draft.hasUnsavedChanges()).toBe(true);
     });
 
+    it("stores the save revision with the draft and hands it back on Continue", async () => {
+      overrides = { revision: () => '"r1"' };
+      await startHost();
+      userInput();
+      await edit({ name: "edited" });
+      flushAutosave();
+      expect(readEditorDraft(editScope)?.revision).toBe('"r1"');
+      wrapper?.unmount();
+      wrapper = null;
+
+      overrides = { revision: () => '"r2"' };
+      const draft = await mountHost();
+      const started = draft.start();
+      await flushPromises();
+      byTest("editor-draft-continue")?.click();
+      await started;
+      expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ name: "edited" }), {
+        notKeptPaths: [],
+        revision: '"r1"',
+      });
+    });
+
     it("keeps a stored draft without asking when started with keepStored", async () => {
       seed(editScope, { name: "draft name" });
       const draft = await mountHost();

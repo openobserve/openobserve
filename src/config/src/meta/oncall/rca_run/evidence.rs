@@ -516,9 +516,9 @@ fn command_words(command: &str) -> impl Iterator<Item = &str> {
         .filter_map(|segment| segment.split_whitespace().next())
 }
 
-/// The kind label of an entry, from the tool that ran.
+/// The kind label of an entry, from the tool that ran (an `execute` call's one inner tool).
 pub fn evidence_kind(record: &ToolCallRecord) -> String {
-    let tool = record.tool.as_str();
+    let tool = record.class_tool();
     if is_sql_tool(tool) {
         return "SQL".to_string();
     }
@@ -539,7 +539,7 @@ pub fn evidence_kind(record: &ToolCallRecord) -> String {
             return "Git".to_string();
         }
     }
-    record.tool.clone()
+    tool.to_string()
 }
 
 /// One hypothesis' use of an evidence entry.

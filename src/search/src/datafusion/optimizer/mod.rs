@@ -94,8 +94,9 @@ use crate::{
             leader_scan_check::LeaderScanCheckRule,
             remote_scan::generate_remote_scan_rules,
             shared_subplan::SharedSubplanRule,
+            stream_aggregate::SliceOnlyDrainRule,
         },
-        request::Request,
+        request::PartitionRequest,
     },
     sql::Sql,
 };
@@ -109,13 +110,13 @@ pub fn generate_analyzer_rules() -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
 }
 
 pub fn generate_optimizer_rules(
-    req: &Request,
+    req: &PartitionRequest,
     sql: &Sql,
 ) -> Vec<Arc<dyn OptimizerRule + Send + Sync>> {
     let cfg = config::get_config();
-    let limit = if sql.limit > config::QUERY_WITH_NO_LIMIT {
-        if sql.limit > 0 {
-            Some(sql.limit as usize)
+    let limit = if req.limit > config::QUERY_WITH_NO_LIMIT {
+        if req.limit > 0 {
+            Some(req.limit as usize)
         } else {
             // Additional 5 rows to check if there is data more than the specified default limit
             Some(cfg.limit.query_default_limit as usize + 5)
@@ -123,7 +124,7 @@ pub fn generate_optimizer_rules(
     } else {
         None
     };
-    let offset = sql.offset as usize;
+    let offset = req.offset as usize;
     let (start_time, end_time) = sql.time_range;
 
     let mut rules: Vec<Arc<dyn OptimizerRule + Send + Sync>> = Vec::with_capacity(64);
@@ -218,7 +219,7 @@ pub fn generate_optimizer_rules(
 }
 
 pub fn generate_physical_optimizer_rules(
-    req: &Request,
+    req: &PartitionRequest,
     sql: &Sql,
     contexts: Vec<PhysicalOptimizerContext>,
 ) -> Vec<Arc<dyn PhysicalOptimizerRule + Send + Sync>> {
@@ -254,6 +255,7 @@ pub fn generate_physical_optimizer_rules(
     rules.push(Arc::new(JoinReorderRule::new()));
 
     let mut has_remote_scan = false;
+    let mut drain_slice = false;
     for context in contexts.into_iter() {
         match context {
             PhysicalOptimizerContext::RemoteScan(context) => {
@@ -261,10 +263,11 @@ pub fn generate_physical_optimizer_rules(
                 rules.push(generate_remote_scan_rules(req, sql, context));
             }
             PhysicalOptimizerContext::AggregateTopk => {
-                rules.push(Arc::new(AggregateTopkRule::new(sql.limit)));
+                rules.push(Arc::new(AggregateTopkRule::new(req.limit)));
             }
             PhysicalOptimizerContext::StreamingAggregation(context) => {
                 if let Some(context) = context {
+                    drain_slice = context.slice_only;
                     rules.push(generate_streaming_agg_rules(context));
                 }
             }
@@ -282,6 +285,11 @@ pub fn generate_physical_optimizer_rules(
     // Must be the last rewrite: the shared markers are merged only after every copy is rewritten.
     if config::get_config().search.feature_shared_cte_enabled {
         rules.push(Arc::new(SharedSubplanRule::new()));
+    }
+
+    // After every rewrite, so a slice-only slice writes the same window as an answering one.
+    if drain_slice {
+        rules.push(Arc::new(SliceOnlyDrainRule));
     }
 
     // Must be last: it checks the plan every rewrite above produced.
@@ -409,8 +417,7 @@ mod tests {
             columns: Default::default(),
             aliases: vec![],
             schemas: Default::default(),
-            limit: 100,
-            offset: 0,
+            limit_clause: None,
             time_range: (0, 0),
             order_by: vec![],
             histogram_interval: None,
@@ -481,10 +488,14 @@ mod tests {
     }
 
     // Each case is (query run with OO rules, query run with DataFusion defaults).
-    async fn assert_same_rows_as_datafusion(sql: &Sql, cases: &[(&str, &str)]) {
+    async fn assert_same_rows_as_datafusion(sql: &Sql, limit: i64, cases: &[(&str, &str)]) {
+        let req = PartitionRequest {
+            limit,
+            ..PartitionRequest::default()
+        };
         let state = SessionStateBuilder::new()
             .with_default_features()
-            .with_optimizer_rules(generate_optimizer_rules(&Request::default(), sql))
+            .with_optimizer_rules(generate_optimizer_rules(&req, sql))
             .build();
         let oo = SessionContext::new_with_state(state);
         register_tables(&oo);
@@ -500,7 +511,7 @@ mod tests {
     async fn optimized_plan(sql: &Sql, query: &str) -> String {
         let state = SessionStateBuilder::new()
             .with_default_features()
-            .with_optimizer_rules(generate_optimizer_rules(&Request::default(), sql))
+            .with_optimizer_rules(generate_optimizer_rules(&PartitionRequest::default(), sql))
             .build();
         let ctx = SessionContext::new_with_state(state);
         register_tables(&ctx);
@@ -524,7 +535,7 @@ mod tests {
             "DataFusion's default logical rules changed; review generate_optimizer_rules, then update this list"
         );
 
-        let ours = generate_optimizer_rules(&Request::default(), &test_sql())
+        let ours = generate_optimizer_rules(&PartitionRequest::default(), &test_sql())
             .iter()
             .map(|rule| rule.name().to_string())
             .collect::<std::collections::HashSet<_>>();
@@ -541,8 +552,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_set_comparison_and_lateral_join_match_datafusion() {
-        let mut sql = test_sql();
-        sql.limit = config::QUERY_WITH_NO_LIMIT;
+        let sql = test_sql();
         let queries = [
             "SELECT a FROM t WHERE a > ANY (SELECT b FROM t2) ORDER BY a",
             "SELECT a FROM t WHERE a = ALL (SELECT b FROM t2 WHERE b = 3) ORDER BY a",
@@ -553,7 +563,7 @@ mod tests {
             "SELECT t.a, x.b FROM t LEFT JOIN LATERAL (SELECT t2.b FROM t2 WHERE t2.b = t.a) x ON true ORDER BY t.a, x.b",
         ];
         let cases = queries.map(|query| (query, query));
-        assert_same_rows_as_datafusion(&sql, &cases).await;
+        assert_same_rows_as_datafusion(&sql, config::QUERY_WITH_NO_LIMIT, &cases).await;
     }
 
     #[tokio::test]
@@ -586,8 +596,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_struct_field_access_matches_datafusion() {
-        let mut sql = test_sql();
-        sql.limit = config::QUERY_WITH_NO_LIMIT;
+        let sql = test_sql();
         let queries = [
             "SELECT a, s['g'] AS g FROM t WHERE s['f'] > 20 ORDER BY s['f'] DESC",
             "SELECT s['g'] AS g, count(*) AS c FROM t WHERE s['f'] > 10 GROUP BY s['g'] ORDER BY g",
@@ -596,7 +605,7 @@ mod tests {
             "SELECT t.a, t2.b FROM t JOIN t2 ON t.s['f'] = t2.b * 10 ORDER BY t.a, t2.b",
         ];
         let cases = queries.map(|query| (query, query));
-        assert_same_rows_as_datafusion(&sql, &cases).await;
+        assert_same_rows_as_datafusion(&sql, config::QUERY_WITH_NO_LIMIT, &cases).await;
 
         let plan = optimized_plan(&sql, queries[0]).await;
         assert!(plan.contains("__datafusion_extracted"), "{plan}");
@@ -621,7 +630,7 @@ mod tests {
                 "SELECT a FROM t WHERE a > ANY (SELECT b FROM t2) AND s['g'] <> 'x5' ORDER BY a LIMIT 100",
             ),
         ];
-        assert_same_rows_as_datafusion(&sql, &cases).await;
+        assert_same_rows_as_datafusion(&sql, 100, &cases).await;
 
         let plan = optimized_plan(&sql, cases[0].0).await;
         assert!(plan.contains("__datafusion_extracted"), "{plan}");
@@ -636,7 +645,7 @@ mod tests {
         let state = SessionStateBuilder::new()
             .with_config(SessionConfig::new().with_target_partitions(4))
             .with_runtime_env(Arc::new(RuntimeEnvBuilder::new().build().unwrap()))
-            .with_optimizer_rules(generate_optimizer_rules(&Request::default(), &sql))
+            .with_optimizer_rules(generate_optimizer_rules(&PartitionRequest::default(), &sql))
             .with_physical_optimizer_rule(Arc::new(RemoteScanRule::new_test(file_id_lists, false)))
             .with_default_features()
             .build();
@@ -684,7 +693,8 @@ mod tests {
             .iter()
             .map(|rule| format!("{rule:?}"))
             .collect::<Vec<_>>();
-        let rules = generate_physical_optimizer_rules(&Request::default(), &test_sql(), vec![]);
+        let rules =
+            generate_physical_optimizer_rules(&PartitionRequest::default(), &test_sql(), vec![]);
         // Debug, not name(): both OutputRequirements modes share one name.
         let ours = rules[..upstream.len()]
             .iter()
@@ -726,7 +736,7 @@ mod tests {
         .unwrap();
         let table = Arc::new(MemTable::try_new(batch.schema(), vec![vec![batch]]).unwrap());
         for (use_index, expected) in [(true, "str_match"), (false, "LIKE")] {
-            let req = Request {
+            let req = PartitionRequest {
                 use_index,
                 ..Default::default()
             };
@@ -756,22 +766,22 @@ mod tests {
 
     #[test]
     fn test_leader_index_rule_follows_use_index() {
-        let has_leader_index_rule = |req: &Request| {
+        let has_leader_index_rule = |req: &PartitionRequest| {
             generate_physical_optimizer_rules(req, &test_sql(), vec![])
                 .iter()
                 .any(|rule| rule.name() == "LeaderIndexOptimizerRule")
         };
-        let no_index_req = Request {
+        let no_index_req = PartitionRequest {
             use_index: false,
             ..Default::default()
         };
-        assert!(has_leader_index_rule(&Request::default()));
+        assert!(has_leader_index_rule(&PartitionRequest::default()));
         assert!(!has_leader_index_rule(&no_index_req));
     }
 
     #[tokio::test]
     async fn test_effective_physical_rule_order() {
-        let req = Request::default();
+        let req = PartitionRequest::default();
         let sql = Arc::new(test_sql());
         let ctx = SearchContextBuilder::new()
             .target_partitions(2)
@@ -840,7 +850,7 @@ mod tests {
     // Plans the query as the partition admission does, without the remote scan rules.
     async fn admits_streaming_aggregate(sql: &str) -> bool {
         let ctx = SearchContextBuilder::new()
-            .build(&Request::default(), &Arc::new(test_sql()))
+            .build(&PartitionRequest::default(), &Arc::new(test_sql()))
             .await
             .unwrap();
         let partitions = ctx.state().config().target_partitions();
@@ -873,16 +883,16 @@ mod tests {
                 slice_only: false,
             }
         });
-        let req = Request {
+        let req = PartitionRequest {
             use_index,
             time_range: Some((0, 1)),
             streaming_aggs,
-            ..Request::default()
+            limit: 21,
+            ..PartitionRequest::default()
         };
         let streaming = req.streaming_aggs.clone();
         let sorted_by_time = !config::utils::sql::is_complex_query(sql).unwrap();
         let meta = Sql {
-            limit: 21,
             sorted_by_time,
             ..test_sql()
         };

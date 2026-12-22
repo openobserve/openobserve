@@ -19,7 +19,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <OPageLayout
     :title="t('iam.basicUsers')"
-    :subtitle="t('user.subtitle', { org: store.state.selectedOrganization?.label ?? '' })"
+    :subtitle="
+      t('user.subtitle', {
+        org:
+          store.state.selectedOrganization?.label ||
+          store.state.selectedOrganization?.name ||
+          store.state.selectedOrganization?.identifier ||
+          '',
+      })
+    "
     icon="person"
     bleed
   >
@@ -109,6 +117,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
           <template #empty>
             <OEmptyState
+              v-if="loadFailed && !rows.length"
+              size="hero"
+              preset="load-error"
+              data-test="iam-users-load-error"
+              @action="refreshUsers"
+            />
+            <OEmptyState
+              v-else
               size="hero"
               preset="no-users"
               :filtered="!!(filterQuery || roleFilters.length)"
@@ -416,7 +432,8 @@ export default defineComponent({
 
     onBeforeMount(async () => {
       isEnterprise.value = config.isEnterprise == "true";
-      await Promise.all([getOrgMembers(), getVerifiedDomains()]);
+      // A failed member load must not skip role loading, or Retry recovers rows with empty role pickers.
+      await Promise.all([getOrgMembers().catch(() => {}), getVerifiedDomains()]);
       updateUserActions();
       await getRoles();
       await getCustomRoles();
@@ -867,6 +884,7 @@ export default defineComponent({
     const fetching = ref(false);
     const lastUpdatedAt = ref<number | null>(null);
     const forbidden = ref<ForbiddenState>(false);
+    const loadFailed = ref(false);
     // The ?email= deep link opens the edit dialog, so it is latched — the
     // cached paint and the fresh one must not open it twice.
     let deepLinkOpened = false;
@@ -955,6 +973,7 @@ export default defineComponent({
       loading.value = !warm;
       fetching.value = true;
       forbidden.value = false;
+      loadFailed.value = false;
       return new Promise((resolve, reject) => {
         (force
           ? queryClient
@@ -1024,6 +1043,7 @@ export default defineComponent({
             dismiss();
             forbidden.value = forbiddenState(err);
             if (!forbidden.value) {
+              loadFailed.value = true;
               toast({
                 variant: "error",
                 message: t("iam.user.failedToLoadUsers", {
@@ -1791,6 +1811,7 @@ export default defineComponent({
       fetching,
       lastUpdatedAt,
       forbidden,
+      loadFailed,
       orgData,
       confirmDelete,
       deleteUserEmail,

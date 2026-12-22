@@ -331,7 +331,7 @@ describe("usePrebuiltDestinations", () => {
       expect(picked.genericSample).toBe(false);
     });
 
-    it("fills credential_priority in the opsgenie test body", async () => {
+    it("sends the opsgenie priority as metadata for the server to fill the body", async () => {
       mockGetByName.mockResolvedValue({
         data: { body: '{"message": "{alert_name}", "priority": "{credential_priority}"}' },
       });
@@ -340,11 +340,12 @@ describe("usePrebuiltDestinations", () => {
       const { testDestination } = usePrebuiltDestinations();
       await testDestination("opsgenie", { apiKey: "x".repeat(40), priority: "P1" });
 
-      const body = JSON.parse(mockDestTest.mock.calls[0][0].data.body);
-      expect(body.priority).toBe("P1");
+      const { body, metadata } = mockDestTest.mock.calls[0][0].data;
+      expect(JSON.parse(body).priority).toBe("{credential_priority}");
+      expect(metadata.credential_priority).toBe("P1");
     });
 
-    it("defaults an omitted opsgenie priority to P3 in the test body", async () => {
+    it("defaults an omitted opsgenie priority to P3 in the test metadata", async () => {
       mockGetByName.mockResolvedValue({
         data: { body: '{"priority": "{credential_priority}"}' },
       });
@@ -353,11 +354,10 @@ describe("usePrebuiltDestinations", () => {
       const { testDestination } = usePrebuiltDestinations();
       await testDestination("opsgenie", { apiKey: "x".repeat(40) });
 
-      const body = JSON.parse(mockDestTest.mock.calls[0][0].data.body);
-      expect(body.priority).toBe("P3");
+      expect(mockDestTest.mock.calls[0][0].data.metadata.credential_priority).toBe("P3");
     });
 
-    it("defaults a blank opsgenie priority to P3 in the test body", async () => {
+    it("defaults a blank opsgenie priority to P3 in the test metadata", async () => {
       mockGetByName.mockResolvedValue({
         data: { body: '{"priority": "{credential_priority}"}' },
       });
@@ -366,8 +366,7 @@ describe("usePrebuiltDestinations", () => {
       const { testDestination } = usePrebuiltDestinations();
       await testDestination("opsgenie", { apiKey: "x".repeat(40), priority: "  " });
 
-      const body = JSON.parse(mockDestTest.mock.calls[0][0].data.body);
-      expect(body.priority).toBe("P3");
+      expect(mockDestTest.mock.calls[0][0].data.metadata.credential_priority).toBe("P3");
     });
 
     describe("with a picked template", () => {
@@ -388,7 +387,7 @@ describe("usePrebuiltDestinations", () => {
         expect(JSON.parse(mockDestTest.mock.calls[0][0].data.body)).toEqual({ text: "unified" });
       });
 
-      it("pagerduty: adds the integration key the server renderer leaves out", async () => {
+      it("pagerduty: leaves the integration key to the server, which fills it from metadata", async () => {
         contentTemplate();
         mockTemplatePreview.mockResolvedValue({ data: { payload: { event_action: "trigger" } } });
         mockDestTest.mockResolvedValue({ data: { success: true } });
@@ -401,10 +400,9 @@ describe("usePrebuiltDestinations", () => {
         );
 
         expect(mockTemplatePreview.mock.calls[0][0].data.channel).toBe("pagerduty");
-        expect(JSON.parse(mockDestTest.mock.calls[0][0].data.body)).toEqual({
-          event_action: "trigger",
-          routing_key: "a".repeat(32),
-        });
+        const { body, metadata } = mockDestTest.mock.calls[0][0].data;
+        expect(JSON.parse(body)).toEqual({ event_action: "trigger", routing_key: "{routing_key}" });
+        expect(metadata.routing_key).toBe("a".repeat(32));
       });
 
       it("email: sends the rendered HTML as the body", async () => {
@@ -421,7 +419,7 @@ describe("usePrebuiltDestinations", () => {
         expect(mockDestTest.mock.calls[0][0].data.body).toBe("<p>unified</p>");
       });
 
-      it("a user template with a raw body gets the credentials as sample values", async () => {
+      it("a ref in the integration key goes as metadata, never into the body", async () => {
         mockGetByName.mockResolvedValue({
           data: { name: "mine", kind: "custom", body: '{"key": "{routing_key}"}' },
         });
@@ -430,15 +428,27 @@ describe("usePrebuiltDestinations", () => {
         const { testDestination } = usePrebuiltDestinations();
         await testDestination(
           "pagerduty",
-          { integrationKey: "b".repeat(32), severity: "error" },
+          { integrationKey: "{{secrets.PD_KEY}}", severity: "error" },
           "mine",
         );
 
         expect(mockTemplatePreview).not.toHaveBeenCalled();
-        expect(JSON.parse(mockDestTest.mock.calls[0][0].data.body)).toEqual({
-          key: "b".repeat(32),
-        });
+        const { body, metadata } = mockDestTest.mock.calls[0][0].data;
+        expect(body).toBe('{"key": "{routing_key}"}');
+        expect(metadata.routing_key).toBe("{{secrets.PD_KEY}}");
       });
+    });
+
+    it("refuses a ServiceNow login holding a ref before sending, since it is base64-encoded here", async () => {
+      const { testDestination } = usePrebuiltDestinations();
+      const result = await testDestination("servicenow", {
+        instanceUrl: "https://acme.service-now.com/api/now/table/incident",
+        username: "bot",
+        password: "{{secrets.SNOW_PASSWORD}}",
+      });
+      expect(result.success).toBe(false);
+      expect(result.error).toBe("This field can't hold a secret.");
+      expect(mockDestTest).not.toHaveBeenCalled();
     });
 
     it("returns failure when credentials are invalid (validation short-circuit)", async () => {
@@ -744,7 +754,7 @@ describe("usePrebuiltDestinations", () => {
       expect(teamsMetadata).not.toHaveProperty("credential_webhookUrl");
     });
 
-    it("persists meaningful false toggles and omits empty allowlisted text", async () => {
+    it("persists meaningful false toggles and the default for empty allowlisted text", async () => {
       mockDestCreate.mockResolvedValue({ data: {} });
       const { createDestination } = usePrebuiltDestinations();
 
@@ -756,8 +766,25 @@ describe("usePrebuiltDestinations", () => {
 
       const metadata = mockDestCreate.mock.calls[0][0].data.metadata;
       expect(metadata.credential_euRegion).toBe("false");
-      expect(metadata).not.toHaveProperty("credential_priority");
+      expect(metadata.credential_priority).toBe("P3");
       expect(metadata).not.toHaveProperty("credential_apiKey");
+    });
+
+    it("saves the same metadata the Test sends", async () => {
+      mockDestCreate.mockResolvedValue({ data: {} });
+      mockDestUpdate.mockResolvedValue({ data: {} });
+      mockDestTest.mockResolvedValue({ data: { success: true } });
+      const { createDestination, updateDestination, testDestination } = usePrebuiltDestinations();
+      const credentials = { apiKey: "x".repeat(40), euRegion: false, priority: "" };
+
+      await testDestination("opsgenie", credentials);
+      await createDestination("opsgenie", "opsgenie-dest", credentials);
+      await updateDestination("opsgenie", "opsgenie-dest", "opsgenie-dest", credentials);
+
+      const tested = mockDestTest.mock.calls[0][0].data.metadata;
+      expect(tested.credential_priority).toBe("P3");
+      expect(mockDestCreate.mock.calls[0][0].data.metadata).toEqual(tested);
+      expect(mockDestUpdate.mock.calls[0][0].data.metadata).toEqual(tested);
     });
 
     it("does not duplicate ServiceNow username outside the Authorization header", async () => {
@@ -1216,30 +1243,41 @@ describe("usePrebuiltDestinations", () => {
   });
 
   // The http interceptor already shows "Access Required" on a 403.
-  describe("save on 403", () => {
-    const forbidden = { response: { status: 403, data: { message: "Forbidden" } } };
+  describe("save errors", () => {
+    describe.each([
+      ["forbidden", { status: 403 }, false],
+      ["header outage", { status: 503, headers: { "x-o2-authz": "unavailable" } }, false],
+      ["body outage", { status: 503, data: { error_code: "authz_unavailable" } }, false],
+      ["ordinary failure", { status: 503, data: { message: "busy" } }, true],
+    ])("%s", (_, response, localToast) => {
+      it.each([
+        [
+          "createDestination",
+          (inst: any) => inst.createDestination("slack", "s", makeSlackCredentials()),
+        ],
+        [
+          "updateDestination",
+          (inst: any) => inst.updateDestination("slack", "s", "s", makeSlackCredentials()),
+        ],
+        ["convertToPrebuilt", (inst: any) => inst.convertToPrebuilt("s", "slack")],
+      ])(
+        "%s rethrows and only reports errors the interceptor leaves to the form",
+        async (_name, save) => {
+          const error = { response };
+          mockDestCreate.mockRejectedValue(error);
+          mockDestUpdate.mockRejectedValue(error);
+          mockDestGetByName.mockResolvedValue({
+            data: { name: "s", url: "", headers: {}, metadata: {} },
+          });
 
-    it.each([
-      [
-        "createDestination",
-        (inst: any) => inst.createDestination("slack", "s", makeSlackCredentials()),
-      ],
-      [
-        "updateDestination",
-        (inst: any) => inst.updateDestination("slack", "s", "s", makeSlackCredentials()),
-      ],
-      ["convertToPrebuilt", (inst: any) => inst.convertToPrebuilt("s", "slack")],
-    ])("%s rethrows without its own error toast", async (_name, save) => {
-      mockDestCreate.mockRejectedValue(forbidden);
-      mockDestUpdate.mockRejectedValue(forbidden);
-      mockDestGetByName.mockResolvedValue({
-        data: { name: "s", url: "", headers: {}, metadata: {} },
-      });
-
-      await expect(save(usePrebuiltDestinations())).rejects.toBe(forbidden);
-
-      expect(vi.mocked(toast)).not.toHaveBeenCalledWith(
-        expect.objectContaining({ variant: "error" }),
+          const inst = usePrebuiltDestinations();
+          await expect(save(inst)).rejects.toBe(error);
+          expect(inst.isLoading.value).toBe(false);
+          const errors = vi
+            .mocked(toast)
+            .mock.calls.filter(([options]) => options.variant === "error");
+          expect(errors.map(([options]) => options.message)).toEqual(localToast ? ["busy"] : []);
+        },
       );
     });
 

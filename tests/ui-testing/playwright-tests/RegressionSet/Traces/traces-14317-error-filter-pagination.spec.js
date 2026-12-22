@@ -2,6 +2,7 @@ const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtu
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
 const { ingestSequencedErrorSpans } = require('../../utils/trace-ingestion.js');
+const { deleteStream } = require('../../utils/traces-api.js');
 
 const ERROR_SPANS = 90;
 const ERROR_FILTER = "span_status = 'ERROR'";
@@ -13,13 +14,14 @@ const opRange = (from, to) =>
 test.describe("Traces error-filter pagination (#14317)", () => {
   test.describe.configure({ mode: 'parallel' });
   let pm;
+  let stream;
 
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
     await navigateToBase(page);
     pm = new PageManager(page);
 
-    const stream = 'e2e_14317_' + Math.random().toString(36).slice(2, 7);
+    stream = 'e2e_14317_' + Math.random().toString(36).slice(2, 7);
     const ingest = await ingestSequencedErrorSpans(page, stream, ERROR_SPANS);
     expect(ingest.status, 'Precondition: seeded spans must ingest').toBe(200);
 
@@ -28,6 +30,10 @@ test.describe("Traces error-filter pagination (#14317)", () => {
     await pm.tracesPage.switchToSpansMode();
     await pm.tracesPage.enterTraceQuery(ERROR_FILTER);
     await pm.tracesPage.searchUntilResultCount(`${ERROR_SPANS} Spans Found`);
+  });
+
+  test.afterEach(async ({ page }) => {
+    await deleteStream(page.request, stream);
   });
 
   test("each numbered page shows its own error spans instead of repeating page 1", {

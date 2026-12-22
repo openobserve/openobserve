@@ -878,9 +878,13 @@ async fn delete_synthetic_under_lock(
     synthetics_jobs::drain_check(conn, org_id, id)
         .await
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-    synthetics_checks::delete(conn, org_id, id)
+    let deleted = synthetics_checks::delete(conn, org_id, id)
         .await
-        .map_err(|e| anyhow::anyhow!(e.to_string()))
+        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    if deleted {
+        forget_secret_checks(org_id, id).await;
+    }
+    Ok(deleted)
 }
 
 /// Returns the ids the bulk delete removed, plus the error that stopped it part-way, if any.
@@ -917,10 +921,23 @@ async fn delete_each_parents_first(
             .await
             .map_err(|e| anyhow::anyhow!(e.to_string()))?
         {
+            forget_secret_checks(org_id, id).await;
             deleted.push(id.clone());
         }
     }
     Ok(())
+}
+
+async fn forget_secret_checks(org_id: &str, id: &str) {
+    #[cfg(feature = "enterprise")]
+    o2_enterprise::enterprise::secret_store::forget_deleted(
+        org_id,
+        o2_enterprise::enterprise::secret_store::Consumer::Synthetic,
+        id,
+    )
+    .await;
+    #[cfg(not(feature = "enterprise"))]
+    let _ = (org_id, id);
 }
 
 /// Returns (expanded steps, referenced-by count, references held, reference state) for a row.

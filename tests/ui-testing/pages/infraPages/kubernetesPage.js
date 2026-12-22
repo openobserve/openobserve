@@ -5,6 +5,11 @@ export class KubernetesPage {
     this.page = page;
     this.shell = page.locator('[data-test="k8s2-shell"]');
     this.eventsTable = page.locator('[data-test="k8s2-table-events"]');
+    this.listSource = page.locator('[data-test="k8s2-list-source"]');
+    this.eventsEmptyStream = page.locator('[data-test="k8s2-events-empty-stream"]');
+    this.listSearch = page.locator('[data-test="k8s2-list-search"] input');
+    this.eventsEmptyFiltered = page.locator('[data-test="k8s2-empty"]');
+    this.eventsNoStream = page.locator('[data-test="k8s2-events-no-stream"]');
     this.clusterPickerTrigger = page.locator('[data-test="k8s2-cluster-picker-trigger"]');
     this.dateTimeBtn = page.locator('[data-test="k8s2-date-time"]');
     this.dateTimeMenu = page.locator('#date-time-menu');
@@ -81,5 +86,22 @@ export class KubernetesPage {
   async expectEventsTableContains(text) {
     await expect(this.eventsTable).toBeVisible({ timeout: 30000 });
     await expect(this.eventsTable).toContainText(text, { timeout: 30000 });
+  }
+
+  async expectSourceChip(stream) {
+    await expect(this.listSource).toHaveText(`Source: ${stream}`, { timeout: 30000 });
+  }
+
+  async expectEventsEmptyNames(cluster, stream) {
+    await expect(this.eventsEmptyStream).toContainText(`No events for ${cluster} in ${stream}`, { timeout: 30000 });
+  }
+
+  /** Clicks Open in Logs and returns the tab it opens. */
+  async openEventsInLogs() {
+    const [logs] = await Promise.all([
+      this.page.context().waitForEvent('page'),
+      this.eventsEmptyStream.locator('[data-test="o2-empty-state-action-primary"]').click(),
+    ]);
+    return logs;
   }
 }

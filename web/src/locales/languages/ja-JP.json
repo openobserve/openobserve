@@ -2280,6 +2280,16 @@
     "setupIngestion": "プロファイルの取り込みを設定",
     "setupIngestionDesc": "プロファイリングのデータソースを接続",
     "noSeries": "データなし",
+    "topTraces": "トップトレース",
+    "topTracesHint": "この実行で最も多くのサンプルを持つトレース",
+    "topTracesEmpty": "この時間範囲では、これらのサンプルにリンクされたトレースはありません。",
+    "topTracesIncomplete": "検索の一部が失敗したため、リストは不完全です。もう一度お試しください。",
+    "topTracesRangeLimit": "トップトレースを表示するには、より短い時間範囲を選択してください。",
+    "copyTraceId": "トレース ID {id} をコピー",
+    "openTrace": "トレースを開く",
+    "openTraceFor": "トレース {id} を開く",
+    "allServices": "すべてのサービス",
+    "traceWindowHint": "プロファイルは 60 秒のウィンドウで保存されるため、トレースの結果には時間範囲の前最大 2 分と後 1 分も含まれます。",
     "noResults": "プロファイルが見つかりません",
     "noProfilesFound": "プロファイルが見つかりません",
     "noProfilesFoundDesc": "指定した時間範囲には、このストリームのプロファイルデータが含まれていません。より広い時間範囲または別のサービスをお試しください。",
@@ -12519,6 +12529,19 @@
         "notAttached": "{name} はこのアラートに関連付けられませんでした",
         "notRemoved": "{name} はこのアラートから削除されませんでした"
       },
+      "detection": {
+        "chip": "{count} 件の AutoResolve がこの検出から開始します: {names} | {count} 件の AutoResolve がこの検出から開始します: {names}",
+        "emptyTitle": "この検出には AutoResolve がありません。",
+        "lead": "この検出が発火すると原因を探します。何かを変更する前に確認します。",
+        "leadSlack": "この検出が発火すると原因を探します。何かを変更する前に Slack で確認します。",
+        "runsOnCases": "実行は、この検出が開く各ケースの対応タブに表示されます。",
+        "openCases": "ケースを開く",
+        "deleteWarning": "{count} 件の AutoResolve がこの検出から開始します: {names}。保存されたままで、他のアラートも保持します。この検出から再び開始されることはありません。 | {count} 件の AutoResolve がこの検出から開始します: {names}。保存されたままで、他のアラートも保持します。この検出から再び開始されることはありません。",
+        "bulkDeleteLine": "{detection}: {count} 件の AutoResolve がこの検出から開始します: {names}。 | {detection}: {count} 件の AutoResolve がこの検出から開始します: {names}。",
+        "bulkDeleteTail": "保存されたままで、他のアラートも保持します。これらの検出から再び開始されることはありません。",
+        "deleteUnknown": "どの AutoResolve がこの検出から開始するかを確認できませんでした。開始していたものは開始しなくなります。 | これらの {count} 件の検出からどの AutoResolve が開始するかを確認できませんでした。開始していたものは開始しなくなります。",
+        "lineLoadFailed": "読み込めませんでした"
+      },
       "drawer": {
         "title": "{alert} の AutoResolve",
         "triageTitle": "{alert} を AutoResolve でトリアージ",
@@ -14829,6 +14852,8 @@
       "alertUpdatedNoDestination": "宛先なしでアラートを更新しました。",
       "editConflict": "このアラートは開いた後に変更されました。最新バージョンを表示するには再読み込みしてください。ここでの未保存の編集内容は失われます。",
       "reloadAlert": "再読み込み",
+      "saveFailedNoResponse": "アラートを保存できませんでした。接続を確認して、もう一度お試しください。",
+      "saveFailedWithStatus": "アラートを保存できませんでした (HTTP {status})。もう一度お試しください。",
       "alertSaved": "アラートが正常に保存されました。",
       "alertSavedNoDestination": "宛先なしでアラートを保存しました。",
       "cloneAnomalyFailed": "異常検知のクローンに失敗しました",
@@ -17418,7 +17443,8 @@
     "preview": "プレビュー",
     "test": "テスト",
     "saved": "宛先が正常に保存されました",
-    "staleSave": "この宛先を開いた後に他のユーザーが保存したため、変更は保存されませんでした。保存済みの宛先を読み込みました。変更をやり直してください。",
+    "staleSave": "保存されませんでした: 他のユーザーによって変更されました。再読み込みしたため、変更をやり直してください。",
+    "readOnlySave": "この宛先は表示できますが、変更はできません。",
     "customWebhook": "カスタム (ウェブフック)",
     "customEmail": "カスタム (電子メール)",
     "custom": "カスタム",
@@ -29093,6 +29119,14 @@
       "drawerRequests": "リクエスト",
       "drawerLimits": "リミット",
       "eventsUnscoped": "すべてのクラスター — イベントにはクラスターラベルが付与されません",
+      "eventsSource": "ソース: {stream}",
+      "eventsSourceTip": "{cluster} のイベントは {stream} から読み取られます。",
+      "eventsEmptyTitle": "{stream} に {cluster} のイベントはありません",
+      "eventsEmptyHint": "より広い時間範囲を試すか、コレクターが {stream} にイベントを送信していることを確認してください。",
+      "eventsOpenInLogs": "ログで開く",
+      "eventsNoStreamTitle": "イベントストリームが見つかりません",
+      "eventsNoStreamHint": "{default} または {pattern} という名前の読み取り可能なストリームはありません。コレクターから Kubernetes イベントをそのいずれかに送信するか、管理者にアクセス権を依頼してください。",
+      "eventsStreamCandidates": "{default} または {pattern}",
       "drawerAddresses": "アドレス",
       "drawerOs": "OS",
       "drawerOsImage": "OS イメージ",
@@ -29261,6 +29295,7 @@
       "drawerEvents": "イベント",
       "drawerEventsUnscoped": "イベントにクラスタラベルがありません",
       "drawerEventsEmpty": "この時間範囲にイベントが見つかりません",
+      "drawerEventsEmptyIn": "この時間範囲に {stream} のイベントは見つかりません",
       "drawerReason": "理由",
       "drawerSource": "ソース",
       "drawerCount": "件数",
@@ -29289,8 +29324,8 @@
       "mapLabelsHeaderNodes": "ラベル ({n} 個中 {k} 個のノードで確認)",
       "mapLabelsNoneSeenPods": "過去24時間で Pod ラベルが確認されていません",
       "mapLabelsNoneSeenNodes": "過去24時間でノードラベルが確認されていません",
-      "mapLabelsNoStream": "ラベルには k8s_events 内の Kubernetes オブジェクトが必要です",
-      "mapLabelsUnscoped": "ラベルを利用できません: k8s_events にクラスタラベルがありません",
+      "mapLabelsNoStream": "イベントストリームが見つかりません",
+      "mapLabelsUnscoped": "{stream} にクラスターラベルがありません",
       "mapLabelsNoData": "ラベルを利用できません: マップデータがありません",
       "mapLabelsLoading": "ラベルを読み込み中…",
       "mapLabelsFailed": "ラベルを読み込めませんでした (クエリが失敗しました)",
@@ -29875,6 +29910,10 @@
         "title": "サーバーのアクティビティはまだ収集されていません",
         "description": "このチャートは、データベースレシーバーが作成する {stream} からサンプルを読み取ります。トレースだけではデータは入りません。",
         "action": "データベースレシーバーを設定する"
+      },
+      "serverFieldMissing": {
+        "title": "このチャートのサンプルはまだありません",
+        "description": "{stream} 内に {field} を含むレコードはまだありません。データベースレシーバーが配信するとチャートが表示されます。"
       },
       "byDims": {
         "query": "クエリ別",
@@ -36274,7 +36313,7 @@
       "existsAll": "このアラートはすでに追加されているため、追加するものはありません。 | このリストの {count} 件のアラートはすべてすでに追加されているため、追加するものはありません。",
       "existsSome": "{count} 件はすでに追加されているため除外されます。 | {count} 件はすでに追加されているため除外されます。",
       "skipped": "{count} 件はすでに存在していたためスキップされました。 | {count} 件はすでに存在していたためスキップされました。",
-      "create": "アラートを追加",
+      "createCount": "{count} 件のアラートを追加 | {count} 件のアラートを追加",
       "cancel": "キャンセル",
       "close": "閉じる",
       "status": {
@@ -36308,7 +36347,8 @@
       "waiting": {
         "measuring": "{count} 件のアラートのうち {waiting} 件を測定中… | {count} 件のアラートのうち {waiting} 件を測定中…",
         "checking": "{count} 件のアラートのうち {waiting} 件を確認中… | {count} 件のアラートのうち {waiting} 件を確認中…",
-        "both": "{count} 件のアラートのうち {checking} 件を確認し、{measuring} 件を測定中…"
+        "both": "{count} 件のアラートのうち {checking} 件を確認し、{measuring} 件を測定中…",
+        "skip": "今すぐ追加するとスキップされます。 | 今すぐ追加するとスキップされます。"
       }
     },
     "decisions": {
@@ -36690,8 +36730,10 @@
       "latencyReason": "AutoObserve は過去7日間で {service} の通常のレイテンシを検出できませんでした。このアラートを追加するにはしきい値を設定してください。",
       "measuring": "7日間の通常レベルを計測中…",
       "noUsual": "7日間でなし",
+      "noUsualDay": "過去1日でなし",
       "notMeasured": "未計測",
       "timedOut": "計測に時間がかかりすぎました。しきい値を設定してください。",
+      "quietDay": "過去1日間エラーはありません。しきい値を設定してください。",
       "placeholder": "しきい値を設定",
       "placeholderShort": "値を設定",
       "required": "しきい値を設定してください",
@@ -37034,7 +37076,8 @@
           "requests": "リクエスト（{window}）"
         },
         "more": "他 {count} 件",
-        "eventsNoStream": "Pod イベントを含む読み取り可能な k8s_events ストリームがありません。",
+        "eventsNoStream": "読み取り可能な {stream} ストリームに Pod イベントはありません。",
+        "eventsManyStreams": "Pod イベントは複数のストリームに分散しています。ログを開き、このクラスターのストリームを選択してください。",
         "logsNoStream": "この Pod の名前と名前空間のフィールドを含むログストリームがありません。",
         "logsNoClusterField": "このログストリームにはクラスターフィールドがないため、他のクラスターの同名 Pod のログが含まれる可能性があります",
         "linkFailed": "Pod のリンクを開けませんでした。もう一度お試しください。",
@@ -38218,7 +38261,67 @@
         "runLocked": "{run} はこのケースのライブ実行です。終了すると新しい実行を開始できます。",
         "related": "このケースの検出に対する保存済みの AutoResolve",
         "emptyTitle": "このケースの検出には AutoResolve がありません。",
-        "empty": "AutoResolve は検出が発火したときに原因を探し、何かを変更する前に確認を求めます。検出に 1 つアタッチすると、ここで対応を確認できます。"
+        "empty": "AutoResolve は検出が発火したときに原因を探し、何かを変更する前に確認を求めます。検出に 1 つアタッチすると、ここで対応を確認できます。",
+        "noteDetection": "検出が開くすべてのケースで、そのケース独自の IP とユーザーを使って実行されます。何かを変更する前に確認します。",
+        "setUp": "AutoResolve を設定",
+        "setUpLead": "このケースから設定します。今このケースで実行され、その後「{detection}」が開くすべての新しいケースで実行されます。",
+        "setUpLeadMany": "このケースから設定します。今このケースで実行され、その後その検出が開くすべての新しいケースで実行されます。",
+        "runOnceOnCase": "このケースで 1 回実行",
+        "needsAuthor": "AutoResolve とこの検出に対する編集権限が必要です。",
+        "goneLead": "これらの検出から新しいケースで AutoResolve を開始することはできません。",
+        "detectionGone": "検出は削除されました",
+        "detectionHidden": "この検出を読み取れません",
+        "detectionUnsupported": "AutoResolve を開始できません",
+        "noDetectionTitle": "このケースを開いた検出はありません。",
+        "noDetectionLead": "これに対して AutoResolve を 1 回実行します。検出がない場合、新しいケースで開始されることはありません。",
+        "onDetection": "このケースの検出で | このケースの検出で",
+        "thisCase": "このケース",
+        "runAgain": "このケースで再実行",
+        "runAgainWait": "このケースの実行が終わると開始できます。",
+        "runOther": "別のゴールで 1 回実行",
+        "pausedTag": "一時停止中 · 新しいケースでは開始されません",
+        "pausedNote": "検出には AutoResolve が 1 つあるため、ここには設定がありません。再開すると新しいケースで再び開始されます。",
+        "noneYet": "AutoResolve はまだありません",
+        "startedByDetection": "検出 {name} によって開始",
+        "relatedDeleted": "その検出は削除されました",
+        "linksFailed": "このケースの検出のうちどれに AutoResolve が既にあるかを確認できませんでした。",
+        "card": {
+          "runsOn": "{detections} からのすべての新しいケースで実行されます",
+          "pausedBy": "{name} により一時停止、{time}",
+          "uses": "{mcps} を使用",
+          "setUpBy": "{name} により {time} に設定",
+          "partlyPausedTag": "一部一時停止中",
+          "pausedFor": "{detections} からの新しいケースで一時停止中",
+          "resume": "再開",
+          "linksLoading": "どの新しいケースがこれを開始するか確認中…",
+          "linksFailed": "どの新しいケースがこれを開始するか確認できませんでした。"
+        },
+        "composer": {
+          "lead": "このケースから入力済みです。開始前に変更してください。",
+          "titleOnce": "AutoResolve を1回実行",
+          "name": "名前",
+          "nameOnce": "新しいケースで実行するときのみ保存されます。",
+          "mcpsHint": "その実行ではこれらの MCP のみ使用できます。",
+          "mcpsCantApprove": "{mcps} を通じて変更を承認できないため、新しいケースで開始できません。それらを削除するか、ここで1回実行してください。",
+          "runOn": "実行対象",
+          "thisCase": "このケースを今すぐ",
+          "thisCaseOf": "このケースを今すぐ ({entities})",
+          "entitiesMore": "{first} 他 {n} 件",
+          "noDetection": "このケースには検出がないため、新しいケースで AutoResolve を開始するものはありません。",
+          "everyCase": "「{detection}」が開くすべての新しいケース",
+          "everyCaseMany": "これらの検出が開くすべての新しいケース:",
+          "alreadyHas": "すでに {name} があります",
+          "needsAuthor": "AutoResolve とこの検出に対する編集権限が必要です",
+          "createAndRun": "作成して実行",
+          "create": "作成",
+          "runOnce": "1回実行",
+          "saveFailed": "{reason} このケースで開始されたものはありません。",
+          "fromAnalysis": "このケースの分析から提案されました。",
+          "fromDetection": "検出から提案されました。",
+          "detectionGoal": "このケースの {nouns} に対する「{detection}」が攻撃かどうかを確認し、攻撃であれば停止します。",
+          "entityInGoal": "このケースの {noun}",
+          "linksUnknown": "AutoResolve についてまだ確認されていません"
+        }
       },
       "noAccess": "このケースの対応を表示できません。管理者に AutoResolve の閲覧アクセスを依頼してください。",
       "sharedNote": "セキュリティケースと共有されています。同時に実行できるライブ実行は 1 つです。何かを変更する前に確認を求めます。",
@@ -41506,8 +41609,6 @@
   },
   "telemetryAdvisor": {
     "title": "テレメトリ・アドバイザー",
-    "updatedAt": "{time} に更新",
-    "refresh": "更新",
     "retry": "再試行",
     "noEditRight": "この設定は表示できますが、変更はできません。変更するにはテレメトリ・アドバイザーに対する更新権限が必要です。",
     "noPostRight": "テレメトリ・アドバイザーに対する作成権限が必要です",
@@ -41559,7 +41660,8 @@
       "shortenRetention": "保持期間を短縮",
       "streamSettings": "ストリーム設定",
       "openLogs": "ログで開く",
-      "drop": "破棄…"
+      "drop": "破棄…",
+      "dropField": "フィールドを破棄"
     },
     "off": {
       "title": "テレメトリのボリュームがどこに使われているかを確認",
@@ -41575,9 +41677,32 @@
     },
     "overview": {
       "all": "すべて",
-      "chip": "{label} {count}",
       "empty": "未対応の推奨事項はありません",
-      "emptyHelp": "ランキングと分布はログ、メトリクス、トレースの各タブにあります。"
+      "emptyHelp": "ランキングと分布はログ、メトリクス、トレースの各タブにあります。",
+      "unusedReason": "{days} 日間、検索も確認済みの保存済みオブジェクトもありません | {days} 日間、検索も確認済みの保存済みオブジェクトもありません",
+      "more": "他 {count} 件",
+      "capped": "最初の {count} 件の検出結果を表示しています",
+      "count": {
+        "sensitive_field": "機密フィールド {count} 件 | 機密フィールド {count} 件",
+        "unused_field": "未使用フィールド {count} 件 | 未使用フィールド {count} 件",
+        "index_remove": "削除するインデックス {count} 件 | 削除するインデックス {count} 件"
+      },
+      "evidence": {
+        "sensitive": "{fields} に個人データが含まれています",
+        "unusedFields": "{fields} は使われていません",
+        "indexRemove": "{fields} のインデックスは使われていません",
+        "unusedStream": "{days} 日間、検索・使用なし | {days} 日間、検索・使用なし",
+        "perDay": "{size}/日"
+      },
+      "findings": {
+        "wholeStream": "ストリーム全体",
+        "label": "{stream} の検出結果"
+      },
+      "child": {
+        "hits": "サンプル {sampled} 行中 {hits} 行 | サンプル {sampled} 行中 {hits} 行",
+        "redact": "このフィールドをマスク",
+        "ignore": "この検出を無視"
+      }
     },
     "columns": {
       "kind": "種類",
@@ -41604,10 +41729,6 @@
       "empty": "空",
       "avgValue": "平均値",
       "index": "インデックス",
-      "distinct": "サンプル内の異なる値",
-      "distinctHelp": "サンプリングされた行の中で異なる値。値が多いラベルは下限値を示します",
-      "filterRefs": "フィルター参照",
-      "filterRefsHelp": "対象期間内のクエリで、このフィールドが条件として使われた回数。match_all() を含むクエリは全文検索フィールドすべてにカウントされるため、1 つのクエリが 2 回カウントされることがあります。これは検索回数ではありません。",
       "grouped": "グループ化",
       "groupedHelp": "対象期間内で、このフィールドによるグループ化・集計・並べ替えを行ったクエリ",
       "selected": "選択",
@@ -41630,7 +41751,14 @@
       "template": "テンプレート",
       "sampleShare": "サンプル内の割合",
       "estRows7d": "推定行数 (7 日)",
-      "estRows7dHelp": "サンプル内の割合 × 過去 7 日間のストリームの行数"
+      "estRows7dHelp": "サンプル内の割合 × 過去 7 日間のストリームの行数",
+      "filters": "フィルター",
+      "filtersHelp": "フィルター参照数: ウィンドウ内のクエリがこのフィールドを条件として使用した回数です。match_all() を使うクエリはすべての全文フィールドに対してカウントされるため、1 つのクエリが複数回カウントされることがあります。検索回数ではありません。",
+      "shareOfSpans": "スパンの割合",
+      "samplesPerDay": "サンプル / 日",
+      "queriesPlain": "クエリ",
+      "problems": "問題",
+      "problem": "問題"
     },
     "streams": {
       "all": "すべて",
@@ -41638,13 +41766,20 @@
       "search": "ストリームを検索",
       "searchMetric": "メトリクスを検索",
       "notQueried": "クエリなし",
-      "openCount": "{count} 件オープン | {count} 件オープン",
       "openLine": "{kind}: {count} · {tab} タブ",
-      "empty": "一致するストリームはありません"
+      "none": "分析済みのストリームはありません",
+      "noneHelp": "実行でストリームが分析されると、ここに表示されます。"
     },
     "detail": {
       "ignoredLine": "{by} により {time} に無視されました。{reason}",
-      "gateAge": "まだ未使用と判定されていません。ストリームの経過期間が {window} 日のウィンドウより短いためです。"
+      "gateAge": "まだ未使用と判定されていません。ストリームの経過期間が {window} 日のウィンドウより短いためです。",
+      "dropTracked": "追跡中の破棄",
+      "viewApplied": "適用済みで表示",
+      "type": {
+        "logs": "ログストリーム",
+        "metrics": "メトリクス",
+        "traces": "トレースストリーム"
+      }
     },
     "period": {
       "patternCoverage": "直近 {days} 日間のうち {covered} 日分のテキストパターンを集計",
@@ -41698,13 +41833,16 @@
       "addEffect": "クエリが高速化します。節約としてはカウントされません",
       "fullTextEffect": "フィールドで全文検索を有効にします",
       "strMatchEffect": "部分文字列検索の大文字と小文字の区別を保持します",
-      "matchAllEffect": "ストリームの唯一の全文フィールドを検索します"
+      "matchAllEffect": "ストリームの唯一の全文フィールドを検索します",
+      "openSettings": "ストリーム設定で編集"
     },
     "services": {
       "about": "トレース量について",
       "note": "トレース量はサービス自体で（ノイズの多いルートを除外し、サンプリングレートを下げる）、またはゲートウェイコレクタのテールサンプリングで削減できます。Advisor はトレースについては推奨を行いません。",
       "other": "その他のサービス",
-      "empty": "過去 24 時間にスパンはありません"
+      "empty": "過去 24 時間にスパンはありません",
+      "search": "サービス名を検索",
+      "noMatch": "一致するサービスはありません"
     },
     "usage": {
       "perDay": "1 日あたりのクエリ数",
@@ -41717,24 +41855,27 @@
       "noObjects": "このストリームを読み取る、チェック済みの保存済みオブジェクトはありません。",
       "hidden": "{count} 件の保存済みオブジェクトがさらにこのストリームを読み取っています。開く権限がありません。 | {count} 件の保存済みオブジェクトがさらにこのストリームを読み取っています。開く権限がありません。",
       "blindSpots": "未検出: OpenObserve を経由しないツール、VRL または SELECT * の結果から読み取られるフィールド、およびチェック対象外の次の種類の保存済みオブジェクト: {kinds}。",
-      "about": "表示内容について"
+      "about": "表示内容について",
+      "noQueries": "過去 {days} 日間のクエリは 0 件 | 過去 {days} 日間のクエリは 0 件"
     },
     "sensitive": {
       "about": "この結果について",
-      "caveat": "過去 7 日間のストリームごとに最大 28,000 行のサンプルに対してパターンを照合して検出されます。通常は機密値を保持するフィールドを検出するものであり、偶発的な漏えいを検出するものではありません。空のリストは存在しないことの証明にはなりません。ネストされたフィールドはスキャンされず、値は保存されません。",
       "coverage": "過去 7 日間にサンプリングされた {count} 件のログストリームを対象としています | 過去 7 日間にサンプリングされた {count} 件のログストリームを対象としています",
       "sampleLine": "サンプル: 過去 7 日間にサンプリングされたファイルの行",
       "empty": "サンプル内には何も見つかりませんでした",
       "emptyHelp": "スキャン対象はサンプリングされたストリームのみです。サンプリングされなかったストリームは、その Sensitive タブにその旨が表示されます。",
       "note": "すでにリダクションパターンにバインドされているフィールドは、報告されなくなります。",
       "viewRecords": "一致するレコードを表示",
-      "configureRedaction": "リダクションを設定"
+      "notProof": "リストが空でも、個人データが存在しない証明にはなりません。",
+      "method": "ストリームごとに過去 7 日間の最大 28,000 行のサンプルに対してパターンを照合して検出します。たまに漏れる値ではなく、通常は機密値を含むフィールドを検出します。ネストされたフィールドはスキャンされず、値は保存されません。",
+      "redactionSet": "リダクション設定済み"
     },
     "ignored": {
       "empty": "無視された項目はありません",
-      "count": "{count} 件の無視された推奨事項 | {count} 件の無視された推奨事項",
       "restored": "復元しました。リストに戻ります。",
-      "restoreFailed": "復元できませんでした: {message}"
+      "restoreFailed": "復元できませんでした: {message}",
+      "search": "無視した推奨を検索",
+      "emptyStart": "推奨を無視すると、ここに移動し、復元できます。"
     },
     "ignore": {
       "title": "推奨事項を無視",
@@ -41754,15 +41895,10 @@
       "pattern": "パターン",
       "regex": "正規表現",
       "createsPattern": "このパターンは Advisor 独自のリストに由来します。最初に組織のパターンに追加されます。",
-      "policy": "値が一致した場合",
-      "applyAt": "適用",
-      "atSearch": "検索時",
-      "atIngestion": "取り込み時",
-      "both": "両方",
-      "note": "ストリームの設定に独自の権限で保存されます。取り込み時は、今後保存されるデータを変更します。",
-      "confirm": "保存",
+      "note": "ストリームの設定に保存されます。取り込みの変更は、これ以降に保存されるデータにのみ適用されます。",
       "done": "リダクションを保存しました。次回の実行で、このフィールドは検出結果から除外されます。",
-      "failed": "リダクションを保存できませんでした: {message}"
+      "failed": "リダクションを保存できませんでした: {message}",
+      "redact": "リダクション"
     },
     "settings": {
       "open": "設定",
@@ -41777,15 +41913,12 @@
       "windowHelp": "クエリとボリュームを遡って集計する期間です。未使用とは、この期間に何も使用しなかったことを意味します。サイズと機密性に関する検出結果は直近 7 日間のサンプルから取得し、値の分布は直近 24 時間を表示します。",
       "hours": "{count} 時間 | {count} 時間",
       "days": "{count} 日 | {count} 日",
-      "discard": "破棄",
       "save": "保存",
       "lastSaved": "最終保存 {time}",
       "saved": "設定を保存しました",
       "savedOff": "保存しました。この組織では分析はスケジュールされていません。",
       "savedFirstRun": "保存しました。最初の実行が直ちに予定されています。",
       "saveFailed": "設定を保存できませんでした: {message}",
-      "runNowHeading": "今すぐ実行",
-      "runNowHint": "次回の実行を待たずに、今すぐ実行をリクエストします。実行が予定されているか進行中の場合、その実行がこのリクエストに応答します。",
       "runNow": "今すぐ実行",
       "runNeedsEnabled": "先に Advisor をオンにしてください",
       "run_queued": "実行をリクエストしました。完了するまで、各ページには以前の結果が表示されます。",
@@ -41798,7 +41931,9 @@
       "rulesHeading": "検出結果の判定方法",
       "patternRuleLabel": "ログパターン",
       "patternRule": "ログ。テキストが最も多く含まれる、サンプリングされた全文検索フィールド内の最大20グループ。この条件が自身のサンプリング済み行すべてに一致し、他の行がその一致の最大5%である場合にリストされます",
-      "rulesNote": "これらのルールはすべての組織で共通です。ある検出結果がお客様のケースに当てはまらない場合は、その検出結果を無視してください。"
+      "rulesNote": "これらのルールはすべての組織で共通です。ある検出結果がお客様のケースに当てはまらない場合は、その検出結果を無視してください。",
+      "scheduleHelp": "分析を実行するタイミングと、さかのぼる期間です。",
+      "lastRunLabel": "前回の実行"
     },
     "rule": {
       "where": "条件",
@@ -41806,8 +41941,6 @@
       "field": "フィールド",
       "value": "値",
       "listValue": "値(カンマ区切り)",
-      "removeTerm": "この条件を削除",
-      "addTerm": "条件を追加",
       "operators": {
         "in": "のいずれか",
         "not_in": "のいずれでもない",
@@ -41833,23 +41966,31 @@
       "runsColumn": "実行回数",
       "applied": "適用しました",
       "existing": "このルールはすでに追跡されています。{by} が {time} に登録しました。",
-      "openApplied": "適用済みを開く",
       "volume": "破棄されるもの",
       "countLine": "過去 7 日間の {total} 行中 {matched} 行が一致します({share})。1 日あたり約 {perDay} 行、{bytes} です。",
       "countLineNoBytes": "過去 7 日間の {total} 行中 {matched} 行が一致します({share})。1 日あたり約 {perDay} 行です。",
       "countLinePartial": "これまでに読み取った {total} 行のうち {matched} 行が一致します。集計が途中で打ち切られたため、1 日あたりの値は表示しません。",
-      "streamLine": "1 日あたり {bytes}、{rows} 行です。 | 1 日あたり {bytes}、{rows} 行です。",
       "fieldLine": "1 日あたり約 {bytes}。ストリームの保存バイト数の {share} に相当し、行の {empty} で空です。",
       "fieldNoSize": "最新のサンプルには、このフィールドのサイズがありません。",
       "periodCount": "あなたの権限で、過去 {days} 日間を今カウントしました。バイト数はストリームの平均行サイズを使用しています。",
       "periodSample": "フィールドサイズは {time} のサンプルから推定しています。",
       "periodVolume": "{time} の実行時点のストリーム量です。",
-      "dependencies": "データが減る対象(過去 {days} 日間)",
-      "dependenciesWarning": "保存済みオブジェクトまたはクエリが、このルールで破棄されるデータを読み取っています。ルールが適用されると、見えるデータが減ります。",
-      "dependenciesNone": "チェックした対象のうち、このルールで破棄されるデータを読み取るものはありません。",
-      "checked": "チェック対象: ダッシュボード、アラート、パイプライン、過去 {days} 日間のクエリ。",
-      "checkedObjects": "チェック対象: ダッシュボード、アラート、パイプライン。",
-      "why": "理由",
+      "dependencies": {
+        "stream": "このメトリクスを使っているものはありますか？",
+        "field": "このフィールドを使っているものはありますか？",
+        "rows": "これらの行を使っているものはありますか？"
+      },
+      "dependenciesWarning": {
+        "one": "はい。破棄すると、一部のダッシュボード、アラート、検索に届くデータが減ります。",
+        "rows": "はい。破棄すると、一部のダッシュボード、アラート、検索に届くデータが減ります。"
+      },
+      "dependenciesNone": {
+        "one": "いいえ。これを使っているものは見つかりませんでした。",
+        "rows": "いいえ。これらを使っているものは見つかりませんでした。"
+      },
+      "checked": "確認済み: 過去 {days} 日間のダッシュボード、アラート、パイプライン、検索",
+      "checkedObjects": "確認済み: ダッシュボード、アラート、パイプライン",
+      "why": "推奨理由: {reason}",
       "reason": {
         "names_field": "ルールのフィールドを使用",
         "reads_stream": "このストリームを読み取り",
@@ -41872,36 +42013,66 @@
           "select": "このフィールドを選択したクエリ {count} 件 | このフィールドを選択したクエリ {count} 件"
         }
       },
-      "notChecked": "未チェック: {kinds}",
+      "notChecked": {
+        "one": "チェックできなかった項目: {list}。破棄する前にご自身で確認してください。",
+        "rows": "チェックできなかった項目: {list}。破棄する前にご自身で確認してください。"
+      },
       "queriesTruncated": "頻度の高い検索のみを確認しました。頻度の低い検索は確認していません。",
       "queryTextsMissing": "検索は確認していません。使用状況データに検索テキストがありません。",
       "pathTitle": "破棄する場所",
       "atSender": "送信側",
       "inPipeline": "パイプライン内",
-      "senderNote": "転送量と従量課金の取り込み量を節約できます。送信側にブロックを追加してから、ここに戻って「適用しました」をクリックしてください。",
-      "keys": "送信側での名前",
-      "keysHelp": "スニペットと Fleet の変更には右側の名前が使われます。保存された名前は送信側で使われている名前と異なる場合があります。異なる場合は修正してください。",
-      "storedName": "保存された名前",
-      "senderName": "送信側での名前",
-      "pipelineNote": "ストリームのリアルタイムパイプラインに条件ノードを追加し、これらの条件のいずれかが true のときにレコードを保持するようにしてから、「適用しました」をクリックしてください。取り込みは引き続き課金対象です。",
+      "senderNote": "このブロックを送信元に追加してから、「適用しました」をクリックしてください。",
+      "pipelineNote": "これらの条件のいずれかが真のときにレコードを保持する条件ノードを、ストリームのリアルタイムパイプラインに追加してから、「適用しました」をクリックしてください。取り込みは引き続き計量されます。",
       "vrlNote": "この関数をストリームのリアルタイムパイプラインに追加し、「適用しました」をクリックしてください。取り込みは引き続き課金されます。",
       "tracked": "このルールは「適用済み」で追跡されています",
       "trackFailed": "ルールを登録できませんでした: {message}",
       "saveDraft": "Fleet ドラフトとして保存",
-      "createPipeline": "パイプラインを作成",
-      "extendPipeline": "パイプラインに追加",
       "otherSenders": "Fleet が管理していない送信元には、同じブロックを手動で追加してください。",
-      "pipelineCreate": "アドバイザーは、このストリーム上にリアルタイムパイプライン {name} を作成してこれらの行をドロップします。ストリームの唯一のパイプラインスロットを占有します。",
-      "pipelineExtend": "アドバイザーはこのルールをパイプライン {name} に追加します。このパイプラインはこれらの行をドロップします。",
-      "pipelineAutoNote": "アドバイザーはこの条件自体を書き込みます。これらの条件のいずれかが true のときにレコードを保持します。取り込みは引き続き課金対象です。",
-      "pipelineCreateField": "アドバイザーは、このフィールドを削除する関数 {function} を保存し、このストリーム上にそれを実行するリアルタイムパイプライン {name} を作成します。これにより、ストリームの唯一のパイプラインスロットが使用されます。",
-      "pipelineExtendField": "アドバイザーは、パイプライン {name} が実行する関数 {function} 内でこのフィールドを削除します。",
-      "pipelineAutoNoteField": "アドバイザーはこの関数を自ら作成します。すべてのレコードからこのフィールドを削除します。取り込みは引き続き計測されます。",
+      "pipelineCreate": "アドバイザーはこれらの行をドロップするパイプライン {name} を作成します。ストリームの唯一のパイプラインスロットを使用します。取り込みは引き続き計量されます。",
+      "pipelineExtend": "アドバイザーはこのルールをパイプライン {name} に追加します。取り込みは引き続き計量されます。",
+      "pipelineCreateField": "アドバイザーはこのフィールドをドロップするパイプライン {name} を作成します。ストリームの唯一のパイプラインスロットを使用します。取り込みは引き続き計量されます。",
+      "pipelineExtendField": "アドバイザーはパイプライン {name} でこのフィールドをドロップします。取り込みは引き続き計量されます。",
       "draftSaved": "Fleet ドラフトとして保存し、「適用済み」で追跡しています。Fleet で公開してロールアウトしてください。",
-      "pipelineSaved": "パイプラインを保存し、ルールを「適用済み」で追跡しています"
+      "pipelineSaved": "パイプラインを保存し、ルールを「適用済み」で追跡しています",
+      "outdated": "古い",
+      "enterValue": "値を入力",
+      "regexInvalid": "この正規表現は無効です: {detail}",
+      "usePipeline": "パイプラインを使用",
+      "openRule": "ルールを開く",
+      "newDataOnly": "新しいデータにのみ適用されます。破棄されたデータは保存されず、復元できません。",
+      "newDataOnlyField": "新しいデータにのみ適用されます。ストリームが元のデータを保存していない限り、破棄したフィールドは復元できません。",
+      "blocked": {
+        "incomplete": "続行するには、フィールドを選び、すべての条件に値を入力してください。",
+        "regex": "続行するには、正規表現を修正してください。",
+        "previewFailed": "プレビューに失敗しました。続行するには再試行してください。",
+        "checking": "このルールで破棄されるものを確認しています…",
+        "countFailed": "カウントが完了しませんでした。続行するには再試行してください。",
+        "noRows": "ストリームに過去 {days} 日間の行がないため、ルールを確認できません。"
+      },
+      "drop": "破棄",
+      "metricLine": "このメトリクスの新しいデータは保存されなくなります。1 日あたり {bytes}（{samples} サンプル）を節約できます。 | このメトリクスの新しいデータは保存されなくなります。1 日あたり {bytes}（{samples} サンプル）を節約できます。",
+      "senderNameMetric": "送信側でのメトリクス名",
+      "senderNameField": "送信側での {field} の名前",
+      "senderNameHelp": "送信側が別の名前（たとえばドット付きの名前）を使う場合は変更してください。",
+      "senderNoteCollector": "次に、OpenObserve にエクスポートする各メトリクスパイプラインに {processor} を追加してください。",
+      "senderNotePrometheus": "ここに送信する remote_write に relabel ルールを追加してください。",
+      "rows": {
+        "dropped": "破棄される行",
+        "kept": "保持される行",
+        "newest": "最新 {count} 行 | 最新 {count} 行",
+        "noneDropped": "過去 {days} 日間にこの条件に一致する行はありません。",
+        "noneKept": "この条件は過去 {days} 日間のすべての行を破棄します。"
+      },
+      "addCondition": "条件を追加",
+      "removeCondition": "この条件を削除",
+      "showDetails": "詳細を表示",
+      "hideDetails": "詳細を非表示",
+      "howUsed": "使われ方",
+      "aboutFigures": "この数値について",
+      "senderRefused": "送信側ではこの条件を適用できません。代わりにパイプラインでこれらの行をドロップしてください。"
     },
     "applied": {
-      "count": "追跡中のルール {count} 件 | 追跡中のルール {count} 件",
       "kind": {
         "rows": "行",
         "field": "フィールド",
@@ -41919,15 +42090,34 @@
       "registeredBy": "登録者",
       "registeredAt": "登録日時",
       "empty": "追跡中のルールはありません",
-      "emptyHelp": "ルールを適用して「適用しました」をクリックすると、ここに表示されます。",
       "effect": "効果",
-      "stop": "追跡を停止",
-      "stopTitle": "このルールの追跡を停止しますか?",
-      "stopMessage": "Advisor はこのルールを忘れます。送信側またはパイプラインでの変更はそのまま残るため、そちらで元に戻してください。",
-      "stopped": "ルールの追跡を停止しました",
-      "stopFailed": "追跡を停止できませんでした: {message}",
+      "stop": "リストから削除",
+      "stopTitle": "このルールをリストから削除しますか？",
+      "stopMessage": {
+        "collector_manual": "これでは破棄は止まりません。データは引き続き破棄されます。 止めるには、送信側の設定からこのブロックを削除してください。",
+        "pipeline_manual": "これでは破棄は止まりません。データは引き続き破棄されます。 止めるには、ストリームのパイプラインから条件または関数を削除してください。"
+      },
+      "stopped": "ルールをリストから削除しました",
+      "stopFailed": "ルールをリストから削除できませんでした: {message}",
+      "turnOff": "オフにする",
+      "turnOffTitle": "このルールをオフにしますか？",
+      "turnOffMessage": {
+        "pipeline": "Advisor が自身のパイプラインからこのルールを削除し、新しいデータは破棄されなくなります。すでに破棄されたデータは復元できません。",
+        "fleet": "Advisor が Fleet の構成からこのルールを削除し、新しいバージョンを公開します。破棄が止まるのは、Fleet でそのバージョンをロールアウトしたときです。ルールが自分のドラフトにしかない場合は、ドラフトだけが変更されます。すでに破棄されたデータは復元できません。"
+      },
+      "turnedOff": {
+        "pipeline_changed": "ルールをオフにしました。新しいデータは破棄されません",
+        "draft_changed": "Fleet のドラフトからルールを削除しました",
+        "version_published": "ルールを含まないバージョン {version} を公開しました。破棄を止めるには、Fleet でロールアウトしてください。",
+        "record_only": "ルールはすでに存在しなかったため、一覧からのみ削除しました",
+        "fleet_record_only": "Fleet の構成にルールはすでに含まれていないため、一覧からのみ削除しました。コレクターが古いバージョンを実行している場合は、最新バージョンをロールアウトしてください。"
+      },
+      "turnOffFailed": "ルールをオフにできませんでした: {message}",
       "pending": "保留中",
-      "streamDeleted": "ストリーム削除済み"
+      "streamDeleted": "ストリーム削除済み",
+      "emptyStart": "まず概要で推奨の「破棄」を選びます。適用したルールはここに表示されます。",
+      "goToOverview": "概要へ移動",
+      "search": "ルールを検索"
     },
     "effect": {
       "titleRows": "破棄: {rule}",
@@ -41968,12 +42158,12 @@
       },
       "openFleet": "Fleet で開く",
       "openPipeline": "パイプラインを開く",
-      "streamDeleted": "ストリーム {stream} は削除されたため、測定する対象がありません。不要になったらルールの追跡を停止してください。",
+      "streamDeleted": "ストリーム {stream} は削除されたため、測定する対象がありません。",
       "leftBehind": {
         "collector_manual": "ブロックは送信側の設定に残ります。このストリームに書き込む送信側がなくなった場合は、そこで削除してください。",
         "pipeline_manual": "条件または関数はパイプラインに残り、この名前のストリームが作成されると再び動作します。不要な場合は、そこで削除してください。",
-        "fleet": "変更は Fleet の構成に残ります。不要な場合は、この変更を含まないバージョンを公開してください。",
-        "pipeline": "アドバイザーのパイプラインはストリームと一緒には削除されておらず、この名前のストリームが作成されると再び動作します。不要な場合は、パイプライン画面で削除してください。"
+        "fleet": "変更は Fleet の設定に残ります。ルールをオフにすると、そのルールを含まないバージョンが公開されます。",
+        "pipeline": "アドバイザーのパイプラインはストリームと一緒に削除されず、この名前のストリームが作成されると再び動作します。ルールをオフにするとパイプラインから削除されます。"
       },
       "state": {
         "in_effect": "有効",
@@ -42003,8 +42193,8 @@
       "undo": {
         "collector_manual": "元に戻すには、送信側の設定からブロックを削除してください。",
         "pipeline_manual": "元に戻すには、ストリームのパイプラインから条件または関数を削除してください。",
-        "fleet": "元に戻すには、Fleet で構成の前のバージョンを公開します。",
-        "pipeline": "元に戻すには、アドバイザーのパイプラインから条件を削除するか、パイプラインを無効にします。"
+        "fleet": "元に戻すには、ルールをオフにします。アドバイザーはそのルールを含まないバージョンを公開し、それを Fleet でロールアウトします。",
+        "pipeline": "元に戻すには、ルールをオフにします。アドバイザーがパイプラインからそのルールを削除します。"
       },
       "fleet": {
         "draft_in_fleet": "Fleet でドラフト",
@@ -42043,7 +42233,8 @@
       "alert": "アラート",
       "pipeline": "パイプライン",
       "anomaly_detection": "異常検知",
-      "saved_views": "保存済みビュー"
+      "saved_views": "保存済みビュー",
+      "slo": "SLO"
     },
     "patterns": {
       "about": "これらのパターンについて",
@@ -42062,7 +42253,57 @@
       "matched": "過去 7 日間でこの条件に一致する行は {count} 行です (ストリームの {share}) | 過去 7 日間でこの条件に一致する行は {count} 行です (ストリームの {share})",
       "dayValue": "{count} 行 | {count} 行",
       "estimate": "≈ {count}"
-    }
+    },
+    "merge": {
+      "open": "統合を分析",
+      "title": "ラベルを統合",
+      "subTitle": "{count} 個のラベルを統合した場合のプレビューです。何も変更されません。 | {count} 個のラベルを統合した場合のプレビューです。何も変更されません。",
+      "saves": "マージで削減できるもの",
+      "period": "直近 {minutes} 分間のおおよそのアクティブなシリーズ：{range}。 | 直近 {minutes} 分間のおおよそのアクティブなシリーズ：{range}。",
+      "notCounted": "集計されていません。",
+      "now": "現在",
+      "after": "統合後",
+      "saved": "削減されるシリーズ",
+      "noneSaved": "削減されるシリーズはありません",
+      "madeOf": "各シリーズは、これらのラベル値の 1 つの組み合わせです",
+      "showAllLabels": "{count} 個のラベルをすべて表示",
+      "showFewerLabels": "表示するラベルを減らす",
+      "values": "ユニーク値の数",
+      "state": "統合後",
+      "merged": "統合",
+      "stays": "残る",
+      "changes": "変更される内容 (過去 {days} 日) | 変更される内容 (過去 {days} 日)",
+      "changesBoth": "{objects}と{searches}の結果が変わります。",
+      "changesOne": "{what}の結果が変わります。",
+      "savedObjects": "{count} 件の保存済みオブジェクト | {count} 件の保存済みオブジェクト",
+      "changesNone": "確認した検索や保存済みオブジェクトで、マージされるラベルを読み取るものはありません。",
+      "noSearches": "このメトリクスを読み取った検索はありません。",
+      "searchesNaming": "{count} 件の検索が {labels} でフィルター、グループ化、または結合しています。 | {count} 件の検索が {labels} でフィルター、グループ化、または結合しています。",
+      "searchesAllLabels": "{count} 件の検索がすべてのラベルに依存しています。保存されたままの各シリーズを表示する、シリーズを比較する、または {sum} 以外の {functions} などの関数で結合しています。 | {count} 件の検索がすべてのラベルに依存しています。保存されたままの各シリーズを表示する、シリーズを比較する、または {sum} 以外の {functions} などの関数で結合しています。",
+      "searchesUnchanged": "{count} 件の検索は残るラベルでシリーズを合計するだけで、結果は変わりません。 | {count} 件の検索は残るラベルでシリーズを合計するだけで、結果は変わりません。",
+      "why": "理由",
+      "namesLabels": "{labels} を使用",
+      "keepsAllLabels": "すべてのラベルに依存",
+      "hiddenObjects": "さらに {count} 件の保存済みオブジェクトが変わりますが、開く権限がありません。 | さらに {count} 件の保存済みオブジェクトが変わりますが、開く権限がありません。",
+      "unaffectedObjects": "チェック済みの他の保存済みオブジェクトでこのメトリクスを読み取るものはありません。 | 他の {count} 件の保存済みオブジェクトがこのメトリクスを読み取り、結果は変わりません。 | 他の {count} 件の保存済みオブジェクトがこのメトリクスを読み取り、結果は変わりません。",
+      "gaps": "この分析で確認できなかったこと",
+      "gap": {
+        "noRecentData": "シリーズは数えられていません：直近 {minutes} 分間、このメトリクスにサンプルがありませんでした。 | シリーズは数えられていません：直近 {minutes} 分間、このメトリクスにサンプルがありませんでした。",
+        "estimateStopped": "時系列の集計が停止しました: {reason}",
+        "historyDays": "クエリ履歴のラベル読み取りは {expected} 日中 {days} 日分です。",
+        "unparsedSearches": "このメトリクスの検索 {count} 件を解析できませんでした。 | このメトリクスの検索 {count} 件を解析できませんでした。",
+        "searchesNotRead": "1 日の読み取り上限を超えた検索 {count} 件は読み取られませんでした。 | 1 日の読み取り上限を超えた検索 {count} 件は読み取られませんでした。",
+        "objectsUnknown": "{count} 件の保存済みオブジェクトが、ラベルを読み取れなかったクエリでこのメトリクスを読み取っています。 | {count} 件の保存済みオブジェクトが、ラベルを読み取れなかったクエリでこのメトリクスを読み取っています。",
+        "objectsNotScanned": "完了した実行で保存済みオブジェクトをスキャンしたものはまだありません。",
+        "runErrors": "前回の実行はエラーで終了したため、一部の情報が欠けている可能性があります: {error}",
+        "objectsNotChecked": "次の種類の保存済みオブジェクトはチェックされません: {kinds}。",
+        "labelLookups": "Prometheus API によるラベルと時系列の検索は記録されません。",
+        "attributeMapping": "各ラベルがどのコレクタ属性に由来するかは確認されていません。",
+        "notACounter": "集計されるのは累積カウンターのみです。このメトリクスは {type} です。"
+      }
+    },
+    "subtitle": "未使用、肥大化、機密のテレメトリを見つけて対処します",
+    "lastRun": "前回の実行: {date} {time}"
   },
   "secrets": {
     "title": "シークレット",
@@ -42104,7 +42345,7 @@
       "sourceCloudHelp": "使用時に外部ボールトから読み取ります。後から変更できません。",
       "sourceNoManageHelp": "クラウドシークレットには外部ボールトの管理権限が必要です。後から変更できません。",
       "value": "値",
-      "valueHelp": "書き込み専用。4文字以上。",
+      "valueHelp": "書き込み専用です。非常に短い値は応答でマスクされません。",
       "valuePlaceholder": "値を入力",
       "showValue": "値を表示",
       "hideValue": "値を非表示",
@@ -42132,8 +42373,8 @@
       "nameInvalid": "英字、数字、_ を使用し、先頭は英字または _ にしてください。",
       "nameTaken": "この名前のシークレットはすでに存在します。",
       "nameReferenced": "この名前はすでに別のものから参照されています。別の名前を選択してください。",
-      "valueTooShort": "4文字以上で入力してください。",
       "backendRequired": "外部 Vault を選択してください。",
+      "locatorRequired": "ボールト内でシークレットが保存されている場所を入力してください。",
       "notFound": "このシークレットまたは外部 Vault は存在しません。",
       "forbiddenLead": "このシークレットを変更する権限がありません。",
       "forbiddenDetail": "アクセス権が必要と思われる場合は、管理者にお問い合わせください。",
@@ -42246,6 +42487,8 @@
       "createPersists": "このフォームを保存せずに離れた場合でも、シークレットは今すぐ作成されます。",
       "valueHelp": "書き込み専用です。後から値を読み取ることはできません。",
       "uses": "{names} で使用中です。",
+      "usesNoRedirect": "{names} を使用します。リダイレクトは追跡されません。",
+      "noRedirect": "リダイレクトは追跡されません。",
       "row": {
         "noUse": "このシークレットは使用できません",
         "insecure": "https 経由でのみ送信されます"

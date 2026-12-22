@@ -13,8 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import useHttpStreaming from "@/composables/useStreamingSearch";
+import useHttpStreaming, { type StreamEnd } from "@/composables/useStreamingSearch";
+import { buildFieldValuesRequest } from "@/components/common/fieldPanel/fieldValuesRequest";
 import { b64EncodeUnicode, generateTraceContext } from "@/utils/zincutils";
+import { searchFailed } from "@/utils/searchComplete";
 
 /** The window a usual level is measured over. */
 export const BASELINE_LOOKBACK_US = 7 * 24 * 3_600_000_000;
@@ -24,6 +26,13 @@ const LOOKBACK_HOURS = 7 * 24;
 const MIN_REQUESTS = 20;
 // A week's level barely moves in minutes, and two reads of it must not draft two thresholds for one check.
 const KEEP_MS = 15 * 60_000;
+const HOUR_US = 3_600_000_000;
+/** The window an errors row's field must hold a value in before its week is measured. */
+export const VALUES_LOOKBACK_US = 24 * HOUR_US;
+// Most services set the field every few minutes, so a short read answers them without the day's scan.
+const QUICK_VALUES_US = HOUR_US / 2;
+// Rows without the field come back as one empty value, so a few ranks reach a set one when it exists.
+const VALUES_SIZE = 5;
 
 /** One usual-level query: the error count or the p95, scoped like the alert it sets a threshold for. */
 export interface BaselineRequest {
@@ -34,14 +43,20 @@ export interface BaselineRequest {
 
 export type Hit = Record<string, unknown>;
 
+/** The error field an errors row counts, under the filter its alert puts on the stream. */
+export interface ValuesProbe {
+  stream: { type: string; name: string };
+  field: string;
+  where: string;
+}
+
 const measured = new Map<string, { value: number; at: number }>();
+const valued = new Map<string, { value: boolean; at: number }>();
 
 const num = (value: unknown): number => {
   const n = Number(value);
   return Number.isFinite(n) ? n : 0;
 };
-
-const HOUR_US = 3_600_000_000;
 
 // A young service has fewer hours than the lookback, so dividing by the whole week would undercount its rate.
 const hoursOfData = (hits: Hit[], end: number): number => {
@@ -76,8 +91,27 @@ export const measureBaseline = (
   });
 };
 
-/** Drops every kept level, so the next read measures again. */
-export const forgetBaselines = (): void => measured.clear();
+/** Whether the field has a value under the probe's filter in the last 24 hours, read over 30 minutes first; null when a read failed or was stopped. */
+export const hasFieldValues = async (
+  org: string,
+  probe: ValuesProbe,
+  signal?: AbortSignal,
+): Promise<boolean | null> => {
+  const key = [org, probe.stream.type, probe.stream.name, probe.field, probe.where].join("\n");
+  const kept = valued.get(key);
+  if (kept && Date.now() - kept.at < KEEP_MS) return kept.value;
+  const value =
+    (await readValues(org, probe, QUICK_VALUES_US, signal)) ||
+    (await readValues(org, probe, VALUES_LOOKBACK_US, signal));
+  if (value !== null && !signal?.aborted) valued.set(key, { value, at: Date.now() });
+  return value;
+};
+
+/** Drops every kept level and values check, so the next read asks again. */
+export const forgetBaselines = (): void => {
+  measured.clear();
+  valued.clear();
+};
 
 /** One aggregate query's rows over the 7 days before `end`; null when it failed or was stopped. */
 export const readHits = (
@@ -127,6 +161,59 @@ export const readHits = (
         },
         error: () => resolve(null),
         complete: () => resolve(hits),
+      },
+    );
+  });
+
+/** Whether one `_values_stream` read of the field over the window found a set value; null when it failed or was stopped. */
+const readValues = (
+  org: string,
+  probe: ValuesProbe,
+  windowUs: number,
+  signal?: AbortSignal,
+): Promise<boolean | null> =>
+  new Promise((resolve) => {
+    if (signal?.aborted) return resolve(null);
+    const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
+    const { traceId } = generateTraceContext();
+    signal?.addEventListener(
+      "abort",
+      () => {
+        cancelStreamQueryBasedOnRequestId({ trace_id: traceId, org_id: org });
+        resolve(null);
+      },
+      { once: true },
+    );
+    const end = Date.now() * 1000;
+    const queryReq = buildFieldValuesRequest({
+      field: probe.field,
+      stream: probe.stream.name,
+      streamType: probe.stream.type,
+      startTime: end - windowUs,
+      endTime: end,
+      size: VALUES_SIZE,
+      where: probe.where,
+    });
+    let found = false;
+    let cut = false;
+    void fetchQueryDataWithHttpStream(
+      { queryReq, type: "values", traceId, org_id: org, meta: queryReq },
+      {
+        data: (_payload: unknown, res: any) => {
+          // The server can mark a read partial on its metadata event as well as on its hits.
+          if (res?.type === "search_response_metadata" || res?.type === "search_response_hits") {
+            cut ||= searchFailed(res.content?.results);
+          }
+          if (res?.type !== "search_response_hits") return;
+          const hits: any[] = res.content?.results?.hits ?? [];
+          found ||= hits.some((hit) =>
+            (hit?.values ?? []).some((v: any) => v?.zo_sql_key != null && v.zo_sql_key !== ""),
+          );
+        },
+        error: () => resolve(null),
+        // A read cut short by the server or the wire may have dropped the value, so only a whole one says none.
+        complete: (_payload: unknown, end?: StreamEnd) =>
+          resolve(found || (end?.partial !== true && !cut) ? found : null),
       },
     );
   });

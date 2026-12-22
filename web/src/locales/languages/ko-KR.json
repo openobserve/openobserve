@@ -2280,6 +2280,16 @@
     "setupIngestion": "프로파일 수집 설정",
     "setupIngestionDesc": "프로파일링 데이터 소스 연결",
     "noSeries": "데이터 없음",
+    "topTraces": "상위 트레이스",
+    "topTracesHint": "이 실행에서 샘플이 가장 많은 트레이스",
+    "topTracesEmpty": "이 시간 범위에서 이 샘플들에 연결된 트레이스가 없습니다.",
+    "topTracesIncomplete": "검색 일부가 실패하여 목록이 불완전합니다. 다시 시도하세요.",
+    "topTracesRangeLimit": "상위 트레이스를 표시하려면 더 짧은 시간 범위를 선택하세요.",
+    "copyTraceId": "트레이스 ID {id} 복사",
+    "openTrace": "트레이스 열기",
+    "openTraceFor": "트레이스 {id} 열기",
+    "allServices": "모든 서비스",
+    "traceWindowHint": "프로파일은 60초 창으로 저장되므로, 트레이스 결과에는 시간 범위보다 최대 2분 이전 및 1분 이후 데이터도 포함됩니다.",
     "noResults": "프로파일을 찾을 수 없습니다",
     "noProfilesFound": "프로파일을 찾을 수 없습니다",
     "noProfilesFoundDesc": "선택한 시간 범위에 이 스트림의 프로파일 데이터가 없습니다. 더 넓은 시간 범위나 다른 서비스를 선택해 보세요.",
@@ -12519,6 +12529,19 @@
         "notAttached": "{name}이(가) 이 알림에 연결되지 않았습니다.",
         "notRemoved": "{name}이(가) 이 알림에서 제거되지 않았습니다."
       },
+      "detection": {
+        "chip": "이 탐지에서 시작되는 AutoResolve {count}개: {names} | 이 탐지에서 시작되는 AutoResolve {count}개: {names}",
+        "emptyTitle": "이 탐지에는 AutoResolve가 없습니다.",
+        "lead": "이 탐지가 발생하면 원인을 찾습니다. 변경하기 전에 먼저 묻습니다.",
+        "leadSlack": "이 탐지가 발생하면 원인을 찾습니다. 변경하기 전에 Slack에서 먼저 묻습니다.",
+        "runsOnCases": "실행은 이 탐지가 여는 각 케이스의 대응 탭에 표시됩니다.",
+        "openCases": "해당 케이스 열기",
+        "deleteWarning": "이 탐지에서 시작되는 AutoResolve {count}개: {names}. 저장된 상태로 유지되며 다른 알림도 그대로 유지됩니다. 이 탐지에서는 더 이상 시작되지 않습니다. | 이 탐지에서 시작되는 AutoResolve {count}개: {names}. 저장된 상태로 유지되며 다른 알림도 그대로 유지됩니다. 이 탐지에서는 더 이상 시작되지 않습니다.",
+        "bulkDeleteLine": "{detection}: 이 탐지에서 시작되는 AutoResolve {count}개: {names}. | {detection}: 이 탐지에서 시작되는 AutoResolve {count}개: {names}.",
+        "bulkDeleteTail": "저장된 상태로 유지되며 다른 알림도 그대로 유지됩니다. 이 탐지들에서는 더 이상 시작되지 않습니다.",
+        "deleteUnknown": "이 탐지에서 시작되는 AutoResolve를 확인하지 못했습니다. 해당하는 AutoResolve는 이 탐지에서 더 이상 시작되지 않습니다. | 이 {count}개 탐지에서 시작되는 AutoResolve를 확인하지 못했습니다. 해당하는 AutoResolve는 이 탐지들에서 더 이상 시작되지 않습니다.",
+        "lineLoadFailed": "불러오지 못했습니다"
+      },
       "drawer": {
         "title": "{alert}용 AutoResolve",
         "triageTitle": "AutoResolve로 {alert} 트리아지",
@@ -14829,6 +14852,8 @@
       "alertUpdatedNoDestination": "대상 없이 알림이 업데이트되었습니다.",
       "editConflict": "이 알림은 열린 후에 변경되었습니다. 최신 버전을 확인하려면 새로 고침하세요. 여기서 저장하지 않은 편집 내용은 사라집니다.",
       "reloadAlert": "새로 고침",
+      "saveFailedNoResponse": "알림을 저장하지 못했습니다. 연결을 확인하고 다시 시도하세요.",
+      "saveFailedWithStatus": "알림을 저장하지 못했습니다(HTTP {status}). 다시 시도하세요.",
       "alertSaved": "알림이 성공적으로 저장되었습니다.",
       "alertSavedNoDestination": "대상 없이 알림이 저장되었습니다.",
       "cloneAnomalyFailed": "이상 탐지 복제 실패",
@@ -17418,7 +17443,8 @@
     "preview": "미리보기",
     "test": "테스트",
     "saved": "대상이 성공적으로 저장되었습니다",
-    "staleSave": "다른 사람이 이 대상을 연 뒤에 저장하여 변경 사항이 저장되지 않았습니다. 저장된 대상이 지금 로드되었으니 변경 사항을 다시 적용하세요.",
+    "staleSave": "저장되지 않음: 다른 사람이 변경했습니다. 다시 불러왔으니 변경 사항을 다시 적용하세요.",
+    "readOnlySave": "이 대상을 볼 수는 있지만 변경할 수는 없습니다.",
     "customWebhook": "사용자 지정 (웹후크)",
     "customEmail": "사용자 지정 (이메일)",
     "custom": "사용자 지정",
@@ -29093,6 +29119,14 @@
       "drawerRequests": "요청",
       "drawerLimits": "제한",
       "eventsUnscoped": "모든 클러스터 — 이벤트는 클러스터 레이블이 없습니다",
+      "eventsSource": "출처: {stream}",
+      "eventsSourceTip": "{cluster}의 이벤트는 {stream}에서 읽습니다.",
+      "eventsEmptyTitle": "{stream}에 {cluster}의 이벤트가 없습니다",
+      "eventsEmptyHint": "더 넓은 시간 범위를 시도하거나 수집기가 {stream}으로 이벤트를 보내는지 확인하세요.",
+      "eventsOpenInLogs": "로그에서 열기",
+      "eventsNoStreamTitle": "이벤트 스트림을 찾을 수 없습니다",
+      "eventsNoStreamHint": "읽을 수 있는 스트림 중 이름이 {default} 또는 {pattern}인 스트림이 없습니다. 수집기에서 Kubernetes 이벤트를 그중 하나로 보내거나 관리자에게 접근 권한을 요청하세요.",
+      "eventsStreamCandidates": "{default} 또는 {pattern}",
       "drawerAddresses": "주소",
       "drawerOs": "OS",
       "drawerOsImage": "OS 이미지",
@@ -29261,6 +29295,7 @@
       "drawerEvents": "이벤트",
       "drawerEventsUnscoped": "이벤트에 클러스터 레이블이 없습니다",
       "drawerEventsEmpty": "이 시간 범위에서 이벤트를 찾을 수 없음",
+      "drawerEventsEmptyIn": "이 시간 범위에 {stream}에서 이벤트를 찾을 수 없습니다",
       "drawerReason": "사유",
       "drawerSource": "소스",
       "drawerCount": "개수",
@@ -29289,8 +29324,8 @@
       "mapLabelsHeaderNodes": "레이블 ({n}개 노드 중 {k}개에서 확인됨)",
       "mapLabelsNoneSeenPods": "지난 24시간 동안 확인된 파드 레이블이 없습니다",
       "mapLabelsNoneSeenNodes": "지난 24시간 동안 확인된 노드 레이블이 없습니다",
-      "mapLabelsNoStream": "레이블을 사용하려면 k8s_events에 쿠버네티스 객체가 필요합니다",
-      "mapLabelsUnscoped": "레이블을 사용할 수 없음: k8s_events에 클러스터 레이블이 없습니다",
+      "mapLabelsNoStream": "이벤트 스트림을 찾을 수 없습니다",
+      "mapLabelsUnscoped": "{stream}에 클러스터 레이블이 없습니다",
       "mapLabelsNoData": "레이블을 사용할 수 없음: 맵 데이터가 없습니다",
       "mapLabelsLoading": "레이블 로딩 중…",
       "mapLabelsFailed": "레이블을 불러올 수 없음 (쿼리 실패)",
@@ -29875,6 +29910,10 @@
         "title": "아직 수집된 서버 활동이 없습니다",
         "description": "이 차트는 데이터베이스 수신기가 생성하는 {stream}에서 샘플을 읽습니다. 트레이스만으로는 채울 수 없습니다.",
         "action": "데이터베이스 수신기 설정"
+      },
+      "serverFieldMissing": {
+        "title": "아직 이 차트에 대한 샘플이 없습니다",
+        "description": "{stream}에 아직 {field}를 포함한 레코드가 없습니다. 데이터베이스 수신기가 해당 값을 전달하면 차트가 채워집니다."
       },
       "byDims": {
         "query": "쿼리별",
@@ -36274,7 +36313,7 @@
       "existsAll": "이 알림은 이미 추가되어 추가할 항목이 없습니다. | 이 목록의 알림 {count}개가 모두 이미 추가되어 추가할 항목이 없습니다.",
       "existsSome": "알림 {count}개는 이미 추가되어 제외되었습니다. | 알림 {count}개는 이미 추가되어 제외되었습니다.",
       "skipped": "알림 {count}개는 이미 존재하여 건너뛰었습니다. | 알림 {count}개는 이미 존재하여 건너뛰었습니다.",
-      "create": "알림 추가",
+      "createCount": "{count}개 알림 추가 | {count}개 알림 추가",
       "cancel": "취소",
       "close": "닫기",
       "status": {
@@ -36308,7 +36347,8 @@
       "waiting": {
         "measuring": "알림 {count}개 중 {waiting}개 측정 중… | 알림 {count}개 중 {waiting}개 측정 중…",
         "checking": "알림 {count}개 중 {waiting}개 확인 중… | 알림 {count}개 중 {waiting}개 확인 중…",
-        "both": "알림 {count}개 중 {checking}개 확인 및 {measuring}개 측정 중…"
+        "both": "알림 {count}개 중 {checking}개 확인 및 {measuring}개 측정 중…",
+        "skip": "지금 추가하면 건너뜁니다. | 지금 추가하면 건너뜁니다."
       }
     },
     "decisions": {
@@ -36690,8 +36730,10 @@
       "latencyReason": "AutoObserve가 지난 7일 동안 {service}의 평소 지연 시간을 찾지 못했습니다. 이 알림을 추가하려면 임계값을 설정하세요.",
       "measuring": "7일 동안의 평소 수준을 측정하는 중…",
       "noUsual": "7일 동안 없음",
+      "noUsualDay": "1일 동안 없음",
       "notMeasured": "측정되지 않음",
       "timedOut": "측정 시간이 너무 오래 걸렸습니다. 임계값을 설정하세요.",
+      "quietDay": "지난 하루 동안 오류가 없습니다. 임계값을 설정하세요.",
       "placeholder": "임계값 설정",
       "placeholderShort": "값 설정",
       "required": "임계값을 설정하세요",
@@ -37034,7 +37076,8 @@
           "requests": "요청 ({window})"
         },
         "more": "+{count}개 더",
-        "eventsNoStream": "파드 이벤트를 포함하는 읽기 가능한 k8s_events 스트림이 없습니다.",
+        "eventsNoStream": "파드 이벤트를 전달하는 읽을 수 있는 {stream} 스트림이 없습니다.",
+        "eventsManyStreams": "파드 이벤트가 여러 스트림에 분산되어 있습니다. 로그를 열고 이 클러스터의 스트림을 선택하세요.",
         "logsNoStream": "이 파드의 이름 및 네임스페이스 필드를 포함하는 로그 스트림이 없습니다.",
         "logsNoClusterField": "이 로그 스트림에는 클러스터 필드가 없으므로 다른 클러스터에 있는 이름이 같은 파드의 로그가 포함될 수 있습니다",
         "linkFailed": "파드 링크를 열 수 없습니다. 다시 시도하세요.",
@@ -38218,7 +38261,67 @@
         "runLocked": "{run}은(는) 이 케이스의 실시간 실행입니다. 이 실행이 끝나면 새 실행을 시작할 수 있습니다.",
         "related": "이 케이스의 탐지에 대해 저장된 AutoResolve",
         "emptyTitle": "이 케이스의 탐지에 대한 AutoResolve가 없습니다.",
-        "empty": "AutoResolve는 탐지가 발생할 때 원인을 찾고, 변경하기 전에 먼저 확인합니다. 여기에서 대응을 받으려면 탐지에 하나를 연결하세요."
+        "empty": "AutoResolve는 탐지가 발생할 때 원인을 찾고, 변경하기 전에 먼저 확인합니다. 여기에서 대응을 받으려면 탐지에 하나를 연결하세요.",
+        "noteDetection": "이 탐지가 여는 각 케이스에서 해당 케이스의 IP와 사용자를 사용해 실행됩니다. 변경하기 전에 먼저 묻습니다.",
+        "setUp": "AutoResolve 설정",
+        "setUpLead": "이 케이스에서 설정하세요. 지금 이 케이스에서 실행된 후, 그다음 “{detection}” 탐지가 여는 모든 새 케이스에서 실행됩니다.",
+        "setUpLeadMany": "이 케이스에서 설정하세요. 지금 이 케이스에서 실행된 후, 해당 탐지들이 여는 모든 새 케이스에서 실행됩니다.",
+        "runOnceOnCase": "이 케이스에서 한 번 실행",
+        "needsAuthor": "AutoResolve와 이 탐지에 대한 편집 권한이 필요합니다.",
+        "goneLead": "이 탐지들에서는 새 케이스에 대해 AutoResolve를 시작할 수 없습니다.",
+        "detectionGone": "탐지 삭제됨",
+        "detectionHidden": "이 탐지를 읽을 수 없습니다",
+        "detectionUnsupported": "AutoResolve를 시작할 수 없습니다",
+        "noDetectionTitle": "이 케이스를 연 탐지가 없습니다.",
+        "noDetectionLead": "이 케이스에서 AutoResolve를 한 번 실행하세요. 탐지가 없으면 새 케이스에서 AutoResolve가 시작되지 않습니다.",
+        "onDetection": "이 케이스의 탐지에 대해 | 이 케이스의 탐지들에 대해",
+        "thisCase": "이 케이스",
+        "runAgain": "이 케이스에서 다시 실행",
+        "runAgainWait": "이 케이스의 실행이 끝나면 시작할 수 있습니다.",
+        "runOther": "다른 목표로 한 번 실행",
+        "pausedTag": "일시 중지됨 · 새 케이스에서 시작되지 않음",
+        "pausedNote": "탐지에는 AutoResolve가 하나만 있으므로 여기서는 설정할 수 없습니다. 새 케이스에서 다시 시작하려면 이 AutoResolve를 재개하세요.",
+        "noneYet": "아직 AutoResolve가 없습니다",
+        "startedByDetection": "탐지 {name}에 의해 시작됨",
+        "relatedDeleted": "해당 탐지가 삭제되었습니다",
+        "linksFailed": "이 케이스의 탐지 중 어떤 탐지에 이미 AutoResolve가 있는지 확인하지 못했습니다.",
+        "card": {
+          "runsOn": "{detections}에서 비롯된 모든 새 케이스에서 실행됩니다.",
+          "pausedBy": "{name}님이 {time}에 일시 중지함",
+          "uses": "{mcps} 사용",
+          "setUpBy": "{name}님이 {time}에 설정함",
+          "partlyPausedTag": "부분 일시중지됨",
+          "pausedFor": "{detections}의 새 케이스에 대해 일시중지됨",
+          "resume": "재개",
+          "linksLoading": "이를 시작하는 새 케이스 확인 중…",
+          "linksFailed": "이를 시작하는 새 케이스를 확인하지 못했습니다."
+        },
+        "composer": {
+          "lead": "이 케이스에서 채워졌습니다. 시작하기 전에 원하는 내용을 변경하세요.",
+          "titleOnce": "AutoResolve 한 번 실행",
+          "name": "이름",
+          "nameOnce": "새 케이스에서 실행될 때만 저장됩니다.",
+          "mcpsHint": "해당 실행은 이 MCP만 사용할 수 있습니다.",
+          "mcpsCantApprove": "{mcps}에서는 변경 사항을 승인할 수 없으므로 새 케이스에서 시작할 수 없습니다. 해당 MCP를 제거하거나 여기에서 한 번 실행하세요.",
+          "runOn": "실행 시점",
+          "thisCase": "지금 이 케이스",
+          "thisCaseOf": "지금 이 케이스 ({entities})",
+          "entitiesMore": "{first} 외 {n}개",
+          "noDetection": "이 케이스에는 탐지가 없으므로 새 케이스에서 AutoResolve를 시작하는 항목이 없습니다.",
+          "everyCase": "“{detection}”이(가) 여는 모든 새 케이스",
+          "everyCaseMany": "이 탐지들이 여는 모든 새 케이스:",
+          "alreadyHas": "이미 {name}이(가) 있습니다",
+          "needsAuthor": "AutoResolve와 이 탐지에 대한 편집 권한이 필요합니다",
+          "createAndRun": "생성 후 실행",
+          "create": "생성",
+          "runOnce": "한 번 실행",
+          "saveFailed": "{reason} 이 케이스에서는 아무것도 시작되지 않았습니다.",
+          "fromAnalysis": "이 케이스의 분석에서 제안되었습니다.",
+          "fromDetection": "탐지에서 제안되었습니다.",
+          "detectionGoal": "이 케이스의 {nouns}에 대한 “{detection}”이(가) 공격인지 확인하고, 공격이면 중지하세요.",
+          "entityInGoal": "이 케이스의 {noun}",
+          "linksUnknown": "AutoResolve에 대해 아직 확인되지 않음"
+        }
       },
       "noAccess": "이 케이스의 대응을 볼 수 없습니다. 관리자에게 AutoResolve 보기 권한을 요청하세요.",
       "sharedNote": "보안 케이스와 공유됩니다. 한 번에 하나의 실시간 실행만 가능합니다. 변경하기 전에 먼저 확인합니다.",
@@ -41506,8 +41609,6 @@
   },
   "telemetryAdvisor": {
     "title": "텔레메트리 어드바이저",
-    "updatedAt": "{time}에 업데이트됨",
-    "refresh": "새로 고침",
     "retry": "다시 시도",
     "noEditRight": "이 설정을 볼 수는 있지만 변경할 수는 없습니다. 변경하려면 텔레메트리 어드바이저에 대한 업데이트 권한이 필요합니다.",
     "noPostRight": "텔레메트리 어드바이저에 대한 생성 권한이 필요합니다",
@@ -41559,7 +41660,8 @@
       "shortenRetention": "보존 기간 단축",
       "streamSettings": "스트림 설정",
       "openLogs": "로그에서 열기",
-      "drop": "삭제…"
+      "drop": "삭제…",
+      "dropField": "필드 삭제"
     },
     "off": {
       "title": "텔레메트리 볼륨이 어디로 가는지 확인하세요",
@@ -41575,9 +41677,32 @@
     },
     "overview": {
       "all": "전체",
-      "chip": "{label} {count}",
       "empty": "미해결 권장 사항이 없습니다",
-      "emptyHelp": "순위와 분포는 로그, 메트릭, 트레이스 탭에 있습니다."
+      "emptyHelp": "순위와 분포는 로그, 메트릭, 트레이스 탭에 있습니다.",
+      "unusedReason": "{days}일 동안 검색과 확인된 저장 객체가 없습니다 | {days}일 동안 검색과 확인된 저장 객체가 없습니다",
+      "more": "+{count}개 더",
+      "capped": "목록에 처음 {count}개 결과만 표시됩니다",
+      "count": {
+        "sensitive_field": "민감한 필드 {count}개 | 민감한 필드 {count}개",
+        "unused_field": "사용하지 않는 필드 {count}개 | 사용하지 않는 필드 {count}개",
+        "index_remove": "제거할 인덱스 {count}개 | 제거할 인덱스 {count}개"
+      },
+      "evidence": {
+        "sensitive": "{fields}에 개인 데이터가 있습니다",
+        "unusedFields": "{fields} 사용되지 않음",
+        "indexRemove": "{fields}의 인덱스가 사용되지 않음",
+        "unusedStream": "{days}일 동안 검색 또는 사용 없음 | {days}일 동안 검색 또는 사용 없음",
+        "perDay": "{size}/일"
+      },
+      "findings": {
+        "wholeStream": "전체 스트림",
+        "label": "{stream}의 발견 사항"
+      },
+      "child": {
+        "hits": "샘플링된 {sampled}개 행 중 {hits}개 | 샘플링된 {sampled}개 행 중 {hits}개",
+        "redact": "이 필드 가리기",
+        "ignore": "이 발견 항목 무시"
+      }
     },
     "columns": {
       "kind": "종류",
@@ -41604,10 +41729,6 @@
       "empty": "비어 있음",
       "avgValue": "평균 값",
       "index": "인덱스",
-      "distinct": "샘플 내 고유값",
-      "distinctHelp": "샘플링된 행의 고유값 수입니다. 값이 더 많은 레이블은 하한값을 표시합니다.",
-      "filterRefs": "필터 참조",
-      "filterRefsHelp": "해당 기간의 쿼리에서 필드를 조건으로 사용한 횟수입니다. match_all()을 사용한 쿼리는 모든 전체 텍스트 필드에 대해 집계되므로 하나의 쿼리가 두 번 집계될 수 있습니다. 검색 횟수가 아닙니다.",
       "grouped": "그룹 기준",
       "groupedHelp": "해당 기간에 필드를 기준으로 그룹화, 집계 또는 정렬한 쿼리",
       "selected": "선택 기준",
@@ -41630,7 +41751,14 @@
       "template": "템플릿",
       "sampleShare": "샘플 비율",
       "estRows7d": "예상 행 수, 7일",
-      "estRows7dHelp": "샘플 비율 × 최근 7일간 스트림의 행 수"
+      "estRows7dHelp": "샘플 비율 × 최근 7일간 스트림의 행 수",
+      "filters": "필터",
+      "filtersHelp": "필터 참조: 기간 내 쿼리가 이 필드를 조건으로 사용한 횟수입니다. match_all()이 있는 쿼리는 모든 전체 텍스트 필드에 대해 집계되므로 한 쿼리가 두 번 집계될 수 있습니다. 검색 횟수가 아닙니다.",
+      "shareOfSpans": "스팬 비율",
+      "samplesPerDay": "샘플 / 일",
+      "queriesPlain": "쿼리",
+      "problems": "문제",
+      "problem": "문제"
     },
     "streams": {
       "all": "전체",
@@ -41638,13 +41766,20 @@
       "search": "스트림 검색",
       "searchMetric": "메트릭 검색",
       "notQueried": "쿼리되지 않음",
-      "openCount": "{count}개 미해결 | {count}개 미해결",
       "openLine": "{kind}: {count} · {tab} 탭",
-      "empty": "일치하는 스트림이 없습니다"
+      "none": "분석된 스트림 없음",
+      "noneHelp": "실행에서 스트림을 분석하면 여기에 표시됩니다."
     },
     "detail": {
       "ignoredLine": "{by}에서 {time}에 무시됨. {reason}",
-      "gateAge": "아직 미사용으로 판정되지 않음: 스트림이 {window}일 기간보다 짧습니다."
+      "gateAge": "아직 미사용으로 판정되지 않음: 스트림이 {window}일 기간보다 짧습니다.",
+      "dropTracked": "삭제 추적됨",
+      "viewApplied": "적용됨에서 보기",
+      "type": {
+        "logs": "로그 스트림",
+        "metrics": "메트릭",
+        "traces": "트레이스 스트림"
+      }
     },
     "period": {
       "patternCoverage": "최근 {days}일 중 {covered}일의 텍스트 패턴을 집계했습니다",
@@ -41698,13 +41833,16 @@
       "addEffect": "쿼리 속도 향상, 절감으로 계산되지 않음",
       "fullTextEffect": "필드에 대한 전체 텍스트 검색을 활성화합니다",
       "strMatchEffect": "부분 문자열 검색의 대소문자 구분을 유지합니다",
-      "matchAllEffect": "스트림의 유일한 전체 텍스트 필드를 검색합니다"
+      "matchAllEffect": "스트림의 유일한 전체 텍스트 필드를 검색합니다",
+      "openSettings": "스트림 설정에서 편집"
     },
     "services": {
       "about": "트레이스 볼륨 정보",
       "note": "트레이스 볼륨은 서비스 자체에서(노이즈가 많은 라우트 제외, 샘플링 비율 낮추기) 또는 게이트웨이 컬렉터의 테일 샘플링으로 줄입니다. Advisor는 트레이스에 대해 권장 사항을 제시하지 않습니다.",
       "other": "기타 서비스",
-      "empty": "최근 24시간 동안 스팬이 없습니다"
+      "empty": "최근 24시간 동안 스팬이 없습니다",
+      "search": "서비스 이름 검색",
+      "noMatch": "일치하는 서비스 없음"
     },
     "usage": {
       "perDay": "일별 쿼리",
@@ -41717,24 +41855,27 @@
       "noObjects": "검사 대상 저장된 객체 중 이 스트림을 읽는 객체가 없습니다.",
       "hidden": "{count}개의 저장된 객체가 이 스트림을 추가로 읽고 있지만, 이를 열 권한이 없습니다. | {count}개의 저장된 객체가 이 스트림을 추가로 읽고 있지만, 이를 열 권한이 없습니다.",
       "blindSpots": "확인되지 않음: OpenObserve를 우회하는 도구, VRL 또는 SELECT * 결과에서 읽는 필드, 검사되지 않는 다음 종류의 저장된 객체: {kinds}.",
-      "about": "확인되는 항목에 대한 안내"
+      "about": "확인되는 항목에 대한 안내",
+      "noQueries": "최근 {days}일 동안 쿼리 0건 | 최근 {days}일 동안 쿼리 0건"
     },
     "sensitive": {
       "about": "이 결과에 대한 안내",
-      "caveat": "지난 7일 동안 스트림당 최대 28,000개 행의 샘플에 패턴을 일치시켜 찾은 결과입니다. 간헐적인 유출이 아니라 일반적으로 민감한 값을 담는 필드를 찾습니다. 빈 목록이 값이 없다는 증거는 아닙니다. 중첩 필드는 검사하지 않으며 값은 저장하지 않습니다.",
       "coverage": "지난 7일 동안 샘플링된 로그 스트림 {count}개 | 지난 7일 동안 샘플링된 로그 스트림 {count}개",
       "sampleLine": "샘플: 지난 7일 동안 샘플링된 파일의 행",
       "empty": "샘플에서 찾은 항목 없음",
       "emptyHelp": "샘플링된 스트림만 검사되며, 샘플링되지 않은 스트림은 민감 정보 탭에 그렇게 표시됩니다.",
       "note": "이미 마스킹 패턴에 바인딩된 필드는 더 이상 보고되지 않습니다.",
       "viewRecords": "일치하는 레코드 보기",
-      "configureRedaction": "마스킹 구성"
+      "notProof": "목록이 비어 있어도 개인 데이터가 없다는 증거는 아닙니다.",
+      "method": "스트림당 최근 7일의 최대 28,000행 샘플에 패턴을 대조해 찾습니다. 가끔 유출되는 값이 아니라 보통 민감한 값을 담는 필드를 찾습니다. 중첩 필드는 검사하지 않으며 값은 저장하지 않습니다.",
+      "redactionSet": "마스킹 설정됨"
     },
     "ignored": {
       "empty": "무시된 항목 없음",
-      "count": "무시된 추천 {count}개 | 무시된 추천 {count}개",
       "restored": "복원되었습니다. 목록으로 돌아갑니다.",
-      "restoreFailed": "복원할 수 없습니다: {message}"
+      "restoreFailed": "복원할 수 없습니다: {message}",
+      "search": "무시된 권장 사항 검색",
+      "emptyStart": "권장 사항을 무시하면 여기로 이동하며 복원할 수 있습니다."
     },
     "ignore": {
       "title": "추천 무시",
@@ -41754,15 +41895,10 @@
       "pattern": "패턴",
       "regex": "정규 표현식",
       "createsPattern": "이 패턴은 어드바이저의 자체 목록에서 가져온 것입니다. 먼저 조직의 패턴에 추가됩니다.",
-      "policy": "값이 일치할 때",
-      "applyAt": "적용",
-      "atSearch": "검색 시",
-      "atIngestion": "수집 시",
-      "both": "둘 다",
-      "note": "스트림 설정에 별도 권한으로 저장됩니다. 수집 시에는 이후 저장되는 데이터가 변경됩니다.",
-      "confirm": "저장",
+      "note": "스트림 설정에 저장됩니다. 수집 변경 사항은 지금부터 저장되는 데이터에만 적용됩니다.",
       "done": "마스킹이 저장되었습니다. 다음 실행 시 해당 필드는 발견 항목에서 제외됩니다.",
-      "failed": "마스킹을 저장할 수 없습니다: {message}"
+      "failed": "마스킹을 저장할 수 없습니다: {message}",
+      "redact": "마스킹"
     },
     "settings": {
       "open": "설정",
@@ -41777,15 +41913,12 @@
       "windowHelp": "쿼리와 볼륨을 얼마나 이전까지 집계할지 지정합니다. unused는 이 기간 동안 아무것도 사용하지 않았음을 의미합니다. 크기와 민감한 발견 항목은 최근 7일의 샘플에서 가져오며, 값 분포는 최근 24시간을 보여줍니다.",
       "hours": "{count}시간 | {count}시간",
       "days": "{count}일 | {count}일",
-      "discard": "버리기",
       "save": "저장",
       "lastSaved": "마지막 저장 {time}",
       "saved": "설정이 저장되었습니다",
       "savedOff": "저장되었습니다. 이 조직에는 예약된 분석이 없습니다.",
       "savedFirstRun": "저장되었습니다. 첫 실행이 지금 예정되었습니다.",
       "saveFailed": "설정을 저장할 수 없습니다: {message}",
-      "runNowHeading": "지금 실행",
-      "runNowHint": "다음 실행을 기다리지 않고 지금 실행을 요청합니다. 실행이 예정되어 있거나 진행 중이면 해당 실행이 이 요청을 처리합니다.",
       "runNow": "지금 실행",
       "runNeedsEnabled": "먼저 Advisor를 켜세요",
       "run_queued": "실행이 요청되었습니다. 완료될 때까지 페이지에는 이전 결과가 표시됩니다.",
@@ -41798,7 +41931,9 @@
       "rulesHeading": "발견 항목 판정 방식",
       "patternRuleLabel": "로그 패턴",
       "patternRule": "로그. 텍스트를 가장 많이 담고 있는 샘플링된 전체 텍스트 검색 필드의 상위 20개 그룹입니다. 조건이 자체 샘플링된 모든 행과 일치하고 다른 행이 해당 일치 항목의 5% 이하일 때 표시됩니다.",
-      "rulesNote": "이 규칙은 모든 조직에 동일하게 적용됩니다. 특정 발견 항목이 사용자의 상황에 맞지 않으면 해당 항목은 무시하세요."
+      "rulesNote": "이 규칙은 모든 조직에 동일하게 적용됩니다. 특정 발견 항목이 사용자의 상황에 맞지 않으면 해당 항목은 무시하세요.",
+      "scheduleHelp": "분석을 실행하는 시점과 되돌아보는 기간입니다.",
+      "lastRunLabel": "마지막 실행"
     },
     "rule": {
       "where": "조건",
@@ -41806,8 +41941,6 @@
       "field": "필드",
       "value": "값",
       "listValue": "쉼표로 구분된 값",
-      "removeTerm": "이 조건 제거",
-      "addTerm": "조건 추가",
       "operators": {
         "in": "다음 중 하나임",
         "not_in": "다음 중 어느 것도 아님",
@@ -41833,23 +41966,31 @@
       "runsColumn": "실행 횟수",
       "applied": "적용했습니다",
       "existing": "이 규칙은 이미 추적 중입니다. {by}님이 {time}에 등록했습니다.",
-      "openApplied": "적용됨 열기",
       "volume": "삭제되는 항목",
       "countLine": "최근 7일간 {total}개 행 중 {matched}개가 일치합니다({share}). 하루 약 {perDay}개 행, {bytes}입니다.",
       "countLineNoBytes": "최근 7일간 {total}개 행 중 {matched}개가 일치합니다({share}). 하루 약 {perDay}개 행입니다.",
       "countLinePartial": "지금까지 읽은 {total}개 행 중 {matched}개가 일치합니다. 집계가 중단되어 일별 수치는 표시하지 않습니다.",
-      "streamLine": "하루 {bytes}, {rows}개 행입니다. | 하루 {bytes}, {rows}개 행입니다.",
       "fieldLine": "하루 약 {bytes}로, 스트림에 저장된 바이트의 {share}입니다. 행의 {empty}에서 비어 있습니다.",
       "fieldNoSize": "최신 샘플에는 이 필드의 크기가 없습니다.",
       "periodCount": "권한에 따라 최근 {days}일을 지금 집계했습니다. 바이트는 스트림의 평균 행 크기를 사용합니다.",
       "periodSample": "필드 크기는 {time}의 샘플에서 추정했습니다.",
       "periodVolume": "{time} 실행 시점의 스트림 볼륨입니다.",
-      "dependencies": "데이터가 줄어드는 대상(최근 {days}일)",
-      "dependenciesWarning": "저장된 객체 또는 쿼리가 이 규칙이 삭제하는 데이터를 읽습니다. 규칙이 적용되면 더 적은 데이터를 보게 됩니다.",
-      "dependenciesNone": "확인된 항목 중 이 규칙이 삭제하는 데이터를 읽는 것이 없습니다.",
-      "checked": "확인 대상: 대시보드, 알림, 파이프라인, 최근 {days}일의 쿼리.",
-      "checkedObjects": "확인 대상: 대시보드, 알림, 파이프라인.",
-      "why": "이유",
+      "dependencies": {
+        "stream": "이 메트릭을 사용하는 항목이 있나요?",
+        "field": "이 필드를 사용하는 항목이 있나요?",
+        "rows": "이 행을 사용하는 항목이 있나요?"
+      },
+      "dependenciesWarning": {
+        "one": "예. 삭제하면 일부 대시보드, 알림 또는 검색이 받는 데이터가 줄어듭니다.",
+        "rows": "예. 삭제하면 일부 대시보드, 알림 또는 검색이 받는 데이터가 줄어듭니다."
+      },
+      "dependenciesNone": {
+        "one": "아니요. 이를 사용하는 항목을 찾지 못했습니다.",
+        "rows": "아니요. 이를 사용하는 항목을 찾지 못했습니다."
+      },
+      "checked": "확인한 항목: 최근 {days}일 동안의 대시보드, 알림, 파이프라인, 검색",
+      "checkedObjects": "확인한 항목: 대시보드, 알림, 파이프라인",
+      "why": "추천 이유: {reason}",
       "reason": {
         "names_field": "규칙의 필드를 사용함",
         "reads_stream": "이 스트림을 읽음",
@@ -41872,36 +42013,66 @@
           "select": "이 필드를 선택한 쿼리 {count}개 | 이 필드를 선택한 쿼리 {count}개"
         }
       },
-      "notChecked": "확인하지 않음: {kinds}",
+      "notChecked": {
+        "one": "확인하지 못한 항목: {list}. 삭제하기 전에 직접 확인하세요.",
+        "rows": "확인하지 못한 항목: {list}. 삭제하기 전에 직접 확인하세요."
+      },
       "queriesTruncated": "가장 빈번한 검색만 확인했으며, 드문 검색은 확인하지 않았습니다.",
       "queryTextsMissing": "검색을 확인하지 않았습니다. 사용량 데이터에 검색 텍스트가 없습니다.",
       "pathTitle": "삭제할 위치",
       "atSender": "전송 측",
       "inPipeline": "파이프라인",
-      "senderNote": "전송 및 과금되는 수집을 절약합니다. 전송 측에 블록을 추가한 다음 돌아와서 적용했습니다를 클릭하세요.",
-      "keys": "전송 측 이름",
-      "keysHelp": "스니펫과 Fleet 변경은 오른쪽의 이름을 사용합니다. 저장된 이름이 전송 측에서 사용하는 이름과 다를 수 있으니, 다르면 수정하세요.",
-      "storedName": "저장된 이름",
-      "senderName": "전송 측 이름",
-      "pipelineNote": "이 용어 중 하나라도 true이면 레코드를 유지하는 조건 노드를 스트림의 실시간 파이프라인에 추가한 다음 '적용했습니다'를 클릭하세요. 수집은 여전히 과금됩니다.",
+      "senderNote": "이 블록을 전송자에 추가한 다음 '적용했습니다'를 클릭하세요.",
+      "pipelineNote": "스트림의 실시간 파이프라인에 이 조건 중 하나라도 참일 때 레코드를 유지하는 조건 노드를 추가한 다음 '적용했습니다'를 클릭하세요. 수집은 계속 과금됩니다.",
       "vrlNote": "스트림의 실시간 파이프라인에 이 함수를 추가한 다음 적용했습니다를 클릭하세요. 수집은 계속 과금됩니다.",
       "tracked": "이 규칙은 적용됨에서 추적됩니다",
       "trackFailed": "규칙을 등록할 수 없습니다: {message}",
       "saveDraft": "Fleet 초안으로 저장",
-      "createPipeline": "파이프라인 생성",
-      "extendPipeline": "파이프라인에 추가",
       "otherSenders": "Fleet이 관리하지 않는 전송자에는 같은 블록을 직접 추가하세요.",
-      "pipelineCreate": "어드바이저가 이 스트림에 실시간 파이프라인 {name}을 생성하여 해당 행들을 제거합니다. 이는 스트림의 유일한 파이프라인 슬롯을 차지합니다.",
-      "pipelineExtend": "어드바이저는 이 행들을 제거하는 자체 파이프라인 {name}에 이 규칙을 추가합니다.",
-      "pipelineAutoNote": "어드바이저는 이 조건을 직접 작성합니다. 이 용어 중 하나라도 true이면 레코드를 유지합니다. 수집은 여전히 과금됩니다.",
-      "pipelineCreateField": "어드바이저는 이 필드를 삭제하는 함수 {function}을(를) 저장한 다음, 이를 실행할 실시간 파이프라인 {name}을(를) 이 스트림에 생성합니다. 이는 스트림의 유일한 파이프라인 슬롯을 차지합니다.",
-      "pipelineExtendField": "어드바이저는 자체 함수 {function}에서 이 필드를 삭제하며, 이 함수는 자체 파이프라인 {name}에서 실행됩니다.",
-      "pipelineAutoNoteField": "어드바이저가 이 함수를 직접 작성합니다: 모든 레코드에서 해당 필드를 삭제합니다. 수집 사용량은 여전히 측정됩니다.",
+      "pipelineCreate": "어드바이저가 이 행을 삭제할 파이프라인 {name}을(를) 생성합니다. 스트림의 유일한 파이프라인 슬롯을 차지합니다. 수집은 계속 과금됩니다.",
+      "pipelineExtend": "어드바이저가 이 규칙을 자체 파이프라인 {name}에 추가합니다. 수집은 계속 과금됩니다.",
+      "pipelineCreateField": "어드바이저가 이 필드를 삭제할 파이프라인 {name}을(를) 생성합니다. 스트림의 유일한 파이프라인 슬롯을 차지합니다. 수집은 계속 과금됩니다.",
+      "pipelineExtendField": "어드바이저가 자체 파이프라인 {name}에서 이 필드를 삭제합니다. 수집은 계속 과금됩니다.",
       "draftSaved": "Fleet 초안으로 저장되어 적용됨에서 추적됩니다. Fleet에서 게시하고 롤아웃하세요.",
-      "pipelineSaved": "파이프라인이 저장되었고 규칙이 적용됨에서 추적됩니다"
+      "pipelineSaved": "파이프라인이 저장되었고 규칙이 적용됨에서 추적됩니다",
+      "outdated": "오래됨",
+      "enterValue": "값 입력",
+      "regexInvalid": "이 정규식이 올바르지 않습니다: {detail}",
+      "usePipeline": "파이프라인 사용",
+      "openRule": "규칙 열기",
+      "newDataOnly": "새 데이터에만 적용됩니다. 삭제된 데이터는 저장되지 않으며 복구할 수 없습니다.",
+      "newDataOnlyField": "새 데이터에만 적용됩니다. 스트림이 원본 데이터를 저장하지 않는 한 삭제된 필드는 복구할 수 없습니다.",
+      "blocked": {
+        "incomplete": "계속하려면 필드를 선택하고 모든 조건에 값을 입력하세요.",
+        "regex": "계속하려면 정규식을 수정하세요.",
+        "previewFailed": "미리 보기에 실패했습니다. 계속하려면 다시 시도하세요.",
+        "checking": "이 규칙이 삭제하는 항목을 확인하는 중…",
+        "countFailed": "집계가 완료되지 않았습니다. 계속하려면 다시 시도하세요.",
+        "noRows": "스트림에 최근 {days}일 동안 행이 없어 규칙을 확인할 수 없습니다."
+      },
+      "drop": "삭제",
+      "metricLine": "이 메트릭의 새 데이터는 더 이상 저장되지 않습니다. 하루에 {bytes}({samples}개 샘플)를 절약합니다. | 이 메트릭의 새 데이터는 더 이상 저장되지 않습니다. 하루에 {bytes}({samples}개 샘플)를 절약합니다.",
+      "senderNameMetric": "전송 측의 메트릭 이름",
+      "senderNameField": "전송 측의 {field} 이름",
+      "senderNameHelp": "전송 측에서 다른 이름(예: 점이 들어간 이름)을 쓴다면 변경하세요.",
+      "senderNoteCollector": "그다음 OpenObserve로 내보내는 각 메트릭 파이프라인에 {processor}를 추가하세요.",
+      "senderNotePrometheus": "여기로 전송하는 remote_write에 relabel 규칙을 추가하세요.",
+      "rows": {
+        "dropped": "삭제되는 행",
+        "kept": "유지되는 행",
+        "newest": "최신 {count}개 행 | 최신 {count}개 행",
+        "noneDropped": "최근 {days}일 동안 이 조건에 맞는 행이 없습니다.",
+        "noneKept": "이 조건은 최근 {days}일의 모든 행을 삭제합니다."
+      },
+      "addCondition": "조건 추가",
+      "removeCondition": "이 조건 삭제",
+      "showDetails": "세부 정보 보기",
+      "hideDetails": "세부 정보 숨기기",
+      "howUsed": "사용 방식",
+      "aboutFigures": "이 수치에 대해",
+      "senderRefused": "발신기에서는 이 조건을 적용할 수 없습니다. 대신 파이프라인에서 이 행들을 제거하세요."
     },
     "applied": {
-      "count": "추적 중인 규칙 {count}개 | 추적 중인 규칙 {count}개",
       "kind": {
         "rows": "행",
         "field": "필드",
@@ -41919,15 +42090,34 @@
       "registeredBy": "등록자",
       "registeredAt": "등록 시각",
       "empty": "추적 중인 규칙 없음",
-      "emptyHelp": "규칙을 적용하고 적용했습니다를 클릭하면 여기에 표시됩니다.",
       "effect": "효과",
-      "stop": "추적 중지",
-      "stopTitle": "이 규칙 추적을 중지하시겠습니까?",
-      "stopMessage": "Advisor가 규칙을 잊습니다. 전송 측 또는 파이프라인의 변경 사항은 그대로 유지되므로 해당 위치에서 되돌리세요.",
-      "stopped": "규칙 추적을 중지했습니다",
-      "stopFailed": "추적을 중지할 수 없습니다: {message}",
+      "stop": "목록에서 제거",
+      "stopTitle": "이 규칙을 목록에서 제거하시겠습니까?",
+      "stopMessage": {
+        "collector_manual": "이렇게 해도 삭제는 멈추지 않습니다. 데이터는 계속 삭제됩니다. 멈추려면 전송 측 구성에서 블록을 제거하세요.",
+        "pipeline_manual": "이렇게 해도 삭제는 멈추지 않습니다. 데이터는 계속 삭제됩니다. 멈추려면 스트림의 파이프라인에서 조건 또는 함수를 제거하세요."
+      },
+      "stopped": "규칙을 목록에서 제거했습니다",
+      "stopFailed": "규칙을 목록에서 제거하지 못했습니다: {message}",
+      "turnOff": "끄기",
+      "turnOffTitle": "이 규칙을 끌까요?",
+      "turnOffMessage": {
+        "pipeline": "Advisor가 자체 파이프라인에서 이 규칙을 제거하므로 새 데이터는 더 이상 삭제되지 않습니다. 이미 삭제된 데이터는 복구할 수 없습니다.",
+        "fleet": "Advisor가 Fleet 구성에서 이 규칙을 제거하고 새 버전을 게시합니다. Fleet에서 그 버전을 롤아웃해야 삭제가 멈춥니다. 규칙이 내 초안에만 있으면 초안만 변경됩니다. 이미 삭제된 데이터는 복구할 수 없습니다."
+      },
+      "turnedOff": {
+        "pipeline_changed": "규칙을 껐습니다. 새 데이터는 더 이상 삭제되지 않습니다",
+        "draft_changed": "Fleet 초안에서 규칙을 제거했습니다",
+        "version_published": "규칙이 없는 버전 {version}을(를) 게시했습니다. 삭제를 멈추려면 Fleet에서 롤아웃하세요.",
+        "record_only": "규칙이 이미 없어 목록에서만 제거했습니다",
+        "fleet_record_only": "Fleet 구성에 규칙이 이미 없어 목록에서만 제거했습니다. 수집기가 아직 이전 버전을 실행 중이면 최신 버전을 롤아웃하세요."
+      },
+      "turnOffFailed": "규칙을 끄지 못했습니다: {message}",
       "pending": "대기 중",
-      "streamDeleted": "스트림 삭제됨"
+      "streamDeleted": "스트림 삭제됨",
+      "emptyStart": "개요에서 권장 사항의 삭제부터 시작하세요. 적용한 규칙이 여기에 표시됩니다.",
+      "goToOverview": "개요로 이동",
+      "search": "규칙 검색"
     },
     "effect": {
       "titleRows": "삭제됨: {rule}",
@@ -41968,12 +42158,12 @@
       },
       "openFleet": "Fleet에서 열기",
       "openPipeline": "파이프라인 열기",
-      "streamDeleted": "스트림 {stream}이(가) 삭제되어 측정할 대상이 없습니다. 더 이상 필요하지 않으면 규칙 추적을 중지하세요.",
+      "streamDeleted": "스트림 {stream}이(가) 삭제되어 측정할 대상이 없습니다.",
       "leftBehind": {
         "collector_manual": "블록은 전송 측 구성에 남아 있습니다. 이 스트림에 쓰는 전송 측이 더 이상 없으면 해당 위치에서 제거하세요.",
         "pipeline_manual": "조건 또는 함수는 파이프라인에 남아 있으며, 이 이름의 스트림이 생성되면 다시 작동합니다. 더 이상 필요하지 않으면 해당 위치에서 제거하세요.",
-        "fleet": "변경 사항은 Fleet 구성에 남아 있습니다. 더 이상 필요하지 않으면 이 변경이 없는 버전을 게시하세요.",
-        "pipeline": "어드바이저의 파이프라인은 스트림과 함께 삭제되지 않았으며, 이 이름의 스트림이 생성되면 다시 작동합니다. 더 이상 필요하지 않으면 파이프라인에서 삭제하세요."
+        "fleet": "변경 사항은 Fleet 구성에 남아 있습니다. 이 규칙을 끄면 해당 규칙이 없는 버전을 게시할 수 있습니다.",
+        "pipeline": "어드바이저의 파이프라인은 스트림과 함께 삭제되지 않았으며, 같은 이름의 스트림이 생성되면 다시 동작합니다. 파이프라인에서 규칙을 제거하려면 규칙을 끄세요."
       },
       "state": {
         "in_effect": "적용 중",
@@ -42003,8 +42193,8 @@
       "undo": {
         "collector_manual": "되돌리려면 전송 측 구성에서 블록을 제거하세요.",
         "pipeline_manual": "되돌리려면 스트림의 파이프라인에서 조건 또는 함수를 제거하세요.",
-        "fleet": "되돌리려면 Fleet에서 구성의 이전 버전을 게시하세요.",
-        "pipeline": "되돌리려면 어드바이저의 파이프라인에서 조건을 제거하거나 파이프라인을 비활성화하세요."
+        "fleet": "되돌리려면 규칙을 끄세요. 어드바이저가 해당 규칙이 없는 버전을 게시하며, 그런 다음 Fleet에서 배포하면 됩니다.",
+        "pipeline": "되돌리려면 규칙을 끄세요. 어드바이저가 자체 파이프라인에서 해당 규칙을 제거합니다."
       },
       "fleet": {
         "draft_in_fleet": "Fleet의 초안",
@@ -42043,7 +42233,8 @@
       "alert": "알림",
       "pipeline": "파이프라인",
       "anomaly_detection": "이상 탐지",
-      "saved_views": "저장된 보기"
+      "saved_views": "저장된 보기",
+      "slo": "SLO"
     },
     "patterns": {
       "about": "이 패턴 정보",
@@ -42062,7 +42253,57 @@
       "matched": "최근 7일 동안 이 조건에 맞는 행 {count}개 (스트림의 {share}) | 최근 7일 동안 이 조건에 맞는 행 {count}개 (스트림의 {share})",
       "dayValue": "{count}개 행 | {count}개 행",
       "estimate": "≈ {count}"
-    }
+    },
+    "merge": {
+      "open": "병합 분석",
+      "title": "레이블 병합",
+      "subTitle": "레이블 {count}개를 병합할 때의 미리보기입니다. 아무것도 변경되지 않습니다. | 레이블 {count}개를 병합할 때의 미리보기입니다. 아무것도 변경되지 않습니다.",
+      "saves": "병합으로 절감되는 것",
+      "period": "최근 {minutes}분 동안의 대략적인 활성 시리즈: {range}. | 최근 {minutes}분 동안의 대략적인 활성 시리즈: {range}.",
+      "notCounted": "집계되지 않았습니다.",
+      "now": "현재",
+      "after": "병합 후",
+      "saved": "줄어드는 시리즈",
+      "noneSaved": "줄어드는 시리즈 없음",
+      "madeOf": "각 시리즈는 이 레이블 값들의 한 가지 조합입니다",
+      "showAllLabels": "레이블 {count}개 모두 보기",
+      "showFewerLabels": "레이블 적게 보기",
+      "values": "고유 값 수",
+      "state": "병합 후",
+      "merged": "병합됨",
+      "stays": "유지",
+      "changes": "변경되는 내용(최근 {days}일) | 변경되는 내용(최근 {days}일)",
+      "changesBoth": "{objects}와 {searches}의 결과가 달라집니다.",
+      "changesOne": "{what}의 결과가 달라집니다.",
+      "savedObjects": "저장된 객체 {count}개 | 저장된 객체 {count}개",
+      "changesNone": "확인한 검색이나 저장된 객체 중 병합되는 레이블을 읽는 것은 없습니다.",
+      "noSearches": "이 메트릭을 읽은 검색이 없습니다.",
+      "searchesNaming": "검색 {count}건이 {labels}(으)로 필터링, 그룹화 또는 조인합니다. | 검색 {count}건이 {labels}(으)로 필터링, 그룹화 또는 조인합니다.",
+      "searchesAllLabels": "검색 {count}건이 모든 레이블에 의존합니다. 저장된 그대로 각 시리즈를 표시하거나, 시리즈를 비교하거나, {sum} 대신 {functions} 같은 함수로 결합합니다. | 검색 {count}건이 모든 레이블에 의존합니다. 저장된 그대로 각 시리즈를 표시하거나, 시리즈를 비교하거나, {sum} 대신 {functions} 같은 함수로 결합합니다.",
+      "searchesUnchanged": "검색 {count}건은 남는 레이블 기준으로 시리즈를 합산하기만 하므로 결과가 바뀌지 않습니다. | 검색 {count}건은 남는 레이블 기준으로 시리즈를 합산하기만 하므로 결과가 바뀌지 않습니다.",
+      "why": "이유",
+      "namesLabels": "{labels} 사용",
+      "keepsAllLabels": "모든 레이블에 의존",
+      "hiddenObjects": "저장된 객체 {count}개가 더 변경되지만 열 권한이 없습니다. | 저장된 객체 {count}개가 더 변경되지만 열 권한이 없습니다.",
+      "unaffectedObjects": "확인된 다른 저장된 객체 중 이 메트릭을 읽는 것은 없습니다. | 다른 저장된 객체 {count}개가 이 메트릭을 읽으며 결과는 유지됩니다. | 다른 저장된 객체 {count}개가 이 메트릭을 읽으며 결과는 유지됩니다.",
+      "gaps": "이 분석에서 확인하지 못한 내용",
+      "gap": {
+        "noRecentData": "시리즈를 세지 않았습니다: 최근 {minutes}분 동안 이 메트릭에 샘플이 없었습니다. | 시리즈를 세지 않았습니다: 최근 {minutes}분 동안 이 메트릭에 샘플이 없었습니다.",
+        "estimateStopped": "시계열 집계가 중단되었습니다: {reason}",
+        "historyDays": "쿼리 기록의 레이블은 {expected}일 중 {days}일분을 읽었습니다.",
+        "unparsedSearches": "이 메트릭의 검색 {count}건을 파싱할 수 없었습니다. | 이 메트릭의 검색 {count}건을 파싱할 수 없었습니다.",
+        "searchesNotRead": "일일 읽기 한도를 넘은 검색 {count}건은 읽지 않았습니다. | 일일 읽기 한도를 넘은 검색 {count}건은 읽지 않았습니다.",
+        "objectsUnknown": "저장된 객체 {count}개가 레이블을 읽을 수 없는 쿼리에서 이 메트릭을 읽습니다. | 저장된 객체 {count}개가 레이블을 읽을 수 없는 쿼리에서 이 메트릭을 읽습니다.",
+        "objectsNotScanned": "완료된 실행 중 저장된 객체를 스캔한 것이 아직 없습니다.",
+        "runErrors": "마지막 실행이 오류와 함께 끝났으므로 일부 정보가 누락되었을 수 있습니다: {error}",
+        "objectsNotChecked": "다음 종류의 저장된 객체는 확인하지 않습니다: {kinds}.",
+        "labelLookups": "Prometheus API를 통한 레이블 및 시계열 조회는 기록되지 않습니다.",
+        "attributeMapping": "각 레이블이 어떤 컬렉터 속성에서 오는지는 확인되지 않았습니다.",
+        "notACounter": "누적 카운터만 집계됩니다. 이 메트릭은 {type}입니다."
+      }
+    },
+    "subtitle": "사용되지 않거나 과도하거나 민감한 텔레메트리를 찾아 조치하세요",
+    "lastRun": "마지막 실행: {date} {time}"
   },
   "secrets": {
     "title": "시크릿",
@@ -42104,7 +42345,7 @@
       "sourceCloudHelp": "사용 시 외부 볼트에서 읽습니다. 나중에 변경할 수 없습니다.",
       "sourceNoManageHelp": "클라우드 시크릿에는 외부 볼트 관리 권한이 필요합니다. 나중에 변경할 수 없습니다.",
       "value": "값",
-      "valueHelp": "쓰기 전용입니다. 4자 이상이어야 합니다.",
+      "valueHelp": "쓰기 전용입니다. 매우 짧은 값은 응답에서 마스킹되지 않습니다.",
       "valuePlaceholder": "값 입력",
       "showValue": "값 표시",
       "hideValue": "값 숨기기",
@@ -42132,8 +42373,8 @@
       "nameInvalid": "문자, 숫자, _를 사용하고 문자 또는 _로 시작하세요.",
       "nameTaken": "이 이름의 시크릿이 이미 있습니다.",
       "nameReferenced": "이 이름을 이미 참조하는 항목이 있습니다. 다른 이름을 선택하세요.",
-      "valueTooShort": "4자 이상 입력하세요.",
       "backendRequired": "외부 볼트를 선택하세요.",
+      "locatorRequired": "볼트에서 시크릿이 저장된 위치를 입력하세요.",
       "notFound": "이 시크릿 또는 외부 볼트가 더 이상 존재하지 않습니다.",
       "forbiddenLead": "이 시크릿을 변경할 권한이 없습니다.",
       "forbiddenDetail": "접근 권한이 있어야 한다고 생각되면 관리자에게 문의하세요.",
@@ -42246,6 +42487,8 @@
       "createPersists": "이 양식을 저장하지 않고 나가더라도 시크릿은 지금 생성됩니다.",
       "valueHelp": "쓰기 전용입니다. 아무도 다시 읽을 수 없습니다.",
       "uses": "{names}에서 사용합니다.",
+      "usesNoRedirect": "{names}을(를) 사용합니다. 리디렉션은 따르지 않습니다.",
+      "noRedirect": "리디렉션은 따르지 않습니다.",
       "row": {
         "noUse": "이 시크릿을 사용할 수 없습니다",
         "insecure": "https로만 전송됩니다"

@@ -17,7 +17,8 @@
 //! the store has no row here, so it never resolves.
 
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, sea_query::OnConflict,
+    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect,
+    sea_query::OnConflict,
 };
 
 pub use super::entity::secret_ref_validations::Model;
@@ -78,6 +79,23 @@ pub async fn list_for_object<C: ConnectionTrait>(
         .await
 }
 
+/// [`list_for_object`] with the rows locked until the caller's transaction ends, so a concurrent
+/// save that restamps one waits for a cleanup that read the object as gone.
+pub async fn list_for_object_for_update<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    consumer: &str,
+    object_id: &str,
+) -> Result<Vec<Model>, DbErr> {
+    Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Consumer.eq(consumer))
+        .filter(Column::ObjectId.eq(object_id))
+        .lock_exclusive()
+        .all(conn)
+        .await
+}
+
 /// Gives object `to` every recorded text of object `from`, for a row that takes over its slots.
 pub async fn copy_object_in<C: ConnectionTrait>(
     conn: &C,
@@ -96,6 +114,50 @@ pub async fn copy_object_in<C: ConnectionTrait>(
         )
         .await?;
     }
+    Ok(())
+}
+
+/// Deletes the object's records of the given `(slot, text_digest)` pairs.
+pub async fn delete_in<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    consumer: &str,
+    object_id: &str,
+    keys: &[(String, String)],
+) -> Result<(), DbErr> {
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let any = keys.iter().fold(Condition::any(), |any, (slot, digest)| {
+        any.add(
+            Condition::all()
+                .add(Column::Slot.eq(slot.as_str()))
+                .add(Column::TextDigest.eq(digest.as_str())),
+        )
+    });
+    Entity::delete_many()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Consumer.eq(consumer))
+        .filter(Column::ObjectId.eq(object_id))
+        .filter(any)
+        .exec(conn)
+        .await?;
+    Ok(())
+}
+
+/// Deletes every record of one object, for a consumer delete.
+pub async fn delete_object_in<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    consumer: &str,
+    object_id: &str,
+) -> Result<(), DbErr> {
+    Entity::delete_many()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Consumer.eq(consumer))
+        .filter(Column::ObjectId.eq(object_id))
+        .exec(conn)
+        .await?;
     Ok(())
 }
 
@@ -172,6 +234,58 @@ mod tests {
                 .await
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn deletes_touch_only_the_named_records_of_one_object() {
+        let db = db().await;
+        for (object, slot, digest) in [
+            ("a", "token", "d1"),
+            ("a", "token", "d2"),
+            ("a", "other", "d1"),
+            ("b", "token", "d1"),
+        ] {
+            upsert_in(&db, row(object, slot, digest)).await.unwrap();
+        }
+        let stale = [("token".to_string(), "d1".to_string())];
+        delete_in(&db, "o1", "telephony", "a", &stale)
+            .await
+            .unwrap();
+        let mut left: Vec<_> = list_for_object(&db, "o1", "telephony", "a")
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.slot, row.text_digest))
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                ("other".to_string(), "d1".to_string()),
+                ("token".to_string(), "d2".to_string())
+            ]
+        );
+        delete_in(&db, "o1", "telephony", "a", &[]).await.unwrap();
+        assert_eq!(
+            list_for_object(&db, "o1", "telephony", "a")
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
+        delete_object_in(&db, "o1", "telephony", "a").await.unwrap();
+        assert!(
+            list_for_object(&db, "o1", "telephony", "a")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            get(&db, "o1", "telephony", "b", "token", "d1")
+                .await
+                .unwrap()
+                .is_some()
         );
     }
 }

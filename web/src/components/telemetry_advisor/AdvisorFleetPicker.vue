@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <section class="flex flex-col gap-2" data-test="telemetry-advisor-fleet">
-    <OText variant="label" as="h3">{{ t("telemetryAdvisor.fleet.title") }}</OText>
+    <OText variant="label" as="h4">{{ t("telemetryAdvisor.fleet.title") }}</OText>
     <OSkeleton v-if="targetsQuery.isPending.value" class="rounded-default h-10 w-full" />
     <OText
       v-else-if="targetsQuery.isError.value"
@@ -129,6 +129,8 @@ const props = defineProps<{
 const ready = defineModel<{ choice: FleetChoice; token: DraftToken } | null>("ready", {
   required: true,
 });
+/** A configuration is chosen and its diff is still loading, so it is not ready yet. */
+const pending = defineModel<boolean>("pending", { default: false });
 
 const { t } = useI18nTyped();
 const orgId = useOrgId();
@@ -226,6 +228,11 @@ watch(
         ? { choice: current, token: value.token }
         : null;
   },
+  { immediate: true },
+);
+watch(
+  () => !!choice.value && diffQuery.isFetching.value,
+  (loading) => (pending.value = loading),
   { immediate: true },
 );
 </script>

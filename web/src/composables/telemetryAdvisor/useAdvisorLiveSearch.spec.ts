@@ -26,6 +26,7 @@ vi.mock("@/composables/useStreamingSearch", () => ({
   }),
 }));
 
+import { READ_CAP } from "@/components/telemetry_advisor/advisorFormat";
 import { type AdvisorSearch, useAdvisorSearch } from "./useAdvisorLiveSearch";
 
 const search: AdvisorSearch = { streamType: "logs", sql: "SELECT 1", startTime: 0, endTime: 1 };
@@ -46,6 +47,47 @@ describe("useAdvisorSearch", () => {
     handlers.complete({}, { partial: false });
     expect(fetchStream).toHaveBeenCalledTimes(2);
     expect(count.state.value).toBe("done");
+    scope.stop();
+  });
+
+  const page = (hits: unknown[]) => ({
+    type: "search_response_hits",
+    content: { results: { hits } },
+  });
+  const start = (request: AdvisorSearch) => {
+    const scope = effectScope();
+    const state = scope.run(() => useAdvisorSearch(() => "default"))!;
+    fetchStream.mockClear();
+    state.run(request);
+    const [params, handlers] = fetchStream.mock.calls[0];
+    return { state, params, handlers, scope };
+  };
+
+  it("appends plain row pages, cuts them to the size and does not call that partial", () => {
+    const { state, params, handlers, scope } = start({ ...search, rows: 3 });
+    expect(params.queryReq.query.size).toBe(3);
+
+    handlers.data({}, page([{ n: 1 }, { n: 2 }]));
+    handlers.data({}, page([{ n: 3 }, { n: 4 }]));
+    handlers.complete({}, { partial: false });
+
+    expect(state.hits.value).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }]);
+    expect(state.partial.value).toBe(false);
+    expect(state.state.value).toBe("done");
+    scope.stop();
+  });
+
+  it("keeps an aggregate search as it was: each page replaces the last at the read cap", () => {
+    const { state, params, handlers, scope } = start(search);
+    expect(params.queryReq.query.size).toBe(READ_CAP);
+
+    handlers.data({}, page([{ n: 1 }]));
+    handlers.data({}, page([{ n: 1 }, { n: 2 }]));
+    expect(state.hits.value).toEqual([{ n: 1 }, { n: 2 }]);
+    expect(state.partial.value).toBe(false);
+
+    handlers.data({}, page(Array.from({ length: READ_CAP }, (_, n) => ({ n }))));
+    expect(state.partial.value).toBe(true);
     scope.stop();
   });
 });
