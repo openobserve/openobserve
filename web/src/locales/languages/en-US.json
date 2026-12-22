@@ -41903,14 +41903,8 @@
       "patternRuleLabel": "Log pattern",
       "patternRule": "Logs. The 20 largest groups in the sampled full-text-search field holding the most text. Listed when its condition matches all of its own sampled rows, and other rows are at most 5% of its matches",
       "rulesNote": "These rules are the same for every organization. If one finding does not fit your case, ignore that finding.",
-      "ruleText": {
-        "index_add": "Logs. Filtered for an exact value, a list of values or a text match on at least 5 days, not indexed, more than 50 distinct values in the sample",
-        "query_use_str_match": "Logs. Repeated \"contains\" text filters on a field that has a secondary index, when the substring-search speed-up is off",
-        "query_use_match_all": "Logs. Repeated case-insensitive \"contains\" filters on the only full-text field, when the substring-search speed-up is off"
-      },
       "scheduleHelp": "When the analysis runs and how far back it looks.",
-      "lastRunLabel": "Last run",
-      "rulesToggle": "{count} rule | {count} rules"
+      "lastRunLabel": "Last run"
     },
     "rule": {
       "where": "Where",

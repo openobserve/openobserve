@@ -77,25 +77,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
       </template>
 
-      <OFormSection
-        variant="plain"
-        :title="t('telemetryAdvisor.settings.rulesHeading')"
-        :description="t('telemetryAdvisor.settings.rulesNote')"
-      >
-        <OCollapsible
-          :label="t('telemetryAdvisor.settings.rulesToggle', { count: rules.length }, rules.length)"
-          data-test="telemetry-advisor-settings-rules-section"
+      <OFormSection :title="t('telemetryAdvisor.settings.rulesHeading')">
+        <dl
+          class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm"
+          data-test="telemetry-advisor-settings-rules"
         >
-          <dl
-            class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 px-2 pt-2 text-sm max-md:grid-cols-1"
-            data-test="telemetry-advisor-settings-rules"
-          >
-            <template v-for="rule in rules" :key="rule.key">
-              <dt class="font-medium">{{ rule.label }}</dt>
-              <dd class="text-text-secondary">{{ rule.text }}</dd>
-            </template>
-          </dl>
-        </OCollapsible>
+          <template v-for="rule in rules" :key="rule.key">
+            <dt class="font-medium">{{ rule.label }}</dt>
+            <dd class="text-text-secondary">{{ rule.text }}</dd>
+          </template>
+        </dl>
+        <OText variant="meta" as="p" class="mt-3">{{
+          t("telemetryAdvisor.settings.rulesNote")
+        }}</OText>
       </OFormSection>
     </AdvisorSettingsForm>
   </OPageLayout>
@@ -109,7 +103,6 @@ import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OContent from "@/lib/core/Content/OContent.vue";
 import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
 import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
-import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
@@ -127,8 +120,6 @@ import {
 import { useLeaveIfTelemetryAdvisorOff } from "@/composables/telemetryAdvisor/useTelemetryAdvisorEnabled";
 import analytics from "@/services/product_analytics";
 import AdvisorSettingsForm from "./AdvisorSettingsForm.vue";
-
-const PLAIN_RULES = new Set<string>(["index_add", "query_use_str_match", "query_use_match_all"]);
 
 const { t } = useI18nTyped();
 useLeaveIfTelemetryAdvisorOff();
@@ -168,9 +159,7 @@ const rules = computed(() => [
   ...FINDING_KINDS.map((key) => ({
     key,
     label: t(`telemetryAdvisor.kind.${key}`),
-    text: PLAIN_RULES.has(key)
-      ? t(`telemetryAdvisor.settings.ruleText.${key}`)
-      : t(`telemetryAdvisor.rules.${key}`),
+    text: t(`telemetryAdvisor.rules.${key}`),
   })),
   {
     key: "log_pattern",

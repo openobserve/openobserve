@@ -41899,14 +41899,8 @@
       "patternRuleLabel": "Padrão de logs",
       "patternRule": "Logs. Os 20 maiores grupos no campo de pesquisa em texto integral amostrado que contêm mais texto. Listado quando a sua condição corresponde a todas as suas próprias linhas amostradas e as outras linhas representam no máximo 5% das suas correspondências",
       "rulesNote": "Estas regras são iguais para todas as organizações. Se um resultado não se aplicar ao seu caso, ignore esse resultado.",
-      "ruleText": {
-        "index_add": "Logs. Filtrado por um valor exato, uma lista de valores ou uma correspondência de texto durante pelo menos 5 dias, sem índice, mais de 50 valores distintos na amostra",
-        "query_use_str_match": "Logs. Filtros de texto «contém» repetidos num campo com índice secundário, quando a aceleração da pesquisa de subcadeias está desligada",
-        "query_use_match_all": "Logs. Filtros «contém» repetidos, sem distinguir maiúsculas de minúsculas, no único campo de texto completo, quando a aceleração da pesquisa de subcadeias está desligada"
-      },
       "scheduleHelp": "Quando a análise é executada e até onde olha para trás.",
-      "lastRunLabel": "Última execução",
-      "rulesToggle": "{count} regra | {count} regras"
+      "lastRunLabel": "Última execução"
     },
     "rule": {
       "where": "Onde",

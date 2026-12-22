@@ -41899,14 +41899,8 @@
       "patternRuleLabel": "Motif de journal",
       "patternRule": "Logs. Les 20 plus grands groupes du champ de recherche en texte intégral échantillonné contenant le plus de texte. Répertorié lorsque sa condition correspond à toutes ses propres lignes échantillonnées et que les autres lignes représentent au plus 5 % de ses correspondances",
       "rulesNote": "Ces règles sont identiques pour toutes les organisations. Si un constat ne correspond pas à votre cas, ignorez ce constat.",
-      "ruleText": {
-        "index_add": "Logs. Filtré sur une valeur exacte, une liste de valeurs ou une correspondance de texte pendant au moins 5 jours, non indexé, plus de 50 valeurs distinctes dans l'échantillon",
-        "query_use_str_match": "Logs. Filtres de texte « contient » répétés sur un champ ayant un index secondaire, lorsque l'accélération de la recherche de sous-chaînes est désactivée",
-        "query_use_match_all": "Logs. Filtres « contient » répétés, insensibles à la casse, sur le seul champ plein texte, lorsque l'accélération de la recherche de sous-chaînes est désactivée"
-      },
       "scheduleHelp": "Quand l'analyse s'exécute et jusqu'où elle remonte.",
-      "lastRunLabel": "Dernière exécution",
-      "rulesToggle": "{count} règle | {count} règles"
+      "lastRunLabel": "Dernière exécution"
     },
     "rule": {
       "where": "Où",

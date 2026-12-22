@@ -41899,14 +41899,8 @@
       "patternRuleLabel": "Günlük deseni",
       "patternRule": "Günlükler. Örneklenen tam metin arama alanında en fazla metni tutan en büyük 20 grup. Koşulu kendi örneklenen satırlarının tümüyle eşleştiğinde ve diğer satırlar eşleşmelerinin en fazla %5'i olduğunda listelenir",
       "rulesNote": "Bu kurallar her kuruluş için aynıdır. Bir bulgu durumunuza uymuyorsa o bulguyu yok sayın.",
-      "ruleText": {
-        "index_add": "Günlükler. En az 5 gün boyunca tam bir değer, değer listesi veya metin eşleşmesiyle filtrelenmiş, dizinlenmemiş, örnekte 50'den fazla farklı değer",
-        "query_use_str_match": "Günlükler. İkincil dizini olan bir alanda tekrarlanan \"içerir\" metin filtreleri, alt dize arama hızlandırması kapalıyken",
-        "query_use_match_all": "Günlükler. Tek tam metin alanında tekrarlanan, büyük/küçük harfe duyarsız \"içerir\" filtreleri, alt dize arama hızlandırması kapalıyken"
-      },
       "scheduleHelp": "Analizin ne zaman çalıştığı ve ne kadar geriye baktığı.",
-      "lastRunLabel": "Son çalıştırma",
-      "rulesToggle": "{count} kural | {count} kural"
+      "lastRunLabel": "Son çalıştırma"
     },
     "rule": {
       "where": "Nerede",

@@ -41899,14 +41899,8 @@
       "patternRuleLabel": "Logpatroon",
       "patternRule": "Logs. De 20 grootste groepen in het bemonsterde fulltextzoekveld met de meeste tekst. Getoond wanneer de voorwaarde overeenkomt met al zijn eigen bemonsterde rijen en andere rijen maximaal 5% van de overeenkomsten vormen.",
       "rulesNote": "Deze regels zijn hetzelfde voor elke organisatie. Als een bevinding niet bij je situatie past, negeer die bevinding.",
-      "ruleText": {
-        "index_add": "Logs. Gefilterd op een exacte waarde, een lijst met waarden of een tekstovereenkomst op minstens 5 dagen, niet geïndexeerd, meer dan 50 unieke waarden in de sample",
-        "query_use_str_match": "Logs. Herhaalde 'bevat'-tekstfilters op een veld met een secundaire index, terwijl de versnelling voor zoeken op deeltekst uit staat",
-        "query_use_match_all": "Logs. Herhaalde hoofdletterongevoelige 'bevat'-filters op het enige full-textveld, terwijl de versnelling voor zoeken op deeltekst uit staat"
-      },
       "scheduleHelp": "Wanneer de analyse draait en hoe ver ze terugkijkt.",
-      "lastRunLabel": "Laatste run",
-      "rulesToggle": "{count} regel | {count} regels"
+      "lastRunLabel": "Laatste run"
     },
     "rule": {
       "where": "Waar",

@@ -41899,14 +41899,8 @@
       "patternRuleLabel": "Wzorzec logów",
       "patternRule": "Logi. 20 największych grup w próbkowanym polu wyszukiwania pełnotekstowego zawierającym najwięcej tekstu. Wyświetlane, gdy jego warunek pasuje do wszystkich jego własnych próbkowanych wierszy, a inne wiersze stanowią co najwyżej 5% jego dopasowań",
       "rulesNote": "Te reguły są takie same dla każdej organizacji. Jeśli jedno ustalenie nie pasuje do Twojego przypadku, zignoruj to ustalenie.",
-      "ruleText": {
-        "index_add": "Logi. Filtrowane po dokładnej wartości, liście wartości lub dopasowaniu tekstu przez co najmniej 5 dni, bez indeksu, ponad 50 różnych wartości w próbce",
-        "query_use_str_match": "Logi. Powtarzające się filtry tekstowe „zawiera” na polu z indeksem pomocniczym, gdy przyspieszenie wyszukiwania podciągów jest wyłączone",
-        "query_use_match_all": "Logi. Powtarzające się filtry „zawiera” bez rozróżniania wielkości liter na jedynym polu pełnotekstowym, gdy przyspieszenie wyszukiwania podciągów jest wyłączone"
-      },
       "scheduleHelp": "Kiedy analiza się uruchamia i jak daleko sięga wstecz.",
-      "lastRunLabel": "Ostatnie uruchomienie",
-      "rulesToggle": "{count} reguła | {count} reguł"
+      "lastRunLabel": "Ostatnie uruchomienie"
     },
     "rule": {
       "where": "Gdzie",

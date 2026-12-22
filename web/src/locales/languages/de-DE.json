@@ -41899,14 +41899,8 @@
       "patternRuleLabel": "Log-Muster",
       "patternRule": "Logs. Die 20 größten Gruppen im abgetasteten Volltextsuchfeld mit dem meisten Text. Wird aufgeführt, wenn seine Bedingung auf alle seiner abgetasteten Zeilen zutrifft und andere Zeilen höchstens 5 % seiner Treffer ausmachen",
       "rulesNote": "Diese Regeln sind für jede Organisation gleich. Wenn ein Befund nicht zu Ihrem Fall passt, ignorieren Sie diesen Befund.",
-      "ruleText": {
-        "index_add": "Logs. An mindestens 5 Tagen nach einem exakten Wert, einer Werteliste oder einem Textabgleich gefiltert, nicht indexiert, mehr als 50 eindeutige Werte in der Stichprobe",
-        "query_use_str_match": "Logs. Wiederholte „enthält“-Textfilter auf einem Feld mit sekundärem Index, wenn die Beschleunigung der Teilstringsuche aus ist",
-        "query_use_match_all": "Logs. Wiederholte „enthält“-Filter ohne Beachtung der Groß-/Kleinschreibung auf dem einzigen Volltextfeld, wenn die Beschleunigung der Teilstringsuche aus ist"
-      },
       "scheduleHelp": "Wann die Analyse läuft und wie weit sie zurückblickt.",
-      "lastRunLabel": "Letzter Lauf",
-      "rulesToggle": "{count} Regel | {count} Regeln"
+      "lastRunLabel": "Letzter Lauf"
     },
     "rule": {
       "where": "Wo",

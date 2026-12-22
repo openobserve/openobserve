@@ -41899,14 +41899,8 @@
       "patternRuleLabel": "Pattern di log",
       "patternRule": "Log. I 20 gruppi più grandi nel campo di ricerca full-text campionato che contiene più testo. Elencato quando la sua condizione corrisponde a tutte le sue righe campionate e le altre righe costituiscono al massimo il 5% delle sue corrispondenze",
       "rulesNote": "Queste regole sono le stesse per ogni organizzazione. Se un rilevamento non si adatta al tuo caso, ignorarlo.",
-      "ruleText": {
-        "index_add": "Log. Filtrato per un valore esatto, un elenco di valori o una corrispondenza di testo in almeno 5 giorni, non indicizzato, più di 50 valori distinti nel campione",
-        "query_use_str_match": "Log. Filtri di testo «contiene» ripetuti su un campo con indice secondario, quando l'accelerazione della ricerca di sottostringhe è disattivata",
-        "query_use_match_all": "Log. Filtri «contiene» ripetuti, senza distinzione tra maiuscole e minuscole, sull'unico campo full-text, quando l'accelerazione della ricerca di sottostringhe è disattivata"
-      },
       "scheduleHelp": "Quando viene eseguita l'analisi e quanto indietro guarda.",
-      "lastRunLabel": "Ultima esecuzione",
-      "rulesToggle": "{count} regola | {count} regole"
+      "lastRunLabel": "Ultima esecuzione"
     },
     "rule": {
       "where": "Dove",

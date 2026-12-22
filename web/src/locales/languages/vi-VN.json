@@ -41899,14 +41899,8 @@
       "patternRuleLabel": "Mẫu nhật ký",
       "patternRule": "Nhật ký. 20 nhóm lớn nhất trong trường tìm kiếm toàn văn được lấy mẫu chứa nhiều văn bản nhất. Được liệt kê khi điều kiện của nó khớp với tất cả các hàng được lấy mẫu của chính nó, và các hàng khác chiếm tối đa 5% các kết quả khớp của nó",
       "rulesNote": "Các quy tắc này giống nhau cho mọi tổ chức. Nếu một phát hiện không phù hợp với trường hợp của bạn, hãy bỏ qua phát hiện đó.",
-      "ruleText": {
-        "index_add": "Log. Được lọc theo một giá trị chính xác, danh sách giá trị hoặc khớp văn bản trong ít nhất 5 ngày, chưa có chỉ mục, hơn 50 giá trị riêng biệt trong mẫu",
-        "query_use_str_match": "Log. Bộ lọc văn bản \"chứa\" lặp lại trên trường có chỉ mục phụ, khi tính năng tăng tốc tìm kiếm chuỗi con đang tắt",
-        "query_use_match_all": "Log. Bộ lọc \"chứa\" không phân biệt hoa thường lặp lại trên trường toàn văn duy nhất, khi tính năng tăng tốc tìm kiếm chuỗi con đang tắt"
-      },
       "scheduleHelp": "Khi nào phân tích chạy và nhìn lại bao xa.",
-      "lastRunLabel": "Lần chạy cuối",
-      "rulesToggle": "{count} quy tắc | {count} quy tắc"
+      "lastRunLabel": "Lần chạy cuối"
     },
     "rule": {
       "where": "Trong đó",
