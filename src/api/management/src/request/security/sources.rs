@@ -30,10 +30,13 @@ use config::{
         function::Transform,
         pipeline::Pipeline,
         search::Request as SearchRequest,
-        stream::{SecuritySourceSetting, StreamField, StreamType, UpdateStreamSettings},
+        stream::{
+            SecuritySourceSetting, StreamField, StreamSettings, StreamType, UpdateStreamSettings,
+        },
     },
     utils::{flatten::format_label_name_cow, sql::quote_identifier, time::now_micros},
 };
+use infra::schema::FieldsAdded;
 use o2_enterprise::enterprise::security::{
     ocsf::severity::{SeveritySql, severity_sql},
     sources::{
@@ -205,6 +208,27 @@ pub struct ColumnsResponse {
     pub present: Vec<String>,
     /// Owned by ingestion, so never created here.
     pub reserved: Vec<String>,
+}
+
+/// Why a stream's settings rule out adding a request's columns.
+#[derive(Debug, PartialEq)]
+enum ColumnRefusal {
+    NotASource,
+    /// Columns a user-defined schema would pack into the catch-all field instead of filling.
+    OutsideUds(Vec<String>),
+}
+
+impl ColumnRefusal {
+    fn response(self, stream_name: &str) -> Response {
+        match self {
+            Self::NotASource => MetaHttpResponse::forbidden(NOT_A_SOURCE),
+            Self::OutsideUds(names) => MetaHttpResponse::conflict(format!(
+                "Stream {stream_name} stores only its user-defined schema fields, so ingestion \
+                 would never fill {}; add them to its user-defined schema first",
+                names.join(", ")
+            )),
+        }
+    }
 }
 
 pub async fn list_sources(
@@ -486,34 +510,32 @@ pub async fn add_columns(
     else {
         return MetaHttpResponse::not_found("Stream not found");
     };
-    // Without the Streams update grant, this route may only shape what Security already reads.
-    if source_reason(settings.security.as_ref()).is_none() {
-        return MetaHttpResponse::forbidden(NOT_A_SOURCE);
+    let (wanted, reserved) = plan_columns(fields);
+    if let Some(refusal) = column_refusal(&settings, &wanted) {
+        return refusal.response(&stream_name);
     }
     if let Err(denied) = super::guard_stream_reads(&org_id, &user_id, [stream_name.as_str()]).await
     {
         return denied;
     }
-    let (wanted, reserved) = plan_columns(fields);
-    let uncovered = outside_uds(&settings.defined_schema_fields, &wanted);
-    if !uncovered.is_empty() {
-        return MetaHttpResponse::conflict(format!(
-            "Stream {stream_name} stores only its user-defined schema fields, so ingestion would \
-             never fill {}; add them to its user-defined schema first",
-            uncovered.join(", ")
-        ));
-    }
     let arrow_fields: Vec<arrow_schema::Field> = wanted
         .iter()
         .map(|f| arrow_schema::Field::new(&f.name, column_type(&f.r#type), true))
         .collect();
-    let added =
-        match db::schema::add_missing_fields(&org_id, &stream_name, StreamType::Logs, arrow_fields)
-            .await
-        {
-            Ok(added) => added,
-            Err(e) => return MetaHttpResponse::internal_error(e),
-        };
+    // The cached settings may be stale, so the locked write judges the stored ones again.
+    let locked = db::schema::add_missing_fields(
+        &org_id,
+        &stream_name,
+        StreamType::Logs,
+        arrow_fields,
+        stored_refusal(wanted.clone()),
+    )
+    .await;
+    let added = match locked {
+        Ok(FieldsAdded::Done { added, .. }) => added,
+        Ok(FieldsAdded::Refused(refusal)) => return refusal.response(&stream_name),
+        Err(e) => return MetaHttpResponse::internal_error(e),
+    };
     if !added.is_empty() {
         // The watcher refreshes the cache later; the detection is validated against it right away.
         schema::refresh_local_stream_cache(&org_id, &stream_name, StreamType::Logs).await;
@@ -984,6 +1006,26 @@ fn plan_columns(fields: Vec<StreamField>) -> (Vec<StreamField>, Vec<String>) {
         .into_iter()
         .partition(|f| config::is_uds_internal_column(&f.name));
     (wanted, reserved.into_iter().map(|f| f.name).collect())
+}
+
+/// The refusal the stream's settings give the wanted columns, if any.
+fn column_refusal(settings: &StreamSettings, wanted: &[StreamField]) -> Option<ColumnRefusal> {
+    // Without the Streams update grant, this route may only shape what Security already reads.
+    if source_reason(settings.security.as_ref()).is_none() {
+        return Some(ColumnRefusal::NotASource);
+    }
+    let uncovered = outside_uds(&settings.defined_schema_fields, wanted);
+    (!uncovered.is_empty()).then_some(ColumnRefusal::OutsideUds(uncovered))
+}
+
+/// [column_refusal] judged on the settings a locked schema row stores.
+fn stored_refusal(
+    wanted: Vec<StreamField>,
+) -> impl FnOnce(&arrow_schema::Schema) -> Option<ColumnRefusal> + Send + 'static {
+    move |schema| {
+        let settings = infra::schema::unwrap_stream_settings(schema).unwrap_or_default();
+        column_refusal(&settings, &wanted)
+    }
 }
 
 /// Wanted columns a user-defined schema would pack into the catch-all field instead of filling.
@@ -2664,6 +2706,96 @@ mod tests {
             assert_eq!(
                 serde_json::to_value(&*before).unwrap(),
                 serde_json::to_value(&*after).unwrap()
+            );
+        }
+
+        fn field(name: &str, data_type: arrow_schema::DataType) -> arrow_schema::Field {
+            arrow_schema::Field::new(name, data_type, true)
+        }
+
+        #[tokio::test]
+        async fn test_the_locked_write_refuses_from_the_stored_settings() {
+            let (org, _) = org_with_stream(&["GET", "POST"]).await;
+            let wanted = vec![column("event_id", "Int64")];
+            let outcome = db::schema::add_missing_fields(
+                &org,
+                "web",
+                StreamType::Logs,
+                vec![field("event_id", arrow_schema::DataType::Int64)],
+                stored_refusal(wanted.clone()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(outcome, FieldsAdded::Refused(ColumnRefusal::NotASource));
+            write_security(&org, "web", included()).await;
+            let uds = UpdateStreamSettings {
+                defined_schema_fields: config::meta::stream::UpdateSettingsWrapper {
+                    add: vec!["message".to_string()],
+                    remove: Vec::new(),
+                },
+                ..Default::default()
+            };
+            stream::update_stream_settings(&org, "web", StreamType::Logs, uds)
+                .await
+                .unwrap();
+            let outcome = db::schema::add_missing_fields(
+                &org,
+                "web",
+                StreamType::Logs,
+                vec![field("event_id", arrow_schema::DataType::Int64)],
+                stored_refusal(wanted),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                outcome,
+                FieldsAdded::Refused(ColumnRefusal::OutsideUds(vec!["event_id".to_string()]))
+            );
+            let stored = infra::schema::get_from_db(&org, "web", StreamType::Logs)
+                .await
+                .unwrap();
+            assert!(stored.field_with_name("event_id").is_err());
+        }
+
+        #[tokio::test]
+        async fn test_a_replayed_add_keeps_existing_types_and_reports_what_is_stored() {
+            let (org, _) = org_with_stream(&["GET", "POST"]).await;
+            let fields = || {
+                vec![
+                    field("message", arrow_schema::DataType::Int64),
+                    field("event_id", arrow_schema::DataType::Int64),
+                ]
+            };
+            let first =
+                infra::schema::add_missing_fields(&org, "web", StreamType::Logs, fields(), |_| {
+                    None::<()>
+                })
+                .await
+                .unwrap();
+            let want_stored = vec![
+                field("message", arrow_schema::DataType::Utf8),
+                field("event_id", arrow_schema::DataType::Int64),
+            ];
+            assert_eq!(
+                first,
+                FieldsAdded::Done {
+                    added: vec![field("event_id", arrow_schema::DataType::Int64)],
+                    stored: want_stored.clone(),
+                }
+            );
+            // A retry after a failed send adds nothing but still names what to replicate.
+            let retry =
+                infra::schema::add_missing_fields(&org, "web", StreamType::Logs, fields(), |_| {
+                    None::<()>
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                retry,
+                FieldsAdded::Done {
+                    added: Vec::new(),
+                    stored: want_stored,
+                }
             );
         }
     }

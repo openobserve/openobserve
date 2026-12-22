@@ -822,13 +822,15 @@ pub async fn merge_with_change(
 }
 
 /// Appends to the stored latest schema only the fields it lacks, under the schema row's update
-/// lock, so a field another writer created meanwhile keeps its type; returns the fields added.
-pub async fn add_missing_fields(
+/// lock, so a field another writer created meanwhile keeps its type.
+/// `refuse` judges the locked schema first, so a settings change made meanwhile is honoured.
+pub async fn add_missing_fields<R: Send + 'static>(
     org_id: &str,
     stream_name: &str,
     stream_type: StreamType,
     fields: Vec<Field>,
-) -> Result<Vec<Field>> {
+    refuse: impl FnOnce(&Schema) -> Option<R> + Send + 'static,
+) -> Result<FieldsAdded<R>> {
     let key = mk_key(org_id, stream_type, stream_name);
     let (tx, rx) = tokio::sync::oneshot::channel();
     let db = infra_db::get_db().await;
@@ -846,22 +848,25 @@ pub async fn add_missing_fields(
                     "Error parsing latest schema for schema: {key}"
                 )));
             };
-            let added = missing_fields(latest, &fields);
-            if added.is_empty() {
-                let _ = tx.send(added);
+            if let Some(refusal) = refuse(latest) {
+                let _ = tx.send(FieldsAdded::Refused(refusal));
                 return Ok(None);
             }
-            let mut merged: Vec<Field> =
-                latest.fields().iter().map(|f| f.as_ref().clone()).collect();
-            merged.extend(added.iter().cloned());
-            merged.sort_by(|a, b| a.name().cmp(b.name()));
-            *latest = Schema::new(merged).with_metadata(latest.metadata().clone());
-            let latest = latest.clone();
-            let _ = tx.send(added);
-            Ok(Some((
-                Some(json::to_vec(&vec![latest]).unwrap().into()),
-                None,
-            )))
+            let added = missing_fields(latest, &fields);
+            let write = (!added.is_empty()).then(|| {
+                let mut merged: Vec<Field> =
+                    latest.fields().iter().map(|f| f.as_ref().clone()).collect();
+                merged.extend(added.iter().cloned());
+                merged.sort_by(|a, b| a.name().cmp(b.name()));
+                Schema::new(merged).with_metadata(latest.metadata().clone())
+            });
+            let stored_schema = write.as_ref().unwrap_or(latest);
+            let stored = fields
+                .iter()
+                .filter_map(|f| stored_schema.field_with_name(f.name()).ok().cloned())
+                .collect();
+            let _ = tx.send(FieldsAdded::Done { added, stored });
+            Ok(write.map(|schema| (Some(json::to_vec(&vec![schema]).unwrap().into()), None)))
         }),
     )
     .await?;
@@ -1093,6 +1098,18 @@ pub fn get_merge_schema_changes(
         merged_fields.sort_by(|a, b| a.name().cmp(b.name()));
         (true, field_datatype_delta, merged_fields)
     }
+}
+
+/// The outcome of [add_missing_fields].
+#[derive(Debug, PartialEq)]
+pub enum FieldsAdded<R> {
+    /// The locked schema's own check turned the request down; nothing was written.
+    Refused(R),
+    /// `added` were appended; `stored` is every requested field as the schema now holds it.
+    Done {
+        added: Vec<Field>,
+        stored: Vec<Field>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize)]
