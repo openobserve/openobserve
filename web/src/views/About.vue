@@ -244,10 +244,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
 
         <!-- ── Enterprise License Details ──────────────────────────── -->
-        <div
-          v-if="config.isEnterprise == 'true' && config.isCloud === 'false'"
-          class="bg-card-glass-bg rounded-default p-4"
-        >
+        <div v-if="showLicenseDetails" class="bg-card-glass-bg rounded-default p-4">
           <!-- Header: eyebrow + title + manage button -->
           <div class="mb-2 flex items-start justify-between">
             <div class="flex items-start gap-3">
@@ -462,7 +459,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { computed, defineComponent, ref, onMounted } from "vue";
+import { computed, defineComponent, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
 import { getImageURL } from "../utils/zincutils";
@@ -502,6 +499,20 @@ export default defineComponent({
     const { t } = useI18nTyped();
     const licenseData = ref<any>(null);
     const loadingLicense = ref(false);
+
+    // The license is whole-cluster data; only a meta-org member can open it (the Manage License button switches orgs).
+    const isMetaOrgMember = computed(() => {
+      const metaOrg = store.state.zoConfig?.meta_org;
+      return (
+        !!metaOrg &&
+        !!store.state.organizations?.some(
+          (org: { identifier: string }) => org.identifier === metaOrg,
+        )
+      );
+    });
+    const showLicenseDetails = computed(
+      () => config.isEnterprise == "true" && config.isCloud === "false" && isMetaOrgMember.value,
+    );
 
     const limitGb = computed(() =>
       licenseData.value ? effectiveLimitGb(licenseData.value) : null,
@@ -558,12 +569,14 @@ export default defineComponent({
       }
     };
 
-    onMounted(() => {
-      if (config.isCloud == "false" && config.isEnterprise == "true") {
-        loadLicenseData();
-      }
-    });
-
+    // Access is only known once the org config has loaded, so fetch when it turns true, not just on mount.
+    watch(
+      showLicenseDetails,
+      (show) => {
+        if (show) loadLicenseData();
+      },
+      { immediate: true },
+    );
     const copyToClipboard = (text: string) => {
       navigator.clipboard.writeText(text).then(() => {
         toast({ message: t("toastMessages.views.copiedToClipboard"), variant: "success" });
@@ -587,6 +600,7 @@ export default defineComponent({
       formatDate,
       licenseData,
       loadingLicense,
+      showLicenseDetails,
       formatLicenseDate,
       navigateToLicense,
       openLicenseRequest,

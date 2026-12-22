@@ -4,7 +4,7 @@ const https = require('https');
 const { expect } = require('@playwright/test')
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const fetch = require('node-fetch');
-const { getAuthHeaders, getOrgIdentifier } = require('../../playwright-tests/utils/cloud-auth.js');
+const { getAuthHeaders, getOrgIdentifier, sessionFetch } = require('../../playwright-tests/utils/cloud-auth.js');
 const { gotoWithAlpha1Reauth } = require('../../playwright-tests/utils/reauth-alpha1.js');
 import { openNavFlyoutChild } from '../commonActions.js';
 import { ingestBase } from '../../playwright-tests/utils/ingest-url.js';
@@ -1762,6 +1762,11 @@ export class PipelinesPage {
         await this.page.waitForTimeout(1000);
     }
 
+    async expectConditionNodeShows(text) {
+        await expect(this.pipelineNodeDefaultConditionNode).toBeVisible({ timeout: 15000 });
+        await expect(this.pipelineNodeDefaultConditionNode).toContainText(text);
+    }
+
     async reconnectSourceToDestination() {
         await this.pipelineNodeInputOutputHandle.hover({ force: true });
         await this.page.mouse.down();
@@ -1957,9 +1962,10 @@ export class PipelinesPage {
      * @param {string} sourceStream - Source stream name
      * @param {string} destStream - Destination stream name
      * @param {object} conditions - Condition configuration object
+     * @param {string} conditionIoType - io_type stored on the condition node
      * @returns {Promise<object>} API response
      */
-    async createPipeline(pipelineName, sourceStream, destStream, conditions) {
+    async createPipeline(pipelineName, sourceStream, destStream, conditions, conditionIoType = "intermediate") {
         const orgId = process.env["ORGNAME"];
         const basicAuthCredentials = Buffer.from(
             `${process.env["ZO_ROOT_USER_EMAIL"]}:${process.env["ZO_ROOT_USER_PASSWORD"]}`
@@ -2010,7 +2016,7 @@ export class PipelinesPage {
                         version: 2,
                         conditions: cleanedConditions
                     },
-                    io_type: "intermediate"
+                    io_type: conditionIoType
                 },
                 {
                     id: outputNodeId,
@@ -2340,7 +2346,7 @@ export class PipelinesPage {
         const url = `${baseUrl}/api/${orgId}/streams?type=${streamType}`;
         const deadline = Date.now() + timeoutMs;
         for (;;) {
-            const listed = await fetchWithRetry(url, { method: 'GET', headers: getAuthHeaders() })
+            const listed = await sessionFetch(url, { headers: getAuthHeaders() })
                 .then((res) => (res.ok ? res.json() : { list: [] }))
                 .then((body) => (body.list || []).some((stream) => stream.name === streamName))
                 .catch(() => false);

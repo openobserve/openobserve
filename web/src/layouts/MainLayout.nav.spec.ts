@@ -242,19 +242,19 @@ describe("MainLayout — Product Analytics menu entry", () => {
         path: "/locked-probe",
         name: "lockedProbe",
         component: StubDiv,
-        meta: { licenseFeature: "workflows" },
+        meta: { licenseFeature: "synthetics" },
       });
       await router.push("/locked-probe");
-      store.state.zoConfig.features = { workflows: "locked" };
+      store.state.zoConfig.features = { synthetics: "locked" };
       await railItems();
       (wrapper!.vm as any).isLoading = true;
       await flushPromises();
-      expect((wrapper!.vm as any).lockedFeature).toBe("workflows");
+      expect((wrapper!.vm as any).lockedFeature).toBe("synthetics");
       addLicenseDeniedError(["alerts"]);
       await flushPromises();
       // A locked page shows its own message, so a background denial raises no toast.
       expect(toastRecords).toHaveLength(0);
-      store.state.zoConfig.features = { workflows: "enabled" };
+      store.state.zoConfig.features = { synthetics: "enabled" };
       await flushPromises();
       expect((wrapper!.vm as any).lockedFeature).toBeNull();
       await router.push("/");
@@ -411,23 +411,21 @@ describe("MainLayout — Product Analytics menu entry", () => {
       delete store.state.zoConfig.profiling_enabled;
     });
 
-    it("leaves Incidents and Workflows off the rail of an OSS build, even with their flags on", async () => {
+    it("leaves Incidents off the rail of an OSS build, even with its flag on", async () => {
       config.isEnterprise = "false";
       store.state.zoConfig.incidents_enabled = true;
-      store.state.zoConfig.workflows_enabled = true;
       const names = (await railItems()).map((l) => l.name);
       expect(names).toContain("alertList");
       expect(names).not.toContain("incidentList");
-      expect(names).not.toContain("workflows");
       delete store.state.zoConfig.incidents_enabled;
-      delete store.state.zoConfig.workflows_enabled;
     });
 
-    it("leaves a hidden or unsent feature off the rail", async () => {
-      store.state.zoConfig.features = { workflows: "hidden" };
+    it("leaves a hidden feature off the rail", async () => {
+      store.state.zoConfig.incidents_enabled = true;
+      store.state.zoConfig.features = { incidents: "hidden" };
       const names = (await railItems()).map((l) => l.name);
-      expect(names).not.toContain("workflows");
       expect(names).not.toContain("incidentList");
+      delete store.state.zoConfig.incidents_enabled;
     });
   });
 

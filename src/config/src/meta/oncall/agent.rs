@@ -959,15 +959,16 @@ pub fn update_channels(channels: &[Channel]) -> Vec<Channel> {
         .collect()
 }
 
-/// The channel set a downgraded firing is notified on: SMS, voice and Slack dropped, order kept.
-/// [pure]
+/// A downgraded firing's channels: SMS, voice, Slack and push dropped, order kept. [pure]
 pub fn quieter_channels(channels: &[Channel]) -> Vec<Channel> {
     channels
         .iter()
         .copied()
         .filter(|c| match c {
             Channel::Email | Channel::Webhook => true,
-            Channel::Sms | Channel::Voice | Channel::Slack | Channel::Unknown => false,
+            Channel::Sms | Channel::Voice | Channel::Slack | Channel::Push | Channel::Unknown => {
+                false
+            }
         })
         .collect()
 }
@@ -1074,6 +1075,7 @@ pub fn updates_in_place(channel: Channel) -> bool {
         | Channel::Sms
         | Channel::Voice
         | Channel::Slack
+        | Channel::Push
         | Channel::Unknown => false,
     }
 }
@@ -1108,7 +1110,10 @@ pub fn is_false_suppress(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        super::subject::{SubjectRef, SubjectType},
+        *,
+    };
 
     const P1: AlertPriority = AlertPriority::P1;
     const P2: AlertPriority = AlertPriority::P2;
@@ -2566,7 +2571,6 @@ mod tests {
         );
 
         // §4: suppression is a verdict about THIS firing, which per-firing keying enforces.
-        use super::super::subject::{SubjectRef, SubjectType};
         let firing = SubjectRef::new(SubjectType::Alert, "al_fds", 1);
         assert_ne!(
             firing.storage_key(),
@@ -2801,6 +2805,7 @@ mod tests {
             "t",
             "rot_primary",
             Some("rot_secondary".into()),
+            false,
         );
         for (priority, factor) in [(P2, 3), (P3, 10)] {
             let first_escalation = policy
@@ -3186,6 +3191,7 @@ mod tests {
             (vec![Channel::Sms], vec![]),
             (vec![Channel::Voice], vec![]),
             (vec![Channel::Slack], vec![]),
+            (vec![Channel::Push], vec![]),
             (vec![Channel::Webhook], vec![Channel::Webhook]),
             (
                 vec![

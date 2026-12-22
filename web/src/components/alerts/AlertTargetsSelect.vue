@@ -14,23 +14,6 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!--
-  Combined alert "Destinations" target selector — a single grouped multi-select
-  covering both alert Destinations and (enterprise-only) Workflows, replacing the
-  two separate dropdowns. The backend keeps two fields (`destinations: string[]`
-  of names, `workflows: string[]` of ids), so option values are TYPE-TAGGED
-  (`dest:<name>` / `wf:<id>`) and split back apart on change — the payload wiring,
-  validation, and backend contract are unchanged.
-
-  `workflowsEnabled` (interactive) and `workflowsLocked` (visible, disabled) are
-  two different reasons the Workflows group might not be pickable: an edition
-  that doesn't unlock workflows at all shows the group LOCKED (so it stays
-  discoverable); an entitled deployment with the backend `/config` flag
-  `workflows_enabled` off just HIDES it, same as before. Only when neither is
-  true does the control fall back to a plain Destinations dropdown.
-  Only the control row lives here; the field label + inline required-error stay
-  in the parent (AlertSettings) so the two alert-type layouts keep their chrome.
--->
 <template>
   <div class="flex flex-wrap items-center gap-y-2">
     <OSelect
@@ -40,17 +23,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       multiple
       :placeholder="placeholder"
       :error="error"
-      :collapsible-groups="workflowsEnabled"
+      :disabled="disabled"
+      :collapsible-groups="grouped"
       pin-selected-in-groups
+      :dropdown-style="twoLine ? DESCRIBED_MENU : undefined"
+      :option-size="twoLine ? streamRowSize : undefined"
+      :group-header-class="twoLine ? GROUP_HEADER_CLASS : undefined"
       class="max-w-[18.75rem] min-w-[11.25rem] max-md:max-w-none max-md:min-w-0 max-md:flex-1 max-md:basis-[calc(100%-2rem)]"
+      :class="wrap && 'flex-1'"
       :data-test="`${testPrefix}alert-destinations-select`"
       @update:model-value="onUpdate"
     >
-      <template #empty>{{
-        workflowsEnabled
-          ? t("alerts.alertSettings.noTargetsAvailable")
-          : t("alerts.alertSettings.noDestinationsAvailable")
-      }}</template>
+      <template #empty>{{ t("alerts.alertSettings.noDestinationsAvailable") }}</template>
+      <template v-if="twoLine" #option="{ option }">
+        <span class="flex min-w-0 flex-col gap-0.5">
+          <OTruncatedText class="text-compact leading-5 font-medium">{{
+            option.label
+          }}</OTruncatedText>
+          <OTruncatedText
+            v-if="option.detail || option.badge"
+            class="text-text-secondary text-xs leading-4 font-normal"
+            >{{ option.detail ?? option.badge }}</OTruncatedText
+          >
+        </span>
+      </template>
     </OSelect>
 
     <OButton
@@ -72,96 +68,61 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       {{ t("alerts.alertSettings.addNewDestination") }}
     </OButton>
-    <OButton
-      v-if="workflowsEnabled"
-      data-test="create-workflow-btn"
-      variant="outline"
-      size="sm"
-      class="ms-2"
-      @click="emit('create-workflow')"
-    >
-      {{ t("workflow.create") }}
-    </OButton>
-    <!-- Locked (not hidden): the family supports workflow routing, but this
-         edition doesn't unlock it — kept as the discovery point since the
-         dropdown's own "Workflows" header has no icon/tooltip slot to attach. -->
-    <OTooltip v-else-if="workflowsLicenseLocked" :content="workflowsLockMessage">
-      <span class="ms-2 inline-flex">
-        <OButton
-          data-test="create-workflow-btn"
-          variant="outline"
-          size="sm"
-          icon-left="lock"
-          disabled
-        >
-          {{ t("workflow.create") }}
-        </OButton>
-      </span>
-    </OTooltip>
-    <template v-else-if="workflowsLocked">
-      <OButton
-        data-test="create-workflow-btn"
-        variant="outline"
-        size="sm"
-        class="ms-2"
-        @click="openUpgradeDialog"
-      >
-        <template #icon-left><OIcon name="lock" size="sm" class="lock-chip" /></template>
-        {{ t("workflow.create") }}
-      </OButton>
-    </template>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { GROUP_HEADER_CLASS, streamRowSize } from "@/composables/alerts/useStreamDiscovery";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
-import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import type { SelectOption } from "@/lib/forms/Select/OSelect.types";
+import type { DestinationDescription } from "@/utils/alerts/destinationDescription";
+import type { AlertAutoResolveOption } from "@/components/alerts/useAlertAutoResolvePicks";
 
-const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
-
-interface Option {
-  label: I18nText;
+interface Option extends SelectOption {
   value: string;
+  listLabel?: I18nText;
+  /** Second dropdown line, drawn by our #option slot. Not `subLabel`: that switches OSelect's row to a stacked layout and pushes the checkbox above the name. */
+  detail?: I18nText;
+  searchText?: string;
 }
-// Option lists may be plain strings (destinations = `getFormattedDestinations`
-// returns names) or `{label,value}` objects (workflows). Normalized below.
+// Plain names (`getFormattedDestinations`) or `{label,value}` objects. Normalized below.
 type RawOption = string | Option;
 const props = defineProps<{
   destinations: string[];
-  workflows: string[];
   destinationOptions: RawOption[];
-  workflowOptions: RawOption[];
-  workflowsEnabled: boolean;
-  /** Family supports workflows but this edition doesn't unlock them — show the group locked instead of hiding it. */
-  workflowsLocked?: boolean;
-  workflowsLicenseLocked?: boolean;
-  workflowsLockMessage?: I18nText;
-  /** Display names by id for selected workflows the closed group cannot list. */
-  lockedWorkflowNames?: Record<string, string>;
   error?: boolean;
   placeholder?: I18nText;
+  /** Let the buttons drop to a second line when the row is narrower than the controls. */
+  wrap?: boolean;
+  /** Type and target per destination name, so each row says where it delivers (opt-in). */
+  describe?: Record<string, DestinationDescription>;
+  /** Destinations alerts on this stream already send to, most used first: listed first under Suggested. */
+  suggested?: { name: string; alertCount: number }[];
   /** Prepended to every data-test, so two pickers on one form stay distinct. */
   dataTestPrefix?: string;
+  /** The AutoResolves the alert may start; absent leaves a plain destinations select. */
+  autoResolveOptions?: AlertAutoResolveOption[];
+  autoResolves?: string[];
+  disabled?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: "update:destinations", value: string[]): void;
-  (e: "update:workflows", value: string[]): void;
+  (e: "update:autoResolves", value: string[]): void;
   (e: "refresh"): void;
   (e: "create-destination"): void;
-  (e: "create-workflow"): void;
 }>();
 
 const { t } = useI18nTyped();
 const testPrefix = computed(() => props.dataTestPrefix ?? "");
 
-const DEST = "dest:";
-const WF = "wf:";
+// Room for "<type> · <reason>" under each name.
+const DESCRIBED_MENU = { width: "min(26rem, calc(100vw - 1.5rem))" };
 
 // Every list below is API-backed, so a failed or partially-loaded fetch can hand
 // us null/undefined entries — `getFormattedDestinations` maps `destination.name`,
@@ -171,120 +132,145 @@ const WF = "wf:";
 // missing option is a missing row, never a broken page.
 const isFilled = <T,>(v: T | null | undefined): v is T => v !== null && v !== undefined && v !== "";
 
-// The selection as one tagged array, derived from the two backend fields.
-const propsCombined = computed<string[]>(() => [
-  ...(props.destinations || []).filter(isFilled).map((d) => `${DEST}${d}`),
-  ...(props.workflows || []).filter(isFilled).map((w) => `${WF}${w}`),
-]);
+const DEST = "dest:";
+const AR = "ar:";
+const grouped = computed(() => (props.autoResolveOptions?.length ?? 0) > 0);
+// An AutoResolve row carries its goal, so the picker draws two-line rows without `describe` too.
+const twoLine = computed(
+  () => !!props.describe || !!props.autoResolveOptions?.some((option) => option.detail),
+);
 
-// Internal ORDERED model the OSelect binds to. We keep our own copy so the
-// round-trip (onUpdate → parent → props → propsCombined) doesn't feed a
-// reordered array back into the control. `propsCombined` forces "destinations
-// first, then workflows", which differs from the user's click order; binding
-// that directly makes reka re-reconcile every change — the visible "shake" once
-// both groups have a selection. So we sync from props only when the value SET
-// actually changes (external reset / edit load), never on our own echo.
-const model = ref<string[]>(propsCombined.value);
+const selected = computed(() => (props.destinations || []).filter(isFilled));
+const fromProps = computed(() =>
+  grouped.value
+    ? [
+        ...selected.value.map((name) => `${DEST}${name}`),
+        ...(props.autoResolves || []).filter(isFilled).map((id) => `${AR}${id}`),
+      ]
+    : selected.value,
+);
+// The control keeps its own click order: binding back the round trip's "destinations first"
+// order makes it re-reconcile on every change, so props sync in only when the set changes.
+const model = ref<string[]>(fromProps.value);
 const sameSet = (a: string[], b: string[]) => {
-  if (a.length !== b.length) return false;
-  const s = new Set(a);
-  return b.every((v) => s.has(v));
+  const set = new Set(a);
+  return a.length === b.length && b.every((v) => set.has(v));
 };
-watch(propsCombined, (next) => {
+watch(fromProps, (next) => {
   if (!sameSet(next, model.value)) model.value = next;
 });
 
-// Grouped, type-tagged options. Headers + Workflows group only when enterprise;
-// in OSS this is a plain destinations list (unchanged behavior).
 // Normalize a raw option (string or {label,value}) to a { name, label } pair.
 // Returns null for anything unusable (see the isFilled note above) so the caller
-// can drop it rather than render a `dest:undefined` row or throw.
+// can drop it rather than render an `undefined` row or throw.
 const norm = (o: RawOption): { name: string; label: I18nText } | null => {
   if (!isFilled(o)) return null;
   if (typeof o === "string") return { name: o, label: raw(o) };
-  if (!isFilled((o as Option).value)) return null;
-  const value = String((o as Option).value);
-  return { name: value, label: (o as Option).label ?? raw(value) };
+  if (!isFilled(o.value)) return null;
+  const value = String(o.value);
+  return { name: value, label: o.label ?? raw(value) };
 };
 
-const toTagged = (list: RawOption[] | undefined, tag: string) =>
-  (list || [])
+// The chip keeps the bare name; the row and the search also carry type and target.
+const described = (name: string, label: I18nText): Partial<Option> => {
+  const detail = props.describe?.[name];
+  if (!detail) return {};
+  const params = { name: label, type: detail.type, target: detail.target };
+  const usage = (usedBy: number) =>
+    usedBy > 0
+      ? t("alerts.destinationPicker.usedInOrg", { count: usedBy }, usedBy)
+      : t("alerts.destinationPicker.notUsed");
+  return {
+    // The usage list loads on its own and can fail; unknown is not "not used".
+    detail:
+      typeof detail.usedBy === "number"
+        ? t("alerts.destinationPicker.row", { type: detail.type, reason: usage(detail.usedBy) })
+        : detail.type,
+    listLabel: detail.target
+      ? t("alerts.form.destination.row", params)
+      : t("alerts.form.destination.rowNoTarget", params),
+    searchText: [detail.type, detail.target].filter(Boolean).join(" "),
+  };
+};
+
+const destinationList = computed<SelectOption[]>(() => {
+  const dests: Option[] = (props.destinationOptions || [])
     .map(norm)
     .filter(isFilled)
-    .map(({ name, label }) => ({ label, value: `${tag}${name}` }));
-
-// A selected name absent from its options list — flagged, not dropped, so it stays until removed.
-const missingOptions = (
-  selected: string[] | undefined,
-  known: { value: string }[],
-  tag: string,
-) => {
-  const knownValues = new Set(known.map((o) => o.value));
-  return (selected || [])
-    .filter(isFilled)
-    .map((v) => `${tag}${v}`)
-    .filter((v) => !knownValues.has(v))
-    .map((value) => ({
-      label: raw(value.slice(tag.length)),
-      value,
+    .map(({ name, label }) => ({ label, value: name, ...described(name, label) }));
+  const byValue = new Map(dests.map((option) => [option.value, option]));
+  // A selected name absent from the list — flagged, not dropped, so it stays until removed.
+  const missing = selected.value
+    .filter((name) => !byValue.has(name))
+    .map((name) => ({
+      label: raw(name),
+      value: name,
       badge: t("alert_dependencies.missingTag"),
       badgeMuted: true,
     }));
-};
-
-// A selected workflow with no list to come from still needs a row, or OSelect prints its raw value.
-const unlistedWorkflows = () =>
-  (props.workflows || []).filter(isFilled).map((id) => {
-    const name = props.lockedWorkflowNames?.[id];
-    return {
-      label: name ? raw(name) : t("alerts.alertSettings.lockedWorkflowFallback"),
-      value: `${WF}${id}`,
-    };
-  });
-
-const options = computed(() => {
-  const dests = toTagged(props.destinationOptions, DEST);
-  const missingDests = missingOptions(props.destinations, dests, DEST);
-  if (!props.workflowsEnabled && !props.workflowsLocked) {
-    return [...dests, ...missingDests, ...unlistedWorkflows()];
-  }
-  const workflowsHeader = { header: true, label: t("alerts.alertSettings.targetsWorkflowsGroup") };
-  if (!props.workflowsEnabled) {
-    // The header stays for discovery; only what the alert already selected sits under it, to remove.
-    return [
-      { header: true, label: t("alerts.alertSettings.targetsDestinationsGroup") },
-      ...dests,
-      ...missingDests,
-      workflowsHeader,
-      ...unlistedWorkflows().map((option) => ({
-        ...option,
-        badge: t("alerts.alertSettings.lockedTargetBadge"),
-        badgeMuted: true,
-      })),
-    ];
-  }
-  const wfs = toTagged(props.workflowOptions, WF);
-  const missingWfs = missingOptions(props.workflows, wfs, WF);
+  // Suggested first when there is any, then every other destination; a destination shows once.
+  const suggested = (props.suggested ?? [])
+    .filter(({ name }) => byValue.has(name))
+    .map(({ name, alertCount }): Option => {
+      const reason = t("alerts.form.destination.usedOnStream", { count: alertCount }, alertCount);
+      const type = props.describe?.[name]?.type;
+      return {
+        ...byValue.get(name)!,
+        detail: type
+          ? t("alerts.destinationPicker.row", {
+              type,
+              reason: t("alerts.destinationPicker.usedOnStream", { count: alertCount }, alertCount),
+            })
+          : reason,
+      };
+    });
+  const taken = new Set(suggested.map((option) => option.value));
+  const rest = [...dests.filter((option) => !taken.has(option.value)), ...missing];
+  if (!suggested.length) return rest;
   return [
-    { header: true, label: t("alerts.alertSettings.targetsDestinationsGroup") },
-    ...dests,
-    ...missingDests,
-    workflowsHeader,
-    ...wfs,
-    ...missingWfs,
+    { header: true, label: t("alerts.discovery.groupSuggested") },
+    ...suggested,
+    ...(rest.length
+      ? [{ header: true, label: t("alerts.destinationPicker.groupAll") }, ...rest]
+      : []),
   ];
 });
 
-// Split the tagged selection back into the two backend fields. Keep the control's
-// own order in `model` so the chips don't jump when props round-trip back.
+const options = computed<SelectOption[]>(() => {
+  if (!grouped.value) return destinationList.value;
+  const dests = destinationList.value.map((option) =>
+    option.header ? option : { ...option, value: `${DEST}${option.value}` },
+  );
+  const destinationsHeader = {
+    header: true,
+    label: t("alerts.alertSettings.targetsDestinationsGroup"),
+  };
+  return [
+    ...(dests.length && !dests[0].header ? [destinationsHeader] : []),
+    ...dests,
+    { header: true, label: t("alerts.autoresolve.label") },
+    ...(props.autoResolveOptions ?? []).map((option) => ({
+      label: option.label,
+      value: `${AR}${option.value}`,
+      detail: option.detail,
+    })),
+  ];
+});
+
+const untagged = (values: string[], tag: string) =>
+  values.filter((v) => v.startsWith(tag)).map((v) => v.slice(tag.length));
+
+// Strings only: a null the control ever handed back must not reach the parent's payload.
 const onUpdate = (vals: unknown) => {
-  // Strings only — `v.startsWith` below would throw on a null the control ever
-  // handed back, taking the form down on a click rather than on load.
-  const arr = (Array.isArray(vals) ? vals : []).filter((v): v is string => typeof v === "string");
-  model.value = arr;
-  const dests = arr.filter((v) => v.startsWith(DEST)).map((v) => v.slice(DEST.length));
-  const wfs = arr.filter((v) => v.startsWith(WF)).map((v) => v.slice(WF.length));
-  emit("update:destinations", dests);
-  emit("update:workflows", wfs);
+  const picked = (Array.isArray(vals) ? vals : []).filter(
+    (v): v is string => typeof v === "string",
+  );
+  model.value = picked;
+  if (!grouped.value) {
+    emit("update:destinations", picked);
+    return;
+  }
+  emit("update:destinations", untagged(picked, DEST));
+  emit("update:autoResolves", untagged(picked, AR));
 };
 </script>

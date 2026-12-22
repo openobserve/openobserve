@@ -10,74 +10,43 @@
     data-test="scorer-detail"
     @update:open="handleOpenChange"
   >
-    <!-- Body: the KPI strip + tab bar stay pinned; only the tab content scrolls. -->
+    <template #header-right>
+      <DateTimePickerDashboard
+        ref="dateTimePickerRef"
+        v-model="selectedDate"
+        :auto-apply-dashboard="true"
+        calendar-presets
+        class="flex-none"
+        data-test="scorer-detail-runs-window"
+      />
+      <AiRefreshControls
+        data-test="scorer-detail"
+        in-drawer
+        :is-loading="isLoadingKpis || isLoadingRuns"
+        :last-run-at="runsLastRunAt"
+        size="header"
+        @refresh="refreshRuns"
+        @cancel="cancelRunsData"
+      />
+    </template>
     <div class="flex h-full min-h-0 flex-col">
-      <!-- ── Global window control ── -->
-      <!-- A single date picker drives the WHOLE detail view — the KPI strip
-           and the Runs table share this one window. Placed above the cards
-           (right-aligned) so it reads as a page-level control, not a per-tab
-           filter. Refresh re-queries everything. -->
-      <div class="flex items-center justify-end gap-2 px-5 pt-3">
-        <DateTimePickerDashboard
-          ref="dateTimePickerRef"
-          v-model="selectedDate"
-          :auto-apply-dashboard="true"
-          calendar-presets
-          class="flex-none"
-          data-test="scorer-detail-runs-window"
-        />
-        <OButton
-          variant="outline"
-          size="icon-sm"
-          icon-left="refresh"
-          :loading="isLoadingRuns"
-          :title="t('onlineEvals.scorer.detail.refresh')"
-          data-test="scorer-detail-runs-refresh"
-          @click="refreshRuns"
-        />
-      </div>
-
-      <!-- ── KPI strip ── -->
-      <!-- KPI strip — identical card layout + text styles to the LLM
-           Sessions detail page (SessionDetails.vue) so the AI module stays
-           consistent. Pinned band (shrink-0) with a bottom divider; the cards
-           below carry their own chrome via Tailwind. -->
-      <section
-        class="border-b-dialog-header-border grid shrink-0 grid-cols-4 gap-2.5 border-b px-5 py-4"
-      >
-        <!-- While the KPI query is in flight, show skeleton tiles in place of
-             the cards (matches the LLM Insights dashboard pattern). -->
-        <KpiCardsSkeleton v-if="isLoadingKpis" :count="4" />
-        <div
-          v-for="card in kpiCards"
-          v-else
-          :key="card.label"
-          class="rounded-default bg-surface-base border-border-default flex flex-col gap-1 border px-3.5 pt-2.5 pb-2.5 transition-shadow duration-200 hover:shadow-md"
-        >
-          <div class="kpi-label text-2xs text-text-secondary mb-1 leading-normal font-semibold">
-            {{ card.label }}
-          </div>
-          <div class="flex items-baseline gap-0.75">
-            <span class="text-text-secondary text-2xl leading-none font-bold">
-              {{ card.value }}
-            </span>
-            <span v-if="card.unit" class="text-compact text-text-secondary font-semibold">
-              {{ card.unit }}
-            </span>
-          </div>
-        </div>
-      </section>
+      <OStatStrip
+        :items="kpiStats"
+        :loading="isLoadingKpis"
+        :reset-key="scorerIdRef"
+        label-top
+        class="px-page-edge shrink-0 py-3"
+        data-test="scorer-detail-kpis"
+      />
 
       <!-- ── Tab strip ── -->
       <OTabs
         :model-value="activeTab"
         bordered
-        class="shrink-0 px-5"
+        class="px-page-edge shrink-0"
         data-test="scorer-detail-tabs"
         @update:model-value="activeTab = $event as TabId"
       >
-        <!-- Slot mode (no `label` prop) so each tab can carry a count badge
-             alongside its label. -->
         <OTab
           v-for="tab in tabs"
           :key="tab.id"
@@ -99,11 +68,11 @@
         class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto"
         :class="{ 'pb-4.5': activeTab !== 'runs', 'pt-2': activeTab !== 'versions' }"
       >
-        <!-- Runs filter row — agent filter, right-aligned. The date picker +
-             refresh live in the global toolbar above the cards, so they're not
-             duplicated here. Rendered once with v-show (not v-if) so it never
-             remounts on tab switch. -->
-        <div v-show="runsEnabled" class="flex flex-wrap items-center justify-end gap-2 px-5">
+        <!-- v-show keeps the agent filter mounted across tab switches. -->
+        <div
+          v-show="runsEnabled"
+          class="px-page-edge flex flex-wrap items-center justify-end gap-2"
+        >
           <div class="w-56 shrink-0">
             <OSelect
               v-model="agentKey"
@@ -116,128 +85,106 @@
           </div>
         </div>
 
-        <!-- Configuration -->
         <template v-if="activeTab === 'configuration'">
-          <!-- No section heading here: the "Configuration" tab label already
-               names this block, so an in-panel "Configuration" title (and its
-               separator) would just duplicate it. -->
-          <section class="flex flex-col gap-2 px-5">
-            <dl class="sd-kv [&_dd]:text-text-heading [&_dt]:text-text-secondary">
-              <dt>{{ t("onlineEvals.scorer.detail.scorerTypeLabel") }}</dt>
-              <dd class="flex flex-wrap items-center gap-1.5">
-                <OTag type="scorerType" :value="scorerType" />
-                <OTag type="fieldTag" value="soft"
-                  >{{ t("onlineEvals.versionPrefix") }}{{ row.version }}</OTag
-                >
-              </dd>
-
+          <section class="px-page-edge flex flex-col gap-2">
+            <ODescriptionList dense label-width="narrow">
+              <ODescriptionItem :label="t('onlineEvals.scorer.detail.scorerTypeLabel')">
+                <span class="inline-flex flex-wrap items-center gap-1.5">
+                  <OTag type="scorerType" :value="scorerType" />
+                  <OTag type="fieldTag" value="soft"
+                    >{{ t("onlineEvals.versionPrefix") }}{{ row.version }}</OTag
+                  >
+                </span>
+              </ODescriptionItem>
               <template v-if="scorerType === 'llm_judge'">
-                <dt>{{ t("onlineEvals.scorer.detail.providerLabel") }}</dt>
-                <dd>
-                  <span v-if="provider">{{ provider.name }}</span>
+                <ODescriptionItem :label="t('onlineEvals.scorer.detail.providerLabel')">
+                  <template v-if="provider">{{ provider.name }}</template>
                   <span v-else class="text-text-secondary italic">{{
                     t("onlineEvals.scorer.detail.providerUnknown")
                   }}</span>
-                </dd>
-
-                <template v-if="judgeModel">
-                  <dt>{{ t("onlineEvals.scorer.detail.modelLabel") }}</dt>
-                  <dd>{{ judgeModel }}</dd>
-                </template>
+                </ODescriptionItem>
+                <ODescriptionItem :label="t('onlineEvals.scorer.detail.modelLabel')">
+                  <template v-if="judgeModel">{{ judgeModel }}</template>
+                </ODescriptionItem>
               </template>
-
-              <template v-if="scorerType === 'remote' && remoteEndpoint">
-                <dt>{{ t("onlineEvals.scorer.detail.endpointLabel") }}</dt>
-                <dd>{{ remoteEndpoint }}</dd>
-              </template>
-            </dl>
+              <ODescriptionItem
+                v-if="scorerType === 'remote'"
+                :label="t('onlineEvals.scorer.detail.endpointLabel')"
+              >
+                <template v-if="remoteEndpoint">{{ remoteEndpoint }}</template>
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('onlineEvals.scorer.detail.producesSection')">
+                <span
+                  v-if="producesConfig"
+                  class="inline-flex flex-wrap items-center gap-1.5"
+                  data-test="scorer-detail-produces"
+                >
+                  <span class="text-text-heading font-semibold">{{ producesConfig.name }}</span>
+                  <OTag type="fieldTag" value="soft"
+                    >{{ t("onlineEvals.versionPrefix") }}{{ producesConfig.version }}</OTag
+                  >
+                  <OTag type="evalDataType" :value="dataTypeOf(producesConfig)" />
+                </span>
+                <span v-else class="text-text-secondary" data-test="scorer-detail-produces-empty">{{
+                  t("onlineEvals.scorer.detail.producesEmpty")
+                }}</span>
+              </ODescriptionItem>
+            </ODescriptionList>
           </section>
 
-          <section class="flex flex-col gap-2 px-5">
-            <h4
-              class="text-compact text-text-heading border-b-text-secondary/12 m-0 inline-flex items-center gap-1.5 border-b pb-1.5 leading-normal font-semibold"
+          <section v-if="row.template" class="px-page-edge">
+            <OCodeBlock
+              :code="row.template"
+              lang="text"
+              chrome="editor"
+              :filename="templateTitle"
+              :highlight="false"
+              wrap
+              padded
+              :max-lines="10"
+              class="my-0!"
+              data-test="scorer-detail-template"
             >
-              {{ t("onlineEvals.scorer.detail.producesSection") }}
-            </h4>
-            <div
-              v-if="producesConfig"
-              class="sd-produces text-text-heading"
-              data-test="scorer-detail-produces"
-            >
-              <OIcon name="rule" size="xs" />
-              <span class="sd-produces__name">{{ producesConfig.name }}</span>
-              <span class="sd-produces__version text-text-secondary"
-                >{{ t("onlineEvals.versionPrefix") }}{{ producesConfig.version }}</span
-              >
-              <span class="sd-produces__sep text-text-secondary">·</span>
-              <span class="sd-produces__type text-text-secondary">{{
-                dataTypeOf(producesConfig)
-              }}</span>
-            </div>
-            <OEmptyState
-              v-else
-              size="inline"
-              :title="t('onlineEvals.scorer.detail.producesEmpty')"
-              data-test="scorer-detail-produces-empty"
+              <template v-if="variables.length" #actions>
+                <OTag type="fieldTag" value="soft">
+                  {{ variables.length }}
+                  {{ t("onlineEvals.scorer.detail.variablesSuffix", variables.length) }}
+                </OTag>
+              </template>
+            </OCodeBlock>
+          </section>
+
+          <section v-if="outputSchemaPretty" class="px-page-edge">
+            <OCodeBlock
+              :code="outputSchemaPretty"
+              lang="json"
+              chrome="editor"
+              :filename="t('onlineEvals.scorer.detail.outputSchemaSection')"
+              padded
+              :max-lines="10"
+              class="my-0!"
+              data-test="scorer-detail-output-schema"
             />
           </section>
 
-          <section v-if="row.template" class="flex flex-col gap-2 px-5">
-            <h4
-              class="text-compact text-text-heading border-b-text-secondary/12 m-0 inline-flex items-center gap-1.5 border-b pb-1.5 leading-normal font-semibold"
-            >
-              {{
-                scorerType === "llm_judge"
-                  ? t("onlineEvals.scorer.detail.promptSection")
-                  : scorerType === "code"
-                    ? t("codeScorer.functionSection")
-                    : t("onlineEvals.scorer.detail.requestTemplateSection")
-              }}
-              <OTag v-if="variables.length" type="fieldTag" value="soft">
-                {{ variables.length }}
-                {{ t("onlineEvals.scorer.detail.variablesSuffix", variables.length) }}
-              </OTag>
-            </h4>
-            <pre class="sd-code text-text-heading" data-test="scorer-detail-template">{{
-              row.template
-            }}</pre>
-          </section>
-
-          <section v-if="outputSchemaPretty" class="flex flex-col gap-2 px-5">
-            <h4
-              class="text-compact text-text-heading border-b-text-secondary/12 m-0 inline-flex items-center gap-1.5 border-b pb-1.5 leading-normal font-semibold"
-            >
-              {{ t("onlineEvals.scorer.detail.outputSchemaSection") }}
-            </h4>
-            <pre class="sd-code sd-code--mono text-text-heading">{{ outputSchemaPretty }}</pre>
-          </section>
-
-          <section class="flex flex-col gap-2 px-5">
-            <h4
-              class="text-compact text-text-heading border-b-text-secondary/12 m-0 inline-flex items-center gap-1.5 border-b pb-1.5 leading-normal font-semibold"
-            >
+          <section class="px-page-edge flex flex-col gap-2">
+            <OText variant="card-title">
               {{ t("onlineEvals.scorer.detail.metadataSection") }}
-            </h4>
-            <dl class="sd-kv [&_dd]:text-text-heading [&_dt]:text-text-secondary">
-              <dt v-if="createdAt">
-                {{ t("onlineEvals.scorer.detail.createdLabel") }}
-              </dt>
-              <dd v-if="createdAt">
-                {{ formatTimestamp(createdAt) }}
-              </dd>
-              <dt v-if="updatedAt">
-                {{ t("onlineEvals.scorer.detail.updatedLabel") }}
-              </dt>
-              <dd v-if="updatedAt">
-                {{ formatTimestamp(updatedAt) }}
-              </dd>
-            </dl>
+            </OText>
+            <ODescriptionList dense label-width="narrow">
+              <ODescriptionItem :label="t('onlineEvals.scorer.detail.createdLabel')">
+                <template v-if="createdAt">{{ formatTimestamp(createdAt) }}</template>
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('onlineEvals.scorer.detail.updatedLabel')">
+                <template v-if="updatedAt">{{ formatTimestamp(updatedAt) }}</template>
+              </ODescriptionItem>
+            </ODescriptionList>
           </section>
         </template>
 
         <!-- Versions -->
         <template v-else-if="activeTab === 'versions'">
-          <div class="sd__tab-pad">
+          <div class="px-page-edge">
             <ScorerVersionsTab
               :versions="versions"
               :loading="versionsLoading"
@@ -296,50 +243,57 @@
 
         <!-- Used by -->
         <template v-else-if="activeTab === 'usedBy'">
-          <div class="sd__tab-pad">
-            <p class="sd__tab-intro text-text-secondary">
-              {{ t("onlineEvals.scorer.detail.usedByIntro") }}
-            </p>
+          <div class="px-page-edge flex flex-col gap-4.5">
             <OEmptyState
               v-if="usedByCount === 0 && !experimentsLoading"
               size="inline"
               :title="t('onlineEvals.scorer.detail.usedByEmpty')"
               data-test="scorer-detail-used-by-empty"
             />
-            <ul v-else class="sd-used-list">
+            <ul v-else class="m-0 flex list-none flex-col gap-2 p-0">
               <li v-for="job in usedByJobs" :key="job.id">
                 <OButton
                   variant="ghost"
-                  class="sd-used-list__item group"
+                  class="group bg-card-bg! rounded-default! border-text-secondary/16! hover:border-accent/35! h-auto! w-full justify-start! gap-2! border! px-3! py-2!"
                   :data-test="`scorer-detail-used-by-item-${job.name}`"
                   @click="emit('view-job', job)"
                 >
-                  <OIcon name="play-arrow" size="xs" />
-                  <span>{{ job.name }}</span>
-                  <span class="sd-used-list__meta text-text-secondary">{{ job.status }}</span>
+                  <OIcon name="play-arrow" size="xs" class="text-text-secondary shrink-0" />
+                  <span
+                    class="text-text-heading min-w-0 flex-1 truncate text-start font-semibold"
+                    >{{ job.name }}</span
+                  >
+                  <OTag
+                    type="evalStatus"
+                    :value="statusOf(job)"
+                    :label="t(`onlineEvals.jobStatus.${statusOf(job)}`)"
+                  />
                   <OIcon
                     name="chevron-right"
-                    size="xs"
-                    class="sd-used-list__chevron text-text-secondary group-hover:text-accent group-hover:opacity-100"
+                    size="sm"
+                    class="text-text-secondary group-hover:text-accent shrink-0 opacity-50 group-hover:opacity-100"
                   />
                 </OButton>
               </li>
               <li v-for="experiment in usedByExperiments" :key="experiment.id">
                 <OButton
                   variant="ghost"
-                  class="sd-used-list__item group"
+                  class="group bg-card-bg! rounded-default! border-text-secondary/16! hover:border-accent/35! h-auto! w-full justify-start! gap-2! border! px-3! py-2!"
                   :data-test="`scorer-detail-used-by-experiment-${experiment.name}`"
                   @click="router.push(aiExperimentDetailRoute(orgId, experiment.id))"
                 >
-                  <OIcon name="science" size="xs" />
-                  <span>{{ experiment.name }}</span>
-                  <span class="sd-used-list__meta text-text-secondary">{{
+                  <OIcon name="science" size="xs" class="text-text-secondary shrink-0" />
+                  <span
+                    class="text-text-heading min-w-0 flex-1 truncate text-start font-semibold"
+                    >{{ experiment.name }}</span
+                  >
+                  <OTag type="fieldTag" value="soft">{{
                     t("onlineEvals.scorer.detail.usedByExperiment")
-                  }}</span>
+                  }}</OTag>
                   <OIcon
                     name="chevron-right"
-                    size="xs"
-                    class="sd-used-list__chevron text-text-secondary group-hover:text-accent group-hover:opacity-100"
+                    size="sm"
+                    class="text-text-secondary group-hover:text-accent shrink-0 opacity-50 group-hover:opacity-100"
                   />
                 </OButton>
               </li>
@@ -353,11 +307,18 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
+import { timestampToTimezoneDate } from "@/utils/timezone";
 import { useRouter } from "vue-router";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
+import OText from "@/lib/core/Typography/OText.vue";
+import OStatStrip from "@/lib/data/StatStrip/OStatStrip.vue";
+import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";
+import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
+import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
@@ -366,7 +327,7 @@ import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import DateTimePickerDashboard from "@/components/DateTimePickerDashboard.vue";
-import KpiCardsSkeleton from "./KpiCardsSkeleton.vue";
+import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefreshControls.vue";
 import ScorerVersionsTab from "./ScorerVersionsTab.vue";
 import { genAiAgentsQuery } from "@/services/gen-ai-agent-mapping.queries";
 import { queryClient } from "@/composables/query/queryClient";
@@ -379,7 +340,7 @@ import onlineEvalsService, {
   type Scorer,
   type ScoreConfig,
 } from "@/services/online-evals.service";
-import { dataTypeOf, entityId } from "../utils/evalEntity";
+import { dataTypeOf, entityId, statusOf } from "../utils/evalEntity";
 import { useScorerRuns, type RunRow, type ScorerRunsWindow } from "../composables/useScorerRuns";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import {
@@ -451,6 +412,14 @@ function handleOpenChange(value: boolean) {
 }
 
 const variables = computed<string[]>(() => props.row.variables ?? []);
+
+const templateTitle = computed(() =>
+  scorerType.value === "llm_judge"
+    ? t("onlineEvals.scorer.detail.promptSection")
+    : scorerType.value === "code"
+      ? t("codeScorer.functionSection")
+      : t("onlineEvals.scorer.detail.requestTemplateSection"),
+);
 
 const outputSchemaPretty = computed<string>(() => {
   const schema = valueOf<any>(props.row, "outputSchema", "output_schema");
@@ -646,6 +615,8 @@ const {
   isLoadingKpis,
   isLoadingRuns,
   refresh: refreshRunsData,
+  cancel: cancelRunsData,
+  lastRunAt: runsLastRunAt,
 } = useScorerRuns(scorerIdRef, dateWindow, runsEnabled, selectedAgent);
 
 async function refreshRuns() {
@@ -719,30 +690,29 @@ const runColumns = computed<OTableColumnDef<RunRow>[]>(() => [
   },
 ]);
 
-// — KPI strip cards —
-// value/unit split mirrors the SessionDetails KPI cards (big value + small
-// trailing unit) so the AI module's detail pages read identically.
-const kpiCards = computed<{ label: I18nText; value: string; unit: string }[]>(() => {
+// — KPI strip —
+const kpiStats = computed<StatItem[]>(() => {
   const k = kpis.value;
   return [
     {
+      key: "totalRuns",
       label: t("onlineEvals.scorer.detail.kpis.totalRuns"),
       value: formatCount(k.totalRuns),
-      unit: "",
     },
     {
+      key: "successRate",
       label: t("onlineEvals.scorer.detail.kpis.successRate"),
-      value: k.successRate == null ? "—" : k.successRate.toFixed(1),
-      unit: k.successRate == null ? "" : "%",
+      value: k.successRate == null ? "—" : `${k.successRate.toFixed(1)}%`,
     },
     {
+      key: "avgLatency",
       label: t("onlineEvals.scorer.detail.kpis.avgLatency"),
-      ...splitLatency(k.avgLatencyMs),
+      value: formatLatency(k.avgLatencyMs),
     },
     {
+      key: "usedBy",
       label: t("onlineEvals.scorer.detail.kpis.usedBy"),
       value: experimentsLoading.value ? "—" : String(usedByCount.value),
-      unit: "",
     },
   ];
 });
@@ -755,12 +725,7 @@ function jobNameFor(jobId: string): string {
 }
 
 function formatTimestamp(microsOrMs: number): string {
-  const ms = microsOrMs > 1e14 ? Math.round(microsOrMs / 1000) : microsOrMs;
-  try {
-    return new Date(ms).toLocaleString();
-  } catch {
-    return String(microsOrMs);
-  }
+  return timestampToTimezoneDate(microsOrMs, store.state.timezone || "UTC", "yyyy-MM-dd HH:mm:ss");
 }
 
 function formatCount(n: number | null): string {
@@ -776,14 +741,6 @@ function formatLatency(ms: number | null): string {
   return `${Math.round(ms)}ms`;
 }
 
-/** Split latency into a bare value + trailing unit so the KPI card can render
- * the unit in the smaller, secondary type (matches SessionDetails). */
-function splitLatency(ms: number | null): { value: string; unit: string } {
-  if (ms == null) return { value: "—", unit: "" };
-  if (ms >= 1000) return { value: (ms / 1000).toFixed(1), unit: "s" };
-  return { value: String(Math.round(ms)), unit: "ms" };
-}
-
 function relativeTime(timestampMs: number): string {
   const diff = Date.now() - timestampMs;
   if (diff < 0 || !Number.isFinite(diff)) return "—";
@@ -797,132 +754,3 @@ function relativeTime(timestampMs: number): string {
   return t("onlineEvals.quality.overview.relativeTime.daysAgo", { day });
 }
 </script>
-
-<style scoped>
-/* keep(complex-state): The <dl>/<dt>/<dd> element-selector grid, the used-by list's hover/:deep(button)
-   overrides, and the status-cell dot variants — descendant and pseudo-class
-   selectors with no element of their own to carry a utility. */
-/* Page layout, spacing, colors, and text styling are Tailwind utilities in the
-   template (matching SessionDetails.vue). Only cohesive blocks that rely on
-   descendant/element selectors or hover state remain here. Font-family is never
-   set per component — it inherits the global --font-sans. */
-
-.sd__tab-intro {
-  margin: 0;
-  font-size: var(--text-xs);
-  line-height: 1.5;
-}
-
-/* Versions / Used By tab content sits directly in the body (not in a
-   .sd-section), so it needs its own horizontal inset. The Runs tab keeps its
-   full-bleed table and is not wrapped here. */
-.sd__tab-pad {
-  display: flex;
-  flex-direction: column;
-  gap: 1.125rem;
-  padding-left: 1.25rem;
-  padding-right: 1.25rem;
-}
-
-.sd-kv {
-  display: grid;
-  grid-template-columns: 7.5rem 1fr;
-  gap: 0.375rem 0.875rem;
-  margin: 0;
-}
-
-.sd-kv dt {
-  font-size: var(--text-xs);
-  font-weight: 600;
-}
-
-.sd-kv dd {
-  margin: 0;
-  font-size: var(--text-compact);
-}
-
-.sd-produces {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0.625rem 0.75rem;
-  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
-  border: 0.0625rem solid color-mix(in srgb, var(--color-accent) 30%, transparent);
-  border-radius: 0.3125rem;
-  font-size: var(--text-xs);
-}
-
-.sd-produces__name {
-  font-weight: 700;
-}
-
-.sd-produces__version,
-.sd-produces__sep,
-.sd-produces__type {
-  font-size: var(--text-2xs);
-}
-
-.sd-code {
-  margin: 0;
-  padding: 0.75rem;
-  background: color-mix(in srgb, var(--color-text-heading) 5%, transparent);
-  border: 0.0625rem solid color-mix(in srgb, var(--color-text-secondary) 14%, transparent);
-  border-radius: 0.375rem;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: 1.55;
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: 12.5rem;
-  overflow: auto;
-}
-
-.sd-code--mono {
-  white-space: pre;
-}
-
-/* — Used by tab — */
-.sd-used-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.sd-used-list__item {
-  width: 100%;
-  background: color-mix(in srgb, var(--color-text-secondary) 5%, transparent) !important;
-  border: 0.0625rem solid transparent !important;
-  border-radius: 0.3125rem !important;
-  transition:
-    border-color 0.15s,
-    background 0.15s;
-}
-
-.sd-used-list__item:hover {
-  border-color: color-mix(in srgb, var(--color-accent) 35%, transparent) !important;
-  background: color-mix(in srgb, var(--color-accent) 5%, transparent) !important;
-}
-
-.sd-used-list__item:deep(button) {
-  height: auto !important;
-  padding: 0.5rem 0.625rem !important;
-  gap: 0.5rem;
-  font-size: var(--text-xs);
-  justify-content: flex-start;
-  text-align: left;
-}
-
-.sd-used-list__meta {
-  margin-left: auto;
-  font-size: var(--text-3xs);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.sd-used-list__chevron {
-  opacity: 0.5;
-}
-</style>

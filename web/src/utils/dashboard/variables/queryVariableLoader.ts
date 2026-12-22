@@ -16,17 +16,26 @@
 import { gt } from "@/types/i18n";
 import metricsService from "@/services/metrics";
 import searchService from "@/services/search";
-import { b64EncodeUnicode, escapeSingleQuotes } from "@/utils/zincutils";
+import { b64EncodeUnicode } from "@/utils/zincutils";
+import { escapeSqlLiteral } from "@/utils/queryUtils";
+import {
+  loadMetricNamesInWindow,
+  widenMetricNamesWindow,
+} from "@/utils/metrics/metricNamesInWindow";
 import {
   formatPromSeries,
+  getQueryVariableErrorMessage,
   mapSqlRowsToOptions,
   mapValuesToOptions,
   parsePromVariableQuery,
+  promValues,
   resolveSqlOptionColumns,
   type PromSeriesResult,
   type QueryVariableLanguage,
   type QueryVariableOption,
 } from "./queryVariableUtils";
+
+export { getQueryVariableErrorMessage };
 
 interface SqlStreamPayload {
   queryReq: {
@@ -56,19 +65,6 @@ export type FetchQueryDataWithHttpStream = (
   payload: SqlStreamPayload,
   handlers: StreamHandlers,
 ) => unknown;
-
-interface QueryVariableErrorFields {
-  content?: { error_detail?: unknown; message?: unknown };
-  response?: { data?: { error_detail?: unknown; error?: unknown; message?: unknown } };
-  error_detail?: unknown;
-  error?: unknown;
-  message?: unknown;
-}
-
-/** A Prometheus HTTP API answer as axios returns it. */
-interface PromApiResponse {
-  data?: { status?: string; data?: unknown };
-}
 
 const METRIC_SCAN_LIMIT = 200;
 const MICROS_THRESHOLD = 1e14;
@@ -123,25 +119,6 @@ export class QueryVariableCancelledError extends Error {
     this.name = "QueryVariableCancelledError";
   }
 }
-
-/** Pulls the readable message out of a stream error, a server error body or an axios error. */
-export const getQueryVariableErrorMessage = (thrown: unknown): string => {
-  const error = thrown as QueryVariableErrorFields | null | undefined;
-  const candidates = [
-    error?.content?.error_detail,
-    error?.content?.message,
-    error?.response?.data?.error_detail,
-    error?.response?.data?.error,
-    error?.response?.data?.message,
-    error?.error_detail,
-    error?.error,
-    error?.message,
-  ];
-  const message = candidates.find(
-    (value): value is string => typeof value === "string" && value.trim() !== "",
-  );
-  return message ?? gt("dashboard.queryVariable.unknownError");
-};
 
 /** Runs a SQL query on the panel search stream and resolves with every returned row. */
 export const runSqlVariableQueryOnStream = (
@@ -208,14 +185,6 @@ export const runSqlVariableQueryOnStream = (
     );
   });
 
-const promValues = (response: PromApiResponse): unknown[] => {
-  const body = response?.data;
-  if (body?.status && body.status !== "success") {
-    throw new Error(getQueryVariableErrorMessage(body));
-  }
-  return Array.isArray(body?.data) ? body.data : [];
-};
-
 type PromRange = {
   org_identifier: string;
   start_time: number;
@@ -235,19 +204,15 @@ export const toPromSeconds = (time: number): number => {
 };
 
 // Names come from stream stats, which can lag ingestion by hours; a short window drops live metrics, so look back 30 days.
+const NAME_LAG = { minLookbackSeconds: NAME_LOOKBACK_DAYS * DAY_SECONDS };
+
 const withIndexLagWindows = (
   range: PromRange,
   load: (window: PromRange) => Promise<unknown[]>,
-): Promise<unknown[]> =>
-  load({
-    ...range,
-    start_time: Math.min(range.start_time, range.end_time - NAME_LOOKBACK_DAYS * DAY_SECONDS),
-  });
+): Promise<unknown[]> => load(widenMetricNamesWindow(range, NAME_LAG));
 
 const loadMetricNames = (range: PromRange): Promise<unknown[]> =>
-  withIndexLagWindows(range, async (window) =>
-    promValues(await metricsService.labelValues({ ...window, label: "__name__" })),
-  );
+  loadMetricNamesInWindow(range, NAME_LAG);
 
 interface MetricScan {
   names: string[];
@@ -458,7 +423,7 @@ const distinctValuesSql = (query: string, valueColumn: string, labelColumn: stri
 
 // str_match, as a Query Values search sends it, so both kinds of variable find the same values.
 const searchSql = (query: string, column: string, text: string): string =>
-  `SELECT * FROM (${asSubquery(query)}) WHERE str_match(${quoteIdentifier(column)}, '${escapeSingleQuotes(text)}')`;
+  `SELECT * FROM (${asSubquery(query)}) WHERE str_match(${quoteIdentifier(column)}, '${escapeSqlLiteral(text)}')`;
 
 const loadSqlValues = async (params: QueryVariableLoadParams): Promise<QueryVariableLoadResult> => {
   const request = {

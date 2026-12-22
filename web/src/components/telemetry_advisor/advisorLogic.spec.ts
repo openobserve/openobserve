@@ -19,7 +19,15 @@ import type { AdvisorSummary } from "@/services/telemetry_advisor";
 
 vi.mock("@/composables/useListViewState", () => ({ useListViewState: () => ({}) }));
 import { runNotices } from "./advisorStatus";
-import { dailySeries, formatShare, groupSql, groupTotal, keepTop, toGroups } from "./advisorFormat";
+import {
+  dailySeries,
+  formatShare,
+  groupSql,
+  groupTotal,
+  keepTop,
+  mergeChange,
+  toGroups,
+} from "./advisorFormat";
 import { configureRedaction, patternNameFor, type OrgPattern } from "./advisorRedaction";
 import {
   openBreakdown,
@@ -117,6 +125,15 @@ describe("format", () => {
   });
 });
 
+describe("label merge", () => {
+  it("shows the change in series as a whole signed percentage", () => {
+    expect(mergeChange(64, 32)).toBe("−50%");
+    expect(mergeChange(64, 64)).toBe("0%");
+    expect(mergeChange(3, 1)).toBe("−67%");
+    expect(mergeChange(0, 0)).toBe("—");
+  });
+});
+
 describe("routes and links", () => {
   it("opens a stream's settings on Configuration only when asked, for Shorten retention", () => {
     expect(streamSettingsLocation("o", "logs", "app", "configuration")).toEqual({
@@ -131,6 +148,14 @@ describe("routes and links", () => {
 
   it("shows an unused log stream only its usage and sensitive tabs", () => {
     expect(subTabsOf("logs", true)).toEqual(["usage", "sensitive"]);
+    expect(subTabsOf("logs", false)).toEqual([
+      "usage",
+      "fields",
+      "values",
+      "patterns",
+      "index",
+      "sensitive",
+    ]);
     expect(subTabsOf("metrics", false)).toEqual(["usage", "labels"]);
     expect(subTabsOf("traces", false)).toEqual(["usage", "services"]);
   });

@@ -31,9 +31,7 @@ use infra::table::{
         autoresolve_steps::Model as StepRow,
     },
 };
-use o2_enterprise::enterprise::{
-    ai::toolsets::push::normalize_tool_name, common::config::get_config as get_o2_config,
-};
+use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
 use sea_orm::TransactionTrait;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -61,6 +59,7 @@ const NOT_NEEDED: &str =
     "This run ended without an option, so it takes only the MCP its plan said it needs.";
 const ADD_ACTION: &str = "add an MCP to this AutoResolve";
 const RUN_MOVED: &str = "This run changed while you answered; reload it.";
+const GONE: &str = "That MCP no longer exists.";
 
 /// One active correction of a saved AutoResolve, as its page lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -76,9 +75,9 @@ pub struct AutoResolveCorrection {
     pub created_at_us: i64,
     /// When the run it was sent on started; null once that run is gone.
     pub run_started_at_us: Option<i64>,
-    /// The alert that started the run it was sent on; null when a person started that run.
+    /// The alert of the run it was sent on; null when that run was on no alert.
     pub alert_id: Option<String>,
-    /// Null when a person started the run, once the alert is gone, and for a hidden alert.
+    /// Null when the run was on no alert, once the alert is gone, and for a hidden alert.
     pub alert_name: Option<String>,
     /// The caller may not read that alert, so its name is withheld.
     pub alert_hidden: bool,
@@ -389,7 +388,12 @@ pub(crate) async fn add_connection_with(
     let from = add_from(&run, &steps, now)
         .ok_or_else(|| ApproveError::WrongState(ADD_STATE.to_string()))?;
     let connection = new_connection(seams, &run, connection_id.trim()).await?;
-    let needed = needed_action(&run, &connection.name);
+    // The plan names a connection by the key the agent was offered.
+    let key = match seams.approve.connections.get(org, &connection.id).await? {
+        Some(found) if found.id == connection.id => found.key,
+        _ => return Err(ApproveError::Refused(GONE.to_string())),
+    };
+    let needed = needed_action(&run, &key);
     if from == RunState::NoChange && needed.is_none() {
         return Err(ApproveError::Refused(NOT_NEEDED.to_string()));
     }
@@ -411,7 +415,6 @@ pub(crate) async fn add_connection_with(
     if !autoresolve_runs::add_connection_with(&txn, org, run_id, row).await? {
         return Err(ApproveError::NotWaiting);
     }
-    let key = normalize_tool_name(&connection.name);
     let note = match needed {
         Some(action) => format!("{key} is now part of this run; the fix it needed: {action}"),
         None => format!("{key} is now part of this run."),
@@ -435,7 +438,7 @@ fn not_found() -> ApproveError {
 }
 
 /// The org MCP connection to add, refused when the run has it, cannot take one more, or it is
-/// not an MCP connection of the org.
+/// not a turned-on MCP connection of the org.
 async fn new_connection(
     seams: &SavedSeams<'_>,
     run: &RunRow,
@@ -459,32 +462,25 @@ async fn new_connection(
         .connections
         .toolset(&run.org, connection_id)
         .await?;
-    match found {
-        Some((name, true)) => Ok(AutoResolveConnectionRef {
-            id: connection_id.to_string(),
-            name,
-            removed: false,
-        }),
-        Some((name, false)) => {
-            let connection = AutoResolveConnectionRef {
-                id: connection_id.to_string(),
-                name,
-                removed: false,
-            };
-            let refusal = super::ConnectionRefusal::NotMcp { connection };
-            Err(ApproveError::Refused(refusal.to_string()))
-        }
-        None => Err(ApproveError::Refused(
-            "That MCP no longer exists.".to_string(),
-        )),
+    let Some((name, fit)) = found else {
+        return Err(ApproveError::Refused(GONE.to_string()));
+    };
+    let connection = AutoResolveConnectionRef {
+        id: connection_id.to_string(),
+        name,
+        removed: false,
+    };
+    match super::ConnectionRefusal::unusable(connection.clone(), fit) {
+        Some(refusal) => Err(ApproveError::Refused(refusal.to_string())),
+        None => Ok(connection),
     }
 }
 
-/// The action the current plan said it needs `name` for, from `needs <name>: <action>`.
-fn needed_action(run: &RunRow, name: &str) -> Option<String> {
+/// The action the current plan said it needs `key` for, from `needs <key>: <action>`.
+fn needed_action(run: &RunRow, key: &str) -> Option<String> {
     let plan: PlanInput = serde_json::from_str(run.plan.as_deref()?).ok()?;
     let (needed, action) = parse_missing_connection(plan.missing_capability.as_deref()?)?;
-    (needed == normalize_tool_name(name)).then_some(action)
+    (needed == key).then_some(action)
 }
 
 /// The saved AutoResolve takes the connection through the save path, which checks the cap and
@@ -617,6 +613,7 @@ mod tests {
             Ok(Some(AutoResolveConnection {
                 id: id.to_string(),
                 name: name.to_string(),
+                key: name.to_string(),
                 url: format!("https://{name}.example"),
                 read_headers: HashMap::new(),
                 write_headers: HashMap::new(),

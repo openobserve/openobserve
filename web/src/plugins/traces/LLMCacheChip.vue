@@ -21,8 +21,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         ? 'text-status-warning-text bg-status-warning-bg border-status-warning-text/30 font-medium'
         : 'bg-surface-subtle border-border-default text-text-secondary'
     "
-    :title="title"
   >
+    <OTooltip :content="title" />
     <OIcon :name="cache.misses ? 'warning-amber' : 'cached'" size="xs" />
     {{ label }}
   </span>
@@ -33,6 +33,7 @@ import { computed } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import { formatTokens } from "@/utils/llmUtils";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { TurnCacheUse } from "./threadView.utils";
 
 const props = defineProps<{ cache: TurnCacheUse }>();

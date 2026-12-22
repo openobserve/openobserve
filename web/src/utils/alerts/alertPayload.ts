@@ -10,11 +10,16 @@ import {
   ensureUnaryConditionValues,
   transformFEToBE,
 } from "./alertDataTransforms";
+import { isServerCron } from "./scheduleOverlap";
 import { hasDeliveryTarget } from "./deliveryTarget";
 import { trimRunbookUrl } from "@/components/alerts/AddAlert.schema";
 import { isUnaryOperator } from "./conditionsFormatter";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { raw, type TranslateFn, type I18nText } from "@/types/i18n";
+import type {
+  AlertAutoResolvePickTarget,
+  AlertAutoResolvePlan,
+} from "@/components/alerts/useAlertAutoResolvePicks";
 
 export interface PayloadFormData {
   name: string;
@@ -100,11 +105,22 @@ export interface SaveAlertContext {
   props: any;
   emit: any;
   router: any;
-  isAggregationEnabled: { value: boolean };
   activeFolderId: { value: string };
   handleAlertError: (err: any) => void;
   /** The `If-Match` of the alert being edited; a save moves it to the version it wrote. */
   editVersion?: { value: string | null };
+  /** The alert's AutoResolve links: `reaching` is what runs on firing; the link plan is fixed
+   *  before the alert save and written after it. */
+  autoResolvePicks?: {
+    reaching: readonly string[];
+    prepare: (
+      alertId: string,
+      org: string,
+      saving: Pick<AlertAutoResolvePickTarget, "createsIncident" | "isRealTime">,
+    ) => Promise<AlertAutoResolvePlan>;
+    apply: (alertId: string, org: string, plan: AlertAutoResolvePlan) => Promise<void>;
+    abort: () => void;
+  };
 }
 
 /** The `error_detail` the server marks a save with when someone else saved first. */
@@ -141,6 +157,16 @@ export const stripFormExtras = <T>(obj: T): T => {
   return obj;
 };
 
+/** The server's map of variables from the form's rows; a row with no name is dropped, a map stays one. */
+export const contextAttributesMap = (attributes: any): Record<string, string> =>
+  Array.isArray(attributes)
+    ? Object.fromEntries(
+        attributes
+          .filter((attr) => attr?.key?.trim())
+          .map((attr) => [attr.key, attr.value ?? ""] as const),
+      )
+    : (attributes ?? {});
+
 export const getAlertPayload = (formData: PayloadFormData, context: PayloadContext): any => {
   const { store, isAggregationEnabled, getSelectedTab, beingUpdated } = context;
   const payload = cloneDeep(formData);
@@ -156,15 +182,11 @@ export const getAlertPayload = (formData: PayloadFormData, context: PayloadConte
 
   payload.is_real_time = payload.is_real_time === "true";
 
-  payload.context_attributes = {} as any;
+  payload.context_attributes = contextAttributesMap(formData.context_attributes) as any;
 
   payload.query_condition.type = payload.is_real_time ? "custom" : formData.query_condition.type;
   // Compare-with-Past windows only run with SQL; never send them for another type.
   if (payload.query_condition.type !== "sql") payload.query_condition.multi_time_range = [];
-
-  formData.context_attributes.forEach((attr: any) => {
-    if (attr.key?.trim()) payload.context_attributes[attr.key] = attr.value ?? "";
-  });
 
   // SQL tab's Simple/Multi choice (no group-by picker): QueryConfig.vue
   // already builds `aggregation` via the same having.operator/.value fields
@@ -203,6 +225,16 @@ export const getAlertPayload = (formData: PayloadFormData, context: PayloadConte
 
   payload.trigger_condition.silence = parseInt(formData.trigger_condition.silence as any);
 
+  // Real-time hides the schedule, so what a scheduled setup left blank or broken there must not fail the save.
+  if (payload.is_real_time) {
+    const tc = payload.trigger_condition as Record<string, any>;
+    const unused = { threshold: 1, period: 10, frequency: 10 };
+    Object.entries(unused).forEach(([key, value]) => {
+      if (!(tc[key] >= 0)) tc[key] = value;
+    });
+    if (tc.frequency_type === "cron" && !isServerCron(tc.cron)) tc.frequency_type = "minutes";
+  }
+
   // A `type="number"` input hands back a STRING, and the API takes an i64 — an
   // uncoerced "60" is rejected by serde before any validation runs, so the user
   // sees a deserialization error instead of the field's own rule.
@@ -232,7 +264,12 @@ export const getAlertPayload = (formData: PayloadFormData, context: PayloadConte
 
   payload.description = raw(formData.description.trim());
 
-  if (!isSqlMultiAlert && (!isAggregationEnabled.value || getSelectedTab.value !== "custom")) {
+  // A new real-time alert hides the measure, yet the server still checks one that is sent; a saved one keeps its own.
+  const unusedMeasure = payload.is_real_time && !beingUpdated;
+  if (
+    unusedMeasure ||
+    (!isSqlMultiAlert && (!isAggregationEnabled.value || getSelectedTab.value !== "custom"))
+  ) {
     payload.query_condition.aggregation = null;
   } else if (isSqlMultiAlert) {
     // Pin the fields this simple flow has no picker for (src/core/src/alerts/alert.rs,
@@ -450,7 +487,7 @@ export const prepareAndSaveAlert = async (
   data: any,
   context: SaveAlertContext,
 ): Promise<boolean> => {
-  const { store, t, props, emit, isAggregationEnabled, activeFolderId, handleAlertError } = context;
+  const { store, t, props, emit, activeFolderId, handleAlertError } = context;
 
   const payload = cloneDeep(data);
 
@@ -458,18 +495,22 @@ export const prepareAndSaveAlert = async (
   // form-only keys.
   stripFormExtras(payload);
 
-  if (!isAggregationEnabled.value) {
-    payload.query_condition.aggregation = null;
-  }
+  const queryType = payload.query_condition.type;
+  // The JSON decides, not the form behind it: Builder reads an aggregation, SQL only for one alert per row.
+  const { aggregation } = payload.query_condition;
+  const usesAggregation =
+    queryType === "custom" || (queryType === "sql" && !!aggregation?.multi_alert);
+  payload.query_condition.aggregation = usesAggregation ? (aggregation ?? null) : null;
 
-  if (Array.isArray(payload.context_attributes) && payload.context_attributes.length === 0) {
-    payload.context_attributes = {};
-  }
+  payload.context_attributes = contextAttributesMap(payload.context_attributes);
 
+  // SQL and PromQL carry no conditions; the server rejects the `{}` an empty group would become.
   payload.query_condition.conditions =
-    payload.query_condition.type === "custom"
-      ? jsonEditorConditions(payload.query_condition.conditions)
-      : transformFEToBE(payload.query_condition.conditions);
+    queryType === "sql" || queryType === "promql"
+      ? []
+      : queryType === "custom"
+        ? jsonEditorConditions(payload.query_condition.conditions)
+        : transformFEToBE(payload.query_condition.conditions);
 
   // Convert string boolean to actual boolean
   payload.is_real_time = payload.is_real_time === "true" || payload.is_real_time === true;
@@ -495,6 +536,17 @@ export const prepareAndSaveAlert = async (
     payload.folder_id = activeFolderId.value;
   }
 
+  const { autoResolvePicks } = context;
+  const saveOrg = store.state.selectedOrganization.identifier;
+  const saving = {
+    createsIncident: payload.creates_incident === true,
+    isRealTime: payload.is_real_time,
+  };
+  const reachesTarget = hasDeliveryTarget({
+    ...payload,
+    autoresolves: payload.is_real_time ? [] : autoResolvePicks?.reaching,
+  });
+
   try {
     const dismiss = toast({
       variant: "loading",
@@ -503,30 +555,30 @@ export const prepareAndSaveAlert = async (
     });
 
     if (props.isUpdated) {
+      const plan = await autoResolvePicks?.prepare(String(payload.id), saveOrg, saving);
       const res = await alertsService.update_by_alert_id(
-        store.state.selectedOrganization.identifier,
+        saveOrg,
         payload,
         activeFolderId.value,
         context.editVersion?.value,
       );
       if (context.editVersion) context.editVersion.value = versionAfterSave(res);
+      if (plan) await autoResolvePicks?.apply(String(payload.id), saveOrg, plan);
       emit("update:list", activeFolderId.value);
       toast({
         variant: "success",
-        message: hasDeliveryTarget(payload)
+        message: reachesTarget
           ? t("toastMessages.alerts.alertUpdatedSuccessfully")
           : t("alerts.messages.alertUpdatedNoDestination"),
       });
     } else {
-      await alertsService.create_by_alert_id(
-        store.state.selectedOrganization.identifier,
-        payload,
-        activeFolderId.value,
-      );
+      const plan = await autoResolvePicks?.prepare("", saveOrg, saving);
+      const res = await alertsService.create_by_alert_id(saveOrg, payload, activeFolderId.value);
+      if (plan) await autoResolvePicks?.apply(String(res?.data?.id ?? ""), saveOrg, plan);
       emit("update:list", activeFolderId.value);
       toast({
         variant: "success",
-        message: hasDeliveryTarget(payload)
+        message: reachesTarget
           ? t("toastMessages.alerts.alertSavedSuccessfully")
           : t("alerts.messages.alertSavedNoDestination"),
       });
@@ -534,6 +586,7 @@ export const prepareAndSaveAlert = async (
     dismiss();
     return true;
   } catch (err: any) {
+    autoResolvePicks?.abort();
     handleAlertError(err);
     return false;
   }

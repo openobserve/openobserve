@@ -246,7 +246,7 @@
       "excludeFailed": "{name} konnte nicht aus Security entfernt werden",
       "hunt": {
         "title": "Alle Security-Quellen auf einmal durchsuchen",
-        "hint": "Geben Sie eine IP-Adresse, einen Benutzer oder einen Host ein. Jede Quelle wird mit ihren eigenen Spalten durchsucht, und jede Zeile zeigt, aus welcher Quelle sie stammt.",
+        "hint": "Geben Sie eine IP-Adresse oder ein Netzwerk, einen Benutzer oder einen Host ein. Eine IP wird als Quelle, Ziel sowie im Nachrichten- oder Pfadtext abgeglichen. Jede Zeile gibt an, aus welcher Quelle sie stammt.",
         "noMatches": "Keine Treffer in diesem Zeitfenster",
         "noMatchesHint": "Erweitern Sie den Zeitraum oder durchsuchen Sie ein beliebiges Feld statt nur einer Art.",
         "noFields": "Die Felder unterscheiden sich je Quelle. Wählen Sie eine Quelle aus, um ihre Felder zu durchsuchen.",
@@ -263,7 +263,7 @@
         "placeholder": {
           "any": "IP-Adresse, Benutzer, Host oder Text",
           "user": "dave, ACME\\dave oder dave{'@'}acme.io",
-          "ip": "185.220.101.47",
+          "ip": "185.220.101.47 oder 185.220.101.0/24",
           "host": "Hostname"
         },
         "column": {
@@ -271,10 +271,12 @@
           "source": "Quelle",
           "user": "Benutzer",
           "ip": "Quell-IP",
+          "dstIp": "Ziel-IP",
           "host": "Host",
           "action": "Aktion",
           "outcome": "Ergebnis",
-          "message": "Nachricht"
+          "message": "Nachricht",
+          "url": "URL oder Pfad"
         }
       }
     },
@@ -456,6 +458,13 @@
         "action": "Aktion",
         "object": "Objekt",
         "host": "Host"
+      },
+      "response": {
+        "inCase": "Im Fall",
+        "waiting": "Reaktion wartet auf Genehmigung | {n} Reaktionen warten auf Genehmigung",
+        "running": "Reaktion läuft",
+        "unavailable": "Reaktion nicht geladen",
+        "open": "Offen"
       }
     },
     "cases": {
@@ -499,7 +508,8 @@
         "overview": "Übersicht",
         "alerts": "Alarme",
         "timeline": "Zeitachse",
-        "analysis": "Analyse"
+        "analysis": "Analyse",
+        "response": "Reaktion"
       },
       "detections": "Detektionen in diesem Fall",
       "noDetections": "Noch keine Detektionen aufgezeichnet",
@@ -739,7 +749,8 @@
         "showingAll": "Alle Zeilen werden angezeigt, darunter {n} zu anderen Entitäten | Alle Zeilen werden angezeigt, darunter {n} zu anderen Entitäten",
         "showAll": "Alle Zeilen anzeigen",
         "onlyEntity": "Nur Entitäten dieses Falls",
-        "noneForEntity": "Keine Zeile dieser Auslösung nennt die Entitäten dieses Falls"
+        "noneForEntity": "Keine Zeile dieser Auslösung nennt die Entitäten dieses Falls",
+        "noneInCase": "Keine Ereignisse im Zeitraum dieses Falls"
       },
       "entityCount": {
         "ip": "{n} Quell-IP | {n} Quell-IPs",
@@ -868,7 +879,40 @@
       "showAllEntities": "Alle {label} anzeigen",
       "moreEntitiesHidden": "und {n} weitere",
       "showFewerEntities": "Weniger anzeigen",
-      "linkedIncidentTip": "Zu {n} Vorfällen eskaliert"
+      "linkedIncidentTip": "Zu {n} Vorfällen eskaliert",
+      "response": {
+        "analyzing": "Analyse läuft",
+        "analyzingFor": "Analyse läuft · {elapsed}",
+        "analysisFailed": "Analyse fehlgeschlagen",
+        "needsApproval": "Genehmigung erforderlich",
+        "responseRunning": "Reaktion läuft",
+        "responseFailed": "Reaktion fehlgeschlagen",
+        "responseUnavailable": "Reaktion nicht geladen",
+        "countFailed": "Die Anzahl der Elemente mit „Genehmigung erforderlich“ konnte nicht geladen werden.",
+        "statusFailed": "Die Reaktionszustände konnten nicht geladen werden.",
+        "waitingTip": "Genehmigung erforderlich: {n}",
+        "closeWaiting": "Die auf Genehmigung wartende Reaktion wird abgelehnt.",
+        "closePlanning": "Die in Planung befindliche Reaktion wird abgelehnt, sobald ihr Plan bereit ist.",
+        "closeRunning": "Die laufende Reaktion wird abgeschlossen."
+      },
+      "analysis": {
+        "off": "Die Analyse ist hier nicht verfügbar: {reason}",
+        "running": "Analyse läuft · {elapsed}",
+        "runningNote": "Sie können weiterarbeiten; das Ergebnis erscheint hier.",
+        "stage": "Schritt {n} von {total}: {stage}",
+        "stop": "Stoppen",
+        "failed": "Die Analyse wurde ohne Ergebnis beendet.",
+        "earlier": "Frühere Analysen",
+        "report": "Bericht",
+        "state": {
+          "running": "Läuft",
+          "waiting_input": "Wartet auf eine Antwort",
+          "completed": "Abgeschlossen",
+          "failed": "Fehlgeschlagen",
+          "cancelled": "Abgebrochen"
+        },
+        "stepRunning": "läuft"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",
@@ -1732,7 +1776,9 @@
         "done": "{indicator} entfernt | {n} Zeilen mit {indicator} entfernt",
         "failed": "Der Indikator konnte nicht entfernt werden",
         "tooLarge": "{table} hat {n} Zeilen – mehr, als diese Seite lesen kann, daher kann die Tabelle nicht sicher neu geschrieben werden. Bearbeiten Sie sie auf der Seite „Enrichment-Tabellen“.",
+        "unverified": "{table} konnte nicht vollständig gelesen werden, daher kann es nicht sicher neu geschrieben werden. Versuchen Sie es erneut oder bearbeiten Sie es auf der Seite Enrichment Tables.",
         "feedHint": "Diese Liste wird aus einem Feed aktualisiert; entfernen Sie den Indikator im Feed.",
+        "feedUnknown": "Es konnte nicht geprüft werden, ob diese Liste über eine URL gespeist wird. Laden Sie die Seite neu, um Indikatoren zu entfernen.",
         "notFound": "{indicator} ist nicht mehr in {table} enthalten; möglicherweise wurde der Eintrag bereits entfernt."
       },
       "form": {
@@ -1771,6 +1817,7 @@
         "defaultSeverity": "Schweregrad für Zeilen ohne Angabe",
         "append": "Zur Liste hinzufügen, anstatt sie zu ersetzen",
         "noIndicatorColumn": "Die Datei enthält keine Indikator-Spalte",
+        "notVerified": "{table} konnte nicht vollständig geprüft werden, daher kann noch nichts hinzugefügt werden. Laden Sie die Seite neu und versuchen Sie es erneut.",
         "noValidRows": "Keine Zeile in der Datei wird als Indikator erkannt",
         "feedTitle": "Feed abonnieren",
         "feedSubtitle": "Der Server ruft die CSV im Hintergrund ab und hält die Liste damit synchron.",
@@ -1792,6 +1839,8 @@
       },
       "importCsv": "CSV importieren",
       "unreadTables": "{lists} konnte nicht gelesen werden; seine Indikatoren werden nicht angezeigt oder durchsucht. | {lists} konnten nicht gelesen werden; ihre Indikatoren werden nicht angezeigt oder durchsucht.",
+      "listsNotLoaded": "Die Listen wurden noch nicht geladen, daher kann noch nichts hinzugefügt oder importiert werden. Laden Sie die Seite neu und versuchen Sie es erneut.",
+      "incompleteTables": "{lists} wurde nur teilweise gelesen; einige ihrer Indikatoren fehlen hier und beim Sweep möglicherweise. | {lists} wurden nur teilweise gelesen; einige ihrer Indikatoren fehlen hier und beim Sweep möglicherweise.",
       "noIndicatorColumn": "{lists} hat keine Indikatorspalte, daher werden keine seiner Zeilen verwendet. | {lists} haben keine Indikatorspalte, daher werden keine ihrer Zeilen verwendet.",
       "skippedRows": "Zeilen, die nicht als Indikatoren erkennbar sind, wurden übersprungen: {detail}.",
       "unreadStreams": "Das Schema von {streams} konnte nicht gelesen werden, daher wurde es nicht durchsucht. | Die Schemas von {streams} konnten nicht gelesen werden, daher wurden sie nicht durchsucht.",

@@ -107,6 +107,14 @@ pub async fn prune(
     index_condition: &IndexCondition,
     bloom_indexed_fields: Vec<String>,
 ) -> Vec<FileKey> {
+    type Group = (String, i64);
+    struct GroupSpec {
+        group: Group,
+        account: String,
+        path: String,
+        file_idxs: Vec<usize>,
+    }
+
     let bloom_indexed_fields = bloom_indexed_fields.into_iter().collect::<HashSet<_>>();
     let predicates = collect_decidable(index_condition, &bloom_indexed_fields);
     if predicates.is_empty() {
@@ -149,7 +157,6 @@ pub async fn prune(
     );
 
     // 2. Group by (date, bloom_ver) — one .bf per group.
-    type Group = (String, i64);
     let mut groups: HashMap<Group, Vec<usize>> = HashMap::new();
     let mut date_for: Vec<Option<String>> = vec![None; with_bloom.len()];
     for (i, f) in with_bloom.iter().enumerate() {
@@ -164,12 +171,6 @@ pub async fn prune(
     // 3. Plan per-group work. With the transposed layout the fetch unit is one block-row per
     //    (predicate, value) — shared by every file in the group — so we just carry the group's file
     //    indices.
-    struct GroupSpec {
-        group: Group,
-        account: String,
-        path: String,
-        file_idxs: Vec<usize>,
-    }
     let specs: Vec<GroupSpec> = groups
         .into_iter()
         .map(|((date, ver), idxs)| {
@@ -314,6 +315,16 @@ async fn run_group(
     predicates: &[Predicate],
     with_bloom: &[FileKey],
 ) -> GroupResult {
+    struct RowPlan {
+        pred_idx: usize,
+        value_idx: usize,
+        range: std::ops::Range<u64>,
+        /// SBBF bit-mask for this value, computed once and reused for every
+        /// file's block in the row (the mask depends only on the hash, which
+        /// is identical across all files in the group).
+        mask: [u32; 8],
+    }
+
     // Step 1: footer (cache → suffix GET on miss). `.bf` is immutable so the
     // footer cache entry is valid for the file's lifetime.
     let (total_size, suffix) = match get_footer_suffix(account, path).await {
@@ -328,15 +339,6 @@ async fn run_group(
     // Step 2: one block-ROW per (predicate, value) — shared across all files
     // in this group. This is the transposed-layout win: O(predicate×value)
     // reads per group instead of O(files).
-    struct RowPlan {
-        pred_idx: usize,
-        value_idx: usize,
-        range: std::ops::Range<u64>,
-        /// SBBF bit-mask for this value, computed once and reused for every
-        /// file's block in the row (the mask depends only on the hash, which
-        /// is identical across all files in the group).
-        mask: [u32; 8],
-    }
     let mut rows: Vec<RowPlan> = Vec::new();
     for (pi, pred) in predicates.iter().enumerate() {
         for (vi, value) in pred.values.iter().enumerate() {

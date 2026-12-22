@@ -30,13 +30,13 @@ export function secretItem(over: Partial<SecretItem> = {}): SecretItem {
     locator: "",
     version: "",
     json_key: "",
-    allowed_hosts: ["events.pagerduty.com"],
     created_by: "a@example.com",
     updated_by: "a@example.com",
     created_at: 1,
     updated_at: 1,
     has_value: true,
     used_by: { names: [], others: 0 },
+    can_use: true,
     ...over,
   };
 }

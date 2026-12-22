@@ -148,6 +148,8 @@ pub async fn delete_grant(
         }
     };
     let allowed = match &grant {
+        // A standing AutoResolve approval is stopped on its saved AutoResolve, in every region.
+        Some(grant) if grant.scope == ai_grants::SCOPE_AUTORESOLVE => false,
         Some(grant) if grant.user_email == user_id => true,
         Some(_) => capabilities::is_org_admin(&org_id, &user_id).await,
         None => false,

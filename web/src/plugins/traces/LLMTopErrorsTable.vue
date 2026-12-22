@@ -15,12 +15,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <LLMPanelCard
-    :title="t(panel.titleKey)"
-    :subtitle="panel.subtitleKey ? t(panel.subtitleKey) : undefined"
-    data-test="llm-top-errors"
-  >
+  <LLMPanelCard :title="t(panel.titleKey)" data-test="llm-top-errors">
+    <!-- An empty panel draws as an empty dashboard panel does. -->
+    <OEmptyState
+      v-if="isEmpty"
+      size="inline"
+      icon="bar-chart"
+      :title="t('aiObservability.panels.topErrors.empty')"
+      :backdrop="false"
+      data-test="llm-top-errors-empty"
+    />
     <OTable
+      v-else
       :data="rows"
       :columns="columns"
       row-key="message"
@@ -32,22 +38,37 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :empty-message="
         failed
           ? t('aiObservability.panels.topErrors.loadFailed')
-          : t('aiObservability.panels.topErrors.empty')
+          : cancelled
+            ? t('emptyState.searchCancelled.title')
+            : t('aiObservability.panels.topErrors.empty')
       "
       data-test="llm-top-errors-table"
       @row-click="onRowClick"
     >
       <template #cell-message="{ value }">
-        <span v-if="value" class="text-error-600 truncate" :title="value">{{ value }}</span>
+        <OTruncatedText v-if="value" as="span" class="text-error-600 block">{{
+          value
+        }}</OTruncatedText>
         <span v-else class="text-text-secondary italic">{{
           t("aiObservability.panels.topErrors.noMessage")
         }}</span>
       </template>
       <template #cell-operation="{ row }">
-        <span class="truncate" :title="row.operation">{{ where(row) }}</span>
+        <span class="flex min-w-0" data-test="llm-top-errors-where">
+          <span class="truncate">{{ whereParts(row).op }}</span>
+          <span v-if="whereParts(row).target" class="max-w-full shrink-0 truncate ps-1">{{
+            whereParts(row).target
+          }}</span>
+          <OTooltip :content="raw(where(row))" />
+        </span>
       </template>
       <template #cell-last="{ value }">
-        {{ value ? timestampToTimezoneDate(Number(value), timezone, "yyyy-MM-dd HH:mm") : "—" }}
+        <OTimeCell
+          :value="value ? Number(value) : null"
+          mode="absolute"
+          :format="LLM_EVENT_TIME_FORMAT"
+          :timezone="timezone"
+        />
       </template>
     </OTable>
   </LLMPanelCard>
@@ -56,14 +77,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts" setup>
 import { computed, onUnmounted, ref, watch } from "vue";
 import { useStore } from "vuex";
-import { useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped } from "@/types/i18n";
 import OTable from "@/lib/core/Table/OTable.vue";
-import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import { COL, type OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import LLMPanelCard from "./LLMPanelCard.vue";
 import { renderPanelSql, type LLMPanelDef } from "./config/llmInsightsPanels";
 import { useLLMStreamQuery } from "./composables/useLLMStreamQuery";
+import { useAiOnCancel } from "@/enterprise/composables/useAiCancelView";
 import type { LLMPanelDrill } from "./llmInsightsDrill";
-import { timestampToTimezoneDate } from "@/utils/timezone";
+import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
+import { LLM_EVENT_TIME_FORMAT } from "@/utils/llmUtils";
 
 const props = defineProps<{
   panel: LLMPanelDef;
@@ -73,16 +99,27 @@ const props = defineProps<{
   /** Bare scope predicate (agent + search); "" for all. */
   agentFilter?: string;
 }>();
-const emit = defineEmits<{ (e: "drill", drill: LLMPanelDrill): void }>();
+const emit = defineEmits<{
+  (e: "drill", drill: LLMPanelDrill): void;
+  (e: "empty", empty: boolean): void;
+}>();
 
 const { t } = useI18nTyped();
 const store = useStore();
 const timezone = computed(() => store.state.timezone || "UTC");
-const { executeQuery, cancelAll } = useLLMStreamQuery();
+const { executeQuery, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
 
 const rows = ref<any[]>([]);
 const loading = ref(false);
 const failed = ref(false);
+// A Cancel before the first answer leaves nothing known, which is not "no errors".
+const cancelled = ref(false);
+let landed = false;
+// Nothing to list: the card shrinks to its header so a healthy window costs no space.
+const isEmpty = computed(
+  () => !loading.value && !failed.value && !cancelled.value && rows.value.length === 0,
+);
+watch(isEmpty, (empty) => emit("empty", empty), { immediate: true });
 let seq = 0;
 
 const columns: OTableColumnDef[] = [
@@ -112,7 +149,7 @@ const columns: OTableColumnDef[] = [
     id: "last",
     header: t("aiObservability.panels.topErrors.columns.last"),
     accessorKey: "last_seen",
-    size: 136,
+    size: COL.eventTime,
     meta: { align: "left" },
   },
 ];
@@ -124,6 +161,18 @@ function where(row: { operation?: string | null; operations?: number }): string 
   return others > 0 ? `${op} +${others}` : op;
 }
 
+// A span name reads "{operation} {target}"; the target (tool, model) tells rows apart, so the operation clips first.
+function whereParts(row: { operation?: string | null; operations?: number }): {
+  op: string;
+  target: string;
+} {
+  const text = where(row);
+  const gap = text.indexOf(" ");
+  return gap > 0
+    ? { op: text.slice(0, gap), target: text.slice(gap + 1) }
+    : { op: text, target: "" };
+}
+
 function onRowClick(row: any) {
   emit("drill", { panel: props.panel, series: String(row.message ?? ""), atMicros: null });
 }
@@ -133,6 +182,7 @@ async function load() {
   if (!props.streamName || !props.startTime || !props.endTime) return;
   loading.value = true;
   failed.value = false;
+  cancelled.value = false;
   try {
     const sql = renderPanelSql(props.panel.query.sql, {
       stream: props.streamName,
@@ -141,11 +191,10 @@ async function load() {
       interval: "",
       agentFilter: props.agentFilter,
     });
-    // A long range arrives as many batches, each the running top 10; appending them repeats every row.
-    const hits = (await executeQuery(sql, props.startTime, props.endTime, "traces", {
-      replaceStreamingAggs: true,
-    })) as any[];
-    if (mine === seq) rows.value = hits;
+    const hits = (await executeQuery(sql, props.startTime, props.endTime)) as any[];
+    if (mine !== seq) return;
+    rows.value = hits;
+    landed = true;
   } catch (e) {
     if (mine !== seq) return;
     rows.value = [];
@@ -160,4 +209,11 @@ watch(() => [props.streamName, props.startTime, props.endTime, props.agentFilter
   immediate: true,
 });
 onUnmounted(cancelAll);
+// The page's Cancel keeps the rows already shown.
+useAiOnCancel(() => {
+  seq++;
+  cancelAll();
+  if (loading.value && !landed) cancelled.value = true;
+  loading.value = false;
+});
 </script>

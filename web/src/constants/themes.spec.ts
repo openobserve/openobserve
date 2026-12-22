@@ -139,11 +139,51 @@ describe("theme registry", () => {
       expect(r.themeColor).toBe("#FF0000");
     });
 
-    it("ignores any org color and uses the named default when nothing is selected", () => {
+    it("uses the org theme color when the user has selected no theme", () => {
+      const r = resolveThemeForMode({
+        mode: "dark",
+        appliedThemeName: null,
+        orgColor: "#F9CD1C",
+      });
+      expect(r.source).toBe("org");
+      expect(r.themeColor).toBe("#F9CD1C");
+    });
+
+    it("prefers the user's own selection over the org theme color", () => {
+      const custom = resolveThemeForMode({
+        mode: "light",
+        appliedThemeName: CUSTOM_THEME_NAME,
+        customColor: "#FF0000",
+        orgColor: "#F9CD1C",
+      });
+      expect(custom.source).toBe("custom");
+      expect(custom.themeColor).toBe("#FF0000");
+
+      const predefined = resolveThemeForMode({
+        mode: "light",
+        appliedThemeName: "O2 Pulse",
+        orgColor: "#F9CD1C",
+      });
+      expect(predefined.source).toBe("predefined");
+    });
+
+    it("prefers the live preview over the org theme color", () => {
+      const r = resolveThemeForMode({
+        mode: "light",
+        tempColor: "#123456",
+        orgColor: "#F9CD1C",
+      });
+      expect(r.source).toBe("preview");
+      expect(r.themeColor).toBe("#123456");
+    });
+
+    it("ignores the render-cache color when no theme is selected", () => {
       const def = getDefaultTheme();
       const r = resolveThemeForMode({
         mode: "dark",
         appliedThemeName: null,
+        customColor: "#ABCDEF",
+        orgColor: null,
       });
       expect(r.source).toBe("default");
       expect(r.themeColor).toBe(def.dark.themeColor);

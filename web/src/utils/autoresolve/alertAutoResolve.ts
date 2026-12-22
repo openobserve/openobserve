@@ -74,6 +74,10 @@ export const linkForAlert = (saved: Links, alertId: string): AutoResolveSavedTri
   return links.find((link) => link.kind === "alert") ?? links[0] ?? null;
 };
 
+/** The link that starts it each time this alert fires; null when it has none. */
+export const firingLink = (saved: Links, alertId: string): AutoResolveSavedTrigger | null =>
+  saved.triggers.find((link) => link.alert_id === alertId && link.kind === "alert") ?? null;
+
 /** The person may make changes through every MCP of it, and none of them was removed. */
 export const mayChangeThroughAll = (
   saved: Pick<AutoResolveSaved, "connections">,
@@ -84,6 +88,16 @@ export const mayChangeThroughAll = (
     summary.connections.filter((c) => c.can_approve && !c.removed).map((c) => c.id),
   );
   return saved.connections.every((c) => !c.removed && allowed.has(c.id));
+};
+
+/** The MCPs it still has that the person may not make changes through; a delete needs them all. */
+export const mcpsNotApprovable = (
+  saved: Pick<AutoResolveSaved, "connections">,
+  summary: Approvable,
+): string[] => {
+  if (!summary) return [];
+  const allowed = new Set(summary.connections.filter((c) => c.can_approve).map((c) => c.id));
+  return saved.connections.filter((c) => !c.removed && !allowed.has(c.id)).map((c) => c.name);
 };
 
 /** The saved AutoResolves the person may attach to this alert, which does not start them yet. */

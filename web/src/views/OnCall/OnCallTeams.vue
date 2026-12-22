@@ -43,6 +43,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="px-page-edge shrink-0 pt-2"
       @create-team="openCreate"
     />
+    <OnCallRelayBanner v-if="!notAvailable" class="px-page-edge shrink-0 pt-2" />
 
     <OTable
       ref="oTableRef"
@@ -352,6 +353,7 @@ import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import OnCallSetupBanner from "@/components/oncall/OnCallSetupBanner.vue";
+import OnCallRelayBanner from "@/components/oncall/OnCallRelayBanner.vue";
 import OnCallTeamForm from "@/components/oncall/OnCallTeamForm.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";

@@ -35,8 +35,6 @@ const O2_TOKEN_PREFIXES: &[&str] = &[
     "o2oi_",
     "o2iat_",
     "o2syn_",
-    "o2wh_",
-    "whsec_",
     "o2mr_",
     "o2rq.",
     "o2dc.",

@@ -27,20 +27,15 @@
            cards now, so a bordered wrapper would frame them twice. Matches
            JobFormPage's left column. -->
         <div
-          class="scorer-form__main [&_label:not(.o-input-label)]:text-text-heading flex min-h-0 min-w-0 flex-col gap-2 overflow-auto p-2"
+          class="scorer-form__main [&_label:not(.o-input-label)]:text-text-heading p-page-edge flex min-h-0 min-w-0 flex-col gap-3 overflow-auto"
         >
           <!-- Identity -->
-          <section
-            class="card-container rounded-default border-border-default bg-surface-base shrink-0 overflow-hidden border"
+          <OFormSection
+            class="shrink-0"
+            :title="t('onlineEvals.scorer.identitySection')"
             data-test="scorer-form-identity-section"
           >
-            <div class="border-border-default flex items-center border-b px-3 py-2.5">
-              <div class="rounded-default bg-theme-accent me-2 h-4 w-0.75 shrink-0" />
-              <span class="text-compact text-text-heading font-semibold tracking-[0.01em]">{{
-                t("onlineEvals.scorer.identitySection")
-              }}</span>
-            </div>
-            <div class="flex flex-col gap-3 px-4 py-3.5">
+            <div class="flex flex-col gap-3">
               <div>
                 <OFormInput
                   name="name"
@@ -78,17 +73,12 @@
                   @update:modelValue="handleScoreConfigSelection"
                 />
 
-                <div
+                <p
                   v-if="selectedScoreConfig"
-                  class="border-status-info-text rounded-default bg-status-info-bg text-text-body mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border px-3 py-2 text-xs"
+                  class="text-text-secondary m-0 mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs"
+                  data-test="scorer-form-score-config-summary"
                 >
-                  <span class="bg-status-info-text h-2 w-2 shrink-0 rounded-full" />
-                  <span class="font-medium">
-                    {{ t("onlineEvals.scorer.selectedPrefix") }}
-                    <strong class="font-mono">{{ selectedScoreConfig.name }}</strong>
-                  </span>
-                  <span class="text-text-secondary">·</span>
-                  <span class="text-text-secondary">
+                  <span>
                     {{ t("onlineEvals.scorer.typeLabel") }}
                     <span class="font-mono">{{ dataTypeOf(selectedScoreConfig) }}</span>
                   </span>
@@ -104,24 +94,19 @@
                     {{ t("onlineEvals.scorer.healthyLabel") }}
                     <span class="font-mono">{{ selectedHealthy }}</span>
                   </span>
-                </div>
+                </p>
               </div>
             </div>
-          </section>
+          </OFormSection>
 
           <!-- LLM Judge configuration -->
-          <section
+          <OFormSection
             v-if="formValues.scorerType === 'llm_judge'"
-            class="card-container rounded-default border-border-default bg-surface-base shrink-0 overflow-hidden border"
+            class="shrink-0"
+            :title="t('onlineEvals.scorer.judgeSection')"
             data-test="scorer-form-judge-section"
           >
-            <div class="border-border-default flex items-center border-b px-3 py-2.5">
-              <div class="rounded-default bg-theme-accent me-2 h-4 w-0.75 shrink-0" />
-              <span class="text-compact text-text-heading font-semibold tracking-[0.01em]">{{
-                t("onlineEvals.scorer.judgeSection")
-              }}</span>
-            </div>
-            <div class="flex flex-col gap-3 px-4 py-3.5">
+            <div class="flex flex-col gap-3">
               <div>
                 <div class="flex items-end gap-2">
                   <OFormSelect
@@ -133,23 +118,43 @@
                     required
                     class="min-w-0 flex-1"
                     data-test="scorer-form-provider-select"
-                  />
+                  >
+                    <template #tooltip>
+                      <OTooltip max-width="20rem" hoverable>
+                        <template #content>
+                          <i18n-t keypath="onlineEvals.scorer.providerHelp" tag="span">
+                            <template #settingsLink>
+                              <router-link
+                                :to="{ name: 'llmProviders' }"
+                                class="text-accent font-semibold no-underline hover:underline"
+                                target="_blank"
+                              >
+                                {{ t("onlineEvals.scorer.providerHelpLink") }}
+                              </router-link>
+                            </template>
+                          </i18n-t>
+                        </template>
+                      </OTooltip>
+                    </template>
+                  </OFormSelect>
                   <OButton
                     variant="ghost"
                     size="icon-md"
                     icon-left="refresh"
                     :loading="isRefreshingProviders"
-                    :title="t('onlineEvals.scorer.refreshProviders')"
+                    :aria-label="t('onlineEvals.scorer.refreshProviders')"
                     data-test="scorer-form-provider-refresh-btn"
                     @click="$emit('refresh-providers')"
-                  />
+                  >
+                    <OTooltip :content="t('onlineEvals.scorer.refreshProviders')" />
+                  </OButton>
                 </div>
 
-                <div
+                <p
                   v-if="selectedProvider"
-                  class="border-status-info-text rounded-default bg-status-info-bg text-text-body mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border px-3 py-2 text-xs"
+                  class="text-text-secondary m-0 mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs"
+                  data-test="scorer-form-provider-summary"
                 >
-                  <span class="bg-status-info-text h-2 w-2 shrink-0 rounded-full" />
                   <span class="text-text-secondary">
                     {{ t("onlineEvals.scorer.endpointLabel") }}
                     <span class="font-mono">{{ resolvedEndpointOf(selectedProvider) || "—" }}</span>
@@ -164,21 +169,7 @@
                     {{ t("onlineEvals.scorer.authLabel") }}
                     <span class="font-mono">{{ t("onlineEvals.scorer.authConfigured") }}</span>
                   </span>
-                </div>
-
-                <div class="text-2xs text-text-secondary mt-1">
-                  <i18n-t keypath="onlineEvals.scorer.providerHelp" tag="span">
-                    <template #settingsLink>
-                      <router-link
-                        :to="{ name: 'llmProviders' }"
-                        class="scorer-field__help-link text-accent font-semibold no-underline hover:underline"
-                        target="_blank"
-                      >
-                        {{ t("onlineEvals.scorer.providerHelpLink") }}
-                      </router-link>
-                    </template>
-                  </i18n-t>
-                </div>
+                </p>
               </div>
 
               <div class="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-3">
@@ -193,14 +184,20 @@
                   name="temperature"
                   :label="t('onlineEvals.scorer.temperatureLabel')"
                   :placeholder="t('onlineEvals.scorer.temperaturePlaceholder')"
-                  :help-text="t('onlineEvals.scorer.temperatureHelp')"
                   type="number"
                   size="sm"
                   :min="0"
                   :max="2"
                   step="0.1"
                   data-test="scorer-form-temperature-input"
-                />
+                >
+                  <template #tooltip>
+                    <OTooltip
+                      :content="t('onlineEvals.scorer.temperatureHelp')"
+                      max-width="20rem"
+                    />
+                  </template>
+                </OFormInput>
               </div>
 
               <div>
@@ -221,38 +218,54 @@
                   data-test="scorer-form-include-reasoning"
                 >
                   <template #label>
-                    <span>
-                      <strong class="text-text-heading block text-xs">{{
-                        t("onlineEvals.scorer.includeReasoningLabel")
-                      }}</strong>
-                      <small class="text-2xs text-text-secondary block">{{
-                        t("onlineEvals.scorer.includeReasoningHint")
-                      }}</small>
+                    <span class="text-text-heading inline-flex items-center text-xs font-semibold">
+                      {{ t("onlineEvals.scorer.includeReasoningLabel") }}
+                      <span
+                        tabindex="0"
+                        role="img"
+                        class="text-text-secondary ms-1 inline-flex items-center"
+                        :aria-label="t('onlineEvals.scorer.includeReasoningHint')"
+                      >
+                        <OIcon name="info-outline" size="sm" />
+                        <OTooltip
+                          :content="t('onlineEvals.scorer.includeReasoningHint')"
+                          max-width="20rem"
+                        />
+                      </span>
                     </span>
                   </template>
                 </OFormCheckbox>
 
-                <!-- "(Optional)" reads inline in the label, like every other
-                 optional field in the app — not as a separate uppercase badge
-                 on its own line. -->
                 <div class="flex flex-col gap-0.5">
-                  <strong v-if="!decisionProvider" class="text-xs font-semibold">{{
-                    t("onlineEvals.scorer.extraFieldsLabel")
-                  }}</strong>
+                  <strong
+                    v-if="!decisionProvider"
+                    class="inline-flex items-center text-xs font-semibold"
+                  >
+                    {{ t("onlineEvals.scorer.extraFieldsLabel") }}
+                    <span
+                      tabindex="0"
+                      role="img"
+                      class="text-text-secondary ms-1 inline-flex items-center"
+                      :aria-label="t('onlineEvals.scorer.extraFieldsHint')"
+                    >
+                      <OIcon name="info-outline" size="sm" />
+                      <OTooltip
+                        :content="t('onlineEvals.scorer.extraFieldsHint')"
+                        max-width="20rem"
+                      />
+                    </span>
+                  </strong>
                   <small
                     v-if="decisionProvider"
                     class="text-2xs text-text-secondary block"
                     data-test="scorer-form-decision-provider-note"
                     >{{ t("onlineEvals.scorer.decisionProviderNote") }}</small
                   >
-                  <small v-else class="text-2xs text-text-secondary block">{{
-                    t("onlineEvals.scorer.extraFieldsHint")
-                  }}</small>
                 </div>
 
                 <div
                   v-if="!decisionProvider && formValues.extraMetadataFields.length"
-                  class="border-border-default rounded-default bg-card-bg flex flex-col gap-1.5 border px-2.5 py-2"
+                  class="flex flex-col gap-1.5"
                   data-test="scorer-form-extra-fields"
                 >
                   <div
@@ -327,20 +340,15 @@
                 </div>
               </div>
             </div>
-          </section>
+          </OFormSection>
 
-          <section
+          <OFormSection
             v-else-if="formValues.scorerType === 'code'"
-            class="card-container rounded-default border-border-default bg-surface-base shrink-0 overflow-hidden border"
+            class="shrink-0"
+            :title="t('codeScorer.codeSection')"
             data-test="scorer-form-code-section"
           >
-            <div class="border-border-default flex items-center border-b px-3 py-2.5">
-              <div class="rounded-default bg-theme-accent me-2 h-4 w-0.75 shrink-0" />
-              <span class="text-compact text-text-heading font-semibold tracking-[0.01em]">{{
-                t("codeScorer.codeSection")
-              }}</span>
-            </div>
-            <div class="flex flex-col gap-3 px-4 py-3.5">
+            <div class="flex flex-col gap-3">
               <div class="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] items-end gap-3">
                 <OSelect
                   :model-value="starterKey"
@@ -351,20 +359,35 @@
                   data-test="scorer-form-code-starter"
                   @update:model-value="applyStarter"
                 />
-                <div class="flex flex-col gap-1">
-                  <span class="text-text-heading text-xs font-semibold">{{
-                    t("codeScorer.languageLabel")
-                  }}</span>
-                  <span class="text-text-body py-1.5 text-xs">{{
-                    t("codeScorer.languageJavascript")
-                  }}</span>
-                </div>
+                <ODescriptionList>
+                  <ODescriptionItem :label="t('codeScorer.languageLabel')" stacked>
+                    {{ t("codeScorer.languageJavascript") }}
+                  </ODescriptionItem>
+                </ODescriptionList>
               </div>
 
               <div>
                 <span class="text-text-heading mb-1 flex items-center text-xs font-semibold">
                   {{ t("codeScorer.functionLabel") }}
                   <span class="text-status-error-text ms-0.5">*</span>
+                  <span
+                    tabindex="0"
+                    role="img"
+                    class="text-text-secondary ms-1 inline-flex items-center"
+                    :aria-label="`${t('codeScorer.sandboxTitle')}. ${t('codeScorer.sandboxNote')}`"
+                    data-test="scorer-form-code-sandbox-note"
+                  >
+                    <OIcon name="info-outline" size="sm" />
+                    <OTooltip max-width="20rem">
+                      <template #content>
+                        <div class="flex flex-col gap-1">
+                          <strong class="font-semibold">{{ t("codeScorer.sandboxTitle") }}</strong>
+                          <span>{{ t("codeScorer.sandboxNote") }}</span>
+                          <span>{{ t("codeScorer.returnHint") }}</span>
+                        </div>
+                      </template>
+                    </OTooltip>
+                  </span>
                 </span>
                 <div class="h-64">
                   <CodeEditor
@@ -390,40 +413,27 @@
                   data-test="scorer-form-code-variables"
                 >
                   <span class="text-text-secondary">{{ t("codeScorer.variablesLabel") }}</span>
-                  <span
+                  <OTag
                     v-for="v in codeVariables"
                     :key="v"
-                    class="rounded-default text-2xs bg-surface-subtle text-text-body px-1.5 py-px font-mono"
-                    >{{ v }}</span
-                  >
-                  <span class="text-text-secondary">{{ t("codeScorer.returnHint") }}</span>
+                    variant="default-soft"
+                    size="sm"
+                    class="font-mono"
+                    :label="raw(v)"
+                  />
                 </div>
               </div>
-
-              <div
-                class="border-status-info-text rounded-default bg-status-info-bg text-text-body flex items-center gap-2 border px-3 py-2 text-xs"
-                data-test="scorer-form-code-sandbox-note"
-              >
-                <OIcon name="lock" size="xs" />
-                <strong class="font-semibold">{{ t("codeScorer.sandboxTitle") }}</strong>
-                <span class="text-text-secondary">{{ t("codeScorer.sandboxNote") }}</span>
-              </div>
             </div>
-          </section>
+          </OFormSection>
 
           <!-- Endpoint -->
-          <section
+          <OFormSection
             v-else
-            class="card-container rounded-default border-border-default bg-surface-base shrink-0 overflow-hidden border"
+            class="shrink-0"
+            :title="t('onlineEvals.scorer.endpointSection')"
             data-test="scorer-form-endpoint-section"
           >
-            <div class="border-border-default flex items-center border-b px-3 py-2.5">
-              <div class="rounded-default bg-theme-accent me-2 h-4 w-0.75 shrink-0" />
-              <span class="text-compact text-text-heading font-semibold tracking-[0.01em]">{{
-                t("onlineEvals.scorer.endpointSection")
-              }}</span>
-            </div>
-            <div class="flex flex-col gap-3 px-4 py-3.5">
+            <div class="flex flex-col gap-3">
               <div>
                 <label class="text-text-heading mb-1 flex items-center text-xs font-semibold">
                   {{ t("onlineEvals.scorer.remoteUrlLabel") }}
@@ -479,21 +489,16 @@
                 </div>
               </div>
             </div>
-          </section>
+          </OFormSection>
 
           <!-- Authentication -->
-          <section
+          <OFormSection
             v-if="formValues.scorerType === 'remote'"
-            class="card-container rounded-default border-border-default bg-surface-base shrink-0 overflow-hidden border"
+            class="shrink-0"
+            :title="t('onlineEvals.scorer.authSection')"
             data-test="scorer-form-auth-section"
           >
-            <div class="border-border-default flex items-center border-b px-3 py-2.5">
-              <div class="rounded-default bg-theme-accent me-2 h-4 w-0.75 shrink-0" />
-              <span class="text-compact text-text-heading font-semibold tracking-[0.01em]">{{
-                t("onlineEvals.scorer.authSection")
-              }}</span>
-            </div>
-            <div class="flex flex-col gap-3 px-4 py-3.5">
+            <div class="flex flex-col gap-3">
               <div>
                 <!-- Clearable so a user can return to "no auth": the auth-type
                  options list only bearer/basic/api_key (a "" option can't be
@@ -514,16 +519,23 @@
               </div>
 
               <div v-if="formValues.authType === 'bearer'">
-                <OFormInput
+                <SecretValueFormInput
                   name="authBearerToken"
                   :label="t('onlineEvals.scorer.remoteAuth.tokenLabel')"
                   :placeholder="t('onlineEvals.scorer.remoteAuth.bearerTokenPlaceholder')"
                   size="sm"
                   required
-                  type="password"
-                  :help-text="t('onlineEvals.scorer.remoteAuth.encryptedHint')"
+                  :destination-url="formValues.remoteEndpoint"
+                  :suggested-name="suggestSecretName(formValues.name || 'scorer', 'token')"
                   data-test="scorer-form-remote-auth-bearer-token"
-                />
+                >
+                  <template #tooltip>
+                    <OTooltip
+                      :content="t('onlineEvals.scorer.remoteAuth.encryptedHint')"
+                      max-width="20rem"
+                    />
+                  </template>
+                </SecretValueFormInput>
               </div>
 
               <div
@@ -541,16 +553,23 @@
                   />
                 </div>
                 <div>
-                  <OFormInput
+                  <SecretValueFormInput
                     name="authBasicPassword"
                     :label="t('onlineEvals.scorer.remoteAuth.passwordLabel')"
                     :placeholder="t('onlineEvals.scorer.remoteAuth.basicPasswordPlaceholder')"
                     size="sm"
                     required
-                    type="password"
-                    :help-text="t('onlineEvals.scorer.remoteAuth.encryptedHint')"
+                    :destination-url="formValues.remoteEndpoint"
+                    :suggested-name="suggestSecretName(formValues.name || 'scorer', 'password')"
                     data-test="scorer-form-remote-auth-basic-password"
-                  />
+                  >
+                    <template #tooltip>
+                      <OTooltip
+                        :content="t('onlineEvals.scorer.remoteAuth.encryptedHint')"
+                        max-width="20rem"
+                      />
+                    </template>
+                  </SecretValueFormInput>
                 </div>
               </div>
 
@@ -569,41 +588,41 @@
                   />
                 </div>
                 <div>
-                  <OFormInput
+                  <SecretValueFormInput
                     name="authApiKeyToken"
                     :label="t('onlineEvals.scorer.remoteAuth.tokenLabel')"
                     :placeholder="t('onlineEvals.scorer.remoteAuth.apiKeyTokenPlaceholder')"
                     size="sm"
                     required
-                    type="password"
-                    :help-text="t('onlineEvals.scorer.remoteAuth.encryptedHint')"
+                    :destination-url="formValues.remoteEndpoint"
+                    :suggested-name="suggestSecretName(formValues.name || 'scorer', 'api_key')"
                     data-test="scorer-form-remote-auth-apikey-token"
-                  />
+                  >
+                    <template #tooltip>
+                      <OTooltip
+                        :content="t('onlineEvals.scorer.remoteAuth.encryptedHint')"
+                        max-width="20rem"
+                      />
+                    </template>
+                  </SecretValueFormInput>
                 </div>
               </div>
             </div>
-          </section>
+          </OFormSection>
 
           <!-- Custom headers -->
-          <section
+          <OFormSection
             v-if="formValues.scorerType === 'remote'"
-            class="card-container rounded-default border-border-default bg-surface-base shrink-0 overflow-hidden border"
+            class="shrink-0"
+            :title="t('onlineEvals.scorer.headersSection')"
+            :info="t('onlineEvals.scorer.remoteHeaders.subtitle')"
             data-test="scorer-form-headers-section"
           >
-            <div class="border-border-default flex items-center border-b px-3 py-2.5">
-              <div class="rounded-default bg-theme-accent me-2 h-4 w-0.75 shrink-0" />
-              <span class="text-compact text-text-heading font-semibold tracking-[0.01em]">{{
-                t("onlineEvals.scorer.headersSection")
-              }}</span>
-              <span class="text-2xs text-text-secondary ms-auto italic">
-                {{ t("onlineEvals.scorer.remoteHeaders.subtitle") }}
-              </span>
-            </div>
-            <div class="flex flex-col gap-3 px-4 py-3.5">
+            <div class="flex flex-col gap-3">
               <div>
                 <div
                   v-if="formValues.customHeaders.length"
-                  class="border-border-default rounded-default bg-card-bg flex flex-col gap-1.5 border px-2.5 py-2"
+                  class="flex flex-col gap-1.5"
                   data-test="scorer-form-remote-headers"
                 >
                   <div
@@ -624,10 +643,16 @@
                       :placeholder="t('onlineEvals.scorer.remoteHeaders.keyPlaceholder')"
                       :data-test="`scorer-form-remote-header-key-${idx}`"
                     />
-                    <OFormInput
+                    <SecretRefFormInput
                       :name="`customHeaders[${idx}].value`"
-                      size="sm"
+                      kind="text"
+                      :destination-url="formValues.remoteEndpoint"
+                      :header-names="formValues.customHeaders.map((h) => h.key)"
                       :placeholder="t('onlineEvals.scorer.remoteHeaders.valuePlaceholder')"
+                      :aria-label="t('onlineEvals.scorer.remoteHeaders.colValue')"
+                      :suggested-name="
+                        suggestSecretName(formValues.name || 'scorer', header.key || 'header')
+                      "
                       :data-test="`scorer-form-remote-header-value-${idx}`"
                     />
                     <OButton
@@ -653,21 +678,16 @@
                 </div>
               </div>
             </div>
-          </section>
+          </OFormSection>
 
           <!-- Request body template -->
-          <section
+          <OFormSection
             v-if="formValues.scorerType === 'remote'"
-            class="card-container rounded-default border-border-default bg-surface-base shrink-0 overflow-hidden border"
+            class="shrink-0"
+            :title="t('onlineEvals.scorer.requestBodySection')"
             data-test="scorer-form-body-section"
           >
-            <div class="border-border-default flex items-center border-b px-3 py-2.5">
-              <div class="rounded-default bg-theme-accent me-2 h-4 w-0.75 shrink-0" />
-              <span class="text-compact text-text-heading font-semibold tracking-[0.01em]">{{
-                t("onlineEvals.scorer.requestBodySection")
-              }}</span>
-            </div>
-            <div class="flex flex-col gap-3 px-4 py-3.5">
+            <div class="flex flex-col gap-3">
               <div>
                 <OFormTextarea
                   name="template"
@@ -681,16 +701,18 @@
                   <span class="text-text-secondary">
                     {{ t("onlineEvals.scorer.promptVariablesLabel") }}
                   </span>
-                  <span
+                  <OTag
                     v-for="v in promptVariables"
                     :key="v"
-                    class="rounded-default text-2xs bg-surface-subtle text-text-body px-1.5 py-px font-mono"
-                    >{{ formatTemplateVariable(v) }}</span
-                  >
+                    variant="default-soft"
+                    size="sm"
+                    class="font-mono"
+                    :label="raw(formatTemplateVariable(v))"
+                  />
                 </div>
               </div>
             </div>
-          </section>
+          </OFormSection>
         </div>
 
         <ScorerTestPanel
@@ -707,7 +729,7 @@
       </div>
 
       <footer
-        class="bg-surface-base border-border-default sticky bottom-0 z-1 flex shrink-0 items-center justify-end gap-2 border-t px-5.5 py-3"
+        class="bg-surface-base border-border-default px-page-edge sticky bottom-0 z-1 flex shrink-0 items-center justify-end gap-2 border-t py-3"
       >
         <OButton
           data-test="scorer-form-cancel-btn"
@@ -742,10 +764,14 @@
         <p v-else-if="schemaPreviewError" class="text-status-error-text m-0 p-3 text-xs">
           {{ schemaPreviewError }}
         </p>
-        <pre
-          class="rounded-default bg-card-bg border-border-default text-text-body m-0 max-h-[60vh] overflow-auto border p-3 font-mono text-xs font-normal whitespace-pre [tab-size:2]"
+        <OCodeBlock
           v-else
-          >{{ schemaPreview }}</pre>
+          :code="schemaPreview"
+          lang="json"
+          :toolbar="false"
+          :copyable="false"
+          :max-lines="24"
+        />
 
         <template #footer>
           <div class="flex w-full items-center justify-between gap-2">
@@ -779,6 +805,16 @@
 import { computed, defineAsyncComponent, onMounted, ref, toRef, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
+import OTag from "@/lib/core/Badge/OTag.vue";
+import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
+import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
+import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import SecretValueFormInput from "@/components/secrets/SecretValueFormInput.vue";
+import SecretRefFormInput from "@/components/secrets/SecretRefFormInput.vue";
+import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
@@ -786,7 +822,6 @@ import OFormTextarea from "@/lib/forms/Input/OFormTextarea.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OFormCheckbox from "@/lib/forms/Checkbox/OFormCheckbox.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
-import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";

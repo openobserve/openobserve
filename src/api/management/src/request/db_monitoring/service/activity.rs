@@ -349,7 +349,7 @@ pub(crate) async fn read_activity_body(
             stream,
             required_stream_for(DbmVantage::Server),
         )
-        .await
+        .await?
     {
         return Err(unauthorized_response());
     }

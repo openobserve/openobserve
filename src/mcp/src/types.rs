@@ -15,6 +15,7 @@
 
 use std::{fmt, str::FromStr};
 
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
@@ -50,7 +51,6 @@ pub fn decode_mcp_header_value(value: &str) -> Option<String> {
     else {
         return Some(value.to_string());
     };
-    use base64::Engine as _;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(inner)
         .ok()?;
@@ -104,12 +104,16 @@ impl FromStr for MCPMethod {
     }
 }
 
-/// Which tools a caller may list, find and run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Whether a run token's scope admits `method` on `path` (relative to `/api`, from the org on).
+pub type RunScope = fn(&str, &str) -> bool;
+
+/// Which tools a caller may list, find and run; compare variants with `matches!`, as a run's
+/// scope is a function pointer.
+#[derive(Debug, Clone, Copy)]
 pub enum ToolAccess {
     Any,
-    /// An AutoResolve run's token: it may only read.
-    ReadOnly,
+    /// An AutoResolve run's token: only the reads its scope admits.
+    ReadOnly(RunScope),
     /// A person without `PUT` on the org's MCP permission: only tools whose `x-o2-mcp` states
     /// `enabled` and `readOnlyHint` true.
     RoleReadOnly,
@@ -118,10 +122,11 @@ pub enum ToolAccess {
 }
 
 impl ToolAccess {
-    /// Whether the caller may list, find and name the tool; a run token is refused at the call.
+    /// Whether the caller may list, find and name the tool.
     pub fn allows(self, tool: &str) -> bool {
         match self {
-            Self::Any | Self::ReadOnly => true,
+            Self::Any => true,
+            Self::ReadOnly(in_scope) => crate::tools::run_may_call(tool, in_scope),
             Self::RoleReadOnly | Self::GrantReadOnly => {
                 config::utils::mcp_marker::read_only_tool_method(tool).is_some()
             }

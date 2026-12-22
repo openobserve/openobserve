@@ -92,6 +92,7 @@ export const ALERT_SOURCES: Record<string, AlertSourceDefinition> = {
     // ask whether anything came back.
     defaultThreshold: "matching-rows",
     showQueryPreview: true,
+    metaSettings: true,
   },
   panel: {
     id: "panel",
@@ -150,6 +151,18 @@ export const ALERT_SOURCES: Record<string, AlertSourceDefinition> = {
     // The HAVING clause is the whole condition, so any returned row fires.
     defaultThreshold: "count",
     showQueryPreview: true,
+  },
+  assistant: {
+    id: "assistant",
+    labelKey: "alerts.prefill.sources.assistant.label",
+    toastKey: "alerts.prefill.sources.assistant.toast",
+    icon: "assistant-spark",
+    // The drafted query holds the condition and the trigger already says how many rows fire it.
+    defaultThreshold: "count",
+    showQueryPreview: true,
+    enterpriseOnly: true,
+    metaSettings: true,
+    conditionInQuery: true,
   },
   rumfunnel: {
     id: "rumfunnel",

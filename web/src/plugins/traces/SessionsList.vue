@@ -26,29 +26,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OEmptyState size="hero" preset="no-llm-sessions" @action="onEmptyAction" />
     </div>
 
-    <SqlFilterBuilder
-      v-else
-      v-model:query="searchFilter"
-      :fields="filterFields"
-      :fields-loading="filterFieldsLoading"
-      :load-values="loadFilterValues"
-      :free-text="false"
-      appearance="field"
-      class="px-page-edge shrink-0 pt-2"
-      data-test="sessions-list-filter"
-      @submit="refresh()"
-    />
-
     <AiScopeBar
       v-if="!(streamsLoaded && availableStreams.length === 0)"
       :filter-mode="filterMode"
       v-model:active-stream="activeStream"
       v-model:selected-env="selectedEnv"
-      v-model:selected-agent-name="selectedAgentName"
+      :selected-agent-name="selectedAgentName"
       v-model:selected-version="selectedVersion"
       data-test="sessions-list"
       count-data-test="sessions-stream-count"
-      all-agents
       show-stream-skeleton
       :show-agent-toggle="genAiAgentMappingAccess.allowed"
       :agent-toggle-locked-message="
@@ -56,213 +42,294 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           ? genAiAgentMappingAccess.message
           : undefined
       "
-      :labels="{
-        agent: t('traces.sessionsList.agent'),
-        stream: t('traces.sessionsList.stream'),
-        streamLabel: t('traces.sessionsList.streamLabel'),
-        allAgents: t('traces.allAgents'),
-      }"
       :stream-select-options="streamSelectOptions"
-      :envs="envs"
-      :agent-names="agentNames"
-      :versions="versions"
-      :agent-streams="agentStreams"
       :selected-agent-stream="effectiveStream"
-      :selected-stream-count="selectedStreamCount"
       :streams-loaded="streamsLoaded"
       :agents-loaded="agentsLoaded"
       @filter-mode-change="onFilterModeChange"
       @update:selected-agent-stream="selectedAgentStream = $event"
-      @agent-pick="modeExplicit = true"
+      @agent-pick="
+        modeExplicit = true;
+        pendingScope = null;
+      "
       @stream-change="onStreamChange"
-    />
+    >
+      <template #trailing>
+        <!-- The filter and the picker wrap as one, so the picker never strands on a line of its own. -->
+        <div class="flex min-w-76 flex-1 items-center gap-2">
+          <SqlFilterBuilder
+            v-model:query="searchFilter"
+            :fields="filterFields"
+            :fields-loading="filterFieldsLoading"
+            :load-values="loadFilterValues"
+            :free-text="false"
+            appearance="field"
+            class="min-w-0 flex-1"
+            data-test="sessions-list-filter"
+            @submit="refresh()"
+          />
+          <OTableColumnToggle
+            :columns="tableColumns"
+            :column-visibility="columnVisibility"
+            :has-resized-columns="tableRef?.hasResizedColumns ?? false"
+            @update:column-visibility="setColumnVisibility"
+            @reset:column-sizes="tableRef?.resetColumnSizes()"
+          />
+        </div>
+      </template>
+    </AiScopeBar>
 
     <!-- Stream mode because these LLM spans carry no agent identity. -->
     <AiNoAgentIdentityBanner v-if="noAgentIdentity" data-test="sessions-list" class="pb-2" />
 
-    <!-- Streams exist: OTable owns the data surface (column chooser, server-side
+    <!-- Streams exist: OTable owns the data surface (server-side
          pagination footer, column resize, empty/error body). The scope control
          lives in the page-level bar above; the header owns refresh + date.
          NOTE: explicit v-if (not v-else) — the scope bar above carries its own
          v-if, so a v-else here would chain to the bar and hide the table
          whenever streams exist. -->
-    <OTable
+    <AiCancelGate
       v-if="!(streamsLoaded && availableStreams.length === 0)"
-      :data="sessions"
-      :columns="tableColumns"
-      :loading="loading"
-      row-key="sessionId"
-      show-index
-      pagination="server"
-      sorting="server"
-      :sort-by="sortBy"
-      :sort-order="sortOrder"
-      :sort-field-map="sessionSortFieldMap"
-      :current-page="currentPage"
-      :total-count="total"
-      :total-count-exact="!hasMore"
-      :page-size="rowsPerPage"
-      :page-size-options="rowsPerPageOptions"
-      :enable-column-resize="true"
-      :persist-columns="true"
-      table-id="ai-sessions-list"
-      :default-columns="false"
-      :show-global-filter="false"
-      :frame="false"
-      width="100%"
-      class="h-full w-full"
-      data-test="sessions-list-table"
-      @row-click="(row: any) => handleRowClick(row)"
-      @pagination-change="onPaginationChange"
-      @sort-change="onSortChange"
+      data-test="sessions-list-cancelled"
     >
-      <!-- Empty / error body — rendered inside the frame so the toolbar (and
+      <OTable
+        ref="tableRef"
+        :data="sessions"
+        :columns="tableColumns"
+        :loading="loading"
+        row-key="sessionId"
+        :show-index="!isAiMode"
+        pagination="server"
+        sorting="server"
+        :sort-by="sortBy"
+        :sort-order="sortOrder"
+        :sort-field-map="sessionSortFieldMap"
+        :current-page="currentPage"
+        :total-count="total"
+        :total-count-exact="!hasMore"
+        :page-size="rowsPerPage"
+        :page-size-options="rowsPerPageOptions"
+        :enable-column-resize="true"
+        :persist-columns="true"
+        table-id="ai-sessions-list"
+        :column-visibility="columnVisibility"
+        :default-columns="false"
+        :show-global-filter="false"
+        :frame="false"
+        width="100%"
+        class="h-full w-full"
+        data-test="sessions-list-table"
+        @row-click="(row: any) => handleRowClick(row)"
+        @pagination-change="onPaginationChange"
+        @sort-change="onSortChange"
+      >
+        <!-- Empty / error body — rendered inside the frame so the toolbar (and
            thus the stream selector) stays visible. -->
-      <template #empty>
-        <OEmptyState
-          v-if="error && hasLoadedOnce"
-          size="hero"
-          illustration="broken-panel"
-          variant="error"
-          data-test="sessions-empty-error"
-          :title="t('traces.sessionsList.failedToLoad')"
-          :description="raw(error || '')"
-          :action-label="t('traces.sessionsList.retry')"
-          action-id="retry"
-          action-icon="refresh"
-          @action="loadSessions()"
-        />
-        <!-- Agent mode whose agents list failed to load: not "no agents". -->
-        <AiAgentsLoadError
-          v-else-if="agentsLoadFailed"
-          :error="agentsError ?? 'failed'"
-          data-test="sessions-empty"
-          @retry="refresh()"
-        />
-        <OEmptyState
-          v-else-if="agentEmpty"
-          size="hero"
-          illustration="constellation"
-          data-test="sessions-empty-no-agents"
-          :title="t('traces.sessionsList.noAgentsTitle')"
-          :description="t('traces.sessionsList.noAgentsDescription')"
-          :action-label="t('traces.sessionsList.viewByStream')"
-          action-id="view-by-stream"
-          @action="onFilterModeChange('stream')"
-        />
-        <OEmptyState
-          v-else-if="searchFilter"
-          size="hero"
-          illustration="no-results"
-          data-test="sessions-empty-search"
-          :title="t('traces.sessionsList.search.noResultsTitle')"
-          :description="t('traces.sessionsList.search.noResultsDescription')"
-          :action-label="t('traces.sessionsList.search.clear')"
-          action-id="clear-search"
-          @action="clearSearch"
-        />
-        <div v-else class="flex items-center justify-center py-12" data-test="sessions-empty">
-          <OEmptyState size="hero" preset="no-llm-sessions" @action="onEmptyAction" />
-        </div>
-      </template>
-      <!-- Last activity -->
-      <template #cell-lastSeenNanos="{ row }">
-        <span class="text-xs tabular-nums">
-          {{ formatTimestamp(row.lastSeenNanos) }}
-        </span>
-      </template>
-
-      <!-- Session ID -->
-      <template #cell-sessionId="{ row }">
-        <span class="text-xs">{{ row.sessionId }}</span>
-      </template>
-
-      <!-- User -->
-      <template #cell-userId="{ row }">
-        <OUserCell :value="row.userId" :empty-label="t('traces.sessionsList.unknownUser')" />
-      </template>
-
-      <!-- First user message -->
-      <template #cell-firstUserMessage="{ row }">
-        <span v-if="row.firstUserMessage" class="text-text-secondary text-xs">
-          {{ row.firstUserMessage }}
-        </span>
-        <!-- A message that was only harness text says so and names the tag. -->
-        <span v-else-if="row.harnessOnly" class="text-text-muted text-xs">
-          {{ t("readableSessions.onlyHarness", { tag: `<${row.harnessOnly}>` }) }}
-        </span>
-        <span v-else class="text-text-muted text-xs">—</span>
-        <span
-          v-if="row.harnessHidden && row.firstUserMessage"
-          class="text-2xs text-text-muted block"
-          :data-test="`sessions-list-harness-hidden-${row.sessionId}`"
-        >
-          {{ t("readableSessions.hidden", { n: row.harnessHidden }, row.harnessHidden) }}
-        </span>
-      </template>
-
-      <template #cell-title="{ row }">
-        <span class="text-text-body text-xs font-medium">{{ row.title }}</span>
-      </template>
-
-      <!-- Turns -->
-      <template #cell-turns="{ row }">
-        <span class="text-xs">{{ row.turns }}</span>
-      </template>
-
-      <!-- Duration -->
-      <template #cell-durationNanos="{ row }">
-        <span class="text-xs">
-          {{ formatDuration(row.durationNanos) }}
-          <OTooltip
-            :content="
-              raw(`${row.durationNanos.toLocaleString()} ${t('traces.sessionsList.durationNs')}`)
-            "
+        <template #empty>
+          <OEmptyState
+            v-if="error"
+            size="hero"
+            illustration="broken-panel"
+            variant="error"
+            data-test="sessions-empty-error"
+            :title="t('traces.sessionsList.failedToLoad')"
+            :description="raw(error || '')"
+            :actions="[{ id: 'retry', icon: 'refresh', titleKey: 'traces.sessionsList.retry' }]"
+            @action="loadSessions()"
           />
-        </span>
-      </template>
-
-      <!-- Tokens -->
-      <template #cell-tokens="{ row }">
-        <span class="text-xs tabular-nums">
-          {{ formatTokens(row.inputTokens) }} {{ t("traces.sessionDetail.tokensArrow") }}
-          {{ formatTokens(row.outputTokens) }} = {{ formatTokens(row.tokens) }}
-          <OTooltip
-            :content="
-              t('traces.sessionsList.tokenTooltip', {
-                input: row.inputTokens.toLocaleString(),
-                output: row.outputTokens.toLocaleString(),
-                total: row.tokens.toLocaleString(),
-              })
-            "
+          <!-- Agent mode whose agents list failed to load: not "no agents". -->
+          <AiAgentsLoadError
+            v-else-if="agentsLoadFailed"
+            :error="agentsError ?? 'failed'"
+            data-test="sessions-empty"
+            @retry="refresh()"
           />
-        </span>
-      </template>
+          <OEmptyState
+            v-else-if="agentEmpty"
+            size="hero"
+            illustration="constellation"
+            data-test="sessions-empty-no-agents"
+            :title="t('traces.sessionsList.noAgentsTitle')"
+            :description="t('traces.sessionsList.noAgentsDescription')"
+            :action-label="t('traces.sessionsList.viewByStream')"
+            action-id="view-by-stream"
+            @action="onFilterModeChange('stream')"
+          />
+          <OEmptyState
+            v-else-if="searchFilter"
+            size="hero"
+            illustration="no-results"
+            data-test="sessions-empty-search"
+            :title="t('traces.sessionsList.search.noResultsTitle')"
+            :description="t('traces.sessionsList.search.noResultsDescription')"
+            :action-label="t('traces.sessionsList.search.clear')"
+            action-id="clear-search"
+            @action="clearSearch"
+          />
+          <div v-else class="flex items-center justify-center py-12" data-test="sessions-empty">
+            <OEmptyState size="hero" preset="no-llm-sessions" @action="onEmptyAction" />
+          </div>
+        </template>
+        <!-- Last activity -->
+        <template #cell-lastSeenNanos="{ row }">
+          <OTimeCell
+            :value="Number(row.lastSeenNanos)"
+            mode="absolute"
+            :format="LLM_EVENT_TIME_FORMAT"
+            :timezone="store.state.timezone || 'UTC'"
+          />
+        </template>
 
-      <!-- Cost -->
-      <template #cell-cost="{ row }">
-        <LLMCostCell
-          class="text-xs"
-          scope="session"
-          :cost="row.cost"
-          :tokens="row.tokens"
-          :unpriced-tokens="row.unpricedTokens"
-          :unpriced-models="row.unpricedModels"
-          :stream="effectiveStream"
-          :time-window="{ start: startTime, end: endTime }"
-          :format="(c: number) => `${t('traces.sessionDetail.currencySymbol')}${c.toFixed(4)}`"
-        />
-      </template>
+        <!-- Session ID -->
+        <template #cell-sessionId="{ row }">
+          <span class="text-xs">{{ row.sessionId }}</span>
+        </template>
 
-      <!-- Status (derived from error_count) -->
-      <template #cell-status="{ row }">
-        <OTag
-          type="sessionStatus"
-          :value="row.status"
-          :data-test="`sessions-list-status-${row.sessionId}`"
-        />
-      </template>
-    </OTable>
+        <!-- User -->
+        <template #cell-userId="{ row }">
+          <span :class="{ 'block text-xs': isAiMode }">
+            <OUserCell
+              :value="row.userId"
+              :name="isAiMode ? shortUserId(row.userId) : undefined"
+              :empty-label="t('traces.sessionsList.unknownUser')"
+            />
+          </span>
+        </template>
+
+        <!-- First user message -->
+        <template #cell-firstUserMessage="{ row }">
+          <span
+            v-if="isAiMode"
+            class="block truncate text-xs"
+            :class="firstMessage(row).fallback ? 'text-text-muted' : 'text-text-body font-medium'"
+            :data-test="`sessions-list-first-message-${row.sessionId}`"
+            ><OTooltip overflow-only />{{ firstMessage(row).text }}</span
+          >
+          <span v-else-if="row.firstUserMessage" class="text-text-secondary text-xs">
+            {{ row.firstUserMessage }}
+          </span>
+          <!-- A message that was only harness text says so and names the tag. -->
+          <span v-else-if="row.harnessOnly" class="text-text-muted text-xs">
+            {{ t("readableSessions.onlyHarness", { tag: `<${row.harnessOnly}>` }) }}
+          </span>
+          <span v-else class="text-text-muted text-xs">—</span>
+          <span
+            v-if="!isAiMode && row.harnessHidden && row.firstUserMessage"
+            class="text-2xs text-text-muted block"
+            :data-test="`sessions-list-harness-hidden-${row.sessionId}`"
+          >
+            {{ t("readableSessions.hidden", { n: row.harnessHidden }, row.harnessHidden) }}
+          </span>
+        </template>
+
+        <template #cell-title="{ row }">
+          <span class="text-text-body text-xs font-medium">{{ row.title }}</span>
+        </template>
+
+        <!-- Turns -->
+        <template #cell-turns="{ row }">
+          <span class="text-xs">{{ row.turns }}</span>
+        </template>
+
+        <!-- Duration -->
+        <template #cell-durationNanos="{ row }">
+          <span class="text-xs">
+            {{ formatDuration(row.durationNanos) }}
+            <OTooltip
+              :content="
+                raw(`${row.durationNanos.toLocaleString()} ${t('traces.sessionsList.durationNs')}`)
+              "
+            />
+          </span>
+        </template>
+
+        <!-- Tokens -->
+        <template #cell-tokens="{ row }">
+          <span v-if="isAiMode && !row.tokens" class="text-text-muted text-xs">—</span>
+          <span v-else-if="isAiMode" class="text-xs tabular-nums">
+            {{ formatTokens(row.tokens) }}
+            <OTooltip
+              :content="
+                t('traces.sessionsList.tokenTooltip', {
+                  input: row.inputTokens.toLocaleString(),
+                  output: row.outputTokens.toLocaleString(),
+                  total: row.tokens.toLocaleString(),
+                })
+              "
+            />
+          </span>
+          <span v-else class="text-xs tabular-nums">
+            {{ formatTokens(row.inputTokens) }} {{ t("traces.sessionDetail.tokensArrow") }}
+            {{ formatTokens(row.outputTokens) }} = {{ formatTokens(row.tokens) }}
+            <OTooltip
+              :content="
+                t('traces.sessionsList.tokenTooltip', {
+                  input: row.inputTokens.toLocaleString(),
+                  output: row.outputTokens.toLocaleString(),
+                  total: row.tokens.toLocaleString(),
+                })
+              "
+            />
+          </span>
+        </template>
+
+        <!-- Cost -->
+        <template #cell-cost="{ row }">
+          <LLMCostCell
+            v-if="isAiMode"
+            class="text-xs"
+            scope="session"
+            :cost="row.cost"
+            :tokens="row.tokens"
+            :unpriced-tokens="row.unpricedTokens"
+            :unpriced-models="row.unpricedModels"
+            :status-tracked="costStatusTracked"
+            :stream="effectiveStream"
+            :time-window="{ start: startTime, end: endTime }"
+            :format="formatUsd"
+          />
+          <LLMCostCell
+            v-else
+            class="text-xs"
+            scope="session"
+            :cost="row.cost"
+            :tokens="row.tokens"
+            :unpriced-tokens="row.unpricedTokens"
+            :unpriced-models="row.unpricedModels"
+            :stream="effectiveStream"
+            :time-window="{ start: startTime, end: endTime }"
+            :format="formatUsd"
+          />
+        </template>
+
+        <!-- Status (derived from error_count) -->
+        <template #cell-status="{ row }">
+          <OTag
+            type="sessionStatus"
+            :value="row.status"
+            :label="
+              isAiMode && row.errorCount > 0
+                ? t('traces.sessionsList.errorCount', { n: row.errorCount }, row.errorCount)
+                : undefined
+            "
+            :data-test="`sessions-list-status-${row.sessionId}`"
+          />
+        </template>
+
+        <template #cell-actions="{ row }">
+          <OButton
+            variant="ghost"
+            size="icon-sm"
+            icon-left="content-copy"
+            :aria-label="t('traces.sessionsList.copySessionId')"
+            :data-test="`sessions-list-copy-id-${row.sessionId}`"
+            @click.stop="copySessionId(row.sessionId)"
+          >
+            <OTooltip :content="t('traces.sessionsList.copySessionId')" />
+          </OButton>
+        </template>
+      </OTable>
+    </AiCancelGate>
   </div>
 </template>
 
@@ -271,10 +338,11 @@ import { ref, computed, onMounted, onUnmounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { isLeavingRoute, trackPendingNavigation } from "@/utils/pendingNavigation";
-import { formatDate } from "@/utils/date";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OTable from "@/lib/core/Table/OTable.vue";
-import { COL } from "@/lib/core/Table/OTable.types";
+import { COL, type OTableExposed } from "@/lib/core/Table/OTable.types";
+import OTableColumnToggle from "@/lib/core/Table/sub-components/OTableColumnToggle.vue";
+import useExternalColumnToggle from "@/composables/useExternalColumnToggle";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OUserCell from "@/lib/core/Table/cells/OUserCell.vue";
 import { useLlmTraceStreams } from "@/enterprise/composables/useLlmTraceStreams";
@@ -283,7 +351,6 @@ import {
   readUrlScope,
   explicitScopeMode,
   resolveScopeMode,
-  rememberModeChoice,
   scopeUrlQuery,
   agentIdentityKey,
   type ScopeMode,
@@ -299,14 +366,20 @@ import { requestFieldValues, requestFieldValuesMatching } from "@/composables/fi
 import useStreams from "@/composables/useStreams";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import OButton from "@/lib/core/Button/OButton.vue";
+import { copyToClipboard } from "@/utils/clipboard";
+import { formatCost, formatTokens, LLM_EVENT_TIME_FORMAT, shortUserId } from "@/utils/llmUtils";
+import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
 import type { AcceptableValue } from "reka-ui";
 import type { SessionSortField, SessionSortOrder } from "@/services/sessions";
 import { buildAgentSessionFilter } from "./llmAgentFilter";
-import { splitNumberWithUnit, splitDuration } from "./llmInsightsDashboard.utils";
+import { splitDuration } from "./llmInsightsDashboard.utils";
 import LLMCostCell from "./LLMCostCell.vue";
 import AiScopeBar from "@/enterprise/components/AIObservability/AiScopeBar.vue";
+import AiCancelGate from "@/enterprise/components/AIObservability/AiCancelGate.vue";
+import { useAiViewKey } from "@/enterprise/composables/useAiCancelView";
 import { buildFeatureGateContext, checkFeatureAccess } from "@/utils/enterpriseFeatures";
 
 interface Props {
@@ -351,6 +424,8 @@ const {
   fetchPage,
   cancelAll,
 } = useSessions();
+
+const isAiMode = computed(() => props.detailRouteName === "aiSessionDetails");
 
 const urlScope = readUrlScope(route.query);
 const rawUrlFilter = typeof route.query.filter === "string" ? route.query.filter.trim() : "";
@@ -471,21 +546,17 @@ const {
   agentsLoadFailed,
   noAgentIdentity,
   streamSelectOptions,
-  selectedStreamCount,
   selectedAgent,
   effectiveStream,
   effectiveAgent,
   agentEmpty,
-  envs,
-  agentNames,
-  versions,
   selectedEnv,
   selectedAgentName,
   selectedVersion,
-  agentStreams,
   selectedAgentStream,
   selectAgentByName,
   selectAgentByScope,
+  envFilterClause,
 } = useAgentScope({
   filterMode,
   activeStream,
@@ -497,6 +568,8 @@ const {
   getWindow: () => ({ start: props.startTime, end: props.endTime }),
   allAgents: true,
   cascade: true,
+  envFilter: true,
+  streamEnv: urlScope.streamEnv,
   t,
 });
 
@@ -531,18 +604,28 @@ const agentFilterClause = computed(() =>
 );
 // One span must satisfy both; the parentheses keep a filter's OR from splitting the agent clause.
 const sessionFilter = computed(() => {
-  const agent = agentFilterClause.value;
+  const agent = [agentFilterClause.value, envFilterClause.value].filter(Boolean).join(" AND ");
   const filter = searchFilter.value;
   return agent && filter ? `${agent} AND (${filter})` : agent || filter;
 });
+useAiViewKey(() => [
+  effectiveStream.value,
+  sessionFilter.value,
+  currentPage.value,
+  rowsPerPage.value,
+  sortBy.value,
+  sortOrder.value,
+]);
 
 const { getStream } = useStreams(t);
 const filterFields = ref<FilterField[]>([]);
+const costStatusTracked = ref(false);
 const filterFieldsLoading = ref(false);
 watch(
   [effectiveStream, currentOrg],
   async ([stream], _, onCleanup) => {
     filterFields.value = [];
+    costStatusTracked.value = false;
     filterFieldsLoading.value = Boolean(stream);
     if (!stream) return;
     let stale = false;
@@ -552,6 +635,9 @@ watch(
     const schema = await getStream(stream, "traces", true).catch(() => null);
     if (stale) return;
     filterFields.value = toFilterFields(schema?.schema ?? []);
+    costStatusTracked.value = (schema?.schema ?? []).some(
+      (f: { name: string }) => f.name === "gen_ai_usage_cost_status",
+    );
     filterFieldsLoading.value = false;
   },
   { immediate: true },
@@ -589,11 +675,104 @@ watch(total, () => {
   if (currentPage.value > pages) currentPage.value = pages;
 });
 
-// `hideable` exposes a column in OTable's auto-injected column chooser;
+// `hideable` exposes a column in the scope bar's column picker;
 // `sessionId` stays mandatory (it's the row identity). `firstUserMessage` is
 // the flex column — it fills leftover width on load and freezes on first
 // resize. All widths are user-resizable + persisted via `table-id`.
-const tableColumns = computed(() =>
+const tableColumns = computed(() => (isAiMode.value ? aiTableColumns.value : classicColumns.value));
+
+const tableRef = ref<OTableExposed | null>(null);
+const { columnVisibility, setColumnVisibility } = useExternalColumnToggle("ai-sessions-list");
+
+// AI mode leads with who started the session and what they asked; the id moves to a copy action.
+const aiTableColumns = computed(() => [
+  {
+    id: "userId",
+    header: t("traces.sessionsList.columns.user"),
+    accessorKey: "userId",
+    size: 136,
+    sortable: true,
+    hideable: true,
+    meta: { align: "left" as const },
+  },
+  {
+    id: "firstUserMessage",
+    header: t("traces.sessionsList.columns.firstMessage"),
+    accessorKey: "firstUserMessage",
+    size: 420,
+    // Low floor so User through Cost still fit a 1024px window; the rest scrolls.
+    minSize: 100,
+    maxSize: 800,
+    sortable: false,
+    hideable: false,
+    meta: { align: "left" as const, flex: true },
+  },
+  {
+    id: "turns",
+    header: t("traces.sessionsList.columns.turns"),
+    accessorKey: "turns",
+    size: 72,
+    sortable: true,
+    hideable: true,
+    meta: { align: "right" as const },
+  },
+  {
+    id: "status",
+    header: t("traces.sessionsList.columns.status"),
+    accessorKey: "status",
+    // Fits the "<n> error spans" badge.
+    size: 140,
+    sortable: true,
+    hideable: true,
+    meta: { align: "left" as const, disableCellAction: true },
+  },
+  {
+    id: "tokens",
+    header: t("traces.sessionsList.columns.tokens"),
+    accessorKey: "tokens",
+    size: 84,
+    sortable: true,
+    hideable: true,
+    meta: { align: "right" as const },
+  },
+  {
+    id: "cost",
+    header: t("traces.sessionsList.columns.cost"),
+    accessorKey: "cost",
+    size: 84,
+    sortable: true,
+    hideable: true,
+    meta: { align: "right" as const },
+  },
+  {
+    id: "durationNanos",
+    header: t("traces.sessionsList.columns.duration"),
+    accessorKey: "durationNanos",
+    size: 96,
+    sortable: true,
+    hideable: true,
+    meta: { align: "left" as const },
+  },
+  {
+    id: "lastSeenNanos",
+    header: t("traces.sessionsList.columns.lastActivity"),
+    accessorKey: "lastSeenNanos",
+    size: COL.eventTime,
+    sortable: true,
+    hideable: true,
+    meta: { align: "left" as const },
+  },
+  {
+    id: "actions",
+    header: "",
+    sortable: false,
+    isAction: true,
+    size: 52,
+    meta: { align: "center" as const, actionCount: 1 },
+  },
+]);
+
+const classicColumns = computed(() =>
   [
     {
       id: "userId",
@@ -683,7 +862,7 @@ const tableColumns = computed(() =>
       id: "lastSeenNanos",
       header: t("traces.sessionsList.columns.lastActivity"),
       accessorKey: "lastSeenNanos",
-      size: COL.dateAbsolute,
+      size: COL.eventTime,
       sortable: true,
       hideable: true,
       meta: { align: "left" },
@@ -704,10 +883,42 @@ const tableColumns = computed(() =>
   })),
 );
 
-function formatTimestamp(nanos: number): string {
-  if (!nanos) return "—";
-  // Backend ships timestamps as nanoseconds — formatDate wants ms.
-  return formatDate(Math.floor(nanos / 1_000_000), "YYYY-MM-DD HH:mm:ss");
+function firstMessage(row: SessionRow): { text: string; fallback: boolean } {
+  const text = readableMessage(row.firstUserMessage || row.title);
+  return text ? { text, fallback: false } : { text: "—", fallback: true };
+}
+
+// Some agents send a JSON payload as the first message; its human field reads better than the braces.
+function readableMessage(value: string): string {
+  const text = value.replace(/\s+/g, " ").trim();
+  if (!text.startsWith("{")) return text;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed && typeof parsed === "object") {
+      for (const key of ["title", "content", "text", "message", "prompt", "query"]) {
+        const field = (parsed as Record<string, unknown>)[key];
+        if (typeof field === "string" && field.trim()) return field.trim();
+      }
+    }
+  } catch {
+    // Server-side truncation can cut the JSON; pull the first human field out of the fragment.
+    const match = text.match(
+      /"(?:title|content|text|message|prompt|query)"\s*:\s*"((?:[^"\\]|\\.)+)/,
+    );
+    if (match) return match[1].replace(/\\(.)/g, "$1");
+  }
+  return text;
+}
+
+function formatUsd(c: number): string {
+  return `${t("traces.sessionDetail.currencySymbol")}${formatCost(c)}`;
+}
+
+function copySessionId(id: string) {
+  copyToClipboard(id, t, {
+    successMessage: t("traces.sessionsList.sessionIdCopied"),
+    timeout: 1000,
+  });
 }
 
 function formatDuration(nanos: number): string {
@@ -715,12 +926,6 @@ function formatDuration(nanos: number): string {
   // splitDuration expects microseconds.
   const d = splitDuration(nanos / 1000);
   return `${d.value}${d.unit}`;
-}
-
-function formatTokens(n: number): string {
-  if (!n) return "0";
-  const t = splitNumberWithUnit(n);
-  return `${t.value}${t.unit}`;
 }
 
 function syncFilterUrl() {
@@ -751,6 +956,9 @@ function clearSessionRows() {
   total.value = 0;
   hasMore.value = false;
 }
+
+// Bumped by every load and by Cancel, so a cancelled or superseded load stops between its phases.
+let loadGen = 0;
 
 // `forceAgents` is separate from `force`: search, paging and sorting force the rows but not the agent list.
 async function loadSessions(
@@ -791,14 +999,16 @@ async function loadSessions(
   // `loading`. Setting it true up front means the table shows one continuous
   // skeleton instead of flashing its empty body between phases.
   loading.value = true;
+  const gen = ++loadGen;
 
   // Stream-mode reads `effectiveStream` from `activeStream`, which is only set
   // once the stream list loads — so make sure that's done before we fetch,
   // regardless of whether this call raced ahead of the mount's stream load.
   await ensureStreamsLoaded();
+  if (gen !== loadGen) return;
 
   // The agents list decides the mode (when the user didn't choose one), fills
-  // the Agent cascade and the stream agent counts, and drives the "No agent
+  // the Agent picker and the stream's agent count, and drives the "No agent
   // identity found" banner. Served from the query cache within a window.
   claimAgentsForOrg(orgId);
   resolvingScope++;
@@ -812,12 +1022,12 @@ async function loadSessions(
   } finally {
     resolvingScope--;
   }
+  if (gen !== loadGen) return;
   if ((modeSettledOrg !== orgId || windowPicked) && !modeExplicit.value) {
     filterMode.value = resolveScopeMode(null, agents.value.length, agentsError.value);
   }
   // A failed load decided nothing about agent identity: the next load decides.
   if (!agentsError.value) modeSettledOrg = orgId;
-
   if (filterMode.value === "agent") {
     // Seeds the cascade now that the list exists (a no-op if the setup-time
     // call above already resolved it — see seedPendingCascade's own comment).
@@ -861,7 +1071,7 @@ async function loadSessions(
   );
 }
 
-watch(searchFilter, () => {
+watch([searchFilter, envFilterClause], () => {
   currentPage.value = 1;
   loadSessions(undefined, undefined, true);
 });
@@ -877,14 +1087,12 @@ function onStreamChange() {
   loadSessions(undefined, undefined, true);
 }
 
-// A toggle click is an explicit choice: kept in the URL and remembered for the
-// other Monitor pages, so the agents list no longer picks the mode.
+// A mode change is an explicit choice, kept in the URL.
 function onFilterModeChange(mode?: AcceptableValue | AcceptableValue[] | boolean) {
   const next = mode === "agent" ? "agent" : "stream";
   if (next === filterMode.value) return;
   filterMode.value = next;
   modeExplicit.value = true;
-  rememberModeChoice(next);
   currentPage.value = 1;
   clearSessionRows();
   loadSessions(undefined, undefined, true);
@@ -954,7 +1162,14 @@ async function refresh(startTime?: number, endTime?: number, force = true, windo
   await loadSessions(startTime, endTime, force, force, windowPicked);
 }
 
-defineExpose({ refresh, lastRunAt, loading });
+function cancel() {
+  loadGen++;
+  // The dropped load's rows belong to the previous query, so the cache guard must not serve them on return.
+  if (loading.value) hasLoadedOnce.value = false;
+  cancelAll();
+}
+
+defineExpose({ refresh, cancel, lastRunAt, loading });
 
 onMounted(() => {
   // Only kick off the stream-list load here. The session fetch is driven by the
@@ -963,9 +1178,7 @@ onMounted(() => {
   ensureStreamsLoaded();
 });
 
-onUnmounted(() => {
-  cancelAll();
-});
+onUnmounted(cancel);
 
 useShortcuts([
   {

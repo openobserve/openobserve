@@ -246,7 +246,7 @@
       "excludeFailed": "無法從安全移除 {name}",
       "hunt": {
         "title": "一次搜尋所有安全資料來源",
-        "hint": "輸入 IP 位址、使用者或主機。每個資料來源會以其自身的欄位搜尋，每一列都會標明來自哪個資料來源。",
+        "hint": "輸入 IP 位址或網路、使用者或主機。IP 會以來源、目標以及訊息或路徑文字進行比對。每一列都會標示其來自哪個來源。",
         "noMatches": "此時間範圍內沒有符合項目",
         "noMatchesHint": "請擴大時間範圍，或搜尋任意欄位而不限定某一類。",
         "noFields": "欄位因資料來源而異。請選擇一個資料來源以瀏覽其欄位。",
@@ -263,7 +263,7 @@
         "placeholder": {
           "any": "IP 位址、使用者、主機或文字",
           "user": "dave, ACME\\dave 或 dave{'@'}acme.io",
-          "ip": "185.220.101.47",
+          "ip": "185.220.101.47 或 185.220.101.0/24",
           "host": "主機名稱"
         },
         "column": {
@@ -271,10 +271,12 @@
           "source": "來源",
           "user": "使用者",
           "ip": "來源 IP",
+          "dstIp": "目標 IP",
           "host": "主機",
           "action": "動作",
           "outcome": "結果",
-          "message": "訊息"
+          "message": "訊息",
+          "url": "URL 或路徑"
         }
       }
     },
@@ -456,6 +458,13 @@
         "action": "動作",
         "object": "物件",
         "host": "主機"
+      },
+      "response": {
+        "inCase": "案件內",
+        "waiting": "回應等待核准 | {n} 個回應等待核准",
+        "running": "回應執行中",
+        "unavailable": "回應未載入",
+        "open": "開啟"
       }
     },
     "cases": {
@@ -499,7 +508,8 @@
         "overview": "概觀",
         "alerts": "警示",
         "timeline": "時間軸",
-        "analysis": "分析"
+        "analysis": "分析",
+        "response": "回應"
       },
       "detections": "此案件中的偵測",
       "noDetections": "尚未記錄任何偵測",
@@ -739,7 +749,8 @@
         "showingAll": "顯示所有列，包括 {n} 列關於其他實體的資料 | 顯示所有列，包括 {n} 列關於其他實體的資料",
         "showAll": "顯示所有列",
         "onlyEntity": "僅此案件的實體",
-        "noneForEntity": "此次觸發中沒有列指明此案件的實體"
+        "noneForEntity": "此次觸發中沒有列指明此案件的實體",
+        "noneInCase": "此案件的時間範圍內沒有事件"
       },
       "entityCount": {
         "ip": "{n} 個來源 IP | {n} 個來源 IP",
@@ -868,7 +879,40 @@
       "showAllEntities": "顯示全部 {label}",
       "moreEntitiesHidden": "以及另外 {n} 個",
       "showFewerEntities": "顯示較少",
-      "linkedIncidentTip": "已升級至 {n} 個事件"
+      "linkedIncidentTip": "已升級至 {n} 個事件",
+      "response": {
+        "analyzing": "分析中",
+        "analyzingFor": "分析中 · {elapsed}",
+        "analysisFailed": "分析失敗",
+        "needsApproval": "需要核准",
+        "responseRunning": "回應執行中",
+        "responseFailed": "回應失敗",
+        "responseUnavailable": "回應未載入",
+        "countFailed": "無法載入「需要核准」的數量。",
+        "statusFailed": "無法載入回應狀態。",
+        "waitingTip": "需要核准：{n}",
+        "closeWaiting": "等待核准的回應將被拒絕。",
+        "closePlanning": "規劃中的回應會在計畫就緒時被拒絕。",
+        "closeRunning": "執行中的回應會完成。"
+      },
+      "analysis": {
+        "off": "此處無法使用分析：{reason}",
+        "running": "分析進行中 · {elapsed}",
+        "runningNote": "您可以繼續作業；結果會顯示在這裡。",
+        "stage": "第 {n} 步，共 {total} 步：{stage}",
+        "stop": "停止",
+        "failed": "分析已中止，未產生結果。",
+        "earlier": "先前的分析",
+        "report": "報表",
+        "state": {
+          "running": "執行中",
+          "waiting_input": "等待回答",
+          "completed": "已完成",
+          "failed": "失敗",
+          "cancelled": "已取消"
+        },
+        "stepRunning": "執行中"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",
@@ -1732,7 +1776,9 @@
         "done": "已移除 {indicator} | 已移除 {n} 列含 {indicator} 的資料",
         "failed": "無法移除該指標",
         "tooLarge": "{table} 有 {n} 列，超過此頁面可讀取的數量，因此無法安全地重寫。請在「擴充資料表」頁面編輯。",
+        "unverified": "{table} 無法完整讀取，因此無法安全地重寫。請再試一次，或至「擴充資料表」頁面編輯。",
         "feedHint": "此清單會從情報來源更新；請在情報來源端移除該指標。",
+        "feedUnknown": "無法檢查此清單是否由 URL 提供。請重新載入頁面以移除指標。",
         "notFound": "{indicator} 已不在 {table} 中；可能已被移除。"
       },
       "form": {
@@ -1771,6 +1817,7 @@
         "defaultSeverity": "未指定嚴重度之資料列的嚴重度",
         "append": "新增至清單而非取代清單",
         "noIndicatorColumn": "檔案中沒有指標欄位",
+        "notVerified": "{table} 無法完整檢查，因此目前無法新增任何內容。請重新載入頁面並再試一次。",
         "noValidRows": "檔案中沒有任何一列是可辨識的指標",
         "feedTitle": "訂閱情報來源",
         "feedSubtitle": "伺服器會在背景擷取 CSV，並讓清單與其保持同步。",
@@ -1792,6 +1839,8 @@
       },
       "importCsv": "匯入 CSV",
       "unreadTables": "無法讀取 {lists}；其入侵指標不會顯示，也不會被掃描。 | 無法讀取 {lists}；其入侵指標不會顯示，也不會被掃描。",
+      "listsNotLoaded": "清單尚未載入，因此目前無法新增或匯入任何內容。請重新載入頁面並再試一次。",
+      "incompleteTables": "{lists} 僅被部分讀取；其部分指標可能在此處及掃描中遺漏。 | {lists} 僅被部分讀取；其部分指標可能在此處及掃描中遺漏。",
       "noIndicatorColumn": "{lists} 沒有入侵指標欄位，因此不會使用其中任何資料列。 | {lists} 沒有入侵指標欄位，因此不會使用其中任何資料列。",
       "skippedRows": "無法辨識為入侵指標的資料列已略過：{detail}。",
       "unreadStreams": "無法讀取 {streams} 的結構描述，因此未進行搜尋。 | 無法讀取 {streams} 的結構描述，因此未進行搜尋。",

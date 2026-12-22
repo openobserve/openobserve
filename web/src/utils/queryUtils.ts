@@ -1,5 +1,6 @@
 // Copyright 2026 OpenObserve Inc.
 
+import { browserCron, CRON_SHORTHANDS, isServerCron } from "@/utils/alerts/scheduleOverlap";
 import config from "../aws-exports";
 import { useStore } from "vuex";
 import CronExpressionParser from "cron-parser";
@@ -178,6 +179,71 @@ export const escapeSingleQuotes = (value: any) => {
   return value?.replace(/'/g, "''");
 };
 
+/** Up to two characters on each side of a value inside its '…' literal: the caller's quotes or the author's text. */
+export interface SqlLiteralSides {
+  before: string;
+  after: string;
+}
+
+const OWN_QUOTES: SqlLiteralSides = { before: "'", after: "'" };
+
+/** The quoted pieces and chr(92) terms that the search service and the client parser both read as `value`. Only a
+ * backslash or quote that touches a quote starts a new piece, since the client parser rejects `LIKE 'a' || 'b'`. */
+export const sqlLiteralTerms = (
+  value: string,
+  { before, after }: SqlLiteralSides = OWN_QUOTES,
+): string[] => {
+  const terms: string[] = [];
+  let piece = "";
+  const cut = () => {
+    if (piece) terms.push(`'${piece.replace(/'/g, "''")}'`);
+    piece = "";
+  };
+  const parts = value.match(/\\+|[^\\]/gu) ?? [];
+  for (const [k, part] of parts.entries()) {
+    // The client parser reads `\'` as an escaped quote; a placeholder after the value may start with a quote.
+    const quoteNext = k === parts.length - 1 ? /^['${]/.test(after) : parts[k + 1] === "'";
+    if (part[0] === "\\" && quoteNext) {
+      cut();
+      terms.push(...Array.from(part, () => "chr(92)"));
+      continue;
+    }
+    // The service's reprint drops a quote that follows a quote or a backslash.
+    if (part === "'" && piece.endsWith("'")) cut();
+    piece += part;
+  }
+  cut();
+  if (terms[0] === "chr(92)" || (value.startsWith("'") && /(\\|'')$/.test(before))) {
+    terms.unshift("''");
+  }
+  if (terms.at(-1) === "chr(92)" || (value.endsWith("'") && /^(''|[${])/.test(after))) {
+    terms.push("''");
+  }
+  return terms;
+};
+
+/** The body of a '…' SQL literal: its terms joined with `||`, inside the quotes the caller writes. */
+export const escapeSqlLiteral = (value: string, sides: SqlLiteralSides = OWN_QUOTES): string =>
+  sqlLiteralTerms(value, sides).join(" || ").slice(1, -1);
+
+/** `value` as a whole SQL string: one literal, or its pieces in parentheses, the only form the client parser takes
+ * after LIKE. */
+export const sqlStringExpr = (value: string): string => {
+  const terms = sqlLiteralTerms(value);
+  return terms.length > 1 ? `(${terms.join(" || ")})` : `'${escapeSqlLiteral(value)}'`;
+};
+
+/** Values written as `a', 'b` inside the author's '…', where only the first and last touch the author's text. */
+export const escapeSqlLiteralList = (values: string[], sides: SqlLiteralSides): string =>
+  values
+    .map((value, k) =>
+      escapeSqlLiteral(value, {
+        before: k === 0 ? sides.before : "'",
+        after: k === values.length - 1 ? sides.after : "'",
+      }),
+    )
+    .join("', '");
+
 export const splitQuotedString = (input: any) => {
   if (input == null) {
     return input;
@@ -317,7 +383,7 @@ export const getEndPoint = (ingestionURL: string) => {
 export function getCronIntervalDifferenceInSeconds(cronExpression: string) {
   try {
     // `utc` is a cron-parser v4 option; v5 types only accept `tz` — cast keeps runtime unchanged
-    const interval = CronExpressionParser.parse(cronExpression, {
+    const interval = CronExpressionParser.parse(browserCron(cronExpression), {
       currentDate: new Date(),
       utc: true,
     } as Parameters<typeof CronExpressionParser.parse>[1]);
@@ -334,7 +400,7 @@ export function getCronIntervalDifferenceInSeconds(cronExpression: string) {
 export const getCronIntervalInMinutes = (cronExpression: string): number => {
   try {
     // `utc` is a cron-parser v4 option; v5 types only accept `tz` — cast keeps runtime unchanged
-    const interval = CronExpressionParser.parse(cronExpression, {
+    const interval = CronExpressionParser.parse(browserCron(cronExpression), {
       currentDate: new Date(),
       utc: true,
     } as Parameters<typeof CronExpressionParser.parse>[1]);
@@ -362,10 +428,16 @@ export function isAboveMinRefreshInterval(
 export const describeCron = (t: TranslateFn, cronExpression: string, timezone?: string): string => {
   if (!cronExpression || !cronExpression.trim()) return "";
   try {
-    const parts = cronExpression.trim().split(/\s+/);
-    if (parts.length !== 6) return t("common.invalidCronSixFields");
+    const written = cronExpression.trim();
+    if (!isServerCron(written)) return t("common.invalidCronSixFields");
 
-    const [sec, min, hour, dom, month, dow] = parts;
+    const parts = (CRON_SHORTHANDS[written] ?? written).split(/\s+/);
+    const [sec, min, hour, dom, month, dow, year] = parts;
+    // No words here name a year, so a schedule limited to one gets none rather than a wrong date.
+    if (year && year !== "*") {
+      CronExpressionParser.parse(browserCron(written));
+      return "";
+    }
     const tz = timezone || "UTC";
     const tzLabel = tz.replace(/_/g, " ");
 
@@ -431,7 +503,7 @@ export const describeCron = (t: TranslateFn, cronExpression: string, timezone?: 
       return t("common.cronEveryHourAtMinute", { minute: fixedMin });
     }
 
-    const interval = CronExpressionParser.parse(cronExpression, {
+    const interval = CronExpressionParser.parse(browserCron(written), {
       currentDate: new Date(),
       tz,
     });
@@ -465,7 +537,7 @@ export const convertMinutesToCron = (minutes: number): string => {
     return `0 0 */${minutes / 60} * * *`;
   if (minutes === 1440) return "0 0 0 * * *";
   // Day of month restarts on the 1st, so weekly has to use day of week instead.
-  if (minutes === 10080) return "0 0 0 * * 0";
+  if (minutes === 10080) return "0 0 0 * * SUN";
   return "";
 };
 

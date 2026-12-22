@@ -97,10 +97,11 @@ const emit = defineEmits<{ (e: "open-incident", incident: MapIncident): void }>(
 
 const { t } = useI18nTyped();
 
-const REASONS: readonly NotOnGraphReason[] = ["no_service", "not_in_graph"];
+const REASONS: readonly NotOnGraphReason[] = ["no_service", "not_in_graph", "not_drawn"];
 const reasonLabels = computed<Record<NotOnGraphReason, I18nText>>(() => ({
   no_service: t("alerts.incidents.map.reason.noService"),
   not_in_graph: t("alerts.incidents.map.reason.notInGraph"),
+  not_drawn: t("alerts.incidents.map.reason.notDrawn"),
 }));
 
 const groups = computed(() =>

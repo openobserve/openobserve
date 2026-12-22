@@ -134,6 +134,8 @@ export const useHistogram = () => {
         took: searchObj.data.queryResults.took,
       };
 
+      if (totalCount >= 1000) parts.totalExact = totalCount.toLocaleString() + plusSign;
+
       if (searchObj.meta.logsVisualizeToggle === "logs") {
         parts.scanLabel = scanSizeLabel;
         parts.scanSize = formatSizeFromMB(searchObj.data.queryResults.scan_size) + plusSign;

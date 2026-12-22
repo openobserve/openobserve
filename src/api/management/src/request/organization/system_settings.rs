@@ -96,22 +96,36 @@ fn invalid_value_response(key: &str, value: &Value) -> Option<Response> {
 }
 
 /// Own settings are the caller's; another user's need root, Admin, or an OpenFGA users write.
-async fn may_access_user_settings(org_id: &str, caller: &str, subject: &str) -> bool {
+async fn may_access_user_settings(
+    org_id: &str,
+    caller: &str,
+    subject: &str,
+) -> Result<(), Response> {
     if caller.eq_ignore_ascii_case(subject) || db::user::is_root_user(caller) {
-        return true;
+        return Ok(());
     }
     if matches!(
         openobserve_core::users::get_user(Some(org_id), caller).await,
         Some(user) if matches!(user.role, UserRole::Root | UserRole::Admin)
     ) {
-        return true;
+        return Ok(());
     }
     // With OpenFGA off `check_permissions` allows everyone, so only the role check above applies.
-    openfga_enabled()
-        && openobserve_core::auth::check_permissions(
-            org_id, org_id, caller, "users", "PUT", None, true, false, false,
-        )
-        .await
+    if !openfga_enabled() {
+        return Err(foreign_user_response());
+    }
+    match openobserve_core::auth::try_check_permissions(
+        org_id, org_id, caller, "users", "PUT", None, true, false, false,
+    )
+    .await
+    {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(foreign_user_response()),
+        Err(err) => Err(openobserve_core::authz::unavailable::unavailable_response(
+            openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+            err,
+        )),
+    }
 }
 
 #[cfg(feature = "enterprise")]
@@ -165,9 +179,9 @@ pub async fn get_setting(
 ) -> Response {
     let user_id = query.user_id.as_deref();
     if let Some(subject) = user_id
-        && !may_access_user_settings(&org_id, &user_email.user_id, subject).await
+        && let Err(res) = may_access_user_settings(&org_id, &user_email.user_id, subject).await
     {
-        return foreign_user_response();
+        return res;
     }
     if is_ai_factory_key(&key) {
         return ai_factory_key_response();
@@ -221,9 +235,9 @@ pub async fn list_settings(
 ) -> Response {
     let user_id = query.user_id.as_deref();
     if let Some(subject) = user_id
-        && !may_access_user_settings(&org_id, &user_email.user_id, subject).await
+        && let Err(res) = may_access_user_settings(&org_id, &user_email.user_id, subject).await
     {
-        return foreign_user_response();
+        return res;
     }
     let category = query.category.as_deref();
 
@@ -240,31 +254,6 @@ pub async fn list_settings(
 }
 
 /// Create or update a setting at org level
-#[utoipa::path(
-    post,
-    path = "/{org_id}/settings/v2",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "SystemSettingSetOrg",
-    summary = "Set organization-level setting",
-    description = "Creates or updates an organization-level setting. This setting applies to all users \
-                   in the organization unless overridden at the user level.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    request_body(content = SystemSettingPayload, description = "Setting to create/update", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = SystemSetting),
-        (status = 400, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Set org-level system setting", "category": "system"}))
-    )
-)]
 pub async fn set_org_setting(
     Path(org_id): Path<String>,
     Json(payload): Json<SystemSettingPayload>,
@@ -295,32 +284,6 @@ pub async fn set_org_setting(
 }
 
 /// Create or update a setting at user level
-#[utoipa::path(
-    post,
-    path = "/{org_id}/settings/v2/user/{user_id}",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "SystemSettingSetUser",
-    summary = "Set user-level setting",
-    description = "Creates or updates a user-level setting. This setting applies only to the specific \
-                   user and overrides org-level and system-level settings.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("user_id" = String, Path, description = "User ID"),
-    ),
-    request_body(content = SystemSettingPayload, description = "Setting to create/update", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = SystemSetting),
-        (status = 400, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Set user-level system setting", "category": "system"}))
-    )
-)]
 pub async fn set_user_setting(
     Path((org_id, user_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -335,8 +298,8 @@ pub async fn set_user_setting(
     if let Some(response) = invalid_value_response(&payload.setting_key, &payload.setting_value) {
         return response;
     }
-    if !may_access_user_settings(&org_id, &user_email.user_id, &user_id).await {
-        return foreign_user_response();
+    if let Err(res) = may_access_user_settings(&org_id, &user_email.user_id, &user_id).await {
+        return res;
     }
     let mut setting = SystemSetting::new_user(
         &org_id,
@@ -358,32 +321,6 @@ pub async fn set_user_setting(
 }
 
 /// Delete an organization-level setting
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/settings/v2/{key}",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "SystemSettingDeleteOrg",
-    summary = "Delete organization-level setting",
-    description = "Deletes an organization-level setting. After deletion, queries for this key will \
-                   fall back to system-level defaults.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("key" = String, Path, description = "Setting key"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 404, description = "Not Found", content_type = "application/json", body = ()),
-        (status = 400, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete org system setting", "category": "system", "requires_confirmation": true}))
-    )
-)]
 pub async fn delete_org_setting(Path((org_id, key)): Path<(String, String)>) -> Response {
     if is_reserved_key(&key) {
         return reserved_response_for(&key);
@@ -399,33 +336,6 @@ pub async fn delete_org_setting(Path((org_id, key)): Path<(String, String)>) -> 
 }
 
 /// Delete a user-level setting
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/settings/v2/user/{user_id}/{key}",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "SystemSettingDeleteUser",
-    summary = "Delete user-level setting",
-    description = "Deletes a user-level setting. After deletion, queries for this key will fall back \
-                   to org-level or system-level settings.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("user_id" = String, Path, description = "User ID"),
-        ("key" = String, Path, description = "Setting key"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 404, description = "Not Found", content_type = "application/json", body = ()),
-        (status = 400, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete user system setting", "category": "system", "requires_confirmation": true}))
-    )
-)]
 pub async fn delete_user_setting(
     Path((org_id, user_id, key)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -436,8 +346,8 @@ pub async fn delete_user_setting(
     if is_hidden_key(&key) {
         return hidden_key_response();
     }
-    if !may_access_user_settings(&org_id, &user_email.user_id, &user_id).await {
-        return foreign_user_response();
+    if let Err(res) = may_access_user_settings(&org_id, &user_email.user_id, &user_id).await {
+        return res;
     }
     match system_settings::delete(&SettingScope::User, Some(&org_id), Some(&user_id), &key).await {
         Ok(true) => (StatusCode::OK, Json(serde_json::json!({"deleted": true}))).into_response(),

@@ -63,6 +63,9 @@ const grid = vi.hoisted(() => {
     prefixFacets: { value: [] },
     suffixFacets: { value: [] },
     typeFacets: { value: [] },
+    countsPending: { value: false },
+    countsFailed: { value: false },
+    refreshFacetCounts: vi.fn(),
     labelNames: { value: [] },
     labelNamesLoading: { value: false },
     schemaLoading: { value: false },
@@ -160,7 +163,11 @@ vi.mock("vue-router", () => ({
     fullPath: "/metrics",
   }),
 }));
-vi.mock("vue-i18n", () => ({ useI18n: () => ({ t: (k: string) => k }) }));
+// The real exports stay so a fresh module graph (lazy pane tests) can still build the app i18n.
+vi.mock("vue-i18n", async (importOriginal) => ({
+  ...(await importOriginal<any>()),
+  useI18n: () => ({ t: (k: string) => k }),
+}));
 const showErrorNotification = vi.hoisted(() => vi.fn());
 vi.mock("@/composables/useNotifications", () => ({
   default: () => ({ showErrorNotification }),
@@ -186,6 +193,59 @@ vi.mock("@/lib/vue-shortcut-manager", async (importOriginal) => ({
     list.forEach((s) => (shortcuts.handlers[s.id] = s.handler)),
 }));
 
+// The real lazy pane is swapped for a light one; `gate` holds the chunk, `fail` rejects it.
+const lazyVisualize = vi.hoisted(() => {
+  const state = {
+    loads: 0,
+    fail: false,
+    gate: null as Promise<void> | null,
+    /** Like the real pane with a seed: it runs its own query two ticks after it mounts. */
+    runsOnMount: false,
+    onUserRun: vi.fn(),
+    runQuery: vi.fn(),
+    applyPanelData: vi.fn(),
+    factory: async () => {
+      state.loads += 1;
+      if (state.gate) await state.gate;
+      if (state.fail) throw new Error("chunk gone");
+      const { defineComponent, reactive, onMounted, nextTick } = await import("vue");
+      return {
+        __esModule: true,
+        default: defineComponent({
+          props: { seed: { type: Object, default: null } },
+          emits: ["seed-consumed"],
+          setup(props, { emit }) {
+            const dashboardPanelData = reactive({
+              data: { type: "line", queries: [{ query: "", fields: {} }] },
+              layout: {},
+            });
+            if (props.seed) {
+              Object.assign(dashboardPanelData.data, props.seed);
+              emit("seed-consumed");
+            }
+            if (state.runsOnMount)
+              onMounted(async () => {
+                await nextTick();
+                await nextTick();
+                state.runQuery();
+              });
+            return {
+              dashboardPanelData,
+              onUserRun: state.onUserRun,
+              runQuery: state.runQuery,
+              applyPanelData: state.applyPanelData,
+            };
+          },
+          template:
+            '<div data-test="metrics-visualize-loaded">{{ dashboardPanelData.data.queries[0].query }}</div>',
+        }),
+      };
+    },
+  };
+  return state;
+});
+vi.mock("./MetricsVisualize.vue", () => lazyVisualize.factory());
+
 import MetricsExplorer from "./MetricsExplorer.vue";
 import analytics from "@/services/product_analytics";
 import { isCancelled } from "@/composables/metrics/useMetricsPreviewQueue";
@@ -210,10 +270,12 @@ let visualizePanel: any = null;
 const mountExplorer = (
   stubOverrides: Record<string, any> = {},
   provide: Record<string, unknown> = {},
+  { component = MetricsExplorer, errorHandler }: { component?: any; errorHandler?: any } = {},
 ) =>
-  mount(MetricsExplorer, {
+  mount(component, {
     global: {
       provide,
+      config: errorHandler ? { errorHandler } : {},
       stubs: {
         OPageHeader: true,
         DateTimePickerDashboard: true,
@@ -608,6 +670,18 @@ describe("MetricsExplorer wiring", () => {
       await flushPromises();
 
       expect(grid.sweepSlice).toHaveBeenCalledWith({ skipCache: false });
+    });
+
+    it("a MANUAL refresh asks again which metrics have data; an auto tick does not", async () => {
+      const wrapper = mountExplorer();
+
+      await (wrapper.vm as any).onRefreshTick();
+      await flushPromises();
+      expect(grid.refreshFacetCounts).not.toHaveBeenCalled();
+
+      await (wrapper.vm as any).onRefresh();
+      await flushPromises();
+      expect(grid.refreshFacetCounts).toHaveBeenCalledTimes(1);
     });
 
     /// The route remounts on every visit, so a force here is one request per visit for nothing.
@@ -3110,6 +3184,501 @@ describe("MetricsExplorer wiring", () => {
       expect(short.find('[data-test="metrics-explorer-refresh-failed-short-retry"]').exists()).toBe(
         true,
       );
+    });
+  });
+
+  describe("the Visualize pane loads only when Visualize opens", () => {
+    const blobFor = (data: any) => encodeMetricsConfig(getMetricsConfig({ data }));
+    const settle = async () => {
+      await flushPromises();
+      await vi.dynamicImportSettled();
+      await flushPromises();
+    };
+    // A fresh module graph, so the async pane is not already cached by an earlier test.
+    const mountFresh = async (errorHandler = vi.fn()) => {
+      vi.resetModules();
+      vi.doMock("./MetricsVisualize.vue", () => lazyVisualize.factory());
+      const { default: component } = await import("./MetricsExplorer.vue");
+      const wrapper = mountExplorer({ MetricsVisualize: false }, {}, { component, errorHandler });
+      await settle();
+      return wrapper;
+    };
+
+    beforeEach(() => {
+      lazyVisualize.loads = 0;
+      lazyVisualize.fail = false;
+      lazyVisualize.gate = null;
+      lazyVisualize.runsOnMount = false;
+      lazyVisualize.onUserRun.mockClear();
+      lazyVisualize.runQuery.mockClear();
+      lazyVisualize.applyPanelData.mockClear();
+    });
+
+    it("runs a Run pressed while the pane loads once the pane is ready, and only once", async () => {
+      let release!: () => void;
+      lazyVisualize.gate = new Promise<void>((r) => (release = r));
+      const wrapper = await mountFresh();
+      (wrapper.vm as any).setMode("visualize");
+      await settle();
+      expect(wrapper.find('[data-test="chart-placeholder"]').exists()).toBe(true);
+
+      (wrapper.vm as any).onVisualizeRun();
+      (wrapper.vm as any).onVisualizeRun();
+      expect(lazyVisualize.onUserRun).not.toHaveBeenCalled();
+
+      release();
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').exists()).toBe(true);
+      expect(lazyVisualize.onUserRun).toHaveBeenCalledTimes(1);
+      expect(lazyVisualize.onUserRun).toHaveBeenCalledWith(expect.anything());
+
+      (wrapper.vm as any).onVisualizeRun();
+      expect(lazyVisualize.onUserRun).toHaveBeenCalledTimes(2);
+    });
+
+    it("runs a Refresh and a history pick made while the pane loads once the pane is ready", async () => {
+      let release!: () => void;
+      lazyVisualize.gate = new Promise<void>((r) => (release = r));
+      const wrapper = await mountFresh();
+      (wrapper.vm as any).setMode("visualize");
+      await settle();
+      expect(wrapper.find('[data-test="chart-placeholder"]').exists()).toBe(true);
+
+      const timeRange = { valueType: "relative", relativeTimePeriod: "1h" };
+      (wrapper.vm as any).onRefresh();
+      (wrapper.vm as any).onHistoryLoad({ metricsData: "blob", timeRange });
+      expect(lazyVisualize.runQuery).not.toHaveBeenCalled();
+      expect(lazyVisualize.applyPanelData).not.toHaveBeenCalled();
+
+      release();
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').exists()).toBe(true);
+      expect(lazyVisualize.runQuery).toHaveBeenCalledTimes(1);
+      expect(lazyVisualize.applyPanelData).toHaveBeenCalledWith("blob", timeRange, true);
+      expect(lazyVisualize.runQuery.mock.invocationCallOrder[0]).toBeLessThan(
+        lazyVisualize.applyPanelData.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("applies a history pick made while a seeded pane loads, after the seed", async () => {
+      routerState.query = {
+        mode: "visualize",
+        metrics_data: blobFor({ type: "bar", queries: [{ query: "up", fields: {} }] }),
+      };
+      let release!: () => void;
+      lazyVisualize.gate = new Promise<void>((r) => (release = r));
+      const wrapper = await mountFresh();
+      // A link shared before the pane is ready still carries its chart.
+      const shared = new URL((wrapper.vm as any).shareUrl).searchParams.get("metrics_data");
+      expect(decodeMetricsConfig(shared)?.data.queries[0].query).toBe("up");
+      const timeRange = { valueType: "relative", relativeTimePeriod: "1h" };
+      (wrapper.vm as any).onRefresh();
+      (wrapper.vm as any).onHistoryLoad({ metricsData: "blob", timeRange, run: false });
+      (wrapper.vm as any).onRefresh();
+
+      release();
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').text()).toBe("up");
+      expect(lazyVisualize.applyPanelData).toHaveBeenCalledWith("blob", timeRange, false);
+      // The pane's own first run covers the first Refresh; the one after the pick runs the picked chart.
+      expect(lazyVisualize.runQuery).toHaveBeenCalledTimes(1);
+      routerState.query = {};
+    });
+
+    it("keeps an explicit Run made while a seeded pane loads, with its cache bypass", async () => {
+      routerState.query = {
+        mode: "visualize",
+        metrics_data: blobFor({ type: "bar", queries: [{ query: "up", fields: {} }] }),
+      };
+      let release!: () => void;
+      lazyVisualize.gate = new Promise<void>((r) => (release = r));
+      const wrapper = await mountFresh();
+      (wrapper.vm as any).onVisualizeRunWithoutCache();
+
+      release();
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').text()).toBe("up");
+      expect(lazyVisualize.onUserRun).toHaveBeenCalledTimes(1);
+      expect(lazyVisualize.onUserRun).toHaveBeenCalledWith(expect.anything(), true);
+      routerState.query = {};
+    });
+
+    it("waits for a queued history pick to apply before it runs a queued Run", async () => {
+      let release!: () => void;
+      lazyVisualize.gate = new Promise<void>((r) => (release = r));
+      let applied!: () => void;
+      lazyVisualize.applyPanelData.mockReturnValueOnce(new Promise<void>((r) => (applied = r)));
+      const wrapper = await mountFresh();
+      (wrapper.vm as any).setMode("visualize");
+      await settle();
+      const timeRange = { valueType: "relative", relativeTimePeriod: "1h" };
+      (wrapper.vm as any).onHistoryLoad({ metricsData: "blob", timeRange, run: false });
+      (wrapper.vm as any).onVisualizeRun();
+
+      release();
+      await settle();
+      expect(lazyVisualize.applyPanelData).toHaveBeenCalledTimes(1);
+      expect(lazyVisualize.onUserRun).not.toHaveBeenCalled();
+      applied();
+      await settle();
+      expect(lazyVisualize.onUserRun).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not load the pane in Explore, loads it once across Visualize > Explore > Visualize, and keeps the search", async () => {
+      grid.searchTerm.value = "http";
+      const wrapper = await mountFresh();
+      expect(lazyVisualize.loads).toBe(0);
+
+      (wrapper.vm as any).setMode("visualize");
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').exists()).toBe(true);
+
+      (wrapper.vm as any).setMode("explore");
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').exists()).toBe(false);
+
+      (wrapper.vm as any).setMode("visualize");
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').exists()).toBe(true);
+      expect(lazyVisualize.loads).toBe(1);
+      expect(grid.searchTerm.value).toBe("http");
+      grid.searchTerm.value = "";
+    });
+
+    it("opens a Visualize deep link: placeholder while loading, the URL chart kept, then the seeded pane", async () => {
+      // Earlier tests' wrappers stay mounted; let their debounced URL syncs land first.
+      await new Promise((r) => setTimeout(r, 350));
+      routerState.replace.mockClear();
+      const metricsData = blobFor({ type: "bar", queries: [{ query: "up", fields: {} }] });
+      routerState.query = { mode: "visualize", metrics_data: metricsData };
+      let release!: () => void;
+      lazyVisualize.gate = new Promise<void>((r) => (release = r));
+
+      const wrapper = await mountFresh();
+      expect(wrapper.find('[data-test="chart-placeholder"]').exists()).toBe(true);
+      // Past the 300 ms URL-sync debounce while the chunk is still loading.
+      await new Promise((r) => setTimeout(r, 400));
+      const dropped = routerState.replace.mock.calls.filter(
+        (c: any) => c[0]?.query && !("metrics_data" in c[0].query),
+      );
+      expect(dropped).toEqual([]);
+
+      release();
+      await settle();
+      expect(wrapper.find('[data-test="chart-placeholder"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').text()).toBe("up");
+      expect((wrapper.vm as any).visualizeSeed).toBeNull();
+    });
+
+    it("drops a Run queued before a failed pane chunk, and Retry loads the pane without running it", async () => {
+      let reject!: () => void;
+      lazyVisualize.gate = new Promise<void>(
+        (_r, rj) => (reject = () => rj(new Error("chunk gone"))),
+      );
+      const wrapper = await mountFresh();
+      (wrapper.vm as any).setMode("visualize");
+      await settle();
+      (wrapper.vm as any).onVisualizeRun();
+
+      reject();
+      await settle();
+      expect(wrapper.find('[data-test="chart-placeholder"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="metrics-visualize-load-error"]').exists()).toBe(true);
+
+      lazyVisualize.gate = null;
+      await wrapper
+        .get('[data-test="metrics-visualize-load-error"] [data-test="o2-empty-state-action-retry"]')
+        .trigger("click");
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-load-error"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').exists()).toBe(true);
+      expect(lazyVisualize.onUserRun).not.toHaveBeenCalled();
+    });
+
+    it("counts a failure after Retry against the pane, which then reloads the page", async () => {
+      const failed = vi.fn();
+      const retry = vi.fn();
+      vi.doMock("@/utils/lazyPartRetry", () => ({ lazyPartRetry: () => ({ failed, retry }) }));
+      onTestFinished(() => {
+        vi.doUnmock("@/utils/lazyPartRetry");
+      });
+      lazyVisualize.fail = true;
+      const wrapper = await mountFresh();
+      (wrapper.vm as any).setMode("visualize");
+      await settle();
+      await wrapper
+        .get('[data-test="metrics-visualize-load-error"] [data-test="o2-empty-state-action-retry"]')
+        .trigger("click");
+      await settle();
+      expect(failed).toHaveBeenCalledTimes(2);
+      expect(retry).toHaveBeenCalledWith(failed.mock.calls[1][0]);
+    });
+
+    it("tries the pane again when a same-mode remount follows a failed chunk", async () => {
+      lazyVisualize.fail = true;
+      const wrapper = await mountFresh();
+      (wrapper.vm as any).setMode("visualize");
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-load-error"]').exists()).toBe(true);
+
+      lazyVisualize.fail = false;
+      (wrapper.vm as any).visualizeMount += 1;
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-load-error"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').exists()).toBe(true);
+    });
+
+    describe("clicks and links while the Visualize pane loads", () => {
+      const seed = (q: string) => ({ type: "line", queries: [{ query: q, fields: {} }] });
+      const open = async (w: any, q?: string) => {
+        if (q) w.vm.visualizeSeed = seed(q);
+        w.vm.setMode("visualize");
+        await settle();
+      };
+      const hold = () => {
+        let release!: () => void;
+        lazyVisualize.gate = new Promise<void>((r) => (release = r));
+        return () => release();
+      };
+      const order = (f: any) => f.mock.invocationCallOrder[0];
+      it("drops a Refresh on a seeded pane", async () => {
+        const release = hold();
+        const w = await mountFresh();
+        await open(w, "a");
+        (w.vm as any).onRefresh();
+        release();
+        await settle();
+        expect(lazyVisualize.runQuery).not.toHaveBeenCalled();
+      });
+      it("Run, pick, Run: the pick comes first", async () => {
+        const release = hold();
+        const w = await mountFresh();
+        await open(w);
+        (w.vm as any).onVisualizeRun();
+        (w.vm as any).onHistoryLoad({ metricsData: "b", timeRange: {}, run: false });
+        (w.vm as any).onVisualizeRun();
+        release();
+        await settle();
+        expect(order(lazyVisualize.applyPanelData)).toBeLessThan(order(lazyVisualize.onUserRun));
+      });
+      it("leaving drops the queue", async () => {
+        const release = hold();
+        const w = await mountFresh();
+        await open(w);
+        (w.vm as any).onVisualizeRun();
+        (w.vm as any).setMode("explore");
+        await settle();
+        (w.vm as any).setMode("visualize");
+        await settle();
+        release();
+        await settle();
+        expect(lazyVisualize.onUserRun).not.toHaveBeenCalled();
+      });
+      it("leaving clears the load error", async () => {
+        lazyVisualize.fail = true;
+        const w = await mountFresh();
+        await open(w);
+        (w.vm as any).setMode("explore");
+        await settle();
+        lazyVisualize.fail = false;
+        await open(w);
+        expect(w.find('[data-test="metrics-visualize-loaded"]').exists()).toBe(true);
+      });
+      it("a queued Run uses the range set after the click", async () => {
+        const release = hold();
+        const w = await mountFresh();
+        await open(w);
+        (w.vm as any).onVisualizeRun();
+        (w.vm as any).selectedDate = {
+          valueType: "relative",
+          relativeTimePeriod: "6h",
+          startTime: null,
+          endTime: null,
+        };
+        await settle();
+        release();
+        await settle();
+        expect(lazyVisualize.onUserRun.mock.calls[0][0].relativeTimePeriod).toBe("6h");
+      });
+      it("leaving during a replayed pick drops the rest", async () => {
+        const release = hold();
+        let applied!: () => void;
+        lazyVisualize.applyPanelData.mockReturnValueOnce(new Promise<void>((r) => (applied = r)));
+        const w = await mountFresh();
+        await open(w);
+        (w.vm as any).onHistoryLoad({ metricsData: "b", timeRange: {}, run: false });
+        (w.vm as any).onVisualizeRun();
+        release();
+        await settle();
+        (w.vm as any).setMode("explore");
+        await settle();
+        applied();
+        await settle();
+        expect(lazyVisualize.onUserRun).not.toHaveBeenCalled();
+      });
+      it("the seeded pane's own run comes before the queued Run", async () => {
+        const release = hold();
+        const w = await mountFresh();
+        await open(w, "a");
+        const factory = lazyVisualize.runQuery;
+        lazyVisualize.runsOnMount = true;
+        (w.vm as any).onVisualizeRunWithoutCache();
+        release();
+        await settle();
+        lazyVisualize.runsOnMount = false;
+        expect(factory).toHaveBeenCalledTimes(1);
+        expect(order(factory)).toBeLessThan(order(lazyVisualize.onUserRun));
+      });
+      it("opens a blank canvas after a card's chart was left before it loaded", async () => {
+        const release = hold();
+        const w = await mountFresh();
+        await open(w, "card_a");
+        (w.vm as any).setMode("explore");
+        await settle();
+        release();
+        await settle();
+        (w.vm as any).setMode("visualize");
+        await settle();
+        expect(w.get('[data-test="metrics-visualize-loaded"]').text()).toBe("");
+      });
+      it("keeps one Run when an auto-refresh tick follows it", async () => {
+        const release = hold();
+        const w = await mountFresh();
+        await open(w);
+        (w.vm as any).onVisualizeRun();
+        (w.vm as any).onRefresh({ manual: false });
+        release();
+        await settle();
+        expect(lazyVisualize.onUserRun).toHaveBeenCalledTimes(1);
+        expect(lazyVisualize.runQuery).not.toHaveBeenCalled();
+      });
+      it("puts a card's chart in the address bar before the pane loads, so a reload keeps it", async () => {
+        await new Promise((r) => setTimeout(r, 350));
+        hold();
+        const w = await mountFresh();
+        routerState.replace.mockClear();
+        await open(w, "card_a");
+        await new Promise((r) => setTimeout(r, 400));
+        expect(routerState.replace.mock.calls.some((c: any) => c[0]?.query?.metrics_data)).toBe(
+          true,
+        );
+      });
+      it("does not put an old history pick on the chart of a newer link", async () => {
+        const release = hold();
+        const w = await mountFresh();
+        await open(w);
+        (w.vm as any).onHistoryLoad({ metricsData: "b", timeRange: {}, run: true });
+        (w.vm as any).visualizeMount += 1;
+        await settle();
+        release();
+        await settle();
+        expect(lazyVisualize.applyPanelData).not.toHaveBeenCalled();
+      });
+    });
+
+    it("reports a failed pane chunk to the app error handler and Explore keeps working", async () => {
+      lazyVisualize.fail = true;
+      const errorHandler = vi.fn();
+      const wrapper = await mountFresh(errorHandler);
+
+      (wrapper.vm as any).setMode("visualize");
+      await settle();
+      expect(wrapper.find('[data-test="metrics-visualize-loaded"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="chart-placeholder"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="metrics-visualize-load-error"]').exists()).toBe(true);
+      expect(errorHandler).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.stringContaining("async component loader"),
+      );
+
+      (wrapper.vm as any).setMode("explore");
+      await settle();
+      expect((wrapper.vm as any).mode).toBe("explore");
+      expect(wrapper.find('[data-test="metrics-explorer-mode"]').exists()).toBe(true);
+      expect(grid.paused.value).toBe(false);
+    });
+  });
+
+  describe("the convert-to-dashboard dialog loads on first open", () => {
+    const dialogModule = { loads: 0, fail: false };
+    const dialogFactory = async () => {
+      dialogModule.loads += 1;
+      if (dialogModule.fail) throw new Error("chunk gone");
+      return {
+        __esModule: true,
+        default: {
+          name: "AddToDashboard",
+          props: ["open", "panels"],
+          template: '<div data-test="convert-dialog-loaded" :data-open="open" />',
+        },
+      };
+    };
+    const mountFresh = async (errorHandler = vi.fn()) => {
+      vi.resetModules();
+      vi.doMock("../AddToDashboard.vue", dialogFactory);
+      const { default: component } = await import("./MetricsExplorer.vue");
+      const wrapper = mountExplorer({}, {}, { component, errorHandler });
+      await flushPromises();
+      return wrapper;
+    };
+    const openConvert = async (wrapper: any) => {
+      grid.cards.value = [CARD];
+      grid.favorites.value = [CARD.name];
+      wrapper.vm.openConvertToDashboard();
+      await flushPromises();
+      await vi.dynamicImportSettled();
+      await flushPromises();
+    };
+
+    beforeEach(() => {
+      dialogModule.loads = 0;
+      dialogModule.fail = false;
+    });
+    afterEach(() => {
+      vi.doUnmock("../AddToDashboard.vue");
+      grid.cards.value = [];
+      grid.favorites.value = [];
+    });
+
+    it("is not loaded with the page, and opens on the first convert", async () => {
+      const wrapper = await mountFresh();
+      expect(dialogModule.loads).toBe(0);
+
+      await openConvert(wrapper);
+      expect(dialogModule.loads).toBe(1);
+      expect(wrapper.find('[data-test="convert-dialog-loaded"]').attributes("data-open")).toBe(
+        "true",
+      );
+    });
+
+    it("a failed dialog chunk is told, and the next click loads it", async () => {
+      dialogModule.fail = true;
+      const w = await mountFresh();
+      showErrorNotification.mockClear();
+      await openConvert(w);
+      expect(showErrorNotification).toHaveBeenCalledWith("emptyState.loadError.reloadPage");
+      dialogModule.fail = false;
+      await openConvert(w);
+      expect(w.find('[data-test="convert-dialog-loaded"]').attributes("data-open")).toBe("true");
+    });
+
+    it("reports a failed dialog chunk to the app error handler and the grid keeps working", async () => {
+      dialogModule.fail = true;
+      const errorHandler = vi.fn();
+      const wrapper = await mountFresh(errorHandler);
+
+      await openConvert(wrapper);
+      expect(wrapper.find('[data-test="convert-dialog-loaded"]').exists()).toBe(false);
+      expect(errorHandler).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.stringContaining("async component loader"),
+      );
+      (wrapper.vm as any).setMode("workspace");
+      await flushPromises();
+      expect((wrapper.vm as any).isWorkspace).toBe(true);
+      expect(wrapper.find('[data-test="metrics-explorer-mode"]').exists()).toBe(true);
     });
   });
 });

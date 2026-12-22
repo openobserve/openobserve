@@ -45,7 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >{{ row.lastError }}</OTruncatedText
       >
     </template>
-    <OTooltip v-if="clash" :content="t('assistant.toolsets.clashTip', { agent: row.agentName })">
+    <OTooltip v-if="clash" :content="t('assistant.toolsets.clashTip')">
       <OTag
         variant="warning-soft"
         :label="t('assistant.toolsets.clash')"
@@ -67,7 +67,13 @@ import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 
-import { healthOf, type ToolsetHealth, type ToolsetRow } from "./assistantToolsets";
+import {
+  healthOf,
+  REFRESH_TAGS,
+  SIGN_IN_TAGS,
+  type ToolsetHealth,
+  type ToolsetRow,
+} from "./assistantToolsets";
 
 export interface ToolsetTestOutcome {
   ok: boolean;
@@ -80,6 +86,11 @@ const HEALTH_VARIANT: Record<ToolsetHealth, BadgeVariant> = {
   failing: "error-soft",
   never: "default-outline",
   disabled: "default-soft",
+  refreshing: REFRESH_TAGS.refreshing.variant,
+  retrying: REFRESH_TAGS.retrying.variant,
+  failed: REFRESH_TAGS.failed.variant,
+  reconnect: SIGN_IN_TAGS.reconnect.variant,
+  unconnected: SIGN_IN_TAGS.unconnected.variant,
 };
 
 const HEALTH_KEY: Record<ToolsetHealth, I18nKey> = {
@@ -87,6 +98,11 @@ const HEALTH_KEY: Record<ToolsetHealth, I18nKey> = {
   failing: "assistant.toolsets.status.failing",
   never: "assistant.toolsets.status.never",
   disabled: "assistant.toolsets.status.disabled",
+  refreshing: REFRESH_TAGS.refreshing.key,
+  retrying: REFRESH_TAGS.retrying.key,
+  failed: REFRESH_TAGS.failed.key,
+  reconnect: SIGN_IN_TAGS.reconnect.key,
+  unconnected: SIGN_IN_TAGS.unconnected.key,
 };
 
 const props = withDefaults(

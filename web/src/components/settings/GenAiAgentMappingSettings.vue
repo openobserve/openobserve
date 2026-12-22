@@ -1,11 +1,5 @@
 <template>
-  <OPageLayout
-    overflow-first
-    data-test="gen-ai-agent-mapping-settings"
-    :subtitle="t('genAiAgentMapping.subtitle')"
-    icon="account-tree"
-    bleed
-  >
+  <OPageLayout overflow-first data-test="gen-ai-agent-mapping-settings" icon="account-tree" bleed>
     <template #title>
       <span data-test="gen-ai-agent-mapping-page-title">{{ t("genAiAgentMapping.title") }}</span>
     </template>
@@ -42,13 +36,18 @@
     </div>
 
     <template v-else>
-      <ConstrainedPage size="lg" align="left" :padded="false" class="min-h-0 flex-1 px-4 py-3">
+      <ConstrainedPage
+        size="full"
+        align="left"
+        :padded="false"
+        class="px-page-edge min-h-0 flex-1 py-3"
+      >
         <div class="flex flex-col gap-4">
           <!-- Standard attribute is read first, then each fallback in order. -->
           <OFormSection
             variant="plain"
             :title="t('genAiAgentMapping.identity.title')"
-            :description="t('genAiAgentMapping.identity.help')"
+            :info="identityInfo"
             data-test="gen-ai-identity-section"
           >
             <OSettingRow
@@ -75,9 +74,6 @@
                 @blur="markLeft(f.key)"
               />
             </OSettingRow>
-            <p class="text-text-secondary px-4 py-3 text-xs">
-              {{ t("genAiAgentMapping.fallbacksNote") }}
-            </p>
           </OFormSection>
 
           <!-- At ingest a span without the standard attribute takes its first fallback. -->
@@ -85,7 +81,7 @@
             <OFormSection
               variant="plain"
               :title="t('llmAttribution.settings.title')"
-              :description="t('llmAttribution.settings.help')"
+              :info="attributionInfo"
               data-test="gen-ai-attribution-section"
             >
               <OSettingRow
@@ -122,10 +118,6 @@
                   @blur="markLeft(d)"
                 />
               </OSettingRow>
-              <p class="text-text-secondary px-4 py-3 text-xs">
-                {{ t("genAiAgentMapping.fallbacksNote") }}
-                {{ t("llmAttribution.settings.note") }}
-              </p>
             </OFormSection>
           </div>
 
@@ -133,7 +125,7 @@
           <OFormSection
             variant="plain"
             :title="t('genAiAgentMapping.sessions.title')"
-            :description="t('genAiAgentMapping.sessions.help')"
+            :info="t('genAiAgentMapping.sessions.help')"
             data-test="gen-ai-harness-section"
           >
             <OSettingRow
@@ -167,13 +159,12 @@
             </OSettingRow>
 
             <div class="flex flex-col gap-3 px-4 py-3">
-              <p
+              <OEmptyState
                 v-if="harnessRules.length === 0"
-                class="text-text-secondary text-xs"
+                size="slim"
                 data-test="gen-ai-harness-empty"
-              >
-                {{ t("genAiAgentMapping.sessions.noAgents") }}
-              </p>
+                :title="t('genAiAgentMapping.sessions.noAgents')"
+              />
               <div
                 v-for="(rule, i) in harnessRules"
                 :key="rule.id"
@@ -268,7 +259,8 @@
 
       <!-- Field helpers change the form, so they sit with its Save, not in the header. -->
       <OSaveBar
-        class="shrink-0 px-4"
+        class="px-page-edge shrink-0"
+        content-size="full"
         :loaded="loaded"
         :change-count="changeCount"
         :error-count="errorCount"
@@ -361,6 +353,19 @@ import {
 import { useMutation } from "@tanstack/vue-query";
 
 const { t } = useI18nTyped();
+const identityInfo = computed(() =>
+  t("genAiAgentMapping.identity.info", {
+    help: t("genAiAgentMapping.identity.help"),
+    fallbacks: t("genAiAgentMapping.fallbacksNote"),
+  }),
+);
+const attributionInfo = computed(() =>
+  t("llmAttribution.settings.info", {
+    help: t("llmAttribution.settings.help"),
+    fallbacks: t("genAiAgentMapping.fallbacksNote"),
+    note: t("llmAttribution.settings.note"),
+  }),
+);
 const store = useStore();
 const route = useRoute();
 

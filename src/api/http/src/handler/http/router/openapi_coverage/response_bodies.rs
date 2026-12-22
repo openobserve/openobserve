@@ -229,32 +229,6 @@ fn anomaly_clone_answer() -> Value {
     answer
 }
 
-/// The list_workflows row: the flattened stored workflow with the resolved folder laid over it.
-#[cfg(feature = "enterprise")]
-fn workflow_list_answer(folder: Option<(&str, &str)>, is_draft: bool) -> Value {
-    let workflow = infra::table::workflows::Workflow {
-        id: "wf".to_string(),
-        org_id: "default".to_string(),
-        folder_id: "2folderpk".to_string(),
-        created_at: 1,
-        updated_at: 1,
-        created_by: "root@example.com".to_string(),
-        enabled: true,
-        name: "flow".to_string(),
-        description: String::new(),
-        nodes: vec![],
-        edges: vec![],
-    };
-    let mut answer = to_json(workflow);
-    answer["associations"] = json!([]);
-    answer["is_draft"] = json!(is_draft);
-    answer["folder_id"] = json!(folder.map(|(slug, _)| slug));
-    if let Some((_, display)) = folder {
-        answer["folder_name"] = json!(display);
-    }
-    answer
-}
-
 #[test]
 fn response_unions_are_any_of() {
     let spec = published_spec();
@@ -514,20 +488,6 @@ fn clone_alert_accepts_the_anomaly_clone_answer() {
     let spec = published_spec();
     let union = &spec["components"]["schemas"]["CloneAlertAnswer"];
     assert_eq!(union["anyOf"].as_array().map(Vec::len), Some(3), "{union}");
-}
-
-#[cfg(feature = "enterprise")]
-#[test]
-fn list_workflows_accepts_resolved_and_unresolved_folders() {
-    let resolved = workflow_list_answer(Some(("default", "Default")), false);
-    let unresolved = workflow_list_answer(None, true);
-    assert_eq!(unresolved["folder_id"], Value::Null);
-    assert!(unresolved.get("folder_name").is_none());
-    assert_fits(
-        "GET",
-        "/api/{org_id}/workflows",
-        &[json!([resolved, unresolved]), json!([])],
-    );
 }
 
 #[test]

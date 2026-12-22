@@ -6,7 +6,16 @@
 
 import * as crypto from "crypto";
 import { setupTestDashboard, deleteDashboard } from "./dashCreation.js";
-import { ingestionForMaps, ingestionForStateTimeline, LOGS_PANEL_STREAM, logsPanelStarterSql } from "./dashIngestion.js";
+import {
+  ingestionForMaps,
+  ingestionForStateTimeline,
+  ingestionForHostmap,
+  HOSTMAP_STREAM,
+  ingestionForTrellisYAxis,
+  TRELLIS_Y_AXIS_STREAM,
+  LOGS_PANEL_STREAM,
+  logsPanelStarterSql,
+} from "./dashIngestion.js";
 import testLogger from '../../utils/test-logger.js';
 
 // ---------------------------------------------------------------------------
@@ -111,12 +120,13 @@ async function buildPanel(page, pm, dashboardName, {
   breakdownField = null,
   xField = null,
   zField = null,
+  stream = "e2e_automate",
 }) {
   await setupTestDashboard(page, pm, dashboardName);
   await pm.dashboardCreate.addPanel();
   await pm.chartTypeSelector.selectChartType(chartType);
   await pm.chartTypeSelector.selectStreamType("logs");
-  await pm.chartTypeSelector.selectStream("e2e_automate");
+  await pm.chartTypeSelector.selectStream(stream);
   if (xField) {
     await pm.chartTypeSelector.searchAndAddField(xField, "x");
   }
@@ -167,6 +177,20 @@ export async function setupBarPanelWithBreakdownAndConfig(page, pm, dashboardNam
   });
   await pm.dashboardPanelConfigs.openConfigPanel();
   testLogger.info("Bar panel with breakdown and config ready", { dashboardName, panelName });
+}
+
+/** Bar panel counting rows per service, broken down by service, no trellis yet; config sidebar opened. */
+export async function setupTrellisYAxisPanelWithConfig(page, pm, dashboardName, panelName = "Test Panel") {
+  await ingestionForTrellisYAxis(page);
+  await buildPanel(page, pm, dashboardName, {
+    chartType: "bar",
+    panelName,
+    stream: TRELLIS_Y_AXIS_STREAM,
+    yField: "msg",
+    breakdownField: "service",
+  });
+  await pm.dashboardPanelConfigs.openConfigPanel();
+  testLogger.info("Trellis Y-axis panel with config ready", { dashboardName, panelName });
 }
 
 /**
@@ -334,6 +358,25 @@ export async function setupStateTimelinePanelWithConfig(page, pm, dashboardName,
   await pm.dashboardPanelActions.applyDashboardBtn();
   await pm.dashboardPanelConfigs.openConfigPanel();
   testLogger.info("State timeline panel with config ready", { dashboardName, panelName });
+}
+
+/** SQL host map: one cell per host (max cpu), grouped by rack; config sidebar opened. */
+export async function setupHostmapPanelWithConfig(page, pm, dashboardName, panelName = "Test Panel") {
+  await ingestionForHostmap(page);
+  await setupTestDashboard(page, pm, dashboardName);
+  await pm.dashboardCreate.addPanel();
+  await pm.chartTypeSelector.selectChartType("hostmap");
+  await pm.chartTypeSelector.selectStreamType("logs");
+  await pm.chartTypeSelector.selectStream(HOSTMAP_STREAM);
+  // Host map takes one Value field, so the seeded count is replaced by the numeric cpu field.
+  await pm.chartTypeSelector.removeField("y_axis_1", "y");
+  await pm.chartTypeSelector.searchAndAddField("host", "x");
+  await pm.chartTypeSelector.searchAndAddField("cpu", "y");
+  await pm.chartTypeSelector.searchAndAddField("rack", "b");
+  await pm.dashboardPanelActions.addPanelName(panelName);
+  await pm.dashboardPanelActions.applyDashboardBtn();
+  await pm.dashboardPanelConfigs.openConfigPanel();
+  testLogger.info("Host map panel with config ready", { dashboardName, panelName });
 }
 
 /**
@@ -525,16 +568,20 @@ export async function setupMetricPanelWithConfig(page, pm, dashboardName, panelN
  * @param {string} options.chartType  - e.g. "line", "pie", "table"
  * @param {string} [options.panelName]
  * @param {string} [options.query]    - PromQL query string
+ * @param {string} [options.stream]   - metrics stream to select; default keeps the auto-picked one
  */
 export async function buildPromQLPanel(page, pm, dashboardName, {
   chartType,
   panelName = "Test Panel",
   query = "zo_node_memory_usage",
+  stream,
 }) {
   await setupTestDashboard(page, pm, dashboardName);
   await pm.dashboardCreate.addPanel();
   await pm.chartTypeSelector.selectChartType(chartType);
   await pm.chartTypeSelector.selectStreamType("metrics");
+  // PromQL mode seeds the legend and unit from the selected stream, and the auto-pick is the org's freshest one.
+  if (stream) await pm.chartTypeSelector.selectStream(stream);
 
   // Switch to PromQL mode — button only visible after selecting metrics stream type
   const promqlBtn = page.locator('[data-test="dashboard-promql-query-type"]');
@@ -648,6 +695,7 @@ export async function setupPromQLRegionPiePanelWithConfig(page, pm, dashboardNam
     chartType: "pie",
     panelName,
     query: "sum by (region) (last_over_time(cpu_usage[1h]))",
+    stream: "cpu_usage",
   });
   await pm.dashboardPanelConfigs.openConfigPanel();
   testLogger.info("PromQL region pie panel with config ready", { dashboardName, panelName });

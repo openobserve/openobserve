@@ -66,14 +66,14 @@ function trackSearches(page) {
   };
 }
 
-async function ingestRows(request, org, stream, rows) {
+async function ingestRows(request, org, stream, rows, { resendDropped = false } = {}) {
   const headers = { ...getAuthHeaders(), 'Content-Type': 'application/json' };
   const retryDeadline = Date.now() + INGEST_RETRY_BUDGET_MS;
   for (let i = 0; i < rows.length; i += 2000) {
     const response = await ingestWithRetry(() => request.post(`${ingestBase(apiBase())}/api/${org}/${stream}/_json`, {
       headers,
       data: rows.slice(i, i + 2000),
-    }), { label: `ingest ${stream}`, deadline: retryDeadline });
+    }), { label: `ingest ${stream}`, deadline: retryDeadline, resendDropped });
     if (!response.ok()) throw new Error(`ingest failed: ${response.status()} ${await response.text()}`);
   }
 }
@@ -134,7 +134,7 @@ async function waitForSearchable(request, org, stream, minRows = 1, timeoutMs = 
     });
     if (response.ok()) {
       const body = await response.json().catch(() => null);
-      const total = Number(body?.total ?? 0);
+      const total = Number(body?.hits?.[0]?.zo_sql_num ?? 0);
       if (total >= minRows) return total;
     }
     await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -155,6 +155,13 @@ async function waitForStats(request, org, stream, timeoutMs = 180000) {
     await new Promise((resolve) => setTimeout(resolve, 3000));
   }
   throw new Error(`no stats for ${org}/${stream} within ${timeoutMs} ms`);
+}
+
+async function logsStreamExists(request, org, name) {
+  const response = await request.get(`${apiBase()}/api/${org}/streams?type=logs`, { headers: getAuthHeaders() });
+  expect(response.ok(), `stream list: ${response.status()}`).toBe(true);
+  const body = await response.json();
+  return (body.list || []).some((entry) => entry.name === name);
 }
 
 function estimateMb(entry, windowUs, retentionDays = 0) {
@@ -192,6 +199,13 @@ async function deleteStreamOrFail(request, org, stream, type = "logs") {
       `deleting ${type} stream ${stream} failed: ${response.status()} ${await response.text()}`,
     );
   }
+}
+
+/** Like deleteStreamOrFail, but a 404 (the test never got as far as creating the stream) counts as already clean. */
+async function deleteStreamIfPresent(request, org, stream, type = "logs") {
+  const response = await request.delete(`${apiBase()}/api/${org}/streams/${stream}?type=${type}`, { headers: getAuthHeaders() });
+  if (response.status() === 200 || response.status() === 404) return;
+  throw new Error(`deleting ${type} stream ${stream} failed: ${response.status()} ${await response.text()}`);
 }
 
 async function deleteSavedViewOrFail(request, org, viewId) {
@@ -239,6 +253,13 @@ function rerunWindowRows({ recent, older, errors, infos }) {
       level: i < errors ? 'error' : 'warn',
     });
   return rows;
+}
+
+function messageRows(stream, newestUs, count = 3) {
+  return Array.from({ length: count }, (_, i) => ({
+    _timestamp: newestUs - i * 1e6,
+    message: `${stream} row ${i}`,
+  }));
 }
 
 function serviceCountRows(counts) {
@@ -292,6 +313,7 @@ function chartTotal(hits) {
 module.exports = {
   MINUTE_US,
   deleteStreamOrFail,
+  deleteStreamIfPresent,
   deleteSavedViewOrFail,
   createShortUrl,
   yesterdayAtUs,
@@ -310,6 +332,8 @@ module.exports = {
   columnOfCsv,
   waitForSearchable,
   waitForStats,
+  logsStreamExists,
+  messageRows,
   estimateMb,
   readConfig,
 };

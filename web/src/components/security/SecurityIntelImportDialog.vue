@@ -39,6 +39,10 @@ const props = defineProps<{
   existingKeys: Record<string, string[]>;
   /** Stored columns per list; an append must use exactly these. */
   tableColumns: Record<string, string[]>;
+  /** Lists whose stored rows or feed status the page could not confirm; nothing may be appended. */
+  unwritableTables: string[];
+  /** The page's list inventory is loaded; until then nothing about the target is known. */
+  ready: boolean;
 }>();
 const emit = defineEmits<{ "update:open": [open: boolean]; saved: [table: string] }>();
 
@@ -58,13 +62,36 @@ const severityOptions = computed(() =>
   INTEL_SEVERITIES.map((s) => ({ label: t(`siem.severity.${s}`), value: s })),
 );
 
+/** Replacing drops every row, the schema and settings, so ask whenever the list exists on the server. */
+async function replaceConfirmed(org: string, table: string, known: boolean) {
+  if (!known && !(await threatIntel.tableExists(org, table))) return true;
+  return confirm({
+    title: t("siem.intel.form.replaceTitle"),
+    message: t("siem.intel.form.replaceMessage", { table }),
+    confirmLabel: t("siem.intel.form.replaceConfirm"),
+  });
+}
+
+function refuseUnready() {
+  if (props.ready) return false;
+  toast({ variant: "error", message: t("siem.intel.listsNotLoaded") });
+  return true;
+}
+
 async function onSubmit(value: IntelImportForm) {
-  if (!canAuthor.value) return;
+  if (!canAuthor.value || refuseUnready()) return;
   const org = store.state.selectedOrganization.identifier;
   const table = intelTableName(value.list);
   const existing = props.tables.find((tb) => tb.name === table);
+  // An append needs the list's columns, current indicators and feed status, all confirmed.
+  if (value.append && props.unwritableTables.includes(table)) {
+    toast({ variant: "error", message: t("siem.intel.form.notVerified", { table }) });
+    return;
+  }
   try {
     if (props.mode === "url") {
+      if (!value.append && !(await replaceConfirmed(org, table, !!existing))) return;
+      if (refuseUnready()) return;
       // A file-fed list cannot become a feed (and vice versa) — the server refuses.
       await threatIntel.importUrl(org, table, value.url.trim(), value.append);
       toast({ variant: "success", message: t("siem.intel.form.feedQueued", { table }) });
@@ -129,14 +156,12 @@ async function onSubmit(value: IntelImportForm) {
         return;
       }
       parsed.indicators = fresh;
-      // Replacing drops every row, the schema and settings; say so first.
-      if (!value.append && existing) {
-        const ok = await confirm({
-          title: t("siem.intel.form.replaceTitle"),
-          message: t("siem.intel.form.replaceMessage", { table }),
-          confirmLabel: t("siem.intel.form.replaceConfirm"),
-        });
-        if (!ok) return;
+      if (!value.append && !(await replaceConfirmed(org, table, !!existing))) return;
+      if (refuseUnready()) return;
+      // A refresh while the file was checked can find the list no longer confirmed.
+      if (value.append && props.unwritableTables.includes(table)) {
+        toast({ variant: "error", message: t("siem.intel.form.notVerified", { table }) });
+        return;
       }
       await threatIntel.upload(org, table, fresh, value.append, props.tableColumns[table] ?? []);
       toast({

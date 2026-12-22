@@ -89,7 +89,7 @@ pub(crate) async fn read_query_endpoints_response(
     // `stream` is caller-supplied and feeds a raw-trace aggregation, so it is
     // checked BEFORE the range/limit parsing below — a caller must not be able
     // to probe stream existence through error-message differences.
-    if !can_read_stream(
+    match can_read_stream(
         org_id,
         user_id,
         stream,
@@ -97,7 +97,9 @@ pub(crate) async fn read_query_endpoints_response(
     )
     .await
     {
-        return unauthorized_response();
+        Ok(true) => {}
+        Ok(false) => return unauthorized_response(),
+        Err(outage) => return outage,
     }
     let (start_time, end_time) = match resolve_range(q.start_time, q.end_time) {
         Ok(range) => range,

@@ -64,10 +64,11 @@
       size="icon-xs"
       icon-left="close"
       class="mt-0.5 shrink-0"
-      :title="t('aiObservability.playground.removeExpected')"
       data-test="ai-playground-remove-expected"
       @click="emit('set-expected', null)"
-    />
+    >
+      <OTooltip :content="t('aiObservability.playground.removeExpected')" />
+    </OButton>
   </div>
 </template>
 
@@ -75,6 +76,7 @@
 import { nextTick, onBeforeUnmount, ref } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTextarea from "@/lib/forms/Input/OTextarea.vue";
 
 defineProps<{

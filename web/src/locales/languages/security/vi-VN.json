@@ -246,7 +246,7 @@
       "excludeFailed": "Không thể xóa {name} khỏi Bảo mật",
       "hunt": {
         "title": "Tìm trong tất cả nguồn bảo mật cùng lúc",
-        "hint": "Nhập địa chỉ IP, người dùng hoặc máy chủ. Mỗi nguồn được tìm theo các cột riêng, và mỗi hàng cho biết nó đến từ nguồn nào.",
+        "hint": "Nhập địa chỉ IP hoặc mạng, người dùng hoặc máy chủ. IP được đối chiếu ở nguồn, đích và trong văn bản thông điệp hoặc đường dẫn. Mỗi hàng cho biết nó đến từ nguồn nào.",
         "noMatches": "Không có kết quả khớp trong khoảng này",
         "noMatchesHint": "Hãy mở rộng khoảng thời gian hoặc tìm trong bất kỳ trường nào thay vì chỉ một loại.",
         "noFields": "Các trường khác nhau tùy nguồn. Hãy chọn một nguồn để duyệt các trường của nguồn đó.",
@@ -263,7 +263,7 @@
         "placeholder": {
           "any": "Địa chỉ IP, người dùng, máy chủ hoặc văn bản",
           "user": "dave, ACME\\dave hoặc dave{'@'}acme.io",
-          "ip": "185.220.101.47",
+          "ip": "185.220.101.47 hoặc 185.220.101.0/24",
           "host": "Tên máy chủ"
         },
         "column": {
@@ -271,10 +271,12 @@
           "source": "Nguồn",
           "user": "Người dùng",
           "ip": "IP nguồn",
+          "dstIp": "IP đích",
           "host": "Máy chủ",
           "action": "Hành động",
           "outcome": "Kết quả",
-          "message": "Thông điệp"
+          "message": "Thông điệp",
+          "url": "URL hoặc đường dẫn"
         }
       }
     },
@@ -456,6 +458,13 @@
         "action": "Hành động",
         "object": "Đối tượng",
         "host": "Host"
+      },
+      "response": {
+        "inCase": "Trong vụ việc",
+        "waiting": "Phản hồi đang chờ phê duyệt | {n} phản hồi đang chờ phê duyệt",
+        "running": "Phản hồi đang chạy",
+        "unavailable": "Chưa tải phản hồi",
+        "open": "Mở"
       }
     },
     "cases": {
@@ -499,7 +508,8 @@
         "overview": "Tổng quan",
         "alerts": "Cảnh báo",
         "timeline": "Dòng thời gian",
-        "analysis": "Phân tích"
+        "analysis": "Phân tích",
+        "response": "Phản hồi"
       },
       "detections": "Các phát hiện trong vụ việc này",
       "noDetections": "Chưa ghi nhận phát hiện nào",
@@ -739,7 +749,8 @@
         "showingAll": "Đang hiện tất cả các dòng, gồm {n} dòng về thực thể khác | Đang hiện tất cả các dòng, gồm {n} dòng về thực thể khác",
         "showAll": "Hiện tất cả các dòng",
         "onlyEntity": "Chỉ thực thể của vụ việc này",
-        "noneForEntity": "Không có dòng nào trong lần kích hoạt này nêu thực thể của vụ việc"
+        "noneForEntity": "Không có dòng nào trong lần kích hoạt này nêu thực thể của vụ việc",
+        "noneInCase": "Không có sự kiện nào trong khoảng thời gian của hồ sơ này"
       },
       "entityCount": {
         "ip": "{n} IP nguồn | {n} IP nguồn",
@@ -868,7 +879,40 @@
       "showAllEntities": "Hiển thị tất cả {label}",
       "moreEntitiesHidden": "và {n} mục khác",
       "showFewerEntities": "Hiển thị ít hơn",
-      "linkedIncidentTip": "Đã chuyển thành {n} sự cố"
+      "linkedIncidentTip": "Đã chuyển thành {n} sự cố",
+      "response": {
+        "analyzing": "Đang phân tích",
+        "analyzingFor": "Đang phân tích · {elapsed}",
+        "analysisFailed": "Phân tích thất bại",
+        "needsApproval": "Cần phê duyệt",
+        "responseRunning": "Phản hồi đang chạy",
+        "responseFailed": "Phản hồi thất bại",
+        "responseUnavailable": "Chưa tải phản hồi",
+        "countFailed": "Không thể tải số lượng Cần phê duyệt.",
+        "statusFailed": "Không thể tải trạng thái phản hồi.",
+        "waitingTip": "Cần phê duyệt: {n}",
+        "closeWaiting": "Phản hồi đang chờ phê duyệt sẽ bị từ chối.",
+        "closePlanning": "Phản hồi đang được lập kế hoạch sẽ bị từ chối khi kế hoạch sẵn sàng.",
+        "closeRunning": "Phản hồi đang chạy sẽ hoàn tất."
+      },
+      "analysis": {
+        "off": "Phân tích không khả dụng ở đây: {reason}",
+        "running": "Đang phân tích · {elapsed}",
+        "runningNote": "Bạn có thể tiếp tục làm việc; kết quả sẽ xuất hiện ở đây.",
+        "stage": "Bước {n} trên {total}: {stage}",
+        "stop": "Dừng",
+        "failed": "Phân tích đã dừng mà không có kết quả.",
+        "earlier": "Các phân tích trước",
+        "report": "Báo cáo",
+        "state": {
+          "running": "Đang chạy",
+          "waiting_input": "Đang chờ câu trả lời",
+          "completed": "Đã hoàn thành",
+          "failed": "Thất bại",
+          "cancelled": "Đã hủy"
+        },
+        "stepRunning": "đang chạy"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",
@@ -1732,7 +1776,9 @@
         "done": "Đã xóa {indicator} | Đã xóa {n} hàng chứa {indicator}",
         "failed": "Không thể xóa chỉ báo",
         "tooLarge": "{table} có {n} hàng, nhiều hơn mức trang này có thể đọc, nên không thể ghi lại một cách an toàn. Hãy chỉnh sửa trên trang Enrichment Tables.",
+        "unverified": "{table} không thể được đọc hoàn toàn, vì vậy không thể ghi lại an toàn. Hãy thử lại hoặc chỉnh sửa nó trên trang Bảng làm giàu.",
         "feedHint": "Danh sách này được làm mới từ feed; hãy xóa chỉ báo tại feed.",
+        "feedUnknown": "Không thể kiểm tra xem danh sách này có được nạp từ URL hay không. Hãy tải lại trang để xóa các chỉ báo.",
         "notFound": "{indicator} không còn trong {table}; có thể nó đã bị xóa trước đó."
       },
       "form": {
@@ -1771,6 +1817,7 @@
         "defaultSeverity": "Mức độ nghiêm trọng cho các hàng không có",
         "append": "Thêm vào danh sách thay vì thay thế nó",
         "noIndicatorColumn": "Tệp không có cột chỉ báo",
+        "notVerified": "{table} không thể được kiểm tra đầy đủ, vì vậy chưa thể thêm bất cứ thứ gì vào đó. Hãy tải lại trang và thử lại.",
         "noValidRows": "Không có hàng nào trong tệp là chỉ báo được nhận diện",
         "feedTitle": "Đăng ký một feed",
         "feedSubtitle": "Máy chủ tải CSV trong nền và giữ danh sách đồng bộ với nó.",
@@ -1792,6 +1839,8 @@
       },
       "importCsv": "Nhập CSV",
       "unreadTables": "Không thể đọc {lists}; các chỉ báo của nó không được hiển thị hoặc quét. | Không thể đọc {lists}; các chỉ báo của nó không được hiển thị hoặc quét.",
+      "listsNotLoaded": "Các danh sách chưa được tải, vì vậy chưa thể thêm hoặc nhập bất cứ thứ gì. Hãy tải lại trang và thử lại.",
+      "incompleteTables": "{lists} chỉ được đọc một phần; một số chỉ báo của nó có thể bị thiếu ở đây và trong lượt quét. | {lists} chỉ được đọc một phần; một số chỉ báo của nó có thể bị thiếu ở đây và trong lượt quét.",
       "noIndicatorColumn": "{lists} không có cột indicator, nên không có hàng nào của nó được sử dụng. | {lists} không có cột indicator, nên không có hàng nào của nó được sử dụng.",
       "skippedRows": "Các hàng không được nhận diện là chỉ báo đã bị bỏ qua: {detail}.",
       "unreadStreams": "Không thể đọc lược đồ của {streams}, nên nó không được tìm kiếm. | Không thể đọc lược đồ của {streams}, nên nó không được tìm kiếm.",

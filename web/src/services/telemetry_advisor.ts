@@ -150,6 +150,9 @@ export interface ObjectRef {
   fields: string;
   parsed: boolean;
   stream_only: boolean;
+  /** For a metric: whether a result keeps every label but `all_labels_except`. */
+  all_labels?: boolean;
+  all_labels_except?: string;
 }
 
 export interface UsageView {
@@ -169,6 +172,11 @@ export interface StreamSample {
   sizes_available: boolean;
   files_skipped: number;
   manual: boolean;
+  /** The full-text-search field mined for log patterns; absent when the sample had none. */
+  text_field?: string;
+  /** Sampled rows the patterns came from; fewer than `rows_sampled` when memory ran out. */
+  mined_rows?: number;
+  pattern_error?: string;
 }
 
 export interface SensitiveHits {
@@ -195,6 +203,7 @@ export interface FieldView {
   unused: boolean;
   sensitive: boolean;
   patterns: SensitiveHits[];
+  mergeable: boolean;
 }
 
 export interface FieldsView {
@@ -216,6 +225,79 @@ export interface ValueFieldsView {
   sampled: boolean;
   sample: StreamSample | null;
   fields: FieldStats[];
+}
+
+/** A log pattern of the latest sample; the search, filter and rule exist for an exact one. */
+export interface PatternView {
+  field: string;
+  template: string;
+  pattern_key: string;
+  pattern_rows: number;
+  pattern_share: number;
+  condition_regex: string;
+  condition_words: string;
+  exact: boolean;
+  first_seen: number;
+  last_seen: number;
+  count: CountQuery;
+  logs_filter: string;
+  target: RuleTarget;
+}
+
+export interface PatternsView {
+  sampled: boolean;
+  sample: StreamSample | null;
+  total: CountQuery | null;
+  patterns: PatternView[];
+}
+
+/** Why a query's result changes when labels are merged away. */
+export type LabelImpact = { reason: "names"; labels: string[] } | { reason: "keeps_all_labels" };
+
+export interface SeriesEstimate {
+  period_start: number;
+  period_end: number;
+  before: number;
+  after: number;
+  label_values: LabelValues[];
+}
+
+export interface LabelValues {
+  label: string;
+  values: number;
+}
+
+export type CoverageGap =
+  | { kind: "no_recent_data"; minutes: number }
+  | { kind: "estimate_stopped"; reason: string }
+  | { kind: "history_days"; days: number; expected_days: number }
+  | { kind: "unparsed_searches"; searches: number }
+  | { kind: "searches_not_read"; searches: number }
+  | { kind: "objects_unknown"; objects: number }
+  | { kind: "objects_not_scanned" }
+  | { kind: "run_errors"; error: string }
+  | { kind: "objects_not_checked"; kinds: string[] }
+  | { kind: "label_lookups_not_recorded" }
+  | { kind: "attribute_mapping_unconfirmed" }
+  | { kind: "not_a_counter"; metric_type: string };
+
+export interface LabelMergeView {
+  labels: string[];
+  metric_type: string;
+  window_days: number;
+  history_days: number;
+  estimate: SeriesEstimate | null;
+  searches: { total: number; naming: number; keeping_all_labels: number };
+  objects: {
+    object_kind: string;
+    object_id: string;
+    object_name: string;
+    folder_id: string;
+    impact: LabelImpact;
+  }[];
+  hidden_objects: number;
+  unaffected_objects: number;
+  gaps: CoverageGap[];
 }
 
 export interface IgnoreRecord {
@@ -348,6 +430,8 @@ export interface PipelinePlan {
   action: "create" | "extend";
   pipeline_id: string | null;
   pipeline_name: string;
+  /** The function a field rule's line goes into, which the pipeline runs. */
+  function_name: string | null;
 }
 
 export interface PipelineView {
@@ -357,8 +441,6 @@ export interface PipelineView {
   not_offered: string | null;
   auto: PipelinePlan | null;
   auto_blocked: string | null;
-  /** The condition of the pipeline the Advisor writes, when it writes one. */
-  auto_text: string | null;
 }
 
 export type FleetTargetClass = "exclusive" | "shared" | "unresolved";
@@ -542,6 +624,13 @@ const telemetryAdvisor = {
   ) => http().get<FieldsView>(`${streamPath(org, type, stream)}/fields`, { params, signal }),
   valueFields: (org: string, type: AdvisorStreamType, stream: string, signal?: AbortSignal) =>
     http().get<ValueFieldsView>(`${streamPath(org, type, stream)}/value-fields`, { signal }),
+  patterns: (org: string, stream: string, signal?: AbortSignal) =>
+    http().get<PatternsView>(`${streamPath(org, "logs", stream)}/patterns`, { signal }),
+  labelMerge: (org: string, stream: string, labels: string[], signal?: AbortSignal) =>
+    http().get<LabelMergeView>(`${streamPath(org, "metrics", stream)}/label-merge`, {
+      params: { labels: labels.join(",") },
+      signal,
+    }),
   analyse: (org: string, type: AdvisorStreamType, stream: string) =>
     http().post<{ status: string }>(`${streamPath(org, type, stream)}/analyse`),
   ignores: (org: string, signal?: AbortSignal) =>

@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, inject, provide, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
@@ -37,6 +37,8 @@ import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import CodingAgentSetup from "./CodingAgentSetup.vue";
 import { CODING_AGENT_TAB, STEP_BY_STEP_TAB } from "./codingAgentPrompt";
+import { FIRST_EVENT_OPENS_AI } from "@/composables/firstEvent/firstEventReporter";
+import { PAGE_HEADING_OWNED_KEY } from "@/lib/core/PageHeader/pageHeading";
 
 const props = defineProps<{
   categorySlug: string;
@@ -55,6 +57,7 @@ const store = useStore();
 const { aiContent, endpoint } = useIngestion();
 const route = useRoute();
 const router = useRouter();
+provide(FIRST_EVENT_OPENS_AI, true);
 
 const category = computed<AICategory | undefined>(() =>
   aiCategories.find((c) => c.slug === props.categorySlug),
@@ -112,7 +115,7 @@ const richContent = computed(() =>
 
 // Only a user's tab switch writes `?tab=`: a watcher would also fire on navigation away and stamp the next route.
 const tabFromQuery = (tab: unknown) =>
-  tab === CODING_AGENT_TAB ? CODING_AGENT_TAB : STEP_BY_STEP_TAB;
+  tab === STEP_BY_STEP_TAB ? STEP_BY_STEP_TAB : CODING_AGENT_TAB;
 const activeTab = ref<string | number>(tabFromQuery(route?.query?.tab));
 watch(
   () => route?.query?.tab,
@@ -133,6 +136,18 @@ const agentDefaultStream = computed(
 );
 const agentGuideName = computed(
   () => richContent.value?.provider.name ?? String(integration.value?.name ?? ""),
+);
+
+// Without a host title (onboarding), only the rich card's hero names the provider, so every other view does.
+const pageHeadingOwned = inject(PAGE_HEADING_OWNED_KEY, null);
+const showHeading = computed(
+  () =>
+    !pageHeadingOwned?.value &&
+    !(
+      activeTab.value === STEP_BY_STEP_TAB &&
+      richContent.value &&
+      !(passcodeForbidden.value && richContentNeedsPasscode.value)
+    ),
 );
 </script>
 
@@ -156,6 +171,13 @@ const agentGuideName = computed(
         data-test="ai-integration-tab-step-by-step"
       />
     </OTabs>
+    <h1
+      v-if="showHeading"
+      class="text-text-heading mt-4 px-1 text-2xl leading-tight font-semibold text-balance"
+      data-test="ai-integration-detail-title"
+    >
+      {{ agentGuideName }}
+    </h1>
     <CodingAgentSetup
       v-if="contentSettled && activeTab === CODING_AGENT_TAB"
       :key="`agent-${integrationSlug}`"

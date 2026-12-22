@@ -39,7 +39,7 @@
 // trigger_condition keeps number types.
 
 import { z } from "zod";
-import type { Translator } from "./QueryConfig.schema";
+import { isWholeMinutes, type Translator } from "./QueryConfig.schema";
 
 // Validation messages are i18n-driven — `alerts.validation.*` locale keys,
 // resolved via the injected `t`.
@@ -68,6 +68,11 @@ export const makeSilenceSchema = (t: Translator) =>
     .refine(
       (v) => !isBlank(v) && !Number.isNaN(Number(v)) && Number(v) >= 0,
       t("alerts.validation.silenceNonNegative"),
+    )
+    // The payload cuts a part of a minute, so 2.5 would save as 2.
+    .refine(
+      (v) => !(Number(v) >= 0) || isWholeMinutes(Number(v)),
+      t("alerts.validation.wholeMinutes"),
     )
     // Output stays `number` so composed z.infer types are unchanged. Inert at
     // runtime — TanStack does not write a validator's parsed output back onto
@@ -147,23 +152,25 @@ export const makeAlertSettingsShape = (t: Translator) =>
  *
  * `isRealTime` gates the period rule: the period input renders (and is validated
  * ≥ 1) only for scheduled alerts. In realtime mode period is not rendered and
- * keeps its default value, so it is a plain `z.coerce.number()` with no min.
+ * keeps its default value, so it has no rule.
+ * Must last and Keep firing are hidden for realtime too, and the payload sends 0 for them.
  */
 export const createAlertSettingsSchema = (t: Translator, isRealTime: boolean) =>
   z.object({
     trigger_condition: z.object({
       silence: makeSilenceSchema(t),
-      period: isRealTime ? z.coerce.number() : makePeriodSchema(t),
+      period: isRealTime ? z.unknown().optional() : makePeriodSchema(t),
     }),
-    _ui: z.object({ pendingPeriod: makePendingPeriodSchema(t) }).optional(),
+    _ui: isRealTime
+      ? z.unknown().optional()
+      : z.object({ pendingPeriod: makePendingPeriodSchema(t) }).optional(),
     destinations: z.array(z.string()).optional(),
-    workflows: z.array(z.string()).optional(),
     creates_incident: alertSettingsCreatesIncidentSchema,
     incident_title_template: alertSettingsIncidentTitleTemplateSchema,
     notify_on_recovery: alertSettingsNotifyOnRecoverySchema,
     recovery_destinations: alertSettingsRecoveryDestinationsSchema,
     warning_destinations: alertSettingsWarningDestinationsSchema,
-    keep_firing_for: makeKeepFiringForSchema(t),
+    keep_firing_for: isRealTime ? z.unknown().optional() : makeKeepFiringForSchema(t),
     suppress_repeats: alertSettingsSuppressRepeatsSchema,
   });
 

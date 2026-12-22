@@ -136,6 +136,34 @@ describe("alert_destination service", () => {
       );
     });
 
+    it("sends the loaded ETag as If-Match only when the caller has one", async () => {
+      mockHttpInstance.put.mockResolvedValue({ data: { success: true } });
+      const data = { name: "hook" };
+
+      await destination.update({
+        org_identifier: "o",
+        destination_name: "hook",
+        data,
+        revision: '"r1"',
+      });
+      expect(mockHttpInstance.put).toHaveBeenLastCalledWith(
+        "/api/o/alerts/destinations/hook",
+        data,
+        { headers: { "If-Match": '"r1"' } },
+      );
+
+      await destination.update({
+        org_identifier: "o",
+        destination_name: "hook",
+        data,
+        revision: "",
+      });
+      expect(mockHttpInstance.put).toHaveBeenLastCalledWith(
+        "/api/o/alerts/destinations/hook",
+        data,
+      );
+    });
+
     it("should URL-encode destination name with special characters", async () => {
       const params = {
         org_identifier: "org123",
@@ -398,6 +426,27 @@ describe("alert_destination service", () => {
       expect(mockHttpInstance.post).toHaveBeenCalledWith(
         `/api/${params.org_identifier}/alerts/destinations/test`,
         params.data,
+      );
+    });
+  });
+
+  describe("testSend", () => {
+    it.each([
+      ["no options", undefined],
+      ["the caller's own 403 handling", { silentForbidden: true }],
+    ])("posts the test message with %s", async (_label, options) => {
+      const data = { kind: "alert" };
+      mockHttpInstance.post.mockResolvedValue({ data: {} });
+
+      await destination.testSend(
+        { org_identifier: "org1", destination_name: "a b", data },
+        options,
+      );
+
+      expect(mockHttpInstance.post).toHaveBeenCalledWith(
+        "/api/org1/alerts/destinations/a%20b/test_send",
+        data,
+        options,
       );
     });
   });

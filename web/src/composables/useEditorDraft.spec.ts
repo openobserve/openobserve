@@ -426,6 +426,16 @@ describe("useEditorDraft", () => {
       expect(draft.hasUnsavedChanges()).toBe(true);
     });
 
+    it("keeps a stored draft without asking when started with keepStored", async () => {
+      seed(editScope, { name: "draft name" });
+      const draft = await mountHost();
+      await draft.start({ keepStored: true });
+
+      expect(byTest("editor-draft-restore-dialog")).toBeNull();
+      expect(readEditorDraft(editScope)).not.toBeNull();
+      expect(form.name).not.toBe("draft name");
+    });
+
     it("restores a list entry's secret by its label, not its position", async () => {
       type Rows = { rows: { key: string; value: string }[] };
       const rows = reactive<Rows>({

@@ -405,7 +405,7 @@ import {
 } from "@/utils/dashboard/panelConfigDefaults";
 import { parseCalendarToken } from "@/utils/dashboard/calendarPeriods";
 import { getVariableSuggestions } from "@/utils/dashboard/variableSuggestions";
-import { panelRefreshTargets } from "@/utils/dashboard/convertCustomChartData";
+import { panelRefreshTargets } from "@/utils/dashboard/customChartRun";
 import { createDashboardsContextProvider, contextRegistry } from "@/composables/contextProviders";
 import { useVariablesManager } from "@/composables/dashboard/useVariablesManager";
 import { PanelEditor } from "@/components/dashboards/PanelEditor";
@@ -1403,6 +1403,8 @@ export default defineComponent({
     watch(
       () => dashboardPanelData.data.type,
       async () => {
+        // The custom-chart Save guard reads this list before re-validating; the old type's errors must not block it.
+        errorData.errors.splice(0);
         await nextTick();
         chartData.value = JSON.parse(JSON.stringify(dashboardPanelData.data));
         panelEditorRef.value?.initChartData(dashboardPanelData.data, {
@@ -1920,7 +1922,7 @@ export default defineComponent({
       dashId: string,
       mode: PanelSaveMode = "view",
     ): Promise<boolean> => {
-      // Left generic: these errors are never cleared before this guard, so they can be stale.
+      // Left generic: these can be a stale error from an earlier run of the same chart type.
       if (dashboardPanelData.data.type === "custom_chart" && errorData.errors.length > 0) {
         showErrorNotification(t("dashboard.addPanel.fixErrors"));
         return false;

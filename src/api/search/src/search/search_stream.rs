@@ -262,7 +262,7 @@ where
     let search = run(tx).instrument(http_span);
 
     // Reports and audits after the run, also when the client left before it ended.
-    tokio::spawn(async move {
+    config::meta::audit::audit_ctx::spawn(async move {
         let outcome = search.await;
         let code = match &outcome {
             _ if client_left.load(std::sync::atomic::Ordering::Acquire) => 499,

@@ -246,7 +246,7 @@
       "excludeFailed": "{name}을(를) 보안에서 제거하지 못했습니다",
       "hunt": {
         "title": "모든 보안 소스를 한 번에 검색",
-        "hint": "IP 주소, 사용자 또는 호스트를 입력하세요. 각 소스는 고유한 열로 검색되며, 각 행에는 어느 소스에서 왔는지 표시됩니다.",
+        "hint": "IP 주소 또는 네트워크, 사용자 또는 호스트를 입력하세요. IP는 소스, 대상, 그리고 메시지 또는 경로 텍스트에서 일치됩니다. 각 행에는 어떤 소스에서 왔는지 표시됩니다.",
         "noMatches": "이 기간에 일치하는 항목이 없습니다",
         "noMatchesHint": "시간 범위를 넓히거나 한 종류 대신 모든 필드를 검색하세요.",
         "noFields": "필드는 소스마다 다릅니다. 필드를 보려면 소스 하나를 선택하세요.",
@@ -263,7 +263,7 @@
         "placeholder": {
           "any": "IP 주소, 사용자, 호스트 또는 텍스트",
           "user": "dave, ACME\\dave 또는 dave{'@'}acme.io",
-          "ip": "185.220.101.47",
+          "ip": "185.220.101.47 또는 185.220.101.0/24",
           "host": "호스트 이름"
         },
         "column": {
@@ -271,10 +271,12 @@
           "source": "소스",
           "user": "사용자",
           "ip": "소스 IP",
+          "dstIp": "대상 IP",
           "host": "호스트",
           "action": "작업",
           "outcome": "결과",
-          "message": "메시지"
+          "message": "메시지",
+          "url": "URL 또는 경로"
         }
       }
     },
@@ -456,6 +458,13 @@
         "action": "작업",
         "object": "객체",
         "host": "호스트"
+      },
+      "response": {
+        "inCase": "케이스 내",
+        "waiting": "승인 대기 중인 대응 | 승인 대기 중인 대응 {n}개",
+        "running": "대응 실행 중",
+        "unavailable": "대응이 로드되지 않음",
+        "open": "열림"
       }
     },
     "cases": {
@@ -499,7 +508,8 @@
         "overview": "개요",
         "alerts": "알림",
         "timeline": "타임라인",
-        "analysis": "분석"
+        "analysis": "분석",
+        "response": "대응"
       },
       "detections": "이 케이스의 탐지",
       "noDetections": "아직 기록된 탐지가 없습니다",
@@ -739,7 +749,8 @@
         "showingAll": "다른 엔터티에 관한 {n}개 행을 포함해 모든 행을 표시합니다 | 다른 엔터티에 관한 {n}개 행을 포함해 모든 행을 표시합니다",
         "showAll": "모든 행 표시",
         "onlyEntity": "이 케이스의 엔터티만",
-        "noneForEntity": "이 발생에는 이 케이스의 엔터티를 가리키는 행이 없습니다"
+        "noneForEntity": "이 발생에는 이 케이스의 엔터티를 가리키는 행이 없습니다",
+        "noneInCase": "이 케이스의 시간 범위 내에 이벤트가 없습니다"
       },
       "entityCount": {
         "ip": "{n} 소스 IP | {n} 소스 IP",
@@ -868,7 +879,40 @@
       "showAllEntities": "{label} 모두 보기",
       "moreEntitiesHidden": "외 {n}개",
       "showFewerEntities": "간단히 보기",
-      "linkedIncidentTip": "{n}개 인시던트로 에스컬레이션됨"
+      "linkedIncidentTip": "{n}개 인시던트로 에스컬레이션됨",
+      "response": {
+        "analyzing": "분석 중",
+        "analyzingFor": "분석 중 · {elapsed}",
+        "analysisFailed": "분석 실패",
+        "needsApproval": "승인 필요",
+        "responseRunning": "대응 실행 중",
+        "responseFailed": "대응 실패",
+        "responseUnavailable": "대응이 로드되지 않음",
+        "countFailed": "승인 필요 개수를 불러올 수 없습니다.",
+        "statusFailed": "대응 상태를 불러올 수 없습니다.",
+        "waitingTip": "승인 필요: {n}",
+        "closeWaiting": "승인 대기 중인 대응은 거절됩니다.",
+        "closePlanning": "계획 중인 대응은 계획이 준비되면 거절됩니다.",
+        "closeRunning": "실행 중인 대응은 완료됩니다."
+      },
+      "analysis": {
+        "off": "여기서는 분석을 사용할 수 없습니다: {reason}",
+        "running": "분석 실행 중 · {elapsed}",
+        "runningNote": "계속 작업하셔도 됩니다. 결과는 여기에 표시됩니다.",
+        "stage": "{total}단계 중 {n}단계: {stage}",
+        "stop": "중지",
+        "failed": "분석이 결과 없이 중지되었습니다.",
+        "earlier": "이전 분석",
+        "report": "보고서",
+        "state": {
+          "running": "실행 중",
+          "waiting_input": "답변 대기 중",
+          "completed": "완료됨",
+          "failed": "실패",
+          "cancelled": "취소됨"
+        },
+        "stepRunning": "실행 중"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",
@@ -1732,7 +1776,9 @@
         "done": "{indicator} 제거됨 | {indicator}을(를) 담고 있는 {n}개 행 제거됨",
         "failed": "인디케이터를 제거할 수 없습니다",
         "tooLarge": "{table}의 행이 {n}개로 이 페이지에서 읽을 수 있는 양을 초과하므로 안전하게 다시 쓸 수 없습니다. 보강 테이블 페이지에서 편집하세요.",
+        "unverified": "{table}을(를) 완전히 읽을 수 없어 안전하게 다시 쓸 수 없습니다. 다시 시도하거나 보강 테이블 페이지에서 편집하세요.",
         "feedHint": "이 목록은 피드에서 새로 고쳐집니다. 피드에서 인디케이터를 제거하세요.",
+        "feedUnknown": "이 목록이 URL에서 공급되는지 확인할 수 없습니다. 인디케이터를 제거하려면 페이지를 새로고침하세요.",
         "notFound": "{table}에 {indicator}이(가) 더 이상 없습니다. 이미 제거되었을 수 있습니다."
       },
       "form": {
@@ -1771,6 +1817,7 @@
         "defaultSeverity": "심각도가 없는 행에 적용할 심각도",
         "append": "목록을 교체하지 않고 추가",
         "noIndicatorColumn": "파일에 인디케이터 열이 없습니다",
+        "notVerified": "{table}을(를) 완전히 확인할 수 없어 아직 아무것도 추가할 수 없습니다. 페이지를 새로고침한 후 다시 시도하세요.",
         "noValidRows": "파일에서 인식되는 인디케이터가 있는 행이 없습니다",
         "feedTitle": "피드 구독",
         "feedSubtitle": "서버가 백그라운드에서 CSV를 가져와 목록을 해당 CSV와 동기화합니다.",
@@ -1792,6 +1839,8 @@
       },
       "importCsv": "CSV 가져오기",
       "unreadTables": "{lists}을(를) 읽을 수 없어 해당 지표를 표시하거나 스캔하지 않았습니다. | {lists}을(를) 읽을 수 없어 해당 지표를 표시하거나 스캔하지 않았습니다.",
+      "listsNotLoaded": "목록이 로드되지 않아 아직 아무것도 추가하거나 가져올 수 없습니다. 페이지를 새로고침한 후 다시 시도하세요.",
+      "incompleteTables": "{lists}을(를) 부분적으로만 읽었습니다. 일부 인디케이터가 여기와 스윕에서 누락되었을 수 있습니다. | {lists}을(를) 부분적으로만 읽었습니다. 일부 인디케이터가 여기와 스윕에서 누락되었을 수 있습니다.",
       "noIndicatorColumn": "{lists}에 지표 열이 없어 어떤 행도 사용되지 않습니다. | {lists}에 지표 열이 없어 어떤 행도 사용되지 않습니다.",
       "skippedRows": "지표로 인식할 수 없는 행은 건너뛰었습니다: {detail}.",
       "unreadStreams": "{streams}의 스키마를 읽을 수 없어 검색하지 않았습니다. | {streams}의 스키마를 읽을 수 없어 검색하지 않았습니다.",

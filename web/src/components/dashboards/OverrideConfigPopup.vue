@@ -414,6 +414,7 @@ import { applyTableOptions } from "@/utils/dashboard/tableOptions";
 import { lineThicknessOf } from "@/utils/dashboard/promqlChartSeriesProps";
 import SeriesFormatControls from "./SeriesFormatControls.vue";
 import { valueMappingPatternErrors } from "./addPanel/valueMappingErrors";
+import { isRowTimeline } from "@/utils/dashboard/chartTypeGroups";
 import {
   type SeriesOverrideDraft,
   type SeriesOverridePreviewSource,
@@ -423,6 +424,7 @@ import {
   isSeriesOverrideEntry,
   serializeSeriesOverrides,
   seriesPatternError,
+  isDecimalsOutOfRange,
   toSeriesOverrideDraft,
   useSeriesOverridePreview,
   withSeriesOverrideEntries,
@@ -785,11 +787,14 @@ export default defineComponent({
       }
     };
 
-    // An invalid pattern can never match, so Save stays on the dialog and shows its error.
+    // An invalid pattern or Decimals value keeps Save on the dialog, which shows the error.
+    // A state timeline hides Decimals, so its value is not checked there.
     const saveSeriesOverrides = () => {
+      const checksDecimals = !isRowTimeline(props.chartType);
       const invalidIdx = seriesDrafts.value.findIndex(
         (d) =>
           seriesPatternError(d) !== null ||
+          (checksDecimals && isDecimalsOutOfRange(d.decimals)) ||
           Object.keys(valueMappingPatternErrors(d.valueMappings, t)).length > 0,
       );
       if (invalidIdx !== -1) {

@@ -113,7 +113,7 @@ jobs:
 
       - uses: ./.github/actions/github-auth
       - name: Setup Rust Toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: nightly-2026-12-01
           targets: x86_64-unknown-linux-gnu
@@ -156,7 +156,7 @@ jobs:
           fi
 
       - name: Run clippy
-        run: cargo --config net.git-fetch-with-cli=true clippy --workspace --all-targets -- -W clippy::too_many_lines -W clippy::cognitive_complexity -W clippy::excessive_nesting -D warnings
+        run: cargo --config net.git-fetch-with-cli=true clippy --workspace --all-targets -- -W clippy::too_many_lines -W clippy::cognitive_complexity -W clippy::excessive_nesting -W clippy::items_after_statements -D warnings
 
   backend_unit_tests_postgres:
     needs: [check_changes]
@@ -190,12 +190,12 @@ jobs:
 
       - uses: ./.github/actions/github-auth
       - name: Setup Rust Toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: nightly-2026-12-01
           targets: x86_64-unknown-linux-gnu
 
-      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
         with:
@@ -259,12 +259,12 @@ jobs:
 
       - uses: ./.github/actions/github-auth
       - name: Setup Rust Toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: nightly-2026-12-01
           targets: x86_64-unknown-linux-gnu
 
-      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
         with:
@@ -384,7 +384,8 @@ jobs:
             mapfile -t specs < ../ui-picked-specs/picked.txt
             [ "${#specs[@]}" -gt 0 ] || { echo "No spec reaches this change."; exit 0; }
           fi
-          npx vitest run "${specs[@]}" --coverage --shard="${{ matrix.shard }}/$SHARDS" --reporter=default --reporter=blob \
+          # Seven forks on eight CPUs overrun the runner's memory and get it evicted; four peak about 4 GiB lower.
+          npx vitest run "${specs[@]}" --maxWorkers=4 --coverage --shard="${{ matrix.shard }}/$SHARDS" --reporter=default --reporter=blob \
             --coverage.reportOnFailure --coverage.reporter=json \
             --coverage.thresholds.lines=0 --coverage.thresholds.functions=0 \
             --coverage.thresholds.branches=0 --coverage.thresholds.statements=0

@@ -583,7 +583,7 @@ describe("useRoleSummary - grants inside a drill-in row", () => {
     });
   });
 
-  // Synthetics and workflow ids carry no folder prefix, so the folder's loaded items place them.
+  // Synthetics ids carry no folder prefix, so the folder's loaded items place them.
   it("places a plain-id monitor in the folder whose loaded items contain it", () => {
     const s = setup();
     const synthFolder = {

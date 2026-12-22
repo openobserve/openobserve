@@ -201,6 +201,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #actions>
         <template v-if="incidentDetails">
           <OButton
+            v-if="autoResolveShown"
+            variant="outline"
+            size="sm"
+            icon-left="build"
+            data-test="incident-autoresolve-triage"
+            @click="triageWithAutoResolve"
+          >
+            {{
+              autoResolveLiveRunId
+                ? t("autoresolve.incident.viewRun")
+                : t("autoresolve.incident.triage")
+            }}
+          </OButton>
+          <OButton
             v-if="incidentDetails.status === 'open'"
             variant="primary"
             size="sm"
@@ -333,9 +347,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :refusal="rcaRefusal"
               :analyze-credit-cost="aiCreditCosts?.incident ?? null"
               :reanalyze-credit-cost="aiCreditCosts?.incident_reanalysis ?? null"
-              :firings="triggers"
-              :alerts-now="rcaAlertsNow"
-              :incident-events="rcaIncidentEvents"
+              :firings="analysisCase ? (analysisCase.triggers ?? []) : triggers"
+              :alerts-now="analysisCaseId ? null : rcaAlertsNow"
+              :incident-events="analysisCaseId ? null : rcaIncidentEvents"
+              :from-case="rcaFromCase"
+              :linked-cases="rcaLinkedCases"
+              :autoresolve-compose="autoResolveCompose"
               @trigger-rca="triggerRca"
               @cancel-rca="cancelRca"
               @view-run="viewRcaRun"
@@ -345,6 +362,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @open-report="activeTab = 'report'"
               @open-analysis="activeTab = 'incidentAnalysis'"
               @retry-report="retryRcaReport"
+              @retry-case="retryAnalysisSource"
             />
 
             <!-- Tab Content Area -->
@@ -1291,6 +1309,7 @@ import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import {
   defineComponent,
+  nextTick,
   ref,
   watch,
   computed,
@@ -1410,6 +1429,9 @@ import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import { useIncidentRca } from "@/composables/useIncidentRca";
+import type { RcaFromCase } from "./rca/rcaLight";
+import { analysisSource } from "@/utils/security/caseGrouping";
+import { autoresolveIncidentQuery } from "@/services/autoresolve.queries";
 import type { RcaAskPayload } from "@/utils/incidents/rcaAskAttachment";
 import BillingService, { type AiCreditCounts } from "@/services/billings";
 import config from "@/aws-exports";
@@ -1975,6 +1997,78 @@ export default defineComponent({
       return resp ? chipDimensionGroups(resp, semanticGroups.value) : {};
     });
 
+    // An incident a case's escalation opened has no alerts of its own, so its analysis is the case's.
+    const analysisSourceState = computed(() =>
+      analysisSource(
+        incidentEvents.data.value,
+        incidentEvents.isError.value,
+        !!incidentDetails.value?.linked_ids?.length,
+      ),
+    );
+    const analysisCaseId = computed(() => {
+      const source = analysisSourceState.value;
+      return typeof source === "object" ? source.caseId : null;
+    });
+    const analysisCase = ref<IncidentWithAlerts | null>(null);
+    const analysisCaseFailed = ref(false);
+    const loadAnalysisCase = async () => {
+      const org = incidentOrgId.value;
+      const id = analysisCaseId.value;
+      analysisCase.value = null;
+      analysisCaseFailed.value = false;
+      if (!id) return;
+      try {
+        const response = await incidentsService.get(org, id);
+        if (analysisCaseId.value === id) analysisCase.value = response.data;
+      } catch (error) {
+        console.error("Failed to load the case of an escalated incident:", error);
+        if (analysisCaseId.value === id) analysisCaseFailed.value = true;
+      }
+    };
+    watch(analysisCaseId, () => void loadAnalysisCase(), { immediate: true });
+    const retryAnalysisSource = () =>
+      analysisSourceState.value === "failed"
+        ? void incidentEvents.refetch()
+        : void loadAnalysisCase();
+    // An empty id means the opening case is not known yet, so no analysis shows.
+    const rcaFromCase = computed<RcaFromCase | null>(() => {
+      const source = analysisSourceState.value;
+      if (source === "own") return null;
+      if (source === "loading" || source === "failed")
+        return { id: "", title: null, state: source };
+      const id = source.caseId;
+      if (analysisCaseFailed.value) return { id, title: null, state: "failed" };
+      const record = analysisCase.value;
+      return record
+        ? { id, title: record.title || null, state: "ready" }
+        : { id, title: null, state: "loading" };
+    });
+    // Cases linked into this incident, named from the response read the AutoResolve panel already makes.
+    const autoresolveResponse = useQuery(() =>
+      Object.assign(
+        autoresolveIncidentQuery(incidentOrgId.value, incidentDetails.value?.id ?? ""),
+        {
+          enabled:
+            config.isEnterprise == "true" &&
+            store.state.zoConfig?.autoresolve_enabled === true &&
+            !!incidentOrgId.value &&
+            !!incidentDetails.value?.id,
+        },
+      ),
+    );
+    const rcaLinkedCases = computed<RcaFromCase[]>(() =>
+      (autoresolveResponse.data.value?.linked_cases ?? []).map((c) => ({
+        id: c.incident_id,
+        title: c.title || null,
+        state: "ready",
+      })),
+    );
+    const analysisRecord = computed(() => {
+      const source = analysisSourceState.value;
+      if (source === "own") return incidentDetails.value;
+      return typeof source === "object" ? analysisCase.value : null;
+    });
+
     // Run state, history and report text come from the detail's `rca`; while the
     // run is live or the Analysis tab is open, one live stream keeps them current.
     const {
@@ -2011,12 +2105,44 @@ export default defineComponent({
       resume: resumeRca,
     } = useIncidentRca(
       incidentOrgId,
-      incidentDetails,
+      analysisRecord,
       computed(() => activeTab.value === "incidentAnalysis" || activeTab.value === "report"),
     );
 
     // J5: this routed page hands Ask to MainLayout; a new chat with the analysis attached.
     const askAboutRca = (payload: RcaAskPayload) => emit("sendToAiChat", payload);
+
+    // No answer means AutoResolve is off or refused the person, and then nothing of it is drawn.
+    const autoResolveShown = computed(() => !!autoresolveResponse.data.value);
+    const autoResolveLiveRunId = computed(() => {
+      const run = autoresolveResponse.data.value?.run;
+      return run?.live ? run.run_id : null;
+    });
+    const autoResolveCompose = ref(0);
+    const autoResolveComposeAsked = ref(false);
+    // The section mounts with the loaded incident's Analysis tab, so a request waits for both.
+    watch(
+      () => autoResolveComposeAsked.value && !loading.value && !!incidentDetails.value,
+      async (ready) => {
+        if (!ready) return;
+        autoResolveComposeAsked.value = false;
+        activeTab.value = "incidentAnalysis";
+        await nextTick();
+        autoResolveCompose.value++;
+      },
+    );
+    const triageWithAutoResolve = () => {
+      const runId = autoResolveLiveRunId.value;
+      if (!runId) {
+        autoResolveComposeAsked.value = true;
+        return;
+      }
+      void router.push({
+        name: "autoresolveRun",
+        params: { id: runId },
+        query: { org_identifier: incidentOrgId.value },
+      });
+    };
 
     // A run that starts or ends adds an AI event to the Activity timeline.
     watch([() => rcaSummary.value?.run_id, () => rcaSummary.value?.state], () => {
@@ -2412,13 +2538,13 @@ export default defineComponent({
           if (incidentIdFromUrl.trim().length > 0) {
             // `?tab=<tab>` opens the page on that tab (`incidentAnalysis` from the list's AI analysis cell).
             // The key is consumed once: dropping it keeps a later reload on the tab the user chose.
-            const { tab, ...restQuery } = router.currentRoute.value.query;
+            const { tab, autoresolve, ...restQuery } = router.currentRoute.value.query;
             // The page is reused across incidents, so another incident opens on the first tab.
             if (previousId && previousId !== incidentIdFromUrl) activeTab.value = tabOrder.value[0];
-            if (tab !== undefined) {
-              if (isIncidentTab(tab)) {
-                activeTab.value = tab;
-              }
+            if (isIncidentTab(tab)) activeTab.value = tab;
+            // `?autoresolve=new` asks for the AutoResolve new-run box; it is consumed once, like `tab`.
+            if (autoresolve === "new") autoResolveComposeAsked.value = true;
+            if (tab !== undefined || autoresolve !== undefined) {
               void router.replace({ query: restQuery });
             }
             loadDetails(incidentIdFromUrl);
@@ -2965,6 +3091,11 @@ export default defineComponent({
       isSelectedComposite,
       incidentOrgId,
       rcaSummary,
+      analysisCase,
+      analysisCaseId,
+      rcaFromCase,
+      rcaLinkedCases,
+      retryAnalysisSource,
       rcaStale,
       rcaError,
       rcaReportRun,
@@ -2996,6 +3127,10 @@ export default defineComponent({
       cancelRca,
       resumeRca,
       askAboutRca,
+      autoResolveShown,
+      autoResolveLiveRunId,
+      autoResolveCompose,
+      triageWithAutoResolve,
       isDarkMode,
       activeTab,
       tabOrder,

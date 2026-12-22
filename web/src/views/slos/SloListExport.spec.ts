@@ -168,7 +168,8 @@ describe("SloList export", () => {
 
 describe("SloList import", () => {
   it("opens the import page in the folder the list is showing", async () => {
-    (router as any).currentRoute.value.query = { folder: "payments" };
+    // A real navigation: an earlier mount's startup navigation can land late and replace a hand-set query.
+    await router.replace({ query: { folder: "payments" } });
     const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
     const wrapper: any = await mountList();
 
@@ -180,6 +181,6 @@ describe("SloList import", () => {
     });
     expect(router.resolve({ name: "importSlo" }).path).toMatch(/\/slos\/import$/);
     push.mockRestore();
-    (router as any).currentRoute.value.query = {};
+    await router.replace({ query: {} });
   });
 });

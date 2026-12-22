@@ -271,6 +271,8 @@ pub struct FieldView {
     pub sensitive: bool,
     /// Patterns its sampled values matched often enough to count.
     pub patterns: Vec<SensitiveHits>,
+    /// A metric label the merge analysis accepts.
+    pub mergeable: bool,
 }
 
 /// The field table; the sample's figures come from the stream's latest sample, if any.
@@ -345,6 +347,13 @@ impl FieldParams {
             page_size: self.page_size,
         }
     }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct LabelMergeParams {
+    /// Labels to merge, comma-separated.
+    pub labels: String,
 }
 
 /// One stream's latest sample, as its rows read back.
@@ -449,11 +458,41 @@ pub enum ReadError {
     #[error(transparent)]
     Authz(#[from] crate::authz::list::AuthzUnavailable),
     #[error(transparent)]
-    Other(#[from] anyhow::Error),
+    Other(anyhow::Error),
+}
+
+impl From<anyhow::Error> for ReadError {
+    fn from(error: anyhow::Error) -> Self {
+        #[cfg(feature = "enterprise")]
+        if let Some(outage) = crate::authz::unavailable::list_unavailable(&error) {
+            return Self::Authz(crate::authz::unavailable::unavailable(
+                crate::authz::unavailable::SITE_PERMISSION_CHECK,
+                outage,
+            ));
+        }
+        #[cfg(feature = "enterprise")]
+        if let Some(outage) = error
+            .downcast_ref::<infra::errors::Error>()
+            .and_then(crate::authz::unavailable::search_unavailable)
+        {
+            return Self::Authz(crate::authz::unavailable::unavailable(
+                crate::authz::unavailable::SITE_STREAM_CHECK,
+                outage,
+            ));
+        }
+        Self::Other(error)
+    }
 }
 
 impl From<infra::errors::Error> for ReadError {
     fn from(error: infra::errors::Error) -> Self {
+        #[cfg(feature = "enterprise")]
+        if let Some(outage) = crate::authz::unavailable::search_unavailable(&error) {
+            return Self::Authz(crate::authz::unavailable::unavailable(
+                crate::authz::unavailable::SITE_STREAM_CHECK,
+                outage,
+            ));
+        }
         Self::Other(error.into())
     }
 }
@@ -732,6 +771,7 @@ pub fn field_views(
                             .collect()
                     })
                     .unwrap_or_default(),
+                mergeable: false,
             }
         })
         .filter(|view| match params.flag {
@@ -837,6 +877,29 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn an_authz_outage_is_the_authz_variant_not_other() {
+        use crate::authz::unavailable::{AuthzUnavailable, UnavailableReason};
+
+        let outage = AuthzUnavailable::from(UnavailableReason::Timeout);
+        let error = ReadError::from(anyhow::Error::new(outage));
+        assert!(matches!(error, ReadError::Authz(got) if got == outage));
+        let other = ReadError::from(anyhow::anyhow!("scan failed"));
+        assert!(matches!(other, ReadError::Other(_)));
+
+        let search = infra::errors::Error::ErrorCode(infra::errors::ErrorCodes::AuthzUnavailable(
+            "timeout".into(),
+        ));
+        assert!(matches!(ReadError::from(search), ReadError::Authz(got) if got == outage));
+        let wrapped = anyhow::Error::new(infra::errors::Error::ErrorCode(
+            infra::errors::ErrorCodes::AuthzUnavailable("timeout".into()),
+        ));
+        assert!(matches!(ReadError::from(wrapped), ReadError::Authz(got) if got == outage));
+        let failed = infra::errors::Error::Message("scan failed".into());
+        assert!(matches!(ReadError::from(failed), ReadError::Other(_)));
+    }
 
     fn head(stream: &str) -> RowHead {
         RowHead {

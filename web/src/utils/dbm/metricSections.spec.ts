@@ -24,6 +24,7 @@ import {
   DBM_METRIC_SECTIONS,
   dbmHostScopeState,
   dbmHostSelector,
+  dbmSectionMissingColumn,
 } from "./metricSections";
 
 /** Key-echoing stub — the assertions read the KEY, not real copy. */
@@ -264,6 +265,43 @@ describe("buildDbmSectionPanel — server-counter panels (sql-server)", () => {
     expect(q).toContain("o2_dbm_engine = 'postgresql'");
     expect(q).toContain("o2_dbm_database = 'orders'");
     expect(q).toContain("SUM(o2_dbm_shared_blks_read)");
+  });
+});
+
+describe("dbmSectionMissingColumn", () => {
+  it("names the divisor a sql-rate chart cannot measure without", () => {
+    const known = new Set(["o2_dbm_kind", "o2_dbm_exec_time_s"]);
+    expect(dbmSectionMissingColumn(panelDef("activity", "avgDuration"), known)).toBe(
+      "o2_dbm_calls",
+    );
+  });
+
+  it("names the counter a sql-server chart sums", () => {
+    const known = new Set(["o2_dbm_kind", "o2_dbm_calls"]);
+    expect(dbmSectionMissingColumn(panelDef("blocks", "blksHit"), known)).toBe(
+      "o2_dbm_shared_blks_hit",
+    );
+  });
+
+  it("withholds nothing while the columns are unknown, or once they hold what the chart measures", () => {
+    for (const def of [panelDef("activity", "avgDuration"), panelDef("blocks", "blksHit")]) {
+      expect(dbmSectionMissingColumn(def, null)).toBeNull();
+      expect(dbmSectionMissingColumn(def, new Set())).toBeNull();
+    }
+    expect(
+      dbmSectionMissingColumn(
+        panelDef("activity", "avgDuration"),
+        new Set(["o2_dbm_exec_time_s", "o2_dbm_calls"]),
+      ),
+    ).toBeNull();
+  });
+
+  it("holds every chart on the server stream to a declared measure, and no promql chart", () => {
+    const other = new Set(["_timestamp"]);
+    for (const def of DBM_METRIC_SECTIONS.flatMap((section) => section.panels)) {
+      expect(dbmSectionMissingColumn(def, other) !== null).toBe(def.source !== "promql");
+      for (const column of def.valueColumns ?? []) expect(def.valueExpr).toContain(column);
+    }
   });
 });
 

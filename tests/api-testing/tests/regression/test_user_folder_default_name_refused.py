@@ -20,7 +20,7 @@ from support.factories import unique_name
 
 TAKEN = "Folder with this name already exists in this organization"
 # Downtimes folders are refused with 403 on OSS before the name is read, so they are not covered here.
-FOLDER_TYPES = ["dashboards", "alerts", "reports", "synthetics", "workflows", "prompts"]
+FOLDER_TYPES = ["dashboards", "alerts", "reports", "synthetics", "prompts"]
 
 
 @pytest.fixture(scope="module")

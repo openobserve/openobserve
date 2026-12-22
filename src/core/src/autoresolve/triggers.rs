@@ -23,22 +23,26 @@ use config::meta::{
     autoresolve::{ApprovalChannel, TriggerKind},
 };
 use infra::table::{
-    autoresolve as table,
+    alert_incidents, autoresolve as table,
     autoresolve_runs::{self, NewRun},
     entity::{autoresolve::Model as AutoResolveRow, autoresolve_runs::Model as RunRow},
 };
-use sea_orm::DatabaseConnection;
+use sea_orm::{ConnectionTrait, DatabaseConnection};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::OnceCell;
 
 use super::{
-    AutoResolveError, LiveTurns, analysis_wait, autoresolve_on, incident_refusal, launch_row,
-    record_run_with, require_connections, saved_connections, start_run_for,
+    AutoResolveError, LiveTurns,
+    analysis::{self, Analysis},
+    analysis_wait, autoresolve_on, incident_refusal, launch_row, record_run_with,
+    require_connections, saved_connections, siem_followup,
+    standing::{FreshAllowlists, StandingFacts},
+    start_run_for,
 };
 
 /// The requester of a run no person started.
-const SYSTEM_REQUESTER: &str = "system";
+pub(super) const SYSTEM_REQUESTER: &str = "system";
 
 /// One firing: what fired, when, and what the planning turn is told about it.
 pub(crate) struct Firing {
@@ -77,7 +81,8 @@ impl Firing {
         format!("{:x}", Sha256::digest(text.as_bytes()))
     }
 
-    /// The alert a run of this firing records as what started it; an incident proposal has none.
+    /// The alert a run of this firing records as the one it works on; an incident proposal has
+    /// none.
     fn started_by(&self) -> Option<String> {
         (self.kind == TriggerKind::Alert).then(|| self.alert_id.clone())
     }
@@ -117,7 +122,7 @@ pub(crate) trait RunStarter: Send + Sync {
 /// The production [RunStarter]; the SysRcaAgent is ensured and the incident read once per
 /// firing, and only when an AutoResolve is about to start.
 #[derive(Default)]
-struct LiveStarter {
+pub(super) struct LiveStarter {
     identity: OnceCell<String>,
     awaited: OnceCell<Option<String>>,
     asks_in: OnceCell<ApprovalChannel>,
@@ -201,7 +206,7 @@ pub fn on_alert_fired(alert: &Alert, fired_at_us: i64, into: FiredInto) {
     if !autoresolve_on() {
         return;
     }
-    let mut context = alert_context(alert, fired_at_us);
+    let mut context = alert_context(alert, Some(fired_at_us));
     if let Some(id) = &incident_id {
         context["incident_id"] = id.clone().into();
     }
@@ -427,8 +432,8 @@ async fn sys_rca_identity(org: &str) -> Result<String, AutoResolveError> {
 }
 
 /// The keys RCA's alert context uses, plus when it fired, the condition that matched, and the
-/// query with the fields it reads.
-fn alert_context(alert: &Alert, fired_at_us: i64) -> Value {
+/// query with the fields it reads. A run a person starts on the alert has no fire time.
+pub(super) fn alert_context(alert: &Alert, fired_at_us: Option<i64>) -> Value {
     let condition = &alert.trigger_condition;
     let query = &alert.query_condition;
     json!({
@@ -518,22 +523,69 @@ fn push_field(out: &mut Vec<String>, column: &str) {
     }
 }
 
-/// What the planning turn of a run started on an incident is told about it; the incident must be
-/// the org's.
+/// What the planning turn of a person's run on an incident is told: the incident, which must be
+/// the org's, and its newest completed analysis, so the run does not diagnose again.
 pub(crate) async fn incident_context(
     org: &str,
     incident_id: &str,
 ) -> Result<Value, AutoResolveError> {
-    let incident = infra::table::alert_incidents::get_rw(org, incident_id)
+    let incident = alert_incidents::get_rw(org, incident_id)
         .await?
         .ok_or(AutoResolveError::IncidentNotFound)?;
-    Ok(json!({
+    let analysis = analysis::newest_for_incident(org, incident_id).await;
+    Ok(incident_context_with(
+        incident_id,
+        incident.title.as_deref(),
+        &incident.severity,
+        analysis.map(Analysis::of),
+    ))
+}
+
+/// Scopes a person's run on a security case as a detection's run there is: to the case's
+/// entities no allowlist holds, and to its newest firing.
+pub(crate) async fn scope_to_security_case(
+    org: &str,
+    case_id: &str,
+    context: &mut Value,
+) -> Result<(), AutoResolveError> {
+    let allowlists = FreshAllowlists::read(org).await?;
+    let db = infra::db::get_orm_client_rw().await;
+    scope_to_security_case_with(db, &allowlists, org, case_id, context).await
+}
+
+pub(crate) async fn scope_to_security_case_with<C: ConnectionTrait>(
+    conn: &C,
+    allowlists: &dyn StandingFacts,
+    org: &str,
+    case_id: &str,
+    context: &mut Value,
+) -> Result<(), AutoResolveError> {
+    let case = alert_incidents::get_with(conn, org, case_id)
+        .await?
+        .ok_or(AutoResolveError::IncidentNotFound)?;
+    if case.security_case {
+        siem_followup::scope_to_case(conn, allowlists, &case, context).await?;
+    }
+    Ok(())
+}
+
+fn incident_context_with(
+    incident_id: &str,
+    title: Option<&str>,
+    severity: &str,
+    analysis: Option<Analysis>,
+) -> Value {
+    let mut context = json!({
         "subject_type": "incident",
         "subject_id": incident_id,
         "incident_id": incident_id,
-        "title": incident.title,
-        "severity": incident.severity,
-    }))
+        "title": title,
+        "severity": severity,
+    });
+    if let Some(analysis) = analysis {
+        context["analysis"] = analysis.payload();
+    }
+    context
 }
 
 #[cfg(test)]
@@ -1050,7 +1102,7 @@ mod tests {
         for (name, query, want) in cases {
             let mut alert = Alert::default();
             alert.query_condition = serde_json::from_value(query).unwrap();
-            let c = alert_context(&alert, FIRST);
+            let c = alert_context(&alert, Some(FIRST));
             let q = &c["query"];
             let got = json!([
                 q["type"],
@@ -1061,6 +1113,101 @@ mod tests {
             ]);
             assert_eq!(got, want, "{name}");
             assert_eq!(c["fired_at_us"], FIRST, "{name}");
+            // A person starts a run on the alert at no firing: the same context, no fire time.
+            let on_demand = alert_context(&alert, None);
+            assert_eq!(on_demand["fired_at_us"], Value::Null, "{name}");
+            assert_eq!(on_demand["query"], c["query"], "{name}");
+        }
+    }
+
+    #[test]
+    fn a_persons_incident_run_is_handed_the_incidents_analysis() {
+        let analysis = Analysis {
+            run_id: ANALYSIS.into(),
+            probable_cause: Some("The payments pods ran out of memory".into()),
+            report: Some("# Report".into()),
+            ..Default::default()
+        };
+        let with = incident_context_with("i1", Some("EU1 down"), "P1", Some(analysis));
+        let cause = with.pointer("/analysis/probable_cause");
+        assert_eq!(cause, Some(&json!("The payments pods ran out of memory")));
+        assert_eq!(with["analysis"]["run_id"], ANALYSIS);
+        assert_eq!(
+            (&with["subject_type"], &with["subject_id"], &with["title"]),
+            (&json!("incident"), &json!("i1"), &json!("EU1 down"))
+        );
+
+        // No completed analysis: the run investigates on its own.
+        let without = incident_context_with("i1", None, "P1", None);
+        assert_eq!(without.get("analysis"), None);
+        assert_eq!(without["incident_id"], "i1");
+    }
+
+    #[tokio::test]
+    async fn a_person_run_on_a_case_acts_on_its_entities_and_newest_firing() {
+        use config::meta::alerts::incidents::IncidentEvent;
+        use infra::table::{entity::alert_incidents as cases_table, incident_events};
+        use o2_enterprise::enterprise::security::cases::ENTITIES_KEY;
+        use sea_orm::{ActiveModelTrait, IntoActiveModel, Set, TransactionTrait};
+
+        use crate::autoresolve::test_support::{Facts, open_case};
+
+        let db = memory_db().await;
+        open_case(&db, "case1", 40, "203.0.113.5").await;
+        let listed = json!([{"kind": "ip", "value": "203.0.113.9"},
+            {"kind": "ip", "value": "203.0.113.7"}]);
+        let mut case = cases_table::Entity::find_by_id("case1")
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap()
+            .into_active_model();
+        let mut values = case.group_values.take().unwrap();
+        values[ENTITIES_KEY] = listed.to_string().into();
+        case.group_values = Set(values);
+        case.last_alert_at = Set(70);
+        case.update(&db).await.unwrap();
+        // An incident the case's escalation opened files the run on the case.
+        open_case(&db, "opened", 50, "203.0.113.1").await;
+        let txn = db.begin().await.unwrap();
+        incident_events::edit_in(&txn, ORG, "opened", |events| {
+            events.push(IncidentEvent::escalated_from("case1", true));
+            Some(())
+        })
+        .await
+        .unwrap();
+        txn.commit().await.unwrap();
+        open_case(&db, "plain", 60, "203.0.113.2").await;
+        let mut plain = cases_table::Entity::find_by_id("plain")
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap()
+            .into_active_model();
+        plain.security_case = Set(false);
+        plain.update(&db).await.unwrap();
+        let allowlists = Facts {
+            listed: vec![("203.0.113.7", "Scanners")],
+            ..Default::default()
+        };
+        let ip = |v: &str| json!({"kind": "ip", "value": v});
+        let entities = json!([ip("203.0.113.5"), ip("203.0.113.9")]);
+        let rows = [
+            ("case1", "case1", entities.clone(), json!(70)),
+            ("opened", "case1", entities, json!(70)),
+            ("plain", "plain", Value::Null, Value::Null),
+        ];
+        for (incident_id, home, entities, fired) in rows {
+            let got = crate::autoresolve::incident::home_of_with(&db, ORG, incident_id)
+                .await
+                .unwrap();
+            let mut context = json!({});
+            scope_to_security_case_with(&db, &allowlists, ORG, &got, &mut context)
+                .await
+                .unwrap();
+            assert_eq!(got, home);
+            assert_eq!(context["candidate_entities"], entities, "{incident_id}");
+            assert_eq!(context["fired_at_us"], fired, "{incident_id}");
         }
     }
 

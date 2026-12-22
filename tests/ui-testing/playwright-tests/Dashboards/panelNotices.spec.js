@@ -17,6 +17,7 @@ import {
 import { generateDashboardName } from "./utils/configPanelHelpers.js";
 import PageManager from "../../pages/page-manager";
 const testLogger = require("../utils/test-logger.js");
+const { deleteDashboardsTitled } = require("../utils/dashboard-seed-api.js");
 
 // A breakdown field with >100 distinct values drives the series-cap notice
 // (max_dashboard_series defaults to 100); the generated high-cardinality stream
@@ -25,6 +26,14 @@ const SERIES_BREAKDOWN_FIELD = "breakdown";
 const SERIES_MEASURE_FIELD = "metric_value";
 const SERIES_CAP = 100;
 const SERIES_COUNT = 150;
+
+// Inline cleanup runs only when the test body passes, so a failed test would leak its dashboard.
+let dashboardName;
+
+test.afterEach(async ({ page }) => {
+  if (dashboardName) await deleteDashboardsTitled(page, "default", dashboardName);
+  dashboardName = undefined;
+});
 
 test.describe("Dashboard Panel Notices testcases", () => {
   test.describe.configure({ mode: "parallel" });
@@ -46,7 +55,7 @@ test.describe("Dashboard Panel Notices testcases", () => {
     "should show the last-refreshed clock with no notices and no error icon on a healthy panel",
     { tag: ["@panel-notices", "@all", "@P0"] },
     async () => {
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await pm.dashboardList.menuItem("dashboards-item");
       await waitForDashboardPage(pm.page);
@@ -80,7 +89,7 @@ test.describe("Dashboard Panel Notices testcases", () => {
     'should render the series-cap notice with correct counts and route "Use Top N" to the editor',
     { tag: ["@panel-notices", "@all", "@P0"] },
     async () => {
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
       const streamName = `e2e_panel_notices_sc_${Date.now()}_${Math.random()
         .toString(36)
         .slice(2, 8)}`;
@@ -146,7 +155,7 @@ test.describe("Dashboard Panel Notices testcases", () => {
     "should show the series-cap banner on query 0 in the Query Inspector",
     { tag: ["@panel-notices", "@all", "@P1"] },
     async () => {
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
       const streamName = `e2e_panel_notices_sc_${Date.now()}_${Math.random()
         .toString(36)
         .slice(2, 8)}`;
@@ -201,7 +210,7 @@ test.describe("Dashboard Panel Notices testcases", () => {
     'should render the function-error notice with verbatim detail, "Copy error" and "Edit function"',
     { tag: ["@panel-notices", "@all", "@P1"] },
     async () => {
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
       const functionErrorMessage = "VRL function failed: division by zero on row 5";
 
       await pm.dashboardNotices.installSearchResultMetaMock({
@@ -277,7 +286,7 @@ test.describe("Dashboard Panel Notices testcases", () => {
     'should render the partial notice and re-run the panel on "Refresh"',
     { tag: ["@panel-notices", "@all", "@P1"] },
     async () => {
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await pm.dashboardNotices.installSearchResultMetaMock({ is_partial: true });
 
@@ -321,7 +330,7 @@ test.describe("Dashboard Panel Notices testcases", () => {
     "should show the query-error icon on an erroring panel",
     { tag: ["@panel-notices", "@all", "@P1"] },
     async () => {
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await pm.dashboardNotices.installSearchErrorMock();
 

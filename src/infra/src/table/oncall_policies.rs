@@ -15,7 +15,7 @@
 
 //! A team's escalation policy, stored as JSON.
 
-use std::time::Duration;
+use std::{sync::OnceLock, time::Duration};
 
 use config::{
     ider,
@@ -46,6 +46,9 @@ use crate::{
 /// Backs [`get_or_create_cached`] only. The policy screen reads
 /// [`get_or_create`].
 static POLICY_CACHE: TtlCache<EscalationPolicy> = TtlCache::new(POLICY_CACHE_TTL);
+
+/// Whether push is on, set by the enterprise build; unset means off.
+static PUSH_GATE: OnceLock<fn() -> bool> = OnceLock::new();
 
 const POLICY_CACHE_TTL: Duration = Duration::from_secs(60);
 
@@ -134,6 +137,11 @@ fn normalize_legacy_only(mut l0: config::meta::oncall::L0Policy) -> config::meta
     l0
 }
 
+/// Lets the enterprise build report whether push is on; unset, Push stays out. [no-fail]
+pub fn set_push_gate(gate: fn() -> bool) {
+    let _ = PUSH_GATE.set(gate);
+}
+
 /// Reads the team's policy, creating it from the defaults if it has none.
 /// Get-or-create rather than plain get, because a team must be pageable the
 /// moment it exists — requiring someone to design a policy first is how alerts
@@ -160,6 +168,7 @@ pub async fn get_or_create(org_id: &str, team_id: &str) -> Result<EscalationPoli
             team_id,
             primary.id.clone(),
             rotations.get(1).map(|r| r.id.clone()),
+            PUSH_GATE.get().is_some_and(|gate| gate()),
         ),
         // A team with no rotations still needs a policy, and only the whole team resolves.
         None => EscalationPolicy::whole_team_fallback(ider::ksuid(), org_id, team_id),
@@ -413,6 +422,7 @@ mod tests {
             "team_1",
             "rot_primary",
             Some("rot_secondary".into()),
+            false,
         );
         let encoded = serde_json::to_string(&defaults.rungs).unwrap();
         let p = to_policy(model(&encoded));
@@ -443,6 +453,7 @@ mod tests {
             "team_1",
             "rot_primary",
             Some("rot_secondary".into()),
+            false,
         );
         let encoded = serde_json::to_string(&defaults.rungs).unwrap();
 
@@ -479,8 +490,15 @@ mod tests {
     #[test]
     fn test_a_legacy_only_at_p2_or_p3_reads_back_as_parallel() {
         let encoded = serde_json::to_string(
-            &EscalationPolicy::default_for_team("pol_1", "default", "team_1", "rot_primary", None)
-                .rungs,
+            &EscalationPolicy::default_for_team(
+                "pol_1",
+                "default",
+                "team_1",
+                "rot_primary",
+                None,
+                false,
+            )
+            .rungs,
         )
         .unwrap();
         let mut stored = model(&encoded);
@@ -521,12 +539,13 @@ mod tests {
             "team_1",
             "rot_primary",
             Some("rot_secondary".into()),
+            false,
         );
         let mut stored = serde_json::to_value(&real.rungs).unwrap();
         stored[0]["channels"]
             .as_array_mut()
             .unwrap()
-            .push("push".into());
+            .push("pager".into());
         let p = to_policy(model(&stored.to_string()));
         real.rungs[0]
             .channels
@@ -551,6 +570,7 @@ mod tests {
             "team_1",
             "rot_primary",
             Some("rot_secondary".into()),
+            false,
         );
         let idx = edited
             .rungs
@@ -567,10 +587,32 @@ mod tests {
         assert!(back.pages_anyone(AlertPriority::P1));
     }
 
+    /// A6-R1: a policy stored with the old P1 default reads back unchanged, without Push.
+    #[test]
+    fn test_a_stored_policy_keeps_its_channels_after_the_default_changed() {
+        use config::meta::oncall::Channel;
+
+        let mut stored = EscalationPolicy::default_for_team(
+            "pol_1",
+            "default",
+            "team_1",
+            "rot_primary",
+            None,
+            true,
+        );
+        let old = vec![Channel::Email, Channel::Sms, Channel::Voice];
+        for rung in stored.rungs.iter_mut().filter(|r| !r.channels.is_empty()) {
+            rung.channels.retain(|c| *c != Channel::Push);
+        }
+        let back = to_policy(model(&serde_json::to_string(&stored.rungs).unwrap()));
+        assert_eq!(back.rung(AlertPriority::P1).unwrap().channels, old);
+        assert_eq!(back.rung(AlertPriority::P2).unwrap().channels, old);
+    }
+
     #[test]
     fn test_invalidate_org_drops_only_that_orgs_policies() {
         let policy = |org: &str| {
-            EscalationPolicy::default_for_team("pol_1", org, "team_1", "rot_primary", None)
+            EscalationPolicy::default_for_team("pol_1", org, "team_1", "rot_primary", None, false)
         };
         for org in ["inv_pol_a", "inv_pol_ab"] {
             POLICY_CACHE.insert(policy_cache_key(org, "team_1"), policy(org));

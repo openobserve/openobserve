@@ -36,19 +36,39 @@ use o2_enterprise::enterprise::security::sigma::{
     types::SigmaRule,
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::{alerts::alert::get_by_id, auth::UserEmail};
+use openobserve_core::{
+    alerts::alert::get_by_id,
+    auth::UserEmail,
+    authz::unavailable::{
+        AuthzUnavailable, authz_unavailable_response, require_permission, search_unavailable,
+    },
+};
 use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::security_allowed;
-use crate::common::meta::http::HttpResponse as MetaHttpResponse;
+use super::try_security_allowed;
+use crate::{
+    common::meta::http::HttpResponse as MetaHttpResponse, request::alerts::history::FIRING_STATUSES,
+};
 
 /// Pasted rules are hand-written YAML; anything larger is not a rule.
 const MAX_RULE_YAML: usize = 256 * 1024;
 
 /// Evidence rows shown per fired group.
 const EVIDENCE_ROWS: i64 = 50;
+
+/// How far a trigger row's claim time may sit from the case's firing time, the same claim.
+const FIRING_TOLERANCE_US: i64 = 5_000_000;
+
+/// How long after its claim a run may start and stamp its trigger row.
+const MAX_QUEUE_US: i64 = 10 * 60_000_000;
+
+/// Trigger rows read around a firing time: one per run, plus acknowledgements.
+const FIRING_CANDIDATES: i64 = 50;
+
+/// A suppressed run still fired; the alert history's firing statuses cover the rest.
+const SUPPRESSED: &str = "suppressed";
 
 #[derive(Debug, Serialize)]
 pub struct SigmaCatalogError {
@@ -127,6 +147,18 @@ pub struct EvidenceParams {
     /// The run's evaluated window, in microseconds; used when the firing stored no groups.
     pub start_time: i64,
     pub end_time: i64,
+    /// The case's first and last event, so a run's other cases' evidence stays out of it.
+    #[serde(default)]
+    pub case_first: Option<i64>,
+    #[serde(default)]
+    pub case_last: Option<i64>,
+}
+
+/// The trigger row nearest a firing: its stored groups, if any, and the window it evaluated.
+#[derive(Debug, Default, PartialEq)]
+struct StoredFiring {
+    groups: Option<Vec<FiredGroup>>,
+    window: Option<(i64, i64)>,
 }
 
 /// One group a firing fired on and the events behind it.
@@ -154,8 +186,11 @@ pub async fn get_catalog(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "GET").await {
-        return MetaHttpResponse::forbidden("The detection catalog needs the Security permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "GET").await,
+        "The detection catalog needs the Security permission",
+    ) {
+        return res;
     }
     let errors = catalog::catalog_errors()
         .iter()
@@ -179,8 +214,11 @@ pub async fn compile(
     Headers(user_email): Headers<UserEmail>,
     body: Result<Json<SigmaCompileRequest>, JsonRejection>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "GET").await {
-        return MetaHttpResponse::forbidden("Compiling detections needs the Security permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "GET").await,
+        "Compiling detections needs the Security permission",
+    ) {
+        return res;
     }
     let Json(req) = match body {
         Ok(body) => body,
@@ -233,8 +271,11 @@ pub async fn get_mitre_coverage(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "GET").await {
-        return MetaHttpResponse::forbidden("ATT&CK coverage needs the Security permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "GET").await,
+        "ATT&CK coverage needs the Security permission",
+    ) {
+        return res;
     }
     let detections = siem_detections(&org_id).await;
     MetaHttpResponse::json(sigma::coverage(&detections, &[]))
@@ -246,8 +287,11 @@ pub async fn get_detection_evidence(
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     let user_id = user_email.user_id;
-    if !security_allowed(&org_id, &user_id, "GET").await {
-        return MetaHttpResponse::forbidden("Detection evidence needs the Security permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_id, "GET").await,
+        "Detection evidence needs the Security permission",
+    ) {
+        return res;
     }
     let Ok(id) = alert_id.parse() else {
         return MetaHttpResponse::not_found(format!("No detection {alert_id}"));
@@ -297,23 +341,41 @@ pub async fn get_detection_evidence(
         correlation: rule.correlation.is_some(),
         ..Default::default()
     };
-    let stored = stored_groups(&org_id, &user_id, &alert_id, params.firing_time).await;
+    let firing = match stored_firing(&org_id, &user_id, &alert_id, params.firing_time).await {
+        Ok(firing) => firing.unwrap_or_default(),
+        Err(outage) => return authz_unavailable_response(outage),
+    };
+    let case_span = params.case_first.zip(params.case_last);
+    let (start_time, end_time) = within_case(
+        firing
+            .window
+            .unwrap_or((params.start_time, params.end_time)),
+        case_span,
+    );
+    // Stored groups none of which meet the case are another case's; the case's span is re-read.
+    let stored = firing
+        .groups
+        .map(|groups| groups_of_case(groups, case_span))
+        .filter(|groups| !groups.is_empty());
     evidence.stored = stored.is_some();
     let groups = match stored {
         Some(groups) => groups,
         None => match &compiled.correlation {
             Some(correlation) if correlation.runnable => {
-                let rows = search_rows(
+                let rows = match try_search_rows(
                     &org_id,
                     &user_id,
                     &stream,
                     correlation.sql.clone(),
-                    params.start_time,
-                    params.end_time,
+                    start_time,
+                    end_time,
                     sigma::correlation::MAX_FIRED_GROUPS as i64,
                 )
                 .await
-                .unwrap_or_default();
+                {
+                    Ok(rows) => rows.unwrap_or_default(),
+                    Err(outage) => return authz_unavailable_response(outage),
+                };
                 let rows: Vec<Map<String, Value>> = rows
                     .into_iter()
                     .filter_map(|r| r.as_object().cloned())
@@ -321,10 +383,11 @@ pub async fn get_detection_evidence(
                 fired_groups(&rows)
             }
             Some(_) => Vec::new(),
+            // The window is half-open and a group's last_seen inclusive.
             None => vec![FiredGroup {
                 values: Map::new(),
-                first_seen: params.start_time,
-                last_seen: params.end_time,
+                first_seen: start_time,
+                last_seen: end_time.saturating_sub(1),
                 event_count: 0,
             }],
         },
@@ -344,7 +407,7 @@ pub async fn get_detection_evidence(
         }
     };
     for (group, sql) in groups.into_iter().zip(queries) {
-        let rows = search_rows(
+        let rows = match try_search_rows(
             &org_id,
             &user_id,
             &stream,
@@ -354,7 +417,10 @@ pub async fn get_detection_evidence(
             EVIDENCE_ROWS,
         )
         .await
-        .unwrap_or_default();
+        {
+            Ok(rows) => rows.unwrap_or_default(),
+            Err(outage) => return authz_unavailable_response(outage),
+        };
         evidence.groups.push(EvidenceGroup { group, sql, rows });
     }
     MetaHttpResponse::json(evidence)
@@ -404,33 +470,38 @@ async fn guard_schema_read(
         .map_err(|denied| stream_access_forbidden(org_id, &denied))
 }
 
-/// The groups the scheduler stored on this firing's trigger row; `None` for older firings.
-async fn stored_groups(
+/// The trigger row of this firing, the one claimed nearest its time within
+/// [`FIRING_TOLERANCE_US`]; `None` when the triggers stream is unreadable or holds no such row.
+async fn stored_firing(
     org_id: &str,
     user_id: &str,
     alert_id: &str,
     firing_time: i64,
-) -> Option<Vec<FiredGroup>> {
-    let schema = infra::schema::get(org_id, TRIGGERS_STREAM, StreamType::Logs)
-        .await
-        .ok()?;
-    schema.field_with_name("siem_groups").ok()?;
+) -> Result<Option<StoredFiring>, AuthzUnavailable> {
+    let Ok(schema) = infra::schema::get(org_id, TRIGGERS_STREAM, StreamType::Logs).await else {
+        return Ok(None);
+    };
+    let optional: String = ["siem_groups", "status", "time_in_queue_ms"]
+        .into_iter()
+        .filter(|field| schema.field_with_name(field).is_ok())
+        .map(|field| format!(", {field}"))
+        .collect();
     let pattern = quote_like_pattern("%", alert_id, "%");
     let sql = format!(
-        "SELECT siem_groups FROM \"{TRIGGERS_STREAM}\" WHERE key LIKE {pattern} AND siem_groups IS NOT NULL AND siem_groups <> ''"
+        "SELECT _timestamp, start_time, end_time{optional} FROM \"{TRIGGERS_STREAM}\" WHERE key LIKE {pattern}"
     );
-    let rows = search_rows(
+    let rows = try_search_rows(
         org_id,
         user_id,
         TRIGGERS_STREAM,
         sql,
-        firing_time,
-        firing_time + 1,
-        1,
+        firing_time - FIRING_TOLERANCE_US,
+        firing_time + MAX_QUEUE_US + 1,
+        FIRING_CANDIDATES,
     )
-    .await?;
-    let text = rows.first()?.get("siem_groups")?.as_str()?.to_string();
-    serde_json::from_str(&text).ok()
+    .await?
+    .unwrap_or_default();
+    Ok(nearest_firing(&rows, firing_time))
 }
 
 /// Runs `sql` over the stream with the caller's permissions; `None` when it cannot be read.
@@ -443,12 +514,110 @@ pub(super) async fn search_rows(
     end_time: i64,
     size: i64,
 ) -> Option<Vec<Value>> {
-    search_service::gate::check_search_allowed(org_id, Some((stream, StreamType::Logs))).ok()?;
+    try_search_rows(org_id, user_id, stream, sql, start_time, end_time, size)
+        .await
+        .ok()
+        .flatten()
+}
+
+/// [`search_rows`], except a permission-service outage is an error rather than no rows.
+async fn try_search_rows(
+    org_id: &str,
+    user_id: &str,
+    stream: &str,
+    sql: String,
+    start_time: i64,
+    end_time: i64,
+    size: i64,
+) -> Result<Option<Vec<Value>>, AuthzUnavailable> {
+    if search_service::gate::check_search_allowed(org_id, Some((stream, StreamType::Logs))).is_err()
+    {
+        return Ok(None);
+    }
     let req = SearchRequest::new(sql, start_time, end_time).with_size(size);
     let trace_id = config::ider::generate_trace_id();
     let input =
         SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
-    search_service::search(input).await.ok().map(|res| res.hits)
+    rows_or_outage(search_service::search(input).await.map(|res| res.hits))
+}
+
+/// The firing trigger row claimed nearest `firing_time`, with its stored groups and window.
+fn nearest_firing(rows: &[Value], firing_time: i64) -> Option<StoredFiring> {
+    let micros = |row: &Value, key: &str| row.get(key).and_then(Value::as_i64);
+    // A row is stamped when its run starts; the time it queued gives back the claim a case keeps.
+    let claimed = |row: &Value| {
+        let queued = micros(row, "time_in_queue_ms").unwrap_or_default();
+        Some(micros(row, "_timestamp")?.saturating_sub(queued.saturating_mul(1000)))
+    };
+    let row = rows
+        .iter()
+        .filter(|row| {
+            row.get("status")
+                .and_then(Value::as_str)
+                .is_none_or(|status| status == SUPPRESSED || FIRING_STATUSES.contains(&status))
+        })
+        // The Alerts history sends the row's own stamp, which wins over a claim near it.
+        .filter_map(|row| {
+            if micros(row, "_timestamp")? == firing_time {
+                return Some((0, false, row));
+            }
+            Some((claimed(row)?.abs_diff(firing_time), true, row))
+        })
+        .filter(|(off, ..)| *off <= FIRING_TOLERANCE_US.unsigned_abs())
+        .min_by_key(|(off, inexact, _)| (*inexact, *off))?
+        .2;
+    let groups = stored_groups(row);
+    let window = micros(row, "start_time")
+        .zip(micros(row, "end_time"))
+        .filter(|(start, end)| 0 < *start && start < end);
+    Some(StoredFiring { groups, window })
+}
+
+/// `window` cut to the case's event span; the span alone when they do not meet.
+fn within_case(window: (i64, i64), case_span: Option<(i64, i64)>) -> (i64, i64) {
+    let Some((first, last)) = case_span else {
+        return window;
+    };
+    let cut = (window.0.max(first), window.1.min(last.saturating_add(1)));
+    if cut.0 < cut.1 {
+        cut
+    } else {
+        (first, last.saturating_add(1))
+    }
+}
+
+/// The fired groups within the case's event span, cut to it.
+fn groups_of_case(groups: Vec<FiredGroup>, case_span: Option<(i64, i64)>) -> Vec<FiredGroup> {
+    let Some((first, last)) = case_span else {
+        return groups;
+    };
+    groups
+        .into_iter()
+        .filter(|g| g.first_seen <= last && first <= g.last_seen)
+        .map(|g| FiredGroup {
+            first_seen: g.first_seen.max(first),
+            last_seen: g.last_seen.min(last),
+            ..g
+        })
+        .collect()
+}
+
+/// The fired groups a trigger row stored; `None` for a row written before they were.
+fn stored_groups(row: &Value) -> Option<Vec<FiredGroup>> {
+    row.get("siem_groups")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .and_then(|text| serde_json::from_str(text).ok())
+}
+
+/// No rows for a failed search, except an outage, which must not read as an empty answer.
+fn rows_or_outage(
+    result: Result<Vec<Value>, infra::errors::Error>,
+) -> Result<Option<Vec<Value>>, AuthzUnavailable> {
+    match result {
+        Ok(rows) => Ok(Some(rows)),
+        Err(e) => search_unavailable(&e).map_or(Ok(None), Err),
+    }
 }
 
 /// The org's SIEM detections, as the matrix reads them, from the alert cache.
@@ -731,6 +900,128 @@ mod tests {
         let mut no_source = request(None, None);
         no_source.source_type = None;
         assert!(respond(&no_source, None, "s", &[], None).is_err());
+    }
+
+    #[test]
+    fn test_evidence_keeps_an_outage_and_reads_other_failures_as_no_rows() {
+        use infra::errors::{Error, ErrorCodes};
+        let outage = Error::ErrorCode(ErrorCodes::AuthzUnavailable("timeout".into()));
+        assert!(rows_or_outage(Err(outage)).is_err());
+        let other = Error::Message("boom".into());
+        assert_eq!(rows_or_outage(Err(other)), Ok(None));
+        assert_eq!(rows_or_outage(Ok(vec![])), Ok(Some(vec![])));
+    }
+
+    #[test]
+    fn test_a_case_firing_finds_its_runs_trigger_row_by_claim_time() {
+        let claimed = 1_797_503_033_130_000_i64;
+        let groups = serde_json::json!([{
+            "values": {"computer": "WIN-FIN-07"},
+            "first_seen": 10,
+            "last_seen": 20,
+            "event_count": 1
+        }])
+        .to_string();
+        let run = |stamped: i64, queued_ms: i64, status: &str, window: (i64, i64)| {
+            serde_json::json!({
+                "_timestamp": stamped,
+                "time_in_queue_ms": queued_ms,
+                "status": status,
+                "start_time": window.0,
+                "end_time": window.1,
+            })
+        };
+        // Stamped six seconds after its claim, when the run started.
+        let mut late = run(claimed + 6_000_000, 6_000, "firing", (100, 200));
+        late["siem_groups"] = serde_json::json!(groups);
+        let ack = run(claimed + 1_000, 0, "ack_event", (0, 0));
+        let previous = run(claimed - 60_000_000 + 3_000, 0, "firing", (1, 2));
+        let found = nearest_firing(&[ack.clone(), previous.clone(), late.clone()], claimed);
+        let found = found.unwrap();
+        assert_eq!(found.window, Some((100, 200)));
+        assert_eq!(found.groups.unwrap()[0].first_seen, 10);
+
+        let quiet = run(claimed + 2_000, 2, "normal", (5, 6));
+        assert_eq!(
+            nearest_firing(&[ack, quiet, previous], claimed),
+            None,
+            "an acknowledgement, a quiet run or another run is not this firing"
+        );
+        let legacy =
+            serde_json::json!({"_timestamp": claimed + 2_623, "start_time": 1, "end_time": 2});
+        assert_eq!(
+            nearest_firing(&[legacy], claimed),
+            Some(StoredFiring {
+                groups: None,
+                window: Some((1, 2))
+            }),
+            "a row without queue time or status still matches within the tolerance"
+        );
+        let mut exact = run(claimed + 6_000_000, 6_000, "firing", (300, 400));
+        exact["siem_groups"] = serde_json::json!(groups);
+        let near = run(claimed + 6_000_000 + 2_000, 0, "firing", (7, 8));
+        assert_eq!(
+            nearest_firing(&[near, exact], claimed + 6_000_000)
+                .unwrap()
+                .window,
+            Some((300, 400)),
+            "the history row's own stamp wins over a claim time near it"
+        );
+        let completed = run(claimed + 3_000, 0, "completed", (9, 10));
+        assert_eq!(
+            nearest_firing(&[completed], claimed).unwrap().window,
+            Some((9, 10)),
+            "a legacy completed row is a firing"
+        );
+        let blank = run(claimed, 0, "firing", (0, 0));
+        assert_eq!(
+            nearest_firing(&[blank], claimed),
+            Some(StoredFiring::default())
+        );
+        assert_eq!(nearest_firing(&[], claimed), None);
+    }
+
+    #[test]
+    fn test_evidence_stays_within_the_cases_event_span() {
+        const HOUR: i64 = 3_600_000_000;
+        let backfill = (0, 24 * HOUR);
+        assert_eq!(within_case(backfill, None), backfill);
+        assert_eq!(
+            within_case(backfill, Some((23 * HOUR, 23 * HOUR + 5))),
+            (23 * HOUR, 23 * HOUR + 6),
+            "a current case of a backfill run reads only its own events"
+        );
+        assert_eq!(
+            within_case((10, 20), Some((50, 60))),
+            (50, 61),
+            "a window missing the case reads the case's span"
+        );
+        let group = |first, last| FiredGroup {
+            values: Map::new(),
+            first_seen: first,
+            last_seen: last,
+            event_count: 1,
+        };
+        let groups = vec![group(HOUR, HOUR), group(23 * HOUR, 23 * HOUR)];
+        let current = groups_of_case(groups.clone(), Some((22 * HOUR, 24 * HOUR)));
+        assert_eq!(current, [group(23 * HOUR, 23 * HOUR)]);
+        assert_eq!(
+            groups_of_case(vec![group(10, 200)], Some((100, 150))),
+            [group(100, 150)],
+            "a group reaching past the case is searched only within it"
+        );
+        assert!(
+            groups_of_case(groups.clone(), Some((5, 6))).is_empty(),
+            "groups another case's events fired on are none of this case's"
+        );
+        assert_eq!(groups_of_case(groups.clone(), None), groups);
+        let case = (22 * HOUR, 24 * HOUR);
+        for g in groups_of_case(vec![group(0, 30 * HOUR), group(HOUR, 2 * HOUR)], Some(case)) {
+            assert!(
+                case.0 <= g.first_seen && g.last_seen <= case.1,
+                "a search window outside the case: {g:?}"
+            );
+        }
     }
 
     #[test]

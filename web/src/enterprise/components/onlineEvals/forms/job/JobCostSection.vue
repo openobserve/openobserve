@@ -16,41 +16,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <!-- Budget fields are the parent form's (`dailyBudgetUsd`, `budgetAction`), bound by name. -->
 <template>
-  <section
-    class="card-container rounded-default border-border-default bg-surface-base shrink-0 overflow-hidden border"
+  <OFormSection
+    class="shrink-0"
+    :title="t('evalSpend.cost.title')"
+    :info="t('evalSpend.cost.basis')"
     data-test="job-form-cost-section"
   >
-    <div class="border-border-default flex items-center gap-2 border-b px-3 py-2.5">
-      <div class="rounded-default bg-theme-accent h-4 w-0.75 shrink-0" />
-      <span class="text-compact text-text-heading font-semibold tracking-[0.01em]">{{
-        t("evalSpend.cost.title")
-      }}</span>
-      <span class="text-2xs text-text-secondary">{{ t("evalSpend.cost.basis") }}</span>
-    </div>
-    <div class="flex flex-col gap-3 px-4 py-3.5">
-      <div class="grid grid-cols-3 gap-2.5 max-[68.75rem]:grid-cols-1">
-        <div
-          v-for="tile in tiles"
-          :key="tile.id"
-          class="rounded-default border-border-default bg-surface-base flex flex-col gap-1 border px-3.5 py-2.5"
-          :data-test="`job-form-cost-${tile.id}`"
-        >
-          <span class="text-2xs text-text-secondary font-semibold">{{ tile.label }}</span>
-          <span class="text-text-heading text-lg leading-none font-bold tabular-nums">{{
-            tile.value
-          }}</span>
-          <span v-if="tile.id === 'perDay' && unpricedJudge" class="text-2xs">
-            <router-link
-              :to="pricingRoute"
-              class="text-accent font-semibold no-underline hover:underline"
-              data-test="job-form-cost-pricing-link"
-            >
-              {{ t("evalSpend.cost.setPrice") }}
-            </router-link>
-          </span>
-          <span v-else-if="tile.note" class="text-2xs text-text-secondary">{{ tile.note }}</span>
-        </div>
-      </div>
+    <div class="flex flex-col gap-3">
+      <OStatStrip :items="statItems" stacked />
+      <router-link
+        v-if="unpricedJudge"
+        :to="pricingRoute"
+        class="text-accent text-2xs self-start font-semibold no-underline hover:underline"
+        data-test="job-form-cost-pricing-link"
+      >
+        {{ t("evalSpend.cost.setPrice") }}
+      </router-link>
 
       <OFormSwitch
         name="budgetEnabled"
@@ -67,9 +48,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           step="0.01"
           size="sm"
           required
-          :help-text="t('evalSpend.budget.help', { amount: formatUsd(DEFAULT_DAILY_BUDGET_USD) })"
           data-test="job-form-daily-budget-input"
-        />
+        >
+          <template #tooltip>
+            <OTooltip
+              :content="t('evalSpend.budget.help', { amount: formatUsd(DEFAULT_DAILY_BUDGET_USD) })"
+              max-width="20rem"
+            />
+          </template>
+        </OFormInput>
         <OFormRadioGroup
           name="budgetAction"
           :label="t('evalSpend.budget.onReach')"
@@ -83,23 +70,37 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :data-test="`job-form-budget-action-${action}`"
           >
             <template #label>
-              <span class="flex flex-col gap-0.5">
-                <span>{{ t(`evalSpend.budget.actions.${action}.label`) }}</span>
-                <span class="text-2xs text-text-secondary">{{
-                  t(`evalSpend.budget.actions.${action}.help`)
-                }}</span>
+              <span class="inline-flex items-center gap-1">
+                {{ t(`evalSpend.budget.actions.${action}.label`) }}
+                <span
+                  tabindex="0"
+                  role="img"
+                  class="text-text-secondary inline-flex items-center"
+                  :aria-label="t(`evalSpend.budget.actions.${action}.help`)"
+                >
+                  <OIcon name="info-outline" size="sm" />
+                  <OTooltip
+                    :content="t(`evalSpend.budget.actions.${action}.help`)"
+                    max-width="20rem"
+                  />
+                </span>
               </span>
             </template>
           </ORadio>
         </OFormRadioGroup>
       </div>
     </div>
-  </section>
+  </OFormSection>
 </template>
 
 <script setup lang="ts">
 import { computed } from "vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
+import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
+import OStatStrip from "@/lib/data/StatStrip/OStatStrip.vue";
+import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
 import OFormRadioGroup from "@/lib/forms/Radio/OFormRadioGroup.vue";
@@ -183,4 +184,14 @@ const tiles = computed<{ id: string; label: I18nText; value: string; note?: I18n
     },
   ];
 });
+
+const statItems = computed<StatItem[]>(() =>
+  tiles.value.map((tile) => ({
+    key: tile.id,
+    label: tile.label,
+    value: tile.value,
+    sub: tile.id === "perDay" && unpricedJudge.value ? undefined : tile.note,
+    dataTest: `job-form-cost-${tile.id}`,
+  })),
+);
 </script>

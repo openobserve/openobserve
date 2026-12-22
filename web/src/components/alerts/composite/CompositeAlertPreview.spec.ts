@@ -89,6 +89,25 @@ describe("CompositeAlertPreview", () => {
     expect(banner.text()).toContain("High error rate");
   });
 
+  it("spells operators as AND/OR words, never && or ||", () => {
+    const wrapper = mount(CompositeAlertPreview, {
+      props: {
+        preview: preview([diagnostic(), diagnostic({ alert_id: "id-b", name: "Slow" })]),
+        expression: "{id-a} && {id-b} || {id-a}",
+        selectedChildren: [
+          { alert_id: "id-a", name: "High error rate" },
+          { alert_id: "id-b", name: "Slow" },
+        ],
+      },
+      global: { plugins: [i18n] },
+    });
+    const text = wrapper.text();
+    expect(text).not.toMatch(/&&|\|\|/);
+    expect(wrapper.get('[data-test="alerts-composite-preview-steps"]').text()).toContain(
+      "A AND B OR A",
+    );
+  });
+
   it("stays quiet for a fresh child", () => {
     const wrapper = mountPreview(preview([diagnostic()]));
 

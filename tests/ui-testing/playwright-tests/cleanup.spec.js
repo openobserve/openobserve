@@ -42,10 +42,11 @@ test.describe("Pre-Test Cleanup", () => {
         'test_fv_alerts_dest_',    // alerts-form-validation.spec.js (custom destinations created by the test cases)
         'test_fv_alerts_slack_',   // alerts-form-validation.spec.js (slack destination created by the test cases)
         /^destination\d{1,3}$/,    // destination4, destination44, destination444, etc.
-        'wf_auto_dest_',           // Workflows v1 test destinations
-        'wf_auto_',                // Workflows v1 generic test destinations
         'pw_lib_dest_',            // alert-library.spec.js (Alert Library e2e destinations)
-        'e2e_alertlist_'           // dashboard-config-alert-list.spec.js (alert list panel destination)
+        'e2e_alertlist_',          // dashboard-config-alert-list.spec.js (alert list panel destination)
+        'e2e_dt_',                 // Downtimes/*.spec.js sink destinations (utils/downtimes-api.js seedSinkDestination)
+        'e2e_stream_sw_',          // alerts-stream-switching.spec.js fixed destination
+        'e2e_14796_'               // alerts-14796-destination-usage*.spec.js
       ],
       // Template prefixes to clean up
       [
@@ -71,22 +72,15 @@ test.describe("Pre-Test Cleanup", () => {
         'e2e_metrics_',            // alerts-metrics-notification.spec.js (metrics notification tests)
         'e2e_alertfv_',            // alerts-form-validation.spec.js (seeded prerequisite templates)
         'test_fv_alerts_tmpl_',    // alerts-form-validation.spec.js (templates created by the test cases)
-        'pw_lib_tmpl_'             // alert-library.spec.js (Alert Library e2e templates)
+        'pw_lib_tmpl_',            // alert-library.spec.js (Alert Library e2e templates)
+        'e2e_dt_',                 // Downtimes/*.spec.js sink templates
+        'e2e_stream_sw_',          // alerts-stream-switching.spec.js fixed template
+        'e2e_14796_'               // alerts-14796-destination-usage*.spec.js
       ],
       // Folder prefixes to clean up
       // e2e_alertlist_: dashboard-config-alert-list.spec.js (one alert folder per test)
-      ['auto_', 'incident_e2e_folder_', 'E2E Incidents ', 'E2E Scheduled ', 'wf_auto_', 'e2e_alertlist_']
-      // NOTE: 4th arg (workflowPrefixes) defaults to ['wf_auto_'] inside completeCascadeCleanup;
-      // STEP 5 there deletes workflows AFTER their linked alerts are removed (delete-protection).
+      ['auto_', 'incident_e2e_folder_', 'E2E Incidents ', 'E2E Scheduled ', 'e2e_alertlist_']
     );
-
-    // Clean up Workflows-feature functions & streams in the ACTIVE org (ORGNAME).
-    // Workflows E2E specs run in their own org; completeCascadeCleanup already handled
-    // alerts/destinations/folders/workflows there, but functions & streams need explicit sweeps.
-    const { getOrgIdentifier } = require('./utils/cloud-auth.js');
-    const activeOrg = getOrgIdentifier();
-    await pm.apiCleanup.cleanupFunctionsInOrg(activeOrg, [/^wf_auto_fn_/, /^wf_auto_/]);
-    await pm.apiCleanup.cleanupStreams([/^wf_auto_stream_/, /^wf_auto_sink_/], ['default']);
 
     // metrics-14238-stale-nodata.spec.js seeds one METRICS stream per run, named with a
     // timestamp so parallel runs cannot collide — which also means nothing ever reuses
@@ -129,8 +123,12 @@ test.describe("Pre-Test Cleanup", () => {
     await pm.apiCleanup.cleanupStreams([/^e2e_pe_traces_/], ['default'], { streamType: 'traces' });
     await pm.apiCleanup.cleanupStreams([/^e2e_pe_gauge_/], [], { streamType: 'metrics' });
 
+    // Alerts-Form specs (alerts-form-*.spec.js) seed per-run log streams, a sink stream and a gauge metric under e2e_afs_.
+    await pm.apiCleanup.cleanupStreams([/^e2e_afs_/], ['default']);
+    await pm.apiCleanup.cleanupStreams([/^e2e_afs_/], [], { streamType: 'metrics' });
 
-    // Clean up all reports owned by automation user
+
+    // Reports owned by any test user; another owner's report is never swept.
     await pm.apiCleanup.cleanupReports();
 
     // Report folders from the Reports specs; they stay empty once the reports above are gone.
@@ -138,8 +136,7 @@ test.describe("Pre-Test Cleanup", () => {
       ['test_folder_a_', 'test_folder_b_', 'test_special_chars_', 'test_folder_sched_', 'bulk_test_folder_', 'cancel_folder_']
     ).catch(e => testLogger.warn(`Report folder cleanup incomplete: ${e.message}`));
 
-    // Clean up all dashboards owned by automation user
-    // This includes: Joins_Test_* (dashboard joins parallel tests), and other test dashboards
+    // Default-folder dashboards owned by any test user; another owner's dashboard is never swept.
     await pm.apiCleanup.cleanupDashboards();
 
     // Clean up all pipelines for e2e_automate streams
@@ -382,6 +379,10 @@ test.describe("Pre-Test Cleanup", () => {
         /^e2e7030[a-z0-9]+-(alpha|beta)_dest$/, // pipeline-export.spec.js (#7030) destination streams
         /^e2e_10602_/,                 // logs-v040-limit-and-stream-list.spec.js (#10602)
         /^e2e_logs_panel$/,            // dashboard-config-logs.spec.js seed stream (rows scoped by run_id, re-seeded each run)
+        /^e2e_trellis_yaxis$/,         // dashboard-config-trellis-y-axis.spec.js seed stream (re-seeded each test)
+        /^e2e_hostmap$/,               // dashboard-config-hostmap.spec.js seed stream (re-seeded each test)
+        /^e2e_trellis17500_/,          // dashboard-17500-trellis-axis-labels.spec.js (#17500) narrow/shared/sparse streams
+        /^e2e_17737_/,                 // logs-17737-drilldown-layout.spec.js (#17737) Drill down log stream
         /^sanitylogstream_/,           // sanitylogstream_61hj, etc.
         /^test\d+$/,                   // test1, test2, test3, etc.
         /^stress_test/,                // stress_test*, stress_test_<runId>_w0, stress_test1, etc.
@@ -430,15 +431,14 @@ test.describe("Pre-Test Cleanup", () => {
         /^incident_e2e_/,                              // Incident e2e test streams (incident_e2e_*)
         /ellipsis_testing/,                            // Bug #7468 ellipsis test streams (long stream names)
         /^e2e_test_cpu_usage$/,                        // Pipeline regression test metrics stream (Issue #9901)
-        /^e2e_test_traces$/,                           // Pipeline regression test traces stream (Issue #9901)
-        /^e2e_traces_pipeline_test$/,                  // Pipeline test traces stream
-        /^e2e_traces_\d+_[a-z0-9]+$/,                  // Dynamic traces streams (e2e_traces_<timestamp>_<suffix>)
         /^backfill_source_\d+$/,                       // Backfill source streams (backfill_source_<number>)
         /^backfill_dest_\d+$/,                         // Backfill dest streams (backfill_dest_<number>)
         /^e2e_backfill_dest_\d+$/,                     // e2e_backfill_dest_<timestamp> (pipeline-backfill.spec.js)
         /^e2e_time_test_\d+$/,                      // e2e_time_test_<timestamp>
         /^pw_lib_(ready|absent)_/,                  // alert-library.spec.js (Alert Library e2e readiness streams)
-        /^e2e_panel_notices_/                       // panelNotices.spec.js (high-cardinality series-cap streams)
+        /^e2e_panel_notices_/,                      // panelNotices.spec.js (high-cardinality series-cap streams)
+        /^e2e_live_preview$/,                       // dashboard-panel-live-preview.spec.js former fixed stream
+        /^e2e_state_timeline$/                      // dashboard-config-state-timeline.spec.js seed stream (re-seeded each test)
       ],
       // Protected streams to never delete
       ['default', 'sensitive', 'important', 'critical', 'production', 'staging', 'automation', 'e2e_automate', 'k8s_json', 'triggers'] // triggers = server alert-history stream, matches the 8-9 letter pattern
@@ -453,6 +453,8 @@ test.describe("Pre-Test Cleanup", () => {
         /^trace_genai_parts_/,         // trace_genai_parts_* (GenAI v5 parts rendering test streams)
         /^e2e_prof_trace_/,            // Profiles/profiles-navigation-entry.spec.js linked-span traces stream
         /^e2e_jk_traces_/,             // Traces/traces-jk-navigation.spec.js seed stream (suffixed per worker)
+        /^e2e_test_traces$/,           // Pipeline regression test traces stream (Issue #9901)
+        /^e2e_traces_pipeline_test$/,  // Pipeline test traces stream
       ],
       ['default'],                     // protect the default traces stream
       { streamType: 'traces' }
@@ -540,7 +542,72 @@ test.describe("Pre-Test Cleanup", () => {
     // Fleet management leftovers (Fleet/*.spec.js); enterprise-only, quiet on OSS.
     await pm.apiCleanup.cleanupFleetArtifacts(['fl_auto_'], ['fl-auto-']);
 
+    // A settings-form-validation run killed before its restore leaves *_fv_ trace/span id fields that break every trace-to-logs query in the org.
+    try {
+      if (await pm.settingsFormValidation.resetLeftoverOrgIdFields()) testLogger.info('Reset leftover org trace/span id fields');
+    } catch (e) {
+      testLogger.warn(`Resetting org trace/span id fields failed: ${e.message}`);
+    }
+
     testLogger.info('Pre-test cleanup completed successfully');
+  });
+
+  test('Clean up per-run regression and fixture streams via API', {
+    tag: ['@cleanup', '@all']
+  }, async ({ page }) => {
+    // A shared org can hold a backlog of these from runs before the sweep knew them, one DELETE each.
+    test.setTimeout(15 * 60 * 1000);
+    const pm = new PageManager(page);
+    // Each name is unique per run and never re-ingested, so the per-stream deletion wait is not needed.
+    const noWait = { waitForDeletion: false };
+    await pm.apiCleanup.cleanupStreams(
+      [
+        /^e2e_16223_[a-z0-9]{1,5}$/,               // logs-16223-recent-search-new-stream.spec.js
+        /^e2e_16782_[a-z0-9]{1,5}$/,               // logs-16782-landing-cancel.spec.js
+        /^e2e_16799_[a-z0-9]{1,5}$/,               // logs-16799-value-suggest-mid-text.spec.js
+        /^e2e_14376_[a-z0-9]{1,5}$/,               // logs-14376-int64-precision.spec.js
+        /^e2e_12647_src_/,                         // pipeline-preview-bounds.spec.js source stream
+        /^e2e7030[a-z0-9]+[-_](alpha|beta)_src$/,  // pipeline-export.spec.js source streams
+        /^e2e_live_preview_\d+_\d+$/,              // dashboard-panel-live-preview.spec.js per-run stream
+        /^e2e_14796_/,                             // alerts-14796-destination-usage-ent.spec.js pipeline source
+        /^(ack_(detail|groups|incident|list_[abm])|mute_(detail|groups|list)|qm_(clear|dialog|group)|dt_(extend|group))_s_[a-z0-9]{8,12}$/, // alert-ack/alert-mute/downtimes-group firing streams
+        /^e2e_dt_(sup|qmute|notif|inc|slo|create|synth|list|banner|anom)_/, // Downtimes/*.spec.js data and sink streams
+      ],
+      ['default'],
+      noWait
+    );
+    await pm.apiCleanup.cleanupStreams(
+      [
+        /^e2e_16290_[a-z0-9]{1,5}_(a\d|z_live)$/,  // metrics-16290-search-skips-empty-page.spec.js
+        /^[as]16405[a-z0-9]{1,5}_(m\d|cpu|mem)$/,  // metrics-16405-label-values-by-prefix.spec.js
+      ],
+      ['default'],
+      { ...noWait, streamType: 'metrics' }
+    );
+    await pm.apiCleanup.cleanupStreams(
+      [
+        /^e2e_14317_[a-z0-9]{1,5}$/,               // traces-14317-error-filter-pagination.spec.js
+        /^e2e_15130_[a-z0-9]{1,5}$/,               // traces-15130-time-window-error-state.spec.js
+      ],
+      ['default'],
+      { ...noWait, streamType: 'traces' }
+    );
+  });
+
+  test('Clean up per-run e2e_traces streams via API', {
+    tag: ['@cleanup', '@all']
+  }, async ({ page }) => {
+    // A shared org can hold a backlog of 1000+ of these, one DELETE each, which outlasts the default test timeout.
+    test.setTimeout(15 * 60 * 1000);
+    const pm = new PageManager(page);
+    // Each name is unique per run and never re-ingested, so the per-stream deletion wait is not needed.
+    await pm.apiCleanup.cleanupStreams(
+      [
+        /^e2e_traces_\d+_[a-z0-9]+$/,  // Dynamic traces streams (e2e_traces_<timestamp>_<suffix>)
+      ],
+      ['default'],
+      { streamType: 'traces', waitForDeletion: false }
+    );
   });
 });
 

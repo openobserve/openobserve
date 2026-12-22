@@ -87,6 +87,7 @@ describe("addAlertSchema (composed orchestrator schema)", () => {
       query_condition: {
         ...validScheduled().query_condition,
         type: "promql",
+        promql: "up",
         promql_rule_mode: true,
         promql_multi_alert: true,
         promql_condition: null,
@@ -190,6 +191,16 @@ describe("addAlertSchema (composed orchestrator schema)", () => {
     base.trigger_condition.period = 0;
     const m = issuesByPath(base);
     expect(m["trigger_condition.period"]).toBeUndefined();
+  });
+
+  it("checks Keep firing and Must last only where they show", () => {
+    const broken = { keep_firing_for: -5, _ui: { checkEvery: 10, pendingPeriod: -1 } };
+    expect(issuesByPath(validScheduled(broken))).toMatchObject({
+      keep_firing_for: expect.any(Array),
+      "_ui.pendingPeriod": expect.any(Array),
+    });
+    const realtime = { is_real_time: "true", _meta: defaultAddAlertMeta({ isRealTime: "true" }) };
+    expect(issuesByPath(validScheduled({ ...broken, ...realtime }))).toEqual({});
   });
 
   // ── QueryConfig (reused) ────────────────────────────────────────────────────

@@ -15,10 +15,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <!--
-  Shared "pick a Pipeline (remote) Destination" body for the flow canvases
-  (Pipelines + Workflows). Pick an existing external destination or create one
-  inline (CreateDestinationForm). The surrounding chrome (drawer/modal +
-  Save/Cancel/Delete) lives in each module's wrapper.
+  "Pick a Pipeline (remote) Destination" body for the pipeline External
+  Destination node. Pick an existing external destination or create one inline
+  (CreateDestinationForm). The surrounding chrome (drawer + Save/Cancel/Delete)
+  lives in pipeline/NodeForm/ExternalDestination.vue.
 
   Follows the migrated form house style: the select lives in an <OForm> driven by
   the shared zod schema, so "destination is required" is enforced by the schema
@@ -36,14 +36,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OSwitch
       v-model="createNewDestination"
       :label="t('flow.destination.createNew')"
-      :disabled="disabled"
       data-test="destination-picker-create-toggle"
     />
 
     <!-- inline create destination form (own save/cancel) -->
-    <div v-if="createNewDestination && !disabled" class="w-full">
+    <div v-if="createNewDestination" class="w-full">
       <CreateDestinationForm
-        :forced-type="forcedType"
         @created="onDestinationCreated"
         @cancel="createNewDestination = false"
       />
@@ -54,8 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OFormSelect
         name="selectedDestination"
         :label="t('flow.destination.select')"
-        :required="!optional"
-        :disabled="disabled"
+        required
         :options="destinationOptions"
         tabindex="0"
         data-test="destination-picker-select"
@@ -74,7 +71,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           }}</span>
         </div>
         <div v-if="selectedHeaderNames.length" class="flex gap-2 text-xs">
-          <span class="text-text-secondary shrink-0">{{ t("workflow.results.headersLabel") }}</span>
+          <span class="text-text-secondary shrink-0">{{ t("alert_destinations.headers") }}</span>
           <span class="text-text-body break-words">{{ selectedHeaderNames.join(", ") }}</span>
         </div>
       </div>
@@ -95,34 +92,13 @@ import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import { isCustomDestination } from "@/utils/destinationType";
 import CreateDestinationForm from "@/components/pipeline/NodeForm/CreateDestinationForm.vue";
 import {
   makeExternalDestinationSchema,
   type ExternalDestinationForm,
 } from "@/components/pipeline/NodeForm/ExternalDestination.schema";
 
-// `forcedType`, when set, is forwarded to the inline create form to lock its
-// destination type and skip the type-selection step (workflows → "custom").
-// `optional` (Workflows) lets the picker be saved with NO destination selected —
-// `submit()` then returns an empty `destination_name` instead of null, and the
-// required schema check is skipped. `disabled` greys the whole picker out (used by
-// the Workflows "Set up later" toggle). Both default false so Pipelines are
-// unaffected.
-const props = withDefaults(
-  defineProps<{
-    initialName?: string;
-    forcedType?: string;
-    optional?: boolean;
-    disabled?: boolean;
-  }>(),
-  {
-    initialName: "",
-    forcedType: undefined,
-    optional: false,
-    disabled: false,
-  },
-);
+const props = withDefaults(defineProps<{ initialName?: string }>(), { initialName: "" });
 const emit = defineEmits<{ (e: "expand", value: boolean): void }>();
 
 const { t } = useI18nTyped();
@@ -188,30 +164,7 @@ const toOption = (d: any) => ({
   subLabelInline: true,
 });
 
-// Show the destination URL as a sub-label. When the host locks the type to custom
-// (Workflows), prebuilt provider destinations are filtered out — they are listed by
-// the shared pipeline endpoint but cannot be executed by a workflow node.
-const destinationOptions = computed(() => {
-  const all = destinations.value;
-  if (props.forcedType !== "custom") return all.map(toOption);
-
-  const custom = all.filter(isCustomDestination);
-  const options = custom.map(toOption);
-
-  // A node saved before this filter existed may point at a prebuilt destination.
-  // Keep it listed (flagged) rather than letting it vanish — an empty picker would
-  // silently downgrade the node to a placeholder on the next Save.
-  const saved = props.initialName
-    ? all.find((d: any) => d.name === props.initialName && !isCustomDestination(d))
-    : undefined;
-  if (saved) {
-    options.unshift({
-      ...toOption(saved),
-      subLabel: t("flow.destination.unsupportedType"),
-    });
-  }
-  return options;
-});
+const destinationOptions = computed(() => destinations.value.map(toOption));
 
 // Pipeline-module external destinations.
 const getDestinations = async () => {
@@ -240,16 +193,6 @@ const onDestinationCreated = (name: string) => {
 // only fires on a schema-valid submit, so `validated` stays null otherwise.
 const submit = async () => {
   if (createNewDestination.value) return null; // still in the inline create form
-  // Optional (Workflows placeholder): empty is allowed. Read the current value
-  // WITHOUT running the required schema, so no inline error and empty resolves to
-  // "" rather than null.
-  if (props.optional) {
-    const name = (form.state.values.selectedDestination as string) || "";
-    return {
-      org_id: store.state.selectedOrganization.identifier,
-      destination_name: name,
-    };
-  }
   validated.value = null;
   await form.handleSubmit();
   const values = validated.value as ExternalDestinationForm | null;

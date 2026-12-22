@@ -2,7 +2,7 @@ const http = require('http');
 const https = require('https');
 const fetch = require('node-fetch');
 const testLogger = require('../playwright-tests/utils/test-logger.js');
-const { getAuthHeaders, getOrgIdentifier, isCloudEnvironment } = require('../playwright-tests/utils/cloud-auth.js');
+const { getAuthHeaders, getOrgIdentifier, getUserEmail, isCloudEnvironment } = require('../playwright-tests/utils/cloud-auth.js');
 const { ingestBase } = require('../playwright-tests/utils/ingest-url.js');
 
 // node-fetch v2 keep-alive pooling + gzip decompression is the root cause of
@@ -19,7 +19,7 @@ class APICleanup {
         this._page = page;
         this.baseUrl = process.env.ZO_BASE_URL;
         this.org = getOrgIdentifier();
-        this.email = process.env.ZO_ROOT_USER_EMAIL || process.env.ALPHA1_USER_EMAIL;
+        this.email = getUserEmail();
         this.password = process.env.ZO_ROOT_USER_PASSWORD || process.env.ALPHA1_USER_PASSWORD;
         // Use centralized auth headers (cloud: email:passcode, self-hosted: email:password)
         const headers = getAuthHeaders();
@@ -70,6 +70,15 @@ class APICleanup {
             }
         }
         return fetch(url, { ...options, compress: false, agent: selectAgent });
+    }
+
+    /** Alpha shards run as users 1-3 but only user 1 sweeps, so any of their objects counts as test-owned, narrowed (never widened) by `namePatterns`. */
+    _isTestOwned(owner, name, namePatterns = []) {
+        const owners = [getUserEmail(), process.env.ZO_ROOT_USER_EMAIL, process.env.ALPHA1_USER_EMAIL, process.env.ALPHA1_USER_EMAIL_2, process.env.ALPHA1_USER_EMAIL_3]
+            .filter(Boolean)
+            .map(e => e.trim().toLowerCase());
+        if (!owners.includes(String(owner || '').trim().toLowerCase())) return false;
+        return namePatterns.length === 0 || namePatterns.some(p => p.test(name || ''));
     }
 
     /**
@@ -1111,6 +1120,31 @@ class APICleanup {
         return groups;
     }
 
+    /** Link counts per Public links quick filter card; a live link with a `needs_attention` range counts as attention, as the UI does. */
+    async publicLinkCardCounts() {
+        const links = await this.listPublicLinksStrict();
+        const liveIds = links.filter((link) => link.status === 'live').map((link) => link.id);
+        let attention = new Set();
+        if (liveIds.length) {
+            const response = await this._fetch(`${this.baseUrl}/api/${this.org}/public_dashboards/status?ids=${liveIds.map(encodeURIComponent).join(',')}`, {
+                method: 'GET',
+                headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
+            });
+            if (!response.ok) throw new Error(`publicLinkCardCounts: HTTP ${response.status} — ${await response.text()}`);
+            const reports = (await response.json()).list || [];
+            attention = new Set(reports.filter((r) => (r.ranges || []).some((range) => range.state === 'needs_attention')).map((r) => r.link_id));
+        }
+        const count = (status) => links.filter((link) => link.status === status).length;
+        return {
+            live: liveIds.filter((id) => !attention.has(id)).length,
+            'not-viewed': count('not_viewed'),
+            paused: count('paused'),
+            attention: liveIds.filter((id) => attention.has(id)).length,
+            expired: count('expired'),
+            all: links.length,
+        };
+    }
+
     async publicLinkStatus(linkId) {
         return (await this.listPublicLinksStrict()).find((link) => link.id === linkId)?.status ?? null;
     }
@@ -1660,20 +1694,19 @@ class APICleanup {
     }
 
     /**
-     * Clean up all reports owned by the automation test user
-     * Deletes all reports where owner matches ZO_ROOT_USER_EMAIL
+     * Clean up reports owned by any automation test user
+     * @param {Array<RegExp>} namePatterns - Optional: only test-user reports whose name matches one of these
      */
-    async cleanupReports() {
-        testLogger.info('Starting reports cleanup', { owner: this.email });
+    async cleanupReports(namePatterns = []) {
+        testLogger.info('Starting reports cleanup', { owner: this.email, namePatterns: namePatterns.map(p => p.source) });
 
         try {
             // Fetch all reports
             const reports = await this.fetchReports();
             testLogger.info('Fetched reports', { total: reports.length });
 
-            // Filter reports owned by automation user
-            const ownedReports = reports.filter(r => r.owner === this.email);
-            testLogger.info('Found reports owned by automation user', { count: ownedReports.length });
+            const ownedReports = reports.filter(r => this._isTestOwned(r.owner, r.name, namePatterns));
+            testLogger.info('Found test reports', { count: ownedReports.length });
 
             if (ownedReports.length === 0) {
                 testLogger.info('No reports to clean up');
@@ -1818,20 +1851,19 @@ class APICleanup {
     }
 
     /**
-     * Clean up all dashboards owned by the automation test user
-     * Deletes dashboards from the 'default' folder where owner matches ZO_ROOT_USER_EMAIL
+     * Clean up 'default'-folder dashboards owned by any automation test user
+     * @param {Array<RegExp>} titlePatterns - Optional: only test-user dashboards whose title matches one of these
      */
-    async cleanupDashboards() {
-        testLogger.info('Starting dashboard cleanup', { owner: this.email });
+    async cleanupDashboards(titlePatterns = []) {
+        testLogger.info('Starting dashboard cleanup', { owner: this.email, titlePatterns: titlePatterns.map(p => p.source) });
 
         try {
             // Fetch dashboards from default folder
             const dashboards = await this.fetchDashboardsInFolder('default');
             testLogger.info('Fetched dashboards', { total: dashboards.length });
 
-            // Filter dashboards owned by automation user
-            const ownedDashboards = dashboards.filter(d => d.owner === this.email);
-            testLogger.info('Found dashboards owned by automation user', { count: ownedDashboards.length });
+            const ownedDashboards = dashboards.filter(d => this._isTestOwned(d.owner, d.title, titlePatterns));
+            testLogger.info('Found test dashboards', { count: ownedDashboards.length });
 
             if (ownedDashboards.length === 0) {
                 testLogger.info('No dashboards to clean up');
@@ -3010,89 +3042,14 @@ class APICleanup {
         }
     }
 
-    // ============================================================
-    // WORKFLOWS (v1) cleanup — Enterprise "Workflows" feature.
-    // A workflow linked to an alert is delete-protected, so callers must delete
-    // the linked test alerts FIRST (completeCascadeCleanup does this in STEP 1),
-    // then call cleanupWorkflows() to remove the now-unlinked workflows.
-    // ============================================================
-
-    /** Fetch all workflows in the current org. Returns an array (list endpoint returns a bare array). */
-    async fetchWorkflows() {
-        try {
-            const response = await this._fetch(`${this.baseUrl}/api/${this.org}/workflows`, {
-                method: 'GET',
-                headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' }
-            });
-            if (!response.ok) {
-                testLogger.error('Failed to fetch workflows', { status: response.status });
-                return [];
-            }
-            const data = await response.json();
-            return Array.isArray(data) ? data : (data.list || data.data || []);
-        } catch (error) {
-            testLogger.error('Failed to fetch workflows', { error: error.message });
-            return [];
-        }
-    }
-
-    /** Delete a single workflow by id. */
-    async deleteWorkflow(workflowId) {
-        try {
-            const response = await this._fetch(`${this.baseUrl}/api/${this.org}/workflows/${workflowId}`, {
-                method: 'DELETE',
-                headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' }
-            });
-            const result = await response.json().catch(() => ({}));
-            return { code: response.status, ...result };
-        } catch (error) {
-            testLogger.error('Failed to delete workflow', { workflowId, error: error.message });
-            return { code: 500, error: error.message };
-        }
-    }
-
-    /**
-     * Delete all workflows whose name matches any of the given prefixes/regexes.
-     * Safe to call as a standalone sweep; linked workflows will report an error
-     * (delete the referencing alerts first — see completeCascadeCleanup STEP 1).
-     * @param {Array<string|RegExp>} patterns
-     */
-    async cleanupWorkflows(patterns = []) {
-        if (!patterns.length) return;
-        testLogger.info('Starting workflows cleanup', { patterns: patterns.map(p => p.source || p) });
-        try {
-            const workflows = await this.fetchWorkflows();
-            const matching = workflows.filter(w =>
-                patterns.some(p => (p instanceof RegExp) ? p.test(w.name) : String(w.name).startsWith(p))
-            );
-            testLogger.info('Workflows matching cleanup patterns', { total: workflows.length, matching: matching.length });
-
-            let deleted = 0, failed = 0;
-            for (const w of matching) {
-                const res = await this.deleteWorkflow(w.id);
-                if (res.code === 200) {
-                    deleted++;
-                    testLogger.debug('Deleted workflow', { id: w.id, name: w.name });
-                } else {
-                    failed++;
-                    testLogger.warn('Failed to delete workflow (still linked to an alert?)', { id: w.id, name: w.name, res });
-                }
-            }
-            testLogger.info('Workflows cleanup completed', { deleted, failed });
-        } catch (error) {
-            testLogger.error('Failed to cleanup workflows', { error: error.message });
-        }
-    }
-
     /**
      * Complete cascade cleanup: Alerts -> Folders -> Destinations -> Templates
      * Deletes resources in correct dependency order to avoid conflicts
      * @param {Array<string|RegExp>} destinationPrefixes - Array of destination name prefixes or regex patterns to match (e.g., ['auto_', /^destination\d{1,3}$/])
      * @param {Array<string>} templatePrefixes - Array of template name prefixes to match (e.g., ['auto_email_template_', 'auto_webhook_template_'])
      * @param {Array<string>} folderPrefixes - Array of folder name prefixes to match (e.g., ['auto_'])
-     * @param {Array<string|RegExp>} workflowPrefixes - Array of workflow name prefixes/regexes to match (deleted AFTER alerts are unlinked)
      */
-    async completeCascadeCleanup(destinationPrefixes = [], templatePrefixes = [], folderPrefixes = [], workflowPrefixes = ['wf_auto_']) {
+    async completeCascadeCleanup(destinationPrefixes = [], templatePrefixes = [], folderPrefixes = []) {
         testLogger.info('Starting complete cascade cleanup (Alerts -> Folders -> Destinations -> Templates)', {
             destinationPrefixes,
             templatePrefixes,
@@ -3106,7 +3063,6 @@ class APICleanup {
             'Automation_',
             'sanity',
             'rbac_',
-            'wf_auto_',                // Workflows v1 test alerts (unlink workflows before deleting them)
             'user_delete_test_',      // RBAC user delete test alerts (orphaned)
             'user_update_test_',      // RBAC user update test alerts (orphaned)
             'viewer_delete_test_',    // RBAC viewer delete test alerts (orphaned)
@@ -3114,7 +3070,13 @@ class APICleanup {
             'editor_create_test_',    // RBAC editor create test alerts (orphaned)
             'editor_delete_test_',    // RBAC editor delete test alerts (orphaned)
             'pw_lib_',                // alert-library.spec.js (Alert Library e2e installed alerts)
-            'e2e_alertlist_'          // dashboard-config-alert-list.spec.js (alert list panel fixtures)
+            'e2e_alertlist_',         // dashboard-config-alert-list.spec.js (alert list panel fixtures)
+            'ack_detail_', 'ack_groups_', 'ack_incident_', 'ack_list_',  // alert-ack.spec.js (utils/alert-ack-mute-helpers.js)
+            'mute_detail_', 'mute_groups_', 'mute_list_',                // alert-mute.spec.js
+            'qm_clear_', 'qm_dialog_', 'qm_group_',                      // alert-mute.spec.js quick mute
+            'dt_extend_', 'dt_group_',                                   // downtimes-group.spec.js
+            'e2e_dt_',                // Downtimes/*.spec.js realtime alerts
+            'e2e_14796_'              // alerts-14796-destination-usage*.spec.js
         ];
 
         try {
@@ -3129,6 +3091,7 @@ class APICleanup {
 
             const allFolders = await this.fetchAlertFolders();
             testLogger.info('Fetched all alert folders', { total: allFolders.length });
+            const refusedAlerts = [];
 
             for (const folder of allFolders) {
                 // Fetch all alerts in this folder
@@ -3155,13 +3118,19 @@ class APICleanup {
                             deletedAlerts++;
                             testLogger.debug('Deleted alert', { alertId: alert.alert_id, name: alert.name });
                         } else {
-                            testLogger.warn('Failed to delete alert', {
-                                alertId: alert.alert_id,
-                                name: alert.name,
-                                result: alertDeleteResult
-                            });
+                            refusedAlerts.push({ alert, folderId: folder.folderId });
                         }
                     }
+                }
+            }
+
+            // A child alert is refused while its composite parent exists, so retry once after the parents are gone.
+            for (const { alert, folderId } of refusedAlerts) {
+                const retryResult = await this.deleteAlert(alert.alert_id, folderId);
+                if (retryResult.code === 200) {
+                    deletedAlerts++;
+                } else {
+                    testLogger.warn('Failed to delete alert', { alertId: alert.alert_id, name: alert.name, result: retryResult });
                 }
             }
 
@@ -3312,14 +3281,6 @@ class APICleanup {
             }
 
             testLogger.info('Step 4 complete: Templates deleted', { deletedTemplates });
-
-            // STEP 5: Delete WORKFLOWS (alerts were unlinked in STEP 1, so these are now deletable)
-            if (workflowPrefixes && workflowPrefixes.length) {
-                testLogger.info('Step 5: Deleting workflows matching prefixes', {
-                    workflowPrefixes: workflowPrefixes.map(p => p.source || p)
-                });
-                await this.cleanupWorkflows(workflowPrefixes);
-            }
 
             testLogger.info('Complete cascade cleanup finished', {
                 deletedAlerts,

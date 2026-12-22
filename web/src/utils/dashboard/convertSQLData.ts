@@ -23,13 +23,10 @@
  */
 import { convertSQLChartData } from "./sql";
 import { applySeriesColorMappings } from "./chartColorUtils";
+import { isTrellisActive } from "./chartTypeGroups";
 import { getSeriesItemOpacity, getShiftedLineStyle } from "./promqlChartSeriesProps";
 import { layoutMetricGrid } from "./metricGrid";
-import {
-  calculateGridPositions,
-  getTrellisGrid,
-  type TrellisGrid,
-} from "./calculateGridForSubPlot";
+import { calculateGridPositions } from "./calculateGridForSubPlot";
 import { formatUnitValue, getUnitValue } from "./convertDataIntoUnitValue";
 import { escapeHtml } from "@/utils/html";
 import { applyGaugeSeriesThresholds, applyLineAreaThresholds } from "./thresholds";
@@ -52,37 +49,26 @@ import { applyPieDonutLegendLayout } from "./legendConfiguration";
 import { isTimeSeries, isTimeStamp, sharedBucketFormat } from "./dateTimeUtils";
 import type { BucketLabel } from "./sqlTimeSeriesConverter";
 import { fitStackedAxisBounds } from "./stackTotals";
-import { mergeBarTrackMax, pinBarTrackAxesPerCell } from "./barTrack";
-import { breakdownValueLabel, categoryAxisLabel } from "./sqlProcessData";
+import {
+  barTrackMax,
+  mergeBarTrackMax,
+  pinBarTrackAxesPerCell,
+  pinBarTrackAxis,
+  seriesDataMax,
+} from "./barTrack";
+import { categoryAxisLabel } from "./sqlProcessData";
 import { hasTopLevelOrderBy } from "./sqlOrderBy";
 import { createDistinctSeriesColor, getAreaStyleOverride } from "./colorPalette";
-import {
-  TRELLIS_VALUE_LABEL_ROW_PX,
-  echartsDefaultAxisLabel,
-  fitTrellisCellAxis,
-  isIndependentTrellisYAxis,
-  seriesValueExtent,
-  isTrellisValueAxisEdge,
-  trellisCellSplitNumber,
-  trellisIndependentAxisLabel,
-  trellisCellLabelRoom,
-  trellisTickLabelWidth,
-  type TrellisValueAxis,
-  type TrellisCellExtent,
-} from "./trellisValueAxis";
+import { isIndependentTrellisYAxis } from "./trellisValueAxis";
+import { tooltipPointValue } from "./cartesianOptions";
+import { createTrellisHelpers } from "./sql/shared/trellisConfig";
+import { largestLabel } from "./sql/shared/contextBuilder";
 import type { SeriesLimitInfo } from "./panelDiagnostics";
 import { gt } from "@/types/i18n";
 import { addCommasToNumber } from "@/utils/formatters";
 
-/**
- * Re-applies trellis layout on merged multi-query data.
- * Groups series by breakdown value (originalSeriesName) so that series from
- * different queries sharing the same breakdown category share a subplot.
- *
- * Mirrors the logic in trellisConfig.ts → updateTrellisConfig(), including
- * column-mode handling (vertical / custom / auto) and selective axis-label
- * visibility (only first-column y-labels, only last-row x-labels).
- */
+/** Lays merged multi-query series out as one query's Trellis: each breakdown value's cell holds that
+ * value's series from every query. */
 function reapplyTrellisLayout(
   opts: any,
   panelSchema: any,
@@ -90,195 +76,51 @@ function reapplyTrellisLayout(
   chartPanelStyle: any,
 ) {
   try {
-    const trellisConfig = panelSchema.config.trellis;
+    const config = panelSchema.config;
     const isHorizontalChart = panelSchema.type === "h-bar" || panelSchema.type === "h-stacked";
+    // Each query brought its own annotation series; the layout adds one per cell.
+    opts.series = (opts.series || []).filter((s: any) => !(s.zlevel === 1 && s.markArea));
+    if (opts.series.length === 0) return;
 
-    // Column logic — matches trellisConfig.ts
-    let customCols = -1;
-    if (trellisConfig.layout === "custom" && trellisConfig.num_of_columns > 0) {
-      customCols = trellisConfig.num_of_columns;
-    }
-    if (trellisConfig.layout === "vertical") {
-      customCols = 1;
-    }
-
-    // Filter out annotation/markArea helper series
-    const realSeries = (opts.series || []).filter((s: any) => !(s.zlevel === 1 && s.markArea));
-    if (realSeries.length === 0) return;
-
-    // Group series by breakdown value so multiple queries sharing the same
-    // breakdown category land in the same subplot.
-    const groups = new Map<string, any[]>();
-    realSeries.forEach((series: any) => {
-      const key = series.originalSeriesName || series.name || "";
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key)!.push(series);
-    });
-
-    const numGrids = groups.size;
-
-    // Deep-clone helper (axis objects have nested axisLabel / nameTextStyle)
-    const cloneObj = (o: any) => JSON.parse(JSON.stringify(o));
-
-    // Capture base axis templates
-    const baseXAxis = cloneObj(Array.isArray(opts.xAxis) ? opts.xAxis[0] : opts.xAxis);
-    const baseYAxis = cloneObj(
-      Array.isArray(opts.yAxis) ? (opts.yAxis[0] ?? opts.yAxis) : opts.yAxis,
+    // A horizontal conversion swaps its axes after the layout, and each query has already done so.
+    const swapAxes = () => ([opts.xAxis, opts.yAxis] = [opts.yAxis, opts.xAxis]);
+    if (isHorizontalChart) swapAxes();
+    const values = opts.series.flatMap((s: any) =>
+      Array.isArray(s.data) ? s.data.map(tooltipPointValue) : [],
     );
-
-    // The per-query h-bar conversion has already swapped axes, so its value axis is the x axis.
-    const independent = isIndependentTrellisYAxis(panelSchema.config);
-    const cellExtents = independent
-      ? Array.from(groups.values()).map((seriesList) => seriesValueExtent(seriesList))
-      : [];
-    // The cloned axes lose their formatter, so the drawn text is ECharts' default.
-    const valueLabelWidth = independent
-      ? trellisTickLabelWidth(cellExtents, panelSchema.config, echartsDefaultAxisLabel)
-      : 0;
-    const cellLabelRoom = !independent
-      ? {}
-      : isHorizontalChart
-        ? { bottom: TRELLIS_VALUE_LABEL_ROW_PX }
-        : { left: valueLabelWidth };
-
-    const gridData = getTrellisGrid(
-      chartPanelRef.value.offsetWidth,
-      chartPanelRef.value.offsetHeight,
-      numGrids,
-      independent && !isHorizontalChart ? valueLabelWidth : 0,
-      customCols,
-      panelSchema.config?.axis_width,
-      cellLabelRoom,
-    );
-
-    const gridNoOfCol = gridData.gridNoOfCol ?? 1;
-
-    // Rebuild grid, axes, titles, series
-    opts.grid = gridData.gridArray;
-    opts.xAxis = [];
-    opts.yAxis = [];
-    opts.title = [];
-    opts.series = [];
-
-    const fitIndependentCellAxis = (
-      axis: TrellisValueAxis,
-      extent: TrellisCellExtent | null,
-      cellIndex: number,
-    ) => {
-      fitTrellisCellAxis(axis, panelSchema.config, extent);
-      const cell: TrellisGrid["gridArray"][number] | undefined = gridData.gridArray[cellIndex];
-      const cellLengthPx = isHorizontalChart
-        ? (parseFloat(cell?.width ?? "0") * chartPanelRef.value.offsetWidth) / 100
-        : (parseFloat(cell?.height ?? "0") * (gridData.panelHeight ?? 0)) / 100;
-      axis.splitNumber = trellisCellSplitNumber(cellLengthPx, isHorizontalChart ? 70 : 30);
-      axis.axisLabel = {
-        ...axis.axisLabel,
-        ...trellisIndependentAxisLabel(
-          isHorizontalChart,
-          valueLabelWidth,
-          trellisCellLabelRoom(gridData, cellIndex),
-        ),
-      };
-      if (axis.axisTick) axis.axisTick.length = 5;
-    };
-
-    let gridIdx = 0;
-    groups.forEach((seriesList: any[], groupName: string) => {
-      // Data series — all queries for this breakdown value share the subplot
-      seriesList.forEach((series: any) => {
-        opts.series.push({
-          ...series,
-          gridIndex: gridIdx,
-          xAxisIndex: gridIdx,
-          yAxisIndex: gridIdx,
-          zlevel: 2,
-        });
-      });
-
-      // Annotation placeholder
-      opts.series.push({
-        type: "line",
-        xAxisIndex: gridIdx,
-        yAxisIndex: gridIdx,
-        gridIndex: gridIdx,
-        data: [],
-        zlevel: 1,
-      });
-
-      // --- xAxis for this subplot ---
-      const xAxis = cloneObj(baseXAxis);
-      xAxis.gridIndex = gridIdx;
-      // Show x-axis labels only on the bottom row (or first column for h-charts)
-      const showXLabel = isHorizontalChart
-        ? gridIdx % gridNoOfCol === 0
-        : gridIdx >= numGrids - gridNoOfCol;
-      if (xAxis.axisLabel) xAxis.axisLabel.show = showXLabel;
-      if (xAxis.axisTick) xAxis.axisTick.length = showXLabel ? 5 : 0;
-      if (!showXLabel) {
-        xAxis.name = "";
-        xAxis.nameGap = 0;
-      }
-      if (independent && isHorizontalChart) {
-        fitIndependentCellAxis(xAxis, cellExtents[gridIdx], gridIdx);
-      }
-      opts.xAxis.push(xAxis);
-
-      // --- yAxis for this subplot ---
-      const yAxis = cloneObj(baseYAxis);
-      yAxis.gridIndex = gridIdx;
-      // Show y-axis labels only on the first column (or bottom row for h-charts)
-      const showYLabel = isTrellisValueAxisEdge(gridIdx, numGrids, gridNoOfCol, isHorizontalChart);
-      if (yAxis.axisLabel) {
-        yAxis.axisLabel.show = showYLabel;
-        yAxis.axisLabel.margin = showYLabel ? 5 : 0;
-      }
-      if (!showYLabel) {
-        yAxis.name = "";
-        yAxis.nameGap = 0;
-      }
-      if (independent && !isHorizontalChart) {
-        fitIndependentCellAxis(yAxis, cellExtents[gridIdx], gridIdx);
-      }
-      opts.yAxis.push(yAxis);
-
-      // --- Title label above this subplot ---
-      if (gridData.gridArray[gridIdx]) {
-        opts.title.push({
-          text: breakdownValueLabel(groupName),
-          textStyle: {
-            fontSize: 12,
-            width:
-              parseFloat(gridData.gridArray[gridIdx].width) *
-                (chartPanelRef.value.offsetWidth / 100) -
-              8,
-            overflow: "truncate",
-            ellipsis: "...",
-          },
-          top:
-            parseFloat(gridData.gridArray[gridIdx].top) -
-            (20 / ((gridData.panelHeight as number) || 1)) * 100 +
-            "%",
-          left: gridData.gridArray[gridIdx].left,
-        });
-      }
-
-      gridIdx++;
+    const categories = [opts.xAxis].flat()[0]?.data ?? [];
+    const trellis = createTrellisHelpers({
+      options: opts,
+      // Every query's series of one breakdown value share a cell, as one query's y keys do when grouped.
+      panelSchema: {
+        ...panelSchema,
+        config: { ...config, trellis: { ...config.trellis, group_by_y_axis: true } },
+      },
+      chartPanelRef,
+      chartPanelStyle,
+      yAxisKeys: ["value"],
+      xAxisKeys: ["category"],
+      isHorizontalChart,
+      convertedTimeStampToDataFormat: "",
+      defaultGrid: opts.grid,
+      getAxisDataFromKey: (key: string) => (key === "category" ? categories : values),
+      getAnnotationMarkLine: () => undefined,
+      getSeriesMarkArea: () => undefined,
+      largestLabel,
     });
-
-    // The merged track max was pinned before the layout; an independent cell tracks its own max instead.
-    if (independent && isHorizontalChart && panelSchema.config?.show_bar_track) {
-      pinBarTrackAxesPerCell(opts.xAxis, opts.series, panelSchema.config?.y_axis_max);
+    trellis.updateTrellisConfig();
+    if (isHorizontalChart) {
+      swapAxes();
+      // As after one query's layout, the track max replaces the max the shared layout padded.
+      if (config.show_bar_track && isIndependentTrellisYAxis(config)) {
+        pinBarTrackAxesPerCell(opts.xAxis, opts.series, config.y_axis_max);
+      } else if (config.show_bar_track) {
+        const max = barTrackMax(config.y_axis_max, seriesDataMax(opts.series));
+        if (max !== undefined) pinBarTrackAxis(opts.xAxis, max);
+      }
     }
-
-    // Update panel height to fit all subplots
-    if (gridData.panelHeight && chartPanelStyle) {
-      chartPanelStyle.height = gridData.panelHeight + "px";
-    }
-
-    // Hide legend — trellis uses per-subplot titles
-    if (opts.legend) {
-      opts.legend.show = false;
-    }
+    // The fit reads time axes, which each query's conversion set up before this layout.
+    trellis.fitTimeAxisLabels();
   } catch (err: any) {
     console.error("Trellis re-application on merged data failed:", err?.message);
   }
@@ -373,13 +215,8 @@ export const convertMultiSQLData = async (
   // C1: loop on all search query data with per-query schema
   const options: any = [];
   const isMultiQuery = searchQueryData.length > 1;
-  // Trellis is only valid when EVERY query has a breakdown field — each
-  // breakdown value becomes a subplot, so a query without a breakdown can't be
-  // split into subplots and would break the shared grid/axis layout.
-  const isTrellis =
-    !!panelSchema.config?.trellis?.layout &&
-    (panelSchema.queries?.length ?? 0) > 0 &&
-    panelSchema.queries.every((q: any) => (q?.fields?.breakdown?.length ?? 0) > 0);
+  // Every query needs a breakdown, or its series cannot be split into the shared subplot grid.
+  const isTrellis = isTrellisActive(panelSchema);
 
   for (let i = 0; i < searchQueryData.length; i++) {
     // Get the original query index from metadata (handling time-shifts gracefully)

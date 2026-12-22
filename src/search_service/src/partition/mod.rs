@@ -24,15 +24,15 @@ use config::{get_config, meta::cluster::RoleGroup};
 use infra::errors::Error;
 
 use self::{
-    aggregate::{prepare_streaming_aggregate, run_agg_without_cache},
-    by_time::{RowsPartition, time_ordered_partitions, time_step},
+    aggregate::{StreamingAggsRun, prepare_streaming_aggregate, run_agg_without_cache},
+    by_time::{RowsPartition, RowsSource, time_ordered_partitions, time_step},
     cpu_cores::estimated_secs,
     sql_context::{PartitionMode, PartitionSqlContext},
     stream_files::collect_stream_files,
 };
 use crate::{
     cache::rows::RowsCacheKey,
-    datafusion::physical_plan::streaming_aggs_exec,
+    datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsSlice,
     input::{CacheMode, SearchInput},
 };
 
@@ -40,17 +40,67 @@ use crate::{
 #[derive(Debug)]
 pub(crate) enum PartitionPlan {
     /// The whole window as one partition.
-    Whole,
+    Whole([i64; 2]),
     /// Time-ordered row windows in read order; `rows_cache` is set when the row cache cut them.
     ByTime {
         parts: Vec<RowsPartition>,
         rows_cache: Option<RowsCacheKey>,
     },
-    /// Aggregation cache slices, merged under `streaming_id`.
-    Aggregate {
-        streaming_id: String,
-        partitions: Vec<[i64; 2]>,
-    },
+    /// Aggregation cache slices of one streaming aggregation search.
+    Aggregate(StreamingAggsRun),
+}
+
+impl PartitionPlan {
+    /// The range of each partition, in read order.
+    pub(crate) fn ranges(&self) -> Vec<[i64; 2]> {
+        match self {
+            Self::Whole(range) => vec![*range],
+            Self::ByTime { parts, .. } => parts.iter().map(|part| part.range).collect(),
+            Self::Aggregate(run) => run.slices.iter().map(|(range, _)| *range).collect(),
+        }
+    }
+
+    /// Whether partition `idx` sends a chunk; only a streaming aggregation skips some.
+    pub(crate) fn sends(&self, idx: usize) -> bool {
+        match self {
+            Self::Aggregate(run) => run.answers(idx),
+            Self::Whole(_) | Self::ByTime { .. } => true,
+        }
+    }
+
+    /// Where partition `idx`'s result comes from. Call it in read order: a streaming aggs slice
+    /// registers its cached windows, which it and every later slice read.
+    pub(crate) fn source(&self, idx: usize) -> PartitionSource {
+        match self {
+            Self::Whole(_) => PartitionSource::Search(None),
+            Self::ByTime { parts, rows_cache } => match (rows_cache, &parts[idx].source) {
+                (Some(key), RowsSource::Cached(cells)) => {
+                    PartitionSource::CachedRows(key.clone(), cells.clone())
+                }
+                (Some(key), RowsSource::Cell) => PartitionSource::RowsCell(key.clone()),
+                _ => PartitionSource::Search(None),
+            },
+            Self::Aggregate(run) => PartitionSource::Search(Some(run.slice(idx))),
+        }
+    }
+
+    /// The streaming aggregation this plan runs; each of its answers holds every row so far.
+    pub(crate) fn streaming_aggs(&self) -> Option<&StreamingAggsRun> {
+        match self {
+            Self::Aggregate(run) => Some(run),
+            Self::Whole(_) | Self::ByTime { .. } => None,
+        }
+    }
+}
+
+/// Where a partition's result comes from.
+pub(crate) enum PartitionSource {
+    /// A search; a streaming aggs slice also carries its window state.
+    Search(Option<StreamingAggsSlice>),
+    /// Cells the row cache holds, oldest first; a miss searches them again as one cell.
+    CachedRows(RowsCacheKey, Vec<[i64; 2]>),
+    /// Whole cells past the delay window: searched, then written to the row cache.
+    RowsCell(RowsCacheKey),
 }
 
 /// Cuts a search's window into partitions around the cached aggregation and row results its
@@ -64,7 +114,10 @@ pub(crate) async fn plan_partitions(input: &SearchInput) -> Result<PartitionPlan
     let fields = match &ctx.mode {
         PartitionMode::Single => {
             log::info!("[trace_id {trace_id}] search_partition: return single partition");
-            return Ok(PartitionPlan::Whole);
+            return Ok(PartitionPlan::Whole([
+                req.query.start_time,
+                req.query.end_time,
+            ]));
         }
         PartitionMode::ByTime => None,
         PartitionMode::AggCache(fields) => Some(fields),
@@ -104,20 +157,22 @@ pub(crate) async fn plan_partitions(input: &SearchInput) -> Result<PartitionPlan
         log::info!(
             "[trace_id {trace_id}] search_partition: return single partition because the aggregation is small: total_secs ({total_secs}) <= aggs_min_num_partition_secs ({min_secs}) and range <= 2 days",
         );
-        return Ok(PartitionPlan::Whole);
+        return Ok(PartitionPlan::Whole([
+            req.query.start_time,
+            req.query.end_time,
+        ]));
     }
 
-    let Some((streaming_id, strategy)) =
+    let Some(run) =
         prepare_streaming_aggregate(trace_id, input, &ctx, fields, &raw_streams).await?
     else {
         log::info!(
             "[trace_id {trace_id}] search_partition: return single partition because the aggregation cache declined the query"
         );
-        return Ok(PartitionPlan::Whole);
+        return Ok(PartitionPlan::Whole([
+            req.query.start_time,
+            req.query.end_time,
+        ]));
     };
-    streaming_aggs_exec::registry::set_owner(&streaming_id, user_id.map(str::to_string));
-    Ok(PartitionPlan::Aggregate {
-        partitions: strategy.to_time_partitions(ctx.sql_order_by),
-        streaming_id,
-    })
+    Ok(PartitionPlan::Aggregate(run))
 }

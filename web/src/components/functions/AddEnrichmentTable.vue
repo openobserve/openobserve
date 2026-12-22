@@ -160,7 +160,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <!-- URL input field for append, replace_failed, or replace mode (only when updating URL-based tables) -->
-      <OFormInput
+      <SecretRefFormInput
         v-if="
           isUpdating &&
           formData.source === 'url' &&
@@ -169,6 +169,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             formData.updateMode === 'replace')
         "
         name="url"
+        kind="url"
         data-test="add-enrichment-table-new-url"
         :label="
           formData.updateMode === 'append'
@@ -177,20 +178,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         "
         :placeholder="raw('https://example.com/data.csv')"
         :help-text="
-          formData.updateMode === 'append'
-            ? t('functions.newCsvFileUrlHelp')
-            : t('functions.replacementCsvFileUrlHelp')
+          urlHasRef
+            ? undefined
+            : formData.updateMode === 'append'
+              ? t('functions.newCsvFileUrlHelp')
+              : t('functions.replacementCsvFileUrlHelp')
         "
+        :suggested-name="suggestSecretName(formData.name || 'enrichment', 'url')"
       />
 
       <!-- From URL Option (only for new tables) -->
-      <OFormInput
+      <SecretRefFormInput
         v-if="!isUpdating && formData.source === 'url'"
         name="url"
+        kind="url"
         data-test="add-enrichment-table-url"
         :label="t('function.csvFileUrlLabel')"
         :placeholder="raw('https://example.com/data.csv')"
-        :help-text="t('function.csvUrlHelpText')"
+        :help-text="urlHasRef ? undefined : t('function.csvUrlHelpText')"
+        :suggested-name="suggestSecretName(formData.name || 'enrichment', 'url')"
       />
 
       <pre
@@ -219,6 +225,9 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
+import SecretRefFormInput from "@/components/secrets/SecretRefFormInput.vue";
+import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
+import { hasRef, refErrorText } from "@/components/secrets/secretRefs";
 import {
   makeAddEnrichmentTableSchema,
   type AddEnrichmentTableForm,
@@ -240,6 +249,7 @@ export default defineComponent({
   components: {
     OSeparator,
     ODialog,
+    SecretRefFormInput,
     OForm,
     OFormInput,
     OFormFile,
@@ -318,6 +328,8 @@ export default defineComponent({
       ...formValues.value,
       urlJobs: urlJobs.value,
     }));
+
+    const urlHasRef = computed(() => hasRef(String(formValues.value?.url ?? "")));
 
     const sourceOptions = [
       { label: t("function.uploadFile"), value: "file" },
@@ -407,9 +419,15 @@ export default defineComponent({
                 : t("toastMessages.functions.enrichmentJobStarted"),
           });
         } catch (err: any) {
+          const refRefusal = refErrorText(t, err.response?.data?.secret_error);
           compilationErr.value =
-            err.response?.data?.["message"] || err.message || t("common.unknownError");
-          if (err.response?.status != 403) {
+            refRefusal ||
+            err.response?.data?.["message"] ||
+            err.message ||
+            t("common.unknownError");
+          if (refRefusal) {
+            toast({ variant: "error", message: refRefusal });
+          } else if (err.response?.status != 403) {
             toast({
               variant: "error",
               message:
@@ -500,6 +518,8 @@ export default defineComponent({
       onOpenChange,
       sourceOptions,
       updateModeOptions,
+      urlHasRef,
+      suggestSecretName,
       // Returned so the Options-API template can see it (a module-level import
       // is out of scope in setup()-driven templates).
       addEnrichmentTableForm,

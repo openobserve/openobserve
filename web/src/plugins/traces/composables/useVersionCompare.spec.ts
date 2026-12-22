@@ -477,6 +477,41 @@ describe("useVersionCompare — sketch endpoint (Task 7)", () => {
     expect(mockFetchRawSample).toHaveBeenCalledTimes(2);
   });
 
+  it("asks the endpoint for an agent that rolls up its subagents and keeps its error diff", async () => {
+    const errorDiff = {
+      introduced: [{ fail_class: "timeout", count: 3 }],
+      fixed: [],
+      shared: [],
+      insufficient: false,
+    };
+    mockCompareAgentVersions.mockResolvedValue({
+      data: {
+        p50: sufficientDelta(100, 90, 10, 2, 18),
+        p95: sufficientDelta(300, 250, 50, 10, 90),
+        p99: sufficientDelta(500, 400, 100, 20, 180),
+        cost: sufficientDelta(0.01, 0.008, 0.002, 0.0005, 0.0035),
+        error_diff: errorDiff,
+      },
+    });
+
+    const vc = useVersionCompare();
+    vc.setPair(
+      makeAgent({ id: null, tracks_subagents: true, version: "1.5.0" }),
+      makeAgent({
+        id: null,
+        tracks_subagents: true,
+        version: "1.4.0",
+        first_seen: 1000 * H - 200 * H,
+        last_seen: 1000 * H - 100 * H,
+      }),
+    );
+    await vc.run("traces_stream");
+
+    expect(mockCompareAgentVersions).toHaveBeenCalledTimes(1);
+    expect(mockFetchRawSample).not.toHaveBeenCalled();
+    expect(vc.errorDiff.value).toEqual(errorDiff);
+  });
+
   it("falls back to fetchRawSample when the endpoint call rejects/errors", async () => {
     mockCompareAgentVersions.mockRejectedValue(new Error("network error"));
 

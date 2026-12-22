@@ -18,6 +18,7 @@ import { chartAxisTextColor, chartColor } from "@/utils/chartTheme";
 import { calculateNiceTickValues, calculateWidthText } from "./chartDimensionUtils";
 import { absValue, createSeriesOverrideLookup, type SeriesOverrideLookup } from "./seriesOverrides";
 import { sortTooltipParams } from "./tooltipSort";
+import { clampDecimals } from "./convertDataIntoUnitValue";
 import { DEFAULT_HEATMAP_PALETTE, HEATMAP_PALETTES } from "./heatmapPalettes";
 
 /** Cartesian chart types whose final ECharts options take the panel-level series/axis settings below. */
@@ -300,7 +301,7 @@ const percentTooltip = (
   lookup: SeriesOverrideLookup,
 ) => {
   const original = options.tooltip?.formatter;
-  const decimals = toNumber(panelSchema?.config?.decimals) ?? 2;
+  const decimals = clampDecimals(panelSchema?.config?.decimals);
   const seriesOf = (param: any) => {
     const byIndex = options.series?.[param?.seriesIndex];
     if (byIndex?.name === param?.seriesName) return byIndex;

@@ -140,6 +140,7 @@ export const blockLine = (t: TranslateFn, row: ReviewRow, all: ReviewRow[] = [ro
   if (block.code === "noMatch") return noMatchLine(t, row.stream.name, serviceLabel(t, row, all));
   if (block.code === "noBaseline") {
     if (row.timedOut) return t("insight.threshold.timedOut");
+    if (row.quietDay) return t("insight.threshold.quietDay");
     return t(`insight.threshold.${block.kind}Reason`, { service: serviceLabel(t, row, all) });
   }
   return t(`insight.bulk.block.noField.${block.part}`, {
@@ -374,15 +375,20 @@ export const existsLine = (t: TranslateFn, row: ReviewRow): I18nText | null => {
   return block?.code === "existsFailed" ? t("insight.bulk.block.existsFailed") : null;
 };
 
-/** The footer while ticked rows still wait, which is why Add is off: "Measuring 2 of 3 alerts…". */
-export const waitingFooter = (t: TranslateFn, ticked: ReviewRow[]): I18nText | null => {
+/** The footer while ticked rows still wait: "Measuring 1 of 3 alerts…", and when others are ready, that Add skips the rest. */
+export const waitingFooter = (t: TranslateFn, ticked: ReviewRow[], ready = 0): I18nText | null => {
   const checking = ticked.filter((r) => r.block?.code === "checking").length;
   const measuring = ticked.filter((r) => r.block?.code === "measuring").length;
   const count = ticked.length;
-  if (checking && measuring) return t("insight.bulk.waiting.both", { checking, measuring, count });
   if (!checking && !measuring) return null;
   const step = checking ? "checking" : "measuring";
-  return t(`insight.bulk.waiting.${step}`, { waiting: checking || measuring, count }, count);
+  const line =
+    checking && measuring
+      ? t("insight.bulk.waiting.both", { checking, measuring, count })
+      : t(`insight.bulk.waiting.${step}`, { waiting: checking || measuring, count }, count);
+  if (!ready) return line;
+  const waiting = checking + measuring;
+  return raw(`${line} ${t("insight.bulk.waiting.skip", { count: waiting }, waiting)}`);
 };
 
 /** The footer's first line while some rows can't be added until the user sets their threshold. */

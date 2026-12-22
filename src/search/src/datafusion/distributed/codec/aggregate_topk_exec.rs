@@ -15,6 +15,7 @@
 
 use std::sync::Arc;
 
+use arrow::compute::SortOptions;
 use datafusion::{
     common::{Result, internal_err},
     error::DataFusionError,
@@ -37,7 +38,7 @@ pub fn try_decode(
     Ok(Arc::new(AggregateTopkExec::try_new(
         inputs[0].clone(),
         &node.sort_field,
-        node.descending,
+        SortOptions::new(node.descending, !node.nulls_last),
         node.limit,
     )?))
 }
@@ -48,8 +49,9 @@ pub fn try_encode(node: Arc<dyn ExecutionPlan>, buf: &mut Vec<u8>) -> Result<()>
     };
     let plan_node = cluster_rpc::AggregateTopkExecNode {
         sort_field: node.sort_field().to_string(),
-        descending: node.descending(),
+        descending: node.sort_options().descending,
         limit: node.limit(),
+        nulls_last: !node.sort_options().nulls_first,
     };
     let proto = cluster_rpc::PhysicalPlanNode {
         plan: Some(cluster_rpc::physical_plan_node::Plan::AggregateTopk(
@@ -112,7 +114,7 @@ mod tests {
         let plan: Arc<dyn ExecutionPlan> = Arc::new(AggregateTopkExec::try_new(
             Arc::new(agg_plan) as Arc<dyn ExecutionPlan>,
             "COUNT(1)",
-            false,
+            SortOptions::new(false, false),
             10,
         )?);
 
@@ -129,7 +131,7 @@ mod tests {
 
         // check
         assert_eq!(plan.limit(), plan2.limit());
-        assert_eq!(plan.descending(), plan2.descending());
+        assert_eq!(plan.sort_options(), plan2.sort_options());
 
         Ok(())
     }
@@ -146,6 +148,7 @@ mod tests {
                     sort_field: "a".to_string(),
                     descending: true,
                     limit: 10,
+                    nulls_last: false,
                 },
             )),
         };

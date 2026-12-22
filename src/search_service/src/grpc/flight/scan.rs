@@ -18,8 +18,8 @@ use std::sync::Arc;
 use ::datafusion::{datasource::TableProvider, prelude::SessionContext};
 use arrow_schema::DataType;
 use config::{
+    ALL_VALUES_COL_NAME,
     cluster::LOCAL_NODE,
-    datafusion::request::FlightSearchRequest,
     meta::{
         inverted_index::IndexOptimizeMode,
         search::{RawStreams, ScanStats},
@@ -41,6 +41,7 @@ use rayon::slice::ParallelSliceMut;
 
 use super::{index::IndexPlan, plan::StreamSource, redaction::ScanRedaction};
 use crate::{
+    datafusion::request::FlightSearchRequest,
     file_match::match_file,
     grpc::{QueryParams, storage, wal},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
@@ -169,9 +170,22 @@ impl StreamSearchSettings {
         index_updated_at
     }
 
+    /// FTS fields `match_all` searches: `_all_values` alone once it covers `start_time`.
+    pub(super) fn match_all_fts_fields(&self, start_time: i64) -> &[String] {
+        if !self.fts_index_disabled
+            && let Some(field) = self.fts_fields.iter().find(|f| *f == ALL_VALUES_COL_NAME)
+            && self.fts_field_indexed_since(field, start_time)
+        {
+            std::slice::from_ref(field)
+        } else {
+            &self.fts_fields
+        }
+    }
+
     /// FTS fields whose terms are in `_all` for every row at or after `start_time`.
     pub(super) fn fts_fields_indexed_since(&self, start_time: i64) -> HashSet<String> {
-        if self.fts_index_disabled {
+        // `_all` built from `_all_values` alone omits long strings, so it cannot prune LIKE
+        if self.fts_index_disabled || self.fts_fields.iter().any(|f| f == ALL_VALUES_COL_NAME) {
             return HashSet::new();
         }
         self.fts_fields
@@ -179,15 +193,19 @@ impl StreamSearchSettings {
             .filter(|field| {
                 // a field that is also a secondary index keeps its terms out of `_all`
                 !self.index_fields.contains(*field)
-                    && get_stream_setting_index_updated_at_for_fields(
-                        &self.settings,
-                        self.stream_type,
-                        std::slice::from_ref(*field),
-                        0,
-                    ) <= start_time
+                    && self.fts_field_indexed_since(field, start_time)
             })
             .cloned()
             .collect()
+    }
+
+    fn fts_field_indexed_since(&self, field: &String, start_time: i64) -> bool {
+        get_stream_setting_index_updated_at_for_fields(
+            &self.settings,
+            self.stream_type,
+            std::slice::from_ref(field),
+            0,
+        ) <= start_time
     }
 }
 

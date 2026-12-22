@@ -46,6 +46,7 @@ use openobserve_api_management::request::{
     public_rate_limit::{Counters, UNKNOWN_IP, oauth_too_many_requests},
 };
 use openobserve_core::{
+    authz::unavailable::{self as authz, SITE_PERMISSION_CHECK, list_unavailable},
     mcp_oauth::{
         self, Refusal,
         authorize::{self, AuthorizeQuery, Client, Outcome},
@@ -311,7 +312,7 @@ pub async fn requests(
         }
         Ok(Prepared::SignedOut) => oauth_error(StatusCode::UNAUTHORIZED, "session"),
         Ok(Prepared::Refused(refused)) => refusal(refused),
-        Err(e) => unavailable(e),
+        Err(e) => failed(e),
     }
 }
 
@@ -392,7 +393,7 @@ pub async fn consent(
                     consent::record_refusal(ctx, &claims, refused, ip).await;
                     not_allowed_page(refused)
                 }
-                Err(e) => unavailable(e),
+                Err(e) => failed(e),
             }
         }
         Some("cancel") => match consent::cancel(ctx, &claims, ip).await {
@@ -479,7 +480,7 @@ pub async fn token(
     match outcome {
         Ok(Ok(pair)) => Json(pair).into_response(),
         Ok(Err(e)) => oauth_error(StatusCode::BAD_REQUEST, e.code()),
-        Err(e) => unavailable(e),
+        Err(e) => failed(e),
     }
 }
 
@@ -521,7 +522,7 @@ pub async fn revoke(
     match token::revoke(ctx, ip, &token, &client_id).await {
         Ok(Ok(())) => StatusCode::OK.into_response(),
         Ok(Err(e)) => oauth_error(StatusCode::BAD_REQUEST, e.code()),
-        Err(e) => unavailable(e),
+        Err(e) => failed(e),
     }
 }
 
@@ -779,6 +780,17 @@ fn unavailable(e: impl std::fmt::Display) -> Response {
     MCP_OAUTH_STORE_UNAVAILABLE_TOTAL.inc();
     log::error!("[MCP_OAUTH] store unavailable: {e}");
     busy()
+}
+
+/// An OpenFGA outage is the standard authz 503 plus OAuth's `error`, so OAuth clients can parse
+/// it; any other error is a store outage.
+fn failed(e: anyhow::Error) -> Response {
+    let Some(outage) = list_unavailable(&e) else {
+        return unavailable(e);
+    };
+    let oauth = json::json!({ "error": "temporarily_unavailable" });
+    let extra = oauth.as_object().cloned().unwrap_or_default();
+    authz::authz_unavailable_response_with(authz::unavailable(SITE_PERMISSION_CHECK, outage), extra)
 }
 
 fn with_retry_after(mut response: Response) -> Response {
@@ -1226,5 +1238,34 @@ mod tests {
             location.starts_with("http://localhost:8123/cb?code="),
             "the first tab still connects: {location}"
         );
+    }
+
+    async fn oauth_body(response: Response) -> json::Value {
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+        json::from_slice(&body.unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_openfga_outage_is_an_oauth_temporarily_unavailable() {
+        use openobserve_core::authz::unavailable::{
+            AUTHZ_HEADER, AuthzUnavailable, UnavailableReason,
+        };
+
+        let outage = AuthzUnavailable::from(UnavailableReason::Timeout);
+        let response = failed(anyhow::Error::new(outage));
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "3");
+        assert_eq!(response.headers()[AUTHZ_HEADER], "unavailable");
+        let body = oauth_body(response).await;
+        assert_eq!(body["error"], "temporarily_unavailable");
+        assert_eq!(body["error_code"], "authz_unavailable");
+        assert_eq!(body["code"], 503);
+
+        let store = failed(anyhow::anyhow!("db down"));
+        assert_eq!(store.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(store.headers()[header::RETRY_AFTER], "1");
+        assert!(store.headers().get(AUTHZ_HEADER).is_none());
+        let body = oauth_body(store).await;
+        assert_eq!(body, json::json!({ "error": "temporarily_unavailable" }));
     }
 }

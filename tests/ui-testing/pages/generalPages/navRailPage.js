@@ -14,6 +14,8 @@ const STALL_MS = 80;
 const SCAN_ATTEMPTS = 3;
 const ACTIVE_TILE = '[data-test^="menu-link-"][aria-current="page"]';
 const CORE_TILES = ['/', '/logs', '/metrics', '/traces', '/alerts', '/dashboards', '/streams', '/settings'];
+// Billing is a cloud-only account page, not a feature landing, so the tile walk leaves it out.
+const SKIPPED_TILES = ['/billings'];
 
 export const tileLink = (dataTest) => dataTest.replace(/^menu-link-/, '').replace(/-item$/, '');
 
@@ -24,7 +26,8 @@ export const NAV_ROUTES = {
   metrics: { tile: '/metrics', path: '/metrics', title: 'Metrics', indicator: 'metrics-explorer' },
   traces: { tile: '/traces', group: 'traces', path: '/traces', title: 'Traces', indicator: 'traces-search-mode-spans-btn' },
   alertList: { tile: '/alerts', group: 'reliability', child: 'alertList', path: '/alerts', title: 'Alerts', indicator: 'alert-list-add-alert-btn' },
-  addAlert: { tile: '/alerts', path: '/alerts/add', title: 'Add Alert', indicator: 'add-alert-name-input' },
+  // Sentence case from en-US alerts.addAlertMode (48e220f385).
+  addAlert: { tile: '/alerts', path: '/alerts/add', title: 'Add alert', indicator: 'add-alert-header-title' },
   alertDestinations: { tile: '/alerts', group: 'reliability', child: 'alertDestinations', path: '/alert-destinations', title: 'Notification Destinations', indicator: 'alert-destinations-list-title' },
   alertTemplates: { tile: '/alerts', group: 'reliability', child: 'alertTemplates', path: '/alert-templates', title: 'Destination Templates', indicator: 'template-list-add-btn' },
   alertLibrary: { tile: '/alerts', group: 'reliability', child: 'alertLibrary', path: '/alert-library', title: 'Alert Library', indicator: 'alert-library-title' },
@@ -35,6 +38,8 @@ export const NAV_ROUTES = {
   incidentList: { tile: '/alerts', group: 'reliability', child: 'incidentList', path: '/incidents', title: 'Incidents', indicator: 'incident-list', ent: true },
   incidentMap: { tile: '/alerts', group: 'reliability', child: 'incidentMap', path: '/incident-map', title: 'Incident Map', indicator: 'incident-map-page', ent: true },
   downtimes: { tile: '/alerts', group: 'reliability', child: 'downtimes', path: '/downtimes', title: 'Downtimes', indicator: 'downtime-list-page', ent: true },
+  onCallResponses: { tile: '/alerts', group: 'reliability', child: 'onCallResponses', path: '/oncall/responses', title: 'On-call pages', indicator: 'oncall-responses-page', ent: true },
+  onCallTeams: { tile: '/alerts', group: 'reliability', child: 'onCallTeams', path: '/oncall/teams', title: 'On-call teams', indicator: 'oncall-teams-page', ent: true },
   onCallRouting: { tile: '/alerts', group: 'reliability', child: 'onCallRouting', path: '/oncall/routing', title: 'On-call routing', indicator: 'oncall-routing-page', ent: true },
   autoresolve: { tile: '/alerts', group: 'reliability', child: 'autoresolve', path: '/autoresolve', title: null, indicator: 'autoresolve-home-page', ent: true },
   onCallMine: { tile: '/alerts', group: 'reliability', child: 'onCallMine', path: '/oncall/me', title: 'My on-call', indicator: 'oncall-mine-page', ent: true },
@@ -47,7 +52,6 @@ export const NAV_ROUTES = {
   functionList: { tile: '/streams', group: 'data', child: 'functionList', path: '/pipeline/functions', title: 'Pipeline', indicator: 'function-list-page' },
   enrichmentTables: { tile: '/streams', group: 'data', child: 'enrichmentTables', path: '/pipeline/enrichment-tables', title: 'Pipeline', indicator: 'enrichment-tables-list-page' },
   ingestion: { tile: '/streams', group: 'data', child: 'ingestion', path: '/ingestion', title: 'Ingestion', indicator: 'ingestion-page' },
-  workflows: { tile: '/streams', group: 'data', child: 'workflows', path: '/workflows', title: 'Workflows', indicator: 'workflows-list-page', ent: true },
   fleet: { tile: '/streams', group: 'data', child: 'fleet', path: '/fleet', title: 'Fleet management', indicator: 'fleet-manager-page', ent: true },
   dashboards: { tile: '/dashboards', group: 'dashboards', child: 'dashboards', path: '/dashboards', title: 'Dashboards', indicator: 'dashboard-new' },
   reports: { tile: '/dashboards', group: 'dashboards', child: 'reports', path: '/reports', title: 'Reports', indicator: 'report-list-title' },
@@ -519,7 +523,7 @@ export class NavRailPage {
   }
 
   async walkTiles(order, part, parts, errors) {
-    const links = (await this.railTiles()).map((t) => tileLink(t.dataTest));
+    const links = (await this.railTiles()).map((t) => tileLink(t.dataTest)).filter((l) => !SKIPPED_TILES.includes(l));
     for (const core of CORE_TILES) expect(links, `core tile ${core} present`).toContain(core);
     const ordered = order === 'reverse' ? [...links].reverse() : links;
     const size = Math.ceil(ordered.length / parts);
@@ -621,6 +625,7 @@ export class NavRailPage {
     const org = process.env.ORGNAME || 'default';
     const res = await this.page.request.get(`${(process.env.ZO_BASE_URL || '').replace(/\/+$/, '')}/api/${org}/config`);
     if (!res.ok()) throw new Error(`config request failed with ${res.status()}`);
-    return (await res.json()).build_type === 'enterprise';
+    // A cloud build is an enterprise build with the cloud features on top, and reports build_type "cloud".
+    return ['enterprise', 'cloud'].includes((await res.json()).build_type);
   }
 }

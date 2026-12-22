@@ -18,12 +18,16 @@ use std::fmt;
 use hashbrown::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
 
 use crate::stats::MemorySize;
 
 /// `Endpoint::destination_type` of a Jira destination.
 pub const JIRA_DESTINATION_TYPE: &str = "jira";
+
+/// Types whose sender builds its request URLs from `Endpoint::url` instead of posting to it as is.
+const URL_DERIVING_TYPES: [&str; 3] = ["pagerduty", "opsgenie", "servicenow"];
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -39,8 +43,12 @@ impl Destination {
     pub fn is_alert_destinations(&self) -> bool {
         matches!(&self.module, Module::Alert { .. })
     }
-    pub fn is_pipeline_destination(&self) -> bool {
-        matches!(&self.module, Module::Pipeline { .. })
+
+    /// An opaque tag of the stored content, served as the `ETag`; equal content gives an equal tag.
+    pub fn revision(&self) -> String {
+        let value = serde_json::to_value(self).map_or(Value::Null, sorted);
+        let digest = Sha256::digest(value.to_string().as_bytes());
+        hex::encode(&digest[..16])
     }
 }
 
@@ -131,6 +139,14 @@ pub struct Endpoint {
 impl Endpoint {
     pub fn is_jira(&self) -> bool {
         self.destination_type.as_deref() == Some(JIRA_DESTINATION_TYPE)
+    }
+
+    /// Whether a sender appends paths or query to `url`, so a secret in it could reach other URLs.
+    pub fn derives_request_urls(&self) -> bool {
+        let named = |t: Option<&str>| t.is_some_and(|t| URL_DERIVING_TYPES.contains(&t));
+        self.is_jira()
+            || named(self.destination_type.as_deref())
+            || named(self.metadata.get("render_format").map(String::as_str))
     }
 }
 
@@ -408,6 +424,19 @@ impl Destination {
     pub fn prebuilt_destinations() -> Vec<Self> {
         // Load from config file instead of embedded code
         crate::prebuilt_loader::load_prebuilt_destinations()
+    }
+}
+
+/// `value` with every object's keys in order, since header and metadata maps iterate at random.
+fn sorted(value: Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut entries: Vec<_> = map.into_iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            Value::Object(entries.into_iter().map(|(k, v)| (k, sorted(v))).collect())
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(sorted).collect()),
+        other => other,
     }
 }
 
@@ -1035,6 +1064,29 @@ mod tests {
     }
 
     #[test]
+    fn jira_and_incident_platforms_derive_their_request_urls() {
+        let typed = |t: Option<&str>, format: Option<&str>| Endpoint {
+            destination_type: t.map(String::from),
+            metadata: format
+                .map(|f| ("render_format".to_string(), f.to_string()))
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        };
+        for t in ["jira", "pagerduty", "opsgenie", "servicenow"] {
+            assert!(typed(Some(t), None).derives_request_urls(), "{t}");
+        }
+        for f in ["pagerduty", "opsgenie", "servicenow"] {
+            assert!(typed(Some("custom"), Some(f)).derives_request_urls(), "{f}");
+        }
+        for t in ["slack", "discord", "teams", "custom"] {
+            assert!(!typed(Some(t), None).derives_request_urls(), "{t}");
+        }
+        assert!(!typed(None, Some("slack")).derives_request_urls());
+        assert!(!typed(None, None).derives_request_urls());
+    }
+
+    #[test]
     fn endpoint_is_jira_reads_its_destination_type() {
         let typed = |t: Option<&str>| Endpoint {
             destination_type: t.map(String::from),
@@ -1047,5 +1099,40 @@ mod tests {
             "the saved type is matched exactly"
         );
         assert!(!typed(None).is_jira());
+    }
+
+    #[test]
+    fn a_revision_follows_the_content_not_the_map_order() {
+        let hook = |headers: &[(&str, &str)]| Destination {
+            org_id: "o".into(),
+            name: "hook".into(),
+            module: Module::Alert {
+                template: None,
+                destination_type: DestinationType::Http(Endpoint {
+                    url: "https://hooks.example.com/a".into(),
+                    headers: Some(
+                        headers
+                            .iter()
+                            .map(|(k, v)| (k.to_string(), v.to_string()))
+                            .collect(),
+                    ),
+                    ..Default::default()
+                }),
+            },
+            ..Default::default()
+        };
+        let pairs: Vec<(String, String)> = (0..32)
+            .map(|n| (format!("X-H{n}"), format!("v{n}")))
+            .collect();
+        let forward: Vec<(&str, &str)> = pairs
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        let backward: Vec<(&str, &str)> = forward.iter().rev().copied().collect();
+        assert_eq!(hook(&forward).revision(), hook(&backward).revision());
+        let mut changed = forward.clone();
+        changed[0].1 = "other";
+        assert_ne!(hook(&forward).revision(), hook(&changed).revision());
+        assert_eq!(hook(&forward).revision().len(), 32);
     }
 }

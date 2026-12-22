@@ -19,8 +19,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :open="open"
     side="right"
     size="xl"
+    bleed
     :title="title"
-    :sub-title="subtitle"
+    :sub-title="shownSubtitle"
     :primary-button-label="canFilter ? t('llmInsightsDrill.filterToThis') : undefined"
     primary-button-data-test="llm-trace-list-filter"
     :secondary-button-label="t('traces.openInTraces')"
@@ -29,14 +30,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     @click:primary="emit('filter', selection?.seriesValue ?? '')"
     @click:secondary="emit('open-in-traces')"
   >
-    <div class="flex flex-col gap-2 p-3">
+    <div class="flex h-full min-h-0 flex-col">
       <OTable
         :data="rows"
         :columns="columns"
         row-key="trace_id"
         :loading="loading"
         :show-global-filter="false"
-        :fill-height="false"
+        :default-columns="false"
         pagination="none"
         :empty-message="failed ? t('llmInsightsDrill.loadFailed') : t('llmInsightsDrill.empty')"
         data-test="llm-trace-list-table"
@@ -57,25 +58,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OTag type="sessionStatus" :value="row.status" />
         </template>
         <template #cell-cost="{ row }">
-          {{ row.cost > 0 ? `$${Number(row.cost).toFixed(4)}` : "—" }}
+          {{ row.cost > 0 ? `$${formatCost(Number(row.cost))}` : "—" }}
         </template>
         <template #cell-duration="{ row }">
           {{ formatTimeWithSuffix(Number(row.duration_ns) / 1000) }}
         </template>
       </OTable>
-      <span
-        v-if="rows.length >= TRACE_LIST_LIMIT"
-        class="text-2xs text-text-secondary"
-        data-test="llm-trace-list-capped"
-      >
-        {{ t("llmInsightsDrill.capped", { n: TRACE_LIST_LIMIT }) }}
-      </span>
     </div>
   </ODrawer>
 </template>
 
 <script lang="ts" setup>
-import { computed, ref, watch } from "vue";
+import { formatCost } from "@/utils/llmUtils";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
@@ -90,10 +85,11 @@ import { messagesFromInput } from "./threadView.utils";
 import { traceStatus } from "./llmTraceOutcome";
 import { MODEL_SERIES_SQL } from "./config/llmInsightsPanels";
 import {
+  loadTraceList,
   TRACE_LIST_LIMIT,
-  traceListSql,
   traceRowTimeFormat,
   type TraceListSelection,
+  whileCurrent,
 } from "./llmInsightsDrill";
 
 const props = defineProps<{
@@ -123,12 +119,22 @@ const loading = ref(false);
 const failed = ref(false);
 let seq = 0;
 
+const shownSubtitle = computed(() =>
+  rows.value.length >= TRACE_LIST_LIMIT
+    ? t("llmInsightsDrill.capped", { n: TRACE_LIST_LIMIT, window: props.subtitle ?? "" })
+    : props.subtitle,
+);
+
 const canFilter = computed(
   () => props.selection?.seriesSql === MODEL_SERIES_SQL && !!props.selection?.seriesValue,
 );
 
 const columns: OTableColumnDef[] = [
-  { id: "trace", header: t("llmInsightsDrill.trace"), meta: { align: "left", flex: true } },
+  {
+    id: "trace",
+    header: t("llmInsightsDrill.trace"),
+    meta: { align: "left", flex: true, autoWidth: true },
+  },
   {
     id: "status",
     header: t("common.status"),
@@ -149,18 +155,33 @@ function firstQuestion(input: unknown): string {
   return messagesFromInput(input).find((m) => m.role === "user" && m.content)?.content ?? "";
 }
 
+/** Grouping every span by trace runs out of memory on a long window, so the list reads only the traces that can rank. */
+function traceRows(sel: TraceListSelection, mine: number): Promise<any[]> {
+  return loadTraceList(
+    props.stream,
+    sel,
+    props.scope,
+    whileCurrent(
+      () => mine === seq,
+      (sql, rejectIncomplete) =>
+        executeQuery(sql, sel.startTime, sel.endTime, "traces", { rejectIncomplete }) as Promise<
+          any[]
+        >,
+    ),
+  );
+}
+
 async function load() {
   const sel = props.selection;
-  if (!props.open || !sel || !props.stream) return;
   const mine = ++seq;
+  if (!props.open || !sel || !props.stream) {
+    loading.value = false;
+    return;
+  }
   loading.value = true;
   failed.value = false;
   try {
-    const hits = (await executeQuery(
-      traceListSql(props.stream, sel, props.scope),
-      sel.startTime,
-      sel.endTime,
-    )) as any[];
+    const hits = await traceRows(sel, mine);
     if (mine !== seq) return;
     rows.value = hits.map((h) => ({
       ...h,
@@ -178,6 +199,8 @@ async function load() {
 }
 
 watch(() => [props.open, props.selection, props.scope, props.stream], load, { immediate: true });
+// A closed or unmounted drawer must start no further search for its last load.
+onBeforeUnmount(() => seq++);
 watch(
   () => props.open,
   (open) => {

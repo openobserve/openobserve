@@ -1869,6 +1869,8 @@ mod tests {
     /// Ported from Prometheus `promqltest/testdata/staleness.test`, with 3.x left-open windows.
     #[tokio::test]
     async fn test_upstream_staleness_cases() {
+        type Case<'a> = (&'a [(i64, u64, f64)], &'a str, i64, &'a [f64]);
+
         let stale = f64::from_bits(STALE_NAN_BITS);
         // load 10s: metric 0 1 stale 2
         let marked = [(0, 0.0), (10, 1.0), (20, stale), (30, 2.0)];
@@ -1878,7 +1880,6 @@ mod tests {
             .collect();
         // load 10s: metric 0
         let single = [(BASE, 7, 0.0)];
-        type Case<'a> = (&'a [(i64, u64, f64)], &'a str, i64, &'a [f64]);
         let cases: [Case; 15] = [
             (&marked, "m", 10, &[1.0]),
             (&marked, "m", 20, &[]),

@@ -69,6 +69,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </OButton>
               <SyntaxGuide />
               <DateTime
+                :key="datePickerKey"
                 auto-apply
                 menu-align="end"
                 :default-type="sessionState.data.datetime.valueType"
@@ -337,8 +338,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <div class="flex min-w-0 items-center gap-2">
                     <div class="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
                       <OUserCell
-                        :value="row.user_email || unknownUserLabel"
+                        :value="row.userLabel"
                         class="truncate font-medium"
+                        data-test="rum-app-sessions-user-label"
                       />
                       <div class="text-text-secondary flex items-center gap-1.5 text-xs">
                         <span
@@ -465,6 +467,7 @@ import {
   defineAsyncComponent,
   computed,
   watch,
+  nextTick,
 } from "vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
@@ -517,21 +520,31 @@ import useSessionHeatmap from "@/composables/rum/useSessionHeatmap";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import ShareButton from "@/components/common/ShareButton.vue";
 import useRum from "@/composables/rum/useRum";
+import {
+  resolveRumSessionUserLabel,
+  rumSessionUserIdentitySelect,
+  type RumSessionUserIdentity,
+} from "@/utils/rum/sessionUserIdentity";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import analytics from "@/services/product_analytics";
 
-interface Session {
-  timestamp: string;
-  type: string;
+interface Session extends RumSessionUserIdentity {
+  session_id: string;
+  zo_sql_timestamp: number;
   time_spent: number;
-  error_count: string;
+  error_count?: number;
   frustration_count?: number;
   events?: number;
+  start_time?: number;
   end_time?: number;
-  initial_view_name: string;
-  id: string;
+  rum_start_time?: number;
+  rum_end_time?: number;
+  source?: string;
+  os?: string;
+  device_family?: string;
+  has_replay: boolean;
 }
 
 type HealthSegment = "all" | "errors" | "frustrated" | "clean";
@@ -585,6 +598,9 @@ const dateTime = ref({
   valueType: "relative",
 });
 const rumSessionStreamName = "_rumdata";
+
+// An org that never recorded a replay has no _sessionreplay stream; that is an empty answer, not an error.
+const SEARCH_STREAM_NOT_FOUND = 20002;
 
 // SDK telemetry rows carry no session_id and must not group into a phantom session.
 const SESSION_ROWS_FILTER = "session_id IS NOT NULL AND session_id <> ''";
@@ -727,6 +743,8 @@ const userDataSet = new Set([
   "source",
   "api",
   "usr_email",
+  "usr_name",
+  "usr_id",
   "session_id",
   "view_id",
   "view_url",
@@ -734,12 +752,6 @@ const userDataSet = new Set([
 ]);
 
 const { columnVisibility, setColumnVisibility } = useExternalColumnToggle("rum-sessions-list");
-
-// Resolved once, then used for BOTH the rendered cell and the `session`
-// accessorFn. The accessor value is the table's global-filter search corpus
-// (OTable has no custom globalFilterFn), so display and corpus have to stay
-// the same string or users would search for what they see and match nothing.
-const unknownUserLabel = t("rum.unknown");
 
 const tableColumns = [
   {
@@ -753,7 +765,7 @@ const tableColumns = [
   {
     id: "session",
     header: t("rum.userSession"),
-    accessorFn: (row: any) => row["user_email"] || unknownUserLabel,
+    accessorKey: "userLabel",
     sortable: true,
     hideable: true,
     meta: { align: "left", autoWidth: true },
@@ -806,12 +818,56 @@ const tableColumns = [
   },
 ];
 
-// The filter the list was last built from, so a return that brings a new one (from Product analytics) re-applies it.
+// The filter the list was last built from, so a return that brings a new one (a handoff) re-applies it.
 let lastAppliedUrlFilter: string | null = null;
 
 // The router returns every value as a string, so the list's own numeric from/to must compare as strings too.
 function urlFilterSignature(query: LocationQuery | Record<string, unknown>): string {
   return JSON.stringify(["query", "from", "to", "period"].map((k) => String(query[k] ?? "")));
+}
+
+const isEvidenceLink = (query: LocationQuery) => query.type === "service_versions";
+
+const datePickerKey = ref(0);
+// The remounted picker replays its dates cut to whole seconds, from its mount and its date watcher, and
+// neither replay may replace the link's range. The window closes once the remount has flushed.
+let pickerRemounting = false;
+let pickerRemountSeq = 0;
+function remountDatePicker() {
+  datePickerKey.value++;
+  pickerRemounting = true;
+  const seq = ++pickerRemountSeq;
+  void nextTick()
+    .then(() => nextTick())
+    .then(() => {
+      if (seq === pickerRemountSeq) pickerRemounting = false;
+    });
+}
+
+// The list's next URL write replaces the entry instead of adding one.
+let replaceNextUrlWrite = false;
+function runReplacingUrl() {
+  replaceNextUrlWrite = true;
+  try {
+    getSessions();
+  } finally {
+    replaceNextUrlWrite = false;
+  }
+}
+
+// An evidence link re-applies its filter, and the run replaces the link's history entry, so Back leaves the
+// list and Forward survives.
+function applyEvidenceLink() {
+  lastAppliedUrlFilter = urlFilterSignature(router.currentRoute.value.query);
+  // A segment the link does not name would hide its rows (Clean under an error link), so it starts at All.
+  healthSegment.value = "all";
+  typeSegment.value = "all";
+  deviceSegment.value = "all";
+  restoreUrlQueryParams();
+  syncDateTimeFromSession();
+  // A mounted picker reads its dates only on mount, so a new key remounts it with the link's range.
+  remountDatePicker();
+  runReplacingUrl();
 }
 
 onBeforeMount(() => {
@@ -823,7 +879,8 @@ onMounted(async () => {
   if (router.currentRoute.value.name === "Sessions") {
     isMounted.value = true;
     await getStreamFields();
-    getSessions();
+    if (isEvidenceLink(router.currentRoute.value.query)) runReplacingUrl();
+    else getSessions();
   }
 });
 
@@ -854,15 +911,30 @@ onDeactivated(releaseInFlightSearches);
 // first activation is skipped — otherwise entering the tab would fire the query chain
 // twice, which is exactly the duplicate load this page was just fixed for.
 let activatedBefore = false;
+// Set while the list is on screen, so a link to the open list re-applies at once.
+let sessionsActive = false;
+onDeactivated(() => {
+  sessionsActive = false;
+});
 onActivated(() => {
+  sessionsActive = true;
   if (!activatedBefore) {
     activatedBefore = true;
     return;
   }
   const signature = urlFilterSignature(router.currentRoute.value.query);
+  // An evidence link is a fresh click, so it re-applies even when the list last ran the same filter.
   if (
     router.currentRoute.value.name === "Sessions" &&
-    enteredFromAnalytics &&
+    enteredFromHandoff &&
+    isEvidenceLink(router.currentRoute.value.query)
+  ) {
+    applyEvidenceLink();
+    return;
+  }
+  if (
+    router.currentRoute.value.name === "Sessions" &&
+    enteredFromHandoff &&
     signature !== lastAppliedUrlFilter
   ) {
     lastAppliedUrlFilter = signature;
@@ -893,12 +965,17 @@ const getStreamFields = () => {
           "action_target_name",
           "error_message",
           "session_has_replay",
+          "user_agent_device_family",
+          "user_agent_os_family",
+          "user_agent_user_agent_family",
         ]);
 
         // Define priority fields that should appear at the top
         const priorityFields = [
           "application_id",
           "usr_email",
+          "usr_name",
+          "usr_id",
           "env",
           "view_url",
           "resource_url",
@@ -907,6 +984,7 @@ const getStreamFields = () => {
         const priorityFieldsMap = new Map(priorityFields.map((field, index) => [field, index]));
 
         streamFields.value = [];
+        schemaMapping.value = {};
         definedSchemaFields.value = stream.settings?.defined_schema_fields ?? null;
 
         stream.schema.forEach((field: any) => {
@@ -986,6 +1064,7 @@ const getSessions = () => {
   const loadController = new AbortController();
   inFlightLoad = loadController;
   const signal = loadController.signal;
+  const org = store.state.selectedOrganization.identifier;
 
   sessionState.data.sessions = {};
   sqlErrorRanges.value = [];
@@ -1026,9 +1105,7 @@ const getSessions = () => {
   if (schemaMapping.value["geo_info_country_iso_code"]) {
     geoFields += "min(geo_info_country_iso_code) as country_iso_code,";
   }
-  if (schemaMapping.value["usr_email"]) {
-    geoFields += "max(usr_email) as user_email,";
-  }
+  const identityFields = rumSessionUserIdentitySelect(schemaMapping.value).join(", ");
 
   // Build frustration count field with null check
   let frustrationCountField = "0 AS frustration_count";
@@ -1042,8 +1119,18 @@ const getSessions = () => {
   let hasReplayField = "0 AS has_replay";
   if (schemaMapping.value["session_has_replay"]) {
     hasReplayField =
-      "MAX(CASE WHEN session_has_replay IS NOT NULL THEN 1 ELSE 0 END) AS has_replay";
+      "MAX(CASE WHEN CAST(session_has_replay AS VARCHAR) = 'true' THEN 1 ELSE 0 END) AS has_replay";
   }
+
+  // Every session has these in _rumdata; the replay row only adds them for recorded sessions.
+  const userAgentFields = [
+    ["user_agent_user_agent_family", "browser"],
+    ["user_agent_os_family", "os"],
+    ["user_agent_device_family", "device_family"],
+  ]
+    .filter(([field]) => schemaMapping.value[field])
+    .map(([field, alias]) => `min(NULLIF(${field}, '')) as ${alias},`)
+    .join("");
 
   let whereClause = SESSION_ROWS_FILTER;
   if (sessionState.data.editorValue.length) {
@@ -1065,6 +1152,8 @@ const getSessions = () => {
       ${frustrationCountField},
       SUM(CASE WHEN type!='null' THEN 1 ELSE 0 END) AS events,
       ${geoFields}
+      ${userAgentFields}
+      ${identityFields},
       ${hasReplayField},
       session_id
     FROM "_rumdata"
@@ -1080,7 +1169,7 @@ const getSessions = () => {
   const pageQuerySettled = searchService
     .search(
       {
-        org_identifier: store.state.selectedOrganization.identifier,
+        org_identifier: org,
         query: req,
         page_type: "logs",
         signal,
@@ -1111,10 +1200,16 @@ const getSessions = () => {
           timestamp: hit.zo_sql_timestamp,
           type: hit.type,
           source: hit.source,
+          browser: hit.browser,
+          os: hit.os,
+          device_family: hit.device_family,
           error_count: hit.error_count,
           frustration_count: hit.frustration_count || 0,
           events: hit.events || 0,
+          identity_org: org,
           user_email: hit.user_email,
+          user_name: hit.user_name,
+          user_id: hit.user_id,
           country: hit.country,
           city: hit.city,
           country_iso_code: hit.country_iso_code?.toLowerCase(),
@@ -1261,9 +1356,10 @@ const getSessionTimeFromReplay = (req: any, sessionIds: string[], signal?: Abort
         if (sessionState.data.sessions[hit.session_id]) {
           sessionState.data.sessions[hit.session_id].start_time = hit.start_time;
           sessionState.data.sessions[hit.session_id].end_time = hit.end_time;
-          sessionState.data.sessions[hit.session_id].browser = hit.browser;
-          sessionState.data.sessions[hit.session_id].os = hit.os;
-          sessionState.data.sessions[hit.session_id].device_family = hit.device_family;
+          const session = sessionState.data.sessions[hit.session_id];
+          session.browser = hit.browser || session.browser;
+          session.os = hit.os || session.os;
+          session.device_family = hit.device_family || session.device_family;
           sessionState.data.sessions[hit.session_id].ip = hit.ip;
           sessionState.data.sessions[hit.session_id].source = hit.source;
           sessionState.data.sessions[hit.session_id].time_spent = hit.end_time - hit.start_time;
@@ -1273,6 +1369,7 @@ const getSessionTimeFromReplay = (req: any, sessionIds: string[], signal?: Abort
     })
     .catch((err) => {
       if (isAbortError(err)) return;
+      if (err.response?.data?.code === SEARCH_STREAM_NOT_FOUND) return;
       toast({
         message: err.response?.data?.message || t("rum.errorWhileFetchingSessionReplay"),
         variant: "error",
@@ -1442,6 +1539,7 @@ const fetchWindowAggregates = (baseReq: any, whereClause: string, signal?: Abort
 };
 
 const updateDateChange = (date: any) => {
+  if (pickerRemounting && date.userChangedValue === false) return;
   if (JSON.stringify(date) === JSON.stringify(dateTime.value)) return;
   dateTime.value = {
     startTime: date.startTime,
@@ -1513,8 +1611,9 @@ const classifySource = (source?: string): string => {
 const isMobilePlatform = (source?: string): boolean => isMobileReplaySource(source);
 
 const enrichedRows = computed(() =>
-  rows.value.map((row: any) => ({
+  rows.value.map((row) => ({
     ...row,
+    userLabel: resolveRumSessionUserLabel(row) ?? t("rum.unknown"),
     is_bounce: (row.events ?? 0) <= 1 || (row.time_spent ?? 0) < BOUNCE_MAX_MS,
     is_active: isSessionLive(row.end_time ?? row.rum_end_time, Date.now()),
     device_type: classifyDevice(row.device_family, row.os),
@@ -1662,7 +1761,7 @@ const openInsightInErrorTracking = (insight: SessionInsight) => {
 };
 
 const tableRows = computed(() =>
-  enrichedRows.value.filter((row: any) => {
+  enrichedRows.value.filter((row) => {
     if (healthSegment.value === "errors" && !((row.error_count || 0) > 0)) return false;
     if (healthSegment.value === "frustrated" && !((row.frustration_count || 0) > 0)) return false;
     if (
@@ -1753,14 +1852,25 @@ const getSessionStatusColor = (row: any) => {
 const router = useRouter();
 const { openSessionHeatmap, openingSessionId: heatmapOpening } = useSessionHeatmap();
 
-// A RUM tab switch pushes Performance's range, so only a Product Analytics handoff may replace the list's own.
-let enteredFromAnalytics = false;
+// A RUM tab switch pushes Performance's range, so only a handoff may replace the list's own: Product
+// Analytics, or a Service Versions evidence link, which names itself.
+let enteredFromHandoff = false;
 const stopEntryTracking = router.afterEach((to, from) => {
   if (to.name === "Sessions") {
-    enteredFromAnalytics = from.matched.some((r) => r.name === PA_ROUTES.shell);
+    enteredFromHandoff =
+      from.matched.some((r) => r.name === PA_ROUTES.shell) || isEvidenceLink(to.query);
   }
 });
 onBeforeUnmount(stopEntryTracking);
+// A second evidence link to the open list (the drawer over Sessions) changes only its query.
+watch(
+  () => router.currentRoute.value.query.t,
+  (nonce, previous) => {
+    if (!sessionsActive || router.currentRoute.value.name !== "Sessions") return;
+    if (!nonce || nonce === previous || !isEvidenceLink(router.currentRoute.value.query)) return;
+    applyEvidenceLink();
+  },
+);
 
 const { shareUrl } = useRum();
 const shareButtonRef = ref<InstanceType<typeof ShareButton> | null>(null);
@@ -1796,7 +1906,9 @@ const sessionEndUs = (row: any): number | undefined => {
 
 const handleCellClick = (payload: any) => {
   if (payload.columnName !== "action_play") return;
-  sessionState.data.selectedSession = sessionState.data.sessions[payload.row.session_id];
+  sessionState.data.selectedSession = {
+    ...sessionState.data.sessions[payload.row.session_id],
+  };
   const start = sessionStartUs(payload.row);
   const end = sessionEndUs(payload.row);
   router.push({
@@ -1894,8 +2006,13 @@ function updateUrlQueryParams() {
   if (deviceSegment.value !== "all") query["device"] = deviceSegment.value;
 
   query["org_identifier"] = store.state.selectedOrganization.identifier;
+  // The replaced entry stays marked, so Back to it from another page re-applies its filter.
+  if (replaceNextUrlWrite && isEvidenceLink(router.currentRoute.value.query)) {
+    query["type"] = "service_versions";
+  }
   lastAppliedUrlFilter = urlFilterSignature(query);
-  router.push({ query });
+  if (replaceNextUrlWrite) router.replace({ query });
+  else router.push({ query });
 }
 
 const getStarted = () => {

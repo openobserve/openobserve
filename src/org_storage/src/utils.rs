@@ -13,21 +13,89 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
+use async_trait::async_trait;
 use bytes::Bytes;
 use config::get_config;
 use infra::table::org_storage_providers::{
-    AwsCredentials, AwsRoleArn, AzureCredentials, GcpServiceAccount,
+    AwsCredentials, AzureCredentials, OrgStorageProvider, ProviderType,
+};
+use o2_enterprise::enterprise::{
+    secret_refs::org_storage::{self as refs, ACCESS_KEY, Credential, SECRET_KEY},
+    secret_store::SecretError,
 };
 use object_store::{
-    ObjectStore, ObjectStoreExt,
-    aws::{AmazonS3, AmazonS3Builder},
-    azure::{MicrosoftAzure, MicrosoftAzureBuilder},
+    ClientOptions, CredentialProvider, ObjectStore, ObjectStoreExt,
+    aws::{AmazonS3, AmazonS3Builder, AwsCredential},
+    azure::{AzureAccessKey, AzureCredential, MicrosoftAzure, MicrosoftAzureBuilder},
+    client::{HttpClient, HttpConnector},
     path::Path,
 };
 
 const TEST_FILE: &str = "o2_test/check.txt";
+/// A held value and a pooled connection live at most this long (design 9.5).
+const HELD_FOR: Duration = Duration::from_secs(5 * 60);
+
+/// The HTTP client of a store whose keys are refs: https only, no redirects, no `Referer`.
+#[derive(Debug)]
+struct NoRedirects;
+
+impl HttpConnector for NoRedirects {
+    fn connect(&self, _: &ClientOptions) -> object_store::Result<HttpClient> {
+        let cfg = get_config();
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .referer(false)
+            .https_only(true)
+            .connect_timeout(Duration::from_secs(cfg.s3.connect_timeout))
+            .timeout(Duration::from_secs(cfg.s3.request_timeout))
+            .pool_idle_timeout(HELD_FOR)
+            .build()
+            .map_err(|e| object_store::Error::Generic {
+                store: "org_storage",
+                source: Box::new(e),
+            })?;
+        Ok(HttpClient::new(client))
+    }
+}
+
+/// S3 keys of which at least one is a ref; each request signs with the held values.
+#[derive(Debug)]
+struct AwsRefKeys {
+    access: Credential,
+    secret: Credential,
+}
+
+#[async_trait]
+impl CredentialProvider for AwsRefKeys {
+    type Credential = AwsCredential;
+
+    async fn get_credential(&self) -> object_store::Result<Arc<AwsCredential>> {
+        let (key_id, _) = self.access.get().await.map_err(refused)?;
+        let (secret_key, _) = self.secret.get().await.map_err(refused)?;
+        Ok(Arc::new(AwsCredential {
+            key_id: key_id.to_string(),
+            secret_key: secret_key.to_string(),
+            token: None,
+        }))
+    }
+}
+
+/// An Azure shared key held from a ref.
+#[derive(Debug)]
+struct AzureRefKey(Credential);
+
+#[async_trait]
+impl CredentialProvider for AzureRefKey {
+    type Credential = AzureCredential;
+
+    async fn get_credential(&self) -> object_store::Result<Arc<AzureCredential>> {
+        let (key, _) = self.0.get().await.map_err(refused)?;
+        let key = AzureAccessKey::try_new(&key)?;
+        Ok(Arc::new(AzureCredential::AccessKey(key)))
+    }
+}
 
 pub fn get_aws(config: AwsCredentials) -> object_store::Result<AmazonS3> {
     let cfg = get_config();
@@ -88,6 +156,63 @@ pub fn get_azure(config: AzureCredentials) -> object_store::Result<MicrosoftAzur
     builder.build()
 }
 
+/// The store of a config whose key fields hold refs, or `None` when none does: no env
+/// fallback, https only, no redirects, keys read through holds that refresh every five minutes.
+pub async fn get_with_refs(
+    provider: &OrgStorageProvider,
+) -> Result<Option<Box<dyn ObjectStore>>, anyhow::Error> {
+    let cfg = get_config();
+    let opts = ClientOptions::default()
+        .with_connect_timeout(Duration::from_secs(cfg.s3.connect_timeout))
+        .with_timeout(Duration::from_secs(cfg.s3.request_timeout))
+        .with_pool_idle_timeout(HELD_FOR);
+    let store: Box<dyn ObjectStore> = match provider.provider_type {
+        ProviderType::AwsCredentials => {
+            let access = refs::credential(provider, ACCESS_KEY)?;
+            let secret = refs::credential(provider, SECRET_KEY)?;
+            if !access.is_ref() && !secret.is_ref() {
+                return Ok(None);
+            }
+            prime(&[&access, &secret]).await;
+            let c: AwsCredentials = serde_json::from_str(&provider.data)?;
+            let mut builder = AmazonS3Builder::new()
+                .with_client_options(opts)
+                .with_http_connector(NoRedirects)
+                .with_retry(retry_config())
+                .with_bucket_name(&c.bucket_name)
+                .with_virtual_hosted_style_request(cfg.s3.feature_force_hosted_style)
+                .with_credentials(Arc::new(AwsRefKeys { access, secret }));
+            if !c.server_url.is_empty() {
+                builder = builder.with_endpoint(&c.server_url);
+            }
+            if !c.region.is_empty() {
+                builder = builder.with_region(&c.region);
+            }
+            Box::new(builder.build()?)
+        }
+        ProviderType::AzureCredentials => {
+            let key = refs::credential(provider, SECRET_KEY)?;
+            if !key.is_ref() {
+                return Ok(None);
+            }
+            prime(&[&key]).await;
+            let c: AzureCredentials = serde_json::from_str(&provider.data)?;
+            let mut builder = MicrosoftAzureBuilder::new()
+                .with_client_options(opts)
+                .with_http_connector(NoRedirects)
+                .with_container_name(&c.bucket_name)
+                .with_account(&c.storage_account)
+                .with_credentials(Arc::new(AzureRefKey(key)));
+            if !c.server_url.is_empty() {
+                builder = builder.with_endpoint(c.server_url.clone());
+            }
+            Box::new(builder.build()?)
+        }
+        ProviderType::AwsRoleArn | ProviderType::GcpServiceAccount => return Ok(None),
+    };
+    Ok(Some(store))
+}
+
 pub async fn test_provider(provider: &dyn ObjectStore) -> Result<(), anyhow::Error> {
     // Test upload
     let path = Path::parse(TEST_FILE)?;
@@ -114,44 +239,27 @@ pub async fn test_provider(provider: &dyn ObjectStore) -> Result<(), anyhow::Err
     Ok(())
 }
 
-pub fn _merge_aws_credentials(existing: &str, new: &str) -> Result<String, anyhow::Error> {
-    let mut existing: AwsCredentials = serde_json::from_str(existing)?;
-    let new: AwsCredentials = serde_json::from_str(new)?;
-    if !new.access_key.is_empty() {
-        existing.access_key = new.access_key;
+/// Resolves each ref once as the client is built; a failure only shows here, since every call
+/// resolves again and fails closed.
+async fn prime(keys: &[&Credential]) {
+    for key in keys.iter().filter(|key| key.is_ref()) {
+        if let Err(e) = key.get().await {
+            log::error!("[org_storage] {key:?} cannot be resolved: {e}");
+        }
     }
-    if !new.secret_key.is_empty() {
-        existing.secret_key = new.secret_key;
-    }
-    Ok(serde_json::to_string(&existing)?)
 }
 
-pub fn _merge_gcp_credentials(existing: &str, new: &str) -> Result<String, anyhow::Error> {
-    let mut existing: GcpServiceAccount = serde_json::from_str(existing)?;
-    let new: GcpServiceAccount = serde_json::from_str(new)?;
-    if !new.service_account_name.is_empty() {
-        existing.service_account_name = new.service_account_name;
+fn retry_config() -> object_store::RetryConfig {
+    object_store::RetryConfig {
+        max_retries: get_config().s3.max_retries,
+        retry_timeout: Duration::from_secs(3 * 60),
+        backoff: object_store::BackoffConfig::default(),
     }
-    Ok(serde_json::to_string(&existing)?)
 }
 
-pub fn _merge_azure_credentials(existing: &str, new: &str) -> Result<String, anyhow::Error> {
-    let mut existing: AzureCredentials = serde_json::from_str(existing)?;
-    let new: AzureCredentials = serde_json::from_str(new)?;
-    if !new.secret_key.is_empty() {
-        existing.secret_key = new.secret_key;
+fn refused(error: SecretError) -> object_store::Error {
+    object_store::Error::Generic {
+        store: "org_storage",
+        source: Box::new(error),
     }
-    Ok(serde_json::to_string(&existing)?)
-}
-
-pub fn _merge_aws_role_arn(existing: &str, new: &str) -> Result<String, anyhow::Error> {
-    let mut existing: AwsRoleArn = serde_json::from_str(existing)?;
-    let new: AwsRoleArn = serde_json::from_str(new)?;
-    if !new.role_arn.is_empty() {
-        existing.role_arn = new.role_arn;
-    }
-    if !new.external_id.is_empty() {
-        existing.external_id = new.external_id;
-    }
-    Ok(serde_json::to_string(&existing)?)
 }
