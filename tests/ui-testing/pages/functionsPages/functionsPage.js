@@ -290,7 +290,8 @@ class FunctionsPage {
           }, code),
         { timeout: 10000, intervals: [200, 500, 1000] },
       )
-      .toBe(code);
+      // The editor trims its content on blur.
+      .toBe(code.trim());
   }
 
   async clickSaveButton() {
