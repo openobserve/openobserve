@@ -41956,7 +41956,8 @@
       "title": {
         "rows": "행 삭제",
         "field": "필드 삭제",
-        "stream": "메트릭 삭제"
+        "stream": "메트릭 삭제",
+        "aggregation": "레이블 병합"
       },
       "condition": "조건",
       "runAgain": "다시 미리 보기",
@@ -42076,7 +42077,8 @@
       "kind": {
         "rows": "행",
         "field": "필드",
-        "stream": "메트릭"
+        "stream": "메트릭",
+        "aggregation": "병합된 레이블"
       },
       "wholeStream": "전체 스트림",
       "path": {
@@ -42117,7 +42119,12 @@
       "streamDeleted": "스트림 삭제됨",
       "emptyStart": "개요에서 권장 사항의 삭제부터 시작하세요. 적용한 규칙이 여기에 표시됩니다.",
       "goToOverview": "개요로 이동",
-      "search": "규칙 검색"
+      "search": "규칙 검색",
+      "merge": {
+        "turnOff": "어드바이저가 Fleet 구성에서 이 규칙을 제거하고 새 버전을 게시합니다. Fleet에서 해당 버전을 롤아웃하면 새 데이터에 레이블이 다시 유지됩니다. 규칙이 내 초안에만 있으면 초안만 변경됩니다. 이미 제거된 레이블은 복구할 수 없습니다.",
+        "stop": "병합이 취소되지는 않으며 레이블은 계속 제거됩니다. 취소하려면 Collector 구성에서 해당 블록을 제거하세요.",
+        "versionPublished": "규칙이 없는 버전 {version}을(를) 게시했습니다. 레이블을 다시 유지하려면 Fleet에서 롤아웃하세요."
+      }
     },
     "effect": {
       "titleRows": "삭제됨: {rule}",
@@ -42127,12 +42134,14 @@
       "chart": {
         "rows": "조건과 일치하는 하루 행 수",
         "field": "{field}이(가) 있는 하루 행 수",
-        "stream": "수신된 하루 행 수"
+        "stream": "수신된 하루 행 수",
+        "aggregation": "수신된 하루 행 수"
       },
       "dayValue": {
         "rows": "일치하는 행 {count}개 | 일치하는 행 {count}개",
         "field": "필드를 포함한 행 {count}개 | 필드를 포함한 행 {count}개",
-        "stream": "행 {count}개 | 행 {count}개"
+        "stream": "행 {count}개 | 행 {count}개",
+        "aggregation": "행 {count}개 | 행 {count}개"
       },
       "markRegistered": "점선은 규칙이 등록된 시점({time})을 나타냅니다.",
       "markRollout": "점선은 롤아웃이 시작된 시점({time})을 나타냅니다.",
@@ -42150,7 +42159,8 @@
         "notApplicable": "해당 없음",
         "othersNote": {
           "field": "필드 규칙은 행 수를 바꾸지 않습니다.",
-          "stream": "메트릭 전체를 의도적으로 제거합니다."
+          "stream": "메트릭 전체를 의도적으로 제거합니다.",
+          "aggregation": "이 메트릭의 시리즈만 병합됩니다."
         },
         "othersLater": "규칙이 적용되면 확인됩니다",
         "othersFell": "다른 행이 감소함",
@@ -42185,7 +42195,8 @@
       "quantity": {
         "rows": "하루 일치 행: 이전 {before}, 이후 {after}",
         "field": "필드를 포함한 하루 행: 이전 {before}, 이후 {after}",
-        "stream": "하루 행: 이전 {before}, 이후 {after}"
+        "stream": "하루 행: 이전 {before}, 이후 {after}",
+        "aggregation": "하루 행: 이전 {before}, 이후 {after}"
       },
       "others": "하루 기타 행: 이전 {before}, 이후 {after}",
       "collateral": "규칙과 일치하지 않는 행이 절반 넘게 줄었습니다. 변경 사항이 삭제해야 할 항목만 삭제하는지 확인하세요.",
@@ -42199,6 +42210,7 @@
       "fleet": {
         "draft_in_fleet": "Fleet의 초안",
         "draft_discarded": "초안 폐기됨",
+        "incomplete": "불완전",
         "published_not_rolled_out": "게시됨, 롤아웃 안 됨",
         "rolling_out": "롤아웃 중",
         "rolled_out": "롤아웃 완료",
@@ -42206,13 +42218,19 @@
         "explain": {
           "draft_in_fleet": "변경 사항이 구성의 초안에 있습니다. Fleet에서 게시하세요.",
           "draft_discarded": "초안과 이후 버전 모두에 변경 사항이 없습니다. 폐기되었거나 제거되었습니다.",
+          "incomplete": "구성에 이 변경 사항의 일부만 있어 메트릭이 손실되거나 두 번 저장될 수 있습니다. 이 규칙을 끈 다음 레이블을 다시 병합하세요.",
           "published_not_rolled_out": "버전 {version}에 변경 사항이 있으며, 아직 이를 실행하는 플릿이 없습니다.",
           "rolling_out": "버전 {version}이(가) {time}부터 롤아웃 중입니다.",
           "rolled_out": "버전 {version}이(가) {time}부터 플릿에서 실행 중입니다."
         }
       },
       "tooEarlyRollout": "롤아웃이 시작된 지 1시간이 지나지 않았습니다. 나중에 다시 여세요.",
-      "periodRollout": "이전: 롤아웃이 시작된 {registered}까지의 7일. 이후: {since}부터."
+      "periodRollout": "이전: 롤아웃이 시작된 {registered}까지의 7일. 이후: {since}부터.",
+      "titleAggregation": "병합된 레이블: {labels}",
+      "explainMerge": {
+        "in_effect": "병합된 레이블이 더 이상 도착하지 않습니다.",
+        "not_in_effect": "병합된 레이블이 여전히 도착합니다. 변경 사항이 Collector에 반영되었는지, 모든 전송 측이 Collector를 거치는지 확인하세요."
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42257,7 +42275,6 @@
     "merge": {
       "open": "병합 분석",
       "title": "레이블 병합",
-      "subTitle": "레이블 {count}개를 병합할 때의 미리보기입니다. 아무것도 변경되지 않습니다. | 레이블 {count}개를 병합할 때의 미리보기입니다. 아무것도 변경되지 않습니다.",
       "saves": "병합으로 절감되는 것",
       "period": "최근 {minutes}분 동안의 대략적인 활성 시리즈: {range}. | 최근 {minutes}분 동안의 대략적인 활성 시리즈: {range}.",
       "notCounted": "집계되지 않았습니다.",
@@ -42297,10 +42314,13 @@
         "objectsNotScanned": "완료된 실행 중 저장된 객체를 스캔한 것이 아직 없습니다.",
         "runErrors": "마지막 실행이 오류와 함께 끝났으므로 일부 정보가 누락되었을 수 있습니다: {error}",
         "objectsNotChecked": "다음 종류의 저장된 객체는 확인하지 않습니다: {kinds}.",
-        "labelLookups": "Prometheus API를 통한 레이블 및 시계열 조회는 기록되지 않습니다.",
-        "attributeMapping": "각 레이블이 어떤 컬렉터 속성에서 오는지는 확인되지 않았습니다.",
-        "notACounter": "누적 카운터만 집계됩니다. 이 메트릭은 {type}입니다."
-      }
+        "labelLookups": "Prometheus API를 통한 레이블 및 시계열 조회는 기록되지 않습니다."
+      },
+      "config": "권장 Collector 구성",
+      "configIntro": "Collector에서 {labels}을(를) 제거합니다. 메트릭 이름은 그대로 유지됩니다.",
+      "configExisting": "이 메트릭의 {labels}을(를) 병합하는 규칙이 이미 있습니다. 다른 레이블을 병합하려면 먼저 적용됨 목록에서 해당 규칙을 제거하세요.",
+      "configByHand": "이 구성을 Collector에 추가한 다음 돌아와서 적용했습니다를 클릭하세요.",
+      "checking": "구성을 준비하는 중…"
     },
     "subtitle": "사용되지 않거나 과도하거나 민감한 텔레메트리를 찾아 조치하세요",
     "lastRun": "마지막 실행: {date} {time}"
