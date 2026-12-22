@@ -689,7 +689,10 @@ mod tests {
                 reader,
             };
             assert!(scope.budget.take(10 * MB));
-            assert_eq!(take("fabric read", fabric_budget(&scope, &own), 10 * MB).is_ok(), together);
+            assert_eq!(
+                take("fabric read", fabric_budget(&scope, &own), 10 * MB).is_ok(),
+                together
+            );
         }
     }
 
