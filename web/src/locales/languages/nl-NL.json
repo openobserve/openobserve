@@ -41667,10 +41667,28 @@
       "empty": "Geen openstaande aanbevelingen",
       "emptyHelp": "Ranglijsten en verdelingen staan in de tabbladen Logs, Metrieken en Traces.",
       "unusedReason": "Geen zoekopdracht en geen gecontroleerd opgeslagen object in {days} dag | Geen zoekopdracht en geen gecontroleerd opgeslagen object in {days} dagen",
-      "perDay": {
-        "logs": "{count} rij / dag | {count} rijen / dag",
-        "metrics": "{count} sample / dag | {count} samples / dag",
-        "traces": "{count} span / dag | {count} spans / dag"
+      "more": "+{count} meer",
+      "capped": "De lijst toont de eerste {count} bevindingen",
+      "count": {
+        "sensitive_field": "{count} gevoelig veld | {count} gevoelige velden",
+        "unused_field": "{count} ongebruikt veld | {count} ongebruikte velden",
+        "index_remove": "{count} index om te verwijderen | {count} indexen om te verwijderen"
+      },
+      "evidence": {
+        "sensitive": "{fields} bevatten persoonsgegevens",
+        "unusedFields": "{fields} niet gebruikt",
+        "indexRemove": "Index op {fields} niet gebruikt",
+        "unusedStream": "{days} dag niet gezocht of gebruikt | {days} dagen niet gezocht of gebruikt",
+        "perDay": "{size}/dag"
+      },
+      "findings": {
+        "wholeStream": "Hele stream",
+        "label": "Bevindingen in {stream}"
+      },
+      "child": {
+        "hits": "{hits} van {sampled} gesamplede rij | {hits} van {sampled} gesamplede rijen",
+        "redact": "Dit veld maskeren",
+        "ignore": "Deze bevinding negeren"
       }
     },
     "columns": {
@@ -41725,7 +41743,9 @@
       "filtersHelp": "Filterverwijzingen: hoe vaak query's in het venster het veld als voorwaarde gebruikten. Een query met match_all() telt mee voor elk full-textveld, dus één query kan dubbel tellen; dit is geen aantal zoekopdrachten.",
       "shareOfSpans": "Aandeel spans",
       "samplesPerDay": "Samples / dag",
-      "queriesPlain": "Query's"
+      "queriesPlain": "Query's",
+      "problems": "Problemen",
+      "problem": "Probleem"
     },
     "streams": {
       "all": "Alle",

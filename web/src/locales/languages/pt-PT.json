@@ -41667,10 +41667,28 @@
       "empty": "Sem recomendações em aberto",
       "emptyHelp": "As classificações e distribuições estão nos separadores Logs, Métricas e Traces.",
       "unusedReason": "Sem pesquisas nem objetos guardados verificados em {days} dia | Sem pesquisas nem objetos guardados verificados em {days} dias",
-      "perDay": {
-        "logs": "{count} linha / dia | {count} linhas / dia",
-        "metrics": "{count} amostra / dia | {count} amostras / dia",
-        "traces": "{count} span / dia | {count} spans / dia"
+      "more": "+{count} mais",
+      "capped": "A lista mostra as primeiras {count} conclusões",
+      "count": {
+        "sensitive_field": "{count} campo sensível | {count} campos sensíveis",
+        "unused_field": "{count} campo não usado | {count} campos não usados",
+        "index_remove": "{count} índice a remover | {count} índices a remover"
+      },
+      "evidence": {
+        "sensitive": "{fields} contêm dados pessoais",
+        "unusedFields": "{fields} não usados",
+        "indexRemove": "Índice em {fields} não usado",
+        "unusedStream": "Sem pesquisas nem utilização em {days} dia | Sem pesquisas nem utilização em {days} dias",
+        "perDay": "{size}/dia"
+      },
+      "findings": {
+        "wholeStream": "Stream inteiro",
+        "label": "Deteções em {stream}"
+      },
+      "child": {
+        "hits": "{hits} de {sampled} linha amostrada | {hits} de {sampled} linhas amostradas",
+        "redact": "Ocultar este campo",
+        "ignore": "Ignorar esta deteção"
       }
     },
     "columns": {
@@ -41725,7 +41743,9 @@
       "filtersHelp": "Referências de filtro: número de vezes que as consultas da janela usaram o campo como condição. Uma consulta com match_all() conta para cada campo de texto completo, por isso uma consulta pode contar duas vezes; não é um número de pesquisas.",
       "shareOfSpans": "Percentagem de spans",
       "samplesPerDay": "Amostras / dia",
-      "queriesPlain": "Consultas"
+      "queriesPlain": "Consultas",
+      "problems": "Problemas",
+      "problem": "Problema"
     },
     "streams": {
       "all": "Todos",

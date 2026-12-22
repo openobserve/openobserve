@@ -41667,10 +41667,28 @@
       "empty": "لا توجد توصيات مفتوحة",
       "emptyHelp": "توجد التصنيفات والتوزيعات في تبويبات السجلات والمقاييس والتتبع.",
       "unusedReason": "لا بحث ولا كائن محفوظ تم فحصه خلال {days} يوم | لا بحث ولا كائن محفوظ تم فحصه خلال {days} أيام",
-      "perDay": {
-        "logs": "{count} صف / يوم | {count} صفًا / يوم",
-        "metrics": "{count} عينة / يوم | {count} عينات / يوم",
-        "traces": "{count} span / يوم | {count} spans / يوم"
+      "more": "+{count} أخرى",
+      "capped": "تعرض القائمة أول {count} نتيجة",
+      "count": {
+        "sensitive_field": "حقل حساس واحد ({count}) | {count} حقول حساسة",
+        "unused_field": "حقل غير مستخدم ({count}) | {count} حقول غير مستخدمة",
+        "index_remove": "فهرس للإزالة ({count}) | {count} فهارس للإزالة"
+      },
+      "evidence": {
+        "sensitive": "{fields} تحتوي على بيانات شخصية",
+        "unusedFields": "{fields} غير مستخدمة",
+        "indexRemove": "الفهرس على {fields} غير مستخدم",
+        "unusedStream": "لم يُبحث فيه أو يُستخدم منذ {days} يوم | لم يُبحث فيه أو يُستخدم منذ {days} أيام",
+        "perDay": "{size}/يوم"
+      },
+      "findings": {
+        "wholeStream": "كامل التدفق",
+        "label": "النتائج في {stream}"
+      },
+      "child": {
+        "hits": "{hits} من {sampled} صف في العينة | {hits} من {sampled} صفوف في العينة",
+        "redact": "إخفاء هذا الحقل",
+        "ignore": "تجاهل هذه النتيجة"
       }
     },
     "columns": {
@@ -41725,7 +41743,9 @@
       "filtersHelp": "مراجع التصفية: عدد المرات التي استخدمت فيها الاستعلامات في الفترة الحقل شرطًا. يُحتسب الاستعلام الذي يحتوي على match_all() لكل حقل نصي كامل، لذا قد يُحتسب استعلام واحد مرتين؛ وهذا ليس عدد عمليات البحث.",
       "shareOfSpans": "حصة spans",
       "samplesPerDay": "عينات / يوم",
-      "queriesPlain": "الاستعلامات"
+      "queriesPlain": "الاستعلامات",
+      "problems": "المشكلات",
+      "problem": "المشكلة"
     },
     "streams": {
       "all": "الكل",

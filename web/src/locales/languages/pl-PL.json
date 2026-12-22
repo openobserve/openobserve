@@ -41667,10 +41667,28 @@
       "empty": "Brak otwartych rekomendacji",
       "emptyHelp": "Rankingi i rozkłady znajdują się na kartach Logi, Metryki i Trace.",
       "unusedReason": "Brak wyszukiwań i sprawdzonych zapisanych obiektów od {days} dnia | Brak wyszukiwań i sprawdzonych zapisanych obiektów od {days} dni",
-      "perDay": {
-        "logs": "{count} wiersz / dzień | {count} wierszy / dzień",
-        "metrics": "{count} próbka / dzień | {count} próbek / dzień",
-        "traces": "{count} span / dzień | {count} spanów / dzień"
+      "more": "+{count} więcej",
+      "capped": "Lista pokazuje pierwsze {count} wyników",
+      "count": {
+        "sensitive_field": "{count} wrażliwe pole | {count} wrażliwe pola",
+        "unused_field": "{count} nieużywane pole | {count} nieużywane pola",
+        "index_remove": "{count} indeks do usunięcia | {count} indeksy do usunięcia"
+      },
+      "evidence": {
+        "sensitive": "{fields} zawierają dane osobowe",
+        "unusedFields": "{fields} nieużywane",
+        "indexRemove": "Indeks na {fields} nieużywany",
+        "unusedStream": "Nie wyszukiwano ani nie używano przez {days} dzień | Nie wyszukiwano ani nie używano przez {days} dni",
+        "perDay": "{size}/dobę"
+      },
+      "findings": {
+        "wholeStream": "Cały strumień",
+        "label": "Ustalenia w {stream}"
+      },
+      "child": {
+        "hits": "{hits} z {sampled} próbkowanego wiersza | {hits} z {sampled} próbkowanych wierszy",
+        "redact": "Zredaguj to pole",
+        "ignore": "Zignoruj to znalezisko"
       }
     },
     "columns": {
@@ -41725,7 +41743,9 @@
       "filtersHelp": "Odwołania filtrów: ile razy zapytania w oknie użyły pola jako warunku. Zapytanie z match_all() liczy się dla każdego pola pełnotekstowego, więc jedno zapytanie może liczyć się podwójnie; to nie jest liczba wyszukiwań.",
       "shareOfSpans": "Udział spanów",
       "samplesPerDay": "Próbki / dzień",
-      "queriesPlain": "Zapytania"
+      "queriesPlain": "Zapytania",
+      "problems": "Problemy",
+      "problem": "Problem"
     },
     "streams": {
       "all": "Wszystkie",

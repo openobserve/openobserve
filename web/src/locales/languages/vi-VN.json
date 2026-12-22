@@ -41667,10 +41667,28 @@
       "empty": "Không có đề xuất nào đang mở",
       "emptyHelp": "Bảng xếp hạng và phân bố nằm trong các tab Nhật ký, Chỉ số và Trace.",
       "unusedReason": "Không có tìm kiếm và không có đối tượng đã lưu nào được kiểm tra trong {days} ngày | Không có tìm kiếm và không có đối tượng đã lưu nào được kiểm tra trong {days} ngày",
-      "perDay": {
-        "logs": "{count} dòng / ngày | {count} dòng / ngày",
-        "metrics": "{count} mẫu / ngày | {count} mẫu / ngày",
-        "traces": "{count} span / ngày | {count} span / ngày"
+      "more": "+{count} mục khác",
+      "capped": "Danh sách hiển thị {count} phát hiện đầu tiên",
+      "count": {
+        "sensitive_field": "{count} trường nhạy cảm | {count} trường nhạy cảm",
+        "unused_field": "{count} trường không dùng | {count} trường không dùng",
+        "index_remove": "{count} chỉ mục cần xóa | {count} chỉ mục cần xóa"
+      },
+      "evidence": {
+        "sensitive": "{fields} chứa dữ liệu cá nhân",
+        "unusedFields": "{fields} không được dùng",
+        "indexRemove": "Chỉ mục trên {fields} không được dùng",
+        "unusedStream": "Không được tìm kiếm hay sử dụng trong {days} ngày | Không được tìm kiếm hay sử dụng trong {days} ngày",
+        "perDay": "{size}/ngày"
+      },
+      "findings": {
+        "wholeStream": "Toàn bộ luồng",
+        "label": "Phát hiện trong {stream}"
+      },
+      "child": {
+        "hits": "{hits} trên {sampled} hàng được lấy mẫu | {hits} trên {sampled} hàng được lấy mẫu",
+        "redact": "Che trường này",
+        "ignore": "Bỏ qua phát hiện này"
       }
     },
     "columns": {
@@ -41725,7 +41743,9 @@
       "filtersHelp": "Lượt tham chiếu bộ lọc: số lần các truy vấn trong khoảng thời gian dùng trường làm điều kiện. Một truy vấn có match_all() được tính cho mọi trường toàn văn, nên một truy vấn có thể được tính hai lần; đây không phải số lần tìm kiếm.",
       "shareOfSpans": "Tỷ lệ span",
       "samplesPerDay": "Mẫu / ngày",
-      "queriesPlain": "Truy vấn"
+      "queriesPlain": "Truy vấn",
+      "problems": "Vấn đề",
+      "problem": "Vấn đề"
     },
     "streams": {
       "all": "Tất cả",
