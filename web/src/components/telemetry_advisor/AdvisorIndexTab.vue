@@ -86,6 +86,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
     </OTable>
     <AdvisorIgnoreDialog v-if="ignoring" v-model:open="ignoreOpen" :finding="ignoring" />
+    <AdvisorStreamSettingsDrawer
+      v-model:open="settingsOpen"
+      :stream="stream"
+      :stream-type="streamType"
+      :org-id="orgId"
+      tab="schemaSettings"
+    />
   </div>
 </template>
 
@@ -109,7 +116,8 @@ import {
 import { advisorFindingsQuery } from "@/services/telemetry_advisor.queries";
 import { useAdvisorRights } from "@/composables/telemetryAdvisor/useAdvisorRights";
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
-import { logsLocation, streamSettingsLocation, subTabFor } from "./advisorRoute";
+import AdvisorStreamSettingsDrawer from "./AdvisorStreamSettingsDrawer.vue";
+import { logsLocation, subTabFor } from "./advisorRoute";
 
 const props = defineProps<{
   streamType: AdvisorStreamType;
@@ -179,12 +187,11 @@ const openLabel = (row: FindingView) =>
   isQueryAdvice(row)
     ? t("telemetryAdvisor.actions.openLogs")
     : t("telemetryAdvisor.index.openSettings");
-const openAdvice = (row: FindingView) =>
-  router.push(
-    isQueryAdvice(row)
-      ? logsLocation(orgId.value, props.stream)
-      : streamSettingsLocation(orgId.value, props.streamType, props.stream),
-  );
+const settingsOpen = ref(false);
+const openAdvice = (row: FindingView) => {
+  if (isQueryAdvice(row)) void router.push(logsLocation(orgId.value, props.stream));
+  else settingsOpen.value = true;
+};
 const rowActions = computed(() => [
   {
     id: "open",

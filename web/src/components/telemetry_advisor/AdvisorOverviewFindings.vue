@@ -27,6 +27,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :default-columns="false"
         :show-global-filter="false"
         :fill-height="false"
+        enable-column-resize
         :scroll-label="t('telemetryAdvisor.overview.findings.label', { stream: row.stream_name })"
         :row-actions="rowActions"
       >
@@ -160,7 +161,7 @@ const columns = computed<OTableColumnDef<FindingView>[]>(() => [
     id: "evidence",
     header: t("telemetryAdvisor.columns.evidence"),
     size: 600,
-    meta: { ...HEADER, autoWidth: true, cellOverflowTooltip: false },
+    meta: { ...HEADER, flex: true, cellOverflowTooltip: false },
   },
   { id: "actions", header: t("common.actions"), isAction: true, size: 130, meta: HEADER },
 ]);

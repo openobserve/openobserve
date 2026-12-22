@@ -30,6 +30,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :sort-clearable="false"
       :show-global-filter="false"
       persist-columns
+      enable-column-resize
+      :default-columns="false"
       table-id="telemetry-advisor-overview"
       :loading="findingsQuery.isPending.value"
       :loading-reset-key="kind"
@@ -196,6 +198,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </span>
       </template>
     </OTable>
+    <AdvisorStreamSettingsDrawer
+      v-model:open="settingsOpen"
+      :stream="settingsTarget.stream_name"
+      :stream-type="settingsTarget.stream_type"
+      :org-id="orgId"
+      tab="configuration"
+    />
     <AdvisorIgnoreDialog v-if="selected" v-model:open="ignoreOpen" :finding="selected" />
     <AdvisorRedactionDialog
       v-if="selected?.kind === 'sensitive_field'"
@@ -233,16 +242,12 @@ import {
   type FindingView,
 } from "@/services/telemetry_advisor";
 import { advisorAllFindingsQuery, advisorSummaryQuery } from "@/services/telemetry_advisor.queries";
+import AdvisorStreamSettingsDrawer from "./AdvisorStreamSettingsDrawer.vue";
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
 import AdvisorOverviewFindings from "./AdvisorOverviewFindings.vue";
 import AdvisorRedactionDialog from "./AdvisorRedactionDialog.vue";
 import { isRedactionSet, markRedactionSet } from "./advisorRedactionMarks";
-import {
-  streamLocation,
-  streamSettingsLocation,
-  subTabFor,
-  type StreamSubTab,
-} from "./advisorRoute";
+import { streamLocation, subTabFor, type StreamSubTab } from "./advisorRoute";
 import { dropTargetOf, openDrop } from "./advisorRule";
 import {
   evidenceOf,
@@ -348,7 +353,7 @@ const columns = computed<OTableColumnDef<StreamRow>[]>(() => [
     header: t("telemetryAdvisor.columns.evidence"),
     size: 420,
     hideable: true,
-    meta: { cellOverflowTooltip: false },
+    meta: { flex: true, cellOverflowTooltip: false },
   },
   {
     id: "volume",
@@ -418,10 +423,15 @@ const firstFix = (row: StreamRow) => {
   if (unusedOf(row)) return row.stream_type === "metrics" ? "drop" : "retention";
   return dropsOf(row).length ? "drop" : "";
 };
-const toSettings = (row: StreamRow) =>
-  router.push(
-    streamSettingsLocation(orgId.value, row.stream_type, row.stream_name, "configuration"),
-  );
+const settingsOpen = ref(false);
+const settingsTarget = ref<Pick<StreamRow, "stream_type" | "stream_name">>({
+  stream_type: "logs",
+  stream_name: "",
+});
+const toSettings = (row: StreamRow) => {
+  settingsTarget.value = { stream_type: row.stream_type, stream_name: row.stream_name };
+  settingsOpen.value = true;
+};
 const onRedact = (finding: FindingView) => pick(finding, redactOpen);
 const onIgnore = (finding: FindingView) => pick(finding, ignoreOpen);
 const onDrop = (finding: FindingView) => {
