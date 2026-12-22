@@ -42031,7 +42031,6 @@
       "senderNoteCollector": "次に、OpenObserve にエクスポートする各メトリクスパイプラインに {processor} を追加してください。",
       "senderNotePrometheus": "ここに送信する remote_write に relabel ルールを追加してください。",
       "rows": {
-        "time": "時刻",
         "dropped": "破棄される行",
         "kept": "保持される行",
         "newest": "最新 {count} 行 | 最新 {count} 行",
@@ -42041,6 +42040,7 @@
       "addCondition": "条件を追加",
       "removeCondition": "この条件を削除",
       "showDetails": "詳細を表示",
+      "hideDetails": "詳細を非表示",
       "howUsed": "使われ方",
       "aboutFigures": "この数値について",
       "senderRefused": "送信側ではこの条件を適用できません。代わりにパイプラインでこれらの行をドロップしてください。"

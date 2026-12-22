@@ -68,10 +68,9 @@ const query = (filter = "a = 1"): CountQuery => ({
   end_time: 2,
 });
 const stubs = {
-  OTable: {
-    props: ["data", "columns"],
-    template:
-      '<div data-test="table">{{ columns.map((c) => c.id).join(",") }}|{{ data.length }}</div>',
+  AlertSampleEvents: {
+    props: ["source"],
+    template: '<div data-test="table">|{{ source.hits.value.length }}</div>',
   },
   OToggleGroup: {
     props: ["modelValue"],

@@ -42035,7 +42035,6 @@
       "senderNoteCollector": "Then add {processor} to each metrics pipeline that exports to OpenObserve.",
       "senderNotePrometheus": "Add the relabel rule to the remote_write that sends here.",
       "rows": {
-        "time": "Time",
         "dropped": "Dropped rows",
         "kept": "Kept rows",
         "newest": "{count} newest row | {count} newest rows",
@@ -42045,6 +42044,7 @@
       "addCondition": "Add condition",
       "removeCondition": "Remove this condition",
       "showDetails": "Show details",
+      "hideDetails": "Hide details",
       "howUsed": "How it is used",
       "aboutFigures": "About these figures",
       "senderRefused": "The sender cannot apply this condition. Drop these rows in a pipeline instead."

@@ -42031,7 +42031,6 @@
       "senderNoteCollector": "그다음 OpenObserve로 내보내는 각 메트릭 파이프라인에 {processor}를 추가하세요.",
       "senderNotePrometheus": "여기로 전송하는 remote_write에 relabel 규칙을 추가하세요.",
       "rows": {
-        "time": "시간",
         "dropped": "삭제되는 행",
         "kept": "유지되는 행",
         "newest": "최신 {count}개 행 | 최신 {count}개 행",
@@ -42041,6 +42040,7 @@
       "addCondition": "조건 추가",
       "removeCondition": "이 조건 삭제",
       "showDetails": "세부 정보 보기",
+      "hideDetails": "세부 정보 숨기기",
       "howUsed": "사용 방식",
       "aboutFigures": "이 수치에 대해",
       "senderRefused": "발신기에서는 이 조건을 적용할 수 없습니다. 대신 파이프라인에서 이 행들을 제거하세요."

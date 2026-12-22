@@ -42031,7 +42031,6 @@
       "senderNoteCollector": "Ardından {processor} öğesini OpenObserve'e aktaran her metrik işlem hattına ekleyin.",
       "senderNotePrometheus": "Relabel kuralını buraya gönderen remote_write bölümüne ekleyin.",
       "rows": {
-        "time": "Zaman",
         "dropped": "Bırakılan satırlar",
         "kept": "Tutulan satırlar",
         "newest": "En yeni {count} satır | En yeni {count} satır",
@@ -42041,6 +42040,7 @@
       "addCondition": "Koşul ekle",
       "removeCondition": "Bu koşulu kaldır",
       "showDetails": "Ayrıntıları göster",
+      "hideDetails": "Ayrıntıları gizle",
       "howUsed": "Nasıl kullanılıyor",
       "aboutFigures": "Bu rakamlar hakkında",
       "senderRefused": "Gönderici bu koşulu uygulayamaz. Bunun yerine bu satırları bir işlem hattında bırakın."

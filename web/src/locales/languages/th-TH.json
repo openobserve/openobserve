@@ -42029,7 +42029,6 @@
       "senderNoteCollector": "จากนั้นเพิ่ม {processor} ลงในไปป์ไลน์เมตริกทุกตัวที่ส่งออกไปยัง OpenObserve",
       "senderNotePrometheus": "เพิ่มกฎ relabel ลงใน remote_write ที่ส่งข้อมูลมายังที่นี่",
       "rows": {
-        "time": "เวลา",
         "dropped": "แถวที่ถูกทิ้ง",
         "kept": "แถวที่เก็บไว้",
         "newest": "{count} แถวล่าสุด | {count} แถวล่าสุด",
@@ -42039,6 +42038,7 @@
       "addCondition": "เพิ่มเงื่อนไข",
       "removeCondition": "ลบเงื่อนไขนี้",
       "showDetails": "แสดงรายละเอียด",
+      "hideDetails": "ซ่อนรายละเอียด",
       "howUsed": "ใช้งานอย่างไร",
       "aboutFigures": "เกี่ยวกับตัวเลขเหล่านี้",
       "senderRefused": "ผู้ส่งไม่สามารถใช้เงื่อนไขนี้ได้ ให้ทิ้งแถวเหล่านี้ในไปป์ไลน์แทน"

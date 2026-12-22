@@ -42031,7 +42031,6 @@
       "senderNoteCollector": "Fügen Sie dann {processor} jeder Metrik-Pipeline hinzu, die an OpenObserve exportiert.",
       "senderNotePrometheus": "Fügen Sie die Relabel-Regel zum remote_write hinzu, das hierher sendet.",
       "rows": {
-        "time": "Zeit",
         "dropped": "Verworfene Zeilen",
         "kept": "Behaltene Zeilen",
         "newest": "{count} neueste Zeile | {count} neueste Zeilen",
@@ -42041,6 +42040,7 @@
       "addCondition": "Bedingung hinzufügen",
       "removeCondition": "Diese Bedingung entfernen",
       "showDetails": "Details anzeigen",
+      "hideDetails": "Details ausblenden",
       "howUsed": "Wie es verwendet wird",
       "aboutFigures": "Zu diesen Zahlen",
       "senderRefused": "Der Sender kann diese Bedingung nicht anwenden. Verwerfen Sie diese Zeilen stattdessen in einer Pipeline."

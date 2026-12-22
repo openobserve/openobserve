@@ -42031,7 +42031,6 @@
       "senderNoteCollector": "ثم أضف {processor} إلى كل مسار معالجة للمقاييس يصدّر إلى OpenObserve.",
       "senderNotePrometheus": "أضف قاعدة relabel إلى remote_write الذي يرسل إلى هنا.",
       "rows": {
-        "time": "الوقت",
         "dropped": "الصفوف المُسقطة",
         "kept": "الصفوف المحتفَظ بها",
         "newest": "أحدث {count} صف | أحدث {count} صفوف",
@@ -42041,6 +42040,7 @@
       "addCondition": "إضافة شرط",
       "removeCondition": "إزالة هذا الشرط",
       "showDetails": "عرض التفاصيل",
+      "hideDetails": "إخفاء التفاصيل",
       "howUsed": "كيف يُستخدم",
       "aboutFigures": "حول هذه الأرقام",
       "senderRefused": "لا يستطيع المرسِل تطبيق هذا الشرط. أسقط هذه الصفوف في مسار معالجة بدلًا من ذلك."

@@ -42031,7 +42031,6 @@
       "senderNoteCollector": "Sau đó thêm {processor} vào mỗi pipeline chỉ số xuất sang OpenObserve.",
       "senderNotePrometheus": "Thêm quy tắc relabel vào remote_write đang gửi dữ liệu đến đây.",
       "rows": {
-        "time": "Thời gian",
         "dropped": "Các dòng bị loại bỏ",
         "kept": "Các dòng được giữ lại",
         "newest": "{count} dòng mới nhất | {count} dòng mới nhất",
@@ -42041,6 +42040,7 @@
       "addCondition": "Thêm điều kiện",
       "removeCondition": "Xóa điều kiện này",
       "showDetails": "Hiện chi tiết",
+      "hideDetails": "Ẩn chi tiết",
       "howUsed": "Cách sử dụng",
       "aboutFigures": "Về các số liệu này",
       "senderRefused": "Trình gửi không thể áp dụng điều kiện này. Hãy loại bỏ các hàng này trong một pipeline."

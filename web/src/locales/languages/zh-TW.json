@@ -42026,7 +42026,6 @@
       "senderNoteCollector": "接著將 {processor} 新增到每個匯出至 OpenObserve 的指標管線。",
       "senderNotePrometheus": "將 relabel 規則新增到向此處傳送資料的 remote_write。",
       "rows": {
-        "time": "時間",
         "dropped": "被捨棄的列",
         "kept": "保留的列",
         "newest": "最新 {count} 列 | 最新 {count} 列",
@@ -42036,6 +42035,7 @@
       "addCondition": "新增條件",
       "removeCondition": "移除此條件",
       "showDetails": "顯示詳細資料",
+      "hideDetails": "隱藏詳細資料",
       "howUsed": "使用方式",
       "aboutFigures": "關於這些數字",
       "senderRefused": "傳送端無法套用此條件。請改在管線中丟棄這些資料列。"

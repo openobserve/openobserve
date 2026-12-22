@@ -42031,7 +42031,6 @@
       "senderNoteCollector": "然后将 {processor} 添加到每个导出到 OpenObserve 的指标流水线。",
       "senderNotePrometheus": "将 relabel 规则添加到向此处发送数据的 remote_write。",
       "rows": {
-        "time": "时间",
         "dropped": "被丢弃的行",
         "kept": "保留的行",
         "newest": "最新 {count} 行 | 最新 {count} 行",
@@ -42041,6 +42040,7 @@
       "addCondition": "添加条件",
       "removeCondition": "删除此条件",
       "showDetails": "显示详情",
+      "hideDetails": "隐藏详情",
       "howUsed": "使用方式",
       "aboutFigures": "关于这些数字",
       "senderRefused": "发送端无法应用此条件。请改在流水线中丢弃这些行。"

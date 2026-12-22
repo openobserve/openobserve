@@ -42031,7 +42031,6 @@
       "senderNoteCollector": "Depois, adicione {processor} a cada pipeline de métricas que exporta para o OpenObserve.",
       "senderNotePrometheus": "Adicione a regra de relabel ao remote_write que envia para aqui.",
       "rows": {
-        "time": "Hora",
         "dropped": "Linhas descartadas",
         "kept": "Linhas mantidas",
         "newest": "{count} linha mais recente | {count} linhas mais recentes",
@@ -42041,6 +42040,7 @@
       "addCondition": "Adicionar condição",
       "removeCondition": "Remover esta condição",
       "showDetails": "Mostrar detalhes",
+      "hideDetails": "Ocultar detalhes",
       "howUsed": "Como é usado",
       "aboutFigures": "Sobre estes valores",
       "senderRefused": "O remetente não consegue aplicar esta condição. Descarte antes estas linhas num pipeline."

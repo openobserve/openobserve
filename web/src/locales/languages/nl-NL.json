@@ -42031,7 +42031,6 @@
       "senderNoteCollector": "Voeg daarna {processor} toe aan elke metrics-pipeline die naar OpenObserve exporteert.",
       "senderNotePrometheus": "Voeg de relabel-regel toe aan de remote_write die hierheen verzendt.",
       "rows": {
-        "time": "Tijd",
         "dropped": "Verwijderde rijen",
         "kept": "Bewaarde rijen",
         "newest": "{count} nieuwste rij | {count} nieuwste rijen",
@@ -42041,6 +42040,7 @@
       "addCondition": "Voorwaarde toevoegen",
       "removeCondition": "Deze voorwaarde verwijderen",
       "showDetails": "Details tonen",
+      "hideDetails": "Details verbergen",
       "howUsed": "Hoe het wordt gebruikt",
       "aboutFigures": "Over deze cijfers",
       "senderRefused": "De afzender kan deze voorwaarde niet toepassen. Verwijder deze rijen in plaats daarvan in een pipeline."

@@ -42031,7 +42031,6 @@
       "senderNoteCollector": "Następnie dodaj {processor} do każdego potoku metryk, który eksportuje do OpenObserve.",
       "senderNotePrometheus": "Dodaj regułę relabel do remote_write, który wysyła tutaj.",
       "rows": {
-        "time": "Czas",
         "dropped": "Odrzucone wiersze",
         "kept": "Zachowane wiersze",
         "newest": "{count} najnowszy wiersz | {count} najnowszych wierszy",
@@ -42041,6 +42040,7 @@
       "addCondition": "Dodaj warunek",
       "removeCondition": "Usuń ten warunek",
       "showDetails": "Pokaż szczegóły",
+      "hideDetails": "Ukryj szczegóły",
       "howUsed": "Jak jest używane",
       "aboutFigures": "O tych liczbach",
       "senderRefused": "Nadawca nie może zastosować tego warunku. Odrzuć te wiersze w potoku."

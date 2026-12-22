@@ -13,12 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { nextTick, ref } from "vue";
+import { ref } from "vue";
 import { mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 import i18n from "@/locales";
 import type { DependencyView, RuleKind } from "@/services/telemetry_advisor";
-import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import AdvisorRuleDependencies from "./AdvisorRuleDependencies.vue";
 
 vi.mock("@/composables/query", async (importOriginal) => ({
@@ -70,9 +69,9 @@ describe("AdvisorRuleDependencies", () => {
   it("answers Yes and never No when something is affected", () => {
     const wrapper = render("field", { hidden_objects: 2 });
     expect(wrapper.text()).toContain("Is anything using this field?");
-    expect(wrapper.get('[data-test="telemetry-advisor-rule-dependencies-warning"]').text()).toBe(
-      "Yes. Some dashboards, alerts or searches will see less data after you drop it.",
-    );
+    expect(
+      wrapper.get('[data-test="telemetry-advisor-rule-dependencies-warning"]').text(),
+    ).toContain("Yes. Some dashboards, alerts or searches will see less data after you drop it.");
     expect(wrapper.find('[data-test="telemetry-advisor-rule-dependencies-none"]').exists()).toBe(
       false,
     );
@@ -84,23 +83,27 @@ describe("AdvisorRuleDependencies", () => {
       queries_truncated: true,
       query_texts_missing: true,
     });
-    const details = wrapper.getComponent(OCollapsible);
-    expect(details.props("modelValue")).toBe(false);
+    const toggle = wrapper.get('[data-test="telemetry-advisor-rule-dependencies-details"]');
+    const body = '[data-test="telemetry-advisor-rule-dependencies-details-body"]';
+    expect(wrapper.find(body).exists()).toBe(false);
+    expect(toggle.text()).toBe("Show details");
     const safety = wrapper.get('[data-test="telemetry-advisor-rule-dependencies-safety"]');
     expect(safety.text()).toContain("Only the most frequent searches were checked");
     expect(safety.text()).toContain("We could not check: anomaly detection and saved views");
     expect(wrapper.text()).not.toContain("We checked:");
 
-    details.vm.$emit("update:modelValue", true);
-    await nextTick();
-    expect(details.props("modelValue")).toBe(true);
+    await toggle.trigger("click");
+    expect(wrapper.find(body).exists()).toBe(true);
+    expect(toggle.text()).toBe("Hide details");
     await wrapper.setProps({ dependencies: { ...none, hidden_objects: 3 } });
-    expect(wrapper.getComponent(OCollapsible).props("modelValue")).toBe(false);
+    expect(wrapper.find(body).exists()).toBe(false);
   });
 
   it("has no details when nothing is affected", () => {
     const wrapper = render("field");
-    expect(wrapper.findComponent(OCollapsible).exists()).toBe(false);
+    expect(wrapper.find('[data-test="telemetry-advisor-rule-dependencies-details"]').exists()).toBe(
+      false,
+    );
     expect(wrapper.text()).toContain("We checked:");
     expect(wrapper.text()).toContain("We could not check");
   });

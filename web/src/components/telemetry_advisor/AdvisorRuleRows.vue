@@ -76,27 +76,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           : t("telemetryAdvisor.rule.rows.noneKept", { days })
       }}
     </OText>
-    <OTable
+    <div
       v-else-if="rows.length"
-      :data="rows"
-      :columns="tableColumns"
-      row-key="__i"
       :class="{ 'opacity-60': outdated }"
-      :fill-height="false"
-      pagination="none"
-      :show-global-filter="false"
       data-test="telemetry-advisor-rule-rows-table"
     >
-      <template #cell-time="{ row }">
-        <span v-if="which === 'dropped'" class="text-text-secondary" aria-hidden="true">{{
-          MINUS
-        }}</span>
-        {{ row.__time }}
-      </template>
-      <template v-for="col in fieldColumns" :key="col.id" #[`cell-${col.id}`]="{ row }">
-        <OText variant="mono" truncate>{{ row[col.id] }}</OText>
-      </template>
-    </OTable>
+      <AlertSampleEvents stream-name="" stream-type="logs" :source="source" />
+    </div>
   </div>
 </template>
 
@@ -110,18 +96,16 @@ import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
-import OTable from "@/lib/core/Table/OTable.vue";
-import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped } from "@/types/i18n";
-import { formatOrgTime } from "@/utils/formatters";
 import type { CountQuery } from "@/services/telemetry_advisor";
 import { useAdvisorSearch } from "@/composables/telemetryAdvisor/useAdvisorLiveSearch";
+import AlertSampleEvents from "@/components/alerts/AlertSampleEvents.vue";
+import type { StreamSamplesSource } from "@/components/alerts/streamContents";
 import { MESSAGE_FIELDS, rowsSql } from "./advisorFormat";
 import { logsLocation } from "./advisorRoute";
 
 const ROWS = 5;
-const MINUS = raw("−");
 
 const props = defineProps<{
   stream: string;
@@ -153,37 +137,17 @@ const loadedColumns = ref<string[]>([]);
 
 const timestamp = computed(() => store.state.zoConfig?.timestamp_column || "_timestamp");
 const key = computed(() => (props.query ? `${props.query.filter}\n${props.query.sql}` : ""));
-const fieldColumns = computed(() => loadedColumns.value.map((name, i) => ({ id: `f${i}`, name })));
-const rows = computed<Record<string, string | number>[]>(() =>
-  current.value.hits.value.map((hit, i) => ({
-    __i: i,
-    __time: formatOrgTime(Number(hit[timestamp.value]) / 1000, { precision: "second" }),
-    ...Object.fromEntries(
-      fieldColumns.value.map((col) => {
-        const value = hit[col.name];
-        return [
-          col.id,
-          typeof value === "object" && value ? JSON.stringify(value) : String(value ?? ""),
-        ];
-      }),
-    ),
-  })),
-);
+const rows = computed(() => current.value.hits.value);
+// AlertSampleEvents reads this object once, so the refs must follow the toggle themselves.
+const source: StreamSamplesSource = {
+  hits: computed(() => rows.value),
+  state: ref("ready"),
+};
 const failed = computed(() => current.value.state.value === "error");
 const finished = computed(() => current.value.state.value === "done");
 const loading = computed(
   () => !failed.value && !finished.value && !(props.outdated && rows.value.length),
 );
-const tableColumns = computed<OTableColumnDef[]>(() => [
-  { id: "time", header: t("telemetryAdvisor.rule.rows.time"), size: 140 },
-  ...fieldColumns.value.map((col) => ({
-    id: col.id,
-    header: raw(col.name),
-    accessorKey: col.id,
-    size: 440,
-  })),
-]);
-
 const load = () => {
   if (!props.query?.filter || !props.fields) return;
   const list = which.value;

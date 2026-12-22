@@ -20,61 +20,82 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       t(`telemetryAdvisor.rule.dependencies.${kind}`)
     }}</AdvisorSectionTitle>
     <template v-if="affected">
-      <OBanner variant="warning" dense data-test="telemetry-advisor-rule-dependencies-warning">
-        {{ t(`telemetryAdvisor.rule.dependenciesWarning.${kind === "rows" ? "rows" : "one"}`) }}
-      </OBanner>
-      <OCollapsible
-        v-model="detailsOpen"
-        :label="t('telemetryAdvisor.rule.showDetails')"
-        data-test="telemetry-advisor-rule-dependencies-details"
+      <OBanner
+        variant="warning"
+        dense
+        inline-actions
+        data-test="telemetry-advisor-rule-dependencies-warning"
       >
-        <div class="flex flex-col gap-2 pt-2">
+        {{ t(`telemetryAdvisor.rule.dependenciesWarning.${kind === "rows" ? "rows" : "one"}`) }}
+        <template #actions>
+          <OButton
+            variant="ghost"
+            size="sm"
+            :icon-right="detailsOpen ? 'expand-less' : 'expand-more'"
+            :aria-expanded="detailsOpen"
+            data-test="telemetry-advisor-rule-dependencies-details"
+            @click="detailsOpen = !detailsOpen"
+          >
+            {{
+              t(
+                detailsOpen
+                  ? "telemetryAdvisor.rule.hideDetails"
+                  : "telemetryAdvisor.rule.showDetails",
+              )
+            }}
+          </OButton>
+        </template>
+      </OBanner>
+      <div
+        v-if="detailsOpen"
+        class="flex flex-col gap-2"
+        data-test="telemetry-advisor-rule-dependencies-details-body"
+      >
+        <OTable
+          v-if="dependencies.objects.length"
+          :data="dependencies.objects"
+          :columns="columns"
+          row-key="object_id"
+          :fill-height="false"
+          pagination="none"
+          :show-global-filter="false"
+          data-test="telemetry-advisor-rule-objects"
+        >
+          <template #cell-kind="{ row }">
+            <OTag variant="default-soft">{{ kindLabel(row.object_kind) }}</OTag>
+          </template>
+          <template #cell-name="{ row }">
+            <ONameLinkCell
+              :to="objectLocation(row)"
+              :data-test="`telemetry-advisor-rule-object-${row.object_id}`"
+            >
+              {{ row.object_name }}
+            </ONameLinkCell>
+          </template>
+          <template #cell-reason="{ row }">
+            {{ t(`telemetryAdvisor.rule.reason.${row.reason}`) }}
+          </template>
+        </OTable>
+        <div v-if="dependencies.queries.length" class="flex flex-col gap-2">
+          <OText variant="meta" as="p">{{ t("telemetryAdvisor.rule.queriesAffected") }}</OText>
           <OTable
-            v-if="dependencies.objects.length"
-            :data="dependencies.objects"
-            :columns="columns"
-            row-key="object_id"
+            :data="dependencies.queries"
+            :columns="queryColumns"
+            row-key="text"
             :fill-height="false"
             pagination="none"
             :show-global-filter="false"
-            data-test="telemetry-advisor-rule-objects"
+            data-test="telemetry-advisor-rule-queries"
           >
-            <template #cell-kind="{ row }">
-              <OTag variant="default-soft">{{ kindLabel(row.object_kind) }}</OTag>
-            </template>
-            <template #cell-name="{ row }">
-              <ONameLinkCell
-                :to="objectLocation(row)"
-                :data-test="`telemetry-advisor-rule-object-${row.object_id}`"
-              >
-                {{ row.object_name }}
-              </ONameLinkCell>
-            </template>
-            <template #cell-reason="{ row }">
-              {{ t(`telemetryAdvisor.rule.reason.${row.reason}`) }}
+            <template #cell-text="{ row }">
+              <OText variant="mono" truncate>{{ row.text }}</OText>
             </template>
           </OTable>
-          <div v-if="dependencies.queries.length" class="flex flex-col gap-2">
-            <OText variant="meta" as="p">{{ t("telemetryAdvisor.rule.queriesAffected") }}</OText>
-            <OTable
-              :data="dependencies.queries"
-              :columns="queryColumns"
-              row-key="text"
-              :fill-height="false"
-              pagination="none"
-              :show-global-filter="false"
-              data-test="telemetry-advisor-rule-queries"
-            >
-              <template #cell-text="{ row }">
-                <OText variant="mono" truncate>{{ row.text }}</OText>
-              </template>
-            </OTable>
-          </div>
-          <ul class="text-text-secondary flex list-disc flex-col gap-1 ps-5 text-sm">
-            <li v-for="line in countLines" :key="line">{{ line }}</li>
-          </ul>
         </div>
-      </OCollapsible>
+        <ul class="text-text-secondary flex list-disc flex-col gap-1 ps-5 text-sm">
+          <li v-for="line in countLines" :key="line">{{ line }}</li>
+        </ul>
+      </div>
       <ul
         v-if="safetyLines.length"
         class="text-text-secondary flex list-disc flex-col gap-1 ps-5 text-sm"
@@ -100,7 +121,7 @@ import type { RouteLocationRaw } from "vue-router";
 import OText from "@/lib/core/Typography/OText.vue";
 import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
-import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
+import OButton from "@/lib/core/Button/OButton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import ONameLinkCell from "@/lib/core/Table/cells/ONameLinkCell.vue";
