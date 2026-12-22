@@ -1316,6 +1316,32 @@ describe("SessionsList — cancel and the back-navigation cache", () => {
     },
   );
 
+  it.each([
+    ["organisation", () => (mockLoadedOrg.value = "other-org"), 0],
+    ["stream", () => (mockLoadedStream.value = "other"), 0],
+    ["agent", () => (mockLoadedAgentFilter.value = "gen_ai_agent_name = 'other'"), 0],
+    ["range", () => (mockLoadedRangeKey.value = "relative:1h"), 0],
+    ["nothing", () => (mockHasLoadedOnce.value = false), 4],
+  ])(
+    "asks for the page that fits when page 5 was left and %s differs",
+    async (_what, change, page) => {
+      const wrapper = await mountCached();
+      mockCurrentPage.value = 5;
+      change();
+      await wrapper.vm.refresh(1000, 2000, false);
+      await flushPromises();
+      expect(mockFetchPage).toHaveBeenCalledExactlyOnceWith(
+        "test-stream",
+        1000,
+        2000,
+        page,
+        20,
+        "",
+      );
+      expect(mockCurrentPage.value).toBe(page + 1);
+    },
+  );
+
   it("keeps cached rows on back-navigation when a relative period re-anchors to a newer clock", async () => {
     vi.useFakeTimers();
     try {
