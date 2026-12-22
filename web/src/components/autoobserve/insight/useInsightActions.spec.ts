@@ -286,7 +286,7 @@ describe("useInsightActions: where each fix lands", () => {
     expect(push).not.toHaveBeenCalled();
   });
 
-  it("opens the review list and loads its folders and fields", async () => {
+  it("opens the review list and leaves its one context load to the drawer", async () => {
     const request = { kind: "no_data" as const, rows: [] };
     await run({
       key: "bulk",
@@ -296,7 +296,7 @@ describe("useInsightActions: where each fix lands", () => {
       target: { type: "bulk", request },
     });
     expect(openBulkReview).toHaveBeenCalledWith(request);
-    expect(loadReviewContext).toHaveBeenCalledWith("demo-org");
+    expect(loadReviewContext).not.toHaveBeenCalled();
   });
 
   it("does nothing for a locked fix", async () => {
