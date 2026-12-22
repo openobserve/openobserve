@@ -22,6 +22,7 @@ use std::{
 
 use config::{
     meta::{
+        promql::METRICS_STRUCTURAL_LABELS,
         stream::StreamType,
         telemetry_advisor::{
             FACTS_STREAM, FINDINGS_STREAM, LogPattern, RETENTION_DAYS, RUN_BUDGET_SECS, RefRole,
@@ -273,12 +274,18 @@ pub async fn stream_fields(
         }
         None => FieldFlags::default(),
     };
+    let mut page = field_views(&fields, &kinds, &refs, sample.as_ref(), &flags, params);
+    if stream_type == StreamType::Metrics {
+        for field in &mut page.items {
+            field.mergeable = !METRICS_STRUCTURAL_LABELS.contains(&field.name.as_str());
+        }
+    }
     Ok(FieldsView {
         sampled: sample.is_some(),
         sample: sample.as_ref().map(|s| s.sample.clone()),
         window_days,
         judged_at: run.map(|run| run.finished_at),
-        fields: field_views(&fields, &kinds, &refs, sample.as_ref(), &flags, params),
+        fields: page,
     })
 }
 
@@ -727,10 +734,11 @@ async fn pattern_view(
     }))
 }
 
-/// A metric's series hash, sample value and exemplars are not labels.
+/// A metric's name and the columns ingestion keeps out of the series hash are not labels to act on.
 fn is_internal_column(stream_type: StreamType, name: &str) -> bool {
-    use config::meta::promql::{EXEMPLARS_LABEL, HASH_LABEL, VALUE_LABEL};
-    stream_type == StreamType::Metrics && [HASH_LABEL, VALUE_LABEL, EXEMPLARS_LABEL].contains(&name)
+    use config::meta::promql::{NAME_LABEL, is_metrics_hash_excluded_label};
+    stream_type == StreamType::Metrics
+        && (name == NAME_LABEL || is_metrics_hash_excluded_label(name))
 }
 
 fn stream_set(rows: &[Value]) -> StreamSet {
@@ -774,12 +782,11 @@ mod tests {
     }
 
     #[test]
-    fn only_a_metric_drops_its_internal_columns() {
-        for name in ["__hash__", "value", "exemplars"] {
+    fn only_a_metric_drops_its_name_and_internal_columns() {
+        for name in ["__name__", "__hash__", "value", "exemplars", "start_time"] {
             assert!(is_internal_column(StreamType::Metrics, name), "{name}");
             assert!(!is_internal_column(StreamType::Logs, name), "{name}");
         }
-        assert!(!is_internal_column(StreamType::Metrics, "__name__"));
         assert!(!is_internal_column(StreamType::Metrics, "host"));
     }
 }

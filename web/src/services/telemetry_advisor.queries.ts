@@ -102,6 +102,14 @@ export const advisorPatternsQuery = (org: string, stream: string) =>
     staleTime: MEDIUM_STALE_TIME,
   });
 
+export const advisorLabelMergeQuery = (org: string, stream: string, labels: string[]) =>
+  queryOptions({
+    queryKey: telemetryAdvisorKeys.labelMerge(org, stream, labels),
+    queryFn: async ({ signal }) =>
+      (await telemetryAdvisor.labelMerge(org, stream, labels, signal)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
 export const advisorIgnoresQuery = (org: string) =>
   queryOptions({
     queryKey: telemetryAdvisorKeys.ignores(org),
