@@ -86,6 +86,20 @@ describe("ExternalAlertSourcesList", () => {
     (destinationService.list as any).mockResolvedValue({ data: [] });
   });
 
+  it("shows the load-error state with Retry, not the empty state, when the list call fails", async () => {
+    (alertSources.list as any).mockRejectedValue({ response: { status: 500 } });
+    const wrapper = await mountAndSettle();
+    expect(wrapper.find('[data-test="alert-sources-load-error"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="alert-sources-empty-state"]').exists()).toBe(false);
+
+    // Retry reloads the list and each source's status, like the refresh button.
+    (alertSources.list as any).mockResolvedValue({ data: { integrations: [DEFAULT_SOURCE] } });
+    wrapper.findComponent('[data-test="alert-sources-load-error"]').vm.$emit("action");
+    await flushPromises();
+    expect(alertSources.listSenders).toHaveBeenCalledWith("myorg", "int-1");
+    expect(wrapper.find('[data-test="alert-sources-load-error"]').exists()).toBe(false);
+  });
+
   it("fetches integrations and senders on mount", async () => {
     buildWrapper();
     await flushPromises();
