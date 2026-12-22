@@ -217,7 +217,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :size="toolbarToggleIconOnly ? 'sm' : 'md'"
               @click.stop="setSqlMode(!searchObj.meta.sqlMode)"
             />
-            <OIcon name="code" :size="toolbarToggleIconOnly ? 'xs' : 'sm'" class="shrink-0" />
+            <SqlIcon class="size-4 shrink-0" />
             <OTooltip :content="t('search.sqlModeLabel')" />
           </OButton>
 
@@ -342,7 +342,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <span
                   class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
                 >
-                  <OIcon name="code" size="sm" />
+                  <SqlIcon class="size-4" />
                 </span>
               </template>
               {{ t("search.sqlModeLabel") }}
@@ -1980,6 +1980,7 @@ import { buildSavedViewPayload } from "@/utils/logs/savedViewPayload";
 import { useSearchStream } from "@/composables/useLogs/useSearchStream";
 import useStreamFields from "@/composables/useLogs/useStreamFields";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import SqlIcon from "@/components/icons/SqlIcon.vue";
 import OButtonGroup from "@/lib/core/Button/OButtonGroup.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
@@ -2042,6 +2043,7 @@ const loadQueryPlanDialog = () =>
 export default defineComponent({
   name: "ComponentSearchSearchBar",
   components: {
+    SqlIcon,
     AssistantSpark,
     OPageHeaderStatus,
     CreateAlertAction,

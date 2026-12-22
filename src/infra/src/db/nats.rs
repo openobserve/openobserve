@@ -1310,6 +1310,7 @@ fn use_kv_watcher(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::table::service_name_aliases::{list, put_learned_batch, upsert, upsert_learned};
 
     #[tokio::test]
     async fn test_collect_keys_fails_on_stream_error() {
@@ -1401,9 +1402,6 @@ mod tests {
                 evidence: Some("later telemetry".into()),
                 fencing_token: generation as i64,
                 ..stale.clone()
-            };
-            use crate::table::service_name_aliases::{
-                list, put_learned_batch, upsert, upsert_learned,
             };
             put_learned_batch(
                 &conn,

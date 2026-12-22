@@ -86,6 +86,9 @@ use {
         block_feature_for_report_failure, check_features, last_reported_timestamp,
         runtime_definition,
     },
+    o2_enterprise::enterprise::support_session::{
+        Banner, REQUEST_PREFIXES, SUPPORT_SESSION_PREFIX, banner, enabled as support_sessions_on,
+    },
     o2_openfga::config::{
         get_config as get_openfga_config, refresh_config as refresh_openfga_config,
     },
@@ -302,7 +305,7 @@ struct ConfigResponse<'a> {
     oncall_enabled: bool,
     /// Whether the mobile app can be paged here; the web shows no mobile-app element while false.
     oncall_push_on: bool,
-    /// Not `SMTP_CLIENT.is_some()`: same value, and building it here panics on a bad host.
+    /// Set once at startup: building the SMTP client here panics on a bad host.
     smtp_enabled: bool,
     /// Per org: an incident-only alert reaches a person, so on-call is on and the org has a team.
     incidents_page_oncall: bool,
@@ -337,14 +340,16 @@ struct ConfigResponse<'a> {
     org_storage_region: String,
     #[cfg(feature = "cloud")]
     billing_group_allowed_orgs: String,
-    #[cfg(feature = "enterprise")]
-    workflows_enabled: bool,
-    workflow_hooks_enabled: bool,
     cipher_keys_enabled: bool,
     #[cfg(feature = "enterprise")]
     feature_revision: u32,
     features: HashMap<Feature, FeatureState>,
     feature_names: HashMap<String, String>,
+    support_sessions_enabled: bool,
+    /// The root session this browser is in, for the banner; absent in any other session.
+    #[cfg(feature = "enterprise")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    support_session: Option<Banner>,
 }
 
 #[cfg(feature = "enterprise")]
@@ -574,6 +579,7 @@ pub async fn zo_config_bootstrap() -> impl IntoResponse {
 pub async fn zo_config(
     Path(org_id): Path<String>,
     user_email: Option<Headers<UserEmail>>,
+    #[cfg(feature = "enterprise")] headers: HeaderMap,
 ) -> impl IntoResponse {
     let cfg = get_config();
 
@@ -696,6 +702,7 @@ pub async fn zo_config(
         o2cfg.oncall.enabled && check_features(&[Feature::Oncall])
     );
     let incidents_page_oncall = enterprise_value!(false, incidents_page_oncall(&org_id).await);
+    let support_sessions_enabled = enterprise_value!(false, support_sessions_on());
     let oncall_push_on =
         enterprise_value!(false, o2_enterprise::enterprise::oncall::push::push_on());
     let slack_disabled_reason = enterprise_value!(
@@ -725,12 +732,6 @@ pub async fn zo_config(
     #[cfg(feature = "cloud")]
     let billing_group_allowed_orgs = o2cfg.cloud.billing_group_allowed_orgs.clone();
 
-    #[cfg(feature = "enterprise")]
-    let workflows_enabled = o2cfg.common.workflows_enabled && check_features(&[Feature::Workflows]);
-    #[cfg(feature = "enterprise")]
-    let workflow_hooks_enabled = openobserve_core::workflows::http_trigger::hooks_enabled();
-    #[cfg(not(feature = "enterprise"))]
-    let workflow_hooks_enabled = false;
     let cipher_keys_enabled = enterprise_value!(false, o2cfg.common.cipher_keys_enabled);
 
     #[cfg(feature = "enterprise")]
@@ -741,7 +742,6 @@ pub async fn zo_config(
                 Feature::AiAssistant => o2cfg.ai.enabled,
                 Feature::Incidents => o2cfg.incidents.enabled,
                 Feature::Oncall => o2cfg.oncall.enabled,
-                Feature::Workflows => o2cfg.common.workflows_enabled,
                 _ => true,
             };
             let entitled = check_features(&[variant]);
@@ -767,7 +767,6 @@ pub async fn zo_config(
         Feature::AiObservability,
         Feature::Incidents,
         Feature::Oncall,
-        Feature::Workflows,
     ]
     .into_iter()
     .map(|variant| (variant, FeatureState::Locked))
@@ -892,7 +891,7 @@ pub async fn zo_config(
         public_dashboard_min_refresh_secs: cfg.public_dashboards.min_refresh_secs,
         oncall_enabled,
         oncall_push_on,
-        smtp_enabled: cfg.smtp.smtp_enabled,
+        smtp_enabled: config::MAIL_READY.load(std::sync::atomic::Ordering::Relaxed),
         incidents_page_oncall,
         slack_enabled: slack_disabled_reason.is_none(),
         slack_disabled_reason,
@@ -917,14 +916,18 @@ pub async fn zo_config(
         org_storage_region,
         #[cfg(feature = "cloud")]
         billing_group_allowed_orgs,
-        #[cfg(feature = "enterprise")]
-        workflows_enabled,
-        workflow_hooks_enabled,
         cipher_keys_enabled,
         #[cfg(feature = "enterprise")]
         feature_revision: runtime_definition().feature_revision,
         features: featuremap,
         feature_names,
+        support_sessions_enabled,
+        #[cfg(feature = "enterprise")]
+        support_session: if support_sessions_enabled {
+            banner(&headers).await
+        } else {
+            None
+        },
     })
 }
 
@@ -2051,7 +2054,11 @@ async fn renewable_dex_session(cookie: &str) -> Result<(String, String, String),
     // Native and assumed rows hold a scheme; an SSO row holds the bare IdP token.
     let sso = !token.starts_with(openobserve_core::session::NATIVE_SESSION_PREFIX)
         && !token.starts_with("Basic ")
-        && !token.starts_with("Bearer ");
+        && !token.starts_with("Bearer ")
+        && !token.starts_with(SUPPORT_SESSION_PREFIX)
+        && !REQUEST_PREFIXES
+            .iter()
+            .any(|prefix| token.starts_with(prefix));
     if !sso {
         return Err(refresh_refused().await);
     }
@@ -2644,6 +2651,7 @@ pub async fn cache_reload(
 #[cfg(test)]
 mod tests {
     use arrow_schema::Schema;
+    use axum::http::HeaderMap;
     use serde_json;
 
     use super::*;
@@ -3404,9 +3412,7 @@ mod tests {
     #[tokio::test]
     async fn test_zo_config_serves_the_ingest_window_and_cluster_name() {
         let cfg = get_config();
-        let response = zo_config(Path("default".to_string()), None)
-            .await
-            .into_response();
+        let response = config_response("default", HeaderMap::new()).await;
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
@@ -3422,7 +3428,7 @@ mod tests {
     #[tokio::test]
     async fn test_zo_config_says_whether_an_orgs_incidents_page_someone() {
         async fn paging(org: &str) -> serde_json::Value {
-            let response = zo_config(Path(org.to_string()), None).await.into_response();
+            let response = config_response(org, HeaderMap::new()).await;
             let body = axum::body::to_bytes(response.into_body(), usize::MAX)
                 .await
                 .unwrap();
@@ -3449,9 +3455,7 @@ mod tests {
     /// Merge gate: the web reads whether push is on from the config; off without a relay.
     #[tokio::test]
     async fn test_zo_config_says_push_is_off_without_a_relay() {
-        let response = zo_config(Path("default".to_string()), None)
-            .await
-            .into_response();
+        let response = config_response("default", HeaderMap::new()).await;
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
@@ -3476,9 +3480,7 @@ mod tests {
                     ..Default::default()
                 },
             );
-        let response = zo_config(Path(org_id.to_string()), None)
-            .await
-            .into_response();
+        let response = config_response(org_id, HeaderMap::new()).await;
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
@@ -3499,9 +3501,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_zo_config_serves_the_public_dashboard_refresh_floor() {
-        let response = zo_config(Path("default".to_string()), None)
-            .await
-            .into_response();
+        let response = config_response("default", HeaderMap::new()).await;
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
@@ -3532,7 +3532,7 @@ mod tests {
             "edition"
         };
         for org in ["default", "acme_eu", "_meta"] {
-            let response = zo_config(Path(org.to_string()), None).await.into_response();
+            let response = config_response(org, HeaderMap::new()).await;
             let body = axum::body::to_bytes(response.into_body(), usize::MAX)
                 .await
                 .unwrap();
@@ -3557,8 +3557,13 @@ mod tests {
 
     #[tokio::test]
     async fn test_zo_config_serves_smtp_enabled_and_no_other_smtp_detail() {
+        use std::sync::atomic::Ordering;
+        // One test owns MAIL_READY; cargo test runs tests of a binary in parallel threads.
+        config::MAIL_READY.store(true, Ordering::Relaxed);
         let json = zo_config_json().await;
-        assert_eq!(json["smtp_enabled"], get_config().smtp.smtp_enabled);
+        config::MAIL_READY.store(false, Ordering::Relaxed);
+        assert_eq!(json["smtp_enabled"], true);
+        assert_eq!(zo_config_json().await["smtp_enabled"], false);
         let smtp_keys: Vec<&String> = json
             .as_object()
             .unwrap()
@@ -3568,10 +3573,81 @@ mod tests {
         assert_eq!(smtp_keys, vec!["smtp_enabled"]);
     }
 
+    /// `zo_config` as the router calls it; only an enterprise build reads the request headers.
+    async fn config_response(org: &str, headers: HeaderMap) -> Response {
+        #[cfg(feature = "enterprise")]
+        let response = zo_config(Path(org.to_string()), None, headers).await;
+        #[cfg(not(feature = "enterprise"))]
+        let response = {
+            drop(headers);
+            zo_config(Path(org.to_string()), None).await
+        };
+        response.into_response()
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn config_carries_the_banner_only_in_a_root_session() {
+        // SAFETY: nextest runs each test alone in its process; staff settings are read after this.
+        unsafe { std::env::set_var("O2_SSO_ADMIN_DOMAIN", "staff.test") };
+        o2_dex::config::refresh_config().unwrap();
+        crate::request::security::tests::meta_store().await;
+        let expires_at = now_micros() + 3_600_000_000;
+        let root_session = format!(
+            "{SUPPORT_SESSION_PREFIX}{}",
+            serde_json::json!({
+                "email": "eng@staff.test",
+                "request_id": "sr-banner",
+                "org": "default",
+                "reason": "Checking a stalled ingest",
+            })
+        );
+        let native = format!(
+            "{}eng@staff.test",
+            openobserve_core::session::NATIVE_SESSION_PREFIX
+        );
+        for (id, text) in [("banner-root", &root_session), ("banner-native", &native)] {
+            infra::table::sessions::set_with_expiry(id, text, 0, expires_at)
+                .await
+                .unwrap();
+        }
+        let cookie = |id: &str| {
+            let tokens = format!(r#"{{"access_token":"session {id}","refresh_token":""}}"#);
+            let mut headers = HeaderMap::new();
+            let value = format!("auth_tokens={}", config::utils::base64::encode(&tokens));
+            headers.insert(header::COOKIE, value.parse().unwrap());
+            headers
+        };
+        let banner_of = async |headers: HeaderMap| {
+            let response = config_response("default", headers).await;
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["support_session"].clone()
+        };
+        assert_eq!(
+            banner_of(cookie("banner-root")).await,
+            serde_json::json!({
+                "actor": "eng@staff.test",
+                "reason": "Checking a stalled ingest",
+                "expires_at": expires_at,
+            })
+        );
+        for (name, headers) in [
+            ("native session", cookie("banner-native")),
+            ("no cookie", HeaderMap::new()),
+        ] {
+            assert!(banner_of(headers).await.is_null(), "{name}");
+        }
+        infra::table::sessions::delete("banner-root").await.unwrap();
+        assert!(
+            banner_of(cookie("banner-root")).await.is_null(),
+            "ended session"
+        );
+    }
+
     async fn zo_config_json() -> serde_json::Value {
-        let response = zo_config(Path("default".to_string()), None)
-            .await
-            .into_response();
+        let response = config_response("default", HeaderMap::new()).await;
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();

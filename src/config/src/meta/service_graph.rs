@@ -13,12 +13,19 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+pub mod slices;
+
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::alerts::incident_links::IncidentOverlay;
+
+/// Emitted `client_type` label value of entry edges.
+pub const CLIENT_TYPE_USER: &str = "user";
+/// Emitted `client_type` label value of consumer edges (Q3, topic → service).
+pub const CLIENT_TYPE_QUEUE: &str = "queue";
 
 /// The rollup's bookkeeping gauge: written by the product, read only by the service graph.
 pub const PROCESSED_TIMESTAMP_STREAM: &str = "traces_service_graph_processed_timestamp";

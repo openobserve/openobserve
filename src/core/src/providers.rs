@@ -17,6 +17,7 @@ use common::meta::authz::Authz;
 use config::ider;
 use db::authz::{remove_ownership, set_ownership};
 use infra::table;
+use sea_orm::TransactionTrait;
 
 use crate::auth::is_ofga_object_visible;
 
@@ -40,6 +41,10 @@ pub enum ProviderError {
 
     #[error("Provider is used by active scorers: {0}")]
     ProviderInUse(String),
+
+    /// A `{{secrets.NAME}}` ref in the API key the secret store refused; holds its code.
+    #[error("a {{{{secrets.NAME}}}} reference can't be used here ({0})")]
+    SecretRef(&'static str),
 }
 
 fn scorer_uses_provider(scorer: &table::scorers::Scorer, provider_id: &str) -> bool {
@@ -139,6 +144,7 @@ pub fn may_reuse_saved_key(
 #[tracing::instrument(skip(provider))]
 pub async fn save_provider(
     org_id: &str,
+    user_id: &str,
     mut provider: table::providers::Provider,
 ) -> Result<table::providers::Provider, ProviderError> {
     provider.name = provider.name.trim().to_string();
@@ -161,7 +167,7 @@ pub async fn save_provider(
         return Err(ProviderError::ProviderNameAlreadyExists);
     }
 
-    table::providers::add(&provider).await?;
+    write_checked(org_id, user_id, &provider, true).await?;
     set_ownership(org_id, "providers", Authz::new(&provider.id)).await;
     publish_provider_put(&provider).await;
     Ok(provider)
@@ -170,6 +176,7 @@ pub async fn save_provider(
 #[tracing::instrument(skip(provider))]
 pub async fn update_provider(
     org_id: &str,
+    user_id: &str,
     provider_id: &str,
     mut provider: table::providers::Provider,
 ) -> Result<table::providers::Provider, ProviderError> {
@@ -204,9 +211,44 @@ pub async fn update_provider(
     normalize_provider_endpoint(&mut provider)?;
     #[cfg(feature = "enterprise")]
     validate_provider_config(&provider)?;
-    table::providers::update(&provider).await?;
+    write_checked(org_id, user_id, &provider, false).await?;
     publish_provider_put(&provider).await;
     Ok(provider)
+}
+
+/// Writes the row in one transaction with the check of its key ref, so a refused ref leaves the
+/// stored row as it was.
+async fn write_checked(
+    org_id: &str,
+    user_id: &str,
+    provider: &table::providers::Provider,
+    create: bool,
+) -> Result<(), ProviderError> {
+    // Warms the org key: sealing and reading inside the transaction then need no second connection.
+    infra::table::cipher::get_dek(org_id).await?;
+    let txn = infra::db::get_orm_client_rw()
+        .await
+        .begin()
+        .await
+        .map_err(infra::errors::Error::from)?;
+    #[cfg(feature = "enterprise")]
+    o2_enterprise::enterprise::llm_evaluations::providers::secret_refs::validate_saved(
+        &txn,
+        org_id,
+        user_id,
+        &provider.into(),
+    )
+    .await
+    .map_err(|e| ProviderError::SecretRef(e.as_str()))?;
+    #[cfg(not(feature = "enterprise"))]
+    let _ = user_id;
+    if create {
+        table::providers::add_in(&txn, provider).await?;
+    } else {
+        table::providers::update_in(&txn, provider).await?;
+    }
+    txn.commit().await.map_err(infra::errors::Error::from)?;
+    Ok(())
 }
 
 #[tracing::instrument()]
@@ -533,5 +575,124 @@ mod tests {
             resolve_updated_auth_config(&requested, &existing),
             requested
         );
+    }
+    #[cfg(feature = "enterprise")]
+    fn keyed(org_id: &str, endpoint: &str, key: &str) -> table::providers::Provider {
+        table::providers::Provider {
+            org_id: org_id.to_string(),
+            name: "judge provider".to_string(),
+            default_model: "gpt-4o".to_string(),
+            available_models: vec!["gpt-4o".to_string()],
+            ..provider_with(
+                "openai_compatible",
+                Some(endpoint),
+                serde_json::json!({"api_key": key}),
+            )
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_saved_key_ref_is_checked_kept_as_text_and_resolved() {
+        use o2_enterprise::enterprise::{
+            llm_evaluations::providers::{PreparedProvider, ProviderAuth},
+            secret_store::test_utils::{as_admin, as_member, licensed, local_secret},
+        };
+        if !o2_enterprise::enterprise::secret_store::test_utils::meta_store().await {
+            return;
+        }
+        let org = format!("pk_{}", config::ider::ksuid().to_lowercase());
+        local_secret(&org, "LLM_KEY", "sk-store-1234").await;
+        let endpoint = "https://llm.example.com/v1";
+        let key = "{{secrets.LLM_KEY}}";
+
+        let denied = licensed(as_member(save_provider(
+            &org,
+            "u",
+            keyed(&org, endpoint, key),
+        )));
+        let denied = denied.await.unwrap_err();
+        assert!(matches!(denied, ProviderError::SecretRef("use_denied")));
+        let response: axum::response::Response = denied.into();
+        assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
+        assert!(get_all_by_org_names(&org).await.is_empty(), "rolled back");
+
+        let missing = keyed(&org, endpoint, "{{secrets.NO_SUCH}}");
+        let refused = licensed(as_admin(save_provider(&org, "u", missing))).await;
+        assert!(matches!(
+            refused,
+            Err(ProviderError::SecretRef("secret_not_found"))
+        ));
+
+        let saved = licensed(as_admin(save_provider(
+            &org,
+            "u",
+            keyed(&org, endpoint, key),
+        )))
+        .await
+        .unwrap();
+        let stored = table::providers::get(&org, &saved.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            stored.auth_config["api_key"], key,
+            "the sealed row keeps the ref"
+        );
+        let prepared = licensed(PreparedProvider::prepare(&org, (&stored).into()))
+            .await
+            .unwrap();
+        assert_eq!(prepared.auth, ProviderAuth::ApiKey("sk-store-1234".into()));
+
+        // A blank key on update keeps the saved ref.
+        let blank = keyed(&org, endpoint, "");
+        licensed(as_member(update_provider(&org, "u", &saved.id, blank)))
+            .await
+            .unwrap();
+        let kept = table::providers::get(&org, &saved.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            kept.endpoint.as_deref(),
+            Some("https://llm.example.com/v1/chat/completions")
+        );
+        assert_eq!(kept.auth_config["api_key"], key);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_literal_key_saves_and_sends_without_the_store() {
+        use o2_enterprise::enterprise::llm_evaluations::providers::{
+            PreparedProvider, ProviderAuth,
+        };
+        if !o2_enterprise::enterprise::secret_store::test_utils::meta_store().await {
+            return;
+        }
+        let org = format!("pl_{}", config::ider::ksuid().to_lowercase());
+        let literal = keyed(&org, "https://llm.example.com/v1", "sk-literal-1234");
+        let saved = save_provider(&org, "u", literal).await.unwrap();
+        let stored = table::providers::get(&org, &saved.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let prepared = PreparedProvider::prepare(&org, (&stored).into())
+            .await
+            .unwrap();
+        assert_eq!(
+            prepared.auth,
+            ProviderAuth::ApiKey("sk-literal-1234".into())
+        );
+        assert!(!prepared.store_key);
+    }
+
+    #[cfg(feature = "enterprise")]
+    async fn get_all_by_org_names(org: &str) -> Vec<String> {
+        table::providers::get_all_by_org(org)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect()
     }
 }

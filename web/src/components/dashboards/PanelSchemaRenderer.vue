@@ -474,6 +474,7 @@ import { gt, raw, useI18nTyped } from "@/types/i18n";
 import { usePanelTitle } from "@/composables/dashboard/usePanelTitle";
 import { usePanelDataLoader } from "@/composables/dashboard/usePanelDataLoader";
 import { convertPanelData } from "@/utils/dashboard/convertPanelData";
+import { isTrellisActive } from "@/utils/dashboard/chartTypeGroups";
 import {
   CustomChartSkippedError,
   panelRefreshEpoch,
@@ -2923,20 +2924,11 @@ export default defineComponent({
       t,
     });
 
-    // Trellis only applies when EVERY query has a breakdown field (each
-    // breakdown value becomes a subplot). Mirrors the converter's isTrellis.
-    const allQueriesHaveBreakdown = computed(
-      () =>
-        (panelSchema.value?.queries?.length ?? 0) > 0 &&
-        panelSchema.value.queries.every((q: any) => (q?.fields?.breakdown?.length ?? 0) > 0),
-    );
+    // The converter draws from the shown queries, so the frame must judge the trellis from them too.
+    const trellisDrawn = computed(() => isTrellisActive(filteredPanelSchema.value));
 
     const chartPanelHeight = computed(() => {
-      if (
-        allQueriesHaveBreakdown.value &&
-        panelSchema.value.config?.trellis?.layout &&
-        !loading.value
-      ) {
+      if (trellisDrawn.value && !loading.value) {
         return chartPanelStyle.value.height;
       }
 
@@ -2944,11 +2936,7 @@ export default defineComponent({
     });
 
     const chartPanelClass = computed(() => {
-      if (
-        allQueriesHaveBreakdown.value &&
-        panelSchema.value.config?.trellis?.layout &&
-        !loading.value
-      ) {
+      if (trellisDrawn.value && !loading.value) {
         return "overflow-auto";
       }
 

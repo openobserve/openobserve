@@ -57,6 +57,8 @@ export const pagerdutyTemplate = {
   isDefault: false,
 };
 
+const SECRET_REF = /^\{\{secrets\.[A-Za-z_][A-Za-z0-9_]{0,127}\}\}$/;
+
 export const PAGERDUTY_US_EVENTS_URL = "https://events.pagerduty.com/v2/enqueue";
 export const PAGERDUTY_EU_EVENTS_URL = "https://events.eu.pagerduty.com/v2/enqueue";
 
@@ -74,8 +76,10 @@ export const pagerdutyConfig: PrebuiltConfig = {
       type: "password",
       required: true,
       hintKey: "alerts.prebuiltDestinations.pagerdutyIntegrationKeyHelp",
+      // A {{secrets.NAME}} reference is resolved by the server at send time.
       validator: (key: string) =>
-        key.length === 32 || {
+        key.length === 32 ||
+        SECRET_REF.test(key.trim()) || {
           key: "alerts.prebuiltDestinations.pagerdutyIntegrationKeyLength",
         },
     },

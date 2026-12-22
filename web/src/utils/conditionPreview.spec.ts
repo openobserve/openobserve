@@ -375,7 +375,7 @@ describe("buildConditionPreview", () => {
       expect(buildConditionPreview({ operator: "=", value: "1" })).toBe("");
     });
 
-    it("handles a flattened workflow alert field", () => {
+    it("handles a flattened nested field", () => {
       expect(
         buildConditionPreview({
           column: "meta_alert_name",

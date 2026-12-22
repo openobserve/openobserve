@@ -23,6 +23,7 @@
  */
 import { convertSQLChartData } from "./sql";
 import { applySeriesColorMappings } from "./chartColorUtils";
+import { isTrellisActive } from "./chartTypeGroups";
 import { getSeriesItemOpacity, getShiftedLineStyle } from "./promqlChartSeriesProps";
 import { layoutMetricGrid } from "./metricGrid";
 import { calculateGridPositions } from "./calculateGridForSubPlot";
@@ -214,13 +215,8 @@ export const convertMultiSQLData = async (
   // C1: loop on all search query data with per-query schema
   const options: any = [];
   const isMultiQuery = searchQueryData.length > 1;
-  // Trellis is only valid when EVERY query has a breakdown field — each
-  // breakdown value becomes a subplot, so a query without a breakdown can't be
-  // split into subplots and would break the shared grid/axis layout.
-  const isTrellis =
-    !!panelSchema.config?.trellis?.layout &&
-    (panelSchema.queries?.length ?? 0) > 0 &&
-    panelSchema.queries.every((q: any) => (q?.fields?.breakdown?.length ?? 0) > 0);
+  // Every query needs a breakdown, or its series cannot be split into the shared subplot grid.
+  const isTrellis = isTrellisActive(panelSchema);
 
   for (let i = 0; i < searchQueryData.length; i++) {
     // Get the original query index from metadata (handling time-shifts gracefully)

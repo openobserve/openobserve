@@ -168,8 +168,8 @@ where
     };
     match alert_leases::activate(org_id, &lease.id, now_micros()).await {
         Ok(true) => {}
-        // A sweeper took the row; if it already deleted the alert, this request's later events,
-        // trigger and workflow links outlived that cleanup, so they are cleared here.
+        // A sweeper took the row; if it already deleted the alert, this request's later events
+        // and trigger outlived that cleanup, so they are cleared here.
         Ok(false) => {
             if matches!(
                 load(org_id, &lease.alert_id).await,

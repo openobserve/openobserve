@@ -18,17 +18,7 @@ import { describe, expect, it } from "vitest";
 import type { ChatMessage } from "@/ts/interfaces/chat";
 import { raw } from "@/types/i18n";
 
-import {
-  chartOf,
-  chartOption,
-  latestValues,
-  leadSeries,
-  metricOf,
-  promqlMetric,
-  seriesLabel,
-  valueText,
-  type ChartSeries,
-} from "./chartSeries";
+import { chartOf, metricOf, promqlMetric, seriesLabel, type ChartSeries } from "./chartSeries";
 
 const chart: ChartSeries = {
   xUnit: "us",
@@ -65,11 +55,6 @@ describe("chartSeries", () => {
     expect(chartOf(answer([step]))).toBeNull();
   });
 
-  it("leads with the highest newest value and lists every newest value", () => {
-    expect(leadSeries(chart)).toBe(1);
-    expect(latestValues(chart).map((entry) => entry.value)).toEqual([412, 1240]);
-  });
-
   it("titles a chart by the metric every series shares", () => {
     expect(metricOf(chart)).toBe("latency");
     expect(
@@ -89,20 +74,6 @@ describe("chartSeries", () => {
     expect(
       metricOf({ ...chart, series: [...chart.series, { name: "other", points: [[1, 1]] }] }),
     ).toBeNull();
-  });
-
-  it("formats legend values as whole or two-place numbers, a dash for none", () => {
-    expect(valueText(1240)).toBe("1,240");
-    expect(valueText(0.12345)).toBe("0.12");
-    expect(valueText(null)).toBe("—");
-  });
-
-  it("builds a static option in milliseconds that colours only the lead series", () => {
-    const option = chartOption(chart, { lead: "blue", rest: "grey", axis: "a", grid: "g" }, (ms) =>
-      String(ms),
-    ) as { series: { color: string; data: number[][] }[] };
-    expect(option.series.map((line) => line.color)).toEqual(["grey", "blue"]);
-    expect(option.series[1].data[0]).toEqual([1000, 310]);
   });
 });
 

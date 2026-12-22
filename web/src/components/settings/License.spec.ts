@@ -1842,7 +1842,7 @@ describe("License.vue", () => {
     describe("new after your license", () => {
       const withNew = {
         ...configFeatures,
-        workflows: "locked",
+        vector_search: "locked",
         traces_v2: "enabled",
         legacy_beta: "hidden",
       };
@@ -1851,7 +1851,7 @@ describe("License.vue", () => {
       it("lists config keys missing from the license definition, ignoring hidden ones", async () => {
         await mountWith(licensed, withNew);
 
-        expect(items("new")).toEqual(["traces_v2", "workflows"]);
+        expect(items("new")).toEqual(["traces_v2", "vector_search"]);
         expect(find("-new").text()).not.toContain("legacy_beta");
         expect(find("-new").text()).toContain("New after your license · 2");
         expect(find("-summary").text()).toBe(
@@ -1910,15 +1910,15 @@ describe("License.vue", () => {
         expect(find("-filter").text()).toContain("All 8");
         expect(find("-filter").text()).toContain("New 2");
         await selectTab("new");
-        expect(items("new")).toEqual(["traces_v2", "workflows"]);
+        expect(items("new")).toEqual(["traces_v2", "vector_search"]);
         expect(find("-unlocked").exists()).toBe(false);
         expect(find("-missing").exists()).toBe(false);
         expect(find("-free").exists()).toBe(false);
 
         await selectTab("all");
-        wrapper.findComponent({ name: "OSearchInput" }).vm.$emit("update:modelValue", "WORK");
+        wrapper.findComponent({ name: "OSearchInput" }).vm.$emit("update:modelValue", "VECTOR");
         await flushPromises();
-        expect(items("new")).toEqual(["workflows"]);
+        expect(items("new")).toEqual(["vector_search"]);
         expect(find("-free").exists()).toBe(false);
       });
 
@@ -1954,11 +1954,11 @@ describe("License.vue", () => {
       });
 
       it("never puts a key in two groups", async () => {
-        await mountWith({ ...licensed, features: ["sso", "workflows"] }, withNew);
+        await mountWith({ ...licensed, features: ["sso", "vector_search"] }, withNew);
         const all = ["unlocked", "missing", "free", "new"].flatMap((group) => items(group));
 
         expect(new Set(all).size).toBe(all.length);
-        expect(items("unlocked")).toEqual(["sso", "workflows"]);
+        expect(items("unlocked")).toEqual(["sso", "vector_search"]);
         expect(items("new")).toEqual(["traces_v2"]);
       });
     });

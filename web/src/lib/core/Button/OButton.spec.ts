@@ -848,7 +848,7 @@ describe("OButton", () => {
     const mountLocked = (props: Record<string, unknown> = {}) => {
       const Locked = defineComponent({
         setup(_, { slots }) {
-          provideFeatureLock(ref("workflows"));
+          provideFeatureLock(ref("synthetics"));
           return () => slots.default?.();
         },
       });

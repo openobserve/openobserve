@@ -29,9 +29,8 @@ use datafusion::{
 
 use self::cache_point::{CachePoint, find_cache_point};
 use crate::datafusion::physical_plan::streaming_aggs_exec::{
-    exec::StreamingAggsExec,
-    merge::aggregate_state_merge_exec::merge_states,
-    state::{SliceSource, StreamingAggsSlice},
+    drain::DrainExec, exec::StreamingAggsExec, merge::aggregate_state_merge_exec::merge_states,
+    state::StreamingAggsSlice,
 };
 
 #[derive(Debug)]
@@ -75,6 +74,42 @@ impl PhysicalOptimizerRule for StreamingAggsRule {
     }
 }
 
+/// Cuts a slice-only plan down to its streaming aggregation. Its answer is dropped, so the plan
+/// above it, which can fail on the slice's own rows (`count(*) = 0`), never runs.
+#[derive(Debug)]
+pub struct SliceOnlyDrainRule;
+
+impl PhysicalOptimizerRule for SliceOnlyDrainRule {
+    fn optimize(
+        &self,
+        plan: Arc<dyn ExecutionPlan>,
+        _config: &ConfigOptions,
+    ) -> Result<Arc<dyn ExecutionPlan>> {
+        let mut exec = None;
+        plan.apply(|node| {
+            if node.downcast_ref::<StreamingAggsExec>().is_none() {
+                return Ok(TreeNodeRecursion::Continue);
+            }
+            exec = Some(Arc::clone(node));
+            Ok(TreeNodeRecursion::Stop)
+        })?;
+        let Some(exec) = exec else {
+            return Err(DataFusionError::Plan(
+                "a slice-only plan has no StreamingAggsExec".to_string(),
+            ));
+        };
+        Ok(Arc::new(DrainExec::new(exec, plan.schema())))
+    }
+
+    fn name(&self) -> &str {
+        "SliceOnlyDrainRule"
+    }
+
+    fn schema_check(&self) -> bool {
+        true
+    }
+}
+
 struct StreamingAggsRewriter<'a> {
     slice: &'a StreamingAggsSlice,
     target_partitions: usize,
@@ -91,12 +126,6 @@ impl TreeNodeRewriter for StreamingAggsRewriter<'_> {
 
         let slice = self.slice;
         let id = &slice.state.id;
-        if let SliceSource::Cached(files) = &slice.source {
-            for file in files {
-                slice.state.add_file(file, false);
-            }
-        }
-
         // The output of a slice-only slice is dropped, so it reads no earlier window.
         let cached_files = if slice.slice_only {
             vec![]
@@ -148,7 +177,7 @@ mod tests {
     };
     use crate::datafusion::{
         physical_optimizer::remote_scan::RemoteScanRule,
-        physical_plan::streaming_aggs_exec::state::{StreamingAggsState, WindowFile},
+        physical_plan::streaming_aggs_exec::state::{SliceSource, StreamingAggsState, WindowFile},
     };
 
     fn state(id: &str) -> Arc<StreamingAggsState> {
@@ -261,6 +290,7 @@ mod tests {
         let ctx = admission_ctx().await;
         let plan = physical_plan(&ctx, "SELECT x, count(*) FROM t GROUP BY x").await;
         let state = state("slice_only_complete_hit");
+        state.add_file("missing.arrow", false);
         let source = SliceSource::Cached(vec!["missing.arrow".to_string()]);
         let plan = rule(&state, source, true)
             .optimize(plan, &ConfigOptions::default())
@@ -269,9 +299,23 @@ mod tests {
         assert!(text.contains("cache_strategy=complete_hit"), "{text}");
         assert!(text.contains("slice_only=true"), "{text}");
         assert!(!text.contains("AggregateStateMergeExec"), "{text}");
-        // The last slice still finds the hit's file in the search state.
+        // Planning leaves the search state as the slice loop registered it.
         assert_eq!((exec_files(&plan), state.files().len()), (Some(0), 1));
 
+        let batches = collect(plan, ctx.task_ctx()).await.unwrap();
+        assert_eq!(batches.iter().map(|b| b.num_rows()).sum::<usize>(), 0);
+
+        let config = ConfigOptions::default();
+        let plan = physical_plan(&ctx, "SELECT count(*) * 100 / count(*) AS pct FROM t").await;
+        let plan = rule(&state, SliceSource::Cached(vec![]), true)
+            .optimize(plan, &config)
+            .unwrap();
+        let err = collect(Arc::clone(&plan), ctx.task_ctx())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("Divide by zero"), "{err}");
+        let plan = SliceOnlyDrainRule.optimize(plan, &config).unwrap();
+        assert_eq!(plan.name(), "DrainExec");
         let batches = collect(plan, ctx.task_ctx()).await.unwrap();
         assert_eq!(batches.iter().map(|b| b.num_rows()).sum::<usize>(), 0);
     }

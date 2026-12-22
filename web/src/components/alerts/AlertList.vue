@@ -809,6 +809,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       v-bind="alertDoor(row, 'troubleshoot')"
                       appearance="menu-item"
                     />
+                    <AlertListAutoResolveAction
+                      v-if="alertAutoResolve.shown"
+                      triage
+                      v-bind="alertAutoResolve.action(row)"
+                      @open="alertAutoResolve.open(row, 'triage')"
+                    />
                     <ODropdownItem
                       class="md:hidden"
                       :disabled="rowAnomalyLocked(row)"
@@ -3388,9 +3394,6 @@ export default defineComponent({
         timeout: 0,
       });
       try {
-        // Cached for the editor-open path only. The read-modify-write in
-        // WorkflowLinkAlertsDialog deliberately still goes straight to the
-        // service — a stale alert there would overwrite someone else's edit.
         const org = store.state.selectedOrganization.identifier;
         const data = await fetchAlertRead(queryClient, org, alertDetailQuery(org, id, folderId));
         dismiss();
@@ -4080,6 +4083,7 @@ export default defineComponent({
           await showSavedAlert(folderIdToBeCloned.value);
         } catch (e: any) {
           dismiss();
+          if (isAuthzOutageError(e)) return;
           if (e?.response?.status === 403) {
             showForm.value = false;
             return;
@@ -4126,6 +4130,7 @@ export default defineComponent({
           await showSavedAlert(folderIdToBeCloned.value);
         } catch (e: any) {
           dismiss();
+          if (isAuthzOutageError(e)) return;
           if (e?.response?.status === 403) {
             showForm.value = false;
             return;
@@ -4208,6 +4213,7 @@ export default defineComponent({
           })
           .catch((e: any) => {
             dismiss();
+            if (isAuthzOutageError(e)) return;
             if (e.response?.status == 403) {
               showForm.value = false;
               isSubmitting.value = false;
@@ -4396,7 +4402,7 @@ export default defineComponent({
           }
         })
         .catch((err) => {
-          if (err.response?.status == 403) {
+          if (err.response?.status == 403 || isAuthzOutageError(err)) {
             return;
           }
           if (err.response?.status === 409 && err.response?.data?.code === "child_referenced") {
@@ -4805,7 +4811,7 @@ export default defineComponent({
           await getAlertsFn(store, activeFolderId.value, "", true, "", true);
         }
       } catch (error: any) {
-        if (error?.response?.status === 403) return;
+        if (error?.response?.status === 403 || isAuthzOutageError(error)) return;
         toast({
           variant: "error",
           message: error?.response?.data?.message || t("alerts.messages.triggerAlertFailed"),
@@ -4825,7 +4831,7 @@ export default defineComponent({
           message: t("toastMessages.alerts.retrainingTriggered"),
         });
       } catch (error: any) {
-        if (error?.response?.status === 403) return;
+        if (error?.response?.status === 403 || isAuthzOutageError(error)) return;
         toast({
           variant: "error",
           message: error?.response?.data?.message || t("alerts.messages.triggerRetrainingFailed"),
@@ -5279,14 +5285,21 @@ export default defineComponent({
           ),
         );
         // Only when every folder's request failed is it the request's error; otherwise those rows count as failed.
-        const rejected = results.find((r) => r.status === "rejected");
-        if (rejected && results.every((r) => r.status === "rejected")) throw rejected.reason;
+        const rejected = results.filter((r) => r.status === "rejected");
+        if (rejected.length && rejected.length === results.length) {
+          const ordinary = rejected.find((r) => !isAuthzOutageError(r.reason));
+          throw (ordinary ?? rejected[0]).reason;
+        }
         const refused = new Set<string>();
+        let needsErrorToast = false;
         results.forEach((result, i) => {
           const ids =
             result.status === "fulfilled"
               ? (result.value?.data?.unsuccessful ?? [])
               : groups[i][1].map((a: any) => a.alert_id);
+          if (ids.length && (result.status === "fulfilled" || !isAuthzOutageError(result.reason))) {
+            needsErrorToast = true;
+          }
           for (const id of ids) refused.add(String(id));
         });
         failed = alertsToToggle.filter((a: any) => refused.has(String(a.alert_id)));
@@ -5301,7 +5314,7 @@ export default defineComponent({
           leftRows.map((row: any) => String(row.name)),
           isResuming,
         );
-        if (failed.length) {
+        if (failed.length && needsErrorToast) {
           const params = { failed: failed.length, total: alertsToToggle.length };
           failureMessage = isResuming
             ? t("alerts.rowAction.bulkResumeFailed", params, alertsToToggle.length)
@@ -5310,7 +5323,7 @@ export default defineComponent({
       } catch (error: any) {
         failed = alertsToToggle;
         console.error(`Error ${action}ing alerts:`, error);
-        if (error?.response?.status !== 403)
+        if (error?.response?.status !== 403 && !isAuthzOutageError(error))
           failureMessage = isResuming
             ? t("toastMessages.alerts.errorResumingAlerts")
             : t("toastMessages.alerts.errorPausingAlerts");

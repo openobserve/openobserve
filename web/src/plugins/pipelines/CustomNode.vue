@@ -87,9 +87,8 @@ const props = defineProps({
     type: String,
   },
   // Set by the read-only list-row preview (PipelineView). The editor leaves it
-  // false. Mirrors `workflowObj.readOnly`, which WorkflowNode checks for the
-  // same reason: this component renders on a non-interactive surface too, and
-  // its click handlers mutate the SHARED pipelineObj singleton.
+  // false: this component renders on a non-interactive surface too, and its
+  // click handlers mutate the SHARED pipelineObj singleton.
   readOnly: {
     type: Boolean,
     default: false,
@@ -471,8 +470,8 @@ function getIcon(data: NodeData | undefined, ioType: string | undefined) {
             :data-test="`pipeline-node-${io_type}-delete-btn`"
           >
             <OIcon name="delete" size="sm" />
-            <!-- Central OTooltip (same as the workflow node and the rest of the
-                 app). Replaced a hand-rolled `fixed`-positioned tooltip div that
+            <!-- Central OTooltip (same as the rest of the app).
+                 Replaced a hand-rolled `fixed`-positioned tooltip div that
                  drifted inside the transformed Vue Flow node — reka-ui/Floating
                  UI handles that correctly. -->
             <OTooltip

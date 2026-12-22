@@ -198,7 +198,7 @@ fn classified(log: &[ToolCallRecord]) -> Vec<ToolCallRecord> {
         .cloned()
         .map(|mut record| {
             if record.signal == SignalClass::Unclassified
-                && let Some(signal) = mcp_signal(&record.tool)
+                && let Some(signal) = mcp_signal(record.class_tool())
             {
                 record.signal = signal;
                 record.target.signal = signal;
@@ -294,6 +294,7 @@ mod tests {
             },
             observed: None,
             result_summary: "OK".into(),
+            inner_tools: Vec::new(),
         }
     }
 

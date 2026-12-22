@@ -62,6 +62,7 @@ const mockUseDashboardPanelData = {
   addFilteredItem: vi.fn(),
   promqlMode: false,
   cleanupDraggingFields: vi.fn(),
+  getCustomQueryFieldErrorByKey: vi.fn((_key?: string) => ""),
   selectedStreamFieldsBasedOnUserDefinedSchema: { value: [] },
 };
 
@@ -909,6 +910,52 @@ describe("DashboardGeoMapsQueryBuilder", () => {
       wrapper = createWrapper();
 
       expect(wrapper.exists()).toBe(true);
+    });
+  });
+
+  describe("a custom query field whose column is not in the query result", () => {
+    const MISSING = "'longitude_col' is not a column in the query result.";
+    const customField = (alias: string) => ({ type: "custom", alias, column: alias, label: alias });
+
+    beforeEach(() => {
+      mockUseDashboardPanelData.getCustomQueryFieldErrorByKey.mockImplementation((key?: string) =>
+        key === "longitude" ? MISSING : "",
+      );
+      mockDashboardPanelData.data.queries[0].customQuery = true;
+      mockDashboardPanelData.data.queries[0].fields = {
+        stream: "default",
+        latitude: customField("latitude_col"),
+        longitude: customField("longitude_col"),
+        weight: customField("weight_col"),
+      } as any;
+      wrapper = createWrapper();
+    });
+
+    afterEach(() => {
+      mockUseDashboardPanelData.getCustomQueryFieldErrorByKey.mockImplementation(() => "");
+      mockDashboardPanelData.data.queries[0].customQuery = false;
+    });
+
+    const chipGroup = (dataTest: string) =>
+      wrapper.find(`[data-test="${dataTest}"]`).element.closest(".axis-field") as HTMLElement;
+
+    it("gives only that chip the error border", () => {
+      expect(chipGroup("dashboard-longitude-item-longitude_col").className).toContain(
+        "!border-input-border-error",
+      );
+      expect(chipGroup("dashboard-latitude-item-latitude_col").className).not.toContain(
+        "!border-input-border-error",
+      );
+    });
+
+    it("explains the error in a tooltip on that chip only", () => {
+      const errorTooltips = (dataTest: string) =>
+        wrapper
+          .find(`[data-test="${dataTest}"]`)
+          .findAllComponents({ name: "OTooltip" })
+          .filter((tooltip: any) => tooltip.props("content") === MISSING);
+      expect(errorTooltips("dashboard-longitude-item-longitude_col")).toHaveLength(1);
+      expect(errorTooltips("dashboard-latitude-item-latitude_col")).toHaveLength(0);
     });
   });
 

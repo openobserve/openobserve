@@ -14,6 +14,8 @@ import {
   setupBoxplotPanelWithConfig,
 } from "./utils/configPanelHelpers.js";
 const testLogger = require("../utils/test-logger.js");
+const { deleteDashboardsTitled } = require("../utils/dashboard-seed-api.js");
+const { isCloudEnvironment } = require("../utils/cloud-auth.js");
 
 // Feature: box plot panel type (PR #15925) — one box per category with min/quartiles/median/max,
 // and a Whiskers option (min to max, or 1.5 × IQR).
@@ -52,7 +54,19 @@ const RAW_VALUES_SQL = `SELECT ${VALUE_FIELD} AS "y_axis_1" FROM "e2e_automate" 
 const DRILLDOWN_HOST = "https://example.com";
 const DRILLDOWN_NAME = "Box Drilldown";
 
+// Only on Cloud do other runs keep writing to the panel's sliding window, so two reads of one summary can differ slightly.
+const SUMMARY_TOLERANCE = isCloudEnvironment() ? 0.01 : 0;
+const relativeGap = (actual, expected) => Math.abs(actual - expected) / Math.max(Math.abs(expected), 1);
+
 test.describe.configure({ mode: "parallel" });
+
+// Inline cleanup runs only when the test body passes, so a failed test would leak its dashboard.
+let dashboardName;
+
+test.afterEach(async ({ page }) => {
+  if (dashboardName) await deleteDashboardsTitled(page, "default", dashboardName);
+  dashboardName = undefined;
+});
 
 test.describe("ConfigPanel — Box Plot Settings", () => {
   test.beforeEach(async ({ page }) => {
@@ -68,7 +82,7 @@ test.describe("ConfigPanel — Box Plot Settings", () => {
       const selector = pm.chartTypeSelector;
       const actions = pm.dashboardPanelActions;
       const configs = pm.dashboardPanelConfigs;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupBoxplotPanelWithConfig(page, pm, dashboardName);
       await actions.waitForChartToRender();
@@ -117,7 +131,7 @@ test.describe("ConfigPanel — Box Plot Settings", () => {
       const pm = new PageManager(page);
       const selector = pm.chartTypeSelector;
       const actions = pm.dashboardPanelActions;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupBoxplotPanelWithConfig(page, pm, dashboardName, { categoryField: CATEGORY_FIELD });
       await actions.waitForChartToRender();
@@ -155,7 +169,7 @@ test.describe("ConfigPanel — Box Plot Settings", () => {
       const pm = new PageManager(page);
       const actions = pm.dashboardPanelActions;
       const configs = pm.dashboardPanelConfigs;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupBoxplotPanelWithConfig(page, pm, dashboardName);
       const minMax = (await actions.waitForBoxplot()).boxes[0];
@@ -170,9 +184,9 @@ test.describe("ConfigPanel — Box Plot Settings", () => {
       const state = await actions.waitForBoxplot();
       const iqr = state.boxes[0];
       // Only the whiskers move: the quartiles and median are the same summary.
-      expect(iqr.q1).toBe(minMax.q1);
-      expect(iqr.median).toBe(minMax.median);
-      expect(iqr.q3).toBe(minMax.q3);
+      expect(relativeGap(iqr.q1, minMax.q1)).toBeLessThanOrEqual(SUMMARY_TOLERANCE);
+      expect(relativeGap(iqr.median, minMax.median)).toBeLessThanOrEqual(SUMMARY_TOLERANCE);
+      expect(relativeGap(iqr.q3, minMax.q3)).toBeLessThanOrEqual(SUMMARY_TOLERANCE);
       const fence = 1.5 * (iqr.q3 - iqr.q1);
       expect(iqr.high).toBeLessThanOrEqual(iqr.q3 + fence + 1e-9);
       expect(iqr.low).toBeGreaterThanOrEqual(iqr.q1 - fence - 1e-9);
@@ -184,7 +198,9 @@ test.describe("ConfigPanel — Box Plot Settings", () => {
       await reopenPanelConfig(page, pm);
       await configs.expectConfigSelectValue(configs.boxplotWhiskerTrigger, "iqr");
       await actions.waitForChartToRender();
-      await expect.poll(async () => (await actions.getBoxplotState())?.boxes?.[0]?.high).toBe(iqr.high);
+      await expect
+        .poll(async () => relativeGap((await actions.getBoxplotState())?.boxes?.[0]?.high, iqr.high))
+        .toBeLessThanOrEqual(SUMMARY_TOLERANCE);
 
       // Default drops the key, so the whiskers fall back to min-max.
       await configs.selectBoxplotWhisker(WHISKER_LABELS[0]);
@@ -209,7 +225,7 @@ test.describe("ConfigPanel — Box Plot Settings", () => {
       const selector = pm.chartTypeSelector;
       const actions = pm.dashboardPanelActions;
       const configs = pm.dashboardPanelConfigs;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupBoxplotPanelWithConfig(page, pm, dashboardName);
       await selector.setCustomSQL(RAW_VALUES_SQL);
@@ -260,7 +276,7 @@ test.describe("ConfigPanel — Box Plot Settings", () => {
       const pm = new PageManager(page);
       const selector = pm.chartTypeSelector;
       const actions = pm.dashboardPanelActions;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupBoxplotPanelWithConfig(page, pm, dashboardName, { valueField: null });
       await expect(selector.xAxisLayout).toContainText(CATEGORY_HINT);
@@ -295,7 +311,7 @@ test.describe("ConfigPanel — Box Plot Settings", () => {
       const selector = pm.chartTypeSelector;
       const actions = pm.dashboardPanelActions;
       const configs = pm.dashboardPanelConfigs;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupBarPanelWithConfig(page, pm, dashboardName);
       await expect(configs.boxplotWhisker).toHaveCount(0);
@@ -335,7 +351,7 @@ test.describe("ConfigPanel — Box Plot Settings", () => {
     async ({ page }) => {
       const pm = new PageManager(page);
       const actions = pm.dashboardPanelActions;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await pm.dashboardDrilldown.stubDrilldownHost(DRILLDOWN_HOST);
       await setupBoxplotPanelWithConfig(page, pm, dashboardName, {

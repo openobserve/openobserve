@@ -223,6 +223,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :count="signOutDraftCount"
       @confirm="performSignout"
     />
+    <SupportSessionEndedDialog v-if="config.isEnterprise === 'true'" />
     <!-- It checks once, on mount, before the page claims the session, so it stays off focus-mode pages (onboarding). -->
     <CommunitySlackInvite v-if="!focusMode" />
     <PredefinedThemes />
@@ -353,6 +354,7 @@ import PaidOverageConsentDialog from "@/components/PaidOverageConsentDialog.vue"
 import WebinarBanner from "@/components/WebinarBanner.vue";
 import AnnouncementBanner from "@/components/announcements/AnnouncementBanner.vue";
 import PasswordExpiryBanner from "@/components/common/PasswordExpiryBanner.vue";
+import SupportSessionEndedDialog from "@/components/supportSession/SupportSessionEndedDialog.vue";
 import LicenseExpiryBanner from "@/enterprise/components/billings/LicenseExpiryBanner.vue";
 import LicenseSearchBanner from "@/enterprise/components/billings/LicenseSearchBanner.vue";
 import useRoutePrefetch from "@/composables/useRoutePrefetch";
@@ -399,6 +401,7 @@ export default defineComponent({
     WebinarBanner,
     AnnouncementBanner,
     PasswordExpiryBanner,
+    SupportSessionEndedDialog,
     LicenseSearchBanner,
     LicenseExpiryBanner,
     "keep-alive": KeepAlive,
@@ -560,12 +563,6 @@ export default defineComponent({
     );
     const isIncidentsEnabled = computed(
       () => isEnterpriseOrCloud && !!store.state.zoConfig.incidents_enabled,
-    );
-
-    // `=== true`, not truthy: /config is fetched without await, so the flag is
-    // briefly undefined and the entry must stay hidden rather than flash in.
-    const isWorkflowsEnabled = computed(
-      () => isEnterpriseOrCloud && store.state.zoConfig?.workflows_enabled === true,
     );
 
     // Monitor needs no flag or (on OSS) license; the eval sections gate on `online_evals_enabled` themselves.
@@ -1090,7 +1087,7 @@ export default defineComponent({
     // when the edition allows it but the flag is off, or doesn't offer it (`!access.visible`).
     const syncGatedMenuEntry = (
       name: string,
-      featureKey: "incidents" | "workflows",
+      featureKey: "incidents",
       enabledByRuntimeFlag: boolean,
       anchorName: string,
       entry: Omit<NavItem, "locked" | "lockedMessage">,
@@ -1184,20 +1181,9 @@ export default defineComponent({
     };
     watch(downtimesMenuState, () => updateDowntimesMenu(), { immediate: false });
 
-    // Insert the Workflows entry after Alerts. Idempotent.
-    const updateWorkflowsMenu = () => {
-      syncGatedMenuEntry("workflows", "workflows", isWorkflowsEnabled.value, "alertList", {
-        title: t("menu.workflows"),
-        icon: "schema",
-        link: "/workflows",
-        name: "workflows",
-      });
-    };
-
     // If `/config` resolves after this component mounted (or the state flips),
     // keep the menu in sync — same contract as the other flag-driven entries.
     watch([isIncidentsEnabled, features], () => updateIncidentsMenu(), { immediate: false });
-    watch([isWorkflowsEnabled, features], () => updateWorkflowsMenu(), { immediate: false });
     const splitterModel = ref(100);
     const selectedLanguage: any = langList.find((l) => l.code == getLocale()) || langList[0];
 
@@ -1307,7 +1293,6 @@ export default defineComponent({
       updateAutoObserveMenu();
       updateIncidentsMenu();
       updateDowntimesMenu();
-      updateWorkflowsMenu();
       updateSyntheticMenu();
       updateProfilesMenu();
       updateAIObservabilityMenu();
@@ -1413,7 +1398,7 @@ export default defineComponent({
         store.state.zoConfig.restricted_routes_on_empty_data == true &&
         store.state.organizationData.isDataIngested == false
       ) {
-        await verifyStreamExist(targetOrg);
+        await verifyStreamExist();
       }
     };
 
@@ -1438,14 +1423,11 @@ export default defineComponent({
       }
     };
 
-    const verifyStreamExist = async (selectedOrgData: any) => {
+    const verifyStreamExist = async () => {
       // getStreams reads the store's org when it starts, so the list belongs to that org even if the selection moves on
       const listOrg: string = store.state.selectedOrganization?.identifier ?? "";
       await getStreams("", false).then((response: any) => {
         const listIsCurrent = listOrg === (store.state.selectedOrganization?.identifier ?? "");
-        store.dispatch("setSelectedOrganization", {
-          ...selectedOrgData,
-        });
         layoutStreams.value = { org: listOrg, list: response.list ?? [] };
         if (userDataStreams(response.list).length === 0) {
           store.dispatch("setIsDataIngested", false);
@@ -1804,7 +1786,7 @@ export default defineComponent({
             res.data.restricted_routes_on_empty_data === true &&
             store.state.organizationData.isDataIngested === false
           ) {
-            await verifyStreamExist(store.state.selectedOrganization);
+            await verifyStreamExist();
           }
         })
         .catch((error) => {

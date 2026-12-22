@@ -112,6 +112,10 @@ describe("AlertsDestinationList deep link", () => {
   beforeEach(() => {
     localStorage.clear();
     queryClient.clear();
+    vi.mocked(destinationService.getWithRevision).mockResolvedValue({
+      destination: hook,
+      revision: '"r0"',
+    });
     vi.mocked(templateService.list).mockResolvedValue({
       data: [{ name: "plain_http", body: "{}", type: "http" }],
     } as never);

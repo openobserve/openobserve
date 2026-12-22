@@ -19,7 +19,7 @@ use super::discovery::CacheEntry;
 use crate::datafusion::physical_plan::streaming_aggs_exec::state::{SliceSource, WindowFile};
 
 /// The slices of `[start, end]` in `order_by` order with where each gets its window state.
-/// `entries` are sorted and disjoint; a run slice is durable only as a whole, settled interval.
+/// `entries` are sorted and disjoint; a run slice is persistent only as a whole, settled interval.
 pub fn plan_slices(
     entries: Vec<CacheEntry>,
     [start, end]: [i64; 2],
@@ -35,7 +35,9 @@ pub fn plan_slices(
         .map(|range| {
             let whole = range[1] - range[0] == interval_micros;
             let window = if whole && range[1] < settled_before {
-                WindowFile::Durable { read_later: true }
+                WindowFile::Persistent {
+                    read_by_later_slices: true,
+                }
             } else {
                 WindowFile::QueryLocal
             };
@@ -52,7 +54,12 @@ pub fn plan_slices(
     // No later slice reads the last slice's window.
     match slices.last_mut() {
         Some((_, SliceSource::Run(window @ WindowFile::QueryLocal))) => *window = WindowFile::Skip,
-        Some((_, SliceSource::Run(WindowFile::Durable { read_later }))) => *read_later = false,
+        Some((
+            _,
+            SliceSource::Run(WindowFile::Persistent {
+                read_by_later_slices,
+            }),
+        )) => *read_by_later_slices = false,
         _ => {}
     }
     slices
@@ -136,8 +143,10 @@ mod tests {
         SliceSource::Cached(names.iter().map(|name| name.to_string()).collect())
     }
 
-    fn durable(read_later: bool) -> SliceSource {
-        SliceSource::Run(WindowFile::Durable { read_later })
+    fn persistent(read_by_later_slices: bool) -> SliceSource {
+        SliceSource::Run(WindowFile::Persistent {
+            read_by_later_slices,
+        })
     }
 
     #[test]
@@ -270,8 +279,8 @@ mod tests {
                     [hour * 3, hour * 4],
                     SliceSource::Run(WindowFile::QueryLocal)
                 ),
-                ([hour * 2, hour * 3], durable(true)),
-                ([hour, hour * 2], durable(true)),
+                ([hour * 2, hour * 3], persistent(true)),
+                ([hour, hour * 2], persistent(true)),
                 ([hour / 2, hour], SliceSource::Run(WindowFile::Skip)),
             ]
         );
@@ -285,8 +294,8 @@ mod tests {
                 i64::MAX
             ),
             vec![
-                ([hour, hour * 2], durable(true)),
-                ([hour * 2, hour * 3], durable(false))
+                ([hour, hour * 2], persistent(true)),
+                ([hour * 2, hour * 3], persistent(false))
             ]
         );
     }
@@ -303,7 +312,7 @@ mod tests {
                 i64::MAX
             ),
             vec![
-                ([hour, hour * 2], durable(true)),
+                ([hour, hour * 2], persistent(true)),
                 ([0, hour], files(&[&format!("0_{hour}.arrow")])),
             ]
         );

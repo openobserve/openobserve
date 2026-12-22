@@ -18,7 +18,10 @@
 
 use std::fmt;
 
-use config::{meta::destinations as meta_dest, utils::str::url_origin};
+use config::{
+    meta::{destinations as meta_dest, secret_refs},
+    utils::str::url_origin,
+};
 use db::alerts::destinations::DestinationError;
 use hashbrown::HashMap;
 use openobserve_core::alerts::{destination_usage, notifications::jira};
@@ -332,7 +335,7 @@ impl Destination {
 
     /// Keeps the URL origin and field names; a full URL, header or routing key posts as the org.
     pub fn redact_secrets(&mut self) {
-        self.url = url_origin(&self.url);
+        self.url = url_view(&self.url);
         clear(self.headers.iter_mut().flat_map(|h| h.values_mut()));
         redact_metadata(&mut self.metadata);
         if let Some(previous) = self.slack_app.previous_webhook.as_mut() {
@@ -503,8 +506,6 @@ pub enum DestinationConsumerKind {
     OncallPolicy,
     OncallTeamChannel,
     #[cfg(feature = "enterprise")]
-    Workflow,
-    #[cfg(feature = "enterprise")]
     AnomalyDetection,
     #[cfg(feature = "enterprise")]
     IncidentIntegration,
@@ -521,8 +522,6 @@ impl From<destination_usage::DestinationConsumer> for DestinationConsumerKind {
             destination_usage::DestinationConsumer::SyntheticCheck => Self::SyntheticCheck,
             destination_usage::DestinationConsumer::OncallPolicy => Self::OncallPolicy,
             destination_usage::DestinationConsumer::OncallTeamChannel => Self::OncallTeamChannel,
-            #[cfg(feature = "enterprise")]
-            destination_usage::DestinationConsumer::Workflow => Self::Workflow,
             #[cfg(feature = "enterprise")]
             destination_usage::DestinationConsumer::AnomalyDetection => Self::AnomalyDetection,
             #[cfg(feature = "enterprise")]
@@ -566,6 +565,20 @@ fn redact_metadata(metadata: &mut HashMap<String, String>) {
             *value = url_origin(value);
         }
     }
+}
+
+/// A URL template's origin and ref names; its literal path, query and username may be secret too.
+fn url_view(url: &str) -> String {
+    if !secret_refs::mentions_secrets(url) {
+        return url_origin(url);
+    }
+    let refs = secret_refs::parse_refs(url).unwrap_or_default();
+    let names = refs.iter().map(|r| format!("{{{{secrets.{}}}}}", r.name));
+    std::iter::once(url_origin(url))
+        .filter(|origin| !origin.is_empty())
+        .chain(names)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn clear<'a>(values: impl Iterator<Item = &'a mut String>) {
@@ -1045,6 +1058,27 @@ mod tests {
             "C0FAKE00001"
         );
         assert_eq!(json["channel_id"], "C0FAKE00001", "non-secret fields stay");
+    }
+
+    #[test]
+    fn a_reader_sees_a_url_template_as_its_origin_and_ref_names_only() {
+        let mut d: Destination = serde_json::from_value(serde_json::json!({
+            "name": "hook",
+            "type": "http",
+            "url": "https://bot:{{secrets.PW}}@hooks.example.com/services/T1/{{secrets.P}}?team=ops",
+        }))
+        .unwrap();
+        d.redact_secrets();
+        assert_eq!(
+            d.url, "https://hooks.example.com {{secrets.PW}} {{secrets.P}}",
+            "no literal path, query or username"
+        );
+        let mut keyed = Destination {
+            url: "https://eo1.m.pipedream.net/{{secrets.SLACK}}".into(),
+            ..Default::default()
+        };
+        keyed.redact_secrets();
+        assert_eq!(keyed.url, "{{secrets.SLACK}}");
     }
 
     #[test]

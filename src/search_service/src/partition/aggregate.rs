@@ -46,7 +46,7 @@ use crate::{
         },
         request::Request,
     },
-    input::{CacheMode, SearchInput},
+    input::{CacheMode, SearchInput, SearchMode},
     partition::sql_context::PartitionSqlContext,
     sql::{Sql, histogram::mentions_histogram},
 };
@@ -56,20 +56,48 @@ use crate::{
 pub(crate) struct StreamingAggsRun {
     pub(crate) state: Arc<StreamingAggsState>,
     pub(crate) slices: Vec<([i64; 2], SliceSource)>,
+    /// Per slice: it merges every earlier window and sends the answer so far. Each answer
+    /// re-reads all earlier windows, so a fold answers once and a stream at Fibonacci slices.
+    answers: Vec<bool>,
 }
 
 impl StreamingAggsRun {
-    pub(crate) fn ranges(&self) -> impl Iterator<Item = [i64; 2]> + '_ {
-        self.slices.iter().map(|(range, _)| *range)
+    pub(crate) fn new(
+        state: StreamingAggsState,
+        slices: Vec<([i64; 2], SliceSource)>,
+        folded: bool,
+    ) -> Self {
+        let count = slices.len();
+        let answers = (1..=count)
+            .map(|n| n == count || (!folded && is_fibonacci(n)))
+            .collect();
+        Self {
+            state: Arc::new(state),
+            slices,
+            answers,
+        }
     }
 
-    /// The streaming aggregation part of slice `idx`'s request.
-    pub(crate) fn slice(&self, idx: usize, slice_only: bool) -> StreamingAggsSlice {
+    /// Whether slice `idx` sends an answer; the other slices only write their own window.
+    pub(crate) fn answers(&self, idx: usize) -> bool {
+        self.answers[idx]
+    }
+
+    /// The streaming aggregation part of slice `idx`'s request. Call it in slice order: it
+    /// registers the slice's cached windows, which this slice and every later one read.
+    pub(crate) fn slice(&self, idx: usize) -> StreamingAggsSlice {
+        let (range, source) = &self.slices[idx];
+        if let SliceSource::Cached(files) = source {
+            for file in files {
+                self.state.add_file(file, false);
+            }
+        }
+
         StreamingAggsSlice {
             state: Arc::clone(&self.state),
-            range: self.slices[idx].0,
-            source: self.slices[idx].1.clone(),
-            slice_only,
+            range: *range,
+            source: source.clone(),
+            slice_only: !self.answers[idx],
         }
     }
 }
@@ -231,10 +259,8 @@ pub(crate) async fn prepare_streaming_aggregate(
         digest,
         input.cache == CacheMode::Refresh,
     );
-    Ok(Some(StreamingAggsRun {
-        state: Arc::new(state),
-        slices,
-    }))
+    let folded = input.mode == SearchMode::FoldedPartitions;
+    Ok(Some(StreamingAggsRun::new(state, slices, folded)))
 }
 
 pub(crate) fn cardinality_fields(
@@ -284,12 +310,23 @@ fn histogram_zone_is_pinned(req: &search::Request) -> bool {
         && query.timezone == req.query.timezone
 }
 
+fn is_fibonacci(n: usize) -> bool {
+    let (mut a, mut b) = (1, 2);
+    while a < n {
+        (a, b) = (b, a + b);
+    }
+    a == n
+}
+
 #[cfg(test)]
 mod tests {
     use config::meta::stream::StreamType;
     use datafusion::common::TableReference;
 
     use super::*;
+    use crate::{
+        datafusion::physical_plan::streaming_aggs_exec::state::WindowFile, partition::PartitionPlan,
+    };
 
     #[test]
     fn a_cheap_aggregation_skips_the_cache_only_within_two_days() {
@@ -300,6 +337,37 @@ mod tests {
         assert!(!run_agg_without_cache(0, two_days + 1, 1, 3));
         assert!(!run_agg_without_cache(0, 60 * 24 * hour, 1, 3));
         assert!(!run_agg_without_cache(0, hour, 4, 3));
+    }
+
+    #[test]
+    fn a_slice_registers_its_cached_windows_for_itself_and_later_slices() {
+        let state = || StreamingAggsState::new("run".into(), String::new(), None, false);
+        let slices = vec![
+            ([0, 1], SliceSource::Run(WindowFile::QueryLocal)),
+            (
+                [1, 2],
+                SliceSource::Cached(vec!["a.arrow".into(), "b.arrow".into()]),
+            ),
+        ];
+        let run = StreamingAggsRun::new(state(), slices, false);
+
+        run.slice(0);
+        assert!(run.state.files().is_empty());
+        run.slice(1);
+        run.slice(1);
+        assert_eq!(run.state.files(), ["a.arrow", "b.arrow"]);
+
+        let answering = |folded| {
+            let slices = vec![([0, 1], SliceSource::Run(WindowFile::QueryLocal)); 120];
+            let plan = PartitionPlan::Aggregate(StreamingAggsRun::new(state(), slices, folded));
+            (0..120)
+                .filter(|&idx| plan.sends(idx))
+                .map(|idx| idx + 1)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(answering(false), [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 120]);
+        assert_eq!(answering(true), [120]);
+        assert!(!run.slice(0).slice_only);
     }
 
     #[test]

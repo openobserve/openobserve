@@ -1,4 +1,4 @@
-const { getAuthHeaders, getOrgIdentifier } = require('./cloud-auth.js');
+const { getAuthHeaders, getOrgIdentifier, sessionFetch } = require('./cloud-auth.js');
 const testLogger = require('./test-logger.js');
 const { ingestBase } = require('./ingest-url.js');
 
@@ -67,12 +67,12 @@ async function waitForPrefixCountFixtures(run, timeoutMs = 60_000) {
   const wanted = [...run.stale, ...run.live];
   const probe = encodeURIComponent(run.live[0]);
   while (Date.now() < deadline) {
-    const list = await fetch(`${BASE}/api/${ORG()}/streams?type=metrics`, { headers: getAuthHeaders() })
+    const list = await sessionFetch(`${BASE}/api/${ORG()}/streams?type=metrics`, { headers: getAuthHeaders() })
       .then((r) => r.json())
       .catch(() => ({}));
     const names = new Set((list?.list ?? []).map((s) => s.name));
     const end = Date.now() * 1000;
-    const query = await fetch(
+    const query = await sessionFetch(
       `${BASE}/api/${ORG()}/prometheus/api/v1/query_range?query=${probe}&start=${end - 900_000_000}&end=${end}&step=60s`,
       { headers: getAuthHeaders() },
     )
@@ -87,7 +87,7 @@ async function waitForPrefixCountFixtures(run, timeoutMs = 60_000) {
 /** Deletes exactly the streams this run created. */
 async function deletePrefixCountFixtures(run) {
   for (const name of [...run.stale, ...run.live]) {
-    await fetch(`${BASE}/api/${ORG()}/streams/${name}?type=metrics&delete_all=true`, {
+    await sessionFetch(`${BASE}/api/${ORG()}/streams/${name}?type=metrics&delete_all=true`, {
       method: 'DELETE',
       headers: getAuthHeaders(),
     }).catch(() => {});

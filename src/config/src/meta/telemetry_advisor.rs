@@ -15,6 +15,8 @@
 
 //! Names and row shapes shared by the Telemetry Advisor job, its writer and its readers.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -56,7 +58,7 @@ pub const SENSITIVE_MIN_RATIO: f64 = 0.02;
 pub const MAX_LOG_PATTERNS: usize = 20;
 
 /// A partial config update: an absent field keeps its stored value, and a typo is refused.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UpdateAdvisorConfig {
     pub enabled: Option<bool>,
@@ -65,7 +67,7 @@ pub struct UpdateAdvisorConfig {
 }
 
 /// What a run request found; an org has one row, so a due or running one already answers it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunRequest {
     Queued,
@@ -73,7 +75,7 @@ pub enum RunRequest {
     Running,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RunResponse {
     pub status: RunRequest,
 }
@@ -91,6 +93,7 @@ pub enum FactKind {
     SensitiveHits,
     SampleDraw,
     LogPattern,
+    LabelRefs,
 }
 
 /// One per run, written last, so its absence means the run did not finish.
@@ -128,7 +131,7 @@ pub struct RowHead {
 }
 
 /// A stream's volume and use as of one run; `measured_at` stays old when a run copied it forward.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StreamVolume {
     pub measured_at: i64,
     pub bytes: f64,
@@ -153,7 +156,7 @@ pub struct StreamVolume {
 }
 
 /// An absence of use proves nothing until the whole window can be read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UnusedGate {
     /// The query history read so far covers less than the window.
@@ -201,8 +204,88 @@ pub struct FieldRefs {
     pub queries: u64,
 }
 
+/// Searches of one day that used one metric's labels the same way; a reader takes each day's
+/// latest row set, and a row without a stream marks the day as read.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LabelRefs {
+    /// Labels the searches name, comma-joined.
+    pub fields: String,
+    pub all_labels: bool,
+    pub all_labels_except: String,
+    pub day: i64,
+    pub queries: u64,
+}
+
+impl LabelRefs {
+    pub fn label_use(&self) -> LabelUse {
+        LabelUse::from_stored(&self.fields, self.all_labels, &self.all_labels_except)
+    }
+}
+
+/// How one query's result depends on a metric's labels.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LabelUse {
+    pub named: BTreeSet<String>,
+    /// The result keeps every label but these, so merging any other label changes it.
+    pub all_but: Option<BTreeSet<String>>,
+}
+
+impl LabelUse {
+    /// Uses within one query or object: named labels add up, and only labels both drop stay
+    /// dropped.
+    pub fn merge(&mut self, other: &Self) {
+        self.named.extend(other.named.iter().cloned());
+        self.all_but = match (self.all_but.take(), &other.all_but) {
+            (None, other) => other.clone(),
+            (mine, None) => mine,
+            (Some(mine), Some(other)) => Some(mine.intersection(other).cloned().collect()),
+        };
+    }
+
+    /// Why merging away `labels` changes the result; `None` when the result stays the same.
+    pub fn impact(&self, labels: &BTreeSet<String>) -> Option<LabelImpact> {
+        let named: Vec<String> = self.named.intersection(labels).cloned().collect();
+        if !named.is_empty() {
+            return Some(LabelImpact::Names { labels: named });
+        }
+        let kept = self.all_but.as_ref()?;
+        (!labels.is_subset(kept)).then_some(LabelImpact::KeepsAllLabels)
+    }
+
+    pub fn from_stored(fields: &str, all_labels: bool, except: &str) -> Self {
+        let names = |text: &str| -> BTreeSet<String> {
+            text.split(',')
+                .filter(|name| !name.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        Self {
+            named: names(fields),
+            all_but: all_labels.then(|| names(except)),
+        }
+    }
+
+    pub fn stored_fields(&self) -> String {
+        join_names(&self.named)
+    }
+
+    pub fn stored_except(&self) -> String {
+        self.all_but.as_ref().map(join_names).unwrap_or_default()
+    }
+}
+
+/// Why a query's result changes when labels are merged away.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum LabelImpact {
+    /// It filters, groups or matches on these labels.
+    Names { labels: Vec<String> },
+    /// It returns or compares series with all their labels, or combines them other than by `sum`.
+    KeepsAllLabels,
+}
+
 /// One saved object that reads a stream, as the last run found it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ObjectRef {
     pub object_kind: String,
     pub object_id: String,
@@ -215,10 +298,25 @@ pub struct ObjectRef {
     /// A builder query whose fields were not read, so any field of the stream may be in use.
     #[serde(default)]
     pub stream_only: bool,
+    /// For a metric, whether a result keeps every label but `all_labels_except`; absent on rows
+    /// written before labels were read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all_labels: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all_labels_except: Option<String>,
+}
+
+impl ObjectRef {
+    /// How the object's queries use the metric's labels; `None` on a row older than that reading.
+    pub fn label_use(&self) -> Option<LabelUse> {
+        let all_labels = self.all_labels?;
+        let except = self.all_labels_except.as_deref().unwrap_or_default();
+        Some(LabelUse::from_stored(&self.fields, all_labels, except))
+    }
 }
 
 /// One sample of a stream; its `field_stats` and `sensitive_hits` rows share its `_timestamp`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StreamSample {
     pub measured_at: i64,
     pub files_sampled: u64,
@@ -242,7 +340,7 @@ pub struct StreamSample {
 }
 
 /// A log pattern of one sample: its template and condition, never a row value.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LogPattern {
     pub field: String,
     pub template: String,
@@ -284,7 +382,7 @@ pub struct SampleDraw {
 }
 
 /// A field or label as one sample saw it; sizes are ratios of the sampled files, so estimates.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FieldStats {
     pub field: String,
     pub field_type: String,
@@ -312,7 +410,7 @@ impl FieldStats {
 }
 
 /// How many scanned values of one field matched one pattern; never a value.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SensitiveHits {
     pub field: String,
     pub pattern_name: String,
@@ -331,7 +429,7 @@ impl SensitiveHits {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FindingKind {
     UnusedStream,
@@ -386,7 +484,7 @@ impl std::str::FromStr for FindingKind {
 }
 
 /// A judgment of one run, recomputed every run.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Finding {
     pub kind: FindingKind,
     /// `kind/stream_type/stream/field`, the key an ignore matches.
@@ -470,6 +568,14 @@ pub fn is_product_owned_stream(org_id: &str, stream_name: &str) -> bool {
         || stream_name == PROCESSED_TIMESTAMP_STREAM
 }
 
+fn join_names(names: &BTreeSet<String>) -> String {
+    names
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -550,6 +656,15 @@ mod tests {
                 fields: "a".into(),
                 parsed: true,
                 stream_only: false,
+                all_labels: Some(true),
+                all_labels_except: Some("pod".into()),
+            }),
+            serde_json::to_value(LabelRefs {
+                fields: "a".into(),
+                all_labels: true,
+                all_labels_except: "pod".into(),
+                day: 1,
+                queries: 1,
             }),
             serde_json::to_value(StreamSample::default()),
             serde_json::to_value(FieldStats {
@@ -748,5 +863,85 @@ mod tests {
         assert_eq!(value["region"], "us-east");
         assert!(value.get("error").is_none());
         assert!(value.get("pattern_days").is_none());
+    }
+
+    fn names(list: &[&str]) -> BTreeSet<String> {
+        list.iter().map(|name| name.to_string()).collect()
+    }
+
+    #[test]
+    fn merging_labels_changes_a_result_that_names_them_or_keeps_them() {
+        let summed = LabelUse {
+            named: names(&["service"]),
+            all_but: None,
+        };
+        let without_pod = LabelUse {
+            named: names(&[]),
+            all_but: Some(names(&["pod"])),
+        };
+        let bare = LabelUse {
+            named: names(&[]),
+            all_but: Some(names(&[])),
+        };
+        let pod = names(&["pod"]);
+        let pod_and_uid = names(&["pod", "pod_uid"]);
+        assert_eq!(summed.impact(&pod), None);
+        assert_eq!(
+            summed.impact(&names(&["service", "pod"])),
+            Some(LabelImpact::Names {
+                labels: vec!["service".into()]
+            })
+        );
+        assert_eq!(without_pod.impact(&pod), None);
+        assert_eq!(
+            without_pod.impact(&pod_and_uid),
+            Some(LabelImpact::KeepsAllLabels)
+        );
+        assert_eq!(bare.impact(&pod), Some(LabelImpact::KeepsAllLabels));
+    }
+
+    #[test]
+    fn uses_in_one_query_add_named_labels_and_keep_only_labels_both_drop() {
+        let mut use_ = LabelUse {
+            named: names(&["job"]),
+            all_but: None,
+        };
+        use_.merge(&LabelUse {
+            named: names(&["service"]),
+            all_but: Some(names(&["pod", "pod_uid"])),
+        });
+        assert_eq!(use_.named, names(&["job", "service"]));
+        assert_eq!(use_.all_but, Some(names(&["pod", "pod_uid"])));
+        use_.merge(&LabelUse {
+            named: names(&[]),
+            all_but: Some(names(&["pod"])),
+        });
+        assert_eq!(use_.all_but, Some(names(&["pod"])));
+    }
+
+    #[test]
+    fn a_stored_label_use_reads_back_and_an_older_object_row_has_none() {
+        let use_ = LabelUse {
+            named: names(&["job", "service"]),
+            all_but: Some(names(&["pod", "pod_uid"])),
+        };
+        let row = LabelRefs {
+            fields: use_.stored_fields(),
+            all_labels: use_.all_but.is_some(),
+            all_labels_except: use_.stored_except(),
+            day: 0,
+            queries: 1,
+        };
+        assert_eq!(row.fields, "job,service");
+        assert_eq!(row.all_labels_except, "pod,pod_uid");
+        assert_eq!(row.label_use(), use_);
+        let old: ObjectRef = serde_json::from_value(serde_json::json!({
+            "object_kind": "dashboard", "object_id": "d", "object_name": "n",
+            "folder_id": "f", "fields": "job", "parsed": true
+        }))
+        .unwrap();
+        assert_eq!(old.label_use(), None);
+        let summed = LabelUse::from_stored("job", false, "");
+        assert_eq!(summed.all_but, None);
     }
 }

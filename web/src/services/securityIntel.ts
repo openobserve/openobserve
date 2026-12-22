@@ -104,8 +104,8 @@ export interface SightingsResponse {
 }
 
 const securityIntel = {
-  validate: (org: string, body: ValidateRequest) =>
-    http().post<ValidateResponse>(`/api/${org}/security/intel/validate`, body),
+  validate: (org: string, body: ValidateRequest, signal?: AbortSignal) =>
+    http().post<ValidateResponse>(`/api/${org}/security/intel/validate`, body, { signal }),
   sweep: (
     org: string,
     indicators: Pick<Indicator, "indicator" | "type" | "severity" | "confidence" | "table">[],
@@ -137,9 +137,10 @@ const securityIntel = {
 export async function classifyValues(
   org: string,
   values: string[],
+  signal?: AbortSignal,
 ): Promise<(ClassifiedValue | null)[]> {
   if (!values.length) return [];
-  return (await securityIntel.validate(org, { values })).data.values;
+  return (await securityIntel.validate(org, { values }, signal)).data.values;
 }
 
 export default securityIntel;

@@ -264,3 +264,34 @@ it("validates an edit with stored credentials but no returned material", () => {
   );
   expect(result.success).toBe(true);
 });
+
+describe("a stored authorization auth", () => {
+  const stored = remoteTaskToFormValues({
+    name: "summarizer",
+    endpoint: "https://tasks.example.com/run",
+    httpMethod: "POST",
+    auth: { type: "authorization", value: "Bearer {{secrets.TASK_TOKEN}}" },
+    customHeaders: [],
+    responseSchema: "$.output",
+    timeoutMs: 60_000,
+    maxAttempts: 3,
+    maxConcurrency: 4,
+    signing: { enabled: false },
+  });
+
+  it("is kept by the form and sent as its ref text by a test", () => {
+    expect(stored.authorizationValue).toBe("Bearer {{secrets.TASK_TOKEN}}");
+    expect(toCreatePayload(stored).auth).toEqual({
+      type: "authorization",
+      value: "Bearer {{secrets.TASK_TOKEN}}",
+    });
+  });
+
+  it("is omitted on save so the server keeps it", () => {
+    expect(toDraftPayload(stored)).not.toHaveProperty("auth");
+  });
+
+  it("is never sent for a task without one", () => {
+    expect(toCreatePayload(remoteTaskFormDefaults()).auth).toEqual({ type: "none" });
+  });
+});

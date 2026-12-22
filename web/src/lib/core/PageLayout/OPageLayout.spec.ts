@@ -58,7 +58,7 @@ describe("OPageLayout entrance", () => {
     const wrapper = mount(
       defineComponent({
         setup() {
-          provideFeatureLock(ref("workflows"));
+          provideFeatureLock(ref("synthetics"));
           return () => h(OPageLayout, { title: "Page" }, { default: () => h("div") });
         },
       }),

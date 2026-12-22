@@ -13,8 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// Human-readable preview of a condition/filter rule, shared by the pipeline and
-// workflow condition nodes (canvas card + Run-From labels) so they never drift.
+// Human-readable preview of a condition/filter rule for the pipeline condition node.
 // Handles the V2 group format ({filterType:"group", conditions:[...]}), the V1
 // backend formats (and/or/not, items), a single condition, and the V0 array.
 

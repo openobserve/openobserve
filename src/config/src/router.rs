@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 /// usize indicates the number of parts to skip based on their actual paths.
-const QUERIER_ROUTES: [(&str, usize); 57] = [
+const QUERIER_ROUTES: [(&str, usize); 58] = [
     ("config", 0),               // /config (unauthenticated bootstrap)
     ("config", 2),               // /api/{org_id}/config (authenticated full)
     ("resources/_search", 2),    // /api/{org_id}/resources/_search
@@ -63,6 +63,7 @@ const QUERIER_ROUTES: [(&str, usize); 57] = [
     ("playground", 2),        // /api/{org_id}/playground/...
     ("service_versions", 2),
     ("service_identity", 2),
+    ("traces/service_graph/topology/current", 2),
     ("service_streams", 2),     // /api/{org_id}/service_streams/...
     ("node/list", 2),           // /api/_meta/node/list
     ("gen_ai/data_health", 2),  // /api/{org_id}/gen_ai/data_health
@@ -114,7 +115,7 @@ const PUBLIC_DASHBOARD_SLUG_LEN: usize = 22;
 #[inline]
 pub fn is_querier_route(path: &str) -> bool {
     let path = remove_base_uri(path);
-    if is_public_dashboard_querier_route(path) {
+    if is_public_dashboard_querier_route(path) || is_detection_evidence_route(path) {
         return true;
     }
     QUERIER_ROUTES.iter().any(|(route, skip_segments)| {
@@ -204,6 +205,18 @@ fn is_org_overview_route(path: &str) -> bool {
     matches!(segments.as_slice(), ["api", _, "overview"])
 }
 
+/// `/api/{org_id}/security/detections/{alert_id}/evidence`, which searches the detection's stream.
+fn is_detection_evidence_route(path: &str) -> bool {
+    let segments: Vec<&str> = extract_path_without_query(path)
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
+    matches!(
+        segments.as_slice(),
+        ["api", _, "security", "detections", _, "evidence"]
+    )
+}
+
 /// The public routes, and the status calls that answer from the querier owning a link's files.
 fn is_public_dashboard_querier_route(path: &str) -> bool {
     let segments: Vec<&str> = extract_path_without_query(path)
@@ -267,6 +280,12 @@ mod tests {
         assert!(is_querier_route("/api/org1/prometheus/api/v1/query"));
         assert!(is_querier_route("/api/org1/prometheus/api/v1/query_range"));
 
+        assert!(is_querier_route(
+            "/api/org1/traces/service_graph/topology/current"
+        ));
+        assert!(!is_querier_route(
+            "/api/org1/traces/service_graph/edge_history"
+        ));
         // Test service_streams routes
         assert!(is_querier_route("/api/org1/service_streams/_analytics"));
         assert!(is_querier_route("/api/org1/service_streams/_correlate"));
@@ -422,6 +441,25 @@ mod tests {
             "/overview",
         ] {
             assert!(!is_org_overview_route(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn test_detection_evidence_is_led_by_a_querier() {
+        assert!(is_querier_route(
+            "/api/org1/security/detections/3Nb5fZvz/evidence"
+        ));
+        assert!(is_querier_route(
+            "/api/org1/security/detections/3Nb5fZvz/evidence?firing_time=1&start_time=0&end_time=2"
+        ));
+        for path in [
+            "/api/org1/security/detections/3Nb5fZvz",
+            "/api/org1/security/detections/3Nb5fZvz/exceptions",
+            "/api/org1/security/detections/3Nb5fZvz/evidence/extra",
+            "/api/org1/evidence",
+            "/api/acme/prompts/p1/labels/evidence",
+        ] {
+            assert!(!is_querier_route(path), "{path}");
         }
     }
 

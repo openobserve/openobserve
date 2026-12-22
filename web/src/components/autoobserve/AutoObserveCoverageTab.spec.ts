@@ -838,4 +838,33 @@ describe("AutoObserveCoverageTab in live mode", () => {
     expect(drawer().props("expanded")).toBe("absence");
     expect(wrapper.find(absence).attributes("aria-pressed")).toBe("true");
   });
+
+  it.each([
+    ["a group row expands it", "autoobserve-coverage-group-api", ["group:api"], null],
+    ["a service row opens its drawer", "autoobserve-coverage-state-web", [], ["web", null]],
+    [
+      "a check opens its signal only",
+      "autoobserve-coverage-cell-web-errors",
+      [],
+      ["web", "errors"],
+    ],
+  ])("clicking %s", async (_, target, expanded, drawer) => {
+    Object.assign(routeQuery, { cov: "table", group: "service" });
+    const place = (cluster: string) => ({
+      ...row("api", "none"),
+      cluster,
+      service_id: `${cluster}/api`,
+    });
+    const wrapper = mountTab(live(coverage([place("eu"), place("us"), row("web", "none")])));
+    const el = wrapper.find(`[data-test="${target}"]`).element;
+    (target.includes("-cell-") ? el : el.closest("tr"))?.dispatchEvent(
+      new MouseEvent("click", { bubbles: true }),
+    );
+    await flushPromises();
+    const shown = wrapper.findComponent({ name: "CoverageServiceDrawer" });
+    expect(wrapper.findComponent(OTable).props("expandedIds")).toEqual(expanded);
+    expect(shown.exists() ? [shown.props("row").service, shown.props("expanded")] : null).toEqual(
+      drawer,
+    );
+  });
 });

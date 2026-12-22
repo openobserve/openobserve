@@ -934,8 +934,8 @@ export class AlertDestinationsPage {
             await this.page.waitForTimeout(500);
 
             // This helper only knows how to clear alerts; any other blocker kind (synthetic
-            // check, pipeline, escalation policy, team channel, composite alert, workflow,
-            // anomaly detection config) — or a message it could not parse at all — fails loudly
+            // check, pipeline, escalation policy, team channel, composite alert, anomaly
+            // detection config) — or a message it could not parse at all — fails loudly
             // instead of silently reporting success.
             const unclearable = blockers.filter((b) => !b.kind.startsWith('alert'));
             if (blockers.length === 0 || unclearable.length > 0) {
@@ -2172,21 +2172,8 @@ export class AlertDestinationsPage {
         }
 
         // The name input only appears after formData.destination_type is loaded
-        // Wait for the name input to be visible with extended timeout
-        let nameInput = this.page.locator(this.destinationNameInput);
-
-        // Debug: Check how many name inputs exist and their visibility
-        const nameInputCount = await nameInput.count();
-        testLogger.debug('Name input element count', { count: nameInputCount });
-
-        // For custom destinations in edit mode, there may be 2 name inputs:
-        // 1. Readonly display field (in edit mode header)
-        // 2. Editable field (in custom form section)
-        // Use .first() to get the readonly one which shows the destination name
-        if (nameInputCount > 1) {
-            testLogger.debug('Multiple name inputs found, using first (readonly) for verification');
-            nameInput = nameInput.first();
-        }
+        // A custom destination has two name inputs, and a count can run before both have rendered, so always take the first.
+        const nameInput = this.page.locator(this.destinationNameInput).first();
 
         try {
             await nameInput.waitFor({ state: 'visible', timeout: 30000 });
@@ -2195,7 +2182,6 @@ export class AlertDestinationsPage {
             await this.page.screenshot({ path: `test-results/edit-form-debug-${name}.png`, fullPage: true }).catch(() => {});
             testLogger.error('Name input not visible in edit form', {
                 name,
-                inputCount: nameInputCount,
                 screenshot: `test-results/edit-form-debug-${name}.png`
             });
 

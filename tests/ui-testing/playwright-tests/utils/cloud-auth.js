@@ -1,6 +1,9 @@
 const fs = require('fs');
 const path = require('path');
+const { request } = require('@playwright/test');
 const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
+
+const AUTH_FILE = path.join(__dirname, 'auth', 'user.json');
 
 let _cloudConfig = null;
 
@@ -69,6 +72,11 @@ function getOrgIdentifier() {
         }
     }
     return process.env['ORGNAME'];
+}
+
+/** The signed-in user's email: on cloud each shard signs in as its own Dex user, which ZO_ROOT_USER_EMAIL may not name. */
+function getUserEmail() {
+    return (isCloudEnvironment() && getCloudConfig()?.userEmail) || process.env['ZO_ROOT_USER_EMAIL'];
 }
 
 /**
@@ -141,4 +149,16 @@ async function authedRequest(page, method, url, options = {}, retries = 1) {
     return resp;
 }
 
-module.exports = { getAuthHeaders, isCloudEnvironment, getCloudConfig, getOrgIdentifier, resetCloudConfigCache, refreshCloudConfig, authedRequest };
+/** fetch() for non-ingest APIs; the cloud passcode opens ingest routes only, so on cloud the saved Dex session authenticates. */
+async function sessionFetch(url, { method = 'GET', headers, body } = {}) {
+    const context = await request.newContext(isCloudEnvironment() ? { storageState: AUTH_FILE } : {});
+    try {
+        const res = await context.fetch(url, { method, headers, data: body });
+        const text = await res.text();
+        return { status: res.status(), ok: res.ok(), text: async () => text, json: async () => JSON.parse(text) };
+    } finally {
+        await context.dispose();
+    }
+}
+
+module.exports = { getAuthHeaders, isCloudEnvironment, getCloudConfig, getOrgIdentifier, getUserEmail, resetCloudConfigCache, refreshCloudConfig, authedRequest, sessionFetch };

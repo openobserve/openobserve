@@ -1,6 +1,7 @@
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
+const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
 
 test.describe("Settings Query Management Redirect testcases", () => {
   test.describe.configure({ mode: 'parallel' });
@@ -25,6 +26,7 @@ test.describe("Settings Query Management Redirect testcases", () => {
   test("expands and collapses a user's queries in place on every click (enterprise)", {
     tag: ['@query-management-drill-through', '@all', '@enterprise', '@P2']
   }, async ({ page }) => {
+    test.skip(isCloudEnvironment(), 'Running Queries lives in _meta, which cloud test users cannot enter');
     // o2-enterprise#2876 broke repeat clicks on a user; each click must still toggle its queries in place.
     const email = 'drill.user@example.com';
     const now = Date.now() * 1000;

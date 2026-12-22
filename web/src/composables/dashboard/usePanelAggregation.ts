@@ -20,7 +20,11 @@ import {
   buildDefaultBuilderFields,
   keepRawValueFields,
 } from "@/utils/dashboard/defaultFields";
-import { isCustomSqlPanel, isRowTimeline } from "@/utils/dashboard/chartTypeGroups";
+import {
+  isCustomSqlPanel,
+  isRowTimeline,
+  supportsTrellis,
+} from "@/utils/dashboard/chartTypeGroups";
 import {
   DEFAULT_LOGS_ORDER,
   LOGS_ORDERS,
@@ -139,13 +143,34 @@ const isEmptySqlTab = (query: any): boolean =>
 
 const BY_SERIES_COLOR_MODES = ["palette-classic-by-series", "palette-classic"];
 
+// The colour config a host map replaced, per panel config, so leaving the host map can give it back.
+const colorsBeforeHostmap = new WeakMap<object, any>();
+
 /** A host map colours cells by value, so a by-series palette left from another type becomes its scale. */
 const applyHostmapColorScale = (dashboardPanelData: any) => {
   const config = dashboardPanelData.data.config;
   if (!config) return;
   if (!config.color?.mode || BY_SERIES_COLOR_MODES.includes(config.color.mode)) {
+    // The replaced object is detached from the panel, so keeping its reference keeps it unchanged.
+    colorsBeforeHostmap.set(toRaw(config), toRaw(config.color));
     config.color = { ...HOSTMAP_DEFAULT_COLOR, fixedColor: [...HOSTMAP_DEFAULT_COLOR.fixedColor] };
   }
+};
+
+const isUntouchedHostmapColor = (color: any): boolean =>
+  color?.mode === HOSTMAP_DEFAULT_COLOR.mode &&
+  color.seriesBy === HOSTMAP_DEFAULT_COLOR.seriesBy &&
+  JSON.stringify(color.fixedColor) === JSON.stringify(HOSTMAP_DEFAULT_COLOR.fixedColor) &&
+  !color.colorBySeries?.length;
+
+/** The host map's own scale is not the user's, so leaving it gives back the colours it replaced. */
+const restoreColorAfterHostmap = (dashboardPanelData: any) => {
+  const config = dashboardPanelData.data.config;
+  if (!config) return;
+  const kept = colorsBeforeHostmap.get(toRaw(config));
+  colorsBeforeHostmap.delete(toRaw(config));
+  if (!isUntouchedHostmapColor(config.color)) return;
+  config.color = kept ?? { mode: "palette-classic-by-series", fixedColor: [], seriesBy: "last" };
 };
 
 const dropTimeBuckets = (x: { functionName?: string | null }[]) =>
@@ -258,6 +283,10 @@ export const usePanelAggregation = ({
     // Picking the current type again changes nothing, so it must not reuse what an earlier switch left.
     leftType = undefined;
     dropFunnelConfig(dashboardPanelData.data);
+    if (left === "hostmap") restoreColorAfterHostmap(dashboardPanelData);
+    // The trellis setting is hidden on other types, so a layout left on would have no way to be turned off.
+    const trellis = dashboardPanelData.data.config?.trellis;
+    if (trellis && !supportsTrellis(dashboardPanelData.data.type)) trellis.layout = null;
     // Skip resetting fields for PromQL mode to preserve the query
     if (dashboardPanelData.data.queryType === "promql") {
       // A state timeline has no comparison window; a shift left over from another type must not run.

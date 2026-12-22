@@ -19,6 +19,7 @@ import type {
   ConditionTerm,
   FindingView,
   RuleKind,
+  RulePath,
   RuleTarget,
   StoredFigures,
 } from "@/services/telemetry_advisor";
@@ -50,8 +51,13 @@ const SYMBOLS: readonly string[] = ["=", "!=", ">", ">=", "<", "<="];
 export const isWordOperator = (op: string): op is WordOperator =>
   (RULE_OPERATORS as readonly string[]).includes(op) && !SYMBOLS.includes(op);
 
+/** The Advisor made the change itself, so it can also turn the rule off. */
+export const writtenByAdvisor = (path: RulePath): path is "pipeline" | "fleet" =>
+  path === "pipeline" || path === "fleet";
+
 const NO_VALUE: RuleOperator[] = ["is_null", "is_not_null", "is_empty", "is_not_empty"];
 const LIST: RuleOperator[] = ["in", "not_in"];
+const REGEX: RuleOperator[] = ["re_match", "re_not_match"];
 /** A quantity at or under this share of its week-before level counts as gone. */
 export const NEAR_ZERO = 0.01;
 /** Rows outside the rule falling by more than this share are flagged as possible collateral. */
@@ -64,6 +70,8 @@ export interface EditableTerm {
   column: string;
   operator: RuleOperator;
   value: string;
+  /** The user left the value box, so an empty one may now say so. */
+  visited?: boolean;
 }
 
 /** The drawer every Drop button opens; one rule at a time. */
@@ -71,23 +79,54 @@ export const dropRequest = reactive<{
   open: boolean;
   target: RuleTarget | null;
   pattern: string | null;
+  reason: string | null;
 }>({
   open: false,
   target: null,
   pattern: null,
+  reason: null,
 });
 
-/** `pattern` is the log pattern template the condition was built from, if any. */
-export function openDrop(target: RuleTarget, pattern: string | null = null) {
+/** `pattern` is the template the condition was built from; `reason` is the evidence of the finding. */
+export function openDrop(
+  target: RuleTarget,
+  pattern: string | null = null,
+  reason: string | null = null,
+) {
   dropRequest.pattern = pattern;
+  dropRequest.reason = reason;
   dropRequest.target = target;
   dropRequest.open = true;
 }
 
 export const takesValue = (operator: RuleOperator) => !NO_VALUE.includes(operator);
 
-export const isComplete = (term: EditableTerm) =>
-  !!term.column.trim() && (!takesValue(term.operator) || !!term.value.trim());
+/** A list of only commas holds no value, and the server refuses it. */
+export const needsValue = (term: EditableTerm) =>
+  takesValue(term.operator) &&
+  !(LIST.includes(term.operator) ? term.value.replaceAll(",", "") : term.value).trim();
+
+export const isComplete = (term: EditableTerm) => !!term.column.trim() && !needsValue(term);
+
+/** The term a preview's "invalid regex" refusal is about; null for any other message or when unclear. */
+export function regexErrorOf(
+  message: string | undefined,
+  terms: EditableTerm[],
+): { index: number; detail: string } | null {
+  const [, column, engine] =
+    /Condition on '([\s\S]*?)': invalid regex: ([\s\S]+)$/.exec(message ?? "") ?? [];
+  if (!engine) return null;
+  const candidates = terms.flatMap((term, i) =>
+    REGEX.includes(term.operator) && term.column.trim() === column ? [i] : [],
+  );
+  // The engine quotes the pattern on its own line, which tells two regexes on one field apart.
+  const index =
+    candidates.find((i) => engine.includes(`\n    ${terms[i].value}\n`)) ??
+    (candidates.length === 1 ? candidates[0] : undefined);
+  if (index === undefined) return null;
+  const detail = (engine.trim().split("\n").at(-1) ?? "").trim().replace(/^error:\s*/, "");
+  return { index, detail };
+}
 
 export function toCondition(terms: EditableTerm[]): ConditionGroup {
   return {

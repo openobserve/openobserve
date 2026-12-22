@@ -55,6 +55,8 @@ import type { Destination, Template } from "@/ts/interfaces/alert";
 // Store
 import { useStore } from "vuex";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import { refErrorText } from "@/components/secrets/secretRefs";
+import { isAuthzOutageError } from "@/utils/authzOutage";
 
 export interface SlackSetupMetadata {
   setup_method: "oauth" | "manifest" | "webhook";
@@ -80,6 +82,17 @@ const persistedCredentialMetadata = (
   }
 
   return metadata;
+};
+
+const persistedCredentialDefaults = (type: string): Record<string, string> => {
+  const fields = getPrebuiltConfig(type)?.credentialFields ?? [];
+  const defaults: Record<string, string> = {};
+  for (const field of fields) {
+    if (field.persistInMetadata === true && field.defaultValue !== undefined) {
+      defaults[`credential_${field.key}`] = field.defaultValue;
+    }
+  }
+  return defaults;
 };
 
 const slackSetupMetadata = (type: string, setup?: SlackSetupMetadata): Record<string, string> => {
@@ -315,7 +328,7 @@ export function usePrebuiltDestinations() {
       }
     }
 
-    return fillSampleData(templateBody, credentials);
+    return fillSampleData(templateBody, credentials, type);
   }
 
   /**
@@ -326,7 +339,11 @@ export function usePrebuiltDestinations() {
    * so a JSON template stays valid JSON once filled; credential overrides are
    * user text and are inserted as given.
    */
-  function fillSampleData(templateBody: string, credentials?: Record<string, any>): string {
+  function fillSampleData(
+    templateBody: string,
+    credentials?: Record<string, unknown>,
+    type?: string,
+  ): string {
     // Generate realistic alert URL using current browser context
     const baseUrl = window.location.origin;
     const orgId = organizationIdentifier.value;
@@ -375,25 +392,34 @@ export function usePrebuiltDestinations() {
     if (credentials) {
       // Map credential keys to template placeholder names
       if (credentials.integrationKey) {
-        sampleData.integration_key = credentials.integrationKey;
-        sampleData.routing_key = credentials.integrationKey;
+        sampleData.integration_key = String(credentials.integrationKey);
+        sampleData.routing_key = String(credentials.integrationKey);
       }
       if (credentials.severity) {
-        sampleData.severity = credentials.severity;
+        sampleData.severity = String(credentials.severity);
       }
       if (credentials.apiKey) {
-        sampleData.api_key = credentials.apiKey;
+        sampleData.api_key = String(credentials.apiKey);
       }
       if (credentials.assignmentGroup) {
-        sampleData.assignment_group = credentials.assignmentGroup;
+        sampleData.assignment_group = String(credentials.assignmentGroup);
       }
+    }
+
+    // Config defaults fill first, then the value persisted for this destination overrides.
+    if (type) {
+      Object.assign(
+        sampleData,
+        persistedCredentialDefaults(type),
+        persistedCredentialMetadata(type, credentials ?? {}),
+      );
     }
 
     // Replace placeholders in the template with sample data
     let filled = templateBody;
     for (const [key, value] of Object.entries(sampleData)) {
       const regex = new RegExp(`{${key}}`, "g");
-      filled = filled.replace(regex, value);
+      filled = filled.replace(regex, () => value);
     }
 
     return filled;
@@ -549,7 +575,7 @@ export function usePrebuiltDestinations() {
       if (channel === "pagerduty") payload.routing_key = prebuilt?.credentials.integrationKey;
       return JSON.stringify(payload, null, 2);
     }
-    return fillSampleData(String(template.body ?? ""), prebuilt?.credentials);
+    return fillSampleData(String(template.body ?? ""), prebuilt?.credentials, prebuilt?.type);
   }
 
   /**
@@ -615,6 +641,20 @@ export function usePrebuiltDestinations() {
     } finally {
       if (requestVersion === testRequestVersion) isTestInProgress.value = false;
     }
+  }
+
+  function reportSaveError(error: any, silentStatuses: number[] = [403]) {
+    const refRefusal = refErrorText(t, error?.response?.data?.secret_error);
+    if (
+      !refRefusal &&
+      (silentStatuses.includes(error?.response?.status) || isAuthzOutageError(error))
+    )
+      return;
+    toast({
+      variant: "error",
+      message:
+        refRefusal ?? requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),
+    });
   }
 
   /**
@@ -707,12 +747,8 @@ export function usePrebuiltDestinations() {
         variant: "success",
         message: t("alert_destinations.saved"),
       });
-    } catch (error: any) {
-      if (error?.response?.status == 403) throw error;
-      toast({
-        variant: "error",
-        message: requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),
-      });
+    } catch (error) {
+      reportSaveError(error);
       throw error;
     } finally {
       isLoading.value = false;
@@ -736,6 +772,7 @@ export function usePrebuiltDestinations() {
     skipTlsVerify: boolean = false,
     templateOverride?: string,
     setup?: SlackSetupMetadata,
+    revision?: string,
   ): Promise<void> {
     try {
       isLoading.value = true;
@@ -809,18 +846,16 @@ export function usePrebuiltDestinations() {
       await updateDestinationWrite.mutateAsync({
         destination_name: originalName,
         data: destinationData,
+        revision,
       });
 
       toast({
         variant: "success",
         message: t("alert_destinations.saved"),
       });
-    } catch (error: any) {
-      if (error?.response?.status == 403) throw error;
-      toast({
-        variant: "error",
-        message: requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),
-      });
+    } catch (error) {
+      // A stale form is reloaded by the form itself, which says why.
+      reportSaveError(error, [403, 412]);
       throw error;
     } finally {
       isLoading.value = false;
@@ -876,13 +911,8 @@ export function usePrebuiltDestinations() {
         variant: "success",
         message: t("alerts.prebuilt.conversionSuccess"),
       });
-    } catch (error: any) {
-      if (error?.response?.status == 403) throw error;
-      console.error("Failed to convert destination:", error);
-      toast({
-        variant: "error",
-        message: error.response?.data?.error || error.response?.data?.message || error.message,
-      });
+    } catch (error) {
+      reportSaveError(error);
       throw error;
     } finally {
       isLoading.value = false;

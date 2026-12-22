@@ -85,6 +85,7 @@ Object.defineProperty(window, "Worker", {
 vi.stubGlobal("Worker", WorkerConstructor);
 
 import { attemptTokenRefresh } from "@/services/http";
+import appStore from "@/stores";
 
 describe("useHttpStreaming", () => {
   beforeEach(async () => {
@@ -249,7 +250,9 @@ describe("useHttpStreaming", () => {
         expect(notifyAuthzUnavailable).toHaveBeenCalledTimes(1);
         expect(mockHandlers.error).toHaveBeenCalledWith(
           mockData,
-          expect.objectContaining({ content: expect.objectContaining({ status: 503 }) }),
+          expect.objectContaining({
+            content: expect.objectContaining({ status: 503, error_code: "authz_unavailable" }),
+          }),
         );
       },
     );
@@ -732,6 +735,21 @@ describe("useHttpStreaming", () => {
         expect(mockFetch).toHaveBeenCalledTimes(1);
         // onError must NOT be called — the composable returns early silently
         expect(onErrorSpy).not.toHaveBeenCalled();
+      });
+
+      it("opens the ended dialog without a refresh or retry when a root session gets a 401", async () => {
+        // The composable was imported after resetModules, so this is its copy of the flag.
+        const { supportSessionEnded } = await import("@/utils/supportSession");
+        (appStore.state as any).zoConfig = { support_session: { actor: "eng@staff.test" } };
+        mockFetch.mockResolvedValueOnce({ ok: false, status: 401, json: vi.fn() });
+
+        await httpStreaming.fetchQueryDataWithHttpStream(mockData401, mock401Handlers);
+        await flushPromises();
+        delete (appStore.state as any).zoConfig;
+
+        expect(supportSessionEnded.value).toBe(true);
+        expect(attemptTokenRefresh).not.toHaveBeenCalled();
+        expect(mockFetch).toHaveBeenCalledTimes(1);
       });
 
       // TODO: The mid-stream 401 path (Path 2) fires inside the async IIFE that

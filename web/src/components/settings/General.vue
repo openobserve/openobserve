@@ -1023,7 +1023,7 @@ export default defineComponent({
       } catch (err: any) {
         toast({
           variant: "error",
-          message: err?.message || t("settings.somethingWentWrong"),
+          message: err?.response?.data?.message || err?.message || t("settings.somethingWentWrong"),
         });
         return false;
       }
