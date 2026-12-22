@@ -174,6 +174,7 @@ impl QueuedSearch<'_> {
             return Ok(None);
         }
 
+        self.check_canceled(abort)?;
         self.insert(work_group).await.map(Some)
     }
 
