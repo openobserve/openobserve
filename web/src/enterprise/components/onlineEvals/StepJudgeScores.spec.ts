@@ -24,11 +24,13 @@ const mockLoad = vi.fn();
 const chipsRef = ref<TraceScoreChip[]>([]);
 const loadingRef = ref(false);
 const failedRef = ref(false);
+const rangeLimitedRef = ref(false);
 vi.mock("./composables/useTraceScoreChips", () => ({
   useTraceScoreChips: () => ({
     chips: chipsRef,
     loading: loadingRef,
     failed: failedRef,
+    rangeLimited: rangeLimitedRef,
     load: mockLoad,
   }),
 }));
@@ -73,7 +75,7 @@ describe("StepJudgeScores", () => {
   beforeEach(() => {
     mockLoad.mockReset();
     loadingRef.value = false;
-    failedRef.value = false;
+    failedRef.value = rangeLimitedRef.value = false;
     chipsRef.value = [
       chip({ key: "help", label: "helpfulness", outputSpanId: "answer", failing: false }),
       chip({
@@ -125,6 +127,17 @@ describe("StepJudgeScores", () => {
     mockLoad.mockClear();
     await wrapper.get('[data-test="step-judge-scores-retry"]').trigger("click");
     expect(mockLoad).toHaveBeenCalledWith("trace", "trace-1", 1, true);
+  });
+
+  it("explains the maximum query range instead of offering a Retry that cannot help", () => {
+    chipsRef.value = [];
+    failedRef.value = rangeLimitedRef.value = true;
+    const wrapper = mountFor("answer", true);
+    expect(wrapper.get('[data-test="step-judge-scores-range-limited"]').text()).toBe(
+      "Couldn't load scores: this trace is older than the maximum query range",
+    );
+    expect(wrapper.find('[data-test="step-judge-scores-retry"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="step-judge-scores-empty"]').exists()).toBe(false);
   });
 
   it("says not scored yet on an ungraded step only where the user can annotate it", () => {

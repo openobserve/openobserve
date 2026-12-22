@@ -22997,6 +22997,7 @@
       "moreCount": "+{count} 更多",
       "allScores": "全部分數 ({count})",
       "loadFailed": "無法載入評分",
+      "rangeLimited": "無法載入評分：此追蹤早於最大查詢範圍",
       "forThisAnswer": "此回答的評審分數"
     },
     "importNameRequired": "名稱 *",

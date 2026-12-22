@@ -102,6 +102,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <ScoreLoadFailed
     v-if="!loading && failed"
     data-test-prefix="trace-score-chips"
+    :range-limited="rangeLimited"
     @retry="refresh"
   />
   <slot v-else-if="!loading && chips.length === 0" name="empty" />
@@ -143,7 +144,7 @@ const props = defineProps<{
   maxVisible?: number;
 }>();
 
-const { chips: loaded, loading, failed, load } = useTraceScoreChips();
+const { chips: loaded, loading, failed, rangeLimited, load } = useTraceScoreChips();
 
 const chips = computed(() =>
   props.run

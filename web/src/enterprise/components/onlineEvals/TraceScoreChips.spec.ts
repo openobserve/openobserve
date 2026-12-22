@@ -24,11 +24,13 @@ const mockLoad = vi.fn();
 const chipsRef = ref<TraceScoreChip[]>([]);
 const loadingRef = ref(false);
 const failedRef = ref(false);
+const rangeLimitedRef = ref(false);
 vi.mock("./composables/useTraceScoreChips", () => ({
   useTraceScoreChips: () => ({
     chips: chipsRef,
     loading: loadingRef,
     failed: failedRef,
+    rangeLimited: rangeLimitedRef,
     load: mockLoad,
   }),
 }));
@@ -100,7 +102,7 @@ describe("TraceScoreChips overflow", () => {
 
   beforeEach(() => {
     loadingRef.value = false;
-    failedRef.value = false;
+    failedRef.value = rangeLimitedRef.value = false;
     chipsRef.value = [];
   });
 
@@ -162,6 +164,20 @@ describe("TraceScoreChips overflow", () => {
     expect(mockLoad).toHaveBeenCalledWith("span", "span-1", 1_000, true);
   });
 
+  it("explains the maximum query range instead of offering a Retry that cannot help", async () => {
+    failedRef.value = rangeLimitedRef.value = true;
+    const wrapper = await mountChips({
+      empty: `<button data-test="annotate-cta">Annotate</button>`,
+    });
+
+    expect(wrapper.get('[data-test="trace-score-chips-range-limited"]').text()).toBe(
+      "onlineEvals.traceScoreChip.rangeLimited",
+    );
+    for (const absent of ["trace-score-chips-retry", "trace-score-chips-failed", "annotate-cta"]) {
+      expect(wrapper.find(`[data-test="${absent}"]`).exists()).toBe(false);
+    }
+  });
+
   it("exposes refresh() so a caller can re-run the query after recording a new score", async () => {
     const wrapper = await mountChips();
 
@@ -212,7 +228,7 @@ describe("TraceScoreChips overflow", () => {
 describe("TraceScoreChips in the trace header", () => {
   beforeEach(() => {
     loadingRef.value = false;
-    failedRef.value = false;
+    failedRef.value = rangeLimitedRef.value = false;
   });
 
   it("shows only the run's own scores, failing ones first and marked", async () => {

@@ -23002,6 +23002,7 @@
       "moreCount": "+{count} más",
       "allScores": "Todas las puntuaciones ({count})",
       "loadFailed": "No se pudieron cargar las puntuaciones",
+      "rangeLimited": "No se pudieron cargar las puntuaciones: esta traza es anterior al rango máximo de consulta",
       "forThisAnswer": "Puntuaciones del juez para esta respuesta"
     },
     "importNameRequired": "Nombre *",

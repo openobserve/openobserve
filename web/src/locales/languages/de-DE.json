@@ -23002,6 +23002,7 @@
       "moreCount": "+{count} weitere",
       "allScores": "Alle Bewertungen ({count})",
       "loadFailed": "Bewertungen konnten nicht geladen werden",
+      "rangeLimited": "Bewertungen konnten nicht geladen werden: Dieser Trace ist älter als die maximale Abfragezeitspanne",
       "forThisAnswer": "Judge-Bewertungen für diese Antwort"
     },
     "importNameRequired": "Name *",

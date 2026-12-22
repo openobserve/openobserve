@@ -45,6 +45,7 @@ import { MAX_LISTED_KEYS, TRACE_SCORES_LIMIT } from "../utils/traceScoreSql";
 import { b64EncodeUnicode } from "@/utils/zincutils";
 
 beforeEach(() => {
+  vi.restoreAllMocks();
   queryClient.clear();
   mockState.selectedOrganization = { identifier: "acme" };
   mockState.zoConfig.sql_base64_enabled = false;
@@ -288,7 +289,7 @@ describe("useTraceScoreChips lookup", () => {
     );
   });
 
-  it("reads the trace's evaluation keys, then ranks only those over the same window", async () => {
+  it("reads the trace's evaluation keys, then ranks only those from the same start", async () => {
     const header = reader();
     await header.load("trace", "a", START_US);
 
@@ -296,7 +297,7 @@ describe("useTraceScoreChips lookup", () => {
     const [keys, rank] = mockRows.mock.calls;
     expect(isKeysSql(keys[0])).toBe(true);
     expect(rank[0]).toContain("CAST(evaluation_key AS VARCHAR) IN ('ka')");
-    expect(rank.slice(1)).toEqual(keys.slice(1));
+    expect(rank[1]).toBe(keys[1]);
     expect(header.chips.value.map((c) => c.key)).toEqual(["a"]);
   });
 
@@ -378,8 +379,9 @@ describe("useTraceScoreChips lookup", () => {
     before.resolve([]);
     await Promise.all([opened, refreshed]);
 
-    expect(header.chips.value).toEqual([]);
-    expect(step.chips.value.map((c) => c.key)).toEqual(["a"]);
+    for (const { chips } of [header, step]) {
+      expect(chips.value.map((c) => c.key)).toEqual(["a"]);
+    }
   });
 
   it("never shows the previous trace's scores while both readers switch quickly", async () => {
@@ -485,31 +487,173 @@ describe("useTraceScoreChips lookup", () => {
     expect(requests().map((r) => r.org_identifier)).toEqual(["acme", "acme", "other", "other"]);
   });
 
-  it("shows a re-score that lands between the steps, and a new evaluation only after a refresh", async () => {
-    const ledger = [score("ka", { value_numeric: 0.1 })];
-    let landing = () => {
-      ledger[0] = score("ka", { value_numeric: 0.9, _timestamp: 2 });
-      ledger.push(score("late"));
-    };
+  // Answers both steps from one ledger by their real bounds, `[start, end)`; each search takes `tookMs`.
+  function serveLedger(ledger: Record<string, unknown>[], tookMs = 100) {
+    let nowMs = START_US / 1000 + 1_000;
+    vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+    const write = (key: string, value: number, version = 1) =>
+      ledger.push(
+        score(key, { value_numeric: value, score_version: version, _timestamp: nowMs * 1000 }),
+      );
+    const between: (() => void)[] = [];
     mockSearch.mockImplementation(async ({ query: { query } }) => {
-      if (!isKeysSql(query.sql)) {
-        return complete(ledger.filter((r) => query.sql.includes(`'${r.evaluation_key}'`)));
+      const seen = ledger.filter(
+        (row) =>
+          Number(row._timestamp) >= query.start_time && Number(row._timestamp) < query.end_time,
+      );
+      nowMs += tookMs;
+      if (isKeysSql(query.sql)) {
+        between.shift()?.();
+        nowMs += tookMs;
+        return complete(seen);
       }
-      const keys = complete([...ledger]);
-      landing();
-      landing = () => {};
-      return keys;
+      const newest = new Map<unknown, Record<string, unknown>>();
+      for (const row of seen) {
+        const top = newest.get(row.evaluation_key);
+        if (!top || Number(row.score_version) > Number(top.score_version)) {
+          newest.set(row.evaluation_key, row);
+        }
+      }
+      return complete(
+        [...newest.values()].filter((row) => query.sql.includes(`'${row.evaluation_key}'`)),
+      );
+    });
+    return { write, between, wait: (ms: number) => (nowMs += ms) };
+  }
+  const shown = ({ chips }: ReturnType<typeof reader>) => chips.value.map((c) => [c.key, c.value]);
+
+  it("ranks a version written between the steps, and shows a new evaluation after a refresh", async () => {
+    const { write, between, wait } = serveLedger([]);
+    write("ka", 0.1);
+    wait(1_000);
+    between.push(() => {
+      write("ka", 0.9, 2);
+      write("late", 1);
     });
     const header = reader();
-    const shown = () => header.chips.value.map((c) => [c.key, c.value]);
     await header.load("trace", "a", START_US);
-    expect(shown()).toEqual([["ka", "0.90"]]);
+    expect(shown(header)).toEqual([["ka", "0.90"]]);
 
     await header.load("trace", "a", START_US, true);
-    expect(shown()).toEqual([
+    expect(shown(header)).toEqual([
       ["ka", "0.90"],
       ["late", "1.00"],
     ]);
+  });
+
+  it("asks again, and aborts the old search, when the trace is reopened before the first answer", async () => {
+    for (const step of [0, 1]) {
+      queryClient.clear();
+      mockSearch.mockReset();
+      const signals: AbortSignal[] = [];
+      const old = Promise.withResolvers<unknown>();
+      mockSearch.mockImplementation(({ signal }) => {
+        signals.push(signal);
+        return signals.length > step + 1
+          ? Promise.resolve(complete([score("new")]))
+          : signals.length === step + 1
+            ? old.promise
+            : Promise.resolve(complete([score("old")]));
+      });
+      const closed = reader();
+      const opening = closed.load("trace", "a", START_US);
+      await vi.waitFor(() => expect(signals).toHaveLength(step + 1));
+      closed.close();
+      expect(signals[step].aborted).toBe(true);
+
+      const reopened = reader();
+      const loaded = reopened.load("trace", "a", START_US);
+      old.resolve(complete([score("old")]));
+      await Promise.all([opening, loaded]);
+      expect(reopened.chips.value.map((c) => c.key)).toEqual(["new"]);
+      expect(closed.chips.value).toEqual([]);
+      reopened.close();
+    }
+  });
+
+  it("keeps the search of the reader that stays when the one that started it leaves", async () => {
+    const answer = Promise.withResolvers<unknown>();
+    mockSearch.mockReturnValueOnce(answer.promise);
+    const header = reader();
+    const step = reader();
+    void header.load("trace", "a", START_US);
+    const loaded = step.load("trace", "a", START_US);
+    header.close();
+    answer.resolve(complete([score("ka")]));
+    await loaded;
+    expect(mockSearch.mock.calls.every(([{ signal }]) => !signal.aborted)).toBe(true);
+    expect(mockSearch).toHaveBeenCalledTimes(2);
+    expect(step.chips.value.map((c) => c.key)).toEqual(["a"]);
+  });
+
+  it("keeps no score rows once the last reader left or moved to another trace", async () => {
+    const cached = () =>
+      queryClient
+        .getQueryCache()
+        .findAll({ queryKey: ["org", "acme", "onlineEvals", "targetScores"] });
+    const header = reader();
+    const step = reader();
+    await Promise.all([header.load("trace", "a", START_US), step.load("trace", "a", START_US)]);
+    await header.load("trace", "b", START_US);
+    expect(cached()).toHaveLength(2);
+    step.close();
+    expect(cached().map((query) => query.queryKey.at(-1))).toEqual(["b"]);
+    header.close();
+    expect(cached()).toHaveLength(0);
+  });
+
+  it("shows one reader's refresh, failure and retry in the other", async () => {
+    const { write } = serveLedger([]);
+    const header = reader();
+    const step = reader();
+    write("ka", 1);
+    await Promise.all([header.load("trace", "a", START_US), step.load("trace", "a", START_US)]);
+
+    write("ka", 2, 2);
+    await step.load("trace", "a", START_US, true);
+    await vi.waitFor(() => expect(shown(header)).toEqual([["ka", "2.00"]]));
+    expect(shown(step)).toEqual([["ka", "2.00"]]);
+
+    mockSearch.mockRejectedValueOnce(new Error("503"));
+    await step.load("trace", "a", START_US, true);
+    await vi.waitFor(() => expect(header.failed.value).toBe(true));
+    expect([header, step].map(shown)).toEqual([[], []]);
+
+    write("ka", 3, 3);
+    await header.load("trace", "a", START_US, true);
+    await vi.waitFor(() => expect(shown(step)).toEqual([["ka", "3.00"]]));
+    expect(shown(header)).toEqual([["ka", "3.00"]]);
+    expect([header.failed.value, step.failed.value]).toEqual([false, false]);
+  });
+
+  it("covers the header's window when a zoomed reader retries its failed lookup", async () => {
+    mockSearch.mockRejectedValueOnce(new Error("503"));
+    const header = reader();
+    await header.load("trace", "a", START_US);
+    expect(header.failed.value).toBe(true);
+
+    await reader().load("trace", "a", START_US + 60_000_000, true);
+    await vi.waitFor(() => expect(header.chips.value.map((c) => c.key)).toEqual(["a"]));
+    expect(requests().at(-1).query.query.start_time).toBe(START_US - 1);
+  });
+
+  it("tells a cut by the maximum query range from other failures", async () => {
+    const header = reader();
+    const cut = (message: string) => ({
+      data: { hits: [score("ka")], is_partial: true, function_error: [message] },
+    });
+    mockSearch.mockResolvedValueOnce(
+      cut("Query duration is modified due to query range restriction of 24 hours"),
+    );
+    await header.load("trace", "a", START_US);
+    expect([header.failed.value, header.rangeLimited.value]).toEqual([true, true]);
+    expect(header.chips.value).toEqual([]);
+
+    mockSearch.mockResolvedValueOnce(
+      cut("Please be aware that the response is based on partial data"),
+    );
+    await header.load("trace", "a", START_US, true);
+    expect([header.failed.value, header.rangeLimited.value]).toEqual([true, false]);
   });
 
   it("encodes the SQL of both steps where the server asks for it", async () => {

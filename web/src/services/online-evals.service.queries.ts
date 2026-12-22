@@ -124,11 +124,14 @@ export const targetScoresQuery = (
   org: string,
   scope: string,
   targetId: string,
-  read: () => Promise<TargetScores>,
+  /** Where this reader's window starts; a shared lookup reads it from every reader. */
+  startTimeUs: number,
+  read: (signal: AbortSignal) => Promise<TargetScores>,
 ) =>
   queryOptions({
     queryKey: onlineEvalKeys.targetScores(org, scope, targetId),
-    queryFn: read,
+    queryFn: ({ signal }) => read(signal),
+    meta: { startTimeUs },
     staleTime: LIVE_STALE_TIME,
     retry: false,
   });

@@ -23002,6 +23002,7 @@
       "moreCount": "+{count}개 더",
       "allScores": "모든 점수 ({count})",
       "loadFailed": "점수를 불러오지 못했습니다",
+      "rangeLimited": "점수를 불러오지 못했습니다: 이 트레이스는 최대 쿼리 범위보다 오래되었습니다",
       "forThisAnswer": "이 답변의 심사 점수"
     },
     "importNameRequired": "이름 *",

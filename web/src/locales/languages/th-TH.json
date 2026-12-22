@@ -23000,6 +23000,7 @@
       "moreCount": "+{count} more",
       "allScores": "All scores ({count})",
       "loadFailed": "โหลดคะแนนไม่ได้",
+      "rangeLimited": "โหลดคะแนนไม่ได้: เทรซนี้เก่ากว่าช่วงการสืบค้นสูงสุด",
       "forThisAnswer": "คะแนนจากผู้ตัดสินสำหรับคำตอบนี้"
     },
     "importNameRequired": "Name *",

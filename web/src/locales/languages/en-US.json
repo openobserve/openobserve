@@ -23000,6 +23000,7 @@
       "moreCount": "+{count} more",
       "allScores": "All scores ({count})",
       "loadFailed": "Couldn't load scores",
+      "rangeLimited": "Couldn't load scores: this trace is older than the maximum query range",
       "forThisAnswer": "Judge scores for this answer"
     },
     "importNameRequired": "Name *",

@@ -16,6 +16,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <span
+    v-if="rangeLimited"
+    class="text-3xs text-status-error-text inline-flex min-w-0 items-center"
+    :data-test="`${dataTestPrefix}-range-limited`"
+  >
+    <OTruncatedText class="max-w-96 max-md:max-w-60">{{
+      t("onlineEvals.traceScoreChip.rangeLimited")
+    }}</OTruncatedText>
+  </span>
+  <span
+    v-else
     class="text-3xs text-status-error-text inline-flex shrink-0 items-center gap-1"
     :data-test="`${dataTestPrefix}-failed`"
   >
@@ -33,9 +43,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { useI18nTyped } from "@/types/i18n";
 
-defineProps<{ dataTestPrefix: string }>();
+defineProps<{
+  dataTestPrefix: string;
+  /** The maximum query range stopped the search, so a retry would fail the same way. */
+  rangeLimited?: boolean;
+}>();
 const emit = defineEmits<{ (e: "retry"): void }>();
 
 const { t } = useI18nTyped();

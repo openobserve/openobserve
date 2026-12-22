@@ -29,7 +29,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       {{ t("onlineEvals.traceScoreChip.forThisAnswer") }}
     </h3>
     <div v-if="loadFailed" class="px-page-edge pb-2">
-      <ScoreLoadFailed data-test-prefix="step-judge-scores" @retry="refresh" />
+      <ScoreLoadFailed
+        data-test-prefix="step-judge-scores"
+        :range-limited="rangeLimited"
+        @retry="refresh"
+      />
     </div>
     <div v-else-if="notScored" class="px-page-edge pb-2">
       <OTag
@@ -125,7 +129,7 @@ const { t } = useI18nTyped();
 const router = useRouter();
 const store = useStore();
 const titleId = useId();
-const { chips, loading, failed, load } = useTraceScoreChips();
+const { chips, loading, failed, rangeLimited, load } = useTraceScoreChips();
 
 // A run's score names the step it graded; a step's own score names the step itself.
 const scores = computed(() =>

@@ -23002,6 +23002,7 @@
       "moreCount": "+{count} nữa",
       "allScores": "Tất cả điểm số ({count})",
       "loadFailed": "Không tải được điểm",
+      "rangeLimited": "Không tải được điểm: trace này cũ hơn phạm vi truy vấn tối đa",
       "forThisAnswer": "Điểm của giám khảo cho câu trả lời này"
     },
     "importNameRequired": "Tên *",

@@ -23002,6 +23002,7 @@
       "moreCount": "+{count} altri",
       "allScores": "Tutti i punteggi ({count})",
       "loadFailed": "Impossibile caricare i punteggi",
+      "rangeLimited": "Impossibile caricare i punteggi: questa trace è precedente all'intervallo massimo di query",
       "forThisAnswer": "Punteggi del giudice per questa risposta"
     },
     "importNameRequired": "Nome *",

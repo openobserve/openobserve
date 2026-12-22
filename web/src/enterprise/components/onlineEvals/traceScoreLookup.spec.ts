@@ -47,17 +47,20 @@ const START_US = 1_700_000_000_000_000;
 const lookups = () =>
   mockRows.mock.calls.filter(([sql]) => sql.startsWith("SELECT evaluation_key")).length;
 
+let value: number;
+
 describe("one trace open", () => {
   beforeEach(() => {
     queryClient.clear();
     mockRows.mockReset();
+    value = 1;
     mockRows.mockImplementation(async (sql: string) => {
       const trace = /trace_id AS VARCHAR\) = '([^']+)'/.exec(sql)![1];
       return [
         {
           evaluation_key: `key-${trace}`,
           scorer_id: `judge-${trace}`,
-          value_numeric: 0.5,
+          value_numeric: value,
           _target_scope: "trace",
           output_span_id: "step-1",
           _timestamp: START_US,
@@ -66,8 +69,8 @@ describe("one trace open", () => {
     });
   });
 
-  it("asks for the trace's scores once for the header and the step panel, and again per annotation or trace", async () => {
-    const stubs = { TraceScoreDetail: true, OTooltip: { template: "<span><slot /></span>" } };
+  const stubs = { TraceScoreDetail: true, OTooltip: { template: "<span><slot /></span>" } };
+  function openTrace() {
     const header = mount(TraceScoreChips, {
       props: { scope: "trace", targetId: "t1", startTimeUs: START_US, run: true },
       global: { stubs },
@@ -76,6 +79,35 @@ describe("one trace open", () => {
       props: { traceId: "t1", spanId: "step-1", startTimeUs: START_US + 1 },
       global: { stubs },
     });
+    return { header, step };
+  }
+
+  it("shows the same value in the header and the step panel after an annotation and after Retry", async () => {
+    const { header, step } = openTrace();
+    const bothShow = (text: string) =>
+      vi.waitFor(() => {
+        for (const view of [header, step]) expect(view.text()).toContain(text);
+      });
+    await bothShow("1.00");
+
+    value = 2;
+    (step.vm as unknown as { refresh: () => void }).refresh();
+    await bothShow("2.00");
+    expect(header.text() + step.text()).not.toContain("1.00");
+
+    mockRows.mockRejectedValueOnce(new Error("503"));
+    (step.vm as unknown as { refresh: () => void }).refresh();
+    await bothShow("Couldn't load scores");
+    expect(header.text() + step.text()).not.toContain("2.00");
+
+    value = 3;
+    await header.get('[data-test="trace-score-chips-retry"]').trigger("click");
+    await bothShow("3.00");
+    expect(header.text() + step.text()).not.toContain("Couldn't load scores");
+  });
+
+  it("asks for the trace's scores once for the header and the step panel, and again per annotation or trace", async () => {
+    const { header, step } = openTrace();
     await flushPromises();
     expect(lookups()).toBe(1);
     expect(header.text()).toContain("judge-t1");
