@@ -56,8 +56,6 @@ pub const SENSITIVE_MIN_HITS: u64 = 10;
 pub const SENSITIVE_MIN_RATIO: f64 = 0.02;
 /// A sample stores at most this many log patterns per stream.
 pub const MAX_LOG_PATTERNS: usize = 20;
-/// Never merged: the series name, and the bucket and quantile labels a distribution needs.
-pub const PROTECTED_LABELS: [&str; 3] = ["__name__", "le", "quantile"];
 
 /// A partial config update: an absent field keeps its stored value, and a typo is refused.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, utoipa::ToSchema)]
@@ -277,7 +275,7 @@ impl LabelUse {
 }
 
 /// Why a query's result changes when labels are merged away.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "reason", rename_all = "snake_case")]
 pub enum LabelImpact {
     /// It filters, groups or matches on these labels.

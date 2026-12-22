@@ -57,7 +57,6 @@ openobserve-node.workspace = true
 transform.workspace = true
 vector-enrichment.workspace = true
 vrl.workspace = true
-metrics_index.workspace = true
 promql.workspace = true
 promql-service.workspace = true
 search.workspace = true

@@ -15,6 +15,7 @@
 
 //! Telemetry Advisor I/O: the writer token, its rows, its streams' retention and their reads.
 
+#[cfg(feature = "enterprise")]
 pub mod label_merge;
 #[cfg(feature = "enterprise")]
 pub mod port;
@@ -80,6 +81,7 @@ pub async fn read_rows(
 }
 
 /// Searches a metric stream as the Advisor; the caller checks the user may read it.
+#[cfg(feature = "enterprise")]
 pub async fn read_metric_rows(
     org_id: &str,
     stream: &str,

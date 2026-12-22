@@ -20,7 +20,6 @@ import type { AdvisorSummary } from "@/services/telemetry_advisor";
 vi.mock("@/composables/useListViewState", () => ({ useListViewState: () => ({}) }));
 import { runNotices } from "./advisorStatus";
 import {
-  PROTECTED_LABELS,
   dailySeries,
   formatShare,
   groupSql,
@@ -132,10 +131,6 @@ describe("label merge", () => {
     expect(mergeChange(64, 64)).toBe("0%");
     expect(mergeChange(3, 1)).toBe("−67%");
     expect(mergeChange(0, 0)).toBe("—");
-  });
-
-  it("protects the series name and the distribution labels", () => {
-    expect([...PROTECTED_LABELS].sort()).toEqual(["__name__", "le", "quantile"]);
   });
 });
 

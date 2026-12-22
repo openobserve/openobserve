@@ -196,7 +196,7 @@ import AdvisorAboutButton from "./AdvisorAboutButton.vue";
 import AdvisorNotAnalysed from "./AdvisorNotAnalysed.vue";
 import AdvisorLabelMergeDrawer from "./AdvisorLabelMergeDrawer.vue";
 import { openDrop } from "./advisorRule";
-import { PROTECTED_LABELS, formatShare } from "./advisorFormat";
+import { formatShare } from "./advisorFormat";
 import { useAdvisorSort } from "./useAdvisorSort";
 
 const PAGE_SIZES = [20, 50, 100];
@@ -214,7 +214,7 @@ const pageSize = ref(20);
 const { sortBy, sortOrder, onSortChange } = useAdvisorSort<FieldSort>(page, "size", "desc");
 const selectedLabels = ref<string[]>([]);
 const mergeOpen = ref(false);
-const canMerge = (row: FieldView) => !PROTECTED_LABELS.includes(row.name);
+const canMerge = (row: FieldView) => row.mergeable;
 let timer: ReturnType<typeof setTimeout> | undefined;
 watch(search, (value) => {
   clearTimeout(timer);

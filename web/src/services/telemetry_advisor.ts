@@ -203,6 +203,7 @@ export interface FieldView {
   unused: boolean;
   sensitive: boolean;
   patterns: SensitiveHits[];
+  mergeable: boolean;
 }
 
 export interface FieldsView {

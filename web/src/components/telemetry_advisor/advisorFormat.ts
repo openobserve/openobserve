@@ -26,9 +26,6 @@ export const OBJECT_KINDS = [
 ] as const;
 export type ObjectKind = (typeof OBJECT_KINDS)[number];
 
-/** Never merged: the series name, and the bucket and quantile labels a distribution needs. */
-export const PROTECTED_LABELS: readonly string[] = ["__name__", "le", "quantile"];
-
 /** One group of a live Advisor search; the `other` row holds every group past the cut. */
 export interface LiveGroup {
   key: string | null;

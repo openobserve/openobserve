@@ -32,10 +32,10 @@ use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     auth::UserEmail,
     telemetry_advisor::{
-        label_merge::{LabelMergeParams, LabelMergeView},
         read::{
-            AnalyseView, FieldParams, FieldsView, FindingParams, FindingView, IgnoreRequest, Page,
-            StreamParams, StreamView, SummaryView, UsageView, ValueFieldsView,
+            AnalyseView, FieldParams, FieldsView, FindingParams, FindingView, IgnoreRequest,
+            LabelMergeParams, Page, StreamParams, StreamView, SummaryView, UsageView,
+            ValueFieldsView,
         },
         rules::{
             EffectView, FleetDiffView, FleetTargetsQuery, FleetTargetsView, PatternsView,
@@ -552,34 +552,6 @@ pub async fn list_advisor_log_patterns(
     }
 }
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/advisor/streams/{stream_type}/{stream_name}/label-merge",
-    context_path = "/api",
-    tag = "Telemetry Advisor",
-    operation_id = "GetTelemetryAdvisorLabelMerge",
-    summary = "What merging labels of one metric would change",
-    description = "Analysis only. For the chosen labels of a metric stream: its active series in the latest indexed hour of the last day, with every label and with the chosen labels merged, counted from the `.midx` sidecars; the searches over the window that name a chosen label or keep every label; the saved objects whose result would change; and the gaps that keep the analysis from being complete. `__name__`, `le` and `quantile` cannot be merged.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("stream_type" = String, Path, description = "metrics"),
-        ("stream_name" = String, Path, description = "Stream name"),
-        LabelMergeParams,
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = LabelMergeView),
-        (status = 400, description = "Not a metric stream, or a label that is unknown or protected", content_type = "application/json", body = Object),
-        (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
-        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
-            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
-        (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "list"}))
-    )
-)]
 pub async fn get_advisor_label_merge(
     Path((org_id, stream_type, stream_name)): Path<(String, String, String)>,
     Query(params): Query<LabelMergeParams>,

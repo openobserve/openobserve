@@ -17,26 +17,22 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use config::meta::telemetry_advisor::{LabelImpact, LabelRefs, ObjectRef, PROTECTED_LABELS};
-use serde::{Deserialize, Serialize};
+use config::meta::{
+    promql::{HASH_LABEL, METRICS_STRUCTURAL_LABELS, NAME_LABEL, is_metrics_hash_excluded_label},
+    telemetry_advisor::{LabelImpact, LabelRefs, ObjectRef},
+};
+use serde::Serialize;
 use serde_json::Value;
 
-use super::read::ReadError;
+use super::read::{LabelMergeParams, ReadError};
 
 /// The metric type the first stage can aggregate: a cumulative counter.
 pub const AGGREGATABLE_TYPE: &str = "counter";
 /// Series are counted over this recent window, so the cost follows minutes of rows, not an hour.
 pub const ESTIMATE_MINUTES: i64 = 10;
 
-#[derive(Clone, Debug, Default, Deserialize, utoipa::IntoParams)]
-#[serde(default)]
-pub struct LabelMergeParams {
-    /// Labels to merge, comma-separated.
-    pub labels: String,
-}
-
 /// Merging labels of one metric: series before and after, affected queries, and what was not seen.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct LabelMergeView {
     pub labels: Vec<String>,
     pub metric_type: String,
@@ -56,7 +52,7 @@ pub struct LabelMergeView {
 }
 
 /// Searches of the metric over the days whose history was read for labels.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct SearchImpact {
     pub total: u64,
     /// Searches that filter, group or match on a merged label.
@@ -66,7 +62,7 @@ pub struct SearchImpact {
 }
 
 /// Approximate distinct series of the recent window, before and after the merge.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct SeriesEstimate {
     pub period_start: i64,
     pub period_end: i64,
@@ -76,13 +72,13 @@ pub struct SeriesEstimate {
     pub label_values: Vec<LabelValues>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct LabelValues {
     pub label: String,
     pub values: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AffectedObject {
     pub object_kind: String,
     pub object_id: String,
@@ -92,7 +88,7 @@ pub struct AffectedObject {
 }
 
 /// Something the analysis could not see or decide.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CoverageGap {
     /// The metric had no samples in the recent window, so series were not counted.
@@ -152,7 +148,6 @@ pub struct GapFacts {
 }
 
 /// Merging `params.labels` of one metric, for a caller who can read it.
-#[cfg(feature = "enterprise")]
 pub async fn label_merge(
     org: &str,
     user: &str,
@@ -173,12 +168,8 @@ pub async fn label_merge(
         .await
         .map_err(anyhow::Error::from)?;
     let schema = schema.schema();
-    let mut identity = metrics_index::block::identity_label_columns(schema)
-        .map_err(|_| ReadError::Invalid("this stream has no series labels".to_string()))?;
+    let identity = series_labels(schema.fields().iter().map(|field| field.name().as_str()));
     let merged = merge_labels(&params.labels, &identity)?;
-    // The metric name is the same on every series of a stream, so it changes no count.
-    identity.retain(|name| name != config::meta::promql::NAME_LABEL);
-    identity.sort_unstable();
     let window_days = window_days(org).await?;
     let now = now_micros();
     let since = window_start(window_days, now);
@@ -237,7 +228,18 @@ pub async fn label_merge(
     Ok(view)
 }
 
-/// The labels the caller may merge: identity labels of the metric, none of them protected.
+/// The labels that tell a metric's series apart: the hashed ones but the name, the same on every
+/// series.
+pub fn series_labels<'a>(columns: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut labels: Vec<String> = columns
+        .filter(|name| *name != NAME_LABEL && !is_metrics_hash_excluded_label(name))
+        .map(String::from)
+        .collect();
+    labels.sort_unstable();
+    labels
+}
+
+/// The labels the caller may merge: series labels of the metric, none of them structural.
 pub fn merge_labels(requested: &str, labels: &[String]) -> Result<BTreeSet<String>, ReadError> {
     let mut chosen = BTreeSet::new();
     for name in requested
@@ -245,7 +247,7 @@ pub fn merge_labels(requested: &str, labels: &[String]) -> Result<BTreeSet<Strin
         .map(str::trim)
         .filter(|n| !n.is_empty())
     {
-        if PROTECTED_LABELS.contains(&name) {
+        if METRICS_STRUCTURAL_LABELS.contains(&name) {
             return Err(ReadError::Invalid(format!("{name} cannot be merged")));
         }
         if !labels.iter().any(|label| label == name) {
@@ -373,7 +375,6 @@ pub fn coverage_gaps(view: &LabelMergeView, facts: &GapFacts) -> Vec<CoverageGap
     gaps
 }
 
-/// Each day's latest label rows of one metric, and how many days were read for labels.
 /// One scan: distinct series hashes, distinct tuples of the labels that stay, and each label's
 /// values.
 pub fn estimate_sql(stream: &str, labels: &[String], merged: &BTreeSet<String>) -> String {
@@ -389,10 +390,7 @@ pub fn estimate_sql(stream: &str, labels: &[String], merged: &BTreeSet<String>) 
         format!("concat({})", kept.join(", chr(31), "))
     };
     let mut columns = vec![
-        format!(
-            "approx_distinct({}) AS series_before",
-            quoted(config::meta::promql::HASH_LABEL)
-        ),
+        format!("approx_distinct({}) AS series_before", quoted(HASH_LABEL)),
         format!("approx_distinct({after}) AS series_after"),
     ];
     for (at, label) in labels.iter().enumerate() {
@@ -426,7 +424,7 @@ pub fn read_estimate(
     })
 }
 
-#[cfg(feature = "enterprise")]
+/// Each day's latest label rows of one metric, and how many days were read for labels.
 async fn label_day_rows(
     org: &str,
     stream: &str,
@@ -478,7 +476,6 @@ async fn label_day_rows(
 }
 
 /// Searches of the window past the per-day read limit, from each day's latest history rows.
-#[cfg(feature = "enterprise")]
 async fn searches_not_read(org: &str, since: i64, now: i64) -> Result<u64, ReadError> {
     use config::meta::telemetry_advisor::FACTS_STREAM;
 
@@ -513,7 +510,6 @@ async fn searches_not_read(org: &str, since: i64, now: i64) -> Result<u64, ReadE
 }
 
 /// Counts the metric's series of the last `ESTIMATE_MINUTES` with one approximate scan.
-#[cfg(feature = "enterprise")]
 async fn estimate_series(
     org: &str,
     stream: &str,
@@ -544,7 +540,17 @@ mod tests {
     }
 
     #[test]
-    fn protected_and_unknown_labels_cannot_be_merged() {
+    fn series_labels_are_the_columns_ingestion_hashes_but_the_name() {
+        let excluded = config::meta::promql::METRICS_HASH_EXCLUDED_LABELS;
+        let columns = ["service", "__name__", "le", "pod"];
+        assert_eq!(
+            series_labels(columns.iter().chain(excluded).copied()),
+            labels(&["le", "pod", "service"])
+        );
+    }
+
+    #[test]
+    fn structural_and_unknown_labels_cannot_be_merged() {
         let labels: Vec<String> = ["le", "pod", "pod_uid", "service"].map(String::from).into();
         assert_eq!(
             merge_labels(" pod, pod_uid ,", &labels).unwrap(),

@@ -46,8 +46,7 @@ pub const MAX_BLOCK_ROWS: usize = 8192;
 /// Label count above which building a MIDX warns: the writer holds every label of every block.
 pub const WARN_LABEL_COLUMNS: usize = 128;
 const DIRECTORY_FIELDS: usize = 5;
-/// Per-point metric columns that are not part of a series' identity.
-pub const NON_IDENTITY: &[&str] = &[
+const NON_IDENTITY: &[&str] = &[
     "exemplars",
     "is_monotonic",
     "trace_id",
