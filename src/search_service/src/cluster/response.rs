@@ -16,7 +16,8 @@
 use std::time::Instant;
 
 use config::{
-    meta::search::{self, Response},
+    QUERY_WITH_NO_LIMIT, get_config,
+    meta::search::{CAPPED_RESULTS_MSG, Response},
     metrics::QUERY_PARQUET_CACHE_RATIO,
     utils::{arrow::record_batches_to_json_rows, json},
 };
@@ -24,27 +25,38 @@ use infra::errors::{Error, ErrorCodes, Result};
 
 use crate::{cluster::SearchResult, sql::Sql};
 
-/// Shapes a leader result into a response; the engine cuts it to the page.
+/// Shapes the leader result of a page's `offset` and `limit` into a response, cut to the default
+/// limit when the page has none.
 pub(super) fn build(
     trace_id: &str,
     result: SearchResult,
     sql: &Sql,
-    req: &search::Request,
+    (offset, limit): (i64, i64),
     start: Instant,
 ) -> Result<Response> {
     let SearchResult {
         batches,
         mut scan_stats,
-        partial_err,
+        mut partial_err,
         work_group,
     } = result;
     scan_stats.format_to_mb();
     let wait_in_queue = scan_stats.wait_in_queue as usize;
-    let mut res = Response::new(req.query.from, req.query.size);
+    let mut res = Response::new(offset, limit);
 
     let batches = batches.iter().collect::<Vec<_>>();
-    let rows = record_batches_to_json_rows(&batches)
+    let mut rows = record_batches_to_json_rows(&batches)
         .map_err(|e| Error::ErrorCode(ErrorCodes::ServerInternalError(e.to_string())))?;
+    let default_limit = get_config().limit.query_default_limit as usize;
+    let takes_default = limit <= 0 && limit > QUERY_WITH_NO_LIMIT;
+    if takes_default && rows.len() > default_limit {
+        rows.truncate(default_limit);
+        if !partial_err.is_empty() {
+            partial_err.push('\n');
+        }
+        partial_err.push_str(CAPPED_RESULTS_MSG);
+    }
+
     for row in rows.into_iter().filter(|v| !v.is_empty()) {
         res.add_hit(json::Value::Object(row));
     }

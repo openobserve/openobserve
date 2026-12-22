@@ -124,7 +124,7 @@ impl ClusterScope {
 }
 
 /// Leads one partition `req` of a search the engine prepared as `sql`; the engine already
-/// validated and authorized it, and cuts and reports the result.
+/// validated and authorized it, and reports the result.
 #[tracing::instrument(name = "service:search:enter", skip_all)]
 pub(crate) async fn search(
     input: &SearchInput,
@@ -138,6 +138,7 @@ pub(crate) async fn search(
     let window = (query.start_time, query.end_time);
     let sql = Arc::new(sql.for_partition(window));
     let request = partition_request(input, trace_id, req, &sql, streaming);
+    let page = (request.offset, request.limit);
     check_streaming_redaction(
         &sql,
         request.streaming_aggs.as_ref().map(|s| s.state.as_ref()),
@@ -178,7 +179,7 @@ pub(crate) async fn search(
         )
     );
 
-    response::build(trace_id, result?, &sql, req, start)
+    response::build(trace_id, result?, &sql, page, start)
 }
 
 /// Leads `query` outside the engine, for a caller that reads the record batches itself.
@@ -190,7 +191,7 @@ pub async fn search_batches(
     let search_event_type = req.search_event_type.as_ref().and_then(|t| t.parse().ok());
     let mut sql = Sql::new(query, &req.org_id, req.stream_type, search_event_type).await?;
     sql.raw_streams = req.raw_streams.clone();
-    req.limit = query.size as i64;
+    req.limit = sql.limit_clause.unwrap_or(query.size as i64);
     req.offset = query.from as i64;
 
     let registration = SEARCH_SERVER.register_leader(
@@ -262,7 +263,7 @@ fn partition_request(
     request.set_use_index(req.use_index);
     request.set_analyze_profile(req.query.analyze_profile);
     request.set_raw_streams(sql.raw_streams.clone());
-    request.limit = req.query.size;
+    request.limit = sql.limit_clause.unwrap_or(req.query.size);
     request.offset = req.query.from;
     request
 }

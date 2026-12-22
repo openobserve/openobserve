@@ -227,12 +227,9 @@ pub struct Query {
     // Unix microseconds; `Default` leaves both ends at 0, so always set the range.
     pub start_time: i64,
     pub end_time: i64,
-    /// Rows to skip, never negative; ignored when the SQL has its own LIMIT, whose OFFSET pages
-    /// it instead.
     #[serde(default)]
     pub from: i64,
-    /// Rows to return; the SQL's outermost LIMIT wins. `-999` or below: no limit; other `<= 0`:
-    /// `ZO_QUERY_DEFAULT_LIMIT` rows, flagged capped when more rows exist. Omitted: that default.
+    // `QUERY_WITH_NO_LIMIT`: no cap; other `<= 0`: `query_default_limit`; `Default`: 10.
     #[serde(default = "default_size")]
     pub size: i64,
     /// For `SELECT *` on streams wider than `quick_mode_num_fields`, reads only some columns.
@@ -989,8 +986,7 @@ impl ScanStats {
     }
 }
 
-/// A negative `from`, or a `from` or `size` that does not fit the 32-bit field of the cluster
-/// query.
+/// A `from` or `size` that does not fit the 32-bit field of the cluster query.
 #[derive(Debug, thiserror::Error)]
 #[error("{0} is out of range")]
 pub struct QueryOutOfRange(pub &'static str);
@@ -1000,10 +996,7 @@ impl TryFrom<Query> for cluster_rpc::SearchQuery {
 
     fn try_from(query: Query) -> Result<Self, Self::Error> {
         Ok(cluster_rpc::SearchQuery {
-            from: i32::try_from(query.from)
-                .ok()
-                .filter(|from| *from >= 0)
-                .ok_or(QueryOutOfRange("from"))?,
+            from: i32::try_from(query.from).map_err(|_| QueryOutOfRange("from"))?,
             size: i32::try_from(query.size).map_err(|_| QueryOutOfRange("size"))?,
             sql: query.sql,
             quick_mode: query.quick_mode,
@@ -2589,12 +2582,6 @@ mod tests {
         assert!(cluster_query.track_total_hits);
         assert_eq!(cluster_query.query_fn, "test_fn");
         assert_eq!(cluster_query.histogram_interval, 3600);
-
-        let negative = Query {
-            from: -1,
-            ..Default::default()
-        };
-        assert!(cluster_rpc::SearchQuery::try_from(negative).is_err());
     }
 
     #[test]

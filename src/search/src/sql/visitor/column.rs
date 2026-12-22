@@ -154,7 +154,7 @@ impl VisitorMut for ColumnVisitor<'_> {
             && let Expr::Value(ValueWithSpan {
                 value: Value::Number(n, _),
                 ..
-            }) = without_parens(limit)
+            }) = limit
             && let Ok(num) = n.to_string().parse::<i64>()
         {
             self.limit = Some(num);
@@ -198,14 +198,6 @@ fn select_item_at_ordinal<'a>(expr: &Expr, projection: &'a [SelectItem]) -> Opti
     };
     let ordinal = ordinal.to_string().parse::<usize>().ok()?;
     projection.get(ordinal.checked_sub(1)?)
-}
-
-/// `expr` without the parentheses around it, as in `LIMIT (5)`.
-fn without_parens(mut expr: &Expr) -> &Expr {
-    while let Expr::Nested(inner) = expr {
-        expr = inner;
-    }
-    expr
 }
 
 #[cfg(test)]
@@ -370,7 +362,7 @@ mod tests {
 
     #[test]
     fn test_column_visitor_limit_ignores_offset() {
-        let sql = "SELECT * FROM users LIMIT ((100)) OFFSET 50";
+        let sql = "SELECT * FROM users LIMIT 100 OFFSET 50";
         let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()

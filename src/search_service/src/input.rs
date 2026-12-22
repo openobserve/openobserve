@@ -118,9 +118,10 @@ impl SearchInput {
 pub enum SearchMode {
     /// Partition by partition, each page sent as soon as it is searched.
     Partitions,
-    /// The whole window as one partition, with no partition plan or cache.
+    /// The whole window as one search: no partitions, paging or re-sorting.
     WholeWindow,
-    /// Partitions folded into one result.
+    /// Partitions folded into one result; with no SQL LIMIT it fetches one row past the default
+    /// limit, so the result can report that the limit cut rows off.
     FoldedPartitions,
 }
 

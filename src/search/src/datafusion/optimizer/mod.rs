@@ -261,9 +261,7 @@ pub fn generate_physical_optimizer_rules(
                 rules.push(generate_remote_scan_rules(req, sql, context));
             }
             PhysicalOptimizerContext::AggregateTopk => {
-                // Only the SQL's own LIMIT asks for the top rows; a page size does not.
-                let limit = sql.limit_clause.unwrap_or(0);
-                rules.push(Arc::new(AggregateTopkRule::new(limit)));
+                rules.push(Arc::new(AggregateTopkRule::new(req.limit)));
             }
             PhysicalOptimizerContext::StreamingAggregation(context) => {
                 if let Some(context) = context {
