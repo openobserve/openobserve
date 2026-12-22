@@ -29,6 +29,7 @@ vi.mock("@/services/http", () => ({
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 
+import { AxiosError, type AxiosResponse } from "axios";
 import analytics from "@/services/product_analytics";
 import llmDiscoveryService, { DISCOVERY_MAX_PAGE_SIZE } from "./llm-discovery.service";
 
@@ -331,7 +332,90 @@ describe("llmDiscoveryService.search", () => {
   });
 });
 
+/** The rejection axios raises for an HTTP error answer. */
+function httpError(status: number, data: unknown = "") {
+  return new AxiosError("failed", undefined, undefined, undefined, {
+    status,
+    data,
+  } as AxiosResponse);
+}
+
+const traceRefs = (...ids: string[]) =>
+  ids.map((targetId, i) => ({
+    scope: "trace" as const,
+    targetId,
+    traceId: null,
+    refTimestamp: i + 1,
+  }));
+
+const ITEMS_URL = "/api/acme/annotation_queues/queue-1/items";
+
 describe("llmDiscoveryService.addToQueue", () => {
+  it("adds one item through the single-item endpoint, which every server has", async () => {
+    mockPost.mockResolvedValue({ data: { id: "item-1" } });
+
+    const result = await llmDiscoveryService.addToQueue("acme", "queue-1", traceRefs("t1"));
+
+    expect(result).toEqual({ enqueued: 1, skipped: 0, errors: [] });
+    expect(mockPost.mock.calls).toEqual([
+      [ITEMS_URL, { refType: "trace", refId: "t1", refTraceId: undefined, refTraceStartTime: 1 }],
+    ]);
+  });
+
+  it("counts a single conflict as already queued and passes other failures on", async () => {
+    mockPost.mockRejectedValueOnce(httpError(409, { message: "already queued" }));
+    await expect(
+      llmDiscoveryService.addToQueue("acme", "queue-1", traceRefs("t1")),
+    ).resolves.toEqual({ enqueued: 0, skipped: 1, errors: [] });
+
+    mockPost.mockRejectedValueOnce(httpError(403));
+    await expect(
+      llmDiscoveryService.addToQueue("acme", "queue-1", traceRefs("t1")),
+    ).rejects.toThrow("failed");
+    expect(analytics.track).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["405", httpError(405)],
+    ["an empty 404", httpError(404)],
+  ])("adds items one by one when the batch route answers %s", async (_, missing) => {
+    mockPost.mockImplementation((url: string, body: { refId: string }) => {
+      if (url === `${ITEMS_URL}/batch`) return Promise.reject(missing);
+      if (body.refId === "known") return Promise.reject(httpError(409));
+      if (body.refId === "denied") return Promise.reject(httpError(403));
+      return Promise.resolve({ data: {} });
+    });
+
+    const items = traceRefs("new", "known", "denied");
+    const result = await llmDiscoveryService.addToQueue("acme", "queue-1", items);
+
+    expect(result).toMatchObject({
+      enqueued: 1,
+      skipped: 1,
+      errors: [{ index: 2, refType: "trace", refId: "denied", status: 403 }],
+    });
+    expect(mockPost.mock.calls.map(([url]) => url)).toEqual([
+      `${ITEMS_URL}/batch`,
+      ITEMS_URL,
+      ITEMS_URL,
+      ITEMS_URL,
+    ]);
+    expect(analytics.track).toHaveBeenCalledWith("llm_discovery_items_queued", { count: 1 });
+  });
+
+  it.each([
+    ["a missing queue", httpError(404, { code: 404, message: "Annotation Queue not found" })],
+    ["a refusal", httpError(403)],
+    ["a server failure", httpError(500)],
+    ["a lost connection", new AxiosError("failed")],
+  ])("does not retry a batch one by one after %s", async (_, error) => {
+    mockPost.mockRejectedValue(error);
+    await expect(
+      llmDiscoveryService.addToQueue("acme", "queue-1", traceRefs("a", "b")),
+    ).rejects.toBe(error);
+    expect(mockPost).toHaveBeenCalledTimes(1);
+  });
+
   it("posts one batch request for N items", async () => {
     mockPost.mockResolvedValue({ data: { enqueued: 2, skipped: 0, errors: [] } });
 

@@ -746,7 +746,7 @@ function durationLabel(row: LlmDiscoveryItem) {
 let seq = 0;
 let inflight: AbortController | null = null;
 
-async function fetchItems(keepSelected: string[] = []) {
+async function fetchItems(keepSelected: () => string[] = () => []) {
   if (!orgId.value) return;
   const mine = ++seq;
   inflight?.abort();
@@ -767,9 +767,8 @@ async function fetchItems(keepSelected: string[] = []) {
     items.value = res.items;
     total.value = res.total;
     scopeTotals.value = res.scopeTotals;
-    selectedIds.value = res.items
-      .map((item) => item.targetId)
-      .filter((id) => keepSelected.includes(id));
+    const kept = new Set(keepSelected());
+    selectedIds.value = res.items.map((item) => item.targetId).filter((id) => kept.has(id));
     lastRunAt.value = Date.now();
   } catch {
     if (mine !== seq) return;
@@ -1046,11 +1045,15 @@ async function addToQueue(queue: LlmQueue, rows: LlmDiscoveryItem[]) {
           router.push({
             name: "aiQueueWorkbench",
             params: { id: queue.id },
-            query: orgQuery.value,
+            query: { org_identifier: org },
           }),
       },
     });
-    if (!isUnmounted) await fetchItems(result.errors.map(({ index }) => rows[index].targetId));
+    if (isUnmounted || orgId.value !== org) return;
+    const failed = new Set(result.errors.map(({ index }) => index));
+    const done = new Set(rows.flatMap((row, i) => (failed.has(i) ? [] : row.targetId)));
+    // The user may have picked other rows meanwhile, so only the finished ones are dropped.
+    await fetchItems(() => selectedIds.value.filter((id) => !done.has(id)));
   } catch {
     toast({ variant: "error", message: t("aiObservability.discovery.addError") });
   } finally {

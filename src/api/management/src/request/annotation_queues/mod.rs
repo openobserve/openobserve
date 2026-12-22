@@ -587,7 +587,7 @@ pub async fn enqueue_annotation_queue_items_batch(
 
     MetaHttpResponse::json(BatchEnqueueAnnotationQueueItemsResponseBody {
         enqueued: insert_outcome.enqueued,
-        skipped: resolved.skipped + insert_outcome.skipped,
+        skipped: insert_outcome.skipped,
         errors,
     })
 }

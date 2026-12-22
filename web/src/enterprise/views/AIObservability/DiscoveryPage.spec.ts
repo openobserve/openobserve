@@ -24,7 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryClient } from "@/composables/query/queryClient";
 import { llmQueueKeys } from "@/services/llm-queues.service.querykeys";
 
-import { ref } from "vue";
+import { reactive, ref } from "vue";
 import type * as Vuex from "vuex";
 import { useStore } from "vuex";
 import {
@@ -803,6 +803,67 @@ describe("DiscoveryPage add to queue", () => {
     await first;
     await flushPromises();
     expect(state.addingId).toBeNull();
+  });
+
+  describe("when the page changes while the add runs", () => {
+    function slowAdd() {
+      let finish!: (val: { enqueued: number; skipped: number; errors: [] }) => void;
+      mockAddToQueue.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      return () => finish({ enqueued: 1, skipped: 0, errors: [] });
+    }
+
+    afterEach(() => {
+      vi.mocked(useStore).mockReset();
+      vi.mocked(useStore).mockImplementation(
+        () =>
+          ({
+            state: { selectedOrganization: { identifier: "test-org" } },
+          }) as unknown as ReturnType<typeof useStore>,
+      );
+    });
+
+    it("links to the queue in the organization it was added to and leaves the new one alone", async () => {
+      const store = reactive({ state: { selectedOrganization: { identifier: "test-org" } } });
+      vi.mocked(useStore).mockReturnValue(store as unknown as ReturnType<typeof useStore>);
+      const finish = slowAdd();
+      const wrapper = await mountPage();
+      const state = (wrapper.vm as any).$.setupState;
+      const pending = state.addToQueue({ id: "q1", name: "Safety" }, [state.items[0]]);
+
+      store.state.selectedOrganization.identifier = "other-org";
+      finish();
+      await pending;
+
+      mockToast.mock.calls[0][0].action.handler();
+      expect(mockPush).toHaveBeenCalledWith({
+        name: "aiQueueWorkbench",
+        params: { id: "q1" },
+        query: { org_identifier: "test-org" },
+      });
+      expect(mockSearch).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps rows picked meanwhile and drops only the added ones", async () => {
+      const row = searchResult().items[0];
+      const rows = ["added", "picked"].map((targetId) => ({ ...row, targetId }));
+      mockSearch.mockResolvedValue({ ...searchResult(), items: rows });
+      const finish = slowAdd();
+      const wrapper = await mountPage();
+      const state = (wrapper.vm as any).$.setupState;
+      state.selectedIds = ["added"];
+      const pending = state.addToQueue({ id: "q1", name: "Safety" }, [rows[0]]);
+
+      state.selectedIds = ["added", "picked"];
+      finish();
+      await pending;
+
+      expect(mockSearch).toHaveBeenCalledTimes(2);
+      expect(state.selectedIds).toEqual(["picked"]);
+    });
   });
 
   it("never aborts the add when the page is left, and still reports it without a refetch", async () => {
