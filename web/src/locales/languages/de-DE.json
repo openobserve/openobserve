@@ -41753,10 +41753,8 @@
       "fieldsNamed": "Genannte Felder",
       "advice": "Empfehlung",
       "effect": "Auswirkung",
-      "values": "Werte",
-      "valuesHelp": "Eindeutige Werte in den beprobten Zeilen",
       "valueOf": "Wert von {field}",
-      "rows24h": "Zeilen, 24 h",
+      "rows7d": "Zeilen, 7 Tage",
       "service": "Service",
       "spans24h": "Spans, 24 h",
       "errors": "Fehler",
@@ -41797,7 +41795,7 @@
       "patternCoverage": "Textmuster decken {covered} der letzten {days} Tage ab",
       "queries": "Abfragen: letzte {days} Tage",
       "sizes": "{queries} · Größen: {files} Dateien aus den letzten 7 Tagen beprobt, {time}",
-      "values": "Zeilen: letzte 24 Stunden, abgefragt beim Öffnen eines Felds",
+      "values": "Werte aus den letzten 7 Tagen",
       "spans": "Spans: letzte 24 Stunden, abgefragt beim Öffnen dieses Tabs"
     },
     "fields": {
@@ -41827,11 +41825,9 @@
       "patternsReason": "Logmuster werden aus einer Stichprobe von Zeilen gewonnen, die dieser Stream noch nicht hat."
     },
     "values": {
-      "about": "Über diese Felder",
-      "fieldsLine": "Felder mit höchstens 50 unterschiedlichen Werten in der Stichprobe",
       "noFields": "Kein Feld mit wenigen Werten in der Stichprobe",
       "pick": "Feld auswählen",
-      "noRows": "Keine Zeilen in den letzten 24 Stunden",
+      "noRows": "Keine Zeilen in den letzten 7 Tagen",
       "other": "Andere Werte",
       "empty": "(leer)",
       "viewRecords": "Passende Datensätze in Logs anzeigen"
@@ -41922,7 +41918,7 @@
       "frequency": "Ausführungshäufigkeit",
       "frequencyHelp": "Wie oft die Analyse aktualisiert wird.",
       "window": "Analysezeitraum",
-      "windowHelp": "Wie weit zurück Abfragen und Volumen gezählt werden; ungenutzt bedeutet, dass nichts es in diesem Zeitraum verwendet hat. Größen und sensible Befunde stammen aus einer Stichprobe der letzten 7 Tage, und die Werteverteilung zeigt die letzten 24 Stunden.",
+      "windowHelp": "Wie weit zurück Abfragen und Volumen gezählt werden; unbenutzt bedeutet, dass es in diesem Zeitraum nicht verwendet wurde. Größen und sensible Befunde stammen aus einer Stichprobe der letzten 7 Tage, und die Wertverteilung zeigt die letzten 7 Tage.",
       "hours": "{count} Stunde | {count} Stunden",
       "days": "{count} Tag | {count} Tage",
       "save": "Speichern",

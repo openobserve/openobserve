@@ -20,9 +20,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/locales";
 import type { AdvisorStreamType, FindingView } from "@/services/telemetry_advisor";
 import AdvisorUnusedBanner from "./AdvisorUnusedBanner.vue";
+import AdvisorStreamSettingsDrawer from "./AdvisorStreamSettingsDrawer.vue";
 
 const { push, rules } = vi.hoisted(() => ({ push: vi.fn(), rules: vi.fn() }));
 
+vi.mock("@/components/logstream/schema.vue", () => ({ default: { template: "<i />" } }));
 vi.mock("@/composables/query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/composables/query")>()),
   useOrgId: () => ref("acme"),
@@ -87,6 +89,16 @@ describe("AdvisorUnusedBanner", () => {
     expect(push).toHaveBeenCalledWith(
       expect.objectContaining({ query: { org_identifier: "acme", tab: "applied" } }),
     );
+    wrapper.unmount();
+  });
+
+  it("opens the stream settings drawer on Configuration for Shorten retention", async () => {
+    const wrapper = await render("logs");
+    expect(wrapper.getComponent(AdvisorStreamSettingsDrawer).props("open")).toBe(false);
+    await wrapper.get(id("retention")).trigger("click");
+    const drawer = wrapper.getComponent(AdvisorStreamSettingsDrawer);
+    expect(drawer.props()).toMatchObject({ open: true, tab: "configuration", stream: "old" });
+    expect(push).not.toHaveBeenCalled();
     wrapper.unmount();
   });
 

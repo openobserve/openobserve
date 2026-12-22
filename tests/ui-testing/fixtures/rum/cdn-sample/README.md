@@ -50,8 +50,8 @@ When that happens RUM metrics still work, but the browser console shows
 `ChunkLoadError: Loading chunk recorder failed` and **Session Replay never
 records**. This is a provisioning issue on the OpenObserve CDN, not a config
 error — nothing in `o2-rum.js` can fix it. The E2E suite handles it by
-resolving the SDK version **best-effort** (probing candidates against the CDN
-and falling back to the pin — see
+using the pinned version unless `RUM_SDK_VERSION` or `RUM_SDK_TRACK_LATEST=true`
+selects another (probed against the CDN, falling back to the pin — see
 `tests/ui-testing/playwright-tests/utils/rum-sdk-version.js`) and by
 **skipping the session-replay assertions with a logged warning** when the
 recorder chunk is not served, instead of failing CI on an external outage.

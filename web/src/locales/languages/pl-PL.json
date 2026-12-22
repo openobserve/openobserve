@@ -41753,10 +41753,8 @@
       "fieldsNamed": "Pola, które wymienia",
       "advice": "Zalecenie",
       "effect": "Efekt",
-      "values": "Wartości",
-      "valuesHelp": "Unikalne wartości wśród próbkowanych wierszy",
       "valueOf": "Wartość pola {field}",
-      "rows24h": "Wiersze, 24 h",
+      "rows7d": "Wiersze, 7 dni",
       "service": "Usługa",
       "spans24h": "Spany, 24 h",
       "errors": "Błędy",
@@ -41797,7 +41795,7 @@
       "patternCoverage": "Analiza wzorców tekstowych obejmuje {covered} z ostatnich {days} dni",
       "queries": "Zapytania: ostatnie {days} dni",
       "sizes": "{queries} · Rozmiary: próbkowano {files} plików z ostatnich 7 dni, {time}",
-      "values": "Wiersze: ostatnie 24 godziny, odpytywane po otwarciu pola",
+      "values": "Wartości z ostatnich 7 dni",
       "spans": "Spany: ostatnie 24 godziny, odpytywane po otwarciu tej zakładki"
     },
     "fields": {
@@ -41827,11 +41825,9 @@
       "patternsReason": "Wzorce logów są wyznaczane z próbki wierszy, której ten strumień jeszcze nie ma."
     },
     "values": {
-      "about": "O tych polach",
-      "fieldsLine": "Pola z co najwyżej 50 unikalnymi wartościami w próbce",
-      "noFields": "Brak pola z niewieloma wartościami w próbce",
+      "noFields": "W próbce brak pola z małą liczbą wartości",
       "pick": "Wybierz pole",
-      "noRows": "Brak wierszy w ostatnich 24 godzinach",
+      "noRows": "Brak wierszy z ostatnich 7 dni",
       "other": "Inne wartości",
       "empty": "(puste)",
       "viewRecords": "Zobacz pasujące rekordy w Logach"
@@ -41922,7 +41918,7 @@
       "frequency": "Częstotliwość uruchamiania",
       "frequencyHelp": "Jak często analiza jest odświeżana.",
       "window": "Okno analizy",
-      "windowHelp": "Jak daleko wstecz liczone są zapytania i wolumen; nieużywane oznacza, że nic nie użyło go w tym okresie. Rozmiary i wrażliwe ustalenia pochodzą z próbki z ostatnich 7 dni, a rozkład wartości pokazuje ostatnie 24 godziny.",
+      "windowHelp": "Jak daleko wstecz liczone są zapytania i wolumen; nieużywany oznacza brak użycia w tym okresie. Rozmiary i ustalenia dotyczące danych wrażliwych pochodzą z próbki z ostatnich 7 dni, a rozkład wartości pokazuje ostatnie 7 dni.",
       "hours": "{count} godzina | {count} godzin",
       "days": "{count} dzień | {count} dni",
       "save": "Zapisz",
