@@ -232,6 +232,25 @@ async fn can_deploy_agents(org_id: &str, user_id: &str) -> bool {
     }
 }
 
+/// Agent tokens need an org admin on top of the folder route check: `?folder=` can satisfy that
+/// check, yet every token authorizes runners across the whole org.
+async fn require_org_admin(org_id: &str, user_id: &str) -> Result<(), Response> {
+    if openobserve_core::users::is_org_admin(org_id, user_id).await {
+        Ok(())
+    } else {
+        Err(MetaHttpResponse::forbidden("Admin or Root role required"))
+    }
+}
+
+/// A response that carries raw `o2syn_` tokens, which no cache may keep.
+fn token_response<T: serde::Serialize>(body: T) -> Response {
+    (
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(body),
+    )
+        .into_response()
+}
+
 // ── Runs API ──────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Default, Deserialize)]
@@ -2468,16 +2487,6 @@ pub struct SetAgentTokenEnabledRequest {
     pub enabled: bool,
 }
 
-// Token handlers require an org admin on top of the folder route check: `?folder=` can satisfy
-// that check, yet every token authorizes runners across the whole org.
-async fn require_org_admin(org_id: &str, user_id: &str) -> Result<(), Response> {
-    if openobserve_core::users::is_org_admin(org_id, user_id).await {
-        Ok(())
-    } else {
-        Err(MetaHttpResponse::forbidden("Admin or Root role required"))
-    }
-}
-
 #[utoipa::path(
     get,
     path = "/{org_id}/synthetics/agent-tokens",
@@ -2504,7 +2513,7 @@ pub async fn list_agent_tokens(
         return resp;
     }
     match openobserve_synthetics::service::list_agent_tokens(&org_id).await {
-        Ok(tokens) => MetaHttpResponse::json(serde_json::json!({ "tokens": tokens })),
+        Ok(tokens) => token_response(serde_json::json!({ "tokens": tokens })),
         Err(e) => {
             tracing::error!("[synthetics] list_agent_tokens: {e}");
             MetaHttpResponse::error(StatusCode::INTERNAL_SERVER_ERROR.as_u16(), e.to_string())
@@ -2548,7 +2557,7 @@ pub async fn create_agent_token(
     )
     .await
     {
-        Ok(secret) => MetaHttpResponse::json(secret),
+        Ok(secret) => token_response(secret),
         Err(e) => {
             let msg = e.to_string();
             if msg.contains("already exists")
@@ -2598,7 +2607,7 @@ pub async fn rotate_agent_token(
     )
     .await
     {
-        Ok(secret) => MetaHttpResponse::json(secret),
+        Ok(secret) => token_response(secret),
         Err(e) => {
             let msg = e.to_string();
             if msg.contains("already exists") {
@@ -2953,6 +2962,13 @@ mod tests {
             ];
             for (i, resp) in responses.iter().enumerate() {
                 assert_eq!(resp.status(), StatusCode::OK, "{email} handler {i}");
+                // The toggle, at index 2, answers no token.
+                let cache = resp.headers().get(axum::http::header::CACHE_CONTROL);
+                assert_eq!(
+                    cache.is_some_and(|v| v == "no-store"),
+                    i != 2,
+                    "handler {i}"
+                );
             }
             let tokens = openobserve_synthetics::service::list_agent_tokens(&org)
                 .await

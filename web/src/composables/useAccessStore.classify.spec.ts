@@ -296,6 +296,7 @@ describe("access store classification", () => {
     ["POST", `/api/acme/org_cleanup_tasks/${ID}/retry`],
     // The server requires an org admin, which no role permission grants.
     ["GET", "/api/acme/synthetics/agent-tokens"],
+    ["POST", "/api/acme/synthetics/agent-tokens"],
     ["POST", "/api/acme/synthetics/agent-tokens/rotate"],
     ["PATCH", "/api/acme/synthetics/agent-tokens/eu-west"],
     // The server checks a raw PATCH, which no role permission grants.

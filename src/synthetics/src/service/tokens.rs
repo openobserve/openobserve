@@ -57,7 +57,7 @@ pub async fn list_agent_tokens(org_id: &str) -> anyhow::Result<Vec<AgentTokenInf
 /// let an operator scope a credential to a region/site by convention (Prabhat
 /// "one per region/agent") and embed it in that region's agents — without
 /// touching the default token the Lambda dispatcher uses. Returns the raw value
-/// (shown once). Fails if the name is taken (unique `(org, name)`).
+/// Fails if the name is taken (unique `(org, name)`).
 pub async fn create_agent_token(
     org_id: &str,
     name: &str,
@@ -114,7 +114,7 @@ pub async fn create_agent_token(
 /// The operator disables the old token (via [`set_agent_token_enabled`]) once
 /// every agent has been re-provisioned. `name` lets an operator label a
 /// per-region/per-agent token; omitted → a timestamped name. Returns the raw
-/// value (shown once).
+/// value.
 pub async fn rotate_agent_token(
     org_id: &str,
     name: Option<String>,
