@@ -314,9 +314,9 @@ pub fn get_aggregation_cache_key(
     histogram_offset: i64,
     redaction_digest: Option<&str>,
 ) -> u64 {
-    // Bump whenever cached partial states can change shape, e.g. on a DataFusion upgrade:
-    // files are read back by column position and an older layout no longer lines up.
-    let mut hash_body = vec!["aggregation-v3".to_string(), sql.to_string()];
+    // Bump whenever cached partial states can change shape or values, e.g. on a DataFusion upgrade:
+    // files are read back by column position and nothing else tells an older one apart.
+    let mut hash_body = vec!["aggregation-v4".to_string(), sql.to_string()];
     // `histogram(_timestamp)` buckets by the time range, so equal SQL can hold different buckets.
     if let Some(interval) = histogram_interval {
         hash_body.push(format!("histogram_interval={interval}"));
@@ -408,7 +408,7 @@ mod tests {
         assert_eq!(
             utc,
             config::utils::hash::sum64(
-                &["aggregation-v3", sql, "histogram_interval=86400"].join(",")
+                &["aggregation-v4", sql, "histogram_interval=86400"].join(",")
             ),
             "UTC keys must not change"
         );
@@ -422,7 +422,7 @@ mod tests {
         let clusters = ["c1".to_string(), "c2".to_string()];
         let key =
             get_aggregation_cache_key("SELECT 1", &regions, &clusters, Some(60), 5, Some("d"));
-        let body = "aggregation-v3,SELECT 1,histogram_interval=60,histogram_offset=5,r1,c1,c2,d";
+        let body = "aggregation-v4,SELECT 1,histogram_interval=60,histogram_offset=5,r1,c1,c2,d";
         assert_eq!(
             key,
             config::utils::hash::sum64(body),
