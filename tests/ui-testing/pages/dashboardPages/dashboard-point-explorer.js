@@ -183,7 +183,7 @@ export default class DashboardPointExplorerPage {
 
   /** Left-click the bar of one named series in a dashboard panel, which opens the panel's drilldown menu. */
   async clickBarOfSeries(title, seriesName) {
-    const scope = `${SEL.panelContainer}[data-test-panel-title="${title}"] ${SEL.chartRenderer}`;
+    const scope = this.panelActions.panelChartScope(title);
     let point = null;
     await expect
       .poll(

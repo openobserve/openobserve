@@ -776,6 +776,27 @@ export default class DashboardactionPage {
     return [...new Set(names)];
   }
 
+  /** Selector of the chart inside the dashboard panel titled `title`. */
+  panelChartScope(title) {
+    return `[data-test="dashboard-panel-container"][data-test-panel-title="${title}"] [data-test="chart-renderer"]`;
+  }
+
+  /** Names of the series one dashboard panel draws. */
+  async getPanelSeriesNames(title) {
+    return this.getChartSeriesNames(this.panelChartScope(title));
+  }
+
+  /** Each named series of one dashboard panel with the sum of its points, sorted by name. */
+  async getPanelSeriesTotals(title) {
+    return (await this.getChartSeries(this.panelChartScope(title)))
+      .filter((s) => s.name)
+      .map((s) => ({
+        name: s.name,
+        total: s.values.filter((v) => typeof v === "number").reduce((a, b) => a + b, 0),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   async getChartSeries(scopeSelector = '[data-test="chart-renderer"]') {
     const charts = await this.getChartOptionSnapshots(scopeSelector);
     return charts.flatMap((chart) =>

@@ -99,21 +99,11 @@ test.describe(
       await explorer.openDashboard(seed.dashboardUrl(id));
       await explorer.waitForPanelChart(BREAKDOWN_PANEL);
 
-      const totals = async () =>
-        (await pm.dashboardPanelActions.getChartSeries())
-          .filter((s) => s.name)
-          .map((s) => ({
-            name: s.name,
-            total: s.values
-              .filter((v) => typeof v === "number")
-              .reduce((a, b) => a + b, 0),
-          }))
-          .sort((a, b) => a.name.localeCompare(b.name));
       await expect
-        .poll(totals, {
-          timeout: 30000,
-          message: "one series per svc value",
-        })
+        .poll(
+          () => pm.dashboardPanelActions.getPanelSeriesTotals(BREAKDOWN_PANEL),
+          { timeout: 30000, message: "one series per svc value" },
+        )
         .toEqual(SERIES_TOTALS);
 
       for (const [series, filter] of SERIES_FILTERS) {
@@ -154,18 +144,12 @@ test.describe(
       ).toHaveText(/100\/160 series/, { timeout: 30000 });
 
       await explorer.waitForPanelChart("one axis");
-      const oneAxisSeries = async () =>
-        (
-          await pm.dashboardPanelActions.getChartSeriesNames(
-            '[data-test="dashboard-panel-container"][data-test-panel-title="one axis"] [data-test="chart-renderer"]',
-          )
-        ).length;
       await expect
-        .poll(oneAxisSeries, {
+        .poll(() => pm.dashboardPanelActions.getPanelSeriesNames("one axis"), {
           timeout: 30000,
           message: "every host is drawn",
         })
-        .toBe(80);
+        .toHaveLength(80);
       await expect(
         pm.dashboardNotices.panelNoticeChip("one axis", "series-cap"),
       ).toHaveCount(0);
