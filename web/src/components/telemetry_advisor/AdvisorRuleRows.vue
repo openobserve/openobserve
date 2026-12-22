@@ -70,10 +70,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :class="{ 'opacity-60': outdated }"
       data-test="telemetry-advisor-rule-rows-empty"
     >
+      <!-- An unfinished search with no rows proves nothing, so it must not claim none or all match. -->
       {{
-        which === "dropped"
-          ? t("telemetryAdvisor.rule.rows.noneDropped", { days })
-          : t("telemetryAdvisor.rule.rows.noneKept", { days })
+        current.partial.value
+          ? t("telemetryAdvisor.live.partial")
+          : which === "dropped"
+            ? t("telemetryAdvisor.rule.rows.noneDropped", { days })
+            : t("telemetryAdvisor.rule.rows.noneKept", { days })
       }}
     </OText>
     <div

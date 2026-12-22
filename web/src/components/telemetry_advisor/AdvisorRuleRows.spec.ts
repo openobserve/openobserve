@@ -159,6 +159,15 @@ describe("AdvisorRuleRows", () => {
     expect(sqlOf(searches[0])).toContain("(a = 2)");
   });
 
+  it("claims neither none nor all when the search did not finish", async () => {
+    const wrapper = mountRows();
+    await settle();
+    searches[0].partial.value = true;
+    finish(searches[0], []);
+    await settle();
+    expect(wrapper.get(id("empty")).text()).toContain("Partial result");
+  });
+
   it("says when no rows match, and when the rule drops every row", async () => {
     const wrapper = mountRows();
     await settle();
