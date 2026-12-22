@@ -81,6 +81,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-if="diff.refused"
           variant="info"
           dense
+          class="wrap-anywhere"
           data-test="telemetry-advisor-fleet-refused"
         >
           {{ t("telemetryAdvisor.fleet.refused", { reason: raw(diff.refused) }) }}
@@ -110,23 +111,19 @@ import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import {
-  serverMessage,
-  type DraftToken,
-  type FleetChoice,
-  type RuleTarget,
-} from "@/services/telemetry_advisor";
+import { serverMessage, type FleetChoice, type RuleTarget } from "@/services/telemetry_advisor";
 import {
   advisorFleetDiffQuery,
   advisorFleetTargetsQuery,
 } from "@/services/telemetry_advisor.queries";
+import type { FleetReady } from "./useRuleSave";
 
 const props = defineProps<{
   ruleId: string;
   target: RuleTarget;
   keys: Record<string, string>;
 }>();
-const ready = defineModel<{ choice: FleetChoice; token: DraftToken } | null>("ready", {
+const ready = defineModel<FleetReady | null>("ready", {
   required: true,
 });
 /** A configuration is chosen and its diff is still loading, so it is not ready yet. */
@@ -217,7 +214,10 @@ const diffQuery = useQuery(() =>
     { enabled: !!orgId.value && !!choice.value, retry: false },
   ),
 );
-const diff = computed(() => (choice.value ? (diffQuery.data.value ?? null) : null));
+// A failed refetch keeps the old answer, which is no longer the diff on screen.
+const diff = computed(() =>
+  choice.value && !diffQuery.isError.value ? (diffQuery.data.value ?? null) : null,
+);
 
 watch(selected, () => (confirmed.value = false));
 watch(

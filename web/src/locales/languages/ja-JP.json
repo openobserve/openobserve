@@ -41956,7 +41956,8 @@
       "title": {
         "rows": "行を破棄",
         "field": "フィールドを破棄",
-        "stream": "メトリクスを破棄"
+        "stream": "メトリクスを破棄",
+        "aggregation": "ラベルを統合"
       },
       "condition": "条件",
       "runAgain": "再度プレビュー",
@@ -42076,7 +42077,8 @@
       "kind": {
         "rows": "行",
         "field": "フィールド",
-        "stream": "メトリクス"
+        "stream": "メトリクス",
+        "aggregation": "統合したラベル"
       },
       "wholeStream": "ストリーム全体",
       "path": {
@@ -42117,7 +42119,12 @@
       "streamDeleted": "ストリーム削除済み",
       "emptyStart": "まず概要で推奨の「破棄」を選びます。適用したルールはここに表示されます。",
       "goToOverview": "概要へ移動",
-      "search": "ルールを検索"
+      "search": "ルールを検索",
+      "merge": {
+        "turnOff": "アドバイザーは Fleet の構成からこのルールを削除し、新しいバージョンを公開します。そのバージョンを Fleet でロールアウトすると、新しいデータにラベルが再び残ります。ルールが自分の下書きにしかない場合は、下書きだけが変わります。すでに削除されたラベルは復元できません。",
+        "stop": "これはマージを元に戻しません。ラベルは引き続き削除されます。元に戻すには、Collector の構成からこのブロックを削除してください。",
+        "versionPublished": "ルールを含まないバージョン {version} を公開しました。ラベルを再び残すには、Fleet でロールアウトしてください。"
+      }
     },
     "effect": {
       "titleRows": "破棄: {rule}",
@@ -42127,12 +42134,14 @@
       "chart": {
         "rows": "条件に一致する 1 日あたりの行数",
         "field": "{field} を含む 1 日あたりの行数",
-        "stream": "受信した 1 日あたりの行数"
+        "stream": "受信した 1 日あたりの行数",
+        "aggregation": "受信した 1 日あたりの行数"
       },
       "dayValue": {
         "rows": "一致する行 {count} 件 | 一致する行 {count} 件",
         "field": "フィールドを含む行 {count} 件 | フィールドを含む行 {count} 件",
-        "stream": "{count} 行 | {count} 行"
+        "stream": "{count} 行 | {count} 行",
+        "aggregation": "{count} 行 | {count} 行"
       },
       "markRegistered": "破線はルールが登録された時点({time})を示します。",
       "markRollout": "破線はロールアウトが開始された時点({time})を示します。",
@@ -42150,7 +42159,8 @@
         "notApplicable": "該当なし",
         "othersNote": {
           "field": "フィールドルールは行数を変えません。",
-          "stream": "メトリクス全体を意図的に削除しています。"
+          "stream": "メトリクス全体を意図的に削除しています。",
+          "aggregation": "統合されるのはこのメトリクスのシリーズだけです。"
         },
         "othersLater": "ルールが有効になるとチェックされます",
         "othersFell": "その他の行が減少しました",
@@ -42185,7 +42195,8 @@
       "quantity": {
         "rows": "1 日あたりの一致行数: 以前 {before}、以降 {after}",
         "field": "フィールドを含む 1 日あたりの行数: 以前 {before}、以降 {after}",
-        "stream": "1 日あたりの行数: 以前 {before}、以降 {after}"
+        "stream": "1 日あたりの行数: 以前 {before}、以降 {after}",
+        "aggregation": "1 日あたりの行数: 以前 {before}、以降 {after}"
       },
       "others": "1 日あたりのその他の行数: 以前 {before}、以降 {after}",
       "collateral": "ルールに一致しない行が半分以上減少しました。変更が破棄すべきものだけを破棄しているか確認してください。",
@@ -42199,6 +42210,7 @@
       "fleet": {
         "draft_in_fleet": "Fleet でドラフト",
         "draft_discarded": "ドラフト破棄済み",
+        "incomplete": "不完全",
         "published_not_rolled_out": "公開済み・未ロールアウト",
         "rolling_out": "ロールアウト中",
         "rolled_out": "ロールアウト済み",
@@ -42206,13 +42218,19 @@
         "explain": {
           "draft_in_fleet": "変更は構成のドラフトにあります。Fleet で公開してください。",
           "draft_discarded": "ドラフトにも後のバージョンにも変更がありません。破棄または削除されました。",
+          "incomplete": "設定にこの変更の一部しか含まれていないため、メトリクスが失われるか二重に保存される可能性があります。このルールをオフにしてから、ラベルをもう一度統合してください。",
           "published_not_rolled_out": "バージョン {version} に変更が含まれています。まだ実行しているフリートはありません。",
           "rolling_out": "バージョン {version} は {time} からロールアウト中です。",
           "rolled_out": "バージョン {version} は {time} からフリートで実行されています。"
         }
       },
       "tooEarlyRollout": "ロールアウト開始から 1 時間未満です。後でもう一度開いてください。",
-      "periodRollout": "前: ロールアウトが始まった {registered} までの 7 日間。以降: {since} から。"
+      "periodRollout": "前: ロールアウトが始まった {registered} までの 7 日間。以降: {since} から。",
+      "titleAggregation": "統合したラベル: {labels}",
+      "explainMerge": {
+        "in_effect": "統合したラベルの受信が止まりました。",
+        "not_in_effect": "統合したラベルがまだ届いています。変更が Collector に反映されているか、すべての送信側が Collector を経由しているかを確認してください。"
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42257,7 +42275,6 @@
     "merge": {
       "open": "統合を分析",
       "title": "ラベルを統合",
-      "subTitle": "{count} 個のラベルを統合した場合のプレビューです。何も変更されません。 | {count} 個のラベルを統合した場合のプレビューです。何も変更されません。",
       "saves": "マージで削減できるもの",
       "period": "直近 {minutes} 分間のおおよそのアクティブなシリーズ：{range}。 | 直近 {minutes} 分間のおおよそのアクティブなシリーズ：{range}。",
       "notCounted": "集計されていません。",
@@ -42297,10 +42314,13 @@
         "objectsNotScanned": "完了した実行で保存済みオブジェクトをスキャンしたものはまだありません。",
         "runErrors": "前回の実行はエラーで終了したため、一部の情報が欠けている可能性があります: {error}",
         "objectsNotChecked": "次の種類の保存済みオブジェクトはチェックされません: {kinds}。",
-        "labelLookups": "Prometheus API によるラベルと時系列の検索は記録されません。",
-        "attributeMapping": "各ラベルがどのコレクタ属性に由来するかは確認されていません。",
-        "notACounter": "集計されるのは累積カウンターのみです。このメトリクスは {type} です。"
-      }
+        "labelLookups": "Prometheus API によるラベルと時系列の検索は記録されません。"
+      },
+      "config": "推奨される Collector の設定",
+      "configIntro": "Collector で {labels} を取り除きます。メトリクス名は変わりません。",
+      "configExisting": "このメトリクスの {labels} をマージするルールがすでにあります。ほかのラベルをマージするには、先にそのルールを適用済みの一覧から外してください。",
+      "configByHand": "これを Collector に追加してから、ここに戻って「適用しました」をクリックしてください。",
+      "checking": "設定を準備しています…"
     },
     "subtitle": "未使用、肥大化、機密のテレメトリを見つけて対処します",
     "lastRun": "前回の実行: {date} {time}"

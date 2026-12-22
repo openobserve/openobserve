@@ -16,6 +16,8 @@
 //! Telemetry Advisor I/O: the writer token, its rows, its streams' retention and their reads.
 
 #[cfg(feature = "enterprise")]
+pub mod aggregation;
+#[cfg(feature = "enterprise")]
 pub mod label_merge;
 #[cfg(feature = "enterprise")]
 pub mod port;
