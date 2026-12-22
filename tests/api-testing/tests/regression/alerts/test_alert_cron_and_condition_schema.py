@@ -50,10 +50,7 @@ def test_cron_with_six_or_seven_fields_is_saved(client: OpenObserveClient, temp_
 
 
 def test_condition_value_schema_accepts_a_number(client: OpenObserveClient, temp_alert_prereqs):
-    """openobserve#18201: `Condition.value` was declared an object, so schema-validating clients refused a number.
-
-    Only the schema half pins the bug (it was OpenAPI-only); the save half is a guard that a number round-trips.
-    """
+    """openobserve#18201: `Condition.value` was declared an object (schema half pins it; the save half only guards the round-trip)."""
     spec = client.get("api-doc/openapi.json", prefix="").json()
     value_schema = spec["components"]["schemas"]["Condition"]["properties"]["value"]
     assert "$ref" not in value_schema and "properties" not in value_schema, value_schema

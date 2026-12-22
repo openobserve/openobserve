@@ -16,10 +16,7 @@ ROUNDS = 10
 
 
 def test_list_shows_a_saved_template_and_drops_a_deleted_one_at_once(client: OpenObserveClient):
-    """openobserve#16425: the local cache lagged the DB write until the watcher re-read it, so an immediate list was stale.
-
-    The lag is a race, so each round uses a fresh name and the list must show its own write at once.
-    """
+    """openobserve#16425: the cache lagged the DB write (a race), so each round lists its own fresh write at once."""
     names = [unique_name(f"pyt_16425_{i}") for i in range(ROUNDS)]
     try:
         for name in names:
