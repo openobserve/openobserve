@@ -89,6 +89,25 @@ export const shouldRetryQuery = (failureCount: number, err: any): boolean => {
   return failureCount < 2;
 };
 
+/**
+ * Marks a scope stale after a write, and again once a read that was already running lands: its rows
+ * may predate the write. Cancelling the read instead would reject a caller awaiting its first answer.
+ */
+export function invalidateAfterWrite(
+  queryKey: readonly unknown[],
+  refetchType?: "none",
+): Promise<void> {
+  const running = queryClient.getQueryCache().findAll({ queryKey, fetchStatus: "fetching" });
+  for (const query of running) {
+    query.promise?.then(
+      () =>
+        void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType }),
+      () => {},
+    );
+  }
+  return queryClient.invalidateQueries({ queryKey, refetchType });
+}
+
 export const queryClient = new QueryClient({
   /**
    * Declarative invalidation, applied to every mutation that opts in by
@@ -103,10 +122,10 @@ export const queryClient = new QueryClient({
         queryClient.removeQueries({ queryKey: key, type: "inactive" });
       }
       const refetches: Promise<void>[] = (meta.invalidates ?? []).map((key) =>
-        queryClient.invalidateQueries({ queryKey: key }),
+        invalidateAfterWrite(key),
       );
       for (const key of meta.stales ?? []) {
-        void queryClient.invalidateQueries({ queryKey: key, refetchType: "none" });
+        void invalidateAfterWrite(key, "none");
       }
       if (meta.successMessage) {
         notifyMutation("success", meta.successMessage);

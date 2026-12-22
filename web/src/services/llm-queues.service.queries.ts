@@ -17,7 +17,7 @@ import { mutationOptions, queryOptions } from "@tanstack/vue-query";
 import llmQueuesService from "./llm-queues.service";
 import type { LlmQueue } from "./llm-queues.service";
 import llmDiscoveryService from "./llm-discovery.service";
-import { queryClient } from "@/composables/query/queryClient";
+import { invalidateAfterWrite } from "@/composables/query/queryClient";
 import { llmQueueKeys } from "./llm-queues.service.querykeys";
 import { llmDatasetKeys } from "./llm-datasets.service.querykeys";
 import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
@@ -49,7 +49,7 @@ export const addToQueueMutation = (org: string) =>
     }) => llmDiscoveryService.addToQueue(org, vars.queueId, vars.items),
     // Also after a failure: a bulk add can fail with some of its items queued.
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: llmQueueKeys.all(org) });
+      void invalidateAfterWrite(llmQueueKeys.all(org));
     },
     meta: { silentError: true },
   });
