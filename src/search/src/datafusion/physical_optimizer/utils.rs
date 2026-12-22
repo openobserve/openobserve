@@ -101,16 +101,6 @@ pub fn extract_string_literal(expr: &Arc<dyn PhysicalExpr>) -> Result<String> {
     }
 }
 
-pub fn extract_column(expr: &Arc<dyn PhysicalExpr>) -> Result<Column> {
-    if let Some(column) = expr.downcast_ref::<Column>() {
-        Ok(column.clone())
-    } else {
-        Err(DataFusionError::Internal(
-            "Expected column expression".to_string(),
-        ))
-    }
-}
-
 pub fn extract_int64_literal(expr: &Arc<dyn PhysicalExpr>) -> Result<i64> {
     if let Some(literal) = expr.downcast_ref::<Literal>() {
         match literal.value() {
@@ -284,19 +274,6 @@ mod tests {
         let schema = Arc::new(Schema::new(vec![Field::new("a", DataType::Int32, false)]));
         let exec: Arc<dyn ExecutionPlan> = Arc::new(EmptyExec::new(schema));
         assert!(!is_aggregate_exec(&exec));
-    }
-
-    #[test]
-    fn test_extract_column_ok() {
-        let expr = col_expr("mycol");
-        let col = extract_column(&expr).unwrap();
-        assert_eq!(col.name(), "mycol");
-    }
-
-    #[test]
-    fn test_extract_column_err_for_literal() {
-        let expr = utf8_literal("val");
-        assert!(extract_column(&expr).is_err());
     }
 
     #[test]

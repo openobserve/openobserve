@@ -42,9 +42,7 @@ use datafusion::{
 };
 
 use crate::datafusion::{
-    physical_optimizer::utils::{
-        disjunction, extract_column, extract_int64_literal, extract_string_literal,
-    },
+    physical_optimizer::utils::{disjunction, extract_int64_literal, extract_string_literal},
     physical_plan::empty_exec::NewEmptyExec,
     udf::fulltext::{
         fuzzy_match,
@@ -274,7 +272,7 @@ fn rewrite_match_all_physical(
         }
 
         let item_expr = &args[0];
-        let item = extract_column(item_expr)?;
+        let item = extract_string_literal(item_expr)?;
         let distance_expr = &args[1];
         let distance = extract_int64_literal(distance_expr)?;
         let fuzzy_expr = Arc::new(fuzzy_match::FUZZY_MATCH_UDF.clone());
@@ -282,15 +280,11 @@ fn rewrite_match_all_physical(
         let mut expr_list = Vec::with_capacity(fields.len());
         for (field, data_type) in fields.iter() {
             let term = if cfg.common.utf8_view_enabled {
-                Arc::new(Literal::new(ScalarValue::Utf8View(Some(format!(
-                    "%{item}%"
-                )))))
+                Arc::new(Literal::new(ScalarValue::Utf8View(Some(item.clone()))))
             } else if data_type == &DataType::LargeUtf8 {
-                Arc::new(Literal::new(ScalarValue::LargeUtf8(Some(format!(
-                    "%{item}%"
-                )))))
+                Arc::new(Literal::new(ScalarValue::LargeUtf8(Some(item.clone()))))
             } else {
-                Arc::new(Literal::new(ScalarValue::Utf8(Some(format!("%{item}%")))))
+                Arc::new(Literal::new(ScalarValue::Utf8(Some(item.clone()))))
             };
 
             let new_expr = Arc::new(ScalarFunctionExpr::try_new(
