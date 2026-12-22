@@ -66,15 +66,17 @@ impl SearchVrl {
 
     /// Fails when an array VRL returns no array, so no caller takes the rows it left as its output.
     pub(crate) fn apply(&self, res: &mut Response, trace_id: &str) -> Result<(), Error> {
-        if !self.result_array {
+        if self.result_array {
+            // Runs on a chunk cut short too: its caller keeps partial rows, so they must be in its
+            // shape. A row VRL also sees only the first stream as `%stream_name`.
+            let stream = self.stream_names.first().map_or("", String::as_str);
+            apply_result_array_vrl(res, &self.vrl, &self.org_id, stream, trace_id)?;
+        } else {
             self.apply_rows(res, trace_id);
-            return Ok(());
         }
 
-        // Runs on a chunk cut short too: its caller keeps partial rows, so they must be in its
-        // shape. A row VRL also sees only the first stream as `%stream_name`.
-        let stream = self.stream_names.first().map_or("", String::as_str);
-        apply_result_array_vrl(res, &self.vrl, &self.org_id, stream, trace_id)
+        res.total = res.hits.len();
+        Ok(())
     }
 
     fn apply_rows(&self, res: &mut Response, trace_id: &str) {
