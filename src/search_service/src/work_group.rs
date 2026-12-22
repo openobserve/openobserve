@@ -26,10 +26,7 @@ use {
     crate::QueryPhase,
     config::{meta::search::SearchEventType, metrics},
     infra::errors::ErrorCodes,
-    o2_enterprise::enterprise::{
-        common::config::get_config as get_o2_config,
-        search::{WorkGroup, work_group::ConcurrencyStatus},
-    },
+    o2_enterprise::enterprise::search::{WorkGroup, work_group::ConcurrencyStatus},
     tokio::sync::oneshot,
 };
 
