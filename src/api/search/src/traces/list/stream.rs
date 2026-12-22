@@ -170,7 +170,7 @@ async fn run(
     let (start_time, end_time) = plan.options.range;
     let from = plan.options.from;
     let size = plan.options.size;
-    let range_error = plan.options.range_error.clone();
+    let mut range_error = plan.options.range_error.as_str();
     if sender
         .send(Ok(StreamResponses::Progress { percent: 0 }))
         .await
@@ -260,15 +260,14 @@ async fn run(
     let hits_to_deliver = size;
     let mut hits_delivered: i64 = 0;
     let mut total_across_partitions: usize = 0;
-    let mut range_error_sent = false;
     let mut seen_trace_ids: HashSet<String> = HashSet::new();
-    let mut consecutive_empty_partitions: i64 = 0;
     // Cumulative, so each page reports every partition searched so far.
     let mut any_partial = false;
+    let mut partial_reported = false;
 
     for (idx, partition) in partitions_desc.iter().enumerate() {
         if sender.is_closed() {
-            break;
+            return;
         }
         if hits_delivered >= hits_to_deliver {
             break;
@@ -303,18 +302,8 @@ async fn run(
         };
 
         any_partial |= agg_res.is_partial;
-        let raw_hit_count = agg_res.hits.len();
-        if !is_non_ts_order_by {
-            if raw_hit_count == 0 {
-                consecutive_empty_partitions += 1;
-                if consecutive_empty_partitions >= 3 {
-                    break;
-                }
-            } else {
-                consecutive_empty_partitions = 0;
-            }
-        }
 
+        // Empty partitions do not rule out matches later in a sparse trace stream.
         let deduped_hits: Vec<_> = agg_res
             .hits
             .into_iter()
@@ -402,9 +391,9 @@ async fn run(
 
         let mut results =
             page_response(deliverable, total_across_partitions, &trace_id, any_partial);
-        if !range_error.is_empty() && !range_error_sent {
-            results.function_error.push(range_error.clone());
-            range_error_sent = true;
+        if !range_error.is_empty() {
+            results.function_error.push(range_error.to_owned());
+            range_error = "";
         }
 
         let progress = ((idx + 1) * 100) / total_partitions;
@@ -424,6 +413,8 @@ async fn run(
             return;
         }
 
+        partial_reported = any_partial;
+
         if sender
             .send(Ok(StreamResponses::Progress { percent: progress }))
             .await
@@ -433,23 +424,19 @@ async fn run(
         }
     }
 
-    if is_non_ts_order_by {
-        let (total, deliverable_q1) = match candidate_merge.take() {
-            Some(merge) => (merge.len(), merge.into_page(from, size)),
-            None => (
-                total_across_partitions,
-                topk_heap
-                    .take()
-                    .map(|h| h.into_sorted_vec(from as usize))
-                    .unwrap_or_default(),
-            ),
-        };
-
-        if deliverable_q1.is_empty() {
-            let _ = sender.send(Ok(StreamResponses::Done)).await;
-            return;
-        }
-
+    // Timestamp pages were sent in the loop. Only duration sorts buffer a final page.
+    let (total, deliverable_q1) = match candidate_merge {
+        Some(merge) => (merge.len(), merge.into_page(from, size)),
+        None => (
+            total_across_partitions,
+            topk_heap
+                .map(|h| h.into_sorted_vec(from as usize))
+                .unwrap_or_default(),
+        ),
+    };
+    let final_hits = if deliverable_q1.is_empty() {
+        None
+    } else {
         let Some(batch) = load_batch(
             &ctx,
             &plan,
@@ -470,11 +457,41 @@ async fn run(
             .map(|t| serde_json::to_value(t).unwrap_or(serde_json::Value::Null))
             .collect();
 
-        let mut results = page_response(deliverable, total, &trace_id, any_partial);
-        if !range_error.is_empty() {
-            results.function_error.push(range_error.clone());
-        }
+        Some(deliverable)
+    };
 
+    finish_stream(
+        &sender,
+        &trace_id,
+        plan.options.range,
+        total,
+        final_hits,
+        any_partial && !partial_reported,
+        range_error,
+    )
+    .await;
+}
+
+/// Empty, duplicate or skipped rows can leave a partial read without a page to carry it.
+async fn finish_stream(
+    sender: &mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
+    trace_id: &str,
+    (start_time, end_time): (i64, i64),
+    total: usize,
+    final_hits: Option<Vec<json::Value>>,
+    pending_partial: bool,
+    range_error: &str,
+) {
+    if final_hits.is_some() || pending_partial {
+        let mut results = page_response(
+            final_hits.unwrap_or_default(),
+            total,
+            trace_id,
+            pending_partial,
+        );
+        if !range_error.is_empty() {
+            results.function_error.push(range_error.to_owned());
+        }
         let _ = sender
             .send(Ok(StreamResponses::SearchResponse {
                 results,
@@ -486,10 +503,7 @@ async fn run(
                 },
             }))
             .await;
-        let _ = sender.send(Ok(StreamResponses::Done)).await;
-        return;
     }
-
     let _ = sender.send(Ok(StreamResponses::Done)).await;
 }
 
@@ -646,6 +660,46 @@ mod tests {
     fn page_response_reports_a_partial_search() {
         let page = page_response(vec![row("a", 1)], 1, "4bf92f3577b34da6", true);
         assert_eq!(json::to_value(&page).unwrap()["is_partial"], true);
+    }
+
+    #[tokio::test]
+    async fn only_an_unreported_partial_read_needs_a_page_before_done() {
+        for (total, pending) in [(0, true), (3, true), (0, false), (3, false)] {
+            let (tx, mut rx) = mpsc::channel(3);
+            finish_stream(
+                &tx,
+                "trace",
+                (10, 20),
+                total,
+                None,
+                pending,
+                "range restricted",
+            )
+            .await;
+            if pending {
+                let response = rx.try_recv().unwrap().unwrap();
+                let metadata = response.to_chunks().next().unwrap().unwrap();
+                let frame = String::from_utf8_lossy(&metadata);
+                assert!(frame.starts_with("event: search_response_metadata"));
+                assert!(frame.contains("\"is_partial\":true"));
+                let StreamResponses::SearchResponse {
+                    results,
+                    time_offset,
+                    ..
+                } = response
+                else {
+                    panic!("missing partial response before Done");
+                };
+                assert!(results.is_partial);
+                assert!(results.hits.is_empty());
+                assert_eq!(results.total, total);
+                assert_eq!(results.trace_id, "trace");
+                assert_eq!(results.function_error, ["range restricted"]);
+                assert_eq!((time_offset.start_time, time_offset.end_time), (10, 20));
+            }
+            assert!(matches!(rx.try_recv(), Ok(Ok(StreamResponses::Done))));
+            assert!(rx.try_recv().is_err());
+        }
     }
 
     #[test]
