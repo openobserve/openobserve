@@ -6,7 +6,7 @@ import { inject } from "vue";
 import { raw } from "@/types/i18n";
 
 import { FORM_CONTEXT_KEY } from "../Form/OForm.types";
-import { firstFieldError } from "../Form/fieldError";
+import { useVisibleFieldError } from "../Form/fieldError";
 import OSecretInput from "./OSecretInput.vue";
 import type { FormSecretInputEmits, FormSecretInputProps } from "./OFormSecretInput.types";
 
@@ -25,6 +25,7 @@ const props = withDefaults(defineProps<FormSecretInputProps>(), {
 const emit = defineEmits<FormSecretInputEmits>();
 
 const form = inject(FORM_CONTEXT_KEY, null);
+const shown = useVisibleFieldError(form);
 
 if (import.meta.env.DEV && !form) {
   console.warn("[OFormSecretInput] must be rendered inside <OForm>. No form context found.");
@@ -52,12 +53,8 @@ if (import.meta.env.DEV && !form) {
         :placeholder="props.placeholder"
         :help-text="props.helpText"
         :data-test="props.dataTest"
-        :error="field.state.meta.errors.length > 0"
-        :error-message="
-          field.state.meta.errors.length > 0
-            ? raw(firstFieldError(field.state.meta.errors))
-            : undefined
-        "
+        :error="shown(field).invalid"
+        :error-message="shown(field).message !== undefined ? raw(shown(field).message) : undefined"
         @update:model-value="(value: string | null) => field.handleChange(value)"
         @update:state="(value) => emit('update:state', value)"
         @blur="field.handleBlur"

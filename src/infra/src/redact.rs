@@ -23,6 +23,8 @@ use base64::{
 };
 use zeroize::Zeroizing;
 
+/// Shorter needles match ordinary text, so masking them would mangle every reply.
+const MIN_MASKED_BYTES: usize = 4;
 const NEEDLE_FORMS: usize = 19;
 
 pub struct Redactor {
@@ -78,7 +80,7 @@ impl Redactor {
     }
 
     fn push_encodings(&mut self, value: &str) {
-        if value.is_empty() {
+        if value.len() < MIN_MASKED_BYTES {
             return;
         }
         let percent = urlencoding::encode(value).into_owned();
@@ -223,9 +225,9 @@ mod tests {
 
     #[test]
     fn longest_match_and_overlapping_secrets_are_fully_redacted() {
-        let redactor = Redactor::for_attempt(["abc", "abcdef", "defgh", "REDACT"]);
+        let redactor = Redactor::for_attempt(["abcd", "abcdef", "defgh", "REDACT"]);
         assert_eq!(redactor.redact("abcdef"), "[REDACTED]");
-        assert_eq!(redactor.redact("abcdefgh abc"), "[REDACTED] [REDACTED]");
+        assert_eq!(redactor.redact("abcdefgh abcd"), "[REDACTED] [REDACTED]");
     }
 
     #[test]
@@ -233,6 +235,13 @@ mod tests {
         let redactor = Redactor::for_attempt([""]);
         assert!(redactor.is_empty());
         assert_eq!(redactor.redact("message"), "message");
+    }
+
+    #[test]
+    fn values_under_four_bytes_are_not_masked() {
+        let redactor = Redactor::for_attempt(["abc"]);
+        assert!(redactor.is_empty());
+        assert_eq!(redactor.redact("abc xabcx"), "abc xabcx");
     }
 
     #[test]

@@ -409,6 +409,13 @@ pub async fn get_url_job(
 /// Delete enrichment table URL job state
 pub async fn delete_url_job(org_id: &str, table_name: &str) -> Result<(), infra::errors::Error> {
     enrichment_table_urls::delete(org_id, table_name).await?;
+    #[cfg(feature = "enterprise")]
+    o2_enterprise::enterprise::secret_store::forget_deleted(
+        org_id,
+        o2_enterprise::enterprise::secret_store::Consumer::EnrichmentUrl,
+        table_name,
+    )
+    .await;
     publish_url_job_delete(org_id, table_name).await;
     Ok(())
 }
