@@ -28,6 +28,10 @@ test.describe("Logs Field Value Rendering Regression", () => {
     await pm.logsPage.clickRefreshButton();
   });
 
+  test.afterEach(async () => {
+    await pm.apiCleanup.deleteStream(stream);
+  });
+
   test("multiline field values keep their newlines in the values panel @bug-13354 @P2 @regression @logsRegression", async () => {
     await pm.logsPage.clickFieldExpandButton(MULTILINE_FIELD);
 

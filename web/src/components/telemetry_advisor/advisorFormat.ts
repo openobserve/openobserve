@@ -20,6 +20,7 @@ const DAY_MICROS = 86_400_000_000;
 export const OBJECT_KINDS = [
   "dashboard",
   "alert",
+  "slo",
   "pipeline",
   "anomaly_detection",
   "saved_views",
@@ -46,6 +47,22 @@ export function groupSql(stream: string, column: string, errors: boolean): strin
     : "";
   return `SELECT ${quote(column)} AS zo_sql_key, COUNT(*) AS zo_sql_num${errorSum} FROM ${quote(stream)} GROUP BY zo_sql_key ORDER BY zo_sql_num DESC LIMIT ${READ_CAP}`;
 }
+
+/** The newest rows a rule drops (`kept` false) or keeps; `IS NOT TRUE` also keeps rows whose test is NULL. */
+export function rowsSql(
+  stream: string,
+  columns: string[],
+  filter: string,
+  kept: boolean,
+  timestamp: string,
+): string {
+  const select = [...new Set([timestamp, ...columns])].map(quote).join(", ");
+  const where = kept ? `(${filter}) IS NOT TRUE` : `(${filter})`;
+  return `SELECT ${select} FROM ${quote(stream)} WHERE ${where} ORDER BY ${quote(timestamp)} DESC`;
+}
+
+/** The first of these a stream has is shown beside the rows when the condition names none. */
+export const MESSAGE_FIELDS = ["message", "body", "log", "msg"];
 
 /** Reads the GROUP BY rows; a null key is a row without the field. */
 export const toGroups = (hits: Record<string, unknown>[]): LiveGroup[] =>
@@ -104,4 +121,12 @@ export const groupTotal = (groups: LiveGroup[]) => groups.reduce((sum, g) => sum
 
 export function isObjectKind(kind: string): kind is ObjectKind {
   return (OBJECT_KINDS as readonly string[]).includes(kind);
+}
+
+/** The change in series a merge makes, as a whole percentage of the series before it. */
+export function mergeChange(before: number, after: number): string {
+  if (!before) return "—";
+  const pct = Math.round(((after - before) / before) * 100);
+  if (pct === 0) return "0%";
+  return `${pct > 0 ? "+" : "−"}${Math.abs(pct)}%`;
 }

@@ -107,24 +107,11 @@ pub async fn query_status() -> Result<search::QueryStatusResponse, Error> {
             start_time: query.start_time,
             end_time: query.end_time,
         });
-        let scan_stats = result
-            .scan_stats
-            .as_ref()
-            .map(|scan_stats| search::ScanStats {
-                files: scan_stats.files,
-                records: scan_stats.records,
-                original_size: scan_stats.original_size / 1024 / 1024, // change to MB
-                compressed_size: scan_stats.compressed_size / 1024 / 1024, // change to MB
-                querier_files: scan_stats.querier_files,
-                querier_memory_cached_files: scan_stats.querier_memory_cached_files,
-                querier_disk_cached_files: scan_stats.querier_disk_cached_files,
-                idx_scan_size: scan_stats.idx_scan_size / 1024 / 1024, // change to MB
-                idx_took: scan_stats.idx_took,
-                file_list_took: scan_stats.file_list_took,
-                aggs_cache_ratio: scan_stats.aggs_cache_ratio,
-                peak_memory_usage: scan_stats.peak_memory_usage / 1024 / 1024, // change to MB
-                wait_in_queue: scan_stats.wait_in_queue,
-            });
+        let scan_stats = result.scan_stats.as_ref().map(|scan_stats| {
+            let mut stats = search::ScanStats::from(scan_stats);
+            stats.format_to_mb();
+            stats
+        });
         let query_status = if result.is_queue {
             "waiting"
         } else {

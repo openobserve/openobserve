@@ -579,8 +579,9 @@ test.describe("Metrics PromQL Builder Mode testcases", () => {
     await builder.selectDashboardFolder('default');
     testLogger.info('Folder selected: default');
 
-    // 7. Select or create dashboard using ensureDashboardSelected
-    dashboardName = await builder.ensureDashboardSelected();
+    // 7. Create a new dashboard from the dialog
+    dashboardName = `test_dash_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    await builder.createNewDashboardInDialog(dashboardName);
     testLogger.info(`Dashboard: ${dashboardName}`);
 
     // 8. Select tab

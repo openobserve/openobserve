@@ -284,6 +284,12 @@ pub async fn create_stream(
             "stream already exists",
         ));
     }
+    if db::compact::retention::is_deleting_stream(org_id, stream_type, stream_name, None) {
+        return Ok(MetaHttpResponse::error_with_header(
+            http::StatusCode::BAD_REQUEST,
+            format!("stream [{stream_name}] is being deleted"),
+        ));
+    }
 
     // create the stream
     let mut fields = Vec::with_capacity(stream.fields.len() + 1);

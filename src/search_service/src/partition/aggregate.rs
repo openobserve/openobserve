@@ -27,24 +27,20 @@ use ::search::datafusion::{
 };
 use config::{
     TIMESTAMP_COL_NAME, ider,
-    meta::search::{
-        self, CardinalityLevel, Interval, RawStreams, generate_aggregation_search_interval,
-    },
+    meta::search::{self, CardinalityLevel, Interval, generate_aggregation_search_interval},
     utils::{
         sql::is_explain_query,
         time::{now_micros, second_micros},
     },
 };
-use datafusion::common::TableReference;
 use infra::errors::Error;
 
 use crate::{
     datafusion::{
-        physical_optimizer::sdr_redact::redaction_digest,
         physical_plan::streaming_aggs_exec::state::{
             SliceSource, StreamingAggsSlice, StreamingAggsState,
         },
-        request::Request,
+        request::PartitionRequest,
     },
     input::{CacheMode, SearchInput, SearchMode},
     partition::sql_context::PartitionSqlContext,
@@ -131,17 +127,13 @@ pub(crate) async fn agg_cache_group_by_fields(
 /// Fails a streaming search whose redaction differs from the one its cache key was built with,
 /// since its results would land under the other class's key; a retry re-partitions.
 pub fn check_streaming_redaction(
-    org_id: &str,
-    stream_type: config::meta::stream::StreamType,
+    sql: &Sql,
     streaming: Option<&StreamingAggsState>,
-    streams: &[TableReference],
-    raw_streams: &RawStreams,
 ) -> Result<(), Error> {
     let Some(state) = streaming else {
         return Ok(());
     };
-    let current = redaction_digest(org_id, stream_type, streams, Some(raw_streams));
-    if state.redaction_digest != current {
+    if state.redaction_digest != sql.redaction_digest() {
         return Err(Error::Message(
             "search-time redaction changed while the query ran; run it again".to_string(),
         ));
@@ -168,7 +160,6 @@ pub(crate) async fn prepare_streaming_aggregate(
     input: &SearchInput,
     ctx: &PartitionSqlContext,
     agg_cache_fields: &[String],
-    raw_streams: &RawStreams,
 ) -> Result<Option<StreamingAggsRun>, Error> {
     let req = &input.req;
     let org_id = &ctx.sql.org_id;
@@ -210,12 +201,7 @@ pub(crate) async fn prepare_streaming_aggregate(
     }
 
     let streaming_id = ider::ksuid();
-    let digest = redaction_digest(
-        org_id,
-        stream_type,
-        &ctx.sql.stream_names,
-        Some(raw_streams),
-    );
+    let digest = ctx.sql.redaction_digest();
     let hashed_query = get_aggregation_cache_key(
         &req.query.sql,
         &req.regions,
@@ -282,7 +268,7 @@ async fn plan_cache_point(sql: &Sql) -> Result<Option<CachePoint>, Error> {
     }
     let sql = Arc::new(sql.clone());
     let ctx = SearchContextBuilder::new()
-        .build(&Request::default(), &sql)
+        .build(&PartitionRequest::default(), &sql)
         .await?;
     register_table(&ctx, &sql).await?;
     let plan = ctx.state().create_logical_plan(&sql.sql).await?;
@@ -320,7 +306,7 @@ fn is_fibonacci(n: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::stream::StreamType;
+    use config::meta::{search::RawStreams, stream::StreamType};
     use datafusion::common::TableReference;
 
     use super::*;
@@ -372,17 +358,31 @@ mod tests {
 
     #[test]
     fn a_streaming_search_must_match_its_partition_redaction() {
-        let streams = [TableReference::from("app")];
-        let raw = RawStreams::default();
-        let check = |state: Option<&StreamingAggsState>| {
-            check_streaming_redaction("org", StreamType::Logs, state, &streams, &raw)
+        let sql = Sql {
+            sql: "SELECT count(*) FROM app".to_string(),
+            is_complex: false,
+            org_id: "org".to_string(),
+            stream_type: StreamType::Logs,
+            stream_names: vec![TableReference::from("app")],
+            equal_items: Default::default(),
+            columns: Default::default(),
+            aliases: vec![],
+            schemas: Default::default(),
+            limit_clause: None,
+            time_range: (0, 0),
+            order_by: vec![],
+            histogram_interval: None,
+            timezone: None,
+            histogram_offset: None,
+            sorted_by_time: true,
+            raw_streams: RawStreams::default(),
         };
+        let check = |state: Option<&StreamingAggsState>| check_streaming_redaction(&sql, state);
         let with_digest =
             |digest| StreamingAggsState::new("sdr".into(), String::new(), digest, false);
 
         assert!(check(None).is_ok());
-        let current = redaction_digest("org", StreamType::Logs, &streams, Some(&raw));
-        assert!(check(Some(&with_digest(current))).is_ok());
+        assert!(check(Some(&with_digest(sql.redaction_digest()))).is_ok());
         let stale = with_digest(Some("sdr=logs/app=stale".to_string()));
         assert!(check(Some(&stale)).is_err());
     }
