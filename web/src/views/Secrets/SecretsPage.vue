@@ -197,7 +197,7 @@ const backendManage = computed(() => !isForbidden(backends.error.value));
 const metaForbidden = computed(() => isMetaOrg.value && isForbidden(secrets.error.value));
 // A refetch that turns 403 keeps the old data; the tables show no-access only with no rows.
 const secretRows = computed(() =>
-  isForbidden(secrets.error.value) ? [] : (secrets.data.value ?? []),
+  isForbidden(secrets.error.value) ? [] : (secrets.data.value?.secrets ?? []),
 );
 const backendRows = computed(() => (backendManage.value ? (backends.data.value ?? []) : []));
 const readableBackends = computed<SecretBackend[] | null>(() =>

@@ -1020,6 +1020,7 @@ function buildScorerTestPayload(): ScorerTestPayload {
       : {}),
     scorer,
     inputVariables: { ...scorerTestInputs.value },
+    ...(props.mode === "edit" && props.row ? { entityId: entityId(props.row) } : {}),
   };
 }
 

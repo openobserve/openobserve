@@ -14847,6 +14847,8 @@
       "alertUpdatedNoDestination": "警示已更新，但未設定目標。",
       "editConflict": "此警示自上一個開啟後已遭到變更。請重新載入以查看最新版本；您在此處尚未儲存的編輯將會遺失。",
       "reloadAlert": "重新載入",
+      "saveFailedNoResponse": "無法儲存警示。請檢查您的連線後再試一次。",
+      "saveFailedWithStatus": "無法儲存警示（HTTP {status}）。請再試一次。",
       "alertSaved": "警示已成功儲存。",
       "alertSavedNoDestination": "警示已儲存，但未設定目標。",
       "cloneAnomalyFailed": "複製異常偵測失敗",
@@ -17436,7 +17438,8 @@
     "preview": "預覽",
     "test": "測試",
     "saved": "目標已成功儲存",
-    "staleSave": "有人在你開啟此目標之後儲存了它，因此你的變更未被儲存。已儲存的目標現已載入；請重新進行變更。",
+    "staleSave": "未儲存：已被他人變更。已重新載入；請重做您的變更。",
+    "readOnlySave": "您可以檢視此目標，但不能變更。",
     "customWebhook": "自訂 (Webhook)",
     "customEmail": "自訂 (電子郵件)",
     "custom": "自訂",
@@ -29111,6 +29114,14 @@
       "drawerRequests": "請求",
       "drawerLimits": "限制",
       "eventsUnscoped": "所有叢集 — 事件未標記叢集",
+      "eventsSource": "來源：{stream}",
+      "eventsSourceTip": "{cluster} 的事件讀取自 {stream}。",
+      "eventsEmptyTitle": "{stream} 中沒有 {cluster} 的事件",
+      "eventsEmptyHint": "請嘗試擴大時間範圍，或檢查收集器是否將事件傳送至 {stream}。",
+      "eventsOpenInLogs": "在日誌中開啟",
+      "eventsNoStreamTitle": "找不到事件串流",
+      "eventsNoStreamHint": "找不到名為 {default} 或 {pattern} 的可讀取串流。請從收集器將 Kubernetes 事件傳送至其中之一，或向管理員申請存取權限。",
+      "eventsStreamCandidates": "{default} 或 {pattern}",
       "drawerAddresses": "位址",
       "drawerOs": "作業系統",
       "drawerOsImage": "作業系統映像",
@@ -29279,6 +29290,7 @@
       "drawerEvents": "事件",
       "drawerEventsUnscoped": "事件未加上叢集標籤",
       "drawerEventsEmpty": "在此時間範圍內找不到事件",
+      "drawerEventsEmptyIn": "此時間範圍內在 {stream} 中找不到事件",
       "drawerReason": "原因",
       "drawerSource": "來源",
       "drawerCount": "次數",
@@ -29307,8 +29319,8 @@
       "mapLabelsHeaderNodes": "標籤（在 {n} 個節點中的 {k} 個出現）",
       "mapLabelsNoneSeenPods": "過去 24 小時內未看到任何 Pod 標籤",
       "mapLabelsNoneSeenNodes": "過去 24 小時內未看到任何節點標籤",
-      "mapLabelsNoStream": "標籤需要 k8s_events 中有 Kubernetes 物件",
-      "mapLabelsUnscoped": "標籤無法使用：k8s_events 沒有叢集標籤",
+      "mapLabelsNoStream": "找不到事件串流",
+      "mapLabelsUnscoped": "{stream} 沒有叢集標籤",
       "mapLabelsNoData": "標籤無法使用：沒有地圖資料",
       "mapLabelsLoading": "正在載入標籤…",
       "mapLabelsFailed": "無法載入標籤（查詢失敗）",
@@ -37059,7 +37071,8 @@
           "requests": "請求數（{window}）"
         },
         "more": "另有 {count} 個",
-        "eventsNoStream": "沒有可讀取的 k8s_events 串流包含 Pod 事件。",
+        "eventsNoStream": "沒有可讀取的 {stream} 串流包含 Pod 事件。",
+        "eventsManyStreams": "Pod 事件分散在多個串流中。請開啟日誌並選取此叢集對應的串流。",
         "logsNoStream": "沒有日誌串流包含此 Pod 的名稱與命名空間欄位。",
         "logsNoClusterField": "此日誌串流沒有叢集欄位；可能包含其他叢集中同名 Pod 的日誌",
         "linkFailed": "無法開啟 Pod 連結。請再試一次。",
@@ -41662,10 +41675,28 @@
       "empty": "沒有未處理的建議",
       "emptyHelp": "排名與分佈位於日誌、指標與追蹤分頁中。",
       "unusedReason": "{days} 天內沒有搜尋，也沒有被檢查過的已儲存物件 | {days} 天內沒有搜尋，也沒有被檢查過的已儲存物件",
-      "perDay": {
-        "logs": "{count} 列 / 天 | {count} 列 / 天",
-        "metrics": "{count} 個樣本 / 天 | {count} 個樣本 / 天",
-        "traces": "{count} 個 span / 天 | {count} 個 span / 天"
+      "more": "另外 {count} 項",
+      "capped": "清單顯示前 {count} 筆發現",
+      "count": {
+        "sensitive_field": "{count} 個敏感欄位 | {count} 個敏感欄位",
+        "unused_field": "{count} 個未使用欄位 | {count} 個未使用欄位",
+        "index_remove": "{count} 個待移除索引 | {count} 個待移除索引"
+      },
+      "evidence": {
+        "sensitive": "{fields} 含有個人資料",
+        "unusedFields": "{fields} 未使用",
+        "indexRemove": "{fields} 上的索引未使用",
+        "unusedStream": "{days} 天內未被搜尋或使用 | {days} 天內未被搜尋或使用",
+        "perDay": "{size}/天"
+      },
+      "findings": {
+        "wholeStream": "整個串流",
+        "label": "{stream} 中的發現"
+      },
+      "child": {
+        "hits": "抽樣的 {sampled} 列中有 {hits} 列 | 抽樣的 {sampled} 列中有 {hits} 列",
+        "redact": "遮蔽此欄位",
+        "ignore": "忽略此發現"
       }
     },
     "columns": {
@@ -41720,7 +41751,9 @@
       "filtersHelp": "篩選參照：時間範圍內查詢將該欄位用作條件的次數。含 match_all() 的查詢會對每個全文欄位計數，因此一個查詢可能計兩次；這不是搜尋次數。",
       "shareOfSpans": "span 占比",
       "samplesPerDay": "樣本 / 天",
-      "queriesPlain": "查詢"
+      "queriesPlain": "查詢",
+      "problems": "問題",
+      "problem": "問題"
     },
     "streams": {
       "all": "全部",
@@ -42307,7 +42340,7 @@
       "sourceCloudHelp": "使用時從外部金庫讀取。之後無法變更。",
       "sourceNoManageHelp": "雲端密鑰需要外部金庫管理權限。之後無法變更。",
       "value": "值",
-      "valueHelp": "僅限寫入。至少 4 個字元。",
+      "valueHelp": "唯寫。非常短的值在回覆中不會被遮罩。",
       "valuePlaceholder": "輸入值",
       "showValue": "顯示值",
       "hideValue": "隱藏值",
@@ -42335,8 +42368,8 @@
       "nameInvalid": "使用字母、數字與 _，且以字母或 _ 開頭。",
       "nameTaken": "已有相同名稱的密鑰。",
       "nameReferenced": "已有其他項目參照此名稱。請選擇其他名稱。",
-      "valueTooShort": "至少使用 4 個字元。",
       "backendRequired": "請選擇外部保存庫。",
+      "locatorRequired": "請輸入密鑰在保管庫中的儲存位置。",
       "notFound": "此密鑰或外部保存庫已不存在。",
       "forbiddenLead": "您沒有變更此密鑰的權限。",
       "forbiddenDetail": "若您認為應有存取權，請聯絡您的管理員。",
@@ -42354,7 +42387,7 @@
     "backends": {
       "emptyTitle": "尚無外部保存庫",
       "emptyDesc": "外部保存庫是 OpenObserve 讀取密鑰的單一雲端帳戶。它只會讀取，絕不寫入。",
-      "emptyActionDesc": "{first}, {second} or {third}",
+      "emptyActionDesc": "{first}、{second} 或 {third}",
       "search": "搜尋外部保存庫",
       "forbiddenDesc": "管理外部保存庫需要專屬權限。若您認為應有存取權，請聯絡您的管理員。",
       "colName": "名稱",
@@ -42449,6 +42482,8 @@
       "createPersists": "密鑰現在就會建立，即使你未儲存就離開此表單。",
       "valueHelp": "僅限寫入。任何人都無法讀回。",
       "uses": "使用於 {names}。",
+      "usesNoRedirect": "使用 {names}。不追蹤重新導向。",
+      "noRedirect": "不追蹤重新導向。",
       "row": {
         "noUse": "你無法使用此密鑰",
         "insecure": "僅透過 https 傳送"

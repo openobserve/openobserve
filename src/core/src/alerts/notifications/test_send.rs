@@ -267,6 +267,26 @@ pub async fn test_send(
         .map_err(|e| TestSendError::DispatchFailed(dispatch_error_text(&e, redactor)))
 }
 
+/// A form test's body: `template` rendered here on the sample alert with the metadata of
+/// `resolved`, so a ref the form holds in `unresolved` is filled by the store, never sent as text.
+pub fn render_form_body(
+    template: &str,
+    unresolved: &DestinationType,
+    resolved: &DestinationType,
+) -> String {
+    let mut ctx = test_context(NotificationKind::Alert);
+    if let DestinationType::Http(endpoint) = resolved {
+        ctx.metadata = endpoint
+            .metadata
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        ctx.metadata.sort();
+        ctx.secret_metadata = secret_headers::secret_metadata_keys(unresolved);
+    }
+    super::custom::apply_custom_template(template, &ctx, false)
+}
+
 /// `dest_type` without the metadata values that hold a `{{secrets.NAME}}` ref.
 fn without_metadata_refs(dest_type: &DestinationType) -> DestinationType {
     let mut kept = dest_type.clone();
@@ -571,6 +591,31 @@ mod tests {
             body: Some(body.to_string()),
         }
         .into()
+    }
+
+    #[test]
+    fn a_form_test_body_is_rendered_with_the_store_value_of_a_ref_routing_key() {
+        let with_key = |key: &str| {
+            DestinationType::Http(Endpoint {
+                url: "https://events.pagerduty.com/v2/enqueue".into(),
+                destination_type: Some("pagerduty".into()),
+                metadata: [
+                    ("routing_key".to_string(), key.to_string()),
+                    ("severity".to_string(), "critical".to_string()),
+                ]
+                .into(),
+                ..Default::default()
+            })
+        };
+        let unresolved = with_key("{{secrets.pd_key}}");
+        let resolved = with_key("pd-{alert_name}");
+        let template =
+            r#"{"routing_key":"{routing_key}","severity":"{severity}","summary":"{alert_name}"}"#;
+        let body = render_form_body(template, &unresolved, &resolved);
+        let body: serde_json::Value = serde_json::from_str(&body).expect(&body);
+        assert_eq!(body["routing_key"], "pd-{alert_name}");
+        assert_eq!(body["severity"], "critical");
+        assert_eq!(body["summary"], "Sample CPU alert");
     }
 
     #[test]

@@ -55,8 +55,10 @@ import type { Destination, Template } from "@/ts/interfaces/alert";
 // Store
 import { useStore } from "vuex";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import { refErrorText } from "@/components/secrets/secretRefs";
+import { hasRef, refErrorText, refusedFieldText } from "@/components/secrets/secretRefs";
 import { isAuthzOutageError } from "@/utils/authzOutage";
+
+const holdsRef = (value: unknown): boolean => typeof value === "string" && hasRef(value);
 
 export interface SlackSetupMetadata {
   setup_method: "oauth" | "manifest" | "webhook";
@@ -125,6 +127,8 @@ const buildDestinationMetadata = (
   setup?: SlackSetupMetadata,
 ): Record<string, string> => ({
   prebuilt_type: type,
+  // A field left empty sends its default, so a live send renders what Test showed.
+  ...persistedCredentialDefaults(type),
   ...persistedCredentialMetadata(type, credentials),
   ...generatePrebuiltMetadata(type, credentials),
   ...slackSetupMetadata(type, setup),
@@ -300,8 +304,14 @@ export function usePrebuiltDestinations() {
    * Generate preview data for template preview
    */
   async function generatePreview(type: string, credentials?: Record<string, any>): Promise<string> {
+    const templateBody = await prebuiltTemplateBody(type);
+    return templateBody === null ? "" : fillSampleData(templateBody, credentials, type);
+  }
+
+  /** The prebuilt type's template body as stored, placeholders unfilled; null for an unknown type. */
+  async function prebuiltTemplateBody(type: string): Promise<string | null> {
     const config = getPrebuiltConfig(type);
-    if (!config) return "";
+    if (!config) return null;
 
     // Ensure system templates are fetched
     await fetchSystemTemplates();
@@ -328,7 +338,7 @@ export function usePrebuiltDestinations() {
       }
     }
 
-    return fillSampleData(templateBody, credentials, type);
+    return templateBody;
   }
 
   /**
@@ -449,6 +459,15 @@ export function usePrebuiltDestinations() {
         return publishTestResult(requestVersion, result);
       }
 
+      // The Basic header is base64-encoded here, so a ref in it would go out as text.
+      if (type === "servicenow" && [credentials.username, credentials.password].some(holdsRef)) {
+        return publishTestResult(requestVersion, {
+          success: false,
+          error: refusedFieldText(t),
+          timestamp: Date.now(),
+        });
+      }
+
       const config = getPrebuiltConfig(type);
       if (!config) {
         const result = {
@@ -482,12 +501,12 @@ export function usePrebuiltDestinations() {
 
       const testUrl = generateDestinationUrl(type, credentials);
       const testHeaders = generateDestinationHeaders(type, credentials);
-      const testBody = template
-        ? await renderTemplateBody(template, { type, credentials })
-        : await generatePreview(type, credentials);
 
       // For email type, send email-specific test request to backend
       if (type === "email") {
+        const testBody = template
+          ? await renderTemplateBody(template, { type, credentials })
+          : await generatePreview(type, credentials);
         const emailRecipients = parseEmailRecipients(credentials.recipients);
 
         const testResult = await alertDestinationService.test({
@@ -508,7 +527,10 @@ export function usePrebuiltDestinations() {
         return publishTestResult(requestVersion, result);
       }
 
-      // Send test request via backend
+      // The server fills the template from the metadata, so a ref in a credential is resolved, never sent as text.
+      const testBody = template
+        ? await renderTemplateBody(template, { type, credentials }, true)
+        : ((await prebuiltTemplateBody(type)) ?? "");
       const testResult = await alertDestinationService.test({
         org_identifier: organizationIdentifier.value,
         data: {
@@ -516,6 +538,7 @@ export function usePrebuiltDestinations() {
           method: config.method,
           headers: testHeaders,
           body: testBody,
+          metadata: buildDestinationMetadata(type, credentials),
         },
       });
 
@@ -543,15 +566,12 @@ export function usePrebuiltDestinations() {
     }
   }
 
-  /**
-   * Render a user template the way a custom Web Hook destination sends it. The
-   * template is always fetched by name, so a recent edit is used rather than a
-   * cached copy. A content template is rendered by the backend for the webhook
-   * channel; a raw body gets sample values. Errors propagate to the caller.
-   */
+  /** Render a template, fetched by name so a recent edit is used, as its destination sends it.
+   * A raw body gets sample values, or stays unfilled for the server to fill when `unfilled`. */
   async function renderTemplateBody(
     name: string,
     prebuilt?: { type: string; credentials: Record<string, any> },
+    unfilled = false,
   ): Promise<string> {
     const response = await templatesService.get_by_name({
       org_identifier: organizationIdentifier.value,
@@ -572,10 +592,12 @@ export function usePrebuiltDestinations() {
       const payload = preview.data.payload;
       if (channel === "email") return payload.html;
       // The server renderer leaves the integration key to the destination.
-      if (channel === "pagerduty") payload.routing_key = prebuilt?.credentials.integrationKey;
+      if (channel === "pagerduty")
+        payload.routing_key = unfilled ? "{routing_key}" : prebuilt?.credentials.integrationKey;
       return JSON.stringify(payload, null, 2);
     }
-    return fillSampleData(String(template.body ?? ""), prebuilt?.credentials, prebuilt?.type);
+    const body = String(template.body ?? "");
+    return unfilled ? body : fillSampleData(body, prebuilt?.credentials, prebuilt?.type);
   }
 
   /**

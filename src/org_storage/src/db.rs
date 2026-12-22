@@ -24,28 +24,21 @@ static CACHE: Lazy<RwLock<HashMap<String, Option<OrgStorageProvider>>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
 
 pub async fn add(entry: OrgStorageProvider) -> Result<(), anyhow::Error> {
-    match infra::table::org_storage_providers::add(entry.clone()).await {
-        Ok(_) => {}
-        Err(e) => {
-            log::info!(
-                "error while saving storage provider for org {} to db : {e}",
-                entry.org_id
-            );
-            return Err(anyhow::anyhow!(e));
-        }
-    }
+    add_with(
+        entry,
+        infra::table::org_storage_providers::add,
+        |entry| async move { announce(&entry).await },
+    )
+    .await
+}
 
-    {
-        let mut cache = CACHE.write().await;
-        cache.insert(entry.org_id.clone(), Some(entry.clone()));
-    }
-
-    // trigger watch event by putting value to cluster coordinator
-    let cluster_coordinator = get_coordinator().await;
-    cluster_coordinator
-        .put(OSP_PREFIX, serde_json::to_vec(&entry)?.into(), true, None)
+/// Tells the other nodes of a committed row; they hold no reconcile loop, so a failure is the
+/// caller's error.
+pub async fn announce(entry: &OrgStorageProvider) -> Result<(), anyhow::Error> {
+    get_coordinator()
+        .await
+        .put(OSP_PREFIX, serde_json::to_vec(entry)?.into(), true, None)
         .await?;
-    // no need for SC, as org storage is cluster scoped
     Ok(())
 }
 
@@ -80,4 +73,63 @@ pub async fn update_cached_entry(entry: OrgStorageProvider) {
     let org_id = entry.org_id.clone();
     infra::table::org_storage_providers::update_cache(&org_id, entry.clone());
     CACHE.write().await.insert(org_id, Some(entry));
+}
+
+async fn add_with<S, SF, A, AF>(
+    entry: OrgStorageProvider,
+    save: S,
+    announce: A,
+) -> Result<(), anyhow::Error>
+where
+    S: FnOnce(OrgStorageProvider) -> SF,
+    SF: Future<Output = Result<(), infra::errors::Error>>,
+    A: FnOnce(OrgStorageProvider) -> AF,
+    AF: Future<Output = Result<(), anyhow::Error>>,
+{
+    if let Err(e) = save(entry.clone()).await {
+        log::info!(
+            "error while saving storage provider for org {} to db : {e}",
+            entry.org_id
+        );
+        return Err(anyhow::anyhow!(e));
+    }
+
+    {
+        let mut cache = CACHE.write().await;
+        cache.insert(entry.org_id.clone(), Some(entry.clone()));
+    }
+
+    // no need for SC, as org storage is cluster scoped
+    announce(entry).await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::ready;
+
+    use infra::table::org_storage_providers::ProviderType;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_failed_announce_fails_the_save_so_no_node_stays_silently_stale() {
+        let entry = OrgStorageProvider {
+            org_id: format!("osp_announce_{}", config::ider::ksuid()),
+            provider_type: ProviderType::AwsCredentials,
+            created_at: 1,
+            updated_at: 1,
+            data: String::new(),
+        };
+
+        let failed = add_with(
+            entry.clone(),
+            |_| ready(Ok(())),
+            |_| ready(Err(anyhow::anyhow!("coordinator down"))),
+        )
+        .await;
+        let saved = add_with(entry, |_| ready(Ok(())), |_| ready(Ok(()))).await;
+
+        assert!(failed.is_err());
+        assert!(saved.is_ok());
+    }
 }

@@ -14852,6 +14852,8 @@
       "alertUpdatedNoDestination": "Alert zaktualizowany bez miejsca docelowego.",
       "editConflict": "Ten alert został zmieniony od chwili jego otwarcia. Przeładuj, aby zobaczyć najnowszą wersję; Twoje niezapisane zmiany zostaną utracone.",
       "reloadAlert": "Przeładuj",
+      "saveFailedNoResponse": "Nie udało się zapisać alertu. Sprawdź połączenie i spróbuj ponownie.",
+      "saveFailedWithStatus": "Nie udało się zapisać alertu (HTTP {status}). Spróbuj ponownie.",
       "alertSaved": "Alert zapisany pomyślnie.",
       "alertSavedNoDestination": "Alert zapisany bez miejsca docelowego.",
       "cloneAnomalyFailed": "Nie udało się sklonować wykrywania anomalii",
@@ -17441,7 +17443,8 @@
     "preview": "Podgląd",
     "test": "Test",
     "saved": "Pomyślnie zapisano miejsce docelowe",
-    "staleSave": "Ktoś zapisał to miejsce docelowe po jego otwarciu, więc Twoje zmiany nie zostały zapisane. Zapisane miejsce docelowe zostało teraz wczytane; wprowadź zmiany ponownie.",
+    "staleSave": "Nie zapisano: zmiany wprowadził ktoś inny. Wczytano ponownie; ponów swoje zmiany.",
+    "readOnlySave": "Możesz wyświetlić to miejsce docelowe, ale nie możesz go zmienić.",
     "customWebhook": "Niestandardowy (Webhook)",
     "customEmail": "Niestandardowy (Email)",
     "custom": "Niestandardowy",
@@ -29116,6 +29119,14 @@
       "drawerRequests": "Żądania",
       "drawerLimits": "Limity",
       "eventsUnscoped": "Wszystkie klastry — zdarzenia nie mają etykiety klastra",
+      "eventsSource": "Źródło: {stream}",
+      "eventsSourceTip": "Zdarzenia dla {cluster} są odczytywane z {stream}.",
+      "eventsEmptyTitle": "Brak zdarzeń dla {cluster} w {stream}",
+      "eventsEmptyHint": "Spróbuj szerszego zakresu czasu lub sprawdź, czy kolektor wysyła zdarzenia do {stream}.",
+      "eventsOpenInLogs": "Otwórz w Logach",
+      "eventsNoStreamTitle": "Nie znaleziono strumienia zdarzeń",
+      "eventsNoStreamHint": "Żaden czytelny strumień nie nazywa się {default} ani {pattern}. Wyślij zdarzenia Kubernetes z kolektora do jednego z nich lub poproś administratora o dostęp.",
+      "eventsStreamCandidates": "{default} lub {pattern}",
       "drawerAddresses": "Adresy",
       "drawerOs": "System operacyjny",
       "drawerOsImage": "Obraz systemu operacyjnego",
@@ -29284,6 +29295,7 @@
       "drawerEvents": "Zdarzenia",
       "drawerEventsUnscoped": "Zdarzenia nie mają etykiety klastra",
       "drawerEventsEmpty": "Nie znaleziono zdarzeń w tym zakresie czasu",
+      "drawerEventsEmptyIn": "Nie znaleziono zdarzeń w {stream} dla tego zakresu czasu",
       "drawerReason": "Przyczyna",
       "drawerSource": "Źródło",
       "drawerCount": "Liczba",
@@ -29312,8 +29324,8 @@
       "mapLabelsHeaderNodes": "Etykiety (widoczne na {k} z {n} węzłów)",
       "mapLabelsNoneSeenPods": "Nie zaobserwowano etykiet podów w ciągu ostatnich 24 godzin",
       "mapLabelsNoneSeenNodes": "Nie zaobserwowano etykiet węzłów w ciągu ostatnich 24 godzin",
-      "mapLabelsNoStream": "Etykiety wymagają obiektów Kubernetes w k8s_events",
-      "mapLabelsUnscoped": "Etykiety niedostępne: k8s_events nie ma etykiety klastra",
+      "mapLabelsNoStream": "Nie znaleziono strumienia zdarzeń",
+      "mapLabelsUnscoped": "{stream} nie ma etykiety klastra",
       "mapLabelsNoData": "Etykiety niedostępne: brak danych mapy",
       "mapLabelsLoading": "Wczytywanie etykiet…",
       "mapLabelsFailed": "Nie udało się wczytać etykiet (zapytanie nie powiodło się)",
@@ -37064,7 +37076,8 @@
           "requests": "Żądania ({window})"
         },
         "more": "+{count} więcej",
-        "eventsNoStream": "Żaden czytelny strumień k8s_events nie zawiera zdarzeń podów.",
+        "eventsNoStream": "Żaden czytelny strumień {stream} nie zawiera zdarzeń podów.",
+        "eventsManyStreams": "Zdarzenia podów są podzielone między kilka strumieni. Otwórz Logi i wybierz strumień dla tego klastra.",
         "logsNoStream": "Żaden strumień logów nie zawiera pól nazwy i przestrzeni nazw tego poda.",
         "logsNoClusterField": "Ten strumień logów nie ma pola klastra; mogą zostać uwzględnione logi podów o tej samej nazwie z innych klastrów",
         "linkFailed": "Nie udało się otworzyć linku do poda. Spróbuj ponownie.",
@@ -41667,10 +41680,28 @@
       "empty": "Brak otwartych rekomendacji",
       "emptyHelp": "Rankingi i rozkłady znajdują się na kartach Logi, Metryki i Trace.",
       "unusedReason": "Brak wyszukiwań i sprawdzonych zapisanych obiektów od {days} dnia | Brak wyszukiwań i sprawdzonych zapisanych obiektów od {days} dni",
-      "perDay": {
-        "logs": "{count} wiersz / dzień | {count} wierszy / dzień",
-        "metrics": "{count} próbka / dzień | {count} próbek / dzień",
-        "traces": "{count} span / dzień | {count} spanów / dzień"
+      "more": "+{count} więcej",
+      "capped": "Lista pokazuje pierwsze {count} wyników",
+      "count": {
+        "sensitive_field": "{count} wrażliwe pole | {count} wrażliwe pola",
+        "unused_field": "{count} nieużywane pole | {count} nieużywane pola",
+        "index_remove": "{count} indeks do usunięcia | {count} indeksy do usunięcia"
+      },
+      "evidence": {
+        "sensitive": "{fields} zawierają dane osobowe",
+        "unusedFields": "{fields} nieużywane",
+        "indexRemove": "Indeks na {fields} nieużywany",
+        "unusedStream": "Nie wyszukiwano ani nie używano przez {days} dzień | Nie wyszukiwano ani nie używano przez {days} dni",
+        "perDay": "{size}/dobę"
+      },
+      "findings": {
+        "wholeStream": "Cały strumień",
+        "label": "Ustalenia w {stream}"
+      },
+      "child": {
+        "hits": "{hits} z {sampled} próbkowanego wiersza | {hits} z {sampled} próbkowanych wierszy",
+        "redact": "Zredaguj to pole",
+        "ignore": "Zignoruj to znalezisko"
       }
     },
     "columns": {
@@ -41725,7 +41756,9 @@
       "filtersHelp": "Odwołania filtrów: ile razy zapytania w oknie użyły pola jako warunku. Zapytanie z match_all() liczy się dla każdego pola pełnotekstowego, więc jedno zapytanie może liczyć się podwójnie; to nie jest liczba wyszukiwań.",
       "shareOfSpans": "Udział spanów",
       "samplesPerDay": "Próbki / dzień",
-      "queriesPlain": "Zapytania"
+      "queriesPlain": "Zapytania",
+      "problems": "Problemy",
+      "problem": "Problem"
     },
     "streams": {
       "all": "Wszystkie",
@@ -42312,7 +42345,7 @@
       "sourceCloudHelp": "Odczyt z zewnętrznego sejfu podczas użycia. Nie można tego później zmienić.",
       "sourceNoManageHelp": "Sekret w chmurze wymaga uprawnienia do zarządzania zewnętrznymi sejfami. Nie można tego później zmienić.",
       "value": "Wartość",
-      "valueHelp": "Tylko do zapisu. Co najmniej 4 znaki.",
+      "valueHelp": "Tylko do zapisu. Bardzo krótkie wartości nie są maskowane w odpowiedziach.",
       "valuePlaceholder": "Wprowadź wartość",
       "showValue": "Pokaż wartość",
       "hideValue": "Ukryj wartość",
@@ -42340,8 +42373,8 @@
       "nameInvalid": "Używaj liter, cyfr i _, zaczynając od litery lub _.",
       "nameTaken": "Sekret o tej nazwie już istnieje.",
       "nameReferenced": "Coś już odwołuje się do tej nazwy. Wybierz inną.",
-      "valueTooShort": "Użyj co najmniej 4 znaków.",
       "backendRequired": "Wybierz zewnętrzny sejf.",
+      "locatorRequired": "Podaj, gdzie sekret jest przechowywany w sejfie.",
       "notFound": "Ten sekret lub zewnętrzny sejf już nie istnieje.",
       "forbiddenLead": "Nie masz uprawnień do zmiany tego sekretu.",
       "forbiddenDetail": "Skontaktuj się z administratorem, jeśli uważasz, że powinieneś mieć dostęp.",
@@ -42454,6 +42487,8 @@
       "createPersists": "Sekret zostanie utworzony teraz, nawet jeśli opuścisz ten formularz bez zapisywania.",
       "valueHelp": "Tylko do zapisu. Nikt nie może go ponownie odczytać.",
       "uses": "Używany przez: {names}.",
+      "usesNoRedirect": "Używa {names}. Przekierowania nie są wykonywane.",
+      "noRedirect": "Przekierowania nie są wykonywane.",
       "row": {
         "noUse": "Nie możesz użyć tego sekretu",
         "insecure": "Wysyłany tylko przez https"

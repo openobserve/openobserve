@@ -21,17 +21,12 @@ use std::cmp::Reverse;
 use bytes::Bytes;
 use config::{
     get_config,
-    meta::{
-        search::{RawStreams, Response},
-        sql::TableReferenceExt,
-        stream::StreamType,
-    },
+    meta::{search::Response, sql::TableReferenceExt, stream::StreamType},
     utils::hash::sum64,
 };
 use infra::cache::file_data::disk;
 
 use crate::{
-    datafusion::physical_optimizer::sdr_redact::redaction_digest,
     input::{CacheMode, SearchInput},
     sql::Sql,
 };
@@ -106,18 +101,12 @@ impl RowsCacheKey {
         sql: &Sql,
         is_descending: bool,
         planned: &SearchInput,
-        raw_streams: &RawStreams,
         step: i64,
     ) -> Option<(Self, Vec<[i64; 2]>)> {
         let stream = sql.stream_names.first()?;
         // A `"traces"."foo"` table names its own type, which can differ from the request's.
         let stream_type = stream.get_stream_type(sql.stream_type);
-        let digest = redaction_digest(
-            &sql.org_id,
-            sql.stream_type,
-            &sql.stream_names,
-            Some(raw_streams),
-        );
+        let digest = sql.redaction_digest();
         let key = Self::new(
             &sql.org_id,
             stream_type,
@@ -125,8 +114,8 @@ impl RowsCacheKey {
             planned,
             digest.as_deref(),
             is_descending,
-            // The context parses the SQL with no request size, so a limit here is the SQL's own.
-            sql.limit.max(0),
+            // The engine's `limit` carries the request size when the SQL has no LIMIT.
+            sql.limit_clause.unwrap_or(0),
         )?;
 
         let (start, end) = sql.time_range;
