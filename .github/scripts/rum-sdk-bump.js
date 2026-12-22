@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// plan <records-dir>: prints why, and sets the `version` output when the nightly verified a newer browser SDK.
+// plan <records-dir>: prints why, and sets the `version` output when the RUM shard verified a newer browser SDK.
 // open: moves the pin in the test sample pages to $VERSION and opens the PR as the owner of $GH_TOKEN.
 const fs = require("fs");
 const path = require("path");
@@ -36,11 +36,12 @@ function readShardRecord(dir) {
   return { status: (read("job-status") || "").trim() || null, tested: tested && JSON.parse(tested) };
 }
 
-// A shard that never started or was cancelled leaves no record; one that ran must have, so that is an error.
+// A cancelled shard leaves no record; one that ran must have, and a renamed one would hide forever, so both are errors.
 function resultWithoutRecord(run, repo, runId) {
   const jq = '.jobs[] | select(.name == "e2e / RUM") | .conclusion';
   const conclusion = run("gh", ["api", "--paginate", `repos/${repo}/actions/runs/${runId}/jobs?per_page=100`, "--jq", jq]).trim();
-  if (["", "skipped", "cancelled"].includes(conclusion)) return conclusion || "not run";
+  if (["skipped", "cancelled"].includes(conclusion)) return conclusion;
+  if (!conclusion) throw new Error('this run has no "e2e / RUM" job; was the shard renamed?');
   throw new Error(`the RUM shard ran (${conclusion}) but its result record is missing`);
 }
 
@@ -67,43 +68,47 @@ function bumpPin(dir, version) {
   return files;
 }
 
-function decide({ status, tested }, pin) {
+function decide({ status, tested }, pin, requested) {
   const no = (reason) => ({ version: null, reason });
   if (status !== "success") return no(`the RUM shard did not pass (result: ${status})`);
-  if (!tested) return no("the RUM shard passed but did not record which SDK it tested");
+  if (!tested) return no("the RUM shard passed without recording an SDK version; a re-run that skips the CDN spec does this");
   const { version, replayVerified } = tested;
   if (typeof version !== "string" || !VERSION_RE.test(version))
     return no(`the recorded SDK version is not x.y.z: ${JSON.stringify(version)}`);
+  if (requested && version !== requested)
+    throw new Error(`SDK ${requested} was released but ${version} was tested; the CDN did not serve ${requested}`);
   const diff = compareVersions(version, pin);
   if (diff === 0) return no(`the shard tested the pinned version ${pin}`);
   if (diff < 0) return no(`the tested version ${version} is older than the pin ${pin}`);
-  if (replayVerified !== true) return no(`session replay was not verified on ${version} (the CDN did not serve a working recorder)`);
+  if (replayVerified !== true) return no(`session replay was not verified on ${version}; its bundle or recorder did not load`);
   return { version, reason: `${version} passed with session replay verified; the pin is ${pin}` };
 }
 
 function alreadyProposed(run, repo, version) {
   const branch = branchFor(version);
-  const refs = JSON.parse(run("gh", ["api", `repos/${repo}/git/matching-refs/heads/${branch}`]));
-  if (refs.some((r) => r.ref === `refs/heads/${branch}`)) return `branch ${branch} already exists`;
   const head = `${repo.split("/")[0]}:${branch}`;
   const [pr] = JSON.parse(run("gh", ["api", "-X", "GET", `repos/${repo}/pulls`, "-f", "state=all", "-f", `head=${head}`]));
-  return pr ? `already proposed in ${pr.html_url} (${pr.state})` : null;
+  if (pr) return `already proposed in ${pr.html_url} (${pr.state})`;
+  const refs = JSON.parse(run("gh", ["api", `repos/${repo}/git/matching-refs/heads/${branch}`]));
+  const exists = refs.some((r) => r.ref === `refs/heads/${branch}`);
+  return exists ? `branch ${branch} exists without a PR; delete the branch to retry this version` : null;
 }
 
-function plan({ run, repo, runId, recordsDir, sampleDir = SAMPLE_DIR }) {
+function plan({ run, repo, runId, requested, recordsDir, sampleDir = SAMPLE_DIR }) {
   const record = readShardRecord(recordsDir);
   if (!record.status) record.status = resultWithoutRecord(run, repo, runId);
-  const verdict = decide(record, readPin(sampleDir));
+  const verdict = decide(record, readPin(sampleDir), requested);
   const existing = verdict.version && alreadyProposed(run, repo, verdict.version);
   return existing ? { version: null, reason: existing } : verdict;
 }
 
-function openPr({ run, warn, repo, version, runUrl, token, sampleDir = SAMPLE_DIR }) {
+function openPr({ run, warn, repo, version, requested, runUrl, token, sampleDir = SAMPLE_DIR }) {
   if (!token) throw new Error("ORG_ADMIN_TOKEN is empty; a PR opened with GITHUB_TOKEN would not start CI");
   const branch = branchFor(version);
   const files = bumpPin(sampleDir, version);
   const title = `test(rum): bump the pinned CDN SDK to ${version}`;
-  const body = `The nightly RUM shard passed on browser SDK ${version}, session replay included: ${runUrl}\nOnly the test sample pages change; the version in the customer setup snippet is not touched.`;
+  const trigger = requested ? "RUM shard run for the browser SDK release" : "nightly RUM shard";
+  const body = `The ${trigger} passed on ${version}, session replay included: ${runUrl}\nOnly the test sample pages change; the version in the customer setup snippet is not touched.`;
 
   // Commit as the PAT owner so the commit and the PR share one author.
   const user = JSON.parse(run("gh", ["api", "user"]));
@@ -112,7 +117,8 @@ function openPr({ run, warn, repo, version, runUrl, token, sampleDir = SAMPLE_DI
   run("git", ["config", "user.email", `${user.id}+${user.login}@users.noreply.github.com`]);
   run("git", ["checkout", "-b", branch]);
   run("git", ["add", "--", ...files]);
-  run("git", ["commit", "-m", title]);
+  // The run URL keeps two racing runs' commits different, so the second push is always rejected.
+  run("git", ["commit", "-m", title, "-m", runUrl]);
   run("gh", ["auth", "setup-git"]);
   run("git", ["push", "origin", `HEAD:refs/heads/${branch}`]);
 
@@ -146,13 +152,14 @@ function openPr({ run, warn, repo, version, runUrl, token, sampleDir = SAMPLE_DI
 function main([command, recordsDir]) {
   const run = (cmd, args) => execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
   const { GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: runId, VERSION: version, RUN_URL: runUrl, GH_TOKEN: token } = process.env;
+  const requested = process.env.RUM_SDK_VERSION;
   if (command === "plan" && recordsDir) {
-    const { version: next, reason } = plan({ run, repo, runId, recordsDir });
+    const { version: next, reason } = plan({ run, repo, runId, requested, recordsDir });
     console.log(`::notice title=Browser SDK bump::${next ? "Opening a PR" : "No PR"}: ${reason}`);
     fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${next || ""}\n`);
   } else if (command === "open") {
     const warn = (msg) => console.log(`::warning::${msg}`);
-    console.log(`Opened ${openPr({ run, warn, repo, version, runUrl, token })}`);
+    console.log(`Opened ${openPr({ run, warn, repo, version, requested, runUrl, token })}`);
   } else {
     throw new Error("usage: rum-sdk-bump.js plan <records-dir> | open");
   }

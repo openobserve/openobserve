@@ -65,8 +65,9 @@ test("nothing is proposed otherwise, and the reason says why", () => {
     [green("0.4.5", false), /replay was not verified/],
     [{ ...green("0.4.5"), status: "failure" }, /did not pass \(result: failure\)/],
     [{ ...green("0.4.5"), status: "cancelled" }, /did not pass/],
-    [{ status: "success", tested: null }, /did not record/],
+    [{ status: "success", tested: null }, /without recording an SDK version/],
     [green("0.4.5; rm -rf /"), /not x\.y\.z/],
+    [green("x0.4.5"), /not x\.y\.z/],
     [green(null), /not x\.y\.z/],
   ];
   for (const [record, reason] of cases) {
@@ -74,6 +75,13 @@ test("nothing is proposed otherwise, and the reason says why", () => {
     assert.strictEqual(verdict.version, null, JSON.stringify(record));
     assert.match(verdict.reason, reason);
   }
+});
+
+test("a released version must be the one tested", () => {
+  assert.strictEqual(decide(green("0.4.5"), PIN, "0.4.5").version, "0.4.5");
+  assert.match(decide(green(PIN), PIN, PIN).reason, /tested the pinned version/);
+  assert.throws(() => decide(green(PIN, true), PIN, "0.4.5"), /0\.4\.5 was released but 0\.4\.3 was tested/);
+  assert.match(decide({ ...green(PIN), status: "failure" }, PIN, "0.4.5").reason, /did not pass/);
 });
 
 test("the newest attempt decides, never an earlier green one", (t) => {
@@ -91,12 +99,12 @@ test("a lone attempt, extracted without a folder, is read the same way", (t) => 
   assert.match(failed.reason, /did not pass \(result: failure\)/);
 });
 
-test("a missing record is an error only when the RUM shard ran", (t) => {
+test("a missing record is an error unless the RUM shard was skipped or cancelled", (t) => {
   const planMissing = (conclusion) =>
     plan({ ...fakeRun({ "actions/runs/1/jobs": conclusion }), repo: REPO, runId: "1", recordsDir: scratch(t), sampleDir: samples(t) });
   for (const ran of ["success\n", "failure\n"]) assert.throws(() => planMissing(ran), /record is missing/);
-  assert.match(planMissing("").reason, /result: not run/);
-  assert.match(planMissing("cancelled\n").reason, /result: cancelled/);
+  assert.throws(() => planMissing(""), /no "e2e \/ RUM" job/);
+  for (const quiet of ["skipped", "cancelled"]) assert.match(planMissing(`${quiet}\n`).reason, new RegExp(`result: ${quiet}`));
 });
 
 test("plan proposes a version only when no branch or PR for it exists", (t) => {
@@ -110,7 +118,7 @@ test("plan proposes a version only when no branch or PR for it exists", (t) => {
 
   const branch = planWith({ "matching-refs": JSON.stringify([{ ref: `refs/heads/${BRANCH}` }]) });
   assert.strictEqual(branch.version, null);
-  assert.match(branch.reason, /branch .* already exists/);
+  assert.match(branch.reason, /exists without a PR; delete the branch/);
   for (const state of ["open", "closed"]) {
     const pr = planWith({ [`head=openobserve:${BRANCH}`]: JSON.stringify([{ state, html_url: "https://x/pull/7" }]) });
     assert.strictEqual(pr.version, null);
@@ -166,8 +174,15 @@ test("open commits as the token owner, labels, assigns and requests review, and 
   has("issues/99/labels -f labels[]=ready-for-ci");
   has("issues/99/assignees -f assignees[]=Shrinath-O2");
   has("pulls/99/requested_reviewers -f reviewers[]=bhargav-o2");
+  has("--body The nightly RUM shard passed on 0.4.5");
   assert.ok(!calls.some((c) => /merge/.test(c)));
   assert.deepStrictEqual(warnings, []);
+});
+
+test("a release-triggered PR says so", (t) => {
+  const { go, calls } = openWith(t, {}, { requested: "0.4.5" });
+  go();
+  assert.ok(calls.some((c) => c.includes("--body The RUM shard run for the browser SDK release passed on 0.4.5")));
 });
 
 test("a refused reviewer or assignee only warns; a refused label fails", (t) => {
