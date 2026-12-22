@@ -450,6 +450,50 @@ mod tests {
         }
     }
 
+    /// A search trusts a field's terms only while they number one per row, so a merge must keep the
+    /// exact count, and a value too long to index must lower it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_merged_field_counts_one_token_per_indexed_row() {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
+            Field::new("full", DataType::Utf8, true),
+            Field::new("dropped", DataType::Utf8, true),
+        ]));
+        let oversized = "l".repeat(tantivy::tokenizer::MAX_TOKEN_LEN + 1);
+        let values = [Some("a"), None, Some(""), Some("b"), Some("a")];
+        let mut with_oversized = values;
+        with_oversized[3] = Some(oversized.as_str());
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(Int64Array::from_iter_values(0..5)),
+                Arc::new(StringArray::from_iter(values)),
+                Arc::new(StringArray::from_iter(with_oversized)),
+            ],
+        )
+        .unwrap();
+        for row_group_size in [2, 5] {
+            let index = super::build_index(
+                RamDirectory::create(),
+                FileFormat::Parquet,
+                create_test_parquet_bytes_fixed_rg(vec![batch.clone()], row_group_size).await,
+                make_index_schema(&[], &["full".to_string(), "dropped".to_string()], &schema),
+                2,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            let searcher = index.reader().unwrap().searcher();
+            let segment = searcher.segment_reader(0);
+            let tokens = |field: &str| {
+                let field = index.schema().get_field(field).unwrap();
+                segment.inverted_index(field).unwrap().total_num_tokens()
+            };
+            assert_eq!(segment.max_doc(), 5);
+            assert_eq!((tokens("full"), tokens("dropped")), (5, 4));
+        }
+    }
+
     /// Single row_group hits the fast path that bypasses `merge_indices` and
     /// writes the segment straight into the caller-supplied directory.
     /// Validates that the resulting index lands in `tantivy_dir` and that

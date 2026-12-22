@@ -123,6 +123,18 @@ impl IndexCondition {
             })
     }
 
+    /// Fields whose own index terms the conditions read; a full text search reads `_all` instead.
+    pub fn get_term_fields(&self) -> HashSet<String> {
+        let fields = self.conditions.iter().map(Condition::get_term_fields);
+        fields.flatten().collect()
+    }
+
+    /// Removes each condition that reads the terms of one of `fields`.
+    pub fn remove_conditions_on(&mut self, fields: &HashSet<String>) {
+        self.conditions
+            .retain(|condition| condition.get_term_fields().is_disjoint(fields));
+    }
+
     pub fn get_schema_projection(&self, schema: SchemaRef) -> Vec<usize> {
         let fields = self.get_schema_fields();
         let mut projection = Vec::with_capacity(fields.len());
@@ -295,6 +307,36 @@ mod tests {
 
         index_condition.add_condition(Condition::Equal("field1".to_string(), "value1".to_string()));
         assert!(!index_condition.is_condition_all());
+    }
+
+    #[test]
+    fn test_remove_conditions_on() {
+        let equal = |field: &str| Condition::Equal(field.into(), "x".into());
+        let either = Condition::Or(vec![equal("b"), Condition::Not(Box::new(equal("a")))]);
+        let like = Condition::Like {
+            field: "a".into(),
+            value: "x".into(),
+        };
+        let mut condition = IndexCondition {
+            conditions: vec![
+                equal("a"),
+                equal("b"),
+                either,
+                like.clone(),
+                Condition::All(),
+            ],
+            fts_fields: vec!["a".into()],
+        };
+        let field = |name: &str| HashSet::from([name.to_string()]);
+        assert_eq!(condition.get_term_fields(), &field("a") | &field("b"));
+
+        condition.remove_conditions_on(&HashSet::new());
+        assert_eq!(condition.conditions.len(), 5);
+        condition.remove_conditions_on(&field("a"));
+        assert_eq!(
+            condition.conditions,
+            vec![equal("b"), like, Condition::All()]
+        );
     }
 
     #[test]

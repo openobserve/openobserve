@@ -419,15 +419,30 @@ async fn search_tantivy_index(
     }
 
     // generate the tantivy query
-    let condition: IndexCondition =
+    let mut condition: IndexCondition =
         index_condition.ok_or_else(|| anyhow::anyhow!("IndexCondition not found"))?;
-    let (mut query, has_skipped_conditions) =
-        condition.to_tantivy_query(trace_id, tantivy_schema.clone(), fts_field)?;
-
-    if let Some(mode) = idx_optimize_rule
+    let aggregate_mode = idx_optimize_rule
         .as_ref()
-        .filter(|mode| mode.is_aggregate())
-    {
+        .filter(|mode| mode.is_aggregate());
+    let is_partly_indexed = {
+        let mut fields = condition.get_term_fields();
+        fields.extend(
+            aggregate_mode
+                .iter()
+                .flat_map(|mode| mode.referenced_fields()),
+        );
+        let partial = partly_indexed_fields(searcher.segment_reader(0), &tantivy_schema, fields)?;
+        condition.remove_conditions_on(&partial);
+        !partial.is_empty()
+    };
+    if is_partly_indexed && (aggregate_mode.is_some() || condition.is_empty()) {
+        return Ok((parquet_file.key.clone(), TantivyResult::Undecided, true));
+    }
+    let (mut query, has_missing_fields) =
+        condition.to_tantivy_query(trace_id, tantivy_schema.clone(), fts_field)?;
+    let has_skipped_conditions = has_missing_fields || is_partly_indexed;
+
+    if let Some(mode) = aggregate_mode {
         anyhow::ensure!(
             !has_skipped_conditions,
             "aggregate query skipped index conditions"
@@ -444,11 +459,7 @@ async fn search_tantivy_index(
         null_sensitive_fields,
     )
     .await?;
-    if null_is_ambiguous
-        && idx_optimize_rule
-            .as_ref()
-            .is_some_and(IndexOptimizeMode::is_aggregate)
-    {
+    if null_is_ambiguous && aggregate_mode.is_some() {
         return Ok((parquet_file.key.clone(), TantivyResult::Undecided, true));
     }
     let is_superset = has_skipped_conditions || null_is_ambiguous;
@@ -568,6 +579,25 @@ async fn search_tantivy_index(
     Ok((key, result, is_superset))
 }
 
+/// The `fields` with a row missing from their terms: tantivy drops a term over `MAX_TOKEN_LEN`.
+/// Every row has one term per field, so the counts differ only when a term was dropped.
+fn partly_indexed_fields(
+    segment: &SegmentReader,
+    schema: &Schema,
+    fields: HashSet<String>,
+) -> anyhow::Result<HashSet<String>> {
+    let mut partial = HashSet::new();
+    for name in fields {
+        let Ok(field) = schema.get_field(&name) else {
+            continue;
+        };
+        if segment.inverted_index(field)?.total_num_tokens() != u64::from(segment.max_doc()) {
+            partial.insert(name);
+        }
+    }
+    Ok(partial)
+}
+
 /// Whether the file holds NULL or `""` in one of `fields`. Both are indexed as the term `""`,
 /// so a dictionary without that term proves that the file has neither.
 async fn has_ambiguous_null(
@@ -667,6 +697,7 @@ mod tests {
 
     use arrow::buffer::BooleanBuffer;
     use config::{TIMESTAMP_COL_NAME, meta::stream::FileMeta};
+    use tantivy::doc;
 
     use super::*;
     use crate::index::{Condition, IndexCondition};
@@ -743,6 +774,43 @@ mod tests {
         );
         let histogram = searcher.search(&all_query, &histogram_collector).unwrap();
         assert_eq!(histogram, vec![1, 1, 0, 1]);
+    }
+
+    #[test]
+    fn test_partly_indexed_fields() {
+        let mut schema_builder = tantivy::schema::SchemaBuilder::new();
+        let short = schema_builder.add_text_field("short", tantivy::schema::STRING);
+        let long = schema_builder.add_text_field("long", tantivy::schema::STRING);
+        let only_long = schema_builder.add_text_field("only_long", tantivy::schema::STRING);
+        let index = tantivy::index::Index::create_in_ram(schema_builder.build());
+        let mut writer = index.writer_with_num_threads(1, 15_000_000).unwrap();
+        let longest = "l".repeat(tantivy::tokenizer::MAX_TOKEN_LEN);
+        let oversized = format!("{longest}l");
+        for value in [longest.as_str(), "", oversized.as_str()] {
+            writer
+                .add_document(doc!(
+                    short => value.get(..1).unwrap_or(""),
+                    long => value,
+                    only_long => oversized.as_str(),
+                ))
+                .unwrap();
+        }
+        writer.commit().unwrap();
+        let searcher = index.reader().unwrap().searcher();
+        let fields = ["short", "long", "only_long", "not_in_this_file"].map(String::from);
+        let partial = partly_indexed_fields(
+            searcher.segment_reader(0),
+            searcher.schema(),
+            fields.into_iter().collect(),
+        )
+        .unwrap();
+        assert_eq!(
+            partial,
+            ["long", "only_long"]
+                .map(String::from)
+                .into_iter()
+                .collect()
+        );
     }
 
     #[test]

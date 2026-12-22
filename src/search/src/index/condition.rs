@@ -405,6 +405,24 @@ impl Condition {
         fields
     }
 
+    /// Fields whose own index terms this condition reads.
+    pub fn get_term_fields(&self) -> HashSet<String> {
+        match self {
+            Condition::Equal(field, _)
+            | Condition::NotEqual(field, _)
+            | Condition::StrMatch(field, ..)
+            | Condition::In(field, ..) => HashSet::from([field.clone()]),
+            Condition::Or(items) | Condition::And(items) => {
+                items.iter().flat_map(Condition::get_term_fields).collect()
+            }
+            Condition::Not(condition) => condition.get_term_fields(),
+            Condition::MatchAll(_)
+            | Condition::FuzzyMatchAll(..)
+            | Condition::Like { .. }
+            | Condition::All() => HashSet::new(),
+        }
+    }
+
     pub fn to_physical_expr(
         &self,
         schema: &arrow_schema::Schema,

@@ -541,6 +541,10 @@ async fn test_index_answers_match_the_rows() {
     let sparse_users = [Some("u1"), Some("u2"), Some(""), Some("u3"), None];
     let full = [Some("x"), Some("x"), Some("y"), Some("z")];
     let mixed = [Some("x"), Some("y"), Some("y"), Some(""), None, None, None];
+    // the index drops a value this long, and nothing marks the row that lost it
+    let long = format!("x{}", "l".repeat(u16::MAX as usize));
+    let mut oversized = full.repeat(ROWS / full.len());
+    oversized[7] = Some(long.as_str());
     let batches = [
         batch(0, &full, &users),
         batch(1, &full, &users),
@@ -548,11 +552,12 @@ async fn test_index_answers_match_the_rows() {
         batch(3, &[Some("x"), None, None], &users),
         batch(4, &[Some("x"), Some("")], &users),
         batch(5, &mixed, &sparse_users),
-        batch(6, &mixed, &sparse_users),
+        batch(6, &oversized, &users),
+        batch(7, &mixed, &sparse_users),
     ];
+    let (wal_batch, stored_batches) = batches.split_last().unwrap();
     let mut files = Vec::new();
-    for (part, batch) in batches.iter().enumerate().take(6) {
-        // the last stored file has no index
+    for (part, batch) in stored_batches.iter().enumerate() {
         let index_fields: &[String] = if part == 5 {
             &[]
         } else {
@@ -561,15 +566,11 @@ async fn test_index_answers_match_the_rows() {
         files.push(store(&org, &format!("part{part}"), batch, index_fields).await);
     }
     let source = |name, stored: std::ops::Range<usize>, wal: bool| {
-        let wal = if wal {
-            vec![batches[6].clone()]
-        } else {
-            vec![]
-        };
+        let wal = if wal { vec![wal_batch.clone()] } else { vec![] };
         Source {
             name,
             files: files[stored.clone()].to_vec(),
-            rows: [&batches[stored], wal.as_slice()].concat(),
+            rows: [&stored_batches[stored], wal.as_slice()].concat(),
             wal,
         }
     };
@@ -579,8 +580,9 @@ async fn test_index_answers_match_the_rows() {
         source("indexed, NULL only", 3..4, false),
         source("indexed, empty only", 4..5, false),
         source("unindexed", 5..6, false),
+        source("indexed, oversized value", 6..7, false),
         source("WAL", 0..0, true),
-        source("all", 0..6, true),
+        source("all", 0..7, true),
     ];
 
     let schema = batches[0].schema();
@@ -626,6 +628,6 @@ async fn test_index_answers_match_the_rows() {
         wrong.is_empty(),
         "{} wrong:\n{}",
         wrong.len(),
-        wrong.join("\n")
+        wrong.join("\n").replace(&long, "<long>")
     );
 }
