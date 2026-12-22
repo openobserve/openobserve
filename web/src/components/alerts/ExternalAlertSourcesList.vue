@@ -651,7 +651,8 @@ export default defineComponent({
       } catch (e: any) {
         this.forbidden = forbiddenState(e);
         if (!this.forbidden) {
-          this.loadFailed = true;
+          // Rows still on screen stay usable; only an empty list becomes the load-error state.
+          this.loadFailed = !this.integrations.length;
           toast({ variant: "error", message: this.t("alert_sources.error") });
         }
       } finally {

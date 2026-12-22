@@ -100,6 +100,15 @@ describe("ExternalAlertSourcesList", () => {
     expect(wrapper.find('[data-test="alert-sources-load-error"]').exists()).toBe(false);
   });
 
+  it("keeps the rows, not the load-error state, when a refresh fails", async () => {
+    const wrapper = await mountAndSettle();
+    (alertSources.list as any).mockRejectedValue({ response: { status: 500 } });
+    await (wrapper.vm as any).refreshAll();
+    await flushPromises();
+    expect((wrapper.vm as any).loadFailed).toBe(false);
+    expect(wrapper.find('[data-test="alert-sources-load-error"]').exists()).toBe(false);
+  });
+
   it("fetches integrations and senders on mount", async () => {
     buildWrapper();
     await flushPromises();
