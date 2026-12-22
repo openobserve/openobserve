@@ -23,6 +23,7 @@ import {
   effectOf,
   fromCondition,
   isComplete,
+  regexErrorOf,
   toCondition,
   valueTarget,
   type Measured,
@@ -79,6 +80,23 @@ describe("rule conditions", () => {
     expect(isComplete({ column: "level", operator: "=", value: "" })).toBe(false);
     expect(isComplete({ column: "level", operator: "is_null", value: "" })).toBe(true);
     expect(isComplete({ column: " ", operator: "is_null", value: "" })).toBe(false);
+  });
+
+  it("needs at least one value in a list", () => {
+    expect(isComplete({ column: "level", operator: "in", value: " , ," })).toBe(false);
+    expect(isComplete({ column: "level", operator: "in", value: "debug," })).toBe(true);
+  });
+
+  it("finds the term a regex refusal is about, with the engine's last line", () => {
+    const message =
+      "Condition on 'message': invalid regex: regex parse error:\n    ([\n     ^\nerror: unclosed character class";
+    const bad = { column: "message", operator: "re_match" as const, value: "([" };
+    const good = { ...bad, value: "ok.*" };
+    const detail = "unclosed character class";
+    expect(regexErrorOf(message, [good, bad])).toEqual({ index: 1, detail });
+    expect(regexErrorOf(message, [{ ...bad, column: "other" }])).toBeNull();
+    expect(regexErrorOf("no such stream", [bad])).toBeNull();
+    expect(regexErrorOf(undefined, [bad])).toBeNull();
   });
 
   it("drops a value, or the rows without the field for the empty value", () => {

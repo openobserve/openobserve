@@ -37,7 +37,7 @@ pub const MAX_TERMS: usize = 10;
 pub const STATE_REGISTERED: &str = "registered";
 const MAX_FIELD_CHARS: usize = 512;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RuleKind {
     Rows,
@@ -69,7 +69,7 @@ impl std::str::FromStr for RuleKind {
 }
 
 /// Where the change lives: written by the Advisor, or applied by hand and reported.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RulePath {
     Fleet,
@@ -94,8 +94,22 @@ impl RulePath {
     }
 }
 
+impl std::str::FromStr for RulePath {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "fleet" => Ok(Self::Fleet),
+            "collector_manual" => Ok(Self::CollectorManual),
+            "pipeline" => Ok(Self::Pipeline),
+            "pipeline_manual" => Ok(Self::PipelineManual),
+            other => Err(format!("unknown rule path {other}")),
+        }
+    }
+}
+
 /// What a rule drops: `condition` for `rows`, `field` for `field`, neither for `stream`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuleTarget {
     pub kind: RuleKind,
@@ -108,7 +122,7 @@ pub struct RuleTarget {
 }
 
 /// `keys` maps a stored field to the collector key the user corrected it to.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PreviewRequest {
     pub target: RuleTarget,
@@ -117,7 +131,7 @@ pub struct PreviewRequest {
 }
 
 /// "I've applied it": `id` is the one the preview named the collector processor after.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrackRequest {
     pub id: String,
@@ -126,7 +140,7 @@ pub struct TrackRequest {
 }
 
 /// One collector pipeline of one Fleet configuration.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FleetChoice {
     pub config_id: String,
@@ -137,14 +151,14 @@ pub struct FleetChoice {
 }
 
 /// What a Fleet edit was made on; the save is refused when either moved.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DraftToken {
     pub latest_version: i64,
     pub draft_at: Option<i64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FleetDiffRequest {
     pub id: String,
@@ -155,7 +169,7 @@ pub struct FleetDiffRequest {
 }
 
 /// The Advisor writes the change: a Fleet draft, or its own pipeline.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApplyRequest {
     pub id: String,
@@ -340,8 +354,7 @@ pub fn advisor_pipeline_condition(
         conditions: kept.conditions,
     };
     let mut rules = existing.map(|g| g.conditions.clone()).unwrap_or_default();
-    // Stop tracking leaves the group in the pipeline, so applying the rule again must not repeat
-    // it.
+    // A rule once taken off the list without being turned off left its group here.
     if !rules.contains(&rule) {
         rules.push(rule);
     }

@@ -47,6 +47,8 @@ export interface AdvisorSearch {
   sql: string;
   startTime: number;
   endTime: number;
+  /** Plain rows, not an aggregate: pages append and the list is cut to this many. */
+  rows?: number;
 }
 
 export const valuesSearch = (stream: string, field: string): LiveSearch => ({
@@ -98,7 +100,7 @@ export function useAdvisorSearch(org: () => string) {
             start_time: search.startTime,
             end_time: search.endTime,
             from: 0,
-            size: READ_CAP,
+            size: search.rows ?? READ_CAP,
           },
           encoding: "base64",
         },
@@ -115,6 +117,10 @@ export function useAdvisorSearch(org: () => string) {
           const results = response.content?.results;
           if (results?.is_partial) partial.value = true;
           if (response.type !== "search_response_hits") return;
+          if (search.rows) {
+            hits.value = [...hits.value, ...(results?.hits ?? [])].slice(0, search.rows);
+            return;
+          }
           // Every aggregate page holds all groups so far, so the newest one replaces the last.
           hits.value = results?.hits ?? [];
           if (hits.value.length >= READ_CAP) partial.value = true;

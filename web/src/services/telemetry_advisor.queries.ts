@@ -176,7 +176,7 @@ export const trackRuleMutation = (org: string) =>
 
 export const stopTrackingMutation = (org: string) =>
   mutationOptions({
-    mutationFn: (id: string) => telemetryAdvisor.stopTracking(org, id),
+    mutationFn: async (id: string) => (await telemetryAdvisor.stopTracking(org, id)).data,
     meta: {
       invalidates: [telemetryAdvisorKeys.rules(org)],
       awaitInvalidation: true,

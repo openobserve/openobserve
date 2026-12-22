@@ -467,6 +467,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
         requires: "streams",
         gate: "telemetryAdvisor",
         activeOnRoutes: ["telemetryAdvisorSettings"],
+        beta: true,
       },
       // Lit on the config editor too, which is its own route rather than a tab of /fleet.
       {

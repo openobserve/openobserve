@@ -41596,8 +41596,6 @@
   },
   "telemetryAdvisor": {
     "title": "Telemetry Advisor",
-    "updatedAt": "Zaktualizowano {time}",
-    "refresh": "Odśwież",
     "retry": "Ponów",
     "noEditRight": "Możesz przeglądać te ustawienia, ale nie możesz ich zmieniać: zmiana wymaga uprawnienia do aktualizacji w Telemetry Advisor.",
     "noPostRight": "Wymaga uprawnienia do tworzenia w Telemetry Advisor",
@@ -41649,7 +41647,8 @@
       "shortenRetention": "Skróć retencję",
       "streamSettings": "Ustawienia strumienia",
       "openLogs": "Otwórz w Logach",
-      "drop": "Odrzuć…"
+      "drop": "Odrzuć…",
+      "dropField": "Odrzuć pole"
     },
     "off": {
       "title": "Zobacz, gdzie trafia objętość Twojej telemetrii",
@@ -41665,9 +41664,14 @@
     },
     "overview": {
       "all": "Wszystkie",
-      "chip": "{label} {count}",
       "empty": "Brak otwartych rekomendacji",
-      "emptyHelp": "Rankingi i rozkłady znajdują się na kartach Logi, Metryki i Trace."
+      "emptyHelp": "Rankingi i rozkłady znajdują się na kartach Logi, Metryki i Trace.",
+      "unusedReason": "Brak wyszukiwań i sprawdzonych zapisanych obiektów od {days} dnia | Brak wyszukiwań i sprawdzonych zapisanych obiektów od {days} dni",
+      "perDay": {
+        "logs": "{count} wiersz / dzień | {count} wierszy / dzień",
+        "metrics": "{count} próbka / dzień | {count} próbek / dzień",
+        "traces": "{count} span / dzień | {count} spanów / dzień"
+      }
     },
     "columns": {
       "kind": "Rodzaj",
@@ -41694,8 +41698,6 @@
       "empty": "Puste",
       "avgValue": "Śr. wartość",
       "index": "Indeks",
-      "filterRefs": "Odwołania w filtrach",
-      "filterRefsHelp": "Liczba przypadków, gdy zapytania w oknie użyły pola jako warunku. Zapytanie z match_all() liczy się dla każdego pola pełnotekstowego, więc jedno zapytanie może zostać policzone dwa razy; nie jest to liczba wyszukiwań.",
       "grouped": "Grupowane według",
       "groupedHelp": "Zapytania w oknie, które grupują, agregują lub sortują według pola",
       "selected": "Wybierane przez",
@@ -41718,7 +41720,12 @@
       "template": "Szablon",
       "sampleShare": "Udział w próbce",
       "estRows7d": "Szac. wiersze, 7 d",
-      "estRows7dHelp": "Udział w próbce pomnożony przez wiersze strumienia z ostatnich 7 dni"
+      "estRows7dHelp": "Udział w próbce pomnożony przez wiersze strumienia z ostatnich 7 dni",
+      "filters": "Filtry",
+      "filtersHelp": "Odwołania filtrów: ile razy zapytania w oknie użyły pola jako warunku. Zapytanie z match_all() liczy się dla każdego pola pełnotekstowego, więc jedno zapytanie może liczyć się podwójnie; to nie jest liczba wyszukiwań.",
+      "shareOfSpans": "Udział spanów",
+      "samplesPerDay": "Próbki / dzień",
+      "queriesPlain": "Zapytania"
     },
     "streams": {
       "all": "Wszystkie",
@@ -41726,13 +41733,20 @@
       "search": "Szukaj strumienia",
       "searchMetric": "Szukaj metryki",
       "notQueried": "Brak zapytań",
-      "openCount": "{count} otwarty | {count} otwartych",
       "openLine": "{kind}: {count} · zakładka {tab}",
-      "empty": "Brak pasujących strumieni"
+      "none": "Brak przeanalizowanych strumieni",
+      "noneHelp": "Strumienie pojawią się tu po tym, jak uruchomienie je przeanalizuje."
     },
     "detail": {
       "ignoredLine": "Zignorowane przez {by}, {time}. {reason}",
-      "gateAge": "Jeszcze nie oceniono jako nieużywany: strumień jest młodszy niż okno {window} dni."
+      "gateAge": "Jeszcze nie oceniono jako nieużywany: strumień jest młodszy niż okno {window} dni.",
+      "dropTracked": "Odrzucenie śledzone",
+      "viewApplied": "Zobacz w Zastosowane",
+      "type": {
+        "logs": "Strumień logów",
+        "metrics": "Metryka",
+        "traces": "Strumień śladów"
+      }
     },
     "period": {
       "patternCoverage": "Analiza wzorców tekstowych obejmuje {covered} z ostatnich {days} dni",
@@ -41786,13 +41800,16 @@
       "addEffect": "Szybsze zapytania; nie liczone jako oszczędności",
       "fullTextEffect": "Włącza wyszukiwanie pełnotekstowe w polu",
       "strMatchEffect": "Zachowuje rozróżnianie wielkości liter w wyszukiwaniu podciągu",
-      "matchAllEffect": "Przeszukuje jedyne pole pełnotekstowe strumienia"
+      "matchAllEffect": "Przeszukuje jedyne pole pełnotekstowe strumienia",
+      "openSettings": "Edytuj w ustawieniach strumienia"
     },
     "services": {
       "about": "O wolumenie trace",
       "note": "Wolumen trace zmniejsza się w samym serwisie (wykluczenie hałaśliwych tras, obniżenie współczynnika próbkowania) lub przez tail sampling w kolektorze bramy. Advisor nie wydaje zaleceń dotyczących trace.",
       "other": "Inne usługi",
-      "empty": "Brak spanów w ostatnich 24 godzinach"
+      "empty": "Brak spanów w ostatnich 24 godzinach",
+      "search": "Szukaj nazwy usługi",
+      "noMatch": "Żadna usługa nie pasuje"
     },
     "usage": {
       "perDay": "Zapytania dziennie",
@@ -41805,24 +41822,27 @@
       "noObjects": "Żaden ze sprawdzanych zapisanych obiektów nie odczytuje tego strumienia.",
       "hidden": "{count} kolejny zapisany obiekt odczytuje ten strumień; nie masz uprawnień, aby go otworzyć. | {count} kolejnych zapisanych obiektów odczytuje ten strumień; nie masz uprawnień, aby je otworzyć.",
       "blindSpots": "Nieuwzględnione: narzędzia omijające OpenObserve, pola odczytywane w VRL lub z wyniku SELECT * oraz następujące rodzaje zapisanych obiektów, które nie są sprawdzane: {kinds}.",
-      "about": "O tym, co jest widoczne"
+      "about": "O tym, co jest widoczne",
+      "noQueries": "0 zapytań w ostatnim {days} dniu | 0 zapytań w ostatnich {days} dniach"
     },
     "sensitive": {
       "about": "O tych wynikach",
-      "caveat": "Wykryto przez dopasowanie wzorców do próbki do 28 000 wierszy na strumień z ostatnich 7 dni. Znajduje pola, które zwykle zawierają poufne wartości, a nie sporadyczne wycieki; pusta lista nie jest dowodem ich braku. Pola zagnieżdżone nie są skanowane, a żadne wartości nie są przechowywane.",
       "coverage": "Obejmuje {count} strumień logów próbkowany w ciągu ostatnich 7 dni | Obejmuje {count} strumieni logów próbkowanych w ciągu ostatnich 7 dni",
       "sampleLine": "Próbka: wiersze z plików próbkowanych w ciągu ostatnich 7 dni",
       "empty": "Nie znaleziono niczego w próbce",
       "emptyHelp": "Skanowane są tylko próbkowane strumienie; strumień, który nie został próbkowany, informuje o tym na swojej karcie Wrażliwe.",
       "note": "Pole już powiązane ze wzorcem redakcji nie jest już zgłaszane.",
       "viewRecords": "Zobacz pasujące rekordy",
-      "configureRedaction": "Skonfiguruj redakcję"
+      "notProof": "Pusta lista nie jest dowodem, że nie istnieją dane osobowe.",
+      "method": "Znalezione przez dopasowanie wzorców do próbki do 28 000 wierszy na strumień z ostatnich 7 dni. Wykrywa pola, które zwykle zawierają wrażliwe wartości, a nie sporadyczne wycieki. Pola zagnieżdżone nie są skanowane, a wartości nie są przechowywane.",
+      "redactionSet": "Redakcja ustawiona"
     },
     "ignored": {
       "empty": "Nic nie jest ignorowane",
-      "count": "{count} zignorowana rekomendacja | {count} zignorowanych rekomendacji",
       "restored": "Przywrócono. Wraca do list.",
-      "restoreFailed": "Nie udało się przywrócić: {message}"
+      "restoreFailed": "Nie udało się przywrócić: {message}",
+      "search": "Szukaj ignorowanych rekomendacji",
+      "emptyStart": "Gdy zignorujesz rekomendację, trafia tutaj i możesz ją przywrócić."
     },
     "ignore": {
       "title": "Ignoruj rekomendację",
@@ -41842,15 +41862,10 @@
       "pattern": "Wzorzec",
       "regex": "Wyrażenie regularne",
       "createsPattern": "Ten wzorzec pochodzi z własnej listy Advisor. Najpierw zostanie dodany do wzorców Twojej organizacji.",
-      "policy": "Gdy wartość pasuje",
-      "applyAt": "Zastosuj",
-      "atSearch": "Przy wyszukiwaniu",
-      "atIngestion": "Przy pozyskiwaniu danych",
-      "both": "Oba",
-      "note": "Zapisywane w ustawieniach strumienia na podstawie odrębnego uprawnienia. Przy pozyskiwaniu zmienia dane przechowywane od teraz.",
-      "confirm": "Zapisz",
+      "note": "Zapisano w ustawieniach strumienia. Zmiany w pozyskiwaniu danych dotyczą tylko danych zapisywanych od teraz.",
       "done": "Redakcja zapisana. Pole zniknie z wyników przy następnym uruchomieniu.",
-      "failed": "Nie udało się zapisać redakcji: {message}"
+      "failed": "Nie udało się zapisać redakcji: {message}",
+      "redact": "Zredaguj"
     },
     "settings": {
       "open": "Ustawienia",
@@ -41865,15 +41880,12 @@
       "windowHelp": "Jak daleko wstecz liczone są zapytania i wolumen; nieużywane oznacza, że nic nie użyło go w tym okresie. Rozmiary i wrażliwe ustalenia pochodzą z próbki z ostatnich 7 dni, a rozkład wartości pokazuje ostatnie 24 godziny.",
       "hours": "{count} godzina | {count} godzin",
       "days": "{count} dzień | {count} dni",
-      "discard": "Odrzuć",
       "save": "Zapisz",
       "lastSaved": "Ostatnio zapisano {time}",
       "saved": "Ustawienia zapisane",
       "savedOff": "Zapisano. Dla tej organizacji nie zaplanowano żadnej analizy.",
       "savedFirstRun": "Zapisano. Pierwsze uruchomienie nastąpi teraz.",
       "saveFailed": "Nie udało się zapisać ustawień: {message}",
-      "runNowHeading": "Uruchom teraz",
-      "runNowHint": "Zażądaj uruchomienia teraz zamiast czekać na następne. Jeśli uruchomienie jest już zaplanowane lub w toku, to ono odpowie na żądanie.",
       "runNow": "Uruchom teraz",
       "runNeedsEnabled": "Najpierw włącz Doradcę",
       "run_queued": "Zażądano uruchomienia. Strony zachowają poprzednie wyniki, dopóki nie zostanie ono zakończone.",
@@ -41886,7 +41898,9 @@
       "rulesHeading": "Jak powstają ustalenia",
       "patternRuleLabel": "Wzorzec logów",
       "patternRule": "Logi. 20 największych grup w próbkowanym polu wyszukiwania pełnotekstowego zawierającym najwięcej tekstu. Wyświetlane, gdy jego warunek pasuje do wszystkich jego własnych próbkowanych wierszy, a inne wiersze stanowią co najwyżej 5% jego dopasowań",
-      "rulesNote": "Te reguły są takie same dla każdej organizacji. Jeśli jedno ustalenie nie pasuje do Twojego przypadku, zignoruj to ustalenie."
+      "rulesNote": "Te reguły są takie same dla każdej organizacji. Jeśli jedno ustalenie nie pasuje do Twojego przypadku, zignoruj to ustalenie.",
+      "scheduleHelp": "Kiedy analiza się uruchamia i jak daleko sięga wstecz.",
+      "lastRunLabel": "Ostatnie uruchomienie"
     },
     "rule": {
       "where": "Gdzie",
@@ -41894,8 +41908,6 @@
       "field": "Pole",
       "value": "Wartość",
       "listValue": "Wartości oddzielone przecinkami",
-      "removeTerm": "Usuń ten warunek",
-      "addTerm": "Dodaj warunek",
       "operators": {
         "in": "jest jedną z",
         "not_in": "nie jest żadną z",
@@ -41921,23 +41933,31 @@
       "runsColumn": "Uruchomienia",
       "applied": "Zastosowałem to",
       "existing": "Ta reguła jest już śledzona: {by} zarejestrował(a) ją {time}.",
-      "openApplied": "Otwórz Zastosowane",
       "volume": "Co odrzuca",
       "countLine": "{matched} z {total} wierszy z ostatnich 7 dni pasuje ({share}): około {perDay} wierszy i {bytes} dziennie.",
       "countLineNoBytes": "{matched} z {total} wierszy z ostatnich 7 dni pasuje ({share}): około {perDay} wierszy dziennie.",
       "countLinePartial": "{matched} z {total} dotąd odczytanych wierszy pasuje. Liczenie przerwano, więc nie pokazano wartości dziennej.",
-      "streamLine": "{bytes} i {rows} wiersz dziennie. | {bytes} i {rows} wierszy dziennie.",
       "fieldLine": "Około {bytes} dziennie, {share} zapisanych bajtów strumienia; puste w {empty} wierszy.",
       "fieldNoSize": "Najnowsza próbka nie zawiera rozmiaru tego pola.",
       "periodCount": "Policzone teraz z ostatnich {days} dni, z uwzględnieniem Twoich uprawnień. Bajty wynikają ze średniego rozmiaru wiersza strumienia.",
       "periodSample": "Rozmiar pola oszacowany na podstawie próbki z {time}.",
       "periodVolume": "Wolumen strumienia według przebiegu z {time}.",
-      "dependencies": "Co zobaczyłoby mniej danych (ostatnie {days} dni)",
-      "dependenciesWarning": "Zapisane obiekty lub zapytania odczytują to, co odrzuca ta reguła. Po jej zastosowaniu zobaczą mniej danych.",
-      "dependenciesNone": "Nic z tego, co sprawdzono, nie odczytuje tego, co odrzuca ta reguła.",
-      "checked": "Sprawdzono: pulpity, alerty, potoki i zapytania z ostatnich {days} dni.",
-      "checkedObjects": "Sprawdzono: pulpity, alerty i potoki.",
-      "why": "Dlaczego",
+      "dependencies": {
+        "stream": "Czy coś używa tej metryki?",
+        "field": "Czy coś używa tego pola?",
+        "rows": "Czy coś używa tych wierszy?"
+      },
+      "dependenciesWarning": {
+        "one": "Tak. Niektóre pulpity, alerty lub wyszukiwania będą widzieć mniej danych po jej odrzuceniu.",
+        "rows": "Tak. Niektóre pulpity, alerty lub wyszukiwania będą widzieć mniej danych po ich odrzuceniu."
+      },
+      "dependenciesNone": {
+        "one": "Nie. Nie znaleziono niczego, co jej używa.",
+        "rows": "Nie. Nie znaleziono niczego, co ich używa."
+      },
+      "checked": "Sprawdziliśmy: pulpity, alerty, potoki i wyszukiwania z ostatnich {days} dni",
+      "checkedObjects": "Sprawdziliśmy: pulpity, alerty i potoki",
+      "why": "Dlaczego to jest zalecane: {reason}",
       "reason": {
         "names_field": "Używa pola reguły",
         "reads_stream": "Odczytuje ten strumień",
@@ -41960,36 +41980,66 @@
           "select": "{count} zapytanie wybrało pole | {count} zapytań wybrało pole"
         }
       },
-      "notChecked": "Niesprawdzone: {kinds}",
+      "notChecked": {
+        "one": "Nie mogliśmy sprawdzić: {list}. Sprawdź to samodzielnie, zanim ją odrzucisz.",
+        "rows": "Nie mogliśmy sprawdzić: {list}. Sprawdź to samodzielnie, zanim je odrzucisz."
+      },
       "queriesTruncated": "Sprawdzono tylko najczęstsze wyszukiwania; rzadszych nie.",
       "queryTextsMissing": "Wyszukiwań nie sprawdzono: dane użycia nie zawierają tekstu wyszukiwania.",
       "pathTitle": "Gdzie to odrzucić",
       "atSender": "U nadawcy",
       "inPipeline": "W potoku",
-      "senderNote": "Oszczędza transfer i rozliczaną ingestię. Dodaj blok u nadawcy, wróć i kliknij Zastosowałem to.",
-      "keys": "Nazwy u nadawcy",
-      "keysHelp": "Fragment i zmiana we Fleet używają nazw po prawej. Zapisana nazwa może różnić się od tej, której używa nadawca; jeśli tak jest, popraw ją.",
-      "storedName": "Zapisana nazwa",
-      "senderName": "Nazwa u nadawcy",
-      "pipelineNote": "Dodaj węzeł warunku do potoku czasu rzeczywistego strumienia, który zachowuje rekord, gdy spełniony jest którykolwiek z tych warunków, a następnie kliknij „Zastosowałem”. Pozyskiwanie danych jest nadal rozliczane.",
+      "senderNote": "Dodaj ten blok do nadawcy, a następnie kliknij Zastosowałem.",
+      "pipelineNote": "Dodaj węzeł warunku do potoku czasu rzeczywistego strumienia, który zachowuje rekord, gdy którykolwiek z tych warunków jest spełniony, a następnie kliknij Zastosowałem. Pozyskiwanie danych jest nadal rozliczane.",
       "vrlNote": "Dodaj tę funkcję do potoku czasu rzeczywistego strumienia, a następnie kliknij Zastosowałem to. Ingestia nadal jest rozliczana.",
       "tracked": "Reguła jest śledzona w Zastosowanych",
       "trackFailed": "Nie udało się zarejestrować reguły: {message}",
       "saveDraft": "Zapisz jako wersję roboczą Fleet",
-      "createPipeline": "Utwórz potok",
-      "extendPipeline": "Dodaj do potoku",
       "otherSenders": "W przypadku nadawcy, którym Fleet nie zarządza, dodaj ten sam blok ręcznie.",
-      "pipelineCreate": "Advisor tworzy potok czasu rzeczywistego {name} w tym strumieniu, aby odrzucić te wiersze. Zajmuje jedyny slot potoku tego strumienia.",
-      "pipelineExtend": "Advisor dodaje tę regułę do swojego potoku {name}, który odrzuca te wiersze.",
-      "pipelineAutoNote": "Advisor sam zapisuje ten warunek: zachowuje rekord, gdy spełniony jest którykolwiek z tych warunków. Pozyskiwanie danych jest nadal rozliczane.",
-      "pipelineCreateField": "Advisor zapisuje funkcję {function}, która usuwa to pole, a następnie tworzy potok w czasie rzeczywistym {name} w tym strumieniu, aby ją uruchomić. Zajmuje jedyny slot potoku tego strumienia.",
-      "pipelineExtendField": "Advisor usuwa to pole w swojej funkcji {function}, uruchamianej przez swój potok {name}.",
-      "pipelineAutoNoteField": "Advisor sam zapisuje tę funkcję: usuwa pole z każdego rekordu. Pozyskiwanie danych jest nadal rozliczane.",
+      "pipelineCreate": "Advisor tworzy potok {name}, aby odrzucić te wiersze. Zajmuje jedyne miejsce na potok w strumieniu. Pozyskiwanie danych jest nadal rozliczane.",
+      "pipelineExtend": "Advisor dodaje tę regułę do swojego potoku {name}. Pozyskiwanie danych jest nadal rozliczane.",
+      "pipelineCreateField": "Advisor tworzy potok {name}, aby usunąć to pole. Zajmuje jedyne miejsce na potok w strumieniu. Pozyskiwanie danych jest nadal rozliczane.",
+      "pipelineExtendField": "Advisor usuwa to pole w swoim potoku {name}. Pozyskiwanie danych jest nadal rozliczane.",
       "draftSaved": "Zapisano jako wersję roboczą Fleet i śledzono w Zastosowane. Opublikuj i wdróż ją w Fleet.",
-      "pipelineSaved": "Potok został zapisany, a reguła jest śledzona w Zastosowane"
+      "pipelineSaved": "Potok został zapisany, a reguła jest śledzona w Zastosowane",
+      "outdated": "Nieaktualna",
+      "enterValue": "Wprowadź wartość",
+      "regexInvalid": "To wyrażenie regularne jest nieprawidłowe: {detail}",
+      "usePipeline": "Użyj potoku",
+      "openRule": "Otwórz regułę",
+      "newDataOnly": "Dotyczy tylko nowych danych. Odrzucone dane nie są przechowywane i nie można ich odzyskać.",
+      "newDataOnlyField": "Dotyczy tylko nowych danych. Odrzuconego pola nie można odzyskać, chyba że strumień przechowuje oryginalne dane.",
+      "blocked": {
+        "incomplete": "Wybierz pole i wpisz wartość w każdym warunku, aby kontynuować.",
+        "regex": "Popraw wyrażenie regularne, aby kontynuować.",
+        "previewFailed": "Podgląd się nie powiódł. Ponów go, aby kontynuować.",
+        "checking": "Sprawdzanie, co odrzuca ta reguła…",
+        "countFailed": "Liczenie nie zakończyło się. Ponów je, aby kontynuować.",
+        "noRows": "Strumień nie ma wierszy z ostatnich {days} dni, więc nie można sprawdzić reguły."
+      },
+      "drop": "Odrzuć",
+      "metricLine": "Nowe dane tej metryki nie będą już przechowywane. Oszczędza to {bytes} ({samples} próbka) dziennie. | Nowe dane tej metryki nie będą już przechowywane. Oszczędza to {bytes} ({samples} próbek) dziennie.",
+      "senderNameMetric": "Nazwa metryki u nadawcy",
+      "senderNameField": "Nazwa pola {field} u nadawcy",
+      "senderNameHelp": "Zmień to, jeśli nadawca używa innej nazwy, na przykład z kropkami.",
+      "senderNoteCollector": "Następnie dodaj {processor} do każdego potoku metryk, który eksportuje do OpenObserve.",
+      "senderNotePrometheus": "Dodaj regułę relabel do remote_write, który wysyła tutaj.",
+      "rows": {
+        "dropped": "Odrzucone wiersze",
+        "kept": "Zachowane wiersze",
+        "newest": "{count} najnowszy wiersz | {count} najnowszych wierszy",
+        "noneDropped": "Żaden wiersz nie spełnia tego warunku w ciągu ostatnich {days} dni.",
+        "noneKept": "Ten warunek odrzuca każdy wiersz z ostatnich {days} dni."
+      },
+      "addCondition": "Dodaj warunek",
+      "removeCondition": "Usuń ten warunek",
+      "showDetails": "Pokaż szczegóły",
+      "hideDetails": "Ukryj szczegóły",
+      "howUsed": "Jak jest używane",
+      "aboutFigures": "O tych liczbach",
+      "senderRefused": "Nadawca nie może zastosować tego warunku. Odrzuć te wiersze w potoku."
     },
     "applied": {
-      "count": "{count} śledzona reguła | {count} śledzonych reguł",
       "kind": {
         "rows": "Wiersze",
         "field": "Pole",
@@ -42007,15 +42057,34 @@
       "registeredBy": "Zarejestrowana przez",
       "registeredAt": "Zarejestrowana",
       "empty": "Brak śledzonych reguł",
-      "emptyHelp": "Reguła pojawia się tutaj po jej zastosowaniu i kliknięciu Zastosowałem to.",
       "effect": "Efekt",
-      "stop": "Przestań śledzić",
-      "stopTitle": "Przestać śledzić tę regułę?",
-      "stopMessage": "Advisor zapomina o regule. Zmiana u nadawcy lub w potoku pozostaje; cofnij ją tam.",
-      "stopped": "Przestano śledzić regułę",
-      "stopFailed": "Nie udało się przestać śledzić: {message}",
+      "stop": "Usuń z listy",
+      "stopTitle": "Usunąć tę regułę z listy?",
+      "stopMessage": {
+        "collector_manual": "To nie wyłącza odrzucania. Dane nadal będą odrzucane. Aby je wyłączyć, usuń blok z konfiguracji nadawcy.",
+        "pipeline_manual": "To nie wyłącza odrzucania. Dane nadal będą odrzucane. Aby je wyłączyć, usuń warunek lub funkcję z potoku strumienia."
+      },
+      "stopped": "Usunięto regułę z listy",
+      "stopFailed": "Nie udało się usunąć reguły z listy: {message}",
+      "turnOff": "Wyłącz",
+      "turnOffTitle": "Wyłączyć tę regułę?",
+      "turnOffMessage": {
+        "pipeline": "Advisor usunie tę regułę ze swojego potoku, więc nowe dane nie będą już odrzucane. Już odrzuconych danych nie można odzyskać.",
+        "fleet": "Advisor usunie tę regułę z konfiguracji Fleet i opublikuje nową wersję. Odrzucanie ustanie, gdy wdrożysz tę wersję w Fleet. Jeśli reguła jest tylko w Twojej wersji roboczej, zmieni się tylko ona. Już odrzuconych danych nie można odzyskać."
+      },
+      "turnedOff": {
+        "pipeline_changed": "Wyłączono regułę; nowe dane nie są już odrzucane",
+        "draft_changed": "Usunięto regułę z Twojej wersji roboczej w Fleet",
+        "version_published": "Opublikowano wersję {version} bez tej reguły. Wdróż ją w Fleet, aby zatrzymać odrzucanie.",
+        "record_only": "Reguły już tam nie było, więc usunięto ją tylko z listy",
+        "fleet_record_only": "Konfiguracja Fleet nie zawiera już tej reguły, więc usunięto ją tylko z listy. Jeśli kolektory nadal używają starszej wersji, wdróż najnowszą."
+      },
+      "turnOffFailed": "Nie udało się wyłączyć reguły: {message}",
       "pending": "Oczekuje",
-      "streamDeleted": "Strumień usunięty"
+      "streamDeleted": "Strumień usunięty",
+      "emptyStart": "Zacznij od Odrzuć przy rekomendacji w Przeglądzie. Każda zastosowana reguła pojawi się tutaj.",
+      "goToOverview": "Przejdź do Przeglądu",
+      "search": "Szukaj reguł"
     },
     "effect": {
       "titleRows": "Odrzucono: {rule}",
@@ -42056,12 +42125,12 @@
       },
       "openFleet": "Otwórz we Fleet",
       "openPipeline": "Otwórz potok",
-      "streamDeleted": "Strumień {stream} został usunięty, więc nie ma czego mierzyć. Przestań śledzić regułę, gdy nie będzie już potrzebna.",
+      "streamDeleted": "Strumień {stream} został usunięty, więc nie ma czego mierzyć.",
       "leftBehind": {
         "collector_manual": "Blok pozostaje w konfiguracji nadawcy; usuń go tam, jeśli żaden nadawca nie zapisuje już do tego strumienia.",
         "pipeline_manual": "Warunek lub funkcja pozostaje w potoku, który znów zadziała, jeśli zostanie utworzony strumień o tej nazwie; usuń je tam, jeśli nie są już potrzebne.",
-        "fleet": "Zmiana pozostaje w konfiguracji Fleet; opublikuj wersję bez niej, jeśli nie jest już potrzebna.",
-        "pipeline": "Potok Advisora nie został usunięty razem ze strumieniem i znów zadziała, jeśli zostanie utworzony strumień o tej nazwie; usuń go w sekcji Potoki, jeśli nie jest już potrzebny."
+        "fleet": "Zmiana pozostaje w konfiguracji Fleet. Wyłącz regułę, aby opublikować wersję bez niej.",
+        "pipeline": "Potok Advisora nie został usunięty wraz ze strumieniem i zadziała ponownie, jeśli zostanie utworzony strumień o tej nazwie. Wyłącz regułę, aby usunąć ją z potoku."
       },
       "state": {
         "in_effect": "Obowiązuje",
@@ -42091,8 +42160,8 @@
       "undo": {
         "collector_manual": "Aby cofnąć, usuń blok z konfiguracji nadawcy.",
         "pipeline_manual": "Aby cofnąć, usuń warunek lub funkcję z potoku strumienia.",
-        "fleet": "Aby cofnąć, opublikuj w Fleet poprzednią wersję konfiguracji.",
-        "pipeline": "Aby cofnąć, usuń warunek z potoku Advisora lub wyłącz potok."
+        "fleet": "Aby cofnąć, wyłącz regułę: Advisor opublikuje wersję bez niej, którą następnie wdrożysz w Fleet.",
+        "pipeline": "Aby cofnąć, wyłącz regułę: Advisor usunie ją ze swojego potoku."
       },
       "fleet": {
         "draft_in_fleet": "Wersja robocza w Fleet",
@@ -42131,7 +42200,8 @@
       "alert": "alert",
       "pipeline": "potok",
       "anomaly_detection": "wykrywanie anomalii",
-      "saved_views": "zapisane widoki"
+      "saved_views": "zapisane widoki",
+      "slo": "SLO"
     },
     "patterns": {
       "about": "O tych wzorcach",
@@ -42198,7 +42268,9 @@
         "attributeMapping": "Nie potwierdzono, z którego atrybutu kolektora pochodzi każda etykieta.",
         "notACounter": "Agregowane są tylko liczniki kumulatywne; ta metryka to {type}."
       }
-    }
+    },
+    "subtitle": "Znajdź nieużywaną, zbyt dużą i wrażliwą telemetrię i podejmij działania",
+    "lastRun": "Ostatnie uruchomienie: {date}, {time}"
   },
   "secrets": {
     "title": "Sekrety",

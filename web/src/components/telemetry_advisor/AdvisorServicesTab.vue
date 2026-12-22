@@ -20,7 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-if="live.partial.value"
       variant="warning"
       dense
-      class="mx-4 mt-3 shrink-0"
+      class="mx-page-edge mt-3 shrink-0"
       data-test="telemetry-advisor-services-partial"
     >
       {{ t("telemetryAdvisor.live.partial") }}
@@ -28,7 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div class="card-container flex min-h-0 flex-1 flex-col overflow-hidden">
       <OTable
         :frame="false"
-        :data="live.groups.value"
+        :data="rows"
         :columns="columns"
         row-key="key"
         :page-size="50"
@@ -36,24 +36,32 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :show-global-filter="false"
         :loading="live.state.value === 'running' && !live.groups.value.length"
         :error="live.state.value === 'error' ? live.error.value : null"
+        :persist-columns="true"
+        table-id="telemetry-advisor-services"
         data-test="telemetry-advisor-services-table"
       >
         <template #toolbar>
-          <OText variant="meta" as="p" class="min-h-8.5 min-w-0 flex-1 content-center">{{
+          <div class="min-w-0 flex-1 max-md:min-w-40">
+            <OSearchInput
+              v-model="search"
+              class="w-full"
+              :placeholder="t('telemetryAdvisor.services.search')"
+              data-test="telemetry-advisor-services-search"
+            />
+          </div>
+          <OText variant="meta" as="p" class="max-md:order-last max-md:basis-full">{{
             t("telemetryAdvisor.period.spans")
           }}</OText>
         </template>
         <template #toolbar-trailing>
-          <OButton
+          <ORefreshButton
+            layout="inline"
             variant="outline"
-            size="icon-sm"
-            icon-left="refresh"
+            :last-run-at="ranAt"
             :loading="live.state.value === 'running'"
             data-test="telemetry-advisor-services-refresh"
             @click="run"
-          >
-            <OTooltip side="bottom" :content="t('telemetryAdvisor.refresh')" />
-          </OButton>
+          />
           <AdvisorAboutButton
             :label="t('telemetryAdvisor.services.about')"
             data-test="telemetry-advisor-services-about"
@@ -77,14 +85,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OEmptyState
             v-if="live.state.value !== 'running'"
             size="inline"
-            icon="info"
-            :title="t('telemetryAdvisor.services.empty')"
+            :icon="search ? undefined : 'info'"
+            :title="
+              search ? t('telemetryAdvisor.services.noMatch') : t('telemetryAdvisor.services.empty')
+            "
+            :filtered="!!search"
+            :action-label="search ? t('emptyState.filtered.action') : undefined"
+            @action="search = ''"
           />
         </template>
         <template #error="{ message }">
           <OEmptyState
             preset="load-error"
             size="inline"
+            :action-label="t('telemetryAdvisor.retry')"
             :description="raw(message)"
             @action="run"
           />
@@ -95,12 +109,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
-import OButton from "@/lib/core/Button/OButton.vue";
+import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
+import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OText from "@/lib/core/Typography/OText.vue";
-import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import AdvisorAboutButton from "./AdvisorAboutButton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OProgressBar from "@/lib/data/ProgressBar/OProgressBar.vue";
@@ -122,6 +136,18 @@ const orgId = useOrgId();
 const live = useAdvisorLiveSearch(() => orgId.value);
 const run = () => live.run(traceVolumeSearch(props.stream));
 onMounted(run);
+const ranAt = ref<number | null>(null);
+watch(live.state, (state) => {
+  if (state === "done") ranAt.value = Date.now();
+});
+
+const search = ref("");
+// "Other services" and the empty name have no name to match, so a search leaves them out.
+const rows = computed(() => {
+  const q = search.value.trim().toLowerCase();
+  if (!q) return live.groups.value;
+  return live.groups.value.filter((g) => !g.other && !!g.key?.toLowerCase().includes(q));
+});
 
 const total = computed(() => groupTotal(live.groups.value));
 const share = (n: number) => (total.value ? n / total.value : 0);
@@ -130,7 +156,7 @@ const columns = computed<OTableColumnDef<LiveGroup>[]>(() => {
   const perDay = props.bytesPerDay;
   return [
     { id: "service", header: t("telemetryAdvisor.columns.service"), size: 240 },
-    { id: "bar", header: raw(""), size: 180 },
+    { id: "bar", header: t("telemetryAdvisor.columns.shareOfSpans"), size: 180, hideable: true },
     {
       id: "spans",
       header: t("telemetryAdvisor.columns.spans24h"),
@@ -143,20 +169,30 @@ const columns = computed<OTableColumnDef<LiveGroup>[]>(() => {
       header: t("telemetryAdvisor.columns.share"),
       accessorFn: (r) => formatShare(share(r.count)),
       size: 80,
+      hideable: true,
       meta: { align: "right" },
     },
-    {
-      id: "volume",
-      header: t("telemetryAdvisor.columns.estVolume"),
-      accessorFn: (r) => (perDay == null ? "—" : formatBytes(perDay * share(r.count))),
-      size: 130,
-      meta: { align: "right", headerTooltip: t("telemetryAdvisor.columns.estVolumeServiceHelp") },
-    },
+    ...(perDay == null
+      ? []
+      : [
+          {
+            id: "volume",
+            header: t("telemetryAdvisor.columns.estVolume"),
+            accessorFn: (r: LiveGroup) => formatBytes(perDay * share(r.count)),
+            size: 130,
+            hideable: true,
+            meta: {
+              align: "right",
+              headerTooltip: t("telemetryAdvisor.columns.estVolumeServiceHelp"),
+            },
+          },
+        ]),
     {
       id: "errors",
       header: t("telemetryAdvisor.columns.errors"),
       accessorFn: (r) => formatCount(r.errors),
       size: 100,
+      hideable: true,
       meta: { align: "right" },
     },
   ];
