@@ -27,7 +27,7 @@ use o2_enterprise::enterprise::alerts::incident_map::{
         Asks, FirstPart, ROWS_MAX, Reads, Seeds, assemble, parse_identity, parse_wiring, pieces,
         q_dark, q_down, q_identity, q_wiring_around, q_wiring_naming,
     },
-    reads::{FabricLookup, ReadScope, Reader},
+    reads::{Budget, FabricLookup, ReadScope, Reader},
 };
 use promql_service::search::CallerKind;
 
@@ -80,7 +80,7 @@ where
 pub(super) async fn read_fabric_rest<I, R, IFut, RFut>(
     (instant, range): (&I, &R),
     lookup: &FabricLookup,
-    first: FirstRead,
+    (first, reader): (FirstRead, Reader),
 ) -> FabricRead
 where
     I: Fn(String, i64) -> IFut,
@@ -93,6 +93,17 @@ where
         return nothing_found(&lookup.seeds, part);
     }
     let asks = Asks::of(&part, &lookup.seeds);
+    // The linker leaves every target unresolved after an incomplete or cut read, so it reads no
+    // more.
+    if reader == Reader::Linker && (!part.complete || asks.cut) {
+        let reads = Reads {
+            first: part,
+            asks,
+            second: None,
+            faults: None,
+        };
+        return assemble(&lookup.seeds, reads);
+    }
     let names = asks.f2_names(&lookup.seeds);
     // An incomplete first part makes `assemble` drop every fault, so they are not read.
     let faults = async {
@@ -130,7 +141,7 @@ fn nothing_found(seeds: &Seeds, first: FirstPart) -> FabricRead {
 
 /// One instant read of the scope's reader; a warning or a spent budget fails it.
 pub(super) async fn run_instant(
-    scope: &ReadScope<'_>,
+    (scope, budget): (&ReadScope<'_>, &Budget),
     query: String,
     at: i64,
 ) -> Result<Vec<InstantValue>, String> {
@@ -139,13 +150,13 @@ pub(super) async fn run_instant(
     let fetched = bounded(secs, read).await?;
     complete("fabric read", &fetched.warnings)?;
     let bytes = fetched.value.iter().map(|r| series_bytes(&r.labels)).sum();
-    take("fabric read", scope, bytes)?;
+    take("fabric read", budget, bytes)?;
     Ok(fetched.value)
 }
 
 /// One range read of the scope's reader.
 pub(super) async fn run_range(
-    scope: &ReadScope<'_>,
+    (scope, budget): (&ReadScope<'_>, &Budget),
     query: String,
     range: (i64, i64, i64),
 ) -> Result<Vec<RangeValue>, String> {
@@ -159,8 +170,16 @@ pub(super) async fn run_range(
         .iter()
         .map(|r| series_bytes(&r.labels) + r.samples.len() * sample)
         .sum();
-    take("fabric read", scope, bytes)?;
+    take("fabric read", budget, bytes)?;
     Ok(fetched.value)
+}
+
+/// The linker's fabric reads have a budget of their own; a request's share the request's.
+pub(super) fn fabric_budget<'a>(scope: &ReadScope<'a>, own: &'a Budget) -> &'a Budget {
+    match scope.reader {
+        Reader::Linker => own,
+        Reader::Request => scope.budget,
+    }
 }
 
 /// The identity rows of the neighbours, and the wiring rows that name the devices cabled to a seed.
@@ -274,6 +293,7 @@ mod tests {
     use o2_enterprise::enterprise::alerts::incident_map::{
         fabric::{DeviceKeys, WiringRow},
         fabric_health::faults,
+        fabric_reads::NAMES_MAX,
         reads::Budget,
     };
 
@@ -301,6 +321,7 @@ mod tests {
             seeds: Seeds {
                 values: seeds.iter().map(|s| s.to_string()).collect(),
                 cut: false,
+                ..Default::default()
             },
             window,
         }
@@ -380,7 +401,8 @@ mod tests {
         let look = lookup(&["leaf-1"], (END - HOUR, END));
         let first = read_fabric_first(&instant, &look).await;
         assert!(first.part.complete);
-        let (facts, notes) = read_fabric_rest((&instant, &no_range()), &look, first).await;
+        let (facts, notes) =
+            read_fabric_rest((&instant, &no_range()), &look, (first, Reader::Request)).await;
         assert!(notes.is_empty(), "{notes:?}");
         assert!(facts.complete);
         assert_eq!(facts.wiring.devices().len(), 2);
@@ -466,7 +488,8 @@ mod tests {
         let instant = instants(&asked, device_rows());
         let look = lookup(&["leaf-1"], (END - 2 * HOUR, END));
         let first = read_fabric_first(&instant, &look).await;
-        let (facts, notes) = read_fabric_rest((&instant, &range), &look, first).await;
+        let (facts, notes) =
+            read_fabric_rest((&instant, &range), &look, (first, Reader::Request)).await;
         assert_eq!(notes, ["infra:fabric_partial"]);
         assert!(!facts.complete);
         assert!(
@@ -490,7 +513,8 @@ mod tests {
         };
         let look = lookup(&["leaf-1"], (END - 6 * HOUR, END));
         let first = read_fabric_first(&failing, &look).await;
-        let (facts, notes) = read_fabric_rest((&failing, &range), &look, first).await;
+        let (facts, notes) =
+            read_fabric_rest((&failing, &range), &look, (first, Reader::Request)).await;
         assert_eq!(*asked_ranges.lock().unwrap(), 0);
         assert_eq!(notes, ["infra:fabric_partial"]);
         assert!(!facts.complete);
@@ -512,11 +536,60 @@ mod tests {
         let look = lookup(&["leaf-1"], (END - HOUR, END));
         let first = read_fabric_first(&big, &look).await;
         let before = asked.lock().unwrap().len();
-        let (facts, notes) = read_fabric_rest((&big, &range), &look, first).await;
+        let (facts, notes) =
+            read_fabric_rest((&big, &range), &look, (first, Reader::Request)).await;
         assert_eq!(asked.lock().unwrap().len(), before);
         assert_eq!(*ranged.lock().unwrap(), 0);
         assert_eq!(notes, ["infra:fabric_partial"]);
         assert!(!facts.complete);
+    }
+
+    /// A leaf whose ports name more attached servers than the name cap allows.
+    fn too_many_neighbours() -> Vec<(&'static str, Vec<InstantValue>)> {
+        let leaf = [
+            ("chassis_id", "aa:1"),
+            ("hostname", "leaf-1"),
+            ("source", "10.0.0.1"),
+        ];
+        let ports = (0..NAMES_MAX + 50)
+            .map(|n| {
+                let (port, far) = (format!("p{n}"), format!("server-{n}"));
+                let mut pairs = leaf.to_vec();
+                pairs.extend([
+                    ("name", port.as_str()),
+                    ("neighbor_system_name", far.as_str()),
+                ]);
+                instant(&pairs, 1.0)
+            })
+            .collect();
+        vec![("wiring", ports), ("identity", vec![instant(&leaf, 1.0)])]
+    }
+
+    #[tokio::test]
+    async fn a_linker_read_past_the_name_cap_reads_nothing_more_and_stays_unresolved() {
+        for (reader, reads_more) in [(Reader::Linker, false), (Reader::Request, true)] {
+            let asked = Asked::default();
+            let instant = instants(&asked, too_many_neighbours());
+            let ranged = Arc::new(Mutex::new(0usize));
+            let counter = ranged.clone();
+            let range = move |_: String, _: (i64, i64, i64)| {
+                *counter.lock().unwrap() += 1;
+                std::future::ready(Ok(Vec::new()))
+            };
+            let look = lookup(&["leaf-1"], (END - 6 * HOUR, END));
+            let first = read_fabric_first(&instant, &look).await;
+            let before = asked.lock().unwrap().len();
+            let (facts, notes) = read_fabric_rest((&instant, &range), &look, (first, reader)).await;
+            let after = asked.lock().unwrap().len();
+            assert_eq!(
+                after > before || *ranged.lock().unwrap() > 0,
+                reads_more,
+                "{reader:?}"
+            );
+            if reader == Reader::Linker {
+                assert!(!facts.complete && notes.contains(&"infra:fabric_cut"));
+            }
+        }
     }
 
     #[tokio::test]
@@ -532,13 +605,14 @@ mod tests {
         let mut look = lookup(&["web-1"], (END - 6 * HOUR, END));
         let first = read_fabric_first(&none, &look).await;
         let before = asked.lock().unwrap().len();
-        let (facts, notes) = read_fabric_rest((&none, &range), &look, first).await;
+        let (facts, notes) =
+            read_fabric_rest((&none, &range), &look, (first, Reader::Request)).await;
         assert_eq!(asked.lock().unwrap().len(), before);
         assert_eq!(*ranged.lock().unwrap(), 0);
         assert!(facts.complete && notes.is_empty());
         look.seeds.cut = true;
         let first = read_fabric_first(&none, &look).await;
-        let (_, notes) = read_fabric_rest((&none, &range), &look, first).await;
+        let (_, notes) = read_fabric_rest((&none, &range), &look, (first, Reader::Request)).await;
         assert_eq!(notes, ["infra:fabric_cut"]);
     }
 
@@ -565,7 +639,8 @@ mod tests {
         let look = lookup(&["leaf-1"], (END - HOUR, END));
         let first = read_fabric_first(&failing, &look).await;
         assert!(!first.part.complete);
-        let (_, notes) = read_fabric_rest((&failing, &no_range()), &look, first).await;
+        let (_, notes) =
+            read_fabric_rest((&failing, &no_range()), &look, (first, Reader::Request)).await;
         assert_eq!(notes, ["infra:fabric_partial"]);
         let many: Vec<InstantValue> = (0..=ROWS_MAX)
             .map(|n| instant(&[("hostname", &format!("sw-{n}"))], 1.0))
@@ -578,31 +653,47 @@ mod tests {
     #[tokio::test]
     async fn the_runner_charges_the_budget_and_fails_a_read_past_it() {
         let budget = Budget::default();
-        let streams: Vec<String> = Vec::new();
-        let scope = ReadScope {
-            org: "acme",
-            trace_streams: &streams,
-            windows: o2_enterprise::enterprise::alerts::incident_map::reads::Windows::of((0, HOUR)),
-            allowed: o2_enterprise::enterprise::alerts::incident_map::reads::Allowed {
-                traces: false,
-                host_metrics: false,
-                kubernetes: false,
-                flows: false,
-                fabric: true,
-            },
-            budget: &budget,
-            limiter: &tokio::sync::Semaphore::new(1),
-            rows: &Default::default(),
-            subject: None,
-            reader: Reader::Request,
-        };
-        assert!(take("fabric read", &scope, 1024).is_ok());
-        assert!(take("fabric read", &scope, usize::MAX).is_err());
-        assert!(scope.budget.is_spent());
+        assert!(take("fabric read", &budget, 1024).is_ok());
+        assert!(take("fabric read", &budget, usize::MAX).is_err());
+        assert!(budget.is_spent());
         assert!(complete("fabric read", &[]).is_ok());
         assert!(complete("fabric read", &["a querier did not answer".to_string()]).is_err());
         assert_eq!(caller_of(Reader::Request), CallerKind::Interactive);
         assert_eq!(caller_of(Reader::Linker), CallerKind::Background);
+    }
+
+    #[test]
+    fn the_linkers_fabric_reads_have_a_sixteen_megabyte_budget_of_their_own() {
+        const MB: usize = 1024 * 1024;
+        let streams: Vec<String> = Vec::new();
+        let (limiter, rows) = (tokio::sync::Semaphore::new(1), Default::default());
+        for (reader, together) in [(Reader::Linker, true), (Reader::Request, false)] {
+            let (shared, own) = (Budget::default(), Budget::default());
+            let scope = ReadScope {
+                org: "acme",
+                trace_streams: &streams,
+                windows: o2_enterprise::enterprise::alerts::incident_map::reads::Windows::of((
+                    0, HOUR,
+                )),
+                allowed: o2_enterprise::enterprise::alerts::incident_map::reads::Allowed {
+                    traces: false,
+                    host_metrics: false,
+                    kubernetes: false,
+                    flows: false,
+                    fabric: true,
+                },
+                budget: &shared,
+                limiter: &limiter,
+                rows: &rows,
+                subject: None,
+                reader,
+            };
+            assert!(scope.budget.take(10 * MB));
+            assert_eq!(
+                take("fabric read", fabric_budget(&scope, &own), 10 * MB).is_ok(),
+                together
+            );
+        }
     }
 
     /// The two F2 expressions run against the PromQL engine over gNMI-shaped series.
