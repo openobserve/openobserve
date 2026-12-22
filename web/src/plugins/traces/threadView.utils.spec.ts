@@ -31,6 +31,7 @@ import {
   maxOf,
   toolCallParts,
 } from "./threadView.utils";
+import { purgeAllQueries } from "@/composables/query/queryClient";
 
 // ===========================================================================
 // Field resolvers
@@ -928,6 +929,23 @@ describe("buildTraceGroup", () => {
     expect(g.turns.length).toBe(1);
     expect(g.turns[0].assistant[0].content).toBe("4");
     expect(g.totalCost).toBeCloseTo(0.001);
+  });
+
+  it("decodes a span's messages once, and forgets them on a query purge", () => {
+    const input = JSON.stringify([{ role: "user", content: "org a's question" }]);
+    const spans = [
+      makeSpan({ span_id: "t", gen_ai_operation_name: "chat", gen_ai_input_messages: input }),
+    ];
+    const parse = vi.spyOn(JSON, "parse");
+    const decodes = () => parse.mock.calls.filter(([text]) => text === input).length;
+    buildTraceGroup(spans);
+    buildTraceGroup(spans);
+    expect(decodes()).toBe(1);
+
+    purgeAllQueries();
+    buildTraceGroup(spans);
+    expect(decodes()).toBe(2);
+    parse.mockRestore();
   });
 
   // LLM turns are sorted by start_time, regardless of array order.
