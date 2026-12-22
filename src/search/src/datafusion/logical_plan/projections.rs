@@ -674,10 +674,6 @@ mod tests {
     }
 
     async fn get_sql(sql: &str) -> Sql {
-        try_sql(sql).await.unwrap()
-    }
-
-    async fn try_sql(sql: &str) -> infra::errors::Result<Sql> {
         let default_schema = Schema::new(get_fields_default());
         let test_schema = Schema::new(get_fields_test());
         infra::db_init().await.unwrap();
@@ -712,30 +708,24 @@ mod tests {
             histogram_interval: 5,
             timezone: None,
         };
-        Sql::new(&query, "parse_test", StreamType::Logs, None).await
+        Sql::new(&query, "parse_test", StreamType::Logs, None)
+            .await
+            .unwrap()
     }
 
     #[tokio::test]
-    async fn test_only_a_top_level_limit_or_offset_is_the_sql_limit() {
+    async fn test_only_a_top_level_limit_is_the_sql_limit() {
         let limit = |sql: Sql| sql.limit_clause;
         assert_eq!(
             limit(get_sql(r#"SELECT * FROM "default" LIMIT 1000"#).await),
             Some(1000)
         );
+        assert_eq!(
+            limit(get_sql(r#"SELECT * FROM "default" LIMIT 0"#).await),
+            Some(0)
+        );
         let cte = r#"WITH a AS (SELECT * FROM "default" LIMIT 10) SELECT * FROM a"#;
         assert_eq!(limit(get_sql(cte).await), None);
-
-        let pages = [("LIMIT 0", 0), ("OFFSET 5", 0), ("LIMIT ((10))", 10)];
-        for (page, rows) in pages {
-            let sql = get_sql(&format!(r#"SELECT * FROM "default" {page}"#)).await;
-            assert_eq!(limit(sql), Some(rows), "{page}");
-        }
-
-        for page in ["LIMIT 5+5", "LIMIT 1.5", "LIMIT '10'", "LIMIT -1"] {
-            let sql = format!(r#"SELECT * FROM "default" {page}"#);
-            let err = try_sql(&sql).await.unwrap_err();
-            assert!(err.to_string().contains("LIMIT must be"), "{page}: {err}");
-        }
     }
 
     #[tokio::test]

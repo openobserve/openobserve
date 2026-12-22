@@ -512,7 +512,7 @@ mod tests {
         );
     }
 
-    fn visit_limit(sql: &str) -> Option<i64> {
+    fn visit_limit(sql: &str) -> Result<Option<i64>, String> {
         let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()
@@ -520,7 +520,7 @@ mod tests {
         let schemas = make_schemas();
         let mut visitor = ColumnVisitor::new(&schemas);
         let _ = statement.visit(&mut visitor);
-        visitor.limit.unwrap()
+        visitor.limit
     }
 
     #[test]
@@ -542,9 +542,16 @@ mod tests {
                 "SELECT name FROM users UNION ALL SELECT name FROM users LIMIT 20",
                 Some(20),
             ),
+            ("SELECT name FROM users LIMIT ((10))", Some(10)),
+            ("SELECT name FROM users OFFSET 5", Some(0)),
         ];
         for (sql, expected) in cases {
-            assert_eq!(visit_limit(sql), expected, "{sql}");
+            assert_eq!(visit_limit(sql), Ok(expected), "{sql}");
+        }
+
+        for limit in ["5+5", "1.5", "'10'", "-1"] {
+            let sql = format!("SELECT name FROM users LIMIT {limit}");
+            assert!(visit_limit(&sql).is_err(), "{sql}");
         }
     }
 

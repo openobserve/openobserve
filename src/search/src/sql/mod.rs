@@ -217,10 +217,7 @@ impl Sql {
                 matches!(stream.get_stream_type(stream_type), StreamType::Metrics)
             });
 
-        let limit_clause = match column_visitor.limit {
-            Ok(limit) => limit,
-            Err(error) => return bad_sql_err!("{error}"),
-        };
+        let limit_clause = column_visitor.limit.map_err(|e| bad_sql_error!("{e}"))?;
 
         // 6. get match_all() value
         let mut match_visitor = MatchVisitor::new(&total_schemas);
