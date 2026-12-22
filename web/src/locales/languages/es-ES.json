@@ -41753,10 +41753,8 @@
       "fieldsNamed": "Campos que menciona",
       "advice": "Consejo",
       "effect": "Efecto",
-      "values": "Valores",
-      "valuesHelp": "Valores distintos entre las filas muestreadas",
       "valueOf": "Valor de {field}",
-      "rows24h": "Filas, 24 h",
+      "rows7d": "Filas, 7 días",
       "service": "Servicio",
       "spans24h": "Spans, 24 h",
       "errors": "Errores",
@@ -41797,7 +41795,7 @@
       "patternCoverage": "Los patrones de texto cubren {covered} de los últimos {days} días",
       "queries": "Consultas: últimos {days} días",
       "sizes": "{queries} · Tamaños: {files} archivos muestreados de los últimos 7 días, {time}",
-      "values": "Filas: últimas 24 horas; se consultan al abrir un campo",
+      "values": "Valores de los últimos 7 días",
       "spans": "Spans: últimas 24 horas; se consultan al abrir esta pestaña"
     },
     "fields": {
@@ -41827,11 +41825,9 @@
       "patternsReason": "Los patrones de logs se extraen de una muestra de filas, que este stream aún no tiene."
     },
     "values": {
-      "about": "Acerca de estos campos",
-      "fieldsLine": "Campos con como máximo 50 valores distintos en la muestra",
       "noFields": "Ningún campo con pocos valores en la muestra",
       "pick": "Selecciona un campo",
-      "noRows": "No hay filas en las últimas 24 horas",
+      "noRows": "No hay filas en los últimos 7 días",
       "other": "Otros valores",
       "empty": "(vacío)",
       "viewRecords": "Ver los registros coincidentes en logs"
@@ -41922,7 +41918,7 @@
       "frequency": "Frecuencia de ejecución",
       "frequencyHelp": "Con qué frecuencia se actualiza el análisis.",
       "window": "Ventana de análisis",
-      "windowHelp": "Antigüedad con la que se cuentan las consultas y el volumen; «sin uso» significa que nada lo usó en este período. Los tamaños y los hallazgos sensibles provienen de una muestra de los últimos 7 días, y la distribución de valores muestra las últimas 24 horas.",
+      "windowHelp": "Periodo retroactivo en el que se cuentan las consultas y el volumen; «sin usar» significa que nada lo usó en este periodo. Los tamaños y los hallazgos sensibles proceden de una muestra de los últimos 7 días, y la distribución de valores corresponde a los últimos 7 días.",
       "hours": "{count} hora | {count} horas",
       "days": "{count} día | {count} días",
       "save": "Guardar",
