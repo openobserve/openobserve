@@ -362,6 +362,19 @@ describe("llmDiscoveryService.addToQueue", () => {
     ]);
   });
 
+  it("leaves the trace out for a session, which the server refuses to take with one", async () => {
+    mockPost.mockResolvedValue({ data: { id: "item-1" } });
+    const session = { ...traceRefs("s1")[0], scope: "session" as const, traceId: "trace-1" };
+
+    await llmDiscoveryService.addToQueue("acme", "queue-1", [session]);
+
+    expect(mockPost.mock.calls[0][1]).toEqual({
+      refType: "session",
+      refId: "s1",
+      refTraceStartTime: 1,
+    });
+  });
+
   it("counts a single conflict as already queued and passes other failures on", async () => {
     mockPost.mockRejectedValueOnce(httpError(409, { message: "already queued" }));
     await expect(

@@ -1045,7 +1045,7 @@ async function addToQueue(queue: LlmQueue, rows: LlmDiscoveryItem[]) {
           router.push({
             name: "aiQueueWorkbench",
             params: { id: queue.id },
-            query: { org_identifier: org },
+            query: orgQuery.value,
           }),
       },
     });

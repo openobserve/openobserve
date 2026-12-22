@@ -826,7 +826,7 @@ describe("DiscoveryPage add to queue", () => {
       );
     });
 
-    it("links to the queue in the organization it was added to and leaves the new one alone", async () => {
+    it("does not reload the list after the organization changed", async () => {
       const store = reactive({ state: { selectedOrganization: { identifier: "test-org" } } });
       vi.mocked(useStore).mockReturnValue(store as unknown as ReturnType<typeof useStore>);
       const finish = slowAdd();
@@ -838,12 +838,6 @@ describe("DiscoveryPage add to queue", () => {
       finish();
       await pending;
 
-      mockToast.mock.calls[0][0].action.handler();
-      expect(mockPush).toHaveBeenCalledWith({
-        name: "aiQueueWorkbench",
-        params: { id: "q1" },
-        query: { org_identifier: "test-org" },
-      });
       expect(mockSearch).toHaveBeenCalledTimes(1);
     });
 

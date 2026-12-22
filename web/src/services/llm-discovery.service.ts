@@ -245,7 +245,7 @@ function enqueueBody(item: QueueCandidate) {
   return {
     refType: item.scope,
     refId: item.targetId,
-    refTraceId: item.traceId ?? undefined,
+    refTraceId: item.scope === "session" ? undefined : (item.traceId ?? undefined),
     refTraceStartTime: item.refTimestamp,
   };
 }

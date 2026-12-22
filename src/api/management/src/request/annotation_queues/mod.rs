@@ -25,7 +25,7 @@ use openobserve_core::{
         try_check_stream_permissions,
     },
     llm_evaluations::annotation_queues::{
-        self, AnnotationQueue, AnnotationQueueError, AnnotationQueueItem,
+        self, AnnotationQueue, AnnotationQueueError, AnnotationQueueItem, BatchItemError,
         EnqueueAnnotationQueueItem, ListAnnotationQueueItemsFilter, PinnedScoreConfig,
         ResolvedBatchEnqueueItem,
     },
@@ -164,8 +164,7 @@ fn annotation_queue_error_parts(value: AnnotationQueueError) -> (StatusCode, Str
         error @ (AnnotationQueueError::DuplicateName
         | AnnotationQueueError::StaleBindings
         | AnnotationQueueError::ArchivedQueueItem
-        | AnnotationQueueError::QueueItemAlreadyQueued
-        | AnnotationQueueError::QueueItemAlreadyArchived) => {
+        | AnnotationQueueError::QueueItemAlreadyQueued) => {
             (StatusCode::CONFLICT, error.to_string())
         }
     }
@@ -430,9 +429,12 @@ fn batch_item_error(
     index: usize,
     ref_type: String,
     ref_id: String,
-    err: AnnotationQueueError,
+    err: BatchItemError,
 ) -> BatchEnqueueItemErrorResponseBody {
-    let (status, error) = annotation_queue_error_parts(err);
+    let (status, error) = match err {
+        BatchItemError::AlreadyArchived => (StatusCode::CONFLICT, err.to_string()),
+        BatchItemError::Queue(err) => annotation_queue_error_parts(err),
+    };
     BatchEnqueueItemErrorResponseBody {
         index,
         ref_type,
@@ -1282,7 +1284,7 @@ mod tests {
             4,
             "span".to_string(),
             "span-9".to_string(),
-            AnnotationQueueError::InvalidQueueItemScope("run".to_string()),
+            AnnotationQueueError::InvalidQueueItemScope("run".to_string()).into(),
         );
         assert_eq!(client_err.index, 4);
         assert_eq!(client_err.ref_type, "span");
@@ -1294,7 +1296,8 @@ mod tests {
             1,
             "trace".to_string(),
             "trace-1".to_string(),
-            AnnotationQueueError::Database(sea_orm::DbErr::Custom("secret sql detail".to_string())),
+            AnnotationQueueError::Database(sea_orm::DbErr::Custom("secret sql detail".to_string()))
+                .into(),
         );
         assert_eq!(db_err.status, 500);
         assert_eq!(db_err.error, "Internal server error");
@@ -1304,7 +1307,7 @@ mod tests {
             2,
             "trace".to_string(),
             "trace-2".to_string(),
-            AnnotationQueueError::Search(anyhow::anyhow!("internal table password")),
+            AnnotationQueueError::Search(anyhow::anyhow!("internal table password")).into(),
         );
         assert_eq!(search_err.status, 500);
         assert_eq!(search_err.error, "Failed to query Workbench Scores");
@@ -1316,7 +1319,8 @@ mod tests {
             "trace-3".to_string(),
             AnnotationQueueError::Search(anyhow::anyhow!(infra::errors::Error::ErrorCode(
                 infra::errors::ErrorCodes::SearchCancelQuery("canceled".to_string())
-            ))),
+            )))
+            .into(),
         );
         assert_eq!(throttled.status, 429);
 
@@ -1324,7 +1328,7 @@ mod tests {
             5,
             "trace".to_string(),
             "trace-archived".to_string(),
-            AnnotationQueueError::QueueItemAlreadyArchived,
+            BatchItemError::AlreadyArchived,
         );
         assert_eq!(archived.status, 409);
         assert_eq!(archived.error, "Item is archived in this Annotation Queue");
