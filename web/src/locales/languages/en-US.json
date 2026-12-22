@@ -42218,6 +42218,10 @@
         "nothingSaved": "Nothing saved yet",
         "savedFrom": "Estimated from the week before, at the stream's average size.",
         "savedLater": "Shown once the rule is in effect.",
+        "savedNone": "Nothing saved",
+        "savedNoneWhy": "No fewer rows arrive than in the week before.",
+        "savedUnknown": "Not measured yet",
+        "savedUnknownWhy": "No Advisor run has measured the size of this data.",
         "others": "Other data",
         "notApplicable": "Not applicable",
         "othersNote": {
@@ -42407,7 +42411,13 @@
         "labelLookups": "Label and series lookups through the Prometheus API are not recorded."
       },
       "config": "Recommended collector configuration",
-      "configIntro": "It removes {labels} at the collector. The metric keeps its name.",
+      "configDoes": "It removes {labels}, adds up the counts every {seconds} seconds and sends the metric on under the same name. Other metrics are not changed.",
+      "about": "About this configuration",
+      "aboutRange": "Use a range of at least {seconds} seconds in rate and increase.",
+      "aboutReset": "The merged counter starts from 0 when you apply this and when the collector restarts. rate and increase handle that.",
+      "aboutBaseline": "What a sender had counted before its first point is not included.",
+      "aboutLaterLabels": "A label added after the collector, such as in a pipeline, is not removed.",
+      "yaml": "Collector YAML",
       "configExisting": "A rule already merges {labels} of this metric. To merge other labels, take that rule off the Applied list first.",
       "configByHand": "Add this to the collector, then come back and click I've applied it.",
       "checking": "Preparing the configuration…"

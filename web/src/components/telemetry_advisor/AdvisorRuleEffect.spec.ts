@@ -77,7 +77,11 @@ const counted: DropsView = {
 const slot = { template: "<div><slot /></div>" };
 const at = (name: string) => `[data-test="telemetry-advisor-${name}"]`;
 
-async function mountEffect(drops: DropsView | null, path: RuleView["path"] = "collector_manual") {
+async function mountEffect(
+  drops: DropsView | null,
+  path: RuleView["path"] = "collector_manual",
+  stored = { rows_per_day: 1000, bytes_per_day: 1000, field_avg_value_bytes: null },
+) {
   answers.before = [{ total: 7000, quantity: 7000 }];
   answers.after = [{ total: 100, quantity: 0 }];
   const rule = {
@@ -95,7 +99,7 @@ async function mountEffect(drops: DropsView | null, path: RuleView["path"] = "co
       before: query("before", NOW - 8 * DAY, NOW - DAY),
       after: query("after", NOW - DAY, NOW),
       daily: query("daily", NOW - 8 * DAY, NOW),
-      stored: { rows_per_day: 1000, bytes_per_day: 1000, field_avg_value_bytes: null },
+      stored,
       drops,
     },
   });
@@ -135,6 +139,16 @@ describe("AdvisorRuleEffect of a label merge", () => {
     expect(wrapper.find(at("effect-card-drops")).text()).toContain("2 of 100");
     expect(wrapper.find(at("merge-drops-reasons")).text()).toContain("2 arrived too late");
     expect(wrapper.find(at("effect-card-others")).exists()).toBe(false);
+  });
+
+  it.each([
+    [0, "Not measured yet"],
+    [1000, "900 B a day"],
+  ])("tells an unknown row size from a rule yet to work, at %i rows", async (rows, saved) => {
+    const stored = { rows_per_day: rows, bytes_per_day: rows, field_avg_value_bytes: null };
+    const wrapper = await mountEffect(null, "collector_manual", stored);
+    expect(wrapper.find(at("effect-card-state")).text()).toContain("In effect");
+    expect(wrapper.find(at("effect-card-saved")).text()).toContain(saved);
   });
 
   it("does not show missing telemetry as no drops", async () => {
