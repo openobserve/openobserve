@@ -41778,7 +41778,7 @@
       "patternCoverage": "最近 {days} 天中，文字模式統計涵蓋了 {covered} 天",
       "queries": "查詢：最近 {days} 天",
       "sizes": "{queries} · 大小：取樣自最近 7 天的 {files} 個檔案，{time}",
-      "values": "最近 7 天的值",
+      "values": "來自過去 7 天的值",
       "spans": "Span：最近 24 小時，開啟此分頁時查詢"
     },
     "fields": {
@@ -41810,7 +41810,7 @@
     "values": {
       "noFields": "此串流沒有字串欄位",
       "pick": "選擇欄位",
-      "noRows": "最近 7 天沒有資料列",
+      "noRows": "過去 7 天沒有資料列",
       "other": "其他值",
       "empty": "(空)",
       "viewRecords": "在日誌中查看符合的記錄"
@@ -41901,7 +41901,7 @@
       "frequency": "執行頻率",
       "frequencyHelp": "分析重新整理的頻率。",
       "window": "分析時間範圍",
-      "windowHelp": "查詢與用量回溯計算的時間範圍；未使用表示此期間內沒有任何使用。大小與敏感發現來自最近 7 天的樣本，值分布則顯示最近 7 天。",
+      "windowHelp": "查詢與用量計算的回溯範圍；未使用表示此期間內沒有任何使用。大小與敏感發現來自過去 7 天的樣本，而值分布顯示過去 7 天。",
       "hours": "{count} 小時 | {count} 小時",
       "days": "{count} 天 | {count} 天",
       "save": "儲存",

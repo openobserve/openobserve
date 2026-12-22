@@ -41813,7 +41813,7 @@
       "patternsReason": "Los patrones de logs se extraen de una muestra de filas, que este stream aún no tiene."
     },
     "values": {
-      "noFields": "Este stream no tiene campos de texto",
+      "noFields": "Este stream no tiene campos de cadena",
       "pick": "Selecciona un campo",
       "noRows": "No hay filas en los últimos 7 días",
       "other": "Otros valores",
@@ -41906,7 +41906,7 @@
       "frequency": "Frecuencia de ejecución",
       "frequencyHelp": "Con qué frecuencia se actualiza el análisis.",
       "window": "Ventana de análisis",
-      "windowHelp": "Antigüedad con la que se cuentan las consultas y el volumen; «sin uso» significa que nada lo usó en este período. Los tamaños y los hallazgos sensibles provienen de una muestra de los últimos 7 días, y la distribución de valores muestra las últimos 7 días.",
+      "windowHelp": "Periodo retroactivo en el que se cuentan las consultas y el volumen; «sin usar» significa que nada lo usó en este periodo. Los tamaños y los hallazgos sensibles proceden de una muestra de los últimos 7 días, y la distribución de valores corresponde a los últimos 7 días.",
       "hours": "{count} hora | {count} horas",
       "days": "{count} día | {count} días",
       "save": "Guardar",

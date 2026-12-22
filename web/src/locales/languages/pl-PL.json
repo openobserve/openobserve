@@ -41813,9 +41813,9 @@
       "patternsReason": "Wzorce logów są wyznaczane z próbki wierszy, której ten strumień jeszcze nie ma."
     },
     "values": {
-      "noFields": "Ten strumień nie ma pól tekstowych",
+      "noFields": "Ten strumień nie ma pól typu string",
       "pick": "Wybierz pole",
-      "noRows": "Brak wierszy w ostatnich 7 dniach",
+      "noRows": "Brak wierszy z ostatnich 7 dni",
       "other": "Inne wartości",
       "empty": "(puste)",
       "viewRecords": "Zobacz pasujące rekordy w Logach"
@@ -41906,7 +41906,7 @@
       "frequency": "Częstotliwość uruchamiania",
       "frequencyHelp": "Jak często analiza jest odświeżana.",
       "window": "Okno analizy",
-      "windowHelp": "Jak daleko wstecz liczone są zapytania i wolumen; nieużywane oznacza, że nic nie użyło go w tym okresie. Rozmiary i wrażliwe ustalenia pochodzą z próbki z ostatnich 7 dni, a rozkład wartości pokazuje ostatnie 7 dni.",
+      "windowHelp": "Jak daleko wstecz liczone są zapytania i wolumen; nieużywany oznacza brak użycia w tym okresie. Rozmiary i ustalenia dotyczące danych wrażliwych pochodzą z próbki z ostatnich 7 dni, a rozkład wartości pokazuje ostatnie 7 dni.",
       "hours": "{count} godzina | {count} godzin",
       "days": "{count} dzień | {count} dni",
       "save": "Zapisz",

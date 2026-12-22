@@ -41813,7 +41813,7 @@
       "patternsReason": "Các mẫu log được khai thác từ một mẫu các hàng, mà luồng này chưa có."
     },
     "values": {
-      "noFields": "Stream này không có trường văn bản",
+      "noFields": "Stream này không có trường chuỗi",
       "pick": "Chọn một trường",
       "noRows": "Không có dòng nào trong 7 ngày qua",
       "other": "Giá trị khác",
@@ -41906,7 +41906,7 @@
       "frequency": "Tần suất chạy",
       "frequencyHelp": "Tần suất làm mới phân tích.",
       "window": "Khoảng thời gian phân tích",
-      "windowHelp": "Khoảng thời gian truy vấn và khối lượng được tính; không sử dụng nghĩa là không có gì dùng nó trong khoảng thời gian này. Kích thước và các phát hiện nhạy cảm đến từ một mẫu của 7 ngày qua, còn phân bố giá trị hiển thị 7 ngày qua.",
+      "windowHelp": "Khoảng thời gian truy vấn và khối lượng được tính; không được sử dụng nghĩa là không có gì dùng nó trong giai đoạn này. Kích thước và các phát hiện nhạy cảm đến từ một mẫu của 7 ngày qua, và phân bố giá trị hiển thị 7 ngày qua.",
       "hours": "{count} giờ | {count} giờ",
       "days": "{count} ngày | {count} ngày",
       "save": "Lưu",
