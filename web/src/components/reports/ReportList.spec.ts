@@ -285,10 +285,12 @@ describe("ReportList", () => {
       await (wrapper.vm as any).refreshReports()?.catch?.(() => {});
       (wrapper.vm as any).filterQuery = "no-such-report";
       await flushPromises();
+      expect(vi.mocked(reports.listByFolderId)).toHaveBeenCalledTimes(2);
       const presets = wrapper
         .findAllComponents({ name: "OEmptyState" })
         .map((c) => c.props("preset"));
       expect(presets).not.toContain("load-error");
+      expect(presets).toContain("no-reports");
     });
 
     it("does not show load-error on a 403", async () => {
@@ -297,6 +299,8 @@ describe("ReportList", () => {
         .findAllComponents({ name: "OEmptyState" })
         .map((c) => c.props("preset"));
       expect(presets).not.toContain("load-error");
+      expect((wrapper.vm as any).forbidden).toBe(true);
+      expect((wrapper.vm as any).loadFailed).toBe(false);
     });
   });
 
