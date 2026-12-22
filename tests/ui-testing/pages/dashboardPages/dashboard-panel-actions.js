@@ -934,7 +934,7 @@ export default class DashboardactionPage {
 
   // page.evaluate cannot share code, so the Vue-tree chart lookup lives in one page-side function handed to each reader.
   // Walks `_vnode` because `__vueParentComponent` is dev-only; returns [{ chart, host }] for charts inside the scope.
-  async _withLiveCharts(scopeSelector, reader) {
+  async _withLiveCharts(scopeSelector, reader, extra = {}) {
     const finder = await this.page.evaluateHandle(() => (scopeSel) => {
       const scopes = Array.from(document.querySelectorAll(scopeSel));
       const found = [];
@@ -969,7 +969,7 @@ export default class DashboardactionPage {
       return found;
     });
     try {
-      return await finder.evaluate(reader, { scopeSel: scopeSelector });
+      return await finder.evaluate(reader, { scopeSel: scopeSelector, ...extra });
     } finally {
       await finder.dispose();
     }
