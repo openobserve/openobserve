@@ -29,13 +29,31 @@ test.describe(
     tag: ["@bug-17055", "@P2", "@regression", "@dashboardRegression"],
   },
   () => {
-    const run = seed.newRunId("e2e_17055x");
-    const tableStream = `${run}_rows`;
     const dashboardIds = [];
+    const streams = [];
+    let run;
     let pm;
 
-    test.beforeAll(async () => {
+    test.afterAll(async () => {
+      await seed.cleanupDashboardAndStreams(
+        dashboardIds.splice(0),
+        streams.splice(0),
+      );
+    });
+
+    test.beforeEach(async ({ page }, testInfo) => {
+      testLogger.testStart(testInfo.title, testInfo.file);
+      run = seed.newRunId("e2e_17055x");
+      await navigateToBase(page);
+      pm = new PageManager(page);
+    });
+
+    test("a table panel past the default row limit downloads every row as CSV and JSON", async ({
+      page,
+    }) => {
       test.setTimeout(240000);
+      const tableStream = `${run}_rows`;
+      streams.push([tableStream, "logs"]);
       const start = seed.minuteStartMs(10);
       await ingestLogRowsAndWaitForCount(
         tableStream,
@@ -46,23 +64,6 @@ test.describe(
         })),
         120000,
       );
-    });
-
-    test.afterAll(async () => {
-      await seed.cleanupDashboardAndStreams(dashboardIds, [
-        [tableStream, "logs"],
-      ]);
-    });
-
-    test.beforeEach(async ({ page }, testInfo) => {
-      testLogger.testStart(testInfo.title, testInfo.file);
-      await navigateToBase(page);
-      pm = new PageManager(page);
-    });
-
-    test("a table panel past the default row limit downloads every row as CSV and JSON", async ({
-      page,
-    }) => {
       const id = await seed.createDashboard(`${run}_table`, [
         seed.panel("p_rows", TABLE_PANEL, "table", [
           fx.rawTableQuery(tableStream),

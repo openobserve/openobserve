@@ -40,15 +40,20 @@ test.describe(
     tag: ["@bug-17055", "@P1", "@regression", "@dashboardRegression"],
   },
   () => {
-    const run = seed.newRunId("e2e_17055bd");
-    const svcStream = `${run}_svc`;
-    const hostStream = `${run}_host`;
-    const mixedStream = `${run}_mixed`;
     const dashboardIds = [];
+    let run;
+    let svcStream;
+    let hostStream;
+    let mixedStream;
     let pm;
 
     test.beforeAll(async () => {
       test.setTimeout(240000);
+      // A worker can run this hook again after afterAll dropped the streams, so each run gets new names.
+      run = seed.newRunId("e2e_17055bd");
+      svcStream = `${run}_svc`;
+      hostStream = `${run}_host`;
+      mixedStream = `${run}_mixed`;
       await ingestLogRowsAndWaitForCount(
         svcStream,
         fx.oneBucketRows(SVC_ROWS.length, (i) => ({
@@ -67,7 +72,7 @@ test.describe(
     });
 
     test.afterAll(async () => {
-      await seed.cleanupDashboardAndStreams(dashboardIds, [
+      await seed.cleanupDashboardAndStreams(dashboardIds.splice(0), [
         [svcStream, "logs"],
         [hostStream, "logs"],
         [mixedStream, "logs"],
