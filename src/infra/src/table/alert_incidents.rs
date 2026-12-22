@@ -408,7 +408,7 @@ pub struct FiringLabels {
 pub struct IncidentFirings {
     pub sets: Vec<FiringLabels>,
     pub total: usize,
-    /// A firing read left sets of other devices out at its caps.
+    /// A firing's stored sets were cut when written or could not be parsed.
     pub fabric_cut: bool,
 }
 
@@ -813,7 +813,7 @@ fn firing_statement(
     let ids = sql.list(incident_ids);
     // The first pass keeps one set per incident, so it groups by labels alone and leaves the
     // row_labels text unread.
-    let pair = |a: &str| match rank {
+    let row_columns = |a: &str| match rank {
         Rank::First => (
             format!(
                 "CAST(NULL AS TEXT) AS row_labels, MAX(CASE WHEN {a}row_labels IS NULL THEN 0 ELSE 1 END) AS has_rows"
@@ -830,14 +830,14 @@ fn firing_statement(
     let sets = match query {
         FiringQuery::InWindow(start, end) => {
             let (from, to) = (sql.bind(start), sql.bind(end));
-            let (rows, by) = pair("");
+            let (rows, by) = row_columns("");
             format!(
                 "WITH g AS (SELECT incident_id, labels, {rows}, MAX(alert_fired_at) AS t FROM alert_incident_alerts WHERE incident_id IN ({ids}) AND alert_fired_at >= {from} AND alert_fired_at <= {to} GROUP BY incident_id, labels{by})"
             )
         }
         FiringQuery::Latest(end) => {
             let to = sql.bind(end);
-            let (rows, by) = pair("a.");
+            let (rows, by) = row_columns("a.");
             format!(
                 "WITH last AS (SELECT incident_id, MAX(alert_fired_at) AS t FROM alert_incident_alerts WHERE incident_id IN ({ids}) AND alert_fired_at <= {to} GROUP BY incident_id), g AS (SELECT a.incident_id AS incident_id, a.labels AS labels, {rows}, MAX(a.alert_fired_at) AS t FROM alert_incident_alerts a JOIN last l ON a.incident_id = l.incident_id AND a.alert_fired_at = l.t GROUP BY a.incident_id, a.labels{by})"
             )
@@ -2757,6 +2757,26 @@ pub async fn get_incident_alerts(
         .filter(alert_incident_alerts::Column::IncidentId.eq(incident_id))
         .order_by_desc(alert_incident_alerts::Column::AlertFiredAt)
         .all(client)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+}
+
+/// The alert ids of the incident's firings, newest first, without loading their row labels.
+pub async fn incident_alert_ids(incident_id: &str) -> Result<Vec<String>, errors::Error> {
+    incident_alert_ids_with(get_orm_client_ro().await, incident_id).await
+}
+
+pub async fn incident_alert_ids_with<C: ConnectionTrait>(
+    conn: &C,
+    incident_id: &str,
+) -> Result<Vec<String>, errors::Error> {
+    alert_incident_alerts::Entity::find()
+        .select_only()
+        .column(alert_incident_alerts::Column::AlertId)
+        .filter(alert_incident_alerts::Column::IncidentId.eq(incident_id))
+        .order_by_desc(alert_incident_alerts::Column::AlertFiredAt)
+        .into_tuple()
+        .all(conn)
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
@@ -5044,6 +5064,23 @@ mod tests {
             .unwrap();
         assert_eq!(read.read.len(), 2);
         assert_eq!(read.absent.len(), many.len() - 2);
+    }
+
+    #[tokio::test]
+    async fn incident_alert_ids_lists_one_incidents_firings_newest_first() {
+        let db = firings_db().await;
+        let rows = r#"{"sets":[{"host":"b"}],"cut":false}"#;
+        firing_rows(&db, "i", 100, (Some(r#"{"host":"a"}"#), Some(rows))).await;
+        firing_with(&db, "i", 200, None).await;
+        firing_with(&db, "other", 150, None).await;
+        let ids = incident_alert_ids_with(&db, "i").await.unwrap();
+        assert_eq!(ids, ["alert-200", "alert-100"]);
+        assert!(
+            incident_alert_ids_with(&db, "none")
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

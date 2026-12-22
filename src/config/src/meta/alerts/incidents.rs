@@ -40,7 +40,9 @@ const FIRING_LABEL_VALUE_MAX_BYTES: usize = 256;
 pub const MAX_RELATED_CASES: usize = 10;
 /// Shared entities a related case names; `shared_count` counts them all.
 pub const MAX_SHARED_ENTITIES: usize = 3;
+/// Other-row label sets one firing stores in `row_labels`; the rest are cut.
 pub const ROW_LABEL_SETS_MAX: usize = 200;
+/// Bytes of one firing's serialized `row_labels`; sets past it are cut.
 pub const ROW_LABELS_MAX_BYTES: usize = 32 * 1024;
 
 /// The anchor keys of a firing's other rows, as `alert_incident_alerts.row_labels` stores them.

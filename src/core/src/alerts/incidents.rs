@@ -1186,9 +1186,7 @@ async fn collect_incident_destinations(
     let mut seen: std::collections::HashSet<String> = base_destinations.iter().cloned().collect();
     let mut destinations: Vec<String> = base_destinations.to_vec();
 
-    let incident_alerts = match infra::table::alert_incidents::get_incident_alerts(incident_id)
-        .await
-    {
+    let alert_ids = match infra::table::alert_incidents::incident_alert_ids(incident_id).await {
         Ok(v) => v,
         Err(e) => {
             log::warn!(
@@ -1198,9 +1196,9 @@ async fn collect_incident_destinations(
         }
     };
 
-    for ia in &incident_alerts {
+    for alert_id in &alert_ids {
         if let Some((_folder, other_alert)) =
-            crate::db::alerts::alert::get_alert_from_cache(org_id, &ia.alert_id).await
+            crate::db::alerts::alert::get_alert_from_cache(org_id, alert_id).await
         {
             for dest in other_alert.destinations_for_level(level) {
                 if seen.insert(dest.clone()) {
@@ -1591,9 +1589,7 @@ async fn org_display_name(org_id: &str) -> String {
 /// Send a notification for an incident severity change to all correlated alert destinations.
 #[cfg(feature = "enterprise")]
 async fn send_incident_severity_notification(org_id: &str, incident_id: &str) {
-    let incident_alerts = match infra::table::alert_incidents::get_incident_alerts(incident_id)
-        .await
-    {
+    let alert_ids = match infra::table::alert_incidents::incident_alert_ids(incident_id).await {
         Ok(v) => v,
         Err(e) => {
             log::warn!(
@@ -1603,8 +1599,8 @@ async fn send_incident_severity_notification(org_id: &str, incident_id: &str) {
         }
     };
 
-    let first_alert_id = match incident_alerts.first() {
-        Some(ia) => ia.alert_id.as_str(),
+    let first_alert_id = match alert_ids.first() {
+        Some(id) => id.as_str(),
         None => {
             log::debug!(
                 "[incidents] No alerts in incident {incident_id}, skipping severity notification"
