@@ -975,6 +975,63 @@ describe("usePrebuiltDestinations", () => {
       expect(data.metadata).not.toHaveProperty("credential_webhookUrl");
       expect(JSON.stringify(data.metadata)).not.toContain(secret);
     });
+
+    it("keeps saved metadata the form does not manage and drops stale form keys", async () => {
+      mockDestUpdate.mockResolvedValue({ data: {} });
+      const { updateDestination } = usePrebuiltDestinations();
+
+      await updateDestination(
+        "msteams",
+        "teams-alerts",
+        "teams-alerts",
+        { webhookUrl: "https://example.logic.azure.com/workflows/1/triggers/manual/paths/invoke" },
+        {},
+        false,
+        undefined,
+        undefined,
+        '"r1"',
+        {
+          prebuilt_type: "msteams",
+          credential_webhookUrl: "https://redacted.example.com",
+          setup_method: "webhook",
+          slack_channel_id: "C1",
+          render_format: "teams_adaptivecard",
+          payload_format: "rendered",
+          blank: "  ",
+        },
+      );
+
+      const call = mockDestUpdate.mock.calls[0][0];
+      expect(call.revision).toBe('"r1"');
+      expect(call.data.metadata).toEqual({
+        prebuilt_type: "msteams",
+        render_format: "teams_adaptivecard",
+        payload_format: "rendered",
+      });
+    });
+
+    it("accepts saved metadata as a JSON string", async () => {
+      mockDestUpdate.mockResolvedValue({ data: {} });
+      const { updateDestination } = usePrebuiltDestinations();
+
+      await updateDestination(
+        "msteams",
+        "teams-alerts",
+        "teams-alerts",
+        { webhookUrl: "https://example.logic.azure.com/workflows/1/triggers/manual/paths/invoke" },
+        {},
+        false,
+        undefined,
+        undefined,
+        undefined,
+        JSON.stringify({ render_format: "teams_adaptivecard", redacted: "" }),
+      );
+
+      expect(mockDestUpdate.mock.calls[0][0].data.metadata).toEqual({
+        prebuilt_type: "msteams",
+        render_format: "teams_adaptivecard",
+      });
+    });
   });
 
   describe("jira", () => {

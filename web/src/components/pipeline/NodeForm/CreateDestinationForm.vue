@@ -466,6 +466,11 @@ import { makeDestinationSchema, type DestinationForm } from "./CreateDestination
 import SecretRefFormInput from "@/components/secrets/SecretRefFormInput.vue";
 import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
 import { hasRef, refErrorText } from "@/components/secrets/secretRefs";
+import {
+  mergeDestinationMetadata,
+  pickOwnedMetadata,
+  pipelineFormMetadata,
+} from "@/utils/destinationMetadata";
 
 // Props
 const props = defineProps<{
@@ -844,11 +849,8 @@ const populateFormForEdit = (destination: any) => {
   }
 
   // Populate metadata object (form-owned nested fields).
-  if (destination.metadata && typeof destination.metadata === "object") {
-    record.metadata = { ...destination.metadata };
-  } else {
-    record.metadata = {};
-  }
+  const ownedMetadata = pipelineFormMetadata(record.destination_type);
+  record.metadata = ownedMetadata ? pickOwnedMetadata(destination.metadata, ownedMetadata) : {};
 
   // Extract OpenObserve org and stream from endpoint if it's OpenObserve
   if (record.destination_type === "openobserve" && record.url_endpoint) {
@@ -1160,14 +1162,22 @@ const createDestination = (value?: DestinationForm) => {
 
   // Add metadata as JSON object (form-owned via nested metadata.* fields). Only
   // include non-empty values so we don't persist blank keys.
+  const ownedMetadata = pipelineFormMetadata(v.destination_type);
   const metadataSource = v.metadata ?? {};
   const metadata: Record<string, string> = {};
   Object.entries(metadataSource).forEach(([k, val]) => {
+    if (!ownedMetadata || !ownedMetadata.test(k)) return;
     if (val !== undefined && val !== null && String(val) !== "") {
       metadata[k] = val as string;
     }
   });
-  if (Object.keys(metadata).length > 0) {
+  if (isEditMode.value) {
+    payload.metadata = mergeDestinationMetadata(
+      props.destination?.metadata,
+      ownedMetadata,
+      metadata,
+    );
+  } else if (Object.keys(metadata).length > 0) {
     payload.metadata = metadata;
   }
 

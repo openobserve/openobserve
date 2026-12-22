@@ -649,6 +649,10 @@ import {
   switchToSlackApp,
   type SlackAppDestination,
 } from "@/utils/slackAppDestination";
+import {
+  CUSTOM_WEBHOOK_FORM_METADATA,
+  mergeDestinationMetadata,
+} from "@/utils/destinationMetadata";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { isAuthzOutageError } from "@/utils/authzOutage";
@@ -1592,6 +1596,7 @@ async function handlePrebuiltSave(value: AddDestinationForm) {
         templateOverride,
         slackSetupMetadataFor(value),
         revisionToSend(),
+        savedCopy()?.metadata,
       );
     } else {
       // Create new prebuilt destination
@@ -1633,20 +1638,19 @@ function storedPayloadFormat(
   return stored === "legacy" || stored === "rendered" ? stored : "auto";
 }
 
-/** The destination's metadata with payload_format set, or removed for automatic. */
-function withPayloadFormat(
-  stored: DestinationPayload["metadata"],
-  format: string | undefined,
-): Record<string, string> {
-  let metadata: Record<string, string> = {};
-  try {
-    metadata = typeof stored === "string" ? JSON.parse(stored || "{}") : { ...(stored ?? {}) };
-  } catch {
-    metadata = {};
-  }
-  delete metadata.payload_format;
-  if (format === "legacy" || format === "rendered") metadata.payload_format = format;
-  return metadata;
+function payloadFormatMetadata(format: string | undefined): Record<string, string> {
+  return format === "legacy" || format === "rendered" ? { payload_format: format } : {};
+}
+
+function customDestinationMetadata(value: AddDestinationForm): Record<string, string> {
+  const isWebhook = isCustomWebhook.value;
+  const formMetadata = isWebhook ? payloadFormatMetadata(value.payload_format) : {};
+  if (!isUpdatingDestination.value) return formMetadata;
+  return mergeDestinationMetadata(
+    savedCopy()?.metadata,
+    isWebhook ? CUSTOM_WEBHOOK_FORM_METADATA : undefined,
+    formMetadata,
+  );
 }
 
 // The custom/pipeline save path (dispatched from saveDestination for non-prebuilt
@@ -1680,8 +1684,8 @@ function saveCustomDestination(value: AddDestinationForm) {
     payload["emails"] = value.emails ?? [];
   }
 
-  if (isCustomWebhook.value) {
-    payload.metadata = withPayloadFormat(savedCopy()?.metadata, value.payload_format);
+  if (isCustomWebhook.value || isUpdatingDestination.value) {
+    payload.metadata = customDestinationMetadata(value);
   }
 
   const updating = isUpdatingDestination.value;

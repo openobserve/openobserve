@@ -29,6 +29,7 @@ export { servicenowTemplate, servicenowConfig, servicenowDestinationType } from 
 export { emailTemplate, emailConfig, emailDestinationType } from "./email";
 export { opsgenieTemplate, opsgenieConfig, opsgenieDestinationType } from "./opsgenie";
 export { jiraTemplate, jiraConfig, jiraDestinationType } from "./jira";
+export { keptMetadata, PREBUILT_FORM_METADATA } from "@/utils/destinationMetadata";
 
 import { slackAppDestinationTile, slackConfig, slackDestinationType } from "./slack";
 import { discordConfig, discordDestinationType } from "./discord";

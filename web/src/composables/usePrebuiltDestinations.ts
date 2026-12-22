@@ -30,11 +30,13 @@ import {
   generateDestinationUrl,
   generateDestinationHeaders,
   generatePrebuiltMetadata,
+  PREBUILT_FORM_METADATA,
   templateChannelFor,
   getPopularPrebuiltTypes,
   getPrebuiltTypesByCategory,
 } from "@/utils/prebuilt-templates";
 import { jiraKeepsSavedToken, jiraSetupRequest } from "@/utils/prebuilt-templates/jira";
+import { mergeDestinationMetadata } from "@/utils/destinationMetadata";
 
 /**
  * System Templates Architecture:
@@ -50,7 +52,7 @@ import type {
   TestResult,
   PrebuiltTypeId,
 } from "@/utils/prebuilt-templates/types";
-import type { Destination, Template } from "@/ts/interfaces/alert";
+import type { Destination, DestinationPayload, Template } from "@/ts/interfaces/alert";
 
 // Store
 import { useStore } from "vuex";
@@ -795,6 +797,7 @@ export function usePrebuiltDestinations() {
     templateOverride?: string,
     setup?: SlackSetupMetadata,
     revision?: string,
+    savedMetadata?: DestinationPayload["metadata"],
   ): Promise<void> {
     try {
       isLoading.value = true;
@@ -815,7 +818,12 @@ export function usePrebuiltDestinations() {
       const destinationHeaders = generateDestinationHeaders(type, credentials);
       const templateName = templateOverride?.trim() || config.templateName;
 
-      // Build update payload (same structure as create)
+      // PUT replaces metadata; carry over saved keys the form does not own.
+      const metadata = mergeDestinationMetadata(
+        savedMetadata,
+        PREBUILT_FORM_METADATA,
+        buildDestinationMetadata(type, credentials, setup),
+      );
       let destinationData: any;
 
       if (type === "email") {
@@ -827,7 +835,7 @@ export function usePrebuiltDestinations() {
           output_format: "json",
           destination_type_name: type,
           emails: parseEmailRecipients(credentials.recipients),
-          metadata: buildDestinationMetadata(type, credentials, setup),
+          metadata,
         };
       } else {
         destinationData = {
@@ -840,7 +848,7 @@ export function usePrebuiltDestinations() {
           headers: { ...destinationHeaders, ...headers },
           output_format: "json",
           destination_type_name: type,
-          metadata: buildDestinationMetadata(type, credentials, setup),
+          metadata,
         };
 
         if (type === "servicenow") {
