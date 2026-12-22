@@ -37,6 +37,8 @@ use crate::{
 pub(crate) struct ResolvedSearch {
     /// Resolved once for the whole window; a partition only rebinds its window and size.
     pub(crate) sql: Arc<Sql>,
+    /// The stream names, comma separated, for the usage row.
+    pub(crate) streams: String,
     pub(crate) chunk_finish: ChunkFinish,
     pub(crate) vrl: Option<SearchVrl>,
     /// The row count a folded search is cut back to.
@@ -61,9 +63,11 @@ impl ResolvedSearch {
 
         let stream_names = sql.stream_names.iter().map(|s| s.stream_name());
         let stream_names = stream_names.collect::<Vec<_>>();
+        let streams = stream_names.join(",");
         let query_fn = input.req.query.query_fn.as_deref();
         Ok(Self {
             sql: Arc::new(sql),
+            streams,
             vrl: SearchVrl::new(query_fn, &input.org_id, stream_names),
             chunk_finish: ChunkFinish {
                 is_histogram_eligible,

@@ -34,7 +34,6 @@ pub(crate) struct SearchUsage {
     /// None when the input does not report its search type.
     stats: Option<RequestStats>,
     org_id: String,
-    /// The stream names, comma separated.
     streams: String,
     stream_type: StreamType,
     start: Instant,
