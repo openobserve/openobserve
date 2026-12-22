@@ -42,6 +42,8 @@ pub struct PartitionRequest {
     /// Rows the plan returns: 0 falls back to the default limit, `QUERY_WITH_NO_LIMIT` caps
     /// nothing.
     pub limit: i64,
+    /// Rows skipped before the returned ones; a partitioned search skips them itself.
+    pub offset: i64,
     /// Adds the structured `profile` column to EXPLAIN ANALYZE output.
     pub analyze_profile: bool,
     pub raw_streams: RawStreams,
@@ -65,6 +67,7 @@ impl Default for PartitionRequest {
             overwrite_cache: false,
             histogram_interval: 0,
             limit: 0,
+            offset: 0,
             analyze_profile: false,
             raw_streams: RawStreams::default(),
         }
@@ -100,6 +103,7 @@ impl PartitionRequest {
             overwrite_cache,
             histogram_interval,
             limit: 0,
+            offset: 0,
             analyze_profile: false,
             raw_streams: RawStreams::default(),
         }
@@ -155,8 +159,9 @@ impl From<FlightSearchRequest> for PartitionRequest {
             use_index: req.index_info.use_index,
             overwrite_cache: req.search_info.clear_cache,
             histogram_interval: req.search_info.histogram_interval,
-            // Never carried across nodes: the leader's plan already holds it.
+            // Never carried across nodes: the leader's plan already holds them.
             limit: 0,
+            offset: 0,
             analyze_profile: false,
             raw_streams: RawStreams::from(req.raw_streams),
         }

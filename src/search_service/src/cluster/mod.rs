@@ -191,6 +191,7 @@ pub async fn search_batches(
     let mut sql = Sql::new(query, &req.org_id, req.stream_type, search_event_type).await?;
     sql.raw_streams = req.raw_streams.clone();
     req.limit = query.size as i64;
+    req.offset = query.from as i64;
 
     let registration = SEARCH_SERVER.register_leader(
         &req.org_id,
@@ -262,6 +263,7 @@ fn partition_request(
     request.set_analyze_profile(req.query.analyze_profile);
     request.set_raw_streams(sql.raw_streams.clone());
     request.limit = req.query.size;
+    request.offset = req.query.from;
     request
 }
 

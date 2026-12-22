@@ -87,7 +87,11 @@ impl<'a> PartitionedSearch<'a> {
             sql: resolved.sql,
             finish: resolved.chunk_finish,
             vrl: resolved.vrl,
-            pagination: Pagination::new(&input.req, resolved.capped),
+            pagination: Pagination::new(
+                &input.req,
+                resolved.capped,
+                input.mode == SearchMode::WholeWindow,
+            ),
             progress: TimeProgress::new((input.req.query.start_time, input.req.query.end_time)),
             plan: PartitionPlan::Whole([input.req.query.start_time, input.req.query.end_time]),
             held: None,
@@ -122,7 +126,7 @@ impl<'a> PartitionedSearch<'a> {
             part_req.query.start_time = start_time;
             part_req.query.end_time = end_time;
             part_req.query.size = self.pagination.rows_to_fetch(streaming_aggs);
-            part_req.query.from = 0;
+            part_req.query.from = self.pagination.plan_offset;
             let part_trace_id = if partition_num == 1 {
                 trace_id.clone()
             } else {

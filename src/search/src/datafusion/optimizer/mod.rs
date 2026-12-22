@@ -123,6 +123,7 @@ pub fn generate_optimizer_rules(
     } else {
         None
     };
+    let offset = req.offset as usize;
     let (start_time, end_time) = sql.time_range;
 
     let mut rules: Vec<Arc<dyn OptimizerRule + Send + Sync>> = Vec::with_capacity(64);
@@ -160,10 +161,9 @@ pub fn generate_optimizer_rules(
         sql.timezone.clone(),
     )));
     if let Some(limit) = limit {
-        // The engine skips `from` rows itself, so the plan never offsets.
         rules.push(Arc::new(AddSortAndLimitRule::new(
             limit,
-            0,
+            offset,
             sql.stream_type,
         )));
     };
