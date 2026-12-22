@@ -41962,7 +41962,8 @@
       "title": {
         "rows": "Descartar linhas",
         "field": "Descartar um campo",
-        "stream": "Descartar uma métrica"
+        "stream": "Descartar uma métrica",
+        "aggregation": "Fundir etiquetas"
       },
       "condition": "Condição",
       "runAgain": "Pré-visualizar novamente",
@@ -42082,7 +42083,8 @@
       "kind": {
         "rows": "Linhas",
         "field": "Campo",
-        "stream": "Métrica"
+        "stream": "Métrica",
+        "aggregation": "Etiquetas fundidas"
       },
       "wholeStream": "Todo o stream",
       "path": {
@@ -42123,7 +42125,12 @@
       "streamDeleted": "Stream eliminada",
       "emptyStart": "Comece com Descartar numa recomendação da Visão geral. Cada regra que aplicar aparece depois aqui.",
       "goToOverview": "Ir para a Visão geral",
-      "search": "Pesquisar regras"
+      "search": "Pesquisar regras",
+      "merge": {
+        "turnOff": "O Advisor remove esta regra da configuração do Fleet e publica uma nova versão. Os novos dados mantêm as etiquetas depois de implementar essa versão no Fleet. Se a regra estiver apenas no seu rascunho, só o rascunho muda. As etiquetas já removidas não podem ser recuperadas.",
+        "stop": "Isto não anula a união: as etiquetas continuam a ser removidas. Para a anular, remova o bloco da configuração do coletor.",
+        "versionPublished": "Versão {version} publicada sem a regra. Implemente-a no Fleet para voltar a manter as etiquetas."
+      }
     },
     "effect": {
       "titleRows": "Descartado: {rule}",
@@ -42133,12 +42140,14 @@
       "chart": {
         "rows": "Linhas que cumprem a condição, por dia",
         "field": "Linhas em que {field} está presente, por dia",
-        "stream": "Linhas recebidas, por dia"
+        "stream": "Linhas recebidas, por dia",
+        "aggregation": "Linhas recebidas, por dia"
       },
       "dayValue": {
         "rows": "{count} linha correspondente | {count} linhas correspondentes",
         "field": "{count} linha com o campo | {count} linhas com o campo",
-        "stream": "{count} linha | {count} linhas"
+        "stream": "{count} linha | {count} linhas",
+        "aggregation": "{count} linha | {count} linhas"
       },
       "markRegistered": "A linha tracejada marca quando a regra foi registada, {time}.",
       "markRollout": "A linha tracejada marca quando a implementação começou, {time}.",
@@ -42156,7 +42165,8 @@
         "notApplicable": "Não aplicável",
         "othersNote": {
           "field": "Uma regra de campo não altera o número de linhas.",
-          "stream": "A métrica inteira é removida intencionalmente."
+          "stream": "A métrica inteira é removida intencionalmente.",
+          "aggregation": "Só as séries desta métrica são fundidas."
         },
         "othersLater": "Verificado quando a regra estiver em vigor",
         "othersFell": "Outras linhas diminuíram",
@@ -42191,7 +42201,8 @@
       "quantity": {
         "rows": "Linhas correspondentes por dia: {before} antes, {after} desde então",
         "field": "Linhas com o campo por dia: {before} antes, {after} desde então",
-        "stream": "Linhas por dia: {before} antes, {after} desde então"
+        "stream": "Linhas por dia: {before} antes, {after} desde então",
+        "aggregation": "Linhas por dia: {before} antes, {after} desde então"
       },
       "others": "Outras linhas por dia: {before} antes, {after} desde então",
       "collateral": "As linhas que a regra não abrange caíram mais de metade. Verifique se a alteração descarta apenas o que deve.",
@@ -42205,6 +42216,7 @@
       "fleet": {
         "draft_in_fleet": "Rascunho no Fleet",
         "draft_discarded": "Rascunho descartado",
+        "incomplete": "Incompleto",
         "published_not_rolled_out": "Publicado, não implementado",
         "rolling_out": "A implementar",
         "rolled_out": "Implementado",
@@ -42212,13 +42224,19 @@
         "explain": {
           "draft_in_fleet": "A alteração está no rascunho da configuração. Publique-o no Fleet.",
           "draft_discarded": "Nem o rascunho nem uma versão posterior tem a alteração; foi descartada ou removida.",
+          "incomplete": "A configuração contém apenas uma parte desta alteração, pelo que a métrica pode perder-se ou ser armazenada duas vezes. Desative esta regra e volte a combinar as etiquetas.",
           "published_not_rolled_out": "A versão {version} tem a alteração; nenhuma frota a executa ainda.",
           "rolling_out": "A versão {version} está a ser implementada desde {time}.",
           "rolled_out": "A versão {version} é executada numa frota desde {time}."
         }
       },
       "tooEarlyRollout": "A implementação começou há menos de uma hora. Abra-a novamente mais tarde.",
-      "periodRollout": "Antes: os 7 dias até {registered}, quando a implementação começou. Desde: a partir de {since}."
+      "periodRollout": "Antes: os 7 dias até {registered}, quando a implementação começou. Desde: a partir de {since}.",
+      "titleAggregation": "Etiquetas fundidas: {labels}",
+      "explainMerge": {
+        "in_effect": "As etiquetas fundidas deixaram de chegar.",
+        "not_in_effect": "As etiquetas fundidas continuam a chegar. Verifique se a alteração chegou ao Collector e se todos os emissores passam por ele."
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42263,7 +42281,6 @@
     "merge": {
       "open": "Analisar a fusão",
       "title": "Fundir etiquetas",
-      "subTitle": "Pré-visualização da fusão de {count} etiqueta; nada é alterado. | Pré-visualização da fusão de {count} etiquetas; nada é alterado.",
       "saves": "O que a fusão poupa",
       "period": "Séries ativas aproximadas no último {minutes} minuto: {range}. | Séries ativas aproximadas nos últimos {minutes} minutos: {range}.",
       "notCounted": "Não contado.",
@@ -42303,10 +42320,13 @@
         "objectsNotScanned": "Nenhuma execução concluída analisou ainda os objetos guardados.",
         "runErrors": "A última execução terminou com erros, pelo que podem faltar alguns dados: {error}",
         "objectsNotChecked": "Estes tipos de objeto guardado não são verificados: {kinds}.",
-        "labelLookups": "As consultas de etiquetas e séries através da Prometheus API não são registadas.",
-        "attributeMapping": "Não está confirmado de que atributo do coletor provém cada etiqueta.",
-        "notACounter": "Só os contadores cumulativos são agregados; esta métrica é do tipo {type}."
-      }
+        "labelLookups": "As consultas de etiquetas e séries através da Prometheus API não são registadas."
+      },
+      "config": "Configuração recomendada do Collector",
+      "configIntro": "Remove {labels} no Collector. A métrica mantém o nome.",
+      "configExisting": "Uma regra já une {labels} desta métrica. Para unir outras etiquetas, retire primeiro essa regra da lista de aplicadas.",
+      "configByHand": "Adicione isto ao Collector, volte e clique em Já a apliquei.",
+      "checking": "A preparar a configuração…"
     },
     "subtitle": "Encontre telemetria sem utilização, sobredimensionada e sensível e aja sobre ela",
     "lastRun": "Última execução: {date}, {time}"

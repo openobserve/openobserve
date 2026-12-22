@@ -41962,7 +41962,8 @@
       "title": {
         "rows": "Scarta righe",
         "field": "Scarta un campo",
-        "stream": "Scarta una metrica"
+        "stream": "Scarta una metrica",
+        "aggregation": "Unisci le etichette"
       },
       "condition": "Condizione",
       "runAgain": "Anteprima di nuovo",
@@ -42082,7 +42083,8 @@
       "kind": {
         "rows": "Righe",
         "field": "Campo",
-        "stream": "Metrica"
+        "stream": "Metrica",
+        "aggregation": "Etichette unite"
       },
       "wholeStream": "Intero stream",
       "path": {
@@ -42123,7 +42125,12 @@
       "streamDeleted": "Stream eliminato",
       "emptyStart": "Inizia con Scarta su una raccomandazione nella Panoramica. Ogni regola che applichi comparirà poi qui.",
       "goToOverview": "Vai alla Panoramica",
-      "search": "Cerca regole"
+      "search": "Cerca regole",
+      "merge": {
+        "turnOff": "L'Advisor rimuove questa regola dalla configurazione di Fleet e pubblica una nuova versione. I nuovi dati mantengono le etichette dopo il rollout di quella versione in Fleet. Se la regola è solo nella tua bozza, cambia solo la bozza. Le etichette già rimosse non possono essere recuperate.",
+        "stop": "Questo non annulla l'unione: le etichette vengono ancora rimosse. Per annullarla, rimuovi il blocco dalla configurazione del collector.",
+        "versionPublished": "Versione {version} pubblicata senza la regola. Esegui il rollout in Fleet per mantenere di nuovo le etichette."
+      }
     },
     "effect": {
       "titleRows": "Scartato: {rule}",
@@ -42133,12 +42140,14 @@
       "chart": {
         "rows": "Righe che soddisfano la condizione, al giorno",
         "field": "Righe in cui è presente {field}, al giorno",
-        "stream": "Righe ricevute, al giorno"
+        "stream": "Righe ricevute, al giorno",
+        "aggregation": "Righe ricevute, al giorno"
       },
       "dayValue": {
         "rows": "{count} riga corrispondente | {count} righe corrispondenti",
         "field": "{count} riga con il campo | {count} righe con il campo",
-        "stream": "{count} riga | {count} righe"
+        "stream": "{count} riga | {count} righe",
+        "aggregation": "{count} riga | {count} righe"
       },
       "markRegistered": "La linea tratteggiata indica quando è stata registrata la regola, {time}.",
       "markRollout": "La linea tratteggiata indica quando è iniziato il rollout, {time}.",
@@ -42156,7 +42165,8 @@
         "notApplicable": "Non applicabile",
         "othersNote": {
           "field": "Una regola sui campi non modifica il numero di righe.",
-          "stream": "L'intera metrica viene rimossa intenzionalmente."
+          "stream": "L'intera metrica viene rimossa intenzionalmente.",
+          "aggregation": "Vengono unite solo le serie di questa metrica."
         },
         "othersLater": "Verificato quando la regola è in vigore",
         "othersFell": "Altre righe sono diminuite",
@@ -42191,7 +42201,8 @@
       "quantity": {
         "rows": "Righe corrispondenti al giorno: {before} prima, {after} da allora",
         "field": "Righe con il campo al giorno: {before} prima, {after} da allora",
-        "stream": "Righe al giorno: {before} prima, {after} da allora"
+        "stream": "Righe al giorno: {before} prima, {after} da allora",
+        "aggregation": "Righe al giorno: {before} prima, {after} da allora"
       },
       "others": "Altre righe al giorno: {before} prima, {after} da allora",
       "collateral": "Le righe che la regola non copre sono calate di oltre la metà. Verifica che la modifica scarti solo ciò che deve.",
@@ -42205,6 +42216,7 @@
       "fleet": {
         "draft_in_fleet": "Bozza in Fleet",
         "draft_discarded": "Bozza scartata",
+        "incomplete": "Incompleto",
         "published_not_rolled_out": "Pubblicata, non distribuita",
         "rolling_out": "Distribuzione in corso",
         "rolled_out": "Distribuita",
@@ -42212,13 +42224,19 @@
         "explain": {
           "draft_in_fleet": "La modifica è nella bozza della configurazione. Pubblicala in Fleet.",
           "draft_discarded": "Né la bozza né una versione successiva contiene la modifica; è stata scartata o rimossa.",
+          "incomplete": "La configurazione contiene solo una parte di questa modifica, quindi la metrica può andare persa o essere archiviata due volte. Disattiva questa regola, poi unisci di nuovo le etichette.",
           "published_not_rolled_out": "La versione {version} contiene la modifica; nessun fleet la esegue ancora.",
           "rolling_out": "La versione {version} è in distribuzione dal {time}.",
           "rolled_out": "La versione {version} è in esecuzione su un fleet dal {time}."
         }
       },
       "tooEarlyRollout": "Il rollout è iniziato meno di un'ora fa. Riaprilo più tardi.",
-      "periodRollout": "Prima: i 7 giorni fino a {registered}, quando è iniziato il rollout. Da allora: da {since}."
+      "periodRollout": "Prima: i 7 giorni fino a {registered}, quando è iniziato il rollout. Da allora: da {since}.",
+      "titleAggregation": "Etichette unite: {labels}",
+      "explainMerge": {
+        "in_effect": "Le etichette unite hanno smesso di arrivare.",
+        "not_in_effect": "Le etichette unite arrivano ancora. Verifica che la modifica abbia raggiunto il Collector e che ogni mittente passi da esso."
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42263,7 +42281,6 @@
     "merge": {
       "open": "Analizza l'unione",
       "title": "Unisci le etichette",
-      "subTitle": "Anteprima dell’unione di {count} etichetta; non viene modificato nulla. | Anteprima dell’unione di {count} etichette; non viene modificato nulla.",
       "saves": "Cosa fa risparmiare l'unione",
       "period": "Serie attive approssimative nell’ultimo {minutes} minuto: {range}. | Serie attive approssimative negli ultimi {minutes} minuti: {range}.",
       "notCounted": "Non conteggiato.",
@@ -42303,10 +42320,13 @@
         "objectsNotScanned": "Nessuna esecuzione completata ha ancora analizzato gli oggetti salvati.",
         "runErrors": "L'ultima esecuzione si è conclusa con errori, quindi alcuni dati potrebbero mancare: {error}",
         "objectsNotChecked": "Questi tipi di oggetto salvato non vengono verificati: {kinds}.",
-        "labelLookups": "Le ricerche di etichette e serie tramite la Prometheus API non vengono registrate.",
-        "attributeMapping": "Non è confermato da quale attributo del collector derivi ciascuna etichetta.",
-        "notACounter": "Solo i contatori cumulativi vengono aggregati; questa metrica è di tipo {type}."
-      }
+        "labelLookups": "Le ricerche di etichette e serie tramite la Prometheus API non vengono registrate."
+      },
+      "config": "Configurazione consigliata del Collector",
+      "configIntro": "Rimuove {labels} nel Collector. La metrica mantiene il suo nome.",
+      "configExisting": "Una regola unisce già {labels} di questa metrica. Per unire altre etichette, togli prima quella regola dall'elenco delle regole applicate.",
+      "configByHand": "Aggiungi questo al Collector, poi torna qui e fai clic su L'ho applicata.",
+      "checking": "Preparazione della configurazione…"
     },
     "subtitle": "Trova telemetria inutilizzata, sovradimensionata e sensibile e intervieni",
     "lastRun": "Ultima esecuzione: {date}, {time}"

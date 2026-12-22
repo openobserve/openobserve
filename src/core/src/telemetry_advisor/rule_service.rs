@@ -44,6 +44,7 @@ use o2_enterprise::enterprise::telemetry_advisor::{
 };
 
 use super::{
+    aggregation,
     read::{ReadError, StreamSet, can_read},
     rule_apply::{self, Rights},
     rule_undo,
@@ -68,10 +69,18 @@ pub async fn preview(
     user: &str,
     request: PreviewRequest,
 ) -> Result<PreviewView, ReadError> {
-    let valid = validate_target(org, &request.target).map_err(ReadError::Invalid)?;
-    let target = &valid.target;
-    require_readable(org, user, target.stream_type, &target.stream_name).await?;
+    let mut valid = validate_target(org, &request.target).map_err(ReadError::Invalid)?;
+    let stream_name = valid.target.stream_name.clone();
+    require_readable(org, user, valid.target.stream_type, &stream_name).await?;
     let schema = stream_schema(org, &valid).await?;
+    let mut refused = None;
+    if valid.target.kind == RuleKind::Aggregation {
+        match aggregation::sender_interval(org, &stream_name, &schema).await? {
+            Ok(interval) => valid.target.window_secs = Some(aggregation::window_for(interval)),
+            Err(reason) => refused = Some(reason),
+        }
+    }
+    let target = &valid.target;
     let condition_sql = condition_sql(&valid, &schema).await?;
     let now = now_micros();
     let existing = advisor_rules::find_target(
@@ -84,12 +93,18 @@ pub async fn preview(
     )
     .await?;
     let rule_id = config::ider::uuid();
-    let collector = collector_view(collector_edit(
-        &valid,
-        &rule_id,
-        &literal_kinds(&schema, &valid),
-        &request.keys,
-    ));
+    let edit = match refused {
+        Some(reason) => CollectorEdit {
+            not_translatable: Some(reason),
+            ..Default::default()
+        },
+        None => collector_edit(
+            &valid,
+            &rule_id,
+            &literal_kinds(&schema, &valid),
+            &request.keys,
+        ),
+    };
     Ok(PreviewView {
         condition_text: target.condition.as_ref().map(describe),
         count: condition_sql
@@ -99,7 +114,7 @@ pub async fn preview(
         stored: stored_figures(org, &valid).await?,
         dependencies: dependencies(org, user, &valid, now).await?,
         pipeline: with_plan(org, &valid, pipeline_view(&valid)).await?,
-        collector,
+        collector: collector_view(edit),
         target: target.clone(),
         rule_id,
     })
@@ -134,7 +149,7 @@ pub async fn track(org: &str, user: &str, request: TrackRequest) -> Result<RuleV
             .map(serde_json::to_string)
             .transpose()
             .map_err(anyhow::Error::from)?,
-        field: target.field.clone(),
+        field: target.stored_field(),
         target_hash: valid.target_hash.clone(),
         path: request.path.as_str().to_string(),
         state: STATE_REGISTERED.to_string(),
@@ -287,8 +302,10 @@ async fn tracked(
 
 /// The target a stored rule was registered with.
 pub(super) fn target_of(rule: &advisor_rules::Model) -> Result<RuleTarget, ReadError> {
+    let kind: RuleKind = rule.kind.parse().map_err(|e: String| anyhow::anyhow!(e))?;
+    let (field, labels) = RuleTarget::read_field(kind, rule.field.as_deref());
     Ok(RuleTarget {
-        kind: rule.kind.parse().map_err(|e: String| anyhow::anyhow!(e))?,
+        kind,
         stream_type: StreamType::from(rule.stream_type.as_str()),
         stream_name: rule.stream_name.clone(),
         condition: rule
@@ -297,7 +314,9 @@ pub(super) fn target_of(rule: &advisor_rules::Model) -> Result<RuleTarget, ReadE
             .map(serde_json::from_str)
             .transpose()
             .map_err(anyhow::Error::from)?,
-        field: rule.field.clone(),
+        field,
+        labels,
+        window_secs: None,
     })
 }
 
@@ -313,6 +332,18 @@ pub(super) async fn collector_for(
     keys: &BTreeMap<String, String>,
 ) -> Result<CollectorEdit, ReadError> {
     let schema = stream_schema(org, valid).await?;
+    let target = &valid.target;
+    // The window is the one the user previewed; a metric that slowed since would lose points.
+    if target.kind == RuleKind::Aggregation {
+        let interval = aggregation::sender_interval(org, &target.stream_name, &schema)
+            .await?
+            .map_err(ReadError::Invalid)?;
+        if target.window_secs.is_none_or(|window| window < interval) {
+            return Err(ReadError::Conflict(format!(
+                "the metric is now sent every {interval} seconds; preview again"
+            )));
+        }
+    }
     Ok(collector_edit(
         valid,
         id,
@@ -437,6 +468,10 @@ async fn dependencies(
     now: i64,
 ) -> Result<DependencyView, ReadError> {
     let target = &valid.target;
+    // The label merge analysis already says who reads the labels.
+    if target.kind == RuleKind::Aggregation {
+        return Ok(DependencyView::default());
+    }
     let window_days = window_days(org).await?;
     let mut view = DependencyView {
         window_days,
@@ -462,6 +497,7 @@ async fn dependencies(
                 stream_refs(org, target.stream_type, &target.stream_name, start, now).await?;
             view.stream_queries = stream_queries(&refs);
         }
+        RuleKind::Aggregation => {}
     }
     Ok(view)
 }

@@ -15,8 +15,11 @@
 
 //! The Advisor writes a rule's change itself: a Fleet draft, or its own realtime pipeline.
 
+use std::collections::{HashMap, HashSet};
+
 use config::{
     meta::{
+        fleet::{Collector, CollectorStatus, IssueSeverity},
         function::Transform,
         pipeline::Pipeline,
         stream::{StreamParams, StreamType},
@@ -40,12 +43,13 @@ use infra::{
 use o2_enterprise::enterprise::{
     fleet::{
         configs::{has_errors, validate},
-        service::ensure_enabled,
+        service::{ensure_enabled, is_outdated, list_collectors_with},
         settings::get_settings_with,
     },
     telemetry_advisor::{
-        FleetFacts, FleetRollout, FleetState, RunningCollector, TargetClass, TargetSignal,
-        add_processor, delivered_at, fleet_state, runs_processor, stream_targets, unified_diff,
+        Carried, EditRefused, FleetFacts, FleetRollout, FleetState, MERGE_MIN_VERSION,
+        RunningCollector, TargetClass, TargetSignal, add_branch, add_processor, branch_id, carried,
+        delivered_at, fleet_state, is_branch, stream_targets, unified_diff,
     },
 };
 
@@ -65,6 +69,8 @@ use crate::{authz::WriteCheck, common::meta::http::HttpResponse as MetaHttpRespo
 
 /// An apply is cut off well before its pending row turns stale, so no live write outlasts that row.
 const APPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+/// Collectors do not share a counter's state, so each would write its own part of the total.
+const MANY_COLLECTORS: &str = "more than one collector runs this configuration, and each would write its own part of a merged counter to the same series";
 const _: () = assert!(APPLY_TIMEOUT.as_secs() * 1_000_000 * 4 <= PENDING_STALE_MICROS as u64);
 
 /// The caller's grants on the features the Advisor writes to, checked by the route.
@@ -133,6 +139,13 @@ pub async fn fleet_targets(
     let processor = processor_id(query.kind, &query.id);
     let conn = get_orm_client_ro().await;
     let header = config::get_config().grpc.stream_header_key.clone();
+    let aggregation = query.kind == RuleKind::Aggregation;
+    let unmergeable = if aggregation {
+        unmergeable_configs(conn, org).await?
+    } else {
+        HashMap::new()
+    };
+    let rules = advisor_rules::list(conn, org).await?;
     let mut configs = Vec::new();
     for row in fleet_configs::list_with(conn, org).await? {
         let Some(config) = fleet_configs::get_with(conn, org, &row.id).await? else {
@@ -143,6 +156,7 @@ pub async fn fleet_targets(
                 let targets: Vec<FleetTargetView> =
                     stream_targets(&yaml, org, &header, signal, &query.stream_name, &processor)
                         .into_iter()
+                        .filter(|t| !is_branch(&t.pipeline))
                         .map(|t| FleetTargetView {
                             pipeline: t.pipeline,
                             class: class_name(t.class).to_string(),
@@ -154,13 +168,21 @@ pub async fn fleet_targets(
                 if targets.is_empty() {
                     continue;
                 }
+                let blocked = unmergeable
+                    .get(&config.id)
+                    .cloned()
+                    .or_else(|| merged_already(&rules, query.kind, &query.stream_name, &yaml));
                 configs.push(FleetConfigView {
                     config_id: config.id.clone(),
                     description: config.description.clone(),
                     latest_version: config.latest_version,
                     base,
-                    blocked: None,
-                    targets,
+                    targets: if blocked.is_some() {
+                        Vec::new()
+                    } else {
+                        targets
+                    },
+                    blocked,
                 });
                 continue;
             }
@@ -330,8 +352,7 @@ pub async fn fleet_effect(
         return Ok(None);
     };
     let kind: RuleKind = rule.kind.parse().map_err(|e: String| anyhow::anyhow!(e))?;
-    let processor = processor_id(kind, &rule.id);
-    let versions_carrying = versions_carrying(org, rule, &config_id, &processor).await?;
+    let (newest, versions_carrying) = versions_carrying(org, rule, &config_id, kind).await?;
     let running = fleet_collectors::running_with(conn, org, &config_id, &versions_carrying)
         .await?
         .into_iter()
@@ -342,10 +363,11 @@ pub async fn fleet_effect(
         })
         .collect();
     let facts = FleetFacts {
-        draft_carries: config
+        draft: config
             .draft_yaml
             .as_deref()
-            .is_some_and(|d| runs_processor(d, &processor)),
+            .map_or(Carried::Nothing, |d| carried(d, kind, &rule.id)),
+        newest,
         versions_carrying,
         rollouts: rollouts_of(org, &config_id).await?,
         running,
@@ -353,6 +375,7 @@ pub async fn fleet_effect(
     let (state, version, started_at) = match fleet_state(&facts) {
         FleetState::DraftInFleet => ("draft_in_fleet", None, None),
         FleetState::DraftDiscarded => ("draft_discarded", None, None),
+        FleetState::Incomplete => ("incomplete", None, None),
         FleetState::PublishedNotRolledOut { version } => {
             ("published_not_rolled_out", Some(version), None)
         }
@@ -774,6 +797,10 @@ async fn fleet_edit(
             "pipeline {} does not send this data to OpenObserve",
             choice.pipeline
         )),
+        Some(_) if is_branch(&choice.pipeline) => Some(format!(
+            "pipeline {} belongs to another rule, which removes it when turned off",
+            choice.pipeline
+        )),
         Some(TargetClass::Shared) => Some(format!(
             "pipeline {} also exports elsewhere; a processor there would drop that data too",
             choice.pipeline
@@ -784,9 +811,25 @@ async fn fleet_edit(
         )),
         _ => None,
     };
+    let refusal = match refusal {
+        None if target.kind == RuleKind::Aggregation => unmergeable_configs(conn, org)
+            .await?
+            .remove(&choice.config_id),
+        None => {
+            let rules = advisor_rules::list(conn, org).await?;
+            merged_already(&rules, target.kind, &target.stream_name, &text)
+        }
+        refusal => refusal,
+    };
     let edited = match refusal {
         Some(reason) => Err(reason),
-        None => match add_processor(&text, &choice.pipeline, &processor, &body) {
+        None => match add_change(
+            &text,
+            &choice.pipeline,
+            id,
+            (&processor, &body),
+            &collector.branch,
+        ) {
             Ok(edited) => checked(conn, org, edited).await?,
             Err(refused) => Err(refused.to_string()),
         },
@@ -797,6 +840,76 @@ async fn fleet_edit(
         token,
         edited,
     })
+}
+
+/// The rule's processor in the pipeline, and the second pipeline an aggregation rule needs.
+fn add_change(
+    yaml: &str,
+    pipeline: &str,
+    rule_id: &str,
+    (processor, body): (&str, &str),
+    branch: &[(String, String)],
+) -> Result<String, EditRefused> {
+    let edited = add_processor(yaml, pipeline, processor, body)?;
+    if branch.is_empty() {
+        return Ok(edited);
+    }
+    add_branch(&edited, pipeline, processor, &branch_id(rule_id), branch)
+}
+
+/// A merge sends its metric by a second pipeline, which a drop in the first does not reach.
+fn merged_already(
+    rules: &[advisor_rules::Model],
+    kind: RuleKind,
+    stream: &str,
+    yaml: &str,
+) -> Option<String> {
+    let merged = rules.iter().any(|rule| {
+        rule.kind == RuleKind::Aggregation.as_str()
+            && rule.stream_name == stream
+            && carried(yaml, RuleKind::Aggregation, &rule.id) != Carried::Nothing
+    });
+    (kind == RuleKind::Stream && merged).then(|| {
+        format!(
+            "another rule merges labels of {stream} in this configuration; turn that rule off first"
+        )
+    })
+}
+
+/// Why a configuration's collectors cannot merge a counter; one that Fleet calls offline is gone or
+/// replaced.
+async fn unmergeable_configs<C: sea_orm::ConnectionTrait>(
+    conn: &C,
+    org: &str,
+) -> Result<HashMap<String, String>, ReadError> {
+    let collectors = list_collectors_with(conn, org, None, now_micros()).await?;
+    Ok(merge_refusals(&collectors.items))
+}
+
+fn merge_refusals(collectors: &[Collector]) -> HashMap<String, String> {
+    let mut seen = HashSet::new();
+    let mut refusals = HashMap::new();
+    for collector in collectors {
+        let Some(config) = &collector.config else {
+            continue;
+        };
+        if collector.status == CollectorStatus::Offline {
+            continue;
+        }
+        if !seen.insert(config) {
+            refusals.insert(config.clone(), MANY_COLLECTORS.to_string());
+        } else if is_outdated(collector.version.as_deref(), MERGE_MIN_VERSION) {
+            refusals.insert(
+                config.clone(),
+                format!(
+                    "the collector {} runs version {}, which loses counts when it merges a counter; update it to {MERGE_MIN_VERSION} or later",
+                    collector.name,
+                    collector.version.as_deref().unwrap_or_default()
+                ),
+            );
+        }
+    }
+    refusals
 }
 
 /// Fleet's own validation and the org's restricted components decide whether a draft is offered.
@@ -814,7 +927,7 @@ pub(super) async fn checked<C: sea_orm::ConnectionTrait>(
         let messages: Vec<String> = issues
             .values()
             .flatten()
-            .filter(|issue| issue.severity == config::meta::fleet::IssueSeverity::Error)
+            .filter(|issue| issue.severity == IssueSeverity::Error)
             .map(|issue| issue.text.clone())
             .collect();
         return Ok(Err(format!(
@@ -868,7 +981,7 @@ fn new_rule(
             .map(serde_json::to_string)
             .transpose()
             .map_err(anyhow::Error::from)?,
-        field: target.field.clone(),
+        field: target.stored_field(),
         target_hash: valid.target_hash.clone(),
         path: path.as_str().to_string(),
         state: PENDING.to_string(),
@@ -928,28 +1041,35 @@ pub(super) fn pipeline_error(e: crate::pipeline::db::PipelineError) -> ReadError
     }
 }
 
-/// Published versions after the rule's base that run its processor.
+/// What the newest published version after the rule's base carries, and the versions that carry it
+/// whole.
 async fn versions_carrying(
     org: &str,
     rule: &advisor_rules::Model,
     config_id: &str,
-    processor: &str,
-) -> Result<Vec<i64>, ReadError> {
+    kind: RuleKind,
+) -> Result<(Carried, Vec<i64>), ReadError> {
     let conn = get_orm_client_ro().await;
     let base = rule.fleet_base_version.unwrap_or(0);
-    let mut carrying = Vec::new();
+    let (mut newest, mut whole) = ((base, Carried::Nothing), Vec::new());
     for version in fleet_configs::list_versions_with(conn, org, config_id).await? {
-        if version.version <= base {
+        let version = version.version;
+        if version <= base {
             continue;
         }
-        if let Some(row) =
-            fleet_configs::get_version_with(conn, org, config_id, version.version).await?
-            && runs_processor(&row.yaml, processor)
-        {
-            carrying.push(version.version);
+        let Some(row) = fleet_configs::get_version_with(conn, org, config_id, version).await?
+        else {
+            continue;
+        };
+        let state = carried(&row.yaml, kind, &rule.id);
+        if version > newest.0 {
+            newest = (version, state);
+        }
+        if state == Carried::Whole {
+            whole.push(version);
         }
     }
-    Ok(carrying)
+    Ok((newest.1, whole))
 }
 
 /// The configuration's rollouts, each with the collectors that ran its version.
@@ -983,7 +1103,7 @@ pub(super) fn fleet_unavailable(allowed: bool) -> Option<String> {
 
 fn signal_of(kind: RuleKind) -> TargetSignal {
     match kind {
-        RuleKind::Stream => TargetSignal::Metrics,
+        RuleKind::Stream | RuleKind::Aggregation => TargetSignal::Metrics,
         RuleKind::Rows | RuleKind::Field => TargetSignal::Logs,
     }
 }
@@ -998,7 +1118,91 @@ fn class_name(class: TargetClass) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use config::meta::fleet::CollectorFleet;
+
     use super::*;
+
+    fn collector(config: &str, version: Option<&str>, status: CollectorStatus) -> Collector {
+        Collector {
+            id: "id".into(),
+            name: "edge".into(),
+            hostname: None,
+            os: None,
+            arch: None,
+            distribution: None,
+            version: version.map(String::from),
+            outdated: false,
+            status,
+            last_connected_from: None,
+            fleet: CollectorFleet {
+                id: "f".into(),
+                name: None,
+            },
+            token_id: None,
+            last_seen: 0,
+            enrolled_at: 0,
+            config: Some(config.into()),
+            config_version: None,
+            delivery: None,
+            delivery_error: None,
+        }
+    }
+
+    #[test]
+    fn a_drop_is_refused_only_where_the_metric_is_merged() {
+        let rule = advisor_rules::Model {
+            id: "r1".into(),
+            org: "acme".into(),
+            stream_type: "metrics".into(),
+            stream_name: "requests_total".into(),
+            kind: "aggregation".into(),
+            condition: None,
+            field: None,
+            target_hash: String::new(),
+            path: "fleet".into(),
+            fleet_config_id: None,
+            fleet_base_version: None,
+            fleet_pipeline: None,
+            fleet_exporter: None,
+            pipeline_id: None,
+            state: "active".into(),
+            reported_by_user: false,
+            registered_by: None,
+            registered_at: None,
+            created_at: 0,
+        };
+        let rules = [rule];
+        let merged =
+            "service:\n  pipelines:\n    metrics/o2_advisor_r1:\n      receivers: [otlp]\n";
+        let refusal = |kind, stream, yaml| merged_already(&rules, kind, stream, yaml).is_some();
+        assert!(refusal(RuleKind::Stream, "requests_total", merged));
+        assert!(!refusal(RuleKind::Stream, "requests_total", "service: {}"));
+        assert!(!refusal(RuleKind::Stream, "errors_total", merged));
+        assert!(!refusal(RuleKind::Aggregation, "requests_total", merged));
+    }
+
+    #[test]
+    fn a_merge_needs_one_collector_of_a_version_that_sums_deltas() {
+        use CollectorStatus::{Offline, Online};
+        let refusals = merge_refusals(&[
+            collector("old", Some("0.161.0"), Online),
+            collector("first", Some("v0.162.0"), Online),
+            collector("unknown", None, Online),
+            collector("replaced", Some("0.143.0"), Offline),
+            collector("replaced", Some("0.167.0"), Online),
+            collector("shared", Some("0.167.0"), Online),
+            collector("shared", Some("0.167.0"), Online),
+        ]);
+        let mut refused: Vec<&str> = refusals.keys().map(String::as_str).collect();
+        refused.sort();
+        assert_eq!(refused, ["old", "shared"]);
+        assert!(
+            refusals["old"].contains("edge runs version 0.161.0"),
+            "{}",
+            refusals["old"]
+        );
+        assert_eq!(refusals["shared"], MANY_COLLECTORS);
+    }
 
     #[test]
     fn a_stream_taken_by_a_racing_create_asks_to_preview_again() {

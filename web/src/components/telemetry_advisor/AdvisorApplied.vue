@@ -74,6 +74,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #cell-target="{ row }">
         <OText v-if="row.condition_text" variant="mono" truncate>{{ row.condition_text }}</OText>
         <OText v-else-if="row.field" variant="mono" truncate>{{ row.field }}</OText>
+        <OText v-else-if="row.labels.length" variant="mono" truncate>{{
+          row.labels.join(", ")
+        }}</OText>
         <span v-else class="text-text-secondary">{{
           t("telemetryAdvisor.applied.wholeStream")
         }}</span>
@@ -158,8 +161,8 @@ const shownRows = computed(() => {
   const needle = search.value.trim().toLowerCase();
   if (!needle) return rows.value;
   return rows.value.filter((row) =>
-    [row.stream_name, row.condition_text, row.field, row.registered_by].some((text) =>
-      text?.toLowerCase().includes(needle),
+    [row.stream_name, row.condition_text, row.field, row.registered_by, ...row.labels].some(
+      (text) => text?.toLowerCase().includes(needle),
     ),
   );
 });
@@ -236,10 +239,13 @@ const onEmptyAction = () => {
 const refresh = () => void rulesQuery.refetch();
 
 function confirmOptions(row: RuleView) {
+  const merge = row.kind === "aggregation";
   if (writtenByAdvisor(row.path)) {
     return {
       title: t("telemetryAdvisor.applied.turnOffTitle"),
-      message: t(`telemetryAdvisor.applied.turnOffMessage.${row.path}`),
+      message: merge
+        ? t("telemetryAdvisor.applied.merge.turnOff")
+        : t(`telemetryAdvisor.applied.turnOffMessage.${row.path}`),
       confirmLabel: t("telemetryAdvisor.applied.turnOff"),
     };
   }
@@ -247,7 +253,9 @@ function confirmOptions(row: RuleView) {
     title: t("telemetryAdvisor.applied.stopTitle"),
     message: row.stream_deleted
       ? t(`telemetryAdvisor.effect.leftBehind.${row.path}`)
-      : t(`telemetryAdvisor.applied.stopMessage.${row.path}`),
+      : merge
+        ? t("telemetryAdvisor.applied.merge.stop")
+        : t(`telemetryAdvisor.applied.stopMessage.${row.path}`),
     confirmLabel: t("telemetryAdvisor.applied.stop"),
   };
 }
@@ -269,9 +277,10 @@ function toastStopped(row: RuleView, result: StopResult) {
     return;
   }
   toast({
-    message: t("telemetryAdvisor.applied.turnedOff.version_published", {
-      version: result.version,
-    }),
+    message:
+      row.kind === "aggregation"
+        ? t("telemetryAdvisor.applied.merge.versionPublished", { version: result.version })
+        : t("telemetryAdvisor.applied.turnedOff.version_published", { version: result.version }),
     variant: "success",
     action: {
       label: t("telemetryAdvisor.effect.openFleet"),

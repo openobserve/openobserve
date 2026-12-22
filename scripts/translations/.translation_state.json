@@ -42241,9 +42241,15 @@
       "emptyStart": "b1f77c14f2736478",
       "goToOverview": "b7cb9fd27584811d",
       "kind": {
+        "aggregation": "75c343724c2fca17",
         "field": "f45fc1dfdc96db27",
         "rows": "101f2ff3de22441f",
         "stream": "2d275a74912cca2e"
+      },
+      "merge": {
+        "stop": "610a5ded69a4be09",
+        "turnOff": "6add1ee29abacdf9",
+        "versionPublished": "6570379092ee8ce2"
       },
       "path": {
         "collector_manual": "584da361b7cf4b1c",
@@ -42359,6 +42365,7 @@
         "othersFell": "116ec92f097137af",
         "othersLater": "9fc246d634be622a",
         "othersNote": {
+          "aggregation": "4c2cf191941830b4",
           "field": "0dccf4b478295870",
           "stream": "efd4bbebd80f3c4e"
         },
@@ -42369,6 +42376,7 @@
         "since": "1ab36873debf8850"
       },
       "chart": {
+        "aggregation": "41be55ba68aab612",
         "field": "e409c549bcf4551a",
         "rows": "cabab23715e859d0",
         "stream": "41be55ba68aab612"
@@ -42376,6 +42384,7 @@
       "chartEnds": "676ae50742bfd59f",
       "collateral": "e69e33eacb45a569",
       "dayValue": {
+        "aggregation": "6f3bcf47c4e5a2bd",
         "field": "324c695a052fb4c3",
         "rows": "7c0531e28387971d",
         "stream": "6f3bcf47c4e5a2bd"
@@ -42389,16 +42398,22 @@
         "unknown": "d9078b1513ebb972",
         "unknownStream": "b5073855aad9dec9"
       },
+      "explainMerge": {
+        "in_effect": "21c7d3139581d2d5",
+        "not_in_effect": "63d4d853b516bdec"
+      },
       "fleet": {
         "draft_discarded": "748d6e44c13314c4",
         "draft_in_fleet": "2f836162c0af8a20",
         "explain": {
           "draft_discarded": "512c6df7198b15f0",
           "draft_in_fleet": "ee47811250e41fa3",
+          "incomplete": "939c4c154bd24864",
           "published_not_rolled_out": "b57cffe2a2192ed4",
           "rolled_out": "3a2738643b57a0b7",
           "rolling_out": "45e3c2c01a985122"
         },
+        "incomplete": "75f33cdfc8e52098",
         "published_not_rolled_out": "686dfda43cb0ed83",
         "rolled_out": "6ff351a92d1af985",
         "rolling_out": "9db241c99a7ad23f",
@@ -42419,6 +42434,7 @@
       "period": "4479984551433766",
       "periodRollout": "30644afb357f7d22",
       "quantity": {
+        "aggregation": "d65e1a147d9a06f4",
         "field": "0f255db4cd927225",
         "rows": "5cbf1fe1b208de81",
         "stream": "d65e1a147d9a06f4"
@@ -42432,6 +42448,7 @@
         "unknown": "b764cdc0eab71374"
       },
       "streamDeleted": "4f644be779af3fd8",
+      "titleAggregation": "1446e1e2a0284c71",
       "titleField": "7a5ca04ccd31914b",
       "titleRows": "0657fe3ab551f2a5",
       "titleStream": "cc246d99fcffae5e",
@@ -42517,13 +42534,16 @@
       "changesBoth": "d9def993a02afc44",
       "changesNone": "eae8310a86bffe00",
       "changesOne": "e97790644d965ff0",
+      "checking": "247415772a942c11",
+      "config": "8c470122d250dbaf",
+      "configByHand": "bc698b0c5b9bf7bf",
+      "configExisting": "aed8ae49ad351b3a",
+      "configIntro": "3298ff5b15e58ea6",
       "gap": {
-        "attributeMapping": "019db7e0c65325c6",
         "estimateStopped": "cad1fbce86c38f46",
         "historyDays": "ec7162ec79352ef7",
         "labelLookups": "ca512f8a70c5916f",
         "noRecentData": "94b61c0b9f43f1f8",
-        "notACounter": "544dde56605885fa",
         "objectsNotChecked": "1d373f8e467ec304",
         "objectsNotScanned": "f52547df26d6c476",
         "objectsUnknown": "51a8d887bab8a14d",
@@ -42553,7 +42573,6 @@
       "showFewerLabels": "6e1dc1b5c94581a4",
       "state": "bec90c3313357c57",
       "stays": "cd797aae8e52c1e2",
-      "subTitle": "9f577feb9286d127",
       "title": "ccdfe2ac8a48f164",
       "unaffectedObjects": "60e7628b10b94fb5",
       "values": "054fc0d57c355f19",
@@ -42766,6 +42785,7 @@
       "senderRefused": "482ebb40360ea67f",
       "showDetails": "1af77ee273cbdaae",
       "title": {
+        "aggregation": "ccdfe2ac8a48f164",
         "field": "a5dfd2057976a310",
         "rows": "77664366896215bc",
         "stream": "e22f3c21ecb606af"

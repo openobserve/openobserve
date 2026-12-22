@@ -41962,7 +41962,8 @@
       "title": {
         "rows": "Zeilen verwerfen",
         "field": "Ein Feld verwerfen",
-        "stream": "Eine Metrik verwerfen"
+        "stream": "Eine Metrik verwerfen",
+        "aggregation": "Labels zusammenführen"
       },
       "condition": "Bedingung",
       "runAgain": "Erneut in der Vorschau ansehen",
@@ -42082,7 +42083,8 @@
       "kind": {
         "rows": "Zeilen",
         "field": "Feld",
-        "stream": "Metrik"
+        "stream": "Metrik",
+        "aggregation": "Zusammengeführte Labels"
       },
       "wholeStream": "Der ganze Stream",
       "path": {
@@ -42123,7 +42125,12 @@
       "streamDeleted": "Stream gelöscht",
       "emptyStart": "Beginnen Sie mit „Verwerfen“ bei einer Empfehlung in der Übersicht. Jede Regel, die Sie anwenden, erscheint dann hier.",
       "goToOverview": "Zur Übersicht",
-      "search": "Regeln suchen"
+      "search": "Regeln suchen",
+      "merge": {
+        "turnOff": "Der Advisor entfernt diese Regel aus der Fleet-Konfiguration und veröffentlicht eine neue Version. Neue Daten behalten die Labels, sobald Sie diese Version in Fleet ausrollen. Ist die Regel nur in Ihrem Entwurf, ändert sich nur der Entwurf. Bereits entfernte Labels können nicht wiederhergestellt werden.",
+        "stop": "Das macht die Zusammenführung nicht rückgängig: Die Labels werden weiterhin entfernt. Entfernen Sie dazu den Block aus der Konfiguration des Collectors.",
+        "versionPublished": "Version {version} ohne die Regel veröffentlicht. Rollen Sie sie in Fleet aus, um die Labels wieder zu behalten."
+      }
     },
     "effect": {
       "titleRows": "Verworfen: {rule}",
@@ -42133,12 +42140,14 @@
       "chart": {
         "rows": "Zeilen, die der Bedingung entsprechen, pro Tag",
         "field": "Zeilen, in denen {field} vorhanden ist, pro Tag",
-        "stream": "Empfangene Zeilen pro Tag"
+        "stream": "Empfangene Zeilen pro Tag",
+        "aggregation": "Empfangene Zeilen pro Tag"
       },
       "dayValue": {
         "rows": "{count} passende Zeile | {count} passende Zeilen",
         "field": "{count} Zeile mit dem Feld | {count} Zeilen mit dem Feld",
-        "stream": "{count} Zeile | {count} Zeilen"
+        "stream": "{count} Zeile | {count} Zeilen",
+        "aggregation": "{count} Zeile | {count} Zeilen"
       },
       "markRegistered": "Die gestrichelte Linie markiert, wann die Regel registriert wurde: {time}.",
       "markRollout": "Die gestrichelte Linie markiert, wann der Rollout begann: {time}.",
@@ -42156,7 +42165,8 @@
         "notApplicable": "Nicht zutreffend",
         "othersNote": {
           "field": "Eine Feldregel ändert die Zeilenzahl nicht.",
-          "stream": "Die gesamte Metrik wird absichtlich entfernt."
+          "stream": "Die gesamte Metrik wird absichtlich entfernt.",
+          "aggregation": "Nur die Zeitreihen dieser Metrik werden zusammengeführt."
         },
         "othersLater": "Wird geprüft, sobald die Regel wirksam ist",
         "othersFell": "Andere Zeilen sind gesunken",
@@ -42191,7 +42201,8 @@
       "quantity": {
         "rows": "Passende Zeilen pro Tag: {before} vorher, {after} seitdem",
         "field": "Zeilen mit dem Feld pro Tag: {before} vorher, {after} seitdem",
-        "stream": "Zeilen pro Tag: {before} vorher, {after} seitdem"
+        "stream": "Zeilen pro Tag: {before} vorher, {after} seitdem",
+        "aggregation": "Zeilen pro Tag: {before} vorher, {after} seitdem"
       },
       "others": "Andere Zeilen pro Tag: {before} vorher, {after} seitdem",
       "collateral": "Zeilen, die nicht zur Regel passen, sind um mehr als die Hälfte gesunken. Prüfen Sie, ob die Änderung nur verwirft, was sie soll.",
@@ -42205,6 +42216,7 @@
       "fleet": {
         "draft_in_fleet": "Entwurf in Fleet",
         "draft_discarded": "Entwurf verworfen",
+        "incomplete": "Unvollständig",
         "published_not_rolled_out": "Veröffentlicht, nicht ausgerollt",
         "rolling_out": "Wird ausgerollt",
         "rolled_out": "Ausgerollt",
@@ -42212,13 +42224,19 @@
         "explain": {
           "draft_in_fleet": "Die Änderung steht im Entwurf der Konfiguration. Veröffentlichen Sie sie in Fleet.",
           "draft_discarded": "Weder der Entwurf noch eine spätere Version enthält die Änderung; sie wurde verworfen oder entfernt.",
+          "incomplete": "Die Konfiguration enthält nur einen Teil dieser Änderung, daher kann die Metrik verloren gehen oder doppelt gespeichert werden. Schalten Sie diese Regel aus und führen Sie die Labels dann erneut zusammen.",
           "published_not_rolled_out": "Version {version} enthält die Änderung; noch kein Fleet führt sie aus.",
           "rolling_out": "Version {version} wird seit {time} ausgerollt.",
           "rolled_out": "Version {version} läuft seit {time} auf einem Fleet."
         }
       },
       "tooEarlyRollout": "Der Rollout hat vor weniger als einer Stunde begonnen. Öffnen Sie ihn später erneut.",
-      "periodRollout": "Vorher: die 7 Tage bis {registered}, als der Rollout begann. Seitdem: ab {since}."
+      "periodRollout": "Vorher: die 7 Tage bis {registered}, als der Rollout begann. Seitdem: ab {since}.",
+      "titleAggregation": "Zusammengeführte Labels: {labels}",
+      "explainMerge": {
+        "in_effect": "Die zusammengeführten Labels kommen nicht mehr an.",
+        "not_in_effect": "Die zusammengeführten Labels kommen weiterhin an. Prüfen Sie, ob die Änderung den Collector erreicht hat und ob jeder Sender über ihn läuft."
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42263,7 +42281,6 @@
     "merge": {
       "open": "Zusammenführung analysieren",
       "title": "Labels zusammenführen",
-      "subTitle": "Vorschau für das Zusammenführen von {count} Label; nichts wird geändert. | Vorschau für das Zusammenführen von {count} Labels; nichts wird geändert.",
       "saves": "Was das Zusammenführen einspart",
       "period": "Ungefähre aktive Zeitreihen in der letzten {minutes} Minute: {range}. | Ungefähre aktive Zeitreihen in den letzten {minutes} Minuten: {range}.",
       "notCounted": "Nicht gezählt.",
@@ -42303,10 +42320,13 @@
         "objectsNotScanned": "Noch kein abgeschlossener Lauf hat die gespeicherten Objekte gescannt.",
         "runErrors": "Der letzte Lauf endete mit Fehlern, daher fehlen möglicherweise einige Angaben: {error}",
         "objectsNotChecked": "Diese Arten gespeicherter Objekte werden nicht geprüft: {kinds}.",
-        "labelLookups": "Label- und Zeitreihenabfragen über die Prometheus API werden nicht aufgezeichnet.",
-        "attributeMapping": "Aus welchem Collector-Attribut jedes Label stammt, ist nicht bestätigt.",
-        "notACounter": "Nur kumulative Zähler werden aggregiert; diese Metrik ist ein {type}."
-      }
+        "labelLookups": "Label- und Zeitreihenabfragen über die Prometheus API werden nicht aufgezeichnet."
+      },
+      "config": "Empfohlene Collector-Konfiguration",
+      "configIntro": "Sie entfernt {labels} am Collector. Die Metrik behält ihren Namen.",
+      "configExisting": "Eine Regel führt bereits {labels} dieser Metrik zusammen. Um andere Labels zusammenzuführen, nehmen Sie diese Regel zuerst aus der Liste der angewendeten Regeln.",
+      "configByHand": "Fügen Sie dies dem Collector hinzu, kommen Sie dann zurück und klicken Sie auf Ich habe es angewendet.",
+      "checking": "Konfiguration wird vorbereitet…"
     },
     "subtitle": "Ungenutzte, überdimensionierte und sensible Telemetrie finden und darauf reagieren",
     "lastRun": "Letzter Lauf: {date}, {time}"
