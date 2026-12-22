@@ -1380,7 +1380,10 @@ describe("useSearchQuery › free text (item 1)", () => {
     };
 
     it("leaves the size of an OFFSET without a LIMIT to the server, without paging", async () => {
-      const req = await sqlReq('SELECT * FROM "fts_a" ORDER BY _timestamp DESC OFFSET 5');
+      const sql = `SELECT * FROM "fts_a" WHERE msg = 'a\`b' OFFSET 5`;
+      const req = await sqlReq(sql);
+
+      expect(getSql(req)).toBe(sql);
 
       expect(req.query.size).toBe(-1);
       expect(mockState.searchObj.meta.resultGrid.showPagination).toBe(false);

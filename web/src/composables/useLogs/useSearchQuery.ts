@@ -762,9 +762,6 @@ export const useSearchQuery = (t: TranslateFn) => {
       if (isLimitQuery(parsedSQL)) {
         req.query.size = getSqlPageSize(parsedSQL);
 
-        query = fnUnparsedSQL(parsedSQL);
-        query = query.replace(/`/g, '"');
-
         // CRITICAL: Only clear queryResults.hits in normal mode
         // This prevents resetting the logs page results when opening QueryPlanDialog
         if (!readOnly) {

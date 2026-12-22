@@ -418,6 +418,8 @@ describe("logsUtils", () => {
       const parsedSQL = { limit: { seperator: "offset", value: [{ type: "number", value: 5 }] } };
       expect(utils.isLimitQuery(parsedSQL as any)).toBe(true);
       expect(utils.getSqlPageSize(parsedSQL as any)).toBe(-1);
+      // A trailing ";" makes the parser return an array.
+      expect(utils.isLimitQuery([parsedSQL] as any)).toBe(true);
     });
 
     it("should return true for LIMIT with OFFSET", () => {

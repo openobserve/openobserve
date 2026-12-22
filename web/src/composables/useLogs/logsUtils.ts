@@ -350,7 +350,8 @@ export const logsUtils = () => {
 
   // The parser attaches a set operation's trailing LIMIT to its last branch.
   const getOuterLimit = (parsedSQL: ExtendedParsedSQLResult | null = null) => {
-    let node = parsedSQL;
+    // A trailing ";" makes the parser return an array of statements.
+    let node = Array.isArray(parsedSQL) ? parsedSQL[parsedSQL.length - 1] : parsedSQL;
     while (node?._next) node = node._next;
     return node?.limit ?? null;
   };

@@ -674,6 +674,10 @@ mod tests {
     }
 
     async fn get_sql(sql: &str) -> Sql {
+        try_sql(sql).await.unwrap()
+    }
+
+    async fn try_sql(sql: &str) -> infra::errors::Result<Sql> {
         let default_schema = Schema::new(get_fields_default());
         let test_schema = Schema::new(get_fields_test());
         infra::db_init().await.unwrap();
@@ -708,9 +712,7 @@ mod tests {
             histogram_interval: 5,
             timezone: None,
         };
-        Sql::new(&query, "parse_test", StreamType::Logs, None)
-            .await
-            .unwrap()
+        Sql::new(&query, "parse_test", StreamType::Logs, None).await
     }
 
     #[tokio::test]
@@ -723,9 +725,16 @@ mod tests {
         let cte = r#"WITH a AS (SELECT * FROM "default" LIMIT 10) SELECT * FROM a"#;
         assert_eq!(limit(get_sql(cte).await), None);
 
-        for page in ["LIMIT 0", "LIMIT (10)", "OFFSET 5"] {
+        let pages = [("LIMIT 0", 0), ("OFFSET 5", 0), ("LIMIT ((10))", 10)];
+        for (page, rows) in pages {
             let sql = get_sql(&format!(r#"SELECT * FROM "default" {page}"#)).await;
-            assert_eq!(limit(sql), Some(0), "{page}");
+            assert_eq!(limit(sql), Some(rows), "{page}");
+        }
+
+        for page in ["LIMIT 5+5", "LIMIT 1.5", "LIMIT '10'", "LIMIT -1"] {
+            let sql = format!(r#"SELECT * FROM "default" {page}"#);
+            let err = try_sql(&sql).await.unwrap_err();
+            assert!(err.to_string().contains("LIMIT must be"), "{page}: {err}");
         }
     }
 

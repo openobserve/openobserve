@@ -33,8 +33,8 @@ pub struct ColumnVisitor<'a> {
     pub schemas: &'a HashMap<TableReference, Arc<SchemaCache>>,
     pub group_by: Vec<String>,
     pub order_by: Vec<(String, OrderBy)>, // field_name, order_by
-    /// The outermost LIMIT; 0 when only an OFFSET is there or the LIMIT is not a plain number.
-    pub limit: Option<i64>,
+    /// The outermost LIMIT, 0 for an OFFSET alone; an error when it is not a plain row count.
+    pub limit: Result<Option<i64>, String>,
     pub is_wildcard: bool,
     pub is_distinct: bool,
     pub has_agg_function: bool,
@@ -50,7 +50,7 @@ impl<'a> ColumnVisitor<'a> {
             schemas,
             group_by: Vec::new(),
             order_by: Vec::new(),
-            limit: None,
+            limit: Ok(None),
             is_wildcard: false,
             is_distinct: false,
             has_agg_function: false,
@@ -148,18 +148,8 @@ impl VisitorMut for ColumnVisitor<'_> {
         // Only the outermost LIMIT bounds the result, not a CTE, subquery or set-op branch's.
         let is_outermost = !self.outer_query_visited;
         self.outer_query_visited = true;
-        if is_outermost && let Some(clause) = &query.limit_clause {
-            self.limit = Some(match clause {
-                LimitClause::LimitOffset {
-                    limit:
-                        Some(Expr::Value(ValueWithSpan {
-                            value: Value::Number(n, _),
-                            ..
-                        })),
-                    ..
-                } => n.to_string().parse().unwrap_or(0),
-                _ => 0,
-            });
+        if is_outermost && let Some(LimitClause::LimitOffset { limit, .. }) = &query.limit_clause {
+            self.limit = limit.as_ref().map_or(Ok(0), literal_row_count).map(Some);
         }
         ControlFlow::Continue(())
     }
@@ -200,6 +190,22 @@ fn select_item_at_ordinal<'a>(expr: &Expr, projection: &'a [SelectItem]) -> Opti
     };
     let ordinal = ordinal.to_string().parse::<usize>().ok()?;
     projection.get(ordinal.checked_sub(1)?)
+}
+
+/// The non-negative integer `expr` spells out, also in parentheses as in `LIMIT (5)`.
+fn literal_row_count(mut expr: &Expr) -> Result<i64, String> {
+    while let Expr::Nested(inner) = expr {
+        expr = inner;
+    }
+
+    let count = match expr {
+        Expr::Value(ValueWithSpan {
+            value: Value::Number(n, _),
+            ..
+        }) => n.to_string().parse().ok(),
+        _ => None,
+    };
+    count.ok_or_else(|| format!("LIMIT must be a non-negative integer, got {expr}"))
 }
 
 #[cfg(test)]
@@ -263,7 +269,7 @@ mod tests {
         let _ = statement.visit(&mut column_visitor);
 
         // Should extract limit
-        assert_eq!(column_visitor.limit, Some(1000));
+        assert_eq!(column_visitor.limit, Ok(Some(1000)));
     }
 
     #[test]
@@ -374,7 +380,7 @@ mod tests {
         let mut visitor = ColumnVisitor::new(&schemas);
         let _ = statement.visit(&mut visitor);
 
-        assert_eq!(visitor.limit, Some(100));
+        assert_eq!(visitor.limit, Ok(Some(100)));
     }
 
     #[test]
@@ -514,7 +520,7 @@ mod tests {
         let schemas = make_schemas();
         let mut visitor = ColumnVisitor::new(&schemas);
         let _ = statement.visit(&mut visitor);
-        visitor.limit
+        visitor.limit.unwrap()
     }
 
     #[test]
