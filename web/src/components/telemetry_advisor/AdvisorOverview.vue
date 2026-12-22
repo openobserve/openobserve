@@ -353,7 +353,7 @@ const columns = computed<OTableColumnDef<StreamRow>[]>(() => [
     header: t("telemetryAdvisor.columns.evidence"),
     size: 420,
     hideable: true,
-    meta: { flex: true, cellOverflowTooltip: false },
+    meta: { autoWidth: true, cellOverflowTooltip: false },
   },
   {
     id: "volume",

@@ -161,9 +161,9 @@ const columns = computed<OTableColumnDef<FindingView>[]>(() => [
     id: "evidence",
     header: t("telemetryAdvisor.columns.evidence"),
     size: 600,
-    meta: { ...HEADER, flex: true, cellOverflowTooltip: false },
+    meta: { ...HEADER, autoWidth: true, cellOverflowTooltip: false },
   },
-  { id: "actions", header: t("common.actions"), isAction: true, size: 130, meta: HEADER },
+  { id: "actions", header: t("common.actions"), isAction: true, size: 124, meta: HEADER },
 ]);
 
 const rowActions = computed<OTableRowAction<FindingView>[]>(() => [
