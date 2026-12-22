@@ -313,6 +313,8 @@ pub fn register_builtin_udfs(ctx: &SessionContext) {
     ctx.register_udf(super::udf::array::arrsort::ARR_SORT_UDF.clone());
     ctx.register_udf(super::udf::array::cast_to_arr::CAST_TO_ARR_UDF.clone());
     ctx.register_udf(super::udf::spath_udf::SPATH_UDF.clone());
+    ctx.register_udf(super::udf::json_array_udf::JSON_ARRAY_FIRST_UDF.clone());
+    ctx.register_udf(super::udf::json_array_udf::JSON_ARRAY_FROM_LAST_UDF.clone());
     ctx.register_udf(super::udf::array::to_arr_string::TO_ARR_STRING.clone());
     ctx.register_udf(super::udf::time::histogram::HISTOGRAM_UDF.clone());
     ctx.register_udf(super::udf::fold_native_frames_udf::FOLD_NATIVE_FRAMES_UDF.clone());
