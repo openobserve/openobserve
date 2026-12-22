@@ -1488,30 +1488,17 @@ fn build_latest_session_page_sql(
     let session_id_col = validated.columns.session_id;
     let filter = normalize_latest_session_filter(filter, stream_name, session_id_col);
     // Separate checks: SDKs put `user.id` on the agent span, messages on its chat child.
-    let conditions: Vec<String> = std::iter::once(filter)
+    let checks: Vec<String> = std::iter::once(filter)
         .filter(|filter| !filter.is_empty())
         .chain(search.predicates(validated))
+        .map(|condition| format!("max(CASE WHEN {condition} THEN 1 ELSE 0 END) = 1"))
         .collect();
+    let membership_filter = if checks.is_empty() {
+        String::new()
+    } else {
+        format!(" HAVING {}", checks.join(" AND "))
+    };
     let direction = sort.order.sql();
-    let scan = format!(
-        "FROM {} WHERE {session_id_col} IS NOT NULL AND {session_id_col} != ''",
-        traces::session::quote_identifier(stream_name)
-    );
-    if let Some(column) = latest_session_usage_sort_column(sort.field, validated) {
-        let usage = usage_rule(column, validated.has_operation_name);
-        return usage_ranked_session_page_sql(
-            &scan,
-            session_id_col,
-            &conditions,
-            &usage,
-            direction,
-        );
-    }
-    let membership_filter = membership_having(
-        conditions
-            .iter()
-            .map(|condition| format!("max(CASE WHEN {condition} THEN 1 ELSE 0 END) = 1")),
-    );
     let (sort_projection, order_by) = match latest_session_sort_expression(sort.field, validated) {
         None => (
             String::new(),
@@ -1519,61 +1506,20 @@ fn build_latest_session_page_sql(
         ),
         Some(expression) => (
             format!(", {expression} as session_sort_value"),
-            ranked_session_order_by(direction),
+            format!(
+                "session_sort_value {direction} NULLS LAST, \
+                 session_last_activity DESC, session_id DESC"
+            ),
         ),
     };
+    let stream_ident = traces::session::quote_identifier(stream_name);
     format!(
         "SELECT {session_id_col} as session_id, \
          max(end_time) as session_last_activity{sort_projection} \
-         {scan} \
+         FROM {stream_ident} \
+         WHERE {session_id_col} IS NOT NULL AND {session_id_col} != '' \
          GROUP BY {session_id_col}{membership_filter} \
          ORDER BY {order_by}"
-    )
-}
-
-/// Ranks by the per-trace usage rule summed per session, the total the summary shows.
-fn usage_ranked_session_page_sql(
-    scan: &str,
-    session_id_col: &str,
-    conditions: &[String],
-    usage: &str,
-    direction: &str,
-) -> String {
-    let match_columns: String = conditions
-        .iter()
-        .enumerate()
-        .map(|(index, condition)| {
-            format!(", max(CASE WHEN {condition} THEN 1 ELSE 0 END) as session_match_{index}")
-        })
-        .collect();
-    let membership_filter = membership_having(
-        (0..conditions.len()).map(|index| format!("max(session_match_{index}) = 1")),
-    );
-    let order_by = ranked_session_order_by(direction);
-    format!(
-        "SELECT session_id, max(trace_last_activity) as session_last_activity, \
-         sum(trace_usage) as session_sort_value \
-         FROM (SELECT {session_id_col} as session_id, trace_id, \
-         max(end_time) as trace_last_activity, COALESCE({usage}, 0) as trace_usage{match_columns} \
-         {scan} \
-         GROUP BY {session_id_col}, trace_id) \
-         GROUP BY session_id{membership_filter} \
-         ORDER BY {order_by}"
-    )
-}
-
-fn membership_having(checks: impl Iterator<Item = String>) -> String {
-    let checks: Vec<String> = checks.collect();
-    if checks.is_empty() {
-        String::new()
-    } else {
-        format!(" HAVING {}", checks.join(" AND "))
-    }
-}
-
-fn ranked_session_order_by(direction: &str) -> String {
-    format!(
-        "session_sort_value {direction} NULLS LAST, session_last_activity DESC, session_id DESC"
     )
 }
 
@@ -1595,11 +1541,16 @@ fn latest_session_usage_sort_column(
     }
 }
 
-/// The session-level value a non-usage sort ranks by; `None` ranks by last activity alone.
+/// The session-level value a sort ranks by; `None` ranks by last activity alone.
 fn latest_session_sort_expression(
     field: LatestSessionSortField,
     validated: &super::schema_compat::ValidatedLlmSchema,
 ) -> Option<String> {
+    if let Some(column) = latest_session_usage_sort_column(field, validated) {
+        // One rule over the session's spans; the summary sums the rule per trace instead.
+        let usage = usage_rule(column, validated.has_operation_name);
+        return Some(format!("COALESCE({usage}, 0)"));
+    }
     match field {
         LatestSessionSortField::EndTime => None,
         LatestSessionSortField::UserId => {
@@ -2424,6 +2375,14 @@ mod tests {
                  THEN max(end_time) - min(start_time) ELSE 0 END",
             ),
             (
+                LatestSessionSortField::TotalTokens,
+                "COALESCE(sum(gen_ai_usage_total_tokens), 0)",
+            ),
+            (
+                LatestSessionSortField::Cost,
+                "COALESCE(sum(gen_ai_usage_cost), 0)",
+            ),
+            (
                 LatestSessionSortField::Status,
                 "max(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END)",
             ),
@@ -2591,8 +2550,8 @@ mod tests {
     }
 
     #[test]
-    fn session_usage_sort_ranks_by_per_trace_usage_and_keeps_membership() {
-        // The Tokens/Cost sort sums the per-trace usage rule, the total the summary shows.
+    fn session_usage_sort_ranks_by_session_usage_and_keeps_membership() {
+        // The Tokens/Cost sort applies the usage rule once over the session's spans.
         let filter = "gen_ai_agent_id = 'agent-1'";
         let keyword = "(str_match_ignore_case(user_id, 'refund') OR \
                        (str_match_ignore_case(gen_ai_input_messages, 'refund') OR \
@@ -2622,86 +2581,18 @@ mod tests {
             assert_eq!(
                 sql,
                 format!(
-                    "SELECT session_id, max(trace_last_activity) as session_last_activity, \
-                     sum(trace_usage) as session_sort_value \
-                     FROM (SELECT gen_ai_conversation_id as session_id, trace_id, \
-                     max(end_time) as trace_last_activity, COALESCE({usage}, 0) as trace_usage, \
-                     max(CASE WHEN {filter} THEN 1 ELSE 0 END) as session_match_0, \
-                     max(CASE WHEN {keyword} THEN 1 ELSE 0 END) as session_match_1 \
+                    "SELECT gen_ai_conversation_id as session_id, \
+                     max(end_time) as session_last_activity, \
+                     COALESCE({usage}, 0) as session_sort_value \
                      FROM \"bench_traces\" \
                      WHERE gen_ai_conversation_id IS NOT NULL AND gen_ai_conversation_id != '' \
-                     GROUP BY gen_ai_conversation_id, trace_id) \
-                     GROUP BY session_id \
-                     HAVING max(session_match_0) = 1 AND max(session_match_1) = 1 \
+                     GROUP BY gen_ai_conversation_id \
+                     HAVING max(CASE WHEN {filter} THEN 1 ELSE 0 END) = 1 \
+                     AND max(CASE WHEN {keyword} THEN 1 ELSE 0 END) = 1 \
                      ORDER BY session_sort_value DESC NULLS LAST, \
                      session_last_activity DESC, session_id DESC"
                 )
             );
-        }
-    }
-
-    // A session's usage-only `invoke_agent` trace must count toward its rank across a page
-    // boundary.
-    #[tokio::test]
-    async fn session_usage_sort_ranks_mixed_usage_sessions_by_their_displayed_total() {
-        use std::sync::Arc;
-
-        use datafusion::{
-            arrow::{
-                array::{ArrayRef, Int64Array, StringArray},
-                record_batch::RecordBatch,
-                util::display::array_value_to_string,
-            },
-            datasource::MemTable,
-            prelude::SessionContext,
-        };
-
-        let schema = Arc::new(arrow_schema::Schema::new(vec![
-            arrow_schema::Field::new("gen_ai_conversation_id", arrow_schema::DataType::Utf8, true),
-            arrow_schema::Field::new("trace_id", arrow_schema::DataType::Utf8, true),
-            arrow_schema::Field::new("gen_ai_operation_name", arrow_schema::DataType::Utf8, true),
-            arrow_schema::Field::new("end_time", arrow_schema::DataType::Int64, true),
-            arrow_schema::Field::new(
-                "gen_ai_usage_total_tokens",
-                arrow_schema::DataType::Int64,
-                true,
-            ),
-        ]));
-        // A: a 1-token chat trace and a 10-token agent-only trace (shows 11); B: one 5-token trace.
-        let strings = |values: [&str; 3]| Arc::new(StringArray::from(values.to_vec())) as ArrayRef;
-        let batch = RecordBatch::try_new(
-            schema.clone(),
-            vec![
-                strings(["A", "A", "B"]),
-                strings(["a1", "a2", "b1"]),
-                strings(["chat", "invoke_agent", "chat"]),
-                Arc::new(Int64Array::from(vec![30, 20, 10])),
-                Arc::new(Int64Array::from(vec![1, 10, 5])),
-            ],
-        )
-        .unwrap();
-        let ctx = SessionContext::new();
-        let table = MemTable::try_new(schema, vec![vec![batch]]).unwrap();
-        ctx.register_table("bench_traces", Arc::new(table)).unwrap();
-
-        let validated = with_operation_name();
-        for (order, expected) in [
-            (LatestSessionSortOrder::Desc, ["A", "B"]),
-            (LatestSessionSortOrder::Asc, ["B", "A"]),
-        ] {
-            let sql = build_latest_session_page_sql(
-                "bench_traces",
-                "",
-                &LatestSessionSearch::default(),
-                &sort(LatestSessionSortField::TotalTokens, order),
-                &validated,
-            );
-            let batches = ctx.sql(&sql).await.unwrap().collect().await.unwrap();
-            let ids = batches[0].column_by_name("session_id").unwrap();
-            let ranked: Vec<String> = (0..ids.len())
-                .map(|row| array_value_to_string(ids, row).unwrap())
-                .collect();
-            assert_eq!(ranked, expected, "{order:?}: {sql}");
         }
     }
 
@@ -2745,7 +2636,7 @@ mod tests {
                         &sort(field, LatestSessionSortOrder::Desc),
                         validated,
                     );
-                    assert_eq!(sql.matches("\"bench_traces\"").count(), 1, "{sql}");
+                    assert!(!sql.contains("FROM (SELECT"), "{sql}");
                     assert!(!sql.contains("GROUP BY trace_id"), "{sql}");
                     let (_, after_from) = sql
                         .split_once("FROM \"bench_traces\" ")
@@ -2916,7 +2807,7 @@ mod tests {
                 &sort(field, LatestSessionSortOrder::Desc),
                 &validated,
             );
-            let expected = format!("COALESCE({}, 0) as trace_usage", llm_sum(column));
+            let expected = format!("COALESCE({}, 0) as session_sort_value", llm_sum(column));
             assert!(page.contains(&expected), "{page}");
         }
     }
@@ -2947,7 +2838,7 @@ mod tests {
         assert!(sessions.contains("sum(gen_ai_usage_input_tokens) as gen_ai_usage_input_tokens"));
         assert!(sessions.contains("WHERE gen_ai_conversation_id IN ('session-1')"));
         assert!(details.contains("sum(gen_ai_usage_cost) as gen_ai_usage_cost_details"));
-        assert!(page.contains("COALESCE(sum(gen_ai_usage_cost), 0) as trace_usage"));
+        assert!(page.contains("COALESCE(sum(gen_ai_usage_cost), 0) as session_sort_value"));
     }
 
     // ── List search (`keyword`) ─────────────────────────────────────────────
