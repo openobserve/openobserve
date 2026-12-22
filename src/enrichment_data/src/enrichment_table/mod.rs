@@ -45,11 +45,52 @@ pub mod geoip;
 pub mod runtime;
 mod upload;
 pub mod url_processor;
+pub mod write_lock;
 
 // Re-export the initialization function for easy access
 pub use url_processor::init_url_processor;
 
+/// Saves a table's rows; a threat-intel list is written under its table write lock.
 pub async fn save_enrichment_data(
+    org_id: &str,
+    table_name: &str,
+    payload: Vec<json::Map<String, json::Value>>,
+    append_data: bool,
+) -> Result<HttpResponse, Error> {
+    let stream_name = format_stream_name(table_name.trim().to_string());
+    let lock = match write_lock::TableWriteLock::acquire_if_guarded(org_id, &stream_name).await {
+        Ok(lock) => lock,
+        Err(e) => {
+            return Ok(MetaHttpResponse::service_unavailable(format!(
+                "enrichment table [{stream_name}] is being written, try again: {e}"
+            )));
+        }
+    };
+    let res = save_unlocked(org_id, table_name, payload, append_data).await;
+    if let Some(lock) = lock {
+        lock.release().await;
+    }
+    res
+}
+
+/// [`save_enrichment_data`] for a caller already holding the table's write lock.
+pub async fn save_enrichment_data_under(
+    lock: &write_lock::TableWriteLock,
+    org_id: &str,
+    table_name: &str,
+    payload: Vec<json::Map<String, json::Value>>,
+    append_data: bool,
+) -> Result<HttpResponse, Error> {
+    // A lock lost to another writer means this write was planned from a read that may be stale.
+    if !lock.is_held() {
+        return Ok(MetaHttpResponse::service_unavailable(format!(
+            "enrichment table [{table_name}] write lock was lost; nothing was written"
+        )));
+    }
+    save_unlocked(org_id, table_name, payload, append_data).await
+}
+
+async fn save_unlocked(
     org_id: &str,
     table_name: &str,
     mut payload: Vec<json::Map<String, json::Value>>,
@@ -236,6 +277,9 @@ pub async fn save_enrichment_data(
                 .await
         {
             log::error!("Error writing enrichment table to S3: {e}");
+            return Ok(MetaHttpResponse::internal_error(format!(
+                "Error writing enrichment table to storage: {e}"
+            )));
         }
     }
 
@@ -407,6 +451,12 @@ pub async fn cleanup_enrichment_table_resources(
     stream_type: StreamType,
 ) {
     log::info!("cleaning up enrichment table  resources {stream_name}");
+    // A deletion proceeds even when the lock cannot be had; a pending rewrite then sees no table.
+    let lock = write_lock::TableWriteLock::acquire_if_guarded(org_id, stream_name)
+        .await
+        .inspect_err(|e| log::error!("[ENRICHMENT_TABLE] write lock for {stream_name}: {e}"))
+        .ok()
+        .flatten();
 
     if let Err(e) = crate::enrichment::storage::local::delete(org_id, stream_name).await {
         log::error!("Error deleting enrichment table from local cache: {e}");
@@ -427,6 +477,9 @@ pub async fn cleanup_enrichment_table_resources(
 
     // delete stream stats cache
     stats::remove_stream_stats(org_id, stream_name, stream_type);
+    if let Some(lock) = lock {
+        lock.release().await;
+    }
     log::info!("deleted enrichment table  {stream_name}");
 }
 
@@ -539,6 +592,32 @@ mod tests {
     use futures_util::stream;
 
     use super::*;
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_an_upload_to_an_intel_list_waits_for_its_write_lock() {
+        let name = format!("ioc_locked_{}", config::ider::generate_trace_id());
+        let held = write_lock::TableWriteLock::acquire("org1", &name)
+            .await
+            .unwrap();
+        let upload = {
+            let name = name.clone();
+            tokio::spawn(async move {
+                let row = json::Map::from_iter([(
+                    "indicator".to_string(),
+                    json::Value::String("1.2.3.4".into()),
+                )]);
+                save_enrichment_data("org1", &name, vec![row], false).await
+            })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(
+            !upload.is_finished(),
+            "the upload ran while another writer held the list"
+        );
+        held.release().await;
+        upload.await.unwrap().unwrap();
+    }
 
     #[tokio::test]
     async fn test_save_enrichment_data_rejects_a_table_key_too_long() {

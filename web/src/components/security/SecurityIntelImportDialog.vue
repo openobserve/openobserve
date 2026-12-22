@@ -165,22 +165,35 @@ async function onSubmit(value: IntelImportForm) {
         toast({ variant: "error", message: t("siem.intel.form.notVerified", { table }) });
         return;
       }
-      if (value.append) await threatIntel.addIndicators(org, table, fresh);
-      else await threatIntel.replaceList(org, table, fresh);
-      toast({
-        variant: parsed.invalid ? "warning" : "success",
-        message: parsed.invalid
-          ? t(
-              "siem.intel.form.importedSkipped",
-              { n: parsed.indicators.length, skipped: parsed.invalid, table },
-              parsed.invalid,
-            )
-          : t(
-              "siem.intel.form.added",
-              { n: parsed.indicators.length, table },
-              parsed.indicators.length,
-            ),
-      });
+      // An append reports what the server stored; it skips indicators added since the page loaded.
+      const { added, duplicates } = value.append
+        ? await threatIntel.addIndicators(org, table, fresh)
+        : await threatIntel
+            .replaceList(org, table, fresh)
+            .then(() => ({ added: fresh.length, duplicates: 0 }));
+      toast(
+        parsed.invalid
+          ? {
+              variant: "warning",
+              message: t(
+                "siem.intel.form.importedSkipped",
+                { n: added, skipped: parsed.invalid, table },
+                parsed.invalid,
+              ),
+            }
+          : !added
+            ? { variant: "info", message: t("siem.intel.form.allPresent", { table }) }
+            : {
+                variant: "success",
+                message: duplicates
+                  ? t(
+                      "siem.intel.form.addedSkippedDupes",
+                      { n: added, table, dupes: duplicates },
+                      added,
+                    )
+                  : t("siem.intel.form.added", { n: added, table }, added),
+              },
+      );
     }
     emit("saved", table);
     emit("update:open", false);

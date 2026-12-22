@@ -2,7 +2,7 @@
 SPDX-License-Identifier: AGPL-3.0-or-later -->
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount } from "vue";
+import { computed, onBeforeUnmount, watch } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
@@ -42,8 +42,17 @@ const shown = computed(() => props.open && canAuthor.value);
 const FORM_ID = "security-intel-add-form";
 let disposed = false;
 onBeforeUnmount(() => (disposed = true));
+/** Bumped when the dialog closes, so a submission from before the close writes and closes nothing. */
+let submission = 0;
+watch(
+  () => props.open,
+  (open) => {
+    if (!open) submission += 1;
+  },
+);
 /** The page closed or the org changed since `org` was pinned, so a write would land elsewhere. */
-const stale = (org: string) => disposed || store.state.selectedOrganization?.identifier !== org;
+const stale = (org: string, run: number) =>
+  disposed || run !== submission || store.state.selectedOrganization?.identifier !== org;
 
 const schema = makeIntelAddSchema(t);
 // Feeds are refreshed by the server and cannot take pasted rows, so default to a hand-kept list.
@@ -68,6 +77,7 @@ const expiryOptions = computed(() =>
 async function onSubmit(value: IntelAddForm) {
   const org: string = store.state.selectedOrganization?.identifier ?? "";
   if (!canAuthor.value || !org) return;
+  const run = ++submission;
   const table = intelTableName(value.list);
   const existing = props.tables.find((tb) => tb.name === table);
   if (existing?.feed) {
@@ -102,6 +112,7 @@ async function onSubmit(value: IntelAddForm) {
     });
     return;
   }
+  if (stale(org, run)) return;
   const parsed = checked.parsed ?? { valid: [], invalid: [], duplicates: 0 };
   if (parsed.invalid.length) {
     const sample = parsed.invalid
@@ -145,7 +156,6 @@ async function onSubmit(value: IntelAddForm) {
     });
     return;
   }
-  if (stale(org)) return;
   // A refresh during validation can find the list no longer confirmed, or the lists unloaded.
   if (!props.ready || props.unwritableTables.includes(table)) {
     toast({ variant: "error", message: t("siem.intel.form.notVerified", { table }) });
@@ -178,7 +188,8 @@ async function onSubmit(value: IntelAddForm) {
         : t("siem.intel.form.added", { n: res.added, table }, res.added),
     });
     emit("saved", table);
-    emit("update:open", false);
+    // A later form opened while this write ran is not this submission's to close.
+    if (run === submission) emit("update:open", false);
   } catch (e: any) {
     toast({
       variant: "error",

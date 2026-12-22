@@ -229,52 +229,16 @@ pub mod remote {
 
     /// Merge and upload data to remote
     pub async fn merge_and_upload_to_remote(org_id: &str, table_name: &str) -> Result<()> {
-        // Get schema from cache
-        let schema = infra::schema::get_cache(org_id, table_name, StreamType::EnrichmentTables)
-            .await
-            .map_err(|e| anyhow!("Failed to get schema from cache: {}", e))?;
-
-        // Merge the data from db and convert to parquet format
-        // Pass None for end_time to fetch all data (not in search context)
-        let (data, min_ts, max_ts) =
-            db::enrichment_table::get_enrichment_data_from_db(org_id, table_name, None).await?;
-        if data.is_empty() {
-            return Ok(());
-        }
-
-        let original_size = data.iter().map(estimate_json_bytes).sum::<usize>() as i64;
-        let mut file_meta = FileMeta {
-            min_ts,
-            max_ts,
-            records: data.len() as i64,
-            original_size,
-            compressed_size: original_size,
-            ..Default::default()
-        };
-
-        let stream_settings =
-            infra::schema::get_settings(org_id, table_name, StreamType::EnrichmentTables).await;
-        let bloom_filter_fields = get_stream_setting_bloom_filter_fields(&stream_settings);
-        let data: Vec<_> = data.iter().map(|row| Arc::new(row.clone())).collect();
-        let data = convert_json_to_record_batch(schema.schema(), &data)?;
-        let data = write_recordbatch_to_parquet(
-            schema.schema().clone(),
-            &[data],
-            &bloom_filter_fields,
-            &file_meta,
+        // Moving rows from the database to files must not interleave with a list rewrite.
+        let lock = crate::enrichment_table::write_lock::TableWriteLock::acquire_if_guarded(
+            org_id, table_name,
         )
         .await?;
-
-        file_meta.compressed_size = data.len() as i64;
-
-        upload_to_remote(org_id, table_name, file_meta, &data, min_ts).await?;
-
-        log::debug!("Merged and uploaded enrichment table {table_name} to remote");
-
-        // Delete the data from the db
-        database::delete(org_id, table_name).await?;
-
-        Ok(())
+        let res = merge_unlocked(org_id, table_name).await;
+        if let Some(lock) = lock {
+            lock.release().await;
+        }
+        res
     }
 
     pub async fn store(
@@ -358,6 +322,55 @@ pub mod remote {
                 }
             }
         )
+    }
+
+    async fn merge_unlocked(org_id: &str, table_name: &str) -> Result<()> {
+        // Get schema from cache
+        let schema = infra::schema::get_cache(org_id, table_name, StreamType::EnrichmentTables)
+            .await
+            .map_err(|e| anyhow!("Failed to get schema from cache: {}", e))?;
+
+        // Merge the data from db and convert to parquet format
+        // Pass None for end_time to fetch all data (not in search context)
+        let (data, min_ts, max_ts) =
+            db::enrichment_table::get_enrichment_data_from_db(org_id, table_name, None).await?;
+        if data.is_empty() {
+            return Ok(());
+        }
+
+        let original_size = data.iter().map(estimate_json_bytes).sum::<usize>() as i64;
+        let mut file_meta = FileMeta {
+            min_ts,
+            max_ts,
+            records: data.len() as i64,
+            original_size,
+            compressed_size: original_size,
+            ..Default::default()
+        };
+
+        let stream_settings =
+            infra::schema::get_settings(org_id, table_name, StreamType::EnrichmentTables).await;
+        let bloom_filter_fields = get_stream_setting_bloom_filter_fields(&stream_settings);
+        let data: Vec<_> = data.iter().map(|row| Arc::new(row.clone())).collect();
+        let data = convert_json_to_record_batch(schema.schema(), &data)?;
+        let data = write_recordbatch_to_parquet(
+            schema.schema().clone(),
+            &[data],
+            &bloom_filter_fields,
+            &file_meta,
+        )
+        .await?;
+
+        file_meta.compressed_size = data.len() as i64;
+
+        upload_to_remote(org_id, table_name, file_meta, &data, min_ts).await?;
+
+        log::debug!("Merged and uploaded enrichment table {table_name} to remote");
+
+        // Delete the data from the db
+        database::delete(org_id, table_name).await?;
+
+        Ok(())
     }
 }
 

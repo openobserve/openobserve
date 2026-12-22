@@ -191,6 +191,22 @@ describe("SecurityIntelImportDialog", () => {
       }
     });
 
+    it("reports the server's count when an appended indicator was already added", async () => {
+      vi.mocked(threatIntel.addIndicators).mockResolvedValue({
+        added: 0,
+        duplicates: 1,
+      } as never);
+      await importFile({}, true);
+      await vi.waitFor(() => expect(threatIntel.addIndicators).toHaveBeenCalled());
+      await flushPromises();
+      expect(toastMock).toHaveBeenCalledWith(
+        expect.objectContaining({ variant: "info", message: expect.stringContaining("already") }),
+      );
+      expect(toastMock).not.toHaveBeenCalledWith(
+        expect.objectContaining({ message: expect.stringContaining("Added 1") }),
+      );
+    });
+
     it("appends a file through the server-side add, never a rewrite", async () => {
       vi.mocked(threatIntel.addIndicators).mockResolvedValue({ added: 1 } as never);
       await importFile({}, true);

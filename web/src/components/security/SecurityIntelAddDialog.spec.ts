@@ -172,6 +172,30 @@ describe("SecurityIntelAddDialog", () => {
     }
   });
 
+  it("writes nothing when the dialog closes while the indicators are validated", async () => {
+    let answer!: (v: unknown) => void;
+    vi.mocked(securityIntel.validate).mockReturnValue(
+      new Promise((resolve) => (answer = resolve)) as never,
+    );
+    await addTo([]);
+    await vi.waitFor(() => expect(securityIntel.validate).toHaveBeenCalled());
+    await wrapper!.setProps({ open: false });
+    answer({
+      data: {
+        parsed: {
+          valid: [{ indicator: "185.220.101.47", type: "ip" }],
+          invalid: [],
+          duplicates: 0,
+        },
+        max_indicators: 10_000,
+        room: 9_999,
+      },
+    });
+    await flushPromises();
+    expect(threatIntel.addIndicators).not.toHaveBeenCalled();
+    expect(wrapper!.emitted("update:open")).toBeUndefined();
+  });
+
   it("adds nothing while the page's lists are not loaded", async () => {
     wrapper = mount(SecurityIntelAddDialog, {
       props: {

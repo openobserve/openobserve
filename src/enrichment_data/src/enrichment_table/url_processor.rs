@@ -1844,6 +1844,22 @@ async fn fetch_job_url(
 async fn save_enrichment_batch(
     org_id: &str,
     table_name: &str,
+    payload: Vec<json::Map<String, json::Value>>,
+    append_data: bool,
+    is_first_batch: bool,
+) -> Result<(arrow_schema::Schema, i64)> {
+    let stream_name = config::utils::schema::format_stream_name(table_name.to_string());
+    let lock = super::write_lock::TableWriteLock::acquire_if_guarded(org_id, &stream_name).await?;
+    let res = save_batch_unlocked(org_id, table_name, payload, append_data, is_first_batch).await;
+    if let Some(lock) = lock {
+        lock.release().await;
+    }
+    res
+}
+
+async fn save_batch_unlocked(
+    org_id: &str,
+    table_name: &str,
     mut payload: Vec<json::Map<String, json::Value>>,
     append_data: bool,
     is_first_batch: bool,

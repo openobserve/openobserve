@@ -15,40 +15,66 @@
 
 //! Indicator adds and removals on a threat-intel list, applied to its stored rows on the server.
 
+use std::{future::Future, sync::Arc};
+
 use axum::{Json, extract::Path, response::Response};
 use config::{meta::stream::StreamType, utils::schema::format_stream_name};
+use enrichment_data::enrichment_table::write_lock::TableWriteLock;
 use o2_enterprise::enterprise::security::intel::{
     is_intel_list,
     lists::{
         AddIndicatorsRequest, LIST_COLUMNS, ListWriteError, ListWriteResponse,
-        RemoveIndicatorsRequest, Row, data_columns, plan_add, plan_remove,
+        RemoveIndicatorsRequest, Row, check_add, check_remove, data_columns, plan_add, plan_remove,
+        stored_rows,
     },
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     auth::UserEmail, authz::unavailable::require_permission, security::INTEL_LIST_REFUSED,
 };
-use tokio::sync::OwnedMutexGuard;
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
-const LIST_LOCK_PREFIX: &str = "/security/intel/lists/";
-
 /// Where list writes read and store a table; tests use an in-memory one.
-pub(crate) trait ListStore {
+pub(crate) trait ListStore: Send + Sync + 'static {
     /// The stored columns, or `None` when the table does not exist.
-    async fn columns(&self, org_id: &str, table: &str) -> anyhow::Result<Option<Vec<String>>>;
-    /// A table fed from a URL is rewritten by its feed, so edits to it would not last.
-    async fn is_feed(&self, org_id: &str, table: &str) -> anyhow::Result<bool>;
-    /// Every stored row with every column.
-    async fn read(&self, org_id: &str, table: &str) -> anyhow::Result<Vec<Row>>;
-    async fn write(
+    fn columns(
         &self,
+        org_id: &str,
+        table: &str,
+    ) -> impl Future<Output = anyhow::Result<Option<Vec<String>>>> + Send;
+    /// The enrichment right this write needs: edit on a stored table, create for a new one.
+    fn may_write(
+        &self,
+        org_id: &str,
+        user_id: &str,
+        table: &str,
+        exists: bool,
+    ) -> impl Future<Output = Result<(), Response>> + Send;
+    /// A table fed from a URL is rewritten by its feed, so edits to it would not last.
+    fn is_feed(
+        &self,
+        org_id: &str,
+        table: &str,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send;
+    /// Every stored row with every column, or an error when the read cannot be confirmed whole.
+    fn read(
+        &self,
+        org_id: &str,
+        table: &str,
+    ) -> impl Future<Output = anyhow::Result<Vec<Row>>> + Send;
+    fn write(
+        &self,
+        lock: &TableWriteLock,
         org_id: &str,
         table: &str,
         rows: Vec<Row>,
         append: bool,
-    ) -> Result<(), Response>;
+    ) -> impl Future<Output = Result<(), Response>> + Send;
+    /// False once the lock passed to another writer, so a destructive write must not start.
+    fn holds(&self, lock: &TableWriteLock) -> bool {
+        lock.is_held()
+    }
 }
 
 /// The enrichment-table storage the upload endpoint writes through.
@@ -61,6 +87,44 @@ impl ListStore for StoredTables {
         Ok((!names.is_empty()).then(|| data_columns(names)))
     }
 
+    async fn may_write(
+        &self,
+        org_id: &str,
+        user_id: &str,
+        table: &str,
+        exists: bool,
+    ) -> Result<(), Response> {
+        // The upload endpoint asks for the same enrichment right, so this path grants no more.
+        let allowed = if exists {
+            openobserve_core::auth::try_check_permissions(
+                table,
+                org_id,
+                user_id,
+                "enrichment_tables",
+                "PUT",
+                None,
+                false,
+                false,
+                true,
+            )
+            .await
+        } else {
+            openobserve_core::auth::try_check_permissions(
+                org_id,
+                org_id,
+                user_id,
+                "enrichment_tables",
+                "POST",
+                None,
+                true,
+                false,
+                false,
+            )
+            .await
+        };
+        require_permission(allowed, "Unauthorized Access")
+    }
+
     async fn is_feed(&self, org_id: &str, table: &str) -> anyhow::Result<bool> {
         Ok(!db::enrichment_table::get_url_jobs_for_table(org_id, table)
             .await?
@@ -68,24 +132,29 @@ impl ListStore for StoredTables {
     }
 
     async fn read(&self, org_id: &str, table: &str) -> anyhow::Result<Vec<Row>> {
-        let values = enrichment_data::enrichment::get_enrichment_table_inner(org_id, table, false)
-            .await?
-            .to_json()?;
+        let values =
+            enrichment_data::enrichment_table::runtime::read_complete(org_id, table).await?;
         Ok(values
-            .iter()
-            .filter_map(|value| value.as_object().cloned())
+            .into_iter()
+            .filter_map(|value| match value {
+                serde_json::Value::Object(row) => Some(row),
+                _ => None,
+            })
             .collect())
     }
 
     async fn write(
         &self,
+        lock: &TableWriteLock,
         org_id: &str,
         table: &str,
         rows: Vec<Row>,
         append: bool,
     ) -> Result<(), Response> {
-        match enrichment_data::enrichment_table::save_enrichment_data(org_id, table, rows, append)
-            .await
+        match enrichment_data::enrichment_table::save_enrichment_data_under(
+            lock, org_id, table, rows, append,
+        )
+        .await
         {
             Ok(res) if res.status().is_success() => Ok(()),
             Ok(res) => Err(res),
@@ -94,44 +163,17 @@ impl ListStore for StoredTables {
     }
 }
 
-/// Holds one list's write lock across nodes, so no write is planned from a stale read.
-#[must_use = "the list lock must be released"]
-struct ListLock {
-    held: HeldLock,
+/// One list write, owned so it can finish after the request that asked for it goes away.
+struct Job {
+    org_id: String,
+    user_id: String,
+    table: String,
+    edit: Edit,
 }
 
-impl ListLock {
-    async fn acquire(org_id: &str, table: &str) -> anyhow::Result<Self> {
-        let key = format!("{LIST_LOCK_PREFIX}{org_id}/{table}");
-        // The distributed lock is a no-op in local mode, where requests still run concurrently.
-        let held = if config::get_config().common.local_mode {
-            HeldLock::Local(infra::local_lock::lock(&key).await?.lock_owned().await)
-        } else {
-            HeldLock::Distributed(infra::dist_lock::lock(&key, 0).await?)
-        };
-        Ok(Self { held })
-    }
-
-    async fn release(self) {
-        match self.held {
-            HeldLock::Local(guard) => drop(guard),
-            HeldLock::Distributed(locker) => {
-                if let Err(e) = infra::dist_lock::unlock(&locker).await {
-                    log::error!("[SECURITY] releasing a threat-intel list lock: {e}");
-                }
-            }
-        }
-    }
-}
-
-enum HeldLock {
-    Local(OwnedMutexGuard<bool>),
-    Distributed(Option<infra::dist_lock::Locker>),
-}
-
-enum Edit<'a> {
-    Add(&'a AddIndicatorsRequest, String),
-    Remove(&'a RemoveIndicatorsRequest),
+enum Edit {
+    Add(AddIndicatorsRequest, String),
+    Remove(RemoveIndicatorsRequest),
 }
 
 /// Appends indicators to a hand-kept list, creating it if needed, and skips those it holds.
@@ -144,8 +186,17 @@ pub async fn add_indicators(
         Ok(table) => table,
         Err(res) => return res,
     };
+    if let Err(e) = check_add(&req) {
+        return refusal(e);
+    }
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    write_list(&StoredTables, &org_id, &table, Edit::Add(&req, now)).await
+    let job = Job {
+        org_id,
+        user_id: user_email.user_id,
+        table,
+        edit: Edit::Add(req, now),
+    };
+    write_list(Arc::new(StoredTables), job).await
 }
 
 /// Removes every row holding one of the indicators; the list's other rows and columns stay.
@@ -158,10 +209,19 @@ pub async fn remove_indicators(
         Ok(table) => table,
         Err(res) => return res,
     };
-    write_list(&StoredTables, &org_id, &table, Edit::Remove(&req)).await
+    if let Err(e) = check_remove(&req) {
+        return refusal(e);
+    }
+    let job = Job {
+        org_id,
+        user_id: user_email.user_id,
+        table,
+        edit: Edit::Remove(req),
+    };
+    write_list(Arc::new(StoredTables), job).await
 }
 
-/// The stored table name, once the caller may change this intel list's rows.
+/// The stored table name, once the caller holds the Security grant for this intel list.
 async fn authorize(
     org_id: &str,
     user_id: &str,
@@ -175,50 +235,29 @@ async fn authorize(
             "{table} is not a threat-intel list"
         )));
     }
-    let exists = StoredTables
-        .columns(org_id, &table)
-        .await
-        .map_err(MetaHttpResponse::internal_error)?
-        .is_some();
-    // The upload endpoint asks for the same enrichment right, so this path grants no more.
-    let allowed = if exists {
-        openobserve_core::auth::try_check_permissions(
-            &table,
-            org_id,
-            user_id,
-            "enrichment_tables",
-            "PUT",
-            None,
-            false,
-            false,
-            true,
-        )
-        .await
-    } else {
-        openobserve_core::auth::try_check_permissions(
-            org_id,
-            org_id,
-            user_id,
-            "enrichment_tables",
-            "POST",
-            None,
-            true,
-            false,
-            false,
-        )
-        .await
-    };
-    require_permission(allowed, "Unauthorized Access")?;
     Ok(table)
 }
 
-async fn write_list<S: ListStore>(
-    store: &S,
-    org_id: &str,
-    table: &str,
-    edit: Edit<'_>,
-) -> Response {
-    let lock = match ListLock::acquire(org_id, table).await {
+/// Runs the write detached, so a dropped request cannot stop it between delete and restore.
+async fn write_list<S: ListStore>(store: Arc<S>, job: Job) -> Response {
+    tokio::spawn(async move { run(store.as_ref(), &job).await })
+        .await
+        .unwrap_or_else(|e| {
+            MetaHttpResponse::internal_error(format!("Threat-intel list write stopped: {e}"))
+        })
+}
+
+async fn run<S: ListStore>(store: &S, job: &Job) -> Response {
+    let (org_id, table) = (job.org_id.as_str(), job.table.as_str());
+    // A removal from a list that does not exist takes no lock, so no lock state is kept for it.
+    if matches!(job.edit, Edit::Remove(_)) {
+        match store.columns(org_id, table).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return not_found(table),
+            Err(e) => return MetaHttpResponse::internal_error(e),
+        }
+    }
+    let lock = match TableWriteLock::acquire(org_id, table).await {
         Ok(lock) => lock,
         Err(e) => {
             return MetaHttpResponse::service_unavailable(format!(
@@ -226,21 +265,24 @@ async fn write_list<S: ListStore>(
             ));
         }
     };
-    let res = write_locked(store, org_id, table, edit).await;
+    let res = locked(store, &lock, job).await;
     lock.release().await;
     res
 }
 
-async fn write_locked<S: ListStore>(
-    store: &S,
-    org_id: &str,
-    table: &str,
-    edit: Edit<'_>,
-) -> Response {
+async fn locked<S: ListStore>(store: &S, lock: &TableWriteLock, job: &Job) -> Response {
+    let (org_id, table) = (job.org_id.as_str(), job.table.as_str());
     let stored = match store.columns(org_id, table).await {
         Ok(stored) => stored,
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
+    let existed = stored.is_some();
+    if !existed && matches!(job.edit, Edit::Remove(_)) {
+        return not_found(table);
+    }
+    if let Err(res) = store.may_write(org_id, &job.user_id, table, existed).await {
+        return res;
+    }
     match store.is_feed(org_id, table).await {
         Ok(false) => {}
         Ok(true) => {
@@ -250,23 +292,19 @@ async fn write_locked<S: ListStore>(
         }
         Err(e) => return MetaHttpResponse::internal_error(e),
     }
-    let (columns, rows) = match (stored, &edit) {
-        (Some(columns), _) => match store.read(org_id, table).await {
+    let (columns, rows) = match stored {
+        Some(columns) => match store.read(org_id, table).await {
             Ok(rows) => (columns, rows),
             Err(e) => {
                 return MetaHttpResponse::service_unavailable(format!(
-                    "Threat-intel list {table} could not be read: {e}"
+                    "Threat-intel list {table} could not be read in full, so nothing was changed: {e}"
                 ));
             }
         },
-        (None, Edit::Add(..)) => (LIST_COLUMNS.map(str::to_string).to_vec(), vec![]),
-        (None, Edit::Remove(_)) => {
-            return MetaHttpResponse::not_found(format!("Threat-intel list {table} not found"));
-        }
+        None => (LIST_COLUMNS.map(str::to_string).to_vec(), vec![]),
     };
-    // An add appends, so a short read can never drop stored rows; only a removal rewrites.
-    let planned = match edit {
-        Edit::Add(req, now) => plan_add(&rows, &columns, req, &now).map(|p| (p, true)),
+    let planned = match &job.edit {
+        Edit::Add(req, now) => plan_add(&rows, &columns, req, now).map(|p| (p, true)),
         Edit::Remove(req) => plan_remove(&rows, &columns, req).map(|p| (p, false)),
     };
     let ((planned_rows, res), append) = match planned {
@@ -276,55 +314,71 @@ async fn write_locked<S: ListStore>(
     if planned_rows.is_empty() {
         return MetaHttpResponse::json::<ListWriteResponse>(res);
     }
-    let Err(failed) = store.write(org_id, table, planned_rows, append).await else {
-        return MetaHttpResponse::json::<ListWriteResponse>(res);
-    };
-    if append {
-        return failed;
+    if !store.holds(lock) {
+        return MetaHttpResponse::service_unavailable(format!(
+            "Threat-intel list {table} changed hands during the edit; nothing was written"
+        ));
     }
-    restore(store, org_id, table, &columns, &rows, failed).await
+    let expected = planned_rows.len() + if append { rows.len() } else { 0 };
+    let written = store.write(lock, org_id, table, planned_rows, append).await;
+    let after = store.read(org_id, table).await.map(|now| now.len());
+    match (written, after) {
+        (Ok(()), Ok(n)) if n == expected => MetaHttpResponse::json::<ListWriteResponse>(res),
+        // A refused write that left the list as it was needs no repair.
+        (Err(refused), Ok(n)) if n == rows.len() => refused,
+        (written, after) => {
+            let why = match (written, after) {
+                (Err(refused), _) => format!("the write failed ({})", refused.status()),
+                (Ok(()), Ok(n)) => format!("{n} rows were stored, not {expected}"),
+                (Ok(()), Err(e)) => format!("the stored list could not be confirmed: {e}"),
+            };
+            if existed {
+                restore(store, lock, org_id, table, &columns, &rows, &why).await
+            } else {
+                MetaHttpResponse::internal_error(format!(
+                    "Creating threat-intel list {table} failed: {why}"
+                ))
+            }
+        }
+    }
 }
 
-/// Writes the rows read before a failed rewrite back, since the rewrite may have deleted them.
+/// Writes back the rows read before a failed or unconfirmed write, then confirms them.
 async fn restore<S: ListStore>(
     store: &S,
+    lock: &TableWriteLock,
     org_id: &str,
     table: &str,
     columns: &[String],
     original: &[Row],
-    failed: Response,
+    why: &str,
 ) -> Response {
-    let status = failed.status();
-    let rows = original
-        .iter()
-        .map(|row| {
-            columns
-                .iter()
-                .map(|c| {
-                    let value = row
-                        .get(c)
-                        .filter(|v| !v.is_null())
-                        .cloned()
-                        .unwrap_or_else(|| serde_json::Value::String(String::new()));
-                    (c.clone(), value)
-                })
-                .collect()
-        })
-        .collect();
-    match store.write(org_id, table, rows, false).await {
-        Ok(()) => MetaHttpResponse::internal_error(format!(
-            "Removing from threat-intel list {table} failed ({status}); the list was restored unchanged"
-        )),
-        Err(again) => {
-            log::error!(
-                "[SECURITY] restoring threat-intel list {org_id}/{table} failed ({}) after a failed rewrite ({status})",
-                again.status()
-            );
-            MetaHttpResponse::internal_error(format!(
-                "Removing from threat-intel list {table} failed ({status}) and restoring it also failed; re-import the list"
-            ))
-        }
+    let fail = |outcome: &str| {
+        log::error!("[SECURITY] threat-intel list {org_id}/{table}: {why}; {outcome}");
+        MetaHttpResponse::internal_error(format!(
+            "Editing threat-intel list {table} failed because {why}; {outcome}"
+        ))
+    };
+    if !store.holds(lock) {
+        return fail(
+            "another writer took the list, so it was not restored; check it and re-import",
+        );
     }
+    let rows = stored_rows(original, columns);
+    if let Err(res) = store.write(lock, org_id, table, rows, false).await {
+        return fail(&format!(
+            "restoring it also failed ({}); re-import the list",
+            res.status()
+        ));
+    }
+    match store.read(org_id, table).await {
+        Ok(now) if now.len() == original.len() => fail("the list was restored unchanged"),
+        _ => fail("restoring it could not be confirmed; check the list and re-import it"),
+    }
+}
+
+fn not_found(table: &str) -> Response {
+    MetaHttpResponse::not_found(format!("Threat-intel list {table} not found"))
 }
 
 fn refusal(e: ListWriteError) -> Response {
@@ -336,7 +390,14 @@ fn refusal(e: ListWriteError) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashMap, sync::Mutex, time::Duration};
+    use std::{
+        collections::HashMap,
+        sync::{
+            Mutex,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
 
     use axum::{body::to_bytes, http::StatusCode};
     use o2_enterprise::enterprise::security::intel::{IndicatorType, ParsedIndicator};
@@ -354,7 +415,13 @@ mod tests {
         feeds: Vec<String>,
         writes: Mutex<Vec<bool>>,
         /// How many of the next writes fail after deleting the table, as a broken replace would.
-        failing: Mutex<usize>,
+        failing: AtomicUsize,
+        /// How many of the next writes report success but store one row fewer.
+        lossy: AtomicUsize,
+        unreadable: AtomicBool,
+        lock_lost: AtomicBool,
+        no_edit_right: AtomicBool,
+        write_delay_ms: AtomicUsize,
     }
 
     impl Memory {
@@ -378,6 +445,17 @@ mod tests {
         fn rows(&self, table: &str) -> Vec<Row> {
             self.tables.lock().unwrap()[table].1.clone()
         }
+
+        fn take(counter: &AtomicUsize) -> bool {
+            let mut n = counter.load(Ordering::SeqCst);
+            while n > 0 {
+                match counter.compare_exchange(n, n - 1, Ordering::SeqCst, Ordering::SeqCst) {
+                    Ok(_) => return true,
+                    Err(now) => n = now,
+                }
+            }
+            false
+        }
     }
 
     impl ListStore for Memory {
@@ -385,11 +463,27 @@ mod tests {
             Ok(self.tables.lock().unwrap().get(table).map(|t| t.0.clone()))
         }
 
+        async fn may_write(
+            &self,
+            _org: &str,
+            _user: &str,
+            _table: &str,
+            exists: bool,
+        ) -> Result<(), Response> {
+            if exists && self.no_edit_right.load(Ordering::SeqCst) {
+                return Err(MetaHttpResponse::forbidden("Unauthorized Access"));
+            }
+            Ok(())
+        }
+
         async fn is_feed(&self, _org: &str, table: &str) -> anyhow::Result<bool> {
             Ok(self.feeds.iter().any(|f| f == table))
         }
 
         async fn read(&self, _org: &str, table: &str) -> anyhow::Result<Vec<Row>> {
+            if self.unreadable.load(Ordering::SeqCst) {
+                anyhow::bail!("read 2 rows of 3 stored");
+            }
             let rows = self.rows(table);
             tokio::time::sleep(Duration::from_millis(20)).await;
             Ok(rows)
@@ -397,32 +491,36 @@ mod tests {
 
         async fn write(
             &self,
+            _lock: &TableWriteLock,
             _org: &str,
             table: &str,
-            rows: Vec<Row>,
+            mut rows: Vec<Row>,
             append: bool,
         ) -> Result<(), Response> {
             self.writes.lock().unwrap().push(append);
-            let mut failing = self.failing.lock().unwrap();
-            if *failing > 0 {
-                *failing -= 1;
-                if !append && let Some(t) = self.tables.lock().unwrap().get_mut(table) {
-                    t.1.clear();
-                }
+            let delay = self.write_delay_ms.load(Ordering::SeqCst) as u64;
+            if !append && let Some(t) = self.tables.lock().unwrap().get_mut(table) {
+                t.1.clear();
+            }
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            if Self::take(&self.failing) {
                 return Err(MetaHttpResponse::internal_error("storage down"));
             }
-            drop(failing);
+            if Self::take(&self.lossy) {
+                rows.pop();
+            }
             let mut tables = self.tables.lock().unwrap();
             let columns = rows.first().map(|r| r.keys().cloned().collect());
-            let stored = &mut tables
+            tables
                 .entry(table.to_string())
                 .or_insert_with(|| (columns.unwrap_or_default(), vec![]))
-                .1;
-            if !append {
-                stored.clear();
-            }
-            stored.extend(rows);
+                .1
+                .extend(rows);
             Ok(())
+        }
+
+        fn holds(&self, lock: &TableWriteLock) -> bool {
+            !self.lock_lost.load(Ordering::SeqCst) && lock.is_held()
         }
     }
 
@@ -442,21 +540,47 @@ mod tests {
         }
     }
 
-    fn list() -> Memory {
-        Memory::with(
+    fn job(table: &str, edit: Edit) -> Job {
+        Job {
+            org_id: "org".into(),
+            user_id: "user@example.com".into(),
+            table: table.into(),
+            edit,
+        }
+    }
+
+    fn adding(values: &[&str]) -> Job {
+        job("ioc_list", Edit::Add(add(values), "now".into()))
+    }
+
+    fn removing(indicator: &str) -> Job {
+        job(
+            "ioc_list",
+            Edit::Remove(remove(indicator, IndicatorType::Ip)),
+        )
+    }
+
+    fn list() -> Arc<Memory> {
+        Arc::new(Memory::with(
             "ioc_list",
             &["indicator", "type", "note"],
             json!([
                 {"indicator": "1.2.3.4", "type": "ip", "note": "keep me", "_timestamp": 1},
                 {"indicator": "5.6.7.8", "type": "ip", "note": "drop me", "_timestamp": 1},
             ]),
-        )
+        ))
     }
 
     fn indicators(rows: &[Row]) -> Vec<&str> {
         rows.iter()
             .map(|r| r["indicator"].as_str().unwrap())
             .collect()
+    }
+
+    async fn message(res: Response) -> String {
+        let body: Value =
+            serde_json::from_slice(&to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
+        body["message"].as_str().unwrap_or_default().to_string()
     }
 
     async fn body(res: Response) -> Value {
@@ -466,8 +590,7 @@ mod tests {
     #[tokio::test]
     async fn test_add_appends_new_rows_and_keeps_the_stored_ones() {
         let store = list();
-        let edit = Edit::Add(&add(&["9.9.9.9", "1.2.3.4"]), "now".into());
-        let res = write_list(&store, "org", "ioc_list", edit).await;
+        let res = write_list(store.clone(), adding(&["9.9.9.9", "1.2.3.4"])).await;
         assert_eq!(res.status(), StatusCode::OK);
         let got = body(res).await;
         assert_eq!(
@@ -484,8 +607,7 @@ mod tests {
     #[tokio::test]
     async fn test_remove_rewrites_without_the_indicator_and_keeps_every_column() {
         let store = list();
-        let edit = Edit::Remove(&remove("5.6.7.8", IndicatorType::Ip));
-        let res = write_list(&store, "org", "ioc_list", edit).await;
+        let res = write_list(store.clone(), removing("5.6.7.8")).await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(*store.writes.lock().unwrap(), vec![false]);
         let rows = store.rows("ioc_list");
@@ -500,11 +622,9 @@ mod tests {
     #[tokio::test]
     async fn test_concurrent_add_and_remove_keep_both_effects() {
         let store = list();
-        let adding = add(&["9.9.9.9"]);
-        let removing = remove("5.6.7.8", IndicatorType::Ip);
         let (added, removed) = tokio::join!(
-            write_list(&store, "org", "ioc_list", Edit::Add(&adding, "now".into())),
-            write_list(&store, "org", "ioc_list", Edit::Remove(&removing)),
+            write_list(store.clone(), adding(&["9.9.9.9"])),
+            write_list(store.clone(), removing("5.6.7.8")),
         );
         assert_eq!(
             (added.status(), removed.status()),
@@ -520,25 +640,26 @@ mod tests {
 
     #[tokio::test]
     async fn test_a_feed_or_missing_list_is_refused_without_a_write() {
-        let mut feed = list();
-        feed.feeds.push("ioc_list".into());
-        let edit = Edit::Add(&add(&["9.9.9.9"]), "now".into());
-        let res = write_list(&feed, "org", "ioc_list", edit).await;
+        let feed = Arc::new(Memory {
+            feeds: vec!["ioc_list".into()],
+            ..Arc::into_inner(list()).unwrap()
+        });
+        let res = write_list(feed.clone(), adding(&["9.9.9.9"])).await;
         assert_eq!(res.status(), StatusCode::CONFLICT);
         assert!(feed.writes.lock().unwrap().is_empty());
 
         let store = list();
-        let edit = Edit::Remove(&remove("5.6.7.8", IndicatorType::Ip));
-        let res = write_list(&store, "org", "ioc_other", edit).await;
+        let edit = Edit::Remove(remove("5.6.7.8", IndicatorType::Ip));
+        let res = write_list(store.clone(), job("ioc_other", edit)).await;
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
         assert!(store.writes.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
     async fn test_add_creates_a_missing_list_with_the_intel_columns() {
-        let store = Memory::default();
-        let edit = Edit::Add(&add(&["9.9.9.9"]), "now".into());
-        let res = write_list(&store, "org", "ioc_new", edit).await;
+        let store = Arc::new(Memory::default());
+        let edit = Edit::Add(add(&["9.9.9.9"]), "now".into());
+        let res = write_list(store.clone(), job("ioc_new", edit)).await;
         assert_eq!(res.status(), StatusCode::OK);
         let rows = store.rows("ioc_new");
         assert_eq!(rows[0].keys().collect::<Vec<_>>(), LIST_COLUMNS);
@@ -546,19 +667,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_an_unconfirmed_read_changes_nothing() {
+        let store = list();
+        store.unreadable.store(true, Ordering::SeqCst);
+        let res = write_list(store.clone(), removing("5.6.7.8")).await;
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(message(res).await.contains("nothing was changed"));
+        assert!(store.writes.lock().unwrap().is_empty());
+        assert_eq!(store.rows("ioc_list").len(), 2);
+    }
+
+    #[tokio::test]
+    async fn test_an_existing_list_needs_its_edit_right_even_with_the_create_right() {
+        let store = list();
+        store.no_edit_right.store(true, Ordering::SeqCst);
+        let res = write_list(store.clone(), adding(&["9.9.9.9"])).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        assert!(store.writes.lock().unwrap().is_empty());
+        let edit = Edit::Add(add(&["9.9.9.9"]), "now".into());
+        let res = write_list(store.clone(), job("ioc_new", edit)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
     async fn test_a_failed_rewrite_puts_the_original_rows_back() {
         let store = list();
         let before = store.rows("ioc_list");
-        *store.failing.lock().unwrap() = 1;
-        let edit = Edit::Remove(&remove("5.6.7.8", IndicatorType::Ip));
-        let res = write_list(&store, "org", "ioc_list", edit).await;
+        store.failing.store(1, Ordering::SeqCst);
+        let res = write_list(store.clone(), removing("5.6.7.8")).await;
         assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        assert!(
-            body(res).await["message"]
-                .as_str()
-                .unwrap()
-                .contains("restored unchanged")
-        );
+        assert!(message(res).await.contains("restored unchanged"));
         assert_eq!(*store.writes.lock().unwrap(), vec![false, false]);
         let after = store.rows("ioc_list");
         assert_eq!(indicators(&after), indicators(&before));
@@ -569,50 +707,66 @@ mod tests {
     #[tokio::test]
     async fn test_a_failed_restore_says_the_list_needs_re_importing() {
         let store = list();
-        *store.failing.lock().unwrap() = 2;
-        let edit = Edit::Remove(&remove("5.6.7.8", IndicatorType::Ip));
-        let res = write_list(&store, "org", "ioc_list", edit).await;
+        store.failing.store(2, Ordering::SeqCst);
+        let res = write_list(store, removing("5.6.7.8")).await;
         assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        assert!(
-            body(res).await["message"]
-                .as_str()
-                .unwrap()
-                .contains("restoring it also failed")
-        );
+        assert!(message(res).await.contains("restoring it also failed"));
     }
 
     #[tokio::test]
-    async fn test_a_failed_append_is_not_rewritten() {
+    async fn test_a_write_reported_ok_but_short_is_caught_and_restored() {
         let store = list();
-        *store.failing.lock().unwrap() = 1;
-        let edit = Edit::Add(&add(&["9.9.9.9"]), "now".into());
-        let res = write_list(&store, "org", "ioc_list", edit).await;
+        store.lossy.store(1, Ordering::SeqCst);
+        let res = write_list(store.clone(), adding(&["9.9.9.9", "8.8.8.8"])).await;
+        assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let msg = message(res).await;
+        assert!(msg.contains("3 rows were stored, not 4"), "{msg}");
+        assert!(msg.contains("restored unchanged"), "{msg}");
+        assert_eq!(indicators(&store.rows("ioc_list")), ["1.2.3.4", "5.6.7.8"]);
+    }
+
+    #[tokio::test]
+    async fn test_a_failed_append_that_changed_nothing_is_not_rewritten() {
+        let store = list();
+        store.failing.store(1, Ordering::SeqCst);
+        let res = write_list(store.clone(), adding(&["9.9.9.9"])).await;
         assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(*store.writes.lock().unwrap(), vec![true]);
         assert_eq!(indicators(&store.rows("ioc_list")), ["1.2.3.4", "5.6.7.8"]);
     }
 
     #[tokio::test]
+    async fn test_a_lost_lock_stops_the_write_before_it_starts() {
+        let store = list();
+        store.lock_lost.store(true, Ordering::SeqCst);
+        let res = write_list(store.clone(), removing("5.6.7.8")).await;
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(store.writes.lock().unwrap().is_empty());
+        assert_eq!(store.rows("ioc_list").len(), 2);
+    }
+
+    #[tokio::test]
+    async fn test_a_dropped_request_still_finishes_its_rewrite() {
+        let store = list();
+        store.write_delay_ms.store(200, Ordering::SeqCst);
+        let request = write_list(store.clone(), removing("5.6.7.8"));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(60), request)
+                .await
+                .is_err()
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(indicators(&store.rows("ioc_list")), ["1.2.3.4"]);
+    }
+
+    #[tokio::test]
     async fn test_invalid_and_unknown_indicators_write_nothing() {
         let store = list();
-        let res = write_list(
-            &store,
-            "org",
-            "ioc_list",
-            Edit::Add(&add(&["nope"]), "now".into()),
-        )
-        .await;
+        let res = write_list(store.clone(), adding(&["nope"])).await;
         assert_eq!(res.status(), StatusCode::BAD_REQUEST);
-        let edit = Edit::Remove(&remove("9.9.9.9", IndicatorType::Ip));
-        let res = write_list(&store, "org", "ioc_list", edit).await;
+        let res = write_list(store.clone(), removing("9.9.9.9")).await;
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
-        let res = write_list(
-            &store,
-            "org",
-            "ioc_list",
-            Edit::Add(&add(&["1.2.3.4"]), "now".into()),
-        )
-        .await;
+        let res = write_list(store.clone(), adding(&["1.2.3.4"])).await;
         assert_eq!(body(res).await["added"], 0);
         assert!(store.writes.lock().unwrap().is_empty());
     }
