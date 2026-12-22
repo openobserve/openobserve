@@ -287,6 +287,11 @@ impl ExprVisitor for SelectedNames {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Query<'a> {
     PromQl(&'a str),
+    /// A `label_values` variable: the selector, and the label whose values it lists.
+    LabelValues {
+        selector: &'a str,
+        label: &'a str,
+    },
     Sql {
         sql: &'a str,
         default_type: &'a str,
@@ -302,7 +307,10 @@ enum Query<'a> {
 impl Query<'_> {
     fn outcome(&self, metric: &str) -> Outcome {
         match *self {
-            Query::PromQl(query) => promql_outcome(metric, Some(query)),
+            Query::PromQl(query)
+            | Query::LabelValues {
+                selector: query, ..
+            } => promql_outcome(metric, Some(query)),
             Query::Sql { sql, default_type } => sql_outcome(metric, sql, default_type),
             Query::Stream {
                 stream_type,
@@ -315,6 +323,11 @@ impl Query<'_> {
     fn saved(self) -> SavedObjectQuery {
         match self {
             Query::PromQl(query) => SavedObjectQuery::PromQl(parseable_promql(query)),
+            // Listing a label's values is grouping the series by that label.
+            Query::LabelValues { selector, label } => SavedObjectQuery::PromQl(format!(
+                "group by ({label}) ({})",
+                parseable_promql(selector)
+            )),
             Query::Sql { sql, default_type } => SavedObjectQuery::Sql {
                 sql: sql.to_string(),
                 default_type: default_type.to_string(),
@@ -334,7 +347,10 @@ impl Query<'_> {
     /// Adds every metric `outcome` would list this query under.
     fn add_names(&self, names: &mut HashSet<String>) {
         match *self {
-            Query::PromQl(query) => {
+            Query::PromQl(query)
+            | Query::LabelValues {
+                selector: query, ..
+            } => {
                 let query = query.trim();
                 if query.is_empty() {
                     return;
@@ -1026,11 +1042,27 @@ fn builder_fields(settings: &Value) -> Option<Vec<String>> {
 /// setting.
 fn variable_query(fields: &Value) -> Option<Query<'_>> {
     let text = fields["query"].as_str().unwrap_or_default().trim();
-    if text.is_empty() {
+    let unfiltered = fields["filter"].as_array().is_none_or(Vec::is_empty)
+        && fields["filter_group"]["conditions"]
+            .as_array()
+            .is_none_or(Vec::is_empty);
+    if text.is_empty()
+        && unfiltered
+        && fields["stream_type"].as_str() == Some("metrics")
+        && let (Some(selector), Some(label)) = (
+            fields["stream"].as_str().filter(|s| !s.is_empty()),
+            fields["field"].as_str().filter(|f| !f.is_empty()),
+        )
+    {
+        Some(Query::LabelValues { selector, label })
+    } else if text.is_empty() {
         Some(stream_query(fields))
     } else if fields["query_type"].as_str() == Some("promql") {
         match PromVariableQuery::parse(text) {
             PromVariableQuery::Reads(expr) => Some(Query::PromQl(expr)),
+            PromVariableQuery::LabelValues { selector, label } => {
+                Some(Query::LabelValues { selector, label })
+            }
             PromVariableQuery::EveryMetric => None,
             // Unrunnable text is still scanned, so a broken variable never hides a use.
             PromVariableQuery::NotAVariableFunction | PromVariableQuery::Unsupported => {
@@ -1544,6 +1576,67 @@ mod tests {
             },
         );
         assert!(names.contains("up") && !names.contains(METRIC));
+    }
+
+    #[test]
+    fn a_label_values_variable_is_saved_as_grouping_its_series_by_the_label() {
+        let queries = |dashboard: &Dashboard| -> Vec<SavedObjectQuery> {
+            dashboard_queries(&dashboard_json(dashboard))
+                .into_iter()
+                .map(Query::saved)
+                .collect()
+        };
+        let promql = with_query_variable("up", "promql", r#"label_values(up{job="a"}, pod)"#);
+        assert!(queries(&promql).contains(&SavedObjectQuery::PromQl(
+            r#"group by (pod) (up{job="a"})"#.to_string()
+        )));
+        let builder = with_query_variable("up", "promql", "");
+        assert!(
+            queries(&builder)
+                .contains(&SavedObjectQuery::PromQl("group by (job) (up)".to_string()))
+        );
+        let filtered = dashboard_with(
+            "d",
+            "promql",
+            vec![custom("up")],
+            json!([{
+                "type": "query_values", "name": "v", "label": "V",
+                "query_data": {
+                    "stream_type": "metrics", "stream": "up", "field": "pod",
+                    "filter": [{"name": "job", "operator": "=", "value": "$job"}]
+                }
+            }]),
+        );
+        assert!(
+            queries(&filtered)
+                .iter()
+                .any(|q| matches!(q, SavedObjectQuery::Stream { .. }))
+        );
+        let grouped = dashboard_with(
+            "d",
+            "promql",
+            vec![custom("up")],
+            json!([{
+                "type": "query_values", "name": "v", "label": "V",
+                "query_data": {
+                    "stream_type": "metrics", "stream": "up", "field": "pod",
+                    "filter_group": {
+                        "filterType": "group",
+                        "logicalOperator": "OR",
+                        "conditions": [{
+                            "type": "condition", "values": [], "operator": "=", "value": "a",
+                            "column": {"field": "zone", "streamAlias": null},
+                            "logicalOperator": "OR", "filterType": "condition"
+                        }]
+                    }
+                }
+            }]),
+        );
+        assert!(
+            queries(&grouped)
+                .iter()
+                .any(|q| matches!(q, SavedObjectQuery::Stream { .. }))
+        );
     }
 
     #[test]
