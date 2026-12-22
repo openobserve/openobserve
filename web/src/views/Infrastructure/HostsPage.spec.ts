@@ -19,17 +19,34 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mount, VueWrapper, flushPromises } from "@vue/test-utils";
 import { createStore } from "vuex";
 import { createRouter, createMemoryHistory } from "vue-router";
-import { defineComponent, h, ref } from "vue";
+import { defineComponent, h, nextTick, ref } from "vue";
 import HostsPage from "./HostsPage.vue";
 import i18n from "@/locales";
 import analytics from "@/services/product_analytics";
 
 // Mock factories only dereference these at mount time, so module-scope reactive state is safe.
-vi.mock("./useHostsList", () => ({
+vi.mock("./useHostsList", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./useHostsList")>()),
   useHostsList: () => hostsListState,
-  utilizationTint: (v: number | null) =>
-    v == null ? "" : v >= 90 ? "critical" : v >= 70 ? "warn" : "",
 }));
+
+const { fetchStreamMock } = vi.hoisted(() => ({ fetchStreamMock: vi.fn() }));
+
+vi.mock("@/composables/useStreamingSearch", () => ({
+  default: () => ({
+    fetchQueryDataWithHttpStream: fetchStreamMock,
+    cancelStreamQueryBasedOnRequestId: vi.fn(),
+  }),
+}));
+
+vi.mock("@/services/stream", () => ({
+  default: {
+    schema: vi.fn().mockResolvedValue({ data: { schema: [{ name: "k8s_node_uid" }] } }),
+  },
+}));
+
+const isMobile = ref(false);
+vi.mock("@/composables/useBreakpoint", () => ({ default: () => ({ isMobile }) }));
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 
@@ -37,7 +54,23 @@ vi.mock("@/composables/useWorkloadDetection", () => ({
   useWorkloadDetection: () => ({ states: workloadStates, refresh: detectionRefresh }),
 }));
 
+const END = 1_700_000_900_000_000;
+const HOUR_US = 60 * 60 * 1_000_000;
+
 const makeRow = (over: any = {}) => ({
+  rowKey: over.host_name ?? "web-01",
+  hostNames: [
+    {
+      host_name: over.host_name ?? "web-01",
+      status: over.status ?? "ACTIVE",
+      lastSeenUs: 1_700_000_890_000_000,
+      startUs: null,
+      ownsSamples: true,
+    },
+  ],
+  k8s_node_uid: null,
+  cluster: null,
+  kind: "other",
   host_name: over.host_name ?? "web-01",
   display_name: over.host_name ?? "web-01",
   k8s_node_name: null,
@@ -48,31 +81,57 @@ const makeRow = (over: any = {}) => ({
   memoryUsedBytes: 8_000_000_000,
   memoryTotalBytes: 16_000_000_000,
   disk: 45,
+  diskUsedBytes: 45_000_000_000,
+  diskTotalBytes: 100_000_000_000,
+  diskMount: "/data",
+  diskDevice: "/dev/sdb1",
   load: 1.5,
   cores: 4,
   loadPerCore: 0.375,
-  lastSeen: "2026-09-03 10:00:00",
-  // The raw µs the curated drawer badges off (design §7.3) — the formatted
-  // string above cannot be compared against a doc_time_max.
   lastSeenUs: 1_700_000_890_000_000,
   ...over,
 });
 
+const facet = (entries: Record<string, number>, visible = true) => ({
+  visible,
+  options: Object.entries(entries).map(([value, count]) => ({ value, count })),
+});
+
+const emptyFacets = () => ({
+  total: 0,
+  status: [],
+  kind: facet({}, false),
+  os: facet({}, false),
+});
+
 const hostsListState = {
   rows: ref<any[]>([]),
+  loadedRange: ref<any>(null),
   filteredRows: ref<any[]>([]),
   pagedRows: ref<any[]>([]),
-  facets: ref<any>({ status: [], os: [] }),
-  fleetCount: ref({ total: 0, active: 0 }),
-  banners: ref({ liveness: false, lastSeen: false }),
+  facets: ref<any>(emptyFacets()),
+  fleetSize: ref(0),
+  multiCluster: ref(false),
+  banners: ref({ liveness: false, lastSeen: false, capped: false, partial: false }),
   pageError: ref<string | null>(null),
+  trends: ref(new Map()),
+  trendState: ref("idle"),
+  loadFailed: ref(false),
   nameFilter: ref(""),
-  statusFilter: ref<string[]>([]),
+  statusFilter: ref(""),
+  kindFilter: ref<string[]>([]),
   osFilter: ref<string[]>([]),
-  sortBy: ref("cpu"),
+  filterCount: ref(0),
+  filtered: ref(false),
+  clearFilters: vi.fn(),
+  sortBy: ref<string | null>(null),
   sortDesc: ref(true),
+  activeSort: ref({ by: "cpu", desc: true }),
   page: ref(1),
+  pageSize: ref(50),
+  setPageSize: vi.fn(),
   refresh: vi.fn().mockResolvedValue(undefined),
+  reset: vi.fn(),
 };
 
 const workloadStates = ref<Record<string, string>>({
@@ -84,10 +143,25 @@ const detectionRefresh = vi.fn();
 // Renders the page's #cell-* templates per row so tint/tooltip markup is real.
 const OTableStub = defineComponent({
   name: "OTable",
-  props: ["data", "columns", "loading", "sortBy", "sortDesc"],
+  props: [
+    "data",
+    "columns",
+    "loading",
+    "rowKey",
+    "sortBy",
+    "sortOrder",
+    "pageSize",
+    "currentPage",
+    "tableId",
+    "persistColumns",
+    "enableColumnResize",
+  ],
+  emits: ["sort-change", "row-click", "update:page-size", "update:current-page"],
   setup(props: any, { slots }: any) {
     return () =>
       h("div", { "data-test": "hosts-table-stub" }, [
+        slots.toolbar?.(),
+        ...(props.data?.length ? [] : [slots.empty?.()]),
         ...(props.data ?? []).map((row: any) =>
           h(
             "div",
@@ -129,7 +203,24 @@ const dateTimeStub = defineComponent({
 
 const drawerStub = {
   name: "HostDetailDrawer",
-  props: ["hostName", "displayName", "status", "osType", "range", "lastSeenUs"],
+  props: [
+    "hostName",
+    "displayName",
+    "status",
+    "osType",
+    "range",
+    "lastSeenUs",
+    "state",
+    "kind",
+    "cluster",
+    "endUs",
+    "newerPod",
+    "missingPod",
+    "sharedPod",
+    "notice",
+    "podStartUs",
+    "listedFromUs",
+  ],
   emits: ["close"],
   template:
     "<div data-test='host-drawer-stub' :data-host='hostName' :data-display-name='displayName' :data-os='osType' :data-last-seen-us='lastSeenUs' />",
@@ -167,13 +258,16 @@ function seedFleet() {
   hostsListState.rows.value = rows;
   hostsListState.filteredRows.value = rows;
   hostsListState.pagedRows.value = rows;
-  hostsListState.fleetCount.value = { total: 3, active: 2 };
+  hostsListState.fleetSize.value = 3;
+  hostsListState.loadedRange.value = { start: END - 3 * HOUR_US, end: END };
   hostsListState.facets.value = {
+    ...emptyFacets(),
+    total: 3,
     status: [
       { value: "ACTIVE", count: 2 },
       { value: "INACTIVE", count: 1 },
     ],
-    os: [{ value: "linux", count: 2 }],
+    os: facet({ linux: 2, windows: 1 }),
   };
 }
 
@@ -182,7 +276,7 @@ describe("HostsPage", () => {
   let store: any;
   let router: any;
 
-  const mountPage = async (query: Record<string, any> = {}) => {
+  const mountPage = async (query: Record<string, any> = {}, stubs: Record<string, any> = {}) => {
     store = createStore({
       state: {
         selectedOrganization: { identifier: "test-org" },
@@ -213,6 +307,7 @@ describe("HostsPage", () => {
           HostDetailDrawer: drawerStub,
           DataSourceSetupCard: setupCardStub,
           HostsDependenciesView: depsStub,
+          ...stubs,
         },
       },
     });
@@ -228,14 +323,28 @@ describe("HostsPage", () => {
     hostsListState.rows.value = [];
     hostsListState.filteredRows.value = [];
     hostsListState.pagedRows.value = [];
-    hostsListState.fleetCount.value = { total: 0, active: 0 };
-    hostsListState.banners.value = { liveness: false, lastSeen: false };
+    isMobile.value = false;
+    fetchStreamMock.mockReset();
+    hostsListState.banners.value = {
+      liveness: false,
+      lastSeen: false,
+      capped: false,
+      partial: false,
+    };
+    hostsListState.filtered.value = false;
+    hostsListState.multiCluster.value = false;
+    hostsListState.activeSort.value = { by: "cpu", desc: true };
+    hostsListState.pageSize.value = 50;
+    hostsListState.trends.value = new Map();
+    hostsListState.trendState.value = "idle";
+    hostsListState.loadFailed.value = false;
     hostsListState.pageError.value = null;
     hostsListState.nameFilter.value = "";
-    hostsListState.statusFilter.value = [];
+    hostsListState.statusFilter.value = "";
+    hostsListState.kindFilter.value = [];
     hostsListState.osFilter.value = [];
     hostsListState.page.value = 1;
-    hostsListState.sortBy.value = "cpu";
+    hostsListState.sortBy.value = null;
     hostsListState.sortDesc.value = true;
     seedFleet();
   });
@@ -289,40 +398,76 @@ describe("HostsPage", () => {
     });
   });
 
-  describe("instant-value honesty", () => {
-    // The utilization columns are instant samples taken at the window's end
-    // (/api/v1/query has no start parameter), so the page must never present
-    // them as an aggregate over the picked range.
-    it("labels the utilization columns as current, not as window aggregates", async () => {
+  describe("columns", () => {
+    const table = () => wrapper.findComponent({ name: "OTable" });
+
+    it("lists the columns in reading order, without Cores and Last seen", async () => {
       wrapper = await mountPage();
-      const columns = wrapper.findComponent({ name: "OTable" }).props("columns") as any[];
-      const header = (id: string) => columns.find((c) => c.id === id)?.header;
-      expect(header("cpu")).toBe("CPU % (current)");
-      expect(header("memory")).toBe("Memory (current)");
-      expect(header("disk")).toBe("Disk % (current)");
-      expect(header("load")).toBe("Load 15m (current)");
+      const columns = table().props("columns") as any[];
+      expect(columns.map((c) => c.header)).toEqual([
+        "Host",
+        "OS",
+        "Status",
+        "CPU",
+        "Memory",
+        "Disk",
+        "Load trend",
+      ]);
     });
 
-    it("says plainly that utilization is a latest sample while the range drives membership", async () => {
+    it("keeps resized widths per browser, and offers no Columns menu", async () => {
       wrapper = await mountPage();
-      const note = wrapper.find('[data-test="hosts-range-note"]');
-      expect(note.exists()).toBe(true);
-      expect(note.text()).toMatch(/latest sample/i);
+      expect(table().props("tableId")).toBeTruthy();
+      expect(table().props("persistColumns")).toBe("");
+      expect(table().props("enableColumnResize")).toBe("");
+      // One hideable column is enough for the table to add its Columns menu.
+      for (const col of table().props("columns") as any[]) expect(col.hideable).toBeUndefined();
+    });
+
+    it("keys rows by machine, so two rows of one pod name stay apart", async () => {
+      wrapper = await mountPage();
+      expect(table().props("rowKey")).toBe("rowKey");
+    });
+
+    it("moves the status under the host name on a phone", async () => {
+      isMobile.value = true;
+      wrapper = await mountPage();
+      expect((table().props("columns") as any[]).map((c) => c.id)).not.toContain("status");
+      const status = wrapper.findAll('[data-test="hosts-status-web-01"]');
+      expect(status.length).toBeGreaterThan(0);
+      const cell = status[0].element.closest('[data-test="hosts-cell-host-web-01"]');
+      expect(cell?.classList).toContain("max-md:py-1");
     });
   });
 
   describe("fleet header & cells", () => {
-    it("renders 'N hosts, M active' from the fetched fleet, not the filtered view", async () => {
+    it("shows the size of the whole fleet, not of the filtered view", async () => {
       hostsListState.filteredRows.value = [hostsListState.rows.value[0]];
       wrapper = await mountPage();
-      expect(wrapper.text()).toMatch(/3 hosts.*2 active/);
+      expect(wrapper.find('[data-test="hosts-fleet-count"]').text()).toBe("3 hosts");
     });
 
-    it("pluralizes the fleet count — '1 host', never '1 hosts'", async () => {
-      hostsListState.fleetCount.value = { total: 1, active: 1 };
+    it("pluralizes the fleet size", async () => {
+      hostsListState.fleetSize.value = 1;
       wrapper = await mountPage();
-      expect(wrapper.text()).toMatch(/1 host, 1 active/);
-      expect(wrapper.text()).not.toContain("1 hosts");
+      expect(wrapper.find('[data-test="hosts-fleet-count"]').text()).toBe("1 host");
+    });
+
+    it("shows no fleet size before the first load, rather than a false zero", async () => {
+      hostsListState.loadedRange.value = null;
+      hostsListState.fleetSize.value = 0;
+      wrapper = await mountPage();
+      expect(wrapper.find('[data-test="hosts-fleet-count"]').exists()).toBe(false);
+    });
+
+    it("explains the time range and Active behind the info icon", async () => {
+      wrapper = await mountPage();
+      const tip = wrapper
+        .findAllComponents({ name: "OTooltip" })
+        .find((c) => c.vm.$el.parentElement?.closest('[data-test="hosts-range-note"]'));
+      const text = tip!.props("content");
+      expect(text).toMatch(/latest sample at the end of the range/);
+      expect(text).toMatch(/last 10 minutes/);
     });
 
     it("tints the % cells by threshold while always printing the value", async () => {
@@ -378,65 +523,82 @@ describe("HostsPage", () => {
     });
   });
 
-  describe("Load column shows raw, annotated per-core", () => {
-    // A column labelled "Load 15m" reading 0.38 when `uptime` on that box prints
-    // 1.50 would contradict the host's own tooling, so the raw value leads.
-    it("prints the RAW load, with the per-core figure only as a suffix", async () => {
-      hostsListState.pagedRows.value = [
-        makeRow({ host_name: "web-01", load: 6.32, cores: 8, loadPerCore: 0.79 }),
-      ];
+  describe("cells with totals", () => {
+    const show = async (over: any) => {
+      hostsListState.pagedRows.value = [makeRow(over)];
       wrapper = await mountPage();
-      const cell = wrapper.find('[data-test="hosts-cell-load-web-01"]');
-      expect(cell.text()).toContain("6.32");
-      expect(cell.find('[data-test="hosts-load-per-core-web-01"]').text()).toBe("(0.79/core)");
-    });
-
-    it("renders no per-core suffix when the host has no core count", async () => {
-      hostsListState.pagedRows.value = [
-        makeRow({ host_name: "nocores", load: 6.32, cores: null, loadPerCore: null }),
-      ];
-      wrapper = await mountPage();
-      const cell = wrapper.find('[data-test="hosts-cell-load-nocores"]');
-      // The row is never dropped or blanked for a missing core count.
-      expect(cell.text()).toContain("6.32");
-      expect(cell.find('[data-test="hosts-load-per-core-nocores"]').exists()).toBe(false);
-    });
-
-    it("renders no per-core suffix when the guard suppressed it fleet-wide", async () => {
-      // cpu_average makes the COLLECTOR divide by cores under the same metric name.
-      hostsListState.pagedRows.value = [
-        makeRow({ host_name: "norm", load: 0.9, cores: 8, loadPerCore: null }),
-      ];
-      wrapper = await mountPage();
-      const cell = wrapper.find('[data-test="hosts-cell-load-norm"]');
-      expect(cell.text()).toContain("0.90");
-      expect(cell.find('[data-test="hosts-load-per-core-norm"]').exists()).toBe(false);
-      // The core count is still reported; only the derived figure is withheld.
-      expect(wrapper.find('[data-test="hosts-cell-cores-norm"]').text()).toBe("8");
-    });
-
-    it("renders a sortable Cores column, em-dashing an unknown count", async () => {
-      hostsListState.pagedRows.value = [
-        makeRow({ host_name: "big", cores: 32 }),
-        makeRow({ host_name: "nocores", cores: null, loadPerCore: null }),
-      ];
-      wrapper = await mountPage();
-      expect(wrapper.find('[data-test="hosts-cell-cores-big"]').text()).toBe("32");
-      expect(wrapper.find('[data-test="hosts-cell-cores-nocores"]').text()).toBe("—");
-      const columns = wrapper.findComponent({ name: "OTable" }).props("columns") as any[];
-      const cores = columns.find((c) => c.id === "cores");
-      expect(cores.sortable).toBe(true);
-      expect(cores.accessorKey).toBe("cores");
-    });
-
-    it("routes a Cores sort back through the field map", async () => {
-      wrapper = await mountPage();
+    };
+    const tipIn = (selector: string) =>
       wrapper
-        .findComponent({ name: "OTable" })
-        .vm.$emit("sort-change", { column: "cores", order: "desc" });
-      await flushPromises();
-      expect(hostsListState.sortBy.value).toBe("cores");
-      expect(hostsListState.sortDesc.value).toBe(true);
+        .findAllComponents({ name: "HostUsageCell" })
+        .find((c) => c.find(selector).exists())!
+        .props("tip");
+
+    it("shows the cores in use of all cores", async () => {
+      await show({ cpu: 92.5, cores: 8 });
+      expect(wrapper.find('[data-test="hosts-cpu-absolute-web-01"]').text()).toBe("7.4 / 8 cores");
+    });
+
+    it("shows only the percentage when the core count is unknown", async () => {
+      await show({ cpu: 92.5, cores: null });
+      expect(wrapper.find('[data-test="hosts-cpu-absolute-web-01"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="hosts-cell-cpu-web-01"]').text()).toContain("93%");
+    });
+
+    it("shows the disk's used and total bytes, and its mount and device on hover", async () => {
+      await show({});
+      expect(wrapper.find('[data-test="hosts-disk-absolute-web-01"]').text()).toBe(
+        "41.9GB / 93.1GB",
+      );
+      expect(tipIn('[data-test="hosts-cell-disk-web-01"]')).toBe("/data on /dev/sdb1");
+    });
+
+    it("opens a cell's tooltip from its bar, and reads it out without a tab stop", async () => {
+      await show({});
+      const cell = wrapper.find('[data-test="hosts-cell-disk-web-01"]');
+      const trigger = cell.find('[role="progressbar"]').element.closest("[data-o-tooltip-trigger]");
+      expect(trigger).not.toBeNull();
+      expect(trigger!.textContent).toContain("45%");
+      expect(cell.find(".sr-only").text()).toBe("/data on /dev/sdb1");
+      expect(cell.find("[tabindex]").exists()).toBe(false);
+    });
+
+    it("explains the dash of an active host that sent nothing for 5 to 10 minutes", async () => {
+      await show({ cpu: null, lastSeenUs: END - 7 * 60_000_000 });
+      expect(wrapper.find('[data-test="hosts-cell-cpu-web-01"]').text()).toContain("—");
+      expect(tipIn('[data-test="hosts-cell-cpu-web-01"]')).toMatch(/last 5 minutes/);
+    });
+
+    it("explains nothing for a host that is simply missing one value", async () => {
+      await show({ cpu: null, lastSeenUs: END });
+      expect(tipIn('[data-test="hosts-cell-cpu-web-01"]')).toBeUndefined();
+    });
+  });
+
+  describe("status age", () => {
+    const status = async (over: any) => {
+      hostsListState.pagedRows.value = [makeRow(over)];
+      wrapper = await mountPage();
+      return wrapper.find('[data-test="hosts-status-web-01"]');
+    };
+
+    it("counts from the end of the time range, not from now", async () => {
+      const cell = await status({ status: "INACTIVE", lastSeenUs: END - 2 * HOUR_US });
+      expect(cell.text()).toBe("Inactive · 2h ago");
+    });
+
+    it("shows no age for an active host, or for one never dated", async () => {
+      expect((await status({})).text()).toBe("Active");
+      wrapper.unmount();
+      expect((await status({ status: "INACTIVE", lastSeenUs: null })).text()).toBe("Inactive");
+    });
+
+    it("names the exact time and zone on hover", async () => {
+      await status({ status: "INACTIVE", lastSeenUs: END - 2 * HOUR_US });
+      const tip = wrapper.findComponent({ name: "HostStatusCell" }).findComponent({
+        name: "OTooltip",
+      });
+      expect(tip.props("content")).toContain("2023-11-14 20:28:20 UTC");
     });
   });
 
@@ -533,17 +695,58 @@ describe("HostsPage", () => {
       expect(hostsListState.sortBy.value).toBe("display_name");
     });
 
-    it("shows the node name alone, with no host_name tooltip behind it", async () => {
-      // On a DaemonSet host_name is the collector POD, so a tooltip fires on every
-      // row and offers a pod name as the host's identity.
+    it("shows the pod under the node name, led by the cluster when there are several", async () => {
       hostsListState.pagedRows.value = [
-        makeRow({ host_name: "collector-a", display_name: "node-1" }),
+        makeRow({
+          host_name: "pod-a",
+          display_name: "node-1",
+          kind: "kubernetes",
+          cluster: "east",
+        }),
       ];
       wrapper = await mountPage();
+      const second = () => wrapper.find('[data-test="hosts-pod-pod-a"]').text();
+      expect(second()).toBe("pod-a");
+      hostsListState.multiCluster.value = true;
       await flushPromises();
-      const cell = wrapper.find('[data-test="hosts-row-collector-a"]');
-      expect(cell.text()).toBe("node-1");
-      expect(cell.attributes("title")).toBeUndefined();
+      expect(second()).toBe("east · pod-a");
+    });
+
+    it("keeps the load bars of a live host when the Load 15m query failed", async () => {
+      hostsListState.pagedRows.value = [makeRow({ load: null, loadPerCore: null })];
+      hostsListState.trends.value = new Map([
+        ["web-01", { perCore: false, points: [1.4], latest: 1.4, peak: 1.4, peakUs: 1 }],
+      ]);
+      hostsListState.trendState.value = "ready";
+      hostsListState.loadedRange.value = { start: 0, end: 1_700_000_900_000_000 };
+      wrapper = await mountPage();
+      const load = () => wrapper.find('[data-test="hosts-load-value-web-01"]').text();
+      expect(load()).toBe("—");
+      hostsListState.loadFailed.value = true;
+      await flushPromises();
+      expect(load()).toBe("1.40");
+      expect(wrapper.find('[data-test="hosts-load-trend-web-01-sparkline"]').exists()).toBe(true);
+    });
+
+    it("drops the badge below the name rather than cut the name", async () => {
+      wrapper = await mountPage();
+      const badge = wrapper.find('[data-test="hosts-kind-web-01"]').element;
+      expect(badge.parentElement!.className).toContain("flex-wrap");
+      const name = wrapper.find('[data-test="hosts-row-web-01"]');
+      expect(badge.parentElement!.firstElementChild!.contains(name.element)).toBe(true);
+      expect(name.classes()).toContain("whitespace-normal!");
+    });
+
+    it("tells a Kubernetes node from another host", async () => {
+      hostsListState.pagedRows.value = [
+        makeRow({ host_name: "pod-a", display_name: "node-1", kind: "kubernetes" }),
+        makeRow({ host_name: "vm-1" }),
+      ];
+      wrapper = await mountPage();
+      expect(wrapper.find('[data-test="hosts-kind-pod-a"]').text()).toBe("Kubernetes node");
+      expect(wrapper.find('[data-test="hosts-kind-vm-1"]').text()).toBe("Other host");
+      // Its name is already the first line.
+      expect(wrapper.find('[data-test="hosts-pod-vm-1"]').exists()).toBe(false);
     });
   });
 
@@ -553,6 +756,41 @@ describe("HostsPage", () => {
       vi.mocked(analytics.track).mockClear();
       await wrapper.find('[data-test="hosts-row-web-01"]').trigger("click");
       expect(analytics.track).toHaveBeenCalledWith("infra_host_detail_opened", { view: "table" });
+    });
+
+    it("opens the host from a click anywhere on its row, with its machine id", async () => {
+      const row = makeRow({ host_name: "pod-a", rowKey: "uid-1", k8s_node_uid: "uid-1" });
+      hostsListState.rows.value = [row];
+      wrapper = await mountPage();
+      wrapper.findComponent({ name: "OTable" }).vm.$emit("row-click", row, new MouseEvent("click"));
+      await flushPromises();
+      expect(router.currentRoute.value.query).toMatchObject({ host: "pod-a", host_id: "uid-1" });
+      wrapper.findComponent({ name: "HostDetailDrawer" }).vm.$emit("close");
+      await flushPromises();
+      expect(router.currentRoute.value.query).toEqual({});
+    });
+
+    it("opens the host once from its name and once from its row, in the real table", async () => {
+      wrapper = await mountPage({}, { OTable: false });
+      const opened = () =>
+        vi
+          .mocked(analytics.track)
+          .mock.calls.filter(([event]) => event === "infra_host_detail_opened");
+      await wrapper.find('[data-test="hosts-row-web-01"]').trigger("click");
+      await flushPromises();
+      expect(opened()).toHaveLength(1);
+      expect(router.currentRoute.value.query.host).toBe("web-01");
+      await wrapper.find('[data-test="hosts-cell-cpu-web-02"]').trigger("click");
+      await flushPromises();
+      expect(opened()).toHaveLength(2);
+      expect(router.currentRoute.value.query.host).toBe("web-02");
+    });
+
+    it("opens a host without a machine id over one that had it", async () => {
+      wrapper = await mountPage({ host: "pod-a", host_id: "uid-1" });
+      await wrapper.find('[data-test="hosts-row-web-01"]').trigger("click");
+      await flushPromises();
+      expect(router.currentRoute.value.query).toEqual({ host: "web-01" });
     });
 
     it("opens the drawer from ?host= and clears the param on close", async () => {
@@ -578,14 +816,138 @@ describe("HostsPage", () => {
   });
 
   describe("drawer heading fallback", () => {
-    it("passes the series key as the heading when the host is not in the loaded rows", async () => {
-      // ?host=X while X sits on another page or behind a facet resolved no row, and
-      // the drawer opened with a permanently empty heading.
+    it("passes the series key as the heading while the list has not loaded", async () => {
       hostsListState.rows.value = [];
+      hostsListState.loadedRange.value = null;
       wrapper = await mountPage({ host: "ghost-01" });
+      const drawer = wrapper.findComponent({ name: "HostDetailDrawer" });
+      expect(drawer.props()).toMatchObject({ displayName: "ghost-01", state: "ready" });
+    });
+
+    const pod = (host_name: string, over: any = {}) => ({
+      host_name,
+      status: "ACTIVE",
+      lastSeenUs: END,
+      startUs: null,
+      ownsSamples: true,
+      ...over,
+    });
+
+    it("charts the older pod of an old link with that pod's own status", async () => {
+      const old = pod("pod-old", { status: "INACTIVE", lastSeenUs: END - HOUR_US });
+      hostsListState.rows.value = [
+        makeRow({ host_name: "pod-new", hostNames: [pod("pod-new", { startUs: 5 }), old] }),
+      ];
+      wrapper = await mountPage({ host: "pod-old" });
+      expect(wrapper.findComponent({ name: "HostDetailDrawer" }).props()).toMatchObject({
+        hostName: "pod-old",
+        status: "INACTIVE",
+        lastSeenUs: END - HOUR_US,
+        newerPod: "pod-new",
+        podStartUs: null,
+      });
+    });
+
+    it("charts the current pod when the link's pod is outside the range", async () => {
+      hostsListState.rows.value = [
+        makeRow({ host_name: "pod-new", rowKey: "uid-1", hostNames: [pod("pod-new")] }),
+      ];
+      wrapper = await mountPage({ host: "pod-gone", host_id: "uid-1" });
+      expect(wrapper.findComponent({ name: "HostDetailDrawer" }).props()).toMatchObject({
+        hostName: "pod-new",
+        missingPod: "pod-gone",
+      });
+    });
+
+    it("tells the drawer where the loaded list starts, not where the picker does", async () => {
+      const start = END - 3 * HOUR_US;
+      wrapper = await mountPage({ view: "dependencies", host: "web-01" });
+      wrapper.findComponent({ name: "DateTime" }).vm.$emit("on:date-change", {
+        startTime: END - 168 * HOUR_US,
+        endTime: END,
+        userChangedValue: true,
+      });
       await flushPromises();
-      const drawer = wrapper.find('[data-test="host-drawer-stub"]');
-      expect(drawer.attributes("data-display-name")).toBe("ghost-01");
+      expect(wrapper.findComponent({ name: "HostDetailDrawer" }).props()).toMatchObject({
+        range: { from: END - 168 * HOUR_US, to: END },
+        listedFromUs: start,
+      });
+    });
+
+    it("says the host was not found, after one lookup", async () => {
+      fetchStreamMock.mockImplementation((payload: any, handlers: any) =>
+        handlers.complete(payload, { type: "end", partial: false }),
+      );
+      wrapper = await mountPage({ host: "ghost-01" });
+      const drawer = wrapper.findComponent({ name: "HostDetailDrawer" });
+      expect(drawer.props("state")).toBe("missing");
+      expect(fetchStreamMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("charts a host the lookup found outside the list, as Unknown and with a note", async () => {
+      fetchStreamMock.mockImplementation((payload: any, handlers: any) => {
+        handlers.data(payload, {
+          type: "search_response_hits",
+          content: { results: { hits: [{ host_name: "ghost-01", last_seen: 1 }] } },
+        });
+        handlers.complete(payload, { type: "end", partial: false });
+      });
+      wrapper = await mountPage({ host: "ghost-01" });
+      expect(wrapper.findComponent({ name: "HostDetailDrawer" }).props()).toMatchObject({
+        hostName: "ghost-01",
+        status: "UNKNOWN",
+        state: "ready",
+        notice: "unlisted",
+      });
+    });
+
+    it.each(["lastSeen", "capped", "partial"])(
+      "does not say not found from a list whose %s banner is up",
+      async (banner) => {
+        fetchStreamMock.mockImplementation((payload: any, handlers: any) =>
+          handlers.complete(payload, { type: "end", partial: false }),
+        );
+        hostsListState.banners.value = { ...hostsListState.banners.value, [banner]: true };
+        wrapper = await mountPage({ host: "ghost-01" });
+        expect(wrapper.findComponent({ name: "HostDetailDrawer" }).props()).toMatchObject({
+          state: "ready",
+          notice: "unchecked",
+        });
+      },
+    );
+
+    describe.each(["lastSeen", "capped", "partial"])("while the %s banner is up", (banner) => {
+      it.each([
+        ["host_id", { host: "pod-gone", host_id: "uid-1" }],
+        ["the lookup", { host: "pod-gone" }],
+      ])("charts the linked pod of a machine found by %s", async (_label, query) => {
+        fetchStreamMock.mockImplementation((payload: any, handlers: any) => {
+          handlers.data(payload, {
+            type: "search_response_hits",
+            content: { results: { hits: [{ k8s_node_uid: "uid-1", last_seen: 1 }] } },
+          });
+          handlers.complete(payload, { type: "end", partial: false });
+        });
+        hostsListState.rows.value = [
+          makeRow({
+            host_name: "pod-new",
+            display_name: "node-a",
+            kind: "kubernetes",
+            rowKey: "uid-1",
+            hostNames: [pod("pod-new")],
+          }),
+        ];
+        hostsListState.banners.value = { ...hostsListState.banners.value, [banner]: true };
+        wrapper = await mountPage(query);
+        expect(wrapper.findComponent({ name: "HostDetailDrawer" }).props()).toMatchObject({
+          hostName: "pod-gone",
+          displayName: "node-a",
+          kind: "kubernetes",
+          status: "UNKNOWN",
+          notice: "pod-unchecked",
+          missingPod: null,
+        });
+      });
     });
 
     it("still prefers the node name when the row IS loaded", async () => {
@@ -603,34 +965,98 @@ describe("HostsPage", () => {
       wrapper = await mountPage({
         name: "web",
         status: "ACTIVE",
-        os: "linux",
+        kind: "other",
+        os: ["linux", "windows"],
         page: "2",
+        pageSize: "100",
         sort: "memoryPct",
         desc: "false",
       });
       expect(hostsListState.nameFilter.value).toBe("web");
-      expect(hostsListState.statusFilter.value).toContain("ACTIVE");
-      expect(hostsListState.osFilter.value).toContain("linux");
+      expect(hostsListState.statusFilter.value).toBe("ACTIVE");
+      expect(hostsListState.kindFilter.value).toEqual(["other"]);
+      expect(hostsListState.osFilter.value).toEqual(["linux", "windows"]);
       expect(hostsListState.page.value).toBe(2);
+      expect(hostsListState.pageSize.value).toBe(100);
       expect(hostsListState.sortBy.value).toBe("memoryPct");
       expect(hostsListState.sortDesc.value).toBe(false);
     });
 
-    it("keeps a pre-rename ?sort=host_name bookmark sorting AND highlighting the Host column", async () => {
-      // The Host column now reads display_name; an old link's host_name matched no
-      // column, so the CPU header lit up while the data sorted by host name.
+    it("keeps a pre-rename ?sort=host_name bookmark sorting the Host column", async () => {
       wrapper = await mountPage({ sort: "host_name", desc: "false" });
       expect(hostsListState.sortBy.value).toBe("display_name");
-      expect(wrapper.findComponent({ name: "OTable" }).props("sortBy")).toBe("host");
     });
 
-    it("highlights the Host column even when the legacy field arrives by another path", async () => {
-      // restoreFromQuery maps ?sort=; a host_name set any other way fell through the
-      // reverse lookup to "cpu", lighting the wrong header while Host did the sorting.
+    it("points the header arrow at the sort in effect, the user's or the list's own", async () => {
+      hostsListState.activeSort.value = { by: "status", desc: false };
       wrapper = await mountPage();
-      hostsListState.sortBy.value = "host_name";
+      const table = wrapper.findComponent({ name: "OTable" });
+      expect(table.props("sortBy")).toBe("status");
+      expect(table.props("sortOrder")).toBe("asc");
+    });
+
+    it.each(["lastSeen", "cores", "nonsense"])(
+      "drops ?sort=%s back to the default, state included",
+      async (sort) => {
+        wrapper = await mountPage({ sort, desc: "false" });
+        expect(hostsListState.sortBy.value).toBeNull();
+        expect(hostsListState.sortDesc.value).toBe(true);
+      },
+    );
+
+    it("turns the default CPU order around on the first click of its header", async () => {
+      wrapper = await mountPage({}, { OTable: false });
+      const header = wrapper.findAll("th").find((th) => th.text().includes("CPU"))!;
+      const target = header.find('[data-test*="sort"]');
+      await (target.exists() ? target : header).trigger("click");
       await flushPromises();
-      expect(wrapper.findComponent({ name: "OTable" }).props("sortBy")).toBe("host");
+      expect(hostsListState.sortBy.value).toBe("cpu");
+      expect(hostsListState.sortDesc.value).toBe(false);
+      expect(router.currentRoute.value.query).toMatchObject({ sort: "cpu", desc: "false" });
+    });
+
+    it.each([
+      [["ACTIVE", "INACTIVE"], ""],
+      [["ACTIVE", "ACTIVE"], "ACTIVE"],
+      ["nonsense", ""],
+    ])("opens an old link's status %s as %j", async (status, expected) => {
+      wrapper = await mountPage({ status });
+      expect(hostsListState.statusFilter.value).toBe(expected);
+    });
+
+    it.each(["37", "abc", "-1"])("opens an invalid page size %s as 50", async (pageSize) => {
+      wrapper = await mountPage({ pageSize });
+      expect(hostsListState.pageSize.value).toBe(50);
+    });
+
+    it("hands a new page size to the list and keeps it in the URL", async () => {
+      wrapper = await mountPage({ page: "3" });
+      const table = wrapper.findComponent({ name: "OTable" });
+      expect(table.props()).toMatchObject({ pageSize: 50, currentPage: 3 });
+      table.vm.$emit("update:page-size", 100);
+      expect(hostsListState.setPageSize).toHaveBeenCalledWith(100);
+      hostsListState.pageSize.value = 100;
+      hostsListState.page.value = 1;
+      await flushPromises();
+      expect(router.currentRoute.value.query).toEqual({ pageSize: "100" });
+    });
+
+    it("follows Back and Forward for every filter", async () => {
+      wrapper = await mountPage();
+      await router.push({
+        query: { kind: "other", os: ["linux", "windows"], pageSize: "20" },
+      });
+      await flushPromises();
+      expect(hostsListState.kindFilter.value).toEqual(["other"]);
+      expect(hostsListState.osFilter.value).toEqual(["linux", "windows"]);
+      expect(hostsListState.pageSize.value).toBe(20);
+      router.back();
+      await flushPromises();
+      await new Promise((r) => setTimeout(r, 0));
+      await flushPromises();
+      expect(hostsListState.kindFilter.value).toEqual([]);
+      expect(hostsListState.osFilter.value).toEqual([]);
+      expect(hostsListState.pageSize.value).toBe(50);
     });
 
     it("resets to page 1 (and clears ?page) when a filter changes", async () => {
@@ -639,7 +1065,7 @@ describe("HostsPage", () => {
       await flushPromises();
       expect(router.currentRoute.value.query.page).toBe("3");
       // A narrowed result set on a stale ?page would render a false-empty table.
-      hostsListState.statusFilter.value = ["ACTIVE"];
+      hostsListState.kindFilter.value = ["other"];
       await flushPromises();
       await flushPromises();
       expect(hostsListState.page.value).toBe(1);
@@ -655,80 +1081,70 @@ describe("HostsPage", () => {
       wrapper = await mountPage();
       hostsListState.nameFilter.value = "db";
       hostsListState.sortBy.value = "disk";
+      hostsListState.statusFilter.value = "INACTIVE";
+      hostsListState.kindFilter.value = ["other"];
       hostsListState.osFilter.value = ["windows"];
       await flushPromises();
+      expect(router.currentRoute.value.query).toMatchObject({
+        status: "INACTIVE",
+        kind: ["other"],
+      });
       expect(router.currentRoute.value.query.name).toBe("db");
       expect(router.currentRoute.value.query.sort).toBe("disk");
       expect([router.currentRoute.value.query.os].flat()).toContain("windows");
     });
   });
 
-  describe("facet rail stability", () => {
-    it("keeps ACTIVE, INACTIVE fixed and appends UNKNOWN last only when present", async () => {
+  describe("toolbar and empty match", () => {
+    it("puts the filters in the table's toolbar, not in a side panel", async () => {
       wrapper = await mountPage();
-      let values = wrapper
-        .findAll('[data-test^="hosts-facet-status-"]')
-        .map((el) => el.attributes("data-test"));
-      expect(values).toEqual(["hosts-facet-status-ACTIVE", "hosts-facet-status-INACTIVE"]);
+      const toolbar = wrapper.findComponent({ name: "HostsToolbar" });
+      expect(toolbar.element.closest('[data-test="hosts-table-stub"]')).not.toBeNull();
+      expect(wrapper.find(".w-rail").exists()).toBe(false);
+      toolbar.vm.$emit("update:os", ["linux"]);
+      expect(hostsListState.osFilter.value).toEqual(["linux"]);
+      toolbar.vm.$emit("clear");
+      expect(hostsListState.clearFilters).toHaveBeenCalledTimes(1);
+    });
 
-      // §4.8: UNKNOWN only exists on total liveness failure ⇒ ALL rows UNKNOWN, zero-count rows kept.
-      hostsListState.facets.value = {
-        status: [
-          { value: "ACTIVE", count: 0 },
-          { value: "INACTIVE", count: 0 },
-          { value: "UNKNOWN", count: 3 },
-        ],
-        os: [],
+    it("hides the Status chips while the live check is down", async () => {
+      hostsListState.banners.value = {
+        liveness: true,
+        lastSeen: false,
+        capped: false,
+        partial: false,
       };
-      await flushPromises();
-      values = wrapper
-        .findAll('[data-test^="hosts-facet-status-"]')
-        .map((el) => el.attributes("data-test"));
-      // UNKNOWN appended last — the rows above it never shift.
-      expect(values).toEqual([
-        "hosts-facet-status-ACTIVE",
-        "hosts-facet-status-INACTIVE",
-        "hosts-facet-status-UNKNOWN",
-      ]);
+      wrapper = await mountPage();
+      expect(wrapper.findComponent({ name: "HostsToolbar" }).props("hideStatus")).toBe(true);
     });
 
-    it("gives the rail the panel surface and edge the app's other left rails use", async () => {
+    it("offers Clear filters when nothing matches", async () => {
+      hostsListState.pagedRows.value = [];
+      hostsListState.filteredRows.value = [];
+      hostsListState.filtered.value = true;
       wrapper = await mountPage();
-      const rail = wrapper.find('[data-test="hosts-name-filter"]').element
-        .parentElement as HTMLElement;
-      // Matches FolderList.vue, the rail Alerts/Reports/Dashboards/Traces share.
-      for (const cls of ["w-rail", "bg-surface-panel", "border-border-default", "border-e"]) {
-        expect(Array.from(rail.classList)).toContain(cls);
-      }
+      const empty = wrapper.findComponent({ name: "OEmptyState" });
+      expect(empty.text()).toContain("No hosts match");
+      await empty.find("button").trigger("click");
+      expect(hostsListState.clearFilters).toHaveBeenCalledTimes(1);
     });
 
-    it("pads every facet row by the same step so the group reads as one column", async () => {
+    it("blames the range, not the filters, when the fleet itself is empty", async () => {
+      hostsListState.rows.value = [];
+      hostsListState.pagedRows.value = [];
+      hostsListState.fleetSize.value = 0;
+      hostsListState.filtered.value = true;
       wrapper = await mountPage();
-      const rows = wrapper.findAll(
-        '[data-test^="hosts-facet-status-"], [data-test^="hosts-facet-os-"]',
-      );
-      expect(rows.length).toBeGreaterThan(0);
-      // The heading shares this inline padding, so heading and label sit on one edge.
-      for (const row of rows) expect(row.classes()).toContain("px-1");
+      expect(wrapper.find('[data-test="hosts-empty-match"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="hosts-empty-range"]').exists()).toBe(true);
     });
 
-    it("renders each count as a chip in its own row, not a loose right-edge number", async () => {
+    it("offers no Clear filters when the range simply holds no host", async () => {
+      hostsListState.pagedRows.value = [];
       wrapper = await mountPage();
-      const row = wrapper.find('[data-test="hosts-facet-os-linux"]');
-      const chip = row.findComponent({ name: "OTag" });
-      expect(chip.exists()).toBe(true);
-      expect(chip.props("type")).toBe("countChip");
-      expect(row.text()).toContain("linux");
-      expect(row.text()).toContain("2");
-    });
-
-    it("marks a checked facet row so the selection is visible on the row, not just the box", async () => {
-      wrapper = await mountPage();
-      const row = () => wrapper.find('[data-test="hosts-facet-status-ACTIVE"]');
-      expect(row().classes()).not.toContain("bg-surface-subtle");
-      hostsListState.statusFilter.value = ["ACTIVE"];
-      await flushPromises();
-      expect(row().classes()).toContain("bg-surface-subtle");
+      const empty = wrapper.findComponent({ name: "OEmptyState" });
+      expect(empty.text()).toContain("No hosts in this time range");
+      expect(empty.find("button").exists()).toBe(false);
     });
   });
 
@@ -839,14 +1255,60 @@ describe("HostsPage", () => {
 
   describe("org switching", () => {
     it("clears ?host= and filter/facet/page params, resets state and refetches", async () => {
-      wrapper = await mountPage({ host: "web-01", name: "web", page: "2" });
+      wrapper = await mountPage({
+        host: "web-01",
+        host_id: "uid-1",
+        name: "web",
+        status: "ACTIVE",
+        kind: "other",
+        os: "linux",
+        page: "2",
+        pageSize: "100",
+        sort: "disk",
+        desc: "true",
+      });
       hostsListState.refresh.mockClear();
       store.state.selectedOrganization = { identifier: "other-org" };
       await flushPromises();
-      expect(router.currentRoute.value.query.host).toBeUndefined();
-      expect(router.currentRoute.value.query.name).toBeUndefined();
-      expect(router.currentRoute.value.query.page).toBeUndefined();
+      expect(router.currentRoute.value.query).toEqual({});
+      expect(hostsListState.nameFilter.value).toBe("");
+      expect(hostsListState.kindFilter.value).toEqual([]);
+      expect(hostsListState.sortBy.value).toBeNull();
+      expect(hostsListState.pageSize.value).toBe(50);
+      // The old org's hosts and requests go before the new ones are asked for.
+      expect(hostsListState.reset).toHaveBeenCalledTimes(1);
       expect(hostsListState.refresh).toHaveBeenCalled();
+    });
+
+    it("loads the list once when the new org has hosts and the old one had none", async () => {
+      workloadStates.value = { hosts: "undetected" };
+      wrapper = await mountPage();
+      hostsListState.refresh.mockClear();
+      detectionRefresh.mockImplementationOnce(async () => {
+        workloadStates.value = { hosts: "detected" };
+        await nextTick();
+      });
+      store.state.selectedOrganization = { identifier: "other-org" };
+      await flushPromises();
+      expect(hostsListState.refresh).toHaveBeenCalledTimes(1);
+    });
+
+    it("takes the old org's hosts off the real table while the new org loads", async () => {
+      wrapper = await mountPage({}, { OTable: false });
+      const hosts = () => wrapper.findAll('[data-test^="hosts-row-"]');
+      expect(hosts()).toHaveLength(3);
+      hostsListState.reset.mockImplementationOnce(() => {
+        hostsListState.rows.value = [];
+        hostsListState.filteredRows.value = [];
+        hostsListState.pagedRows.value = [];
+        hostsListState.loadedRange.value = null;
+      });
+      hostsListState.refresh.mockClear();
+      hostsListState.refresh.mockReturnValueOnce(new Promise(() => {}));
+      store.state.selectedOrganization = { identifier: "other-org" };
+      await flushPromises();
+      expect(hostsListState.refresh).toHaveBeenCalledTimes(1);
+      expect(hosts()).toHaveLength(0);
     });
   });
 
@@ -862,7 +1324,12 @@ describe("HostsPage", () => {
     });
 
     it("renders the de-jargonized liveness banner with its own Retry", async () => {
-      hostsListState.banners.value = { liveness: true, lastSeen: false };
+      hostsListState.banners.value = {
+        liveness: true,
+        lastSeen: false,
+        capped: false,
+        partial: false,
+      };
       wrapper = await mountPage();
       const banner = wrapper.find('[data-test="hosts-liveness-banner"]');
       expect(banner.exists()).toBe(true);
@@ -873,11 +1340,70 @@ describe("HostsPage", () => {
     });
 
     it("renders the last-seen banner when the SQL side failed", async () => {
-      hostsListState.banners.value = { liveness: false, lastSeen: true };
+      hostsListState.banners.value = {
+        liveness: false,
+        lastSeen: true,
+        capped: false,
+        partial: false,
+      };
       wrapper = await mountPage();
       const banner = wrapper.find('[data-test="hosts-lastseen-banner"]');
       expect(banner.exists()).toBe(true);
       expect(banner.text()).toContain("Inactive hosts and last-seen are unavailable");
+    });
+
+    it("says when the list may be cut", async () => {
+      hostsListState.banners.value = {
+        liveness: false,
+        lastSeen: false,
+        capped: true,
+        partial: false,
+      };
+      wrapper = await mountPage();
+      expect(wrapper.find('[data-test="hosts-capped-banner"]').text()).toContain("10,000");
+      expect(wrapper.find('[data-test="hosts-capped-banner"]').text()).not.toMatch(/more than|pod/);
+    });
+
+    it("says when the server read only part of the range", async () => {
+      hostsListState.banners.value = { ...hostsListState.banners.value, partial: true };
+      wrapper = await mountPage();
+      expect(wrapper.find('[data-test="hosts-partial-banner"]').text()).toContain(
+        "inactive hosts may be missing",
+      );
+    });
+
+    it("keeps the banners off the page's edges", async () => {
+      hostsListState.banners.value = {
+        liveness: true,
+        lastSeen: true,
+        capped: true,
+        partial: false,
+      };
+      wrapper = await mountPage();
+      const banners = wrapper.findAllComponents({ name: "OBanner" });
+      expect(banners).toHaveLength(3);
+      for (const banner of banners)
+        expect(banner.element.parentElement!.className).toContain("px-page-edge");
+    });
+
+    it("keeps loading while a refresh that replaced another still runs", async () => {
+      wrapper = await mountPage();
+      const settle: Array<() => void> = [];
+      hostsListState.refresh.mockImplementation(() => new Promise((r) => settle.push(() => r(0))));
+      const loading = () => wrapper.findComponent({ name: "OTable" }).props("loading");
+      const pick = () =>
+        wrapper
+          .findComponent({ name: "DateTime" })
+          .vm.$emit("on:date-change", { startTime: 1, endTime: 2 });
+      pick();
+      pick();
+      settle[0]();
+      await flushPromises();
+      expect(loading()).toBe(true);
+      settle[1]();
+      await flushPromises();
+      expect(loading()).toBe(false);
+      hostsListState.refresh.mockResolvedValue(undefined);
     });
   });
 
@@ -1034,6 +1560,33 @@ describe("HostsPage", () => {
       wrapper.findComponent({ name: "OTabs" }).vm.$emit("change", "table");
       await flushPromises();
       expect(hostsListState.refresh).toHaveBeenCalledTimes(1);
+    });
+
+    it("tells the map every pod of a machine, and opens it by an older one", async () => {
+      const hostNames = [makeRow({ host_name: "pod-new" }), makeRow({ host_name: "pod-old" })].map(
+        (row) => row.hostNames[0],
+      );
+      hostsListState.rows.value = [
+        makeRow({ host_name: "pod-new", rowKey: "uid-1", k8s_node_uid: "uid-1", hostNames }),
+      ];
+      wrapper = await mountPage({ view: "dependencies" });
+      expect(deps().props("knownHosts")).toEqual(["pod-new", "pod-old"]);
+      deps().vm.$emit("open", "pod-old");
+      await flushPromises();
+      expect(router.currentRoute.value.query).toMatchObject({ host: "pod-old", host_id: "uid-1" });
+    });
+
+    it("charts a host only the map knows, without looking it up", async () => {
+      wrapper = await mountPage({ view: "dependencies" });
+      deps().vm.$emit("open", "net-only");
+      await flushPromises();
+      expect(wrapper.findComponent({ name: "HostDetailDrawer" }).props()).toMatchObject({
+        hostName: "net-only",
+        status: "UNKNOWN",
+        state: "ready",
+        notice: null,
+      });
+      expect(fetchStreamMock).not.toHaveBeenCalled();
     });
 
     it("opens a host's drawer from the map", async () => {

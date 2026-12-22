@@ -2912,6 +2912,20 @@ describe("IncidentDetailDrawer.vue", () => {
       });
     });
 
+    it("opens the map from the Service graph button without the Traces licence", async () => {
+      store.state.zoConfig.features = { traces: "locked" };
+      await mountIncident();
+      const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+      const button = wrapper.get('[data-test="incident-overview-service-graph"]');
+
+      expect(wrapper.find('[data-test="incident-overview-service-link"]').exists()).toBe(false);
+      expect(button.attributes("aria-disabled")).toBeUndefined();
+      expect(button.find('[data-test="o-icon"]').exists()).toBe(false);
+      await button.trigger("click");
+
+      expect(push).toHaveBeenLastCalledWith(expect.objectContaining({ name: "incidentMap" }));
+    });
+
     it("puts the Service map tab after Activity and opens the map on it", async () => {
       await mountIncident();
 
@@ -2936,7 +2950,7 @@ describe("IncidentDetailDrawer.vue", () => {
       expect(tabNames()[0]).toBe("serviceGraph");
     });
 
-    it("hides the Service map outside Enterprise and when Traces is license-locked", async () => {
+    it("hides the Service map outside Enterprise, and keeps it when Traces is license-locked", async () => {
       awsConfig.isEnterprise = "false";
       await mountIncident({ links } as never);
       expect(tabNames()).not.toContain("serviceGraph");
@@ -2948,7 +2962,7 @@ describe("IncidentDetailDrawer.vue", () => {
       awsConfig.isEnterprise = "true";
       store.state.zoConfig.features = { traces: "locked" };
       await mountIncident();
-      expect(tabNames()).not.toContain("serviceGraph");
+      expect(tabNames()).toContain("serviceGraph");
     });
   });
 

@@ -19,7 +19,6 @@ import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
 import searchService from "@/services/search";
-import { b64EncodeUnicode } from "@/utils/formatters";
 import SearchBar from "@/plugins/logs/SearchBar.vue";
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
@@ -27,22 +26,20 @@ vi.mock("@/services/search", () => ({ default: { search: vi.fn() } }));
 
 const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ id: i + 1 }));
 
-describe("SearchBar custom range download with a SQL LIMIT", () => {
+describe("SearchBar custom range download with a SQL LIMIT or OFFSET", () => {
   let wrapper: VueWrapper<any> | undefined;
   let downloaded: any[] | undefined;
 
   const run = async (
     sql: string,
-    serverRows: number,
+    server: { from: number; rows: number },
     initial: number,
     range: number,
-    encoded = false,
   ) => {
     vi.mocked(searchService.search).mockResolvedValue({
-      data: { hits: rows(serverRows) },
+      data: { from: server.from, hits: rows(server.rows) },
     } as any);
     wrapper!.vm.searchObj.data.customDownloadQueryObj = {
-      ...(encoded ? { encoding: "base64" } : {}),
       query: { sql, from: 0, size: 50 },
     };
     wrapper!.vm.downloadCustomInitialNumber = initial;
@@ -69,32 +66,16 @@ describe("SearchBar custom range download with a SQL LIMIT", () => {
     wrapper = undefined;
   });
 
-  it("downloads only the requested range when the query has LIMIT 2000", async () => {
-    const sent = await run('select * from "app" limit 2000', 2000, 1, 500);
-    expect(sent.size).toBe(2000);
+  it("cuts the range in the browser when the SQL pages itself, even if it does not parse here", async () => {
+    await run('select * from "app" offset 5 rows', { from: 0, rows: 2000 }, 101, 500);
     expect(downloaded).toHaveLength(500);
+    expect(downloaded![0].id).toBe(101);
   });
 
-  it("reads the row count from LIMIT n OFFSET m", async () => {
-    const sent = await run('select * from "app" limit 300 offset 5', 300, 1, 100);
-    expect(sent.size).toBe(300);
-    expect(downloaded).toHaveLength(100);
-  });
-
-  it("reads a base64-encoded download query", async () => {
-    const sent = await run(b64EncodeUnicode('select * from "app" limit 2000'), 2000, 1, 500, true);
-    expect(sent.size).toBe(2000);
-    expect(downloaded).toHaveLength(500);
-  });
-
-  it("finds the LIMIT of a set-operation query", async () => {
-    await run('select a from "x" union all select a from "y" limit 100', 100, 1, 50);
-    expect(downloaded).toHaveLength(50);
-  });
-
-  it("keeps asking the server for the window when there is no LIMIT", async () => {
-    const sent = await run('select * from "app"', 500, 11, 500);
+  it("keeps the rows the server paged", async () => {
+    const sent = await run('select * from "app"', { from: 10, rows: 500 }, 11, 500);
     expect(sent).toMatchObject({ from: 10, size: 500 });
     expect(downloaded).toHaveLength(500);
+    expect(downloaded![0].id).toBe(1);
   });
 });
