@@ -20,7 +20,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 #[cfg(feature = "enterprise")]
-use config::meta::autoobserve::{is_reserved_kv_key, kv_key_in_namespace};
+use config::meta::autoobserve::is_reserved_kv_key;
+use config::meta::autoobserve::kv_key_in_namespace;
 use hashbrown::HashMap;
 
 use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::kv};
@@ -55,7 +56,6 @@ use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::kv};
     )
 )]
 pub async fn get(Path((org_id, key)): Path<(String, String)>) -> Response {
-    #[cfg(feature = "enterprise")]
     if is_reserved(&key) {
         return reserved_key_refused();
     }
@@ -107,7 +107,6 @@ pub async fn get(Path((org_id, key)): Path<(String, String)>) -> Response {
 )]
 pub async fn set(Path((org_id, key)): Path<(String, String)>, body: Bytes) -> Response {
     let key = key.trim();
-    #[cfg(feature = "enterprise")]
     if is_reserved(key) {
         return reserved_key_refused();
     }
@@ -160,7 +159,6 @@ pub async fn set(Path((org_id, key)): Path<(String, String)>, body: Bytes) -> Re
     )
 )]
 pub async fn delete(Path((org_id, key)): Path<(String, String)>) -> Response {
-    #[cfg(feature = "enterprise")]
     if is_reserved(&key) {
         return reserved_key_refused();
     }
@@ -222,30 +220,26 @@ pub async fn list(
     }
 }
 
-/// The namespace holds investigation marks and owners' dismissals of hidden alerts (P4-Q2).
-#[cfg(feature = "enterprise")]
 fn reserved_key_refused() -> Response {
-    MetaHttpResponse::forbidden(
-        "This key is reserved for alert analysis and cannot be read or changed here.",
-    )
+    MetaHttpResponse::forbidden("This key is reserved and cannot be read or changed here.")
 }
 
-/// AutoObserve rows hold alert marks; `ai_toolsets/` rows hold the installation's sealed OAuth
-/// apps.
+/// Internal sample-data state and enterprise-only namespaces share the kv table but not the
+/// user-visible key space.
 #[cfg(feature = "enterprise")]
 fn is_reserved(key: &str) -> bool {
-    is_reserved_kv_key(key)
+    kv_key_in_namespace(key, openobserve_core::sample_data::KV_PREFIX)
+        || is_reserved_kv_key(key)
         || kv_key_in_namespace(key, config::prebuilt_ai_toolsets::SHARED_APPS_KV_NAMESPACE)
 }
 
-#[cfg(feature = "enterprise")]
-fn listable(keys: Vec<String>) -> Vec<String> {
-    keys.into_iter().filter(|key| !is_reserved(key)).collect()
+#[cfg(not(feature = "enterprise"))]
+fn is_reserved(key: &str) -> bool {
+    kv_key_in_namespace(key, openobserve_core::sample_data::KV_PREFIX)
 }
 
-#[cfg(not(feature = "enterprise"))]
 fn listable(keys: Vec<String>) -> Vec<String> {
-    keys
+    keys.into_iter().filter(|key| !is_reserved(key)).collect()
 }
 
 #[cfg(test)]
@@ -373,7 +367,7 @@ mod tests {
 
     #[cfg(not(feature = "enterprise"))]
     #[tokio::test]
-    async fn a_build_without_enterprise_reserves_no_key() {
+    async fn a_build_without_enterprise_allows_enterprise_reserved_namespaces() {
         let org = setup().await;
         let uri = format!("/{org}/kv/_o2_ao%2Fmark%2Fx");
         assert_eq!(send("POST", &uri, "v").await.0, StatusCode::OK);
@@ -383,6 +377,57 @@ mod tests {
         );
         assert_eq!(send("DELETE", &uri, "").await.0, StatusCode::OK);
         assert_eq!(stored(&org, "_o2_ao/mark/x").await, None);
+    }
+
+    #[tokio::test]
+    async fn sample_data_internal_key_is_reserved_and_hidden() {
+        let org = setup().await;
+        let key = openobserve_core::sample_data::KV_KEY;
+        kv_store::set(&org, key, b"{\"status\":\"loaded\"}")
+            .await
+            .unwrap();
+        let uri_key = key.replace('/', "%2F");
+        let uri = format!("/{org}/kv/{uri_key}");
+        for method in ["GET", "POST", "DELETE"] {
+            let (status, body) = send(method, &uri, "v").await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri_key}: {body}");
+            assert!(body.contains("reserved"), "{method} {uri_key}: {body}");
+        }
+        assert_eq!(
+            stored(&org, key).await.as_deref(),
+            Some(&b"{\"status\":\"loaded\"}"[..])
+        );
+        let (status, body) = send("GET", &format!("/{org}/kv"), "").await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "[]"));
+    }
+
+    #[tokio::test]
+    async fn sample_data_does_not_touch_user_key_named_sample_data() {
+        let org = setup().await;
+        let uri = format!("/{org}/kv/sample_data");
+        assert_eq!(send("POST", &uri, "hello").await.0, StatusCode::OK);
+        assert_eq!(
+            openobserve_core::sample_data::get(&org).await.unwrap(),
+            Default::default()
+        );
+        openobserve_core::sample_data::put(
+            &org,
+            openobserve_core::sample_data::PutSampleDataRequest {
+                start_time: 100,
+                end_time: 200,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            send("GET", &uri, "").await,
+            (StatusCode::OK, "hello".into())
+        );
+        openobserve_core::sample_data::delete(&org).await.unwrap();
+        assert_eq!(
+            send("GET", &uri, "").await,
+            (StatusCode::OK, "hello".into())
+        );
     }
 
     #[cfg(feature = "enterprise")]

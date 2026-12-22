@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::kv;
 
-const KV_KEY: &str = "sample_data";
+pub const KV_PREFIX: &str = "_o2_internal/";
+pub const KV_KEY: &str = "_o2_internal/sample_data";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -55,7 +56,7 @@ pub enum SampleDataError {
 pub async fn get(org_id: &str) -> Result<SampleDataState, anyhow::Error> {
     // The table, not the KV cache, so a store error is not read as "no sample data".
     match infra::table::kv_store::get(org_id, KV_KEY).await? {
-        Some(row) => Ok(json::from_slice(&row.value)?),
+        Some(row) => Ok(json::from_slice(&row.value).unwrap_or_default()),
         None => Ok(SampleDataState::default()),
     }
 }
@@ -137,6 +138,15 @@ mod tests {
         assert_eq!(saved.status, SampleDataStatus::Loaded);
         assert_eq!((saved.start_time, saved.end_time), (Some(100), Some(200)));
         assert_eq!(get(&org).await.unwrap(), saved);
+    }
+
+    #[tokio::test]
+    async fn get_with_unreadable_stored_state_is_status_none() {
+        let org = setup().await;
+        kv::set(&org, KV_KEY, bytes::Bytes::from_static(b"not-json"))
+            .await
+            .unwrap();
+        assert_eq!(get(&org).await.unwrap(), SampleDataState::default());
     }
 
     #[tokio::test]
