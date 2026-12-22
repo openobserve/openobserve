@@ -741,8 +741,11 @@ export class LogsPage {
         await this.expectStreamPickerClosed();
         // Only the checkbox cell adds to the selection instead of replacing it.
         await (await this.filterStreamPickerTo('e2e_automate')).locator('[data-select-checkbox]').click();
-        await this.page.keyboard.press('Escape');
-        await this.expectStreamPickerClosed();
+        // The checkbox cell's hover tooltip can be the topmost layer, so one Escape may only close the tooltip.
+        await expect(async () => {
+            await this.page.keyboard.press('Escape');
+            await expect(this.getStreamPickerPopover()).toBeHidden({ timeout: 2000 });
+        }).toPass({ timeout: 15000 });
         await expect
             .poll(async () => ((await trigger.getAttribute('data-test-selected-value')) || '').split(',').sort(), {
                 message: 'both default and e2e_automate should be selected in the stream picker',
