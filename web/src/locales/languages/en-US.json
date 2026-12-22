@@ -42243,7 +42243,7 @@
         "notMeasured": "Not measured",
         "notMeasuredNote": "This is not the same as no drops.",
         "none": "The Collector reports no dropped points.",
-        "lost": "The merged counter is too low. Each dropped point is a whole window of one merged series, with every sender counted in it.",
+        "lost": "The counters this Collector merges are too low. Each dropped point is a whole window of one merged series, with every sender counted in it.",
         "reason": {
           "late": "{count} arrived too late: a newer window of its series was already written. | {count} arrived too late: a newer window of their series was already written.",
           "olderStart": "{count} started before the merged counter: a sender's previous reading was older than the counter's first window. | {count} started before the merged counter: a sender's previous reading was older than the counter's first window.",
