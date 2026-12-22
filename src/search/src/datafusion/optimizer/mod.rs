@@ -94,6 +94,7 @@ use crate::{
             leader_scan_check::LeaderScanCheckRule,
             remote_scan::generate_remote_scan_rules,
             shared_subplan::SharedSubplanRule,
+            stream_aggregate::SliceOnlyDrainRule,
         },
         request::Request,
     },
@@ -254,6 +255,7 @@ pub fn generate_physical_optimizer_rules(
     rules.push(Arc::new(JoinReorderRule::new()));
 
     let mut has_remote_scan = false;
+    let mut drain_slice = false;
     for context in contexts.into_iter() {
         match context {
             PhysicalOptimizerContext::RemoteScan(context) => {
@@ -265,6 +267,7 @@ pub fn generate_physical_optimizer_rules(
             }
             PhysicalOptimizerContext::StreamingAggregation(context) => {
                 if let Some(context) = context {
+                    drain_slice = context.slice_only;
                     rules.push(generate_streaming_agg_rules(context));
                 }
             }
@@ -282,6 +285,11 @@ pub fn generate_physical_optimizer_rules(
     // Must be the last rewrite: the shared markers are merged only after every copy is rewritten.
     if config::get_config().search.feature_shared_cte_enabled {
         rules.push(Arc::new(SharedSubplanRule::new()));
+    }
+
+    // After every rewrite, so a slice-only slice writes the same window as an answering one.
+    if drain_slice {
+        rules.push(Arc::new(SliceOnlyDrainRule));
     }
 
     // Must be last: it checks the plan every rewrite above produced.

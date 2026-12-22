@@ -38,7 +38,8 @@ test.describe('SLO health card toggles off on a second click (#16795)', { tag: [
     await createSloViaApi(page, countDefinition({ name, stream }));
 
     await pm.sloListPage.goto(ORG);
-    await pm.sloListPage.expectRowVisible(name);
+    // The list pages at 25 rows and a shared org holds many SLOs, so narrow it to this one.
+    await pm.sloListPage.filterTo(name);
     await pm.sloListPage.expectStatSelected('total', true);
 
     // A brand-new SLO is unmeasured (no_data), so the Meeting filter hides it.

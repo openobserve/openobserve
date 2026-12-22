@@ -56,6 +56,7 @@ const FN_NAME_MAX_LEN: usize = 256;
 const FN_RESERVED_NAMES: [&str; 2] = ["bulk", "test"];
 const FN_NAME_RULE: &str = "Function name must start with a letter or underscore and use only letters, numbers and underscores";
 
+#[derive(Debug)]
 pub enum FunctionDeleteError {
     NotFound,
     FunctionInUse(String),
@@ -556,7 +557,7 @@ pub async fn get_pipeline_dependencies(
     Ok(MetaHttpResponse::json(PipelineDependencyResponse { list }))
 }
 
-async fn get_dependencies(
+pub(crate) async fn get_dependencies(
     org_id: &str,
     func_name: &str,
 ) -> Result<Vec<PipelineDependencyItem>, infra::errors::Error> {

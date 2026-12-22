@@ -30,7 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-else-if="fieldsView?.sample && !fieldsView.sample.sizes_available"
       variant="info"
       dense
-      class="mx-4 mt-3 shrink-0"
+      class="mx-page-edge mt-3 shrink-0"
       data-test="telemetry-advisor-sizes-unavailable"
     >
       {{ t("telemetryAdvisor.fields.sizesUnavailable") }}
@@ -38,6 +38,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div class="card-container flex min-h-0 flex-1 flex-col overflow-hidden">
       <OTable
         :frame="false"
+        :fill-height="false"
         :data-test="`telemetry-advisor-${labels ? 'labels' : 'fields'}-table`"
         :data="rows"
         :columns="columns"
@@ -57,6 +58,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :loading-reset-key="`${flag}/${sortBy}/${sortOrder}`"
         :error="loadError"
         :row-actions="rowActions"
+        :selection="labels ? 'multiple' : 'none'"
+        v-model:selected-ids="selectedLabels"
+        :is-row-selectable="canMerge"
         :persist-columns="true"
         :table-id="labels ? 'telemetry-advisor-labels' : 'telemetry-advisor-fields'"
         @pagination-change="onPageChange"
@@ -97,22 +101,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
         </template>
         <template #toolbar-trailing>
-          <OButton
+          <ORefreshButton
+            layout="inline"
             variant="outline"
-            size="icon-sm"
-            icon-left="refresh"
+            :last-run-at="fieldsQuery.dataUpdatedAt.value || null"
             :loading="fieldsQuery.isFetching.value"
             data-test="telemetry-advisor-fields-refresh"
             @click="refresh"
-          >
-            <OTooltip side="bottom" :content="t('telemetryAdvisor.refresh')" />
-          </OButton>
+          />
           <AdvisorAboutButton
             :label="t('telemetryAdvisor.fields.about')"
             data-test="telemetry-advisor-fields-about"
           >
             <OText variant="meta" as="p">{{ periodLine }}</OText>
           </AdvisorAboutButton>
+        </template>
+        <template v-if="labels" #selection-actions>
+          <OButton
+            variant="outline"
+            size="sm"
+            data-test="telemetry-advisor-labels-merge"
+            @click="mergeOpen = true"
+          >
+            {{ t("telemetryAdvisor.merge.open") }}
+          </OButton>
         </template>
         <template #cell-name="{ row }">
           <span class="inline-flex min-w-0 items-center gap-1.5">
@@ -132,18 +144,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <template #empty>
           <OEmptyState
             v-if="!fieldsQuery.isPending.value"
-            size="block"
-            illustration="box"
+            size="inline"
             :title="t('telemetryAdvisor.fields.empty')"
-            :filtered="flag !== 'all' || !!search"
+            :filtered="filtered"
+            :action-label="filtered ? t('emptyState.filtered.action') : undefined"
             @action="clearFilters"
           />
         </template>
         <template #error="{ message }">
-          <OEmptyState preset="load-error" :description="raw(message)" @action="refresh" />
+          <OEmptyState
+            preset="load-error"
+            size="inline"
+            :action-label="t('telemetryAdvisor.retry')"
+            :description="raw(message)"
+            @action="refresh"
+          />
         </template>
       </OTable>
     </div>
+    <AdvisorLabelMergeDrawer
+      v-if="labels"
+      v-model:open="mergeOpen"
+      :stream="stream"
+      :labels="selectedLabels"
+    />
   </div>
 </template>
 
@@ -152,10 +176,10 @@ import { computed, onScopeDispose, ref, watch } from "vue";
 import { keepPreviousData, useQuery } from "@tanstack/vue-query";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef, OTablePaginationParams } from "@/lib/core/Table/OTable.types";
+import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
-import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
@@ -175,6 +199,7 @@ import { advisorFieldsQuery } from "@/services/telemetry_advisor.queries";
 import { useStreamSample } from "@/composables/telemetryAdvisor/useStreamSample";
 import AdvisorAboutButton from "./AdvisorAboutButton.vue";
 import AdvisorNotAnalysed from "./AdvisorNotAnalysed.vue";
+import AdvisorLabelMergeDrawer from "./AdvisorLabelMergeDrawer.vue";
 import { openDrop } from "./advisorRule";
 import { formatShare } from "./advisorFormat";
 import { useAdvisorSort } from "./useAdvisorSort";
@@ -192,6 +217,9 @@ const q = ref("");
 const page = ref(1);
 const pageSize = ref(20);
 const { sortBy, sortOrder, onSortChange } = useAdvisorSort<FieldSort>(page, "size", "desc");
+const selectedLabels = ref<string[]>([]);
+const mergeOpen = ref(false);
+const canMerge = (row: FieldView) => row.mergeable;
 let timer: ReturnType<typeof setTimeout> | undefined;
 watch(search, (value) => {
   clearTimeout(timer);
@@ -228,7 +256,6 @@ const loadError = computed(() =>
 
 const dash = "—";
 const bytes = (n: number | null) => (n == null ? dash : formatBytes(n));
-const count = (n: number | null) => (n == null ? dash : formatCount(n));
 
 const columns = computed<OTableColumnDef<FieldView>[]>(() => {
   const num = { align: "right" as const };
@@ -266,6 +293,7 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
       header: t("telemetryAdvisor.columns.share"),
       accessorFn: (r) => formatShare(r.share),
       size: 90,
+      hideable: true,
       meta: num,
     },
     {
@@ -274,19 +302,11 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
       accessorFn: (r) => formatShare(r.empty_ratio),
       size: 90,
       sortable: true,
+      hideable: true,
       meta: num,
     },
   );
-  if (labels.value) {
-    cols.push({
-      id: "distinct",
-      header: t("telemetryAdvisor.columns.distinct"),
-      accessorFn: (r) => count(r.distinct_in_sample),
-      size: 130,
-      sortable: true,
-      meta: { ...num, headerTooltip: t("telemetryAdvisor.columns.distinctHelp") },
-    });
-  } else {
+  if (!labels.value) {
     cols.push(
       {
         id: "avg",
@@ -303,11 +323,11 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
   cols.push(
     {
       id: "filtered",
-      header: t("telemetryAdvisor.columns.filterRefs"),
+      header: t("telemetryAdvisor.columns.filters"),
       accessorFn: (r) => formatCount(r.filtered),
       size: 120,
       sortable: true,
-      meta: { ...num, headerTooltip: t("telemetryAdvisor.columns.filterRefsHelp") },
+      meta: { ...num, headerTooltip: t("telemetryAdvisor.columns.filtersHelp") },
     },
     {
       id: "grouped",
@@ -330,7 +350,7 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
   }
   // A field rule needs the sample's figures, so an unsampled stream offers no Drop.
   if (!labels.value && fieldsView.value?.sampled) {
-    cols.push({ id: "actions", header: raw(""), isAction: true });
+    cols.push({ id: "actions", header: t("common.actions"), isAction: true });
   }
   return cols;
 });
@@ -338,7 +358,7 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
 const rowActions = computed(() => [
   {
     id: "drop",
-    label: t("telemetryAdvisor.actions.drop"),
+    label: t("telemetryAdvisor.actions.dropField"),
     icon: "block" as const,
     inline: true,
     onSelect: (row: FieldView) =>
@@ -348,8 +368,9 @@ const rowActions = computed(() => [
 
 const periodLine = computed(() => {
   const view = fieldsView.value;
-  const queries = t("telemetryAdvisor.period.queries", { days: view?.window_days ?? 30 });
-  if (!view?.sample) return queries;
+  if (!view) return raw("");
+  const queries = t("telemetryAdvisor.period.queries", { days: view.window_days });
+  if (!view.sample) return queries;
   return t("telemetryAdvisor.period.sizes", {
     queries,
     files: view.sample.files_sampled,
@@ -361,6 +382,7 @@ const onFlag = (value: unknown) => {
   flag.value = (value as typeof flag.value) || "all";
   page.value = 1;
 };
+const filtered = computed(() => flag.value !== "all" || !!search.value);
 const clearFilters = () => {
   flag.value = "all";
   search.value = "";

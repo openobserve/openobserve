@@ -130,7 +130,13 @@ const mountCharts = (initial: CoverageRow | null, range: ChartRange = "24h") => 
     },
   });
   const wrapper = mount(Host, { global: { plugins: [i18n, store] } });
-  return { wrapper, rowRef, rangeRef, charts: () => charts.charts.value };
+  return {
+    wrapper,
+    rowRef,
+    rangeRef,
+    charts: () => charts.charts.value,
+    scopes: () => charts.scopes.value,
+  };
 };
 
 beforeEach(() => {
@@ -512,6 +518,33 @@ describe("useServiceCharts on a logs service", () => {
     ).toEqual(["logs", "traces"]);
     const logs = calls().find((c) => c[0].pageType === "logs") as Call;
     expect(sqlOf(logs)).not.toContain("FILTER");
+  });
+
+  const own = {
+    ...info("default", "logs", { service_name: "pg", k8s_namespace_name: "ns" }),
+    filter_aliases: { service_name: ["job"] },
+  };
+  const events = {
+    ...info("k8s_events", "logs", { k8s_namespace_name: "ns" }, ["service"]),
+    filter_aliases: { k8s_cluster: ["k8s_cluster_name"] },
+  };
+  const sample = info("sample_stream", "logs", { service_name: "pg" });
+  const wide = info("default", "logs", { k8s_namespace_name: "ns" }, ["service"]);
+  it.each([
+    ["its own stream over one that dropped the service listed first", [events, sample, own], own],
+    ["its own stream over another scoped to the service listed first", [sample, events, own], own],
+    ["another stream scoped to the service when its own dropped it", [wide, sample], sample],
+  ])("reads %s, with that stream's aliases", async (_, logs, want) => {
+    api.correlate.mockResolvedValue(correlation("pg", [], logs));
+    api.getStream.mockResolvedValue(schema({ _timestamp: "Int64", level: "Utf8" }));
+    const { scopes } = mountCharts(row("pg", [{ type: "logs", name: "default" }]));
+    await flushPromises();
+    expect(api.getStream).toHaveBeenCalledWith(want.stream_name, "logs", true);
+    expect(scopes().logs).toEqual({
+      stream: want.stream_name,
+      filters: want.filters,
+      aliases: want.filter_aliases ?? {},
+    });
   });
 });
 

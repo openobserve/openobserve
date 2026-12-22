@@ -13,6 +13,7 @@ import {
   METRIC_HOST,
   PANELS,
   newRun,
+  newSeedRequestContext,
   seedPointExplorerData,
   cleanupPointExplorerData,
   dashboardUrl,
@@ -29,7 +30,7 @@ test.describe("Dashboard chart-point explorers", () => {
 
   test.beforeAll(async ({ playwright }) => {
     test.setTimeout(240000);
-    const request = await playwright.request.newContext();
+    const request = await newSeedRequestContext(playwright);
     try {
       await seedPointExplorerData(request, run);
     } finally {

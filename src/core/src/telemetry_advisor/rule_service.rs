@@ -45,11 +45,13 @@ use o2_enterprise::enterprise::telemetry_advisor::{
 
 use super::{
     read::{ReadError, StreamSet, can_read},
-    rule_apply,
+    rule_apply::{self, Rights},
+    rule_undo,
     rules::{
         CollectorView, DEPENDENCY_TEXTS, DependencyView, DependentObject, DependentQuery,
-        EffectMeasure, EffectView, PipelineView, PreviewView, RuleView, SnippetView, StoredFigures,
-        count_query, effect_queries, field_queries, is_rule_id, pipeline_view, stream_queries,
+        EffectMeasure, EffectView, PipelineView, PreviewView, RuleView, SnippetView, StopView,
+        StoredFigures, count_query, effect_queries, field_queries, is_rule_id, pipeline_view,
+        stream_queries,
     },
     service::{
         last_run, latest_sample, quote, readable, require_readable, run_rows, stream_filter,
@@ -190,29 +192,26 @@ pub async fn list_rules(org: &str, user: &str) -> Result<Vec<RuleView>, ReadErro
     Ok(views)
 }
 
-/// Stops tracking; the change at the sender or in the pipeline stays.
-pub async fn stop_tracking(org: &str, user: &str, id: &str) -> Result<(), ReadError> {
+/// The rule leaves the list last, so after a failure in between, stopping it again finishes the
+/// job.
+pub async fn stop_tracking(
+    org: &str,
+    user: &str,
+    id: &str,
+    rights: Rights,
+) -> Result<StopView, ReadError> {
     let rule = tracked(org, user, id).await?;
     let pending_since = now_micros() - PENDING_STALE_MICROS;
-    // A timed-out apply may still have saved its write, so a stale row is reconciled first.
-    if rule.state == advisor_rules::PENDING && rule.created_at < pending_since {
-        let valid = validate_target(org, &target_of(&rule)?).map_err(ReadError::Invalid)?;
-        if rule_apply::confirm_if_landed(org, &rule, &valid).await? {
-            return Err(ReadError::Conflict(
-                "the change was saved after all, so the rule is tracked now; stop tracking it again to remove it from the list"
-                    .to_string(),
-            ));
-        }
-    }
-    if advisor_rules::delete_settled(get_orm_client_rw().await, org, &rule.id, pending_since)
-        .await?
-    {
-        return Ok(());
-    }
-    if rule.state == advisor_rules::PENDING {
+    if rule.state == advisor_rules::PENDING && rule.created_at >= pending_since {
         return Err(ReadError::Conflict(
             "the rule is still being applied; try again in a moment".to_string(),
         ));
+    }
+    let undone = rule_undo::undo(org, user, &rule, rights).await?;
+    if advisor_rules::delete_settled(get_orm_client_rw().await, org, &rule.id, pending_since)
+        .await?
+    {
+        return Ok(undone);
     }
     Err(not_found(id))
 }
@@ -287,7 +286,7 @@ async fn tracked(
 }
 
 /// The target a stored rule was registered with.
-fn target_of(rule: &advisor_rules::Model) -> Result<RuleTarget, ReadError> {
+pub(super) fn target_of(rule: &advisor_rules::Model) -> Result<RuleTarget, ReadError> {
     Ok(RuleTarget {
         kind: rule.kind.parse().map_err(|e: String| anyhow::anyhow!(e))?,
         stream_type: StreamType::from(rule.stream_type.as_str()),

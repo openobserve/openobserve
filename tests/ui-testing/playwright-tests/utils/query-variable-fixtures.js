@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 // Data, dashboard API and request tracking for the Query Values variable specs (openobserve#15355).
-const { getAuthHeaders, getOrgIdentifier } = require('./cloud-auth.js');
+const { getAuthHeaders, getOrgIdentifier, sessionFetch } = require('./cloud-auth.js');
 const { ingestBase } = require('./ingest-url.js');
 const testLogger = require('./test-logger.js');
 const { ingestWithRetry, INGEST_RETRY_BUDGET_MS } = require('./ingest-retry.js');
@@ -58,7 +58,7 @@ let layoutSeq = 0;
 const createdDashboardIds = [];
 
 async function api(method, path, body) {
-  const res = await fetch(`${BASE}/api/${ORG()}${path}`, {
+  const res = await sessionFetch(`${BASE}/api/${ORG()}${path}`, {
     method,
     headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),

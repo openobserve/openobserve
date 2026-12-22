@@ -121,12 +121,6 @@ test.describe("Search re-runs after a tab switch and during a histogram load (#1
         .toBe(1);
       await pm.logsPage.expectResultsGridSettledWithRows();
 
-      const histogramB = page.waitForResponse(
-        (r) =>
-          pm.logsPage.isHistogramUrl(new URL(r.url())) &&
-          r.request() !== held[0].request(),
-        { timeout: 30000 },
-      );
       const sent = pm.logsPage.trackSearchRequests({ stream: STREAM });
       await pm.logsPage.setQueryEditorContent("level = 'error'");
       await pm.logsPage.runQueryWithShortcut();
@@ -140,11 +134,23 @@ test.describe("Search re-runs after a tab switch and during a histogram load (#1
           { timeout: 30000, message: "Setup: the shortcut starts run B" },
         )
         .toBe(true);
-      const response = await histogramB;
-      expect(
-        pm.logsPage.histogramTotalFromStream(await response.text()),
-        "run B's histogram counts its own 60 rows",
-      ).toBe(ERRORS);
+      await expect
+        .poll(
+          () =>
+            sent.some((r) => r.histogram && r.sql.includes("level = 'error'")),
+          {
+            timeout: 30000,
+            message: "run B asks for its own histogram while A's is held",
+          },
+        )
+        .toBe(true);
+      // Chrome may drop a streamed histogram body once the app reads it, so the drawn bars are read instead.
+      await expect
+        .poll(() => pm.logsPage.getHistogramBarState(), {
+          timeout: 30000,
+          message: "run B's drawn histogram counts its own 60 rows",
+        })
+        .toEqual({ bars: ERRORS, loading: false });
       await pm.logsPage.expectHistogramDrawn();
       await held[0].abort().catch(() => {});
     },

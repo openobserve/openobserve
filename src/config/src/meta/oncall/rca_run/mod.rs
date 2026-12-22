@@ -840,6 +840,7 @@ pub(crate) mod fixtures {
             observed: None,
             change_rows: None,
             result_summary: format!("{call_id} summary"),
+            inner_tools: Vec::new(),
         }
     }
 
