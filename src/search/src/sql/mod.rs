@@ -100,6 +100,8 @@ pub struct Sql {
     pub sorted_by_time: bool,
     /// The SQL's own LIMIT, which wins over any request size.
     pub limit_clause: Option<i64>,
+    /// The outermost query has a LIMIT or OFFSET, so the request's `from` and `size` are ignored.
+    pub pages_itself: bool,
 }
 
 impl Sql {
@@ -217,6 +219,7 @@ impl Sql {
             });
 
         let limit_clause = column_visitor.limit.filter(|n| *n > 0);
+        let pages_itself = column_visitor.pages_itself;
 
         // 6. get match_all() value
         let mut match_visitor = MatchVisitor::new(&total_schemas);
@@ -305,6 +308,7 @@ impl Sql {
             order_by,
             sorted_by_time: need_sort_by_time,
             limit_clause,
+            pages_itself,
         })
     }
 

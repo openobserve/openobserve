@@ -114,18 +114,23 @@ async fn resolve_sql(
         req.query.histogram_interval = interval;
     }
 
+    // The SQL's own LIMIT or OFFSET pages the result, so the request's page is ignored.
+    if sql.pages_itself {
+        req.query.from = 0;
+        req.query.size = sql.limit_clause.unwrap_or(0);
+    }
+
     let default_limit = get_config().limit.query_default_limit;
-    let folded = input.mode == SearchMode::FoldedPartitions;
     let whole_window = input.mode == SearchMode::WholeWindow;
-    // An explicit SQL LIMIT wins over the request size.
-    let limit = sql.limit_clause.unwrap_or(req.query.size);
-    // A folded search with no SQL LIMIT keeps the default limit, unless the caller asked for no
-    // cap.
-    let row_cap = (folded && limit <= 0 && limit > QUERY_WITH_NO_LIMIT && default_limit > 0)
+    let limit = req.query.size;
+    // Only these fetch one row past the default limit, to report that the limit cut rows off.
+    let looks_ahead =
+        input.mode == SearchMode::FoldedPartitions || (sql.pages_itself && !whole_window);
+    let row_cap = (looks_ahead && limit <= 0 && limit > QUERY_WITH_NO_LIMIT && default_limit > 0)
         .then_some(default_limit as usize);
     match limit {
-        n if n > 0 => req.query.size = n,
-        _ if folded => {
+        n if n > 0 => {}
+        _ if looks_ahead => {
             if let Some(cap) = row_cap {
                 req.query.size = cap as i64 + 1;
             }
@@ -140,9 +145,17 @@ async fn resolve_sql(
 
 #[cfg(test)]
 mod tests {
-    use config::meta::search::Response;
+    use arrow_schema::{DataType, Field, Schema};
+    use config::{
+        get_config,
+        meta::{
+            search::{Request, Response},
+            stream::StreamType,
+        },
+    };
 
-    use super::ChunkFinish;
+    use super::{ChunkFinish, resolve_sql};
+    use crate::input::{SearchInput, SearchMode};
 
     #[test]
     fn apply_sets_the_histogram_flag_and_the_clamp() {
@@ -156,5 +169,40 @@ mod tests {
         assert_eq!(res.is_histogram_eligible, Some(true));
         assert!(res.is_partial);
         assert_eq!(res.new_start_time, Some(5));
+    }
+
+    #[tokio::test]
+    async fn a_sql_limit_or_offset_replaces_the_request_page() {
+        infra::db_init().await.unwrap();
+
+        let schema = Schema::new(vec![Field::new("_timestamp", DataType::Int64, false)]);
+        let at = Some(1_700_000_000_000_000);
+        infra::schema::merge("resolve_test", "default", StreamType::Logs, &schema, at)
+            .await
+            .unwrap();
+
+        let resolve = async |page: &str, mode: SearchMode| {
+            let sql = format!(r#"SELECT * FROM "default" {page}"#);
+            let req = Request::new(sql, 1_700_000_000_000_000, 1_700_086_400_000_000)
+                .with_from(50)
+                .with_size(10);
+
+            let mut input = SearchInput::new("t", "resolve_test", StreamType::Logs, req);
+            input.mode = mode;
+            let (_, row_cap) = resolve_sql(&mut input).await.unwrap();
+            (input.req.query.from, input.req.query.size, row_cap)
+        };
+
+        let default = get_config().limit.query_default_limit;
+        let capped = (0, default + 1, Some(default as usize));
+        for mode in [SearchMode::Partitions, SearchMode::FoldedPartitions] {
+            assert_eq!(resolve("", mode).await, (50, 10, None));
+            assert_eq!(resolve("LIMIT 100 OFFSET 20", mode).await, (0, 100, None));
+            assert_eq!(resolve("OFFSET 20", mode).await, capped);
+        }
+
+        // The leader caps a whole window that asks for no size.
+        let whole = resolve("OFFSET 20", SearchMode::WholeWindow).await;
+        assert_eq!(whole, (0, 0, None));
     }
 }

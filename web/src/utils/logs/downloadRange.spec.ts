@@ -42,8 +42,8 @@ describe("sqlLimitOf", () => {
     expect(limitOf("(SELECT a FROM s1 LIMIT 5) UNION ALL (SELECT a FROM s2)")).toBeNull();
   });
 
-  it("does not read the OFFSET of a query with no LIMIT as a LIMIT", () => {
-    expect(limitOf('SELECT * FROM "default" OFFSET 5')).toBeNull();
+  it("leaves the row count of an OFFSET with no LIMIT to the server", () => {
+    expect(limitOf('SELECT * FROM "default" OFFSET 5')).toBe(-1);
   });
 
   it("returns null without a LIMIT or without a parsed query", () => {

@@ -726,6 +726,12 @@ mod tests {
         );
         let cte = r#"WITH a AS (SELECT * FROM "default" LIMIT 10) SELECT * FROM a"#;
         assert_eq!(limit(get_sql(cte).await), None);
+
+        assert!(!get_sql(cte).await.pages_itself);
+        for page in ["LIMIT 10 OFFSET 5", "LIMIT (10)", "LIMIT 0", "OFFSET 5"] {
+            let sql = get_sql(&format!(r#"SELECT * FROM "default" {page}"#)).await;
+            assert!(sql.pages_itself, "{page}");
+        }
     }
 
     #[tokio::test]

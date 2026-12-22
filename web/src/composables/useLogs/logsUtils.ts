@@ -355,18 +355,16 @@ export const logsUtils = () => {
     return node?.limit ?? null;
   };
 
-  /**
-   * Determines if a parsed SQL query contains a LIMIT clause.
-   *
-   * @param parsedSQL - The parsed SQL AST object (typically from fnParsedSQL)
-   * @returns true if a LIMIT clause with values is present, false otherwise
-   */
+  /** True when the outermost query has a LIMIT or OFFSET, so the server ignores `from` and `size`. */
   const isLimitQuery = (parsedSQL: ExtendedParsedSQLResult | null = null): boolean => {
     const limit = getOuterLimit(parsedSQL);
-    return (
-      Boolean(limit?.value && Array.isArray(limit.value) && limit.value.length > 0) &&
-      !isOffsetOnlyLimit(limit)
-    );
+    return Boolean(limit?.value && Array.isArray(limit.value) && limit.value.length > 0);
+  };
+
+  /** The rows a query with its own LIMIT or OFFSET returns; -1 is the server's default limit. */
+  const getSqlPageSize = (parsedSQL: ExtendedParsedSQLResult | null = null): number => {
+    const limit: any = getOuterLimit(parsedSQL);
+    return isOffsetOnlyLimit(limit) ? -1 : limit?.value?.[0]?.value;
   };
 
   /**
@@ -830,7 +828,7 @@ export const logsUtils = () => {
     extractTimestamps,
     hasAggregation,
     isLimitQuery,
-    getOuterLimit,
+    getSqlPageSize,
     isDistinctQuery,
     isWithQuery,
     addTraceId,

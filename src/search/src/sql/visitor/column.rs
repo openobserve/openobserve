@@ -34,6 +34,7 @@ pub struct ColumnVisitor<'a> {
     pub group_by: Vec<String>,
     pub order_by: Vec<(String, OrderBy)>, // field_name, order_by
     pub limit: Option<i64>,
+    pub pages_itself: bool,
     pub is_wildcard: bool,
     pub is_distinct: bool,
     pub has_agg_function: bool,
@@ -50,6 +51,7 @@ impl<'a> ColumnVisitor<'a> {
             group_by: Vec::new(),
             order_by: Vec::new(),
             limit: None,
+            pages_itself: false,
             is_wildcard: false,
             is_distinct: false,
             has_agg_function: false,
@@ -147,6 +149,8 @@ impl VisitorMut for ColumnVisitor<'_> {
         // Only the outermost LIMIT bounds the result, not a CTE, subquery or set-op branch's.
         let is_outermost = !self.outer_query_visited;
         self.outer_query_visited = true;
+        self.pages_itself |= is_outermost && query.limit_clause.is_some();
+
         if is_outermost
             && let Some(LimitClause::LimitOffset {
                 limit: Some(limit), ..
