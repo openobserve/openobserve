@@ -343,25 +343,22 @@ describe("llmDiscoveryService.addToQueue", () => {
     expect(result).toEqual({ enqueued: 2, skipped: 0, errors: [] });
     expect(analytics.track).toHaveBeenCalledWith("llm_discovery_items_queued", { count: 2 });
     expect(mockPost).toHaveBeenCalledTimes(1);
-    expect(mockPost).toHaveBeenCalledWith(
-      "/api/acme/annotation_queues/queue-1/items/batch",
-      {
-        items: [
-          {
-            refType: "span",
-            refId: "span-1",
-            refTraceId: "trace-1",
-            refTraceStartTime: 100,
-          },
-          {
-            refType: "trace",
-            refId: "trace-2",
-            refTraceId: undefined,
-            refTraceStartTime: 200,
-          },
-        ],
-      },
-    );
+    expect(mockPost).toHaveBeenCalledWith("/api/acme/annotation_queues/queue-1/items/batch", {
+      items: [
+        {
+          refType: "span",
+          refId: "span-1",
+          refTraceId: "trace-1",
+          refTraceStartTime: 100,
+        },
+        {
+          refType: "trace",
+          refId: "trace-2",
+          refTraceId: undefined,
+          refTraceStartTime: 200,
+        },
+      ],
+    });
   });
 
   it("sends the largest page selection in one request", async () => {

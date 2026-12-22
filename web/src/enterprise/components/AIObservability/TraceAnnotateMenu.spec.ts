@@ -155,7 +155,10 @@ describe("TraceAnnotateMenu", () => {
     await flushPromises();
 
     expect(mockToast).toHaveBeenCalledTimes(1);
-    expect(mockToast).toHaveBeenCalledWith({ variant: "info", message: "Already in Safety" });
+    expect(mockToast).toHaveBeenCalledWith({
+      variant: "info",
+      message: "aiObservability.traceActions.annotate.alreadyQueued",
+    });
     expect(invalidateSpy).not.toHaveBeenCalled();
     expect(wrapper.emitted("annotated")?.[0]).toEqual([queue]);
     invalidateSpy.mockRestore();

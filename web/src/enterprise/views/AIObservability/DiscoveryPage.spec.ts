@@ -805,7 +805,7 @@ describe("DiscoveryPage add to queue", () => {
     expect(state.addingId).toBeNull();
   });
 
-  it("finishes the add and reports it after the page is left, without a refetch", async () => {
+  it("never aborts the add when the page is left, and still reports it without a refetch", async () => {
     let resolveReq!: (val: { enqueued: number; skipped: number; errors: [] }) => void;
     mockAddToQueue.mockReturnValueOnce(
       new Promise((resolve) => {
@@ -815,9 +815,12 @@ describe("DiscoveryPage add to queue", () => {
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries").mockClear();
     const wrapper = await mountPage();
     const state = (wrapper.vm as any).$.setupState;
-    const pending = state.addToQueue({ id: "q1", name: "Safety" }, [state.items[0]]);
+    const row = state.items[0];
+    const pending = state.addToQueue({ id: "q1", name: "Safety" }, [row]);
 
     wrapper.unmount();
+    // The exact arguments prove that no abort signal reaches the write.
+    expect(mockAddToQueue).toHaveBeenCalledWith("test-org", "q1", [row]);
     resolveReq({ enqueued: 1, skipped: 0, errors: [] });
     await pending;
 
