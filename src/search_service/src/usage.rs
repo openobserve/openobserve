@@ -37,7 +37,6 @@ pub(crate) struct SearchUsage {
     org_id: String,
     stream_type: StreamType,
     start: Instant,
-    started_at: i64,
     partitions: usize,
     result_cache_ratio: usize,
     /// Partitions that read files, whose cached ratios the row averages.
@@ -69,7 +68,6 @@ impl SearchUsage {
             org_id: input.org_id.clone(),
             stream_type: input.stream_type,
             start: Instant::now(),
-            started_at: now_micros(),
             partitions: 0,
             result_cache_ratio: 0,
             read_files: 0,
@@ -106,8 +104,8 @@ impl SearchUsage {
         stats.work_group = get_work_group(vec![stats.work_group.take(), res.work_group.clone()]);
     }
 
-    /// The row and its timestamp, or None when the input does not report or no partition finished.
-    fn take_row(&mut self) -> Option<(RequestStats, i64)> {
+    /// The row, or None when the input does not report or no partition finished.
+    fn take_row(&mut self) -> Option<RequestStats> {
         if self.partitions == 0 {
             return None;
         }
@@ -123,13 +121,13 @@ impl SearchUsage {
                 _ => (self.cached_ratio_by_size / size) as usize,
             });
         }
-        Some((stats, self.started_at))
+        Some(stats)
     }
 }
 
 impl Drop for SearchUsage {
     fn drop(&mut self) {
-        let Some((stats, started_at)) = self.take_row() else {
+        let Some(stats) = self.take_row() else {
             return;
         };
 
@@ -142,6 +140,8 @@ impl Drop for SearchUsage {
             }
         };
         let num_fn = u16::from(stats.function.is_some());
+        // Stamped when written, not when the search began: metering reads each time window once,
+        // and ingestion refuses old rows, so a long search's row would never be billed.
         record_request_usage_stats(
             stats,
             &self.org_id,
@@ -149,7 +149,7 @@ impl Drop for SearchUsage {
             self.stream_type,
             UsageType::Search,
             num_fn,
-            started_at,
+            now_micros(),
         );
     }
 }
@@ -219,7 +219,7 @@ mod tests {
 
     /// The row with its wall-clock response time zeroed, so it compares.
     fn row(usage: &mut SearchUsage) -> Option<Value> {
-        let (mut stats, _) = usage.take_row()?;
+        let mut stats = usage.take_row()?;
         stats.response_time = 0.0;
         Some(serde_json::to_value(stats).unwrap())
     }
@@ -314,7 +314,7 @@ mod tests {
         let mut usage = usage(Some(""));
         usage.add((100, 400), &partition(1, 10, 0, "short"));
 
-        assert_eq!(usage.take_row().expect("a usage row").0.function, None);
+        assert_eq!(usage.take_row().expect("a usage row").function, None);
     }
 
     #[test]
@@ -324,7 +324,7 @@ mod tests {
             let input = SearchInput::internal("trace", "org", StreamType::Logs, req);
             let mut usage = SearchUsage::new(&input);
             usage.add((100, 400), &partition(1, 10, 0, "short"));
-            usage.take_row().map(|(stats, _)| stats)
+            usage.take_row()
         };
 
         assert!(internal_row(SearchEventType::UI).is_none());
