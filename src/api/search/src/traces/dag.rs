@@ -19,12 +19,16 @@ use config::{
     meta::{
         search::Request,
         stream::StreamType,
-        traces::session::{quote_identifier, quote_sql_string},
+        traces::{
+            GEN_AI_OPERATION_NAME_COLUMN,
+            session::{quote_identifier, quote_sql_string},
+        },
     },
     metrics,
     utils::json,
 };
 use hashbrown::HashMap;
+use infra::schema::get_stream_schema_from_cache;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::input::{CacheMode, RangeLimit, SearchInput};
@@ -38,6 +42,9 @@ use crate::{
     },
     search::error_utils::map_error_to_http_response,
 };
+
+/// Columns only some trace streams store, each selected only when the stream's schema has it.
+const OPTIONAL_COLUMNS: [&str; 2] = ["reference_parent_span_id", GEN_AI_OPERATION_NAME_COLUMN];
 
 /// GetTraceDAG
 ///
@@ -153,19 +160,16 @@ pub async fn get_trace_dag(
         .get("timeout")
         .map_or(0, |v| v.parse::<i64>().unwrap_or(0));
 
-    // Check whether reference_parent_span_id exists in the stream schema.
-    // If missing, omit it from the SELECT to avoid query errors; the DAG
-    // will still show all spans but without parent-child edges.
-    let has_ref_parent_id = infra::schema::get_stream_schema_from_cache(
-        org_id.as_str(),
-        stream_name.as_str(),
-        StreamType::Traces,
-    )
-    .await
-    .map(|s| s.field_with_name("reference_parent_span_id").is_ok())
-    .unwrap_or(false);
+    // Selecting a column the stream never stored fails the whole query.
+    let schema = get_stream_schema_from_cache(&org_id, &stream_name, StreamType::Traces).await;
+    let mut optional_columns = OPTIONAL_COLUMNS.to_vec();
+    optional_columns.retain(|column| {
+        schema
+            .as_ref()
+            .is_some_and(|s| s.field_with_name(column).is_ok())
+    });
 
-    let query_sql = build_trace_dag_sql(&stream_name, &trace_id, has_ref_parent_id);
+    let query_sql = build_trace_dag_sql(&stream_name, &trace_id, &optional_columns);
 
     let req = Request::new(query_sql, start_time, end_time)
         .with_size(10000)
@@ -321,15 +325,11 @@ struct SpanEdge {
     to: String,
 }
 
-fn build_trace_dag_sql(stream_name: &str, trace_id: &str, has_ref_parent_id: bool) -> String {
-    let ref_parent_col = if has_ref_parent_id {
-        "reference_parent_span_id, "
-    } else {
-        ""
-    };
+fn build_trace_dag_sql(stream_name: &str, trace_id: &str, optional_columns: &[&str]) -> String {
+    let optional: String = optional_columns.iter().map(|c| format!(", {c}")).collect();
     format!(
         "SELECT span_id, trace_id, service_name, operation_name, span_status, \
-         {ref_parent_col}start_time, end_time, gen_ai_operation_name \
+         start_time, end_time{optional} \
          FROM {} \
          WHERE trace_id = {}",
         quote_identifier(stream_name),
@@ -343,31 +343,33 @@ mod tests {
 
     #[test]
     fn test_build_trace_dag_sql_quotes_stream_and_trace_id() {
-        let sql = build_trace_dag_sql("default", "abc123", true);
+        let sql = build_trace_dag_sql("default", "abc123", &OPTIONAL_COLUMNS);
         assert_eq!(
             sql,
             "SELECT span_id, trace_id, service_name, operation_name, span_status, \
-             reference_parent_span_id, start_time, end_time, gen_ai_operation_name \
+             start_time, end_time, reference_parent_span_id, gen_ai_operation_name \
              FROM \"default\" WHERE trace_id = 'abc123'"
         );
     }
 
     #[test]
-    fn test_build_trace_dag_sql_omits_missing_ref_parent_column() {
-        let sql = build_trace_dag_sql("default", "abc123", false);
-        assert!(!sql.contains("reference_parent_span_id"));
-        assert!(sql.contains("span_status, start_time"));
+    fn test_build_trace_dag_sql_omits_missing_optional_columns() {
+        let sql = build_trace_dag_sql("default", "abc123", &[]);
+        assert!(sql.contains("start_time, end_time FROM"));
+
+        let sql = build_trace_dag_sql("default", "abc123", &["reference_parent_span_id"]);
+        assert!(sql.contains("end_time, reference_parent_span_id FROM"));
     }
 
     #[test]
     fn test_build_trace_dag_sql_escapes_quote_in_trace_id() {
-        let sql = build_trace_dag_sql("default", "abc' OR '1'='1", false);
+        let sql = build_trace_dag_sql("default", "abc' OR '1'='1", &[]);
         assert!(sql.ends_with("WHERE trace_id = 'abc'' OR ''1''=''1'"));
     }
 
     #[test]
     fn test_build_trace_dag_sql_escapes_quote_in_stream_name() {
-        let sql = build_trace_dag_sql("evil\" x", "abc123", false);
+        let sql = build_trace_dag_sql("evil\" x", "abc123", &[]);
         assert!(sql.contains("FROM \"evil\"\" x\" WHERE"));
     }
 
