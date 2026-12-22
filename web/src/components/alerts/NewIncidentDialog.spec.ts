@@ -36,6 +36,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import NewIncidentDialog from "./NewIncidentDialog.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
+import OSelect from "@/lib/forms/Select/OSelect.vue";
 import {
   makeNewIncidentSchema,
   newIncidentDefaults,
@@ -120,6 +121,14 @@ describe("NewIncidentDialog", () => {
 
   const fill = async (values: Partial<NewIncidentForm>) => {
     for (const [name, value] of Object.entries(values)) wrapper.vm.form.setFieldValue(name, value);
+    await flushPromises();
+  };
+
+  const choosePlace = async (value: string) => {
+    wrapper
+      .findAllComponents(OFormSelect)[2]
+      .findComponent(OSelect)
+      .vm.$emit("update:modelValue", value);
     await flushPromises();
   };
 
@@ -335,7 +344,7 @@ describe("NewIncidentDialog", () => {
     (serviceVersions.services as any).mockReturnValue(new Promise((r) => (resolve = r)));
     wrapper = mountDialog();
     await fill({ service: "web" });
-    await fill({ where_key: "env:prod" });
+    await choosePlace("env:prod");
 
     resolve({ data: { services: [row("web", "k8s:c1/shop")], verdict_counts: {} } });
     await flushPromises();
@@ -347,7 +356,7 @@ describe("NewIncidentDialog", () => {
     await flushPromises();
     await fill({ service: "web" });
     expect(wrapper.vm.form.state.values.where_key).toBe("k8s:c1/shop");
-    await fill({ where_key: "default" });
+    await choosePlace("default");
 
     (serviceVersions.services as any).mockResolvedValue({
       data: {
@@ -358,6 +367,19 @@ describe("NewIncidentDialog", () => {
     await queryClient.invalidateQueries();
     await flushPromises();
     expect(serviceVersions.services).toHaveBeenCalledTimes(2);
+    expect(wrapper.vm.form.state.values.where_key).toBe("default");
+  });
+
+  it("keeps a place chosen as default after another place when the catalog arrives", async () => {
+    let resolve: (value: unknown) => void = () => {};
+    (serviceVersions.services as any).mockReturnValue(new Promise((r) => (resolve = r)));
+    wrapper = mountDialog();
+    await fill({ service: "web" });
+    await choosePlace("env:prod");
+    await choosePlace("default");
+
+    resolve({ data: { services: [row("web", "k8s:c1/shop")], verdict_counts: {} } });
+    await flushPromises();
     expect(wrapper.vm.form.state.values.where_key).toBe("default");
   });
 

@@ -63,6 +63,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         creatable
         required
         data-test="incident-new-incident-place"
+        @update:model-value="onPickPlace"
         @create="onCreatePlace"
       >
         <template #tooltip>
@@ -171,13 +172,13 @@ const placeOptions = computed(() => {
 });
 
 // Picking a service resets the place: its only known place, else the default.
-// A catalog refresh refills only a place this watcher set, never one the user chose.
-let autoPlace = "default";
+// A catalog refresh never overwrites a place the user chose or typed.
+let placeChosen = false;
 watch([service, rows], ([name], [previousName]) => {
-  if (name === previousName && place.value !== autoPlace) return;
+  if (name === previousName && placeChosen) return;
+  placeChosen = false;
   const places = knownPlaces.value;
-  autoPlace = name && places.length === 1 ? places[0].key : "default";
-  form.setFieldValue("where_key", autoPlace);
+  form.setFieldValue("where_key", name && places.length === 1 ? places[0].key : "default");
 });
 
 watch(
@@ -185,7 +186,7 @@ watch(
   (isOpen) => {
     if (!isOpen) return;
     form.reset();
-    autoPlace = newIncidentDefaults().where_key;
+    placeChosen = false;
   },
 );
 
@@ -193,7 +194,12 @@ function onCreateService(typed: string) {
   form.setFieldValue("service", typed.trim());
 }
 
+function onPickPlace() {
+  placeChosen = true;
+}
+
 function onCreatePlace(typed: string) {
+  placeChosen = true;
   form.setFieldValue("where_key", typed.trim());
 }
 
