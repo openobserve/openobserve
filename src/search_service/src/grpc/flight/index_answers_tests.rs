@@ -459,6 +459,8 @@ fn filtered_queries() -> Vec<String> {
         "WHERE agent != '' AND user_id = 'u1' OR agent = 'y'",
         "WHERE tokens = 1",
         "WHERE tokens != 1",
+        "WHERE CAST(tokens AS VARCHAR) = '1'",
+        "WHERE str_match(CAST(tokens AS VARCHAR), '1')",
     ];
     let mut queries = Vec::new();
     for filter in filters {
