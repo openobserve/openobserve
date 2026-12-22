@@ -20,7 +20,7 @@ import { raw, type I18nText } from "@/types/i18n";
 import OText from "@/lib/core/Typography/OText.vue";
 import OProgressBar from "@/lib/data/ProgressBar/OProgressBar.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import { utilizationTint } from "./useHostsList";
+import { utilizationTint } from "./hostsFormat";
 
 const props = defineProps<{
   /** A percentage, 0 to 100. */

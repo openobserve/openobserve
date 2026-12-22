@@ -33,3 +33,11 @@ export const hostStatusVariant = (status: HostStatus) =>
 
 export const hostKindLabel = (kind: HostKind) =>
   kind === "kubernetes" ? "infra.hosts.kindKubernetes" : "infra.hosts.kindOther";
+
+/** Threshold tint for the % columns; the value is always printed alongside. */
+export function utilizationTint(value: number | null): "" | "warn" | "critical" {
+  if (value == null) return "";
+  if (value >= 90) return "critical";
+  if (value >= 70) return "warn";
+  return "";
+}

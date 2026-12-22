@@ -15,7 +15,7 @@
 
 // The picker's END anchors every value; its full range only bounds last-seen and which hosts are listed.
 
-import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
+import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from "vue";
 import searchService from "@/services/search";
 import useHttpStreaming from "@/composables/useStreamingSearch";
 import {
@@ -34,7 +34,9 @@ import {
 import {
   joinHosts,
   silenceUs,
+  type HostKind,
   type HostRow,
+  type HostStatus,
   type LastSeenHit,
   type VectorEntry,
 } from "./hostsModel";
@@ -58,15 +60,15 @@ export interface HostsSort {
   desc: boolean;
 }
 
-export interface FacetCount {
-  value: string;
+export interface FacetCount<T extends string = string> {
+  value: T;
   count: number;
 }
 
-export interface HostsFacet {
+export interface HostsFacet<T extends string = string> {
   /** False with none picked and fewer than two values; OS needs only one, so it stays findable. */
   visible: boolean;
-  options: FacetCount[];
+  options: FacetCount<T>[];
 }
 
 export type HostsFacetId = "kind" | "os";
@@ -74,8 +76,8 @@ export type HostsFacetId = "kind" | "os";
 export interface HostsFacets {
   /** Hosts under every filter but Status, the count of its All choice. */
   total: number;
-  status: FacetCount[];
-  kind: HostsFacet;
+  status: FacetCount<HostStatus>[];
+  kind: HostsFacet<HostKind>;
   os: HostsFacet;
 }
 
@@ -93,18 +95,10 @@ const INACTIVE_SORT: HostsSort = { by: "status", desc: false };
 
 const NO_BANNERS = { liveness: false, lastSeen: false, capped: false, partial: false };
 
-const FACET_VALUE: Record<HostsFacetId, (row: HostRow) => string | null> = {
-  kind: (row) => row.kind,
-  os: (row) => row.os_type,
+const FACET_VALUE = {
+  kind: (row: HostRow) => row.kind,
+  os: (row: HostRow) => row.os_type,
 };
-
-/** Threshold tint for the % columns; the value is always printed alongside. */
-export function utilizationTint(value: number | null): "" | "warn" | "critical" {
-  if (value == null) return "";
-  if (value >= 90) return "critical";
-  if (value >= 70) return "warn";
-  return "";
-}
 
 export const validPageSize = (size: number) =>
   PAGE_SIZES.includes(size) ? size : DEFAULT_PAGE_SIZE;
@@ -125,7 +119,7 @@ export function useHostsList() {
   const nameFilter = ref("");
   /** One status, or "" for all. */
   const statusFilter = ref("");
-  const kindFilter = ref<string[]>([]);
+  const kindFilter = ref<HostKind[]>([]);
   const osFilter = ref<string[]>([]);
   /** The field the user sorted by; null leaves the choice to the list. */
   const sortBy = ref<string | null>(null);
@@ -272,7 +266,7 @@ export function useHostsList() {
     supersede();
   });
 
-  const picked: Record<HostsFacetId, typeof kindFilter> = {
+  const picked: Record<HostsFacetId, Ref<string[]>> = {
     kind: kindFilter,
     os: osFilter,
   };
@@ -297,21 +291,24 @@ export function useHostsList() {
     });
   };
 
-  const facetOf = (id: HostsFacetId): HostsFacet => {
-    const valuesIn = (list: HostRow[]) =>
-      list.map(FACET_VALUE[id]).filter((value): value is string => !!value);
+  const facetOf = <T extends string>(
+    id: HostsFacetId,
+    valueOf: (row: HostRow) => T | null,
+    chosen: readonly T[],
+  ): HostsFacet<T> => {
+    const valuesIn = (list: HostRow[]) => list.map(valueOf).filter((value): value is T => !!value);
     const fleet = new Set(valuesIn(rows.value));
-    const counts = new Map([...fleet, ...picked[id].value].sort().map((value) => [value, 0]));
+    const counts = new Map([...fleet, ...chosen].sort().map((value) => [value, 0]));
     for (const value of valuesIn(rowsUnder(id))) counts.set(value, (counts.get(value) ?? 0) + 1);
     return {
-      visible: fleet.size > (id === "os" ? 0 : 1) || picked[id].value.length > 0,
+      visible: fleet.size > (id === "os" ? 0 : 1) || chosen.length > 0,
       options: [...counts].map(([value, count]) => ({ value, count })),
     };
   };
 
   const facets = computed<HostsFacets>(() => {
     const underOthers = rowsUnder("status");
-    const statusCount = (value: string) => ({
+    const statusCount = (value: HostStatus) => ({
       value,
       count: underOthers.filter((row) => row.status === value).length,
     });
@@ -322,8 +319,8 @@ export function useHostsList() {
     return {
       total: underOthers.length,
       status,
-      kind: facetOf("kind"),
-      os: facetOf("os"),
+      kind: facetOf("kind", FACET_VALUE.kind, kindFilter.value),
+      os: facetOf("os", FACET_VALUE.os, osFilter.value),
     };
   });
 

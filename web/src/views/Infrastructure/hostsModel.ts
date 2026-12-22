@@ -281,10 +281,11 @@ function sightingsOf({ liveness, lastSeen }: HostsAnswers): Sighting[] {
     if (metric?.host_name) see(metric.host_name, metric).live = true;
   }
   const hits = lastSeen
-    .filter((hit) => hit.host_name && Number(hit.last_seen) > 0)
+    .filter((hit) => Number(hit.last_seen) > 0)
     .sort((a, b) => Number(b.last_seen) - Number(a.last_seen));
   for (const hit of hits) {
-    const sighting = see(hit.host_name!, { ...hit });
+    if (!hit.host_name) continue;
+    const sighting = see(hit.host_name, { ...hit });
     sighting.lastSeenUs = newest(sighting.lastSeenUs, Number(hit.last_seen));
     const first = Number(hit.first_seen);
     if (first > 0) sighting.firstSeenUs = oldest(sighting.firstSeenUs, first);

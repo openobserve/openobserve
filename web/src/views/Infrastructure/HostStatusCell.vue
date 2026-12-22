@@ -21,7 +21,7 @@ import OTag from "@/lib/core/Badge/OTag.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { formatAge } from "./kubernetes2/kubernetesModel";
 import { hostDate, hostStatusLabel, hostStatusVariant } from "./hostsFormat";
-import type { HostRow } from "./hostsModel";
+import { silenceUs, type HostRow } from "./hostsModel";
 
 const props = defineProps<{
   row: HostRow;
@@ -32,21 +32,22 @@ const props = defineProps<{
 
 const { t } = useI18nTyped();
 
-const silent = computed(() => props.row.status === "INACTIVE" && props.row.lastSeenUs != null);
+const silence = computed(() =>
+  props.row.status === "INACTIVE" ? silenceUs(props.row, props.endUs) : null,
+);
 
 const label = computed(() => {
   const status = t(hostStatusLabel(props.row.status));
-  if (!silent.value) return status;
-  const age = formatAge(props.endUs - props.row.lastSeenUs!);
-  return t("infra.hosts.statusSince", { status, age: raw(age) });
+  if (silence.value == null) return status;
+  return t("infra.hosts.statusSince", { status, age: raw(formatAge(silence.value)) });
 });
 
 const tip = computed(() => {
   if (props.row.status === "ACTIVE" || props.row.lastSeenUs == null) return undefined;
   const date = raw(hostDate(props.row.lastSeenUs, props.timezone));
-  return silent.value
-    ? t("infra.hosts.inactiveTip", { date })
-    : t("infra.hosts.lastSeenAtTip", { date });
+  return silence.value == null
+    ? t("infra.hosts.lastSeenAtTip", { date })
+    : t("infra.hosts.inactiveTip", { date });
 });
 </script>
 

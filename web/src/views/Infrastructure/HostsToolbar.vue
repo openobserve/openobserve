@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed, ref, type Ref } from "vue";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import analytics from "@/services/product_analytics";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
@@ -26,8 +26,8 @@ import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import { hostKindLabel, hostStatusLabel } from "./hostsFormat";
-import type { HostKind, HostStatus } from "./hostsModel";
-import type { HostsFacetId, HostsFacets } from "./useHostsList";
+import type { HostKind } from "./hostsModel";
+import type { FacetCount, HostsFacetId, HostsFacets } from "./useHostsList";
 
 const props = defineProps<{
   facets: HostsFacets;
@@ -45,7 +45,7 @@ const emit = defineEmits<{ clear: [] }>();
 
 const name = defineModel<string>("name", { required: true });
 const status = defineModel<string>("status", { required: true });
-const kind = defineModel<string[]>("kind", { required: true });
+const kind = defineModel<HostKind[]>("kind", { required: true });
 const os = defineModel<string[]>("os", { required: true });
 
 const { t } = useI18nTyped();
@@ -60,13 +60,17 @@ const statusChips = computed(() => [
   { value: ALL, label: t("infra.hosts.statusAll"), count: props.facets.total },
   ...props.facets.status.map(({ value, count }) => ({
     value,
-    label: t(hostStatusLabel(value as HostStatus)),
+    label: t(hostStatusLabel(value)),
     count,
   })),
 ]);
 
-const optionLabel = (id: HostsFacetId, value: string) =>
-  id === "kind" ? t(hostKindLabel(value as HostKind)) : raw(value);
+const withCounts = <T extends string>(options: FacetCount<T>[], labelOf: (value: T) => I18nText) =>
+  options.map(({ value, count }) => ({
+    label: labelOf(value),
+    value,
+    suffix: raw(String(count)),
+  }));
 
 const menus = computed(() =>
   (
@@ -76,26 +80,24 @@ const menus = computed(() =>
         model: kind,
         label: t("infra.hosts.kind"),
         placeholder: t("infra.hosts.anyKind"),
+        options: withCounts(props.facets.kind.options, (kind) => t(hostKindLabel(kind))),
       },
       {
         id: "os",
         model: os,
         label: t("infra.hosts.columnOs"),
         placeholder: t("infra.hosts.anyOs"),
+        options: withCounts(props.facets.os.options, (name) => raw(name)),
       },
     ] as const
   )
     .filter(({ id }) => props.facets[id].visible)
-    .map(({ id, model, label, placeholder }) => ({
+    .map(({ id, model, label, placeholder, options }) => ({
       id,
       label,
       placeholder,
       value: model.value,
-      options: props.facets[id].options.map(({ value, count }) => ({
-        label: optionLabel(id, value),
-        value,
-        suffix: raw(String(count)),
-      })),
+      options,
     })),
 );
 
