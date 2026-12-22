@@ -168,7 +168,9 @@ const placeOptions = computed(() => {
 });
 
 // Picking a service resets the place: its only known place, else the default.
-watch([service, rows], ([name]) => {
+// A catalog refresh must not overwrite a place the user chose.
+watch([service, rows], ([name], [previousName]) => {
+  if (name === previousName && place.value !== "default") return;
   const places = knownPlaces.value;
   form.setFieldValue("where_key", name && places.length === 1 ? places[0].key : "default");
 });

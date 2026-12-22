@@ -322,6 +322,18 @@ describe("NewIncidentDialog", () => {
     expect(wrapper.vm.form.state.values.where_key).toBe("k8s:c1/shop");
   });
 
+  it("keeps a chosen place when the catalog arrives afterwards", async () => {
+    let resolve: (value: unknown) => void = () => {};
+    (serviceVersions.services as any).mockReturnValue(new Promise((r) => (resolve = r)));
+    wrapper = mountDialog();
+    await fill({ service: "web" });
+    await fill({ where_key: "env:prod" });
+
+    resolve({ data: { services: [row("web", "k8s:c1/shop")], verdict_counts: {} } });
+    await flushPromises();
+    expect(wrapper.vm.form.state.values.where_key).toBe("env:prod");
+  });
+
   it("resets the form to its defaults when reopened", async () => {
     wrapper = mountDialog();
     await flushPromises();
