@@ -571,6 +571,37 @@ impl Condition {
         }
     }
 
+    /// Adds the fields whose index terms this condition compares. Returns false when the SQL
+    /// filter can also be NULL because of a full text field, which the caller can't check.
+    pub fn add_compared_fields(&self, fields: &mut HashSet<String>) -> bool {
+        match self {
+            Condition::Equal(field, _)
+            | Condition::NotEqual(field, _)
+            | Condition::StrMatch(field, ..)
+            | Condition::In(field, ..) => {
+                fields.insert(field.clone());
+                true
+            }
+            Condition::MatchAll(_) | Condition::All() => true,
+            Condition::FuzzyMatchAll(..) | Condition::Like { .. } => false,
+            Condition::Or(items) | Condition::And(items) => {
+                items.iter().all(|item| item.add_compared_fields(fields))
+            }
+            Condition::Not(condition) => condition.add_compared_fields(fields),
+        }
+    }
+
+    /// Whether every row the index matches holds a non-empty value in `field`.
+    pub fn requires_value(&self, field: &str) -> bool {
+        match self {
+            Condition::Equal(name, _)
+            | Condition::StrMatch(name, ..)
+            | Condition::In(name, _, false) => name == field && self.is_exact(),
+            Condition::And(items) => items.iter().any(|item| item.requires_value(field)),
+            _ => false,
+        }
+    }
+
     /// Whether the SQL filter never yields NULL; match_all guards each field with IS NOT NULL.
     fn is_never_null(&self) -> bool {
         match self {

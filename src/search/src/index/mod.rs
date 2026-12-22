@@ -22,6 +22,7 @@ use std::{
 };
 
 pub use condition::Condition;
+use config::meta::inverted_index::IndexOptimizeMode;
 pub(crate) use config::meta::inverted_index::{like_contains_term, like_substring};
 use datafusion::{arrow::datatypes::SchemaRef, physical_plan::PhysicalExpr};
 use hashbrown::HashSet;
@@ -162,6 +163,26 @@ impl IndexCondition {
             .all(|condition| condition.can_remove_filter() && condition.is_exact())
     }
 
+    /// Fields in which a NULL or `""` row makes the index answer for `mode` differ from SQL.
+    /// `None` when checking fields can't settle it.
+    pub fn null_sensitive_fields(
+        &self,
+        mode: Option<&IndexOptimizeMode>,
+    ) -> Option<HashSet<String>> {
+        let mut fields = HashSet::new();
+        for condition in self.conditions.iter().filter(|c| !c.is_exact()) {
+            if !condition.add_compared_fields(&mut fields) {
+                return None;
+            }
+        }
+        let grouped = mode.map(IndexOptimizeMode::referenced_fields);
+        fields.extend(grouped.into_iter().flatten().filter(|field| {
+            let mut conditions = self.conditions.iter();
+            !conditions.any(|condition| condition.requires_value(field))
+        }));
+        Some(fields)
+    }
+
     // use for simple distinct optimization
     pub fn get_str_match_condition(&self) -> Option<(String, bool)> {
         match &self.conditions[0] {
@@ -274,6 +295,63 @@ mod tests {
 
         index_condition.add_condition(Condition::Equal("field1".to_string(), "value1".to_string()));
         assert!(!index_condition.is_condition_all());
+    }
+
+    #[test]
+    fn test_null_sensitive_fields() {
+        let equal = |field: &str, value: &str| Condition::Equal(field.into(), value.into());
+        let not_equal = Condition::NotEqual("a".into(), "x".into());
+        let str_match = |value: &str| Condition::StrMatch("a".into(), value.into(), true);
+        let group = |fields: &[&str]| {
+            let fields = fields.iter().map(|field| field.to_string()).collect();
+            Some(IndexOptimizeMode::SimpleTopN(fields, 10, false))
+        };
+        let count = Some(IndexOptimizeMode::SimpleCount);
+        let fuzzy = Condition::FuzzyMatchAll("err".into(), 1);
+        // conditions, mode, sensitive fields
+        let cases = [
+            (vec![equal("a", "x")], count.clone(), Some(vec![])),
+            (vec![equal("a", "")], count.clone(), Some(vec!["a"])),
+            (vec![not_equal.clone()], None, Some(vec!["a"])),
+            (
+                vec![equal("b", "x"), not_equal.clone()],
+                count.clone(),
+                Some(vec!["a"]),
+            ),
+            (
+                vec![Condition::Not(Box::new(Condition::Or(vec![
+                    equal("a", "x"),
+                    equal("b", "x"),
+                ])))],
+                count.clone(),
+                Some(vec!["a", "b"]),
+            ),
+            (vec![fuzzy.clone()], count.clone(), Some(vec![])),
+            (vec![Condition::Not(Box::new(fuzzy))], count, None),
+            (vec![Condition::All()], group(&["a"]), Some(vec!["a"])),
+            // the filter already drops NULL and `""` from the group key
+            (vec![equal("a", "x")], group(&["a", "b"]), Some(vec!["b"])),
+            (vec![str_match("x")], group(&["a"]), Some(vec![])),
+            (vec![str_match("")], group(&["a"]), Some(vec!["a"])),
+            (
+                vec![Condition::Or(vec![equal("a", "x"), equal("b", "x")])],
+                group(&["a"]),
+                Some(vec!["a"]),
+            ),
+        ];
+        for (conditions, mode, expected) in cases {
+            let condition = IndexCondition {
+                conditions,
+                ..Default::default()
+            };
+            let expected: Option<HashSet<String>> =
+                expected.map(|fields| fields.into_iter().map(String::from).collect());
+            assert_eq!(
+                condition.null_sensitive_fields(mode.as_ref()),
+                expected,
+                "{condition:?} {mode:?}"
+            );
+        }
     }
 
     #[test]

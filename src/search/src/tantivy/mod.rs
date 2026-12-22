@@ -42,14 +42,15 @@ use config::{
     utils::{inverted_index::to_tantivy_name, size::bytes_to_human_readable},
 };
 use futures::{StreamExt, stream};
-use hashbrown::HashMap;
+use hashbrown::{HashMap, HashSet};
 use infra::{cache::file_data, errors::Error};
 use itertools::Itertools;
 pub use result::{TantivyMultiResult, TantivyMultiResultBuilder};
 pub use search::TantivyResult;
 use tantivy::{
-    Directory, ReloadPolicy, Term,
+    Directory, ReloadPolicy, SegmentReader, Term,
     query::{BooleanQuery, Occur, RangeQuery},
+    schema::Schema,
 };
 use tantivy_utils::puffin_directory::{
     caching_directory::CachingDirectory, footer_cache::FooterCache, reader::PuffinDirReader,
@@ -246,16 +247,15 @@ pub async fn tantivy_search(
         while let Some(result) = tasks.next().await {
             // Each result corresponds to a file in the file list
             match result {
-                Ok((file_name, result, has_skipped_conditions)) => {
+                Ok((file_name, result, is_superset)) => {
                     match result {
                         TantivyResult::RowIdsSelection(row_ids) => {
                             let matched = row_ids.count_set_bits() as u64;
                             tantivy_result_builder.add_row_nums(matched);
                             let file = file_list_map.get_mut(&file_name).unwrap();
-                            // skipped conditions make the rows a superset of the matching ones
                             file.with_selection(FileSelection::Rows {
                                 rows: row_ids,
-                                exact: !has_skipped_conditions,
+                                exact: !is_superset,
                             });
                         }
                         TantivyResult::SelectCandidates(candidates) => {
@@ -264,6 +264,7 @@ pub async fn tantivy_search(
                         TantivyResult::NoMatch => {
                             file_list_map.remove(&file_name);
                         }
+                        TantivyResult::Undecided => {}
                         TantivyResult::Count(count) => {
                             tantivy_result_builder.add_count(count as u64);
                             file_list_map.remove(&file_name); // maybe we do not need to remove it?
@@ -348,8 +349,8 @@ pub async fn get_tantivy_directory(
     Ok(PuffinDirReader::from_path(file_account, source).await?)
 }
 
-/// Returns (file_key, result, has_skipped_conditions).
-/// when has_skipped_conditions is true, we should all filter back to datafusion.
+/// Returns (file_key, result, is_superset). When is_superset is true the index also matched rows
+/// the filter drops, so the filter has to be added back to datafusion.
 async fn search_tantivy_index(
     trace_id: &str,
     time_range: (i64, i64),
@@ -436,6 +437,22 @@ async fn search_tantivy_index(
         }
     }
 
+    let null_sensitive_fields = condition.null_sensitive_fields(idx_optimize_rule.as_ref());
+    let null_is_ambiguous = has_ambiguous_null(
+        searcher.segment_reader(0),
+        &tantivy_schema,
+        null_sensitive_fields,
+    )
+    .await?;
+    if null_is_ambiguous
+        && idx_optimize_rule
+            .as_ref()
+            .is_some_and(IndexOptimizeMode::is_aggregate)
+    {
+        return Ok((parquet_file.key.clone(), TantivyResult::Undecided, true));
+    }
+    let is_superset = has_skipped_conditions || null_is_ambiguous;
+
     if !file_in_range && let Ok(ts_field) = tantivy_schema.get_field(TIMESTAMP_COL_NAME) {
         let ts_range = RangeQuery::new(
             Bound::Included(Term::from_field_i64(ts_field, start_time)),
@@ -453,7 +470,7 @@ async fn search_tantivy_index(
         &idx_optimize_rule,
         &tantivy_schema,
         file_in_range,
-        has_skipped_conditions,
+        is_superset,
     )
     .execute(searcher.segment_reader(0))
     .await?;
@@ -464,7 +481,7 @@ async fn search_tantivy_index(
     let res = tokio::task::spawn_blocking(move || match idx_optimize_rule.clone() {
         None => TantivyResult::handle_matched_docs(&searcher, query),
         Some(IndexOptimizeMode::SimpleSelect(limit, ascend)) => {
-            if has_skipped_conditions {
+            if is_superset {
                 TantivyResult::handle_matched_docs(&searcher, query)
             } else {
                 TantivyResult::handle_simple_select(&searcher, query, limit, ascend)
@@ -532,7 +549,7 @@ async fn search_tantivy_index(
                 None => TantivyResult::SelectCandidates(candidates),
             }
         }
-        TantivyResult::RowIdsSelection(_) | TantivyResult::NoMatch => {
+        TantivyResult::RowIdsSelection(_) | TantivyResult::NoMatch | TantivyResult::Undecided => {
             unreachable!("unsupported tantivy search result in search_tantivy_index")
         }
     };
@@ -542,13 +559,41 @@ async fn search_tantivy_index(
     }
 
     if !cache_key.is_empty()
-        && !has_skipped_conditions
+        && !is_superset
         && result.get_memory_size() < cfg.memory.index.result_cache_max_entry_size
     {
         let entry = get_cache_entry(result.clone());
         tantivy_result_cache::GLOBAL_CACHE.put(cache_key, entry);
     }
-    Ok((key, result, has_skipped_conditions))
+    Ok((key, result, is_superset))
+}
+
+/// Whether the file holds NULL or `""` in one of `fields`. Both are indexed as the term `""`,
+/// so a dictionary without that term proves that the file has neither.
+async fn has_ambiguous_null(
+    segment: &SegmentReader,
+    schema: &Schema,
+    fields: Option<HashSet<String>>,
+) -> anyhow::Result<bool> {
+    let Some(fields) = fields else {
+        return Ok(true);
+    };
+    for field in fields {
+        // conditions on a field this index lacks are skipped and applied by the scan
+        let Ok(field) = schema.get_field(&field) else {
+            continue;
+        };
+        let empty = Term::from_field_text(field, "");
+        if segment
+            .inverted_index(field)?
+            .doc_freq_async(&empty)
+            .await?
+            > 0
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Returns `Some(NoMatch)` when there is nothing to select, and an error when
@@ -593,7 +638,7 @@ fn get_cache_entry(tantivy_result: TantivyResult) -> CacheEntry {
         }
         TantivyResult::TopN(top_n) => CacheEntry::TopN(top_n),
         TantivyResult::Distinct(distinct) => CacheEntry::Distinct(distinct),
-        TantivyResult::RowIds(_) | TantivyResult::NoMatch => {
+        TantivyResult::RowIds(_) | TantivyResult::NoMatch | TantivyResult::Undecided => {
             unreachable!("unsupported tantivy search result in search_tantivy_index")
         }
     }
