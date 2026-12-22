@@ -42417,6 +42417,7 @@
       "aboutRange": "Use a range of at least {seconds} seconds in rate and increase.",
       "aboutReset": "The merged counter starts from 0 when you apply this and when the collector restarts. rate and increase handle that.",
       "aboutBaseline": "What a sender had counted before its first point is not included.",
+      "aboutSpelling": "The YAML matches names written with dots or underscores, such as {example}. If a sender spells them another way, edit the patterns.",
       "aboutLaterLabels": "A label added after the collector, such as in a pipeline, is not removed.",
       "yaml": "Collector YAML",
       "configExisting": "A rule already merges {labels} of this metric. To merge other labels, take that rule off the Applied list first.",

@@ -26,6 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="telemetry-advisor-merge-config-about"
           >
             <ul class="text-text-secondary flex list-disc flex-col gap-1 ps-4 text-sm">
+              <li>{{ t("telemetryAdvisor.merge.aboutSpelling", { example: spelled }) }}</li>
               <li v-if="windowSecs">
                 {{ t("telemetryAdvisor.merge.aboutRange", { seconds: windowSecs * 2 }) }}
               </li>
@@ -212,6 +213,8 @@ const previewQuery = useQuery(() =>
 const preview = computed(() => previewQuery.data.value ?? null);
 const windowSecs = computed(() => preview.value?.target.window_secs ?? 0);
 const yaml = computed(() => preview.value?.collector.snippets[0]?.yaml ?? "");
+/** The metric as OpenTelemetry would name it. */
+const spelled = computed(() => raw(props.stream.replaceAll("_", ".")));
 /** Whether there is a configuration to explain and copy. */
 const offered = computed(
   () => !previewQuery.isError.value && !preview.value?.existing && yaml.value !== "",
