@@ -82,13 +82,12 @@ export function buildCompareResult(
   const errCI = proportionDiffCI(kpiA.errorCount, nA, kpiB.errorCount, nB);
   const [p50CI, p95CI] = hasDurationSamples
     ? bootstrapPercentilesDiffCI(
-        sortedDurA,
-        sortedDurB,
+        samplesA.durations,
+        samplesB.durations,
         [0.5, 0.95],
         BOOTSTRAP_ITERS,
         CI_LEVEL,
         seed,
-        true,
       )
     : [null, null];
   const costCI = hasCostSamples

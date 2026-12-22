@@ -71,7 +71,7 @@ describe("bootstrapPercentilesDiffCI", () => {
     ]);
   });
 
-  it("matches sorted reference on overlapping ranks, repeated quantiles, ties, and unequal sizes", () => {
+  it("matches the plain per-draw reference on overlapping ranks, repeated quantiles, ties, and unequal sizes", () => {
     const reference = (a: number[], b: number[], qs: number[], iters: number, seed: number) => {
       const sa = [...a].sort((x, y) => x - y);
       const sb = [...b].sort((x, y) => x - y);
@@ -79,8 +79,8 @@ describe("bootstrapPercentilesDiffCI", () => {
       const next = () => (s = (s * 1664525 + 1013904223) >>> 0) / 0x100000000;
       const diffs = qs.map(() => [] as number[]);
       for (let i = 0; i < iters; i++) {
-        const ra = Array.from({ length: sa.length }, () => sa[(next() * sa.length) | 0]);
-        const rb = Array.from({ length: sb.length }, () => sb[(next() * sb.length) | 0]);
+        const ra = Array.from({ length: a.length }, () => a[(next() * a.length) | 0]);
+        const rb = Array.from({ length: b.length }, () => b[(next() * b.length) | 0]);
         qs.forEach((q, k) => diffs[k].push(percentile(ra, q) - percentile(rb, q)));
       }
       return qs.map((q, k) => {
@@ -105,16 +105,15 @@ describe("bootstrapPercentilesDiffCI", () => {
     );
     expect(p95).toEqual({ delta: -20, lower: -117, upper: -2, straddlesZero: false });
 
-    const a = [10, 10, 20, 40];
-    const b = [5, 15, 15, 15, 30, 50, 90];
+    // Unsorted, as the server returns them: the draw picks an index before any ordering.
+    const a = [40, 10, 20, 10];
+    const b = [15, 90, 5, 15, 50, 30, 15];
     const qs = [0.95, 0.5, 0.5, 0.25, 0.75];
     const got = bootstrapPercentilesDiffCI(a, b, qs, 500, 0.9, 13);
     const exp = reference(a, b, qs, 500, 13);
     expect(got).toEqual(exp);
-
-    const sa = Float64Array.from(a).sort();
-    const sb = Float64Array.from(b).sort();
-    expect(bootstrapPercentilesDiffCI(sa, sb, qs, 500, 0.9, 13, true)).toEqual(exp);
+    // Same seed, same interval as the general bootstrap.
+    expect(got[1]).toEqual(bootstrapDiffCI(a, b, (xs) => percentile(xs, 0.5), 500, 0.9, 13));
   });
 
   it("returns zero straddling CI for non-finite samples", () => {

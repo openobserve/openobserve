@@ -80,12 +80,13 @@ export const toMeasures = (row: any): WindowMeasures => ({
   p95Us: Number(row?.p95_us) || 0,
 });
 
-export type Verdict = "regressed" | "improved" | "nochange" | "indicative";
+/** "unavailable": a side of the comparison failed or was cut short, so nothing is claimed about the change. */
+export type Verdict = "regressed" | "improved" | "nochange" | "indicative" | "unavailable";
 
 export interface WatchMetric {
   id: "failureRate" | "costPerSession" | "p95";
-  before: number;
-  after: number;
+  before: number | null;
+  after: number | null;
   verdict: Verdict;
 }
 
@@ -108,8 +109,27 @@ function proportionsDiffer(f1: number, n1: number, f2: number, n2: number): bool
 const bigEnough = (before: number, after: number) =>
   before > 0 ? Math.abs(after - before) / before >= REGRESSION_MIN_CHANGE : after > 0;
 
-export function compareWindows(prev: WindowMeasures, next: WindowMeasures): WatchMetric[] {
+/** `null` is a failed window; `whole` false marks a window whose numbers cover only part of its data. */
+export function compareWindows(
+  prev: WindowMeasures | null,
+  next: WindowMeasures | null,
+  whole = true,
+): WatchMetric[] {
   const fr = (m: WindowMeasures) => (m.traces ? m.failed / m.traces : 0);
+  const cps = (m: WindowMeasures) => (m.sessions ? m.cost / m.sessions : 0);
+  if (!prev || !next || !whole) {
+    const metric = (id: WatchMetric["id"], read: (m: WindowMeasures) => number): WatchMetric => ({
+      id,
+      before: prev && read(prev),
+      after: next && read(next),
+      verdict: "unavailable",
+    });
+    return [
+      metric("failureRate", (m) => fr(m) * 100),
+      metric("costPerSession", cps),
+      metric("p95", (m) => m.p95Us),
+    ];
+  }
   const frVerdict: Verdict =
     proportionsDiffer(prev.failed, prev.traces, next.failed, next.traces) &&
     bigEnough(fr(prev), fr(next))
@@ -117,7 +137,6 @@ export function compareWindows(prev: WindowMeasures, next: WindowMeasures): Watc
         ? "regressed"
         : "improved"
       : "nochange";
-  const cps = (m: WindowMeasures) => (m.sessions ? m.cost / m.sessions : 0);
   // Cost per session has no interval here: it counts only when both arms are large.
   const enough = prev.sessions >= 30 && next.sessions >= 30;
   const cpsVerdict: Verdict = !bigEnough(cps(prev), cps(next))

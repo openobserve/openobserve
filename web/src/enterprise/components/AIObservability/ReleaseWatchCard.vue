@@ -26,7 +26,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <span class="text-compact text-text-heading font-semibold">
         {{ t("releaseWatch.title", { agent: pair!.next.name, version: pair!.next.version }) }}
       </span>
+      <!-- "No regression" is claimed only when every comparison could be made. -->
       <OBadge
+        v-if="regressions || compared"
         :variant="regressions ? 'error-soft' : 'success-soft'"
         size="sm"
         data-test="release-watch-verdict"
@@ -64,8 +66,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       {{
         t("releaseWatch.compared", {
           prev: pair!.prev.version,
-          before: measures!.prev.sessions,
-          after: measures!.next.sessions,
+          before: measures!.prev?.sessions ?? raw("—"),
+          after: measures!.next?.sessions ?? raw("—"),
         })
       }}
     </span>
@@ -87,7 +89,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{
             t("releaseWatch.was", {
               value: format(m.id, m.before),
-              verdict: t(`releaseWatch.verdicts.${m.verdict}`),
+              verdict:
+                m.verdict === "unavailable" ? raw("—") : t(`releaseWatch.verdicts.${m.verdict}`),
             })
           }}
         </span>
@@ -173,7 +176,9 @@ onUnmounted(() => {
 const timezone = computed(() => store.state.timezone || "UTC");
 
 const pair = computed(() => watchPair(props.variants));
-const measures = ref<{ prev: WindowMeasures; next: WindowMeasures } | null>(null);
+const measures = ref<{ prev: WindowMeasures | null; next: WindowMeasures | null } | null>(null);
+// The new version's session count is missing or a lower bound, so it cannot hide the card.
+const nextUncertain = ref(false);
 const metrics = ref<WatchMetric[]>([]);
 const introduced = ref<Array<{ cls: string; traces: number }>>([]);
 const partialReasons = ref<string[] | null>(null);
@@ -190,18 +195,18 @@ const muteKey = () =>
       )
     : "";
 const regressions = computed(() => metrics.value.filter((m) => m.verdict === "regressed").length);
-const shown = computed(
-  () => !!pair.value && !!measures.value && measures.value.next.sessions >= WATCH_MIN_SESSIONS,
+const compared = computed(() => metrics.value.every((m) => m.verdict !== "unavailable"));
+const enoughSessions = computed(
+  () => nextUncertain.value || (measures.value?.next?.sessions ?? 0) >= WATCH_MIN_SESSIONS,
 );
+const shown = computed(() => !!pair.value && !!measures.value && enoughSessions.value);
 const visible = computed(() => shown.value && !muted.value);
 const mutedVisible = computed(
-  () =>
-    !!pair.value &&
-    muted.value &&
-    (measures.value === null || measures.value.next.sessions >= WATCH_MIN_SESSIONS),
+  () => !!pair.value && muted.value && (measures.value === null || enoughSessions.value),
 );
 
-function format(id: WatchMetric["id"], v: number) {
+function format(id: WatchMetric["id"], v: number | null) {
+  if (v === null) return raw("—");
   if (id === "failureRate") return raw(`${v.toFixed(1)}%`);
   if (id === "costPerSession") return raw(`$${formatCost(v)}`);
   return raw(formatTimeWithSuffix(v));
@@ -280,6 +285,7 @@ async function load() {
     measures.value = cached.measures;
     metrics.value = cached.metrics;
     introduced.value = cached.introduced;
+    nextUncertain.value = false;
     partialReasons.value = null;
     return;
   }
@@ -295,13 +301,21 @@ async function load() {
     why.forEach((reason) => reasons.add(reason));
   };
   // One failed query costs its own numbers, not the whole card.
-  const run = (sql: string, w: { start: number; end: number }): Promise<any[] | null> =>
-    sql
-      ? executeQuery(sql, w.start, w.end, "traces", { onIncomplete: markIncomplete }).catch((e) => {
-          markIncomplete(e instanceof Error && e.message ? [e.message] : []);
-          return null;
-        })
-      : Promise.resolve([]);
+  const run = async (sql: string, w: { start: number; end: number }) => {
+    const answer: { rows: any[] | null; whole: boolean } = { rows: [], whole: true };
+    if (!sql) return answer;
+    const cutShort = (why: string[]) => {
+      answer.whole = false;
+      markIncomplete(why);
+    };
+    try {
+      answer.rows = await executeQuery(sql, w.start, w.end, "traces", { onIncomplete: cutShort });
+    } catch (e) {
+      cutShort(e instanceof Error && e.message ? [e.message] : []);
+      answer.rows = null;
+    }
+    return answer;
+  };
   const [prevRow, nextRow, prevMsgs, nextMsgs] = await Promise.all([
     run(versionWindowSql(props.stream, p.prev), wp),
     run(versionWindowSql(props.stream, p.next), wn),
@@ -309,25 +323,32 @@ async function load() {
     run(versionFailuresSql(props.stream, p.next, hasMsg), wn),
   ]);
   if (mine !== seq) return;
-  const nextMeasures = { prev: toMeasures(prevRow?.[0]), next: toMeasures(nextRow?.[0]) };
-  const nextMetrics = compareWindows(nextMeasures.prev, nextMeasures.next);
-  // Without the previous version's messages every failure would read as new.
+  const measuresOf = (answer: { rows: any[] | null }) =>
+    answer.rows ? toMeasures(answer.rows[0]) : null;
+  const [prevMeasures, newMeasures] = [measuresOf(prevRow), measuresOf(nextRow)];
+  const nextMetrics = compareWindows(prevMeasures, newMeasures, prevRow.whole && nextRow.whole);
+  // Without all of the previous version's messages an old failure would read as new.
   const nextIntroduced =
-    prevMsgs && nextMsgs
+    prevMsgs.rows && prevMsgs.whole && nextMsgs.rows
       ? introducedClasses(
-          prevMsgs.map((r) => String(r.msg ?? "")),
-          nextMsgs.map((r) => String(r.msg ?? "")),
+          prevMsgs.rows.map((r) => String(r.msg ?? "")),
+          nextMsgs.rows.map((r) => String(r.msg ?? "")),
           errorClass,
         )
       : [];
-  if (schema !== null && !incomplete) {
+  if (schema !== null && !incomplete && prevMeasures && newMeasures) {
     releaseWatchCache.set(
       ck,
-      { measures: nextMeasures, metrics: nextMetrics, introduced: nextIntroduced },
+      {
+        measures: { prev: prevMeasures, next: newMeasures },
+        metrics: nextMetrics,
+        introduced: nextIntroduced,
+      },
       cacheGen,
     );
   }
-  measures.value = nextMeasures;
+  measures.value = { prev: prevMeasures, next: newMeasures };
+  nextUncertain.value = !nextRow.whole;
   metrics.value = nextMetrics;
   introduced.value = nextIntroduced;
   partialReasons.value = incomplete ? [...reasons] : null;

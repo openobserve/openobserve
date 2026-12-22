@@ -29,6 +29,22 @@ const net = vi.hoisted(() => ({
   health: 0,
   panelCache: new Map<string, any>(),
   traces: 0,
+  /** The version the server knows; a request answers with the one from when it was sent. */
+  version: "1",
+  holdVersions: false,
+  heldVersions: [] as Array<() => void>,
+  /** Queries this matches answer as cut short. */
+  partial: null as RegExp | null,
+  hits: [] as unknown[],
+}));
+const UNPRICED = vi.hoisted(() => ({
+  id: "unpriced_models",
+  status: "warning",
+  affected: 2,
+  total: 9,
+  models: [{ model: "m-1", spans: 2, tokens: 40 }],
+  model_count: 1,
+  unpriced_tokens: 40,
 }));
 
 vi.mock("@/composables/useStreamingSearch", () => ({
@@ -37,10 +53,16 @@ vi.mock("@/composables/useStreamingSearch", () => ({
       const query = payload.queryReq.query;
       const statements: string[] = Array.isArray(query.sql) ? query.sql : [query.sql];
       net.sql.push(...statements.map((s: any) => (typeof s === "string" ? s : s.sql)));
+      const cutShort = statements.some((s: any) => net.partial?.test(s?.sql ?? s));
       queueMicrotask(() => {
         handlers.data(payload, {
           type: "search_response_hits",
-          content: { results: { hits: [{ ts: "2026-10-12T09:50:00", request_count: 1 }] } },
+          content: {
+            results: {
+              hits: net.hits,
+              ...(cutShort ? { is_partial: true } : {}),
+            },
+          },
         });
         handlers.data(payload, { type: "end" });
         handlers.complete(payload, { type: "end" });
@@ -73,31 +95,37 @@ vi.mock("@/composables/useLogs/logsUtils", () => ({
   default: () => ({ checkTimestampAlias: () => true }),
 }));
 
-vi.mock("@/services/gen-ai-agent-mapping.service", () => ({
-  default: {
-    listAgents: async () => {
-      net.agents++;
+// The services run for real, so their request sharing and response unwrapping are part of the count.
+vi.mock("@/services/http", () => ({
+  default: () => ({
+    get: async (url: string, { params }: { params?: Record<string, any> } = {}) => {
+      const path = url.split("?")[0];
+      if (path.endsWith("/gen_ai/data_health")) {
+        net.health++;
+        return { data: { checked_at: 1, checks: [UNPRICED] } };
+      }
+      if (!path.endsWith("/gen_ai/agents")) return { data: {} };
+      // Both lists come from one endpoint; the versions one reads a month.
+      const wide = params!.end_time - params!.start_time > 86_400_000_000;
+      if (wide) net.versions++;
+      else net.agents++;
+      const version = net.version;
+      if (wide && net.holdVersions) {
+        await new Promise<void>((resolve) => net.heldVersions.push(resolve));
+      }
       return {
-        agents: ["alpha", "beta"].map((name) => ({
-          name,
-          env: "prod",
-          version: "1",
-          source_stream: "default",
-        })),
+        data: {
+          agents: ["alpha", "beta"].map((name) => ({
+            name,
+            env: "prod",
+            version,
+            source_stream: "default",
+            source_stream_type: "traces",
+          })),
+        },
       };
     },
-    listVersionsForCompare: async () => {
-      net.versions++;
-      return [];
-    },
-  },
-}));
-vi.mock("@/services/gen-ai-data-health.service", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/services/gen-ai-data-health.service")>()),
-  getDataHealth: async () => {
-    net.health++;
-    return { status: "ok", checks: [], unpriced_models: [] };
-  },
+  }),
 }));
 vi.mock("@/composables/useStreams", () => ({
   default: () => ({
@@ -204,6 +232,10 @@ const open = () => {
   });
   return (page.vm as any).refresh(undefined, undefined, false);
 };
+const versionsShown = () =>
+  (page.vm as any).releaseVersionList.map((v: any) => `${v.name}@${v.version}`);
+const kpiQueries = (from: number) =>
+  net.sql.slice(from).filter((sql) => /as request_count/.test(sql)).length;
 const pick = (name: string) => () => {
   (page.vm as any).selectedAgentName = name;
 };
@@ -218,6 +250,11 @@ describe("LLMInsightsDashboard — requests to the server", () => {
     queryClient.clear();
     clearInsightsCaches();
     net.panelCache.clear();
+    net.version = "1";
+    net.holdVersions = false;
+    net.heldVersions = [];
+    net.partial = null;
+    net.hits = [{ ts: "2026-10-12T09:50:00", request_count: 1, trace_count: 37 }];
     global.IntersectionObserver = vi.fn(function (this: any, callback: any) {
       this.observe = () => callback([{ isIntersecting: true }]);
       this.disconnect = vi.fn();
@@ -231,8 +268,16 @@ describe("LLMInsightsDashboard — requests to the server", () => {
   });
 
   it("counts a first load, a switch, a return, a refresh and a search", async () => {
+    const firstLoad = await requestsOf(open);
+    // The answers reached the page, so what is counted is what served it.
+    expect((page.vm as any).agents.map((a: any) => a.name)).toEqual(["alpha", "beta"]);
+    expect(versionsShown()).toEqual(["alpha@1"]);
+    expect(page.findComponent({ name: "LLMDataHealthStrip" }).props("health").checks).toEqual([
+      UNPRICED,
+    ]);
+    expect(page.find('[data-test="llm-insights-kpi-traces"]').text()).toContain("37");
     const counts = {
-      firstLoad: await requestsOf(open),
+      firstLoad,
       switchAgent: await requestsOf(pick("beta")),
       returnToFirst: await requestsOf(pick("alpha")),
       refresh: await requestsOf(() => (page.vm as any).refresh()),
@@ -240,11 +285,81 @@ describe("LLMInsightsDashboard — requests to the server", () => {
     };
     expect(counts).toEqual({
       firstLoad: { searches: 12, agents: 1, versions: 1, health: 1 },
-      switchAgent: { searches: 12, agents: 0, versions: 1, health: 1 },
+      // One versions request answers every agent.
+      switchAgent: { searches: 12, agents: 0, versions: 0, health: 1 },
       returnToFirst: { searches: 0, agents: 0, versions: 0, health: 0 },
       refresh: { searches: 12, agents: 1, versions: 1, health: 1 },
       // One more search checks the filter's syntax first.
       search: { searches: 13, agents: 0, versions: 0, health: 0 },
     });
+  });
+
+  it("shows partial KPI numbers with a warning, and asks again on return until they are whole", async () => {
+    const chip = () => page.find('[data-test="llm-partial-chip"]').exists();
+    for (const cutShort of [/as request_count/, /^SELECT COALESCE\(approx_percentile_cont/]) {
+      net.partial = cutShort;
+      open();
+      await settle();
+      expect(page.find('[data-test="llm-insights-kpi-traces"]').text()).toContain("37");
+      expect(chip()).toBe(true);
+
+      net.partial = null;
+      pick("beta")();
+      await settle();
+      expect(chip()).toBe(false);
+
+      let from = net.sql.length;
+      pick("alpha")();
+      await settle();
+      expect(kpiQueries(from)).toBe(1);
+      expect(chip()).toBe(false);
+
+      pick("beta")();
+      await settle();
+      from = net.sql.length;
+      pick("alpha")();
+      await settle();
+      expect(kpiQueries(from)).toBe(0);
+      page.unmount();
+      clearInsightsCaches();
+    }
+    open();
+  });
+
+  it("calls the window empty only on a whole answer", async () => {
+    const empty = () => page.find('[data-test="llm-insights-empty"]').exists();
+    net.hits = [];
+    net.partial = /as request_count/;
+    open();
+    await settle();
+    expect(empty()).toBe(false);
+    expect(page.find('[data-test="llm-partial-chip"]').exists()).toBe(true);
+
+    net.partial = null;
+    void (page.vm as any).refresh();
+    await settle();
+    expect(empty()).toBe(true);
+  });
+
+  it("a refresh never keeps the versions a request from before it answers with", async () => {
+    net.holdVersions = true;
+    open();
+    await settle();
+    expect(net.heldVersions).toHaveLength(1);
+
+    net.version = "2";
+    void (page.vm as any).refresh();
+    await settle();
+    // Another agent asks for the same list while the old request still runs.
+    pick("beta")();
+    await settle();
+    net.holdVersions = false;
+    net.heldVersions.forEach((answer) => answer());
+    await settle();
+    expect(versionsShown()).toEqual(["beta@2"]);
+
+    pick("alpha")();
+    await settle();
+    expect(versionsShown()).toEqual(["alpha@2"]);
   });
 });

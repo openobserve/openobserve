@@ -92,6 +92,7 @@ vi.mock("./composables/useLLMInsights", () => ({
     loading: mockLoading,
     p95Loading: mockP95Loading,
     p95Unavailable: mockP95Unavailable,
+    partialReasons: ref(null),
     error: mockError,
     hasLoadedOnce: mockHasLoadedOnce,
     availableStreams: mockAvailableStreams,
@@ -885,6 +886,36 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
     expect(wrapper.find('[data-test="llm-insights-cancelled"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="llm-insights-skeleton"]').exists()).toBe(false);
   });
+
+  it("keeps the agents list and the pick when the cancelled window's agents land late", async () => {
+    config.isEnterprise = "true";
+    mockRouteQuery.type = "agent";
+    const omp = agentAt("omp", "default", "production", "1");
+    const pi = agentAt("pi", "default", "production", "1");
+    mockListAgents.mockResolvedValue({ agents: [omp, pi] });
+    const { wrapper, vm } = mountInView();
+    const page = wrapper.findComponent(LLMInsightsDashboard).vm as any;
+    await vm.refresh();
+    page.selectedAgentName = "pi";
+    await flushPromises();
+
+    const late = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+    mockListAgents.mockReturnValue(late.promise);
+    const pending = page.refresh(1_700_002_000_000_000, 1_700_003_000_000_000);
+    await flushPromises();
+    headerCancel(vm);
+    late.resolve({ agents: [omp] });
+    await pending;
+    await flushPromises();
+    expect(page.agents).toEqual([omp, pi]);
+    expect(page.selectedAgentName).toBe("pi");
+
+    // The dropped request does not block the next load, which takes its answer.
+    await page.refresh(1_700_002_000_000_000, 1_700_003_000_000_000);
+    await flushPromises();
+    expect(page.agents).toEqual([omp]);
+    expect(page.selectedAgentName).toBe("omp");
+  });
 });
 
 describe("LLMInsightsDashboard — onViewTrace", () => {
@@ -1338,6 +1369,7 @@ describe("LLMInsightsDashboard — scope resolution", () => {
       "production",
       expect.any(Number),
       1_700_000_000_000_000,
+      false,
     );
     const card = wrapper.find("[data-test='release-watch']");
     expect(card.exists()).toBe(true);
@@ -1399,6 +1431,35 @@ describe("LLMInsightsDashboard — forced refresh", () => {
     expect((wrapper.vm as any).selectedAgentName).toBe("picked");
     expect((mockFetchAll.mock.calls.at(-1) as unknown[])[1]).toBe(1_700_004_000_000_000);
     expect((mockFetchAll.mock.calls.at(-1) as any[])[3]).toMatchObject({ name: "picked" });
+  });
+
+  it("loads a pick made while an older window's agents are still out", async () => {
+    delete mockRouteQuery.type;
+    mockListAgents.mockResolvedValue({ agents: [agent("first"), agent("picked")] });
+    const wrapper = mountDashboard();
+    await flushPromises();
+    const vm = wrapper.vm as any;
+    await vm.refresh(undefined, undefined, false);
+    await flushPromises();
+
+    const slow = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+    mockListAgents.mockReturnValueOnce(slow.promise);
+    const older = vm.refresh(1_700_002_000_000_000, 1_700_003_000_000_000, false);
+    await flushPromises();
+    await vm.refresh(1_700_004_000_000_000, 1_700_005_000_000_000, false);
+    await flushPromises();
+    mockFetchAll.mockClear();
+
+    vm.selectedAgentName = "picked";
+    await flushPromises();
+    expect(mockFetchAll).toHaveBeenCalledTimes(1);
+    expect((mockFetchAll.mock.calls[0] as any[])[3]).toMatchObject({ name: "picked" });
+
+    slow.resolve({ agents: [agent("first")] });
+    await older;
+    await flushPromises();
+    expect(vm.selectedAgentName).toBe("picked");
+    expect(mockFetchAll).toHaveBeenCalledTimes(1);
   });
 
   it("loads an agent whose stream appeared after the page opened", async () => {

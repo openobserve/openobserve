@@ -337,6 +337,33 @@ describe("useAgentScope — Shape 1 (allAgents:true, Sessions/LLM)", () => {
     expect(scope.agents.value).toEqual([agentB]);
   });
 
+  it("a dropped load writes nothing, and the next load shares its request", async () => {
+    const scope = useAgentScope({
+      filterMode: ref("agent"),
+      activeStream: ref(""),
+      orgId: () => "dropped-load",
+      getWindow: () => ({ start: 60_000_000, end: 120_000_000 }),
+      allAgents: true,
+      t,
+    });
+    listAgents.mockResolvedValueOnce({ agents: [agentA] });
+    await scope.loadAgents();
+    const late = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+    listAgents.mockReturnValueOnce(late.promise);
+    const dropped = scope.loadAgents(180_000_000, 240_000_000);
+    await vi.waitFor(() => expect(listAgents).toHaveBeenCalledTimes(2));
+    scope.dropAgentsLoad();
+    const next = scope.loadAgents(180_000_000, 240_000_000);
+    scope.dropAgentsLoad();
+    late.resolve({ agents: [agentB] });
+    await Promise.all([dropped, next]);
+    expect(scope.agents.value).toEqual([agentA]);
+
+    await scope.loadAgents(180_000_000, 240_000_000);
+    expect(scope.agents.value).toEqual([agentB]);
+    expect(listAgents).toHaveBeenCalledTimes(2);
+  });
+
   it("the starter and joiners of a load wait for a forced refresh started after them", async () => {
     const scope = useAgentScope({
       filterMode: ref("agent"),

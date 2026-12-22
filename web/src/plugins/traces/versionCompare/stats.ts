@@ -168,9 +168,23 @@ function buildQuantilePlan(n: number, qs: readonly number[]): QuantilePlan {
   return { ranks, loIdx, hiIdx, frac };
 }
 
+/** The sample in order, and the position each original index took in it. */
+function rankSample(xs: ArrayLike<number>): { sorted: Float64Array; rankOf: Int32Array } {
+  const order = Int32Array.from(xs, (_, i) => i).sort((a, b) => xs[a] - xs[b]);
+  const sorted = new Float64Array(xs.length);
+  const rankOf = new Int32Array(xs.length);
+  for (let r = 0; r < order.length; r++) {
+    sorted[r] = xs[order[r]];
+    rankOf[order[r]] = r;
+  }
+  return { sorted, rankOf };
+}
+
 // Counting-sort distinct integer ranks first avoids losing shared lower ranks across overlapping quantiles.
+// A draw picks an original index, as `bootstrapDiffCI` does, so one seed gives one interval in both.
 function sampleSortedRanks(
   sorted: Float64Array,
+  rankOf: Int32Array,
   counts: Int32Array,
   ranks: Int32Array,
   rankVals: Float64Array,
@@ -182,7 +196,7 @@ function sampleSortedRanks(
   counts.fill(0);
   for (let i = 0; i < n; i++) {
     s = (Math.imul(s, 1664525) + 1013904223) | 0;
-    counts[((s >>> 0) * scale) | 0]++;
+    counts[rankOf[((s >>> 0) * scale) | 0]]++;
   }
 
   let acc = 0;
@@ -211,7 +225,6 @@ export function bootstrapPercentilesDiffCI(
   iters: number,
   level: number,
   seed: number,
-  preSorted = false,
 ): DiffCI[] {
   if (qs.length === 0) return [];
   if (
@@ -224,10 +237,8 @@ export function bootstrapPercentilesDiffCI(
     return qs.map(() => ({ ...ZERO_CI }));
   }
 
-  const sortedA =
-    preSorted && sampleA instanceof Float64Array ? sampleA : Float64Array.from(sampleA).sort();
-  const sortedB =
-    preSorted && sampleB instanceof Float64Array ? sampleB : Float64Array.from(sampleB).sort();
+  const { sorted: sortedA, rankOf: rankOfA } = rankSample(sampleA);
+  const { sorted: sortedB, rankOf: rankOfB } = rankSample(sampleB);
   const planA = buildQuantilePlan(sortedA.length, qs);
   const planB = buildQuantilePlan(sortedB.length, qs);
   const countsA = new Int32Array(sortedA.length);
@@ -239,8 +250,8 @@ export function bootstrapPercentilesDiffCI(
   let state = seed | 0;
 
   for (let i = 0; i < iters; i++) {
-    state = sampleSortedRanks(sortedA, countsA, planA.ranks, rankValsA, state);
-    state = sampleSortedRanks(sortedB, countsB, planB.ranks, rankValsB, state);
+    state = sampleSortedRanks(sortedA, rankOfA, countsA, planA.ranks, rankValsA, state);
+    state = sampleSortedRanks(sortedB, rankOfB, countsB, planB.ranks, rankValsB, state);
     for (let k = 0; k < qLen; k++) {
       const aLo = rankValsA[planA.loIdx[k]];
       const aVal = aLo + (rankValsA[planA.hiIdx[k]] - aLo) * planA.frac[k];

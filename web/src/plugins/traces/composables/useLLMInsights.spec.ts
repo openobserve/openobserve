@@ -130,6 +130,43 @@ describe("useLLMInsights — return shape", () => {
 // fetchAll — early returns
 // ---------------------------------------------------------------------------
 
+describe("useLLMInsights — partial answers", () => {
+  // The histogram, the counts, the usage totals, the agent-only usage and P95.
+  it.each([0, 1, 2, 3, 4])("reports query %i cut short, keeping its numbers", async (cut) => {
+    const { fetchAll, kpi, error, partialReasons } = useLLMInsights();
+    const load = fetchAll("default", 100, 200);
+    await flushPromises();
+    const cbs = mockFetchQueryDataWithHttpStream.mock.calls.map(([, c]: any) => c);
+    expect(cbs).toHaveLength(5);
+    driveKpiHits(cbs[2], { total_cost: 1.5 });
+    cbs[cut].data(null, {
+      content: { results: { hits: [], is_partial: true, function_error: ["range was cut"] } },
+    });
+    cbs.forEach((c) => c.complete());
+
+    expect((await load)?.partialReasons).toEqual(["range was cut"]);
+    expect(partialReasons.value).toEqual(["range was cut"]);
+    expect(error.value).toBeNull();
+    expect(kpi.value.totalCost).toBe(1.5);
+  });
+
+  it("counts a stream that ends early as partial, and clears the mark on a whole answer", async () => {
+    const { fetchAll, partialReasons } = useLLMInsights();
+    const answer = async (from: number, end?: { partial: boolean }) => {
+      const load = fetchAll("default", 100, 200);
+      await flushPromises();
+      mockFetchQueryDataWithHttpStream.mock.calls
+        .slice(from)
+        .forEach(([, c]: any, i) => c.complete(null, i === 1 ? end : undefined));
+      return load;
+    };
+    expect((await answer(0, { partial: true }))?.partialReasons).toEqual([]);
+    expect(partialReasons.value).toEqual([]);
+    expect((await answer(5))?.partialReasons).toBeNull();
+    expect(partialReasons.value).toBeNull();
+  });
+});
+
 describe("useLLMInsights — fetchAll early returns", () => {
   // The dashboard's onMounted fires before stream selection / time
   // resolution finishes. Bail without firing any network call so we

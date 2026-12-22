@@ -26,9 +26,10 @@ import {
   usageSpanFilter,
 } from "../config/llmInsightsPanels";
 import { traceUsageSum } from "../llmAttribution";
-import useHttpStreaming from "@/composables/useStreamingSearch";
+import useHttpStreaming, { type StreamEnd } from "@/composables/useStreamingSearch";
 import { cancelQueriesOnServer, streamQueryError } from "./useLLMStreamQuery";
 import { createStreamingHits } from "@/utils/traces/streamingHits";
+import { failureReasons, searchFailed } from "@/utils/searchComplete";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
 import { useStore } from "vuex";
 
@@ -76,6 +77,18 @@ function scopeWhere(
   return clause ? `WHERE ${clause}` : "";
 }
 
+interface LLMSummary {
+  totals: Omit<LLMKPI, "p95DurationMicros">;
+  series: LLMSparklineSeries;
+  partialReasons: string[] | null;
+}
+
+/** The reasons of every answer that was cut short, or null when all were whole. */
+function mergeReasons(...answers: (string[] | null)[]): string[] | null {
+  const cut = answers.filter((reasons) => reasons != null);
+  return cut.length > 0 ? [...new Set(cut.flat())] : null;
+}
+
 const EMPTY_KPI: LLMKPI = {
   requestCount: 0,
   traceCount: 0,
@@ -103,6 +116,8 @@ export function useLLMInsights() {
   const p95Loading = ref(false);
   // The P95 query failed: the card shows "—" instead of a fake 0.
   const p95Unavailable = ref(false);
+  // The server's reasons (maybe none) when an answer behind the tiles was cut short; null when all were whole.
+  const partialReasons = ref<string[] | null>(null);
   const error = ref<string | null>(null);
   const hasLoadedOnce = ref(false);
   const availableStreams = ref<string[]>([]);
@@ -142,8 +157,9 @@ export function useLLMInsights() {
    * an `onData` callback as hits arrive (so we can update KPI / sparkline
    * series in-place) instead of accumulating + returning at completion.
    *
-   * Resolves on `complete`. Rejects with an `Error` enriched with
-   * `.status`, `.code`, `.raw` on the streaming endpoint's error event.
+   * Resolves on `complete`: null for a whole answer, else the server's reasons it was cut short.
+   * Rejects with an `Error` enriched with `.status`, `.code`, `.raw` on the
+   * streaming endpoint's error event.
    */
   function executeQuery(
     sql: string,
@@ -152,12 +168,14 @@ export function useLLMInsights() {
     endTime: number,
     onData: (hits: any[], replace: boolean) => void,
     size: number = 100,
-  ): Promise<void> {
+  ): Promise<string[] | null> {
     return new Promise((resolve, reject) => {
       const traceId = generateTraceContext().traceId;
       const hitsStep = createStreamingHits();
+      let incomplete = false;
+      const reasons = new Set<string>();
       activeTraceIds.push(traceId);
-      settleCancelled.set(traceId, resolve);
+      settleCancelled.set(traceId, () => resolve(null));
 
       const useBase64 = store.state.zoConfig?.sql_base64_enabled;
       fetchQueryDataWithHttpStream(
@@ -180,6 +198,10 @@ export function useLLMInsights() {
         },
         {
           data: (_payload: any, response: any) => {
+            if (searchFailed(response?.content?.results)) {
+              incomplete = true;
+              failureReasons(response.content.results).forEach((reason) => reasons.add(reason));
+            }
             const step = hitsStep(response);
             // Ignore non-hits frames (e.g. metadata repeating cached hits) to avoid double counting.
             if (response?.type && response.type !== "search_response_hits") return;
@@ -191,10 +213,10 @@ export function useLLMInsights() {
             activeTraceIds = activeTraceIds.filter((t) => t !== traceId);
             reject(streamQueryError(response));
           },
-          complete: () => {
+          complete: (_payload?: any, end?: StreamEnd) => {
             settleCancelled.delete(traceId);
             activeTraceIds = activeTraceIds.filter((t) => t !== traceId);
-            resolve();
+            resolve(incomplete || end?.partial === true ? [...reasons] : null);
           },
           reset: () => {},
         },
@@ -210,7 +232,7 @@ export function useLLMInsights() {
     endTime: number,
     agent?: GenAiAgentListItem | null,
     extraFilter = "",
-  ): Promise<number> {
+  ): Promise<{ p95: number; partialReasons: string[] | null }> {
     const sql = compactSql(`
       SELECT
         COALESCE(approx_percentile_cont(duration, 0.95), 0) as p95_duration
@@ -219,10 +241,10 @@ export function useLLMInsights() {
     `);
 
     let p95 = 0;
-    await executeQuery(sql, streamName, startTime, endTime, (hits) => {
+    const reasons = await executeQuery(sql, streamName, startTime, endTime, (hits) => {
       p95 = Number(hits[0].p95_duration) || 0;
     });
-    return p95;
+    return { p95, partialReasons: reasons };
   }
 
   /**
@@ -236,7 +258,7 @@ export function useLLMInsights() {
     agent?: GenAiAgentListItem | null,
     extraFilter = "",
     costStatusTracked = false,
-  ): Promise<{ totals: Omit<LLMKPI, "p95DurationMicros">; series: LLMSparklineSeries }> {
+  ): Promise<LLMSummary> {
     // One size must cover every bucket — there's no pagination here. 10_000
     // is a wide margin (even a 1-year window at a coarse interval stays under).
     const size = 10_000;
@@ -352,7 +374,7 @@ export function useLLMInsights() {
       },
       size,
     );
-    await Promise.all([histogram, counts, usage, agentParts]);
+    const answers = await Promise.all([histogram, counts, usage, agentParts]);
 
     const series: LLMSparklineSeries = {
       cost: [],
@@ -375,7 +397,7 @@ export function useLLMInsights() {
       totals.requestCount += Number(row.request_count) || 0;
     }
 
-    return { totals, series };
+    return { totals, series, partialReasons: mergeReasons(...answers) };
   }
 
   async function fetchAll(
@@ -386,7 +408,11 @@ export function useLLMInsights() {
     extraFilter = "",
     costStatusTracked = false,
     options?: { includeLatency?: boolean },
-  ): Promise<{ kpi: LLMKPI; sparklines: LLMSparklineSeries } | null> {
+  ): Promise<{
+    kpi: LLMKPI;
+    sparklines: LLMSparklineSeries;
+    partialReasons: string[] | null;
+  } | null> {
     if (!streamName || !startTime || !endTime) return null;
     const includeLatency = options?.includeLatency ?? true;
     const seq = ++fetchSeq;
@@ -396,14 +422,17 @@ export function useLLMInsights() {
     loading.value = true;
     p95Loading.value = includeLatency;
     p95Unavailable.value = false;
+    partialReasons.value = null;
     error.value = null;
 
     // The returned snapshot (KPI cache) is built from these, never from the shared refs.
     const own: {
-      summary?: { totals: Omit<LLMKPI, "p95DurationMicros">; series: LLMSparklineSeries };
+      summary?: LLMSummary;
       p95: number;
       p95Failed?: boolean;
-    } = { p95: 0 };
+      p95Partial: string[] | null;
+    } = { p95: 0, p95Partial: null };
+    const cutShort = () => mergeReasons(own.summary?.partialReasons ?? null, own.p95Partial);
 
     // Resolves independently of P95 so the strip never waits on the slower query.
     const summaryPromise = fetchSummary(
@@ -426,6 +455,7 @@ export function useLLMInsights() {
           ...totals,
           p95DurationMicros: kpi.value.p95DurationMicros,
         };
+        partialReasons.value = cutShort();
         hasLoadedOnce.value = true;
       })
       .catch((e: any) => {
@@ -440,8 +470,9 @@ export function useLLMInsights() {
     // Separate whole-window P95 with its own loader — skipped when callers discard it.
     const p95Promise = includeLatency
       ? fetchLatency(streamName, startTime, endTime, agent, extraFilter)
-          .then((p95DurationMicros) => {
-            own.p95 = p95DurationMicros;
+          .then((latency) => {
+            own.p95 = latency.p95;
+            own.p95Partial = latency.partialReasons;
           })
           .catch((e: any) => {
             console.error("LLM Insights P95 fetch error:", e);
@@ -452,6 +483,7 @@ export function useLLMInsights() {
             if (!isLatest()) return;
             kpi.value = { ...kpi.value, p95DurationMicros: own.p95 };
             p95Unavailable.value = !!own.p95Failed;
+            partialReasons.value = cutShort();
             p95Loading.value = false;
           })
       : Promise.resolve();
@@ -462,6 +494,7 @@ export function useLLMInsights() {
     return {
       kpi: { ...EMPTY_KPI, ...own.summary.totals, p95DurationMicros: own.p95 },
       sparklines: own.summary.series,
+      partialReasons: cutShort(),
     };
   }
 
@@ -471,6 +504,8 @@ export function useLLMInsights() {
     abortActive();
     kpi.value = snapshot.kpi;
     sparklines.value = snapshot.sparklines;
+    // Only whole answers are cached.
+    partialReasons.value = null;
     error.value = null;
     loading.value = false;
     p95Loading.value = false;
@@ -484,6 +519,7 @@ export function useLLMInsights() {
     loading,
     p95Loading,
     p95Unavailable,
+    partialReasons,
     error,
     hasLoadedOnce,
     availableStreams,

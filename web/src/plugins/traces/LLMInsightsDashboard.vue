@@ -397,107 +397,114 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="mb-2.5"
         />
         <!-- KPI Cards Row -->
-        <KpiCardRow v-else :columns="5" class="mt-2.5 mb-2.5">
-          <div
-            v-for="card in kpiCards"
-            :key="card.id"
-            :data-test="`llm-insights-kpi-${card.id}`"
-            class="bg-card-glass-bg rounded-default border-border-default hover:border-border-strong hover:bg-surface-subtle relative flex min-w-0 cursor-pointer flex-col gap-1 border px-3.5 py-2.5 transition-colors max-lg:shrink-0 max-lg:basis-auto max-lg:gap-0.5 max-lg:px-2 max-lg:py-1.5"
-            @click="openKpiTraces(card)"
-          >
-            <!-- Stretched behind the content so the note stays a sibling control; its click bubbles to the tile. -->
-            <button
-              type="button"
-              class="rounded-default focus-visible:outline-focus-ring-accent absolute inset-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid"
-              :aria-labelledby="`llm-kpi-${card.id}-label llm-kpi-${card.id}-value`"
-              :data-test="`llm-insights-kpi-${card.id}-open`"
-            />
-            <!-- P95 rides its own (slower) query — skeleton the WHOLE card while
+        <template v-else>
+          <div v-if="kpiPartialReasons" class="mt-2.5 flex justify-end">
+            <LLMPartialChip :reasons="kpiPartialReasons" />
+          </div>
+          <KpiCardRow :columns="5" class="mt-2.5 mb-2.5">
+            <div
+              v-for="card in kpiCards"
+              :key="card.id"
+              :data-test="`llm-insights-kpi-${card.id}`"
+              class="bg-card-glass-bg rounded-default border-border-default hover:border-border-strong hover:bg-surface-subtle relative flex min-w-0 cursor-pointer flex-col gap-1 border px-3.5 py-2.5 transition-colors max-lg:shrink-0 max-lg:basis-auto max-lg:gap-0.5 max-lg:px-2 max-lg:py-1.5"
+              @click="openKpiTraces(card)"
+            >
+              <!-- Stretched behind the content so the note stays a sibling control; its click bubbles to the tile. -->
+              <button
+                type="button"
+                class="rounded-default focus-visible:outline-focus-ring-accent absolute inset-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid"
+                :aria-labelledby="`llm-kpi-${card.id}-label llm-kpi-${card.id}-value`"
+                :data-test="`llm-insights-kpi-${card.id}-open`"
+              />
+              <!-- P95 rides its own (slower) query — skeleton the WHOLE card while
                it loads, matching the initial strip skeleton tile (see
                LLMInsightsSkeleton). Its sparkline comes from the histogram, but
                showing a chart before the number reads as ready, so we hold both. -->
-            <template v-if="card.loading">
-              <span :id="`llm-kpi-${card.id}-label`" class="sr-only">{{ card.label }}</span>
-              <div class="relative mb-1 flex items-center justify-between gap-2">
-                <OSkeleton type="text" class="h-3 w-[60%]" />
-                <OSkeleton type="text" class="h-6 w-6 shrink-0" />
-              </div>
-              <OSkeleton type="text" class="relative h-6 w-[55%]" />
-            </template>
-            <template v-else>
-              <!-- The label stays visible at every width; a compact tile
+              <template v-if="card.loading">
+                <span :id="`llm-kpi-${card.id}-label`" class="sr-only">{{ card.label }}</span>
+                <div class="relative mb-1 flex items-center justify-between gap-2">
+                  <OSkeleton type="text" class="h-3 w-[60%]" />
+                  <OSkeleton type="text" class="h-6 w-6 shrink-0" />
+                </div>
+                <OSkeleton type="text" class="relative h-6 w-[55%]" />
+              </template>
+              <template v-else>
+                <!-- The label stays visible at every width; a compact tile
                  without it is a bare number. -->
-              <div class="relative flex flex-col gap-1 max-lg:gap-0.5">
-                <div
-                  :id="`llm-kpi-${card.id}-label`"
-                  class="mb-1 flex items-center justify-between gap-2 max-lg:mb-0"
-                >
-                  <OTooltip :content="card.tooltip" :disabled="!card.tooltip">
-                    <OTruncatedText
-                      as="div"
-                      class="text-2xs text-text-secondary leading-normal font-semibold"
+                <div class="relative flex flex-col gap-1 max-lg:gap-0.5">
+                  <div
+                    :id="`llm-kpi-${card.id}-label`"
+                    class="mb-1 flex items-center justify-between gap-2 max-lg:mb-0"
+                  >
+                    <OTooltip :content="card.tooltip" :disabled="!card.tooltip">
+                      <OTruncatedText
+                        as="div"
+                        class="text-2xs text-text-secondary leading-normal font-semibold"
+                      >
+                        {{ card.label }}
+                      </OTruncatedText>
+                    </OTooltip>
+                    <span
+                      class="rounded-default bg-surface-subtle text-text-secondary inline-flex h-6 w-6 shrink-0 items-center justify-center"
                     >
-                      {{ card.label }}
-                    </OTruncatedText>
-                  </OTooltip>
-                  <span
-                    class="rounded-default bg-surface-subtle text-text-secondary inline-flex h-6 w-6 shrink-0 items-center justify-center"
+                      <OIcon :name="card.icon" size="sm" />
+                    </span>
+                  </div>
+                  <div
+                    :id="`llm-kpi-${card.id}-value`"
+                    class="flex items-baseline gap-[0.2rem]"
+                    data-test="llm-insights-kpi-value"
                   >
-                    <OIcon :name="card.icon" size="sm" />
-                  </span>
-                </div>
-                <div
-                  :id="`llm-kpi-${card.id}-value`"
-                  class="flex items-baseline gap-[0.2rem]"
-                  data-test="llm-insights-kpi-value"
-                >
-                  <span
-                    v-if="card.prefix"
-                    class="text-text-secondary text-lg leading-none font-bold max-lg:text-base"
-                    >{{ card.prefix }}</span
+                    <span
+                      v-if="card.prefix"
+                      class="text-text-secondary text-lg leading-none font-bold max-lg:text-base"
+                      >{{ card.prefix }}</span
+                    >
+                    <span
+                      class="text-text-secondary text-2xl leading-none font-bold max-lg:text-lg"
+                    >
+                      {{ card.value }}
+                    </span>
+                    <span v-if="card.unit" class="text-compact text-text-secondary font-semibold">
+                      {{ card.unit }}
+                    </span>
+                  </div>
+                  <OButton
+                    v-if="card.note && card.onNote"
+                    variant="link"
+                    class="text-2xs self-start text-start"
+                    :data-test="card.noteTestId"
+                    @click.stop="card.onNote"
                   >
-                  <span class="text-text-secondary text-2xl leading-none font-bold max-lg:text-lg">
-                    {{ card.value }}
-                  </span>
-                  <span v-if="card.unit" class="text-compact text-text-secondary font-semibold">
-                    {{ card.unit }}
-                  </span>
-                </div>
-                <OButton
-                  v-if="card.note && card.onNote"
-                  variant="link"
-                  class="text-2xs self-start text-start"
-                  :data-test="card.noteTestId"
-                  @click.stop="card.onNote"
-                >
+                    <span
+                      :class="
+                        card.noteTone === 'warning'
+                          ? 'text-status-warning-text'
+                          : 'text-text-secondary'
+                      "
+                      >{{ card.note }}</span
+                    >
+                    <OTooltip v-if="card.noteTooltip" :content="card.noteTooltip" />
+                  </OButton>
                   <span
-                    :class="
-                      card.noteTone === 'warning'
-                        ? 'text-status-warning-text'
-                        : 'text-text-secondary'
-                    "
+                    v-else-if="card.note"
+                    class="text-2xs text-text-secondary"
+                    :data-test="card.noteTestId"
                     >{{ card.note }}</span
                   >
-                  <OTooltip v-if="card.noteTooltip" :content="card.noteTooltip" />
-                </OButton>
-                <span
-                  v-else-if="card.note"
-                  class="text-2xs text-text-secondary"
-                  :data-test="card.noteTestId"
-                  >{{ card.note }}</span
-                >
-              </div>
-              <div class="relative mt-auto h-8 max-lg:hidden">
-                <KpiSparkline
-                  v-if="card.sparkData && card.sparkData.length > 1"
-                  :data="card.sparkData"
-                  :color="card.sparkColor"
-                  :height="32"
-                />
-              </div>
-            </template>
-          </div>
-        </KpiCardRow>
+                </div>
+                <div class="relative mt-auto h-8 max-lg:hidden">
+                  <KpiSparkline
+                    v-if="card.sparkData && card.sparkData.length > 1"
+                    :data="card.sparkData"
+                    :color="card.sparkColor"
+                    :height="32"
+                  />
+                </div>
+              </template>
+            </div>
+          </KpiCardRow>
+        </template>
 
         <!-- Trend panels (config-driven). The key carries the panel-cache id
            (stream + agent + window), so changing tab / agent / time range
@@ -701,6 +708,7 @@ import AiCancelGate from "@/enterprise/components/AIObservability/AiCancelGate.v
 import { useAiViewKey } from "@/enterprise/composables/useAiCancelView";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import LLMPartialChip from "./LLMPartialChip.vue";
 import VersionCompareView from "@/enterprise/components/AIObservability/VersionCompareView.vue";
 import { useVersionCompare } from "./composables/useVersionCompare";
 import analytics from "@/services/product_analytics";
@@ -739,6 +747,7 @@ const {
   loading: kpiLoading,
   p95Loading,
   p95Unavailable,
+  partialReasons: kpiPartialReasons,
   error,
   fetchAll,
   restore,
@@ -911,6 +920,7 @@ const pendingScope = ref<{ env: string; name: string; version: string; stream?: 
 // builder). Injected refs are the SAME instances the page owns.
 const {
   loadAgents: loadAgentList,
+  dropAgentsLoad,
   agentsError,
   agentsLoadFailed,
   agentEmpty,
@@ -949,6 +959,7 @@ const releaseVersionList = ref<GenAiAgentListItem[]>([]);
 let releaseVersionSeq = 0;
 let releaseVersionKey = "";
 let lastReleaseRefreshKey = effectiveRefreshKey.value;
+let versionsGeneration = releaseVersionsCache.getGeneration();
 const inFlightReleaseVersions = new Map<string, Promise<GenAiAgentListItem[]>>();
 
 function releaseVersionsScopeKey(
@@ -982,9 +993,12 @@ async function fetchReleaseVersions(
     if (inflight) return { key, list: await inflight };
   }
   const cacheGen = releaseVersionsCache.getGeneration();
+  // Until an answer asked for since the last clear lands, the shared query may still hold or fetch an older one.
+  const afresh = bypassCache || cacheGen !== versionsGeneration;
   const request = genAiAgentMappingService
-    .listVersionsForCompare(orgId, agentName, env, nowMicros, pageStart)
+    .listVersionsForCompare(orgId, agentName, env, nowMicros, pageStart, afresh)
     .then((list) => {
+      versionsGeneration = Math.max(versionsGeneration, cacheGen);
       releaseVersionsCache.set(key, list, cacheGen);
       return list;
     })
@@ -1706,6 +1720,8 @@ const isEmpty = computed<boolean>(
       (largeStreamBytes.value === null &&
         hasLoadedOnce.value &&
         !hasData.value &&
+        // A partial zero does not prove the window is empty.
+        !kpiPartialReasons.value &&
         !kpiLoading.value &&
         !kpiPending.value &&
         !hasActiveFilters.value)),
@@ -1940,14 +1956,14 @@ function kpiCacheKey(start: number, end: number): string {
   );
 }
 
-// Identity of the agent loadInsights last resolved and loaded for, and whether
-// a loadInsights is between loading the agents and settling the selection. The
+// Identity of the agent loadInsights last resolved and loaded for, and the load
+// that is between loading the agents and settling the selection. The
 // selected-agent watcher below skips both, so the selection loadInsights itself
 // seeds (the cascade's first-agent default, then the URL / remembered agent)
 // doesn't start a second load that remounts the panels and cancels their
 // queries.
 let loadedAgentKey = "";
-let resolvingScope = 0;
+let resolvingLoad = -1;
 // A load whose awaits resolve after a newer load began must not fetch, or its stale numbers win the tiles.
 let loadSeq = 0;
 
@@ -1991,7 +2007,7 @@ async function loadInsights(
     }
     insightsWindow.value = { start, end };
     // Start streams and agents in parallel; gen_ai/agents only needs org and time bounds.
-    resolvingScope++;
+    resolvingLoad = mine;
     try {
       const streamsLoad = ensureStreamsLoaded();
       const agentsLoad =
@@ -2011,7 +2027,7 @@ async function loadInsights(
         await agentsLoad;
       }
     } finally {
-      resolvingScope--;
+      if (resolvingLoad === mine) resolvingLoad = -1;
     }
     if (disposed || mine !== loadSeq) return;
     if ((!modeSettled || opts?.windowPicked) && !modeExplicit.value) {
@@ -2094,9 +2110,13 @@ async function loadInsights(
     );
     if (disposed || mine !== loadSeq) return;
     // Snapshot this call's result so returning to this selection skips the network.
-    // A failed P95 is not cached, so a return to this selection asks for it again.
-    if (result && !p95Unavailable.value) {
-      kpiCache.set(ck, { ...result, lastRunAt: lastRunAt.value }, kpiGen);
+    // A failed P95 or a partial answer is not cached, so a return to this selection asks for it again.
+    if (result && !p95Unavailable.value && !result.partialReasons) {
+      kpiCache.set(
+        ck,
+        { kpi: result.kpi, sparklines: result.sparklines, lastRunAt: lastRunAt.value },
+        kpiGen,
+      );
     }
   } finally {
     if (mine === loadSeq) {
@@ -2140,7 +2160,8 @@ watch(
     if (
       filterMode.value !== "agent" ||
       !scopeReady.value ||
-      resolvingScope > 0 ||
+      // Only the current load settles the selection; a pick made while an older one still waits needs its own load.
+      resolvingLoad === loadSeq ||
       key === loadedAgentKey
     ) {
       return;
@@ -2178,10 +2199,11 @@ const loading = computed(
   () => loadInFlight.value || versionCompare.loadingA.value || versionCompare.loadingB.value,
 );
 
-// The header's Cancel; the agents list has no abort and its result is ignored once superseded.
+// The header's Cancel; the agents request is shared, so it runs on and only its result is dropped.
 function cancel() {
   // A load still waiting on the stream list or the agents must not go on to fetch.
   loadSeq++;
+  dropAgentsLoad();
   loadInFlight.value = false;
   switching.value = false;
   kpiPending.value = false;

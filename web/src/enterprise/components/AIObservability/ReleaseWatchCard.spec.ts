@@ -161,6 +161,79 @@ describe("ReleaseWatchCard", () => {
     expect(second.find('[data-test="llm-partial-chip"]').exists()).toBe(false);
   });
 
+  describe("a window that failed or was cut short", () => {
+    const NEXT = { ...windowRow, failed: 20, cost: 40 };
+    type Outcome = "whole" | "failed" | "partial";
+    /** Answers each arm's aggregate and messages by the version its SQL names. */
+    const answer = (arms: { prev?: Outcome; next?: Outcome; prevMsgs?: Outcome }) => {
+      mockGetStream.mockResolvedValue({ schema: [{ name: "status_message" }] });
+      mockExecuteQuery.mockImplementation((async (...args: any[]) => {
+        const sql: string = args[0];
+        const isPrev = sql.includes("gen_ai_agent_version = '1'");
+        const isMsgs = sql.includes("status_message");
+        const outcome = isMsgs ? isPrev && arms.prevMsgs : isPrev ? arms.prev : arms.next;
+        if (outcome === "failed") throw new Error("boom");
+        if (outcome === "partial") args[4]?.onIncomplete?.(["clamped to 24h"]);
+        if (isMsgs) return isPrev ? [] : [{ msg: "old failure" }];
+        return [isPrev ? windowRow : NEXT];
+      }) as any);
+    };
+    const open = async () => {
+      const wrapper = mount(ReleaseWatchCard, { props: pairProps() });
+      await flushPromises();
+      const text = (id: string) => wrapper.find(`[data-test="release-watch-${id}"]`).text();
+      const has = (id: string) => wrapper.find(`[data-test="${id}"]`).exists();
+      return { text, has };
+    };
+
+    it("judges two whole windows", async () => {
+      answer({});
+      const card = await open();
+      expect(card.has("release-watch-verdict")).toBe(true);
+      expect(card.text("failureRate")).toContain("40.0%");
+      expect(card.text("failureRate")).toMatch(/2\.0%.*regressed/s);
+      expect(card.has("release-watch-introduced")).toBe(true);
+    });
+
+    it("a failed previous window reads as unavailable, not as zero, and gives no verdict", async () => {
+      answer({ prev: "failed" });
+      const card = await open();
+      expect(card.has("llm-partial-chip")).toBe(true);
+      expect(card.has("release-watch-verdict")).toBe(false);
+      expect(card.text("failureRate")).toContain("40.0%");
+      expect(card.text("failureRate")).toMatch(/was — · —/);
+    });
+
+    it("a failed new window keeps the card with unavailable values", async () => {
+      answer({ next: "failed" });
+      const card = await open();
+      expect(card.has("release-watch-card")).toBe(true);
+      expect(card.has("release-watch-verdict")).toBe(false);
+      expect(card.text("p95")).toMatch(/^P95 latency\s*—/);
+      expect(card.text("failureRate")).toMatch(/was 2\.0% · —/);
+    });
+
+    it.each(["prev", "next"])(
+      "a partial %s window shows its numbers and gives no verdict",
+      async (arm) => {
+        answer({ [arm]: "partial" });
+        const card = await open();
+        expect(card.has("release-watch-verdict")).toBe(false);
+        expect(card.text("failureRate")).toMatch(/40\.0%.*was 2\.0% · —/s);
+      },
+    );
+
+    it.each(["failed", "partial"] as const)(
+      "names no new failure when the previous messages are %s",
+      async (prevMsgs) => {
+        answer({ prevMsgs });
+        const card = await open();
+        expect(card.has("release-watch-introduced")).toBe(false);
+        expect(card.has("release-watch-verdict")).toBe(true);
+      },
+    );
+  });
+
   it("keeps the card, marked partial, when only the failure-message query fails", async () => {
     mockGetStream.mockResolvedValue({ schema: [{ name: "status_message" }] });
     mockExecuteQuery.mockImplementation((async (sql: string) => {
