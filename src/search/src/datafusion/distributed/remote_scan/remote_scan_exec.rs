@@ -182,7 +182,6 @@ impl RemoteScanExec {
         self.remote_scan_node.search_infos.is_analyze
     }
 
-    #[cfg(test)]
     pub fn index_optimize_mode(&self) -> Option<IndexOptimizeMode> {
         self.remote_scan_node
             .index_info
