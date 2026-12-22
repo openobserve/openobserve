@@ -46,13 +46,9 @@ import { CREATION_ACTIONS } from "./creationActions";
 import { useResourceSearch, retryable } from "@/composables/useResourceSearch";
 import { queryClient } from "@/composables/query/queryClient";
 import { templatesQuery } from "@/services/alert_templates.queries";
-import {
-  resourceRoute,
-  creationRoute,
-  keepPageState,
-  recentVisitRoute,
-  markStreamPick,
-} from "./resourceRoutes";
+import { resourceRoute, recentVisitRoute } from "./resourceRoutes";
+import { creationRoute, keepPageState } from "./creationRoute";
+import { markStreamPick } from "./streamPick";
 import { useRecentlyViewed } from "./useRecentlyViewed";
 import { KIND_LABELS, KIND_ICONS, enabledResourceKinds } from "./presentation";
 import useBreakpoint from "@/composables/useBreakpoint";
@@ -268,8 +264,7 @@ const actionRows = computed<Entry[]>(() => {
     if (action.available && !action.available(store.state.zoConfig ?? {})) return [];
     // A page only the meta org shows hosts its create flow there too.
     const where = host.metaOrg ?? org.value;
-    const location = action.route(where, "") as { name: string };
-    if (!router.hasRoute(location.name) || !(typed || action.core)) return [];
+    if (!router.hasRoute(action.routeName) || !(typed || action.core)) return [];
     const route = creationRoute(action.id, where, router.currentRoute.value);
     if (!host.metaOrg && isPaywalled(route)) return [];
     return [

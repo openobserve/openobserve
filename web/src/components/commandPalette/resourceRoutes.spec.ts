@@ -14,7 +14,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import { creationRoute, resourceRoute, sanitizeResourceHit } from "./resourceRoutes";
+import { creationRoute } from "./creationRoute";
+import { resourceRoute, sanitizeResourceHit } from "./resourceRoutes";
 import type { ResourceHit } from "@/ts/interfaces/resources";
 
 describe("Command K resource destinations", () => {

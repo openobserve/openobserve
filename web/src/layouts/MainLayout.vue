@@ -258,7 +258,6 @@ import {
 } from "@/utils/featureGate";
 import { checkFeatureAccess, buildFeatureGateContext } from "@/utils/enterpriseFeatures";
 import AppHeader from "../components/Header.vue";
-import CommandPalette from "@/components/commandPalette/CommandPalette.vue";
 import { useRecentlyViewed } from "@/components/commandPalette/useRecentlyViewed";
 import { usePageVisitHistory } from "@/components/commandPalette/usePageVisitHistory";
 import OAccessBoundary from "@/components/access/OAccessBoundary.vue";
@@ -396,7 +395,10 @@ export default defineComponent({
   mixins: [mainLayoutMixin],
   components: {
     AppHeader,
-    CommandPalette,
+    // Async, so its page table and their locale text stay out of the entry chunk.
+    CommandPalette: defineAsyncComponent(
+      () => import("@/components/commandPalette/CommandPalette.vue"),
+    ),
     WebinarBanner,
     AnnouncementBanner,
     PasswordExpiryBanner,

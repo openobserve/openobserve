@@ -18,9 +18,9 @@ import config from "@/aws-exports";
 import { buildFeatureGateContext } from "@/utils/enterpriseFeatures";
 import {
   AI_OBSERVABILITY_SECTIONS,
-  aiSectionAccess,
   useAIObservabilityRouteChildren,
 } from "./useAIObservabilityRoutes";
+import { aiSectionAccess } from "./useOnlineEvalsGate";
 
 vi.mock("@/utils/zincutils", () => ({ routeGuard: vi.fn() }));
 vi.mock("@/aws-exports", () => ({ default: { isEnterprise: "false", isCloud: "false" } }));
