@@ -12,7 +12,7 @@ use super::*;
 pub struct AgentTokenInfo {
     pub name: String,
     /// Raw token value, e.g. `o2syn_…`. Listed in full so an operator can
-    /// re-copy it (the IAM page is RBAC-gated); trades the shown-once secrecy
+    /// re-copy it (the handler requires an org admin); trades the shown-once secrecy
     /// for retrievability by explicit product decision.
     pub token: String,
     pub is_default: bool,
@@ -24,8 +24,7 @@ pub struct AgentTokenInfo {
     pub created_at: i64,
 }
 
-/// A freshly created/rotated token — the ONLY response that carries the raw
-/// value (shown once, then only ever masked).
+/// A freshly created/rotated token with its raw value, which [`list_agent_tokens`] also returns.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct AgentTokenSecret {
     pub name: String,
@@ -33,7 +32,7 @@ pub struct AgentTokenSecret {
 }
 
 /// List all of an org's agent tokens (enabled + disabled), with raw values so the
-/// UI can re-copy them (RBAC-gated; shown-once secrecy deliberately traded away).
+/// UI can re-copy them (org admins only; shown-once secrecy deliberately traded away).
 pub async fn list_agent_tokens(org_id: &str) -> anyhow::Result<Vec<AgentTokenInfo>> {
     let rows = infra::table::synthetics_probe_tokens::list_by_org(org_id).await?;
     let counts = infra::table::synthetics_agents::count_by_token(org_id).await?;
