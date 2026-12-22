@@ -1075,6 +1075,11 @@ import { encodeProfileFilters } from "@/services/profiles";
 
 // luxon equivalent of "MMM DD, YYYY HH:mm:ss.SSS Z" → e.g. "Jun 24, 2026 17:39:32.157 +0530"
 const HUMAN_TZ_FORMAT = "MMM dd, yyyy HH:mm:ss.SSS ZZZ";
+// No first chunk takes this long in seconds, so a larger value is a Unix time.
+const EPOCH_SECONDS_FLOOR = 1_000_000_000;
+/** NaN for anything but a number or a string that is one; `Number` alone reads null and "" as 0. */
+const toStrictNumber = (value: unknown): number =>
+  typeof value === "number" || (typeof value === "string" && value.trim()) ? Number(value) : NaN;
 const OPERATION_STATS_MIN_SAMPLES = 20;
 const OPERATION_STATS_FALLBACK_WINDOW_US = 3_600_000_000;
 const OPERATION_STATS_FALLBACK_BUCKET_US = 600_000_000;
@@ -1635,16 +1640,22 @@ export default defineComponent({
     const getDuration = computed(() => formatTimeWithSuffix(props.span.duration));
 
     const getTTFT = computed(() => {
-      // Only calculate for LLM spans with completion_start_time
-      if (!props.span.gen_ai_completion_start_time || !props.span.start_time) {
-        return null;
-      }
-      // completion_start_time is in microseconds
-      // start_time is in nanoseconds, convert to microseconds
-      const completionStartTime = props.span.gen_ai_completion_start_time;
-      const spanStartTimeUs = props.span.start_time / 1000;
-      const ttftUs = completionStartTime - spanStartTimeUs;
-      return formatTimeWithSuffix(ttftUs);
+      const { span } = props;
+      const durationUs = Number(span.duration);
+      // Stored times are cut to whole microseconds, so either edge of the span can be off by one.
+      const sinceStartUs = (epochUs: number) => {
+        const us = epochUs - Number(span.start_time) / 1000;
+        return us > -1 && us <= durationUs + 1 ? Math.min(Math.max(0, us), durationUs) : NaN;
+      };
+      const firstChunk = toStrictNumber(span.gen_ai_response_time_to_first_chunk);
+      const firstChunkUs = firstChunk * 1_000_000;
+      const ttftUs = [
+        // Spans stored before the ingest fix hold the first chunk's epoch, not its delay.
+        firstChunk >= EPOCH_SECONDS_FLOOR ? sinceStartUs(firstChunkUs) : NaN,
+        firstChunk <= durationUs / 1_000_000 ? firstChunkUs : NaN,
+        sinceStartUs(toStrictNumber(span.gen_ai_completion_start_time)),
+      ].find((us) => us >= 0);
+      return ttftUs === undefined ? null : formatTimeWithSuffix(ttftUs);
     });
 
     onBeforeMount(() => {

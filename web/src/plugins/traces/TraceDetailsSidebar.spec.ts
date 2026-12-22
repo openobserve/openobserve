@@ -2471,6 +2471,102 @@ describe("TraceDetailsSidebar", async () => {
     });
   });
 
+  describe("time to first token", () => {
+    // mockSpan starts at 1752490492.843 s and lasts 321372 us.
+    const START_US = mockSpan.start_time / 1000;
+
+    it.each([
+      ["the stored delay, in seconds", { gen_ai_response_time_to_first_chunk: 0.25 }, "250.00ms"],
+      ["a delay sent as text", { gen_ai_response_time_to_first_chunk: "0.25" }, "250.00ms"],
+      ["a zero delay", { gen_ai_response_time_to_first_chunk: 0 }, "0us"],
+      [
+        "the epoch that older spans stored",
+        { gen_ai_response_time_to_first_chunk: (START_US + 250_000) / 1_000_000 },
+        "250.00ms",
+      ],
+      [
+        "a client-sent completion start, in microseconds",
+        { gen_ai_completion_start_time: START_US + 250_000 },
+        "250.00ms",
+      ],
+      [
+        "the delay before the completion start",
+        {
+          gen_ai_response_time_to_first_chunk: 0.1,
+          gen_ai_completion_start_time: START_US + 250_000,
+        },
+        "100.00ms",
+      ],
+      [
+        "a completion start when the delay is longer than the span",
+        {
+          gen_ai_response_time_to_first_chunk: 10,
+          gen_ai_completion_start_time: START_US + 250_000,
+        },
+        "250.00ms",
+      ],
+      [
+        "a first chunk that ends the span",
+        { gen_ai_response_time_to_first_chunk: mockSpan.duration / 1_000_000 },
+        "321.37ms",
+      ],
+      [
+        "a completion start cut below a start between two microseconds",
+        { start_time: mockSpan.start_time + 768, gen_ai_completion_start_time: START_US },
+        "0us",
+      ],
+      [
+        "a completion start one microsecond after the span end",
+        { gen_ai_completion_start_time: START_US + mockSpan.duration + 1 },
+        "321.37ms",
+      ],
+      [
+        "nanosecond start times sent as text",
+        { start_time: "1752490492843000000", gen_ai_completion_start_time: START_US + 250_000 },
+        "250.00ms",
+      ],
+    ])("shows %s", async (_name, fields, expected) => {
+      const testWrapper = mountSidebar({ span: { ...mockSpan, ...fields } });
+      expect(testWrapper.vm.getTTFT).toBe(expected);
+      testWrapper.unmount();
+    });
+
+    it.each([
+      ["no value", {}],
+      ["a null value", { gen_ai_response_time_to_first_chunk: null }],
+      ["a negative delay", { gen_ai_response_time_to_first_chunk: -1 }],
+      [
+        "a negative delay under one microsecond",
+        { gen_ai_response_time_to_first_chunk: -0.0000005 },
+      ],
+      ["an empty value", { gen_ai_response_time_to_first_chunk: "" }],
+      ["a number with trailing text", { gen_ai_response_time_to_first_chunk: "0.25junk" }],
+      ["an infinite delay", { gen_ai_response_time_to_first_chunk: "Infinity" }],
+      ["a delay longer than the span", { gen_ai_response_time_to_first_chunk: 10 }],
+      [
+        "a delay longer than the span by under one microsecond",
+        { duration: 2_000_000, gen_ai_response_time_to_first_chunk: 2.0000005 },
+      ],
+      ["an unreadable value", { gen_ai_completion_start_time: "soon" }],
+      [
+        "a completion start with trailing text",
+        { gen_ai_completion_start_time: `${START_US + 250_000}junk` },
+      ],
+      [
+        "a completion start after the span end",
+        { gen_ai_completion_start_time: START_US + 10_000_000 },
+      ],
+      [
+        "an epoch after the span end",
+        { gen_ai_response_time_to_first_chunk: (START_US + 900_000) / 1_000_000 },
+      ],
+    ])("shows nothing for %s", async (_name, fields) => {
+      const testWrapper = mountSidebar({ span: { ...mockSpan, ...fields } });
+      expect(testWrapper.vm.getTTFT).toBeNull();
+      testWrapper.unmount();
+    });
+  });
+
   describe("LLM Preview tab — LLMContentRenderer instance-id", () => {
     const LLM_SPAN_ID = "d9603ec7f76eb499";
 

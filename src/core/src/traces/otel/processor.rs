@@ -105,6 +105,8 @@ pub struct SpanContext<'a> {
     pub name: &'a str,
     /// `start_time_unix_nano`; zero means unknown.
     pub start_nanos: u64,
+    /// `end_time_unix_nano`; zero means unknown.
+    pub end_nanos: u64,
     /// The span status is ERROR.
     pub is_error: bool,
 }
@@ -132,7 +134,7 @@ struct SpanExtractions {
     prompt_name: Option<String>,
     prompt_version: Option<String>,
     prompt_label: Option<String>,
-    completion_start_time: Option<i64>,
+    time_to_first_chunk: Option<f64>,
     tool_name: Option<String>,
     tool_call_id: Option<String>,
     tool_call_arguments: Option<json::Value>,
@@ -331,9 +333,7 @@ impl OtelIngestionProcessor {
                 .extract_session_id(span_attributes, resource_attributes)
         });
         let prompt = self.prompt_extractor.extract(span_attributes);
-        let completion_start_time = span_attributes
-            .get(LangfuseAttributes::COMPLETION_START_TIME)
-            .and_then(|v| parse_timestamp_micro_from_value(v).ok().map(|(ts, _)| ts));
+        let time_to_first_chunk = resolve_time_to_first_chunk(span_attributes, span);
         let tool_name = profile
             .first_str(&view, profile.tool_name_keys)
             .or_else(|| self.tool_extractor.extract_tool_name(span_attributes));
@@ -370,7 +370,7 @@ impl OtelIngestionProcessor {
             prompt_name: prompt.name,
             prompt_version: prompt.version,
             prompt_label: prompt.label,
-            completion_start_time,
+            time_to_first_chunk,
             tool_name,
             tool_call_id,
             tool_call_arguments,
@@ -689,12 +689,12 @@ impl OtelIngestionProcessor {
             };
         }
 
-        // TTFT: convert microseconds → Float64 seconds.
-        if let Some(ct) = extracted.completion_start_time {
-            let ttfc_seconds = ct as f64 / 1_000_000.0;
+        // Two spellings left in the map would flatten to one column in no fixed order.
+        span_attributes.retain(|key, _| !is_time_to_first_chunk_key(key));
+        if let Some(seconds) = extracted.time_to_first_chunk {
             span_attributes.insert(
                 GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK.to_string(),
-                json::json!(ttfc_seconds),
+                json::json!(seconds),
             );
         }
 
@@ -916,6 +916,77 @@ fn scrub_derived_objects(prefix: &str, map: &mut json::Map<String, json::Value>)
         }
         true
     });
+}
+
+/// Whether `key` is a flat spelling of the time to first token column, such as dotted or
+/// underscored. Nested objects and separators longer than one byte are not covered.
+fn is_time_to_first_chunk_key(key: &str) -> bool {
+    key.len() == crate::traces::TIME_TO_FIRST_CHUNK_FIELD.len()
+        && config::utils::flatten::format_label_name_cow(key)
+            == crate::traces::TIME_TO_FIRST_CHUNK_FIELD
+}
+
+/// The client's delay when the span can hold it, else the one the completion start gives, else the
+/// client's number as sent. The standard spelling goes first.
+fn resolve_time_to_first_chunk(
+    attributes: &HashMap<String, json::Value>,
+    span: SpanContext<'_>,
+) -> Option<f64> {
+    let mut sent: Vec<(&str, f64)> = attributes
+        .iter()
+        .filter(|(key, _)| is_time_to_first_chunk_key(key))
+        .filter_map(|(key, value)| Some((key.as_str(), finite_seconds(value)?)))
+        .collect();
+    sent.sort_by_key(|(key, _)| (*key != GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK, *key));
+    sent.iter()
+        .map(|(_, seconds)| *seconds)
+        .find(|seconds| is_delay_within(*seconds, span))
+        .or_else(|| {
+            attributes
+                .get(LangfuseAttributes::COMPLETION_START_TIME)
+                .and_then(|v| seconds_to_first_chunk(v, span))
+        })
+        .or_else(|| sent.first().map(|(_, seconds)| *seconds))
+}
+
+/// The finite number in `value`, sent as a number or as text; `None` for anything else.
+pub(crate) fn finite_seconds(value: &json::Value) -> Option<f64> {
+    let seconds = match value {
+        json::Value::String(s) => s.trim().parse::<f64>().ok(),
+        other => other.as_f64(),
+    };
+    seconds.filter(|s| s.is_finite())
+}
+
+/// Whether the span can hold a delay of `seconds`; any length when a span time is unknown.
+fn is_delay_within(seconds: f64, span: SpanContext<'_>) -> bool {
+    let longest = if span.start_nanos == 0 || span.end_nanos == 0 {
+        f64::MAX
+    } else {
+        crate::traces::span_duration_micros(span.start_nanos, span.end_nanos) as f64 / 1_000_000.0
+    };
+    (0.0..=longest).contains(&seconds)
+}
+
+/// Seconds from the span start to `completion_start`; `None` when it lies outside the span.
+fn seconds_to_first_chunk(completion_start: &json::Value, span: SpanContext<'_>) -> Option<f64> {
+    let number = match completion_start {
+        json::Value::String(s) => s.trim_matches('"').parse::<f64>().ok(),
+        other => other.as_f64(),
+    };
+    // The timestamp parser reads zero as the current time.
+    if number.is_some_and(|n| n.is_nan() || n < 1.0) {
+        return None;
+    }
+    let (completion_us, _) = parse_timestamp_micro_from_value(completion_start).ok()?;
+    let start_us = i64::try_from(span.start_nanos / 1_000).ok()?;
+    let end_us = i64::try_from(span.end_nanos / 1_000).ok()?;
+    if start_us <= 0 || !(start_us..=end_us).contains(&completion_us) {
+        return None;
+    }
+    // Both times are cut to microseconds, so they can differ by one more than the stored duration.
+    let duration = crate::traces::span_duration_micros(span.start_nanos, span.end_nanos);
+    Some((completion_us - start_us).min(duration as i64) as f64 / 1_000_000.0)
 }
 
 /// A call always stores input, output and total, estimated or zero.
@@ -5118,5 +5189,291 @@ mod tests {
             );
             assert_eq!(cost(&agent), None);
         }
+    }
+
+    const TTFT_START_NANOS: u64 = 1_704_067_200_000_000_900;
+
+    /// A 2 s chat span that starts at 2024-01-01T00:00:00.0000009Z.
+    fn process_ttft_span(extra: &[(&str, json::Value)]) -> HashMap<String, json::Value> {
+        let mut span = attrs(&[
+            ("gen_ai.operation.name", json::json!("chat")),
+            ("gen_ai.request.model", json::json!("gpt-4o")),
+        ]);
+        span.extend(attrs(extra));
+        process_ctx(
+            &mut span,
+            None,
+            SpanContext {
+                start_nanos: TTFT_START_NANOS,
+                end_nanos: TTFT_START_NANOS + 2_000_000_000,
+                ..Default::default()
+            },
+            built_in_pricing(),
+        );
+        span
+    }
+
+    #[test]
+    fn test_time_to_first_chunk_is_seconds_since_span_start() {
+        for (completion_start, expected) in [
+            (json::json!("2024-01-01T00:00:00.450Z"), 0.45),
+            // Some SDKs JSON-encode the date, so the value carries its own quotes.
+            (json::json!("\"2024-01-01T00:00:00.450Z\""), 0.45),
+            (json::json!(1_704_067_200_450_000_i64), 0.45),
+            (json::json!("1704067200450000"), 0.45),
+            (json::json!(1_704_067_200_450_i64), 0.45),
+            (json::json!(1_704_067_200_000_000_i64), 0.0),
+            (json::json!(1_704_067_202_000_000_i64), 2.0),
+        ] {
+            let span = process_ttft_span(&[(
+                LangfuseAttributes::COMPLETION_START_TIME,
+                completion_start.clone(),
+            )]);
+            let ttft = get_f64(&span, GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK)
+                .unwrap_or_else(|| panic!("no value for {completion_start}"));
+            assert!((ttft - expected).abs() < 1e-9, "{completion_start}: {ttft}");
+        }
+    }
+
+    #[test]
+    fn test_time_to_first_chunk_never_exceeds_the_stored_duration() {
+        let span = SpanContext {
+            start_nanos: TTFT_START_NANOS,
+            end_nanos: TTFT_START_NANOS + 2_000_000_200,
+            ..Default::default()
+        };
+        // The end is one microsecond later than the start plus the stored duration of 2 s.
+        let end = json::json!(1_704_067_202_000_001_i64);
+        assert_eq!(seconds_to_first_chunk(&end, span), Some(2.0));
+        assert!(is_delay_within(2.0, span));
+        assert!(!is_delay_within(2.000_000_1, span));
+    }
+
+    #[test]
+    fn test_completion_start_outside_span_stores_no_time_to_first_chunk() {
+        for completion_start in [
+            json::json!(1_704_067_199_999_999_i64),
+            json::json!(1_704_067_202_000_001_i64),
+            json::json!(0),
+            json::json!("0"),
+            json::json!(0.5),
+            json::json!(-5),
+            json::json!("not a time"),
+            json::json!(null),
+        ] {
+            let span = process_ttft_span(&[(
+                LangfuseAttributes::COMPLETION_START_TIME,
+                completion_start.clone(),
+            )]);
+            assert_eq!(
+                get_f64(&span, GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK),
+                None,
+                "{completion_start}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_zero_completion_start_is_not_read_as_now() {
+        let span = SpanContext {
+            start_nanos: TTFT_START_NANOS,
+            end_nanos: i64::MAX as u64,
+            ..Default::default()
+        };
+        for zero in [json::json!(0), json::json!("0"), json::json!(0.0)] {
+            assert_eq!(seconds_to_first_chunk(&zero, span), None, "{zero}");
+        }
+    }
+
+    #[test]
+    fn test_completion_start_without_span_times_stores_no_time_to_first_chunk() {
+        let completion_start = json::json!(1_704_067_200_450_000_i64);
+        for (start_nanos, end_nanos) in [
+            (0, 0),
+            (0, TTFT_START_NANOS + 2_000_000_000),
+            (TTFT_START_NANOS, 0),
+        ] {
+            let span = SpanContext {
+                start_nanos,
+                end_nanos,
+                ..Default::default()
+            };
+            assert_eq!(
+                seconds_to_first_chunk(&completion_start, span),
+                None,
+                "{start_nanos}..{end_nanos}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_client_sent_time_to_first_chunk_wins_over_completion_start() {
+        for (sent, stored) in [
+            (json::json!(0.35), 0.35),
+            (json::json!("0.35"), 0.35),
+            (json::json!(" 0.35 "), 0.35),
+            (json::json!(0), 0.0),
+            (json::json!(2.0), 2.0),
+        ] {
+            let span = process_ttft_span(&[
+                (GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK, sent.clone()),
+                (
+                    "gen_ai.completion_start_time",
+                    json::json!(1_704_067_200_350_000_i64),
+                ),
+                (
+                    LangfuseAttributes::COMPLETION_START_TIME,
+                    json::json!(1_704_067_200_450_000_i64),
+                ),
+            ]);
+            assert_eq!(
+                span.get(GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK),
+                Some(&json::json!(stored)),
+                "{sent}"
+            );
+            assert_eq!(
+                get_i64(&span, "gen_ai.completion_start_time"),
+                Some(1_704_067_200_350_000)
+            );
+        }
+    }
+
+    #[test]
+    fn test_unusable_client_time_to_first_chunk_yields_to_completion_start() {
+        for sent in [
+            json::json!(-1),
+            json::json!(2.5),
+            json::json!(1_704_067_200.45),
+            json::json!("0.25junk"),
+            json::json!("NaN"),
+            json::json!("inf"),
+            json::json!(null),
+        ] {
+            let span = process_ttft_span(&[
+                (GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK, sent.clone()),
+                (
+                    LangfuseAttributes::COMPLETION_START_TIME,
+                    json::json!(1_704_067_200_450_000_i64),
+                ),
+            ]);
+            let ttft = get_f64(&span, GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK)
+                .unwrap_or_else(|| panic!("no value for {sent}"));
+            assert!((ttft - 0.45).abs() < 1e-9, "{sent}: {ttft}");
+        }
+    }
+
+    /// The column a processed span stores, after flattening and type normalization.
+    fn stored_ttft(sent: &[(&str, json::Value)]) -> Option<json::Value> {
+        let span = process_ttft_span(sent);
+        let flat = config::utils::flatten::flatten(json::json!(span)).unwrap();
+        let mut record = flat.as_object().unwrap().clone();
+        crate::traces::normalize_llm_field_types(&mut record);
+        record.remove("gen_ai_response_time_to_first_chunk")
+    }
+
+    const TTFT_KEYS: [&str; 2] = [
+        GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK,
+        "gen_ai_response_time_to_first_chunk",
+    ];
+
+    #[test]
+    fn test_client_time_to_first_chunk_is_stored_as_numeric_seconds() {
+        for key in TTFT_KEYS {
+            for (sent, stored) in [
+                (json::json!(0.25), 0.25),
+                (json::json!("0.25"), 0.25),
+                (json::json!(" 0.25 "), 0.25),
+                (json::json!("2.5e-1\n"), 0.25),
+                (json::json!(1), 1.0),
+                (json::json!("0"), 0.0),
+                (json::json!(9.5), 9.5),
+                (json::json!("-1"), -1.0),
+            ] {
+                assert_eq!(
+                    stored_ttft(&[(key, sent.clone())]),
+                    Some(json::json!(stored)),
+                    "{key}: {sent}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_malformed_client_time_to_first_chunk_is_not_stored() {
+        for key in TTFT_KEYS {
+            for sent in [
+                json::json!("0.25junk"),
+                json::json!("0.25 s"),
+                json::json!(""),
+                json::json!(" "),
+                json::json!("NaN"),
+                json::json!("inf"),
+                json::json!("1e999"),
+                json::json!(true),
+                json::json!(null),
+            ] {
+                assert_eq!(stored_ttft(&[(key, sent.clone())]), None, "{key}: {sent}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_every_spelling_of_time_to_first_chunk_stores_one_value() {
+        let [standard, underscored] = TTFT_KEYS;
+        let upper = "GEN_AI_RESPONSE_TIME_TO_FIRST_CHUNK";
+        let start = (
+            LangfuseAttributes::COMPLETION_START_TIME,
+            json::json!(1_704_067_200_450_000_i64),
+        );
+        for (sent, stored) in [
+            (vec![(underscored, json::json!(0.25)), start.clone()], 0.25),
+            (
+                vec![(underscored, json::json!("0.25junk")), start.clone()],
+                0.45,
+            ),
+            (vec![(underscored, json::json!(9.5)), start.clone()], 0.45),
+            (vec![(upper, json::json!(" 0.25 ")), start.clone()], 0.25),
+            (
+                vec![
+                    (standard, json::json!(0.1)),
+                    (underscored, json::json!(0.25)),
+                ],
+                0.1,
+            ),
+            (
+                vec![
+                    (standard, json::json!("junk")),
+                    (underscored, json::json!(0.25)),
+                ],
+                0.25,
+            ),
+            (
+                vec![
+                    (standard, json::json!(9.5)),
+                    (underscored, json::json!(0.25)),
+                    start,
+                ],
+                0.25,
+            ),
+            (
+                vec![
+                    (standard, json::json!(9.5)),
+                    (underscored, json::json!(8.5)),
+                ],
+                9.5,
+            ),
+        ] {
+            // Each map has its own order, so one pass could hide a collision.
+            for _ in 0..32 {
+                let found = stored_ttft(&sent).and_then(|v| v.as_f64()).unwrap();
+                assert!((found - stored).abs() < 1e-9, "{sent:?}: {found}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_client_time_to_first_chunk_is_kept_when_span_times_are_unknown() {
+        assert!(is_delay_within(9.5, SpanContext::default()));
+        assert!(!is_delay_within(-1.0, SpanContext::default()));
     }
 }
