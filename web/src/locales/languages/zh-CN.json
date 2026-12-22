@@ -42177,6 +42177,7 @@
       "fleet": {
         "draft_in_fleet": "Fleet 中的草稿",
         "draft_discarded": "草稿已丢弃",
+        "incomplete": "不完整",
         "published_not_rolled_out": "已发布，未上线",
         "rolling_out": "上线中",
         "rolled_out": "已上线",
@@ -42184,6 +42185,7 @@
         "explain": {
           "draft_in_fleet": "变更在该配置的草稿中。请在 Fleet 中发布。",
           "draft_discarded": "草稿和后续版本中都没有此变更；它已被丢弃或移除。",
+          "incomplete": "该配置只包含此更改的一部分，因此该指标可能丢失或被重复存储。请先关闭此规则，然后重新合并标签。",
           "published_not_rolled_out": "版本 {version} 包含此变更；尚无机群运行它。",
           "rolling_out": "版本 {version} 自 {time} 起上线中。",
           "rolled_out": "版本 {version} 自 {time} 起在机群上运行。"
@@ -42284,7 +42286,8 @@
       "config": "推荐的 Collector 配置",
       "configIntro": "它在 Collector 上去掉 {labels}，指标名称保持不变。",
       "configExisting": "已有规则合并了该指标的 {labels}。要合并其他标签，请先将该规则从“已应用”列表中移除。",
-      "configByHand": "将此配置添加到 Collector，然后返回并点击“我已应用”。"
+      "configByHand": "将此配置添加到 Collector，然后返回并点击“我已应用”。",
+      "checking": "正在准备配置…"
     },
     "subtitle": "发现未使用、过大和敏感的遥测数据，并采取行动",
     "lastRun": "上次运行：{date}，{time}"

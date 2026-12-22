@@ -19,7 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div class="flex items-center justify-between gap-2">
       <AdvisorSectionTitle>{{ t("telemetryAdvisor.merge.config") }}</AdvisorSectionTitle>
       <OButton
-        v-if="!previewQuery.isPending.value"
+        v-if="preview && !previewQuery.isError.value"
         variant="outline"
         size="sm"
         :loading="previewQuery.isFetching.value"
@@ -37,13 +37,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="telemetry-advisor-merge-config-error"
     >
       {{ raw(serverMessage(previewQuery.error.value) ?? "") }}
+      <template #actions>
+        <OButton
+          variant="ghost"
+          size="sm"
+          :loading="previewQuery.isFetching.value"
+          data-test="telemetry-advisor-merge-config-retry"
+          @click="rerun"
+        >
+          {{ t("common.retry") }}
+        </OButton>
+      </template>
     </OBanner>
     <template v-else-if="preview">
       <OBanner
         v-if="preview.existing"
         variant="warning"
         dense
-        inline-actions
         data-test="telemetry-advisor-merge-config-existing"
       >
         {{
@@ -51,16 +61,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             labels: raw(preview.existing.labels.join(", ")),
           })
         }}
-        <template #actions>
-          <OButton
-            variant="outline"
-            size="sm"
-            data-test="telemetry-advisor-merge-config-open-applied"
-            @click="emit('openApplied')"
-          >
-            {{ t("telemetryAdvisor.rule.openRule") }}
-          </OButton>
-        </template>
       </OBanner>
       <OBanner
         v-else-if="preview.collector.not_translatable"
@@ -85,7 +85,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :target="preview.target"
           :keys="{}"
         />
-        <OText variant="meta" as="p">{{
+        <OText variant="body" as="p">{{
           fleet ? t("telemetryAdvisor.rule.otherSenders") : t("telemetryAdvisor.merge.configByHand")
         }}</OText>
         <OCodeBlock
@@ -93,6 +93,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :key="snippet.sender"
           :code="snippet.yaml"
           lang="yaml"
+          padded
+          class="my-0!"
           copyable
           data-test="telemetry-advisor-merge-config-snippet"
         />
@@ -115,12 +117,11 @@ import { serverMessage } from "@/services/telemetry_advisor";
 import { advisorRulePreviewQuery } from "@/services/telemetry_advisor.queries";
 import AdvisorFleetPicker from "./AdvisorFleetPicker.vue";
 import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
-import type { FleetReady, RuleWrite } from "./useRuleSave";
+import type { FleetReady, MergeStep } from "./useRuleSave";
 
 const props = defineProps<{ stream: string; labels: string[] }>();
-const emit = defineEmits<{ openApplied: [] }>();
-/** What the drawer's primary button saves; null while there is nothing to save. */
-const write = defineModel<RuleWrite | null>("write", { required: true });
+/** What the drawer's footer offers. */
+const step = defineModel<MergeStep>("step", { required: true });
 
 const { t } = useI18nTyped();
 const orgId = useOrgId();
@@ -151,21 +152,23 @@ const rerun = () => {
   void previewQuery.refetch();
 };
 
-watch(
-  [preview, fleet, settled],
-  ([value, ready, current]) => {
-    write.value =
-      current && value && !value.existing && !value.collector.not_translatable
-        ? {
-            id: value.rule_id,
-            target: value.target,
-            path: ready ? "fleet" : "collector_manual",
-            fleet: ready,
-          }
-        : null;
-  },
-  { immediate: true },
-);
+const next = computed<MergeStep>(() => {
+  if (previewQuery.isError.value && !previewQuery.isFetching.value) return { state: "failed" };
+  const value = preview.value;
+  if (!value || !settled.value) return { state: "checking" };
+  if (value.existing) return { state: "existing" };
+  if (value.collector.not_translatable) return { state: "refused" };
+  return {
+    state: "ready",
+    write: {
+      id: value.rule_id,
+      target: value.target,
+      path: fleet.value ? "fleet" : "collector_manual",
+      fleet: fleet.value,
+    },
+  };
+});
+watch(next, (value) => (step.value = value), { immediate: true });
 // The drawer outlives this section, so its button must not keep the rule of another label choice.
-onBeforeUnmount(() => (write.value = null));
+onBeforeUnmount(() => (step.value = { state: "checking" }));
 </script>

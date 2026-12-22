@@ -240,7 +240,15 @@ fn fleet_undo(
     components: &[String],
 ) -> FleetUndo {
     let edited = |yaml: &str, save: fn(String) -> FleetUndo| {
-        remove_components(yaml, components).map_or_else(FleetUndo::Refused, save)
+        remove_components(yaml, components)
+            .and_then(|after| match stranded(yaml, &after) {
+                Some(id) => Err(format!(
+                    "{} also runs {id}, which would stop with this rule; move {id} to another pipeline in Fleet, then turn the rule off again",
+                    components.get(1).unwrap_or(&components[0])
+                )),
+                None => Ok(after),
+            })
+            .map_or_else(FleetUndo::Refused, save)
     };
     let runs = |yaml: &str| components.iter().any(|id| runs_processor(yaml, id));
     let holds = |yaml: &str| components.iter().any(|id| yaml.contains(id.as_str()));
@@ -281,6 +289,17 @@ fn version_message(target: &RuleTarget) -> String {
         (None, None) => format!("the stream {stream}"),
     };
     format!("Telemetry Advisor rule turned off, to stop dropping {what}")
+}
+
+/// A processor that ran before the edit, is still defined after it, and no longer runs.
+fn stranded(before: &str, after: &str) -> Option<String> {
+    let root: Value = serde_yaml::from_str(after).ok()?;
+    let defined = root.get("processors")?.as_mapping()?;
+    defined
+        .keys()
+        .filter_map(Value::as_str)
+        .find(|id| runs_processor(before, id) && !runs_processor(after, id))
+        .map(str::to_string)
 }
 
 /// The text without the rule's components; else what to do by hand.
@@ -560,6 +579,25 @@ service:
         assert_eq!(
             fleet_undo(Some(&left), None, "me", &components),
             FleetUndo::Publish(CONFIG.to_string())
+        );
+    }
+
+    #[test]
+    fn a_merge_stays_while_its_pipeline_runs_a_processor_nothing_else_runs() {
+        let components = components_of(RuleKind::Aggregation, "r1");
+        let merged = merging(CONFIG, "logs/app", "r1");
+        let undo = |yaml: &str| fleet_undo(Some(yaml), None, "me", &components);
+
+        let only_there = with(&merged, &branch_id("r1"), OTHER);
+        let FleetUndo::Refused(reason) = undo(&only_there) else {
+            panic!("the other rule would stop without a word");
+        };
+        assert!(reason.contains(OTHER) && reason.contains(&branch_id("r1")));
+
+        let in_both = merging(&with(CONFIG, "logs/app", OTHER), "logs/app", "r1");
+        assert_eq!(
+            undo(&in_both),
+            FleetUndo::Publish(with(CONFIG, "logs/app", OTHER))
         );
     }
 

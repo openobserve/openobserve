@@ -42177,6 +42177,7 @@
       "fleet": {
         "draft_in_fleet": "Entwurf in Fleet",
         "draft_discarded": "Entwurf verworfen",
+        "incomplete": "Unvollständig",
         "published_not_rolled_out": "Veröffentlicht, nicht ausgerollt",
         "rolling_out": "Wird ausgerollt",
         "rolled_out": "Ausgerollt",
@@ -42184,6 +42185,7 @@
         "explain": {
           "draft_in_fleet": "Die Änderung steht im Entwurf der Konfiguration. Veröffentlichen Sie sie in Fleet.",
           "draft_discarded": "Weder der Entwurf noch eine spätere Version enthält die Änderung; sie wurde verworfen oder entfernt.",
+          "incomplete": "Die Konfiguration enthält nur einen Teil dieser Änderung, daher kann die Metrik verloren gehen oder doppelt gespeichert werden. Schalten Sie diese Regel aus und führen Sie die Labels dann erneut zusammen.",
           "published_not_rolled_out": "Version {version} enthält die Änderung; noch kein Fleet führt sie aus.",
           "rolling_out": "Version {version} wird seit {time} ausgerollt.",
           "rolled_out": "Version {version} läuft seit {time} auf einem Fleet."
@@ -42284,7 +42286,8 @@
       "config": "Empfohlene Collector-Konfiguration",
       "configIntro": "Sie entfernt {labels} am Collector. Die Metrik behält ihren Namen.",
       "configExisting": "Eine Regel führt bereits {labels} dieser Metrik zusammen. Um andere Labels zusammenzuführen, nehmen Sie diese Regel zuerst aus der Liste der angewendeten Regeln.",
-      "configByHand": "Fügen Sie dies dem Collector hinzu, kommen Sie dann zurück und klicken Sie auf Ich habe es angewendet."
+      "configByHand": "Fügen Sie dies dem Collector hinzu, kommen Sie dann zurück und klicken Sie auf Ich habe es angewendet.",
+      "checking": "Konfiguration wird vorbereitet…"
     },
     "subtitle": "Ungenutzte, überdimensionierte und sensible Telemetrie finden und darauf reagieren",
     "lastRun": "Letzter Lauf: {date}, {time}"

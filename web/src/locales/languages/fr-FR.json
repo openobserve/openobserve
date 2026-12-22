@@ -42177,6 +42177,7 @@
       "fleet": {
         "draft_in_fleet": "Brouillon dans Fleet",
         "draft_discarded": "Brouillon abandonné",
+        "incomplete": "Incomplet",
         "published_not_rolled_out": "Publié, non déployé",
         "rolling_out": "Déploiement en cours",
         "rolled_out": "Déployé",
@@ -42184,6 +42185,7 @@
         "explain": {
           "draft_in_fleet": "La modification figure dans le brouillon de la configuration. Publiez-le dans Fleet.",
           "draft_discarded": "Ni le brouillon ni une version ultérieure ne contient la modification ; elle a été abandonnée ou supprimée.",
+          "incomplete": "La configuration ne contient qu'une partie de cette modification ; la métrique peut donc être perdue ou stockée deux fois. Désactivez cette règle, puis fusionnez à nouveau les étiquettes.",
           "published_not_rolled_out": "La version {version} contient la modification ; aucune flotte ne l'exécute encore.",
           "rolling_out": "La version {version} est en cours de déploiement depuis {time}.",
           "rolled_out": "La version {version} s'exécute sur une flotte depuis {time}."
@@ -42284,7 +42286,8 @@
       "config": "Configuration recommandée du Collector",
       "configIntro": "Elle retire {labels} au niveau du Collector. La métrique garde son nom.",
       "configExisting": "Une règle fusionne déjà {labels} de cette métrique. Pour fusionner d'autres étiquettes, retirez d'abord cette règle de la liste des règles appliquées.",
-      "configByHand": "Ajoutez ceci au Collector, puis revenez et cliquez sur Je l'ai appliquée."
+      "configByHand": "Ajoutez ceci au Collector, puis revenez et cliquez sur Je l'ai appliquée.",
+      "checking": "Préparation de la configuration…"
     },
     "subtitle": "Trouvez la télémétrie inutilisée, surdimensionnée et sensible, et agissez dessus",
     "lastRun": "Dernière exécution : {date}, {time}"

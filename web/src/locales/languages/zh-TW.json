@@ -42172,6 +42172,7 @@
       "fleet": {
         "draft_in_fleet": "Fleet 中的草稿",
         "draft_discarded": "草稿已捨棄",
+        "incomplete": "不完整",
         "published_not_rolled_out": "已發佈，未推出",
         "rolling_out": "推出中",
         "rolled_out": "已推出",
@@ -42179,6 +42180,7 @@
         "explain": {
           "draft_in_fleet": "變更在該組態的草稿中。請在 Fleet 中發佈。",
           "draft_discarded": "草稿和後續版本中都沒有此變更；它已被捨棄或移除。",
+          "incomplete": "該設定只包含此變更的一部分，因此該指標可能遺失或被重複儲存。請先關閉此規則，然後重新合併標籤。",
           "published_not_rolled_out": "版本 {version} 包含此變更；尚無機群執行它。",
           "rolling_out": "版本 {version} 自 {time} 起推出中。",
           "rolled_out": "版本 {version} 自 {time} 起在機群上執行。"
@@ -42279,7 +42281,8 @@
       "config": "建議的 Collector 設定",
       "configIntro": "它會在 Collector 上移除 {labels}，指標名稱保持不變。",
       "configExisting": "已有規則合併此指標的 {labels}。若要合併其他標籤，請先將該規則從「已套用」清單中移除。",
-      "configByHand": "將此設定加入 Collector，然後回來並點擊「我已套用」。"
+      "configByHand": "將此設定加入 Collector，然後回來並點擊「我已套用」。",
+      "checking": "正在準備設定…"
     },
     "subtitle": "找出未使用、過大和敏感的遙測資料，並採取行動",
     "lastRun": "上次執行：{date}，{time}"

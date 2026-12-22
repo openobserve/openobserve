@@ -261,8 +261,8 @@ pub struct FleetTargetsQuery {
 pub struct FleetEffectView {
     pub config_id: String,
     pub pipeline: Option<String>,
-    /// `draft_in_fleet`, `draft_discarded`, `published_not_rolled_out`, `rolling_out` or
-    /// `rolled_out`.
+    /// `draft_in_fleet`, `draft_discarded`, `incomplete`, `published_not_rolled_out`,
+    /// `rolling_out` or `rolled_out`.
     pub state: String,
     pub version: Option<i64>,
     pub started_at: Option<i64>,

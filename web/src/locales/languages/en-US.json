@@ -42181,6 +42181,7 @@
       "fleet": {
         "draft_in_fleet": "Draft in Fleet",
         "draft_discarded": "Draft discarded",
+        "incomplete": "Incomplete",
         "published_not_rolled_out": "Published, not rolled out",
         "rolling_out": "Rolling out",
         "rolled_out": "Rolled out",
@@ -42188,6 +42189,7 @@
         "explain": {
           "draft_in_fleet": "The change is in the configuration's draft. Publish it in Fleet.",
           "draft_discarded": "Neither the draft nor a later version has the change; it was discarded or removed.",
+          "incomplete": "The configuration has only a part of this change, so the metric can be lost or stored twice. Turn this rule off, then merge the labels again.",
           "published_not_rolled_out": "Version {version} has the change; no fleet runs it yet.",
           "rolling_out": "Version {version} is rolling out since {time}.",
           "rolled_out": "Version {version} runs on a fleet since {time}."
@@ -42288,7 +42290,8 @@
       "config": "Recommended collector configuration",
       "configIntro": "It removes {labels} at the collector. The metric keeps its name.",
       "configExisting": "A rule already merges {labels} of this metric. To merge other labels, take that rule off the Applied list first.",
-      "configByHand": "Add this to the collector, then come back and click I've applied it."
+      "configByHand": "Add this to the collector, then come back and click I've applied it.",
+      "checking": "Preparing the configuration…"
     },
     "subtitle": "Find unused, oversized and sensitive telemetry, and act on it",
     "lastRun": "Last run: {date}, {time}"

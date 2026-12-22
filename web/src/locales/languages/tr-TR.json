@@ -42177,6 +42177,7 @@
       "fleet": {
         "draft_in_fleet": "Fleet'te taslak",
         "draft_discarded": "Taslak atıldı",
+        "incomplete": "Eksik",
         "published_not_rolled_out": "Yayımlandı, dağıtılmadı",
         "rolling_out": "Dağıtılıyor",
         "rolled_out": "Dağıtıldı",
@@ -42184,6 +42185,7 @@
         "explain": {
           "draft_in_fleet": "Değişiklik yapılandırmanın taslağında. Fleet'te yayımlayın.",
           "draft_discarded": "Ne taslakta ne de sonraki bir sürümde değişiklik var; atıldı veya kaldırıldı.",
+          "incomplete": "Yapılandırma bu değişikliğin yalnızca bir kısmını içeriyor; bu nedenle metrik kaybolabilir veya iki kez depolanabilir. Bu kuralı kapatın, ardından etiketleri yeniden birleştirin.",
           "published_not_rolled_out": "{version} sürümünde değişiklik var; henüz hiçbir filo onu çalıştırmıyor.",
           "rolling_out": "{version} sürümü {time} tarihinden beri dağıtılıyor.",
           "rolled_out": "{version} sürümü {time} tarihinden beri bir filoda çalışıyor."
@@ -42284,7 +42286,8 @@
       "config": "Önerilen Collector yapılandırması",
       "configIntro": "{labels} etiketlerini Collector'da kaldırır. Metriğin adı değişmez.",
       "configExisting": "Bir kural bu metriğin {labels} etiketlerini zaten birleştiriyor. Başka etiketleri birleştirmek için önce o kuralı uygulananlar listesinden çıkarın.",
-      "configByHand": "Bunu Collector'a ekleyin, sonra geri dönüp Uyguladım'a tıklayın."
+      "configByHand": "Bunu Collector'a ekleyin, sonra geri dönüp Uyguladım'a tıklayın.",
+      "checking": "Yapılandırma hazırlanıyor…"
     },
     "subtitle": "Kullanılmayan, gereğinden büyük ve hassas telemetriyi bulun ve harekete geçin",
     "lastRun": "Son çalıştırma: {date}, {time}"

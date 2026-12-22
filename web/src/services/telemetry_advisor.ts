@@ -494,7 +494,12 @@ export interface FleetDiffView {
 }
 
 export type FleetStateName =
-  "draft_in_fleet" | "draft_discarded" | "published_not_rolled_out" | "rolling_out" | "rolled_out";
+  | "draft_in_fleet"
+  | "draft_discarded"
+  | "incomplete"
+  | "published_not_rolled_out"
+  | "rolling_out"
+  | "rolled_out";
 
 export interface FleetEffectView {
   config_id: string;

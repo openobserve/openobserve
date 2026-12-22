@@ -21,6 +21,7 @@ import i18n from "@/locales";
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import AdvisorFleetPicker from "./AdvisorFleetPicker.vue";
 import AdvisorMergeConfig from "./AdvisorMergeConfig.vue";
+import type { MergeStep } from "./useRuleSave";
 
 const { previewRule } = vi.hoisted(() => ({ previewRule: vi.fn() }));
 
@@ -59,15 +60,19 @@ const at = (name: string) => `[data-test="telemetry-advisor-merge-config-${name}
 async function mountConfig() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = shallowMount(AdvisorMergeConfig, {
-    props: { stream: "requests_total", labels: ["pod"], write: null },
+    props: { stream: "requests_total", labels: ["pod"], step: { state: "checking" } },
     global: {
       plugins: [i18n, [VueQueryPlugin, { queryClient }]],
       stubs: { OBanner: slot, OButton: { template: "<button><slot /></button>" } },
     },
   });
   await flushPromises();
-  const lastWrite = () => wrapper.emitted("update:write")?.at(-1)?.[0] ?? null;
-  return { wrapper, lastWrite };
+  const lastStep = () => wrapper.emitted<[MergeStep]>("update:step")?.at(-1)?.[0];
+  const lastWrite = () => {
+    const step = lastStep();
+    return step?.state === "ready" ? step.write : null;
+  };
+  return { wrapper, lastStep, lastWrite };
 }
 
 describe("AdvisorMergeConfig", () => {
@@ -98,34 +103,34 @@ describe("AdvisorMergeConfig", () => {
     ["existing", preview({ existing: { labels: ["node"] } }), "node"],
   ])("offers nothing to save for a metric whose merge is %s", async (banner, answer, text) => {
     previewRule.mockResolvedValue(answer);
-    const { wrapper, lastWrite } = await mountConfig();
+    const { wrapper, lastStep } = await mountConfig();
     expect(wrapper.find(at(banner)).text()).toContain(text);
-    expect(lastWrite()).toBeNull();
+    expect(lastStep()).toEqual({ state: banner });
     wrapper.unmount();
   });
 
   it("takes the Fleet choice back when a refresh fails, until a fresh preview succeeds", async () => {
     previewRule.mockResolvedValue(preview());
-    const { wrapper, lastWrite } = await mountConfig();
+    const { wrapper, lastStep, lastWrite } = await mountConfig();
     const fleet = { choice: { config_id: "c", pipeline: "metrics" }, token: { latest_version: 1 } };
     const pick = async () => {
       wrapper.getComponent(AdvisorFleetPicker).vm.$emit("update:ready", fleet);
       await flushPromises();
     };
-    const rerun = async () => {
-      await wrapper.find(at("rerun")).trigger("click");
+    const click = async (name: string) => {
+      await wrapper.find(at(name)).trigger("click");
       await flushPromises();
     };
     await pick();
     expect(lastWrite()).toMatchObject({ path: "fleet" });
 
     previewRule.mockRejectedValue(new Error("down"));
-    await rerun();
+    await click("rerun");
     expect(wrapper.find(at("error")).exists()).toBe(true);
-    expect(lastWrite()).toBeNull();
+    expect(lastStep()).toEqual({ state: "failed" });
 
     previewRule.mockResolvedValue(preview());
-    await rerun();
+    await click("retry");
     expect(lastWrite()).toMatchObject({ path: "collector_manual", fleet: null });
     wrapper.unmount();
   });
@@ -152,7 +157,7 @@ describe("AdvisorMergeConfig", () => {
     const { wrapper } = await mountConfig();
     expect(wrapper.find(at("error")).text()).toContain("down");
     previewRule.mockResolvedValue(preview());
-    await wrapper.find(at("rerun")).trigger("click");
+    await wrapper.find(at("retry")).trigger("click");
     await flushPromises();
     expect(wrapper.findComponent(OCodeBlock).props("code")).toBe("processors: {}");
     wrapper.unmount();

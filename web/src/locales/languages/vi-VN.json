@@ -42177,6 +42177,7 @@
       "fleet": {
         "draft_in_fleet": "Bản nháp trong Fleet",
         "draft_discarded": "Đã hủy bản nháp",
+        "incomplete": "Chưa đầy đủ",
         "published_not_rolled_out": "Đã xuất bản, chưa triển khai",
         "rolling_out": "Đang triển khai",
         "rolled_out": "Đã triển khai",
@@ -42184,6 +42185,7 @@
         "explain": {
           "draft_in_fleet": "Thay đổi nằm trong bản nháp của cấu hình. Hãy xuất bản trong Fleet.",
           "draft_discarded": "Cả bản nháp lẫn phiên bản sau đó đều không có thay đổi; nó đã bị hủy hoặc gỡ bỏ.",
+          "incomplete": "Cấu hình chỉ có một phần của thay đổi này, nên chỉ số có thể bị mất hoặc được lưu hai lần. Hãy tắt quy tắc này, rồi gộp lại các nhãn.",
           "published_not_rolled_out": "Phiên bản {version} có thay đổi; chưa có fleet nào chạy nó.",
           "rolling_out": "Phiên bản {version} đang được triển khai từ {time}.",
           "rolled_out": "Phiên bản {version} chạy trên một fleet từ {time}."
@@ -42284,7 +42286,8 @@
       "config": "Cấu hình Collector được đề xuất",
       "configIntro": "Cấu hình này bỏ {labels} tại Collector. Tên chỉ số được giữ nguyên.",
       "configExisting": "Đã có quy tắc gộp {labels} của chỉ số này. Để gộp các nhãn khác, trước tiên hãy bỏ quy tắc đó khỏi danh sách đã áp dụng.",
-      "configByHand": "Thêm phần này vào Collector, sau đó quay lại và nhấp Tôi đã áp dụng."
+      "configByHand": "Thêm phần này vào Collector, sau đó quay lại và nhấp Tôi đã áp dụng.",
+      "checking": "Đang chuẩn bị cấu hình…"
     },
     "subtitle": "Tìm và xử lý telemetry không dùng, quá lớn và nhạy cảm",
     "lastRun": "Lần chạy cuối: {date}, {time}"

@@ -42177,6 +42177,7 @@
       "fleet": {
         "draft_in_fleet": "Fleet의 초안",
         "draft_discarded": "초안 폐기됨",
+        "incomplete": "불완전",
         "published_not_rolled_out": "게시됨, 롤아웃 안 됨",
         "rolling_out": "롤아웃 중",
         "rolled_out": "롤아웃 완료",
@@ -42184,6 +42185,7 @@
         "explain": {
           "draft_in_fleet": "변경 사항이 구성의 초안에 있습니다. Fleet에서 게시하세요.",
           "draft_discarded": "초안과 이후 버전 모두에 변경 사항이 없습니다. 폐기되었거나 제거되었습니다.",
+          "incomplete": "구성에 이 변경 사항의 일부만 있어 메트릭이 손실되거나 두 번 저장될 수 있습니다. 이 규칙을 끈 다음 레이블을 다시 병합하세요.",
           "published_not_rolled_out": "버전 {version}에 변경 사항이 있으며, 아직 이를 실행하는 플릿이 없습니다.",
           "rolling_out": "버전 {version}이(가) {time}부터 롤아웃 중입니다.",
           "rolled_out": "버전 {version}이(가) {time}부터 플릿에서 실행 중입니다."
@@ -42284,7 +42286,8 @@
       "config": "권장 Collector 구성",
       "configIntro": "Collector에서 {labels}을(를) 제거합니다. 메트릭 이름은 그대로 유지됩니다.",
       "configExisting": "이 메트릭의 {labels}을(를) 병합하는 규칙이 이미 있습니다. 다른 레이블을 병합하려면 먼저 적용됨 목록에서 해당 규칙을 제거하세요.",
-      "configByHand": "이 구성을 Collector에 추가한 다음 돌아와서 적용했습니다를 클릭하세요."
+      "configByHand": "이 구성을 Collector에 추가한 다음 돌아와서 적용했습니다를 클릭하세요.",
+      "checking": "구성을 준비하는 중…"
     },
     "subtitle": "사용되지 않거나 과도하거나 민감한 텔레메트리를 찾아 조치하세요",
     "lastRun": "마지막 실행: {date} {time}"

@@ -42177,6 +42177,7 @@
       "fleet": {
         "draft_in_fleet": "Rascunho no Fleet",
         "draft_discarded": "Rascunho descartado",
+        "incomplete": "Incompleto",
         "published_not_rolled_out": "Publicado, não implementado",
         "rolling_out": "A implementar",
         "rolled_out": "Implementado",
@@ -42184,6 +42185,7 @@
         "explain": {
           "draft_in_fleet": "A alteração está no rascunho da configuração. Publique-o no Fleet.",
           "draft_discarded": "Nem o rascunho nem uma versão posterior tem a alteração; foi descartada ou removida.",
+          "incomplete": "A configuração contém apenas uma parte desta alteração, pelo que a métrica pode perder-se ou ser armazenada duas vezes. Desative esta regra e volte a combinar as etiquetas.",
           "published_not_rolled_out": "A versão {version} tem a alteração; nenhuma frota a executa ainda.",
           "rolling_out": "A versão {version} está a ser implementada desde {time}.",
           "rolled_out": "A versão {version} é executada numa frota desde {time}."
@@ -42284,7 +42286,8 @@
       "config": "Configuração recomendada do Collector",
       "configIntro": "Remove {labels} no Collector. A métrica mantém o nome.",
       "configExisting": "Uma regra já une {labels} desta métrica. Para unir outras etiquetas, retire primeiro essa regra da lista de aplicadas.",
-      "configByHand": "Adicione isto ao Collector, volte e clique em Já a apliquei."
+      "configByHand": "Adicione isto ao Collector, volte e clique em Já a apliquei.",
+      "checking": "A preparar a configuração…"
     },
     "subtitle": "Encontre telemetria sem utilização, sobredimensionada e sensível e aja sobre ela",
     "lastRun": "Última execução: {date}, {time}"

@@ -42177,6 +42177,7 @@
       "fleet": {
         "draft_in_fleet": "Fleet でドラフト",
         "draft_discarded": "ドラフト破棄済み",
+        "incomplete": "不完全",
         "published_not_rolled_out": "公開済み・未ロールアウト",
         "rolling_out": "ロールアウト中",
         "rolled_out": "ロールアウト済み",
@@ -42184,6 +42185,7 @@
         "explain": {
           "draft_in_fleet": "変更は構成のドラフトにあります。Fleet で公開してください。",
           "draft_discarded": "ドラフトにも後のバージョンにも変更がありません。破棄または削除されました。",
+          "incomplete": "設定にこの変更の一部しか含まれていないため、メトリクスが失われるか二重に保存される可能性があります。このルールをオフにしてから、ラベルをもう一度統合してください。",
           "published_not_rolled_out": "バージョン {version} に変更が含まれています。まだ実行しているフリートはありません。",
           "rolling_out": "バージョン {version} は {time} からロールアウト中です。",
           "rolled_out": "バージョン {version} は {time} からフリートで実行されています。"
@@ -42284,7 +42286,8 @@
       "config": "推奨される Collector の設定",
       "configIntro": "Collector で {labels} を取り除きます。メトリクス名は変わりません。",
       "configExisting": "このメトリクスの {labels} をマージするルールがすでにあります。ほかのラベルをマージするには、先にそのルールを適用済みの一覧から外してください。",
-      "configByHand": "これを Collector に追加してから、ここに戻って「適用しました」をクリックしてください。"
+      "configByHand": "これを Collector に追加してから、ここに戻って「適用しました」をクリックしてください。",
+      "checking": "設定を準備しています…"
     },
     "subtitle": "未使用、肥大化、機密のテレメトリを見つけて対処します",
     "lastRun": "前回の実行: {date} {time}"

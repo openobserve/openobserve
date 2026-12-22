@@ -42177,6 +42177,7 @@
       "fleet": {
         "draft_in_fleet": "Wersja robocza w Fleet",
         "draft_discarded": "Wersja robocza odrzucona",
+        "incomplete": "Niekompletna",
         "published_not_rolled_out": "Opublikowano, niewdrożono",
         "rolling_out": "Wdrażanie",
         "rolled_out": "Wdrożono",
@@ -42184,6 +42185,7 @@
         "explain": {
           "draft_in_fleet": "Zmiana jest w wersji roboczej konfiguracji. Opublikuj ją w Fleet.",
           "draft_discarded": "Ani wersja robocza, ani późniejsza wersja nie zawiera zmiany; została odrzucona lub usunięta.",
+          "incomplete": "Konfiguracja zawiera tylko część tej zmiany, więc metryka może zostać utracona lub zapisana dwukrotnie. Wyłącz tę regułę, a następnie ponownie scal etykiety.",
           "published_not_rolled_out": "Wersja {version} zawiera zmianę; żadna flota jeszcze jej nie uruchamia.",
           "rolling_out": "Wersja {version} jest wdrażana od {time}.",
           "rolled_out": "Wersja {version} działa we flocie od {time}."
@@ -42284,7 +42286,8 @@
       "config": "Zalecana konfiguracja Collectora",
       "configIntro": "Usuwa {labels} w Collectorze. Metryka zachowuje nazwę.",
       "configExisting": "Reguła już scala {labels} tej metryki. Aby scalić inne etykiety, najpierw usuń tę regułę z listy zastosowanych.",
-      "configByHand": "Dodaj to do Collectora, wróć i kliknij Zastosowałem to."
+      "configByHand": "Dodaj to do Collectora, wróć i kliknij Zastosowałem to.",
+      "checking": "Przygotowywanie konfiguracji…"
     },
     "subtitle": "Znajdź nieużywaną, zbyt dużą i wrażliwą telemetrię i podejmij działania",
     "lastRun": "Ostatnie uruchomienie: {date}, {time}"

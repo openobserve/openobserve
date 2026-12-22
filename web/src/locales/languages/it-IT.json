@@ -42177,6 +42177,7 @@
       "fleet": {
         "draft_in_fleet": "Bozza in Fleet",
         "draft_discarded": "Bozza scartata",
+        "incomplete": "Incompleto",
         "published_not_rolled_out": "Pubblicata, non distribuita",
         "rolling_out": "Distribuzione in corso",
         "rolled_out": "Distribuita",
@@ -42184,6 +42185,7 @@
         "explain": {
           "draft_in_fleet": "La modifica è nella bozza della configurazione. Pubblicala in Fleet.",
           "draft_discarded": "Né la bozza né una versione successiva contiene la modifica; è stata scartata o rimossa.",
+          "incomplete": "La configurazione contiene solo una parte di questa modifica, quindi la metrica può andare persa o essere archiviata due volte. Disattiva questa regola, poi unisci di nuovo le etichette.",
           "published_not_rolled_out": "La versione {version} contiene la modifica; nessun fleet la esegue ancora.",
           "rolling_out": "La versione {version} è in distribuzione dal {time}.",
           "rolled_out": "La versione {version} è in esecuzione su un fleet dal {time}."
@@ -42284,7 +42286,8 @@
       "config": "Configurazione consigliata del Collector",
       "configIntro": "Rimuove {labels} nel Collector. La metrica mantiene il suo nome.",
       "configExisting": "Una regola unisce già {labels} di questa metrica. Per unire altre etichette, togli prima quella regola dall'elenco delle regole applicate.",
-      "configByHand": "Aggiungi questo al Collector, poi torna qui e fai clic su L'ho applicata."
+      "configByHand": "Aggiungi questo al Collector, poi torna qui e fai clic su L'ho applicata.",
+      "checking": "Preparazione della configurazione…"
     },
     "subtitle": "Trova telemetria inutilizzata, sovradimensionata e sensibile e intervieni",
     "lastRun": "Ultima esecuzione: {date}, {time}"

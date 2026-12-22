@@ -42177,6 +42177,7 @@
       "fleet": {
         "draft_in_fleet": "Borrador en Fleet",
         "draft_discarded": "Borrador descartado",
+        "incomplete": "Incompleto",
         "published_not_rolled_out": "Publicado, sin desplegar",
         "rolling_out": "Desplegando",
         "rolled_out": "Desplegado",
@@ -42184,6 +42185,7 @@
         "explain": {
           "draft_in_fleet": "El cambio está en el borrador de la configuración. Publícalo en Fleet.",
           "draft_discarded": "Ni el borrador ni una versión posterior tienen el cambio; se descartó o se eliminó.",
+          "incomplete": "La configuración solo contiene una parte de este cambio, por lo que la métrica puede perderse o almacenarse dos veces. Desactive esta regla y vuelva a combinar las etiquetas.",
           "published_not_rolled_out": "La versión {version} tiene el cambio; ninguna flota la ejecuta todavía.",
           "rolling_out": "La versión {version} se está desplegando desde {time}.",
           "rolled_out": "La versión {version} se ejecuta en una flota desde {time}."
@@ -42284,7 +42286,8 @@
       "config": "Configuración recomendada del Collector",
       "configIntro": "Quita {labels} en el Collector. La métrica conserva su nombre.",
       "configExisting": "Una regla ya fusiona {labels} de esta métrica. Para fusionar otras etiquetas, quite antes esa regla de la lista de aplicadas.",
-      "configByHand": "Añada esto al Collector, vuelva y haga clic en Ya la he aplicado."
+      "configByHand": "Añada esto al Collector, vuelva y haga clic en Ya la he aplicado.",
+      "checking": "Preparando la configuración…"
     },
     "subtitle": "Encuentre telemetría sin uso, sobredimensionada y sensible, y actúe sobre ella",
     "lastRun": "Última ejecución: {date}, {time}"

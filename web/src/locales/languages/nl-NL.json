@@ -42177,6 +42177,7 @@
       "fleet": {
         "draft_in_fleet": "Concept in Fleet",
         "draft_discarded": "Concept verwijderd",
+        "incomplete": "Onvolledig",
         "published_not_rolled_out": "Gepubliceerd, niet uitgerold",
         "rolling_out": "Wordt uitgerold",
         "rolled_out": "Uitgerold",
@@ -42184,6 +42185,7 @@
         "explain": {
           "draft_in_fleet": "De wijziging staat in het concept van de configuratie. Publiceer het in Fleet.",
           "draft_discarded": "Noch het concept noch een latere versie bevat de wijziging; het is verwijderd of weggehaald.",
+          "incomplete": "De configuratie bevat maar een deel van deze wijziging, waardoor de metriek verloren kan gaan of dubbel kan worden opgeslagen. Schakel deze regel uit en voeg de labels daarna opnieuw samen.",
           "published_not_rolled_out": "Versie {version} bevat de wijziging; nog geen fleet voert haar uit.",
           "rolling_out": "Versie {version} wordt sinds {time} uitgerold.",
           "rolled_out": "Versie {version} draait sinds {time} op een fleet."
@@ -42284,7 +42286,8 @@
       "config": "Aanbevolen Collector-configuratie",
       "configIntro": "Deze verwijdert {labels} in de Collector. De metriek houdt zijn naam.",
       "configExisting": "Een regel voegt {labels} van deze metriek al samen. Haal die regel eerst uit de lijst met toegepaste regels om andere labels samen te voegen.",
-      "configByHand": "Voeg dit toe aan de Collector, kom dan terug en klik op Ik heb het toegepast."
+      "configByHand": "Voeg dit toe aan de Collector, kom dan terug en klik op Ik heb het toegepast.",
+      "checking": "Configuratie voorbereiden…"
     },
     "subtitle": "Vind ongebruikte, te grote en gevoelige telemetrie en onderneem actie",
     "lastRun": "Laatste run: {date}, {time}"

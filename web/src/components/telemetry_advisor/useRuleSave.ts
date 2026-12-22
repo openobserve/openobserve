@@ -42,6 +42,10 @@ export interface RuleWrite {
   fleet?: FleetReady | null;
 }
 
+/** How far a label merge is from being saved. */
+export type MergeStep =
+  { state: "checking" | "failed" | "refused" | "existing" } | { state: "ready"; write: RuleWrite };
+
 /** Writes a previewed rule, or registers one applied by hand, and says how it went. */
 export function useRuleSave() {
   const { t } = useI18nTyped();
