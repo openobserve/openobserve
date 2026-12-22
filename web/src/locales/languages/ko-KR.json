@@ -1306,7 +1306,9 @@
       "keepInBrowser": "Keep in this browser",
       "leaveMessageInBrowser": "{entity}을(를) 저장하거나, 변경 사항을 이 브라우저에 보관하거나, 삭제하세요.",
       "retentionInBrowser": "변경 사항은 이 브라우저에 {days}일 동안 또는 로그아웃할 때까지 보관됩니다. 각 종류별로 최신 {max}개만 보관됩니다.",
-      "dotUndated": "Unsaved draft"
+      "dotUndated": "Unsaved draft",
+      "changedOnServerRefused": "초안을 저장한 후 이 {entity}에 변경 사항이 생겨 초안 저장이 거부됩니다. 최신 버전을 편집하려면 '처음부터 시작'을(를) 선택하세요.",
+      "changedOnServerRefusedInBrowser": "변경 사항이 이 브라우저에 보관된 후 이 {entity}에 변경 사항이 생겨 저장이 거부됩니다. 최신 버전을 편집하려면 '처음부터 시작'을(를) 선택하세요."
     },
     "justNow": "방금 전"
   },
@@ -25460,7 +25462,8 @@
           "ne": "같지 않음",
           "not_contains": "포함하지 않음"
         },
-        "title": "HTTP 요청"
+        "title": "HTTP 요청",
+        "followRedirectsRefHint": "시크릿은 리디렉션을 따르지 않을 때만 전송됩니다. 시크릿을 사용하려면 이 옵션을 끄세요."
       },
       "port": "포트",
       "ssh": {
@@ -42389,35 +42392,34 @@
     "storeDisabledDesc": "라이선스에 시크릿 저장소가 포함되어 있지 않거나 이 클러스터에서 실행할 수 없습니다. 관리자에게 문의하세요.",
     "emptyTitle": "아직 시크릿이 없습니다",
     "emptyDesc": "값을 한 번 저장한 다음 이름으로 참조하세요. 값은 쓰기 전용이므로 아무도 다시 읽을 수 없습니다.",
-    "emptyActionDesc": "값을 저장하거나 클라우드 시크릿 관리자를 지정하세요",
+    "emptyActionDesc": "값을 OpenObserve에 저장하거나 외부 볼트에서 연결하세요",
     "search": "시크릿 검색",
     "colName": "이름",
     "colDescription": "설명",
-    "colSource": "소스",
+    "colSource": "저장 위치",
     "colUsedBy": "사용처",
     "colUpdated": "업데이트됨",
-    "sourceLocal": "로컬",
-    "sourceCloud": "클라우드 시크릿",
+    "sourceExternal": "외부 볼트",
     "sourceCell": "{provider} · {backend}",
     "updatedBy": "{time}, {user} 작성",
     "saved": "시크릿 {name} 저장됨",
     "drawer": {
       "addTitle": "새 시크릿",
       "editTitle": "시크릿 편집",
+      "viewTitle": "시크릿",
       "name": "이름",
       "nameHelp": "문자, 숫자 및 _를 사용할 수 있으며 문자 또는 _로 시작해야 합니다. 나중에 변경할 수 없습니다.",
       "namePlaceholder": "예: {example}",
       "readOnlyHelp": "변경할 수 없습니다.",
       "description": "설명",
       "descriptionPlaceholder": "이 값의 용도",
-      "source": "소스",
-      "sourceLocal": "로컬 값",
-      "sourceCloud": "클라우드 시크릿",
+      "source": "저장 위치",
+      "sourceExternal": "외부 볼트",
       "sourceHelp": "나중에 변경할 수 없습니다.",
-      "sourceCloudHelp": "사용 시 외부 볼트에서 읽습니다. 나중에 변경할 수 없습니다.",
-      "sourceNoManageHelp": "클라우드 시크릿에는 외부 볼트 관리 권한이 필요합니다. 나중에 변경할 수 없습니다.",
+      "sourceExternalHelp": "사용할 때마다 외부 볼트에서 읽습니다. 나중에 변경할 수 없습니다.",
+      "sourceNoManageHelp": "외부 볼트 시크릿에는 외부 볼트 관리 권한이 필요합니다. 나중에 변경할 수 없습니다.",
       "value": "값",
-      "valueHelp": "쓰기 전용입니다. 매우 짧은 값은 응답에서 마스킹되지 않습니다.",
+      "valueHelp": "쓰기 전용입니다. 4바이트 미만의 값은 응답이나 로그에서 마스킹되지 않습니다.",
       "valuePlaceholder": "값 입력",
       "showValue": "값 표시",
       "hideValue": "값 숨기기",
@@ -42439,7 +42441,8 @@
       "versionHelpAzure": "버전 ID.",
       "jsonKey": "JSON 키",
       "jsonKeyHelp": "JSON 시크릿의 경우: 최상위 필드 하나.",
-      "pointerReadonly": "이 시크릿을 읽어오는 위치를 변경하려면 외부 볼트 관리 권한이 필요합니다."
+      "pointerReadonly": "이 시크릿을 읽어오는 위치를 변경하려면 외부 볼트 관리 권한이 필요합니다.",
+      "shortValueWarning": "{name}은(는) 4바이트 미만이므로 응답이나 로그에서 가려지지 않습니다."
     },
     "errors": {
       "nameInvalid": "문자, 숫자, _를 사용하고 문자 또는 _로 시작하세요.",
@@ -42463,7 +42466,7 @@
     },
     "backends": {
       "emptyTitle": "아직 외부 볼트가 없습니다",
-      "emptyDesc": "외부 볼트는 OpenObserve가 시크릿을 읽어 오는 클라우드 계정 하나입니다. 읽기만 하며, 그곳에 쓰지는 않습니다.",
+      "emptyDesc": "외부 볼트는 OpenObserve가 시크릿을 읽어 오는 시크릿 관리자 계정입니다. 읽기만 하며 해당 볼트에 쓰지는 않습니다.",
       "emptyActionDesc": "{first}, {second} 또는 {third}",
       "search": "외부 볼트 검색",
       "forbiddenDesc": "외부 볼트를 관리하려면 별도의 권한이 필요합니다. 접근 권한이 있어야 한다고 생각되면 관리자에게 문의하세요.",
@@ -42579,7 +42582,13 @@
         "insecureTransport": "시크릿은 https로만 전송됩니다.",
         "refTypo": "참조는 {example} 형식으로, 공백 없이 작성하세요.",
         "storeDisabled": "여기에서는 시크릿을 사용할 수 없습니다.",
-        "fieldRefused": "이 필드에는 시크릿을 넣을 수 없습니다."
+        "fieldRefused": "이 필드에는 시크릿을 넣을 수 없습니다.",
+        "followsRedirects": "시크릿은 리디렉션을 따르지 않는 검사에서만 전송됩니다. '리디렉션 따르기'을(를) 끄세요.",
+        "nameAmbiguous": "이름이 대소문자만 다른 두 시크릿이 이 참조와 일치합니다. 둘 중 하나의 이름을 바꾸세요.",
+        "authzUnavailable": "권한을 확인할 수 없습니다. 몇 분 후 다시 시도하세요.",
+        "fetchUnavailable": "외부 볼트에 연결할 수 없습니다. 몇 분 후 다시 시도하세요.",
+        "fetchFailed": "참조된 시크릿을 외부 볼트에서 읽을 수 없습니다.",
+        "slackRefNotAllowed": "시크릿 저장소에서는 클라이언트 시크릿만 가져올 수 있습니다."
       }
     },
     "platform": {

@@ -1306,7 +1306,9 @@
       "keepInBrowser": "Keep in this browser",
       "leaveMessageInBrowser": "Guarda {entity}, conserva tus cambios en este navegador o descártalos.",
       "retentionInBrowser": "Los cambios se conservan en este navegador durante {days} días o hasta que cierres sesión. Solo se conservan los {max} más recientes de cada tipo.",
-      "dotUndated": "Unsaved draft"
+      "dotUndated": "Unsaved draft",
+      "changedOnServerRefused": "Hubo cambios en {entity} después de guardar tu borrador, así que se rechazará guardar el borrador. Elige «Empezar de cero» para editar la versión más reciente.",
+      "changedOnServerRefusedInBrowser": "Hubo cambios en {entity} después de conservar tus cambios en este navegador, así que se rechazará guardarlos. Elige «Empezar de cero» para editar la versión más reciente."
     },
     "justNow": "ahora mismo"
   },
@@ -25460,7 +25462,8 @@
           "ne": "no es igual a",
           "not_contains": "no contiene"
         },
-        "title": "Solicitud HTTP"
+        "title": "Solicitud HTTP",
+        "followRedirectsRefHint": "Los secretos solo se envían cuando no se siguen las redirecciones. Desactívalo para usarlos."
       },
       "port": "Puerto",
       "ssh": {
@@ -42389,35 +42392,34 @@
     "storeDisabledDesc": "Tu licencia no incluye el almacén de secretos o este clúster no puede ejecutarlo. Contacta con tu administrador.",
     "emptyTitle": "Aún no hay secretos",
     "emptyDesc": "Almacena un valor una vez y luego haz referencia a él por su nombre. Los valores son de solo escritura: nadie puede volver a leerlos.",
-    "emptyActionDesc": "Almacena un valor o apunta a un gestor de secretos en la nube",
+    "emptyActionDesc": "Almacena un valor en OpenObserve o vincula uno desde una bóveda externa",
     "search": "Buscar secretos",
     "colName": "Nombre",
     "colDescription": "Descripción",
-    "colSource": "Origen",
+    "colSource": "Almacenado en",
     "colUsedBy": "Usado por",
     "colUpdated": "Actualizado",
-    "sourceLocal": "Local",
-    "sourceCloud": "Secreto en la nube",
+    "sourceExternal": "Bóveda externa",
     "sourceCell": "{provider} · {backend}",
     "updatedBy": "{time} por {user}",
     "saved": "Secreto {name} guardado",
     "drawer": {
       "addTitle": "Nuevo secreto",
       "editTitle": "Editar secreto",
+      "viewTitle": "Secreto",
       "name": "Nombre",
       "nameHelp": "Letras, dígitos y _, y debe empezar por una letra o _. No se puede cambiar más adelante.",
       "namePlaceholder": "p. ej. {example}",
       "readOnlyHelp": "No se puede cambiar.",
       "description": "Descripción",
       "descriptionPlaceholder": "Para qué sirve este valor",
-      "source": "Origen",
-      "sourceLocal": "Valor local",
-      "sourceCloud": "Secreto en la nube",
+      "source": "Almacenado en",
+      "sourceExternal": "Bóveda externa",
       "sourceHelp": "No se puede cambiar más adelante.",
-      "sourceCloudHelp": "Se lee desde una bóveda externa cuando se usa. No se puede cambiar más adelante.",
-      "sourceNoManageHelp": "El secreto en la nube necesita el permiso de gestión de bóvedas externas. No se puede cambiar más adelante.",
+      "sourceExternalHelp": "Se lee desde la bóveda externa cada vez que se usa. No se puede cambiar más adelante.",
+      "sourceNoManageHelp": "Los secretos de bóvedas externas necesitan el permiso de gestión de bóvedas externas. No se pueden cambiar más adelante.",
       "value": "Valor",
-      "valueHelp": "Solo escritura. Los valores muy cortos no se enmascaran en las respuestas.",
+      "valueHelp": "De solo escritura. Los valores de menos de 4 bytes no se enmascaran en las respuestas ni en los logs.",
       "valuePlaceholder": "Introduce el valor",
       "showValue": "Mostrar valor",
       "hideValue": "Ocultar valor",
@@ -42439,7 +42441,8 @@
       "versionHelpAzure": "ID de versión.",
       "jsonKey": "Clave JSON",
       "jsonKeyHelp": "Para un secreto JSON: un campo de nivel superior.",
-      "pointerReadonly": "Cambiar desde dónde se lee este secreto requiere el permiso de gestión de vault externo."
+      "pointerReadonly": "Cambiar desde dónde se lee este secreto requiere el permiso de gestión de vault externo.",
+      "shortValueWarning": "{name} tiene menos de 4 bytes, por lo que no se oculta en las respuestas ni en los registros."
     },
     "errors": {
       "nameInvalid": "Usa letras, dígitos y _, empezando por una letra o _.",
@@ -42463,7 +42466,7 @@
     },
     "backends": {
       "emptyTitle": "Aún no hay bóvedas externas",
-      "emptyDesc": "Una bóveda externa es una cuenta de nube de la que OpenObserve lee secretos. Solo lee; nunca escribe en ella.",
+      "emptyDesc": "Una bóveda externa es una cuenta de gestor de secretos desde la que OpenObserve lee secretos. Solo lee; nunca escribe en ella.",
       "emptyActionDesc": "{first}, {second} o {third}",
       "search": "Buscar bóvedas externas",
       "forbiddenDesc": "Gestionar bóvedas externas requiere un permiso propio. Ponte en contacto con tu administrador si crees que deberías tener acceso.",
@@ -42579,7 +42582,13 @@
         "insecureTransport": "Un secreto se envía solo por https.",
         "refTypo": "Escribe una referencia como {example}, sin espacios.",
         "storeDisabled": "Los secretos no están disponibles aquí.",
-        "fieldRefused": "Este campo no puede contener un secreto."
+        "fieldRefused": "Este campo no puede contener un secreto.",
+        "followsRedirects": "Un secreto solo lo envía una comprobación que no sigue redirecciones. Desactiva «Seguir redirecciones».",
+        "nameAmbiguous": "Dos secretos coinciden con esta referencia porque sus nombres solo difieren en mayúsculas y minúsculas. Cambia el nombre de uno de ellos.",
+        "authzUnavailable": "No se pudieron comprobar los permisos. Inténtalo de nuevo en unos minutos.",
+        "fetchUnavailable": "No se pudo acceder a la bóveda externa. Inténtalo de nuevo en unos minutos.",
+        "fetchFailed": "No se pudo leer un secreto referenciado desde su bóveda externa.",
+        "slackRefNotAllowed": "Solo el secreto de cliente puede provenir del almacén de secretos."
       }
     },
     "platform": {
