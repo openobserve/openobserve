@@ -251,7 +251,6 @@ pub async fn get_latest_users(
             hits: vec![],
             trace_id,
             function_error: range_error,
-            is_partial: None,
         });
     }
 
@@ -376,7 +375,6 @@ pub async fn get_latest_users(
             .collect(),
         trace_id,
         function_error: range_error,
-        is_partial: None,
     })
 }
 

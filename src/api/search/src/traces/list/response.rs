@@ -54,7 +54,6 @@ pub struct TraceBatch {
     pub multi_service_ids: Vec<String>,
     pub multi_service_total: i64,
     pub range: (i64, i64),
-    pub is_partial: bool,
 }
 
 impl TraceBatch {
@@ -64,7 +63,6 @@ impl TraceBatch {
             multi_service_ids: Vec::new(),
             multi_service_total: 0,
             range,
-            is_partial: false,
         };
         for item in hits {
             let trace_id = item

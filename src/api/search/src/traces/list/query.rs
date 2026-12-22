@@ -86,20 +86,19 @@ impl TraceSearchContext {
     }
 
     /// Swaps each hit's partial aggregates for its trace's aggregates over every indexed span.
-    /// The flag is the summary search's `is_partial`, so a cut summary marks the page partial.
     pub async fn summarize_traces(
         &self,
         plan: &TraceListPlan,
         base_request: &Request,
         hits: Vec<json::Value>,
         range: (i64, i64),
-    ) -> Result<(Vec<json::Value>, bool), Error> {
+    ) -> Result<Vec<json::Value>, Error> {
         let ids = sanitize_trace_ids(
             hits.iter()
                 .filter_map(|hit| hit.get("trace_id").and_then(json::Value::as_str)),
         );
         if ids.is_empty() {
-            return Ok((hits, false));
+            return Ok(hits);
         }
         let lookup_started = std::time::Instant::now();
         let indexed = self.index_ranges(&ids, range).await;
@@ -108,7 +107,6 @@ impl TraceSearchContext {
         let summary_window = scope.as_ref().map(|(_, window)| *window);
         let mut recomputed = 0;
         let mut summary_took = Duration::ZERO;
-        let mut is_partial = false;
         let hits = match scope {
             Some((selected, window)) => {
                 recomputed = selected.len();
@@ -117,7 +115,6 @@ impl TraceSearchContext {
                 let summary_started = std::time::Instant::now();
                 let response = self.search(&request).await?;
                 summary_took = summary_started.elapsed();
-                is_partial = response.is_partial;
                 merge_summaries(hits, response.hits)
             }
             None => hits,
@@ -133,7 +130,7 @@ impl TraceSearchContext {
             indexed.len(),
             recomputed,
         );
-        Ok((hits, is_partial))
+        Ok(hits)
     }
 
     pub async fn fill_services(
@@ -148,7 +145,7 @@ impl TraceSearchContext {
         }
         let request = service_request(&self.stream_name, batch, base_request, columns, range);
         let response = self.search(&request).await?;
-        absorb_services(batch, response);
+        batch.fill_services(response.hits);
         Ok(())
     }
 
@@ -280,12 +277,6 @@ pub fn trace_id_list_sql(trace_ids: &[String]) -> String {
         .map(|id| quote_sql_string(id))
         .collect::<Vec<_>>()
         .join(",")
-}
-
-/// A partial service search leaves some traces without their breakdown, so the batch is partial.
-pub(super) fn absorb_services(batch: &mut TraceBatch, response: Response) {
-    batch.is_partial |= response.is_partial;
-    batch.fill_services(response.hits);
 }
 
 fn build_service_breakdown_query(
