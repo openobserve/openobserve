@@ -1,4 +1,4 @@
-// Drill down (#17737): the histogram follows its strip's width, the chips are never cut, and SQL mode shows a notice.
+// Drill down (#17737): the histogram follows its strip's width, the chips are never cut, and SQL mode hides the field list.
 
 const {
   test,
@@ -114,7 +114,7 @@ test.describe("Drill down layout (#17737)", () => {
   );
 
   test(
-    "SQL mode in Drill down shows a notice, and turning it off brings Drill down back",
+    "SQL mode disables Drill down and hides its field list, and the notice's button turns SQL mode off",
     {
       tag: ["@bug-17737", "@P2", "@regression", "@logsRegression"],
     },
@@ -124,13 +124,10 @@ test.describe("Drill down layout (#17737)", () => {
       await tr.openDrillDown();
       await tr.waitForDrillDownDashboard();
 
+      // The Run a query prompt after SQL mode turns off is covered by logs-17734-drilldown-sql-mode-toggle.spec.js.
       await pm.logsPage.clickSQLModeToggle();
       await pm.logsPage.expectDrillDownSqlModeNotice();
-
       await pm.logsPage.turnOffSqlModeFromDrillDown();
-      // Turning SQL off clears the query, so Drill down waits for a new run.
-      await tr.runLogsSearch();
-      await tr.waitForDrillDownDashboard();
     },
   );
 });
