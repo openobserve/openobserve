@@ -710,10 +710,10 @@ describe("MapView label states (AC 80)", () => {
   });
 
   it.each([
-    [{ state: "skipped", reason: "noStream" }, "Labels need Kubernetes objects in k8s_events"],
+    [{ state: "skipped", reason: "noStream" }, "No events stream found"],
     [
-      { state: "skipped", reason: "unscoped" },
-      "Labels unavailable: k8s_events has no cluster label",
+      { state: "skipped", reason: "unscoped", stream: "team_a_k8s_events" },
+      "team_a_k8s_events has no cluster label",
     ],
     [{ state: "loading" }, "Loading labels…"],
     [{ state: "failed" }, "Labels could not be loaded (query failed)"],

@@ -14850,6 +14850,8 @@
       "alertUpdatedNoDestination": "Alert updated without a destination.",
       "editConflict": "การแจ้งเตือนนี้ถูกเปลี่ยนแปลงตั้งแต่คุณเปิดมัน โปรดโหลดใหม่เพื่อดูเวอร์ชันล่าสุด การแก้ไขที่ยังไม่ได้บันทึกของคุณจะสูญหาย",
       "reloadAlert": "โหลดใหม่",
+      "saveFailedNoResponse": "ไม่สามารถบันทึกการแจ้งเตือนได้ ตรวจสอบการเชื่อมต่อของคุณแล้วลองอีกครั้ง",
+      "saveFailedWithStatus": "ไม่สามารถบันทึกการแจ้งเตือน (HTTP {status}) โปรดลองอีกครั้ง",
       "alertSaved": "Alert saved successfully.",
       "alertSavedNoDestination": "Alert saved without a destination.",
       "cloneAnomalyFailed": "Failed to clone anomaly detection",
@@ -17439,7 +17441,8 @@
     "preview": "Preview",
     "test": "Test",
     "saved": "Destination saved successfully",
-    "staleSave": "มีผู้บันทึกปลายทางนี้หลังจากคุณเปิดแล้ว การเปลี่ยนแปลงของคุณจึงไม่ถูกบันทึก ปลายทางที่บันทึกไว้โหลดแล้ว โปรดทำการเปลี่ยนแปลงอีกครั้ง",
+    "staleSave": "ไม่ได้บันทึก: มีผู้อื่นแก้ไขข้อมูล ระบบได้โหลดใหม่แล้ว กรุณาดำเนินการเปลี่ยนแปลงของคุณอีกครั้ง",
+    "readOnlySave": "คุณดูปลายทางนี้ได้ แต่เปลี่ยนแปลงไม่ได้",
     "customWebhook": "Custom (Webhook)",
     "customEmail": "Custom (Email)",
     "custom": "Custom",
@@ -29114,6 +29117,14 @@
       "drawerRequests": "Requests",
       "drawerLimits": "Limits",
       "eventsUnscoped": "All clusters — events are not cluster-labelled",
+      "eventsSource": "แหล่งที่มา: {stream}",
+      "eventsSourceTip": "เหตุการณ์สำหรับ {cluster} ถูกอ่านจาก {stream}",
+      "eventsEmptyTitle": "ไม่มีเหตุการณ์สำหรับ {cluster} ใน {stream}",
+      "eventsEmptyHint": "ลองขยายช่วงเวลา หรือตรวจสอบว่าตัวรวบรวมส่งเหตุการณ์ไปยัง {stream}",
+      "eventsOpenInLogs": "เปิดในล็อก",
+      "eventsNoStreamTitle": "ไม่พบสตรีมเหตุการณ์",
+      "eventsNoStreamHint": "ไม่มีสตรีมที่อ่านได้ชื่อ {default} หรือ {pattern} ส่งเหตุการณ์ Kubernetes จากตัวรวบรวมไปยังสตรีมใดสตรีมหนึ่ง หรือขอสิทธิ์เข้าถึงจากผู้ดูแลระบบ",
+      "eventsStreamCandidates": "{default} หรือ {pattern}",
       "drawerAddresses": "Addresses",
       "drawerOs": "OS",
       "drawerOsImage": "OS image",
@@ -29282,6 +29293,7 @@
       "drawerEvents": "Events",
       "drawerEventsUnscoped": "Events are not cluster-labelled",
       "drawerEventsEmpty": "No events found in this time range",
+      "drawerEventsEmptyIn": "ไม่พบเหตุการณ์ใน {stream} สำหรับช่วงเวลานี้",
       "drawerReason": "Reason",
       "drawerSource": "Source",
       "drawerCount": "จำนวน",
@@ -29310,8 +29322,8 @@
       "mapLabelsHeaderNodes": "Labels (seen on {k} of {n} nodes)",
       "mapLabelsNoneSeenPods": "No pod labels seen in the last 24 hours",
       "mapLabelsNoneSeenNodes": "No node labels seen in the last 24 hours",
-      "mapLabelsNoStream": "Labels need Kubernetes objects in k8s_events",
-      "mapLabelsUnscoped": "Labels unavailable: k8s_events has no cluster label",
+      "mapLabelsNoStream": "ไม่พบสตรีมเหตุการณ์",
+      "mapLabelsUnscoped": "{stream} ไม่มีป้ายกำกับคลัสเตอร์",
       "mapLabelsNoData": "Labels unavailable: no map data",
       "mapLabelsLoading": "Loading labels…",
       "mapLabelsFailed": "Labels could not be loaded (query failed)",
@@ -37062,7 +37074,8 @@
           "requests": "คำขอ ({window})"
         },
         "more": "+อีก {count}",
-        "eventsNoStream": "ไม่มีสตรีม k8s_events ที่อ่านได้ซึ่งมีเหตุการณ์ของพ็อด",
+        "eventsNoStream": "ไม่มีสตรีม {stream} ที่อ่านได้ซึ่งมีเหตุการณ์ของ pod",
+        "eventsManyStreams": "เหตุการณ์ของ pod กระจายอยู่หลายสตรีม เปิดล็อกและเลือกสตรีมสำหรับคลัสเตอร์นี้",
         "logsNoStream": "ไม่มีสตรีมล็อกที่มีฟิลด์ชื่อและเนมสเปซของพ็อดนี้",
         "logsNoClusterField": "สตรีมล็อกนี้ไม่มีฟิลด์คลัสเตอร์ ล็อกจากพ็อดชื่อเดียวกันในคลัสเตอร์อื่นอาจถูกรวมอยู่ด้วย",
         "linkFailed": "ไม่สามารถเปิดลิงก์พ็อดได้ โปรดลองอีกครั้ง",
@@ -41665,10 +41678,28 @@
       "empty": "ไม่มีคำแนะนำที่เปิดอยู่",
       "emptyHelp": "การจัดอันดับและการกระจายอยู่ในแท็บล็อก เมทริกซ์ และเทรซ",
       "unusedReason": "ไม่มีการค้นหาและไม่มีออบเจ็กต์ที่บันทึกไว้ที่ตรวจสอบแล้วใน {days} วัน | ไม่มีการค้นหาและไม่มีออบเจ็กต์ที่บันทึกไว้ที่ตรวจสอบแล้วใน {days} วัน",
-      "perDay": {
-        "logs": "{count} แถว / วัน | {count} แถว / วัน",
-        "metrics": "{count} ตัวอย่าง / วัน | {count} ตัวอย่าง / วัน",
-        "traces": "{count} สแปน / วัน | {count} สแปน / วัน"
+      "more": "อีก {count} รายการ",
+      "capped": "รายการแสดง {count} ผลการตรวจพบแรก",
+      "count": {
+        "sensitive_field": "ฟิลด์ที่อ่อนไหว {count} ฟิลด์ | ฟิลด์ที่อ่อนไหว {count} ฟิลด์",
+        "unused_field": "ฟิลด์ที่ไม่ได้ใช้ {count} ฟิลด์ | ฟิลด์ที่ไม่ได้ใช้ {count} ฟิลด์",
+        "index_remove": "ดัชนีที่ควรลบ {count} รายการ | ดัชนีที่ควรลบ {count} รายการ"
+      },
+      "evidence": {
+        "sensitive": "{fields} มีข้อมูลส่วนบุคคล",
+        "unusedFields": "{fields} ไม่ได้ใช้",
+        "indexRemove": "ดัชนีบน {fields} ไม่ได้ใช้",
+        "unusedStream": "ไม่ถูกค้นหาหรือใช้งานใน {days} วัน | ไม่ถูกค้นหาหรือใช้งานใน {days} วัน",
+        "perDay": "{size}/วัน"
+      },
+      "findings": {
+        "wholeStream": "ทั้งสตรีม",
+        "label": "ผลการตรวจพบใน {stream}"
+      },
+      "child": {
+        "hits": "{hits} จาก {sampled} แถวที่สุ่มตัวอย่าง | {hits} จาก {sampled} แถวที่สุ่มตัวอย่าง",
+        "redact": "ปกปิดฟิลด์นี้",
+        "ignore": "ละเว้นผลการตรวจพบนี้"
       }
     },
     "columns": {
@@ -41723,7 +41754,9 @@
       "filtersHelp": "การอ้างอิงตัวกรอง: จำนวนครั้งที่คิวรีในช่วงเวลาใช้ฟิลด์เป็นเงื่อนไข คิวรีที่มี match_all() จะนับให้ทุกฟิลด์ข้อความเต็ม คิวรีเดียวจึงอาจนับสองครั้ง นี่ไม่ใช่จำนวนการค้นหา",
       "shareOfSpans": "สัดส่วนสแปน",
       "samplesPerDay": "ตัวอย่าง / วัน",
-      "queriesPlain": "คิวรี"
+      "queriesPlain": "คิวรี",
+      "problems": "ปัญหา",
+      "problem": "ปัญหา"
     },
     "streams": {
       "all": "ทั้งหมด",
@@ -42310,7 +42343,7 @@
       "sourceCloudHelp": "อ่านจาก Vault ภายนอกเมื่อถูกใช้งาน. ไม่สามารถเปลี่ยนแปลงภายหลังได้.",
       "sourceNoManageHelp": "ข้อมูลลับบนคลาวด์ต้องมีสิทธิ์การจัดการ Vault ภายนอก. ไม่สามารถเปลี่ยนแปลงภายหลังได้.",
       "value": "ค่า",
-      "valueHelp": "เขียนได้เท่านั้น ต้องมีอย่างน้อย 4 ตัวอักษร.",
+      "valueHelp": "เขียนเท่านั้น ค่าที่สั้นมากจะไม่ถูกปิดบังในการตอบกลับ",
       "valuePlaceholder": "กรอกค่า",
       "showValue": "แสดงค่า",
       "hideValue": "ซ่อนค่า",
@@ -42338,8 +42371,8 @@
       "nameInvalid": "ใช้ตัวอักษร ตัวเลข และ _ โดยเริ่มต้นด้วยตัวอักษรหรือ _.",
       "nameTaken": "มีซีเคร็ตชื่อนี้อยู่แล้ว.",
       "nameReferenced": "มีบางอย่างอ้างอิงชื่อนี้อยู่แล้ว โปรดเลือกชื่ออื่น.",
-      "valueTooShort": "ใช้อย่างน้อย 4 ตัวอักษร.",
       "backendRequired": "เลือก vault ภายนอก.",
+      "locatorRequired": "ระบุตำแหน่งที่เก็บความลับในห้องนิรภัย",
       "notFound": "ไม่มีซีเคร็ตหรือ vault ภายนอกนี้อยู่แล้ว.",
       "forbiddenLead": "คุณไม่มีสิทธิ์แก้ไขซีเคร็ตนี้.",
       "forbiddenDetail": "ติดต่อผู้ดูแลระบบหากคุณคิดว่าควรมีสิทธิ์เข้าถึง.",
@@ -42396,7 +42429,7 @@
         "clientSecret": "รหัสลับไคลเอนต์",
         "writeOnly": "เขียนได้อย่างเดียว",
         "regionInvalid": "ใช้ภูมิภาค เช่น us-east-1",
-        "externalId": "External ID",
+        "externalId": "รหัสภายนอก",
         "externalIdHelp": "สร้างโดย OpenObserve สำหรับ Vault ภายนอกนี้ ไม่สามารถเปลี่ยนแปลงได้",
         "trustPolicy": "นโยบายความเชื่อถือ",
         "trustPolicyHelp": "เพิ่มสิ่งนี้ลงในบทบาทใน AWS ก่อนแนบ จากนั้น OpenObserve จึงจะสวมบทบาทได้เฉพาะเมื่อมี External ID นี้เท่านั้น",
@@ -42452,6 +42485,8 @@
       "createPersists": "ซีเคร็ตจะถูกสร้างขึ้นทันที แม้คุณออกจากแบบฟอร์มนี้โดยไม่บันทึก",
       "valueHelp": "เขียนได้อย่างเดียว ไม่มีใครอ่านกลับได้",
       "uses": "ใช้งานใน {names}",
+      "usesNoRedirect": "ใช้ {names} ไม่ติดตามการเปลี่ยนเส้นทาง",
+      "noRedirect": "ไม่ติดตามการเปลี่ยนเส้นทาง",
       "row": {
         "noUse": "คุณใช้ซีเคร็ตนี้ไม่ได้",
         "insecure": "ส่งผ่าน https เท่านั้น"

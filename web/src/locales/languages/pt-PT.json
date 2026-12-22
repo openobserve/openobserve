@@ -14852,6 +14852,8 @@
       "alertUpdatedNoDestination": "Alerta atualizado sem um destino.",
       "editConflict": "Este alerta foi alterado desde que o abriu. Recarregue para ver a versão mais recente; as suas edições não guardadas aqui serão perdidas.",
       "reloadAlert": "Recarregar",
+      "saveFailedNoResponse": "Não foi possível guardar o alerta. Verifique a sua ligação e tente novamente.",
+      "saveFailedWithStatus": "Não foi possível guardar o alerta (HTTP {status}). Tente novamente.",
       "alertSaved": "Alerta guardado com sucesso.",
       "alertSavedNoDestination": "Alerta guardado sem um destino.",
       "cloneAnomalyFailed": "Falha ao clonar a deteção de anomalias",
@@ -17441,7 +17443,8 @@
     "preview": "Pré-visualização",
     "test": "Teste",
     "saved": "Destino guardado com sucesso",
-    "staleSave": "Alguém guardou este destino depois de o abrir, pelo que as suas alterações não foram guardadas. O destino guardado está agora carregado; faça novamente as suas alterações.",
+    "staleSave": "Não guardado: alterado por outra pessoa. Recarregado; refaça as suas alterações.",
+    "readOnlySave": "Pode ver este destino, mas não alterá-lo.",
     "customWebhook": "Personalizado (Webhook)",
     "customEmail": "Personalizado (e-mail)",
     "custom": "Personalizado",
@@ -29116,6 +29119,14 @@
       "drawerRequests": "Pedidos",
       "drawerLimits": "Limites",
       "eventsUnscoped": "Todos os clusters — os eventos não são rotulados por cluster",
+      "eventsSource": "Origem: {stream}",
+      "eventsSourceTip": "Os eventos de {cluster} são lidos de {stream}.",
+      "eventsEmptyTitle": "Sem eventos de {cluster} em {stream}",
+      "eventsEmptyHint": "Experimente um intervalo de tempo mais amplo ou verifique se o coletor envia eventos para {stream}.",
+      "eventsOpenInLogs": "Abrir em logs",
+      "eventsNoStreamTitle": "Nenhum stream de eventos encontrado",
+      "eventsNoStreamHint": "Nenhum stream legível tem o nome {default} ou {pattern}. Envie eventos do Kubernetes do coletor para um deles ou peça acesso a um administrador.",
+      "eventsStreamCandidates": "{default} ou {pattern}",
       "drawerAddresses": "Endereços",
       "drawerOs": "SO",
       "drawerOsImage": "Imagem do SO",
@@ -29284,6 +29295,7 @@
       "drawerEvents": "Eventos",
       "drawerEventsUnscoped": "Os eventos não têm rótulo de cluster",
       "drawerEventsEmpty": "Nenhum evento encontrado neste intervalo de tempo",
+      "drawerEventsEmptyIn": "Nenhum evento encontrado em {stream} para este intervalo de tempo",
       "drawerReason": "Motivo",
       "drawerSource": "Origem",
       "drawerCount": "Contagem",
@@ -29312,8 +29324,8 @@
       "mapLabelsHeaderNodes": "Rótulos (vistos em {k} de {n} nós)",
       "mapLabelsNoneSeenPods": "Nenhum rótulo de pod visto nas últimas 24 horas",
       "mapLabelsNoneSeenNodes": "Nenhum rótulo de nó visto nas últimas 24 horas",
-      "mapLabelsNoStream": "Os rótulos precisam de objetos do Kubernetes em k8s_events",
-      "mapLabelsUnscoped": "Rótulos indisponíveis: k8s_events não tem rótulo de cluster",
+      "mapLabelsNoStream": "Nenhum stream de eventos encontrado",
+      "mapLabelsUnscoped": "{stream} não tem rótulo de cluster",
       "mapLabelsNoData": "Rótulos indisponíveis: sem dados do mapa",
       "mapLabelsLoading": "A carregar rótulos…",
       "mapLabelsFailed": "Não foi possível carregar os rótulos (falha na consulta)",
@@ -37064,7 +37076,8 @@
           "requests": "Pedidos ({window})"
         },
         "more": "+{count} mais",
-        "eventsNoStream": "Nenhum stream k8s_events legível contém eventos de pods.",
+        "eventsNoStream": "Nenhum stream {stream} legível contém eventos de pods.",
+        "eventsManyStreams": "Os eventos de pods estão divididos por vários streams. Abra logs e selecione o stream deste cluster.",
         "logsNoStream": "Nenhum stream de logs contém os campos de nome e namespace deste pod.",
         "logsNoClusterField": "Este stream de logs não tem campo de cluster; podem ser incluídos logs de pods com o mesmo nome noutros clusters",
         "linkFailed": "Não foi possível abrir a ligação do pod. Tente novamente.",
@@ -41667,10 +41680,28 @@
       "empty": "Sem recomendações em aberto",
       "emptyHelp": "As classificações e distribuições estão nos separadores Logs, Métricas e Traces.",
       "unusedReason": "Sem pesquisas nem objetos guardados verificados em {days} dia | Sem pesquisas nem objetos guardados verificados em {days} dias",
-      "perDay": {
-        "logs": "{count} linha / dia | {count} linhas / dia",
-        "metrics": "{count} amostra / dia | {count} amostras / dia",
-        "traces": "{count} span / dia | {count} spans / dia"
+      "more": "+{count} mais",
+      "capped": "A lista mostra as primeiras {count} conclusões",
+      "count": {
+        "sensitive_field": "{count} campo sensível | {count} campos sensíveis",
+        "unused_field": "{count} campo não usado | {count} campos não usados",
+        "index_remove": "{count} índice a remover | {count} índices a remover"
+      },
+      "evidence": {
+        "sensitive": "{fields} contêm dados pessoais",
+        "unusedFields": "{fields} não usados",
+        "indexRemove": "Índice em {fields} não usado",
+        "unusedStream": "Sem pesquisas nem utilização em {days} dia | Sem pesquisas nem utilização em {days} dias",
+        "perDay": "{size}/dia"
+      },
+      "findings": {
+        "wholeStream": "Stream inteiro",
+        "label": "Deteções em {stream}"
+      },
+      "child": {
+        "hits": "{hits} de {sampled} linha amostrada | {hits} de {sampled} linhas amostradas",
+        "redact": "Ocultar este campo",
+        "ignore": "Ignorar esta deteção"
       }
     },
     "columns": {
@@ -41725,7 +41756,9 @@
       "filtersHelp": "Referências de filtro: número de vezes que as consultas da janela usaram o campo como condição. Uma consulta com match_all() conta para cada campo de texto completo, por isso uma consulta pode contar duas vezes; não é um número de pesquisas.",
       "shareOfSpans": "Percentagem de spans",
       "samplesPerDay": "Amostras / dia",
-      "queriesPlain": "Consultas"
+      "queriesPlain": "Consultas",
+      "problems": "Problemas",
+      "problem": "Problema"
     },
     "streams": {
       "all": "Todos",
@@ -42312,7 +42345,7 @@
       "sourceCloudHelp": "Lido a partir de um cofre externo quando é utilizado. Não pode ser alterado posteriormente.",
       "sourceNoManageHelp": "O segredo na cloud requer a permissão de gestão de cofres externos. Não pode ser alterado posteriormente.",
       "value": "Valor",
-      "valueHelp": "Apenas escrita. Pelo menos 4 caracteres.",
+      "valueHelp": "Apenas de escrita. Valores muito curtos não são mascarados nas respostas.",
       "valuePlaceholder": "Introduza o valor",
       "showValue": "Mostrar valor",
       "hideValue": "Ocultar valor",
@@ -42340,8 +42373,8 @@
       "nameInvalid": "Utilize letras, dígitos e _, começando por uma letra ou _.",
       "nameTaken": "Já existe um segredo com este nome.",
       "nameReferenced": "Algo já referencia este nome. Escolha outro.",
-      "valueTooShort": "Utilize pelo menos 4 caracteres.",
       "backendRequired": "Escolha um cofre externo.",
+      "locatorRequired": "Indique onde o segredo está guardado no cofre.",
       "notFound": "Este segredo ou cofre externo já não existe.",
       "forbiddenLead": "Não tem permissão para alterar este segredo.",
       "forbiddenDetail": "Contacte o seu administrador se acredita que deve ter acesso.",
@@ -42454,6 +42487,8 @@
       "createPersists": "O segredo é criado agora, mesmo que saia deste formulário sem guardar.",
       "valueHelp": "Apenas escrita. Ninguém o pode ler.",
       "uses": "Usado por {names}.",
+      "usesNoRedirect": "Usa {names}. Os redirecionamentos não são seguidos.",
+      "noRedirect": "Os redirecionamentos não são seguidos.",
       "row": {
         "noUse": "Não pode usar este segredo",
         "insecure": "Enviado apenas por https"

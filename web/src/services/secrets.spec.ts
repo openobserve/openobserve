@@ -51,8 +51,18 @@ describe("secrets service", () => {
   it("unwraps the list bodies", async () => {
     client.get.mockResolvedValueOnce({ data: { secrets: [{ id: "s" }] } });
     client.get.mockResolvedValueOnce({ data: {} });
-    expect(await (secretsListQuery("o").queryFn as any)()).toEqual([{ id: "s" }]);
+    expect(await (secretsListQuery("o").queryFn as any)()).toEqual({
+      secrets: [{ id: "s" }],
+      canCreate: true,
+    });
     expect(await (secretBackendsQuery("o").queryFn as any)()).toEqual([]);
+  });
+
+  it("reads can_create from the list, an absent flag meaning yes", async () => {
+    client.get.mockResolvedValueOnce({ data: { secrets: [], can_create: false } });
+    client.get.mockResolvedValueOnce({ data: { secrets: [], can_create: true } });
+    expect((await (secretsListQuery("o").queryFn as any)()).canCreate).toBe(false);
+    expect((await (secretsListQuery("o").queryFn as any)()).canCreate).toBe(true);
   });
 
   it("keys both lists under one root that every write invalidates", () => {

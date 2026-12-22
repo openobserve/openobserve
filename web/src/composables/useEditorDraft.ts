@@ -72,6 +72,8 @@ export type EditorDraftLeaveChoice = "save" | "keep" | "discard" | "stay";
 export interface EditorDraftApplyContext {
   /** Redacted fields the user had changed: they come back blank and must be re-entered before saving. */
   notKeptPaths: string[];
+  /** The revision the draft was written against; a save must send it, so a later server change refuses the draft. */
+  revision?: string;
 }
 
 export interface UseEditorDraftOptions<T> {
@@ -86,6 +88,8 @@ export interface UseEditorDraftOptions<T> {
   apply: (data: T, context: EditorDraftApplyContext) => void | Promise<void>;
   /** Edit mode: the loaded server item, in the same shape on every load; null/undefined once deleted. */
   base?: () => unknown;
+  /** Edit mode: the server revision (ETag) the editor's save sends, stored with the draft. */
+  revision?: () => string | undefined;
   /** The editor's own dirty rule, applied on top of "the snapshot differs from the baseline". */
   hasChanges?: () => boolean;
   /** The part of the snapshot that counts as a change (e.g. without the open tab); the whole snapshot is still drafted. */
@@ -404,6 +408,7 @@ export const useEditorDraft = <T>(options: UseEditorDraftOptions<T>): EditorDraf
     return writeEditorDraft(scope(), {
       data: extra ? extra.data : redacted.data,
       baseHash: isNil(base) ? undefined : baseHashOf(base),
+      revision: options.revision?.(),
       redactedPaths,
       redactedLabels: { ...carriedLabels, ...redactedEntryLabels(snapshot, redactedPaths) },
       changedRedactedPaths: [
@@ -571,7 +576,7 @@ export const useEditorDraft = <T>(options: UseEditorDraftOptions<T>): EditorDraf
     // Taken before applying, so the restored work counts as unsaved against the state it replaces.
     baselineJson = stableStringify(current);
     notKept.value = { paths: notKeptPaths, labels: draft.redactedLabels ?? {} };
-    await options.apply(restored, { notKeptPaths });
+    await options.apply(restored, { notKeptPaths, revision: draft.revision });
     if (!isStale(generation)) autosave.adopt();
   };
 

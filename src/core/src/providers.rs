@@ -297,6 +297,13 @@ pub async fn delete_provider(org_id: &str, provider_id: &str) -> Result<(), Prov
     }
 
     table::providers::delete(provider_id).await?;
+    #[cfg(feature = "enterprise")]
+    o2_enterprise::enterprise::secret_store::forget_deleted(
+        org_id,
+        o2_enterprise::enterprise::secret_store::Consumer::AiProvider,
+        provider_id,
+    )
+    .await;
     remove_ownership(org_id, "providers", Authz::new(provider_id)).await;
     publish_provider_delete(provider_id).await;
     Ok(())

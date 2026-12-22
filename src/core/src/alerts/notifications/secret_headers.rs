@@ -203,9 +203,7 @@ pub async fn check_unsent(
     let DestinationType::Http(endpoint) = dest_type else {
         return Ok(());
     };
-    if !has_alert_refs(endpoint) {
-        return Ok(());
-    }
+    // No plain-ref gate here: a ref inside a base64 Basic credential must meet the save refusal.
     #[cfg(feature = "enterprise")]
     {
         o2_enterprise::enterprise::alerts::destination_refs::validate_unsaved(
@@ -216,7 +214,7 @@ pub async fn check_unsent(
     }
     #[cfg(not(feature = "enterprise"))]
     {
-        let _ = (org, user, name);
+        let _ = (org, user, name, endpoint);
         Ok(())
     }
 }
@@ -494,5 +492,22 @@ mod tests {
         })
         .await;
         assert_eq!(sent.unwrap(), "search");
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_test_send_refuses_a_ref_inside_a_basic_credential_like_save() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+        let basic = format!("Basic {}", STANDARD.encode("bot:{{secrets.PW}}"));
+        let dest = DestinationType::Http(Endpoint {
+            url: "https://hooks.example.com/alert".into(),
+            headers: Some([("Authorization".to_string(), basic)].into()),
+            ..Default::default()
+        });
+        assert_eq!(
+            check_unsent("no_org", "u", "d", &dest).await,
+            Err(SecretRefused("ref_not_allowed"))
+        );
     }
 }

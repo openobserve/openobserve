@@ -25,7 +25,6 @@ use std::{collections::HashMap, sync::LazyLock};
 
 pub use checks::{StorageProviderPolicy, enforce_checks};
 use config::meta::secret_refs::mentions_secrets;
-use db::OSP_PREFIX;
 pub use db::get_for_org;
 use infra::{
     storage::accounts::UnavailableStore,
@@ -120,7 +119,7 @@ pub(crate) async fn build_or_unavailable(provider: &OrgStorageProvider) -> Box<d
     }
 }
 
-/// Rebuilds each org left on an `UnavailableStore` from its unchanged row, so a transient failure
+/// Rebuilds and caches each org left on an `UnavailableStore` from its unchanged row, so a failure
 /// heals without a restart; a changed row is the watch's to rebuild. Returns the orgs recovered.
 pub async fn recover_unavailable() -> Vec<String> {
     recover_with(
@@ -129,7 +128,10 @@ pub async fn recover_unavailable() -> Vec<String> {
             infra::table::org_storage_providers::get_on(conn, &org).await
         },
         |row| async move { get_provider(&row).await },
-        |org, store| async move { infra::storage::add_account(&org, store).await },
+        |row, store| async move {
+            infra::storage::add_account(&row.org_id, store).await;
+            db::update_cached_entry(row).await;
+        },
     )
     .await
 }
@@ -160,15 +162,7 @@ pub async fn set_storage(
     if mentions_secrets(&provider_data.data) {
         refs::save(user, &provider_data).await?;
         db::update_cached_entry(provider_data.clone()).await;
-        infra::coordinator::get_coordinator()
-            .await
-            .put(
-                OSP_PREFIX,
-                serde_json::to_vec(&provider_data)?.into(),
-                true,
-                None,
-            )
-            .await?;
+        db::announce(&provider_data).await?;
     } else {
         db::add(provider_data.clone()).await?;
         infra::table::org_storage_providers::update_cache(org_id, provider_data);
@@ -201,7 +195,7 @@ where
     RF: Future<Output = Result<Option<OrgStorageProvider>, infra::errors::Error>>,
     B: Fn(OrgStorageProvider) -> BF,
     BF: Future<Output = Result<Box<dyn ObjectStore>, anyhow::Error>>,
-    I: Fn(String, Box<dyn ObjectStore>) -> IF,
+    I: Fn(OrgStorageProvider, Box<dyn ObjectStore>) -> IF,
     IF: Future<Output = ()>,
 {
     let waiting: Vec<(String, i64)> = UNAVAILABLE
@@ -227,7 +221,7 @@ where
                 continue;
             }
         };
-        let store = match build(row).await {
+        let store = match build(row.clone()).await {
             Ok(store) => store,
             Err(e) => {
                 log::warn!("[org_storage] org {org}: storage provider still cannot be built: {e}");
@@ -236,7 +230,7 @@ where
         };
         let mut unavailable = UNAVAILABLE.lock().await;
         if unavailable.get(&org) == Some(&failed_at) {
-            install(org.clone(), store).await;
+            install(row, store).await;
             unavailable.remove(&org);
             log::info!("[org_storage] org {org}: storage provider recovered");
             recovered.push(org);
@@ -269,8 +263,8 @@ mod tests {
         let org = format!("osp_recover_{}", config::ider::ksuid());
         UNAVAILABLE.lock().await.insert(org.clone(), 7);
         let installed = Mutex::new(Vec::new());
-        let install = |o: String, _: Box<dyn ObjectStore>| {
-            installed.lock().unwrap().push(o);
+        let install = |row: OrgStorageProvider, _: Box<dyn ObjectStore>| {
+            installed.lock().unwrap().push((row.org_id, row.updated_at));
             ready(())
         };
         let ours = |orgs: Vec<String>| orgs.contains(&org);
@@ -289,7 +283,42 @@ mod tests {
 
         let healed = recover_with(|o| ready(Ok(Some(row(&o, 7)))), |_| built(), install).await;
         assert!(ours(healed));
-        assert!(installed.lock().unwrap().contains(&org));
+        assert!(
+            installed.lock().unwrap().contains(&(org.clone(), 7)),
+            "the re-read row must reach the install, which caches it"
+        );
         assert!(!UNAVAILABLE.lock().await.contains_key(&org));
+    }
+
+    #[tokio::test]
+    async fn failing_or_unreadable_credentials_fail_closed_instead_of_using_node_storage() {
+        use infra::table::org_storage_providers::GcpCredentials;
+        let missing_key = serde_json::to_string(&GcpCredentials {
+            bucket_name: "b".to_string(),
+            server_url: String::new(),
+            access_key: "/nonexistent/o2/service-account.json".to_string(),
+        })
+        .unwrap();
+        let failing = OrgStorageProvider {
+            provider_type: ProviderType::GcpCredentials,
+            data: missing_key,
+            ..row(&format!("osp_failing_{}", config::ider::ksuid()), 3)
+        };
+        let unreadable = row(&format!("osp_unreadable_{}", config::ider::ksuid()), 4);
+
+        for provider in [failing, unreadable] {
+            let store = build_or_unavailable(&provider).await;
+
+            assert!(
+                store.to_string().starts_with("UnavailableStore"),
+                "org {} got {store}",
+                provider.org_id
+            );
+            assert_eq!(
+                UNAVAILABLE.lock().await.get(&provider.org_id),
+                Some(&provider.updated_at),
+                "the recover loop must retry this org"
+            );
+        }
     }
 }

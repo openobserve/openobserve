@@ -14,7 +14,14 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { col, selectAs, selectObject, setStreamColumns } from "./kubernetesFlatten";
+import {
+  col,
+  registerStreamColumns,
+  selectAs,
+  selectObject,
+  setStreamColumns,
+  withStreamColumns,
+} from "./kubernetesFlatten";
 import { SCHEMAS } from "./__fixtures__/flattenSchemas";
 
 describe("kubernetesFlatten col", () => {
@@ -93,5 +100,38 @@ describe("kubernetesFlatten col", () => {
       "body_object_regarding_kind",
       "body_object_regarding_uid",
     ]);
+  });
+});
+
+describe("kubernetesFlatten per stream", () => {
+  afterEach(() => setStreamColumns(null));
+
+  it("builds against the registered stream's columns and restores the default after", () => {
+    setStreamColumns(SCHEMAS["level 3"]);
+    registerStreamColumns("team_b_k8s_events", SCHEMAS["level 2"]);
+    expect(withStreamColumns("team_b_k8s_events", () => col(["kind"]))).toBe(
+      "json_get_str(body_object,'kind')",
+    );
+    expect(col(["kind"])).toBe("body_object_kind");
+  });
+
+  it("emits the schema-less form for a stream with none registered, and restores on a throw", () => {
+    setStreamColumns(SCHEMAS["level 0"]);
+    registerStreamColumns("team_b_k8s_events", SCHEMAS["level 2"]);
+    expect(withStreamColumns("unknown", () => col(["spec", "unschedulable"], "bool"))).toBe(
+      "json_get_bool(body_object_spec,'unschedulable')",
+    );
+    expect(() =>
+      withStreamColumns("team_b_k8s_events", () => {
+        throw new Error("boom");
+      }),
+    ).toThrow("boom");
+    expect(col(["spec", "unschedulable"], "bool")).toBe("body_object_spec_unschedulable");
+  });
+
+  it("forgets every registered stream when the columns are cleared", () => {
+    registerStreamColumns("team_b_k8s_events", SCHEMAS["level 2"]);
+    setStreamColumns(null);
+    expect(withStreamColumns("team_b_k8s_events", () => col(["kind"]))).toBe("body_object_kind");
   });
 });

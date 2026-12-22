@@ -118,6 +118,13 @@ fn secret_error_response(value: SecretError) -> Response {
     }
 }
 
+/// Replacement material is sent as-is, so ref text in it is refused as at registration.
+fn refused_material(material: &SecretMaterial) -> Option<Response> {
+    remote_tasks::refuse_material_refs(material)
+        .err()
+        .map(remote_task_error_response)
+}
+
 /// The sample a test connection sends when the operator entered none.
 fn sample_context(body: TestConnectionRequestBody) -> RenderContext {
     RenderContext {
@@ -258,12 +265,16 @@ pub async fn replace_remote_task_auth_secret(
         Ok(secret_ref) => secret_ref,
         Err(response) => return response,
     };
+    let material = SecretMaterial::from(body.material);
+    if let Some(refused) = refused_material(&material) {
+        return refused;
+    }
     match secrets::replace_auth(
         &org_id,
         SecretOwnerKind::Task,
         &entity_id,
         &secret_ref,
-        body.material.into(),
+        material,
     )
     .await
     {
@@ -343,12 +354,16 @@ pub async fn replace_remote_task_header_secret(
         Ok(secret_ref) => secret_ref,
         Err(response) => return response,
     };
+    let material = SecretMaterial::from(body.material);
+    if let Some(refused) = refused_material(&material) {
+        return refused;
+    }
     match secrets::replace_auth(
         &org_id,
         SecretOwnerKind::Task,
         &entity_id,
         &secret_ref,
-        body.material.into(),
+        material,
     )
     .await
     {
@@ -478,6 +493,9 @@ pub async fn rotate_remote_task_signing_secret(
         .material
         .map(SecretMaterial::from)
         .unwrap_or_else(secrets::generate_signing_material);
+    if let Some(refused) = refused_material(&material) {
+        return refused;
+    }
     match secrets::rotate_signing(
         &org_id,
         SecretOwnerKind::Task,
@@ -1222,6 +1240,26 @@ pub async fn test_run_remote_task(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn replacement_material_holding_ref_text_is_refused() {
+        let token = |value: &str| SecretMaterial::Token {
+            value: value.to_string(),
+        };
+        let refused = refused_material(&token("{{secrets.TASK_TOKEN}}")).unwrap();
+        assert_eq!(refused.status().as_u16(), 400);
+        let body = axum::body::to_bytes(refused.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["secret_error"], "ref_not_allowed");
+        let basic = SecretMaterial::Basic {
+            username: "svc".to_string(),
+            password: "{{secrets.TASK_PASSWORD}}".to_string(),
+        };
+        assert!(refused_material(&basic).is_some());
+        assert!(refused_material(&token("plain-token")).is_none());
+    }
 
     #[test]
     fn a_test_connection_without_a_sample_still_sends_a_usable_one() {

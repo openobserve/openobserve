@@ -558,9 +558,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="sm-action"
               type="submit"
               form="add-destination-form"
-              :disabled="awaitingLoad"
+              :disabled="awaitingLoad || readOnly"
+              :focusable-unavailable="readOnly"
               @click="onSaveClick"
-              >{{ t("alerts.save") }}</OButton
+              >{{ t("alerts.save") }}
+              <OTooltip v-if="readOnly" :content="t('alert_destinations.readOnlySave')" />
+              <template v-if="readOnly" #unavailable-reason>{{
+                t("alert_destinations.readOnlySave")
+              }}</template></OButton
             >
           </div>
         </div>
@@ -604,6 +609,7 @@ import type { PropType } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
@@ -800,24 +806,29 @@ const headerNames = computed(() => apiHeaders.value.map((h) => h.key).filter(Boo
 
 const orgId = useOrgId();
 
+// The Slack app type is edited by its own form from the prop, so it needs no writer read.
+const readsSavedCopy = computed(
+  () => !!props.destination?.name && !isSlackAppDestination(props.destination),
+);
 // The form and the ETag its save sends both come from this one read, never from the list copy.
 const savedRead = useQuery(() =>
   Object.assign(destinationRevisionQuery(orgId.value, props.destination?.name ?? ""), {
-    enabled: !!props.destination?.name,
+    enabled: readsSavedCopy.value,
   }),
 );
 const loaded = ref<{ name: string; revision: string; destination: DestinationPayload } | null>(
   null,
 );
 const awaitingLoad = computed(
-  () => !!props.destination?.name && loaded.value?.name !== props.destination.name,
+  () => readsSavedCopy.value && loaded.value?.name !== props.destination?.name,
 );
 const loadFailed = computed(() => !!savedRead.error.value);
 
 /** The stored copy the form edits, or the prop when creating. */
 function savedCopy(): DestinationPayload | null {
-  if (!props.destination?.name) return props.destination;
-  return loaded.value?.name === props.destination.name ? loaded.value.destination : null;
+  if (!readsSavedCopy.value) return props.destination;
+  const name = props.destination?.name;
+  return name && loaded.value?.name === name ? loaded.value.destination : null;
 }
 
 // A refetch must not replace the copy the form shows, or a stale form would save with a fresh ETag.
@@ -834,6 +845,14 @@ function adoptRead(read: { destination: unknown; revision: string } | undefined,
 watch(
   () => savedRead.data.value,
   (read) => adoptRead(read),
+);
+
+// The server sends the ETag only to a caller who may PUT, so a loaded copy without one is read-only.
+const readOnly = computed(
+  () =>
+    !!props.destination?.name &&
+    loaded.value?.name === props.destination.name &&
+    !loaded.value.revision,
 );
 
 /** The ETag the save sends as If-Match. */
@@ -1142,8 +1161,9 @@ const getDestinationTypeIcon = (typeId: string) => {
 
 onActivated(() => setupDestinationData());
 onBeforeMount(async () => {
-  adoptRead(savedRead.data.value);
-  setupDestinationData();
+  // A cached read sets the form up itself.
+  if (savedRead.data.value) adoptRead(savedRead.data.value);
+  else setupDestinationData();
   await Promise.all([fetchOrgUsers(), fetchCreateUserRoles()]);
 });
 
@@ -1817,8 +1837,9 @@ const destinationDraft = useEditorDraft<AddDestinationForm>({
   entityLabel: () => t("common.editorDraft.entities.alert_destination"),
   entityId: () => props.destination?.name ?? null,
   snapshot: () => ({ ...formValues.value }),
-  apply: async (data, { notKeptPaths }) => {
+  apply: async (data, { notKeptPaths, revision }) => {
     form.reset({ ...data, name: props.destination ? form.state.values.name : data.name });
+    if (revision && loaded.value) loaded.value = { ...loaded.value, revision };
     notKeptHeaderKeys = new Map(
       notKeptPaths.flatMap((path) => {
         const header = /^\/apiHeaders\/(\d+)\/value$/.exec(path);
@@ -1831,6 +1852,7 @@ const destinationDraft = useEditorDraft<AddDestinationForm>({
     flagReentries(notKeptPaths);
   },
   base: serverDestination,
+  revision: revisionToSend,
   // The Slack app type is edited by its own form, which keeps no draft.
   hasChanges: () => !isSlackApp.value,
   // The saved destination keeps headers as a map and has no form fields, so the form's redaction cannot run on it.

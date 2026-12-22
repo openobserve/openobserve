@@ -736,7 +736,7 @@ pub async fn get_all_enrichment_table_statuses(
         {
             Ok(table_list) => table_list,
             Err(e) => {
-                return MetaHttpResponse::forbidden(e.to_string());
+                return openobserve_core::authz::unavailable::list_error_response(&e);
             }
         }
     };
