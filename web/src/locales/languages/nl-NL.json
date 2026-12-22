@@ -41955,8 +41955,8 @@
         "one": "Nee. We hebben niets gevonden dat dit gebruikt.",
         "rows": "Nee. We hebben niets gevonden dat ze gebruikt."
       },
-      "checked": "We hebben gecontroleerd: dashboards, meldingen, pipelines en zoekopdrachten van de afgelopen {days} dagen",
-      "checkedObjects": "We hebben gecontroleerd: dashboards, meldingen en pipelines",
+      "checked": "We hebben gecontroleerd: dashboards, alarmen, pipelines en zoekopdrachten van de afgelopen {days} dagen",
+      "checkedObjects": "We hebben gecontroleerd: dashboards, alarmen en pipelines",
       "why": "Waarom dit wordt aanbevolen: {reason}",
       "reason": {
         "names_field": "Gebruikt een veld van de regel",
@@ -41989,16 +41989,16 @@
       "pathTitle": "Waar te verwijderen",
       "atSender": "Bij de verzender",
       "inPipeline": "In een pipeline",
-      "senderNote": "Voeg dit blok toe aan uw verzender en klik dan op 'Ik heb het toegepast'.",
-      "pipelineNote": "Voeg aan de realtime pipeline van de stream een voorwaardeknooppunt toe dat een record behoudt als een van deze voorwaarden waar is en klik daarna op Ik heb het toegepast. Ingestie wordt nog steeds gemeten.",
+      "senderNote": "Voeg dit blok toe aan je verzender en klik daarna op 'Ik heb het toegepast'.",
+      "pipelineNote": "Voeg een voorwaardeknooppunt toe aan de realtime-pipeline van de stream dat een record behoudt wanneer een van deze voorwaarden waar is, en klik daarna op 'Ik heb het toegepast'. Ingestie wordt nog steeds gemeten.",
       "vrlNote": "Voeg deze functie toe aan de realtime pipeline van de stream en klik dan op Ik heb het toegepast. Ingest wordt nog steeds gemeten.",
       "tracked": "De regel wordt gevolgd onder Toegepast",
       "trackFailed": "Kon de regel niet registreren: {message}",
       "saveDraft": "Opslaan als Fleet-concept",
       "otherSenders": "Voeg voor een afzender die Fleet niet beheert hetzelfde blok handmatig toe.",
-      "pipelineCreate": "De Advisor maakt de pipeline {name} om deze rijen te verwijderen. Hij neemt de enige pipelineplek van de stream in. Ingestie wordt nog steeds gemeten.",
+      "pipelineCreate": "De Advisor maakt de pipeline {name} om deze rijen te verwijderen. Daarmee wordt het enige pipelineslot van de stream bezet. Ingestie wordt nog steeds gemeten.",
       "pipelineExtend": "De Advisor voegt deze regel toe aan zijn pipeline {name}. Ingestie wordt nog steeds gemeten.",
-      "pipelineCreateField": "De Advisor maakt de pipeline {name} om dit veld te verwijderen. Hij neemt de enige pipelineplek van de stream in. Ingestie wordt nog steeds gemeten.",
+      "pipelineCreateField": "De Advisor maakt de pipeline {name} om dit veld te verwijderen. Daarmee wordt het enige pipelineslot van de stream bezet. Ingestie wordt nog steeds gemeten.",
       "pipelineExtendField": "De Advisor verwijdert dit veld in zijn pipeline {name}. Ingestie wordt nog steeds gemeten.",
       "draftSaved": "Opgeslagen als Fleet-concept en gevolgd onder Toegepast. Publiceer en rol het uit in Fleet.",
       "pipelineSaved": "De pipeline is opgeslagen en de regel wordt gevolgd onder Toegepast",
@@ -42058,13 +42058,13 @@
       "registeredAt": "Geregistreerd op",
       "empty": "Geen gevolgde regels",
       "effect": "Effect",
-      "stop": "Uit lijst verwijderen",
+      "stop": "Verwijderen uit lijst",
       "stopTitle": "Deze regel uit de lijst verwijderen?",
       "stopMessage": {
         "collector_manual": "Hiermee stopt het verwijderen niet. Gegevens worden nog steeds verwijderd. Om het uit te zetten, verwijdert u het blok uit de configuratie van de verzender.",
         "pipeline_manual": "Hiermee stopt het verwijderen niet. Gegevens worden nog steeds verwijderd. Om het uit te zetten, verwijdert u de voorwaarde of functie uit de pipeline van de stream."
       },
-      "stopped": "Regel uit de lijst verwijderd",
+      "stopped": "De regel is uit de lijst verwijderd",
       "stopFailed": "De regel kon niet uit de lijst worden verwijderd: {message}",
       "turnOff": "Uitschakelen",
       "turnOffTitle": "Deze regel uitschakelen?",
@@ -42129,8 +42129,8 @@
       "leftBehind": {
         "collector_manual": "Het blok blijft in de configuratie van de verzender; verwijder het daar als geen verzender meer naar deze stream schrijft.",
         "pipeline_manual": "De voorwaarde of functie blijft in de pipeline, die weer werkt als er een stream met deze naam wordt aangemaakt; verwijder die daar als die niet meer nodig is.",
-        "fleet": "De wijziging blijft in de Fleet-configuratie. Schakel de regel uit om een versie zonder de wijziging te publiceren.",
-        "pipeline": "De pipeline van de Advisor is niet samen met de stream verwijderd en werkt weer als er een stream met deze naam wordt aangemaakt. Schakel de regel uit om die uit de pipeline te halen."
+        "fleet": "De wijziging blijft in de Fleet-configuratie staan. Schakel de regel uit om een versie zonder deze wijziging te publiceren.",
+        "pipeline": "De pipeline van de Advisor is niet samen met de stream verwijderd en werkt opnieuw als er een stream met deze naam wordt gemaakt. Schakel de regel uit om deze uit de pipeline te verwijderen."
       },
       "state": {
         "in_effect": "Van kracht",
@@ -42160,8 +42160,8 @@
       "undo": {
         "collector_manual": "Verwijder om ongedaan te maken het blok uit de configuratie van de verzender.",
         "pipeline_manual": "Verwijder om ongedaan te maken de voorwaarde of functie uit de pipeline van de stream.",
-        "fleet": "Schakel de regel uit om dit ongedaan te maken: de Advisor publiceert een versie zonder de regel, die u daarna in Fleet uitrolt.",
-        "pipeline": "Schakel de regel uit om dit ongedaan te maken: de Advisor haalt die uit zijn pipeline."
+        "fleet": "Om dit ongedaan te maken, schakel je de regel uit: de Advisor publiceert een versie zonder deze regel, die je vervolgens in Fleet uitrolt.",
+        "pipeline": "Om dit ongedaan te maken, schakel je de regel uit: de Advisor verwijdert deze uit zijn pipeline."
       },
       "fleet": {
         "draft_in_fleet": "Concept in Fleet",

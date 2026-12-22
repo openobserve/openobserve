@@ -41857,7 +41857,7 @@
       "pattern": "模式",
       "regex": "正規表示式",
       "createsPattern": "此模式來自 Advisor 本身的清單。它會先被加入您組織的模式中。",
-      "note": "儲存在串流的設定中。擷取時偵測只會變更從現在起儲存的資料。",
+      "note": "儲存在串流的設定中。資料擷取變更僅影響從現在起儲存的資料。",
       "done": "遮蔽已儲存。該欄位會在下次執行時從發現項目中移除。",
       "failed": "無法儲存遮蔽設定：{message}",
       "redact": "遮蔽"
@@ -41950,9 +41950,9 @@
         "one": "沒有。我們沒有發現使用它的項目。",
         "rows": "沒有。我們沒有發現使用它們的項目。"
       },
-      "checked": "我們檢查了：儀表板、警示、管線以及最近 {days} 天的搜尋",
+      "checked": "我們檢查了：過去 {days} 天內的儀表板、警示、管線和搜尋",
       "checkedObjects": "我們檢查了：儀表板、警示和管線",
-      "why": "建議原因：{reason}",
+      "why": "為何建議此項：{reason}",
       "reason": {
         "names_field": "使用了規則的欄位",
         "reads_stream": "讀取此串流",
@@ -41984,17 +41984,17 @@
       "pathTitle": "在哪裡捨棄",
       "atSender": "在傳送端",
       "inPipeline": "在 Pipeline 中",
-      "senderNote": "將此區塊新增到傳送端，然後按一下「我已套用」。",
-      "pipelineNote": "在此串流的即時管線中加入一個條件節點，當以下任一條件成立時保留記錄，然後點選「我已套用」。資料擷取仍會計量。",
+      "senderNote": "將此區塊新增至您的傳送端，然後按一下「我已套用」。",
+      "pipelineNote": "將條件節點新增至串流的即時管線，在這些條件中任一成立時保留記錄，然後按一下「我已套用」。資料擷取仍會計量。",
       "vrlNote": "將此函式加入該串流的即時 Pipeline，然後點擊「我已套用」。擷取仍會計量。",
       "tracked": "該規則已在「已套用」中追蹤",
       "trackFailed": "無法註冊規則：{message}",
       "saveDraft": "儲存為 Fleet 草稿",
       "otherSenders": "對於 Fleet 不管理的傳送端，請手動新增相同的區塊。",
-      "pipelineCreate": "遙測顧問會建立管線 {name} 以丟棄這些資料列。它會佔用此串流唯一的管線名額。資料擷取仍會計量。",
-      "pipelineExtend": "遙測顧問會將此規則加入其管線 {name}。資料擷取仍會計量。",
-      "pipelineCreateField": "遙測顧問會建立管線 {name} 以丟棄此欄位。它會佔用此串流唯一的管線名額。資料擷取仍會計量。",
-      "pipelineExtendField": "遙測顧問會在其管線 {name} 中丟棄此欄位。資料擷取仍會計量。",
+      "pipelineCreate": "顧問會建立管線 {name} 來丟棄這些資料列。它會佔用該串流唯一的管線槽位。資料擷取仍會計量。",
+      "pipelineExtend": "顧問會將此規則新增至其管線 {name}。資料擷取仍會計量。",
+      "pipelineCreateField": "顧問會建立管線 {name} 來丟棄此欄位。它會佔用該串流唯一的管線槽位。資料擷取仍會計量。",
+      "pipelineExtendField": "顧問會在其管線 {name} 中丟棄此欄位。資料擷取仍會計量。",
       "draftSaved": "已儲存為 Fleet 草稿，並在「已套用」中追蹤。請在 Fleet 中發佈並推出。",
       "pipelineSaved": "管線已儲存，規則已在「已套用」中追蹤",
       "outdated": "已過時",
@@ -42054,13 +42054,13 @@
       "empty": "沒有被追蹤的規則",
       "effect": "效果",
       "stop": "從清單中移除",
-      "stopTitle": "要將此規則從清單中移除嗎？",
+      "stopTitle": "要從清單中移除此規則嗎？",
       "stopMessage": {
         "collector_manual": "這不會關閉捨棄。資料仍會被捨棄。 若要關閉，請從傳送端的設定中移除該區塊。",
         "pipeline_manual": "這不會關閉捨棄。資料仍會被捨棄。 若要關閉，請從串流的管線中移除條件或函式。"
       },
-      "stopped": "已將規則從清單中移除",
-      "stopFailed": "無法將規則從清單中移除：{message}",
+      "stopped": "已從清單中移除規則",
+      "stopFailed": "無法從清單中移除規則：{message}",
       "turnOff": "關閉",
       "turnOffTitle": "要關閉此規則嗎？",
       "turnOffMessage": {
@@ -42120,12 +42120,12 @@
       },
       "openFleet": "在 Fleet 中開啟",
       "openPipeline": "開啟管線",
-      "streamDeleted": "串流 {stream} 已被刪除，因此沒有可測量的內容。",
+      "streamDeleted": "串流 {stream} 已刪除，因此沒有可測量的項目。",
       "leftBehind": {
         "collector_manual": "該區塊仍保留在傳送端的設定中；如果已沒有傳送端寫入此串流，請在那裡移除。",
         "pipeline_manual": "該條件或函式仍保留在 Pipeline 中，如果建立了同名串流，它會再次生效；如不再需要，請在那裡移除。",
-        "fleet": "該變更仍保留在 Fleet 組態中。關閉規則即可發佈一個不含該變更的版本。",
-        "pipeline": "Advisor 的管線未隨串流一起刪除，如果建立了同名串流，它會再次生效。關閉規則即可將其從管線中移除。"
+        "fleet": "此變更會保留在機群設定中。關閉規則即可發佈不含此規則的版本。",
+        "pipeline": "顧問的管線未隨串流一併刪除，若建立相同名稱的串流，它會再次生效。關閉規則即可將其從管線中移除。"
       },
       "state": {
         "in_effect": "已生效",
@@ -42155,8 +42155,8 @@
       "undo": {
         "collector_manual": "如需復原，請從傳送端的設定中移除該區塊。",
         "pipeline_manual": "如需復原，請從串流的 Pipeline 中移除該條件或函式。",
-        "fleet": "如需復原，請關閉規則：Advisor 會發佈一個不含該規則的版本，然後由你在 Fleet 中推出。",
-        "pipeline": "如需復原，請關閉規則：Advisor 會從它的管線中移除該規則。"
+        "fleet": "若要復原，請關閉規則：顧問會發佈不含此規則的版本，您接著在機群管理中推出該版本。",
+        "pipeline": "若要復原，請關閉規則：顧問會將其從管線中移除。"
       },
       "fleet": {
         "draft_in_fleet": "Fleet 中的草稿",

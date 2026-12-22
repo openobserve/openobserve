@@ -41862,7 +41862,7 @@
       "pattern": "Mẫu",
       "regex": "Biểu thức chính quy",
       "createsPattern": "Mẫu này đến từ danh sách riêng của Advisor. Mẫu này được thêm vào danh sách mẫu của tổ chức bạn trước.",
-      "note": "Được lưu trong cài đặt của luồng. Tiếp nhận chỉ thay đổi dữ liệu được lưu từ bây giờ.",
+      "note": "Được lưu trong cài đặt của stream. Thay đổi tiếp nhận dữ liệu chỉ áp dụng cho dữ liệu được lưu từ bây giờ.",
       "done": "Đã lưu cấu hình che thông tin. Trường này sẽ không còn trong các phát hiện ở lần chạy tiếp theo.",
       "failed": "Không thể lưu cấu hình che thông tin: {message}",
       "redact": "Che thông tin"
@@ -41955,9 +41955,9 @@
         "one": "Không. Chúng tôi không thấy gì đang dùng mục này.",
         "rows": "Không. Chúng tôi không thấy gì đang dùng các mục này."
       },
-      "checked": "Chúng tôi đã kiểm tra: bảng điều khiển, cảnh báo, pipeline và các lượt tìm kiếm trong {days} ngày qua",
+      "checked": "Chúng tôi đã kiểm tra: bảng điều khiển, cảnh báo, pipeline và tìm kiếm trong {days} ngày qua",
       "checkedObjects": "Chúng tôi đã kiểm tra: bảng điều khiển, cảnh báo và pipeline",
-      "why": "Lý do được đề xuất: {reason}",
+      "why": "Lý do đề xuất: {reason}",
       "reason": {
         "names_field": "Dùng một trường của quy tắc",
         "reads_stream": "Đọc stream này",
@@ -41989,17 +41989,17 @@
       "pathTitle": "Nơi loại bỏ",
       "atSender": "Tại bên gửi",
       "inPipeline": "Trong một pipeline",
-      "senderNote": "Thêm khối này vào bên gửi của bạn, rồi nhấp “Tôi đã áp dụng”.",
-      "pipelineNote": "Thêm vào pipeline thời gian thực của stream một nút điều kiện giữ lại bản ghi khi bất kỳ điều kiện nào sau đây đúng, rồi nhấp vào Tôi đã áp dụng. Dữ liệu thu nạp vẫn được tính phí.",
+      "senderNote": "Thêm khối này vào trình gửi của bạn, sau đó nhấp vào Tôi đã áp dụng.",
+      "pipelineNote": "Thêm một nút điều kiện vào pipeline thời gian thực của stream để giữ lại bản ghi khi bất kỳ điều kiện nào sau đây đúng, sau đó nhấp vào Tôi đã áp dụng. Tiếp nhận dữ liệu vẫn được tính phí.",
       "vrlNote": "Thêm hàm này vào pipeline thời gian thực của stream, rồi nhấp Tôi đã áp dụng. Ingest vẫn bị tính phí.",
       "tracked": "Quy tắc được theo dõi trong Đã áp dụng",
       "trackFailed": "Không thể đăng ký quy tắc: {message}",
       "saveDraft": "Lưu thành bản nháp Fleet",
       "otherSenders": "Với bộ gửi mà Fleet không quản lý, hãy thêm cùng khối này theo cách thủ công.",
-      "pipelineCreate": "Advisor tạo pipeline {name} để loại bỏ các hàng này. Pipeline này chiếm vị trí pipeline duy nhất của stream. Dữ liệu thu nạp vẫn được tính phí.",
-      "pipelineExtend": "Advisor thêm quy tắc này vào pipeline {name} của nó. Dữ liệu thu nạp vẫn được tính phí.",
-      "pipelineCreateField": "Advisor tạo pipeline {name} để loại bỏ trường này. Pipeline này chiếm vị trí pipeline duy nhất của stream. Dữ liệu thu nạp vẫn được tính phí.",
-      "pipelineExtendField": "Advisor loại bỏ trường này trong pipeline {name} của nó. Dữ liệu thu nạp vẫn được tính phí.",
+      "pipelineCreate": "Advisor tạo pipeline {name} để loại bỏ các hàng này. Nó chiếm vị trí pipeline duy nhất của stream. Tiếp nhận dữ liệu vẫn được tính phí.",
+      "pipelineExtend": "Advisor thêm quy tắc này vào pipeline {name} của nó. Tiếp nhận dữ liệu vẫn được tính phí.",
+      "pipelineCreateField": "Advisor tạo pipeline {name} để loại bỏ trường này. Nó chiếm vị trí pipeline duy nhất của stream. Tiếp nhận dữ liệu vẫn được tính phí.",
+      "pipelineExtendField": "Advisor loại bỏ trường này trong pipeline {name} của nó. Tiếp nhận dữ liệu vẫn được tính phí.",
       "draftSaved": "Đã lưu thành bản nháp Fleet và được theo dõi trong Đã áp dụng. Hãy xuất bản và triển khai trong Fleet.",
       "pipelineSaved": "Đã lưu pipeline và quy tắc được theo dõi trong Đã áp dụng",
       "outdated": "Đã lỗi thời",
@@ -42125,12 +42125,12 @@
       },
       "openFleet": "Mở trong Fleet",
       "openPipeline": "Mở pipeline",
-      "streamDeleted": "Luồng {stream} đã bị xóa nên không có gì để đo.",
+      "streamDeleted": "Stream {stream} đã bị xóa nên không còn gì để đo.",
       "leftBehind": {
         "collector_manual": "Khối vẫn nằm trong cấu hình của bên gửi; hãy xóa ở đó nếu không còn bên gửi nào ghi vào stream này.",
         "pipeline_manual": "Điều kiện hoặc hàm vẫn nằm trong pipeline, và sẽ hoạt động lại nếu một stream có tên này được tạo; hãy xóa ở đó nếu bạn không còn cần đến.",
-        "fleet": "Thay đổi vẫn nằm trong cấu hình Fleet. Hãy tắt quy tắc để xuất bản một phiên bản không có thay đổi này.",
-        "pipeline": "Pipeline của Advisor không bị xóa cùng stream và sẽ hoạt động lại nếu một stream có tên này được tạo. Hãy tắt quy tắc để xóa nó khỏi pipeline."
+        "fleet": "Thay đổi vẫn nằm trong cấu hình Fleet. Tắt quy tắc để phát hành phiên bản không có nó.",
+        "pipeline": "Pipeline của Advisor không bị xóa cùng stream và sẽ hoạt động trở lại nếu một stream cùng tên được tạo. Tắt quy tắc để xóa nó khỏi pipeline."
       },
       "state": {
         "in_effect": "Đang có hiệu lực",
@@ -42160,8 +42160,8 @@
       "undo": {
         "collector_manual": "Để hoàn tác, hãy xóa khối khỏi cấu hình của bên gửi.",
         "pipeline_manual": "Để hoàn tác, hãy xóa điều kiện hoặc hàm khỏi pipeline của stream.",
-        "fleet": "Để hoàn tác, hãy tắt quy tắc: Advisor sẽ xuất bản một phiên bản không có quy tắc, sau đó bạn triển khai trong Fleet.",
-        "pipeline": "Để hoàn tác, hãy tắt quy tắc: Advisor sẽ xóa nó khỏi pipeline của mình."
+        "fleet": "Để hoàn tác, hãy tắt quy tắc: Advisor phát hành một phiên bản không có nó, sau đó bạn triển khai phiên bản đó trong Fleet.",
+        "pipeline": "Để hoàn tác, hãy tắt quy tắc: Advisor xóa nó khỏi pipeline của mình."
       },
       "fleet": {
         "draft_in_fleet": "Bản nháp trong Fleet",

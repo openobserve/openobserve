@@ -41862,7 +41862,7 @@
       "pattern": "Desen",
       "regex": "Düzenli ifade",
       "createsPattern": "Bu desen Advisor'ın kendi listesinden gelir. Önce kuruluşunuzun desenlerine eklenir.",
-      "note": "Akışın ayarlarına kaydedilir. Veri alma yalnızca bundan sonra saklanan verileri değiştirir.",
+      "note": "Akışın ayarlarında kaydedilir. Veri alımı değişiklikleri yalnızca bundan sonra depolanan veriler için geçerlidir.",
       "done": "Gizleme kaydedildi. Alan, sonraki çalıştırmada bulgulardan çıkar.",
       "failed": "Gizleme kaydedilemedi: {message}",
       "redact": "Gizle"
@@ -41955,9 +41955,9 @@
         "one": "Hayır. Bunu kullanan hiçbir şey bulamadık.",
         "rows": "Hayır. Bunları kullanan hiçbir şey bulamadık."
       },
-      "checked": "Denetlediklerimiz: panolar, uyarılar, işlem hatları ve son {days} günün aramaları",
-      "checkedObjects": "Denetlediklerimiz: panolar, uyarılar ve işlem hatları",
-      "why": "Bunun önerilme nedeni: {reason}",
+      "checked": "Kontrol ettik: gösterge panoları, uyarılar, işlem hatları ve son {days} gündeki aramalar",
+      "checkedObjects": "Kontrol ettik: gösterge panoları, uyarılar ve işlem hatları",
+      "why": "Bu neden öneriliyor: {reason}",
       "reason": {
         "names_field": "Kuralın bir alanını kullanır",
         "reads_stream": "Bu akışı okur",
@@ -41989,17 +41989,17 @@
       "pathTitle": "Nerede bırakılacağı",
       "atSender": "Gönderen tarafında",
       "inPipeline": "Bir pipeline'da",
-      "senderNote": "Bu bloğu göndericinize ekleyin, ardından “Uyguladım” düğmesine tıklayın.",
-      "pipelineNote": "Akışın gerçek zamanlı işlem hattına, bu koşullardan herhangi biri doğru olduğunda bir kaydı tutan bir koşul düğümü ekleyin, ardından Uyguladım düğmesine tıklayın. Veri alımı yine ölçülür.",
+      "senderNote": "Bu bloğu göndericinize ekleyin, ardından Uyguladım'a tıklayın.",
+      "pipelineNote": "Akışın gerçek zamanlı işlem hattına, bu koşullardan herhangi biri doğru olduğunda bir kaydı tutan bir koşul düğümü ekleyin, ardından Uyguladım'a tıklayın. Veri alımı yine de ölçümlenmeye devam eder.",
       "vrlNote": "Bu işlevi akışın gerçek zamanlı pipeline'ına ekleyin, sonra Uyguladım'a tıklayın. Alım hâlâ ücretlendirilir.",
       "tracked": "Kural Uygulananlar altında izleniyor",
       "trackFailed": "Kural kaydedilemedi: {message}",
       "saveDraft": "Fleet taslağı olarak kaydet",
       "otherSenders": "Fleet'in yönetmediği bir gönderici için aynı bloğu elle ekleyin.",
-      "pipelineCreate": "Danışman, bu satırları düşürmek için {name} işlem hattını oluşturur. Akışın tek işlem hattı yuvasını kullanır. Veri alımı yine ölçülür.",
-      "pipelineExtend": "Danışman bu kuralı {name} işlem hattına ekler. Veri alımı yine ölçülür.",
-      "pipelineCreateField": "Danışman, bu alanı düşürmek için {name} işlem hattını oluşturur. Akışın tek işlem hattı yuvasını kullanır. Veri alımı yine ölçülür.",
-      "pipelineExtendField": "Danışman bu alanı {name} işlem hattında düşürür. Veri alımı yine ölçülür.",
+      "pipelineCreate": "Danışman, bu satırları atmak için {name} işlem hattını oluşturur. Akışın tek işlem hattı yuvasını kullanır. Veri alımı yine de ölçümlenmeye devam eder.",
+      "pipelineExtend": "Danışman bu kuralı {name} işlem hattına ekler. Veri alımı yine de ölçümlenmeye devam eder.",
+      "pipelineCreateField": "Danışman, bu alanı atmak için {name} işlem hattını oluşturur. Akışın tek işlem hattı yuvasını kullanır. Veri alımı yine de ölçümlenmeye devam eder.",
+      "pipelineExtendField": "Danışman bu alanı {name} işlem hattında atar. Veri alımı yine de ölçümlenmeye devam eder.",
       "draftSaved": "Fleet taslağı olarak kaydedildi ve Uygulananlar altında izleniyor. Fleet'te yayımlayın ve dağıtın.",
       "pipelineSaved": "İşlem hattı kaydedildi ve kural Uygulananlar altında izleniyor",
       "outdated": "Güncel değil",
@@ -42125,12 +42125,12 @@
       },
       "openFleet": "Fleet'te aç",
       "openPipeline": "İşlem hattını aç",
-      "streamDeleted": "{stream} akışı silindi, bu yüzden ölçülecek bir şey yok.",
+      "streamDeleted": "{stream} akışı silindi, bu nedenle ölçülecek bir şey yok.",
       "leftBehind": {
         "collector_manual": "Blok göndericinin yapılandırmasında kalır; bu akışa artık hiçbir gönderici yazmıyorsa oradan kaldırın.",
         "pipeline_manual": "Koşul veya işlev pipeline'da kalır ve bu adla bir akış oluşturulursa yeniden çalışır; artık gerekmiyorsa oradan kaldırın.",
-        "fleet": "Değişiklik Fleet yapılandırmasında kalır. Onu içermeyen bir sürüm yayımlamak için kuralı kapatın.",
-        "pipeline": "Advisor'ın işlem hattı akışla birlikte silinmedi ve bu adla bir akış oluşturulursa yeniden çalışır. Kuralı işlem hattından kaldırmak için kapatın."
+        "fleet": "Değişiklik Filo yapılandırmasında kalır. Kuralı kapatarak onu içermeyen bir sürüm yayımlayın.",
+        "pipeline": "Danışman'ın işlem hattı akışla birlikte silinmedi ve bu adda bir akış oluşturulursa yeniden etki eder. Kuralı kapatarak işlem hattından kaldırın."
       },
       "state": {
         "in_effect": "Etkili",
@@ -42160,8 +42160,8 @@
       "undo": {
         "collector_manual": "Geri almak için bloğu göndericinin yapılandırmasından kaldırın.",
         "pipeline_manual": "Geri almak için koşulu veya işlevi akışın pipeline'ından kaldırın.",
-        "fleet": "Geri almak için kuralı kapatın: Advisor kuralı içermeyen bir sürüm yayımlar, siz de onu Fleet'te dağıtırsınız.",
-        "pipeline": "Geri almak için kuralı kapatın: Advisor onu işlem hattından kaldırır."
+        "fleet": "Geri almak için kuralı kapatın: Danışman onu içermeyen bir sürüm yayımlar, ardından bunu Filo'da dağıtırsınız.",
+        "pipeline": "Geri almak için kuralı kapatın: Danışman onu işlem hattından kaldırır."
       },
       "fleet": {
         "draft_in_fleet": "Fleet'te taslak",

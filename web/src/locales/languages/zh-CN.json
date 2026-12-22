@@ -41862,7 +41862,7 @@
       "pattern": "模式",
       "regex": "正则表达式",
       "createsPattern": "此模式来自 Advisor 自带的列表。它会先添加到您组织的模式中。",
-      "note": "保存在流的设置中。摄取时检测只会更改从现在起存储的数据。",
+      "note": "保存在数据流的设置中。摄取变更仅影响从此以后存储的数据。",
       "done": "脱敏已保存。该字段将在下次运行时从发现结果中移除。",
       "failed": "无法保存脱敏配置：{message}",
       "redact": "脱敏"
@@ -41955,9 +41955,9 @@
         "one": "没有。我们没有发现使用它的内容。",
         "rows": "没有。我们没有发现使用它们的内容。"
       },
-      "checked": "我们检查了：仪表板、告警、流水线以及最近 {days} 天的搜索",
-      "checkedObjects": "我们检查了：仪表板、告警和流水线",
-      "why": "推荐原因：{reason}",
+      "checked": "我们检查了：最近 {days} 天内的仪表盘、告警、流水线和搜索",
+      "checkedObjects": "我们检查了：仪表盘、告警和流水线",
+      "why": "推荐理由：{reason}",
       "reason": {
         "names_field": "使用了规则的字段",
         "reads_stream": "读取此数据流",
@@ -41989,17 +41989,17 @@
       "pathTitle": "在哪里丢弃",
       "atSender": "在发送端",
       "inPipeline": "在 Pipeline 中",
-      "senderNote": "将此代码块添加到发送端，然后点击“我已应用”。",
-      "pipelineNote": "在该数据流的实时流水线中添加一个条件节点，当以下任一条件成立时保留记录，然后点击“我已应用”。数据摄取仍会计量。",
+      "senderNote": "将此块添加到您的发送端，然后点击“我已应用”。",
+      "pipelineNote": "向该数据流的实时流水线添加一个条件节点，当这些条件中任意一个为真时保留记录，然后点击“我已应用”。摄取仍会计量。",
       "vrlNote": "将此函数添加到该数据流的实时 Pipeline，然后点击“我已应用”。摄取仍会计量。",
       "tracked": "该规则已在“已应用”中跟踪",
       "trackFailed": "无法注册规则：{message}",
       "saveDraft": "保存为 Fleet 草稿",
       "otherSenders": "对于 Fleet 不管理的发送端，请手动添加同样的代码块。",
-      "pipelineCreate": "顾问会创建流水线 {name} 来丢弃这些行。它会占用该数据流唯一的流水线槽位。数据摄取仍会计量。",
-      "pipelineExtend": "顾问会将此规则添加到其流水线 {name}。数据摄取仍会计量。",
-      "pipelineCreateField": "顾问会创建流水线 {name} 来丢弃此字段。它会占用该数据流唯一的流水线槽位。数据摄取仍会计量。",
-      "pipelineExtendField": "顾问会在其流水线 {name} 中丢弃此字段。数据摄取仍会计量。",
+      "pipelineCreate": "顾问将创建流水线 {name} 来丢弃这些行。它会占用该数据流唯一的流水线槽位。摄取仍会计量。",
+      "pipelineExtend": "顾问会将此规则添加到其流水线 {name} 中。摄取仍会计量。",
+      "pipelineCreateField": "顾问将创建流水线 {name} 来丢弃此字段。它会占用该数据流唯一的流水线槽位。摄取仍会计量。",
+      "pipelineExtendField": "顾问会在其流水线 {name} 中丢弃此字段。摄取仍会计量。",
       "draftSaved": "已保存为 Fleet 草稿，并在“已应用”中跟踪。请在 Fleet 中发布并上线。",
       "pipelineSaved": "流水线已保存，规则已在“已应用”中跟踪",
       "outdated": "已过时",
@@ -42059,13 +42059,13 @@
       "empty": "没有被跟踪的规则",
       "effect": "效果",
       "stop": "从列表中移除",
-      "stopTitle": "要将此规则从列表中移除吗？",
+      "stopTitle": "要从列表中移除此规则吗？",
       "stopMessage": {
         "collector_manual": "这不会关闭丢弃。数据仍会被丢弃。 要关闭它，请从发送端的配置中移除该代码块。",
         "pipeline_manual": "这不会关闭丢弃。数据仍会被丢弃。 要关闭它，请从流的流水线中移除条件或函数。"
       },
-      "stopped": "已将规则从列表中移除",
-      "stopFailed": "无法将规则从列表中移除：{message}",
+      "stopped": "已从列表中移除该规则",
+      "stopFailed": "无法从列表中移除该规则：{message}",
       "turnOff": "关闭",
       "turnOffTitle": "要关闭此规则吗？",
       "turnOffMessage": {
@@ -42125,12 +42125,12 @@
       },
       "openFleet": "在 Fleet 中打开",
       "openPipeline": "打开流水线",
-      "streamDeleted": "流 {stream} 已被删除，因此没有可测量的内容。",
+      "streamDeleted": "数据流 {stream} 已被删除，因此没有可度量的内容。",
       "leftBehind": {
         "collector_manual": "该块仍保留在发送端的配置中；如果已没有发送端写入此数据流，请在那里移除。",
         "pipeline_manual": "该条件或函数仍保留在 Pipeline 中，如果创建了同名数据流，它会再次生效；如不再需要，请在那里移除。",
-        "fleet": "该更改仍保留在 Fleet 配置中。关闭规则即可发布一个不含该更改的版本。",
-        "pipeline": "Advisor 的流水线未随数据流一起删除，如果创建了同名数据流，它会再次生效。关闭规则即可将其从流水线中移除。"
+        "fleet": "该变更会保留在 Fleet 配置中。关闭该规则即可发布不包含它的版本。",
+        "pipeline": "顾问的流水线未随数据流一起删除，如果创建同名数据流，它仍会再次生效。关闭该规则即可将其从流水线中移除。"
       },
       "state": {
         "in_effect": "已生效",
@@ -42160,8 +42160,8 @@
       "undo": {
         "collector_manual": "如需撤销，请从发送端的配置中移除该块。",
         "pipeline_manual": "如需撤销，请从数据流的 Pipeline 中移除该条件或函数。",
-        "fleet": "如需撤销，请关闭规则：Advisor 会发布一个不含该规则的版本，然后由你在 Fleet 中上线。",
-        "pipeline": "如需撤销，请关闭规则：Advisor 会从它的流水线中移除该规则。"
+        "fleet": "要撤销，请关闭该规则：顾问会发布不包含它的版本，然后您在 Fleet 中推出该版本。",
+        "pipeline": "要撤销，请关闭该规则：顾问会将其从流水线中移除。"
       },
       "fleet": {
         "draft_in_fleet": "Fleet 中的草稿",

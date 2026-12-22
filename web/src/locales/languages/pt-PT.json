@@ -41862,7 +41862,7 @@
       "pattern": "Padrão",
       "regex": "Expressão regular",
       "createsPattern": "Este padrão vem da lista do próprio Advisor. É adicionado primeiro aos padrões da sua organização.",
-      "note": "Guardado nas definições do stream. A ingestão altera apenas os dados armazenados a partir de agora.",
+      "note": "Guardado nas definições do stream. As alterações de ingestão aplicam-se apenas aos dados armazenados a partir de agora.",
       "done": "Ocultação guardada. O campo deixa de aparecer nos resultados na próxima execução.",
       "failed": "Não foi possível guardar a ocultação: {message}",
       "redact": "Ocultar"
@@ -41955,8 +41955,8 @@
         "one": "Não. Não encontrámos nada que a use.",
         "rows": "Não. Não encontrámos nada que as use."
       },
-      "checked": "Verificámos: painéis, alertas, pipelines e pesquisas dos últimos {days} dias",
-      "checkedObjects": "Verificámos: painéis, alertas e pipelines",
+      "checked": "Verificámos: dashboards, alertas, pipelines e pesquisas dos últimos {days} dias",
+      "checkedObjects": "Verificámos: dashboards, alertas e pipelines",
       "why": "Porque é recomendado: {reason}",
       "reason": {
         "names_field": "Usa um campo da regra",
@@ -41989,16 +41989,16 @@
       "pathTitle": "Onde descartar",
       "atSender": "No emissor",
       "inPipeline": "Numa pipeline",
-      "senderNote": "Adicione este bloco ao seu emissor e depois clique em «Já a apliquei».",
-      "pipelineNote": "Adicione ao pipeline em tempo real do stream um nó de condição que mantém um registo quando qualquer uma destas condições for verdadeira e, depois, clique em Já a apliquei. A ingestão continua a ser contabilizada.",
+      "senderNote": "Adicione este bloco ao seu remetente e, em seguida, clique em Já o apliquei.",
+      "pipelineNote": "Adicione um nó de condição ao pipeline em tempo real do stream que mantém um registo quando qualquer destas condições é verdadeira e, em seguida, clique em Já o apliquei. A ingestão continua a ser contabilizada.",
       "vrlNote": "Adicione esta função à pipeline em tempo real da stream e, depois, clique em Já a apliquei. A ingestão continua a ser faturada.",
       "tracked": "A regra está a ser acompanhada em Aplicadas",
       "trackFailed": "Não foi possível registar a regra: {message}",
       "saveDraft": "Guardar como rascunho do Fleet",
       "otherSenders": "Para um emissor que o Fleet não gere, adicione o mesmo bloco manualmente.",
-      "pipelineCreate": "O Advisor cria o pipeline {name} para descartar estas linhas. Ocupa a única ranhura de pipeline do stream. A ingestão continua a ser contabilizada.",
+      "pipelineCreate": "O Advisor cria o pipeline {name} para descartar estas linhas. Ocupa a única vaga de pipeline do stream. A ingestão continua a ser contabilizada.",
       "pipelineExtend": "O Advisor adiciona esta regra ao seu pipeline {name}. A ingestão continua a ser contabilizada.",
-      "pipelineCreateField": "O Advisor cria o pipeline {name} para descartar este campo. Ocupa a única ranhura de pipeline do stream. A ingestão continua a ser contabilizada.",
+      "pipelineCreateField": "O Advisor cria o pipeline {name} para descartar este campo. Ocupa a única vaga de pipeline do stream. A ingestão continua a ser contabilizada.",
       "pipelineExtendField": "O Advisor descarta este campo no seu pipeline {name}. A ingestão continua a ser contabilizada.",
       "draftSaved": "Guardado como rascunho do Fleet e acompanhado em Aplicadas. Publique e implemente no Fleet.",
       "pipelineSaved": "A pipeline foi guardada e a regra é acompanhada em Aplicadas",
@@ -42125,12 +42125,12 @@
       },
       "openFleet": "Abrir no Fleet",
       "openPipeline": "Abrir a pipeline",
-      "streamDeleted": "O stream {stream} foi eliminado, por isso não há nada para medir.",
+      "streamDeleted": "O stream {stream} foi eliminado, pelo que não há nada para medir.",
       "leftBehind": {
         "collector_manual": "O bloco permanece na configuração do emissor; remova-o aí se nenhum emissor escrever mais nesta stream.",
         "pipeline_manual": "A condição ou a função permanece na pipeline, que volta a atuar se for criada uma stream com este nome; remova-a aí se já não precisar dela.",
         "fleet": "A alteração permanece na configuração do Fleet. Desative a regra para publicar uma versão sem ela.",
-        "pipeline": "A pipeline do Advisor não foi eliminada com a stream e volta a atuar se for criada uma stream com este nome. Desative a regra para a remover da pipeline."
+        "pipeline": "O pipeline do Advisor não foi eliminado com o stream e volta a atuar se for criado um stream com este nome. Desative a regra para o remover do pipeline."
       },
       "state": {
         "in_effect": "Em vigor",
@@ -42161,7 +42161,7 @@
         "collector_manual": "Para anular, remova o bloco da configuração do emissor.",
         "pipeline_manual": "Para anular, remova a condição ou a função da pipeline da stream.",
         "fleet": "Para anular, desative a regra: o Advisor publica uma versão sem ela, que depois implementa no Fleet.",
-        "pipeline": "Para anular, desative a regra: o Advisor remove-a da sua pipeline."
+        "pipeline": "Para anular, desative a regra: o Advisor remove-a do seu pipeline."
       },
       "fleet": {
         "draft_in_fleet": "Rascunho no Fleet",

@@ -41862,7 +41862,7 @@
       "pattern": "Pattern",
       "regex": "Espressione regolare",
       "createsPattern": "Questo pattern proviene dall'elenco dell'Advisor. Viene prima aggiunto ai pattern della tua organizzazione.",
-      "note": "Salvato nelle impostazioni dello stream. L'ingestione modifica solo i dati archiviati da ora in poi.",
+      "note": "Salvato nelle impostazioni dello stream. Le modifiche all'ingestione riguardano solo i dati archiviati da ora in poi.",
       "done": "Oscuramento salvato. Il campo scompare dai risultati alla prossima esecuzione.",
       "failed": "Impossibile salvare l'oscuramento: {message}",
       "redact": "Oscura"
@@ -41989,16 +41989,16 @@
       "pathTitle": "Dove scartarla",
       "atSender": "Al mittente",
       "inPipeline": "In una pipeline",
-      "senderNote": "Aggiungi questo blocco al tuo mittente, poi fai clic su «L'ho applicata».",
-      "pipelineNote": "Aggiungi alla pipeline in tempo reale dello stream un nodo di condizione che mantiene un record quando una qualsiasi di queste condizioni è vera, poi fai clic su L'ho applicata. L'ingestione viene comunque conteggiata.",
+      "senderNote": "Aggiungi questo blocco al tuo mittente, poi fai clic su L'ho applicato.",
+      "pipelineNote": "Aggiungi un nodo condizione alla pipeline realtime dello stream che mantiene un record quando una qualsiasi di queste condizioni è vera, poi fai clic su L'ho applicato. L'ingestione viene comunque conteggiata.",
       "vrlNote": "Aggiungi questa funzione alla pipeline in tempo reale dello stream, poi fai clic su L'ho applicata. L'ingestione viene comunque conteggiata.",
       "tracked": "La regola è monitorata in Applicate",
       "trackFailed": "Impossibile registrare la regola: {message}",
       "saveDraft": "Salva come bozza Fleet",
       "otherSenders": "Per un mittente che Fleet non gestisce, aggiungi lo stesso blocco a mano.",
-      "pipelineCreate": "L'Advisor crea la pipeline {name} per scartare queste righe. Occupa l'unico slot di pipeline dello stream. L'ingestione viene comunque conteggiata.",
+      "pipelineCreate": "L'Advisor crea la pipeline {name} per scartare queste righe. Occupa l'unico slot pipeline dello stream. L'ingestione viene comunque conteggiata.",
       "pipelineExtend": "L'Advisor aggiunge questa regola alla sua pipeline {name}. L'ingestione viene comunque conteggiata.",
-      "pipelineCreateField": "L'Advisor crea la pipeline {name} per scartare questo campo. Occupa l'unico slot di pipeline dello stream. L'ingestione viene comunque conteggiata.",
+      "pipelineCreateField": "L'Advisor crea la pipeline {name} per scartare questo campo. Occupa l'unico slot pipeline dello stream. L'ingestione viene comunque conteggiata.",
       "pipelineExtendField": "L'Advisor scarta questo campo nella sua pipeline {name}. L'ingestione viene comunque conteggiata.",
       "draftSaved": "Salvata come bozza Fleet e monitorata in Applicate. Pubblica e distribuisci in Fleet.",
       "pipelineSaved": "La pipeline è salvata e la regola è monitorata in Applicate",
@@ -42129,8 +42129,8 @@
       "leftBehind": {
         "collector_manual": "Il blocco resta nella configurazione del mittente; rimuovilo lì se nessun mittente scrive più in questo stream.",
         "pipeline_manual": "La condizione o la funzione resta nella pipeline, che torna ad agire se viene creato uno stream con questo nome; rimuovila lì se non ti serve più.",
-        "fleet": "La modifica resta nella configurazione di Fleet. Disattiva la regola per pubblicare una versione senza di essa.",
-        "pipeline": "La pipeline dell'Advisor non è stata eliminata con lo stream e torna ad agire se viene creato uno stream con questo nome. Disattiva la regola per rimuoverla dalla pipeline."
+        "fleet": "La modifica rimane nella configurazione di Fleet. Disattiva la regola per pubblicare una versione senza di essa.",
+        "pipeline": "La pipeline dell'Advisor non è stata eliminata con lo stream e agisce di nuovo se viene creato uno stream con questo nome. Disattiva la regola per rimuoverla dalla pipeline."
       },
       "state": {
         "in_effect": "In vigore",
