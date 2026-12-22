@@ -61,9 +61,6 @@ use crate::{
 
 /// Events buffered between a search and whoever reads its events.
 pub const EVENT_CHANNEL_SIZE: usize = 100;
-/// Sent beside the capped notice, which a UI search drops because it can page past the cut.
-const OFFSET_CAPPED_MSG: &str =
-    "The SQL has an OFFSET but no LIMIT; add a LIMIT to get more rows than the default limit";
 
 /// What one streaming search carries from partition to partition.
 struct PartitionedSearch<'a> {
@@ -315,9 +312,6 @@ impl<'a> PartitionedSearch<'a> {
                 apply_row_cap(&mut res, cap, 0);
             }
         }
-        if self.sql.limit_clause.is_some() {
-            explain_offset_cap(&mut res);
-        }
 
         self.scan_size += res.scan_size;
         self.scan_records += res.scan_records;
@@ -439,14 +433,6 @@ fn apply_row_cap(res: &mut Response, cap: usize, before: usize) {
     res.size = res.size.min(cap as i64);
 }
 
-/// Tells how to get the rows the default limit cut from SQL that pages itself.
-fn explain_offset_cap(res: &mut Response) {
-    let errors = &mut res.function_error;
-    if errors.iter().any(|e| e.contains(CAPPED_RESULTS_MSG)) {
-        errors.push(OFFSET_CAPPED_MSG.to_string());
-    }
-}
-
 /// Adds the partial-result notice, unless a missing stream already explains the gap.
 fn add_partial_error_message(res: &mut Response) {
     if res.is_partial
@@ -504,7 +490,7 @@ mod tests {
     };
     use crate::{
         datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsState,
-        partition::aggregate::StreamingAggsRun, utils::is_permissable_function_error,
+        partition::aggregate::StreamingAggsRun,
     };
 
     fn resolved(vrl: Option<SearchVrl>, row_cap: Option<usize>) -> ResolvedSearch {
@@ -624,8 +610,7 @@ mod tests {
         req.query.from = 7;
         let input = SearchInput::new("t", "org", StreamType::Logs, req);
         let (tx, mut rx) = mpsc::channel(2);
-        let mut resolved = resolved(None, Some(2));
-        Arc::get_mut(&mut resolved.sql).unwrap().limit_clause = Some(0);
+        let resolved = resolved(None, Some(2));
         let mut run = PartitionedSearch::new(&input, Emitter::new("t".to_string(), tx), resolved);
         let state = StreamingAggsState::new("s".into(), String::new(), None, false);
         run.plan = PartitionPlan::Aggregate(StreamingAggsRun::new(state, Vec::new(), false));
@@ -649,7 +634,6 @@ mod tests {
         assert!(!chunks[0].is_partial);
         assert_eq!(chunks[1].hits.len(), 2);
         assert!(chunks[1].is_partial);
-        assert!(!is_permissable_function_error(&chunks[1].function_error));
         assert_eq!((chunks[0].from, chunks[1].from), (7, 7));
     }
 
