@@ -17,6 +17,8 @@ use config::{cluster::LOCAL_NODE, spawn_pausable_job};
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
 use openobserve_core::traces::agent_signals;
 
+use super::ai_factory::is_job_cluster;
+
 /// Not gated by `O2_SERVICE_GRAPH_ENABLED`: agent signals have no enable flag of their own.
 pub async fn run() -> Result<(), anyhow::Error> {
     if !LOCAL_NODE.is_scheduler() {
@@ -34,11 +36,24 @@ pub async fn run() -> Result<(), anyhow::Error> {
         get_o2_config().agent_signals.processing_interval_secs,
         {
             log::debug!("[AGENT_SIGNALS::JOB] Running agent signals processing");
-            if let Err(e) = agent_signals::process_agent_signals().await {
+            if let Err(e) =
+                agent_signals::process_agent_signals(|| is_job_cluster("AGENT_SIGNALS::JOB")).await
+            {
                 log::error!("[AGENT_SIGNALS::JOB] Processing failed: {e}");
             }
         }
     );
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_cluster_outside_a_super_cluster_always_runs() {
+        assert!(!get_o2_config().super_cluster.enabled);
+        assert!(is_job_cluster("AGENT_SIGNALS::JOB").await);
+    }
 }

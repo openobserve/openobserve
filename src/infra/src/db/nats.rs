@@ -1581,6 +1581,17 @@ mod tests {
         assert_eq!(bucket_ttl("organization"), None);
     }
 
+    /// The scheduler claim of a super cluster is in this bucket, and nothing deletes it.
+    #[test]
+    fn test_bucket_ttl_expires_a_scheduler_claim_with_its_holder() {
+        assert_eq!(
+            bucket_ttl("clusters"),
+            Some(Duration::from_secs(
+                get_config().limit.node_heartbeat_ttl as u64
+            ))
+        );
+    }
+
     #[test]
     fn test_key_decode_returns_none_for_garbage() {
         let encoded = key_encode("/compact/delete/org/logs/stream");
