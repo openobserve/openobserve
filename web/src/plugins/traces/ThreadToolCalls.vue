@@ -337,13 +337,13 @@ const payloads = computed(() => {
     const result = payloadLines(resultRaw);
     const text = result
       ? ""
-      : formatToolPayload(resultRaw) ||
+      : plainPayload(resultRaw) ||
         tool.status_message ||
         (tool.synthetic ? t("traces.threadToolCalls.noResult") : t("traces.threadToolCalls.empty"));
     const textLines = result ? [] : text.split("\n");
     const payload: ToolPayload = {
       args,
-      argsText: args ? "" : formatToolPayload(argsRaw),
+      argsText: args ? "" : plainPayload(argsRaw),
       result,
       resultText: text,
       resultPreview:
@@ -404,27 +404,9 @@ function totalToolDuration(tools: any[]): number {
   return sum;
 }
 
-function formatToolPayload(value: unknown): string {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    if (
-      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-      (trimmed.startsWith("[") && trimmed.endsWith("]"))
-    ) {
-      try {
-        return JSON.stringify(JSON.parse(trimmed), null, 2);
-      } catch {
-        return trimmed;
-      }
-    }
-    return trimmed;
-  }
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
+// `payloadLines` is undefined only for text it could not read, so parsing it again cannot help.
+function plainPayload(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
 }
 </script>
 
