@@ -17441,7 +17441,7 @@
     "preview": "Podgląd",
     "test": "Test",
     "saved": "Pomyślnie zapisano miejsce docelowe",
-    "staleSave": "Nie zapisano: zmienione przez kogoś innego. Wczytano ponownie.",
+    "staleSave": "Nie zapisano: zmiany wprowadził ktoś inny. Wczytano ponownie; ponów swoje zmiany.",
     "readOnlySave": "Możesz wyświetlić to miejsce docelowe, ale nie możesz go zmienić.",
     "customWebhook": "Niestandardowy (Webhook)",
     "customEmail": "Niestandardowy (Email)",

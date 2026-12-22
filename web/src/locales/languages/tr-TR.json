@@ -17441,7 +17441,7 @@
     "preview": "Önizleme",
     "test": "Test et",
     "saved": "Hedef başarıyla kaydedildi",
-    "staleSave": "Kaydedilmedi: başkası değiştirdi. Yeniden yüklendi; tekrar yapın.",
+    "staleSave": "Kaydedilmedi: başka biri tarafından değiştirildi. Yeniden yüklendi; değişikliklerinizi tekrar yapın.",
     "readOnlySave": "Bu hedefi görüntüleyebilirsiniz ancak değiştiremezsiniz.",
     "customWebhook": "Özel (Webhook)",
     "customEmail": "Özel (E-posta)",

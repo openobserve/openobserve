@@ -4169,6 +4169,7 @@
     "priorityP3Description": "583eb7ea34f45160",
     "priorityP4Description": "f0ebca8723c2227f",
     "priorityP5Description": "74dc6bd0adf7166a",
+    "readOnlySave": "15d0d7b1aeeb1eb0",
     "readonly": "72bb90897ab1eadc",
     "saved": "022564c54312e2d6",
     "search": "6a279c5b3bf2a5ea",
@@ -4236,7 +4237,7 @@
     "splunkHostnameHelpText": "ddc14f49fdf5e137",
     "splunkSourceHelpText": "bc3aa9597f003d17",
     "splunkSourceTypeHelpText": "7c52848efe4895ce",
-    "staleSave": "6baeb215318381e6",
+    "staleSave": "fc4cb396e375de37",
     "streamHelpText": "9b95e11e72cb906a",
     "streamNameLabel": "3a8cdfe48af343f2",
     "subtitle": "e21b11208f0d28ee",
@@ -34356,7 +34357,7 @@
       "sourceNoManageHelp": "6da1e5c1eaa894bb",
       "stored": "91da9626894c82dd",
       "value": "8e37953d23daca5f",
-      "valueHelp": "d4ecd8b660137c40",
+      "valueHelp": "be941bb4addc284d",
       "valuePlaceholder": "917c702de8fa5089",
       "version": "dd167905de0defca",
       "versionHelpAws": "a4ff2460e8841329",
@@ -34374,12 +34375,12 @@
       "deleteForbiddenLead": "8e003cc97e3cefd4",
       "forbiddenDetail": "e9dfa068eab7243d",
       "forbiddenLead": "96d370e6e98a5563",
+      "locatorRequired": "386416cba8a016b9",
       "nameInvalid": "6412a776d2a34a15",
       "nameReferenced": "eb56de3df03de2b5",
       "nameTaken": "9d114d54949db091",
       "notFound": "331b80de126bc23c",
-      "saveFailed": "d57449a3219011f2",
-      "valueTooShort": "b679db58d33f19e1"
+      "saveFailed": "d57449a3219011f2"
     },
     "navDesc": "c0eeb11d683cf80c",
     "platform": {
@@ -34414,6 +34415,7 @@
       "loadFailed": "774eda94276d4a0e",
       "newSecret": "1088a1c0fee84131",
       "noMatch": "2214342ed596d155",
+      "noRedirect": "5674bffb70fb0383",
       "pickerTitle": "d8707d411d997657",
       "row": {
         "insecure": "07c919bf685327ec",
@@ -34422,6 +34424,7 @@
       "search": "b5814f05b923cd5b",
       "useSecret": "e908b29c5c6266f0",
       "uses": "014ce72a6d76c857",
+      "usesNoRedirect": "c7e65a3a0feba0c9",
       "valueHelp": "995b8be9954fa0d2"
     },
     "saved": "ec5bfcc696540443",

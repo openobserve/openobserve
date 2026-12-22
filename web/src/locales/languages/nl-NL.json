@@ -17441,7 +17441,7 @@
     "preview": "voorsmaak",
     "test": "Test",
     "saved": "Bestemming succesvol opgeslagen",
-    "staleSave": "Niet opgeslagen: door iemand anders gewijzigd. Opnieuw geladen.",
+    "staleSave": "Niet opgeslagen: door iemand anders gewijzigd. Opnieuw geladen; voer je wijzigingen opnieuw uit.",
     "readOnlySave": "Je kunt deze bestemming bekijken, maar niet wijzigen.",
     "customWebhook": "Op maat (Webhook)",
     "customEmail": "Aangepast (e-mail)",
