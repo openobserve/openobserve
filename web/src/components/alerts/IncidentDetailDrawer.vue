@@ -1877,7 +1877,7 @@ export default defineComponent({
 
     // Metrics and Traces stay empty for a finding, so only incidents with alerts show them.
     const { openMap, mapBuilt } = useMapIncidentNav();
-    const { locked: tracesLocked, lockedReason: tracesLockedReason } = useLicenseLock("traces");
+    const { locked: tracesLocked } = useLicenseLock("traces");
     const shownTabs = computed<IncidentTab[]>(() => {
       const tabs = mapBuilt
         ? tabOrder.value
@@ -3051,7 +3051,6 @@ export default defineComponent({
       shownServices,
       moreServices,
       tracesLocked,
-      tracesLockedReason,
       serviceRoute,
       mapBuilt,
       openServiceGraph,
