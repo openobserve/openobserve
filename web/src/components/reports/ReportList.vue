@@ -186,6 +186,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
               <template #empty>
                 <OEmptyState
+                  v-if="loadFailed"
+                  size="hero"
+                  preset="load-error"
+                  data-test="report-list-load-error"
+                  @action="refreshReports"
+                />
+                <OEmptyState
+                  v-else
                   size="hero"
                   preset="no-reports"
                   :filtered="!!(filterQuery || searchQuery)"
@@ -573,6 +581,8 @@ const forbidden = computed(() => {
   const e: any = reportsList.error.value;
   return forbiddenState(e) || e?.status === 403;
 });
+
+const loadFailed = computed(() => reportsList.isError.value && !forbidden.value);
 
 const isLoadingReports = ref(true);
 const fetching = reportsList.isFetching;
