@@ -31,8 +31,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       tabs-below
       data-test="telemetry-advisor-page"
     >
-      <template #title-trail>
-        <BetaBadge class="shrink-0" />
+      <template #title>
+        <span class="inline-flex max-w-full min-w-0 items-center gap-2">
+          <span class="truncate">{{ t("telemetryAdvisor.title") }}</span>
+          <BetaBadge class="shrink-0" />
+        </span>
       </template>
       <template #actions>
         <OText
