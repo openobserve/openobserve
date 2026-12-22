@@ -105,6 +105,10 @@ describe("AdvisorRuleDrawer", () => {
           OText: { template: "<p><slot /></p>" },
           OTruncatedText: { template: "<p><slot /></p>" },
           AdvisorSectionTitle: { template: '<h3><slot /><slot name="info" /></h3>' },
+          AdvisorConditionEditor: {
+            props: ["modelValue", "fields", "errors"],
+            template: '<div><slot name="actions" /></div>',
+          },
           OButton: {
             props: ["disabled", "loading"],
             template: '<button :disabled="disabled"><slot /></button>',
@@ -179,7 +183,8 @@ describe("AdvisorRuleDrawer", () => {
     expect(commitDisabled()).toBe(false);
 
     await edit(term("(["));
-    await settle(800);
+    await wrapper.get(id("rerun")).trigger("click");
+    await settle(0);
 
     expect(previewRule).toHaveBeenCalledTimes(2);
     expect(editor().props("errors")?.[0]).toBeTruthy();
@@ -226,7 +231,8 @@ describe("AdvisorRuleDrawer", () => {
 
     let answer!: (value: { data: RulePreview }) => void;
     previewRule.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
-    await settle(800);
+    await wrapper.get(id("rerun")).trigger("click");
+    await settle(0);
     expect(run).toHaveBeenCalledTimes(1);
     expect(commitDisabled()).toBe(true);
 
@@ -262,7 +268,8 @@ describe("AdvisorRuleDrawer", () => {
     openDrop(same);
     await settle();
     await edit(term("b"));
-    await settle(800);
+    await wrapper.get(id("rerun")).trigger("click");
+    await settle(0);
     dropRequest.open = false;
     await settle();
     openDrop(same);

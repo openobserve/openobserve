@@ -656,14 +656,6 @@ const rerun = () => {
   };
 };
 
-watchDebounced(
-  conditionText,
-  () => {
-    if (dropRequest.open && conditionChanged.value && terms.value.every(isComplete)) rerun();
-  },
-  { debounce: 800 },
-);
-
 const keyRows = computed(() =>
   Object.entries(shown.value?.collector.keys ?? {}).map(([field, key]) => ({ field, key })),
 );
