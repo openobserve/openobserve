@@ -1,6 +1,7 @@
 const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
+const { isCloudEnvironment } = require('../../../pages/cloudPages/cloud-env.js');
 
 const USER_STREAM = 'e2e_internal_user';
 // The server flags these names as internal; it refuses user writes to the `_o2_` ones, so a fixed name is used.
@@ -49,7 +50,9 @@ test.describe("Logs stream picker internal streams", () => {
     const context = await browser.newContext();
     const page = await context.newPage();
     const cleanupPm = new PageManager(page);
-    for (const name of createdStreams) {
+    // A cloud org is shared, so by now another shard may be writing to an internal stream this spec created.
+    const toDelete = isCloudEnvironment() ? createdStreams.filter((name) => !INTERNAL_STREAMS.includes(name)) : createdStreams;
+    for (const name of toDelete) {
       await cleanupPm.logsPage.deleteStream(name).catch((e) =>
         testLogger.warn(`Failed to delete stream ${name}: ${e.message}`)
       );
@@ -70,6 +73,7 @@ test.describe("Logs stream picker internal streams", () => {
 
     expect(headerIndex, 'the picker must render an Internal streams header').toBeGreaterThan(0);
     expect(header.text).toBe(`Internal streams · ${below.length} Hide`);
+    await pm.logsPage.revealStreamPickerHeader();
     await expect(pm.logsPage.getStreamPickerHeaderAction()).toHaveAttribute('aria-label', HIDE_LABEL);
     expect(above).toContain(USER_STREAM);
     expect(below).toEqual(expect.arrayContaining(INTERNAL_STREAMS));
@@ -86,6 +90,7 @@ test.describe("Logs stream picker internal streams", () => {
     await pm.logsPage.openStreamPicker();
     const internalCount = (await pm.logsPage.getStreamPickerSplit()).below.length;
 
+    await pm.logsPage.revealStreamPickerHeader();
     await pm.logsPage.getStreamPickerHeaderAction().click();
     await expect(pm.logsPage.getStreamPickerHeaderAction()).toHaveAttribute('aria-label', SHOW_LABEL);
     const hiddenText = `Internal streams · ${internalCount} hidden Show`;
@@ -96,11 +101,13 @@ test.describe("Logs stream picker internal streams", () => {
     await page.reload();
     await page.waitForLoadState('domcontentloaded');
     await pm.logsPage.openStreamPicker();
+    await pm.logsPage.revealStreamPickerHeader();
     await expect(pm.logsPage.getStreamPickerHeaderAction()).toHaveAttribute('aria-label', SHOW_LABEL);
     const afterReload = await pm.logsPage.getStreamPickerSplit();
     expect(afterReload.header.text).toBe(hiddenText);
     expect(afterReload.below).toEqual([]);
 
+    await pm.logsPage.revealStreamPickerHeader();
     await pm.logsPage.getStreamPickerHeaderAction().click();
     await expect(pm.logsPage.getStreamPickerHeaderAction()).toHaveAttribute('aria-label', HIDE_LABEL);
     const shown = await pm.logsPage.getStreamPickerSplit();
@@ -116,6 +123,7 @@ test.describe("Logs stream picker internal streams", () => {
     await pm.logsPage.expectSelectedStreamLabel(selected);
     await pm.logsPage.openStreamPicker();
 
+    await pm.logsPage.revealStreamPickerHeader();
     await pm.logsPage.getStreamPickerHeaderAction().click();
     await expect(pm.logsPage.getStreamPickerHeaderAction()).toHaveAttribute('aria-label', SHOW_LABEL);
     const { header, below } = await pm.logsPage.getStreamPickerSplit();

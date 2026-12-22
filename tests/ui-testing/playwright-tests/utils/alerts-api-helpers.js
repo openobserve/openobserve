@@ -12,6 +12,7 @@
 
 const { getAuthHeaders, getOrgIdentifier } = require('./cloud-auth.js');
 const { ingestBase } = require('./ingest-url.js');
+const testLogger = require('./test-logger.js');
 
 const BASE = process.env.ZO_BASE_URL || 'http://localhost:5080';
 const STREAM = 'alerts_p0_stream';
@@ -20,6 +21,9 @@ const TMPL = 'auto_p0_tmpl';
 const DEST = 'auto_p0_dest';
 // In-flight cap for batch alert creation — see createChildAlerts.
 const CREATE_CONCURRENCY = 4;
+// One read covers most orgs; a shared folder past it is paged, never truncated.
+const LIST_PAGE_SIZE = 1000;
+const LIST_MAX_PAGES = 20;
 
 /** Unique, human-readable name so parallel/repeat runs never collide. */
 const uniq = (p) => `${p}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -158,6 +162,24 @@ async function getCompositeReferences(page, alertId) {
   return api(page, 'get', `${urls().v2}/alerts/${encodeURIComponent(alertId)}/composite-references`);
 }
 
+/** Composites referencing an alert id in the Set `tracked` that are not in it themselves, i.e. clones a test never registered. */
+async function untrackedCompositeReferences(page, tracked) {
+  const refs = [];
+  for (const id of tracked) {
+    const response = await getCompositeReferences(page, id).catch((error) => {
+      testLogger.warn('Composite reference lookup failed during cleanup', { id, error: error.message });
+      return null;
+    });
+    if (!response?.ok()) continue;
+    const body = await response.json().catch((error) => {
+      testLogger.warn('Composite reference body did not parse during cleanup', { id, error: error.message });
+      return {};
+    });
+    refs.push(...(body.references || []).filter((ref) => !tracked.has(ref.alert_id)));
+  }
+  return refs;
+}
+
 /**
  * Create `count` plain scheduled alerts in one go and return [{id, name}].
  *
@@ -194,7 +216,7 @@ async function createChildAlerts(page, prefix, count) {
   const missing = names.filter((name) => !byName.get(name));
   if (missing.length) {
     throw new Error(
-      `createChildAlerts: created but absent from the list read (raise page_size?): ${missing.join(', ')}`,
+      `createChildAlerts: created but absent from the list read: ${missing.join(', ')}`,
     );
   }
   return names.map((name) => ({ name, id: byName.get(name) }));
@@ -216,10 +238,30 @@ async function createCompositeAlert(page, name, childIds, overrides = {}) {
   return { response, name, id };
 }
 
+/** Every alert in `folder`, read page by page; a failed read throws so a lookup never mistakes it for an absent alert. */
+async function listAlertPages(page, folder) {
+  const rows = [];
+  const seen = new Set();
+  for (let idx = 0; idx < LIST_MAX_PAGES; idx += 1) {
+    const url = `${urls().v2}/alerts?folder=${encodeURIComponent(folder)}&page_size=${LIST_PAGE_SIZE}&page_idx=${idx}`;
+    const response = await api(page, 'get', url);
+    if (!response.ok()) {
+      throw new Error(`listAlerts: folder ${folder} page ${idx} -> ${response.status()}: ${await response.text()}`);
+    }
+    const batch = (await response.json()).list || [];
+    const fresh = batch.filter((row) => !seen.has(row.alert_id));
+    for (const row of fresh) {
+      seen.add(row.alert_id);
+      rows.push(row);
+    }
+    // A server that ignores page_idx repeats page 0; no new ids means the list is exhausted.
+    if (batch.length < LIST_PAGE_SIZE || !fresh.length) return rows;
+  }
+  throw new Error(`listAlerts: folder ${folder} holds more than ${LIST_PAGE_SIZE * LIST_MAX_PAGES} alerts`);
+}
+
 async function listAlerts(page) {
-  // 1000, not 100: parallel workers each hold up to 11 child fixtures, and a
-  // name lookup that silently falls off page 1 is what made bad ids possible.
-  return (await (await api(page, 'get', `${urls().v2}/alerts?folder=default&page_size=1000`)).json()).list || [];
+  return listAlertPages(page, 'default');
 }
 
 async function findAlertId(page, name) {
@@ -272,8 +314,7 @@ function seedAlertFixturesOnce(page) {
 
 /** Folder-aware list of alerts (the default listAlerts hardcodes folder=default). */
 async function listAlertsInFolder(page, folderId) {
-  const folder = folderId || 'default';
-  return (await (await api(page, 'get', `${urls().v2}/alerts?folder=${folder}&page_size=100`)).json()).list || [];
+  return listAlertPages(page, folderId || 'default');
 }
 
 /** Find an alert by name within a specific folder (cross-folder clone lookup). */
@@ -352,9 +393,13 @@ async function deleteAlertsCascade(page, ids) {
  */
 async function seedAlertFixtures(page) {
   const { v1 } = urls();
-  await api(page, 'post', `${v1}/alerts/templates`, {
+  const tplRes = await api(page, 'post', `${v1}/alerts/templates`, {
     name: TMPL, body: '{"text":"{alert_name} {alert_level}"}', type: 'http', title: '',
-  }).catch(() => {});
+  });
+  // An existing template answers 400, so only a template that is still absent is a failure.
+  if (!tplRes.ok() && !(await api(page, 'get', `${v1}/alerts/templates/${TMPL}`)).ok()) {
+    throw new Error(`seedAlertFixtures: template ${TMPL} -> ${tplRes.status()}: ${await tplRes.text()}`);
+  }
 
   const destination = {
     name: DEST,
@@ -363,15 +408,29 @@ async function seedAlertFixtures(page) {
     headers: getAuthHeaders(), // Basic auth so the self-call is authorized
   };
   // create-if-absent, then update so a stale definition on a persistent env is corrected.
-  await api(page, 'post', `${v1}/alerts/destinations`, destination).catch(() => {});
-  await api(page, 'put', `${v1}/alerts/destinations/${DEST}`, destination).catch(() => {});
+  const postRes = await api(page, 'post', `${v1}/alerts/destinations`, destination);
+  const putRes = await api(page, 'put', `${v1}/alerts/destinations/${DEST}`, destination);
+  if (!postRes.ok() && !putRes.ok()) {
+    // A refused update still leaves a usable destination when an earlier run saved it.
+    const getRes = await api(page, 'get', `${v1}/alerts/destinations/${DEST}`);
+    if (!getRes.ok()) {
+      throw new Error(
+        `seedAlertFixtures: destination ${DEST} create -> ${postRes.status()}: ${await postRes.text()}; `
+        + `update -> ${putRes.status()}: ${await putRes.text()}`,
+      );
+    }
+    testLogger.warn('seedAlertFixtures: destination update refused, using the saved one', { status: putRes.status() });
+  }
 
   // city = group key, latency = the measure; three groups so a multi-alert can fan out.
-  await api(page, 'post', `${urls().ingest}/${STREAM}/_json`, [
+  const ingestRes = await api(page, 'post', `${urls().ingest}/${STREAM}/_json`, [
     { city: 'bangalore', latency: 890, status: 500 },
     { city: 'mumbai', latency: 950, status: 500 },
     { city: 'delhi', latency: 990, status: 500 },
-  ]).catch(() => {});
+  ]);
+  if (!ingestRes.ok()) {
+    throw new Error(`seedAlertFixtures: ingest into ${STREAM} -> ${ingestRes.status()}: ${await ingestRes.text()}`);
+  }
 }
 
 /** Create an alerts folder and return its server-assigned folderId. */
@@ -454,7 +513,7 @@ module.exports = {
   uniq, urls, api,
   simpleAlert, sqlAlert, multiAlert, groupedSimpleAlert, realtimeAlert, cronAlert,
   cityConditionAlert, firstRunFiringAlert, requireAlertId, createAlertForId,
-  compositeAlert, validateComposite, getCompositeReferences,
+  compositeAlert, validateComposite, getCompositeReferences, untrackedCompositeReferences,
   createChildAlerts, createCompositeAlert, deleteAlertsCascade,
   createAlert, listAlerts, findAlertId, getAlert, deleteAlerts,
   seedAlertFixtures, seedAlertFixturesOnce,

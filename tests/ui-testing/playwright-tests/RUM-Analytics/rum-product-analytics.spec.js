@@ -4,7 +4,8 @@ const { test, expect } = require('../utils/enhanced-baseFixtures.js');
 const { rumTestContext } = require('../utils/rum-env.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
-const { encodeDef, funnelParam, sqlOf } = require('../../pages/rumPages/rumProductAnalyticsPage.js');
+const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
+const { encodeDef, funnelParam, sqlOf, PA_LOAD_TIMEOUT } = require('../../pages/rumPages/rumProductAnalyticsPage.js');
 const {
   apiContext,
   ensureSessionReplayStream,
@@ -23,6 +24,10 @@ const {
 } = require('../utils/rum-analytics-ingestion.js');
 
 const NOW = Date.now();
+// Absolute windows around each seed: 7d presets over the shared Cloud _rumdata keep panels loading past 30 s.
+const FUNNEL_RANGE = { from: (NOW - 2 * DAY_MS - 4 * HOUR_MS) * 1000, to: (NOW - DAY_MS + 2 * HOUR_MS) * 1000 };
+const FACTS_RANGE = { from: (NOW - 3 * DAY_MS - 4 * HOUR_MS) * 1000, to: FUNNEL_RANGE.to };
+const recentRange = (nowMs = NOW) => ({ from: (nowMs - 8 * HOUR_MS) * 1000, to: nowMs * 1000 });
 let facts = null;
 let viewsOnlyApp = null;
 let placeholderApp = null;
@@ -136,7 +141,7 @@ async function createViaApi(page, kind, app, body) {
 }
 
 test.describe('RUM Product Analytics', () => {
-  test.describe.configure({ mode: 'serial' });
+  test.describe.configure({ mode: 'default' });
   test.use({ timezoneId: 'UTC' });
 
   test.beforeAll(async ({ browser }) => {
@@ -212,11 +217,11 @@ test.describe('RUM Product Analytics', () => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
     await pa.goto(null);
     await expect(page).toHaveURL(/\/product-analytics\/overview/);
-    await expect.poll(() => pa.query().get('app'), { timeout: 30000 }).not.toBeNull();
+    await expect.poll(() => pa.query().get('app'), { timeout: PA_LOAD_TIMEOUT }).not.toBeNull();
     expect(busiest).toContain(pa.query().get('app'));
     expect(pa.query().get('period')).toBe('7d');
     await pa.expectSubTabActive('overview');
-    await expect(pa.rankedRow('pages', 0, 'key')).toBeVisible({ timeout: 30000 });
+    await expect(pa.rankedRow('pages', 0, 'key')).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
   });
 
   test('app, env and range live in the URL and carry across sub-tabs and reload (AC-6)', {
@@ -256,9 +261,9 @@ test.describe('RUM Product Analytics', () => {
     await expect.poll(() => pa.query().get('period')).toBe('30d');
     // o2-enterprise#2811: the picker's own label must follow the widened range, not only the URL.
     await expect(pa.datePicker).toContainText(/30 Days/i, { timeout: 30000 });
-    await expect(pa.rankedRow('pages', 0, 'key')).toBeVisible({ timeout: 30000 });
+    await expect(pa.rankedRow('pages', 0, 'key')).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
 
-    await pa.goto('overview', { app: viewsOnlyApp, period: '7d' });
+    await pa.goto('overview', { app: viewsOnlyApp, ...recentRange() });
     await expect(pa.clicksNotCaptured).toBeVisible({ timeout: 30000 });
     await expect(pa.clicksSetupLink).toBeVisible();
     expect(await pa.rankedKeys('pages')).toContain('/web/landing');
@@ -269,7 +274,7 @@ test.describe('RUM Product Analytics', () => {
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
     await page.setViewportSize({ width: 864, height: 800 });
-    await pa.goto('overview', { app: facts.appId, period: '7d' });
+    await pa.goto('overview', { app: facts.appId, ...FUNNEL_RANGE });
     await expect(pa.kpiSessions).toContainText(/\d/, { timeout: 30000 });
     await pa.expectKpiLabelsVisible({
       sessions: 'Sessions',
@@ -283,24 +288,22 @@ test.describe('RUM Product Analytics', () => {
     tag: PA_TAGS('@P1'),
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
-    await pa.goto('overview', { app: facts.appId, period: '7d' });
-    await expect(pa.rankedRow('pages', 0, 'key')).toBeVisible({ timeout: 30000 });
-    await page.locator('[data-test="rum-analytics-overview-pages-view-entry"]').click();
-    await expect(pa.rankedRow('pages', 0, 'key')).toHaveText('/web/a', { timeout: 30000 });
-    await expect(pa.rankedRow('pages', 0, 'sessions')).toHaveText('6');
-    await page.locator('[data-test="rum-analytics-overview-pages-view-exit"]').click();
-    await expect(pa.rankedRow('pages', 0, 'key')).toHaveText('/web/c', { timeout: 30000 });
-    await expect(pa.rankedRow('pages', 0, 'sessions')).toHaveText('4');
+    await pa.goto('overview', { app: facts.appId, ...FACTS_RANGE });
+    await expect(pa.rankedRow('pages', 0, 'key')).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
+    await pa.showPagesView('entry');
+    await pa.expectTopRankedRow('pages', '/web/a', 6);
+    await pa.showPagesView('exit');
+    await pa.expectTopRankedRow('pages', '/web/c', 4);
   });
 
   test('Trends chart shows sessions and one series per trended key (AC-48)', {
     tag: PA_TAGS('@P1'),
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
-    await pa.goto('overview', { app: facts.appId, period: '7d' });
+    await pa.goto('overview', { app: facts.appId, ...FACTS_RANGE });
     await expect(pa.trends).toBeVisible({ timeout: 30000 });
-    await expect(pa.trends.locator('canvas').first()).toBeVisible({ timeout: 30000 });
-    await expect(pa.rankedRow('pages', 0, 'trend-btn')).toHaveAttribute('aria-pressed', 'false');
+    await expect(pa.trendsCanvas.first()).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
+    await expect(pa.rankedRow('pages', 0, 'trend-btn')).toHaveAttribute('aria-pressed', 'false', { timeout: PA_LOAD_TIMEOUT });
     await pa.rowAction('pages', 0, 'trend-btn');
     await expect(pa.rankedRow('pages', 0, 'trend-btn')).toHaveAttribute('aria-pressed', 'true');
     await expect(pa.trends).toBeInViewport();
@@ -318,7 +321,7 @@ test.describe('RUM Product Analytics', () => {
     tag: PA_TAGS('@P0'),
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
-    await pa.goto('overview', { app: facts.appId, period: '7d' });
+    await pa.goto('overview', { app: facts.appId, ...FUNNEL_RANGE });
     const row = await pa.rowIndexOf('pages', '/web/a');
     await waitForNetworkQuiet(page);
     const scopeLoads = recordSearches(page, SCOPE_SQL);
@@ -343,7 +346,7 @@ test.describe('RUM Product Analytics', () => {
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
     const funnel = funnelParam([['p', '/web/a'], ['c', 'b-btn']]);
-    await pa.goto('funnels', { app: facts.appId, period: '7d', funnel });
+    await pa.goto('funnels', { app: facts.appId, ...FUNNEL_RANGE, funnel });
     await pa.expectFunnelCounts([6, 3]);
     await expect(page.getByRole('button', { name: /^Run$/ })).toHaveCount(0);
 
@@ -367,7 +370,7 @@ test.describe('RUM Product Analytics', () => {
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
     const funnel = funnelParam([['p', '/web/a'], ['c', 'b-btn']]);
-    await pa.goto('funnels', { app: facts.appId, period: '7d', funnel });
+    await pa.goto('funnels', { app: facts.appId, ...FUNNEL_RANGE, funnel });
     await pa.expectFunnelCounts([6, 3]);
     await pa.pickBreakdown('browser');
     await expect(pa.breakdown).toBeVisible({ timeout: 30000 });
@@ -392,7 +395,7 @@ test.describe('RUM Product Analytics', () => {
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
     const funnel = funnelParam([['p', '/web/a'], ['c', 'b-btn'], ['p', '/web/c']]);
-    await pa.goto('funnels', { app: facts.appId, period: '7d', funnel });
+    await pa.goto('funnels', { app: facts.appId, ...FUNNEL_RANGE, funnel });
     await pa.expectFunnelCounts([6, 3, 1]);
 
     await pa.openDropoff(0);
@@ -433,7 +436,7 @@ test.describe('RUM Product Analytics', () => {
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
     const funnel = funnelParam([['p', '/web/a'], ['c', 'b-btn']]);
-    await pa.goto('funnels', { app: facts.appId, period: '7d', funnel });
+    await pa.goto('funnels', { app: facts.appId, ...FUNNEL_RANGE, funnel });
     await pa.expectFunnelCounts([6, 3]);
     await pa.openDropoff(0);
     await waitForNetworkQuiet(page);
@@ -454,14 +457,14 @@ test.describe('RUM Product Analytics', () => {
     tag: PA_TAGS('@P0'),
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
-    await pa.goto('overview', { app: facts.appId, period: '7d' });
+    await pa.goto('overview', { app: facts.appId, ...FUNNEL_RANGE });
     const row = await pa.rowIndexOf('pages', '/web/a');
     await waitForNetworkQuiet(page);
     const scopeLoads = recordSearches(page, SCOPE_SQL);
     await pa.rowAction('pages', row, 'paths-btn');
     await expect(page).toHaveURL(/\/product-analytics\/paths/);
     await expect(pa.pathsFlow).toBeVisible({ timeout: 30000 });
-    await expect(pa.pathsFlow.locator('canvas').first()).toBeVisible({ timeout: 30000 });
+    await expect(pa.pathsFlowCanvas).toBeVisible({ timeout: 30000 });
     await expect(pa.pathsTopTable).toBeVisible({ timeout: 30000 });
     await waitForNetworkQuiet(page);
     expect(scopeLoads(), 'Open paths must not reload the scope (F18)').toEqual([]);
@@ -483,8 +486,8 @@ test.describe('RUM Product Analytics', () => {
     tag: PA_TAGS('@P1'),
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
-    await pa.goto('retention', { app: viewsOnlyApp, period: '7d' });
-    await expect(pa.retentionUnlock).toBeVisible({ timeout: 30000 });
+    await pa.goto('retention', { app: viewsOnlyApp, ...recentRange() });
+    await expect(pa.retentionUnlock).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
     await expect(page.locator('[data-test="rum-analytics-retention-unlock-snippet"]')).toContainText('setUser');
     await expect(page.locator('[data-test="rum-analytics-retention-unlock-docs-link"]')).toBeVisible();
     await expect(page.locator('[data-test="rum-analytics-retention-unlock-unidentified"]')).toContainText('3');
@@ -495,8 +498,8 @@ test.describe('RUM Product Analytics', () => {
     tag: PA_TAGS('@P1'),
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
-    await pa.goto('retention', { app: placeholderApp.appId, period: '7d' });
-    await expect(pa.retentionUnlock).toBeVisible({ timeout: 30000 });
+    await pa.goto('retention', { app: placeholderApp.appId, ...recentRange() });
+    await expect(pa.retentionUnlock).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
     await expect(pa.retentionUnlock).toContainText(/placeholder or a constant setUser call/);
     await expect(pa.retentionUnlock).toContainText('usr_email');
     await expect(pa.retentionUnlock).toContainText('100.0%');
@@ -505,7 +508,7 @@ test.describe('RUM Product Analytics', () => {
 
     await pa.goto('funnels', {
       app: placeholderApp.appId,
-      period: '7d',
+      ...recentRange(),
       funnel: funnelParam([['p', '/web/landing'], ['p', '/web/next']]),
     });
     await expect(pa.step(0)).toContainText('/web/landing', { timeout: 30000 });
@@ -571,7 +574,7 @@ test.describe('RUM Product Analytics', () => {
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
     const name = `Reached A ${facts.appId.slice(-4)}`;
-    await pa.goto('overview', { app: facts.appId, period: '7d' });
+    await pa.goto('overview', { app: facts.appId, ...FUNNEL_RANGE });
     const row = await pa.rowIndexOf('pages', '/web/a');
     const pageSessions = await pa.numberIn(pa.rankedRow('pages', row, 'sessions'));
     const pageUsers = await pa.numberIn(pa.rankedRow('pages', row, 'users'));
@@ -631,7 +634,7 @@ test.describe('RUM Product Analytics', () => {
     const created = [[`Twice A ${suffix}`, '/web/a'], [`Twice B ${suffix}`, '/web/c']];
     // Cleanup uses the ids the creates returned, so a failed list never leaves rows behind.
     const rec = recordCreates(page);
-    await pa.goto('overview', { app: facts.appId, period: '7d' });
+    await pa.goto('overview', { app: facts.appId, ...FUNNEL_RANGE });
     await pa.openNamedEvents();
     try {
       for (const [name, url] of created) {
@@ -662,7 +665,7 @@ test.describe('RUM Product Analytics', () => {
     try {
       await pa.goto('funnels', {
         app: facts.appId,
-        period: '7d',
+        ...FUNNEL_RANGE,
         funnel: funnelParam([['p', facts.funnel.a], ['c', facts.funnel.b]]),
       });
       await pa.expectFunnelCounts([6, 3]);
@@ -675,10 +678,11 @@ test.describe('RUM Product Analytics', () => {
 
       // A shared link with only the id opens the saved steps under the reader's scope.
       const reader = new PageManager(fresh).rumProductAnalyticsPage;
-      await reader.goto('funnels', { app: facts.appId, period: '7d', sf });
+      await reader.goto('funnels', { app: facts.appId, ...FUNNEL_RANGE, sf });
       // A list link naming a funnel forwards to the builder.
       await expect(fresh).toHaveURL(/\/product-analytics\/funnels\/build/, { timeout: 30000 });
-      await expect(fresh.locator('[data-test="rum-analytics-funnel-saved-name"]')).toHaveText(name, { timeout: 30000 });
+      // The link resolves only after the shell's scope searches answer, which take PA_LOAD_TIMEOUT on Cloud.
+      await expect(reader.funnelSavedName).toHaveText(name, { timeout: PA_LOAD_TIMEOUT });
       await reader.expectFunnelCounts([6, 3]);
 
       await pa.pickBreakdown('browser');
@@ -721,7 +725,7 @@ test.describe('RUM Product Analytics', () => {
 
       // The deleted funnel's link falls back to the steps it carried, and says so.
       await fresh.goto(sfLink);
-      await expect(fresh.locator('[data-test="rum-analytics-funnel-saved-missing"]')).toBeVisible({ timeout: 30000 });
+      await expect(reader.funnelSavedMissing).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
       await reader.expectFunnelCounts([6, 3]);
       await expect.poll(() => reader.query().get('sf')).toBeNull();
     } finally {
@@ -745,7 +749,7 @@ test.describe('RUM Product Analytics', () => {
       const first = new PageManager(page).rumProductAnalyticsPage;
       const second = new PageManager(other).rumProductAnalyticsPage;
       for (const p of [first, second]) {
-        await p.goto('funnels', { app: facts.appId, period: '7d', sf: row.id });
+        await p.goto('funnels', { app: facts.appId, ...FUNNEL_RANGE, sf: row.id });
         await expect(p.page.locator('[data-test="rum-analytics-funnel-saved-name"]')).toHaveText(name, { timeout: 30000 });
       }
       await first.pickBreakdown('browser');
@@ -794,7 +798,7 @@ test.describe('RUM Product Analytics', () => {
         listDown && route.request().method() === 'GET'
           ? route.fulfill({ status: 503, contentType: 'application/json', body: '{"code":"internal_error","message":"down"}' })
           : route.fallback());
-      await pa.goto('funnels', { app: facts.appId, period: '7d', sf: open.id, funnel: funnelParam([['p', facts.funnel.a], ['c', facts.funnel.b]]) });
+      await pa.goto('funnels', { app: facts.appId, ...FUNNEL_RANGE, sf: open.id, funnel: funnelParam([['p', facts.funnel.a], ['c', facts.funnel.b]]) });
       const failed = page.locator('[data-test="rum-analytics-funnel-saved-link-failed"]');
       await expect(failed).toBeVisible({ timeout: 30000 });
       await expect(page.locator('[data-test="rum-analytics-funnel-saved-missing"]')).toBeHidden();
@@ -854,7 +858,7 @@ test.describe('RUM Product Analytics', () => {
     const created = { events: new Set([ev.id]), funnels: new Set([funnel.id]) };
     try {
       const pa = new PageManager(page).rumProductAnalyticsPage;
-      await pa.goto('overview', { app: facts.appId, period: '7d' });
+      await pa.goto('overview', { app: facts.appId, ...FUNNEL_RANGE });
       await pa.openNamedEvents();
       const rowId = await pa.namedEventRowId(ev.name);
       await page.locator(`[data-test="${rowId}-delete-btn"]`).click();
@@ -865,7 +869,7 @@ test.describe('RUM Product Analytics', () => {
       expect(res.status()).toBe(204);
       expect(res.url()).toContain('force=true');
 
-      await pa.goto('funnels', { app: facts.appId, period: '7d', sf: funnel.id });
+      await pa.goto('funnels', { app: facts.appId, ...FUNNEL_RANGE, sf: funnel.id });
       await expect(page.locator('[data-test="rum-analytics-funnel-saved-name"]')).toHaveText(funnelName, { timeout: 30000 });
       await expect(page.locator('[data-test="rum-analytics-funnel-step-0-deleted"]')).toBeVisible({ timeout: 30000 });
     } finally {
@@ -884,7 +888,7 @@ test.describe('RUM Product Analytics', () => {
     page.on('request', onRequest);
     const rec = recordCreates(page);
     try {
-      await pa.goto('overview', { app: longPageApp.appId, period: '7d' });
+      await pa.goto('overview', { app: longPageApp.appId, ...recentRange() });
       const row = await pa.rowIndexOf('clicks', 'long-btn');
       // Define as event pre-fills the click's top page only once the click-pages search has landed.
       await expect(pa.rankedRow('clicks', row, 'pages')).toHaveText('1', { timeout: 30000 });
@@ -926,12 +930,14 @@ test.describe('RUM Product Analytics', () => {
     try {
       const pa = new PageManager(page).rumProductAnalyticsPage;
       const funnel = funnelParam([['p', '/web/a'], ['c', 'b-btn']]);
-      await pa.goto('funnels', { app: facts.appId, period: '7d', funnel });
+      await pa.goto('funnels', { app: facts.appId, ...FUNNEL_RANGE, funnel });
       await pa.expectFunnelCounts([6, 3]);
       await pa.funnelAddDashboardBtn.click();
       await expect(pa.addToDashboardDialog).toBeVisible();
       await expect(pa.addToDashboardNotice).toBeVisible();
       await pa.pickOption('dashboard-dropdown-dashboard-selection', { label: title, search: title });
+      // Add is enabled before the dashboard's tabs load, and a click then only answers "Please select a tab".
+      await expect(pa.addToDashboardTabTrigger).toHaveAttribute('data-test-selected-value', 'default', { timeout: 30000 });
       const panelTitles = pa.addToDashboardDialog.locator('[data-test="add-to-dashboard-panel-title"]');
       await expect(panelTitles).toHaveCount(1);
       await expect(panelTitles.first()).toContainText('Funnel:');
@@ -948,7 +954,7 @@ test.describe('RUM Product Analytics', () => {
         return panels.map((p) => `${p.type}|${p.queryType}|${(p.queries || [])[0]?.fields?.stream}`);
       }, { timeout: 20000 }).toEqual(['bar|sql|_rumdata']);
 
-      await pa.goto('overview', { app: facts.appId, period: '7d' });
+      await pa.goto('overview', { app: facts.appId, ...FUNNEL_RANGE });
       await expect(pa.trendsAddDashboardBtn).toBeVisible({ timeout: 30000 });
       await pa.trendsAddDashboardBtn.click();
       await expect(pa.addToDashboardDialog).toBeVisible();
@@ -961,7 +967,7 @@ test.describe('RUM Product Analytics', () => {
     tag: PA_TAGS('@P1'),
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
-    await pa.goto('funnels/build', { app: facts.appId, period: '7d' });
+    await pa.goto('funnels/build', { app: facts.appId, ...FUNNEL_RANGE });
     await expect(pa.funnelCold).toBeVisible({ timeout: 30000 });
     const entry = page.locator('[data-test="rum-analytics-funnel-entry-start-0"]');
     await expect(entry).toContainText('/web/a', { timeout: 30000 });
@@ -988,7 +994,7 @@ test.describe('RUM Product Analytics', () => {
       await page.addInitScript((mode) => window.localStorage.setItem('theme', mode), theme);
       const pa = new PageManager(page).rumProductAnalyticsPage;
       const funnel = funnelParam([['p', '/web/a'], ['c', 'b-btn']]);
-      await pa.goto('funnels', { app: facts.appId, period: '7d', funnel });
+      await pa.goto('funnels', { app: facts.appId, ...FUNNEL_RANGE, funnel });
       await pa.expectFunnelCounts([6, 3]);
       const isDark = await page.evaluate(() => document.documentElement.classList.contains('dark') || document.body.classList.contains('body--dark'));
       expect(isDark).toBe(theme === 'dark');
@@ -999,8 +1005,8 @@ test.describe('RUM Product Analytics', () => {
       await expect(pa.retentionCell(0, 1)).toBeVisible({ timeout: 45000 });
       expect(await pa.contrastOf(pa.retentionCell(0, 1))).toBeGreaterThanOrEqual(4.5);
 
-      await pa.goto('paths', { app: facts.appId, period: '7d', anchor: encodeDef(['p', '/web/a']) });
-      const canvas = pa.pathsFlow.locator('canvas').first();
+      await pa.goto('paths', { app: facts.appId, ...FUNNEL_RANGE, anchor: encodeDef(['p', '/web/a']) });
+      const canvas = pa.pathsFlowCanvas;
       await expect(canvas).toBeVisible({ timeout: 30000 });
       const colours = () => canvas.evaluate((el) => {
         const ctx = el.getContext('2d');
@@ -1029,7 +1035,7 @@ test.describe('RUM Product Analytics', () => {
     tag: PA_TAGS('@P1'),
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
-    await pa.goto('funnels', { app: usersApp.appId, period: '7d', funnel: funnelParam([['p', '/web/a'], ['p', '/web/c']]) });
+    await pa.goto('funnels', { app: usersApp.appId, ...recentRange(), funnel: funnelParam([['p', '/web/a'], ['p', '/web/c']]) });
     await pa.expectFunnelCounts([usersApp.sessionsAtA, 0]);
     await expect(pa.funnelLeftOut).toHaveCount(0);
     await expect(pa.countBy('users')).toBeEnabled({ timeout: 30000 });
@@ -1052,7 +1058,7 @@ test.describe('RUM Product Analytics', () => {
     tag: PA_TAGS('@P1'),
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
-    await pa.goto('funnels', { app: usersApp.appId, period: '7d', funnel: funnelParam([['p', '/web/a'], ['p', '/web/c']]) });
+    await pa.goto('funnels', { app: usersApp.appId, ...recentRange(), funnel: funnelParam([['p', '/web/a'], ['p', '/web/c']]) });
     await pa.expectFunnelCounts([usersApp.sessionsAtA, 0]);
     // Sessions are one window by definition, so Sessions mode shows no window control.
     await expect(pa.funnelWindowTrigger).toHaveCount(0);
@@ -1077,7 +1083,7 @@ test.describe('RUM Product Analytics', () => {
     const rec = recordCreates(page);
     const w = recordWrites(page);
     try {
-      await pa.goto('overview', { app: facts.appId, period: '7d' });
+      await pa.goto('overview', { app: facts.appId, ...FUNNEL_RANGE });
       await pa.openNewEventEditor();
       await pa.fillRuleValue(0, facts.funnel.a);
       await pa.expectEventSaveRejected('Name is required');
@@ -1114,7 +1120,7 @@ test.describe('RUM Product Analytics', () => {
     const rec = recordCreates(page);
     const w = recordWrites(page);
     try {
-      await pa.goto('overview', { app: facts.appId, period: '7d' });
+      await pa.goto('overview', { app: facts.appId, ...FUNNEL_RANGE });
       await pa.openNewEventEditor();
       expect(await pa.ruleOpOptionLabels(0)).toEqual(['Equals', 'Starts with', 'Matches regex', 'URL parameter', 'Referrer host']);
       await pa.setRuleOp(0, 'eq');
@@ -1155,7 +1161,7 @@ test.describe('RUM Product Analytics', () => {
     const rec = recordCreates(page);
     const w = recordWrites(page);
     try {
-      await pa.goto('funnels', { app: facts.appId, period: '7d', funnel: funnelParam([['p', facts.funnel.a], ['c', facts.funnel.b]]) });
+      await pa.goto('funnels', { app: facts.appId, ...FUNNEL_RANGE, funnel: funnelParam([['p', facts.funnel.a], ['c', facts.funnel.b]]) });
       await pa.expectFunnelCounts([6, 3]);
       await expect(pa.funnelSavedName).toHaveText('Unsaved funnel');
       await pa.openSaveFunnelDialog();
@@ -1177,7 +1183,7 @@ test.describe('RUM Product Analytics', () => {
     tag: PA_TAGS('@P1'),
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
-    await pa.goto('paths', { app: facts.appId, period: '7d', anchor: encodeDef(['p', facts.funnel.a]), dir: 'prev', inc: 'pages' });
+    await pa.goto('paths', { app: facts.appId, ...FUNNEL_RANGE, anchor: encodeDef(['p', facts.funnel.a]), dir: 'prev', inc: 'pages' });
     await expect(pa.pathsDirection('prev')).toHaveAttribute('data-state', 'on', { timeout: 30000 });
     await expect(pa.pathsInclude('pages')).toHaveAttribute('data-state', 'on');
     await pa.expectFlowRendered();
@@ -1192,7 +1198,7 @@ test.describe('RUM Product Analytics', () => {
     tag: PA_TAGS('@P1'),
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
-    await pa.goto('paths', { app: facts.appId, period: '7d', anchor: encodeDef(['p', facts.funnel.a]) });
+    await pa.goto('paths', { app: facts.appId, ...FUNNEL_RANGE, anchor: encodeDef(['p', facts.funnel.a]) });
     await pa.expectFlowRendered();
     await expect(pa.pathsTopTable).toContainText(facts.funnel.b, { timeout: 30000 });
 
@@ -1204,7 +1210,7 @@ test.describe('RUM Product Analytics', () => {
     }, { timeout: 30000, message: 'Pages only lists /web/help and drops the b-btn click' }).toBe(true);
 
     // The include filter applies to the anchor too, so clicks-only paths start from a click.
-    await pa.goto('paths', { app: facts.appId, period: '7d', anchor: encodeDef(['c', facts.funnel.b]) });
+    await pa.goto('paths', { app: facts.appId, ...FUNNEL_RANGE, anchor: encodeDef(['c', facts.funnel.b]) });
     await pa.setPathsInclude('clicks');
     await pa.expectFlowRendered();
     const pageKeys = [facts.funnel.a, facts.funnel.c, '/web/help'];
@@ -1219,7 +1225,7 @@ test.describe('RUM Product Analytics', () => {
     tag: PA_TAGS('@P2'),
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
-    await pa.goto('overview', { app: facts.appId, period: '7d' });
+    await pa.goto('overview', { app: facts.appId, ...FACTS_RANGE });
     const keys = await pa.rankedKeys('pages');
     expect(keys.length, 'the seed ranks at least six pages').toBeGreaterThanOrEqual(6);
     for (let i = 0; i < 5; i++) {
@@ -1247,12 +1253,12 @@ test.describe('RUM Product Analytics', () => {
     tag: PA_TAGS('@P2'),
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
-    await pa.goto('funnels', { app: facts.appId, period: '7d', funnel: funnelParam([['p', facts.funnel.a]]) });
+    await pa.goto('funnels', { app: facts.appId, ...FUNNEL_RANGE, funnel: funnelParam([['p', facts.funnel.a]]) });
     await expect(pa.step(0)).toContainText(facts.funnel.a, { timeout: 30000 });
     await expect(pa.funnelAlertBtn).toBeDisabled();
     await expect(await pa.tooltipOf(pa.funnelAlertBtn)).toContainText('Build a funnel of two or more steps to alert on it');
 
-    await pa.goto('funnels', { app: facts.appId, period: '7d', funnel: funnelParam([['p', facts.funnel.a], ['c', facts.funnel.b]]) });
+    await pa.goto('funnels', { app: facts.appId, ...FUNNEL_RANGE, funnel: funnelParam([['p', facts.funnel.a], ['c', facts.funnel.b]]) });
     await pa.expectFunnelCounts([6, 3]);
     await expect(pa.funnelAlertBtn).toBeEnabled({ timeout: 30000 });
     await pa.funnelAlertBtn.click();
@@ -1267,13 +1273,13 @@ test.describe('RUM Product Analytics', () => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
     const steps = [['p', facts.funnel.a], ['c', facts.funnel.b]];
     const reason = 'Dashboards support Sessions funnels without breakdown';
-    await pa.goto('funnels', { app: facts.appId, period: '7d', funnel: funnelParam(steps, { b: 'browser' }) });
+    await pa.goto('funnels', { app: facts.appId, ...FUNNEL_RANGE, funnel: funnelParam(steps, { b: 'browser' }) });
     await expect(pa.breakdown).toBeVisible({ timeout: 30000 });
     expect(pa.funnelFromUrl()?.b).toBe('browser');
     await expect(pa.funnelAddDashboardBtn).toBeDisabled();
     await expect(await pa.tooltipOf(pa.funnelAddDashboardBtn)).toContainText(reason);
 
-    await pa.goto('funnels', { app: facts.appId, period: '7d', funnel: funnelParam(steps, { u: 'users' }) });
+    await pa.goto('funnels', { app: facts.appId, ...FUNNEL_RANGE, funnel: funnelParam(steps, { u: 'users' }) });
     await expect(pa.countBy('users')).toHaveAttribute('data-state', 'on', { timeout: 30000 });
     await expect(pa.funnelAddDashboardBtn).toBeDisabled();
     await expect(await pa.tooltipOf(pa.funnelAddDashboardBtn)).toContainText(reason);
@@ -1283,7 +1289,7 @@ test.describe('RUM Product Analytics', () => {
     tag: PA_TAGS('@P2'),
   }, async ({ page }) => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
-    await pa.goto('funnels/build', { app: facts.appId, period: '7d', funnel: 'not-a-funnel' });
+    await pa.goto('funnels/build', { app: facts.appId, ...FUNNEL_RANGE, funnel: 'not-a-funnel' });
     await expect(pa.invalidLink).toBeVisible({ timeout: 30000 });
     await expect(pa.invalidLink).toContainText('Part of this link was invalid and was reset');
     await pa.invalidLinkDismiss.click();
@@ -1292,7 +1298,7 @@ test.describe('RUM Product Analytics', () => {
 
     // A well-formed id that no named event has.
     const ghost = `e2eGhost${'0'.repeat(19)}`;
-    await pa.goto('funnels/build', { app: facts.appId, period: '7d', funnel: funnelParam([['p', facts.funnel.a], ['e', ghost]]) });
+    await pa.goto('funnels/build', { app: facts.appId, ...FUNNEL_RANGE, funnel: funnelParam([['p', facts.funnel.a], ['e', ghost]]) });
     await expect(pa.deletedEventLink).toBeVisible({ timeout: 30000 });
     await expect(pa.step(0)).toContainText(facts.funnel.a);
     await pa.expectFunnelCounts([6]);
@@ -1311,7 +1317,7 @@ test.describe('RUM Product Analytics', () => {
       : route.fallback());
     await page.route(SEARCH, failNextSteps);
     try {
-      await pa.goto('funnels', { app: facts.appId, period: '7d', funnel: funnelParam([['p', facts.funnel.a]]) });
+      await pa.goto('funnels', { app: facts.appId, ...FUNNEL_RANGE, funnel: funnelParam([['p', facts.funnel.a]]) });
       await pa.openAddStep();
       await expect(pa.funnelSuggestionsError).toBeVisible({ timeout: 30000 });
       await expect(pa.suggestion(facts.funnel.b)).toHaveCount(0);
@@ -1362,8 +1368,9 @@ test.describe('RUM Product Analytics', () => {
       tag: PA_TAGS('@P2'),
     }, async ({ page }) => {
       const pa = new PageManager(page).rumProductAnalyticsPage;
-      const mix = await seedBuilt(page, buildSyntheticMixSeed(`${facts.appId}-syn`, Date.now()));
-      await pa.goto('overview', { app: mix.appId, period: '7d' });
+      const mixNow = Date.now();
+      const mix = await seedBuilt(page, buildSyntheticMixSeed(`${facts.appId}-syn`, mixNow), { nowMs: mixNow });
+      await pa.goto('overview', { app: mix.appId, ...recentRange(mixNow) });
       await pa.openExclusions();
       await expect(pa.syntheticExcluded).toContainText(String(mix.synthetic), { timeout: 30000 });
       await expect.poll(() => pa.kpiValue('sessions'), { timeout: 30000 }).toBe(String(mix.real));
@@ -1382,6 +1389,7 @@ test.describe('RUM Product Analytics', () => {
     test('o2-enterprise#2809 (M4): View in Sessions without a _sessionreplay stream opens the Sessions list', {
       tag: PA_TAGS('@P2'),
     }, async ({ page }) => {
+      test.skip(isCloudEnvironment(), 'Creates its own org, which strands orgs on the shared cloud tenant');
       const pa = new PageManager(page).rumProductAnalyticsPage;
       const { identifier: org } = await ensureRumStateOrg(page, 'pa_noreplay');
       const now = Date.now();
@@ -1408,7 +1416,7 @@ test.describe('RUM Product Analytics', () => {
       await pa.watchKpiText('No user id set');
       const facets = await pa.holdFacetQueries();
       try {
-        await pa.goto('overview', { app: facts.appId, period: '7d' });
+        await pa.goto('overview', { app: facts.appId, ...FUNNEL_RANGE });
         await facets.summaryAnswered;
         // Identity waits on the held filter queries, so the summary alone must not settle the Users tile.
         await expect(pa.kpiUsersSkeleton).toBeVisible();
@@ -1427,7 +1435,7 @@ test.describe('RUM Product Analytics', () => {
       const pa = new PageManager(page).rumProductAnalyticsPage;
       const held = await pa.holdTrendsQuery();
       try {
-        await pa.goto('overview', { app: facts.appId, period: '7d' });
+        await pa.goto('overview', { app: facts.appId, ...FUNNEL_RANGE });
         await held.sent;
         await expect(pa.trendsLoading).toBeVisible({ timeout: 30000 });
         await expect(pa.trendsCanvas.first()).toBeHidden();
@@ -1448,7 +1456,7 @@ test.describe('RUM Product Analytics', () => {
       // Each view adds 5 s, so this puts the second view 123.885 s after the first, the issue's 2m 3.885000000000005s.
       session.view('https://shop.example.com/web/a').wait(118885).view('https://shop.example.com/web/help');
       await seedBuilt(page, { rows: session.rows, facts: { appId } }, { nowMs: now });
-      await pa.goto('funnels', { app: appId, period: '7d', funnel: funnelParam([['p', facts.funnel.a], ['p', facts.funnel.c]]) });
+      await pa.goto('funnels', { app: appId, ...recentRange(now), funnel: funnelParam([['p', facts.funnel.a], ['p', facts.funnel.c]]) });
       await pa.expectFunnelCounts([1, 0]);
       await pa.openDropoff(0);
       await expect(pa.dropoffSessionsCap).toContainText('All 1 session listed', { timeout: 30000 });
@@ -1480,7 +1488,7 @@ test.describe('RUM Product Analytics', () => {
       const pa = new PageManager(page).rumProductAnalyticsPage;
       const { ev, funnel } = await funnelWithDeletedEvent(page, `${facts.appId.slice(-4)}m2`);
       try {
-        await pa.goto('funnels', { app: facts.appId, period: '7d', sf: funnel.id });
+        await pa.goto('funnels', { app: facts.appId, ...FUNNEL_RANGE, sf: funnel.id });
         await expect(pa.stepDeletedTag(0)).toHaveText('Deleted event', { timeout: 30000 });
         await expect(pa.step(0)).toContainText(ev.name, { timeout: 30000 });
         await expect(pa.step(0)).not.toContainText(ev.id);
@@ -1495,7 +1503,7 @@ test.describe('RUM Product Analytics', () => {
       const pa = new PageManager(page).rumProductAnalyticsPage;
       const { funnel } = await funnelWithDeletedEvent(page, `${facts.appId.slice(-4)}m3`);
       try {
-        await pa.goto('funnels', { app: facts.appId, period: '7d', sf: funnel.id });
+        await pa.goto('funnels', { app: facts.appId, ...FUNNEL_RANGE, sf: funnel.id });
         await expect(pa.funnelSavedName).toHaveText(funnel.name, { timeout: 30000 });
         // The tooltip mounts only once Save is blocked, and a pointer already resting there would never open it.
         await expect(pa.stepDeletedTag(0)).toBeVisible({ timeout: 30000 });
