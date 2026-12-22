@@ -41,6 +41,10 @@ use crate::{
     search::error_utils::map_error_to_http_response,
 };
 
+/// Spans that tie on `start_time` fall back to `span_id`, so every read of a trace's first
+/// prompt, cut or whole, takes it from the same span.
+const FIRST_SPAN_ORDER: &str = "ORDER BY start_time ASC, span_id ASC";
+
 /// Session-list pagination deliberately avoids an exact count query because
 /// counting every distinct session is more expensive than fetching one page.
 /// `total` is therefore a lower bound while `has_more` is true, and becomes
@@ -436,11 +440,20 @@ struct Missing {
 
 impl Missing {
     fn note(&mut self, response: &config::meta::search::Response) {
-        if !response.is_partial {
-            return;
+        if response.is_partial {
+            self.add(&response.function_error);
         }
+    }
+
+    fn note_index(&mut self, index: &super::time_index::SessionTimeIndexResult) {
+        if index.partial {
+            self.add(&index.notices);
+        }
+    }
+
+    fn add(&mut self, notices: &[String]) {
         self.partial = true;
-        for notice in &response.function_error {
+        for notice in notices {
             if !self.notices.contains(notice) {
                 self.notices.push(notice.clone());
             }
@@ -664,20 +677,18 @@ pub async fn get_session_details(
         }
     };
 
-    // The legacy source-stream scan covers what the index cannot: traces
-    // ingested before index coverage. It is skipped only when the index
-    // resolved the session and the caller range lies entirely inside
-    // coverage — there the index is authoritative.
-    let legacy_needed = match (caller_range, index_result.as_ref()) {
-        (None, _) => false,
-        (Some(_), None) => true,
-        (Some(caller), Some(_)) => {
-            match infra::db::trace_time_index::get_or_create_coverage_start().await {
-                Ok(coverage_start) => caller.start_time < coverage_start,
-                Err(_) => true,
-            }
+    if let Some(index) = &index_result {
+        searcher.missing.note_index(index);
+    }
+    let coverage_start = match (caller_range, index_result.as_ref()) {
+        (Some(_), Some(index)) if !index.partial => {
+            infra::db::trace_time_index::get_or_create_coverage_start()
+                .await
+                .ok()
         }
+        _ => None,
     };
+    let legacy_needed = legacy_scan_needed(caller_range, index_result.as_ref(), coverage_start);
 
     let mut req = Request::new(
         String::new(),
@@ -751,20 +762,12 @@ pub async fn get_session_details(
         })
         .unwrap_or(false);
 
-    // Where the index is authoritative it also holds each turn's own range, so the spans are
-    // read from the range of this page's turns instead of the whole caller window.
-    let turns_range = index_result
-        .as_ref()
-        .filter(|_| !legacy_needed)
-        .and_then(|index| {
-            let none = None::<super::time_index::TraceTimeRange>;
-            trace_ids.iter().try_fold(none, |range, trace_id| {
-                let turn = *index.traces.get(trace_id)?;
-                Some(super::time_index::union_ranges(range, Some(turn)))
-            })
-        })
-        .flatten();
-    let page_range = turns_range.unwrap_or(effective_range);
+    let page_range = session_page_range(
+        effective_range,
+        index_result.as_ref(),
+        legacy_needed,
+        &trace_ids,
+    );
     req.query.start_time = page_range.start_time;
     // The index range is a closed interval; searches are half-open.
     req.query.end_time = page_range.end_time.saturating_add(1);
@@ -800,6 +803,43 @@ pub async fn get_session_details(
         function_error,
         is_partial: Some(is_partial),
     })
+}
+
+/// The legacy scan covers what the index cannot: traces ingested before coverage, or missed by
+/// a partial index read. Only a complete index read over a range inside coverage replaces it.
+fn legacy_scan_needed(
+    caller_range: Option<super::time_index::TraceTimeRange>,
+    index: Option<&super::time_index::SessionTimeIndexResult>,
+    coverage_start: Option<i64>,
+) -> bool {
+    match (caller_range, index) {
+        (None, _) => false,
+        (Some(caller), Some(index)) if !index.partial => {
+            coverage_start.is_none_or(|start| caller.start_time < start)
+        }
+        (Some(_), _) => true,
+    }
+}
+
+/// Where the index alone answered the session it holds each turn's own range, so the spans are
+/// read from the range of this page's turns instead of the whole effective range.
+fn session_page_range(
+    effective_range: super::time_index::TraceTimeRange,
+    index: Option<&super::time_index::SessionTimeIndexResult>,
+    legacy_needed: bool,
+    trace_ids: &[String],
+) -> super::time_index::TraceTimeRange {
+    index
+        .filter(|index| !legacy_needed && !index.partial)
+        .and_then(|index| {
+            let none = None::<super::time_index::TraceTimeRange>;
+            trace_ids.iter().try_fold(none, |range, trace_id| {
+                let turn = *index.traces.get(trace_id)?;
+                Some(super::time_index::union_ranges(range, Some(turn)))
+            })
+        })
+        .flatten()
+        .unwrap_or(effective_range)
 }
 
 fn session_trace_page(
@@ -979,7 +1019,7 @@ fn build_session_trace_prompts_sql(
 ) -> String {
     let column = input_messages_column(validated);
     format!(
-        "SELECT trace_id, FIRST_VALUE({column} ORDER BY start_time ASC) \
+        "SELECT trace_id, FIRST_VALUE({column} {FIRST_SPAN_ORDER}) \
          FILTER (WHERE {column} IS NOT NULL AND {column} != '') as gen_ai_input_messages \
          FROM {} WHERE {trace_id_predicate} \
          GROUP BY trace_id",
@@ -1023,7 +1063,7 @@ fn build_session_trace_details_sql(
             (
                 // Cut at the scan: a turn's prompt carries the whole conversation so far.
                 format!(
-                    "FIRST_VALUE({} ORDER BY start_time ASC) FILTER (WHERE {present})",
+                    "FIRST_VALUE({} {FIRST_SPAN_ORDER}) FILTER (WHERE {present})",
                     turn_request_expr("gen_ai_input_messages")
                 ),
                 // The page picks the session agent's harness patterns from its turns' agents.
@@ -1095,7 +1135,7 @@ fn build_session_trace_details_sql(
     } else {
         let first_msg_clause = if validated.has_input_messages {
             format!(
-                "FIRST_VALUE({} ORDER BY start_time ASC) \
+                "FIRST_VALUE({} {FIRST_SPAN_ORDER}) \
                  FILTER (WHERE llm_input IS NOT NULL AND llm_input != '')",
                 turn_request_expr("llm_input")
             )
@@ -1279,9 +1319,9 @@ fn build_session_trace_response_item(
 fn trace_agent_expr(message_present: &str) -> String {
     format!(
         "COALESCE(\
-             FIRST_VALUE(NULLIF(gen_ai_agent_name, '') ORDER BY start_time ASC) \
+             FIRST_VALUE(NULLIF(gen_ai_agent_name, '') {FIRST_SPAN_ORDER}) \
              FILTER (WHERE {message_present}), \
-             FIRST_VALUE(gen_ai_agent_name ORDER BY start_time ASC) \
+             FIRST_VALUE(gen_ai_agent_name {FIRST_SPAN_ORDER}) \
              FILTER (WHERE gen_ai_agent_name IS NOT NULL AND gen_ai_agent_name != '')\
              )"
     )
@@ -1293,18 +1333,22 @@ const USER_ROLES: [&str; 2] = ["user", "human"];
 /// The prompt's first user message as a one-message prompt, or the prompt whole when it has
 /// none: readers parse the shape they already know, and no prompt shape loses its text.
 fn first_user_message_expr(column: &str) -> String {
-    let picks = USER_ROLES.map(|role| {
-        format!("'[' || {JSON_ARRAY_FIRST_UDF_NAME}({column}, 'role', '{role}') || ']'")
-    });
-    format!("COALESCE({}, {column})", picks.join(", "))
+    let roles = user_roles_args();
+    format!(
+        "COALESCE('[' || {JSON_ARRAY_FIRST_UDF_NAME}({column}, 'role', {roles}) || ']', {column})"
+    )
 }
 
 /// The prompt from its last user message on, or the prompt whole when it has none. A turn's
 /// first prompt carries the conversation so far; its last user message is the turn's request.
 fn turn_request_expr(column: &str) -> String {
-    let cuts = USER_ROLES
-        .map(|role| format!("{JSON_ARRAY_FROM_LAST_UDF_NAME}({column}, 'role', '{role}')"));
-    format!("COALESCE({}, {column})", cuts.join(", "))
+    let roles = user_roles_args();
+    format!("COALESCE({JSON_ARRAY_FROM_LAST_UDF_NAME}({column}, 'role', {roles}), {column})")
+}
+
+/// One argument per role: a single scan matches any of them, in any case, in array order.
+fn user_roles_args() -> String {
+    USER_ROLES.map(|role| format!("'{role}'")).join(", ")
 }
 
 /// Whether a prompt cut at a user message lost the text it was cut for: the message it
@@ -1868,7 +1912,7 @@ fn first_prompt_selects(column: &str, prompt: &str) -> (String, &'static str) {
     let present = format!("{column} IS NOT NULL AND {column} != ''");
     (
         format!(
-            "FIRST_VALUE({prompt} ORDER BY start_time ASC) \
+            "FIRST_VALUE({prompt} {FIRST_SPAN_ORDER}) \
              FILTER (WHERE {present}) as gen_ai_input_messages, \
              min(start_time) FILTER (WHERE {present}) as first_message_time"
         ),
@@ -2334,9 +2378,10 @@ mod tests {
         let sql = details(true, true);
         assert!(
             sql.contains(
-                "COALESCE(FIRST_VALUE(NULLIF(gen_ai_agent_name, '') ORDER BY start_time ASC) \
+                "COALESCE(FIRST_VALUE(NULLIF(gen_ai_agent_name, '') \
+                 ORDER BY start_time ASC, span_id ASC) \
                  FILTER (WHERE gen_ai_input_messages IS NOT NULL AND gen_ai_input_messages != ''), \
-                 FIRST_VALUE(gen_ai_agent_name ORDER BY start_time ASC) \
+                 FIRST_VALUE(gen_ai_agent_name ORDER BY start_time ASC, span_id ASC) \
                  FILTER (WHERE gen_ai_agent_name IS NOT NULL AND gen_ai_agent_name != '')) \
                  as agent_name"
             ),
@@ -2447,9 +2492,8 @@ mod tests {
         // Only the prompt's first user message is aggregated, wrapped as a one-message prompt.
         assert!(sql.contains(
             "FIRST_VALUE(COALESCE(\
-             '[' || json_array_first(gen_ai_input_messages, 'role', 'user') || ']', \
-             '[' || json_array_first(gen_ai_input_messages, 'role', 'human') || ']', \
-             gen_ai_input_messages) ORDER BY start_time ASC)"
+             '[' || json_array_first(gen_ai_input_messages, 'role', 'user', 'human') || ']', \
+             gen_ai_input_messages) ORDER BY start_time ASC, span_id ASC)"
         ));
         assert!(!sql.contains("array_agg(DISTINCT trace_id)"));
     }
@@ -2730,9 +2774,10 @@ mod tests {
             "sum(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) as error_count",
             "array_agg(DISTINCT user_id)",
             "as first_message_time",
-            "COALESCE(FIRST_VALUE(NULLIF(gen_ai_agent_name, '') ORDER BY start_time ASC) \
+            "COALESCE(FIRST_VALUE(NULLIF(gen_ai_agent_name, '') \
+             ORDER BY start_time ASC, span_id ASC) \
              FILTER (WHERE gen_ai_input_messages IS NOT NULL AND gen_ai_input_messages != ''), \
-             FIRST_VALUE(gen_ai_agent_name ORDER BY start_time ASC) \
+             FIRST_VALUE(gen_ai_agent_name ORDER BY start_time ASC, span_id ASC) \
              FILTER (WHERE gen_ai_agent_name IS NOT NULL AND gen_ai_agent_name != '')) \
              as agent_name",
         ] {
@@ -3509,18 +3554,16 @@ mod tests {
         };
         assert!(details(&validated).contains(
             "FIRST_VALUE(COALESCE(\
-             json_array_from_last(gen_ai_input_messages, 'role', 'user'), \
-             json_array_from_last(gen_ai_input_messages, 'role', 'human'), \
-             gen_ai_input_messages) ORDER BY start_time ASC) \
+             json_array_from_last(gen_ai_input_messages, 'role', 'user', 'human'), \
+             gen_ai_input_messages) ORDER BY start_time ASC, span_id ASC) \
              FILTER (WHERE gen_ai_input_messages IS NOT NULL AND gen_ai_input_messages != '') \
              as gen_ai_input_messages"
         ));
         let mut legacy = super::super::schema_compat::ValidatedLlmSchema::fallback(false);
         legacy.has_input_messages = true;
         assert!(details(&legacy).contains(
-            "FIRST_VALUE(COALESCE(json_array_from_last(llm_input, 'role', 'user'), \
-             json_array_from_last(llm_input, 'role', 'human'), llm_input) \
-             ORDER BY start_time ASC)"
+            "FIRST_VALUE(COALESCE(json_array_from_last(llm_input, 'role', 'user', 'human'), \
+             llm_input) ORDER BY start_time ASC, span_id ASC)"
         ));
     }
 
@@ -3614,7 +3657,8 @@ mod tests {
         let validated = gen_ai_with_messages();
         assert_eq!(
             build_session_trace_prompts_sql("bench_traces", &validated, "trace_id IN ('t1')"),
-            "SELECT trace_id, FIRST_VALUE(gen_ai_input_messages ORDER BY start_time ASC) \
+            "SELECT trace_id, FIRST_VALUE(gen_ai_input_messages \
+             ORDER BY start_time ASC, span_id ASC) \
              FILTER (WHERE gen_ai_input_messages IS NOT NULL AND gen_ai_input_messages != '') \
              as gen_ai_input_messages \
              FROM \"bench_traces\" WHERE trace_id IN ('t1') \
@@ -3638,9 +3682,231 @@ mod tests {
         assert!(summary.per_session.contains(session_pick));
         // Whole, not cut to its first user message.
         assert!(whole.per_trace.contains(
-            "FIRST_VALUE(gen_ai_input_messages ORDER BY start_time ASC) \
+            "FIRST_VALUE(gen_ai_input_messages ORDER BY start_time ASC, span_id ASC) \
              FILTER (WHERE gen_ai_input_messages IS NOT NULL AND gen_ai_input_messages != '') \
              as gen_ai_input_messages, min(start_time)"
         ));
+    }
+
+    #[test]
+    fn a_partial_index_read_keeps_the_legacy_scan_and_the_whole_range() {
+        use super::super::time_index::{SessionTimeIndexResult, TraceTimeRange, union_ranges};
+
+        let range = |start_time, end_time| TraceTimeRange {
+            start_time,
+            end_time,
+        };
+        let index = |partial: bool| SessionTimeIndexResult {
+            range: range(100, 400),
+            traces: HashMap::from_iter([
+                ("t1".to_string(), range(100, 150)),
+                ("t2".to_string(), range(300, 400)),
+            ]),
+            partial,
+            notices: vec!["node-2: timeout".to_string()],
+        };
+        let page = ["t1".to_string()];
+        let coverage_start = Some(50);
+        let inside_coverage = range(80, 500);
+        for caller_range in [None, Some(inside_coverage)] {
+            let effective = union_ranges(caller_range, Some(range(100, 400))).unwrap();
+            let complete = index(false);
+            let legacy = legacy_scan_needed(caller_range, Some(&complete), coverage_start);
+            assert!(!legacy, "{caller_range:?}");
+            let narrowed = session_page_range(effective, Some(&complete), legacy, &page);
+            assert_eq!(narrowed, range(100, 150), "{caller_range:?}");
+
+            let partial = index(true);
+            let legacy = legacy_scan_needed(caller_range, Some(&partial), coverage_start);
+            assert_eq!(legacy, caller_range.is_some(), "{caller_range:?}");
+            let whole = session_page_range(effective, Some(&partial), legacy, &page);
+            assert_eq!(whole, effective, "{caller_range:?}");
+
+            // The detail reads that follow answer fully; the response still lacks turns.
+            let mut missing = Missing::default();
+            missing.note_index(&complete);
+            assert!(!missing.partial);
+            missing.note_index(&partial);
+            missing.note(&config::meta::search::Response::default());
+            assert!(missing.partial, "{caller_range:?}");
+            assert_eq!(missing.function_error(""), "node-2: timeout");
+        }
+        // A complete read still needs the legacy scan before coverage or without a known start.
+        assert!(legacy_scan_needed(
+            Some(range(10, 500)),
+            Some(&index(false)),
+            coverage_start
+        ));
+        assert!(legacy_scan_needed(
+            Some(inside_coverage),
+            Some(&index(false)),
+            None
+        ));
+        assert!(legacy_scan_needed(
+            Some(inside_coverage),
+            None,
+            coverage_start
+        ));
+    }
+
+    /// Runs `sql` over a `bench_traces` table of `columns`; each row maps a column to its text.
+    async fn run_on_spans(
+        columns: Vec<(&str, datafusion::arrow::array::ArrayRef)>,
+        sql: &str,
+    ) -> Vec<HashMap<String, String>> {
+        use std::sync::Arc;
+
+        use datafusion::{
+            arrow::{
+                datatypes::{Field, Schema},
+                record_batch::RecordBatch,
+                util::display::array_value_to_string,
+            },
+            datasource::MemTable,
+            prelude::SessionContext,
+        };
+        use search::datafusion::udf::json_array_udf::{
+            JSON_ARRAY_FIRST_UDF, JSON_ARRAY_FROM_LAST_UDF,
+        };
+
+        let fields: Vec<Field> = columns
+            .iter()
+            .map(|(name, values)| Field::new(*name, values.data_type().clone(), true))
+            .collect();
+        let schema = Arc::new(Schema::new(fields));
+        let values = columns.into_iter().map(|(_, values)| values).collect();
+        let batch = RecordBatch::try_new(schema.clone(), values).unwrap();
+        let ctx = SessionContext::new();
+        ctx.register_udf(JSON_ARRAY_FIRST_UDF.clone());
+        ctx.register_udf(JSON_ARRAY_FROM_LAST_UDF.clone());
+        let table = MemTable::try_new(schema, vec![vec![batch]]).unwrap();
+        ctx.register_table("bench_traces", Arc::new(table)).unwrap();
+        let batches = ctx.sql(sql).await.unwrap().collect().await.unwrap();
+        let mut rows = Vec::new();
+        for batch in &batches {
+            let schema = batch.schema();
+            for row in 0..batch.num_rows() {
+                let names = schema.fields().iter().map(|field| field.name().clone());
+                let texts = batch
+                    .columns()
+                    .iter()
+                    .map(|column| array_value_to_string(column, row).unwrap());
+                rows.push(names.zip(texts).collect());
+            }
+        }
+        rows
+    }
+
+    #[tokio::test]
+    async fn prompt_cuts_take_the_first_and_the_last_user_message_in_array_order() {
+        use std::sync::Arc;
+
+        use datafusion::arrow::array::StringArray;
+
+        let cases = [
+            ("human", "user"),
+            ("user", "human"),
+            ("USER", "user"),
+            ("Human", "uSeR"),
+        ];
+        let prompts: Vec<String> = cases
+            .iter()
+            .map(|(first, second)| {
+                json!([
+                    {"role": "system", "content": "s"},
+                    {"role": first, "content": "first"},
+                    {"role": "assistant", "content": "a"},
+                    {"role": second, "content": "second"},
+                    {"role": "assistant", "content": "b"},
+                ])
+                .to_string()
+            })
+            .collect();
+        let column = Arc::new(StringArray::from(prompts)) as datafusion::arrow::array::ArrayRef;
+        let sql = format!(
+            "SELECT {} AS title, {} AS request FROM bench_traces",
+            first_user_message_expr("c"),
+            turn_request_expr("c")
+        );
+        let rows = run_on_spans(vec![("c", column)], &sql).await;
+        assert_eq!(rows.len(), cases.len());
+        for ((first, second), row) in cases.iter().zip(&rows) {
+            let title: json::Value = json::from_str(&row["title"]).unwrap();
+            let request: json::Value = json::from_str(&row["request"]).unwrap();
+            assert_eq!(
+                title,
+                json!([{"role": first, "content": "first"}]),
+                "{first} then {second}"
+            );
+            assert_eq!(
+                request,
+                json!([
+                    {"role": second, "content": "second"},
+                    {"role": "assistant", "content": "b"},
+                ]),
+                "{first} then {second}"
+            );
+        }
+    }
+
+    // Partitions can hand a trace's spans over in any order.
+    #[tokio::test]
+    async fn cut_and_whole_prompt_queries_break_a_start_time_tie_alike() {
+        use std::sync::Arc;
+
+        use datafusion::arrow::array::{ArrayRef, Int64Array, StringArray};
+
+        let validated = gen_ai_with_messages();
+        let sessions = ["s1".to_string()];
+        let queries = [
+            build_session_trace_details_sql(
+                "bench_traces",
+                &validated,
+                false,
+                "service_name",
+                "trace_id IN ('t1')",
+            ),
+            build_session_trace_prompts_sql("bench_traces", &validated, "trace_id IN ('t1')"),
+            build_latest_sessions_sql("bench_traces", &sessions, &validated),
+            build_session_first_prompts_sql("bench_traces", &sessions, &validated),
+        ];
+        let prompt = |span: &str| json!([{"role": "user", "content": span}]).to_string();
+        for spans in [["a", "b"], ["b", "a"]] {
+            let strings =
+                |values: [String; 2]| Arc::new(StringArray::from(values.to_vec())) as ArrayRef;
+            let same = |value: &str| strings([value.to_string(), value.to_string()]);
+            let ints = |value: i64| Arc::new(Int64Array::from(vec![value; 2])) as ArrayRef;
+            let columns = || {
+                vec![
+                    ("trace_id", same("t1")),
+                    ("span_id", strings(spans.map(str::to_string))),
+                    ("gen_ai_conversation_id", same("s1")),
+                    ("gen_ai_input_messages", strings(spans.map(prompt))),
+                    ("gen_ai_agent_name", same("agent")),
+                    ("gen_ai_response_model", same("model")),
+                    ("span_status", same("OK")),
+                    ("user_id", same("u")),
+                    ("service_name", same("svc")),
+                    ("operation_name", same("chat")),
+                    ("start_time", ints(10)),
+                    ("end_time", ints(20)),
+                    (TIMESTAMP_COL_NAME, ints(10)),
+                    ("duration", ints(10)),
+                    ("gen_ai_usage_input_tokens", ints(1)),
+                    ("gen_ai_usage_output_tokens", ints(1)),
+                    ("gen_ai_usage_cost", ints(1)),
+                ]
+            };
+            for sql in &queries {
+                let rows = run_on_spans(columns(), sql).await;
+                let picked: json::Value =
+                    json::from_str(&rows[0]["gen_ai_input_messages"]).unwrap();
+                assert_eq!(
+                    picked,
+                    json!([{"role": "user", "content": "a"}]),
+                    "{spans:?}: {sql}"
+                );
+            }
+        }
     }
 }

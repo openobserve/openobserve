@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Picks from a JSON array of objects by one string field, at the scan: an aggregate then
+//! Picks from a JSON array of objects by a string field, at the scan: an aggregate then
 //! holds the picked part instead of the array, and only that part travels between nodes.
 
 use std::{
@@ -28,21 +28,23 @@ use datafusion::{
         array::{ArrayRef, LargeStringArray, StringArray, StringViewArray},
         datatypes::DataType,
     },
-    common::cast::{as_large_string_array, as_string_array, as_string_view_array},
+    common::{
+        cast::{as_large_string_array, as_string_array, as_string_view_array},
+        plan_err,
+    },
     error::{DataFusionError, Result},
     logical_expr::{
-        ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, TypeSignature,
-        Volatility,
+        ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, Volatility,
     },
     scalar::ScalarValue,
 };
 
-/// `json_array_first(json, key, value)`: the first element of a JSON array whose `key` is the
-/// string `value`, as JSON text. NULL when nothing matches or `json` is not an array.
+/// `json_array_first(json, key, value, ...)`: the first element of a JSON array whose `key` is
+/// any `value` but for ASCII case, as JSON text. NULL on no match or a text that is no array.
 pub const JSON_ARRAY_FIRST_UDF_NAME: &str = "json_array_first";
 
-/// `json_array_from_last(json, key, value)`: the array from its last element whose `key` is
-/// the string `value` to its end. NULL when nothing matches or `json` is not a whole array.
+/// `json_array_from_last(json, key, value, ...)`: the array from its last element whose `key`
+/// is any `value` but for ASCII case, to its end. NULL on no match or no whole array.
 pub const JSON_ARRAY_FROM_LAST_UDF_NAME: &str = "json_array_from_last";
 
 pub static JSON_ARRAY_FIRST_UDF: Lazy<ScalarUDF> =
@@ -59,16 +61,9 @@ struct JsonArrayUdf {
 
 impl JsonArrayUdf {
     fn new(pick: Pick) -> Self {
-        let json_types = [DataType::Utf8View, DataType::Utf8, DataType::LargeUtf8];
         Self {
             pick,
-            signature: Signature::one_of(
-                json_types
-                    .into_iter()
-                    .map(|json| TypeSignature::Exact(vec![json, DataType::Utf8, DataType::Utf8]))
-                    .collect(),
-                Volatility::Immutable,
-            ),
+            signature: Signature::user_defined(Volatility::Immutable),
         }
     }
 }
@@ -82,6 +77,22 @@ impl ScalarUDFImpl for JsonArrayUdf {
         &self.signature
     }
 
+    // The JSON column keeps its own type: a common type would cast, and so copy, every array.
+    fn coerce_types(&self, arg_types: &[DataType]) -> Result<Vec<DataType>> {
+        let name = self.name();
+        let Some((json, rest)) = arg_types.split_first().filter(|_| arg_types.len() >= 3) else {
+            return plan_err!("{name} expects a JSON array, a key and at least one value");
+        };
+        if !matches!(
+            json,
+            DataType::Utf8 | DataType::Utf8View | DataType::LargeUtf8
+        ) {
+            return plan_err!("{name} expects a string JSON array, got {json}");
+        }
+        let literals = std::iter::repeat_n(DataType::Utf8, rest.len());
+        Ok(std::iter::once(json.clone()).chain(literals).collect())
+    }
+
     // The result keeps the input's string layout: a cast would copy every array, and a
     // view array has no 2 GB limit per batch.
     fn return_type(&self, arg_types: &[DataType]) -> Result<DataType> {
@@ -90,20 +101,22 @@ impl ScalarUDFImpl for JsonArrayUdf {
 
     fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
         let name = self.name();
-        let [json, key, value] = args.args.as_slice() else {
+        let [json, key, values @ ..] = args.args.as_slice() else {
             return Err(DataFusionError::Execution(format!(
-                "{name} expects a JSON array, a key and a value"
+                "{name} expects a JSON array, a key and values"
             )));
         };
-        let (Some(key), Some(value)) = (literal(key), literal(value)) else {
+        let values: Option<Vec<&str>> = values.iter().map(literal).collect();
+        let (Some(key), Some(values)) = (literal(key), values.filter(|values| !values.is_empty()))
+        else {
             return Err(DataFusionError::Execution(format!(
-                "{name} expects the key and the value as string literals"
+                "{name} expects the key and at least one value as string literals"
             )));
         };
-        let pick = self.pick;
+        let (pick, values) = (self.pick, values.as_slice());
         match json {
             ColumnarValue::Scalar(json) => {
-                let picked = pick.apply(scalar_text(json), key, value);
+                let picked = pick.apply(scalar_text(json), key, values);
                 let picked = picked.map(Cow::into_owned);
                 Ok(ColumnarValue::Scalar(match json {
                     ScalarValue::Utf8View(_) => ScalarValue::Utf8View(picked),
@@ -115,17 +128,17 @@ impl ScalarUDFImpl for JsonArrayUdf {
                 let picked: ArrayRef = match json.data_type() {
                     DataType::Utf8View => {
                         let json = as_string_view_array(json)?;
-                        let picked = json.iter().map(|json| pick.apply(json, key, value));
+                        let picked = json.iter().map(|json| pick.apply(json, key, values));
                         Arc::new(picked.collect::<StringViewArray>())
                     }
                     DataType::LargeUtf8 => {
                         let json = as_large_string_array(json)?;
-                        let picked = json.iter().map(|json| pick.apply(json, key, value));
+                        let picked = json.iter().map(|json| pick.apply(json, key, values));
                         Arc::new(picked.collect::<LargeStringArray>())
                     }
                     _ => {
                         let json = as_string_array(json)?;
-                        let picked = json.iter().map(|json| pick.apply(json, key, value));
+                        let picked = json.iter().map(|json| pick.apply(json, key, values));
                         Arc::new(picked.collect::<StringArray>())
                     }
                 };
@@ -150,11 +163,11 @@ impl Pick {
         }
     }
 
-    fn apply<'a>(self, array: Option<&'a str>, key: &str, value: &str) -> Option<Cow<'a, str>> {
+    fn apply<'a>(self, array: Option<&'a str>, key: &str, values: &[&str]) -> Option<Cow<'a, str>> {
         let array = array?;
         match self {
-            Self::First => first_match(array, key, value).map(Cow::Borrowed),
-            Self::FromLast => from_last_match(array, key, value),
+            Self::First => first_match(array, key, values).map(Cow::Borrowed),
+            Self::FromLast => from_last_match(array, key, values),
         }
     }
 }
@@ -251,20 +264,20 @@ fn scalar_text(value: &ScalarValue) -> Option<&str> {
     }
 }
 
-/// The first element of a JSON array whose `key` is the string `value`.
-fn first_match<'a>(array: &'a str, key: &str, value: &str) -> Option<&'a str> {
+/// The first element of a JSON array whose `key` is any of `values`.
+fn first_match<'a>(array: &'a str, key: &str, values: &[&str]) -> Option<&'a str> {
     // Elements are read one at a time, so a match near the start costs only what precedes it.
     for element in ArrayElements::new(array)? {
         let element = &array[element];
-        if field_is(element, key, value)? {
+        if field_is(element, key, values)? {
             return Some(element);
         }
     }
     None
 }
 
-/// The array from its last element whose `key` is the string `value` to its end.
-fn from_last_match<'a>(array: &'a str, key: &str, value: &str) -> Option<Cow<'a, str>> {
+/// The array from its last element whose `key` is any of `values` to its end.
+fn from_last_match<'a>(array: &'a str, key: &str, values: &[&str]) -> Option<Cow<'a, str>> {
     let mut elements = ArrayElements::new(array)?;
     let ranges: Vec<Range<usize>> = elements.by_ref().collect();
     if elements.malformed {
@@ -273,7 +286,7 @@ fn from_last_match<'a>(array: &'a str, key: &str, value: &str) -> Option<Cow<'a,
     let end = ranges.last()?.end;
     // Read backwards: the match is near the end, and what precedes it is never parsed.
     for (index, range) in ranges.iter().enumerate().rev() {
-        if field_is(&array[range.clone()], key, value)? {
+        if field_is(&array[range.clone()], key, values)? {
             return Some(match index {
                 0 => Cow::Borrowed(array),
                 _ => Cow::Owned(format!("[{}]", &array[range.start..end])),
@@ -283,10 +296,12 @@ fn from_last_match<'a>(array: &'a str, key: &str, value: &str) -> Option<Cow<'a,
     None
 }
 
-/// Whether the element's `key` is the string `value`; `None` when the element is not JSON.
-fn field_is(element: &str, key: &str, value: &str) -> Option<bool> {
+/// Whether the element's `key` is a string equal to any of `values` but for ASCII case;
+/// `None` when the element is not JSON.
+fn field_is(element: &str, key: &str, values: &[&str]) -> Option<bool> {
     let element: json::Value = json::from_str(element).ok()?;
-    Some(element.get(key).and_then(json::Value::as_str) == Some(value))
+    let field = element.get(key).and_then(json::Value::as_str);
+    Some(field.is_some_and(|field| values.iter().any(|value| field.eq_ignore_ascii_case(value))))
 }
 
 #[cfg(test)]
@@ -314,14 +329,86 @@ mod tests {
             {"role": "user", "content": "second"},
         ])
         .to_string();
-        let first = first_match(&array, "role", "user").unwrap();
+        let first = first_match(&array, "role", &["user"]).unwrap();
         let first: serde_json::Value = serde_json::from_str(first).unwrap();
         assert_eq!(first["content"], "first ] and } and \" in it");
-        // The value is compared as written: no case folding, no number read as a string.
-        for (key, value) in [("role", "User"), ("role", "tool"), ("kind", "user")] {
-            assert_eq!(first_match(&array, key, value), None, "{key}={value}");
+        // No number is read as a string.
+        for (key, value) in [("role", "tool"), ("kind", "user")] {
+            assert_eq!(first_match(&array, key, &[value]), None, "{key}={value}");
         }
-        assert_eq!(first_match(r#"[{"n":1}]"#, "n", "1"), None);
+        assert_eq!(first_match(r#"[{"n":1}]"#, "n", &["1"]), None);
+    }
+
+    #[test]
+    fn both_functions_take_the_match_of_any_value_in_array_order() {
+        let roles = ["user", "human"];
+        let content = |element: &str| -> serde_json::Value {
+            serde_json::from_str::<serde_json::Value>(element).unwrap()["content"].clone()
+        };
+        let head = |tail: &str| -> serde_json::Value {
+            serde_json::from_str::<serde_json::Value>(tail).unwrap()[0]["content"].clone()
+        };
+        for (first_role, second_role) in [
+            ("human", "user"),
+            ("user", "human"),
+            ("USER", "user"),
+            ("Human", "uSeR"),
+        ] {
+            let array = json!([
+                {"role": "system", "content": "s"},
+                {"role": first_role, "content": "first"},
+                {"role": "assistant", "content": "a"},
+                {"role": second_role, "content": "second"},
+                {"role": "assistant", "content": "b"},
+            ])
+            .to_string();
+            let case = format!("{first_role} then {second_role}");
+            let first = first_match(&array, "role", &roles).unwrap();
+            assert_eq!(content(first), "first", "{case}");
+            let tail = from_last_match(&array, "role", &roles).unwrap();
+            assert_eq!(head(&tail), "second", "{case}");
+            assert_eq!(
+                serde_json::from_str::<Vec<serde_json::Value>>(&tail)
+                    .unwrap()
+                    .len(),
+                2,
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn arguments_keep_the_json_type_and_need_a_key_and_a_value() {
+        use datafusion::arrow::datatypes::DataType::{Int64, LargeUtf8, Utf8, Utf8View};
+
+        for udf in [&*JSON_ARRAY_FIRST_UDF, &*JSON_ARRAY_FROM_LAST_UDF] {
+            for json in [LargeUtf8, Utf8View, Utf8] {
+                assert_eq!(
+                    udf.coerce_types(&[json.clone(), Utf8View, Utf8, LargeUtf8])
+                        .unwrap(),
+                    [json.clone(), Utf8, Utf8, Utf8]
+                );
+            }
+            assert!(udf.coerce_types(&[Utf8, Utf8]).is_err());
+            assert!(udf.coerce_types(&[Int64, Utf8, Utf8]).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_call_without_a_value_fails_at_plan_time() {
+        let ctx = SessionContext::new();
+        ctx.register_udf(JSON_ARRAY_FIRST_UDF.clone());
+        // Planning alone, never execution, must reject it.
+        let error = match ctx.sql("SELECT json_array_first('[]', 'role')").await {
+            Err(error) => error,
+            Ok(frame) => frame.into_optimized_plan().unwrap_err(),
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("expects a JSON array, a key and at least one value"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -329,10 +416,10 @@ mod tests {
         // A text cut mid-element still starts with whole elements.
         let cut = r#"[{"role":"user","content":"kept"},{"role":"assistant","content":"cut of"#;
         assert_eq!(
-            first_match(cut, "role", "user"),
+            first_match(cut, "role", &["user"]),
             Some(r#"{"role":"user","content":"kept"}"#)
         );
-        assert_eq!(first_match(cut, "role", "assistant"), None);
+        assert_eq!(first_match(cut, "role", &["assistant"]), None);
     }
 
     #[test]
@@ -345,14 +432,14 @@ mod tests {
             {"role": "assistant", "tool_calls": [{"id": "1"}]},
         ])
         .to_string();
-        let tail = from_last_match(&array, "role", "user").unwrap();
+        let tail = from_last_match(&array, "role", &["user"]).unwrap();
         let tail: Vec<serde_json::Value> = serde_json::from_str(&tail).unwrap();
         assert_eq!(tail.len(), 2);
         assert_eq!(tail[0]["content"][0]["text"], "second question");
         assert_eq!(tail[1]["role"], "assistant");
         // A match on the first element is the array itself.
         assert_eq!(
-            from_last_match(&array, "role", "system").unwrap(),
+            from_last_match(&array, "role", &["system"]).unwrap(),
             array.as_str()
         );
         // A text that does not end as an array has no known last element.
@@ -360,7 +447,7 @@ mod tests {
             r#"[{"role":"user","content":"cut of"#,
             r#"[{"role":"user","content":"stray closer"}}]"#,
         ] {
-            assert_eq!(from_last_match(broken, "role", "user"), None, "{broken}");
+            assert_eq!(from_last_match(broken, "role", &["user"]), None, "{broken}");
         }
     }
 
@@ -375,14 +462,14 @@ mod tests {
             String::new(),
         ];
         for text in &texts {
-            assert_eq!(first_match(text, "role", "user"), None, "{text}");
-            assert_eq!(from_last_match(text, "role", "user"), None, "{text}");
+            assert_eq!(first_match(text, "role", &["user"]), None, "{text}");
+            assert_eq!(from_last_match(text, "role", &["user"]), None, "{text}");
         }
     }
 
     #[tokio::test]
     async fn functions_pick_in_sql_and_keep_the_string_layout() {
-        let user = json!({"role": "user", "content": "what is the p99?"});
+        let user = json!({"role": "User", "content": "what is the p99?"});
         let reply = json!({"role": "assistant", "content": "12 ms"});
         let array = json!([{"role": "system", "content": "s".repeat(10_000)}, user, reply]);
         let array = array.to_string();
@@ -405,8 +492,8 @@ mod tests {
             .unwrap();
             let out = ctx
                 .sql(
-                    "SELECT json_array_first(c, 'role', 'user') AS first, \
-                     json_array_from_last(c, 'role', 'user') AS tail, \
+                    "SELECT json_array_first(c, 'role', 'user', 'human') AS first, \
+                     json_array_from_last(c, 'role', 'human', 'user') AS tail, \
                      COALESCE('[' || json_array_first(c, 'role', 'user') || ']', c) AS wrapped \
                      FROM t",
                 )
