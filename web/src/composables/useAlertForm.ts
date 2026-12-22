@@ -2133,7 +2133,11 @@ export function useAlertForm(
       const serverText = data?.message || data?.error || (typeof data === "string" ? data : "");
       toast({
         variant: "error",
-        message: raw(serverText) || t("alerts.messages.saveFailedNoResponse"),
+        message:
+          raw(serverText) ||
+          (err.response
+            ? t("alerts.messages.saveFailedWithStatus", { status: raw(err.response.status) })
+            : t("alerts.messages.saveFailedNoResponse")),
       });
     }
   };

@@ -586,6 +586,26 @@ describe("AddAlert (OForm owner)", () => {
         );
       });
 
+      it("names the HTTP status when the save fails with an empty body", async () => {
+        vi.mocked(searchService.search).mockResolvedValueOnce({ data: {} } as never);
+        vi.mocked(alertsService.create_by_alert_id).mockRejectedValueOnce({
+          response: { status: 502, data: {} },
+        });
+        wrapper = mountAlert();
+        await flushPromises();
+        seedSql(wrapper.vm.form, 'SELECT count(*) AS total FROM "_rundata"');
+
+        await saveSettled();
+        await vi.waitFor(() =>
+          expect(toast).toHaveBeenCalledWith(
+            expect.objectContaining({
+              variant: "error",
+              message: "Couldn't save the alert (HTTP 502). Try again.",
+            }),
+          ),
+        );
+      });
+
       it("runs the cheap save gates before the SQL check", async () => {
         wrapper = mountAlert();
         await flushPromises();
