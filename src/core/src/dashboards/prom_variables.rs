@@ -29,6 +29,8 @@ static LABEL_NAME: LazyLock<Regex> =
 pub enum PromVariableQuery<'a> {
     /// The selector or expression the function evaluates.
     Reads(&'a str),
+    /// `label_values(selector, label)`: the values `label` takes among the selector's series.
+    LabelValues { selector: &'a str, label: &'a str },
     /// `label_values(label)`, `label_names()` or `metrics(regex)`: a lookup across every metric.
     EveryMetric,
     /// Text that is not `label_values`, `label_names`, `metrics` or `query_result` called.
@@ -67,7 +69,7 @@ fn label_values<'a>(args: &'a str, commas: &[usize]) -> PromVariableQuery<'a> {
     } else if selector.is_empty() {
         PromVariableQuery::EveryMetric
     } else {
-        PromVariableQuery::Reads(selector)
+        PromVariableQuery::LabelValues { selector, label }
     }
 }
 
@@ -106,11 +108,26 @@ mod tests {
     #[test]
     fn variable_functions_name_the_expression_they_evaluate() {
         let cases = [
-            (r#"label_values(up{a="x,y"}, job)"#, Reads(r#"up{a="x,y"}"#)),
-            (" label_values( up , job ) ", Reads("up")),
+            (
+                r#"label_values(up{a="x,y"}, job)"#,
+                LabelValues {
+                    selector: r#"up{a="x,y"}"#,
+                    label: "job",
+                },
+            ),
+            (
+                " label_values( up , job ) ",
+                LabelValues {
+                    selector: "up",
+                    label: "job",
+                },
+            ),
             (
                 r#"label_values(up{a="\"),"}, job)"#,
-                Reads(r#"up{a="\"),"}"#),
+                LabelValues {
+                    selector: r#"up{a="\"),"}"#,
+                    label: "job",
+                },
             ),
             ("label_values(job)", EveryMetric),
             ("label_names()", EveryMetric),
