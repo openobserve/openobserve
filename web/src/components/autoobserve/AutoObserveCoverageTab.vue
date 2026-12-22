@@ -316,9 +316,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           tree
           :row-rail-tone="railTone"
           :row-class="rowClass"
+          :expand-on-row-click="isGroup"
           class="min-h-0 flex-1"
           data-test="autoobserve-coverage-matrix"
           @sort-change="onSort"
+          @row-click="openRow"
         >
           <template #cell-service="{ row }">
             <span class="text-text-heading font-medium">{{
@@ -841,6 +843,11 @@ watch(
 
 const selectService = (service: string) => {
   selected.value = selected.value?.service === service ? null : { service, signal: null };
+};
+
+// A group row only expands; a service row opens its drawer and, unlike a hex, never closes it.
+const openRow = (row: CoverageTableRow) => {
+  if (!isGroup(row) && selected.value?.service !== row.service) selectService(row.service);
 };
 
 watch(fill, () => {

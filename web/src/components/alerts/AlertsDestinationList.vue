@@ -947,7 +947,7 @@ export default defineComponent({
         .catch((err: any) => {
           // A network failure has no `err.response` at all, and a non-409 code used
           // to fall through silently; the row stays either way, so it has to say why.
-          if (err?.response?.status === 403) return;
+          if (err?.response?.status === 403 || isAuthzOutageError(err)) return;
           const message =
             err?.response?.data?.message ||
             err?.response?.data?.error ||
@@ -1160,7 +1160,7 @@ export default defineComponent({
           error.response?.data?.message ||
           error?.message ||
           t("alerts.messages.bulkDeleteDestinationsFailed");
-        if (error.response?.status !== 403 && error?.status !== 403) {
+        if (error.response?.status !== 403 && error?.status !== 403 && !isAuthzOutageError(error)) {
           toast({
             variant: "error",
             message: errorMessage,

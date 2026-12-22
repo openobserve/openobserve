@@ -143,6 +143,12 @@ impl<'a> ToolPart<'a> {
         toolsets.split(self.part.get("tool")?.as_str()?)
     }
 
+    /// The part's tool name as the agent had it, before any prefix is stripped or `tools_call`
+    /// unwrapped.
+    pub(crate) fn raw_tool(&self) -> Option<&'a str> {
+        self.part.get("tool")?.as_str()
+    }
+
     /// What a row shows: `tool`, or `<toolset> · <tool>` for a toolset call.
     pub(crate) fn label(&self, toolsets: &ToolsetNames) -> String {
         self.vendor(toolsets)

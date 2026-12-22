@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 // What useAlertForm saves once the real AddAlert drives it; the pure helpers are in useAlertForm.spec.ts.
+import { toast } from "@/lib/feedback/Toast/useToast";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import AddAlert from "@/components/alerts/AddAlert.vue";
@@ -220,6 +221,31 @@ describe("useAlertForm in the alert page", () => {
     const sent = vi.mocked(alertsService.create_by_alert_id).mock.calls[0][1] as any;
     expect(sent.pending_period_sec).toBe(seconds);
   });
+
+  describe.each(["create_by_alert_id", "update_by_alert_id"] as const)(
+    "alert save %s",
+    (method) => {
+      it.each([
+        ["outage", { error_code: "authz_unavailable", message: "down" }, ["loading"]],
+        ["ordinary failure", { message: "busy" }, ["loading", "error"]],
+      ])("dismisses the loading toast on %s", async (_, data, variants) => {
+        if (method === "update_by_alert_id") {
+          await openSaved();
+        } else {
+          await open({ modelValue: savedAlert({ id: undefined, name: "" }) });
+          wrapper.vm.form.setFieldValue("name", "new_alert");
+          await flushPromises();
+        }
+        const dismiss = Object.assign(vi.fn(), { id: "saving" });
+        vi.mocked(toast).mockClear().mockReturnValueOnce(dismiss);
+        vi.mocked(alertsService[method]).mockRejectedValueOnce({ response: { status: 503, data } });
+        await save();
+        expect(alertsService[method]).toHaveBeenCalledTimes(1);
+        expect(dismiss).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(toast).mock.calls.map(([o]) => o.variant)).toEqual(variants);
+      });
+    },
+  );
 
   it("takes the filled-in SQL out again when the SQL tab was only looked at", async () => {
     await openSaved({

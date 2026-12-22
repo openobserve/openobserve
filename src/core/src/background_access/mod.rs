@@ -1256,13 +1256,15 @@ fn variable_query_sources(
         }]
     };
     match PromVariableQuery::parse(query) {
-        PromVariableQuery::Reads(expr) => panel_query_sources(
-            org_id,
-            expr,
-            QueryLanguage::PromQl,
-            StreamType::Metrics,
-            values,
-        ),
+        PromVariableQuery::Reads(expr) | PromVariableQuery::LabelValues { selector: expr, .. } => {
+            panel_query_sources(
+                org_id,
+                expr,
+                QueryLanguage::PromQl,
+                StreamType::Metrics,
+                values,
+            )
+        }
         PromVariableQuery::EveryMetric => {
             unparseable("the lookup spans every metric, so no stream can be checked")
         }

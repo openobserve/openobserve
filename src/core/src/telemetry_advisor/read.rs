@@ -271,6 +271,8 @@ pub struct FieldView {
     pub sensitive: bool,
     /// Patterns its sampled values matched often enough to count.
     pub patterns: Vec<SensitiveHits>,
+    /// A metric label the merge analysis accepts.
+    pub mergeable: bool,
 }
 
 /// The field table; the sample's figures come from the stream's latest sample, if any.
@@ -345,6 +347,13 @@ impl FieldParams {
             page_size: self.page_size,
         }
     }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct LabelMergeParams {
+    /// Labels to merge, comma-separated.
+    pub labels: String,
 }
 
 /// One stream's latest sample, as its rows read back.
@@ -762,6 +771,7 @@ pub fn field_views(
                             .collect()
                     })
                     .unwrap_or_default(),
+                mergeable: false,
             }
         })
         .filter(|view| match params.flag {
