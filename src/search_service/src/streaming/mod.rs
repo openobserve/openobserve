@@ -29,9 +29,7 @@ use std::{sync::Arc, time::Instant};
 use config::{
     cluster::LOCAL_NODE,
     meta::{
-        search::{
-            CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response, StreamResponses,
-        },
+        search::{PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response, StreamResponses},
         self_reporting::usage::{RequestStats, UsageType},
     },
     utils::time::now_micros,
@@ -71,8 +69,10 @@ struct PartitionedSearch<'a> {
     vrl: Option<SearchVrl>,
     pagination: Pagination,
     progress: TimeProgress,
-    row_cap: Option<usize>,
     plan: PartitionPlan,
+    /// Results not sent yet: a streaming aggs slice that sends nothing, or the page a
+    /// `#ResultArray#` VRL waits for until every partition has run.
+    held: Option<Response>,
     scan_size: usize,
     scan_records: usize,
     /// Rows sent, for the summary log.
@@ -87,39 +87,31 @@ impl<'a> PartitionedSearch<'a> {
             sql: resolved.sql,
             finish: resolved.chunk_finish,
             vrl: resolved.vrl,
-            pagination: Pagination::new(&input.req),
+            pagination: Pagination::new(
+                &input.req,
+                resolved.capped,
+                input.mode == SearchMode::WholeWindow,
+            ),
             progress: TimeProgress::new((input.req.query.start_time, input.req.query.end_time)),
-            row_cap: resolved.row_cap,
             plan: PartitionPlan::Whole([input.req.query.start_time, input.req.query.end_time]),
+            held: None,
             scan_size: 0,
             scan_records: 0,
             records: 0,
         }
     }
 
-    /// Searches the whole window at once and sends the result as the search shaped it.
-    async fn run_whole_window(&mut self) -> Result<(), infra::errors::Error> {
-        let input = self.input;
-        let (trace_id, req) = (&input.trace_id, &input.req);
-
-        let fetched = Fetched::Searched(now_micros());
-        let mut res = self.search(trace_id, req, None).await?;
-        self.report_usage(trace_id, req, &res, fetched).await;
-        self.run_vrl(&mut res)?;
-
-        let window = (req.query.start_time, req.query.end_time);
-        self.send_chunk(res, window, true).await;
-        Ok(())
-    }
-
-    /// Splits the window into partitions and searches them in order until the page is full.
+    /// Splits the window into partitions, one for a whole-window search, and searches them in
+    /// order until the page is full.
     #[tracing::instrument(name = "service:search:stream_execution:search_window", skip_all)]
     async fn run_partitions(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
         let trace_id = &input.trace_id;
         let req = &input.req;
 
-        self.plan = partition::plan_partitions(input, self.sql.clone()).await?;
+        if input.mode != SearchMode::WholeWindow {
+            self.plan = partition::plan_partitions(input, self.sql.clone()).await?;
+        }
         let streaming_aggs = self.plan.streaming_aggs().is_some();
         let ranges = self.plan.ranges();
         log::info!(
@@ -128,16 +120,13 @@ impl<'a> PartitionedSearch<'a> {
         );
 
         let partition_num = ranges.len();
-        // A partition that sends nothing leaves its result here; the next chunk sent carries its
-        // cost, which the UI sums per chunk.
-        let mut pending: Option<Response> = None;
         for (idx, [start_time, end_time]) in ranges.into_iter().enumerate() {
             let last = idx + 1 == partition_num;
             let mut part_req = req.clone();
             part_req.query.start_time = start_time;
             part_req.query.end_time = end_time;
             part_req.query.size = self.pagination.rows_to_fetch(streaming_aggs);
-            part_req.query.from = 0;
+            part_req.query.from = self.pagination.plan_offset;
             let part_trace_id = if partition_num == 1 {
                 trace_id.clone()
             } else {
@@ -145,19 +134,23 @@ impl<'a> PartitionedSearch<'a> {
             };
 
             let source = self.plan.source(idx);
-            let (res, fetched) = self
+            let (mut res, fetched) = self
                 .fetch_partition(source, &part_trace_id, &part_req)
                 .await?;
             self.report_usage(&part_trace_id, &part_req, &res, fetched)
                 .await;
-            merge_chunk(&mut pending, res, streaming_aggs);
 
-            if self.plan.sends(idx) {
-                let mut res = pending.take().unwrap_or_default();
-                self.cut_to_page(&mut res)?;
-                if !self.send_chunk(res, (start_time, end_time), last).await {
-                    break;
-                }
+            // A slice that sends nothing holds only its own window, so nothing pages it.
+            let sends = self.plan.sends(idx);
+            if sends {
+                self.cut_to_page(&mut res, part_req.query.size);
+            }
+            let done = last || self.pagination.is_full();
+            if !self
+                .send_page(res, (start_time, end_time), sends, done)
+                .await?
+            {
+                break;
             }
 
             let percent = self.progress.advance(start_time, end_time);
@@ -269,20 +262,61 @@ impl<'a> PartitionedSearch<'a> {
         .await;
     }
 
-    /// Cuts a partition result down to its share of the requested page.
-    fn cut_to_page(&mut self, res: &mut Response) -> Result<(), infra::errors::Error> {
+    /// Cuts a fetch of `asked` rows down to its share of the requested page; `from` and `size`
+    /// count rows before the VRL, and the rows it drops are never refilled.
+    fn cut_to_page(&mut self, res: &mut Response, asked: i64) {
         let streaming_aggs = self.plan.streaming_aggs().is_some();
 
-        // Sorted first, so the cut rows are the ones the chunk order puts last. The VRL sees only
-        // the rows this partition fetched, so the rows it drops are refilled by later partitions
-        // alone.
+        // Sorted first, so the rows the cut drops are the ones the chunk order puts last.
         sort_unordered_chunk(res, self.input.fallback_order_by_col.as_deref());
-        self.run_vrl(res)?;
-        self.pagination.skip(res, streaming_aggs);
-        if !streaming_aggs {
-            self.pagination.take(res);
+
+        let was_partial = res.is_partial;
+        self.pagination.cap(res, asked, streaming_aggs);
+        if res.is_partial && !was_partial {
+            add_partial_error_message(res);
         }
-        Ok(())
+
+        self.pagination.skip(res, streaming_aggs);
+        self.pagination.take(res, streaming_aggs);
+    }
+
+    /// Holds results until a chunk is due: a row VRL runs on each partition that `sends`, an array
+    /// VRL once on the page held from every partition when `done`. False once the client has left.
+    async fn send_page(
+        &mut self,
+        res: Response,
+        window: (i64, i64),
+        sends: bool,
+        done: bool,
+    ) -> Result<bool, infra::errors::Error> {
+        merge_chunk(&mut self.held, res, self.plan.streaming_aggs().is_some());
+
+        let array_vrl = self.vrl.as_ref().is_some_and(SearchVrl::is_result_array);
+        let due = if array_vrl { done } else { sends };
+        let Some(mut page) = self.held.take_if(|_| due) else {
+            return Ok(true);
+        };
+
+        self.run_vrl(&mut page)?;
+        self.finish.apply(&mut page);
+
+        self.scan_size += page.scan_size;
+        self.scan_records += page.scan_records;
+        // A streaming aggs chunk holds every row so far, so it replaces the count.
+        let streaming_id = self.plan.streaming_aggs().map(|run| run.state.id.as_str());
+        if streaming_id.is_some() {
+            self.records = page.hits.len();
+        } else {
+            self.records += page.hits.len();
+        }
+
+        let query = &self.input.req.query;
+        let window = if array_vrl {
+            (query.start_time, query.end_time)
+        } else {
+            window
+        };
+        Ok(self.emit.chunk(page, streaming_id, window).await)
     }
 
     fn run_vrl(&self, res: &mut Response) -> Result<(), infra::errors::Error> {
@@ -293,36 +327,6 @@ impl<'a> PartitionedSearch<'a> {
         vrl.apply(res, &self.input.trace_id)?;
         res.total = res.hits.len();
         Ok(())
-    }
-
-    /// Finishes a chunk over `window`, counts it for the summary log and sends it; false once the
-    /// client has left. `last` marks the window's final chunk.
-    async fn send_chunk(&mut self, mut res: Response, window: (i64, i64), last: bool) -> bool {
-        self.finish.apply(&mut res);
-
-        // A streaming aggs chunk is replaced by the next, so only the last one is capped, else it
-        // reads partial.
-        let streaming_aggs = self.plan.streaming_aggs();
-        if let Some(cap) = self.row_cap {
-            if streaming_aggs.is_none() {
-                apply_row_cap(&mut res, cap, self.records);
-            } else if last {
-                apply_row_cap(&mut res, cap, 0);
-            }
-        }
-
-        self.scan_size += res.scan_size;
-        self.scan_records += res.scan_records;
-        // A streaming aggs chunk holds every row so far, so it replaces the count.
-        if streaming_aggs.is_some() {
-            self.records = res.hits.len();
-        } else {
-            self.records += res.hits.len();
-        }
-
-        self.emit
-            .chunk(res, streaming_aggs.map(|run| run.state.id.as_str()), window)
-            .await
     }
 }
 
@@ -366,11 +370,7 @@ pub async fn stream_search(
     };
 
     let mut run = PartitionedSearch::new(&input, emit, resolved);
-    let searched = match input.mode {
-        SearchMode::WholeWindow => run.run_whole_window().await,
-        SearchMode::Partitions | SearchMode::FoldedPartitions => run.run_partitions().await,
-    };
-    if let Err(e) = searched {
+    if let Err(e) = run.run_partitions().await {
         return Err(run.emit.fail(e).await);
     }
 
@@ -417,20 +417,6 @@ pub(crate) fn apply_range_warning(
     res.new_end_time = Some(new_end);
 }
 
-/// Cuts `res` to the rows `cap` leaves after `before` earlier rows, and reports the cut.
-fn apply_row_cap(res: &mut Response, cap: usize, before: usize) {
-    let room = cap.saturating_sub(before);
-    if res.hits.len() > room {
-        res.hits.truncate(room);
-        res.total = res.hits.len();
-        res.is_partial = true;
-        if !res.function_error.iter().any(|e| e == CAPPED_RESULTS_MSG) {
-            res.function_error.push(CAPPED_RESULTS_MSG.to_string());
-        }
-    }
-    res.size = res.size.min(cap as i64);
-}
-
 /// Adds the partial-result notice, unless a missing stream already explains the gap.
 fn add_partial_error_message(res: &mut Response) {
     if res.is_partial
@@ -474,7 +460,7 @@ mod tests {
     use std::sync::Arc;
 
     use config::meta::{
-        search::{Request, Response, StreamResponses},
+        search::{CAPPED_RESULTS_MSG, Request, Response, StreamResponses},
         stream::StreamType,
     };
     use tokio::sync::mpsc;
@@ -482,16 +468,11 @@ mod tests {
     use tracing_subscriber::Registry;
 
     use super::{
-        CAPPED_RESULTS_MSG, ChunkFinish, Emitter, PARTIAL_ERROR_RESPONSE_MESSAGE, PartitionPlan,
-        PartitionedSearch, ResolvedSearch, SearchInput, SearchVrl, Sql, add_partial_error_message,
-        apply_range_warning, apply_row_cap, stream_search,
-    };
-    use crate::{
-        datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsState,
-        partition::aggregate::StreamingAggsRun,
+        ChunkFinish, Emitter, PARTIAL_ERROR_RESPONSE_MESSAGE, PartitionedSearch, ResolvedSearch,
+        SearchInput, SearchVrl, Sql, add_partial_error_message, apply_range_warning, stream_search,
     };
 
-    fn resolved(vrl: Option<SearchVrl>, row_cap: Option<usize>) -> ResolvedSearch {
+    fn resolved(vrl: Option<SearchVrl>, capped: bool) -> ResolvedSearch {
         let sql = Sql {
             sql: "SELECT * FROM logs".to_string(),
             is_complex: false,
@@ -519,7 +500,7 @@ mod tests {
                 clamp: None,
             },
             vrl,
-            row_cap,
+            capped,
         }
     }
 
@@ -539,97 +520,80 @@ mod tests {
         assert!(!r.is_partial && r.function_error.is_empty() && r.new_start_time.is_none());
     }
 
-    #[test]
-    fn row_cap_cuts_only_the_rows_past_the_cap() {
-        let rows = |n: usize| Response {
-            hits: (0..n).map(|i| serde_json::json!({ "i": i })).collect(),
-            total: n,
-            size: 3,
-            ..Default::default()
-        };
-        let mut under = rows(2);
-        apply_row_cap(&mut under, 2, 0);
-        assert_eq!(
-            (under.hits.len(), under.size, under.is_partial),
-            (2, 2, false)
-        );
-        assert!(under.function_error.is_empty());
-
-        let mut over = rows(3);
-        apply_row_cap(&mut over, 2, 0);
-        assert_eq!((over.hits.len(), over.total, over.size), (2, 2, 2));
-        assert!(over.is_partial);
-        assert_eq!(over.function_error, vec![CAPPED_RESULTS_MSG]);
-
-        let mut later = rows(3);
-        apply_row_cap(&mut later, 4, 3);
-        assert_eq!((later.hits.len(), later.total), (1, 1));
-        assert!(later.is_partial);
-    }
-
-    #[test]
-    fn the_vrl_runs_on_the_fetched_rows_before_the_page_cut() {
+    #[tokio::test]
+    async fn the_vrl_runs_on_the_page_cut() {
         let mut req = Request::default();
         req.query.size = 2;
         let input = SearchInput::new("t", "org", StreamType::Logs, req);
-        let (tx, _rx) = mpsc::channel(1);
-        let page = |vrl: &str, hits: &[i64]| {
-            let resolved = resolved(
-                SearchVrl::new(Some(vrl), "default", vec!["logs".to_string()]),
-                None,
-            );
+        let (tx, mut rx) = mpsc::channel(4);
+        let run = |vrl: &str| {
+            let vrl = SearchVrl::new(Some(vrl), "default", vec!["logs".to_string()]);
             let emit = Emitter::new("t".to_string(), tx.clone());
-            let mut run = PartitionedSearch::new(&input, emit, resolved);
-            let fetched = hits
-                .iter()
-                .take(run.pagination.rows_to_fetch(false) as usize);
-            let mut res = Response {
-                hits: fetched.map(|a| serde_json::json!({ "a": a })).collect(),
-                ..Default::default()
-            };
-            run.cut_to_page(&mut res).unwrap();
-            let rows = res
-                .hits
-                .iter()
-                .map(|h| h["a"].as_i64().unwrap())
-                .collect::<Vec<_>>();
-            (rows, res.total)
+            PartitionedSearch::new(&input, emit, resolved(vrl, false))
         };
-
-        assert_eq!(page("if .a == 4 { abort }", &[4, 3, 2, 1]), (vec![3], 1));
-        let array = "#ResultArray#\n. = append(array!(.), [{\"a\": 9}])";
-        assert_eq!(page(array, &[1]), (vec![1, 9], 2));
-        assert_eq!(page(array, &[2, 1]), (vec![2, 1], 2));
-    }
-
-    #[tokio::test]
-    async fn the_row_cap_cuts_only_the_last_streaming_aggs_chunk() {
-        let input = SearchInput::new("t", "org", StreamType::Logs, Request::default());
-        let (tx, mut rx) = mpsc::channel(2);
-        let resolved = resolved(None, Some(2));
-        let mut run = PartitionedSearch::new(&input, Emitter::new("t".to_string(), tx), resolved);
-        let state = StreamingAggsState::new("s".into(), String::new(), None, false);
-        run.plan = PartitionPlan::Aggregate(StreamingAggsRun::new(state, Vec::new(), false));
-
-        let rows = |n: usize| Response {
-            hits: (0..n).map(|a| serde_json::json!({ "a": a })).collect(),
-            total: n,
+        let rows = |hits: &[i64]| Response {
+            hits: hits.iter().map(|a| serde_json::json!({ "a": a })).collect(),
+            total: hits.len(),
             ..Default::default()
         };
-        assert!(run.send_chunk(rows(3), (0, 1), false).await);
-        assert!(run.send_chunk(rows(3), (1, 2), true).await);
 
-        let mut chunks = Vec::new();
-        for _ in 0..2 {
+        let mut sent = async || {
             let Some(Ok(StreamResponses::SearchResponse { results, .. })) = rx.recv().await else {
-                panic!("expected a search response");
+                panic!("no page was sent");
             };
-            chunks.push(results);
+            let hits = results.hits.iter().map(|h| h["a"].as_i64().unwrap());
+            (hits.collect::<Vec<_>>(), results.total)
+        };
+
+        let mut by_row = run("if .a == 4 { abort }");
+        let mut res = rows(&[4, 3, 2]);
+        by_row.cut_to_page(&mut res, 2);
+        assert!(by_row.send_page(res, (0, 0), true, false).await.unwrap());
+        assert_eq!(sent().await, (vec![3], 1));
+
+        // An array VRL waits for both partitions, then sees their page once.
+        let mut by_array = run("#ResultArray#\n. = append(array!(.), [{\"a\": 9}])");
+        for (part, done) in [(2, false), (1, true)] {
+            let mut res = rows(&[part]);
+            by_array.cut_to_page(&mut res, 2);
+            assert!(by_array.send_page(res, (0, 0), true, done).await.unwrap());
         }
-        assert_eq!(chunks[0].hits.len(), 3);
-        assert!(!chunks[0].is_partial);
-        assert_eq!(chunks[1].hits.len(), 2);
-        assert!(chunks[1].is_partial);
+        assert_eq!(sent().await, (vec![2, 1, 9], 3));
+    }
+
+    #[test]
+    fn a_full_page_stays_flagged_and_full_when_the_vrl_drops_rows() {
+        let limit = config::get_config().limit.query_default_limit;
+        let mut req = Request::default();
+        req.query.size = limit + 1;
+        let input = SearchInput::new("t", "org", StreamType::Logs, req);
+
+        let (tx, _rx) = mpsc::channel(1);
+        let drop_one = SearchVrl::new(
+            Some("if .a == 1 { abort }"),
+            "default",
+            vec!["logs".to_string()],
+        );
+        let emit = Emitter::new("t".to_string(), tx);
+        let mut run = PartitionedSearch::new(&input, emit, resolved(drop_one, true));
+
+        let fetched = run.pagination.rows_to_fetch(false);
+        let mut res = Response {
+            hits: (0..fetched)
+                .map(|a| serde_json::json!({ "a": a }))
+                .collect(),
+            total: fetched as usize,
+            ..Default::default()
+        };
+        run.cut_to_page(&mut res, fetched);
+        run.run_vrl(&mut res).unwrap();
+
+        assert_eq!(res.hits.len() as i64, limit - 1);
+        assert_eq!(
+            res.function_error,
+            vec![CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE]
+        );
+        assert!(res.is_partial && run.pagination.is_full());
     }
 
     #[tokio::test]

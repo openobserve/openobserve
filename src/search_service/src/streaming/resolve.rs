@@ -21,15 +21,12 @@ use config::{
         search::{Request, Response, SearchEventType},
         sql::{TableReferenceExt, resolve_stream_names},
     },
-    utils::sql::is_eligible_for_histogram,
+    utils::sql::{is_eligible_for_histogram, is_explain_query},
 };
 
 use super::apply_range_warning;
 use crate::{
-    input::{SearchInput, SearchMode},
-    query_range::apply_range_limit,
-    raw_streams::resolve_input,
-    sql::Sql,
+    input::SearchInput, query_range::apply_range_limit, raw_streams::resolve_input, sql::Sql,
     vrl::SearchVrl,
 };
 
@@ -39,8 +36,8 @@ pub(crate) struct ResolvedSearch {
     pub(crate) sql: Arc<Sql>,
     pub(crate) chunk_finish: ChunkFinish,
     pub(crate) vrl: Option<SearchVrl>,
-    /// The row count a folded search is cut back to.
-    pub(crate) row_cap: Option<usize>,
+    /// The request asked for no size, so it fetches the default limit plus one look-ahead row.
+    pub(crate) capped: bool,
 }
 
 impl ResolvedSearch {
@@ -54,7 +51,8 @@ impl ResolvedSearch {
 
         let is_histogram_eligible = is_eligible_for_histogram(&input.req.query.sql).ok();
         Sql::prepare_query(&mut input.req.query)?;
-        let (mut sql, row_cap) = resolve_sql(input).await?;
+        let mut sql = resolve_sql(input).await?;
+        let capped = resolve_default_page(&mut input.req);
 
         resolve_input(input).await;
         sql.raw_streams = input.raw_streams.clone().unwrap_or_default();
@@ -71,7 +69,7 @@ impl ResolvedSearch {
                 is_histogram_eligible,
                 clamp: range_warning.map(|warning| (warning, window)),
             },
-            row_cap,
+            capped,
         })
     }
 }
@@ -94,11 +92,8 @@ impl ChunkFinish {
     }
 }
 
-/// Resolves the SQL, filling in the search type, size and histogram interval, and returns it with
-/// a folded search's row cap.
-async fn resolve_sql(
-    input: &mut SearchInput,
-) -> Result<(Sql, Option<usize>), infra::errors::Error> {
+/// Resolves the SQL, filling in the search type, size and histogram interval.
+async fn resolve_sql(input: &mut SearchInput) -> Result<Sql, infra::errors::Error> {
     let req: &mut Request = &mut input.req;
     let search_type = *req.search_type.get_or_insert(SearchEventType::Other);
     let sql = Sql::new(
@@ -114,35 +109,43 @@ async fn resolve_sql(
         req.query.histogram_interval = interval;
     }
 
-    let default_limit = get_config().limit.query_default_limit;
-    let folded = input.mode == SearchMode::FoldedPartitions;
-    let whole_window = input.mode == SearchMode::WholeWindow;
-    // An explicit SQL LIMIT wins over the request size.
-    let limit = sql.limit_clause.unwrap_or(req.query.size);
-    // A folded search with no SQL LIMIT keeps the default limit, unless the caller asked for no
-    // cap.
-    let row_cap = (folded && limit <= 0 && limit > QUERY_WITH_NO_LIMIT && default_limit > 0)
-        .then_some(default_limit as usize);
-    match limit {
-        n if n > 0 => req.query.size = n,
-        _ if folded => {
-            if let Some(cap) = row_cap {
-                req.query.size = cap as i64 + 1;
-            }
-        }
-        // A whole window keeps 0, so the leader still marks rows past the default limit capped.
-        0 if !whole_window => req.query.size = default_limit,
-        _ => {}
+    // The SQL's own LIMIT wins and pages by its own OFFSET; every partition derives from this.
+    if let Some(limit) = sql.limit_clause {
+        req.query.size = limit;
+        req.query.from = 0;
     }
 
-    Ok((sql, row_cap))
+    Ok(sql)
+}
+
+/// Turns a request that asked for no size into a page of the default limit plus one row, which
+/// shows that more rows exist; true when it did.
+fn resolve_default_page(req: &mut Request) -> bool {
+    let size = req.query.size;
+    let default_limit = get_config().limit.query_default_limit;
+    // A size at or below `QUERY_WITH_NO_LIMIT` asks for no limit at all.
+    let asked_none = size <= 0 && size > QUERY_WITH_NO_LIMIT;
+    if !asked_none || default_limit <= 0 || is_explain_query(&req.query.sql) {
+        return false;
+    }
+
+    req.query.size = default_limit + 1;
+    true
 }
 
 #[cfg(test)]
 mod tests {
-    use config::meta::search::Response;
+    use arrow_schema::{DataType, Field, Schema};
+    use config::{
+        QUERY_WITH_NO_LIMIT, get_config,
+        meta::{
+            search::{Request, Response},
+            stream::StreamType,
+        },
+    };
 
-    use super::ChunkFinish;
+    use super::{ChunkFinish, resolve_default_page, resolve_sql};
+    use crate::input::SearchInput;
 
     #[test]
     fn apply_sets_the_histogram_flag_and_the_clamp() {
@@ -156,5 +159,53 @@ mod tests {
         assert_eq!(res.is_histogram_eligible, Some(true));
         assert!(res.is_partial);
         assert_eq!(res.new_start_time, Some(5));
+    }
+
+    #[test]
+    fn only_a_request_without_a_size_gets_the_default_page() {
+        let default = get_config().limit.query_default_limit;
+        let resolve = |sql: &str, size: i64| {
+            let mut req = Request::default();
+            req.query.sql = sql.to_string();
+            req.query.size = size;
+            let capped = resolve_default_page(&mut req);
+            (capped, req.query.size)
+        };
+
+        assert_eq!(resolve("SELECT * FROM t", 0), (true, default + 1));
+        assert_eq!(resolve("SELECT * FROM t", -1), (true, default + 1));
+        assert_eq!(resolve("SELECT * FROM t", 5), (false, 5));
+        let unlimited = (false, QUERY_WITH_NO_LIMIT);
+        assert_eq!(resolve("SELECT * FROM t", QUERY_WITH_NO_LIMIT), unlimited);
+        assert_eq!(resolve("EXPLAIN SELECT * FROM t", 0), (false, 0));
+    }
+
+    #[tokio::test]
+    async fn a_sql_limit_owns_the_page_so_the_request_from_is_dropped() {
+        infra::db_init().await.unwrap();
+
+        let schema = Schema::new(vec![Field::new("_timestamp", DataType::Int64, false)]);
+        let at = Some(1_700_000_000_000_000);
+        infra::schema::merge("resolve_test", "default", StreamType::Logs, &schema, at)
+            .await
+            .unwrap();
+
+        let resolve = async |sql: &str| {
+            let mut req = Request::default();
+            req.query.sql = sql.to_string();
+            req.query.start_time = 1_700_000_000_000_000;
+            req.query.end_time = 1_700_086_400_000_000;
+            req.query.from = 50;
+            req.query.size = 10;
+
+            let mut input = SearchInput::new("t", "resolve_test", StreamType::Logs, req);
+            resolve_sql(&mut input).await.unwrap();
+            (input.req.query.from, input.req.query.size)
+        };
+
+        assert_eq!(resolve(r#"SELECT * FROM "default""#).await, (50, 10));
+
+        let limited = r#"SELECT * FROM "default" LIMIT 100 OFFSET 50"#;
+        assert_eq!(resolve(limited).await, (0, 100));
     }
 }

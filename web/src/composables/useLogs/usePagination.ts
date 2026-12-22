@@ -95,8 +95,7 @@ export const usePagination = () => {
       }
 
       if (searchObj.meta.sqlMode == true && parsedSQL != undefined) {
-        // if query has aggregation or groupby then we need to set size to -1 to get all records
-        //here BE return all the records if we set the size to -1 and we are doing it as we dont support pagination for aggregation and groupby
+        // Aggregations are not paged; size -1 makes the backend cut them to ZO_QUERY_DEFAULT_LIMIT and flag the cut.
         if (hasAggregation(parsedSQL?.columns) || parsedSQL.groupby != null) {
           queryReq.query.size = -1;
         }

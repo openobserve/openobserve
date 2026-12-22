@@ -31,8 +31,8 @@ use super::{
 };
 use crate::input::SearchInput;
 
-/// Which failed query fails a whole one-shot multi search; any other leaves it partial.
-/// A permission-service outage always fails it, so missing rows never pass as a partial answer.
+/// Which failed query fails a whole one-shot multi search; any other leaves it partial. A
+/// permission-service outage or an invalid request, such as a negative `from`, always fails it.
 #[derive(Clone, Copy, Debug)]
 pub enum FailOn {
     /// A cancelled query, which `_search_multi` answers with 429.
@@ -45,7 +45,7 @@ impl FailOn {
     fn fails(self, failure: &QueryError) -> bool {
         if matches!(
             failure.error,
-            Error::ErrorCode(ErrorCodes::AuthzUnavailable(_))
+            Error::ErrorCode(ErrorCodes::AuthzUnavailable(_) | ErrorCodes::InvalidParams(_))
         ) {
             return true;
         }
@@ -378,6 +378,11 @@ mod tests {
             error: Error::ErrorCode(ErrorCodes::AuthzUnavailable("timeout".to_string())),
         };
         assert!(FailOn::Cancel.fails(&outage) && FailOn::FirstQuery.fails(&outage));
+        let invalid = QueryError {
+            query_index: 1,
+            error: config::meta::search::QueryOutOfRange("from").into(),
+        };
+        assert!(FailOn::Cancel.fails(&invalid) && FailOn::FirstQuery.fails(&invalid));
     }
 
     #[test]
