@@ -64,6 +64,23 @@ function namespaceTablePanel(id, key, where = '') {
   };
 }
 
+// No saved value, so the variable must resolve from its query on load.
+function namespaceVariable(name = 'ns') {
+  return {
+    type: 'query_values',
+    name,
+    label: name,
+    query_data: { stream_type: 'logs', stream: STREAM, field: NAMESPACE_FIELD, max_record_size: null, filter: [] },
+    value: '',
+    options: [],
+    multiSelect: false,
+    hideOnDashboard: false,
+    selectAllValueForMultiSelect: 'first',
+    customMultiSelectValue: [],
+    escapeSingleQuotes: true,
+  };
+}
+
 async function createDashboard(title, { panels, variables = [], tabs }) {
   const res = await fetch(`${BASE}/api/${ORG()}/dashboards?folder=default`, {
     method: 'POST',
@@ -186,6 +203,7 @@ module.exports = {
   CONTAINER_FIELD,
   CONTAINER_OF,
   namespaceTablePanel,
+  namespaceVariable,
   createDashboard,
   deleteDashboard,
   deleteCreatedDashboards,

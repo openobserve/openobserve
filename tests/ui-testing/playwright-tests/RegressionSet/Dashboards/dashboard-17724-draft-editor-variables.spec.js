@@ -5,30 +5,14 @@ const PageManager = require('../../../pages/page-manager.js');
 const testLogger = require('../../utils/test-logger.js');
 const {
   ORG,
-  STREAM,
   NAMESPACE_FIELD,
   namespaceTablePanel,
+  namespaceVariable,
   createDashboard,
   deleteCreatedDashboards,
 } = require('../../utils/dashboard-auto-run-fixtures.js');
 
 const PANEL_ID = 'p_draft_vars';
-
-function namespaceVariable() {
-  return {
-    type: 'query_values',
-    name: 'ns',
-    label: 'ns',
-    query_data: { stream_type: 'logs', stream: STREAM, field: NAMESPACE_FIELD, max_record_size: null, filter: [] },
-    value: '',
-    options: [],
-    multiSelect: false,
-    hideOnDashboard: false,
-    selectAllValueForMultiSelect: 'first',
-    customMultiSelectValue: [],
-    escapeSingleQuotes: true,
-  };
-}
 
 test.describe('Panel editor variables after the draft dialog (#17724)', {
   tag: ['@bug-17724', '@P2', '@regression', '@dashboardRegression'],
