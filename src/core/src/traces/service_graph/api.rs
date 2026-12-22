@@ -33,7 +33,7 @@ use config::meta::{
 use infra::table::alert_incident_links;
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::alerts::{
-    incident_links::view::{Listed, visible},
+    incident_links::view::{Listed, decode, metric_stream_names, visible},
     incident_map::{
         layer::AroundFacts,
         stages::{
@@ -471,6 +471,53 @@ pub async fn viewer_trace_streams(
     readable_trace_streams(org_id, user_id, None, &Scope::every()).await
 }
 
+/// The metric streams among `names` that `user_id` may read in `org_id`, `None` for all of them;
+/// read once per request, for the cable links whose evidence names streams.
+#[cfg(feature = "enterprise")]
+pub async fn viewer_metric_streams(
+    org_id: &str,
+    user_id: &str,
+    names: std::collections::BTreeSet<String>,
+) -> Option<Vec<String>> {
+    if names.is_empty() {
+        return None;
+    }
+    let wanted: StreamSet = names
+        .into_iter()
+        .map(|name| (StreamType::Metrics, name))
+        .collect();
+    let checker = crate::authz::active_checker();
+    let readable = crate::authz::list::readable_streams(
+        checker.as_ref(),
+        SITE_SERVICE_GRAPH,
+        user_id,
+        org_id,
+        wanted,
+        &Scope::every(),
+    )
+    .await;
+    readable_names(readable)
+}
+
+/// An outage reads no stream, so the links that need one are hidden.
+#[cfg(feature = "enterprise")]
+fn readable_names<E: std::fmt::Display>(
+    readable: Result<Option<StreamSet>, E>,
+) -> Option<Vec<String>> {
+    match readable {
+        Ok(None) => None,
+        Ok(Some(streams)) => {
+            let mut names: Vec<String> = streams.into_iter().map(|(_, name)| name).collect();
+            names.sort();
+            Some(names)
+        }
+        Err(e) => {
+            log::warn!("[ServiceGraph] metric stream permissions unavailable: {e}");
+            Some(Vec::new())
+        }
+    }
+}
+
 /// The 403 the router answers when the licence lacks `Traces`.
 #[cfg(feature = "enterprise")]
 fn traces_denial() -> HttpResponse {
@@ -708,10 +755,15 @@ async fn incident_response(
         Ok(stored) => stored,
         Err(e) => return read_failed(org_id, e.into()),
     };
+    let links = decode(&stored);
+    let metrics = viewer_metric_streams(org_id, viewer.user_id, metric_stream_names(&links)).await;
     MetaHttpResponse::json(finish(
         &ctx,
         data,
-        (placed, visible(&stored, readable, may_get)),
+        (
+            placed,
+            visible(links, (readable, metrics.as_deref()), may_get),
+        ),
     ))
 }
 
@@ -1115,6 +1167,21 @@ mod tests {
         assert_eq!(resolve_window(None, None, NOW, SPAN, MAX_DAYS), default);
         assert_eq!(resolve_window(Some(-5), None, NOW, SPAN, MAX_DAYS), default);
         assert_eq!(resolve_window(None, Some(-5), NOW, SPAN, MAX_DAYS), default);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_metric_streams_a_viewer_may_read_fail_closed_on_an_outage() {
+        let set = |names: &[&str]| -> StreamSet {
+            names
+                .iter()
+                .map(|n| (StreamType::Metrics, n.to_string()))
+                .collect()
+        };
+        assert_eq!(readable_names::<String>(Ok(None)), None);
+        let some = readable_names::<String>(Ok(Some(set(&["b", "a"]))));
+        assert_eq!(some, Some(vec!["a".to_string(), "b".to_string()]));
+        assert_eq!(readable_names(Err("down")), Some(Vec::new()));
     }
 
     #[test]
