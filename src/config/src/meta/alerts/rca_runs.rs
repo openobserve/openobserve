@@ -137,7 +137,8 @@ string_enum! {
     RunMode {
         Fresh => "fresh",
         BuildOnPrevious => "build_on_previous",
-        /// A recurring incident checked against earlier agreeing runs instead of analysed again.
+        /// A recurring incident or a repeated on-call page answered from earlier agreeing runs
+        /// instead of analysed again.
         Recheck => "recheck",
     }
 }

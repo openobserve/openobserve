@@ -2740,6 +2740,7 @@ async fn trigger_rca_for_alert_firing(
     };
 
     use crate::alerts::{
+        rca_alert_reuse::{self, Decision},
         rca_runs,
         rca_turn::{RcaPrompt, RcaPromptSubject, RcaTurnRun, start_rca_turn},
     };
@@ -2759,6 +2760,7 @@ async fn trigger_rca_for_alert_firing(
         .priority
         .unwrap_or(config::meta::oncall::DEFAULT_PAGING_PRIORITY);
     let trace_id = trace_id.to_string();
+    let alert = alert.clone();
 
     tokio::spawn(async move {
         // §2.3: the record's own `AnalysisState` is the in-flight marker a retried opener reads.
@@ -2780,6 +2782,29 @@ async fn trigger_rca_for_alert_firing(
         let subjects: Vec<config::meta::oncall::SubjectRef> =
             pending.iter().map(|p| p.response.subject.clone()).collect();
 
+        let groups: Vec<_> = pending.iter().map(|p| &p.dimensions).collect();
+        let key = rca_alert_reuse::key(&subject_id, severity, &groups);
+        let decision = rca_alert_reuse::plan(&org_id, &alert, &subject_id, &key).await;
+        let decision = match decision {
+            Decision::Reuse {
+                same_as,
+                forward_verdict,
+            } => {
+                reuse_alert_firing(
+                    &org_id,
+                    &subject_id,
+                    &key,
+                    &subjects,
+                    &opened,
+                    &same_as,
+                    forward_verdict,
+                )
+                .await;
+                return;
+            }
+            full => full,
+        };
+
         // One `alert` run per firing; every exit below ends it.
         let run_id = match rca_runs::start_run(rca_runs::StartRun {
             org_id: org_id.clone(),
@@ -2793,12 +2818,18 @@ async fn trigger_rca_for_alert_firing(
             guidance: None,
             skip_cooldown: true,
             oncall_subjects: serde_json::to_value(&subjects).ok(),
-            context_used: None,
+            context_used: Some(serde_json::json!({ "reuse_key": key })),
         })
         .await
         {
-            Ok(rca_runs::StartOutcome::Started { run_id }) => run_id,
+            Ok(rca_runs::StartOutcome::Started { run_id }) => {
+                rca_alert_reuse::count(&org_id, decision.label());
+                run_id
+            }
             Ok(outcome) => {
+                if outcome == rca_runs::StartOutcome::InFlight {
+                    rca_alert_reuse::count(&org_id, rca_alert_reuse::IN_FLIGHT);
+                }
                 log::debug!(
                     "[SCHEDULER trace_id {trace_id}] alert RCA run not started for {org_id}/{alert_name}: {outcome:?}"
                 );
@@ -2849,6 +2880,7 @@ async fn trigger_rca_for_alert_firing(
             mode: RunMode::Fresh,
             context: rca_service::rca_context_json(&context),
             session_id: None,
+            reuse_key: Some(key),
         };
         let prompt = RcaPrompt::Initial {
             trigger: RunTrigger::OncallPage,
@@ -2882,6 +2914,29 @@ async fn trigger_rca_for_alert_firing(
             rca_service::no_verdict_for_subjects(&org_id, &subjects).await;
         }
     });
+}
+
+/// Answers the firing from its agreeing earlier runs; a refused or failed write releases it.
+#[cfg(feature = "enterprise")]
+async fn reuse_alert_firing(
+    org_id: &str,
+    alert_id: &str,
+    key: &str,
+    subjects: &[config::meta::oncall::SubjectRef],
+    opened: &[o2_enterprise::enterprise::oncall::escalation::PagedGroup],
+    same_as: &[crate::alerts::rca_alert_reuse::Prior],
+    forward_verdict: bool,
+) {
+    use crate::alerts::rca_alert_reuse::write;
+
+    match write(org_id, alert_id, key, subjects, same_as, forward_verdict).await {
+        Ok(true) => {}
+        Ok(false) => release_alert_firing_hold(org_id, opened).await,
+        Err(e) => {
+            log::error!("[SCHEDULER] could not reuse the RCA runs for {org_id}/{alert_id}: {e:#}");
+            release_alert_firing_hold(org_id, opened).await;
+        }
+    }
 }
 
 /// I10: nothing is coming, so nothing may go on holding a page for one.

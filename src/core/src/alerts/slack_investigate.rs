@@ -396,6 +396,7 @@ mod enterprise {
             mode: RunMode::Fresh,
             context: rca_service::rca_context_json(&context),
             session_id: None,
+            reuse_key: None,
         };
         let prompt = RcaPrompt::Initial {
             trigger: RunTrigger::Manual,
@@ -1128,6 +1129,51 @@ mod tests {
                 running_rca_verdict(&org, "al_done", ended + 1)
                     .await
                     .is_none()
+            );
+        }
+
+        #[tokio::test]
+        async fn a_recheck_row_is_no_answer_but_an_earlier_full_run_is() {
+            let _db = db().await;
+            let org = org();
+            let full = started(&org, "al_re", RunTrigger::OncallPage).await;
+            let done = rca_runs::complete_run(&org, &full, REPORT, RunUpdate::default());
+            assert!(done.await.unwrap());
+            let recheck = StartRun {
+                org_id: org.clone(),
+                subject: RunSubject::Alert {
+                    alert_id: "al_re".to_string(),
+                    incident_id: None,
+                },
+                trigger: RunTrigger::OncallPage,
+                mode: RunMode::Recheck,
+                started_by: "system".to_string(),
+                guidance: None,
+                skip_cooldown: true,
+                oncall_subjects: None,
+                context_used: None,
+            };
+            let StartOutcome::Started { run_id } = rca_runs::start_run(recheck).await.unwrap()
+            else {
+                panic!("the re-check did not start");
+            };
+            let done = rca_runs::complete_run(&org, &run_id, REPORT, RunUpdate::default());
+            assert!(done.await.unwrap());
+            let full_ended = stored(&org, &full).await.ended_at.unwrap();
+            let recheck_ended = stored(&org, &run_id).await.ended_at.unwrap();
+            assert!(recheck_ended > full_ended);
+
+            assert!(
+                alert_verdict_since(&org, "al_re", recheck_ended - 1)
+                    .await
+                    .is_none(),
+                "only the re-check ended in this firing"
+            );
+            assert!(
+                alert_verdict_since(&org, "al_re", full_ended - 1)
+                    .await
+                    .is_some(),
+                "the full run before it still answers"
             );
         }
 

@@ -27,9 +27,9 @@ use config::meta::alerts::{
     rca_steering::SteerRecord,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr,
-    EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select, Set,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend,
+    DatabaseTransaction, DbErr, EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect,
+    QueryTrait, Select, Set, Statement, TransactionTrait,
     sea_query::{Expr, LockType},
 };
 use svix_ksuid::KsuidLike;
@@ -210,6 +210,14 @@ pub fn decode<T: serde::de::DeserializeOwned>(raw: Option<&str>) -> Option<T> {
     raw.and_then(|v| serde_json::from_str(v).ok())
 }
 
+/// The `reuse_key` an on-call page run stores in its `context_used`.
+pub fn reuse_key(context_used: Option<&str>) -> Option<String> {
+    decode::<serde_json::Value>(context_used)?
+        .get("reuse_key")?
+        .as_str()
+        .map(str::to_string)
+}
+
 fn decode_summary(raw: Option<&str>) -> RunSummaryFields {
     decode(raw).unwrap_or_default()
 }
@@ -249,6 +257,11 @@ pub async fn start_run_with<C: TransactionTrait>(
 ) -> Result<StartResult, DbErr> {
     let txn = db.begin().await?;
     let now = guards.now_us;
+
+    if new.subject_type == RunSubjectType::Alert && key_in_flight(&txn, &new, guards).await? {
+        txn.rollback().await?;
+        return Ok(StartResult::InFlight);
+    }
 
     let mut replaced_stale = None;
     let mut replaced_run_id = None;
@@ -492,6 +505,58 @@ async fn fail_stale_with(
         .then(|| parse_or(&run.trigger, RunTrigger::Legacy, &run.run_id, "trigger")))
 }
 
+/// Whether a live full run of the same alert holds the new run's `reuse_key`. Postgres takes the
+/// key's lock first, so two nodes cannot both pass; SQLite has one writer.
+async fn key_in_flight(
+    txn: &DatabaseTransaction,
+    new: &NewRun,
+    guards: StartGuards<'_>,
+) -> Result<bool, DbErr> {
+    let Some(key) = new
+        .context_used
+        .as_ref()
+        .and_then(|used| used.get("reuse_key")?.as_str())
+    else {
+        return Ok(false);
+    };
+    if let Some(lock) = reuse_lock(txn.get_database_backend(), &new.org_id, key) {
+        txn.execute(lock).await?;
+    }
+    let live = rca_runs::Entity::find()
+        .filter(rca_runs::Column::OrgId.eq(new.org_id.as_str()))
+        .filter(rca_runs::Column::SubjectType.eq(RunSubjectType::Alert.as_str()))
+        .filter(rca_runs::Column::SubjectId.eq(new.subject_id.as_str()))
+        .filter(rca_runs::Column::Mode.ne(RunMode::Recheck.as_str()))
+        .filter(
+            rca_runs::Column::State
+                .is_in([RunState::Running.as_str(), RunState::WaitingInput.as_str()]),
+        )
+        .all(txn)
+        .await?;
+    Ok(live.iter().any(|run| {
+        reuse_key(run.context_used.as_deref()).as_deref() == Some(key)
+            && RunState::from_str(&run.state).is_ok_and(|state| {
+                is_live_blocking(
+                    state,
+                    run.updated_at,
+                    guards.now_us,
+                    guards.rca_timeout_secs,
+                )
+            })
+    }))
+}
+
+/// The lock around a key's live-run check and insert; SQLite's one writer needs none.
+fn reuse_lock(backend: DatabaseBackend, org_id: &str, key: &str) -> Option<Statement> {
+    (backend == DatabaseBackend::Postgres).then(|| {
+        Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT pg_advisory_xact_lock(hashtext($1))",
+            [format!("rca_alert/{org_id}/{key}").into()],
+        )
+    })
+}
+
 async fn prune_with(
     txn: &DatabaseTransaction,
     org_id: &str,
@@ -499,9 +564,13 @@ async fn prune_with(
     subject_id: &str,
     history_limit: usize,
 ) -> Result<(), DbErr> {
-    let runs: Vec<(String, String)> = rca_runs::Entity::find()
+    let mut runs: Vec<(String, String, String)> = rca_runs::Entity::find()
         .select_only()
-        .columns([rca_runs::Column::RunId, rca_runs::Column::State])
+        .columns([
+            rca_runs::Column::RunId,
+            rca_runs::Column::State,
+            rca_runs::Column::Mode,
+        ])
         .filter(rca_runs::Column::OrgId.eq(org_id))
         .filter(rca_runs::Column::SubjectType.eq(subject_type.as_str()))
         .filter(rca_runs::Column::SubjectId.eq(subject_id))
@@ -517,16 +586,20 @@ async fn prune_with(
     }
     let newest_completed = runs
         .iter()
-        .find(|(_, state)| state == RunState::Completed.as_str())
-        .map(|(id, _)| id.clone());
+        .find(|(_, state, _)| state == RunState::Completed.as_str())
+        .map(|(id, ..)| id.clone());
+    // An alert's re-checks carry no analysis, so they are pruned before any full run.
+    if subject_type == RunSubjectType::Alert {
+        runs.sort_by_key(|(_, _, mode)| mode == RunMode::Recheck.as_str());
+    }
     let doomed: Vec<String> = runs
         .into_iter()
         .skip(keep)
-        .filter(|(id, state)| {
+        .filter(|(id, state, _)| {
             Some(id) != newest_completed.as_ref()
                 && RunState::from_str(state).is_ok_and(|s| s.is_terminal())
         })
-        .map(|(id, _)| id)
+        .map(|(id, ..)| id)
         .collect();
     if doomed.is_empty() {
         return Ok(());
@@ -1210,7 +1283,8 @@ pub async fn newest_completed_for_incident(
     .await
 }
 
-/// The newest completed run on the alert itself, whatever started it; read on the primary.
+/// The newest completed run on the alert itself, whatever started it, re-checks left out; read on
+/// the primary.
 pub async fn newest_completed_for_alert(
     org_id: &str,
     alert_id: &str,
@@ -1220,9 +1294,20 @@ pub async fn newest_completed_for_alert(
         org_id,
         Condition::all()
             .add(rca_runs::Column::SubjectType.eq(RunSubjectType::Alert.as_str()))
-            .add(rca_runs::Column::SubjectId.eq(alert_id)),
+            .add(rca_runs::Column::SubjectId.eq(alert_id))
+            .add(rca_runs::Column::Mode.ne(RunMode::Recheck.as_str())),
     )
     .await
+}
+
+/// The alert's newest completed on-call page runs, re-checks left out; read on the primary, so a
+/// run that just completed is never skipped.
+pub async fn full_oncall_runs(
+    org_id: &str,
+    alert_id: &str,
+    limit: u64,
+) -> Result<Vec<Model>, DbErr> {
+    full_oncall_runs_with(get_orm_client_rw().await, org_id, alert_id, limit).await
 }
 
 /// The newest completed incident runs, re-checks left out, of the incidents the alert fired into;
@@ -1263,6 +1348,26 @@ pub async fn first_started_at_for_incident(
         .order_by_asc(rca_runs::Column::StartedAt)
         .into_tuple::<i64>()
         .one(get_orm_client_ro().await)
+        .await
+}
+
+async fn full_oncall_runs_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    alert_id: &str,
+    limit: u64,
+) -> Result<Vec<Model>, DbErr> {
+    rca_runs::Entity::find()
+        .filter(rca_runs::Column::OrgId.eq(org_id))
+        .filter(rca_runs::Column::SubjectType.eq(RunSubjectType::Alert.as_str()))
+        .filter(rca_runs::Column::SubjectId.eq(alert_id))
+        .filter(rca_runs::Column::Trigger.eq(RunTrigger::OncallPage.as_str()))
+        .filter(rca_runs::Column::State.eq(RunState::Completed.as_str()))
+        .filter(rca_runs::Column::Mode.ne(RunMode::Recheck.as_str()))
+        .order_by_desc(rca_runs::Column::StartedAt)
+        .order_by_desc(rca_runs::Column::RunId)
+        .limit(limit.max(1))
+        .all(conn)
         .await
 }
 
@@ -2407,6 +2512,387 @@ mod tests {
                 .iter()
                 .all(|r| r.incident_id.is_none() && r.state == "running")
         );
+    }
+
+    /// An on-call page run of the alert, keyed when `key` is given.
+    async fn start_alert(
+        db: &DatabaseConnection,
+        alert_id: &str,
+        mode: RunMode,
+        key: Option<&str>,
+        now: i64,
+        history_limit: usize,
+    ) -> StartResult {
+        let new = NewRun {
+            trigger: RunTrigger::OncallPage,
+            mode,
+            context_used: key.map(|key| serde_json::json!({ "reuse_key": key })),
+            ..new_run(RunSubjectType::Alert, alert_id)
+        };
+        let guards = StartGuards {
+            history_limit,
+            ..guards(now)
+        };
+        start_run_with(db, new, guards, None, None).await.unwrap()
+    }
+
+    fn started(result: StartResult) -> String {
+        match result {
+            StartResult::Started { run_id, .. } => run_id,
+            other => panic!("expected Started, got {other:?}"),
+        }
+    }
+
+    /// One alert run per `(mode, state)`, ten seconds apart, no key; returns ids oldest first.
+    async fn alert_history(
+        db: &DatabaseConnection,
+        alert_id: &str,
+        runs: &[(RunMode, RunState)],
+    ) -> Vec<String> {
+        let mut ids = Vec::new();
+        for (i, (mode, state)) in runs.iter().enumerate() {
+            let at = T0 + (i as i64) * 10 * SEC;
+            let run_id = started(start_alert(db, alert_id, *mode, None, at, 25).await);
+            if *state != RunState::Running {
+                finish(db, &run_id, *state, at + SEC).await;
+            }
+            ids.push(run_id);
+        }
+        ids
+    }
+
+    #[tokio::test]
+    async fn an_alert_start_is_in_flight_while_a_live_run_holds_its_key() {
+        use RunMode::*;
+        let db = db().await;
+        let live = started(start_alert(&db, "al-1", Fresh, Some("k1"), T0, 25).await);
+        for (name, mode) in [("full", Fresh), ("re-check", Recheck)] {
+            assert_eq!(
+                start_alert(&db, "al-1", mode, Some("k1"), T0 + 60 * SEC, 25).await,
+                StartResult::InFlight,
+                "same key, {name}"
+            );
+        }
+        assert_eq!(ids_of(&db, "al-1").await, [live]);
+
+        for (name, alert, key) in [
+            ("another key", "al-1", Some("k2")),
+            ("no key", "al-1", None),
+            ("another alert", "al-2", Some("k1")),
+        ] {
+            let result = start_alert(&db, alert, Fresh, key, T0 + 60 * SEC, 25).await;
+            assert!(matches!(result, StartResult::Started { .. }), "{name}");
+        }
+        let manual = start_run_with(
+            &db,
+            new_run(RunSubjectType::Alert, "al-1"),
+            guards(T0 + 60 * SEC),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(
+            matches!(manual, StartResult::Started { .. }),
+            "a Manual run"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_alert_start_is_blocked_only_by_a_live_full_run() {
+        use RunMode::*;
+        let db = db().await;
+
+        started(start_alert(&db, "al-stale", Fresh, Some("k"), T0, 25).await);
+        let later = T0 + 9_999 * SEC;
+        let result = start_alert(&db, "al-stale", Fresh, Some("k"), later, 25).await;
+        assert!(matches!(result, StartResult::Started { .. }), "a stale run");
+
+        for state in [RunState::Completed, RunState::Failed] {
+            let alert = format!("al-{state}");
+            let ended = started(start_alert(&db, &alert, Fresh, Some("k"), T0, 25).await);
+            finish(&db, &ended, state, T0 + SEC).await;
+            let result = start_alert(&db, &alert, Fresh, Some("k"), T0 + 60 * SEC, 25).await;
+            assert!(matches!(result, StartResult::Started { .. }), "{state}");
+        }
+
+        started(start_alert(&db, "al-recheck", Recheck, Some("k"), T0, 25).await);
+        let result = start_alert(&db, "al-recheck", Fresh, Some("k"), T0 + 60 * SEC, 25).await;
+        assert!(
+            matches!(result, StartResult::Started { .. }),
+            "a live re-check holds nothing"
+        );
+
+        let waiting = started(start_alert(&db, "al-wait", Fresh, Some("k"), T0, 25).await);
+        assert!(
+            update_run_with(&db, ORG, &waiting, update(Some(RunState::WaitingInput), T0))
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            start_alert(&db, "al-wait", Fresh, Some("k"), T0 + 99_999 * SEC, 25).await,
+            StartResult::InFlight,
+            "a waiting run never goes stale"
+        );
+    }
+
+    #[tokio::test]
+    async fn full_oncall_runs_are_the_alerts_completed_page_runs_newest_first() {
+        use RunMode::*;
+        let db = db().await;
+        let at = |n: i64| T0 + n * 10 * SEC;
+        let mut ids = Vec::new();
+        for (n, (alert, mode, state)) in [
+            ("al-1", Fresh, RunState::Completed),
+            ("al-1", Fresh, RunState::Completed),
+            ("al-1", Recheck, RunState::Completed),
+            ("al-1", Fresh, RunState::Failed),
+            ("al-1", Fresh, RunState::Running),
+            ("al-2", Fresh, RunState::Completed),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let run_id = started(start_alert(&db, alert, mode, None, at(n as i64), 25).await);
+            if state != RunState::Running {
+                finish(&db, &run_id, state, at(n as i64) + SEC).await;
+            }
+            ids.push(run_id);
+        }
+        let manual = start_run_with(
+            &db,
+            new_run(RunSubjectType::Alert, "al-1"),
+            guards(at(6)),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        finish(&db, &started(manual), RunState::Completed, at(6) + SEC).await;
+        let other_org = NewRun {
+            org_id: "other".to_string(),
+            trigger: RunTrigger::OncallPage,
+            ..new_run(RunSubjectType::Alert, "al-1")
+        };
+        let other = start_run_with(&db, other_org, guards(at(7)), None, None)
+            .await
+            .unwrap();
+        update_run_with(
+            &db,
+            "other",
+            &started(other),
+            finish_update(RunState::Completed, at(7) + SEC),
+        )
+        .await
+        .unwrap();
+
+        let db = &db;
+        let found = |limit| async move {
+            full_oncall_runs_with(db, ORG, "al-1", limit)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|r| r.run_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(found(10).await, [ids[1].clone(), ids[0].clone()]);
+        assert_eq!(found(1).await, [ids[1].clone()]);
+    }
+
+    #[tokio::test]
+    async fn an_alerts_re_checks_are_pruned_before_any_of_its_full_runs() {
+        use RunMode::*;
+        use RunState::*;
+        let db = db().await;
+
+        let old = alert_history(
+            &db,
+            "al-a",
+            &[
+                (Fresh, Completed),
+                (Fresh, Completed),
+                (Recheck, Completed),
+                (Recheck, Completed),
+                (Recheck, Completed),
+                (Recheck, Completed),
+            ],
+        )
+        .await;
+        for (i, run_id) in old.iter().enumerate() {
+            rca_steering::insert_with(&db, &steer_row(&format!("stg_{i}"), run_id))
+                .await
+                .unwrap();
+        }
+        let new = started(start_alert(&db, "al-a", Fresh, None, T0 + 1_000 * SEC, 2).await);
+        let mut expected = vec![new, old[0].clone(), old[1].clone(), old[5].clone()];
+        expected.sort();
+        assert_eq!(ids_of(&db, "al-a").await, expected);
+        let mut kept: Vec<String> = crate::table::entity::rca_steering::Entity::find()
+            .all(&db)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| m.run_id)
+            .collect();
+        kept.sort();
+        let mut want = vec![old[0].clone(), old[1].clone(), old[5].clone()];
+        want.sort();
+        assert_eq!(kept, want, "the steering rows of the pruned re-checks go");
+
+        let old = alert_history(
+            &db,
+            "al-b",
+            &[
+                (Fresh, Running),
+                (Fresh, Completed),
+                (Recheck, Completed),
+                (Recheck, Completed),
+                (Recheck, Completed),
+            ],
+        )
+        .await;
+        let new = started(start_alert(&db, "al-b", Fresh, None, T0 + 1_000 * SEC, 1).await);
+        let mut expected = vec![new, old[0].clone(), old[1].clone(), old[4].clone()];
+        expected.sort();
+        assert_eq!(
+            ids_of(&db, "al-b").await,
+            expected,
+            "a live run and the newest completed re-check stay"
+        );
+
+        let old = alert_history(&db, "al-c", &[(Fresh, Completed); 5]).await;
+        let new = started(start_alert(&db, "al-c", Fresh, None, T0 + 1_000 * SEC, 2).await);
+        let mut expected = vec![new, old[3].clone(), old[4].clone()];
+        expected.sort();
+        assert_eq!(
+            ids_of(&db, "al-c").await,
+            expected,
+            "full runs prune by age"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_incidents_re_checks_are_pruned_by_age_like_any_run() {
+        use RunMode::*;
+        let db = db().await;
+        incident(&db, "inc-r").await;
+        let mut old = Vec::new();
+        for (i, mode) in [Fresh, Recheck, Fresh, Recheck, Fresh, Fresh]
+            .into_iter()
+            .enumerate()
+        {
+            let at = T0 + (i as i64) * 10 * SEC;
+            let new = NewRun {
+                mode,
+                ..new_run(RunSubjectType::Incident, "inc-r")
+            };
+            let begin = Some(IncidentEvent::ai_analysis_begin());
+            let run_id = started(
+                start_run_with(&db, new, guards(at), begin, None)
+                    .await
+                    .unwrap(),
+            );
+            let state = if i == 1 {
+                RunState::Completed
+            } else {
+                RunState::Failed
+            };
+            finish(&db, &run_id, state, at + SEC).await;
+            old.push(run_id);
+        }
+        let new = start_with_limit(&db, "inc-r", 3).await;
+        let mut expected = vec![
+            new,
+            old[1].clone(),
+            old[3].clone(),
+            old[4].clone(),
+            old[5].clone(),
+        ];
+        expected.sort();
+        assert_eq!(ids_of(&db, "inc-r").await, expected);
+    }
+
+    #[test]
+    fn the_key_lock_is_per_org_and_key_on_postgres_only() {
+        let lock = reuse_lock(DatabaseBackend::Postgres, "o1", "k1").unwrap();
+        assert_eq!(lock.sql, "SELECT pg_advisory_xact_lock(hashtext($1))");
+        let values = lock.values.unwrap().0;
+        assert_eq!(
+            values,
+            [sea_orm::Value::from("rca_alert/o1/k1".to_string())]
+        );
+        assert!(reuse_lock(DatabaseBackend::Sqlite, "o1", "k1").is_none());
+    }
+
+    /// Waits until some session is blocked by the transaction of backend `pid`.
+    async fn wait_until_blocked_by(db: &DatabaseConnection, pid: i64) {
+        let blocked = Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT count(*)::bigint AS n FROM pg_stat_activity \
+             WHERE $1 = ANY(pg_blocking_pids(pid))",
+            [pid.into()],
+        );
+        for _ in 0..100 {
+            let row = db.query_one(blocked.clone()).await.unwrap().unwrap();
+            if row.try_get::<i64>("", "n").unwrap() > 0 {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("no session became blocked by backend {pid}");
+    }
+
+    /// A start blocked on the key's lock reads the live rows only after the holder committed.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn postgres_a_same_key_start_waits_for_the_lock_and_then_sees_the_live_run() {
+        let Some((db, dsn, name)) = throwaway_postgres().await else {
+            return;
+        };
+        let shared = std::sync::Arc::new(db);
+        let holder = shared.begin().await.unwrap();
+        let lock = reuse_lock(DatabaseBackend::Postgres, ORG, "k1").unwrap();
+        holder.execute(lock).await.unwrap();
+        let pid = holder
+            .query_one(Statement::from_string(
+                DatabaseBackend::Postgres,
+                "SELECT pg_backend_pid()::bigint AS pid".to_string(),
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get::<i64>("", "pid")
+            .unwrap();
+        let racer = {
+            let db = shared.clone();
+            tokio::spawn(async move {
+                start_alert(&db, "al-1", RunMode::Fresh, Some("k1"), T0, 25).await
+            })
+        };
+        wait_until_blocked_by(&shared, pid).await;
+        assert!(!racer.is_finished(), "the start waits for the key's lock");
+
+        let first = start_run_with(
+            &holder,
+            NewRun {
+                trigger: RunTrigger::OncallPage,
+                context_used: Some(serde_json::json!({ "reuse_key": "k1" })),
+                ..new_run(RunSubjectType::Alert, "al-1")
+            },
+            guards(T0),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(first, StartResult::Started { .. }));
+        holder.commit().await.unwrap();
+
+        assert_eq!(racer.await.unwrap(), StartResult::InFlight);
+        assert_eq!(runs_of(&shared, "al-1").await.len(), 1);
+
+        let db = std::sync::Arc::try_unwrap(shared)
+            .unwrap_or_else(|_| panic!("every spawned task has finished"));
+        drop_postgres(db, &dsn, &name).await;
     }
 
     /// The detail/list summary computes `stale` from `rca_updated_at`.

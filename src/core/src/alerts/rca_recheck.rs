@@ -23,10 +23,11 @@ use config::{
     meta::{
         alerts::{
             incidents::AlertKind,
+            priority::AlertPriority,
             rca_runs::{RunMode, RunState, RunStats, RunTrigger},
         },
         oncall::{
-            Confidence,
+            Confidence, PageAction,
             rca_run::{RcaOutcome, RcaRunRecord},
         },
         stream::StreamType,
@@ -58,9 +59,9 @@ use super::{
 
 /// Full runs read past the agreeing ones: runs of other recurrences the same alert opened sit among
 /// them.
-const OTHER_RUNS: u64 = 20;
-/// Matched investigations the report links one by one; the rest are counted.
-const LINKS_SHOWN: usize = 5;
+pub(crate) const OTHER_RUNS: u64 = 20;
+/// Matched investigations the report lists one by one; the rest are counted.
+pub(crate) const LINKS_SHOWN: usize = 5;
 const HOUR_US: i64 = 3_600_000_000;
 
 /// When a recurring incident may be re-checked, from `O2_INCIDENTS_RCA_RECHECK_*`.
@@ -71,7 +72,7 @@ pub(crate) struct Policy {
 }
 
 impl Policy {
-    fn configured() -> Self {
+    pub(crate) fn configured() -> Self {
         let cfg = &get_o2_config().incidents;
         Self {
             runs: cfg.rca_recheck_agreeing_runs,
@@ -136,28 +137,38 @@ impl ChangeReads for LiveChangeReads {
         from: i64,
     ) -> Option<Vec<(Checked, Vec<ChangeRecord>)>> {
         let subject = opener_stream(org_id, incident, opener).await?;
-        let to = now_micros();
-        let ask = ChangeAsk {
-            org: org_id.to_string(),
-            from,
-            to,
-            issues: vec![IssueRef {
-                org: org_id.to_string(),
-                decision_kind: String::new(),
-                subject,
-                decision_id: incident.id.clone(),
-                onset_us: from,
-                detected_us: to,
-                recovered_us: None,
-                shadow: false,
-                source: None,
-            }],
-        };
-        let primary = infra::db::get_orm_client_rw().await;
-        let deploys = crate::autoobserve::causes::deploy::read_on(primary, &ask).await;
-        let audit = crate::autoobserve::causes::audit::read(&ask).await;
-        Some(vec![deploys, audit])
+        Some(read_changes(org_id, subject, &incident.id, from).await)
     }
+}
+
+/// The deploy and audit-trail reads over `subject` since `from`, the primary for the deploys.
+pub(crate) async fn read_changes(
+    org_id: &str,
+    subject: EntityRef,
+    decision_id: &str,
+    from: i64,
+) -> Vec<(Checked, Vec<ChangeRecord>)> {
+    let to = now_micros();
+    let ask = ChangeAsk {
+        org: org_id.to_string(),
+        from,
+        to,
+        issues: vec![IssueRef {
+            org: org_id.to_string(),
+            decision_kind: String::new(),
+            subject,
+            decision_id: decision_id.to_string(),
+            onset_us: from,
+            detected_us: to,
+            recovered_us: None,
+            shadow: false,
+            source: None,
+        }],
+    };
+    let primary = infra::db::get_orm_client_rw().await;
+    let deploys = crate::autoobserve::causes::deploy::read_on(primary, &ask).await;
+    let audit = crate::autoobserve::causes::audit::read(&ask).await;
+    vec![deploys, audit]
 }
 
 /// Writes a re-check for a new incident that recurs unchanged; `None` leaves it to a full run.
@@ -257,7 +268,7 @@ pub(crate) async fn write(
         .as_ref()
         .map(|v| v.probable_cause.clone())
         .unwrap_or_default();
-    let mut record = reused(newest, same_as.len());
+    let mut record = reused(newest);
     let report = report(org_id, same_as, &cause);
     let trigger = RunTrigger::AutoNewIncident;
     let ids: Vec<&str> = same_as.iter().map(|p| p.run_id.as_str()).collect();
@@ -381,33 +392,38 @@ async fn opener_stream(
 }
 
 /// The newest `policy.runs` runs when each found one confident root cause with no suspect change,
-/// all gave the same paging advice, and the newest is recent enough.
+/// all gave the same paging action and severity suggestion, and the newest is recent enough.
 fn agreeing(prior: Vec<PriorRun>, policy: Policy, now: i64) -> Option<Vec<PriorRun>> {
     let newest = prior.first()?;
     if prior.len() < policy.runs || now - newest.started_at > policy.max_age_us {
         return None;
     }
-    // Free text cannot be compared: contradictory causes share most of their words.
-    let advice = |p: &PriorRun| {
-        let record = p.record.as_ref()?;
-        let verdict = record.verdict.as_ref()?;
-        let confident = record
-            .grade
-            .as_ref()
-            .is_some_and(|g| matches!(g.band, Confidence::High | Confidence::Medium));
-        let found = record.outcome == Some(RcaOutcome::RootCauseIdentified);
-        (found && confident && verdict.suspect_change.is_none())
-            .then_some(verdict.page_recommendation.action)
-    };
-    let first = advice(newest)?;
+    let first = confident_advice(newest.record.as_ref())?;
     prior
         .iter()
-        .all(|p| advice(p) == Some(first))
+        .all(|p| confident_advice(p.record.as_ref()) == Some(first))
         .then_some(prior)
 }
 
+/// The paging action and severity suggestion of a run that found one confident root cause with no
+/// suspect change. Causes are not compared: contradictory free text shares most of its words.
+pub(crate) fn confident_advice(
+    record: Option<&RcaRunRecord>,
+) -> Option<(PageAction, Option<AlertPriority>)> {
+    let record = record?;
+    let verdict = record.verdict.as_ref()?;
+    let confident = record
+        .grade
+        .as_ref()
+        .is_some_and(|g| matches!(g.band, Confidence::High | Confidence::Medium));
+    let found = record.outcome == Some(RcaOutcome::RootCauseIdentified);
+    let advice = &verdict.page_recommendation;
+    (found && confident && verdict.suspect_change.is_none())
+        .then_some((advice.action, advice.severity_suggestion))
+}
+
 /// Only a source that answered in full with no change rules a change out.
-fn unchanged(answers: &[(Checked, Vec<ChangeRecord>)]) -> bool {
+pub(crate) fn unchanged(answers: &[(Checked, Vec<ChangeRecord>)]) -> bool {
     answers
         .iter()
         .all(|(checked, records)| *checked == Checked::Ok && records.is_empty())
@@ -415,10 +431,10 @@ fn unchanged(answers: &[(Checked, Vec<ChangeRecord>)]) -> bool {
 
 /// The newest agreeing run's conclusion, without the ledger and evidence of a run that did not
 /// happen here.
-fn reused(newest: &RcaRunRecord, runs: usize) -> RcaRunRecord {
+pub(crate) fn reused(newest: &RcaRunRecord) -> RcaRunRecord {
     let mut verdict = newest.verdict.clone();
     if let Some(v) = verdict.as_mut() {
-        v.probable_cause = format!("{}: {}", same_as_title(runs), v.probable_cause);
+        v.probable_cause = format!("Reused from the latest investigation: {}", v.probable_cause);
         v.evidence.clear();
         v.next_step = None;
     }
@@ -437,30 +453,35 @@ fn reused(newest: &RcaRunRecord, runs: usize) -> RcaRunRecord {
     }
 }
 
-fn same_as_title(runs: usize) -> String {
+pub(crate) fn same_as_title(runs: usize) -> String {
     match runs {
         1 => "Same as the last investigation".to_string(),
-        n => format!("Same as the last {n} investigations"),
+        n => format!("Same paging advice as the last {n} investigations"),
     }
 }
 
 fn report(org_id: &str, same_as: &[PriorRun], cause: &str) -> String {
     let cfg = config::get_config();
     let n = same_as.len();
-    let (earlier, them) = match n {
+    let (earlier, them, cause_label) = match n {
         1 => (
             "The last investigation of this recurring incident found this cause".to_string(),
             "it",
+            "Cause",
         ),
         n => (
-            format!("The last {n} investigations of this recurring incident agreed on this cause"),
+            format!(
+                "The last {n} investigations of this recurring incident agreed on the paging \
+                 advice"
+            ),
             "them",
+            "Cause (from the newest of them; their causes were not compared)",
         ),
     };
     let mut out = format!(
         "## {}\n\n{earlier}, and nothing changed since: no deploy or service-version change and \
          no config edit to the alert or its streams. This incident was re-checked against {them} \
-         instead of being investigated again.\n\n**Cause:** {cause}\n\n**Matched \
+         instead of being investigated again.\n\n**{cause_label}:** {cause}\n\n**Matched \
          investigations:**\n\n",
         same_as_title(n)
     );
@@ -561,15 +582,25 @@ mod tests {
         id
     }
 
-    /// A completed first analysis of `incident` that started `hours` ago.
-    async fn analysed(org: &str, incident: &str, advice: &str, hours: i64) -> String {
+    /// A completed first analysis of `incident` that started `hours` ago; `advice` is its paging
+    /// action and severity suggestion.
+    async fn analysed(
+        org: &str,
+        incident: &str,
+        advice: (&str, Option<&str>),
+        hours: i64,
+    ) -> String {
         let run_id = start(org, incident, RunTrigger::AutoNewIncident).await;
         let record: RcaRunRecord = serde_json::from_value(serde_json::json!({
             "schema_version": 1,
             "verdict": {
                 "probable_cause": "Internet scanners probing admin ports",
                 "confidence": "medium",
-                "page_recommendation": {"action": advice, "reason": "baseline"},
+                "page_recommendation": {
+                    "action": advice.0,
+                    "severity_suggestion": advice.1,
+                    "reason": "baseline",
+                },
                 "report_ref": "",
             },
             "grade": {"band": "medium", "claimed": "medium", "graded": "medium"},
@@ -621,6 +652,15 @@ mod tests {
                 nothing(),
                 false,
             ),
+            ("one suggests a promotion", down, 1, false, nothing(), false),
+            (
+                "all suggest the same promotion",
+                down,
+                1,
+                false,
+                nothing(),
+                true,
+            ),
             (
                 "a deploy since",
                 down,
@@ -660,10 +700,16 @@ mod tests {
         for (name, advice, newest_hours, other, answers, rechecked) in cases {
             let org = format!("rck_{}", runs_table::new_run_id().to_lowercase());
             let mut prior = Vec::new();
-            for (i, advice) in advice.iter().enumerate() {
+            for (i, action) in advice.iter().enumerate() {
                 let incident = opened_by_alert(&org).await;
                 prior.push(incident.clone());
-                analysed(&org, &incident, advice, newest_hours + i as i64).await;
+                let suggestion = match name {
+                    "one suggests a promotion" => (i == 1).then_some("P2"),
+                    "all suggest the same promotion" => Some("P2"),
+                    _ => None,
+                };
+                let hours = newest_hours + i as i64;
+                analysed(&org, &incident, (action, suggestion), hours).await;
             }
             if other {
                 alert_incidents::Entity::update_many()
@@ -677,7 +723,8 @@ mod tests {
                     .unwrap();
             }
             if name == "its newest run has no result" {
-                let newest = analysed(&org, &opened_by_alert(&org).await, "downgrade", 0).await;
+                let quiet = ("downgrade", None);
+                let newest = analysed(&org, &opened_by_alert(&org).await, quiet, 0).await;
                 run_rows::Entity::update_many()
                     .col_expr(
                         run_rows::Column::Result,
@@ -690,7 +737,7 @@ mod tests {
             }
             let incident = opened_by_alert(&org).await;
             if name == "the incident was analysed before" {
-                analysed(&org, &incident, "downgrade", 0).await;
+                analysed(&org, &incident, ("downgrade", None), 0).await;
             }
             let plan = plan_with(&org, &incident, POLICY, now_micros(), &Changes(answers))
                 .await
@@ -727,10 +774,11 @@ mod tests {
                 prior.iter().all(|id| report.contains(id.as_str())),
                 "{report}"
             );
+            assert!(report.contains("agreed on the paging advice"), "{report}");
             let record: RcaRunRecord = serde_json::from_value(run.result.unwrap()).unwrap();
             let cause = record.verdict.unwrap().probable_cause;
             assert!(
-                cause.starts_with("Same as the last 3 investigations: Internet scanners"),
+                cause.starts_with("Reused from the latest investigation: Internet scanners"),
                 "{cause}"
             );
         }
