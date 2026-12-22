@@ -18,6 +18,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import { ref } from "vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import type { TraceScoreChip } from "./composables/useTraceScoreChips";
 
 const mockLoad = vi.fn();
@@ -173,6 +174,8 @@ describe("TraceScoreChips overflow", () => {
     expect(wrapper.get('[data-test="trace-score-chips-range-limited"]').text()).toBe(
       "onlineEvals.traceScoreChip.rangeLimited",
     );
+    // An ellipsis would keep the reason behind a hover, out of reach of a keyboard.
+    expect(wrapper.findComponent(OTruncatedText).exists()).toBe(false);
     for (const absent of ["trace-score-chips-retry", "trace-score-chips-failed", "annotate-cta"]) {
       expect(wrapper.find(`[data-test="${absent}"]`).exists()).toBe(false);
     }

@@ -17,12 +17,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <span
     v-if="rangeLimited"
-    class="text-3xs text-status-error-text inline-flex min-w-0 items-center"
+    class="text-3xs text-status-error-text inline-block max-w-96 min-w-0 leading-tight whitespace-normal"
     :data-test="`${dataTestPrefix}-range-limited`"
   >
-    <OTruncatedText class="max-w-96 max-md:max-w-60">{{
-      t("onlineEvals.traceScoreChip.rangeLimited")
-    }}</OTruncatedText>
+    {{ t("onlineEvals.traceScoreChip.rangeLimited") }}
   </span>
   <span
     v-else
@@ -43,7 +41,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import OButton from "@/lib/core/Button/OButton.vue";
-import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { useI18nTyped } from "@/types/i18n";
 
 defineProps<{

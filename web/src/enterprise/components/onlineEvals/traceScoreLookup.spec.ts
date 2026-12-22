@@ -16,12 +16,19 @@
 // @vitest-environment jsdom
 
 const mockRows = vi.fn();
-vi.mock("@/services/search", () => ({
-  default: {
-    search: async ({ query }: { query: { query: { sql: string } } }) => ({
-      data: { hits: await mockRows(query.query.sql) },
-    }),
-  },
+vi.mock("@/composables/useStreamingSearch", () => ({
+  default: () => ({
+    fetchQueryDataWithHttpStream: async (request: any, on: any) => {
+      try {
+        const results = { hits: await mockRows(request.queryReq.query.sql) };
+        on.data(request, { type: "search_response_hits", content: { results } });
+        on.complete(request, { type: "end", partial: false });
+      } catch (content) {
+        on.error(request, { type: "error", content });
+      }
+    },
+    cancelStreamQueryBasedOnRequestId: () => {},
+  }),
 }));
 
 vi.mock("@/services/online-evals.service", () => ({

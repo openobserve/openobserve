@@ -21,8 +21,11 @@ import {
   type QueryObserverOptions,
   type QueryObserverResult,
 } from "@tanstack/vue-query";
-import { isCancelledRequest } from "@/plugins/traces/composables/useLLMStreamQuery";
-import searchService from "@/services/search";
+import useHttpStreaming, { type StreamEnd } from "@/composables/useStreamingSearch";
+import {
+  isCancelledRequest,
+  streamQueryError,
+} from "@/plugins/traces/composables/useLLMStreamQuery";
 import { type ScoreConfig } from "@/services/online-evals.service";
 import {
   scoreConfigsQuery,
@@ -30,8 +33,10 @@ import {
   type TargetScores,
 } from "@/services/online-evals.service.queries";
 import { queryClient } from "@/composables/query/queryClient";
-import { IncompleteSearchError, isCompleteSearch } from "@/utils/searchComplete";
+import { generateTraceContext } from "@/utils/auth";
+import { IncompleteSearchError, searchFailed } from "@/utils/searchComplete";
 import { isRangeClamp, toMessages } from "@/utils/dashboard/panelDiagnostics";
+import { createStreamingHits, mergeHits } from "@/utils/traces/streamingHits";
 import { b64EncodeUnicode } from "@/utils/zincutils";
 import {
   TRACE_SCORES_LIMIT,
@@ -87,8 +92,9 @@ function formatValue(row: Record<string, unknown>): string {
 }
 
 /** No `_llm_scores` stream yet (search code 20002) means nothing was scored, not a failed lookup. */
-function scoresStreamMissing(e: unknown): boolean {
-  return (e as { response?: { data?: { code?: number } } } | null)?.response?.data?.code === 20002;
+function scoresStreamMissing(e: Error & { code?: unknown }): boolean {
+  // Once the stream has started, its error event carries the HTTP status as `code`, so only the message tells.
+  return e.code === 20002 || /search stream not found/i.test(e.message);
 }
 
 /** An eval job score and a manual annotation are separate ledger entries, so keep the newest per scorer and target. */
@@ -135,14 +141,17 @@ function chipsFrom(rows: Record<string, unknown>[], configs: ScoreConfig[]): Tra
 /** The server cut the window to the maximum query range, so asking again gives the same answer. */
 class QueryRangeError extends IncompleteSearchError {}
 
-/** The two callers round one trace's start differently, by a few microseconds. */
-const START_ROUNDING_US = 1000;
+/** Only a window cut to that range is reported with its new bounds; the message covers an answer without them. */
+const rangeCut = (answer: any): boolean =>
+  typeof (answer?.new_start_time ?? answer?.new_end_time) === "number" ||
+  toMessages(answer?.function_error).some(isRangeClamp);
 
 type ScoreLookup = QueryObserverOptions<TargetScores>;
 
-/** One reader's subscription to a lookup that every reader of the same target shares. */
+/** One reader's subscription to the lookup and the score configs that every reader of the same target shares. */
 interface HeldLookup {
   observer: QueryObserver<TargetScores>;
+  configs: QueryObserver<ScoreConfig[]>;
   hash: string;
   stop: () => void;
 }
@@ -163,8 +172,8 @@ function earliestStart(lookup: ScoreLookup, own: number): number {
   return Math.min(own, query?.state.data?.startTimeUs ?? own, ...readers);
 }
 
-/** Waits out the search on its way and any that replaced it. */
-async function settled({ observer }: HeldLookup) {
+/** Waits out the request on its way and any that replaced it. */
+async function settled(observer: { getCurrentQuery: () => { promise?: Promise<unknown> } }) {
   const query = observer.getCurrentQuery();
   let waited: Promise<unknown> | undefined;
   while (query.promise && query.promise !== waited) {
@@ -176,8 +185,9 @@ async function settled({ observer }: HeldLookup) {
 /** Every reader of one target shows the same shared answer. A failed one gives no chips plus `failed`, not "not scored". */
 export function useTraceScoreChips() {
   const store = useStore();
+  const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
   const result = shallowRef<QueryObserverResult<TargetScores> | null>(null);
-  const configs = shallowRef<ScoreConfig[] | null>(null);
+  const configResult = shallowRef<QueryObserverResult<ScoreConfig[]> | null>(null);
   const windowStartUs = shallowRef(0);
   let loadSeq = 0;
   let held: HeldLookup | null = null;
@@ -186,8 +196,12 @@ export function useTraceScoreChips() {
   // Another reader's shared answer may start too late for this one until its wider search lands.
   const answer = computed(() => {
     const data = error.value ? undefined : result.value?.data;
-    return data && data.startTimeUs <= windowStartUs.value + START_ROUNDING_US ? data : null;
+    return data && data.startTimeUs <= windowStartUs.value ? data : null;
   });
+  // Null until the first answer; a failed config lookup leaves the scores under their scorer ids.
+  const configs = computed(() =>
+    !configResult.value || configResult.value.isPending ? null : (configResult.value.data ?? []),
+  );
   const loading = computed(
     () =>
       !!result.value &&
@@ -205,7 +219,7 @@ export function useTraceScoreChips() {
     answer.value && configs.value ? chipsFrom(answer.value.rows, configs.value) : [],
   );
 
-  function hold(lookup: ScoreLookup | null): HeldLookup | null {
+  function hold(lookup: ScoreLookup | null, orgId = ""): HeldLookup | null {
     const hash = lookup ? hashKey(lookup.queryKey!) : "";
     if (lookup && held?.hash === hash) {
       held.observer.setOptions(lookup);
@@ -213,15 +227,24 @@ export function useTraceScoreChips() {
     }
     const previous = held;
     held = null;
-    configs.value = null;
     if (lookup) {
       const observer = new QueryObserver<TargetScores>(queryClient, lookup);
-      const stop = observer.subscribe((next) => {
-        if (held?.observer === observer) result.value = next;
+      const configs = new QueryObserver<ScoreConfig[]>(queryClient, {
+        ...(scoreConfigsQuery(orgId) as unknown as QueryObserverOptions<ScoreConfig[]>),
+        retry: false,
       });
-      held = { observer, hash, stop };
+      const stops = [
+        observer.subscribe((next) => {
+          if (held?.observer === observer) result.value = next;
+        }),
+        configs.subscribe((next) => {
+          if (held?.configs === configs) configResult.value = next;
+        }),
+      ];
+      held = { observer, configs, hash, stop: () => stops.forEach((stop) => stop()) };
     }
     result.value = held?.observer.getCurrentResult() ?? null;
+    configResult.value = held?.configs.getCurrentResult() ?? null;
     if (previous) leaveLookup(previous);
     return held;
   }
@@ -231,32 +254,61 @@ export function useTraceScoreChips() {
     hold(null);
   }, true);
 
-  // One answer for the whole window, so one completeness check covers every row the ranking needs.
-  async function readOnce(
+  // A row missing from either step can leave an older score looking like the latest, so only a whole answer resolves.
+  function readAll(
     orgId: string,
     query: { sql: string; start_time: number; end_time: number; size: number },
     signal: AbortSignal,
     useIndex = true,
   ): Promise<Record<string, unknown>[]> {
     const useBase64 = store.state.zoConfig?.sql_base64_enabled;
-    const { data } = await searchService.search({
-      org_identifier: orgId,
-      query: {
-        query: { ...query, sql: useBase64 ? b64EncodeUnicode(query.sql) : query.sql, from: 0 },
-        ...(useBase64 ? { encoding: "base64" } : {}),
-        ...(useIndex ? {} : { use_index: false }),
-      },
-      page_type: "logs",
-      signal,
+    const { traceId } = generateTraceContext();
+    return new Promise((resolve, reject) => {
+      signal.throwIfAborted();
+      // A cancelled stream calls no handler, so the abort has to settle the promise itself.
+      const cancel = () => {
+        cancelStreamQueryBasedOnRequestId({ trace_id: traceId, org_id: orgId });
+        reject(signal.reason);
+      };
+      signal.addEventListener("abort", cancel, { once: true });
+
+      const nextStep = createStreamingHits();
+      let rows: Record<string, unknown>[] = [];
+      let answered = false;
+      let incomplete = false;
+      let cut = false;
+      fetchQueryDataWithHttpStream(
+        {
+          queryReq: {
+            query: { ...query, sql: useBase64 ? b64EncodeUnicode(query.sql) : query.sql, from: 0 },
+            ...(useBase64 ? { encoding: "base64" } : {}),
+            ...(useIndex ? {} : { use_index: false }),
+          },
+          type: "search",
+          traceId,
+          org_id: orgId,
+          pageType: "logs",
+          searchType: "ui",
+          use_cache: false,
+        },
+        {
+          data: (_request: unknown, response: any) => {
+            const answer = response?.content?.results;
+            answered ||= !!answer;
+            incomplete ||= searchFailed(answer);
+            cut ||= rangeCut(answer);
+            rows = mergeHits(rows, answer?.hits ?? [], nextStep(response));
+          },
+          error: (_request: unknown, response: any) => reject(streamQueryError(response)),
+          complete: (_request: unknown, end: StreamEnd) => {
+            if (cut) reject(new QueryRangeError("Score search exceeds the maximum query range"));
+            else if (incomplete || !answered || end.partial) {
+              reject(new IncompleteSearchError("Incomplete score search"));
+            } else resolve(rows);
+          },
+        },
+      );
     });
-    // A row missing from either step can leave an older score looking like the latest.
-    if (!isCompleteSearch(data)) {
-      const cut = toMessages(data?.function_error).some(isRangeClamp);
-      throw cut
-        ? new QueryRangeError("Score search exceeds the maximum query range")
-        : new IncompleteSearchError("Incomplete score search");
-    }
-    return data.hits;
   }
 
   /** Two steps: ranking needs every version of an evaluation, but only the evaluations this target has. */
@@ -268,12 +320,13 @@ export function useTraceScoreChips() {
     signal: AbortSignal,
   ): Promise<TargetScores> {
     const start_time = Math.max(0, Math.floor(since) - 1);
-    const keyRows = await readOnce(
+    const keysEnd = Date.now() * 1000;
+    const keyRows = await readAll(
       orgId,
       {
         sql: buildTargetScoreKeysSql(scope, targetId),
         start_time,
-        end_time: Date.now() * 1000,
+        end_time: keysEnd,
         size: TRACE_SCORES_LIMIT,
       },
       signal,
@@ -281,13 +334,13 @@ export function useTraceScoreChips() {
     if (!keyRows.length) return { startTimeUs: since, rows: [] };
 
     const candidates = scoreCandidatesSql(keyRows);
-    const rows = await readOnce(
+    const rows = await readAll(
       orgId,
       {
         sql: buildTargetScoresSql(scope, targetId, candidates),
         start_time,
-        // Read again: with the first step's end, a version written since would leave its older one on top.
-        end_time: Date.now() * 1000,
+        // Read again, so a version written since is ranked; never earlier, or a clock set back would drop a listed one.
+        end_time: Math.max(keysEnd, Date.now() * 1000),
         size: targetScoresLimit(scope),
       },
       signal,
@@ -316,25 +369,24 @@ export function useTraceScoreChips() {
       fetchScores(scope, targetId, earliestStart(lookup, startTimeUs), orgId, signal),
     ) as unknown as ScoreLookup;
     windowStartUs.value = startTimeUs;
-    const mineHeld = hold(lookup)!;
+    const mineHeld = hold(lookup, orgId)!;
     if (force) {
       // A search already on its way may predate the score that asked for this refresh.
       void queryClient.cancelQueries({ queryKey: lookup.queryKey, exact: true });
     }
     const { isStale, fetchStatus } = mineHeld.observer.getCurrentResult();
     if (force || (isStale && fetchStatus === "idle")) void mineHeld.observer.refetch();
+    const configState = mineHeld.configs.getCurrentResult();
+    if (configState.isStale && configState.fetchStatus === "idle") void mineHeld.configs.refetch();
     result.value = mineHeld.observer.getCurrentResult();
 
-    const [loadedConfigs] = await Promise.all([
-      queryClient.fetchQuery(scoreConfigsQuery(orgId)).catch(() => [] as ScoreConfig[]),
-      settled(mineHeld),
-    ]);
+    await Promise.all([settled(mineHeld.configs), settled(mineHeld.observer)]);
     if (mine !== loadSeq) return;
-    configs.value = loadedConfigs;
     result.value = mineHeld.observer.getCurrentResult();
+    configResult.value = mineHeld.configs.getCurrentResult();
     if (error.value || answer.value) return;
     void mineHeld.observer.refetch();
-    await settled(mineHeld);
+    await settled(mineHeld.observer);
     if (mine === loadSeq) result.value = mineHeld.observer.getCurrentResult();
   }
 
