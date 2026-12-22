@@ -68,9 +68,8 @@ impl ClusterScope {
     /// The super cluster when it is on, unless the request names only this cluster.
     #[cfg(feature = "enterprise")]
     pub fn from_regions(regions: Vec<String>, clusters: Vec<String>) -> Self {
-        let this_cluster =
-            clusters == vec!["local"] || clusters == vec![config::get_cluster_name()];
-        let local_only = regions == vec!["local"] && this_cluster;
+        let this_cluster = clusters == ["local"] || clusters == [config::get_cluster_name()];
+        let local_only = regions == ["local"] && this_cluster;
         if !get_o2_config().super_cluster.enabled || local_only {
             return Self::Local;
         }
