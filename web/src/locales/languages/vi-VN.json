@@ -41678,7 +41678,7 @@
         "sensitive": "{fields} chứa dữ liệu cá nhân",
         "unusedFields": "{fields} không được dùng",
         "indexRemove": "Chỉ mục trên {fields} không được dùng",
-        "unusedStream": "Không được tìm kiếm hay sử dụng trong {days} ngày",
+        "unusedStream": "Không được tìm kiếm hay sử dụng trong {days} ngày | Không được tìm kiếm hay sử dụng trong {days} ngày",
         "perDay": "{size}/ngày"
       },
       "findings": {

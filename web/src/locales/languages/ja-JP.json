@@ -41678,7 +41678,7 @@
         "sensitive": "{fields} に個人データが含まれています",
         "unusedFields": "{fields} は使われていません",
         "indexRemove": "{fields} のインデックスは使われていません",
-        "unusedStream": "{days} 日間、検索・使用なし",
+        "unusedStream": "{days} 日間、検索・使用なし | {days} 日間、検索・使用なし",
         "perDay": "{size}/日"
       },
       "findings": {

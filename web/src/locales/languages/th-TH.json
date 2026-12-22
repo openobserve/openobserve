@@ -41676,7 +41676,7 @@
         "sensitive": "{fields} มีข้อมูลส่วนบุคคล",
         "unusedFields": "{fields} ไม่ได้ใช้",
         "indexRemove": "ดัชนีบน {fields} ไม่ได้ใช้",
-        "unusedStream": "ไม่ถูกค้นหาหรือใช้งานใน {days} วัน",
+        "unusedStream": "ไม่ถูกค้นหาหรือใช้งานใน {days} วัน | ไม่ถูกค้นหาหรือใช้งานใน {days} วัน",
         "perDay": "{size}/วัน"
       },
       "findings": {

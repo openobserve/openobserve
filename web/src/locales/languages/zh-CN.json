@@ -41678,7 +41678,7 @@
         "sensitive": "{fields} 包含个人数据",
         "unusedFields": "{fields} 未使用",
         "indexRemove": "{fields} 上的索引未使用",
-        "unusedStream": "{days} 天内未被搜索或使用",
+        "unusedStream": "{days} 天内未被搜索或使用 | {days} 天内未被搜索或使用",
         "perDay": "{size}/天"
       },
       "findings": {

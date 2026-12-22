@@ -41673,7 +41673,7 @@
         "sensitive": "{fields} 含有個人資料",
         "unusedFields": "{fields} 未使用",
         "indexRemove": "{fields} 上的索引未使用",
-        "unusedStream": "{days} 天內未被搜尋或使用",
+        "unusedStream": "{days} 天內未被搜尋或使用 | {days} 天內未被搜尋或使用",
         "perDay": "{size}/天"
       },
       "findings": {
