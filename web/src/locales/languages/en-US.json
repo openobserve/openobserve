@@ -346,7 +346,7 @@
     },
     "noIncidents": {
       "title": "No active incidents",
-      "description": "Incidents are created when an alert triggers — none have fired yet. Once you have alerts in place, any triggered incidents will appear here."
+      "description": "An incident opens when an alert triggers or when someone creates one. None are open yet."
     },
     "noLLMInsights": {
       "title": "No LLM activity yet",
@@ -13418,6 +13418,26 @@
       "severityHigh": "P2 · High",
       "severityMedium": "P3 · Medium",
       "severityLow": "P4 · Low",
+      "new": {
+        "button": "New incident",
+        "title": "New incident",
+        "titleLabel": "Title",
+        "titleRequired": "Enter a title",
+        "severityLabel": "Severity",
+        "serviceLabel": "Service",
+        "servicePlaceholder": "Select or type a service",
+        "serviceRequired": "Select or type a service",
+        "placeLabel": "Place",
+        "placePlaceholder": "Select or type a place",
+        "placeRequired": "Select or type a place",
+        "aboutPlaceHint": "The place is where the service runs. An open incident for the same service and place is reused instead of opening a second one.",
+        "summaryLabel": "Summary",
+        "linkLabel": "Link",
+        "linkInvalid": "Enter a valid http or https URL",
+        "created": "Incident created",
+        "joined": "Added to the open incident for this service and place",
+        "createFailed": "Failed to create the incident"
+      },
       "moreDimensions": "+{count} more",
       "moreAlertGroups": "+{count} more",
       "alertGroupTooltip": "{name}: fired {count} time | {name}: fired {count} times",

@@ -2670,15 +2670,7 @@ pub async fn open_manual_incident(
     if created {
         infra::table::alert_incidents::update_title(org, &id, &request.title).await?;
     }
-    let baseline = if request.baseline_version.is_empty() {
-        String::new()
-    } else {
-        format!(" vs {}", request.baseline_version)
-    };
-    let body = format!(
-        "{}\n\n{} {} in {} ({}){baseline}\n{}",
-        request.summary, service, request.version, request.where_key, request.env, request.link
-    );
+    let body = manual_incident_comment(&service, request);
     crate::incidents::append_event(org, &id, IncidentEvent::comment(user, body)).await?;
     if !matches!(
         outcome,
@@ -2703,6 +2695,33 @@ pub async fn open_manual_incident(
         .await;
     }
     Ok((id, created))
+}
+
+#[cfg(feature = "enterprise")]
+fn manual_incident_comment(
+    service: &str,
+    request: &config::meta::alerts::incidents::ManualIncidentRequest,
+) -> String {
+    let set = |value: &str| !value.trim().is_empty();
+    let mut body = String::new();
+    if set(&request.summary) {
+        body.push_str(&format!("{}\n\n", request.summary));
+    }
+    body.push_str(service);
+    if set(&request.version) {
+        body.push_str(&format!(" {}", request.version));
+    }
+    body.push_str(&format!(" in {}", request.where_key));
+    if set(&request.env) {
+        body.push_str(&format!(" ({})", request.env));
+    }
+    if set(&request.baseline_version) {
+        body.push_str(&format!(" vs {}", request.baseline_version));
+    }
+    if set(&request.link) {
+        body.push_str(&format!("\n{}", request.link));
+    }
+    body
 }
 
 /// External-event twin of [`correlate_alert_to_incident`].
@@ -14039,6 +14058,67 @@ mod tests {
         let both = siem_case_lock("org", &dims(&[("a", "1"), ("b", "2")]));
         let swapped = siem_case_lock("org", &dims(&[("b", "2"), ("a", "1")]));
         assert!(std::ptr::eq(both, swapped));
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn manual_request(fields: [&str; 6]) -> config::meta::alerts::incidents::ManualIncidentRequest {
+        let [summary, version, env, baseline_version, link, where_key] = fields.map(String::from);
+        config::meta::alerts::incidents::ManualIncidentRequest {
+            title: "Checkout down".into(),
+            severity: "P2".into(),
+            service: "checkout-web".into(),
+            where_key,
+            env,
+            version,
+            baseline_version,
+            verdict_key: String::new(),
+            summary,
+            link,
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_manual_incident_comment_with_every_field_keeps_the_full_format() {
+        let request = manual_request([
+            "Error rate doubled",
+            "v2.4.1",
+            "prod",
+            "v2.4.0",
+            "https://example.com/deploy/42",
+            "k8s:c1/shop",
+        ]);
+        assert_eq!(
+            manual_incident_comment("checkout-web", &request),
+            "Error rate doubled\n\ncheckout-web v2.4.1 in k8s:c1/shop (prod) vs v2.4.0\nhttps://example.com/deploy/42"
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_manual_incident_comment_omits_empty_and_blank_fields() {
+        let request = manual_request(["", " ", "", "  ", "", "default"]);
+        assert_eq!(
+            manual_incident_comment("checkout-web", &request),
+            "checkout-web in default"
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_manual_incident_comment_with_summary_and_link_only() {
+        let request = manual_request([
+            "Checkout fails",
+            "",
+            "",
+            "",
+            "https://example.com/inc",
+            "default",
+        ]);
+        assert_eq!(
+            manual_incident_comment("checkout-web", &request),
+            "Checkout fails\n\ncheckout-web in default\nhttps://example.com/inc"
+        );
     }
 
     #[cfg(feature = "enterprise")]
