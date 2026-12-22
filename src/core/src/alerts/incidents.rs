@@ -2421,21 +2421,13 @@ async fn correlate_rows(
         )
         .await;
     }
-    if siem
-        && !matches!(
-            outcome,
-            IncidentCorrelationOutcome::NewIncidentCreated { .. }
-        )
-        && let Err(e) =
-            infra::table::alert_incidents::mark_security_case(&alert.org_id, outcome.incident_id())
-                .await
-    {
-        log::error!(
-            "[incidents] could not mark {}/{} a security case: {e}",
-            alert.org_id,
-            outcome.incident_id()
-        );
-    }
+    // A reopened ops incident also reports `NewIncidentCreated`; only a created one opened as a
+    // case.
+    let case_marked = !siem
+        || correlation.created
+        || mark_joined_case(&alert.org_id, outcome.incident_id()).await;
+    #[cfg(not(feature = "enterprise"))]
+    let _ = case_marked;
     // Re-read before paging: a check an earlier join spawned may have moved this alert out.
     if moved_out_since_join(&alert.org_id, &outcome, correlation.created, &subject.id).await {
         return Ok(Some(CorrelatedIncident {
@@ -2544,7 +2536,7 @@ async fn correlate_rows(
                 incident_id,
                 &subject.id,
             );
-        } else {
+        } else if case_marked {
             start_unmuted_incident_rca(&alert.org_id, incident_id, routed_origin.as_ref()).await;
         }
     }
@@ -6263,6 +6255,10 @@ async fn join_ops_incident(
         )
         .await;
     };
+    // Before this join starts a run, so the run's context is built with the case's history blocked.
+    let case_marked = !subject.security_case
+        || existing.security_case
+        || mark_joined_case(org_id, &existing.id).await;
 
     // The write decides under its row lock, so two firings cannot both take the reopen.
     let recorded = match infra::table::incident_events::record_alert(
@@ -6374,7 +6370,12 @@ async fn join_ops_incident(
 
     if is_new_alert_type {
         // A new alert type changes the picture: a fresh run, unless the check moves it out.
-        if subject.membership_checked() {
+        if !case_marked {
+            log::warn!(
+                "[incidents] no run starts for {org_id}/{}: not marked a case",
+                existing.id
+            );
+        } else if subject.membership_checked() {
             membership_on_join(org_id, &existing.id, &subject.id, muted_by, remembered).await;
         } else if muted_by.is_none() {
             start_automatic_rca(
@@ -6747,6 +6748,17 @@ async fn moved_still_firing(removal: &infra::table::alert_incidents::MemberRemov
         Err(e) => {
             log::warn!("[incidents] firings of moved incident {moved} not read: {e}");
             true
+        }
+    }
+}
+
+/// Marks an existing incident a security case; `false`, logged, when the mark failed.
+async fn mark_joined_case(org_id: &str, incident_id: &str) -> bool {
+    match infra::table::alert_incidents::mark_security_case(org_id, incident_id).await {
+        Ok(()) => true,
+        Err(e) => {
+            log::error!("[incidents] could not mark {org_id}/{incident_id} a security case: {e}");
+            false
         }
     }
 }
@@ -7982,7 +7994,10 @@ pub async fn trigger_rca_for_incident(
         trigger.as_str()
     );
 
-    let previous_analysis = if build_on_previous && resume.is_none() {
+    // The row was read on the primary, so a case marked before this start is honoured here.
+    let resume = resume_on_case(&org_id, &run_id, resume, incident.security_case).await;
+    let (read_previous, read_evidence) = fresh_reads(resume.as_ref(), build_on_previous);
+    let previous_analysis = if read_previous {
         newest_completed_report(&org_id, &incident_id)
             .await
             .unwrap_or_else(|e| {
@@ -7994,8 +8009,7 @@ pub async fn trigger_rca_for_incident(
     } else {
         None
     };
-    // A resume continues a session that already read the bundle.
-    let evidence = if resume.is_none() {
+    let evidence = if read_evidence {
         crate::autoobserve::next_step::evidence_for_incident(&org_id, &incident_id, &run_id).await
     } else {
         None
@@ -8003,7 +8017,10 @@ pub async fn trigger_rca_for_incident(
     let context =
         rca_service::build_incident_context(&org_id, &incident_id, previous_analysis, evidence)
             .await;
-    let context = rca_service::rca_context_json(&context);
+    let mut context = rca_service::rca_context_json(&context);
+    if incident.security_case {
+        super::rca_capabilities::block_history(&mut context);
+    }
 
     #[cfg(feature = "cloud")]
     {
@@ -8096,24 +8113,23 @@ pub async fn trigger_rca_for_incident(
         context,
         session_id: None,
     };
+    let prompt = RcaPrompt::Initial {
+        trigger,
+        subject: RcaPromptSubject::Incident {
+            id: incident_id.clone(),
+            title: incident
+                .title
+                .clone()
+                .unwrap_or_else(|| incident_id.clone()),
+            alerts: u32::try_from(incident.alert_count).unwrap_or(0),
+            severity: incident.severity.clone(),
+        },
+        guidance: guidance_row.as_ref().map(super::rca_steering::render_row),
+    };
+    // A fork dropped at the start, when the case blocks its history, opens with `prompt`.
     let started = match fork {
-        Some(fork) => start_forked_rca_turn(run, fork).await,
-        None => {
-            let prompt = RcaPrompt::Initial {
-                trigger,
-                subject: RcaPromptSubject::Incident {
-                    id: incident_id.clone(),
-                    title: incident
-                        .title
-                        .clone()
-                        .unwrap_or_else(|| incident_id.clone()),
-                    alerts: u32::try_from(incident.alert_count).unwrap_or(0),
-                    severity: incident.severity.clone(),
-                },
-                guidance: guidance_row.as_ref().map(super::rca_steering::render_row),
-            };
-            start_rca_turn(run, prompt).await
-        }
+        Some(fork) => start_forked_rca_turn(run, fork, prompt).await,
+        None => start_rca_turn(run, prompt).await,
     };
     match started {
         Ok(started) => {
@@ -8130,6 +8146,42 @@ pub async fn trigger_rca_for_incident(
         }
         Err(e) => end_turn_failed(e).await,
     }
+}
+
+/// A resume on a security case drops its seed when the source run read history the case
+/// blocks: the copied session would hand that history to this run.
+#[cfg(feature = "enterprise")]
+async fn resume_on_case(
+    org_id: &str,
+    run_id: &str,
+    resume: Option<super::rca_resume::ResumeSeed>,
+    security_case: bool,
+) -> Option<super::rca_resume::ResumeSeed> {
+    let seed = resume?;
+    if !security_case {
+        return Some(seed);
+    }
+    let mut blocked = serde_json::json!({});
+    super::rca_capabilities::block_history(&mut blocked);
+    if super::rca_turn::history_newly_blocked_since(org_id, &seed.source_run_id, &blocked).await {
+        log::info!(
+            "[INCIDENTS::RCA] Run {run_id} starts fresh: run {} read history the case blocks",
+            seed.source_run_id
+        );
+        return None;
+    }
+    Some(seed)
+}
+
+/// Whether a start reads the previous report and the evidence bundle; a resume continues a
+/// session that already read both.
+#[cfg(feature = "enterprise")]
+fn fresh_reads(
+    resume: Option<&super::rca_resume::ResumeSeed>,
+    build_on_previous: bool,
+) -> (bool, bool) {
+    let fresh = resume.is_none();
+    (build_on_previous && fresh, fresh)
 }
 
 #[cfg(feature = "enterprise")]
@@ -14845,6 +14897,33 @@ mod tests {
         }
     }
 
+    /// A resume dropped because the incident became a case starts fresh, so it reads the bundle.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_resume_dropped_for_a_case_reads_the_evidence_bundle() {
+        use config::meta::alerts::rca_runs::RunTrigger;
+
+        use crate::alerts::rca_runs::tests::{db, new_incident, start};
+
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let source_run = start(&org, &inc, RunTrigger::Manual).await;
+        let seed = resume_seed(&org, &source_run);
+
+        let kept = resume_on_case(&org, "run", Some(seed.clone()), false).await;
+        assert!(kept.is_some());
+        assert_eq!(fresh_reads(kept.as_ref(), true), (false, false));
+
+        let dropped = resume_on_case(&org, "run", Some(seed), true).await;
+        assert!(dropped.is_none(), "the source run's record allowed history");
+        assert_eq!(
+            fresh_reads(dropped.as_ref(), false),
+            (false, true),
+            "the fresh start reads the evidence bundle"
+        );
+        assert_eq!(fresh_reads(dropped.as_ref(), true), (true, true));
+    }
+
     /// A resumed run copies the source's session, and the run and its continuation stay on the
     /// fork.
     #[cfg(feature = "enterprise")]
@@ -14863,7 +14942,7 @@ mod tests {
                     RunSubject, StartOutcome, StartRun, start_run,
                     tests::{db, incident_start, new_incident, start, stored},
                 },
-                rca_turn::{RcaTurnRun, start_forked_rca_turn, turn_run_of},
+                rca_turn::{RcaPrompt, RcaTurnRun, start_forked_rca_turn, turn_run_of},
             },
         };
 
@@ -14947,10 +15026,12 @@ mod tests {
             context: json!({}),
             session_id: None,
         };
-        let started =
-            tokio::time::timeout(Duration::from_secs(60), start_forked_rca_turn(turn, fork))
-                .await
-                .expect("the start ends");
+        let started = tokio::time::timeout(
+            Duration::from_secs(60),
+            start_forked_rca_turn(turn, fork, RcaPrompt::Continue),
+        )
+        .await
+        .expect("the start ends");
         assert!(started.is_err());
 
         let run = stored(&org, &run_id).await;
@@ -15513,6 +15594,68 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    /// The join itself marks the ops incident a case, before anything it starts builds a run.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_security_firing_marks_the_ops_incident_it_joins_before_any_run() {
+        use config::meta::alerts::incidents::{IncidentSeverity, KeyType};
+
+        use crate::alerts::rca_runs::tests::db;
+
+        const HOUR: i64 = 3_600_000_000;
+        let _db = db().await;
+        let org = format!("siem_join_ops_{}", config::ider::ksuid());
+        let group = HashMap::from([("service".to_string(), "api".to_string())]);
+        let firing = |id: &str, security_case: bool| CorrelationSubject {
+            siem_case_window: None,
+            case_activity: None,
+            case_entity: None,
+            detection: None,
+            security_case,
+            ..joining_subject(id, IncidentSeverity::P3, "", None, HOUR)
+        };
+        let ops = firing("latency", false);
+        let opened = find_or_create_incident(
+            &org,
+            &group,
+            KeyType::Primary,
+            &ops,
+            HOUR,
+            "dims",
+            "api",
+            None,
+            None,
+            &[],
+        )
+        .await
+        .unwrap();
+        let id = opened.outcome.incident_id().to_string();
+        let siem = firing("waf-sqli", true);
+        let joined = find_or_create_incident(
+            &org,
+            &group,
+            KeyType::Primary,
+            &siem,
+            HOUR + 60_000_000,
+            "dims",
+            "api",
+            None,
+            None,
+            &[],
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            &joined.outcome,
+            IncidentCorrelationOutcome::NewAlertTypeJoined { incident_id, .. } if *incident_id == id
+        ));
+        let row = infra::table::alert_incidents::get_rw(&org, &id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(row.security_case);
     }
 
     /// A P1/P2 case on an entity takes it out of the roll-ups that list it.

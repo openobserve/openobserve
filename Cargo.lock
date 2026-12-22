@@ -2684,6 +2684,7 @@ dependencies = [
  "parquet",
  "pin-project-lite",
  "prometheus",
+ "promql-parser",
  "prost 0.14.4",
  "proto",
  "rand 0.10.4",

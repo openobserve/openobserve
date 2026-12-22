@@ -1040,6 +1040,35 @@ pub async fn security_case_of(org_id: &str, id: &str) -> Result<Option<bool>, er
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
 
+/// Each found incident's security-case marker, read on the primary; an id the org lacks is absent.
+pub async fn security_cases_of(
+    org_id: &str,
+    ids: &[String],
+) -> Result<HashMap<String, bool>, errors::Error> {
+    security_cases_of_with(get_orm_client_rw().await, org_id, ids).await
+}
+
+pub async fn security_cases_of_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    ids: &[String],
+) -> Result<HashMap<String, bool>, errors::Error> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = alert_incidents::Entity::find()
+        .select_only()
+        .column(alert_incidents::Column::Id)
+        .column(alert_incidents::Column::SecurityCase)
+        .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .filter(alert_incidents::Column::Id.is_in(ids.iter().map(String::as_str)))
+        .into_tuple::<(String, bool)>()
+        .all(conn)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    Ok(rows.into_iter().collect())
+}
+
 /// Links a security case and an observability incident both ways, with each timeline's event, in
 /// one transaction under both row locks; a case escalated before keeps its incident.
 pub async fn link_escalation(
@@ -7354,5 +7383,50 @@ mod tests {
         assert_eq!(stored["nodes"][0]["service_name"], "checkoutservice");
         assert!(stored["nodes"][0].get("display_name").is_none());
         assert!(topology.nodes[0].display_name.is_some());
+    }
+
+    #[tokio::test]
+    async fn security_cases_of_reads_only_the_orgs_found_incidents() {
+        for (backend, db, schema) in kind_backends().await {
+            if backend != "postgres" {
+                continue;
+            }
+            let conn = &db;
+            let insert = move |org: &'static str, case: Option<bool>| {
+                new_incident(
+                    org,
+                    "P2",
+                    serde_json::json!({}),
+                    "k",
+                    (1, 1),
+                    None,
+                    None,
+                    case,
+                )
+                .insert(conn)
+            };
+            let case = insert("org-a", Some(false)).await.unwrap().id;
+            let plain = insert("org-a", None).await.unwrap().id;
+            let other = insert("org-a", None).await.unwrap().id;
+            let foreign = insert("org-b", None).await.unwrap().id;
+            let ids = vec![
+                case.clone(),
+                plain.clone(),
+                other.clone(),
+                foreign.clone(),
+                "unknown".to_string(),
+            ];
+            let found = security_cases_of_with(&db, "org-a", &ids).await.unwrap();
+            let expected = HashMap::from([(case, true), (plain, false), (other, false)]);
+            assert_eq!(found, expected);
+            assert!(!found.contains_key(&foreign));
+            assert!(
+                security_cases_of_with(&db, "org-a", &[])
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            drop_kind_schema(schema).await;
+        }
     }
 }
