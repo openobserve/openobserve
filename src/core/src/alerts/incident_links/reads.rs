@@ -24,6 +24,7 @@ use std::{
 };
 
 use config::meta::{
+    promql::value::Labels,
     search::{AgentOptions, AgentSearchMode, Request, Response, SearchEventType},
     stream::StreamType,
 };
@@ -57,6 +58,9 @@ use super::{
     kube_reads::{read_flow_pairs, read_found, read_fresh, read_unhealthy},
 };
 use crate::traces::service_graph::v4::read::{M_HOST_LOAD, instant_fetched, q_host_reports};
+
+/// What a series costs the request's budget besides its labels.
+pub(super) const SERIES_OVERHEAD_BYTES: usize = 32;
 
 /// Stages 5 to 7 read together: the drawn services' placement, hosts' liveness, pods and flows;
 /// the linker reads nothing here, and `before` is what stages 1 to 3 read.
@@ -413,6 +417,25 @@ fn sql_input(
         });
     }
     SearchInput::internal(config::ider::generate(), org, StreamType::Traces, req)
+}
+
+pub(super) fn complete(read: &str, warnings: &[String]) -> Result<(), String> {
+    match warnings.is_empty() {
+        true => Ok(()),
+        false => Err(format!("{read} incomplete: {}", warnings.join("; "))),
+    }
+}
+
+pub(super) fn take(read: &str, scope: &ReadScope<'_>, bytes: usize) -> Result<(), String> {
+    match scope.budget.take(bytes) {
+        true => Ok(()),
+        false => Err(format!("{read} past the read budget")),
+    }
+}
+
+pub(super) fn series_bytes(labels: &Labels) -> usize {
+    let text: usize = labels.iter().map(|l| l.name.len() + l.value.len()).sum();
+    text + SERIES_OVERHEAD_BYTES
 }
 
 fn complete_hits(response: Response) -> Result<Vec<Value>, String> {

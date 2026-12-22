@@ -251,8 +251,8 @@ pub struct InfraNode {
     pub state: Option<InfraState>,
     pub suspect: bool,
     pub reasons: Vec<String>,
-    /// Workloads: unhealthy or anchored pods the cap left out. Network devices: unhealthy
-    /// neighbours or attached hosts left out.
+    /// Left out by the cap: a workload's pods, a device's neighbours or hosts, a host's
+    /// unhealthy devices.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more: Option<u32>,
     /// Network devices: the LLDP chassis id.

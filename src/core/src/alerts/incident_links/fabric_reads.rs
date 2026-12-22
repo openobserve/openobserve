@@ -18,7 +18,7 @@
 
 use std::{future::Future, time::Duration};
 
-use config::meta::promql::value::{InstantValue, Labels, RangeValue};
+use config::meta::promql::value::{InstantValue, RangeValue};
 use o2_enterprise::enterprise::alerts::incident_map::{
     fabric::{DeviceKeys, WiringRow},
     fabric_health::{Dark, DownRuns, SERIES_MAX, STEP_MICROS},
@@ -31,10 +31,8 @@ use o2_enterprise::enterprise::alerts::incident_map::{
 };
 use promql_service::search::CallerKind;
 
+use super::reads::{complete, series_bytes, take};
 use crate::traces::service_graph::v4::read::{instant_fetched, range_fetched_as};
-
-/// What a series costs the request's budget besides its labels.
-const SERIES_OVERHEAD_BYTES: usize = 32;
 
 /// What F1's first part read, and how many rows it kept.
 pub(super) struct FirstRead {
@@ -139,9 +137,9 @@ pub(super) async fn run_instant(
     let secs = scope.reader.search_timeout_secs();
     let read = instant_fetched(scope.org, &query, (at, caller_of(scope.reader)), secs);
     let fetched = bounded(secs, read).await?;
-    complete(&fetched.warnings)?;
+    complete("fabric read", &fetched.warnings)?;
     let bytes = fetched.value.iter().map(|r| series_bytes(&r.labels)).sum();
-    take(scope, bytes)?;
+    take("fabric read", scope, bytes)?;
     Ok(fetched.value)
 }
 
@@ -154,14 +152,14 @@ pub(super) async fn run_range(
     let secs = scope.reader.search_timeout_secs();
     let read = range_fetched_as(scope.org, &query, range, (caller_of(scope.reader), secs));
     let fetched = bounded(secs, read).await?;
-    complete(&fetched.warnings)?;
+    complete("fabric read", &fetched.warnings)?;
     let sample = std::mem::size_of::<i64>() * 2;
     let bytes = fetched
         .value
         .iter()
         .map(|r| series_bytes(&r.labels) + r.samples.len() * sample)
         .sum();
-    take(scope, bytes)?;
+    take("fabric read", scope, bytes)?;
     Ok(fetched.value)
 }
 
@@ -265,32 +263,13 @@ async fn bounded<T>(
     }
 }
 
-fn complete(warnings: &[String]) -> Result<(), String> {
-    match warnings.is_empty() {
-        true => Ok(()),
-        false => Err(format!("fabric read incomplete: {}", warnings.join("; "))),
-    }
-}
-
-fn take(scope: &ReadScope<'_>, bytes: usize) -> Result<(), String> {
-    match scope.budget.take(bytes) {
-        true => Ok(()),
-        false => Err("fabric read past the read budget".to_string()),
-    }
-}
-
-fn series_bytes(labels: &Labels) -> usize {
-    let text: usize = labels.iter().map(|l| l.name.len() + l.value.len()).sum();
-    text + SERIES_OVERHEAD_BYTES
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
 
     use config::meta::{
         alerts::incident_links::InfraState,
-        promql::value::{Label, Sample},
+        promql::value::{Label, Labels, Sample},
     };
     use o2_enterprise::enterprise::alerts::incident_map::{
         fabric::{DeviceKeys, WiringRow},
@@ -617,11 +596,11 @@ mod tests {
             subject: None,
             reader: Reader::Request,
         };
-        assert!(take(&scope, 1024).is_ok());
-        assert!(take(&scope, usize::MAX).is_err());
+        assert!(take("fabric read", &scope, 1024).is_ok());
+        assert!(take("fabric read", &scope, usize::MAX).is_err());
         assert!(scope.budget.is_spent());
-        assert!(complete(&[]).is_ok());
-        assert!(complete(&["a querier did not answer".to_string()]).is_err());
+        assert!(complete("fabric read", &[]).is_ok());
+        assert!(complete("fabric read", &["a querier did not answer".to_string()]).is_err());
         assert_eq!(caller_of(Reader::Request), CallerKind::Interactive);
         assert_eq!(caller_of(Reader::Linker), CallerKind::Background);
     }
