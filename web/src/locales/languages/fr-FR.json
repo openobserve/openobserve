@@ -36319,7 +36319,7 @@
       "existsAll": "Cette alerte a déjà été ajoutée, il n'y a donc rien à ajouter. | Les {count} alertes de cette liste ont déjà été ajoutées, il n'y a donc rien à ajouter.",
       "existsSome": "{count} a déjà été ajoutée et est exclue. | {count} ont déjà été ajoutées et sont exclues.",
       "skipped": "{count} existait déjà et a été ignorée. | {count} existaient déjà et ont été ignorées.",
-      "create": "Ajouter des alertes",
+      "createCount": "Ajouter {count} alerte | Ajouter {count} alertes",
       "cancel": "Annuler",
       "close": "Fermer",
       "status": {
@@ -36353,7 +36353,8 @@
       "waiting": {
         "measuring": "Mesure de {waiting} sur {count} alerte… | Mesure de {waiting} sur {count} alertes…",
         "checking": "Vérification de {waiting} sur {count} alerte… | Vérification de {waiting} sur {count} alertes…",
-        "both": "Vérification de {checking} et mesure de {measuring} sur {count} alertes…"
+        "both": "Vérification de {checking} et mesure de {measuring} sur {count} alertes…",
+        "skip": "Ajouter maintenant pour l'ignorer. | Ajouter maintenant pour les ignorer."
       }
     },
     "decisions": {
@@ -36735,8 +36736,10 @@
       "latencyReason": "AutoObserve n'a trouvé aucune latence habituelle pour {service} au cours des 7 derniers jours. Définissez un seuil pour ajouter cette alerte.",
       "measuring": "Mesure du niveau habituel sur 7 jours…",
       "noUsual": "Aucun sur 7 jours",
+      "noUsualDay": "Aucun en 1 jour",
       "notMeasured": "Non mesuré",
       "timedOut": "La mesure a pris trop de temps. Définissez un seuil.",
+      "quietDay": "Aucune erreur au cours du dernier jour. Définissez un seuil.",
       "placeholder": "Définir un seuil",
       "placeholderShort": "Définir la valeur",
       "required": "Définissez un seuil",
@@ -41709,8 +41712,6 @@
       "empty": "Vides",
       "avgValue": "Valeur moy.",
       "index": "Index",
-      "distinct": "Distincts dans l'échantillon",
-      "distinctHelp": "Valeurs distinctes parmi les lignes échantillonnées ; un libellé comportant plus de valeurs indique une borne inférieure",
       "filterRefs": "Références dans les filtres",
       "filterRefsHelp": "Nombre de fois où les requêtes de la fenêtre ont utilisé le champ comme condition. Une requête avec match_all() compte pour chaque champ plein texte, donc une requête peut compter deux fois ; il ne s'agit pas d'un nombre de recherches.",
       "grouped": "Groupé par",
@@ -42167,6 +42168,54 @@
       "matched": "{count} ligne correspond à cette condition sur les 7 derniers jours ({share} du flux) | {count} lignes correspondent à cette condition sur les 7 derniers jours ({share} du flux)",
       "dayValue": "{count} ligne | {count} lignes",
       "estimate": "≈ {count}"
+    },
+    "merge": {
+      "open": "Analyser la fusion",
+      "title": "Fusionner les libellés",
+      "subTitle": "Aperçu de la fusion de {count} libellé ; rien n’est modifié. | Aperçu de la fusion de {count} libellés ; rien n’est modifié.",
+      "saves": "Ce que la fusion économise",
+      "period": "Séries actives approximatives sur la dernière {minutes} minute : {range}. | Séries actives approximatives sur les {minutes} dernières minutes : {range}.",
+      "notCounted": "Non compté.",
+      "now": "Maintenant",
+      "after": "Après",
+      "saved": "Séries économisées",
+      "noneSaved": "Aucune série économisée",
+      "madeOf": "Chaque série est une combinaison de ces valeurs de libellés",
+      "showAllLabels": "Afficher les {count} libellés",
+      "showFewerLabels": "Afficher moins de libellés",
+      "values": "Valeurs uniques",
+      "state": "Après fusion",
+      "merged": "Fusionné",
+      "stays": "Conservé",
+      "changes": "Ce qui changerait (dernier {days} jour) | Ce qui changerait (derniers {days} jours)",
+      "changesBoth": "Résultats différents pour {objects} et {searches}.",
+      "changesOne": "Résultats différents pour {what}.",
+      "savedObjects": "{count} objet enregistré | {count} objets enregistrés",
+      "changesNone": "Aucune recherche ni aucun objet enregistré vérifié ne lit les étiquettes fusionnées.",
+      "noSearches": "Aucune recherche n'a lu cette métrique.",
+      "searchesNaming": "{count} recherche filtre, regroupe ou joint sur {labels}. | {count} recherches filtrent, regroupent ou joignent sur {labels}.",
+      "searchesAllLabels": "{count} recherche dépend de toutes les étiquettes : elle affiche chaque série telle que stockée, compare des séries ou les combine avec des fonctions comme {functions} au lieu de {sum}. | {count} recherches dépendent de toutes les étiquettes : elles affichent chaque série telle que stockée, comparent des séries ou les combinent avec des fonctions comme {functions} au lieu de {sum}.",
+      "searchesUnchanged": "{count} recherche ne fait que sommer des séries par des étiquettes conservées ; son résultat ne change pas. | {count} recherches ne font que sommer des séries par des étiquettes conservées ; leur résultat ne change pas.",
+      "why": "Pourquoi",
+      "namesLabels": "Utilise {labels}",
+      "keepsAllLabels": "Dépend de toutes les étiquettes",
+      "hiddenObjects": "{count} autre objet enregistré changerait ; vous n'avez pas l'autorisation de l'ouvrir. | {count} autres objets enregistrés changeraient ; vous n'avez pas l'autorisation de les ouvrir.",
+      "unaffectedObjects": "Aucun autre objet enregistré vérifié ne lit cette métrique. | {count} autre objet enregistré lit cette métrique et conserve son résultat. | {count} autres objets enregistrés lisent cette métrique et conservent leur résultat.",
+      "gaps": "Ce que cette analyse n'a pas pu voir",
+      "gap": {
+        "noRecentData": "Séries non comptées : la métrique n’a reçu aucun échantillon au cours de la dernière {minutes} minute. | Séries non comptées : la métrique n’a reçu aucun échantillon au cours des {minutes} dernières minutes.",
+        "estimateStopped": "Le comptage des séries s'est arrêté : {reason}",
+        "historyDays": "L'historique des requêtes a été lu pour les libellés sur {days} jours sur {expected}.",
+        "unparsedSearches": "{count} recherche de cette métrique n'a pas pu être analysée. | {count} recherches de cette métrique n'ont pas pu être analysées.",
+        "searchesNotRead": "{count} recherche au-delà de la limite de lecture quotidienne n'a pas été lue. | {count} recherches au-delà de la limite de lecture quotidienne n'ont pas été lues.",
+        "objectsUnknown": "{count} objet enregistré lit cette métrique dans une requête dont les libellés n'ont pas pu être lus. | {count} objets enregistrés lisent cette métrique dans des requêtes dont les libellés n'ont pas pu être lus.",
+        "objectsNotScanned": "Aucune exécution terminée n'a encore analysé les objets enregistrés.",
+        "runErrors": "La dernière exécution s'est terminée avec des erreurs ; certaines informations peuvent donc manquer : {error}",
+        "objectsNotChecked": "Ces types d'objets enregistrés ne sont pas vérifiés : {kinds}.",
+        "labelLookups": "Les recherches de libellés et de séries via la Prometheus API ne sont pas enregistrées.",
+        "attributeMapping": "L'attribut du collecteur dont provient chaque libellé n'est pas confirmé.",
+        "notACounter": "Seuls les compteurs cumulatifs sont agrégés ; cette métrique est de type {type}."
+      }
     }
   },
   "secrets": {

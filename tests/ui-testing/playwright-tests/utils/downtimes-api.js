@@ -404,6 +404,24 @@ async function deleteDestinationsByPrefix(page, prefix) {
   }
 }
 
+/** Best effort: removes the data and sink streams a spec seeded; run it after the destinations are gone so no send recreates a sink. */
+async function deleteStreamsByPrefix(page, prefix) {
+  for (const type of ['logs', 'metrics']) {
+    try {
+      const listRes = await api(page, 'get', `${v1()}/streams?type=${type}&fetchSchema=false&keyword=${enc(prefix)}`);
+      if (!listRes.ok()) testLogger.warn('stream list failed (non-fatal)', { prefix, type, status: listRes.status() });
+      const body = await jsonOrNull(listRes);
+      for (const s of body?.list ?? []) {
+        if (typeof s?.name !== 'string' || !s.name.startsWith(prefix)) continue;
+        const res = await api(page, 'delete', `${v1()}/streams/${enc(s.name)}?type=${type}`);
+        if (!res.ok()) testLogger.warn('stream cleanup failed (non-fatal)', { stream: s.name, type, status: res.status() });
+      }
+    } catch (e) {
+      testLogger.warn('stream sweep failed (non-fatal)', { prefix, type, error: e.message });
+    }
+  }
+}
+
 /** Searches through page.request, so no page needs to be loaded. */
 async function searchHits(page, sql, sinceSec = 3600) {
   const end = nowUs();
@@ -996,6 +1014,7 @@ module.exports = {
   startBackgroundIngest,
   seedSinkDestination,
   deleteDestinationsByPrefix,
+  deleteStreamsByPrefix,
   searchHits,
   searchCount,
   alertSinkCount,

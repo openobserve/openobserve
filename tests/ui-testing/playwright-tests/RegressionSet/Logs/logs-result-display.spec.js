@@ -14,17 +14,26 @@ const WIDE_BUCKET_MS = 10_000;
 test.describe("Logs Result Display Regression", () => {
   test.describe.configure({ mode: 'parallel' });
   let pm;
+  let ownStream = null;
 
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
-    await navigateToBase(page);
     pm = new PageManager(page);
+    // Alpha has auto-run on, and the search it starts on stream selection races the test's own run.
+    await pm.logsPage.setAutoRunBeforeLoad(false);
+    await navigateToBase(page);
     try {
       await ingestTestData(page);
     } catch (error) {
       testLogger.warn(`Data ingestion skipped: ${error.message}`);
     }
     await pm.logsPage.selectStream(STREAM);
+  });
+
+  test.afterEach(async () => {
+    if (!ownStream) return;
+    await pm.apiCleanup.deleteStream(ownStream);
+    ownStream = null;
   });
 
   test("match_all matches render highlighted @bug-9542 @P0 @regression @logsRegression", async () => {
@@ -63,6 +72,7 @@ test.describe("Logs Result Display Regression", () => {
     // selected range is NARROWER than the histogram interval -- hence one dense
     // second of its own stream rather than the shared fixture.
     const denseStream = 'e2e_13896_' + Math.random().toString(36).slice(2, 7);
+    ownStream = denseStream;
     const orgId = getOrgIdentifier() || 'default';
     // The picker re-reads millisecond from/to at whole-second precision, so rows at or past the next second would fall outside.
     const bucketStartMs = Math.floor((Date.now() - 5 * 60 * 1000) / WIDE_BUCKET_MS) * WIDE_BUCKET_MS;

@@ -5,13 +5,8 @@ const testLogger = require('../../utils/test-logger.js');
 const { getOrgIdentifier } = require('../../utils/cloud-auth.js');
 const logsdata = require('../../../../test-data/logs_data.json');
 
-test.describe.configure({ mode: "serial" });
-
-test.use({
-  contextOptions: {
-    slowMo: 500
-  }
-});
+// Tests share no state: each ingests into fixed streams (append-only) and cancels the editor without saving anything.
+test.describe.configure({ mode: "parallel" });
 
 /**
  * Pipeline Regression Tests
@@ -46,9 +41,6 @@ test.describe("Pipeline Regression - Scheduled Pipeline Validation", { tag: ['@a
     // Using custom stream name via "stream-name" header (configurable via ZO_GRPC_STREAM_HEADER_KEY)
     testLogger.info('Ingesting traces data...');
     await pageManager.pipelinesPage.ingestTracesData(TRACES_SERVICE_NAME, 5, TRACES_STREAM_NAME);
-
-    // Wait for data to be indexed
-    await page.waitForTimeout(2000);
 
     await page.goto(
       `${logData.logsUrl}?org_identifier=${getOrgIdentifier() || 'default'}`
@@ -439,6 +431,8 @@ test.describe("Pipeline Regression - Scheduled Pipeline Validation", { tag: ['@a
   async function setupBug11498Test(page) {
     const streamNames = ["e2e_automate", "k8s_json"];
     await pageManager.pipelinesPage.bulkIngestToStreams(streamNames, logsdata);
+    // In parallel mode this may be the org's first write to these streams, so the stream picker must see them listed.
+    expect(await pageManager.pipelinesPage.waitForStreamListed("e2e_automate", "logs"), 'e2e_automate should be listed').toBe(true);
     await pageManager.pipelinesPage.openPipelineMenu();
     await page.waitForTimeout(1000);
     await pageManager.pipelinesPage.addPipeline();

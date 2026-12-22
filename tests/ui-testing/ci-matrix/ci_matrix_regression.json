@@ -307,7 +307,8 @@
       "logs-17418-add-to-dashboard-chart-switch.spec.js",
       "logs-17216-capped-value-list-hint.spec.js",
       "logs-17324-field-names-next-to-brackets.spec.js",
-      "logs-17546-histogram-partition-buckets.spec.js"
+      "logs-17546-histogram-partition-buckets.spec.js",
+      "logs-source-original-spinner.spec.js"
     ],
     "disabled": []
   },

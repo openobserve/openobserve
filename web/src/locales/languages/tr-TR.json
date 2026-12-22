@@ -36319,7 +36319,7 @@
       "existsAll": "Bu uyarı zaten eklendi, eklenecek bir şey yok. | Bu listedeki {count} uyarının tümü zaten eklendi, eklenecek bir şey yok.",
       "existsSome": "{count} zaten eklenmişti ve hariç tutuldu. | {count} zaten eklenmişti ve hariç tutuldu.",
       "skipped": "{count} zaten vardı ve atlandı. | {count} zaten vardı ve atlandı.",
-      "create": "Uyarı ekle",
+      "createCount": "{count} uyarı ekle | {count} uyarı ekle",
       "cancel": "İptal",
       "close": "Kapat",
       "status": {
@@ -36353,7 +36353,8 @@
       "waiting": {
         "measuring": "{count} uyarıdan {waiting} tanesi ölçülüyor… | {count} uyarıdan {waiting} tanesi ölçülüyor…",
         "checking": "{count} uyarıdan {waiting} tanesi kontrol ediliyor… | {count} uyarıdan {waiting} tanesi kontrol ediliyor…",
-        "both": "{count} uyarıdan {checking} tanesi kontrol ediliyor ve {measuring} tanesi ölçülüyor…"
+        "both": "{count} uyarıdan {checking} tanesi kontrol ediliyor ve {measuring} tanesi ölçülüyor…",
+        "skip": "Atlamak için şimdi ekle. | Atlamak için şimdi ekle."
       }
     },
     "decisions": {
@@ -36735,8 +36736,10 @@
       "latencyReason": "AutoObserve, son 7 günde {service} için olağan gecikme bulamadı. Bu uyarıyı eklemek için bir eşik belirleyin.",
       "measuring": "7 günlük olağan seviye ölçülüyor…",
       "noUsual": "7 günde yok",
+      "noUsualDay": "1 günde yok",
       "notMeasured": "Ölçülmedi",
       "timedOut": "Ölçüm çok uzun sürdü. Bir eşik belirleyin.",
+      "quietDay": "Son 1 günde hata yok. Bir eşik belirleyin.",
       "placeholder": "Eşik belirleyin",
       "placeholderShort": "Değer belirleyin",
       "required": "Eşik belirleyin",
@@ -41709,8 +41712,6 @@
       "empty": "Boş",
       "avgValue": "Ort. değer",
       "index": "Dizin",
-      "distinct": "Örnekteki farklı değerler",
-      "distinctHelp": "Örneklenen satırlardaki farklı değerler; daha fazla değere sahip bir etiket bir alt sınır gösterir",
       "filterRefs": "Filtre referansları",
       "filterRefsHelp": "Penceredeki sorguların alanı koşul olarak kullanma sayısı. match_all() içeren bir sorgu her tam metin alanı için sayılır, bu nedenle bir sorgu iki kez sayılabilir; bu bir arama sayısı değildir.",
       "grouped": "Gruplandırma",
@@ -42167,6 +42168,54 @@
       "matched": "Son 7 günde {count} satır bu koşula uyuyor (akışın {share} kadarı) | Son 7 günde {count} satır bu koşula uyuyor (akışın {share} kadarı)",
       "dayValue": "{count} satır | {count} satır",
       "estimate": "≈ {count}"
+    },
+    "merge": {
+      "open": "Birleştirmeyi analiz et",
+      "title": "Etiketleri birleştir",
+      "subTitle": "{count} etiketin birleştirilmesinin önizlemesi; hiçbir şey değişmez. | {count} etiketin birleştirilmesinin önizlemesi; hiçbir şey değişmez.",
+      "saves": "Birleştirmenin sağladığı kazanç",
+      "period": "Son {minutes} dakikadaki yaklaşık etkin seriler: {range}. | Son {minutes} dakikadaki yaklaşık etkin seriler: {range}.",
+      "notCounted": "Sayılmadı.",
+      "now": "Şu an",
+      "after": "Sonra",
+      "saved": "Kazanılan seri",
+      "noneSaved": "Kazanılan seri yok",
+      "madeOf": "Her seri, bu etiket değerlerinin tek bir kombinasyonudur",
+      "showAllLabels": "{count} etiketin tümünü göster",
+      "showFewerLabels": "Daha az etiket göster",
+      "values": "Benzersiz değerler",
+      "state": "Birleştirmeden sonra",
+      "merged": "Birleşir",
+      "stays": "Kalır",
+      "changes": "Neler değişir (son {days} gün) | Neler değişir (son {days} gün)",
+      "changesBoth": "{objects} ve {searches} farklı sonuç verir.",
+      "changesOne": "{what} farklı sonuç verir.",
+      "savedObjects": "{count} kayıtlı nesne | {count} kayıtlı nesne",
+      "changesNone": "Kontrol edilen hiçbir arama veya kayıtlı nesne birleştirilen etiketleri okumuyor.",
+      "noSearches": "Hiçbir arama bu metriği okumadı.",
+      "searchesNaming": "{count} arama {labels} üzerinde filtreler, gruplar veya birleştirir. | {count} arama {labels} üzerinde filtreler, gruplar veya birleştirir.",
+      "searchesAllLabels": "{count} arama tüm etiketlere bağlıdır: her seriyi saklandığı gibi gösterir, serileri karşılaştırır veya {sum} yerine {functions} gibi işlevlerle birleştirir. | {count} arama tüm etiketlere bağlıdır: her seriyi saklandığı gibi gösterir, serileri karşılaştırır veya {sum} yerine {functions} gibi işlevlerle birleştirir.",
+      "searchesUnchanged": "{count} arama serileri yalnızca kalan etiketlere göre toplar; sonucu değişmez. | {count} arama serileri yalnızca kalan etiketlere göre toplar; sonuçları değişmez.",
+      "why": "Neden",
+      "namesLabels": "{labels} kullanır",
+      "keepsAllLabels": "Tüm etiketlere bağlı",
+      "hiddenObjects": "{count} kayıtlı nesne daha değişir; açma izniniz yok. | {count} kayıtlı nesne daha değişir; açma izniniz yok.",
+      "unaffectedObjects": "Denetlenen başka hiçbir kayıtlı nesne bu metriği okumuyor. | {count} başka kayıtlı nesne bu metriği okuyor ve sonucunu koruyor. | {count} başka kayıtlı nesne bu metriği okuyor ve sonuçlarını koruyor.",
+      "gaps": "Bu analizin göremediği şeyler",
+      "gap": {
+        "noRecentData": "Seriler sayılmadı: metrik son {minutes} dakikada örnek almadı. | Seriler sayılmadı: metrik son {minutes} dakikada örnek almadı.",
+        "estimateStopped": "Seri sayımı durdu: {reason}",
+        "historyDays": "Sorgu geçmişi, beklenen {expected} günün {days} günü için etiketler açısından okundu.",
+        "unparsedSearches": "Bu metriğe ait {count} arama ayrıştırılamadı. | Bu metriğe ait {count} arama ayrıştırılamadı.",
+        "searchesNotRead": "Günlük okuma sınırını aşan {count} arama okunmadı. | Günlük okuma sınırını aşan {count} arama okunmadı.",
+        "objectsUnknown": "{count} kayıtlı nesne bu metriği etiketleri okunamayan bir sorguda okuyor. | {count} kayıtlı nesne bu metriği etiketleri okunamayan sorgularda okuyor.",
+        "objectsNotScanned": "Tamamlanmış hiçbir çalıştırma kayıtlı nesneleri henüz taramadı.",
+        "runErrors": "Son çalıştırma hatalarla bitti, bu yüzden bazı bilgiler eksik olabilir: {error}",
+        "objectsNotChecked": "Bu tür kayıtlı nesneler denetlenmez: {kinds}.",
+        "labelLookups": "Prometheus API üzerinden yapılan etiket ve seri aramaları kaydedilmez.",
+        "attributeMapping": "Her etiketin hangi toplayıcı özniteliğinden geldiği doğrulanmadı.",
+        "notACounter": "Yalnızca kümülatif sayaçlar toplanır; bu metrik bir {type}."
+      }
     }
   },
   "secrets": {

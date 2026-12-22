@@ -1568,7 +1568,7 @@ async fn authorize_metrics(
         return None;
     }
     let wanted: HashSet<String> = names.into_iter().collect();
-    let mut answers = futures::stream::iter(wanted)
+    let answers = futures::stream::iter(wanted)
         .map(|name| async move {
             let stream = TypedStream {
                 org_id: org_id.to_string(),
@@ -1580,19 +1580,27 @@ async fn authorize_metrics(
             (allowed, denials.first())
         })
         .buffer_unordered(METRIC_CHECK_CONCURRENCY);
+    metric_permission_response(answers).await
+}
+
+#[cfg(feature = "enterprise")]
+async fn metric_permission_response(
+    mut answers: impl futures::Stream<Item = (bool, Option<unavailable::UnavailableReason>)> + Unpin,
+) -> Option<Response> {
+    // An outage leaves the query undecided until all other metrics have been checked.
+    let mut first_outage = None;
     while let Some((allowed, outage)) = answers.next().await {
         match (allowed, outage) {
             (true, _) => {}
             (false, None) => return Some(MetaHttpResponse::forbidden("Unauthorized Access")),
             (false, Some(reason)) => {
-                return Some(unavailable::unavailable_response(
-                    unavailable::SITE_STREAM_CHECK,
-                    reason.into(),
-                ));
+                first_outage.get_or_insert(reason);
             }
         }
     }
-    None
+    first_outage.map(|reason| {
+        unavailable::unavailable_response(unavailable::SITE_STREAM_CHECK, reason.into())
+    })
 }
 
 /// No `match[]` reads no metric (`get_series` answers `[]`), so it needs no grant.
@@ -2168,6 +2176,17 @@ mod tests {
                 .expect("an outage must not allow");
             assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE, "{mode:?}");
             assert_eq!(resp.headers()["x-o2-authz"], "unavailable", "{mode:?}");
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_metric_denial_decides_the_query_in_either_completion_order() {
+        let outage = (false, Some(unavailable::UnavailableReason::Timeout));
+        let denied = (false, None);
+        for answers in [[outage, denied], [denied, outage]] {
+            let response = metric_permission_response(futures::stream::iter(answers)).await;
+            assert_eq!(response.map(|r| r.status()), Some(StatusCode::FORBIDDEN));
         }
     }
 

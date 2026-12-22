@@ -36319,7 +36319,7 @@
       "existsAll": "이 알림은 이미 추가되어 추가할 항목이 없습니다. | 이 목록의 알림 {count}개가 모두 이미 추가되어 추가할 항목이 없습니다.",
       "existsSome": "알림 {count}개는 이미 추가되어 제외되었습니다. | 알림 {count}개는 이미 추가되어 제외되었습니다.",
       "skipped": "알림 {count}개는 이미 존재하여 건너뛰었습니다. | 알림 {count}개는 이미 존재하여 건너뛰었습니다.",
-      "create": "알림 추가",
+      "createCount": "{count}개 알림 추가 | {count}개 알림 추가",
       "cancel": "취소",
       "close": "닫기",
       "status": {
@@ -36353,7 +36353,8 @@
       "waiting": {
         "measuring": "알림 {count}개 중 {waiting}개 측정 중… | 알림 {count}개 중 {waiting}개 측정 중…",
         "checking": "알림 {count}개 중 {waiting}개 확인 중… | 알림 {count}개 중 {waiting}개 확인 중…",
-        "both": "알림 {count}개 중 {checking}개 확인 및 {measuring}개 측정 중…"
+        "both": "알림 {count}개 중 {checking}개 확인 및 {measuring}개 측정 중…",
+        "skip": "지금 추가하면 건너뜁니다. | 지금 추가하면 건너뜁니다."
       }
     },
     "decisions": {
@@ -36735,8 +36736,10 @@
       "latencyReason": "AutoObserve가 지난 7일 동안 {service}의 평소 지연 시간을 찾지 못했습니다. 이 알림을 추가하려면 임계값을 설정하세요.",
       "measuring": "7일 동안의 평소 수준을 측정하는 중…",
       "noUsual": "7일 동안 없음",
+      "noUsualDay": "1일 동안 없음",
       "notMeasured": "측정되지 않음",
       "timedOut": "측정 시간이 너무 오래 걸렸습니다. 임계값을 설정하세요.",
+      "quietDay": "지난 하루 동안 오류가 없습니다. 임계값을 설정하세요.",
       "placeholder": "임계값 설정",
       "placeholderShort": "값 설정",
       "required": "임계값을 설정하세요",
@@ -41709,8 +41712,6 @@
       "empty": "비어 있음",
       "avgValue": "평균 값",
       "index": "인덱스",
-      "distinct": "샘플 내 고유값",
-      "distinctHelp": "샘플링된 행의 고유값 수입니다. 값이 더 많은 레이블은 하한값을 표시합니다.",
       "filterRefs": "필터 참조",
       "filterRefsHelp": "해당 기간의 쿼리에서 필드를 조건으로 사용한 횟수입니다. match_all()을 사용한 쿼리는 모든 전체 텍스트 필드에 대해 집계되므로 하나의 쿼리가 두 번 집계될 수 있습니다. 검색 횟수가 아닙니다.",
       "grouped": "그룹 기준",
@@ -42167,6 +42168,54 @@
       "matched": "최근 7일 동안 이 조건에 맞는 행 {count}개 (스트림의 {share}) | 최근 7일 동안 이 조건에 맞는 행 {count}개 (스트림의 {share})",
       "dayValue": "{count}개 행 | {count}개 행",
       "estimate": "≈ {count}"
+    },
+    "merge": {
+      "open": "병합 분석",
+      "title": "레이블 병합",
+      "subTitle": "레이블 {count}개를 병합할 때의 미리보기입니다. 아무것도 변경되지 않습니다. | 레이블 {count}개를 병합할 때의 미리보기입니다. 아무것도 변경되지 않습니다.",
+      "saves": "병합으로 절감되는 것",
+      "period": "최근 {minutes}분 동안의 대략적인 활성 시리즈: {range}. | 최근 {minutes}분 동안의 대략적인 활성 시리즈: {range}.",
+      "notCounted": "집계되지 않았습니다.",
+      "now": "현재",
+      "after": "병합 후",
+      "saved": "줄어드는 시리즈",
+      "noneSaved": "줄어드는 시리즈 없음",
+      "madeOf": "각 시리즈는 이 레이블 값들의 한 가지 조합입니다",
+      "showAllLabels": "레이블 {count}개 모두 보기",
+      "showFewerLabels": "레이블 적게 보기",
+      "values": "고유 값 수",
+      "state": "병합 후",
+      "merged": "병합됨",
+      "stays": "유지",
+      "changes": "변경되는 내용(최근 {days}일) | 변경되는 내용(최근 {days}일)",
+      "changesBoth": "{objects}와 {searches}의 결과가 달라집니다.",
+      "changesOne": "{what}의 결과가 달라집니다.",
+      "savedObjects": "저장된 객체 {count}개 | 저장된 객체 {count}개",
+      "changesNone": "확인한 검색이나 저장된 객체 중 병합되는 레이블을 읽는 것은 없습니다.",
+      "noSearches": "이 메트릭을 읽은 검색이 없습니다.",
+      "searchesNaming": "검색 {count}건이 {labels}(으)로 필터링, 그룹화 또는 조인합니다. | 검색 {count}건이 {labels}(으)로 필터링, 그룹화 또는 조인합니다.",
+      "searchesAllLabels": "검색 {count}건이 모든 레이블에 의존합니다. 저장된 그대로 각 시리즈를 표시하거나, 시리즈를 비교하거나, {sum} 대신 {functions} 같은 함수로 결합합니다. | 검색 {count}건이 모든 레이블에 의존합니다. 저장된 그대로 각 시리즈를 표시하거나, 시리즈를 비교하거나, {sum} 대신 {functions} 같은 함수로 결합합니다.",
+      "searchesUnchanged": "검색 {count}건은 남는 레이블 기준으로 시리즈를 합산하기만 하므로 결과가 바뀌지 않습니다. | 검색 {count}건은 남는 레이블 기준으로 시리즈를 합산하기만 하므로 결과가 바뀌지 않습니다.",
+      "why": "이유",
+      "namesLabels": "{labels} 사용",
+      "keepsAllLabels": "모든 레이블에 의존",
+      "hiddenObjects": "저장된 객체 {count}개가 더 변경되지만 열 권한이 없습니다. | 저장된 객체 {count}개가 더 변경되지만 열 권한이 없습니다.",
+      "unaffectedObjects": "확인된 다른 저장된 객체 중 이 메트릭을 읽는 것은 없습니다. | 다른 저장된 객체 {count}개가 이 메트릭을 읽으며 결과는 유지됩니다. | 다른 저장된 객체 {count}개가 이 메트릭을 읽으며 결과는 유지됩니다.",
+      "gaps": "이 분석에서 확인하지 못한 내용",
+      "gap": {
+        "noRecentData": "시리즈를 세지 않았습니다: 최근 {minutes}분 동안 이 메트릭에 샘플이 없었습니다. | 시리즈를 세지 않았습니다: 최근 {minutes}분 동안 이 메트릭에 샘플이 없었습니다.",
+        "estimateStopped": "시계열 집계가 중단되었습니다: {reason}",
+        "historyDays": "쿼리 기록의 레이블은 {expected}일 중 {days}일분을 읽었습니다.",
+        "unparsedSearches": "이 메트릭의 검색 {count}건을 파싱할 수 없었습니다. | 이 메트릭의 검색 {count}건을 파싱할 수 없었습니다.",
+        "searchesNotRead": "일일 읽기 한도를 넘은 검색 {count}건은 읽지 않았습니다. | 일일 읽기 한도를 넘은 검색 {count}건은 읽지 않았습니다.",
+        "objectsUnknown": "저장된 객체 {count}개가 레이블을 읽을 수 없는 쿼리에서 이 메트릭을 읽습니다. | 저장된 객체 {count}개가 레이블을 읽을 수 없는 쿼리에서 이 메트릭을 읽습니다.",
+        "objectsNotScanned": "완료된 실행 중 저장된 객체를 스캔한 것이 아직 없습니다.",
+        "runErrors": "마지막 실행이 오류와 함께 끝났으므로 일부 정보가 누락되었을 수 있습니다: {error}",
+        "objectsNotChecked": "다음 종류의 저장된 객체는 확인하지 않습니다: {kinds}.",
+        "labelLookups": "Prometheus API를 통한 레이블 및 시계열 조회는 기록되지 않습니다.",
+        "attributeMapping": "각 레이블이 어떤 컬렉터 속성에서 오는지는 확인되지 않았습니다.",
+        "notACounter": "누적 카운터만 집계됩니다. 이 메트릭은 {type}입니다."
+      }
     }
   },
   "secrets": {

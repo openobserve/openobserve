@@ -36319,7 +36319,7 @@
       "existsAll": "Esta alerta ya se añadió, así que no hay nada que añadir. | Todas las {count} alertas de esta lista ya se añadieron, así que no hay nada que añadir.",
       "existsSome": "{count} ya se añadió y se omite. | {count} ya se añadieron y se omiten.",
       "skipped": "{count} ya existía y se omitió. | {count} ya existían y se omitieron.",
-      "create": "Añadir alertas",
+      "createCount": "Añadir {count} alerta | Añadir {count} alertas",
       "cancel": "Cancelar",
       "close": "Cerrar",
       "status": {
@@ -36353,7 +36353,8 @@
       "waiting": {
         "measuring": "Midiendo {waiting} de {count} alerta… | Midiendo {waiting} de {count} alertas…",
         "checking": "Comprobando {waiting} de {count} alerta… | Comprobando {waiting} de {count} alertas…",
-        "both": "Comprobando {checking} y midiendo {measuring} de {count} alertas…"
+        "both": "Comprobando {checking} y midiendo {measuring} de {count} alertas…",
+        "skip": "Añadir ahora para omitirlo. | Añadir ahora para omitirlos."
       }
     },
     "decisions": {
@@ -36735,8 +36736,10 @@
       "latencyReason": "AutoObserve no ha encontrado una latencia habitual para {service} en los últimos 7 días. Define un umbral para añadir esta alerta.",
       "measuring": "Midiendo el nivel habitual durante 7 días…",
       "noUsual": "Ninguno en 7 días",
+      "noUsualDay": "Ninguno en 1 día",
       "notMeasured": "Sin medir",
       "timedOut": "La medición ha tardado demasiado. Define un umbral.",
+      "quietDay": "No hay errores en el último día. Establece un umbral.",
       "placeholder": "Define un umbral",
       "placeholderShort": "Define un valor",
       "required": "Define un umbral",
@@ -41709,8 +41712,6 @@
       "empty": "Vacíos",
       "avgValue": "Valor medio",
       "index": "Índice",
-      "distinct": "Distintos en la muestra",
-      "distinctHelp": "Valores distintos entre las filas muestreadas; una etiqueta con más valores muestra un límite inferior",
       "filterRefs": "Referencias en filtros",
       "filterRefsHelp": "Veces que las consultas de la ventana usaron el campo como condición. Una consulta con match_all() cuenta para cada campo de texto completo, así que una consulta puede contarse dos veces; no es un número de búsquedas.",
       "grouped": "Agrupado por",
@@ -42167,6 +42168,54 @@
       "matched": "{count} fila cumple esta condición en los últimos 7 días ({share} del stream) | {count} filas cumplen esta condición en los últimos 7 días ({share} del stream)",
       "dayValue": "{count} fila | {count} filas",
       "estimate": "≈ {count}"
+    },
+    "merge": {
+      "open": "Analizar la fusión",
+      "title": "Fusionar etiquetas",
+      "subTitle": "Vista previa de la fusión de {count} etiqueta; no se cambia nada. | Vista previa de la fusión de {count} etiquetas; no se cambia nada.",
+      "saves": "Lo que ahorra la fusión",
+      "period": "Series activas aproximadas en el último {minutes} minuto: {range}. | Series activas aproximadas en los últimos {minutes} minutos: {range}.",
+      "notCounted": "No contado.",
+      "now": "Ahora",
+      "after": "Después",
+      "saved": "Series ahorradas",
+      "noneSaved": "No se ahorra ninguna serie",
+      "madeOf": "Cada serie es una combinación de estos valores de etiqueta",
+      "showAllLabels": "Mostrar las {count} etiquetas",
+      "showFewerLabels": "Mostrar menos etiquetas",
+      "values": "Valores únicos",
+      "state": "Tras fusionar",
+      "merged": "Fusionada",
+      "stays": "Se conserva",
+      "changes": "Qué cambiaría (último {days} día) | Qué cambiaría (últimos {days} días)",
+      "changesBoth": "Resultados distintos en {objects} y {searches}.",
+      "changesOne": "Resultados distintos en {what}.",
+      "savedObjects": "{count} objeto guardado | {count} objetos guardados",
+      "changesNone": "Ninguna búsqueda ni objeto guardado revisado lee las etiquetas fusionadas.",
+      "noSearches": "Ninguna búsqueda leyó esta métrica.",
+      "searchesNaming": "{count} búsqueda filtra, agrupa o une por {labels}. | {count} búsquedas filtran, agrupan o unen por {labels}.",
+      "searchesAllLabels": "{count} búsqueda depende de todas las etiquetas: muestra cada serie tal como está almacenada, compara series o las combina con funciones como {functions} en lugar de {sum}. | {count} búsquedas dependen de todas las etiquetas: muestran cada serie tal como está almacenada, comparan series o las combinan con funciones como {functions} en lugar de {sum}.",
+      "searchesUnchanged": "{count} búsqueda solo suma series por etiquetas que se mantienen; su resultado no cambia. | {count} búsquedas solo suman series por etiquetas que se mantienen; su resultado no cambia.",
+      "why": "Por qué",
+      "namesLabels": "Usa {labels}",
+      "keepsAllLabels": "Depende de todas las etiquetas",
+      "hiddenObjects": "Cambiaría {count} objeto guardado más; no tiene permiso para abrirlo. | Cambiarían {count} objetos guardados más; no tiene permiso para abrirlos.",
+      "unaffectedObjects": "Ningún otro objeto guardado comprobado lee esta métrica. | {count} otro objeto guardado lee esta métrica y conserva su resultado. | {count} otros objetos guardados leen esta métrica y conservan su resultado.",
+      "gaps": "Lo que este análisis no pudo ver",
+      "gap": {
+        "noRecentData": "No se cuentan las series: la métrica no tuvo muestras en el último {minutes} minuto. | No se cuentan las series: la métrica no tuvo muestras en los últimos {minutes} minutos.",
+        "estimateStopped": "El recuento de series se detuvo: {reason}",
+        "historyDays": "El historial de consultas se leyó en busca de etiquetas durante {days} de {expected} días.",
+        "unparsedSearches": "No se pudo analizar {count} búsqueda de esta métrica. | No se pudieron analizar {count} búsquedas de esta métrica.",
+        "searchesNotRead": "No se leyó {count} búsqueda por superar el límite diario de lectura. | No se leyeron {count} búsquedas por superar el límite diario de lectura.",
+        "objectsUnknown": "{count} objeto guardado lee esta métrica en una consulta de la que no se pudieron leer las etiquetas. | {count} objetos guardados leen esta métrica en consultas de las que no se pudieron leer las etiquetas.",
+        "objectsNotScanned": "Ninguna ejecución terminada ha analizado aún los objetos guardados.",
+        "runErrors": "La última ejecución terminó con errores, por lo que pueden faltar algunos datos: {error}",
+        "objectsNotChecked": "No se comprueban estos tipos de objeto guardado: {kinds}.",
+        "labelLookups": "Las consultas de etiquetas y series a través de la Prometheus API no se registran.",
+        "attributeMapping": "No se confirma de qué atributo del colector procede cada etiqueta.",
+        "notACounter": "Solo se agregan los contadores acumulativos; esta métrica es de tipo {type}."
+      }
     }
   },
   "secrets": {

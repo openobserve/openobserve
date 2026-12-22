@@ -19,7 +19,15 @@ import type { AdvisorSummary } from "@/services/telemetry_advisor";
 
 vi.mock("@/composables/useListViewState", () => ({ useListViewState: () => ({}) }));
 import { runNotices } from "./advisorStatus";
-import { dailySeries, formatShare, groupSql, groupTotal, keepTop, toGroups } from "./advisorFormat";
+import {
+  dailySeries,
+  formatShare,
+  groupSql,
+  groupTotal,
+  keepTop,
+  mergeChange,
+  toGroups,
+} from "./advisorFormat";
 import { configureRedaction, patternNameFor, type OrgPattern } from "./advisorRedaction";
 import {
   openBreakdown,
@@ -114,6 +122,15 @@ describe("format", () => {
     expect(formatShare(0.125)).toBe("13%");
     expect(formatShare(0.05)).toBe("5.0%");
     expect(formatShare(null)).toBe("—");
+  });
+});
+
+describe("label merge", () => {
+  it("shows the change in series as a whole signed percentage", () => {
+    expect(mergeChange(64, 32)).toBe("−50%");
+    expect(mergeChange(64, 64)).toBe("0%");
+    expect(mergeChange(3, 1)).toBe("−67%");
+    expect(mergeChange(0, 0)).toBe("—");
   });
 });
 

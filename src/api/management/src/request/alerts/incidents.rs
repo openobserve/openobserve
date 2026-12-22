@@ -2927,6 +2927,7 @@ mod tests {
             observed: None,
             change_rows: None,
             result_summary,
+            inner_tools: Vec::new(),
         }];
         let submit = parse_submit(&json!({
             "markdown": "report",

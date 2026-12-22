@@ -36319,7 +36319,7 @@
       "existsAll": "Questo avviso era già stato aggiunto, quindi non c'è nulla da aggiungere. | Tutti i {count} avvisi di questo elenco erano già stati aggiunti, quindi non c'è nulla da aggiungere.",
       "existsSome": "{count} era già stato aggiunto ed è escluso. | {count} erano già stati aggiunti e sono esclusi.",
       "skipped": "{count} esisteva già ed è stato saltato. | {count} esistevano già e sono stati saltati.",
-      "create": "Aggiungi avvisi",
+      "createCount": "Aggiungi {count} avviso | Aggiungi {count} avvisi",
       "cancel": "Annulla",
       "close": "Chiudi",
       "status": {
@@ -36353,7 +36353,8 @@
       "waiting": {
         "measuring": "Misurazione di {waiting} su {count} avviso… | Misurazione di {waiting} su {count} avvisi…",
         "checking": "Verifica di {waiting} su {count} avviso… | Verifica di {waiting} su {count} avvisi…",
-        "both": "Verifica di {checking} e misurazione di {measuring} su {count} avvisi…"
+        "both": "Verifica di {checking} e misurazione di {measuring} su {count} avvisi…",
+        "skip": "Aggiungi ora per saltarlo. | Aggiungi ora per saltarli."
       }
     },
     "decisions": {
@@ -36735,8 +36736,10 @@
       "latencyReason": "AutoObserve non ha rilevato una latenza abituale per {service} negli ultimi 7 giorni. Imposta una soglia per aggiungere questo avviso.",
       "measuring": "Misurazione del livello abituale su 7 giorni…",
       "noUsual": "Nessun valore in 7 giorni",
+      "noUsualDay": "Nessuno in 1 giorno",
       "notMeasured": "Non misurato",
       "timedOut": "La misurazione ha richiesto troppo tempo. Imposta una soglia.",
+      "quietDay": "Nessun errore nell'ultimo giorno. Imposta una soglia.",
       "placeholder": "Imposta una soglia",
       "placeholderShort": "Imposta valore",
       "required": "Imposta una soglia",
@@ -41709,8 +41712,6 @@
       "empty": "Vuoto",
       "avgValue": "Valore medio",
       "index": "Indice",
-      "distinct": "Distinti nel campione",
-      "distinctHelp": "Valori distinti tra le righe campionate; un'etichetta con più valori mostra un limite inferiore",
       "filterRefs": "Riferimenti nei filtri",
       "filterRefsHelp": "Numero di volte in cui le query nell'intervallo hanno usato il campo come condizione. Una query con match_all() viene conteggiata per ogni campo full-text, quindi una query può essere contata due volte; non rappresenta il numero di ricerche.",
       "grouped": "Raggruppato per",
@@ -42167,6 +42168,54 @@
       "matched": "{count} riga soddisfa questa condizione negli ultimi 7 giorni ({share} dello stream) | {count} righe soddisfano questa condizione negli ultimi 7 giorni ({share} dello stream)",
       "dayValue": "{count} riga | {count} righe",
       "estimate": "≈ {count}"
+    },
+    "merge": {
+      "open": "Analizza l'unione",
+      "title": "Unisci le etichette",
+      "subTitle": "Anteprima dell’unione di {count} etichetta; non viene modificato nulla. | Anteprima dell’unione di {count} etichette; non viene modificato nulla.",
+      "saves": "Cosa fa risparmiare l'unione",
+      "period": "Serie attive approssimative nell’ultimo {minutes} minuto: {range}. | Serie attive approssimative negli ultimi {minutes} minuti: {range}.",
+      "notCounted": "Non conteggiato.",
+      "now": "Ora",
+      "after": "Dopo",
+      "saved": "Serie risparmiate",
+      "noneSaved": "Nessuna serie risparmiata",
+      "madeOf": "Ogni serie è una combinazione di questi valori delle etichette",
+      "showAllLabels": "Mostra tutte le {count} etichette",
+      "showFewerLabels": "Mostra meno etichette",
+      "values": "Valori unici",
+      "state": "Dopo l'unione",
+      "merged": "Unita",
+      "stays": "Resta",
+      "changes": "Cosa cambierebbe (ultimo {days} giorno) | Cosa cambierebbe (ultimi {days} giorni)",
+      "changesBoth": "Risultati diversi per {objects} e {searches}.",
+      "changesOne": "Risultati diversi per {what}.",
+      "savedObjects": "{count} oggetto salvato | {count} oggetti salvati",
+      "changesNone": "Nessuna ricerca o oggetto salvato controllato legge le etichette unite.",
+      "noSearches": "Nessuna ricerca ha letto questa metrica.",
+      "searchesNaming": "{count} ricerca filtra, raggruppa o unisce per {labels}. | {count} ricerche filtrano, raggruppano o uniscono per {labels}.",
+      "searchesAllLabels": "{count} ricerca dipende da tutte le etichette: mostra ogni serie come memorizzata, confronta le serie o le combina con funzioni come {functions} invece di {sum}. | {count} ricerche dipendono da tutte le etichette: mostrano ogni serie come memorizzata, confrontano le serie o le combinano con funzioni come {functions} invece di {sum}.",
+      "searchesUnchanged": "{count} ricerca somma le serie solo per etichette che restano; il suo risultato non cambia. | {count} ricerche sommano le serie solo per etichette che restano; il loro risultato non cambia.",
+      "why": "Perché",
+      "namesLabels": "Usa {labels}",
+      "keepsAllLabels": "Dipende da tutte le etichette",
+      "hiddenObjects": "Cambierebbe {count} altro oggetto salvato; non hai il permesso di aprirlo. | Cambierebbero {count} altri oggetti salvati; non hai il permesso di aprirli.",
+      "unaffectedObjects": "Nessun altro oggetto salvato verificato legge questa metrica. | {count} altro oggetto salvato legge questa metrica e mantiene il suo risultato. | {count} altri oggetti salvati leggono questa metrica e mantengono il loro risultato.",
+      "gaps": "Ciò che questa analisi non ha potuto vedere",
+      "gap": {
+        "noRecentData": "Serie non contate: la metrica non ha ricevuto campioni nell’ultimo {minutes} minuto. | Serie non contate: la metrica non ha ricevuto campioni negli ultimi {minutes} minuti.",
+        "estimateStopped": "Il conteggio delle serie si è interrotto: {reason}",
+        "historyDays": "La cronologia delle query è stata letta per le etichette per {days} giorni su {expected}.",
+        "unparsedSearches": "{count} ricerca di questa metrica non ha potuto essere analizzata. | {count} ricerche di questa metrica non hanno potuto essere analizzate.",
+        "searchesNotRead": "{count} ricerca oltre il limite di lettura giornaliero non è stata letta. | {count} ricerche oltre il limite di lettura giornaliero non sono state lette.",
+        "objectsUnknown": "{count} oggetto salvato legge questa metrica in una query di cui non è stato possibile leggere le etichette. | {count} oggetti salvati leggono questa metrica in query di cui non è stato possibile leggere le etichette.",
+        "objectsNotScanned": "Nessuna esecuzione completata ha ancora analizzato gli oggetti salvati.",
+        "runErrors": "L'ultima esecuzione si è conclusa con errori, quindi alcuni dati potrebbero mancare: {error}",
+        "objectsNotChecked": "Questi tipi di oggetto salvato non vengono verificati: {kinds}.",
+        "labelLookups": "Le ricerche di etichette e serie tramite la Prometheus API non vengono registrate.",
+        "attributeMapping": "Non è confermato da quale attributo del collector derivi ciascuna etichetta.",
+        "notACounter": "Solo i contatori cumulativi vengono aggregati; questa metrica è di tipo {type}."
+      }
     }
   },
   "secrets": {

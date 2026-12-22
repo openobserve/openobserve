@@ -36314,7 +36314,7 @@
       "existsAll": "此警示已新增，因此沒有可新增的內容。 | 此清單中的 {count} 個警示都已新增，因此沒有可新增的內容。",
       "existsSome": "已新增 {count} 個，因此不列入。 | 已新增 {count} 個，因此不列入。",
       "skipped": "已略過 {count} 個已存在的警示。 | 已略過 {count} 個已存在的警示。",
-      "create": "新增警示",
+      "createCount": "新增 {count} 個警示 | 新增 {count} 個警示",
       "cancel": "取消",
       "close": "關閉",
       "status": {
@@ -36348,7 +36348,8 @@
       "waiting": {
         "measuring": "正在測量 {count} 個警示中的 {waiting} 個… | 正在測量 {count} 個警示中的 {waiting} 個…",
         "checking": "正在檢查 {count} 個警示中的 {waiting} 個… | 正在檢查 {count} 個警示中的 {waiting} 個…",
-        "both": "正在檢查 {count} 個警示中的 {checking} 個，並測量其中的 {measuring} 個…"
+        "both": "正在檢查 {count} 個警示中的 {checking} 個，並測量其中的 {measuring} 個…",
+        "skip": "立即新增以跳過它。 | 立即新增以跳過它們。"
       }
     },
     "decisions": {
@@ -36730,8 +36731,10 @@
       "latencyReason": "AutoObserve 在過去 7 天內找不到 {service} 的平常延遲。設定閾值以新增此警示。",
       "measuring": "正在測量過去 7 天的平常水準…",
       "noUsual": "7 天內沒有",
+      "noUsualDay": "1 天內皆無",
       "notMeasured": "未測量",
       "timedOut": "測量耗時過長。請設定閾值。",
+      "quietDay": "過去一天沒有錯誤。請設定閾值。",
       "placeholder": "設定閾值",
       "placeholderShort": "設定值",
       "required": "設定閾值",
@@ -41704,8 +41707,6 @@
       "empty": "空",
       "avgValue": "平均值",
       "index": "索引",
-      "distinct": "樣本中相異值",
-      "distinctHelp": "取樣列中的相異值；若標籤的值更多，顯示的是下限",
       "filterRefs": "篩選參照",
       "filterRefsHelp": "視窗內的查詢將此欄位用作條件的次數。使用 match_all() 的查詢會計入每個全文欄位，因此一次查詢可能計兩次；這不是搜尋次數。",
       "grouped": "分組依據",
@@ -42162,6 +42163,54 @@
       "matched": "最近 7 天有 {count} 列符合此條件（占資料流的 {share}） | 最近 7 天有 {count} 列符合此條件（占資料流的 {share}）",
       "dayValue": "{count} 列 | {count} 列",
       "estimate": "≈ {count}"
+    },
+    "merge": {
+      "open": "分析合併",
+      "title": "合併標籤",
+      "subTitle": "合併 {count} 個標籤的預覽，不會做任何變更。 | 合併 {count} 個標籤的預覽，不會做任何變更。",
+      "saves": "合併能節省什麼",
+      "period": "最近 {minutes} 分鐘內的活躍序列（近似值）：{range}。 | 最近 {minutes} 分鐘內的活躍序列（近似值）：{range}。",
+      "notCounted": "未統計。",
+      "now": "目前",
+      "after": "合併後",
+      "saved": "節省的序列",
+      "noneSaved": "沒有節省任何序列",
+      "madeOf": "每條序列是這些標籤取值的一種組合",
+      "showAllLabels": "顯示全部 {count} 個標籤",
+      "showFewerLabels": "收合標籤",
+      "values": "唯一值數",
+      "state": "合併後",
+      "merged": "已合併",
+      "stays": "保留",
+      "changes": "將發生的變化（最近 {days} 天） | 將發生的變化（最近 {days} 天）",
+      "changesBoth": "{objects}和{searches}的結果會改變。",
+      "changesOne": "{what}的結果會改變。",
+      "savedObjects": "{count} 個已儲存物件 | {count} 個已儲存物件",
+      "changesNone": "已檢查的搜尋和已儲存物件都沒有讀取被合併的標籤。",
+      "noSearches": "沒有搜尋讀取過此指標。",
+      "searchesNaming": "{count} 個搜尋依 {labels} 進行篩選、分組或關聯。 | {count} 個搜尋依 {labels} 進行篩選、分組或關聯。",
+      "searchesAllLabels": "{count} 個搜尋依賴所有標籤：它們依儲存原樣顯示每條序列、比較序列，或使用 {functions} 等函式而非 {sum} 來組合序列。 | {count} 個搜尋依賴所有標籤：它們依儲存原樣顯示每條序列、比較序列，或使用 {functions} 等函式而非 {sum} 來組合序列。",
+      "searchesUnchanged": "{count} 個搜尋只依保留的標籤對序列加總，結果不會改變。 | {count} 個搜尋只依保留的標籤對序列加總，結果不會改變。",
+      "why": "原因",
+      "namesLabels": "使用 {labels}",
+      "keepsAllLabels": "依賴所有標籤",
+      "hiddenObjects": "還有 {count} 個已儲存物件會變化；您沒有開啟它的權限。 | 還有 {count} 個已儲存物件會變化；您沒有開啟它們的權限。",
+      "unaffectedObjects": "其他已檢查的已儲存物件均未讀取此指標。 | 另有 {count} 個已儲存物件讀取此指標，且結果維持不變。 | 另有 {count} 個已儲存物件讀取此指標，且結果維持不變。",
+      "gaps": "此分析未能看到的內容",
+      "gap": {
+        "noRecentData": "未統計序列：最近 {minutes} 分鐘內該指標沒有樣本。 | 未統計序列：最近 {minutes} 分鐘內該指標沒有樣本。",
+        "estimateStopped": "序列統計已停止：{reason}",
+        "historyDays": "已依標籤讀取 {expected} 天中 {days} 天的查詢歷程。",
+        "unparsedSearches": "此指標有 {count} 次搜尋無法解析。 | 此指標有 {count} 次搜尋無法解析。",
+        "searchesNotRead": "超出每日讀取上限的 {count} 次搜尋未被讀取。 | 超出每日讀取上限的 {count} 次搜尋未被讀取。",
+        "objectsUnknown": "有 {count} 個已儲存物件在無法讀取標籤的查詢中讀取此指標。 | 有 {count} 個已儲存物件在無法讀取標籤的查詢中讀取此指標。",
+        "objectsNotScanned": "尚無已完成的執行掃描過已儲存物件。",
+        "runErrors": "上次執行以錯誤結束，因此可能缺少部分資訊：{error}",
+        "objectsNotChecked": "不會檢查以下類型的已儲存物件：{kinds}。",
+        "labelLookups": "透過 Prometheus API 進行的標籤與序列查詢不會被記錄。",
+        "attributeMapping": "尚未確認每個標籤來自哪個收集器屬性。",
+        "notACounter": "僅聚合累積計數器；此指標是 {type}。"
+      }
     }
   },
   "secrets": {

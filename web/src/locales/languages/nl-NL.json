@@ -36319,7 +36319,7 @@
       "existsAll": "Dit alarm was al toegevoegd, dus er is niets om toe te voegen. | Alle {count} alarms in deze lijst waren al toegevoegd, dus er is niets om toe te voegen.",
       "existsSome": "{count} was al toegevoegd en wordt weggelaten. | {count} waren al toegevoegd en worden weggelaten.",
       "skipped": "{count} bestond al en is overgeslagen. | {count} bestonden al en zijn overgeslagen.",
-      "create": "Alarmen toevoegen",
+      "createCount": "Voeg {count} alarm toe | Voeg {count} alarmen toe",
       "cancel": "Annuleren",
       "close": "Sluiten",
       "status": {
@@ -36353,7 +36353,8 @@
       "waiting": {
         "measuring": "{waiting} van {count} alarm meten… | {waiting} van {count} alarms meten…",
         "checking": "{waiting} van {count} alarm controleren… | {waiting} van {count} alarms controleren…",
-        "both": "{checking} controleren en {measuring} meten van {count} alarms…"
+        "both": "{checking} controleren en {measuring} meten van {count} alarms…",
+        "skip": "Voeg nu toe om het over te slaan. | Voeg nu toe om ze over te slaan."
       }
     },
     "decisions": {
@@ -36735,8 +36736,10 @@
       "latencyReason": "AutoObserve heeft voor {service} in de afgelopen 7 dagen geen gebruikelijke latentie gevonden. Stel een drempel in om dit alarm toe te voegen.",
       "measuring": "Het gebruikelijke niveau over 7 dagen wordt gemeten…",
       "noUsual": "Geen binnen 7 dagen",
+      "noUsualDay": "Geen in 1 dag",
       "notMeasured": "Niet gemeten",
       "timedOut": "Meten duurde te lang. Stel een drempel in.",
+      "quietDay": "Geen fouten in de afgelopen dag. Stel een drempelwaarde in.",
       "placeholder": "Stel een drempel in",
       "placeholderShort": "Stel waarde in",
       "required": "Stel een drempel in",
@@ -41709,8 +41712,6 @@
       "empty": "Leeg",
       "avgValue": "Gem. waarde",
       "index": "Index",
-      "distinct": "Uniek in steekproef",
-      "distinctHelp": "Unieke waarden onder de bemonsterde rijen; een label met meer waarden toont een ondergrens",
       "filterRefs": "Filterverwijzingen",
       "filterRefsHelp": "Hoe vaak query's in het venster het veld als voorwaarde gebruikten. Een query met match_all() telt mee voor elk full-textveld, dus één query kan dubbel tellen; dit is geen aantal zoekopdrachten.",
       "grouped": "Gegroepeerd op",
@@ -42167,6 +42168,54 @@
       "matched": "{count} rij voldoet aan deze voorwaarde in de laatste 7 dagen ({share} van de stream) | {count} rijen voldoen aan deze voorwaarde in de laatste 7 dagen ({share} van de stream)",
       "dayValue": "{count} rij | {count} rijen",
       "estimate": "≈ {count}"
+    },
+    "merge": {
+      "open": "Samenvoeging analyseren",
+      "title": "Labels samenvoegen",
+      "subTitle": "Voorbeeld van het samenvoegen van {count} label; er wordt niets gewijzigd. | Voorbeeld van het samenvoegen van {count} labels; er wordt niets gewijzigd.",
+      "saves": "Wat samenvoegen oplevert",
+      "period": "Geschatte actieve reeksen in de laatste {minutes} minuut: {range}. | Geschatte actieve reeksen in de laatste {minutes} minuten: {range}.",
+      "notCounted": "Niet geteld.",
+      "now": "Nu",
+      "after": "Daarna",
+      "saved": "Bespaarde reeksen",
+      "noneSaved": "Geen reeksen bespaard",
+      "madeOf": "Elke reeks is één combinatie van deze labelwaarden",
+      "showAllLabels": "Alle {count} labels tonen",
+      "showFewerLabels": "Minder labels tonen",
+      "values": "Unieke waarden",
+      "state": "Na samenvoegen",
+      "merged": "Samengevoegd",
+      "stays": "Blijft",
+      "changes": "Wat er zou veranderen (laatste {days} dag) | Wat er zou veranderen (laatste {days} dagen)",
+      "changesBoth": "Andere resultaten voor {objects} en {searches}.",
+      "changesOne": "Andere resultaten voor {what}.",
+      "savedObjects": "{count} opgeslagen object | {count} opgeslagen objecten",
+      "changesNone": "Geen gecontroleerde zoekopdracht of opgeslagen object leest de samengevoegde labels.",
+      "noSearches": "Geen zoekopdracht las deze metriek.",
+      "searchesNaming": "{count} zoekopdracht filtert, groepeert of koppelt op {labels}. | {count} zoekopdrachten filteren, groeperen of koppelen op {labels}.",
+      "searchesAllLabels": "{count} zoekopdracht is afhankelijk van elk label: ze toont elke reeks zoals opgeslagen, vergelijkt reeksen of combineert ze met functies zoals {functions} in plaats van {sum}. | {count} zoekopdrachten zijn afhankelijk van elk label: ze tonen elke reeks zoals opgeslagen, vergelijken reeksen of combineren ze met functies zoals {functions} in plaats van {sum}.",
+      "searchesUnchanged": "{count} zoekopdracht sommeert reeksen alleen op labels die blijven; het resultaat verandert niet. | {count} zoekopdrachten sommeren reeksen alleen op labels die blijven; hun resultaat verandert niet.",
+      "why": "Waarom",
+      "namesLabels": "Gebruikt {labels}",
+      "keepsAllLabels": "Is afhankelijk van elk label",
+      "hiddenObjects": "{count} ander opgeslagen object zou veranderen; u hebt geen toestemming om het te openen. | {count} andere opgeslagen objecten zouden veranderen; u hebt geen toestemming om ze te openen.",
+      "unaffectedObjects": "Geen enkel ander gecontroleerd opgeslagen object leest deze metriek. | {count} ander opgeslagen object leest deze metriek en behoudt zijn resultaat. | {count} andere opgeslagen objecten lezen deze metriek en behouden hun resultaat.",
+      "gaps": "Wat deze analyse niet kon zien",
+      "gap": {
+        "noRecentData": "Reeksen niet geteld: de metriek had geen samples in de laatste {minutes} minuut. | Reeksen niet geteld: de metriek had geen samples in de laatste {minutes} minuten.",
+        "estimateStopped": "Het tellen van reeksen is gestopt: {reason}",
+        "historyDays": "De querygeschiedenis is op labels gelezen voor {days} van {expected} dagen.",
+        "unparsedSearches": "{count} zoekopdracht van deze metriek kon niet worden geparsed. | {count} zoekopdrachten van deze metriek konden niet worden geparsed.",
+        "searchesNotRead": "{count} zoekopdracht boven de dagelijkse leeslimiet is niet gelezen. | {count} zoekopdrachten boven de dagelijkse leeslimiet zijn niet gelezen.",
+        "objectsUnknown": "{count} opgeslagen object leest deze metriek in een query die niet op labels kon worden gelezen. | {count} opgeslagen objecten lezen deze metriek in queries die niet op labels konden worden gelezen.",
+        "objectsNotScanned": "Nog geen voltooide run heeft de opgeslagen objecten gescand.",
+        "runErrors": "De laatste run is met fouten afgerond, dus sommige gegevens kunnen ontbreken: {error}",
+        "objectsNotChecked": "Deze soorten opgeslagen objecten worden niet gecontroleerd: {kinds}.",
+        "labelLookups": "Label- en reeksopzoekingen via de Prometheus API worden niet vastgelegd.",
+        "attributeMapping": "Van welk collector-attribuut elk label afkomstig is, is niet bevestigd.",
+        "notACounter": "Alleen cumulatieve tellers worden geaggregeerd; deze metriek is een {type}."
+      }
     }
   },
   "secrets": {

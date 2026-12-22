@@ -42,6 +42,7 @@ test.describe("Pipeline list preview bounds", () => {
       await pm.apiCleanup.cleanupPipelines([sourceStream]).catch((e) =>
         testLogger.warn(`Pipeline cleanup failed: ${e.message}`)
       );
+      await pm.apiCleanup.deleteStream(sourceStream);
       sourceStream = undefined;
       pipelineName = undefined;
     }

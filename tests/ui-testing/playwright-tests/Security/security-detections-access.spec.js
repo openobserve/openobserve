@@ -1,6 +1,7 @@
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
+const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
 
 test.describe('Security detections and access', { tag: ['@security', '@enterprise', '@all'] }, () => {
   let pm;
@@ -54,6 +55,7 @@ test.describe('Security detections and access', { tag: ['@security', '@enterpris
   test('a member without the Security grant gets the page lock naming the viewer preset; a viewer reads Detections', {
     tag: ['@securityAccess', '@P1'],
   }, async ({ browser }) => {
+    test.skip(isCloudEnvironment(), 'Signs in as new org members, and cloud refuses POST /users (members join by invite)');
     const seed = pm.securitySeed;
     await seed.assertRbacEnabled();
     const none = await seed.createMember('none');

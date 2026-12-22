@@ -2,6 +2,9 @@
 /** REST plumbing for trace regression specs; every helper takes an APIRequestContext (page.request or the request fixture). */
 const { expect } = require('@playwright/test');
 const { getAuthHeaders, getOrgIdentifier } = require('./cloud-auth.js');
+const { ingestBase } = require('./ingest-url.js');
+const testLogger = require('./test-logger.js');
+const { ingestWithRetry, INGEST_OUTAGE_BUDGET_MS } = require('./ingest-retry.js');
 
 const MINUTE_US = 60 * 1000 * 1000;
 const HOUR_US = 60 * MINUTE_US;
@@ -14,10 +17,10 @@ const intAttr = (key, value) => ({ key, value: { intValue: String(value) } });
 
 /** Ingest an OTLP/JSON `{ resourceSpans }` payload into `stream` and assert it returned 200. */
 async function ingestOtlpTraces(request, stream, payload, { message = 'Precondition: traces must ingest', org = orgId() } = {}) {
-  const response = await request.post(`${ingestionBaseUrl()}/api/${org}/v1/traces`, {
+  const response = await ingestWithRetry(() => request.post(`${ingestBase(ingestionBaseUrl())}/api/${org}/v1/traces`, {
     headers: { ...getAuthHeaders(), 'stream-name': stream },
     data: payload,
-  });
+  }), { label: `traces ${stream}`, deadline: Date.now() + INGEST_OUTAGE_BUDGET_MS });
   expect(response.status(), message).toBe(200);
 }
 
@@ -67,7 +70,7 @@ function spanKindsTracePayload({ idPrefix, kinds, service }) {
 
 /** Ingest RUM rows into `_rumdata` and assert it returned 200. */
 async function ingestRumData(request, rows, { message = 'Precondition: RUM rows must ingest', org = orgId() } = {}) {
-  const response = await request.post(`${ingestionBaseUrl()}/api/${org}/_rumdata/_json`, {
+  const response = await request.post(`${ingestBase(ingestionBaseUrl())}/api/${org}/_rumdata/_json`, {
     headers: getAuthHeaders(),
     data: rows,
   });
@@ -97,13 +100,20 @@ async function waitForSearch(request, sql, { expected, message, pick = (result) 
 }
 
 /** Gate a one-shot page load on freshly ingested rows: wait until `stream` (optionally one trace) returns `expected` rows. */
-async function waitForStreamRows(request, stream, expected, { traceId, message, ...searchOpts } = {}) {
-  const where = traceId ? ` WHERE trace_id = '${traceId}'` : '';
+async function waitForStreamRows(request, stream, expected, { traceId, traceIdField = 'trace_id', message, ...searchOpts } = {}) {
+  const where = traceId ? ` WHERE ${traceIdField} = '${traceId}'` : '';
   return await waitForSearch(request, `SELECT * FROM "${stream}"${where}`, {
     expected,
     message: message || `Precondition: ${expected} ingested rows must be searchable in ${stream}`,
     ...searchOpts,
   });
+}
+
+/** The org's trace-id field name, which trace-to-logs links filter on; the server default when unset. */
+async function orgTraceIdField(request, { org = orgId() } = {}) {
+  const response = await request.get(`${apiBaseUrl()}/api/${org}/settings`, { headers: getAuthHeaders() });
+  expect(response.status(), 'Precondition: org settings must be readable').toBe(200);
+  return (await response.json()).data?.trace_id_field_name || 'trace_id';
 }
 
 /** Field names in a stream's schema, or [] when the schema cannot be read. */
@@ -113,11 +123,17 @@ async function streamFieldNames(request, stream, { type = 'traces', org = orgId(
   return ((await response.json()).schema || []).map((field) => field.name);
 }
 
-/** Best-effort stream delete for afterEach, so cleanup never masks the test's own result. */
+/** Best-effort stream delete that logs a failure instead of throwing; resolves to the HTTP status (0 on a network error). */
 async function deleteStream(request, stream, { type = 'traces', org = orgId() } = {}) {
-  await request
-    .delete(`${ingestionBaseUrl()}/api/${org}/streams/${stream}?type=${type}`, { headers: getAuthHeaders() })
-    .catch(() => {});
+  try {
+    const response = await request.delete(`${ingestionBaseUrl()}/api/${org}/streams/${stream}?type=${type}`, { headers: getAuthHeaders() });
+    if (response.status() === 404) testLogger.info(`${type} stream ${stream} was already absent`);
+    else if (!response.ok()) testLogger.warn(`deleting ${type} stream ${stream} failed: ${response.status()} ${await response.text()}`);
+    return response.status();
+  } catch (e) {
+    testLogger.warn(`deleting ${type} stream ${stream} failed: ${e.message}`);
+    return 0;
+  }
 }
 
 /** Types without user-defined schema need the empty field list. */
@@ -172,6 +188,7 @@ module.exports = {
   searchStream,
   waitForSearch,
   waitForStreamRows,
+  orgTraceIdField,
   streamFieldNames,
   deleteStream,
   createEmptyStream,
