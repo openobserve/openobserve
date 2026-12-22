@@ -42287,6 +42287,8 @@
       "metric": "2d275a74912cca2e",
       "name": "dcd1d5223f73b3a9",
       "pattern": "4288ade73ff9d328",
+      "problem": "a1c5ae7bcb34bbf4",
+      "problems": "a7b182f8c24ea564",
       "queries": "ac654cce2b4e0b1b",
       "queriesPlain": "80d2e18c7da9f0be",
       "reason": "f81ab834de5f8491",
@@ -42554,13 +42556,31 @@
     },
     "overview": {
       "all": "a52ace420f2175d0",
+      "capped": "aa2824a3abd102c0",
+      "child": {
+        "hits": "d0cf2dfb51e03b00",
+        "ignore": "ae7b78ec99110eb7",
+        "redact": "d91f6e4fe85ee51b"
+      },
+      "count": {
+        "index_remove": "dc64a17d4dd75993",
+        "sensitive_field": "f256566a32ed4ad7",
+        "unused_field": "c3d79e83a98da6ab"
+      },
       "empty": "c8051c1baf85a73f",
       "emptyHelp": "5de2db192593a26b",
-      "perDay": {
-        "logs": "e83bcf17272c5c3f",
-        "metrics": "e08126be78cf23a4",
-        "traces": "b91eef76dde314bf"
+      "evidence": {
+        "indexRemove": "69f9702aea9334dd",
+        "perDay": "e9a4677f9e74bb99",
+        "sensitive": "0b190ac4ce64bf70",
+        "unusedFields": "c9bf2d77038f8d56",
+        "unusedStream": "f9583fe1f62350ab"
       },
+      "findings": {
+        "label": "1a9a1166a2adc1c6",
+        "wholeStream": "8f6045ae27713654"
+      },
+      "more": "ecccea94c62457a7",
       "unusedReason": "83414dea1ffd9196"
     },
     "patterns": {
