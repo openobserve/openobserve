@@ -1341,19 +1341,8 @@ mod tests {
 
     #[tokio::test]
     async fn an_update_that_names_no_folder_keeps_the_stored_one() {
-        use sea_orm::{ConnectionTrait, Schema};
         let org = "org-k85";
         let db = db_with_synthetics_defaults().await;
-        // An enterprise build drops the check's ref records in the save transaction.
-        let backend = db.get_database_backend();
-        db.execute(
-            backend
-                .build(&Schema::new(backend).create_table_from_entity(
-                    infra::table::entity::secret_ref_validations::Entity,
-                )),
-        )
-        .await
-        .unwrap();
         let stored = Synthetic {
             org_id: org.into(),
             folder_id: "folder-1".into(),

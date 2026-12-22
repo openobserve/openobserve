@@ -1401,10 +1401,8 @@ mod tests {
             },
             ..Default::default()
         };
-        infra::table::destinations::put(saved.clone())
-            .await
-            .unwrap();
         save_destination_refs(&org, &saved).await;
+        infra::table::destinations::put(saved).await.unwrap();
 
         let elsewhere = "https://127.0.0.2:9/x";
         for (url, name, refused) in [

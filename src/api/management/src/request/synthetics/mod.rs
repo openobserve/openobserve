@@ -3028,8 +3028,7 @@ mod tests {
                 &caller,
             )
             .await
-            .err()
-            .expect("the private location refuses the ref");
+            .expect_err("the private location refuses the ref");
             let refused = refused
                 .downcast_ref::<openobserve_synthetics::job_api::ConfigError>()
                 .expect("a config error");
