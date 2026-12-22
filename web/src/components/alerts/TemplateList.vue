@@ -624,6 +624,7 @@ watchPaletteOption(
   "action",
   (action) => {
     if (action === "add" && !showTemplateEditor.value) editTemplate();
+    if (action === "import") showImportTemplate.value = true;
   },
   { routeName: () => router.currentRoute.value.name },
 );

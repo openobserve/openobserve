@@ -76,6 +76,24 @@ describe("TemplateList Command K create pick on the page itself", () => {
     expect(wrapper.vm.editingTemplate).toMatchObject({ name: "half" });
   });
 
+  it("opens the import page on an import pick while the list is showing, and again after it closed", async () => {
+    const importPick = (intent: string) => ({
+      name: "alertTemplates",
+      query: { org_identifier: "default", action: "import", palette_intent: intent },
+    });
+    await mountAt({ org_identifier: "default" });
+    await router.push(importPick("a"));
+    await flushPromises();
+    expect(wrapper.vm.showImportTemplate).toBe(true);
+    expect(wrapper.vm.showTemplateEditor).toBe(false);
+    await router.push({ name: "alertTemplates", query: { org_identifier: "default" } });
+    await flushPromises();
+    expect(wrapper.vm.showImportTemplate).toBe(false);
+    await router.push(importPick("b"));
+    await flushPromises();
+    expect(wrapper.vm.showImportTemplate).toBe(true);
+  });
+
   it("ignores a pick that carries the reader to another page", async () => {
     await mountAt({ org_identifier: "default" });
     await router.push({ name: "elsewhere", query: { action: "add", palette_intent: "a" } });

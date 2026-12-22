@@ -78,6 +78,7 @@ import { isOrgAdmin } from "@/utils/orgAdmin";
 import { menuState } from "@/utils/featureGate";
 import { settingsSectionAccess, slackSettingsVisible } from "@/utils/settingsAccess";
 import { orgDisplayName } from "@/composables/assistant/pure";
+import { useFieldFocus } from "@/composables/useFieldFocus";
 import { PAGE_ACTIONS_SLOT_ID } from "./pageActionsSlot";
 import { SAVE_BAR_SLOT_ID } from "./saveBarSlot";
 
@@ -94,6 +95,7 @@ export default defineComponent({
     const store = useStore();
     const router: any = useRouter();
     const route = useRoute();
+    useFieldFocus("settings");
 
     // Maps a route name → the section key used by the hub/switcher.
     const routeToSettingsTab: Record<string, string> = {

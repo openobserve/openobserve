@@ -200,14 +200,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="mt-4"
           data-test="ingestion-token-description-input"
         />
-        <OFormCheckbox
-          name="splunk_token"
-          :label="t('ingestion.splunkTokenCreateLabel')"
-          class="mt-4"
-          data-test="ingestion-token-splunk-checkbox"
-        />
-        <div class="text-text-secondary mt-1 text-xs">
-          {{ t("ingestion.splunkTokenCreateHint") }}
+        <div class="mt-4" data-field="splunk_token">
+          <OFormCheckbox
+            name="splunk_token"
+            :label="t('ingestion.splunkTokenCreateLabel')"
+            data-test="ingestion-token-splunk-checkbox"
+          />
+          <div class="text-text-secondary mt-1 text-xs">
+            {{ t("ingestion.splunkTokenCreateHint") }}
+          </div>
         </div>
       </OForm>
     </ODialog>

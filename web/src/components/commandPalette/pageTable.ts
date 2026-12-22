@@ -14,7 +14,10 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import type { I18nKey } from "@/types/i18n";
-import { AI_OBSERVABILITY_SECTIONS } from "@/composables/shared/useAIObservabilityRoutes";
+import {
+  AI_OBSERVABILITY_SECTIONS,
+  AI_OBSERVABILITY_TABBED_ITEMS,
+} from "@/composables/shared/useAIObservabilityRoutes";
 import { aiSectionAccess } from "@/composables/shared/useOnlineEvalsGate";
 import type { NavGateContext } from "@/lib/core/Navbar/ONavbar.types";
 import { checkFeatureAccess, type FeatureGateContext } from "@/utils/enterpriseFeatures";
@@ -193,6 +196,8 @@ export interface PageSpec {
   access?: (_env: PaletteEnv) => SectionAccess;
   /** Matched after the label, never shown. */
   keywords?: string[];
+  /** Locale keys whose text is matched like `keywords`, so the words follow the user's language. */
+  keywordKeys?: I18nKey[];
   /** Id of a page this one lands on: it adds its label to that row's keywords instead of listing. */
   aliasOf?: string;
   /** The row reads as the child alone, for a page that is its own parent. */
@@ -280,6 +285,22 @@ const CORRELATION_TABS: [string, I18nKey, boolean][] = [
   ["field-aliases", "settings.correlation.fieldAliasesTab", false],
 ];
 
+// The page lists the versioned tabs and the Name review view only in builds that run versions.
+const correlationAccess =
+  (versioned: boolean) =>
+  (env: PaletteEnv): SectionAccess => {
+    const section = env.settings("correlation_settings");
+    const versions = env.context.isEnterprise || env.context.isCloud;
+    return { ...section, visible: section.visible && (!versioned || versions) };
+  };
+
+// The Shared OAuth apps tab belongs to the installation's apps, which only a _meta admin manages.
+const sharedAppsTab = (env: PaletteEnv): SectionAccess => {
+  const section = env.settings("ai_toolsets");
+  const meta = env.context.isMeta && !!env.zoConfig.meta_org;
+  return { ...section, visible: section.visible && meta && env.adminKnown };
+};
+
 const IAM_SECTIONS: [IamSectionKey, string, I18nKey, string][] = [
   ["serviceAccounts", "serviceAccounts", "iam.serviceAccounts", "manage-accounts"],
   ["ingestionTokens", "ingestionTokens", "iam.ingestionTokens", "key"],
@@ -305,18 +326,19 @@ const INGESTION_CATEGORIES: [string, I18nKey][] = [
   ["others", "ingestion.otherLabel"],
 ];
 
-const AI_SECTIONS: PageSpec[] = AI_OBSERVABILITY_SECTIONS
-  // Insights is where the AI Observability row already lands.
-  .filter((section) => section.key !== "llmInsights")
-  .map((section) =>
-    spec(
-      "aiObservability",
-      section.labelKey,
-      section.icon,
-      section.tabQuery ? tab(section.routeName, "tab", section.tabQuery) : section.routeName,
-      { access: (env) => aiSectionAccess(section, env.zoConfig, env.featureContext) },
-    ),
-  );
+const AI_SECTIONS: PageSpec[] = AI_OBSERVABILITY_SECTIONS.map((section) =>
+  spec(
+    "aiObservability",
+    section.labelKey,
+    section.icon,
+    section.tabQuery ? tab(section.routeName, "tab", section.tabQuery) : section.routeName,
+    {
+      access: (env) => aiSectionAccess(section, env.zoConfig, env.featureContext),
+      // The page's tab strip names the group a tab sits in, which the rail row is labelled with.
+      keywordKeys: section.tabOf ? [AI_OBSERVABILITY_TABBED_ITEMS[section.tabOf].labelKey] : [],
+    },
+  ),
+);
 
 function sectionPages<K extends string>(
   parent: "settings" | "iam",
@@ -338,7 +360,10 @@ export const PAGE_TABLE: PageSpec[] = [
   }),
   spec("home", "home.tabOverview", "dashboard", tab("home", "tab", "overview")),
   spec("home", "home.tabUsage", "data-usage", tab("home", "tab", "usage")),
-  spec("logs", "search_history.title", "history", "searchHistory"),
+  spec("logs", "search_history.title", "history", "searchHistory", {
+    // The page shows "not enabled" in place of its list while usage reporting is off.
+    access: (env) => ({ visible: !!env.zoConfig.usage_enabled }),
+  }),
   spec("logs", "routeTitles.searchScheduler", "schedule", "searchScheduler", {
     gate: "scheduledSearch",
   }),
@@ -529,31 +554,55 @@ export const PAGE_TABLE: PageSpec[] = [
   ),
   spec("billing", "billing.plansLabel", "payments", "plans"),
   spec("billing", "billing.usageLabel", "data-usage", "usage"),
+  ...(
+    [
+      ["trends", "billing.usageV2.trendsTab"],
+      ["budget", "billing.usageV2.budgetTab"],
+      ["estimation", "billing.usageV2.estimationTab"],
+    ] as const
+  ).map(([name, titleKey]) =>
+    spec("billing", titleKey, "data-usage", tab("usage", "tab", name), {
+      keywordKeys: ["billing.usageLabel"],
+    }),
+  ),
   spec("billing", "billing.billingGroup.tabLabel", "groups", "billing_group"),
-  spec("settings", "settings.generalLabel", "settings", "general", { aliasOf: "settings:" }),
+  spec("settings", "settings.generalLabel", "settings", "general", {
+    access: (env) => env.settings("general"),
+  }),
   ...sectionPages("settings", SETTINGS_SECTIONS, (env, key) => env.settings(key)),
   spec("settings", "secrets.tabBackends", "lock", tab("secrets", "tab", "backends"), {
     intent: true,
     access: (env) => env.settings("secrets"),
   }),
+  // The page opens Discovered Services when no tab is named, so the landing row answers to its name.
+  spec(
+    "settings",
+    "settings.correlation.discoveredServicesTab",
+    "group-work",
+    { name: "correlationSettings", params: { tab: "services" } },
+    { aliasOf: "correlationSettings:" },
+  ),
   ...CORRELATION_TABS.map(([slug, titleKey, versioned]) =>
     spec(
       "settings",
       titleKey,
       "group-work",
       { name: "correlationSettings", params: { tab: slug } },
-      {
-        keywords: ["correlation"],
-        access: (env) => {
-          const section = env.settings("correlation_settings");
-          const versions = env.context.isEnterprise || env.context.isCloud;
-          return { ...section, visible: section.visible && (!versioned || versions) };
-        },
-      },
+      { keywords: ["correlation"], access: correlationAccess(versioned) },
     ),
   ),
+  spec(
+    "settings",
+    "serviceVersions.discovered.view.nameReview",
+    "group-work",
+    { name: "correlationSettings", params: { tab: "services" }, query: { view: "name-review" } },
+    { keywords: ["correlation"], access: correlationAccess(true) },
+  ),
+  spec("settings", "aiToolset.sharedApps.tab", "build", tab("aiToolsets", "view", "shared_apps"), {
+    access: sharedAppsTab,
+  }),
   spec("settings", "enterpriseFeature.featuresPageTitle", "star", "enterpriseFeatures"),
-  spec("iam", "iam.basicUsers", "person", "users", { aliasOf: "iam:" }),
+  spec("iam", "iam.basicUsers", "person", "users", { access: (env) => env.iam("users") }),
   ...sectionPages("iam", IAM_SECTIONS, (env, key) => env.iam(key)),
   ...(
     [

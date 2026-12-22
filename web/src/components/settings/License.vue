@@ -12,7 +12,7 @@
         <div v-if="licenseData.license === null || !licenseData.license">
           <OFormSection variant="plain" class="mb-4" :title="t('about.no_license_found')">
             <div class="pb-2">
-              <div class="text-sm">
+              <div class="text-sm" data-field="installation_id">
                 {{ t("about.installation_id") }}:
                 <strong>{{ licenseData.installation_id || raw("N/A") }}</strong>
               </div>
@@ -32,7 +32,11 @@
             </div>
           </OFormSection>
 
-          <OFormSection variant="plain" :title="t('about.enter_license_key')">
+          <OFormSection
+            variant="plain"
+            data-field="license_key"
+            :title="t('about.enter_license_key')"
+          >
             <div class="pt-2 pb-2">
               <OForm ref="noLicenseForm" :form="noLicenseDraft" v-slot="{ isSubmitting }">
                 <OFormTextarea
@@ -138,10 +142,14 @@
                 {{ t("about.add_new_license_key") }}
               </OButton>
             </template>
-            <OSettingRow control-at="end" :label="t('about.installation_id')">
+            <OSettingRow
+              control-at="end"
+              data-field="installation_id"
+              :label="t('about.installation_id')"
+            >
               <span class="text-sm break-all">{{ licenseData.installation_id }}</span>
             </OSettingRow>
-            <OSettingRow control-at="end" :label="t('about.license_id')">
+            <OSettingRow control-at="end" data-field="license_id" :label="t('about.license_id')">
               <span class="text-sm break-all">{{ licenseData.license.license_id }}</span>
             </OSettingRow>
             <OSettingRow control-at="end" :label="t('about.status_lbl')">
@@ -149,16 +157,25 @@
                 {{ licenseData?.expired ? t("about.expired_lbl") : t("about.active_lbl") }}
               </OBadge>
             </OSettingRow>
-            <OSettingRow control-at="end" :label="t('about.create_at_lbl')">
+            <OSettingRow control-at="end" data-field="created_at" :label="t('about.create_at_lbl')">
               <span class="text-sm">{{ formatDate(licenseData.license.created_at) }}</span>
             </OSettingRow>
-            <OSettingRow control-at="end" :label="t('about.expires_at_lbl')">
+            <OSettingRow
+              control-at="end"
+              data-field="expires_at"
+              :label="t('about.expires_at_lbl')"
+            >
               <span class="text-sm">{{ formatDate(licenseData.license.expires_at) }}</span>
             </OSettingRow>
-            <OSettingRow control-at="end" :label="t('about.company')">
+            <OSettingRow control-at="end" data-field="company" :label="t('about.company')">
               <span class="text-sm wrap-break-word">{{ licenseData.license.company }}</span>
             </OSettingRow>
-            <OSettingRow v-if="licenseData.key" control-at="end" :label="t('about.license_key')">
+            <OSettingRow
+              v-if="licenseData.key"
+              control-at="end"
+              data-field="license_key"
+              :label="t('about.license_key')"
+            >
               <div class="flex min-w-0 flex-wrap items-center gap-2">
                 <span class="min-w-0 text-sm break-all">{{ getMaskedLicenseKey() }}</span>
                 <OButton
@@ -176,6 +193,7 @@
             <OSettingRow
               v-if="licenseData.license.contact_name"
               control-at="end"
+              data-field="contact_name"
               :label="t('about.contact_name')"
             >
               <span class="text-sm wrap-break-word">{{ licenseData.license.contact_name }}</span>
@@ -183,6 +201,7 @@
             <OSettingRow
               v-if="licenseData.license.contact_email"
               control-at="end"
+              data-field="contact_email"
               :label="t('about.contact_email')"
             >
               <span class="text-sm break-all">{{ licenseData.license.contact_email }}</span>
@@ -190,6 +209,7 @@
             <OSettingRow
               v-if="licenseData.license.environment_type"
               control-at="end"
+              data-field="environment_type"
               :label="t('about.environment_type')"
             >
               <span class="text-sm capitalize">{{ licenseData.license.environment_type }}</span>
@@ -200,6 +220,7 @@
             variant="plain"
             class="text-sm"
             :title="t('about.features')"
+            data-field="license_features"
             data-test="settings-license-features"
           >
             <LicenseFeatures
@@ -288,7 +309,11 @@
       </div>
 
       <div class="col-span-1 self-start">
-        <OFormSection variant="plain" :title="t('about.usage_information')">
+        <OFormSection
+          variant="plain"
+          data-field="usage_information"
+          :title="t('about.usage_information')"
+        >
           <div class="flex flex-col gap-3 pt-2 pb-2">
             <div class="text-sm" data-test="license-usage-summary">
               <!-- Line 1: License Info -->

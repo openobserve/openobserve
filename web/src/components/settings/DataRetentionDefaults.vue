@@ -19,6 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     variant="plain"
     :title="t('settings.dataRetentionDefaults.title')"
     :description="t('settings.dataRetentionDefaults.about')"
+    data-field="data_retention"
     data-test="settings-data-retention-defaults"
   >
     <template v-if="!loading" #actions>

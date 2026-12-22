@@ -143,7 +143,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, onDeactivated, onUnmounted, reactive, ref, watch } from "vue";
+import { computed, onDeactivated, onUnmounted, reactive, ref, watch, type Ref } from "vue";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import { useRouter } from "vue-router";
 
@@ -256,13 +256,28 @@ onDeactivated(discardForms);
 onUnmounted(cancelPendingPick);
 watch(orgId, discardForms);
 
-// A Command K pick arrives as ?tab= (plus &action=add&provider= for a new vault); it is read once.
 const pickRoute = router?.currentRoute.value.name;
+function openPickedSecret() {
+  if (storeDisabled.value || metaForbidden.value || isForbidden(secrets.error.value)) return;
+  tab.value = "secrets";
+  if (secretDrawer.open) return;
+  openSecret(null);
+}
 function openPickedVault(provider: BackendProvider | undefined) {
   if (storeDisabled.value || !backendManage.value) return;
   tab.value = "backends";
   if (backendDrawer.open) return;
   openBackend(null, provider);
+}
+// The rights are read from the list's own 403, so a form opens only once that list has answered.
+function openAfterLoad(pending: Ref<boolean>, open: () => void) {
+  if (!pending.value) return open();
+  cancelPendingPick();
+  stopPendingPick = watch(pending, () => {
+    cancelPendingPick();
+    if (router?.currentRoute.value.name !== pickRoute) return;
+    open();
+  });
 }
 watch(
   () => router?.currentRoute.value.query.palette_intent,
@@ -271,18 +286,14 @@ watch(
     if (!current || typeof intent !== "string" || current.name !== pickRoute) return;
     const { tab: wanted, action, provider, palette_intent: _intent, ...rest } = current.query;
     void router?.replace({ query: rest });
-    if (wanted === "secrets") tab.value = "secrets";
+    if (wanted === "secrets") {
+      tab.value = "secrets";
+      if (action === "add") openAfterLoad(secrets.isPending, openPickedSecret);
+    }
     if (wanted !== "backends") return;
     tab.value = "backends";
     const vault = PROVIDERS.find((known) => known === provider);
-    if (action !== "add") return;
-    if (!backends.isPending.value) return openPickedVault(vault);
-    cancelPendingPick();
-    stopPendingPick = watch(backends.isPending, () => {
-      cancelPendingPick();
-      if (router?.currentRoute.value.name !== pickRoute) return;
-      openPickedVault(vault);
-    });
+    if (action === "add") openAfterLoad(backends.isPending, () => openPickedVault(vault));
   },
   { immediate: true },
 );

@@ -458,6 +458,14 @@ export default defineComponent({
       },
       { routeName: () => router.currentRoute.value.name },
     );
+    watchPaletteAdd(
+      router,
+      () => router.currentRoute.value.query,
+      () => {
+        if (config.isEnterprise == "true") showImportRegexPatternDialog.value = true;
+      },
+      { action: "import", routeName: () => router.currentRoute.value.name },
+    );
 
     // `force` for the refresh shortcut and post-mutation reloads — those must
     // reach the server; a plain call is a cache hit while the list is fresh.
