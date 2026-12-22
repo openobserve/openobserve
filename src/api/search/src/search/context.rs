@@ -337,18 +337,6 @@ fn refusal_audit_reason(response: &Response, reason: String) -> String {
     }
 }
 
-/// Runs `fut` with one Security read answer shared by every check inside it.
-pub(crate) async fn with_security_reads<F: std::future::Future>(fut: F) -> F::Output {
-    #[cfg(feature = "enterprise")]
-    {
-        openobserve_core::security::with_security_reads(fut).await
-    }
-    #[cfg(not(feature = "enterprise"))]
-    {
-        fut.await
-    }
-}
-
 /// Refuses `sql` on a protected stream; OSS has no stream permissions to check beyond that.
 #[cfg(not(feature = "enterprise"))]
 pub(crate) async fn authorize(
@@ -374,74 +362,64 @@ pub(crate) async fn authorize(
     query_fns: &[&str],
     clear_cache: Option<&[String]>,
 ) -> Result<(), Refusal> {
-    with_security_reads(async {
-        let (org_id, user_id, stream_type) = (&ctx.org_id, &ctx.user_id, ctx.stream_type);
+    let (org_id, user_id, stream_type) = (&ctx.org_id, &ctx.user_id, ctx.stream_type);
 
-        if let Some(refused) = super::search_license_refusal(org_id, sql, stream_type) {
-            return Err(Refusal::refused(refused, "Search refused by the license"));
-        }
+    if let Some(refused) = super::search_license_refusal(org_id, sql, stream_type) {
+        return Err(Refusal::refused(refused, "Search refused by the license"));
+    }
 
-        // Before the permission check, whose refusal a security scope can waive.
-        if let Some(refusal) = super::digest_query_refusal(sql, stream_type, &ctx.trace_id) {
-            return Err(refusal);
-        }
+    // Before the permission check, whose refusal a security scope can waive.
+    if let Some(refusal) = super::digest_query_refusal(sql, stream_type, &ctx.trace_id) {
+        return Err(refusal);
+    }
 
-        if let Some(res) = super::check_sql_stream_grants(
+    if let Some(res) = super::check_sql_stream_permissions(
+        sql,
+        org_id,
+        user_id,
+        stream_type,
+        resource,
+        &ctx.trace_id,
+    )
+    .await
+    {
+        match super::security_scope_admits(
             sql,
             org_id,
             user_id,
             stream_type,
             resource,
-            &ctx.trace_id,
+            &ctx.url_query,
         )
         .await
         {
-            match super::security_scope_admits(
-                sql,
-                org_id,
-                user_id,
-                stream_type,
-                resource,
-                &ctx.url_query,
-            )
-            .await
-            {
-                Ok(true) => {}
-                Ok(false) => return Err(Refusal::refused(res, "Unauthorized Access")),
-                Err(outage) => return Err(Refusal::refused(outage, "Unauthorized Access")),
-            }
+            Ok(true) => {}
+            Ok(false) => return Err(Refusal::refused(res, "Unauthorized Access")),
+            Err(outage) => return Err(Refusal::refused(outage, "Unauthorized Access")),
         }
+    }
 
-        // A Security scope cannot waive the gate: it admits sources only through Security read.
-        if let Some(res) =
-            super::check_sql_security_gate(sql, org_id, user_id, stream_type, &ctx.trace_id).await
-        {
-            return Err(Refusal::refused(res, "Unauthorized Access"));
-        }
+    if let Some(res) = super::check_query_fn_permissions(org_id, user_id, query_fns).await {
+        return Err(Refusal::refused(res, "Unauthorized Access"));
+    }
 
-        if let Some(res) = super::check_query_fn_permissions(org_id, user_id, query_fns).await {
-            return Err(Refusal::refused(res, "Unauthorized Access"));
-        }
+    if let Some(stream_names) = clear_cache
+        && let Err(res) = require_permission(
+            super::can_clear_cache(org_id, user_id, stream_type, stream_names).await,
+            "Unauthorized Access",
+        )
+    {
+        return Err(Refusal::refused(
+            res,
+            "Unauthorized to clear cache - requires stream edit permission",
+        ));
+    }
 
-        if let Some(stream_names) = clear_cache
-            && let Err(res) = require_permission(
-                super::can_clear_cache(org_id, user_id, stream_type, stream_names).await,
-                "Unauthorized Access",
-            )
-        {
-            return Err(Refusal::refused(
-                res,
-                "Unauthorized to clear cache - requires stream edit permission",
-            ));
-        }
+    if let Some(res) = check_cipher_key_permissions(org_id, user_id, sql).await {
+        return Err(Refusal::refused(res, "Unauthorized Access to key"));
+    }
 
-        if let Some(res) = check_cipher_key_permissions(org_id, user_id, sql).await {
-            return Err(Refusal::refused(res, "Unauthorized Access to key"));
-        }
-
-        Ok(())
-    })
-    .await
+    Ok(())
 }
 
 // Enterprise `authorize` checks real grants, which the test account has none of.

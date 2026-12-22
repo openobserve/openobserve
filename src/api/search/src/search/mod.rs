@@ -143,6 +143,7 @@ pub mod utils;
             "scan_size": 28943
         })),
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
+        (status = 403, description = "A stream is unreadable to the caller, or is a Security source and the caller lacks the Security read permission", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -412,6 +413,7 @@ pub async fn around_v2(
             ]
         })),
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
+        (status = 403, description = "A stream is unreadable to the caller, or is a Security source and the caller lacks the Security read permission", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -631,65 +633,56 @@ pub(crate) async fn prepare_values(
     ctx: &SearchCtx,
     values_req: ValuesRequest,
 ) -> Result<(Vec<(SearchInput, String)>, usize), Refusal> {
-    context::with_security_reads(async {
-        if let Some(refusal) = protected_values_refusal(&values_req.stream_name, &ctx.trace_id) {
-            return Err(refusal);
-        }
+    if let Some(refusal) = protected_values_refusal(&values_req.stream_name, &ctx.trace_id) {
+        return Err(refusal);
+    }
 
-        // Ahead of the schema's filter check, whose errors would reveal which fields exist.
-        #[cfg(feature = "enterprise")]
-        if let Some(res) = openobserve_core::authz::check_security_gate(
-            &ctx.org_id,
-            &ctx.user_id,
-            &[(values_req.stream_name.as_str(), ctx.stream_type)],
-        )
-        .await
-        {
-            return Err(Refusal::refused(res, "Unauthorized Access"));
-        }
-
-        // The URL's `use_cache` wins over the body's; `clear_cache` comes from the body.
-        let cache = CacheMode::from_flags(
-            get_use_cache_from_request(&ctx.url_query),
-            values_req.clear_cache,
-        );
-        let keyword = match values_req.keyword.trim() {
-            "" => ctx.url_query.get("keyword").map_or("", |v| v.trim()),
-            keyword => keyword,
-        }
-        .to_string();
-        let from = values_req.from.unwrap_or(0).max(0);
-        let (base, reqs) = build_search_request_per_field(
-            &values_req,
-            &ctx.org_id,
-            ctx.stream_type,
-            &keyword,
-            from,
-        )
-        .await
-        .map_err(|e| Refusal::bad_request(&e.to_string()))?;
-
-        // Checked on the fields' shared FROM and WHERE, also when the stream has none of the
-        // fields.
-        let clear_cache =
-            (cache == CacheMode::Refresh).then_some(std::slice::from_ref(&values_req.stream_name));
-        let resource = StreamPermissionResourceType::Search;
-        context::authorize(ctx, resource, &base.query.sql, &[], clear_cache).await?;
-
-        if base.query.start_time == 0 {
-            return Err(Refusal::bad_request("start_time is empty"));
-        }
-        if base.query.end_time == 0 {
-            return Err(Refusal::bad_request("end_time is empty"));
-        }
-
-        let searches = reqs
-            .into_iter()
-            .map(|(req, field)| (ctx.search_input(req, cache), field))
-            .collect();
-        Ok((searches, from as usize))
-    })
+    // Ahead of the schema's filter check, whose errors would reveal which fields exist.
+    #[cfg(feature = "enterprise")]
+    if let Some(res) = openobserve_core::authz::check_security_gate(
+        &ctx.org_id,
+        &ctx.user_id,
+        &[(values_req.stream_name.as_str(), ctx.stream_type)],
+    )
     .await
+    {
+        return Err(Refusal::refused(res, "Unauthorized Access"));
+    }
+
+    // The URL's `use_cache` wins over the body's; `clear_cache` comes from the body.
+    let cache = CacheMode::from_flags(
+        get_use_cache_from_request(&ctx.url_query),
+        values_req.clear_cache,
+    );
+    let keyword = match values_req.keyword.trim() {
+        "" => ctx.url_query.get("keyword").map_or("", |v| v.trim()),
+        keyword => keyword,
+    }
+    .to_string();
+    let from = values_req.from.unwrap_or(0).max(0);
+    let (base, reqs) =
+        build_search_request_per_field(&values_req, &ctx.org_id, ctx.stream_type, &keyword, from)
+            .await
+            .map_err(|e| Refusal::bad_request(&e.to_string()))?;
+
+    // Checked on the fields' shared FROM and WHERE, also when the stream has none of the fields.
+    let clear_cache =
+        (cache == CacheMode::Refresh).then_some(std::slice::from_ref(&values_req.stream_name));
+    let resource = StreamPermissionResourceType::Search;
+    context::authorize(ctx, resource, &base.query.sql, &[], clear_cache).await?;
+
+    if base.query.start_time == 0 {
+        return Err(Refusal::bad_request("start_time is empty"));
+    }
+    if base.query.end_time == 0 {
+        return Err(Refusal::bad_request("end_time is empty"));
+    }
+
+    let searches = reqs
+        .into_iter()
+        .map(|(req, field)| (ctx.search_input(req, cache), field))
+        .collect();
+    Ok((searches, from as usize))
 }
 
 /// The `{field, values}` hit a values response carries for one field's GROUP BY rows past `from`.
@@ -880,35 +873,9 @@ fn search_license_refusal(org_id: &str, sql: &str, stream_type: StreamType) -> O
     })
 }
 
-/// Requires permission on every stream `sql` reads, under the type its SQL names, and the Security
-/// gate over all of them; `None` = allowed.
+/// Requires permission on every stream `sql` reads, under the type its SQL names; `None` = allowed.
 #[cfg(feature = "enterprise")]
 pub(crate) async fn check_sql_stream_permissions(
-    sql: &str,
-    org_id: &str,
-    user_id: &str,
-    stream_type: StreamType,
-    permission_resource_type: StreamPermissionResourceType,
-    trace_id: &str,
-) -> Option<Response> {
-    if let Some(res) = check_sql_stream_grants(
-        sql,
-        org_id,
-        user_id,
-        stream_type,
-        permission_resource_type,
-        trace_id,
-    )
-    .await
-    {
-        return Some(res);
-    }
-    check_sql_security_gate(sql, org_id, user_id, stream_type, trace_id).await
-}
-
-/// The stream grant on every stream `sql` reads, without the Security gate; `None` = allowed.
-#[cfg(feature = "enterprise")]
-pub(crate) async fn check_sql_stream_grants(
     sql: &str,
     org_id: &str,
     user_id: &str,
@@ -923,12 +890,12 @@ pub(crate) async fn check_sql_stream_grants(
     if let Some(refusal) = calibration_refusal(&streams, trace_id) {
         return Some(refusal.response);
     }
-    for (stream, stream_type) in &streams {
-        if let Some(res) = openobserve_core::authz::check_stream_grant(
-            stream,
+    for (stream, stream_type) in streams {
+        if let Some(res) = check_stream_permissions(
+            &stream,
             org_id,
             user_id,
-            stream_type,
+            &stream_type,
             permission_resource_type,
         )
         .await
@@ -937,23 +904,6 @@ pub(crate) async fn check_sql_stream_grants(
         }
     }
     None
-}
-
-/// The Security gate over every stream `sql` reads, once for the whole query; `None` = allowed.
-#[cfg(feature = "enterprise")]
-pub(crate) async fn check_sql_security_gate(
-    sql: &str,
-    org_id: &str,
-    user_id: &str,
-    stream_type: StreamType,
-    trace_id: &str,
-) -> Option<Response> {
-    let streams = match resolve_typed_stream_names(sql, stream_type) {
-        Ok(streams) => streams,
-        Err(e) => return Some(map_error_to_http_response(&e, Some(trace_id.to_string()))),
-    };
-    let streams: Vec<_> = streams.iter().map(|(s, t)| (s.as_str(), *t)).collect();
-    openobserve_core::authz::check_security_gate(org_id, user_id, &streams).await
 }
 
 /// Every text a `query_fn` may run as: the value and each base64 layer under it, each once.
@@ -1096,8 +1046,7 @@ pub(crate) async fn security_scope_admits(
         {
             continue;
         }
-        // The caller runs the Security gate after this, so only the stream grant is asked here.
-        match openobserve_core::authz::try_check_stream_grant(
+        match openobserve_core::authz::try_check_stream_permissions(
             &stream,
             org_id,
             user_id,
@@ -1754,7 +1703,7 @@ mod tests {
             (
                 "search_job.rs",
                 include_str!("search_job.rs"),
-                "async fn check_job_streams(",
+                "async fn check_permissions(",
             ),
             (
                 "patterns.rs",
@@ -1780,7 +1729,6 @@ mod tests {
             let body = &body[..body.find(fn_end(signature)).expect("handler end")];
             assert!(
                 body.contains("check_sql_stream_permissions(")
-                    || body.contains("check_sql_stream_grants(")
                     || body.contains("authorize(")
                     || body.contains(".check(req,"),
                 "{file}: {signature} must authorize each stream under the type its SQL names"
@@ -1816,7 +1764,7 @@ mod tests {
             (
                 "search_job.rs",
                 include_str!("search_job.rs"),
-                "async fn check_job_streams(",
+                "async fn check_permissions(",
             ),
             (
                 "patterns.rs",
@@ -2167,7 +2115,7 @@ mod tests {
             .expect("security_scope_admits");
         let body = &text[start..];
         let body = &body[..body.find("\n}\n").expect("fn end")];
-        assert!(body.contains("try_check_stream_grant("));
+        assert!(body.contains("try_check_stream_permissions("));
         assert!(body.contains("try_security_source_readable("));
         assert!(body.contains("Err(outage) => return Err(unavailable_response("));
         assert!(!body.contains(".is_some()"));

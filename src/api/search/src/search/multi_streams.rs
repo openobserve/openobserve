@@ -386,22 +386,17 @@ async fn prepare_multi(
     }
 
     let resource = |_: Option<SearchEventType>| StreamPermissionResourceType::Search;
-    // One Security answer serves every query, so a later outage cannot undo an earlier answer.
-    let inputs = super::context::with_security_reads(async move {
-        let mut inputs = Vec::with_capacity(queries.len());
-        for mut req in queries {
-            // A multi search takes its search type and event context from the URL alone.
-            req.search_type = None;
-            req.search_event_context = None;
-            let (mut input, ..) = ctx.check(req, resource).await?;
+    let mut inputs = Vec::with_capacity(queries.len());
+    for mut req in queries {
+        // A multi search takes its search type and event context from the URL alone.
+        req.search_type = None;
+        req.search_event_context = None;
+        let (mut input, ..) = ctx.check(req, resource).await?;
 
-            // Per-query stream tasks expect a search type, like the single-stream handler.
-            input.req.search_type.get_or_insert(SearchEventType::Other);
-            inputs.push(input);
-        }
-        Ok::<_, Refusal>(inputs)
-    })
-    .await?;
+        // Per-query stream tasks expect a search type, like the single-stream handler.
+        input.req.search_type.get_or_insert(SearchEventType::Other);
+        inputs.push(input);
+    }
 
     Ok(MultiSearch {
         inputs,

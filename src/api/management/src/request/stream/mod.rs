@@ -71,6 +71,8 @@ use crate::request::security;
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = crate::common::meta::stream::Stream),
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
+        (status = 403, description = "The stream is a Security source and the caller lacks the Security read permission", content_type = "application/json", body = ()),
+        (status = 503, description = "The stream's Security setting is unreadable or the permission service is unavailable", content_type = "application/json", body = ()),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Streams", "operation": "get"})),
@@ -564,7 +566,7 @@ pub async fn delete(
     tag = "Streams",
     operation_id = "StreamList",
     summary = "List organization streams",
-    description = "Retrieves a paginated list of streams within the organization, with optional filtering by type and keyword. Supports sorting by various metrics. Streams written by OpenObserve itself carry `is_internal: true`; the field is omitted for user streams.",
+    description = "Retrieves a paginated list of streams within the organization, with optional filtering by type and keyword. Supports sorting by various metrics. Streams written by OpenObserve itself carry `is_internal: true`; the field is omitted for user streams. Security source streams are hidden from users without the Security read permission.",
     security(
         ("Authorization"= [])
     ),
