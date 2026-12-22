@@ -129,7 +129,12 @@ interface MountBytes {
 
 const EMPTY_MEMORY: MemoryReading = { pct: null, usedBytes: null, totalBytes: null };
 
-const NO_DISK = {
+type DiskReading = Pick<
+  HostRow,
+  "disk" | "diskUsedBytes" | "diskTotalBytes" | "diskMount" | "diskDevice"
+>;
+
+const NO_DISK: DiskReading = {
   disk: null,
   diskUsedBytes: null,
   diskTotalBytes: null,
@@ -361,27 +366,38 @@ function byHostAndState(entries: VectorEntry[]): StateValues {
   return out;
 }
 
-function byHostMount(entries: VectorEntry[]): Map<string, MountBytes> {
-  const out = new Map<string, MountBytes>();
+function byHostMount(entries: VectorEntry[]): Map<string, Map<string, MountBytes>> {
+  const out = new Map<string, Map<string, MountBytes>>();
   for (const entry of entries) {
     const { host_name: host, mountpoint: mount = "", device = "" } = entry.metric ?? {};
     const bytes = sampleOf(entry);
-    if (host && bytes != null) out.set(host, { mount, device, bytes });
+    if (!host || bytes == null) continue;
+    let mounts = out.get(host);
+    if (!mounts) out.set(host, (mounts = new Map()));
+    mounts.set(`${device}\n${mount}`, { mount, device, bytes });
   }
   return out;
 }
 
-/** The two answers can pick different mounts, and a pair mixed from both would be a false reading. */
-function readDisk(used: MountBytes | undefined, total: MountBytes | undefined) {
-  if (!used || !total || !(total.bytes > 0)) return NO_DISK;
-  if (used.mount !== total.mount || used.device !== total.device) return NO_DISK;
-  return {
-    disk: (used.bytes / total.bytes) * 100,
-    diskUsedBytes: used.bytes,
-    diskTotalBytes: total.bytes,
-    diskMount: used.mount || null,
-    diskDevice: used.device || null,
-  };
+/** The fullest mount; one missing from either answer has no share to compare. */
+function readDisk(
+  used: Map<string, MountBytes> | undefined,
+  total: Map<string, MountBytes> | undefined,
+): DiskReading {
+  let fullest = NO_DISK;
+  for (const [key, { mount, device, bytes }] of used ?? []) {
+    const size = total?.get(key)?.bytes ?? 0;
+    const disk = (bytes / size) * 100;
+    if (!(size > 0) || disk <= (fullest.disk ?? -1)) continue;
+    fullest = {
+      disk,
+      diskUsedBytes: bytes,
+      diskTotalBytes: size,
+      diskMount: mount || null,
+      diskDevice: device || null,
+    };
+  }
+  return fullest;
 }
 
 /** Primary is OTel's utilization gauge; the usage-sum fallback double-counts, so a host never mixes the two. */

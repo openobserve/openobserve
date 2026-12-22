@@ -733,8 +733,8 @@ describe("HostsPage", () => {
       const badge = wrapper.find('[data-test="hosts-kind-web-01"]').element;
       expect(badge.parentElement!.className).toContain("flex-wrap");
       const name = wrapper.find('[data-test="hosts-row-web-01"]');
-      expect(badge.parentElement!.firstElementChild).toBe(name.element);
-      expect(name.classes()).toContain("max-md:whitespace-normal");
+      expect(badge.parentElement!.firstElementChild!.contains(name.element)).toBe(true);
+      expect(name.classes()).toContain("whitespace-normal!");
     });
 
     it("tells a Kubernetes node from another host", async () => {

@@ -185,10 +185,9 @@ describe("hostsQueries — utilization shapes", () => {
     'sum by (host_name, device, mountpoint)(system_filesystem_usage{state="used",' + FILTERS + "})";
   const TOTAL = "sum by (host_name, device, mountpoint)(system_filesystem_usage{" + FILTERS + "})";
 
-  it("disk asks for the used and total bytes of each host's fullest mount only", () => {
-    const fullest = `topk by (host_name)(1, ${USED} / ${TOTAL})`;
-    expect(HOSTS_DISK_USED_QUERY).toBe(`${USED} and ${fullest}`);
-    expect(HOSTS_DISK_TOTAL_QUERY).toBe(`${TOTAL} and ${fullest}`);
+  it("disk asks for the used and total bytes of each mount, one aggregation per query", () => {
+    expect(HOSTS_DISK_USED_QUERY).toBe(USED);
+    expect(HOSTS_DISK_TOTAL_QUERY).toBe(TOTAL);
   });
 
   it("no disk matcher holds a space, which would match nothing", () => {

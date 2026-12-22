@@ -687,17 +687,19 @@ const osToggleLabel = (slug: string) =>
             >
               <!-- The badge wraps and, on a phone, the name too: cut names make hosts look alike. -->
               <div class="flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                <OButton
-                  variant="ghost-primary"
-                  size="xs"
-                  class="h-auto! max-w-full min-w-0 shrink p-0! max-md:whitespace-normal"
-                  :data-test="`hosts-row-${row.host_name}`"
-                  @click="openRow(row)"
-                >
-                  <span class="max-md:text-start max-md:wrap-anywhere md:truncate">{{
-                    raw(row.display_name)
-                  }}</span>
-                </OButton>
+                <div class="max-w-full min-w-0">
+                  <OButton
+                    variant="cell"
+                    size="xs"
+                    :data-test="`hosts-row-${row.host_name}`"
+                    @click="openRow(row)"
+                  >
+                    <span
+                      class="text-button-ghost-primary-text font-medium max-md:wrap-anywhere md:truncate"
+                      >{{ raw(row.display_name) }}</span
+                    >
+                  </OButton>
+                </div>
                 <OTag
                   variant="default-outline"
                   size="xs"

@@ -228,7 +228,7 @@ function primeFleet(overrides: FleetResponses = {}) {
       if (q.includes("count by (host_name, cpu)")) return r.cores;
       if (q.includes("system_cpu_time")) return r.cpu;
       if (q.startsWith("sum by") && q.includes("system_filesystem_usage")) {
-        return q.slice(0, q.indexOf(" and ")).includes('state="used"') ? r.diskUsed : r.diskTotal;
+        return q.includes('state="used"') ? r.diskUsed : r.diskTotal;
       }
       if (q.includes("system_memory_utilization")) return r.memUtilization;
       if (q.includes("system_memory_usage")) return r.memUsage;
@@ -1658,7 +1658,7 @@ describe("useHostsList — each query failing alone", () => {
   });
 });
 
-describe("useHostsList — disk reads one mount", () => {
+describe("useHostsList — disk reads the fullest mount", () => {
   beforeEach(resetAll);
   afterEach(() => mounted?.unmount());
 
@@ -1684,6 +1684,26 @@ describe("useHostsList — disk reads one mount", () => {
       diskTotalBytes: 100,
       diskMount: "/data",
       diskDevice: "/dev/sdb1",
+    });
+  });
+
+  it("picks the mount with the highest share used, not the most bytes, in any order", async () => {
+    const mount = (mountpoint: string, value: number, device = "/dev/sda1") => ({
+      host_name: "vm-1",
+      mountpoint,
+      device,
+      value,
+    });
+    const row = await diskOf(
+      diskSeries([mount("/", 40), mount("/data", 9), mount("/data", 5, "/dev/sdb1")]),
+      diskSeries([mount("/data", 100, "/dev/sdb1"), mount("/data", 10), mount("/", 100)]),
+    );
+    expect(row).toMatchObject({
+      disk: 90,
+      diskUsedBytes: 9,
+      diskTotalBytes: 10,
+      diskMount: "/data",
+      diskDevice: "/dev/sda1",
     });
   });
 

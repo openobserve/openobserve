@@ -95,16 +95,9 @@ export const HOSTS_MEMORY_USAGE_QUERY = `system_memory_usage{${HOSTS_PRODUCER_GU
 
 const FILESYSTEMS = `device!~"${HOSTS_DEVICE_EXCLUSION}",mountpoint!~"${HOSTS_MOUNTPOINT_EXCLUSION}",${HOSTS_PRODUCER_GUARD}`;
 
-const DISK_USED = `sum by (host_name, device, mountpoint)(system_filesystem_usage{state="used",${FILESYSTEMS}})`;
+export const HOSTS_DISK_USED_QUERY = `sum by (host_name, device, mountpoint)(system_filesystem_usage{state="used",${FILESYSTEMS}})`;
 
-const DISK_TOTAL = `sum by (host_name, device, mountpoint)(system_filesystem_usage{${FILESYSTEMS}})`;
-
-// The server picks each host's fullest mount, so a node with many mounts still answers with one row.
-const FULLEST_MOUNT = `topk by (host_name)(1, ${DISK_USED} / ${DISK_TOTAL})`;
-
-export const HOSTS_DISK_USED_QUERY = `${DISK_USED} and ${FULLEST_MOUNT}`;
-
-export const HOSTS_DISK_TOTAL_QUERY = `${DISK_TOTAL} and ${FULLEST_MOUNT}`;
+export const HOSTS_DISK_TOTAL_QUERY = `sum by (host_name, device, mountpoint)(system_filesystem_usage{${FILESYSTEMS}})`;
 
 export const HOSTS_LOAD_QUERY = `avg by (host_name)(system_cpu_load_average_15m{${HOSTS_PRODUCER_GUARD}})`;
 
