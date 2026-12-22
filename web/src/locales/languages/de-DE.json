@@ -19119,6 +19119,8 @@
         "all": "Alle"
       },
       "expandToView": "Zum Anzeigen der Antwort erweitern",
+      "searchingMessages": "Nachrichten werden durchsucht…",
+      "searchFailed": "Die Nachrichten einiger Turns konnten nicht durchsucht werden",
       "noTurnsMatch": "Keine Turns entsprechen Ihren Filtern",
       "olderTurnsNotice": "Es werden die neuesten {loaded} von {total} Turns angezeigt. Summen, Fehler und Hotspots beziehen sich auf die geladenen Turns.",
       "loadOlderTurns": "Ältere Turns laden",

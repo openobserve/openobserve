@@ -19119,6 +19119,8 @@
         "all": "모두"
       },
       "expandToView": "펼쳐서 응답 보기",
+      "searchingMessages": "메시지 검색 중…",
+      "searchFailed": "일부 턴의 메시지를 검색하지 못했습니다",
       "noTurnsMatch": "필터와 일치하는 턴이 없습니다",
       "olderTurnsNotice": "최신 턴 {loaded}개(전체 {total}개)를 표시합니다. 합계, 오류 및 핫스팟은 로드된 턴을 기준으로 합니다.",
       "loadOlderTurns": "이전 턴 불러오기",

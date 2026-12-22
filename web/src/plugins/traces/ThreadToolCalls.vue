@@ -93,7 +93,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             icon-left="open-in-new"
             class="thread-tool-row__view"
             :aria-label="t('traces.threadToolCalls.openSpanDetails')"
-            @click.stop="emit('span-selected', tool.span_id)"
+            @click.stop="emit('span-selected', tool.span_id, String(tool.trace_id))"
           >
             <OTooltip :content="t('traces.threadToolCalls.openSpanDetails')" />
           </OButton>
@@ -192,7 +192,7 @@ const props = defineProps<{
   /** Only the failed calls: the thread's Errors filter. */
   failedOnly?: boolean;
 }>();
-const emit = defineEmits<{ (e: "span-selected", spanId: string): void }>();
+const emit = defineEmits<{ (e: "span-selected", spanId: string, traceId: string): void }>();
 
 const { t } = useI18nTyped();
 

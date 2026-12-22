@@ -19119,6 +19119,8 @@
         "all": "Tất cả"
       },
       "expandToView": "Mở rộng để xem phản hồi",
+      "searchingMessages": "Đang tìm trong tin nhắn…",
+      "searchFailed": "Không thể tìm trong tin nhắn của tất cả các lượt",
       "noTurnsMatch": "Không có lượt nào khớp với bộ lọc của bạn",
       "olderTurnsNotice": "Đang hiển thị {loaded} lượt mới nhất trong số {total} lượt. Tổng số, lỗi và điểm nóng chỉ tính trên các lượt đã tải.",
       "loadOlderTurns": "Tải các lượt cũ hơn",

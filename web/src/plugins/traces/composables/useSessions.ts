@@ -23,6 +23,12 @@ import type { AgentsLoadError } from "@/enterprise/composables/useAgentScope";
 import { isCancelledRequest, useLLMStreamQuery } from "./useLLMStreamQuery";
 import { compactSql } from "../config/llmInsightsPanels";
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
+import { quoteSqlIdentifier } from "@/utils/telemetryCorrelation";
+import { IncompleteSearchError } from "@/utils/searchComplete";
+import { QueryObserver } from "@tanstack/vue-query";
+import { queryClient } from "@/composables/query/queryClient";
+import { turnSpansQuery } from "@/services/sessions.queries";
+import { sessionKeys } from "@/services/sessions.querykeys";
 import { unpricedFields } from "../llmDataTrust.utils";
 
 export interface SessionDetail {
@@ -94,7 +100,35 @@ export const SESSION_TURNS_PAGE_SIZE = 1000;
 /** Turns are packed by span count so no query hits its LIMIT and drops spans. */
 export const SESSION_SPANS_PER_QUERY = 2000;
 
-/** Some span queries failed: `rows` holds the spans that loaded, `failedTraceIds` the turns left out. */
+/** A query that was cut is sent again for twice the spans, at most this often. */
+const MAX_SPAN_LIMIT_DOUBLINGS = 3;
+
+/** Enough of a prompt to tell a real one from an empty `[]`, `{}` or `""`. */
+const PROMPT_HEAD_CHARS = 64;
+
+const TRANSCRIPT_OPS = new Set(["chat", "text_completion", "generate_content"]);
+
+/** Whether a prompt cut to `PROMPT_HEAD_CHARS` could still be an empty value: only padding, or an empty one so far. */
+function isPromptHeadUnclear(head: unknown): boolean {
+  if (typeof head !== "string" || head.length < PROMPT_HEAD_CHARS) return false;
+  return /^\s*(?:n(?:u(?:l(?:l\s*)?)?)?|\[\s*\]?\s*|\{\s*\}?\s*|"\s*(?:[\\"].*)?)?$/s.test(head);
+}
+
+/** Part of every cached turn's key: a refresh takes the next one, so it never joins an older read. */
+let turnSpansRefresh = 0;
+
+type TurnRef = Pick<SessionTraceRow, "traceId" | "spanCount">;
+type SpanRow = Record<string, unknown>;
+
+/** A session's spans without their messages, plus the outputs that hold tool calls no span records. */
+export interface SessionOutline {
+  spans: SpanRow[];
+  toolCallOutputs: SpanRow[];
+  /** Turns with a query that failed or ended partial: their rows may be missing. */
+  failedTraceIds: string[];
+}
+
+/** Some span queries failed: `rows` holds the spans that loaded, `failedTraceIds` the turns with spans missing. */
 export class PartialSpansError extends Error {
   constructor(
     readonly rows: Record<string, unknown>[],
@@ -641,23 +675,79 @@ export function useSessions() {
     return buildTurnDetail(traceId, hits || []);
   }
 
+  /** Every row of one query. A turn can gain spans after its row was read, so one row more is asked for to see a cut. */
+  async function readEveryRow(
+    sqlFor: (limit: number) => string,
+    expected: number,
+    startTime: number,
+    endTime: number,
+    signal?: AbortSignal,
+  ): Promise<SpanRow[]> {
+    for (let doublings = 0, limit = expected; ; doublings++, limit *= 2) {
+      const rows = await executeQuery(compactSql(sqlFor(limit + 1)), startTime, endTime, "traces", {
+        rejectIncomplete: true,
+        signal,
+      });
+      if (rows.length <= limit) return rows;
+      if (doublings === MAX_SPAN_LIMIT_DOUBLINGS)
+        throw new IncompleteSearchError(`More than ${limit} spans`, rows);
+    }
+  }
+
+  /** Runs one query per chunk of turns; a failed chunk leaves out only its own turns, not the session. */
+  async function readTurns(
+    turns: TurnRef[],
+    startTime: number,
+    endTime: number,
+    buildSql: (traceIdList: string, limit: number) => string,
+    signal?: AbortSignal,
+  ): Promise<{ rows: SpanRow[]; failedTraceIds: string[]; error?: unknown }> {
+    const chunks = chunkTurnsBySpans(turns);
+    const pages = await Promise.allSettled(
+      chunks.map(({ traceIds, limit }) =>
+        readEveryRow(
+          (rowLimit) => buildSql(traceIds.map(sqlLiteral).join(","), rowLimit),
+          limit,
+          startTime,
+          endTime,
+          signal,
+        ),
+      ),
+    );
+    signal?.throwIfAborted();
+    const rows: SpanRow[] = [];
+    const failedTraceIds: string[] = [];
+    let error: unknown;
+    pages.forEach((page, i) => {
+      if (page.status === "fulfilled") {
+        rows.push(...(page.value || []));
+        return;
+      }
+      error ??= page.reason;
+      failedTraceIds.push(...chunks[i].traceIds);
+      if (page.reason instanceof IncompleteSearchError) rows.push(...page.reason.rows);
+    });
+    return { rows, failedTraceIds, error };
+  }
+
   /**
    * Fetch all gen_ai spans of the given turns, by trace id so tool-execution spans are included.
    * `cacheColumns` are selected only when the caller knows the stream has them.
    */
   async function fetchSessionSpans(
     streamName: string,
-    turns: Pick<SessionTraceRow, "traceId" | "spanCount">[],
+    turns: TurnRef[],
     startTime: number,
     endTime: number,
     cacheColumns: string[] = [],
+    signal?: AbortSignal,
   ): Promise<any[]> {
     if (!streamName || !turns.length || !startTime || !endTime) return [];
-    const chunks = chunkTurnsBySpans(turns);
-    const pages = await Promise.allSettled(
-      chunks.map(({ traceIds, limit }) => {
-        const inList = traceIds.map(sqlLiteral).join(",");
-        const sql = compactSql(`
+    const { rows, failedTraceIds, error } = await readTurns(
+      turns,
+      startTime,
+      endTime,
+      (traceIdList, limit) => `
           SELECT
             span_id, trace_id, operation_name, gen_ai_operation_name,
             gen_ai_tool_name,
@@ -667,24 +757,250 @@ export function useSessions() {
             gen_ai_usage_cost, gen_ai_usage_total_tokens,
             ${cacheColumns.map((c) => `${c},`).join(" ")}
             gen_ai_input_messages, gen_ai_output_messages
-          FROM "${streamName}"
-          WHERE trace_id IN (${inList})
+          FROM ${quoteSqlIdentifier(streamName)}
+          WHERE trace_id IN (${traceIdList})
             AND gen_ai_operation_name IS NOT NULL
           ORDER BY start_time ASC
           LIMIT ${limit}
-        `);
-        return executeQuery(sql, startTime, endTime);
-      }),
+        `,
+      signal,
     );
-    // One failed query leaves out only its own turns, not the whole session.
-    const rows = pages.flatMap((p) => (p.status === "fulfilled" ? p.value || [] : []));
-    const failed = pages.flatMap((p, i) => (p.status === "rejected" ? [i] : []));
-    if (!failed.length) return rows;
-    if (failed.length === pages.length) throw (pages[0] as PromiseRejectedResult).reason;
-    throw new PartialSpansError(
-      rows,
-      failed.flatMap((i) => chunks[i].traceIds),
+    if (!failedTraceIds.length) return rows;
+    if (!rows.length && failedTraceIds.length === turns.length) throw error;
+    throw new PartialSpansError(rows, failedTraceIds);
+  }
+
+  /** One turn's spans, cached per turn so opening it again costs no request. Aborting `signal` leaves it. */
+  async function fetchTurnSpans(
+    streamName: string,
+    turn: TurnRef,
+    startTime: number,
+    endTime: number,
+    cacheColumns: string[],
+    signal: AbortSignal,
+  ): Promise<SpanRow[]> {
+    signal.throwIfAborted();
+    const query = turnSpansQuery(
+      store.state.selectedOrganization?.identifier || "default",
+      {
+        stream: streamName,
+        traceId: turn.traceId,
+        startTime,
+        endTime,
+        spanCount: turn.spanCount,
+        cacheColumns,
+        refresh: turnSpansRefresh,
+      },
+      (querySignal) =>
+        fetchSessionSpans(streamName, [turn], startTime, endTime, cacheColumns, querySignal),
     );
+    // Counts this caller on the shared request: leaving cancels it only when no other caller remains.
+    const leave = new QueryObserver(queryClient, { ...query, enabled: false }).subscribe(() => {});
+    signal.addEventListener("abort", leave, { once: true });
+    try {
+      return await queryClient.fetchQuery(query);
+    } finally {
+      signal.removeEventListener("abort", leave);
+      leave();
+    }
+  }
+
+  /**
+   * A refresh must not be answered from the cache or by a read already running: a running turn gains
+   * spans and replies. A read another view waits for still ends for that view.
+   */
+  function expireTurnSpans(streamName: string) {
+    turnSpansRefresh++;
+    queryClient.removeQueries({
+      queryKey: sessionKeys.turns(
+        store.state.selectedOrganization?.identifier || "default",
+        streamName,
+      ),
+      predicate: (query) => query.state.fetchStatus === "idle",
+    });
+  }
+
+  /**
+   * What the session's rails and KPIs need from its spans, without the prompts: one row per span, and
+   * the outputs that name a tool only for turns that recorded no tool span. Spans without an operation
+   * name come too when they hold input, since one of them can supply the turn row's question.
+   */
+  async function fetchSessionOutline(
+    streamName: string,
+    turns: TurnRef[],
+    startTime: number,
+    endTime: number,
+    cacheColumns: string[],
+    signal: AbortSignal,
+  ): Promise<SessionOutline> {
+    if (!streamName || !turns.length || !startTime || !endTime)
+      return { spans: [], toolCallOutputs: [], failedTraceIds: [] };
+    const from = quoteSqlIdentifier(streamName);
+    const outlineOf = (traceIdList: string) => `
+          SELECT
+            span_id, trace_id, operation_name, gen_ai_operation_name,
+            gen_ai_tool_name, duration, start_time,
+            gen_ai_request_model, gen_ai_response_model, gen_ai_usage_total_tokens,
+            ${cacheColumns.map((c) => `${c},`).join(" ")}
+            substr(gen_ai_input_messages, 1, ${PROMPT_HEAD_CHARS}) AS prompt_head
+          FROM ${from}
+          WHERE trace_id IN (${traceIdList})`;
+    const outline = await readTurns(
+      turns,
+      startTime,
+      endTime,
+      // Two parts: one filter with OR takes the server as long as reading every whole prompt.
+      (traceIdList, limit) => `
+          ${outlineOf(traceIdList)}
+            AND gen_ai_operation_name IS NOT NULL
+          UNION ALL
+          ${outlineOf(traceIdList)}
+            AND gen_ai_operation_name IS NULL AND gen_ai_input_messages IS NOT NULL
+          ORDER BY start_time ASC
+          LIMIT ${limit}
+        `,
+      signal,
+    );
+    if (outline.error) console.error("Session outline fetch error:", outline.error);
+    const spans: SpanRow[] = outline.rows.map(({ prompt_head, ...span }) => ({
+      ...span,
+      gen_ai_input_messages: prompt_head,
+    }));
+
+    const unclear = spans.filter(
+      (span) =>
+        TRANSCRIPT_OPS.has(String(span.gen_ai_operation_name)) &&
+        isPromptHeadUnclear(span.gen_ai_input_messages),
+    );
+    const unclearTraces = new Set(unclear.map((span) => String(span.trace_id)));
+    // Its start does not tell whether such a prompt is empty, so the whole of it decides.
+    const prompts = await readTurns(
+      turns.filter(({ traceId }) => unclearTraces.has(traceId)),
+      startTime,
+      endTime,
+      (traceIdList, limit) => `
+          SELECT span_id, trace_id, gen_ai_input_messages
+          FROM ${from}
+          WHERE trace_id IN (${traceIdList})
+            AND span_id IN (${unclear.map((span) => sqlLiteral(String(span.span_id))).join(",")})
+          ORDER BY start_time ASC
+          LIMIT ${limit}
+        `,
+      signal,
+    );
+    if (prompts.error) console.error("Session prompt fetch error:", prompts.error);
+    const wholePrompts = new Map(
+      prompts.rows.map((row) => [`${row.trace_id}/${row.span_id}`, row.gen_ai_input_messages]),
+    );
+    for (const span of unclear) {
+      const whole = wholePrompts.get(`${span.trace_id}/${span.span_id}`);
+      if (whole !== undefined) span.gen_ai_input_messages = whole;
+    }
+
+    const { classify } = await import("../threadView.utils");
+    signal.throwIfAborted();
+    const failedOutline = [...outline.failedTraceIds, ...prompts.failedTraceIds];
+    const failed = new Set(failedOutline);
+    const withToolSpans = new Set<string>();
+    const llmSpans = new Set<string>();
+    const withLlmSpans = new Set<string>();
+    for (const span of spans) {
+      const traceId = String(span.trace_id);
+      if (String(span.gen_ai_operation_name).toLowerCase() === "execute_tool") {
+        withToolSpans.add(traceId);
+      } else if (classify(span) === "llm_turn") {
+        withLlmSpans.add(traceId);
+        llmSpans.add(`${traceId}/${span.span_id}`);
+      }
+    }
+    // A turn with tool spans is counted by them alone, so only the others can hide calls in a reply.
+    const unrecorded = turns.filter(
+      ({ traceId }) =>
+        withLlmSpans.has(traceId) && !withToolSpans.has(traceId) && !failed.has(traceId),
+    );
+    if (!unrecorded.length) return { spans, toolCallOutputs: [], failedTraceIds: failedOutline };
+    // Every tool call shape `toolCallParts` reads has a key or type naming "tool" or "function".
+    // An escaped letter of those names starts with \u006 or \u007.
+    const outputs = await readTurns(
+      unrecorded,
+      startTime,
+      endTime,
+      (traceIdList, limit) => `
+          SELECT span_id, trace_id, end_time, gen_ai_output_messages
+          FROM ${from}
+          WHERE trace_id IN (${traceIdList})
+            AND gen_ai_operation_name IN ('chat', 'text_completion', 'generate_content')
+            AND (str_match_ignore_case(gen_ai_output_messages, 'tool')
+              OR str_match_ignore_case(gen_ai_output_messages, 'function')
+              OR str_match_ignore_case(gen_ai_output_messages, '\\u006')
+              OR str_match_ignore_case(gen_ai_output_messages, '\\u007'))
+          ORDER BY start_time ASC
+          LIMIT ${limit}
+        `,
+      signal,
+    );
+    if (outputs.error) console.error("Session tool call fetch error:", outputs.error);
+    return {
+      spans,
+      toolCallOutputs: outputs.rows.filter((row) => llmSpans.has(`${row.trace_id}/${row.span_id}`)),
+      failedTraceIds: [...failedOutline, ...outputs.failedTraceIds],
+    };
+  }
+
+  /**
+   * Final assistant reply of each turn, from outputs alone: a prompt repeats the whole conversation.
+   * Every span has a row, so a turn that changed since its details were read is known by its count.
+   */
+  async function fetchTurnReplies(
+    streamName: string,
+    turns: TurnRef[],
+    startTime: number,
+    endTime: number,
+    signal: AbortSignal,
+  ): Promise<{
+    replies: Map<string, string>;
+    /** Turns with other spans than their details counted, so their question may be another one. */
+    changedTraceIds: string[];
+    /** Turns this read does not settle: the changed ones too. */
+    failedTraceIds: string[];
+  }> {
+    const { rows, failedTraceIds, error } = await readTurns(
+      turns,
+      startTime,
+      endTime,
+      (traceIdList, limit) => `
+          SELECT span_id, trace_id, start_time, gen_ai_operation_name,
+            CASE WHEN lower(gen_ai_operation_name) != 'execute_tool'
+              THEN gen_ai_output_messages END AS reply_output
+          FROM ${quoteSqlIdentifier(streamName)}
+          WHERE trace_id IN (${traceIdList})
+          ORDER BY start_time ASC
+          LIMIT ${limit}
+        `,
+      signal,
+    );
+    if (error) console.error("Session reply fetch error:", error);
+    const { buildTurnDetail } = await import("../threadView.utils");
+    signal.throwIfAborted();
+    const byTrace = new Map<string, SpanRow[]>();
+    for (const { reply_output, ...span } of rows) {
+      const traceId = String(span.trace_id);
+      const row = { ...span, gen_ai_output_messages: reply_output };
+      const spans = byTrace.get(traceId);
+      if (spans) spans.push(row);
+      else byTrace.set(traceId, [row]);
+    }
+    const failed = new Set(failedTraceIds);
+    const replies = new Map<string, string>();
+    const changedTraceIds: string[] = [];
+    for (const { traceId, spanCount } of turns) {
+      if (failed.has(traceId)) continue;
+      const spans = byTrace.get(traceId) ?? [];
+      if (spans.length !== spanCount) changedTraceIds.push(traceId);
+      const detail = buildTurnDetail(traceId, spans);
+      replies.set(traceId, detail.assistantMessage?.content ?? "");
+    }
+    return { replies, changedTraceIds, failedTraceIds: [...failedTraceIds, ...changedTraceIds] };
   }
 
   /** Cancels the list fetch and every request of this instance; the list keeps its previous rows. */
@@ -728,6 +1044,10 @@ export function useSessions() {
     fetchSession,
     fetchTurnDetail,
     fetchSessionSpans,
+    fetchTurnSpans,
+    expireTurnSpans,
+    fetchSessionOutline,
+    fetchTurnReplies,
     cancelAll: cancelAllSessionStreams,
   };
 }

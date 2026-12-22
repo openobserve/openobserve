@@ -1092,7 +1092,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :spans="effectiveSpanList"
                   :selected-span-id="selectedSpanId"
                   :warm-cache-models="warmCacheModels"
-                  @span-selected="updateSelectedSpan"
+                  @span-selected="(spanId) => updateSelectedSpan(spanId)"
                 />
               </div>
               <div

@@ -19119,6 +19119,8 @@
         "all": "Todos"
       },
       "expandToView": "Expandir para ver a resposta",
+      "searchingMessages": "A pesquisar nas mensagens…",
+      "searchFailed": "Não foi possível pesquisar as mensagens de todos os turnos",
       "noTurnsMatch": "Nenhum turno corresponde aos seus filtros",
       "olderTurnsNotice": "A mostrar os {loaded} turnos mais recentes de {total}. Os totais, erros e hotspots referem-se aos turnos carregados.",
       "loadOlderTurns": "Carregar turnos mais antigos",

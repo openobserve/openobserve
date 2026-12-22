@@ -19119,6 +19119,8 @@
         "all": "すべて"
       },
       "expandToView": "展開して応答を表示",
+      "searchingMessages": "メッセージを検索中…",
+      "searchFailed": "一部のターンのメッセージを検索できませんでした",
       "noTurnsMatch": "フィルターに一致するターンはありません",
       "olderTurnsNotice": "最新の {loaded}/{total} ターンを表示しています。合計、エラー、ホットスポットは読み込まれたターンが対象です。",
       "loadOlderTurns": "古いターンを読み込む",

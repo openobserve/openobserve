@@ -19119,6 +19119,8 @@
         "all": "Tous"
       },
       "expandToView": "Développer pour voir la réponse",
+      "searchingMessages": "Recherche dans les messages…",
+      "searchFailed": "Impossible de rechercher dans les messages de tous les tours",
       "noTurnsMatch": "Aucun tour ne correspond à vos filtres",
       "olderTurnsNotice": "Affichage des {loaded} tours les plus récents sur {total}. Les totaux, erreurs et points chauds couvrent les tours chargés.",
       "loadOlderTurns": "Charger les tours plus anciens",

@@ -267,6 +267,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div class="thread-rail relative ps-0">
           <ApproachingRow
             v-for="(turn, turnIndex) in shownTurns(group)"
+            :id="turnIndex === 0 ? turnAnchor(group.traceId) : undefined"
             :key="turnKey(turn)"
             v-slot="{ filled }"
             :rows="approachingRows"
@@ -318,7 +319,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <ThreadToolCalls
                   :tool-calls="turn.toolCalls"
                   :failed-only="errorsOnly"
-                  @span-selected="emit('span-selected', $event)"
+                  @span-selected="(...span) => emit('span-selected', ...span)"
                 />
 
                 <!-- Assistant text (the final answer, after any tool calls). Rendered
@@ -416,7 +417,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     size="xs"
                     icon-right="arrow-forward"
                     class="thread-turn__view-span ms-auto"
-                    @click="emit('span-selected', turn.span.span_id)"
+                    @click="emit('span-selected', turn.span.span_id, group.traceId)"
                   >
                     {{ t("traces.threadView.viewSpan") }}
                   </OButton>
@@ -461,13 +462,15 @@ export interface Props {
   clampMessages?: boolean;
   /** The element that scrolls the thread, when a host page does it instead of the thread itself. */
   scroller?: HTMLElement | null;
+  /** Session turn number per trace; gives each trace the `pretty-turn-<n>` id its host jumps to. */
+  turnNumbers?: Map<string, number>;
 }
 const props = withDefaults(defineProps<Props>(), {
   showSummary: true,
   condenseTurns: false,
 });
 const emit = defineEmits<{
-  (e: "span-selected", spanId: string): void;
+  (e: "span-selected", spanId: string, traceId: string): void;
 }>();
 const slots = useSlots();
 
@@ -627,11 +630,17 @@ const painted = ref(false);
 onMounted(() => requestAnimationFrame(() => setTimeout(() => (painted.value = true))));
 /** Kept by a host that shows another thread view later, while the find bar can still be open. */
 const findOpened = defineModel<boolean>("findOpened", { default: false });
-const { rows: approachingRows } = useFillOnApproach(
+const { rows: approachingRows, fillAll } = useFillOnApproach(
   computed(() => (props.scroller === undefined ? threadBodyRef.value : props.scroller)),
   threadBodyRef,
   findOpened,
 );
+defineExpose({ fillAll });
+
+function turnAnchor(traceId: string): string | undefined {
+  const turn = props.turnNumbers?.get(traceId);
+  return turn ? `pretty-turn-${turn}` : undefined;
+}
 
 /** Single-trace shortcuts for the existing template (back-compat). */
 const turns = computed<Turn[]>(() => (traceGroups.value.length ? traceGroups.value[0].turns : []));

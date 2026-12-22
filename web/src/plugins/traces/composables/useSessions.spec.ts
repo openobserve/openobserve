@@ -52,6 +52,7 @@ import {
   useSessions,
   chunkTurnsBySpans,
   PartialSpansError,
+  SESSION_SPANS_PER_QUERY,
   SESSION_TURNS_PAGE_SIZE,
 } from "./useSessions";
 
@@ -807,7 +808,11 @@ describe("useSessions — fetchSessionSpans", () => {
     expect(sql).toContain("gen_ai_tool_name");
     expect(sql).not.toMatch(/\btool_name\b/);
     expect(sql).not.toContain("tool_args");
-    expect(mockExecuteQuery).toHaveBeenCalledWith(sql, 1000, 2000);
+    // A partial answer must be known as one, or missing spans would read as no spans.
+    expect(mockExecuteQuery).toHaveBeenCalledWith(sql, 1000, 2000, "traces", {
+      rejectIncomplete: true,
+      signal: undefined,
+    });
     expect(result).toEqual([{ span_id: "span-1" }]);
   });
 
@@ -832,6 +837,39 @@ describe("useSessions — fetchSessionSpans", () => {
 
     expect(mockExecuteQuery.mock.calls.length).toBeGreaterThan(1);
     expect(rows.map((r) => r.trace_id)).toEqual(turns.map((t) => t.traceId));
+  });
+});
+
+describe("useSessions — fetchSessionSpans of a turn that outgrew its row", () => {
+  /** A turn that holds `stored` spans, answered up to the query's own LIMIT. */
+  const storedSpans = (stored: number) =>
+    mockExecuteQuery.mockImplementation(async (sql: string) => {
+      const limit = Number(/LIMIT (\d+)/.exec(sql)![1]);
+      return Array.from({ length: Math.min(limit, stored) }, (_, i) => ({
+        trace_id: "t-a",
+        span_id: `s${i}`,
+      }));
+    });
+  const turns = [{ traceId: "t-a", spanCount: 5 }];
+
+  it.each([
+    [SESSION_SPANS_PER_QUERY, 1],
+    [SESSION_SPANS_PER_QUERY + 1, 2],
+    [SESSION_SPANS_PER_QUERY * 8, 4],
+  ])("reads all %i spans in %i queries", async (stored, queries) => {
+    storedSpans(stored);
+    const { fetchSessionSpans } = useSessions();
+    expect(await fetchSessionSpans("default", turns, 1000, 2000)).toHaveLength(stored);
+    expect(mockExecuteQuery).toHaveBeenCalledTimes(queries);
+  });
+
+  it("names the turn as incomplete when it holds more than it will read", async () => {
+    storedSpans(SESSION_SPANS_PER_QUERY * 8 + 1);
+    const { fetchSessionSpans } = useSessions();
+    const error = await fetchSessionSpans("default", turns, 1000, 2000).catch((e) => e);
+    expect(error).toBeInstanceOf(PartialSpansError);
+    expect(error.failedTraceIds).toEqual(["t-a"]);
+    expect(mockExecuteQuery).toHaveBeenCalledTimes(4);
   });
 });
 

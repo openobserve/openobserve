@@ -19119,6 +19119,8 @@
         "all": "Wszystkie"
       },
       "expandToView": "Rozwiń, aby zobaczyć odpowiedź",
+      "searchingMessages": "Przeszukiwanie wiadomości…",
+      "searchFailed": "Nie udało się przeszukać wiadomości ze wszystkich tur",
       "noTurnsMatch": "Brak tur pasujących do filtrów",
       "olderTurnsNotice": "Wyświetlanie {loaded} najnowszych z {total} tur. Sumy, błędy i hotspoty dotyczą wczytanych tur.",
       "loadOlderTurns": "Wczytaj starsze tury",
