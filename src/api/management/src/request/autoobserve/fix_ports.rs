@@ -572,6 +572,7 @@ mod tests {
 
     fn firing(incident: &str, alert: &str, kind: &str, at: i64) -> alert_incident_alerts::Model {
         alert_incident_alerts::Model {
+            row_labels: None,
             incident_id: incident.into(),
             alert_id: alert.into(),
             alert_fired_at: at,

@@ -1037,6 +1037,7 @@ mod tests {
 
     fn link(finding_id: &str) -> alert_incident_alerts::Model {
         alert_incident_alerts::Model {
+            row_labels: None,
             incident_id: "inc-1".into(),
             alert_id: format!("{SUBJECT_PREFIX}{finding_id}"),
             alert_fired_at: 10,

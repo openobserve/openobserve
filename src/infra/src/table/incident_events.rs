@@ -21,7 +21,7 @@ use sea_orm::{
 
 use crate::{
     db::{get_orm_client_ro, get_orm_client_rw},
-    table::entity::incident_events,
+    table::entity::{alert_incident_alerts, incident_events},
 };
 
 /// The author of the comments the system writes, such as a resolve while muted.
@@ -296,17 +296,20 @@ pub async fn reconstruct_if_empty(
         return Ok(None);
     };
 
-    let alerts = super::entity::alert_incident_alerts::Entity::find()
-        .filter(super::entity::alert_incident_alerts::Column::IncidentId.eq(incident_id))
+    let alerts: Vec<(String, String, i64)> = alert_incident_alerts::Entity::find()
+        .select_only()
+        .column(alert_incident_alerts::Column::AlertId)
+        .column(alert_incident_alerts::Column::AlertName)
+        .column(alert_incident_alerts::Column::AlertFiredAt)
+        .filter(alert_incident_alerts::Column::IncidentId.eq(incident_id))
+        .into_tuple()
         .all(&txn)
         .await?;
 
     let events = build_reconstructed_events(
         incident.created_at,
         incident.resolved_at,
-        alerts
-            .into_iter()
-            .map(|a| (a.alert_id, a.alert_name, a.alert_fired_at)),
+        alerts.into_iter(),
     );
     let events_json = encode_events(&events)?;
     let count = events.len();
