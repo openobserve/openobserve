@@ -71,6 +71,7 @@ test.describe('Downtimes suppress anomaly detections', { tag: ['@downtimes', '@e
       const wp = fx.workerPrefix(PREFIX, testInfo);
       await dt.cleanupDowntimes(page, { prefix: `${wp}_` });
       await dt.deleteDestinationsByPrefix(page, `${wp}_`);
+      await dt.deleteStreamsByPrefix(page, `${wp}_`);
     }
     if (shared.bgContext) await shared.bgContext.close();
   });

@@ -9,10 +9,19 @@ import { cleanupTestDashboard } from "../../Dashboards/utils/dashCreation.js";
 import { buildTwoQueryBarPanel } from "../../Dashboards/utils/multiQueryPanel.js";
 import { generateDashboardName } from "../../Dashboards/utils/configPanelHelpers.js";
 const testLogger = require("../../utils/test-logger.js");
+const { deleteDashboardsTitled } = require("../../utils/dashboard-seed-api.js");
 
 test.describe.configure({ mode: "parallel" });
 
 const STREAM = "e2e_automate";
+// Inline cleanup runs only when the test body passes, so a failed test would leak its dashboard.
+let dashboardName;
+
+test.afterEach(async ({ page }) => {
+  if (dashboardName) await deleteDashboardsTitled(page, "default", dashboardName);
+  dashboardName = undefined;
+});
+
 test.describe("Dashboard multi-query panel with an empty query", () => {
   test.beforeEach(async ({ page }) => {
     await navigateToBase(page);
@@ -22,7 +31,7 @@ test.describe("Dashboard multi-query panel with an empty query", () => {
   test("@all @dashboards empty first query and non-empty second query still renders the chart", async ({ page }) => {
     const pm = new PageManager(page);
     const actions = pm.dashboardPanelActions;
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await buildTwoQueryBarPanel(page, pm, dashboardName, STREAM, [true, false]);
 
@@ -41,7 +50,7 @@ test.describe("Dashboard multi-query panel with an empty query", () => {
   test("@all @dashboards non-empty first query and empty second query renders the chart", async ({ page }) => {
     const pm = new PageManager(page);
     const actions = pm.dashboardPanelActions;
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await buildTwoQueryBarPanel(page, pm, dashboardName, STREAM, [false, true]);
 
@@ -57,7 +66,7 @@ test.describe("Dashboard multi-query panel with an empty query", () => {
   test("@all @dashboards both queries empty shows No Data", async ({ page }) => {
     const pm = new PageManager(page);
     const actions = pm.dashboardPanelActions;
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await buildTwoQueryBarPanel(page, pm, dashboardName, STREAM, [true, true]);
 

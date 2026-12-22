@@ -1,7 +1,7 @@
 // Copyright 2026 OpenObserve Inc.
 /** REST seeding for dashboard regression specs that need their own streams and a hand-built panel. */
 const crypto = require("crypto");
-const { getAuthHeaders, getOrgIdentifier } = require("./cloud-auth.js");
+const { getAuthHeaders, getOrgIdentifier, sessionFetch } = require("./cloud-auth.js");
 const testLogger = require("./test-logger.js");
 const {
   ingestLogRowsAndWaitForCount,
@@ -219,7 +219,7 @@ function alertListPanel(id, title, config) {
 }
 
 async function createDashboard(title, panels, { variables = [] } = {}) {
-  const res = await fetch(`${BASE()}/api/${ORG()}/dashboards?folder=default`, {
+  const res = await sessionFetch(`${BASE()}/api/${ORG()}/dashboards?folder=default`, {
     method: "POST",
     headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -249,7 +249,7 @@ async function readBuildType() {
 }
 
 async function getDashboard(dashboardId) {
-  const res = await fetch(
+  const res = await sessionFetch(
     `${BASE()}/api/${ORG()}/dashboards/${dashboardId}?folder=default`,
     { headers: getAuthHeaders() },
   );
@@ -273,7 +273,7 @@ function withPanelConfig(dashboardJson, panelId, patch) {
 }
 
 async function createAlertFolder(name) {
-  const res = await fetch(`${BASE()}/api/v2/${ORG()}/folders/alerts`, {
+  const res = await sessionFetch(`${BASE()}/api/v2/${ORG()}/folders/alerts`, {
     method: "POST",
     headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
     body: JSON.stringify({ name, description: "dashboard regression e2e" }),
@@ -288,7 +288,7 @@ async function createAlertFolder(name) {
 
 async function deleteAlertFolder(folderId) {
   if (!folderId) return;
-  const res = await fetch(
+  const res = await sessionFetch(
     `${BASE()}/api/v2/${ORG()}/folders/alerts/${folderId}`,
     { method: "DELETE", headers: getAuthHeaders() },
   );
@@ -297,7 +297,7 @@ async function deleteAlertFolder(folderId) {
 }
 
 async function listDashboardTitles() {
-  const res = await fetch(`${BASE()}/api/${ORG()}/dashboards`, {
+  const res = await sessionFetch(`${BASE()}/api/${ORG()}/dashboards`, {
     headers: getAuthHeaders(),
   });
   const body = await res.json().catch(() => ({}));

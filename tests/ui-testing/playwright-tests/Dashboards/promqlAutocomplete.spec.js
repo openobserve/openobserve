@@ -15,6 +15,7 @@
 
 const { test, expect, navigateToBase } = require("../utils/enhanced-baseFixtures.js");
 const testLogger = require("../utils/test-logger.js");
+const { deleteDashboardsTitled } = require("../utils/dashboard-seed-api.js");
 const { ensureMetricsIngested } = require("../utils/shared-metrics-setup.js");
 import PageManager from "../../pages/page-manager";
 import { waitForDashboardPage, deleteDashboard } from "./utils/dashCreation.js";
@@ -32,8 +33,6 @@ const SEEDED_HOSTS = ['server-01', 'server-02', 'server-03', 'node-01', 'node-02
 
 /**
  * Navigate a dashboard add-panel flow into PromQL Custom mode.
- * Returns true if the editor is ready; false if PromQL is unavailable
- * (in which case the panel is discarded and the dashboard cleaned up).
  */
 const setupPromQLCustomPanel = async (page, pm, dashboardName, panelName) => {
   // Navigate to dashboards
@@ -51,14 +50,7 @@ const setupPromQLCustomPanel = async (page, pm, dashboardName, panelName) => {
   await pm.chartTypeSelector.selectStreamType("metrics");
 
   // Check PromQL button is available (metrics-only feature)
-  const isPromqlVisible = await pm.dashboardPromQLEditor.isPromqlAvailable();
-
-  if (!isPromqlVisible) {
-    testLogger.warn('PromQL button not visible — skipping test');
-    await pm.dashboardPromQLEditor.discardPanelIfVisible();
-    await deleteDashboard(page, dashboardName).catch(() => {});
-    return false;
-  }
+  await pm.dashboardPromQLEditor.expectPromqlAvailable();
 
   // Switch to PromQL mode
   await pm.dashboardPromQLEditor.switchToPromql();
@@ -70,7 +62,6 @@ const setupPromQLCustomPanel = async (page, pm, dashboardName, panelName) => {
 
   // Wait for the Monaco editor to be ready (container + editor instance attached)
   await pm.dashboardPromQLEditor.waitForEditorReady();
-  return true;
 };
 
 /**
@@ -98,6 +89,14 @@ const cleanupDashboard = async (page, pm, dashboardName) => {
 // Dashboard Add Panel — PromQL Custom mode tests
 // ---------------------------------------------------------------------------
 
+// Inline cleanup runs only when the test body passes, so a failed test would leak its dashboard.
+let dashboardName;
+
+test.afterEach(async ({ page }) => {
+  if (dashboardName) await deleteDashboardsTitled(page, "default", dashboardName);
+  dashboardName = undefined;
+});
+
 test.describe("PromQL Autocomplete — Dashboard Add Panel", () => {
 
   test.beforeAll(async () => {
@@ -117,7 +116,7 @@ test.describe("PromQL Autocomplete — Dashboard Add Panel", () => {
     "[P0] metric name suggestions appear when typing partial metric name in PromQL Custom mode",
     { tag: ['@promqlAutocomplete', '@smoke', '@P0', '@all'] },
     async ({ page }) => {
-      const dashboardName = generateUniqueDashboardName();
+      dashboardName = generateUniqueDashboardName();
       const pm = new PageManager(page);
       const panelName = pm.dashboardPanelActions.generateUniquePanelName("promql-metric-suggest");
 
@@ -126,11 +125,7 @@ test.describe("PromQL Autocomplete — Dashboard Add Panel", () => {
         "promqlAutocomplete.spec.js"
       );
 
-      const editorReady = await setupPromQLCustomPanel(page, pm, dashboardName, panelName);
-      if (!editorReady) {
-        test.skip(true, 'PromQL not available in this environment');
-        return;
-      }
+      await setupPromQLCustomPanel(page, pm, dashboardName, panelName);
 
       await pm.dashboardPromQLEditor.focusEditor();
 
@@ -168,7 +163,7 @@ test.describe("PromQL Autocomplete — Dashboard Add Panel", () => {
     "[P1] label suggestions appear for unclosed brace pattern metricname{ (Fix 3)",
     { tag: ['@promqlAutocomplete', '@functional', '@P1', '@all'] },
     async ({ page }) => {
-      const dashboardName = generateUniqueDashboardName();
+      dashboardName = generateUniqueDashboardName();
       const pm = new PageManager(page);
       const panelName = pm.dashboardPanelActions.generateUniquePanelName("promql-unclosed-brace");
 
@@ -177,11 +172,7 @@ test.describe("PromQL Autocomplete — Dashboard Add Panel", () => {
         "promqlAutocomplete.spec.js"
       );
 
-      const editorReady = await setupPromQLCustomPanel(page, pm, dashboardName, panelName);
-      if (!editorReady) {
-        test.skip(true, 'PromQL not available in this environment');
-        return;
-      }
+      await setupPromQLCustomPanel(page, pm, dashboardName, panelName);
 
       await pm.dashboardPromQLEditor.focusEditor();
 
@@ -218,7 +209,7 @@ test.describe("PromQL Autocomplete — Dashboard Add Panel", () => {
     "[P1] label value suggestions appear when typing metric{label=",
     { tag: ['@promqlAutocomplete', '@functional', '@P1', '@all'] },
     async ({ page }) => {
-      const dashboardName = generateUniqueDashboardName();
+      dashboardName = generateUniqueDashboardName();
       const pm = new PageManager(page);
       const panelName = pm.dashboardPanelActions.generateUniquePanelName("promql-label-value");
 
@@ -227,11 +218,7 @@ test.describe("PromQL Autocomplete — Dashboard Add Panel", () => {
         "promqlAutocomplete.spec.js"
       );
 
-      const editorReady = await setupPromQLCustomPanel(page, pm, dashboardName, panelName);
-      if (!editorReady) {
-        test.skip(true, 'PromQL not available in this environment');
-        return;
-      }
+      await setupPromQLCustomPanel(page, pm, dashboardName, panelName);
 
       await pm.dashboardPromQLEditor.focusEditor();
 
