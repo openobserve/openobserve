@@ -618,6 +618,7 @@ impl Condition {
             | Condition::StrMatch(name, ..)
             | Condition::In(name, ..) => name == field && self.is_exact(),
             Condition::And(items) => items.iter().any(|item| item.requires_value(field)),
+            Condition::Or(items) => items.iter().all(|item| item.requires_value(field)),
             _ => false,
         }
     }

@@ -456,6 +456,7 @@ fn filtered_queries() -> Vec<String> {
         "WHERE NOT str_match(agent, 'x')",
         "WHERE NOT (agent = 'x' OR user_id = 'u1')",
         "WHERE agent != 'x' AND user_id = 'u1'",
+        "WHERE agent != '' AND user_id = 'u1' OR agent = 'y'",
         "WHERE tokens = 1",
         "WHERE tokens != 1",
     ];

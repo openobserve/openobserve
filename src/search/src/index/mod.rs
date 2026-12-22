@@ -366,6 +366,15 @@ mod tests {
             (vec![not_empty.clone()], group(&["a", "b"]), Some(vec!["b"])),
             (vec![not_in(&["x", ""])], group(&["a"]), Some(vec![])),
             (vec![not_in(&["x", "y"])], count.clone(), Some(vec!["a"])),
+            // every branch needs a value in `a`, and only one needs one in `b`
+            (
+                vec![Condition::Or(vec![
+                    not_empty.clone(),
+                    Condition::And(vec![equal("a", "x"), equal("b", "x")]),
+                ])],
+                group(&["a", "b"]),
+                Some(vec!["b"]),
+            ),
             // the planner splits a short NOT IN ('x', '')
             (
                 vec![not_equal.clone(), not_empty.clone()],
