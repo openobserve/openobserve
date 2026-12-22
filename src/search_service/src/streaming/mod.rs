@@ -77,7 +77,12 @@ struct PartitionedSearch<'a> {
 }
 
 impl<'a> PartitionedSearch<'a> {
-    fn new(input: &'a SearchInput, emit: Emitter, resolved: ResolvedSearch) -> Self {
+    fn new(
+        input: &'a SearchInput,
+        emit: Emitter,
+        resolved: ResolvedSearch,
+        start: Instant,
+    ) -> Self {
         Self {
             input,
             emit,
@@ -91,7 +96,7 @@ impl<'a> PartitionedSearch<'a> {
             scan_size: 0,
             scan_records: 0,
             records: 0,
-            usage: SearchUsage::new(input),
+            usage: SearchUsage::new(input, start),
         }
     }
 
@@ -312,7 +317,7 @@ pub async fn stream_search(
         }
     };
 
-    let mut run = PartitionedSearch::new(&input, emit, resolved);
+    let mut run = PartitionedSearch::new(&input, emit, resolved, start);
     let searched = match input.mode {
         SearchMode::WholeWindow => run.run_whole_window().await,
         SearchMode::Partitions | SearchMode::FoldedPartitions => run.run_partitions().await,
@@ -393,7 +398,7 @@ fn add_partial_error_message(res: &mut Response) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::{sync::Arc, time::Instant};
 
     use config::meta::{
         search::{Request, Response, StreamResponses},
@@ -500,7 +505,7 @@ mod tests {
                 None,
             );
             let emit = Emitter::new("t".to_string(), tx.clone());
-            let mut run = PartitionedSearch::new(&input, emit, resolved);
+            let mut run = PartitionedSearch::new(&input, emit, resolved, Instant::now());
             let fetched = hits
                 .iter()
                 .take(run.pagination.rows_to_fetch(false) as usize);
@@ -528,7 +533,12 @@ mod tests {
         let input = SearchInput::new("t", "org", StreamType::Logs, Request::default());
         let (tx, mut rx) = mpsc::channel(2);
         let resolved = resolved(None, Some(2));
-        let mut run = PartitionedSearch::new(&input, Emitter::new("t".to_string(), tx), resolved);
+        let mut run = PartitionedSearch::new(
+            &input,
+            Emitter::new("t".to_string(), tx),
+            resolved,
+            Instant::now(),
+        );
         let state = StreamingAggsState::new("s".into(), String::new(), None, false);
         run.plan = PartitionPlan::Aggregate(StreamingAggsRun::new(state, Vec::new(), false));
 

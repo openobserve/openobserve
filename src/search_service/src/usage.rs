@@ -47,7 +47,8 @@ pub(crate) struct SearchUsage {
 }
 
 impl SearchUsage {
-    pub(crate) fn new(input: &SearchInput) -> Self {
+    /// `start` is when the search began, so the row's response time covers resolving it too.
+    pub(crate) fn new(input: &SearchInput, start: Instant) -> Self {
         let req = &input.req;
         let stats = input
             .usage
@@ -67,7 +68,7 @@ impl SearchUsage {
             stats,
             org_id: input.org_id.clone(),
             stream_type: input.stream_type,
-            start: Instant::now(),
+            start,
             partitions: 0,
             result_cache_ratio: 0,
             read_files: 0,
@@ -156,6 +157,8 @@ impl Drop for SearchUsage {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use config::meta::{
         dashboards::usage_report::DashboardInfo,
         search::{Request, Response, SearchEventContext, SearchEventType},
@@ -194,7 +197,7 @@ mod tests {
         let input = SearchInput::new("trace", "org", StreamType::Logs, req)
             .with_user_id(Some("u@example.com"))
             .with_dashboard_info(Some(dashboard()));
-        SearchUsage::new(&input)
+        SearchUsage::new(&input, Instant::now())
     }
 
     fn partition(rows: usize, size: usize, cached_ratio: usize, work_group: &str) -> Response {
@@ -322,7 +325,7 @@ mod tests {
         let internal_row = |search_type| {
             let req = request(search_type, None);
             let input = SearchInput::internal("trace", "org", StreamType::Logs, req);
-            let mut usage = SearchUsage::new(&input);
+            let mut usage = SearchUsage::new(&input, Instant::now());
             usage.add((100, 400), &partition(1, 10, 0, "short"));
             usage.take_row()
         };
