@@ -528,10 +528,26 @@ fn outer_filter_queries() -> Vec<String> {
     queries
 }
 
+/// Whether the index alone can answer this count or histogram of files without NULL and `""`.
+fn is_index_aggregate(sql: &str) -> bool {
+    let counts = sql.starts_with("SELECT count(*) FROM default")
+        || sql.starts_with("SELECT histogram(_timestamp) AS ts, count(*) AS cnt FROM default");
+    // the index can't answer every filter of these two kinds
+    counts && !sql.contains(" IS ") && !sql.contains("CAST")
+}
+
 #[tokio::test]
 async fn test_index_answers_match_the_rows() {
-    infra::db::create_table().await.unwrap();
     let org = format!("index_answers_{}", rand::random::<u32>());
+    // in a task of its own, a failed check does not leave its files behind
+    let checked = tokio::spawn(check_answers(org.clone())).await;
+    let deleted = infra::storage::del_org_prefix_strict(&org, &format!("files/{org}/")).await;
+    checked.unwrap();
+    assert!(deleted.unwrap() > 0);
+}
+
+async fn check_answers(org: String) {
+    infra::db::create_table().await.unwrap();
     let index_fields = ["agent", "user_id", "tokens"].map(String::from).to_vec();
     let settings = StreamSearchSettings {
         stream_type: StreamType::Traces,
@@ -622,6 +638,9 @@ async fn test_index_answers_match_the_rows() {
                 let reads_only_agent = name == "indexed, NULL and empty" && !sql.contains("tokens");
                 if name == "indexed, no NULL" || drops_null && reads_only_agent {
                     assert_eq!(answer.fallback, 0, "{sql}");
+                    if !split && is_index_aggregate(sql) {
+                        assert_eq!(answer.answered, source.files.len(), "{sql}");
+                    }
                 }
             }
         }
