@@ -14182,8 +14182,17 @@
             "managed_db": "Base de données managée",
             "pod": "Pod",
             "workload": "Charge de travail",
-            "k8s_node": "Nœud Kubernetes"
+            "k8s_node": "Nœud Kubernetes",
+            "net_device": "Équipement réseau"
           },
+          "reason": {
+            "seenDownBy": "Détecté hors ligne par {count} voisin | Détecté hors ligne par {count} voisins",
+            "isolated": "Isolé"
+          },
+          "cableDown": "{down} sur {cables} lien hors ligne | {down} sur {cables} liens hors ligne",
+          "chassisId": "ID du châssis : {value}",
+          "address": "Adresse : {value}",
+          "moreNetwork": "{count} autre voisin ou hôte rattaché non sain non affiché | {count} autres voisins ou hôtes rattachés non sains non affichés",
           "cluster": "Cluster : {value}",
           "namespace": "Espace de noms : {value}",
           "controller": "Contrôleur : {kind}",
@@ -14223,7 +14232,9 @@
           "related": "Possiblement lié"
         },
         "evidence": {
-          "errors": "Appels de {client} vers {server} en échec depuis {time}."
+          "errors": "Appels de {client} vers {server} en échec depuis {time}.",
+          "ports_down": "Liens entre {client} et {server} hors ligne depuis {time}.",
+          "cut_off": "{server} est coupé du réseau depuis {time}."
         },
         "viewOnMap": "Voir sur la carte des incidents",
         "serviceMapTab": "Carte des services",
@@ -19561,7 +19572,8 @@
         "managed_db": "Bases de données managées",
         "pod": "Pods",
         "workload": "Charges de travail",
-        "k8s_node": "Nœuds Kubernetes"
+        "k8s_node": "Nœuds Kubernetes",
+        "net_device": "Équipements réseau"
       },
       "loading": "Chargement du graphe de services...",
       "retry": "Réessayer",

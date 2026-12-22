@@ -14182,8 +14182,17 @@
             "managed_db": "Beheerde database",
             "pod": "Pod",
             "workload": "Workload",
-            "k8s_node": "Kubernetes-node"
+            "k8s_node": "Kubernetes-node",
+            "net_device": "Netwerkapparaat"
           },
+          "reason": {
+            "seenDownBy": "Down gezien door {count} buur | Down gezien door {count} buren",
+            "isolated": "Geïsoleerd"
+          },
+          "cableDown": "{down} van {cables} verbinding down | {down} van {cables} verbindingen down",
+          "chassisId": "Chassis-ID: {value}",
+          "address": "Adres: {value}",
+          "moreNetwork": "{count} extra ongezonde buur of aangesloten host niet weergegeven | {count} extra ongezonde buren of aangesloten hosts niet weergegeven",
           "cluster": "Cluster: {value}",
           "namespace": "Namespace: {value}",
           "controller": "Controller: {kind}",
@@ -14223,7 +14232,9 @@
           "related": "Mogelijk gerelateerd"
         },
         "evidence": {
-          "errors": "Aanroepen van {client} naar {server} mislukken sinds {time}."
+          "errors": "Aanroepen van {client} naar {server} mislukken sinds {time}.",
+          "ports_down": "Verbindingen tussen {client} en {server} down sinds {time}.",
+          "cut_off": "{server} losgekoppeld van het netwerk sinds {time}."
         },
         "viewOnMap": "Bekijken op incidentenkaart",
         "serviceMapTab": "Servicekaart",
@@ -19561,7 +19572,8 @@
         "managed_db": "Beheerde databases",
         "pod": "Pods",
         "workload": "Workloads",
-        "k8s_node": "Kubernetes-nodes"
+        "k8s_node": "Kubernetes-nodes",
+        "net_device": "Netwerkapparaten"
       },
       "loading": "Servicegraph laden...",
       "retry": "Opnieuw proberen",

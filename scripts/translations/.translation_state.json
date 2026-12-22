@@ -6593,7 +6593,9 @@
         "emptyTabTitle": "d12505987124f62a",
         "emptyTitle": "15f4cf9238fc4c33",
         "evidence": {
-          "errors": "428daa8d8bb107c1"
+          "cut_off": "980f37bcc20dc0d5",
+          "errors": "428daa8d8bb107c1",
+          "ports_down": "3300e014966c24be"
         },
         "fold": {
           "callees": "554b56312111badd",
@@ -6618,6 +6620,9 @@
         },
         "forbidden": "788da6cc822f672d",
         "infra": {
+          "address": "d41c75895c07be7a",
+          "cableDown": "08770420236fdd49",
+          "chassisId": "fcd033242bb0ea86",
           "cluster": "da6f07323d836788",
           "controller": "252095aa48332b53",
           "controllerKind": {
@@ -6630,13 +6635,19 @@
             "host": "4a823118b9ba8baa",
             "k8s_node": "ccfdcdb9174246f1",
             "managed_db": "4953b99dbb04c612",
+            "net_device": "700f434963f117a5",
             "pod": "0a6bb8b01de10156",
             "workload": "ba3c74c1a18f50a1"
           },
           "managedDb": "f440a4bc1e74b438",
           "more": "0eb3e234daadf665",
+          "moreNetwork": "dba925f9c6778736",
           "namedBy": "5278da3ae6c513ea",
           "namespace": "f7c7612b9ecd7812",
+          "reason": {
+            "isolated": "1d183f3f10e963ca",
+            "seenDownBy": "9fab740a961faec1"
+          },
           "role": {
             "cluster": "c137a7f43e23f7ff",
             "instance": "425f233626b3cd02"
@@ -43847,6 +43858,7 @@
         "k8s_node": "2b067f8cab592c67",
         "managed_db": "efd4193e1cb53225",
         "model": "d17d2d78d76e6a6c",
+        "net_device": "0b28dc9e600e36f1",
         "pod": "9836b5eeec47f42e",
         "queue": "be77db1156d1f1b5",
         "rpc": "8f7520013b0ae42e",

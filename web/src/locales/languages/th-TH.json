@@ -14180,8 +14180,17 @@
             "managed_db": "ฐานข้อมูลแบบมีการจัดการ",
             "pod": "Pod",
             "workload": "เวิร์กโหลด",
-            "k8s_node": "โหนด Kubernetes"
+            "k8s_node": "โหนด Kubernetes",
+            "net_device": "อุปกรณ์เครือข่าย"
           },
+          "reason": {
+            "seenDownBy": "ถูกตรวจพบว่าล่มโดยเพื่อนบ้าน {count} ราย | ถูกตรวจพบว่าล่มโดยเพื่อนบ้าน {count} ราย",
+            "isolated": "ถูกแยกเดี่ยว"
+          },
+          "cableDown": "ลิงก์ล่ม {down} จาก {cables} ลิงก์ | ลิงก์ล่ม {down} จาก {cables} ลิงก์",
+          "chassisId": "รหัสแชสซี: {value}",
+          "address": "ที่อยู่: {value}",
+          "moreNetwork": "ไม่แสดงเพื่อนบ้านหรือโฮสต์ที่เชื่อมต่อซึ่งมีสถานะไม่ปกติเพิ่มอีก {count} รายการ | ไม่แสดงเพื่อนบ้านหรือโฮสต์ที่เชื่อมต่อซึ่งมีสถานะไม่ปกติเพิ่มอีก {count} รายการ",
           "cluster": "คลัสเตอร์: {value}",
           "namespace": "เนมสเปซ: {value}",
           "controller": "คอนโทรลเลอร์: {kind}",
@@ -14221,7 +14230,9 @@
           "related": "อาจเกี่ยวข้องกัน"
         },
         "evidence": {
-          "errors": "การเรียกจาก {client} ไปยัง {server} ล้มเหลวตั้งแต่ {time}."
+          "errors": "การเรียกจาก {client} ไปยัง {server} ล้มเหลวตั้งแต่ {time}.",
+          "ports_down": "ลิงก์ระหว่าง {client} และ {server} ล่มตั้งแต่ {time}.",
+          "cut_off": "{server} ถูกตัดขาดจากเครือข่ายตั้งแต่ {time}."
         },
         "viewOnMap": "ดูบนแผนที่เหตุการณ์ขัดข้อง",
         "serviceMapTab": "แผนที่บริการ",
@@ -19559,7 +19570,8 @@
         "managed_db": "ฐานข้อมูลแบบมีการจัดการ",
         "pod": "พอด",
         "workload": "เวิร์กโหลด",
-        "k8s_node": "โหนด Kubernetes"
+        "k8s_node": "โหนด Kubernetes",
+        "net_device": "อุปกรณ์เครือข่าย"
       },
       "loading": "Loading service graph...",
       "retry": "Retry",
