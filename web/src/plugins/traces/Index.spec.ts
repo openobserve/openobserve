@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
+import { describe, expect, it, beforeEach, afterEach, onTestFinished, vi } from "vitest";
 import { defineComponent, h, KeepAlive, nextTick, reactive, ref, type Component } from "vue";
 import { mount, flushPromises, VueWrapper } from "@vue/test-utils";
 import { createMemoryHistory, createRouter } from "vue-router";
@@ -6069,6 +6069,33 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(fieldsAtRefresh[0]).toBeGreaterThan(0);
     });
 
+    it("refreshes open field values once when Back shows another stream, and not for the same one", async () => {
+      await mountPage();
+      const streamsAtRefresh: [string, boolean][] = [];
+      spyOnRefresh(() => {
+        const { selectedStream, selectedStreamFields } = mockSearchObj.data.stream;
+        streamsAtRefresh.push([selectedStream.value, selectedStreamFields.length > 0]);
+      });
+      const backTo = async (stream: string) => {
+        const query = { stream, period: "15m" };
+        routerCurrentRouteSpy.mockReturnValue({
+          value: { query, name: "traces", path: "/traces" },
+        } as any);
+        historyRestore.onRestore!();
+        await drain();
+      };
+
+      await backTo("test-stream");
+      expect(streamsAtRefresh).toEqual([["test-stream", true]]);
+      await backTo("test-stream");
+      expect(streamsAtRefresh).toHaveLength(1);
+
+      await wrapper.vm.applyStreamChange("default");
+      await drain();
+      await backTo("default");
+      expect(streamsAtRefresh.slice(1)).toEqual([["default", true]]);
+    });
+
     it("leaves open field values alone when the view keeps the stream", async () => {
       await mountPage();
       const refreshOpenFieldValues = spyOnRefresh(() => {});
@@ -9074,6 +9101,19 @@ describe("Index.vue (Main Traces Page)", () => {
         expect(b64DecodeUnicode(request.queryReq.query.sql)).toContain(`WHERE ${ROOT}`);
       });
 
+      it("records the picked scope's run for the field counts instead of fetching them", async () => {
+        await mountScoped("all");
+        const refresh = vi.spyOn(wrapper.vm.fieldSource, "refreshOpenFieldValues");
+        const marked: string[] = [];
+        vi.spyOn(wrapper.vm.fieldSource, "noteRun").mockImplementation(() =>
+          marked.push(mockSearchObj.meta.scope),
+        );
+        wrapper.findComponent(SearchResultStub).vm.$emit("update:scope", "root");
+        await flushPromises();
+        expect(refresh).not.toHaveBeenCalled();
+        expect(marked).toEqual(["root"]);
+      });
+
       it("waits for the stream schema before a Root or Entry landing search", async () => {
         const base = mockStreamList.list.find((st: any) => st.name === "default")!;
         const expected = {
@@ -9182,6 +9222,50 @@ describe("Index.vue (Main Traces Page)", () => {
         await runGrouped();
         expect(mockSearchObj.data.groupsRequest?.textKey).toBe(false);
         mockSearchObj.data.stream.selectedStreamFields = fields;
+      });
+
+      it("marks the open duration field after a run, and a later run stops its refresh", async () => {
+        // The page marks from its `loading` watcher, which only a reactive flag wakes.
+        const loading = ref(false);
+        Object.defineProperty(mockSearchObj, "loading", {
+          configurable: true,
+          enumerable: true,
+          get: () => loading.value,
+          set: (value: boolean) => {
+            loading.value = value;
+          },
+        });
+        onTestFinished(() => {
+          Object.defineProperty(mockSearchObj, "loading", { value: false, writable: true });
+        });
+        await mountSql();
+        mockSearchObj.meta.groupBy = "service_name";
+        const fields = mockSearchObj.data.stream.selectedStreamFields;
+        const duration = { name: "duration", isSchemaField: true, showValues: true };
+        mockSearchObj.data.stream.selectedStreamFields = [duration];
+        const { fieldSource } = wrapper.vm;
+        const status = () => fieldSource.valuesStatus(duration);
+        const { datetime } = mockSearchObj.data;
+        const before = { ...datetime };
+        const runFor = (relativeTimePeriod: string) => {
+          Object.assign(datetime, { type: "relative", relativeTimePeriod });
+          return runGrouped();
+        };
+        await runFor("15m");
+        fieldSource.openField(duration);
+        fieldSource.onExpansionLoad("duration", { isLoading: true, hasValues: false, errMsg: "" });
+        await flushPromises();
+        fieldSource.onExpansionLoad("duration", { isLoading: false, hasValues: true, errMsg: "" });
+        await flushPromises();
+        await runFor("1h");
+        expect(status()).toBe("stale");
+        fieldSource.refreshAll(["duration"]);
+        expect(status()).toBe("refreshing");
+        await runFor("6h");
+        expect(status()).toBe("stale");
+        fieldSource.closeField("duration");
+        mockSearchObj.data.stream.selectedStreamFields = fields;
+        Object.assign(datetime, before);
       });
 
       it("dates a grouped run and clears an earlier failed-refresh notice", async () => {

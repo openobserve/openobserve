@@ -2,7 +2,8 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount, type VueWrapper } from "@vue/test-utils";
-import { defineComponent, h } from "vue";
+import { defineComponent, h, nextTick, ref } from "vue";
+import { liveRegions } from "@/test/unit/helpers/liveRegions";
 import FieldPanelRow from "./FieldPanelRow.vue";
 import type { PanelField } from "./fieldPanel.types";
 
@@ -106,5 +107,29 @@ describe("FieldPanelRow", () => {
       },
     });
     expect(wrapper.find(addFilter).exists()).toBe(false);
+  });
+
+  it("shows a spinner only while its counts are refreshed, deaf to clicks and to screen readers", async () => {
+    const onRowClick = vi.fn();
+    const refreshing = ref(false);
+    const Host = defineComponent({
+      setup: () => () =>
+        h("div", { onClick: onRowClick }, [
+          h(FieldPanelRow, {
+            field: FIELD,
+            actions: [],
+            timestampColumn: "_timestamp",
+            refreshing: refreshing.value,
+          }),
+        ]),
+    });
+    wrapper = mount(Host);
+    const spinner = '[data-test="field-panel-row-values-updating-service_name"]';
+    expect(wrapper.find(spinner).exists()).toBe(false);
+    refreshing.value = true;
+    await nextTick();
+    await wrapper.find(spinner).trigger("click");
+    expect(onRowClick).not.toHaveBeenCalled();
+    expect(liveRegions(wrapper.element)).toEqual([]);
   });
 });

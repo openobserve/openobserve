@@ -8,6 +8,7 @@ import { logsUtils } from "@/composables/useLogs/logsUtils";
 import { useSearchBar } from "@/composables/useLogs/useSearchBar";
 import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
 import { searchState } from "@/composables/useLogs/searchState";
+import { useSearchQuery } from "@/composables/useLogs/useSearchQuery";
 import { useStreamFields } from "@/composables/useLogs/useStreamFields";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -46,7 +47,50 @@ export interface LogsFieldSource extends FieldPanelSource {
   quickPickMoreCount: ComputedRef<number>;
   quickSelectStream: (name: string) => void;
   onPickerHeaderAction: (option: { value?: unknown }) => void;
+  /** Records what a starting run asks and returns its id; nothing reads it until that run brings results. */
+  noteRun: (run?: { tick?: boolean }) => number;
+  /** Called once the run with this id brought results: marks each open field whose counts came from another query, unless it was a tick. */
+  markStaleFields: (id: number) => void;
 }
+
+type RunFollower = Pick<LogsFieldSource, "noteRun" | "markStaleFields">;
+
+/**
+ * Follows the grid runs: `note` records a full run as it starts, and the run that brings rows, whole or cut
+ * short by a cancel, marks stale fields. Only the current grid run ends, so the latest note is the one that lands.
+ */
+export const followGridRuns = (
+  source: RunFollower,
+  onRunSettled: (listener: (run: { error: unknown }) => void) => () => unknown,
+): {
+  note: (tick: boolean) => void;
+  cancelled: (hasRows: boolean) => void;
+  stop: () => unknown;
+} => {
+  let gridRun: number | undefined;
+  const end = (landed: boolean) => {
+    const id = gridRun;
+    gridRun = undefined;
+    if (id !== undefined && landed) source.markStaleFields(id);
+  };
+  const stop = onRunSettled((run) => end(!run.error));
+  return {
+    note: (tick) => {
+      gridRun = source.noteRun({ tick });
+    },
+    cancelled: end,
+    stop,
+  };
+};
+
+/** Notes a Patterns run, then marks stale fields once it succeeds. */
+export const followPatternsRun = async (
+  source: RunFollower,
+  extract: () => Promise<boolean | undefined>,
+): Promise<void> => {
+  const run = source.noteRun();
+  if (await extract()) source.markStaleFields(run);
+};
 
 const toPanelField = (row: Record<string, unknown>): PanelField => {
   const type = String(row.dataType ?? row.type ?? "");
@@ -70,6 +114,7 @@ export default function useLogsFieldSource(options: LogsFieldSourceOptions): Log
   const { filterHitsColumns, extractFields, getStreamList } = useStreamFields();
   const { searchObj, streamSchemaFieldsIndexMapping } = searchState();
   const { onStreamChange } = useSearchBar(t);
+  const { resolveWhereForStream } = useSearchQuery(t);
   const { fnParsedSQL, fnUnparsedSQL, updatedLocalLogFilterField } = logsUtils();
   const autoRun = useLogsAutoRun();
 
@@ -192,13 +237,14 @@ export default function useLogsFieldSource(options: LogsFieldSourceOptions): Log
     readLogsActiveFilters(searchObj, fnParsedSQL, sidebarFieldNames.value),
   );
 
-  const { buildValuesPlan } = createValuesPlanner({
+  const { buildValuesPlan, captureValuesQuery } = createValuesPlanner({
     searchObj,
     zoConfig: () => store.state.zoConfig,
     t,
     fnParsedSQL,
     fnUnparsedSQL,
     extractValueQuery,
+    resolveWhereForStream,
   });
 
   const values = useLogsValuesSource({
@@ -207,6 +253,7 @@ export default function useLogsFieldSource(options: LogsFieldSourceOptions): Log
     pageSize: () => store.state.zoConfig?.query_values_default_num || 10,
     showFtsFieldValues: () => store.state.zoConfig?.show_fts_field_values ?? false,
     buildValuesPlan,
+    captureValuesQuery,
     streamsKey,
   });
 
@@ -282,6 +329,13 @@ export default function useLogsFieldSource(options: LogsFieldSourceOptions): Log
     footerInterestingOnly: footer.showOnlyInterestingFields,
     valuesRequest: values.valuesRequest,
     valuesCaption,
+    valueSearchTerm: (field) => values.valueSearchTerm(field.name),
+    valuesStatus: values.valuesStatus,
+    refreshAll: values.refreshAll,
+    stopRefreshAll: values.stopRefreshAll,
+    refreshAllState: values.refreshAllState,
+    noteRun: values.noteRun,
+    markStaleFields: values.markStaleFields,
     selectStreams: picker.selectStreams,
     changeStreamType: picker.changeStreamType,
     refreshStreams: picker.refreshStreams,

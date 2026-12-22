@@ -102,8 +102,18 @@
         </OButton>
       </template>
     </template>
-    <template v-if="showInteresting" #trailing>
-      <span class="contents">
+    <template v-if="showInteresting || refreshing" #trailing>
+      <!-- The top strip announces the refresh; a click on the spinner must not close the field. -->
+      <span
+        v-if="refreshing"
+        class="inline-flex size-6 shrink-0 cursor-default items-center justify-center"
+        aria-hidden="true"
+        :data-test="`field-panel-row-values-updating-${field.name}`"
+        @click.stop
+      >
+        <OSpinner size="xs" instant />
+      </span>
+      <span v-if="showInteresting" class="contents">
         <OButton
           :data-test="`log-search-index-list-interesting-${field.name}-field-btn`"
           variant="ghost-neutral"
@@ -128,6 +138,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OFieldRow from "@/lib/lists/FieldList/OFieldRow.vue";
 import OFieldLabel from "@/lib/lists/FieldList/OFieldLabel.vue";
+import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import type { ChipSpec, FieldAction, PanelField } from "./fieldPanel.types";
 
 // Pages whose e2e suites address rows by the logs ids; any other page's rows are scoped by its prefix.
@@ -155,6 +166,7 @@ const props = withDefaults(
     filterBlocked?: boolean;
     groupBy?: boolean;
     grouped?: boolean;
+    refreshing?: boolean;
   }>(),
   {
     expandable: false,
@@ -169,6 +181,7 @@ const props = withDefaults(
     filterBlocked: false,
     groupBy: false,
     grouped: false,
+    refreshing: false,
   },
 );
 

@@ -4,6 +4,7 @@ import type { Component, Ref } from "vue";
 import type { I18nText } from "@/types/i18n";
 import type { FieldItem } from "@/lib/lists/FieldList/OFieldList.types";
 import type { FieldValueEntry, FieldValuesState } from "@/composables/useFieldValuesStream";
+import type { RefreshAllState } from "./useRefreshQueue";
 
 export type FieldAction = "add-filter" | "toggle-column" | "interesting" | "chips";
 
@@ -16,6 +17,9 @@ export type StreamTypeMode = "select" | "hidden" | "disabled";
 export type GroupingMode = "semantic" | "common-per-stream" | "per-source" | "custom";
 
 export type ValueFilterMode = "include" | "exclude";
+
+/** An open field's counts: from an earlier run, being recounted, or a recount that failed. */
+export type FieldValuesStatus = "stale" | "refreshing" | "failed";
 
 export interface FieldPanelCapabilities {
   streamPicker: StreamPickerMode;
@@ -87,6 +91,15 @@ export interface ValuesRequest {
   startTime: number;
   endTime: number;
   whereClause: string;
+  /** Changes when the same request is asked again, as after a failed load. */
+  attempt?: number;
+}
+
+/** What an expansion that loads itself reports, so its field gets the same counts status as any other. */
+export interface ExpansionLoadState {
+  isLoading: boolean;
+  hasValues: boolean;
+  errMsg: string;
 }
 
 /** Logs-only picker behaviour: internal-stream header actions, a live region and a close request. */
@@ -137,6 +150,8 @@ export interface FieldPanelSource {
   isDefinedSchemaField?: (field: PanelField) => boolean;
   chips?: (field: PanelField) => ChipSpec[];
   expansionOverride?: (field: PanelField) => Component | null;
+  /** Null once the expansion is gone, as when a field search hides its row. */
+  onExpansionLoad?: (name: string, state: ExpansionLoadState | null) => void;
   valueMapper?: (field: PanelField, values: FieldValueEntry[]) => FieldValueEntry[];
   /** What an open field's value counts cover, shown behind an info icon. */
   valuesCaption?: (field: PanelField) => ValuesCaption | null;
@@ -151,10 +166,18 @@ export interface FieldPanelSource {
   closeField: (name: string) => void;
   searchValues: (name: string, term: string) => void;
   loadMoreValues: (name: string) => void;
+  /** The text the field's values are filtered by, so a list drawn again shows it in the search box. */
+  valueSearchTerm?: (field: PanelField) => string;
   addFilter: (expression: string) => void;
   /** Sets the field's value filter to the included and excluded values, each with its own operator. */
   addValueFilters: (name: string, include: string[], exclude: string[]) => void;
   removeFieldFilter: (name: string) => void;
+  /** Null while the field's counts match the last run; pages without it never show a status. */
+  valuesStatus?: (field: PanelField) => FieldValuesStatus | null;
+  /** Refreshes every open field with old counts one after another, in the given order. */
+  refreshAll?: (order: string[]) => void;
+  stopRefreshAll?: () => void;
+  refreshAllState?: Readonly<Ref<RefreshAllState>>;
   /** Bumped when a value pick could not be written into the query, so the panel drops the ticks it shows for it. */
   refusedPicks?: Ref<number>;
   /** Why the field's values are read-only (no checkboxes); null while they can be filtered. */

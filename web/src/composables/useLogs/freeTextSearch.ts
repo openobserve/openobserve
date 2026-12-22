@@ -17,6 +17,7 @@ import type { I18nText } from "@/types/i18n";
 
 import {
   freeTextRanges,
+  hasMatchAllCall,
   isHeldPlan,
   phrasePlan,
   preserveFilterComments,
@@ -184,6 +185,19 @@ function rewritesInput(plan: FilterPlan, raw: string): boolean {
   return plan.kind === "freeText" || (plan.kind === "sql" && plan.filter !== raw);
 }
 
+// `rewrittenFilter` writes a text over several streams into the editor only when all of them can search it.
+function isTextAlreadyRewritten(
+  raw: string,
+  streams: string[],
+  ctx: FilterResolveContext,
+): boolean {
+  return (
+    streams.length > 1 &&
+    streams.every((stream) => ctx.targets[stream]?.mode === "fts") &&
+    hasMatchAllCall(raw)
+  );
+}
+
 export function markFreeTextBlocked(
   searchObj: FreeTextSearchObj,
   streams: string[],
@@ -259,7 +273,10 @@ export function freeTextWhereByStream(
   const plan = planStreamsFilter(raw, streams, ctx);
   if (isHeldPlan(plan)) return new Map(streams.map((stream) => [stream, "FALSE"]));
   // The raw values path runs the typed text, so it is only for plans the grid also runs as typed.
-  if (plan.kind === "unclassified" || (plan.kind === "sql" && plan.filter === raw)) return null;
+  if (plan.kind === "unclassified") return null;
+  if (plan.kind === "sql" && plan.filter === raw && !isTextAlreadyRewritten(raw, streams, ctx)) {
+    return null;
+  }
   return new Map(
     streams.map((stream) => [
       stream,

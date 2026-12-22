@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { ref } from "vue";
+import { defineComponent, h, nextTick, ref } from "vue";
 import { createStore } from "vuex";
 import StreamFieldPanel from "./StreamFieldPanel.vue";
 import FieldListPagination from "@/components/common/FieldListPagination.vue";
@@ -10,6 +10,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { liveRegions } from "@/test/unit/helpers/liveRegions";
 import type { FieldPanelCapabilities, FieldPanelSource, PanelField } from "./fieldPanel.types";
+import type { RefreshAllState } from "./useRefreshQueue";
 
 const field = (name: string, extra: Partial<PanelField> = {}): PanelField => ({
   name,
@@ -515,6 +516,160 @@ describe("StreamFieldPanel", () => {
       const regions = liveRegions(skeleton.element);
       expect(regions).toHaveLength(1);
       expect(regions[0].textContent).toBe("Loading");
+    });
+  });
+
+  describe("counts status", () => {
+    const withStatus = (statuses: Record<string, string>) => {
+      const source = makeSource([header("g"), field("alpha"), field("beta"), field("zeta")]);
+      const state = ref(statuses);
+      source.expandedFields.value = Object.keys(statuses);
+      source.valuesStatus = (row) => (state.value[row.name] as never) ?? null;
+      wrapper = mountPanel(CAPS, source);
+      return { source, state };
+    };
+    const strip = '[data-test="field-panel-refresh-all-strip"]';
+    const withStrip = (statuses: Record<string, string>) => {
+      const made = withStatus(statuses);
+      const refreshAllState = ref<RefreshAllState>({ open: 0, old: 0, failed: 0, progress: null });
+      Object.assign(made.source, { refreshAllState, refreshAll: vi.fn(), stopRefreshAll: vi.fn() });
+      wrapper.unmount();
+      wrapper = mountPanel(CAPS, made.source);
+      return { ...made, refreshAllState };
+    };
+
+    it("shows the strip while a field is open and refreshes in the list's order", async () => {
+      const { source, refreshAllState } = withStrip({ zeta: "stale", alpha: "failed" });
+      expect(wrapper.find(strip).exists()).toBe(false);
+      refreshAllState.value = { open: 2, old: 2, failed: 1, progress: null };
+      await nextTick();
+      expect(wrapper.find(strip).element.compareDocumentPosition(rows()[0].element)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+      await wrapper.get('[data-test="field-panel-refresh-all-btn"]').trigger("click");
+      const order = vi.mocked(source.refreshAll!).mock.calls[0][0];
+      expect(order.filter((name) => ["alpha", "beta", "zeta"].includes(name))).toEqual([
+        "alpha",
+        "beta",
+        "zeta",
+      ]);
+      refreshAllState.value = { open: 2, old: 1, failed: 0, progress: { current: 1, total: 2 } };
+      await nextTick();
+      await wrapper.get('[data-test="field-panel-refresh-all-stop-btn"]').trigger("click");
+      expect(source.stopRefreshAll).toHaveBeenCalledTimes(1);
+    });
+
+    it("gives a row a spinner only while its own counts load", () => {
+      withStatus({ alpha: "stale", beta: "refreshing", zeta: "failed" });
+      const spinners = wrapper.findAll('[data-test^="field-panel-row-values-updating-"]');
+      expect(spinners.map((spinner) => spinner.attributes("data-test"))).toEqual([
+        "field-panel-row-values-updating-beta",
+      ]);
+    });
+
+    describe("a double click that moves the rows", () => {
+      const alpha = '[data-test="o-field-list-row-alpha"]';
+      const beta = '[data-test="o-field-list-row-beta"]';
+      const click = async (selector: string, detail: number) => {
+        const target = wrapper.get(selector).element;
+        target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
+        await nextTick();
+      };
+
+      it("opens only the field its first click hit", async () => {
+        const { source } = withStrip({});
+        await click(beta, 1);
+        await click(alpha, 2);
+        await click("[data-test='o-field-list-group-g'] > div", 3);
+        expect(source.expandedFields.value).toEqual(["beta"]);
+        expect(source.toggleGroup).not.toHaveBeenCalled();
+      });
+
+      it("closes only the field its first click hit", async () => {
+        const { source } = withStrip({ alpha: "stale" });
+        await click(alpha, 1);
+        await click(beta, 2);
+        expect(source.expandedFields.value).toEqual([]);
+      });
+
+      it("leaves single clicks and the keyboard alone", async () => {
+        const { source } = withStrip({});
+        await click(alpha, 1);
+        await click(beta, 1);
+        expect(source.expandedFields.value).toEqual(["alpha", "beta"]);
+        const toggle = wrapper.get('[data-test="o-field-list-toggle-alpha"]');
+        await toggle.trigger("keydown", { key: "Enter" });
+        expect(source.expandedFields.value).toEqual(["beta"]);
+        await toggle.trigger("keydown", { key: "Enter" });
+        expect(source.expandedFields.value).toEqual(["beta", "alpha"]);
+      });
+
+      it("toggles twice as before on a page without the strip", async () => {
+        const { source } = withStatus({});
+        await click(alpha, 1);
+        await click(alpha, 2);
+        expect(source.expandedFields.value).toEqual([]);
+      });
+    });
+
+    it("has no strip on a page that does not refresh its counts", () => {
+      wrapper = mountPanel();
+      expect(wrapper.find(strip).exists()).toBe(false);
+    });
+
+    it("shows a field's search text again when its row comes back", async () => {
+      const source = makeSource([header("g"), field("alpha"), field("beta")]);
+      const term = ref("");
+      source.searchValues = (_name, text) => (term.value = text);
+      source.valueSearchTerm = () => term.value;
+      source.fieldValues.value = {
+        alpha: { isLoading: false, values: [{ key: "a", count: 1 }], hasMore: false, errMsg: "" },
+      };
+      source.expandedFields.value = ["alpha"];
+      wrapper = mountPanel(CAPS, source);
+      const box = () => wrapper.find('[data-test="field-values-panel-container"] input');
+      vi.useFakeTimers();
+      try {
+        await box().setValue("abc");
+        vi.advanceTimersByTime(400);
+        await nextTick();
+        expect(term.value).toBe("abc");
+        source.setSearch("beta");
+        await nextTick();
+        expect(box().exists()).toBe(false);
+        source.setSearch("");
+        await nextTick();
+        expect((box().element as HTMLInputElement).value).toBe("abc");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("gives a self-loading expansion its status and passes on what it reports", async () => {
+      const source = makeSource([header("g"), field("alpha")]);
+      const Body = defineComponent({
+        props: ["status"],
+        emits: ["load-state"],
+        setup: (props, { emit }) => {
+          return () =>
+            h(
+              "i",
+              { class: "body", onClick: () => emit("load-state", { isLoading: true, errMsg: "" }) },
+              props.status,
+            );
+        },
+      });
+      source.expansionOverride = () => Body;
+      source.valuesStatus = () => "stale";
+      source.onExpansionLoad = vi.fn();
+      source.expandedFields.value = ["alpha"];
+      wrapper = mountPanel(CAPS, source);
+      expect(wrapper.get(".body").text()).toBe("stale");
+      await wrapper.get(".body").trigger("click");
+      expect(source.onExpansionLoad).toHaveBeenCalledWith("alpha", {
+        isLoading: true,
+        errMsg: "",
+      });
     });
   });
 

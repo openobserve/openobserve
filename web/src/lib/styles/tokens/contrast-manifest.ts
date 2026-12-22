@@ -1273,6 +1273,18 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
     why: "an icon chip's glyph is painted on the chip's fill",
   },
   {
+    fg: "--color-icon-chip-warning-text",
+    bg: "--color-field-list-expansion-bg",
+    category: "text",
+    why: "the note that a field's counts are old is painted on the open field's body",
+  },
+  {
+    fg: "--color-icon-chip-warning-text",
+    bg: "--color-surface-panel",
+    category: "text",
+    why: "the strip above the field list names how many fields have old counts on the sidebar",
+  },
+  {
     fg: "--color-label-chip-default-text",
     bg: "--color-label-chip-default-bg",
     category: "text",

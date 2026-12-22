@@ -862,7 +862,19 @@ const fieldSource = useTracesFieldSource({
   onGroupByChange: (field: string) => onGroupByChange(field),
 });
 // Only once the new stream's fields and query are final, or open fields fetch from a half-applied state.
-const refreshOpenFieldValues = () => fieldSource.refreshOpenFieldValues();
+const refreshOpenFieldValues = () => {
+  openFieldsOwner = fieldsOwner;
+  fieldSource.refreshOpenFieldValues();
+};
+// Open fields are never refetched by a run; it marks the ones with older counts, for the Refresh above the list.
+watch(
+  () => searchObj.loading,
+  (loading, wasLoading) => {
+    if (wasLoading && !loading) fieldSource.markStaleFields();
+  },
+  // The grouped run sets loading back within one tick, which a deferred watcher never sees.
+  { flush: "sync" },
+);
 const { getStreams, getStream } = useStreams(t);
 const chartRedrawTimeout = ref(null);
 const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
@@ -902,6 +914,8 @@ let lastSettledViewKey = "";
 let shownPage = 0;
 // The org and stream the rail's fields were read for; only a reload of the same stream may keep them.
 let fieldsOwner = "";
+// The owner the open fields' values were last read for; a load that lands another one refreshes them.
+let openFieldsOwner = "";
 let fieldsLoadSeq = 0;
 // The parser only shapes the search's filter, so it loads alongside the stream list and the search waits for it.
 let parserReady: Promise<unknown> = Promise.resolve();
@@ -996,6 +1010,7 @@ async function getStreamList(): Promise<{ fieldsReady: Promise<void> } | null> {
     // Wrapped, because an async function returning a promise would wait for it.
     const fieldsReady = extractFields().then(() => {
       if (generation !== pageGeneration) return;
+      if (fieldsOwner && fieldsOwner !== openFieldsOwner) refreshOpenFieldValues();
       // Restore filter chips from the editor value; the search itself is owned by loadPageData().
       if (searchObj.data.editorValue && searchObj.data.stream.selectedStreamFields.length)
         nextTick(() => {
@@ -1652,6 +1667,7 @@ async function getQueryData(
       sqlRanView.value = searchObj.meta.sqlMode ? searchObj.meta.searchMode : null;
       dropStaleSelection();
       searchObj.meta.lastRunSignature = tracesSearchRunSignature(searchObj);
+      fieldSource.noteRun();
     }
     let sqlPaged = false;
     if (submittedSql && searchObj.meta.searchMode === "spans") {

@@ -867,6 +867,435 @@ describe("useTracesFieldSource", () => {
     });
   });
 
+  describe("counts from an earlier run", () => {
+    const run = (harness: Harness) => {
+      harness.source.noteRun();
+      harness.source.markStaleFields();
+    };
+    const statusOf = (name: string) =>
+      harness.source.valuesStatus!(fieldByName(harness.source, name));
+    const settle = async (name: string, errMsg = "") => {
+      Object.assign(harness.source.fieldValues.value[name], { isLoading: false, errMsg });
+      await flush();
+    };
+    const openTwo = async () => {
+      harness = mountSource();
+      run(harness);
+      harness.source.openField(fieldByName(harness.source, "zebra"));
+      harness.source.openField(fieldByName(harness.source, "k8s_pod"));
+      harness.source.fieldValues.value.zebra.isLoading = false;
+      harness.source.fieldValues.value.k8s_pod.isLoading = false;
+      await nextTick();
+      vi.clearAllMocks();
+    };
+
+    it("sends no field request on an edit or a run, and marks each open field after the run", async () => {
+      await openTwo();
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      harness.searchObj.meta.scope = "root";
+      expect(statusOf("zebra")).toBeNull();
+      run(harness);
+      expect(valuesMock.fetchFieldValues).not.toHaveBeenCalled();
+      expect(statusOf("zebra")).toBe("stale");
+      expect(statusOf("k8s_pod")).toBe("stale");
+    });
+
+    it("keeps an edit that was never run from marking or moving the open fields", async () => {
+      await openTwo();
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      harness.source.markStaleFields();
+      expect(statusOf("zebra")).toBeNull();
+      harness.source.openField(fieldByName(harness.source, "service_name"));
+      expect(lastSql()).toBe(`SELECT * FROM "default"`);
+      expect(statusOf("service_name")).toBeNull();
+    });
+
+    it("leaves a field alone when only its own condition changed", async () => {
+      await openTwo();
+      harness.searchObj.data.editorValue = "zebra = 'a'";
+      run(harness);
+      expect(statusOf("zebra")).toBeNull();
+      expect(statusOf("k8s_pod")).toBe("stale");
+    });
+
+    it("marks a Scope change alone", async () => {
+      await openTwo();
+      harness.searchObj.meta.searchMode = "spans";
+      harness.searchObj.data.stream.hasParentColumn = true;
+      harness.searchObj.meta.scope = "entrypoint";
+      run(harness);
+      expect(valuesMock.fetchFieldValues).not.toHaveBeenCalled();
+      expect(statusOf("zebra")).toBe("stale");
+    });
+
+    it("treats a re-run of the same relative period as the same query", async () => {
+      harness = mountSource();
+      Object.assign(harness.searchObj.data.datetime, {
+        type: "relative",
+        relativeTimePeriod: "1h",
+      });
+      run(harness);
+      harness.source.openField(fieldByName(harness.source, "zebra"));
+      await settle("zebra");
+      Object.assign(harness.searchObj.data.datetime, { startTime: 500, endTime: 600 });
+      run(harness);
+      expect(statusOf("zebra")).toBeNull();
+      Object.assign(harness.searchObj.data.datetime, { relativeTimePeriod: "6h" });
+      run(harness);
+      expect(statusOf("zebra")).toBe("stale");
+    });
+
+    it("marks an absolute range change, and not a run that changed nothing", async () => {
+      await openTwo();
+      run(harness);
+      expect(statusOf("zebra")).toBeNull();
+      harness.searchObj.data.datetime = { startTime: 300, endTime: 400 };
+      run(harness);
+      expect(statusOf("zebra")).toBe("stale");
+    });
+
+    it("recounts one field at a time for the last run's query and range", async () => {
+      await openTwo();
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      harness.searchObj.data.datetime = { startTime: 300, endTime: 400 };
+      run(harness);
+      harness.searchObj.data.editorValue = "service_name = 'not run'";
+      harness.source.refreshAll!(["zebra"]);
+      expect(valuesMock.fetchFieldValues).toHaveBeenCalledTimes(1);
+      expect(lastRequest()).toMatchObject({ fields: ["zebra"], start_time: 300, end_time: 400 });
+      expect(lastSql()).toBe(`SELECT * FROM "default" WHERE service_name = 'api'`);
+      expect(statusOf("zebra")).toBe("refreshing");
+      expect(statusOf("k8s_pod")).toBe("stale");
+      await settle("zebra");
+      expect(statusOf("zebra")).toBeNull();
+      expect(statusOf("k8s_pod")).toBe("refreshing");
+      expect(lastRequest()).toMatchObject({ fields: ["k8s_pod"], start_time: 300, end_time: 400 });
+      await settle("k8s_pod");
+      expect(harness.source.refreshAllState!.value).toMatchObject({ old: 0, progress: null });
+    });
+
+    it.each([
+      ["Stop", (source: TracesFieldSource) => source.stopRefreshAll!()],
+      ["a run", (source: TracesFieldSource) => source.noteRun()],
+    ])("ends the whole queue on %s, with both fields still marked", async (_label, end) => {
+      await openTwo();
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      run(harness);
+      harness.source.refreshAll!(["zebra", "k8s_pod"]);
+      valuesMock.fetchFieldValues.mockClear();
+      end(harness.source);
+      await flush();
+      expect(valuesMock.fetchFieldValues).not.toHaveBeenCalled();
+      expect(harness.source.refreshAllState!.value).toEqual({
+        open: 2,
+        old: 2,
+        failed: 0,
+        progress: null,
+      });
+    });
+
+    it("ends the queue on a stream switch, before the new stream's fields are in", async () => {
+      await openTwo();
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      run(harness);
+      harness.source.refreshAll!(["zebra", "k8s_pod"]);
+      valuesMock.fetchFieldValues.mockClear();
+      harness.searchObj.data.stream.selectedStream = { label: "other", value: "other" };
+      await flush();
+      expect(harness.source.refreshAllState!.value.progress).toBeNull();
+      expect(valuesMock.fetchFieldValues).not.toHaveBeenCalled();
+    });
+
+    it("clears old and failed marks as soon as the stream is switched", async () => {
+      await openTwo();
+      harness.source.openField(fieldByName(harness.source, "service_name"));
+      await settle("service_name", "boom");
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      run(harness);
+      expect(harness.source.refreshAllState!.value).toMatchObject({ old: 3, failed: 1 });
+      harness.searchObj.data.stream.selectedStream = { label: "other", value: "other" };
+      await flush();
+      expect(harness.source.refreshAllState!.value).toMatchObject({ open: 3, old: 0, failed: 0 });
+    });
+
+    it("keeps a failed recount's old counts, query and mark until a run matches them", async () => {
+      await openTwo();
+      const old = [{ key: "a", count: 3 }];
+      harness.source.fieldValues.value.zebra.values = old;
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      run(harness);
+      harness.source.refreshAll!(["zebra"]);
+      await settle("zebra", "Failed to fetch field values");
+      expect(statusOf("zebra")).toBe("failed");
+      expect(harness.source.fieldValues.value.zebra.values).toEqual(old);
+      harness.source.loadMoreValues("zebra");
+      expect(lastSql()).toBe(`SELECT * FROM "default"`);
+      run(harness);
+      expect(statusOf("zebra")).toBe("failed");
+      harness.searchObj.data.editorValue = "";
+      run(harness);
+      expect(statusOf("zebra")).toBeNull();
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      run(harness);
+      expect(statusOf("zebra")).toBe("stale");
+      harness.source.refreshAll!(["zebra"]);
+      expect(statusOf("zebra")).toBe("refreshing");
+      await settle("zebra");
+      expect(statusOf("zebra")).toBeNull();
+    });
+
+    it("leaves the fields alone when a run changed only how the filter is written", async () => {
+      harness = mountSource();
+      harness.searchObj.data.editorValue = "service_name='api' and k8s_ns='1'";
+      run(harness);
+      harness.source.openField(fieldByName(harness.source, "zebra"));
+      await settle("zebra");
+      for (const same of [
+        "service_name = 'api'   AND k8s_ns = '1'",
+        "(service_name='api' and k8s_ns='1')",
+        "(service_name='api' and k8s_ns='1') and zebra='a'",
+      ]) {
+        harness.searchObj.data.editorValue = same;
+        run(harness);
+        expect(statusOf("zebra")).toBeNull();
+      }
+    });
+
+    it("tells two filters apart by the text of a value", async () => {
+      harness = mountSource();
+      harness.searchObj.data.editorValue = "service_name='a  b'";
+      run(harness);
+      harness.source.openField(fieldByName(harness.source, "zebra"));
+      await settle("zebra");
+      harness.searchObj.data.editorValue = "service_name='a b'";
+      run(harness);
+      expect(statusOf("zebra")).toBe("stale");
+    });
+
+    it.each([
+      ["SQL mode turned on for the same search", `WHERE service_name = 'api'`, null],
+      ["ORDER BY and LIMIT", `WHERE service_name = 'api' ORDER BY duration LIMIT 5`, null],
+      ["another condition", `WHERE service_name = 'web'`, "stale"],
+    ])("reads %s as %#", async (_label, tail, expected) => {
+      harness = mountSource();
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      run(harness);
+      harness.source.openField(fieldByName(harness.source, "zebra"));
+      await settle("zebra");
+      harness.searchObj.meta.sqlMode = true;
+      harness.searchObj.data.editorValue = `SELECT * FROM "default" ${tail}`;
+      run(harness);
+      expect(statusOf("zebra")).toBe(expected);
+    });
+
+    it("marks a calendar range once its start moves on, not while its end does", async () => {
+      harness = mountSource();
+      const datetime = harness.searchObj.data.datetime;
+      Object.assign(datetime, { type: "relative", relativeTimePeriod: "calendar:day:0" });
+      run(harness);
+      harness.source.openField(fieldByName(harness.source, "zebra"));
+      await settle("zebra");
+      Object.assign(datetime, { startTime: 100, endTime: 300 });
+      run(harness);
+      expect(statusOf("zebra")).toBeNull();
+      Object.assign(datetime, { startTime: 250, endTime: 300 });
+      run(harness);
+      expect(statusOf("zebra")).toBe("stale");
+    });
+
+    it("stops a refresh when a run starts: old counts, request and search text come back marked", async () => {
+      await openTwo();
+      const old = [{ key: "a", count: 3 }];
+      harness.source.searchValues("zebra", "ze");
+      Object.assign(harness.source.fieldValues.value.zebra, { isLoading: false, values: old });
+      await nextTick();
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      run(harness);
+      harness.source.refreshAll!(["zebra"]);
+      harness.source.searchValues("zebra", "other");
+      harness.searchObj.data.editorValue = "service_name = 'web'";
+      valuesMock.cancelFieldStream.mockClear();
+      harness.source.noteRun();
+      expect(valuesMock.cancelFieldStream).toHaveBeenCalledWith("zebra");
+      expect(statusOf("zebra")).toBe("stale");
+      expect(harness.source.fieldValues.value.zebra).toMatchObject({
+        values: old,
+        isLoading: false,
+      });
+      expect(harness.source.valueSearchTerm!(fieldByName(harness.source, "zebra"))).toBe("ze");
+      harness.source.loadMoreValues("zebra");
+      expect(lastSql()).toBe(`SELECT * FROM "default"`);
+      expect(lastRequest().keyword).toBe("ze");
+    });
+
+    it("offers a failed first load again", async () => {
+      await openTwo();
+      harness.source.openField(fieldByName(harness.source, "service_name"));
+      await settle("service_name", "boom");
+      expect(statusOf("service_name")).toBe("failed");
+      harness.source.refreshAll!(["service_name"]);
+      expect(statusOf("service_name")).toBe("refreshing");
+      await settle("service_name");
+      expect(statusOf("service_name")).toBeNull();
+    });
+
+    describe("of duration", () => {
+      const duration = () => fieldByName(harness.source, "duration");
+      const request = () => harness.source.valuesRequest(duration());
+      const report = async (isLoading: boolean, errMsg = "") => {
+        harness.source.onExpansionLoad!("duration", { isLoading, hasValues: !isLoading, errMsg });
+        await flush();
+      };
+      beforeEach(async () => {
+        harness = mountSource();
+        run(harness);
+        harness.source.openField(duration());
+        await report(true);
+        expect(statusOf("duration")).toBeNull();
+        await report(false);
+        harness.searchObj.data.editorValue = "service_name = 'api'";
+        run(harness);
+      });
+
+      it("marks it, and leaves the request it was counted with until the refresh", () => {
+        expect(statusOf("duration")).toBe("stale");
+        expect(request().whereClause).toBe("");
+        harness.source.refreshAll!(["duration"]);
+        expect(valuesMock.fetchFieldValues).not.toHaveBeenCalled();
+        expect(request().whereClause).toBe("service_name = 'api'");
+        expect(statusOf("duration")).toBe("refreshing");
+      });
+
+      it("clears once the new percentiles land", async () => {
+        harness.source.refreshAll!(["duration"]);
+        await report(true);
+        expect(statusOf("duration")).toBe("refreshing");
+        await report(false);
+        expect(statusOf("duration")).toBeNull();
+      });
+
+      it("goes back to the old request when the refresh fails or a run stops it", async () => {
+        const old = request();
+        harness.source.refreshAll!(["duration"]);
+        await report(false, "boom");
+        expect(statusOf("duration")).toBe("failed");
+        expect(request()).toEqual(old);
+        harness.source.refreshAll!(["duration"]);
+        expect(statusOf("duration")).toBe("refreshing");
+        harness.source.noteRun();
+        expect(statusOf("duration")).toBe("stale");
+        expect(request()).toEqual(old);
+      });
+
+      it("keeps old numbers marked when they load again after a failed refresh", async () => {
+        harness.source.refreshAll!(["duration"]);
+        await report(false, "boom");
+        expect(statusOf("duration")).toBe("failed");
+        await report(true);
+        await report(false);
+        expect(statusOf("duration")).toBe("stale");
+      });
+
+      it("drops the mark when the numbers loaded again match a run made meanwhile", async () => {
+        await report(true);
+        harness.searchObj.data.editorValue = "";
+        run(harness);
+        await report(false);
+        expect(statusOf("duration")).toBeNull();
+      });
+
+      it("asks a failed first load again with a request told apart from the failed one", async () => {
+        harness.source.closeField("duration");
+        harness.source.openField(duration());
+        await report(true);
+        await report(false, "boom");
+        const failed = request();
+        expect(statusOf("duration")).toBe("failed");
+        harness.source.refreshAll!(["duration"]);
+        expect(statusOf("duration")).toBe("refreshing");
+        expect(request()).not.toEqual(failed);
+      });
+
+      it("does not hold up the queue when its row is hidden, and counts for the last run once back", async () => {
+        harness.source.openField(fieldByName(harness.source, "zebra"));
+        await settle("zebra");
+        harness.searchObj.data.editorValue = "service_name = 'web'";
+        run(harness);
+        harness.source.refreshAll!(["duration", "zebra"]);
+        expect(statusOf("duration")).toBe("refreshing");
+        harness.source.onExpansionLoad!("duration", null);
+        await flush();
+        expect(statusOf("duration")).toBe("stale");
+        expect(statusOf("zebra")).toBe("refreshing");
+        expect(harness.source.refreshAllState!.value.progress).toEqual({ current: 2, total: 2 });
+        expect(request().whereClause).toBe("service_name = 'web'");
+        await report(true);
+        await report(false);
+        expect(statusOf("duration")).toBeNull();
+      });
+
+      it("is old no more once refreshed while its row is hidden, and counts for the last run once back", async () => {
+        harness.source.openField(fieldByName(harness.source, "zebra"));
+        await settle("zebra");
+        harness.searchObj.data.editorValue = "service_name = 'web'";
+        run(harness);
+        harness.source.onExpansionLoad!("duration", null);
+        harness.source.refreshAll!(["duration", "zebra"]);
+        expect(statusOf("duration")).toBeNull();
+        expect(request().whereClause).toBe("service_name = 'web'");
+        expect(statusOf("zebra")).toBe("refreshing");
+        await settle("zebra");
+        expect(harness.source.refreshAllState!.value).toMatchObject({ old: 0, progress: null });
+        await report(true);
+        await report(false);
+        expect(statusOf("duration")).toBeNull();
+      });
+
+      it("stays old when its row is hidden again before the old request has loaded", async () => {
+        harness.source.onExpansionLoad!("duration", null);
+        await report(true);
+        harness.source.onExpansionLoad!("duration", null);
+        await flush();
+        expect(statusOf("duration")).toBe("stale");
+        await report(true);
+        await report(false);
+        expect(statusOf("duration")).toBe("stale");
+      });
+
+      it("stays old when its row comes back and loads the old request again", async () => {
+        harness.source.refreshAll!(["duration"]);
+        await report(false, "boom");
+        harness.source.onExpansionLoad!("duration", null);
+        await report(true);
+        await report(false);
+        expect(statusOf("duration")).toBe("stale");
+      });
+    });
+
+    it("opens a closed field for the last run, with no mark", async () => {
+      await openTwo();
+      harness.searchObj.meta.searchMode = "spans";
+      harness.searchObj.data.stream.hasParentColumn = true;
+      harness.searchObj.meta.scope = "entrypoint";
+      run(harness);
+      harness.source.closeField("zebra");
+      harness.source.openField(fieldByName(harness.source, "zebra"));
+      expect(lastSql()).toContain("CAST(span_kind AS VARCHAR) IN ('2','5')");
+      expect(statusOf("zebra")).toBeNull();
+    });
+
+    it("clears the mark when a stream switch refetches the open fields", async () => {
+      await openTwo();
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      run(harness);
+      harness.searchObj.data.stream.selectedStream = { label: "other", value: "other" };
+      harness.source.refreshOpenFieldValues();
+      expect(statusOf("zebra")).toBeNull();
+      harness.source.markStaleFields();
+      expect(statusOf("zebra")).toBeNull();
+    });
+  });
+
   describe("intents", () => {
     it("writes a filter expression to the page", () => {
       harness = mountSource();
@@ -1209,6 +1638,225 @@ const sentPage = () => {
   const { size, from } = realStream.sent.at(-1) as { size: number; from?: number };
   return { size, from };
 };
+
+describe("through the real values stream", () => {
+  let harness: Harness;
+  let panel: VueWrapper | undefined;
+  const run = () => {
+    harness.source.noteRun();
+    harness.source.markStaleFields();
+  };
+  const answer = (hit: Record<string, unknown>, end = true) =>
+    (end ? realStream.inFlight.splice(0) : realStream.inFlight).forEach(({ payload, handlers }) => {
+      handlers.data(payload, {
+        type: "search_response_hits",
+        content: { results: { hits: [hit] } },
+      });
+      if (end) handlers.complete(payload, payload.traceId);
+    });
+  const value = (key: string) => ({ values: [{ zo_sql_key: key, zo_sql_num: 1 }] });
+
+  beforeEach(() => {
+    realStream.on = true;
+    realStream.sent.length = 0;
+    realStream.inFlight.length = 0;
+    parser.instance = new Parser();
+    correlation.keyFieldsByOrg = { org: Promise.resolve({ traces: { fields: [], groups: [] } }) };
+    harness = mountSource();
+    run();
+  });
+
+  afterEach(() => {
+    panel?.unmount();
+    panel = undefined;
+    harness.wrapper.unmount();
+    realStream.on = false;
+  });
+
+  describe("clearing a value search", () => {
+    const keys = () => harness.source.fieldValues.value.zebra.values.map(({ key }) => key);
+    const clearAsksForAll = async () => {
+      harness.source.searchValues("zebra", "ab");
+      answer(value("ab"));
+      harness.source.searchValues("zebra", "");
+      expect(realStream.inFlight).toHaveLength(1);
+      expect(realStream.sent.at(-1)?.keyword).toBeFalsy();
+      answer(value("all"));
+      await flush();
+      expect(keys()).toEqual(["all"]);
+    };
+    beforeEach(async () => {
+      harness.source.openField(fieldByName(harness.source, "zebra"));
+      answer(value("first"));
+      harness.source.searchValues("zebra", "a");
+      answer(value("a"));
+      await flush();
+    });
+
+    it("fetches the full list after a refresh of the filtered one", async () => {
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      run();
+      harness.source.refreshAll!(["zebra"]);
+      answer(value("a"));
+      await flush();
+      await clearAsksForAll();
+    });
+
+    it("fetches the full list after a run stopped that refresh", async () => {
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      run();
+      harness.source.refreshAll!(["zebra"]);
+      harness.source.noteRun();
+      harness.source.searchValues("zebra", "aa");
+      answer(value("aa"));
+      await clearAsksForAll();
+    });
+
+    it("fetches the full list after a stream switch", async () => {
+      harness.searchObj.data.stream.selectedStream = { label: "other", value: "other" };
+      harness.source.refreshOpenFieldValues();
+      answer(value("a"));
+      await flush();
+      await clearAsksForAll();
+    });
+  });
+
+  describe("duration in the panel", () => {
+    const P50 = '[data-test="field-panel-duration-p50"]';
+    const SPINNER = '[data-test="field-panel-row-values-updating-duration"]';
+    const REFRESH = '[data-test="field-panel-refresh-all-btn"]';
+    const TEXT = '[data-test="field-panel-duration-status"]';
+    const fail = () =>
+      realStream.inFlight
+        .splice(0)
+        .forEach(({ payload, handlers }) => handlers.error(payload, new Error("boom")));
+    const mountPanel = async () => {
+      panel = mount(StreamFieldPanel, {
+        props: {
+          capabilities: {
+            streamPicker: "single",
+            values: true,
+            drag: false,
+            actions: [],
+            footerToggles: [],
+            highlightColumns: true,
+          },
+          source: harness.source,
+        },
+        global: { plugins: [store] },
+      });
+      await flush();
+    };
+    beforeEach(async () => {
+      harness.source.openField(fieldByName(harness.source, "duration"));
+      await mountPanel();
+      expect(realStream.inFlight).toHaveLength(1);
+    });
+
+    it("shows it is still counting once a first load paints a part", async () => {
+      expect(panel!.find(SPINNER).exists()).toBe(false);
+      answer({ p50: 1000 }, false);
+      await flush();
+      expect(panel!.find(P50).exists()).toBe(true);
+      expect(panel!.find(SPINNER).exists()).toBe(true);
+      answer({ p50: 2000 });
+      await flush();
+      expect(panel!.find(SPINNER).exists()).toBe(false);
+      expect(panel!.find(TEXT).exists()).toBe(false);
+    });
+
+    it("fails and offers the refresh when the load after a stream switch fails", async () => {
+      answer({ p50: 1000 });
+      await flush();
+      harness.searchObj.data.stream.selectedStream = { label: "other", value: "other" };
+      await flush();
+      expect(realStream.inFlight).toHaveLength(1);
+      harness.source.refreshOpenFieldValues();
+      await flush();
+      fail();
+      await flush();
+      expect(panel!.find(TEXT).text()).toBe("Couldn't update counts");
+      expect(panel!.find(REFRESH).exists()).toBe(true);
+    });
+
+    it("keeps the mark on old numbers when the row comes back after a failed refresh", async () => {
+      answer({ p50: 1000 });
+      await flush();
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      run();
+      await flush();
+      await panel!.find(REFRESH).trigger("click");
+      await flush();
+      fail();
+      await flush();
+      expect(panel!.find(TEXT).text()).toBe("Couldn't update counts");
+      panel!.unmount();
+      await mountPanel();
+      answer({ p50: 1000 });
+      await flush();
+      expect(panel!.find(P50).exists()).toBe(true);
+      expect(panel!.find(TEXT).text()).toBe("Counts from an earlier run");
+    });
+
+    it("shows the failed load again when Stop ends its retry", async () => {
+      fail();
+      await flush();
+      await panel!.find(REFRESH).trigger("click");
+      await flush();
+      expect(panel!.find(SPINNER).exists()).toBe(true);
+      await panel!.find('[data-test="field-panel-refresh-all-stop-btn"]').trigger("click");
+      await flush();
+      expect(realStream.sent).toHaveLength(2);
+      expect(panel!.find(SPINNER).exists()).toBe(false);
+      expect(panel!.text()).toContain("Failed to load percentiles");
+      expect(panel!.find('[data-test="field-panel-refresh-all-text"]').text()).toBe(
+        "1 field failed to update",
+      );
+    });
+
+    it("moves on to the next field when its row is hidden during a refresh", async () => {
+      answer({ p50: 1000 });
+      harness.source.openField(fieldByName(harness.source, "zebra"));
+      answer(value("a"));
+      await flush();
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      run();
+      harness.source.refreshAll!(["duration", "zebra"]);
+      await flush();
+      harness.source.setSearch("zebra");
+      await flush();
+      expect(realStream.sent.at(-1)).toMatchObject({ fields: ["zebra"] });
+    });
+
+    it("stops a retried first load when a run starts, and retries for that run", async () => {
+      fail();
+      await flush();
+      await panel!.find(REFRESH).trigger("click");
+      await flush();
+      expect(realStream.inFlight).toHaveLength(1);
+      answer({ p50: 1000 }, false);
+      await flush();
+      harness.searchObj.data.editorValue = "service_name = 'api'";
+      run();
+      await flush();
+      expect(realStream.sent).toHaveLength(2);
+      expect(panel!.find(TEXT).text()).toBe("Couldn't update counts");
+      expect(panel!.find(P50).exists()).toBe(false);
+      expect(panel!.text()).toContain("Failed to load percentiles");
+      answer({ p50: 9000 });
+      await flush();
+      expect(panel!.find(P50).exists()).toBe(false);
+      await panel!.find(REFRESH).trigger("click");
+      await flush();
+      const { sql } = realStream.sent.at(-1)!.query as { sql: string };
+      expect(b64DecodeUnicode(sql)).toContain("service_name = 'api'");
+      answer({ p50: 3000 });
+      await flush();
+      expect(panel!.find(P50).exists()).toBe(true);
+      expect(panel!.find(TEXT).exists()).toBe(false);
+    });
+  });
+});
 
 describe("load more after a failed page, through the real values stream (F2)", () => {
   let harness: Harness;

@@ -72,6 +72,7 @@
       :expanded-ids="expandedFields"
       :expandable-fn="isExpandable"
       :collapsed-groups="collapsedGroups"
+      @click.capture="onListClick"
       @update:search="onSearch"
       @update:current-page="currentPage = $event"
       @update:expanded-ids="onExpandedIdsChange"
@@ -98,6 +99,7 @@
           :filter-blocked="!!filterBlockedReason"
           :group-by="source.groupByOffered?.(asPanelField(row)) ?? false"
           :grouped="isGrouped(row)"
+          :refreshing="valuesStatusFor(row) === 'refreshing'"
           @add-filter="source.addFilter"
           @group-by="(name: string) => source.groupBy?.(name)"
           @toggle-column="(field: PanelField) => source.toggleColumn?.(field)"
@@ -110,10 +112,15 @@
         <component
           :is="overrideFor(row)"
           v-if="overrideFor(row)"
+          :key="source.valuesRequest(asPanelField(row)).streamName"
           :field="asPanelField(row)"
           :request="source.valuesRequest(asPanelField(row))"
           :filter-blocked-reason="filterBlockedReason"
+          :status="valuesStatusFor(row)"
           @add-filter="source.addFilter"
+          @load-state="
+            (state: ExpansionLoadState | null) => source.onExpansionLoad?.(keyOf(row), state)
+          "
         />
         <div v-else>
           <FieldValuesPanel
@@ -124,6 +131,8 @@
             :active-include-values="activeIncludeValues[keyOf(row)] ?? []"
             :active-exclude-values="activeExcludeValues[keyOf(row)] ?? []"
             :refused-picks="source.refusedPicks?.value ?? 0"
+            :status="valuesStatusFor(row)"
+            :search-term="source.valueSearchTerm?.(asPanelField(row))"
             @set-value-filters="
               (_name: string, include: string[], exclude: string[]) =>
                 source.addValueFilters(keyOf(row), include, exclude)
@@ -170,7 +179,13 @@
         </div>
       </template>
 
-      <template v-if="$slots['before-list']" #after-search>
+      <template v-if="$slots['before-list'] || refreshAllState" #after-search>
+        <RefreshAllStrip
+          v-if="refreshAllState"
+          :state="refreshAllState"
+          @refresh="source.refreshAll?.(fields.map(keyOf))"
+          @stop="source.stopRefreshAll?.()"
+        />
         <slot name="before-list" />
       </template>
 
@@ -212,9 +227,11 @@ import GroupedFieldList from "@/components/common/GroupedFieldList.vue";
 import FieldValuesPanel from "@/components/common/FieldValuesPanel.vue";
 import FieldListPagination from "@/components/common/FieldListPagination.vue";
 import FieldPanelRow from "./FieldPanelRow.vue";
+import RefreshAllStrip from "./RefreshAllStrip.vue";
 import StreamPicker from "./StreamPicker.vue";
 import type { FieldItem } from "@/lib/lists/FieldList/OFieldList.types";
 import type {
+  ExpansionLoadState,
   FieldPanelCapabilities,
   FieldPanelEmptyTexts,
   FieldPanelSource,
@@ -361,6 +378,10 @@ const expandedSet = computed(() => new Set(expandedFields.value));
 const activeIncludeValues = computed(() => props.source.activeIncludeValues.value);
 const activeExcludeValues = computed(() => props.source.activeExcludeValues.value);
 const tableColumns = computed(() => props.source.tableColumns?.value ?? []);
+const refreshAllState = computed(() => {
+  const state = props.source.refreshAllState?.value;
+  return state?.open ? state : null;
+});
 const rowKey = computed(() => props.source.rowKey ?? "name");
 
 const showFtsFieldValues = computed<boolean>(
@@ -445,6 +466,10 @@ function captionFor(row: FieldItem) {
   return props.source.valuesCaption?.(asPanelField(row)) ?? null;
 }
 
+function valuesStatusFor(row: FieldItem) {
+  return props.source.valuesStatus?.(asPanelField(row)) ?? null;
+}
+
 function valuesFor(row: FieldItem) {
   const state = props.source.fieldValues.value[keyOf(row)];
   if (!state || !props.source.valueMapper) return state;
@@ -497,7 +522,16 @@ function onCollapsedChange(groups: Set<string>) {
   }
 }
 
+let clickToggledField = false;
+
+// Toggling a field can show or hide the strip and move the rows, so the rest of a double click would hit another one.
+function onListClick(event: MouseEvent) {
+  if (event.detail <= 1) clickToggledField = false;
+  else if (clickToggledField && props.source.refreshAllState) event.stopPropagation();
+}
+
 function onExpandedIdsChange(ids: string[]) {
+  clickToggledField = true;
   const next = new Set(ids);
   for (const key of expandedFields.value) {
     if (!next.has(key)) props.source.closeField(key);
