@@ -311,7 +311,8 @@ async fn locked<S: ListStore>(store: &S, lock: &TableWriteLock, job: &Job) -> Re
         Ok(planned) => planned,
         Err(e) => return refusal(e),
     };
-    if planned_rows.is_empty() {
+    // Nothing to append is nothing to do; a removal always writes, even when it keeps no row.
+    if append && planned_rows.is_empty() {
         return MetaHttpResponse::json::<ListWriteResponse>(res);
     }
     if !store.holds(lock).await {
@@ -637,6 +638,29 @@ mod tests {
         let rows = store.rows("ioc_list");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["note"], "keep me");
+        assert_eq!(
+            rows[0].keys().collect::<Vec<_>>(),
+            ["indicator", "type", "note"]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_removing_every_indicator_empties_the_stored_list() {
+        let store = list();
+        let edit = RemoveIndicatorsRequest {
+            indicators: ["1.2.3.4", "5.6.7.8"]
+                .map(|ip| ParsedIndicator {
+                    indicator: ip.to_string(),
+                    kind: IndicatorType::Ip,
+                })
+                .to_vec(),
+        };
+        let res = write_list(store.clone(), job("ioc_list", Edit::Remove(edit))).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(body(res).await["removed"], 2);
+        assert_eq!(*store.writes.lock().unwrap(), vec![false]);
+        let rows = store.rows("ioc_list");
+        assert_eq!(indicators(&rows), [""]);
         assert_eq!(
             rows[0].keys().collect::<Vec<_>>(),
             ["indicator", "type", "note"]
