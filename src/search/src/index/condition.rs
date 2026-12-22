@@ -572,11 +572,12 @@ impl Condition {
         }
     }
 
-    /// Whether the index matches exactly the rows SQL keeps. NULL is indexed as `""`,
-    /// so `<>`, NOT IN, empty-string matches and NULL-able negations also match NULL rows.
+    /// Whether the index matches exactly the rows SQL keeps. NULL is indexed as `""`, so a match
+    /// that keeps `""` also keeps NULL rows, and so does a negated filter that can be NULL.
     pub fn is_exact(&self) -> bool {
         match self {
-            Condition::NotEqual(..) | Condition::In(_, _, true) => false,
+            Condition::NotEqual(_, value) => value.is_empty(),
+            Condition::In(_, values, true) => values.iter().any(String::is_empty),
             // SQL drops a negated NULL, while the index keeps every row the inner query misses
             Condition::Not(condition) => condition.is_exact() && condition.is_never_null(),
             Condition::Equal(_, value) | Condition::StrMatch(_, value, _) => !value.is_empty(),
@@ -613,8 +614,9 @@ impl Condition {
     pub fn requires_value(&self, field: &str) -> bool {
         match self {
             Condition::Equal(name, _)
+            | Condition::NotEqual(name, _)
             | Condition::StrMatch(name, ..)
-            | Condition::In(name, _, false) => name == field && self.is_exact(),
+            | Condition::In(name, ..) => name == field && self.is_exact(),
             Condition::And(items) => items.iter().any(|item| item.requires_value(field)),
             _ => false,
         }

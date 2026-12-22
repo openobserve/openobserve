@@ -449,6 +449,7 @@ fn filtered_queries() -> Vec<String> {
         "WHERE agent IN ('x', 'y')",
         "WHERE agent IN ('x', '')",
         "WHERE agent NOT IN ('x', 'y')",
+        "WHERE agent NOT IN ('x', '')",
         "WHERE agent IS NULL",
         "WHERE agent IS NOT NULL",
         "WHERE str_match(agent, 'x')",
@@ -615,8 +616,10 @@ async fn test_index_answers_match_the_rows() {
                         answer.rows
                     ));
                 }
-                // without NULL and `""` the index still answers every aggregate
-                if name == "indexed, no NULL" {
+                // without NULL and `""`, or when a filter drops both, the index still answers
+                let drops_null = sql.contains("agent != ''") || sql.contains("NOT IN ('x', '')");
+                let reads_only_agent = name == "indexed, NULL and empty" && !sql.contains("tokens");
+                if name == "indexed, no NULL" || drops_null && reads_only_agent {
                     assert_eq!(answer.fallback, 0, "{sql}");
                 }
             }

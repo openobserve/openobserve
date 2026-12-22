@@ -188,10 +188,11 @@ impl IndexCondition {
             }
         }
         let grouped = mode.map(IndexOptimizeMode::referenced_fields);
-        fields.extend(grouped.into_iter().flatten().filter(|field| {
+        fields.extend(grouped.into_iter().flatten());
+        fields.retain(|field| {
             let mut conditions = self.conditions.iter();
             !conditions.any(|condition| condition.requires_value(field))
-        }));
+        });
         Some(fields)
     }
 
@@ -343,6 +344,11 @@ mod tests {
     fn test_null_sensitive_fields() {
         let equal = |field: &str, value: &str| Condition::Equal(field.into(), value.into());
         let not_equal = Condition::NotEqual("a".into(), "x".into());
+        let not_empty = Condition::NotEqual("a".into(), "".into());
+        let not_in = |values: &[&str]| {
+            let values = values.iter().map(|value| value.to_string()).collect();
+            Condition::In("a".into(), values, true)
+        };
         let str_match = |value: &str| Condition::StrMatch("a".into(), value.into(), true);
         let group = |fields: &[&str]| {
             let fields = fields.iter().map(|field| field.to_string()).collect();
@@ -355,6 +361,22 @@ mod tests {
             (vec![equal("a", "x")], count.clone(), Some(vec![])),
             (vec![equal("a", "")], count.clone(), Some(vec!["a"])),
             (vec![not_equal.clone()], None, Some(vec!["a"])),
+            // SQL drops both NULL and `""` here, as the index does
+            (vec![not_empty.clone()], count.clone(), Some(vec![])),
+            (vec![not_empty.clone()], group(&["a", "b"]), Some(vec!["b"])),
+            (vec![not_in(&["x", ""])], group(&["a"]), Some(vec![])),
+            (vec![not_in(&["x", "y"])], count.clone(), Some(vec!["a"])),
+            // the planner splits a short NOT IN ('x', '')
+            (
+                vec![not_equal.clone(), not_empty.clone()],
+                count.clone(),
+                Some(vec![]),
+            ),
+            (
+                vec![Condition::Not(Box::new(not_empty))],
+                count.clone(),
+                Some(vec!["a"]),
+            ),
             (
                 vec![equal("b", "x"), not_equal.clone()],
                 count.clone(),
