@@ -41662,10 +41662,29 @@
       "empty": "沒有未處理的建議",
       "emptyHelp": "排名與分佈位於日誌、指標與追蹤分頁中。",
       "unusedReason": "{days} 天內沒有搜尋，也沒有被檢查過的已儲存物件 | {days} 天內沒有搜尋，也沒有被檢查過的已儲存物件",
-      "perDay": {
-        "logs": "{count} 列 / 天 | {count} 列 / 天",
-        "metrics": "{count} 個樣本 / 天 | {count} 個樣本 / 天",
-        "traces": "{count} 個 span / 天 | {count} 個 span / 天"
+      "more": "另外 {count} 項",
+      "capped": "清單顯示前 {count} 筆發現",
+      "count": {
+        "sensitive_field": "{count} 個敏感欄位 | {count} 個敏感欄位",
+        "unused_field": "{count} 個未使用欄位 | {count} 個未使用欄位",
+        "index_remove": "{count} 個待移除索引 | {count} 個待移除索引"
+      },
+      "evidence": {
+        "sensitive": "{fields} 含有個人資料",
+        "unusedFields": "{fields} 未使用",
+        "indexRemove": "{fields} 上的索引未使用",
+        "unusedStream": "{days} 天內未被搜尋或使用",
+        "andMore": "及另外 {count} 項",
+        "perDay": "{size}/天"
+      },
+      "findings": {
+        "wholeStream": "整個串流",
+        "label": "{stream} 中的發現"
+      },
+      "child": {
+        "hits": "抽樣的 {sampled} 列中有 {hits} 列 | 抽樣的 {sampled} 列中有 {hits} 列",
+        "redact": "遮蔽此欄位",
+        "ignore": "忽略此發現"
       }
     },
     "columns": {
@@ -41720,7 +41739,9 @@
       "filtersHelp": "篩選參照：時間範圍內查詢將該欄位用作條件的次數。含 match_all() 的查詢會對每個全文欄位計數，因此一個查詢可能計兩次；這不是搜尋次數。",
       "shareOfSpans": "span 占比",
       "samplesPerDay": "樣本 / 天",
-      "queriesPlain": "查詢"
+      "queriesPlain": "查詢",
+      "problems": "問題",
+      "problem": "問題"
     },
     "streams": {
       "all": "全部",

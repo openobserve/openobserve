@@ -41667,10 +41667,29 @@
       "empty": "Açık öneri yok",
       "emptyHelp": "Sıralamalar ve dağılımlar Günlükler, Metrikler ve İzler sekmelerinde.",
       "unusedReason": "{days} gündür arama ve denetlenen kayıtlı nesne yok | {days} gündür arama ve denetlenen kayıtlı nesne yok",
-      "perDay": {
-        "logs": "{count} satır / gün | {count} satır / gün",
-        "metrics": "{count} örnek / gün | {count} örnek / gün",
-        "traces": "{count} span / gün | {count} span / gün"
+      "more": "+{count} daha",
+      "capped": "Liste ilk {count} bulguyu gösterir",
+      "count": {
+        "sensitive_field": "{count} hassas alan | {count} hassas alan",
+        "unused_field": "{count} kullanılmayan alan | {count} kullanılmayan alan",
+        "index_remove": "Kaldırılacak {count} dizin | Kaldırılacak {count} dizin"
+      },
+      "evidence": {
+        "sensitive": "{fields} kişisel veri içeriyor",
+        "unusedFields": "{fields} kullanılmıyor",
+        "indexRemove": "{fields} üzerindeki dizin kullanılmıyor",
+        "unusedStream": "{days} gündür aranmadı veya kullanılmadı",
+        "andMore": "ve {count} tane daha",
+        "perDay": "{size}/gün"
+      },
+      "findings": {
+        "wholeStream": "Tüm akış",
+        "label": "{stream} içindeki bulgular"
+      },
+      "child": {
+        "hits": "Örneklenen {sampled} satırın {hits} tanesi | Örneklenen {sampled} satırın {hits} tanesi",
+        "redact": "Bu alanı maskele",
+        "ignore": "Bu bulguyu yoksay"
       }
     },
     "columns": {
@@ -41725,7 +41744,9 @@
       "filtersHelp": "Filtre başvuruları: penceredeki sorguların alanı koşul olarak kaç kez kullandığı. match_all() içeren bir sorgu her tam metin alanı için sayılır, bu yüzden bir sorgu iki kez sayılabilir; bu bir arama sayısı değildir.",
       "shareOfSpans": "Span payı",
       "samplesPerDay": "Örnek / gün",
-      "queriesPlain": "Sorgular"
+      "queriesPlain": "Sorgular",
+      "problems": "Sorunlar",
+      "problem": "Sorun"
     },
     "streams": {
       "all": "Tümü",

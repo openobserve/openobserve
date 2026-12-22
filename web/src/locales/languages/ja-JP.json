@@ -41667,10 +41667,29 @@
       "empty": "未対応の推奨事項はありません",
       "emptyHelp": "ランキングと分布はログ、メトリクス、トレースの各タブにあります。",
       "unusedReason": "{days} 日間、検索も確認済みの保存済みオブジェクトもありません | {days} 日間、検索も確認済みの保存済みオブジェクトもありません",
-      "perDay": {
-        "logs": "1 日あたり {count} 行 | 1 日あたり {count} 行",
-        "metrics": "1 日あたり {count} サンプル | 1 日あたり {count} サンプル",
-        "traces": "1 日あたり {count} スパン | 1 日あたり {count} スパン"
+      "more": "他 {count} 件",
+      "capped": "最初の {count} 件の検出結果を表示しています",
+      "count": {
+        "sensitive_field": "機密フィールド {count} 件 | 機密フィールド {count} 件",
+        "unused_field": "未使用フィールド {count} 件 | 未使用フィールド {count} 件",
+        "index_remove": "削除するインデックス {count} 件 | 削除するインデックス {count} 件"
+      },
+      "evidence": {
+        "sensitive": "{fields} に個人データが含まれています",
+        "unusedFields": "{fields} は使われていません",
+        "indexRemove": "{fields} のインデックスは使われていません",
+        "unusedStream": "{days} 日間、検索・使用なし",
+        "andMore": "ほか {count} 件",
+        "perDay": "{size}/日"
+      },
+      "findings": {
+        "wholeStream": "ストリーム全体",
+        "label": "{stream} の検出結果"
+      },
+      "child": {
+        "hits": "サンプル {sampled} 行中 {hits} 行 | サンプル {sampled} 行中 {hits} 行",
+        "redact": "このフィールドをマスク",
+        "ignore": "この検出を無視"
       }
     },
     "columns": {
@@ -41725,7 +41744,9 @@
       "filtersHelp": "フィルター参照数: ウィンドウ内のクエリがこのフィールドを条件として使用した回数です。match_all() を使うクエリはすべての全文フィールドに対してカウントされるため、1 つのクエリが複数回カウントされることがあります。検索回数ではありません。",
       "shareOfSpans": "スパンの割合",
       "samplesPerDay": "サンプル / 日",
-      "queriesPlain": "クエリ"
+      "queriesPlain": "クエリ",
+      "problems": "問題",
+      "problem": "問題"
     },
     "streams": {
       "all": "すべて",

@@ -41667,10 +41667,29 @@
       "empty": "Aucune recommandation ouverte",
       "emptyHelp": "Les classements et les distributions se trouvent dans les onglets Logs, Métriques et Traces.",
       "unusedReason": "Aucune recherche ni objet enregistré vérifié en {days} jour | Aucune recherche ni objet enregistré vérifié en {days} jours",
-      "perDay": {
-        "logs": "{count} ligne / jour | {count} lignes / jour",
-        "metrics": "{count} échantillon / jour | {count} échantillons / jour",
-        "traces": "{count} span / jour | {count} spans / jour"
+      "more": "+{count} de plus",
+      "capped": "La liste affiche les {count} premiers constats",
+      "count": {
+        "sensitive_field": "{count} champ sensible | {count} champs sensibles",
+        "unused_field": "{count} champ inutilisé | {count} champs inutilisés",
+        "index_remove": "{count} index à supprimer | {count} index à supprimer"
+      },
+      "evidence": {
+        "sensitive": "{fields} contiennent des données personnelles",
+        "unusedFields": "{fields} non utilisés",
+        "indexRemove": "Index sur {fields} non utilisé",
+        "unusedStream": "Ni recherché ni utilisé en {days} jour | Ni recherché ni utilisé en {days} jours",
+        "andMore": "et {count} de plus",
+        "perDay": "{size}/jour"
+      },
+      "findings": {
+        "wholeStream": "Flux entier",
+        "label": "Constats dans {stream}"
+      },
+      "child": {
+        "hits": "{hits} sur {sampled} ligne échantillonnée | {hits} sur {sampled} lignes échantillonnées",
+        "redact": "Masquer ce champ",
+        "ignore": "Ignorer ce constat"
       }
     },
     "columns": {
@@ -41725,7 +41744,9 @@
       "filtersHelp": "Références de filtre : nombre de fois où des requêtes de la fenêtre ont utilisé le champ comme condition. Une requête avec match_all() compte pour chaque champ plein texte, donc une requête peut compter deux fois ; ce n'est pas un nombre de recherches.",
       "shareOfSpans": "Part des spans",
       "samplesPerDay": "Échantillons / jour",
-      "queriesPlain": "Requêtes"
+      "queriesPlain": "Requêtes",
+      "problems": "Problèmes",
+      "problem": "Problème"
     },
     "streams": {
       "all": "Tous",

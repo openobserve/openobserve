@@ -41667,10 +41667,29 @@
       "empty": "미해결 권장 사항이 없습니다",
       "emptyHelp": "순위와 분포는 로그, 메트릭, 트레이스 탭에 있습니다.",
       "unusedReason": "{days}일 동안 검색과 확인된 저장 객체가 없습니다 | {days}일 동안 검색과 확인된 저장 객체가 없습니다",
-      "perDay": {
-        "logs": "하루 {count}행 | 하루 {count}행",
-        "metrics": "하루 샘플 {count}개 | 하루 샘플 {count}개",
-        "traces": "하루 스팬 {count}개 | 하루 스팬 {count}개"
+      "more": "+{count}개 더",
+      "capped": "목록에 처음 {count}개 결과만 표시됩니다",
+      "count": {
+        "sensitive_field": "민감한 필드 {count}개 | 민감한 필드 {count}개",
+        "unused_field": "사용하지 않는 필드 {count}개 | 사용하지 않는 필드 {count}개",
+        "index_remove": "제거할 인덱스 {count}개 | 제거할 인덱스 {count}개"
+      },
+      "evidence": {
+        "sensitive": "{fields}에 개인 데이터가 있습니다",
+        "unusedFields": "{fields} 사용되지 않음",
+        "indexRemove": "{fields}의 인덱스가 사용되지 않음",
+        "unusedStream": "{days}일 동안 검색 또는 사용 없음",
+        "andMore": "외 {count}개",
+        "perDay": "{size}/일"
+      },
+      "findings": {
+        "wholeStream": "전체 스트림",
+        "label": "{stream}의 발견 사항"
+      },
+      "child": {
+        "hits": "샘플링된 {sampled}개 행 중 {hits}개 | 샘플링된 {sampled}개 행 중 {hits}개",
+        "redact": "이 필드 가리기",
+        "ignore": "이 발견 항목 무시"
       }
     },
     "columns": {
@@ -41725,7 +41744,9 @@
       "filtersHelp": "필터 참조: 기간 내 쿼리가 이 필드를 조건으로 사용한 횟수입니다. match_all()이 있는 쿼리는 모든 전체 텍스트 필드에 대해 집계되므로 한 쿼리가 두 번 집계될 수 있습니다. 검색 횟수가 아닙니다.",
       "shareOfSpans": "스팬 비율",
       "samplesPerDay": "샘플 / 일",
-      "queriesPlain": "쿼리"
+      "queriesPlain": "쿼리",
+      "problems": "문제",
+      "problem": "문제"
     },
     "streams": {
       "all": "전체",

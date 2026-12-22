@@ -41671,10 +41671,29 @@
       "empty": "No open recommendations",
       "emptyHelp": "Rankings and distributions are in the Logs, Metrics and Traces tabs.",
       "unusedReason": "No search and no checked saved object in {days} day | No search and no checked saved object in {days} days",
-      "perDay": {
-        "logs": "{count} row / day | {count} rows / day",
-        "metrics": "{count} sample / day | {count} samples / day",
-        "traces": "{count} span / day | {count} spans / day"
+      "more": "+{count} more",
+      "capped": "The list shows the first {count} findings",
+      "count": {
+        "sensitive_field": "{count} sensitive field | {count} sensitive fields",
+        "unused_field": "{count} unused field | {count} unused fields",
+        "index_remove": "{count} index to remove | {count} indexes to remove"
+      },
+      "evidence": {
+        "sensitive": "{fields} hold personal data",
+        "unusedFields": "{fields} not used",
+        "indexRemove": "Index on {fields} not used",
+        "unusedStream": "Not searched or used in {days} day | Not searched or used in {days} days",
+        "andMore": "and {count} more",
+        "perDay": "{size}/day"
+      },
+      "findings": {
+        "wholeStream": "Whole stream",
+        "label": "Findings in {stream}"
+      },
+      "child": {
+        "hits": "{hits} of {sampled} sampled row | {hits} of {sampled} sampled rows",
+        "redact": "Redact this field",
+        "ignore": "Ignore this finding"
       }
     },
     "columns": {
@@ -41729,7 +41748,9 @@
       "filtersHelp": "Filter references: times queries in the window used the field as a condition. A query with match_all() counts for every full-text field, so one query can count twice; this is not a number of searches.",
       "shareOfSpans": "Share of spans",
       "samplesPerDay": "Samples / day",
-      "queriesPlain": "Queries"
+      "queriesPlain": "Queries",
+      "problems": "Problems",
+      "problem": "Problem"
     },
     "streams": {
       "all": "All",

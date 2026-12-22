@@ -41667,10 +41667,29 @@
       "empty": "没有未处理的建议",
       "emptyHelp": "排名和分布位于日志、指标和追踪标签页中。",
       "unusedReason": "{days} 天内没有搜索，也没有被检查过的已保存对象 | {days} 天内没有搜索，也没有被检查过的已保存对象",
-      "perDay": {
-        "logs": "{count} 行 / 天 | {count} 行 / 天",
-        "metrics": "{count} 个样本 / 天 | {count} 个样本 / 天",
-        "traces": "{count} 个 span / 天 | {count} 个 span / 天"
+      "more": "另外 {count} 项",
+      "capped": "列表显示前 {count} 条发现",
+      "count": {
+        "sensitive_field": "{count} 个敏感字段 | {count} 个敏感字段",
+        "unused_field": "{count} 个未使用字段 | {count} 个未使用字段",
+        "index_remove": "{count} 个待删除索引 | {count} 个待删除索引"
+      },
+      "evidence": {
+        "sensitive": "{fields} 包含个人数据",
+        "unusedFields": "{fields} 未使用",
+        "indexRemove": "{fields} 上的索引未使用",
+        "unusedStream": "{days} 天内未被搜索或使用",
+        "andMore": "及另外 {count} 项",
+        "perDay": "{size}/天"
+      },
+      "findings": {
+        "wholeStream": "整个流",
+        "label": "{stream} 中的发现"
+      },
+      "child": {
+        "hits": "抽样的 {sampled} 行中有 {hits} 行 | 抽样的 {sampled} 行中有 {hits} 行",
+        "redact": "遮盖此字段",
+        "ignore": "忽略此发现"
       }
     },
     "columns": {
@@ -41725,7 +41744,9 @@
       "filtersHelp": "过滤引用：时间窗口内查询将该字段用作条件的次数。带 match_all() 的查询会对每个全文字段计数，因此一个查询可能计两次；这不是搜索次数。",
       "shareOfSpans": "span 占比",
       "samplesPerDay": "样本 / 天",
-      "queriesPlain": "查询"
+      "queriesPlain": "查询",
+      "problems": "问题",
+      "problem": "问题"
     },
     "streams": {
       "all": "全部",

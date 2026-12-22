@@ -41667,10 +41667,29 @@
       "empty": "Keine offenen Empfehlungen",
       "emptyHelp": "Ranglisten und Verteilungen finden Sie in den Tabs Logs, Metriken und Traces.",
       "unusedReason": "Keine Suche und kein geprüftes gespeichertes Objekt in {days} Tag | Keine Suche und kein geprüftes gespeichertes Objekt in {days} Tagen",
-      "perDay": {
-        "logs": "{count} Zeile / Tag | {count} Zeilen / Tag",
-        "metrics": "{count} Sample / Tag | {count} Samples / Tag",
-        "traces": "{count} Span / Tag | {count} Spans / Tag"
+      "more": "+{count} weitere",
+      "capped": "Die Liste zeigt die ersten {count} Befunde",
+      "count": {
+        "sensitive_field": "{count} sensibles Feld | {count} sensible Felder",
+        "unused_field": "{count} ungenutztes Feld | {count} ungenutzte Felder",
+        "index_remove": "{count} Index zum Entfernen | {count} Indizes zum Entfernen"
+      },
+      "evidence": {
+        "sensitive": "{fields} enthalten personenbezogene Daten",
+        "unusedFields": "{fields} nicht verwendet",
+        "indexRemove": "Index auf {fields} nicht verwendet",
+        "unusedStream": "In {days} Tag nicht gesucht oder genutzt | In {days} Tagen nicht gesucht oder genutzt",
+        "andMore": "und {count} weitere",
+        "perDay": "{size}/Tag"
+      },
+      "findings": {
+        "wholeStream": "Gesamter Stream",
+        "label": "Befunde in {stream}"
+      },
+      "child": {
+        "hits": "{hits} von {sampled} Zeile in der Stichprobe | {hits} von {sampled} Zeilen in der Stichprobe",
+        "redact": "Dieses Feld schwärzen",
+        "ignore": "Diesen Befund ignorieren"
       }
     },
     "columns": {
@@ -41725,7 +41744,9 @@
       "filtersHelp": "Filterverweise: wie oft Abfragen im Zeitfenster das Feld als Bedingung verwendet haben. Eine Abfrage mit match_all() zählt für jedes Volltextfeld, sodass eine Abfrage doppelt zählen kann; das ist keine Anzahl von Suchen.",
       "shareOfSpans": "Anteil der Spans",
       "samplesPerDay": "Samples / Tag",
-      "queriesPlain": "Abfragen"
+      "queriesPlain": "Abfragen",
+      "problems": "Probleme",
+      "problem": "Problem"
     },
     "streams": {
       "all": "Alle",
