@@ -280,7 +280,8 @@ export interface OTableRowAction<TData = any> {
   id: string;
   label: OTableRowValue<I18nText, TData>;
   icon: OTableRowValue<IconName, TData>;
-  onSelect: (row: TData) => void;
+  /** Required unless `items` is set; unused then, each item has its own. */
+  onSelect?: (row: TData) => void;
   visible?: (row: TData) => boolean;
   /** Choices of this action; it shows only when at least one is returned. One runs directly, more open a menu. */
   items?: (row: TData) => OTableRowActionItem[];

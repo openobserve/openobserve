@@ -147,13 +147,11 @@ const joined = (f: FindingView) =>
     .map((p) => p.text)
     .join(" · ");
 
-// A step darker than the gray rows, so the inner header reads as a header.
 const HEADER = { headerClass: "bg-surface-subtle-hover!" };
 const columns = computed<OTableColumnDef<FindingView>[]>(() => [
   {
     id: "field",
     header: t("telemetryAdvisor.columns.field"),
-    // Indented to the stream name's icon; the header band itself stays full width.
     size: 204,
     meta: { headerClass: `${HEADER.headerClass} ps-9!`, cellClass: "ps-9!" },
   },
@@ -164,7 +162,6 @@ const columns = computed<OTableColumnDef<FindingView>[]>(() => [
     size: 600,
     meta: { ...HEADER, autoWidth: true, cellOverflowTooltip: false },
   },
-  // The stream row's three action slots, so both Actions columns line up.
   { id: "actions", header: t("common.actions"), isAction: true, size: 130, meta: HEADER },
 ]);
 

@@ -130,9 +130,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </ul>
             </template>
           </OTooltip>
-          <!-- Each reason gets its tag's colour, so it reads as that tag's evidence. -->
           <span
-            v-for="(item, i) in row.kinds.slice(0, MAX_CHIPS)"
+            v-for="item in evidenceItems(row).slice(0, MAX_CHIPS)"
             :key="item.kind"
             class="flex min-w-0 items-center gap-1.5"
             data-test="telemetry-advisor-overview-evidence-part"
@@ -143,14 +142,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               aria-hidden="true"
             />
             <OTruncatedText :tooltip="row.kinds.length < 2 ? undefined : false">{{
-              raw(evidenceParts(row, t)[i])
+              raw(item.text)
             }}</OTruncatedText>
           </span>
           <OTag
-            v-if="row.kinds.length > MAX_CHIPS"
+            v-if="evidenceItems(row).length > MAX_CHIPS"
             class="shrink-0"
             variant="default-soft"
-            :label="t('telemetryAdvisor.overview.more', { count: row.kinds.length - MAX_CHIPS })"
+            :label="
+              t('telemetryAdvisor.overview.more', { count: evidenceItems(row).length - MAX_CHIPS })
+            "
             data-test="telemetry-advisor-overview-evidence-more"
           />
         </span>
@@ -267,9 +268,8 @@ const router = useRouter();
 const orgId = useOrgId();
 const { canPost } = useAdvisorRights();
 const kind = ref<FindingKind | "all">("all");
-const page = ref(1);
 const { sortBy, sortOrder, onSortChange } = useAdvisorSort<"stream" | "volume">(
-  page,
+  undefined,
   "volume",
   "desc",
 );
@@ -356,6 +356,10 @@ const columns = computed<OTableColumnDef<StreamRow>[]>(() => [
   { id: "actions", header: t("common.actions"), isAction: true },
 ]);
 
+const evidenceItems = (row: StreamRow) => {
+  const parts = evidenceParts(row, t);
+  return row.kinds.map(({ kind: k }, i) => ({ kind: k, text: parts[i] })).filter((p) => p.text);
+};
 const countLabel = ({ kind: k, count }: StreamRow["kinds"][number]) =>
   count > 1 && k in COUNT_KEYS
     ? t(COUNT_KEYS[k as keyof typeof COUNT_KEYS], { count }, count)
@@ -442,7 +446,6 @@ const rowActions = computed<OTableRowAction<StreamRow>[]>(() => [
           : false,
         onSelect: () => pick(f, redactOpen),
       })),
-    onSelect: () => {},
   },
   {
     id: "drop",
@@ -456,7 +459,6 @@ const rowActions = computed<OTableRowAction<StreamRow>[]>(() => [
         description: raw(formatBytes(finding.est_bytes_per_day)),
         onSelect: () => openDrop(target, null, finding.evidence),
       })),
-    onSelect: () => {},
   },
   {
     id: "retention",
@@ -484,13 +486,11 @@ const rowActions = computed<OTableRowAction<StreamRow>[]>(() => [
         disabled: canPost.value ? false : t("telemetryAdvisor.noPostRight"),
         onSelect: () => pick(f, ignoreOpen),
       })),
-    onSelect: () => {},
   },
 ]);
 
 const onKind = (value: unknown) => {
   kind.value = (value as FindingKind | "all") || "all";
-  page.value = 1;
 };
 const refresh = () => {
   void findingsQuery.refetch();

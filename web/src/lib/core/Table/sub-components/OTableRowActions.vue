@@ -74,8 +74,7 @@ const ordered = computed<ResolvedAction[]>(() => {
       const state = action.disabled?.(props.row) ?? false;
       const loading = mark(action.loading?.(props.row));
       const items = itemsOf(action);
-      const only = items.length === 1 ? items[0] : undefined;
-      const lone = !!only?.disabled;
+      const allOff = items.length > 0 && items.every((it) => it.disabled);
       const tone = action.tone === undefined ? undefined : read(action.tone);
       return {
         action,
@@ -86,8 +85,11 @@ const ordered = computed<ResolvedAction[]>(() => {
         shortcut: action.shortcut === undefined ? action.id : read(action.shortcut),
         dataTest:
           action.dataTest?.(props.row, props.index ?? 0) ?? `o2-table-row-action-${action.id}`,
-        disabled: state !== false || !!loading || lone,
-        reason: typeof state === "string" ? state : (loading?.label ?? (only && itemReason(only))),
+        disabled: state !== false || !!loading || allOff,
+        reason:
+          typeof state === "string"
+            ? state
+            : (loading?.label ?? (allOff ? itemReason(items[0]) : undefined)),
         loading,
         items,
       };
@@ -121,7 +123,7 @@ const hasMenu = (item: ResolvedAction) => item.items.length > 1;
 function run(item: ResolvedAction): void {
   if (item.disabled) return;
   if (item.items.length === 1) item.items[0].onSelect();
-  else if (!hasMenu(item)) item.action.onSelect(props.row);
+  else if (!hasMenu(item)) item.action.onSelect?.(props.row);
 }
 
 function pick(it: OTableRowActionItem): void {
@@ -239,6 +241,8 @@ function pick(it: OTableRowActionItem): void {
         <ODropdownSub
           v-if="hasMenu(item)"
           :text-value="item.label"
+          :disabled="item.disabled"
+          :description="item.reason"
           :data-test="`${item.dataTest}-menu`"
         >
           <template #icon-left><OIcon :name="item.icon" size="sm" /></template>

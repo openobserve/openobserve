@@ -245,6 +245,52 @@ describe("OTableRowActions", () => {
       expect(a.onSelect).toHaveBeenCalledTimes(1);
     });
 
+    it("an action-level disabled blocks the overflow sub menu with its reason", () => {
+      const actions = [
+        action("edit"),
+        action("pause"),
+        action("drop", {
+          items: () => [item("a"), item("b")],
+          disabled: () => raw("No right"),
+        }),
+        action("delete"),
+      ];
+      const sub = render(actions).wrapper.find("[data-sub]");
+      expect(sub.attributes("disabled")).toBeDefined();
+      expect(sub.attributes("description")).toBe("No right");
+    });
+
+    it("all items disabled disables the inline trigger with the first reason", async () => {
+      const blocked = (id: string, why: string) => ({ ...item(id), disabled: raw(why) });
+      const { wrapper } = render([
+        action("drop", { items: () => [blocked("a", "First"), blocked("b", "Second")] }),
+      ]);
+      const trigger = wrapper.find('[data-test="o2-table-row-action-drop"]');
+
+      expect(trigger.attributes("aria-disabled")).toBe("true");
+      expect(wrapper.text()).toContain("First");
+    });
+
+    it("one enabled item keeps the inline trigger enabled", () => {
+      const { wrapper } = render([
+        action("drop", { items: () => [{ ...item("a"), disabled: true }, item("b")] }),
+      ]);
+      const trigger = wrapper.find('[data-test="o2-table-row-action-drop"]');
+      expect(trigger.attributes("aria-disabled")).toBeUndefined();
+    });
+
+    it("all items disabled disables the overflow sub menu", () => {
+      const off = { ...item("a"), disabled: raw("Why") };
+      const actions = [
+        action("edit"),
+        action("pause"),
+        action("drop", { items: () => [off, { ...item("b"), disabled: true }] }),
+        action("delete"),
+      ];
+      const sub = render(actions).wrapper.find("[data-sub]");
+      expect(sub.attributes("disabled")).toBeDefined();
+    });
+
     it("in the overflow menu one item is a plain menu item that runs it", async () => {
       const one = item("a");
       const actions = [

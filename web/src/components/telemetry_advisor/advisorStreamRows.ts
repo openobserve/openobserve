@@ -102,7 +102,7 @@ export function evidenceParts(row: StreamRow, t: TranslateFn): string[] {
   });
 }
 
-/** Every reason, for the hover text. */
+/** Every reason joined; empty when no kind has evidence text. */
 export function evidenceOf(row: StreamRow, t: TranslateFn): string {
   return evidenceParts(row, t).filter(Boolean).join(" · ");
 }
