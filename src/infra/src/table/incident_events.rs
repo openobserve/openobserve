@@ -21,7 +21,7 @@ use sea_orm::{
 
 use crate::{
     db::{get_orm_client_ro, get_orm_client_rw},
-    table::entity::incident_events,
+    table::entity::{alert_incident_alerts, incident_events},
 };
 
 /// The author of the comments the system writes, such as a resolve while muted.
@@ -274,11 +274,8 @@ pub async fn reconstruct_if_empty(
 
     let txn = db.begin().await?;
 
-    let row = incident_events::Entity::find()
-        .filter(incident_events::Column::OrgId.eq(org_id))
-        .filter(incident_events::Column::IncidentId.eq(incident_id))
-        .one(&txn)
-        .await?;
+    // Locked like an append, so a comment landing mid-rebuild waits instead of being overwritten.
+    let row = locked_row(&txn, org_id, incident_id).one(&txn).await?;
 
     // Only touch rows that are genuinely empty. Anything with surviving events is left
     // alone — a partial rebuild must never displace real history.
@@ -299,17 +296,20 @@ pub async fn reconstruct_if_empty(
         return Ok(None);
     };
 
-    let alerts = super::entity::alert_incident_alerts::Entity::find()
-        .filter(super::entity::alert_incident_alerts::Column::IncidentId.eq(incident_id))
+    let alerts: Vec<(String, String, i64)> = alert_incident_alerts::Entity::find()
+        .select_only()
+        .column(alert_incident_alerts::Column::AlertId)
+        .column(alert_incident_alerts::Column::AlertName)
+        .column(alert_incident_alerts::Column::AlertFiredAt)
+        .filter(alert_incident_alerts::Column::IncidentId.eq(incident_id))
+        .into_tuple()
         .all(&txn)
         .await?;
 
     let events = build_reconstructed_events(
         incident.created_at,
         incident.resolved_at,
-        alerts
-            .into_iter()
-            .map(|a| (a.alert_id, a.alert_name, a.alert_fired_at)),
+        alerts.into_iter(),
     );
     let events_json = encode_events(&events)?;
     let count = events.len();

@@ -35,17 +35,25 @@ use config::{
         },
         oncall::{
             SubjectRef,
+            agent::{Confidence, PageAction, PageRecommendation},
+            confidence::{GradeTrust, min_band},
             rca_run::{
-                EndedBy, RcaRunRecord, RcaSubmit, RunEndInput, RunEndResult, protocol_stage,
-                record_run_end, stage_index,
+                BlindSpot, CUT_DEFECT, CauseEligibility, CheckContext, DisproofNote, EndedBy,
+                EvidenceLedger, Hypothesis, HypothesisStatus, LedgerTool, MAX_CAUSE_CHARS,
+                RcaOutcome, RcaRunRecord, RcaSubmit, RunEndInput, RunEndOptions, RunEndResult,
+                SavedBy, SubmittedVerdict, UNKNOWN_CAUSE, VerdictSource, build_ledger,
+                eligibility::{self, check_label},
+                protocol_stage, record_run_end, record_run_end_checked, stage_index,
             },
         },
+        stream::StreamType,
     },
     metrics::{
-        RCA_ANSWER_WAIT_SECONDS, RCA_CONFIDENCE_GRADE_TOTAL, RCA_HYPOTHESIS_LEFT_TESTING_TOTAL,
-        RCA_LEDGER_INVALID_CALL_TOTAL, RCA_LEDGER_TRUNCATED_TOTAL, RCA_OUTCOME_CLAIM_TOTAL,
-        RCA_OUTCOME_TOTAL, RCA_QUESTIONS_TOTAL, RCA_RUN_CONTINUATIONS_TOTAL,
-        RCA_RUN_DURATION_SECONDS, RCA_RUN_STEPS, RCA_RUN_TOOL_CALLS, RCA_RUNS_WITHOUT_REPORT_TOTAL,
+        RCA_ANSWER_WAIT_SECONDS, RCA_CONFIDENCE_GRADE_TOTAL, RCA_FIRST_HYPOTHESIS_SECONDS,
+        RCA_HYPOTHESIS_LEFT_TESTING_TOTAL, RCA_LEDGER_INVALID_CALL_TOTAL,
+        RCA_LEDGER_TRUNCATED_TOTAL, RCA_OUTCOME_CLAIM_TOTAL, RCA_OUTCOME_TOTAL,
+        RCA_QUESTIONS_TOTAL, RCA_RUN_CONTINUATIONS_TOTAL, RCA_RUN_DURATION_SECONDS, RCA_RUN_STEPS,
+        RCA_RUN_TOOL_CALLS, RCA_RUNS_SAVED_TOTAL, RCA_RUNS_WITHOUT_REPORT_TOTAL,
         RCA_TIMELINE_UNVERIFIED_TOTAL, RCA_UNVERIFIED_CITATIONS_TOTAL, RCA_VERDICT_REVISED_TOTAL,
     },
     utils::time::now_micros,
@@ -132,6 +140,22 @@ const SWEEP_CONCURRENCY: usize = 16;
 const MAX_QUESTIONS: i32 = 2;
 /// `rca_questions_total{result}` of a wait the deadline ended.
 const QUESTION_DEADLINE: &str = "deadline";
+const FILLED_PAGE_REASON: &str =
+    "The report carried no verdict, so the server filled it from the recorded hypotheses.";
+/// How long after a turn closed the sweeper keeps trying to fence its session; past it the run
+/// ends with no report rather than one a late batch could contradict.
+const FENCE_RETRY_US: i64 = 600_000_000;
+const UNFENCED_DETAILS: &str = "transcript: a late batch of the turn could not be fenced";
+/// `with_report_ref` fills an empty report reference, so its absence is not an invalid call.
+const REPORT_REF_FILLED: &str = "verdict.report_ref: missing, used empty";
+/// The server's analysis window, kept in `context_used` for the grader.
+const WINDOW_KEYS: [&str; 5] = [
+    "window_start_us",
+    "window_end_us",
+    "first_alert_at_us",
+    "impact_start_at",
+    "fired_at_us",
+];
 
 /// The user text of an RCA turn.
 #[derive(Debug, Clone, PartialEq)]
@@ -355,6 +379,17 @@ pub struct ForkedSession {
     pub stage: Option<String>,
 }
 
+/// What the sweeper's probe of a session's fence found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fence {
+    /// The epoch moved: no batch of an ended turn can commit.
+    Fenced,
+    /// Another node holds the turn lease and works the session, so this one backs off.
+    Busy,
+    /// Not proven; retried until [FENCE_RETRY_US] passes.
+    Failed,
+}
+
 /// Persist the session before admission; the detached turn always runs its finalizer.
 pub async fn start_rca_turn(
     run: RcaTurnRun,
@@ -363,36 +398,35 @@ pub async fn start_rca_turn(
     start_turn(run, prompt, None).await
 }
 
-/// Start on the persisted fork, preserving lineage and copied progress.
+/// Start on the persisted fork, preserving lineage and copied progress; `fresh` is the initial
+/// prompt of a start that must drop the fork.
 pub async fn start_forked_rca_turn(
     run: RcaTurnRun,
     fork: ForkedSession,
+    fresh: RcaPrompt,
 ) -> Result<TurnStarted, RcaTurnError> {
-    start_turn(run, RcaPrompt::Continue, Some(fork)).await
+    start_turn(run, fresh, Some(fork)).await
 }
 
+/// `prompt` opens a fresh session; a kept fork continues with [RcaPrompt::Continue] instead.
 async fn start_turn(
-    run: RcaTurnRun,
+    mut run: RcaTurnRun,
     prompt: RcaPrompt,
-    fork: Option<ForkedSession>,
+    mut fork: Option<ForkedSession>,
 ) -> Result<TurnStarted, RcaTurnError> {
-    // A cancel may have ended the run since the decision to continue it.
-    let mut recorded_context = None;
-    if run.session_id.is_some() {
-        match runs_table::get_rw(&run.org_id, &run.run_id).await {
-            Ok(Some(row)) if runs_table::to_item(&row).state == RunState::Running => {
-                recorded_context = runs_table::decode(row.context_used.as_deref());
-            }
-            Ok(_) => {
-                return Err(RcaTurnError::Other(format!(
-                    "run {} is no longer running",
-                    run.run_id
-                )));
-            }
-            Err(e) => return Err(RcaTurnError::Other(format!("{e:#}"))),
-        }
-    }
-    let prompt = prompt.render();
+    let mut capabilities = super::rca_capabilities::rca_capabilities(&run.org_id);
+    capabilities.traces = Some(
+        !crate::db::schema::list_streams_from_cache(&run.org_id, StreamType::Traces)
+            .await
+            .is_empty(),
+    );
+    super::rca_capabilities::enrich_context(&mut run.context, &capabilities);
+    let recorded_context = guard_start_history(&mut run, &mut fork).await?;
+    let prompt = if fork.is_some() {
+        RcaPrompt::Continue.render()
+    } else {
+        prompt.render()
+    };
     // The turn acts as the org's SRE agent, so that account's grants bound what it loads.
     let sre_agent = crate::organization::sre_agent_email(&run.org_id);
     let grants = turn_grants(&run.org_id, &sre_agent).await;
@@ -578,6 +612,148 @@ async fn start_turn(
     Ok(started)
 }
 
+/// Applies the case's history block before the start and returns the run's recorded context; a
+/// fork copied from a run that read now-blocked history is dropped.
+async fn guard_start_history(
+    run: &mut RcaTurnRun,
+    fork: &mut Option<ForkedSession>,
+) -> Result<Option<Value>, RcaTurnError> {
+    if run.session_id.is_none() {
+        block_case_history(run).await?;
+        if let Some(copied) = fork.as_ref()
+            && fork_holds_blocked_history(run, copied).await
+        {
+            log::warn!(
+                "[RCA_TURN] run {} starts on a fresh session: its copied session may hold case \
+                 history",
+                run.run_id
+            );
+            *fork = None;
+            // The incident launcher skipped this read because it expected to reuse the fork.
+            if let RunSubject::Incident(id) = &run.subject
+                && let Some(bundle) = crate::autoobserve::next_step::evidence_for_incident(
+                    &run.org_id,
+                    id,
+                    &run.run_id,
+                )
+                .await
+            {
+                run.context["evidence"] = serde_json::to_value(bundle)
+                    .map_err(|e| RcaTurnError::Other(format!("cannot encode evidence: {e}")))?;
+            }
+        }
+        return Ok(None);
+    }
+    // A cancel may have ended the run since the decision to continue it.
+    let (recorded, stored_session) = match runs_table::get_rw(&run.org_id, &run.run_id).await {
+        Ok(Some(row)) if runs_table::to_item(&row).state == RunState::Running => (
+            runs_table::decode::<Value>(row.context_used.as_deref()),
+            row.session_id,
+        ),
+        Ok(_) => {
+            return Err(RcaTurnError::Other(format!(
+                "run {} is no longer running",
+                run.run_id
+            )));
+        }
+        Err(e) => return Err(RcaTurnError::Other(format!("{e:#}"))),
+    };
+    guard_case_history(run, recorded.as_ref(), stored_session).await?;
+    Ok(recorded)
+}
+
+/// The fork's source run read history that the run's context now blocks; a fork without a
+/// source run id is held to the block alone.
+async fn fork_holds_blocked_history(run: &RcaTurnRun, fork: &ForkedSession) -> bool {
+    if !blocks_history(&run.context) {
+        return false;
+    }
+    match fork.resumed_from.get("run_id").and_then(Value::as_str) {
+        Some(source) => history_newly_blocked_since(&run.org_id, source, &run.context).await,
+        None => true,
+    }
+}
+
+/// A continuation on an incident that became a security case gets no history, and a fresh
+/// session when the old one may already hold it.
+async fn guard_case_history(
+    run: &mut RcaTurnRun,
+    recorded: Option<&Value>,
+    stored_session: Option<String>,
+) -> Result<(), RcaTurnError> {
+    if !block_case_history(run).await? {
+        return Ok(());
+    }
+    if history_newly_blocked(&run.context, recorded) {
+        log::warn!(
+            "[RCA_TURN] run {} continues on a fresh session: its session may hold case history",
+            run.run_id
+        );
+    }
+    run.session_id = case_session(
+        &run.context,
+        recorded,
+        run.session_id.take(),
+        stored_session,
+    );
+    Ok(())
+}
+
+/// Blocks history in the run's context when its incident is a security case now; false when the
+/// run has no incident.
+async fn block_case_history(run: &mut RcaTurnRun) -> Result<bool, RcaTurnError> {
+    let incident_id = match &run.subject {
+        RunSubject::Incident(id) => id,
+        RunSubject::Alert {
+            incident_id: Some(id),
+            ..
+        } => id,
+        RunSubject::Alert { .. } => return Ok(false),
+    };
+    // The primary: a replica may not show a case marked a moment ago.
+    let cases = infra::table::alert_incidents::security_cases_of(
+        &run.org_id,
+        std::slice::from_ref(incident_id),
+    )
+    .await
+    .map_err(|e| RcaTurnError::Other(format!("cannot read the case marker: {e}")))?;
+    if cases.get(incident_id).copied().unwrap_or(false) {
+        super::rca_capabilities::block_history(&mut run.context);
+    }
+    Ok(true)
+}
+
+/// Once the record blocks history, only its stored session is clean: a start that failed after
+/// saving a fresh session must not send its retry back to the old one.
+fn case_session(
+    context: &Value,
+    recorded: Option<&Value>,
+    session: Option<String>,
+    stored: Option<String>,
+) -> Option<String> {
+    if history_newly_blocked(context, recorded) {
+        None
+    } else if recorded.is_some_and(blocks_history) {
+        stored
+    } else {
+        session
+    }
+}
+
+fn blocks_history(context: &Value) -> bool {
+    context.get("history_reads_allowed") == Some(&Value::Bool(false))
+}
+
+/// The continuation count goes from the value this node read, since every scheduler node may
+/// sweep the same lost turn.
+fn continuation_claim(read: i16, counts: RunUpdate) -> RunUpdate {
+    RunUpdate {
+        continuations_inc: true,
+        expected_continuations: Some(read),
+        ..counts
+    }
+}
+
 /// Bound the agent health probe independently of the streaming timeout.
 async fn probe_health<E: std::fmt::Display>(
     probe: impl Future<Output = Result<HealthResponse, E>>,
@@ -633,12 +809,27 @@ fn context_used(
         .collect();
     let skills: Vec<&str> = skills.iter().map(|s| s.name.as_str()).collect();
     let toolsets: Vec<&str> = mcps.iter().map(|m| m.name.as_str()).collect();
-    json!({
+    let mut used = json!({
         "past_causes": past_causes,
         "skills": skills,
         "toolsets": toolsets,
         "memory": memory_used(memory, mcps),
-    })
+    });
+    // The grader trusts the capabilities the run was given, not the finalizer's own.
+    if let Some(capabilities) = context.get("capabilities") {
+        used["capabilities"] = capabilities.clone();
+    }
+    // A rival is ruled out across the server's window, not the agent's impact window.
+    for key in WINDOW_KEYS {
+        if let Some(value) = context.get(key) {
+            used[key] = value.clone();
+        }
+    }
+    // A later turn resumes this session only while its history stays blocked.
+    if context.get("history_reads_allowed") == Some(&Value::Bool(false)) {
+        used["history_reads_allowed"] = Value::Bool(false);
+    }
+    used
 }
 
 /// A continuation adds the revisions it delivers to the run's record; a failure only logs.
@@ -715,29 +906,53 @@ fn spawn_finalize(run: RcaTurnRun, turn_id: String, end: TurnEnd) {
         );
         return;
     };
-    let (org_id, run_id) = (run.org_id.clone(), run.run_id.clone());
-    // Boxed: the finalizer may start a turn whose end spawns the finalizer again.
-    let task: Pin<Box<dyn Future<Output = bool> + Send>> =
-        Box::pin(finalize(org_id, run_id, turn_id, end, Some(run), false));
-    runtime.spawn(task);
+    let run_id = run.run_id.clone();
+    runtime.spawn(retry_after_panic(run_id, move || {
+        let (org_id, run_id) = (run.org_id.clone(), run.run_id.clone());
+        // Boxed: the finalizer may start a turn whose end spawns the finalizer again.
+        let task: Pin<Box<dyn Future<Output = bool> + Send>> = Box::pin(finalize(
+            org_id,
+            run_id,
+            turn_id.clone(),
+            end.clone(),
+            Some(run.clone()),
+            Writer::Reported,
+            None,
+        ));
+        task
+    }));
+}
+
+/// A panicked finalizer runs once more on a fresh task instead of waiting for the sweeper; a
+/// retry after a started continuation stops at "followed by another one".
+async fn retry_after_panic<F>(run_id: String, attempt: F) -> bool
+where
+    F: Fn() -> Pin<Box<dyn Future<Output = bool> + Send>>,
+{
+    for tries in 1..=2 {
+        match tokio::spawn(attempt()).await {
+            Ok(ended) => return ended,
+            Err(e) => log::error!("[RCA_TURN] finalizer of run {run_id} failed (try {tries}): {e}"),
+        }
+    }
+    log::error!("[RCA_TURN] finalizer of run {run_id} gave up; the sweeper ends the run");
+    false
 }
 
 /// A committed report wins; cancellation permits only stats updates.
 pub async fn finalize_rca_run(org_id: String, run_id: String, turn_id: String, end: TurnEnd) {
-    finalize(org_id, run_id, turn_id, end, None, false).await;
+    finalize(org_id, run_id, turn_id, end, None, Writer::Reported, None).await;
 }
 
 /// [finalize_rca_run]; `true` when this call ended the run.
-///
-/// `orphaned`: the caller proved the turn's node gone, so a transcript that cannot be read ends
-/// the run now instead of after the stale threshold.
 async fn finalize(
     org_id: String,
     run_id: String,
     turn_id: String,
     end: TurnEnd,
     resume: Option<RcaTurnRun>,
-    orphaned: bool,
+    writer: Writer,
+    swept_continuations: Option<i16>,
 ) -> bool {
     let run = match runs_table::get_rw(&org_id, &run_id).await {
         Ok(Some(run)) => run,
@@ -750,6 +965,10 @@ async fn finalize(
             return false;
         }
     };
+    // The claim precedes admission, so the next turn may not yet be visible in the session.
+    if swept_continuations.is_some_and(|seen| seen != run.continuations) {
+        return false;
+    }
     let item = runs_table::to_item(&run);
 
     let (events, turns) = match read_session(&org_id, run.session_id.as_deref()).await {
@@ -757,7 +976,8 @@ async fn finalize(
         Err(e) => {
             let timeout = get_o2_config().incidents.rca_timeout_secs;
             if item.state.is_terminal()
-                || (!orphaned && !is_stale(item.state, run.updated_at, now_micros(), timeout))
+                || (writer != Writer::Gone
+                    && !is_stale(item.state, run.updated_at, now_micros(), timeout))
             {
                 log::warn!(
                     "[RCA_TURN] cannot read the transcript of run {run_id}: {e:#}; the sweeper retries"
@@ -771,6 +991,11 @@ async fn finalize(
     // A later turn of the session (a continuation) owns the run now.
     if turns.last().is_some_and(|turn| turn.turn_id != turn_id) {
         log::info!("[RCA_TURN] turn {turn_id} of run {run_id} was followed by another one");
+        return false;
+    }
+
+    // A retried callback can arrive after the claim but before the new turn exists.
+    if continuation_pending(&turns, &run) {
         return false;
     }
 
@@ -789,6 +1014,8 @@ async fn finalize(
             .find(|turn| turn.turn_id == turn_id)
             .and_then(|turn| turn.error_code.clone()),
         turn_message: end.error_message,
+        settled: end.settled,
+        unfenced: writer == Writer::Unfenced,
         usage: events.as_deref().map(RunUsage::of).unwrap_or_default(),
         org_id,
         run,
@@ -842,6 +1069,17 @@ pub(crate) fn continuation_start_failure(
     (ERROR_INTERRUPTED, INTERRUPTED_REASON, details)
 }
 
+/// What the caller of [finalize] proved about the turn's writer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Writer {
+    /// Only what the turn end reports.
+    Reported,
+    /// The turn's node is gone, so an unreadable transcript ends the run now, not when stale.
+    Gone,
+    /// The sweeper gave up proving the session fenced; a late batch may still commit.
+    Unfenced,
+}
+
 /// Transcript and counts are absent when session recovery failed.
 struct RunEnd {
     org_id: String,
@@ -854,11 +1092,15 @@ struct RunEnd {
     turn_error: Option<String>,
     /// The message of the turn's last error, when the turn ended on this node.
     turn_message: Option<String>,
+    /// No batch of the turn can still commit, so the transcript is final.
+    settled: bool,
+    /// An unsettled end that will never be proven settled: no report is saved from it.
+    unfenced: bool,
     usage: RunUsage,
 }
 
 impl RunEnd {
-    async fn end(&self, result: TurnResult, turn_id: &str, resume: Option<RcaTurnRun>) -> bool {
+    async fn end(mut self, result: TurnResult, turn_id: &str, resume: Option<RcaTurnRun>) -> bool {
         if self.item.state.is_terminal() {
             // Counts only.
             self.write_final_stats().await;
@@ -871,13 +1113,32 @@ impl RunEnd {
     }
 
     async fn end_live(
-        &self,
+        &mut self,
         result: TurnResult,
         turn_id: &str,
         resume: Option<RcaTurnRun>,
     ) -> Option<RunState> {
         let transcript = self.transcript.as_ref();
         let deadline_closed = self.run.deadline_closed_at.is_some();
+        // Checked first: a batch still in flight may carry a later report or question.
+        if !self.settled && self.unfenced {
+            log::warn!(
+                "[RCA_TURN] turn {turn_id} of run {} could not be fenced; it ends with no report",
+                self.run.run_id
+            );
+            let (code, reason) = no_report_error(result, self.turn_error.is_some());
+            return self
+                .fail_without_report(code, reason, Some(UNFENCED_DETAILS.to_string()))
+                .await;
+        }
+        // A late batch may still add the report, so the sweeper ends the run once it is fenced.
+        if !self.settled {
+            log::warn!(
+                "[RCA_TURN] turn {turn_id} of run {} may still commit events; ending it later",
+                self.run.run_id
+            );
+            return None;
+        }
         // Only an incident run waits; once its deadline closed it never waits again.
         if self.item.subject_type == RunSubjectType::Incident
             && !deadline_closed
@@ -905,6 +1166,17 @@ impl RunEnd {
         {
             // A continuation ends the run only by failing it.
             return ended.then_some(RunState::Failed);
+        }
+        if let Some(saved_by) = saved_by(result, self.turn_error.is_some())
+            && let Some(transcript) = self.transcript.as_ref()
+            && let Some((ledger, eligibility)) = self.ledger_view(transcript)
+        {
+            let submit = saved_submit(&self.run.subject_id, saved_by, &ledger, &eligibility);
+            let provenance = Provenance {
+                saved_by: Some(saved_by),
+                verdict_source: Some(VerdictSource::Ledger),
+            };
+            return self.finish(transcript, &submit, provenance).await;
         }
         let (code, reason) = no_report_error(result, self.turn_error.is_some());
         self.fail_without_report(code, reason, self.turn_details(result))
@@ -1058,8 +1330,12 @@ impl RunEnd {
 
     /// The final stats and summary counts, written with the run's end.
     fn counts(&self) -> RunUpdate {
+        let guarded = RunUpdate {
+            expected_continuations: Some(self.run.continuations),
+            ..Default::default()
+        };
         let Some(thread) = self.thread.as_ref() else {
-            return RunUpdate::default();
+            return guarded;
         };
         RunUpdate {
             stats: Some(RunStats {
@@ -1076,7 +1352,7 @@ impl RunEnd {
                 reusable_steps: self.reusable_steps,
                 ..Default::default()
             }),
-            ..Default::default()
+            ..guarded
         }
     }
 
@@ -1128,7 +1404,48 @@ impl RunEnd {
         needs_detail(&self.transcript.as_ref()?.questions.last()?.need)
     }
 
+    /// A markdown-only submit keeps its markdown; the ledger fills its verdict, capped at medium.
     async fn complete(&self, transcript: &RunTranscript, submit: &RcaSubmit) -> Option<RunState> {
+        if submit.verdict.is_none()
+            && let Some((ledger, eligibility)) = self.ledger_view(transcript)
+        {
+            let filled = RcaSubmit {
+                verdict: Some(ledger_verdict(
+                    &self.run.subject_id,
+                    &ledger,
+                    &eligibility,
+                    FILLED_PAGE_REASON,
+                )),
+                ..submit.clone()
+            };
+            let provenance = Provenance {
+                saved_by: None,
+                verdict_source: Some(VerdictSource::Ledger),
+            };
+            return self.finish(transcript, &filled, provenance).await;
+        }
+        self.finish(transcript, submit, Provenance::default()).await
+    }
+
+    /// The folded ledger with at least one hypothesis, judged as the grader will judge it.
+    fn ledger_view(
+        &self,
+        transcript: &RunTranscript,
+    ) -> Option<(EvidenceLedger, CauseEligibility)> {
+        let (ledger, ..) = build_ledger(&transcript.calls, Some(now_micros()));
+        let ledger = ledger.filter(|l| !l.hypotheses.is_empty())?;
+        let context = run_check_context(self.run.context_used.as_deref());
+        let trust = run_grade_trust(self.run.context_used.as_deref(), &self.org_id);
+        let eligibility = eligibility::evaluate(&ledger, &transcript.tool_log, &context, &trust);
+        Some((ledger, eligibility))
+    }
+
+    async fn finish(
+        &self,
+        transcript: &RunTranscript,
+        submit: &RcaSubmit,
+        provenance: Provenance,
+    ) -> Option<RunState> {
         let submit = &self.with_report_ref(submit);
         let ended_by = if self.run.deadline_closed_at.is_some() {
             EndedBy::AnswerDeadline
@@ -1136,16 +1453,26 @@ impl RunEnd {
             EndedBy::Agent
         };
         let authors = self.steer_authors().await;
-        let mut end = record_run_end(&RunEndInput {
-            submit: Some(submit),
-            calls: &transcript.calls,
-            tool_log: &transcript.tool_log,
-            stages_run: &transcript.stages_run,
-            ended_by,
-            completed: true,
-            steer_authors: &authors,
-            ended_at_us: now_micros(),
-        });
+        let trust = run_grade_trust(self.run.context_used.as_deref(), &self.org_id);
+        let mut end = record_run_end_checked(
+            &RunEndInput {
+                submit: Some(submit),
+                calls: &transcript.calls,
+                tool_log: &transcript.tool_log,
+                stages_run: &transcript.stages_run,
+                ended_by,
+                completed: true,
+                steer_authors: &authors,
+                ended_at_us: now_micros(),
+            },
+            &trust,
+            &RunEndOptions {
+                checks: Some(run_check_context(self.run.context_used.as_deref())),
+                max_band: provenance.max_band(),
+            },
+        );
+        end.record.saved_by = provenance.saved_by;
+        end.record.verdict_source = provenance.verdict_source;
         if ended_by == EndedBy::AnswerDeadline {
             end.record.answer_deadline_need = transcript
                 .questions
@@ -1153,6 +1480,15 @@ impl RunEnd {
                 .and_then(|q| need_text(&q.need))
                 .map(str::to_string);
         }
+        let report = match provenance.saved_by {
+            Some(saved_by) => saved_report(
+                self.item.subject_type,
+                &self.run.subject_id,
+                saved_by,
+                &end.record,
+            ),
+            None => submit.markdown.clone(),
+        };
         let record = &end.record;
         let mut patch = RunUpdate {
             outcome: record.outcome.as_ref().map(|o| o.as_str().to_string()),
@@ -1170,14 +1506,18 @@ impl RunEnd {
             let summary = patch.summary.get_or_insert_with(RunSummaryPatch::default);
             summary.detail = Some(detail);
         }
-        match rca_runs::complete_run(&self.org_id, &self.run.run_id, &submit.markdown, patch).await
-        {
+        match rca_runs::complete_run(&self.org_id, &self.run.run_id, &report, patch).await {
             Ok(true) => {
                 count_run_end(&self.org_id, self.item.trigger, RunState::Completed, "");
                 count_record(&self.org_id, self.item.trigger, &end);
+                if let Some(saved_by) = provenance.saved_by {
+                    RCA_RUNS_SAVED_TOTAL
+                        .with_label_values(&[self.org_id.as_str(), saved_by.as_str()])
+                        .inc();
+                }
                 self.report_defects(submit);
                 self.observe(RunState::Completed);
-                self.deliver(&submit.markdown, &end).await;
+                self.deliver(&report, &end).await;
                 Some(RunState::Completed)
             }
             // Ended meanwhile (a cancel wins over a report): it keeps its counts.
@@ -1304,21 +1644,38 @@ impl RunEnd {
     }
 
     fn report_defects(&self, submit: &RcaSubmit) {
-        if submit.defects.is_empty() {
+        let defects: Vec<&str> = submit
+            .defects
+            .iter()
+            .map(String::as_str)
+            .filter(|defect| *defect != REPORT_REF_FILLED)
+            .collect();
+        if defects.is_empty() {
             return;
         }
         log::warn!(
             "[RCA_TURN] org {} run {}: the submitted report needed repair: {}",
             self.org_id,
             self.run.run_id,
-            submit.defects.join("; ")
+            defects.join("; ")
         );
-        RCA_LEDGER_INVALID_CALL_TOTAL
-            .with_label_values(&[self.org_id.as_str(), SUBMIT_REPORT])
-            .inc_by(submit.defects.len() as u64);
+        // Text cut to its limit is kept, so it counts as a truncation, not as an invalid call.
+        let (cuts, invalid): (Vec<&str>, Vec<&str>) = defects
+            .into_iter()
+            .partition(|defect| defect.contains(CUT_DEFECT));
+        for cut in cuts {
+            RCA_LEDGER_TRUNCATED_TOTAL
+                .with_label_values(&[self.org_id.as_str(), cut_field(cut).as_str()])
+                .inc();
+        }
+        if !invalid.is_empty() {
+            RCA_LEDGER_INVALID_CALL_TOTAL
+                .with_label_values(&[self.org_id.as_str(), SUBMIT_REPORT])
+                .inc_by(invalid.len() as u64);
+        }
     }
 
-    async fn resume(&self, run: RcaTurnRun, turn_id: &str) -> Option<bool> {
+    async fn resume(&mut self, run: RcaTurnRun, turn_id: &str) -> Option<bool> {
         self.resume_with(
             run,
             turn_id,
@@ -1330,7 +1687,7 @@ impl RunEnd {
 
     /// [Self::resume] with the turn start and the "an agent client exists" check given.
     async fn resume_with<S, F>(
-        &self,
+        &mut self,
         run: RcaTurnRun,
         turn_id: &str,
         start: S,
@@ -1340,12 +1697,16 @@ impl RunEnd {
         S: FnMut(RcaTurnRun) -> F,
         F: Future<Output = Result<TurnStarted, RcaTurnError>>,
     {
-        let patch = RunUpdate {
-            continuations_inc: true,
-            ..self.counts()
-        };
+        let patch = continuation_claim(self.run.continuations, self.counts());
         match rca_runs::update_run(&self.org_id, &self.run.run_id, patch).await {
-            Ok(true) => {}
+            Ok(true) => self.run.continuations += 1,
+            Ok(false) if self.claimed_elsewhere().await => {
+                log::info!(
+                    "[RCA_TURN] run {}: another node continues turn {turn_id}",
+                    self.run.run_id
+                );
+                return Some(false);
+            }
             Ok(false) => {
                 self.write_final_stats().await;
                 return Some(false);
@@ -1391,6 +1752,16 @@ impl RunEnd {
                 )
             }
         }
+    }
+
+    /// Another node's claim moved `continuations` past the value this ending read; that node's
+    /// turn owns the run's counts now.
+    async fn claimed_elsewhere(&self) -> bool {
+        runs_table::get_rw(&self.org_id, &self.run.run_id)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|row| row.continuations != self.run.continuations)
     }
 
     async fn start_continuation<S, F>(
@@ -1529,6 +1900,21 @@ impl RunEnd {
             self.run.started_at,
             self.thread.as_ref(),
         );
+        observe_first_hypothesis(&self.org_id, self.run.started_at, self.transcript.as_ref());
+    }
+}
+
+/// Where a completed run's report and verdict came from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Provenance {
+    saved_by: Option<SavedBy>,
+    verdict_source: Option<VerdictSource>,
+}
+
+impl Provenance {
+    /// A verdict the server built from the ledger is never above medium.
+    fn max_band(&self) -> Option<Confidence> {
+        (self.verdict_source == Some(VerdictSource::Ledger)).then_some(Confidence::Medium)
     }
 }
 
@@ -1547,6 +1933,23 @@ pub(crate) fn observe_end(
     }
 }
 
+fn observe_first_hypothesis(org_id: &str, started_at_us: i64, transcript: Option<&RunTranscript>) {
+    if let Some(seconds) = transcript.and_then(|t| first_hypothesis_seconds(t, started_at_us)) {
+        RCA_FIRST_HYPOTHESIS_SECONDS
+            .with_label_values(&[org_id])
+            .observe(seconds);
+    }
+}
+
+/// A resumed run's session holds the source run's calls, which predate this run's start.
+fn first_hypothesis_seconds(transcript: &RunTranscript, started_at_us: i64) -> Option<f64> {
+    let call = transcript
+        .calls
+        .iter()
+        .find(|call| call.tool == LedgerTool::Hypothesis && call.at_us >= started_at_us)?;
+    Some((call.at_us - started_at_us) as f64 / 1_000_000.0)
+}
+
 fn observe_counts(org_id: &str, thread: &ThreadStats) {
     RCA_RUN_STEPS
         .with_label_values(&[org_id])
@@ -1554,6 +1957,37 @@ fn observe_counts(org_id: &str, thread: &ThreadStats) {
     RCA_RUN_TOOL_CALLS
         .with_label_values(&[org_id])
         .observe(f64::from(thread.tool_calls));
+}
+
+fn run_grade_trust(context_used: Option<&str>, org_id: &str) -> GradeTrust {
+    let current = super::rca_capabilities::rca_capabilities(org_id);
+    let context = runs_table::decode::<Value>(context_used);
+    let used = context
+        .as_ref()
+        .and_then(|context| context.get("capabilities"));
+    GradeTrust {
+        super_cluster: used
+            .and_then(|value| value.get("super_cluster"))
+            .and_then(Value::as_bool)
+            .unwrap_or(current.super_cluster),
+        serving_region: used
+            .and_then(|value| value.get("serving_region"))
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    }
+}
+
+fn run_check_context(context_used: Option<&str>) -> CheckContext {
+    CheckContext::from_context_used(runs_table::decode::<Value>(context_used).as_ref())
+}
+
+/// A timed-out turn, or one that ended cleanly with no submit, can be saved from its ledger.
+fn saved_by(result: TurnResult, turn_failed: bool) -> Option<SavedBy> {
+    match result {
+        TurnResult::Timeout => Some(SavedBy::TurnTimeout),
+        TurnResult::Persisted if !turn_failed => Some(SavedBy::NoSubmit),
+        _ => None,
+    }
 }
 
 fn partial_end(
@@ -1583,27 +2017,238 @@ fn deadline_report(question: Option<&TranscriptQuestion>, record: &RcaRunRecord)
             report.push_str(&format!("\n**Needed:** {}\n", question.need));
         }
     }
-    if !record.ledger.hypotheses.is_empty() {
-        report.push_str("\n### Hypotheses\n\n");
-        for hypothesis in &record.ledger.hypotheses {
-            report.push_str(&format!(
-                "- **{}** ({})",
-                hypothesis.statement,
-                hypothesis.status.as_str().replace('_', " ")
-            ));
-            if !hypothesis.reason.is_empty() {
-                report.push_str(&format!(": {}", hypothesis.reason));
-            }
-            report.push('\n');
-        }
-    }
-    if !record.blind_spots.is_empty() {
-        report.push_str("\n### Not checked\n\n");
-        for spot in &record.blind_spots {
-            report.push_str(&format!("- **{}**: {}\n", spot.title, spot.why));
-        }
-    }
+    push_hypotheses(&mut report, "Hypotheses", &record.ledger.hypotheses);
+    push_blind_spots(&mut report, &record.blind_spots);
     report
+}
+
+/// The verdict a ledger supports: only causes that survived their disproof checks are named,
+/// and of contributing causes only the earliest, which is the one the grader scores.
+fn ledger_verdict(
+    report_ref: &str,
+    ledger: &EvidenceLedger,
+    eligibility: &CauseEligibility,
+    page_reason: &str,
+) -> SubmittedVerdict {
+    let roots = statements(ledger, &eligibility.eligible_roots);
+    let contributing = statements(ledger, &eligibility.eligible_contributing);
+    let (cause, outcome) = match (roots.len(), contributing.first()) {
+        (0, None) => (UNKNOWN_CAUSE.to_string(), RcaOutcome::Inconclusive),
+        (0, Some(first)) => (first.to_string(), RcaOutcome::ContributingFactor),
+        (1, _) => (roots.join("; "), RcaOutcome::RootCauseIdentified),
+        _ => (roots.join("; "), RcaOutcome::MultipleRootCauses),
+    };
+    SubmittedVerdict {
+        probable_cause: cause.chars().take(MAX_CAUSE_CHARS).collect(),
+        claimed_confidence: Confidence::Medium,
+        claimed_outcome: outcome,
+        suspect_change: None,
+        impacted_services: Vec::new(),
+        impact: None,
+        page_recommendation: PageRecommendation {
+            action: PageAction::Page,
+            severity_suggestion: None,
+            reason: page_reason.to_string(),
+        },
+        proposed_actions: Vec::new(),
+        report_ref: report_ref.to_string(),
+        next_step: None,
+        advice_cause_ids: Vec::new(),
+    }
+}
+
+fn statements<'a>(ledger: &'a EvidenceLedger, ids: &[String]) -> Vec<&'a str> {
+    ids.iter()
+        .filter_map(|id| ledger.hypotheses.iter().find(|h| h.id == *id))
+        .map(|h| h.statement.as_str())
+        .collect()
+}
+
+/// The verdict of a run that ended without a submit; its report is written once it is graded.
+fn saved_submit(
+    subject_id: &str,
+    saved_by: SavedBy,
+    ledger: &EvidenceLedger,
+    eligibility: &CauseEligibility,
+) -> RcaSubmit {
+    let page_reason = match saved_by {
+        SavedBy::TurnTimeout => {
+            "The analysis hit its time limit before it submitted a report; a responder should \
+             review the saved findings."
+        }
+        SavedBy::NoSubmit => {
+            "The analysis ended without submitting a report; a responder should review the \
+             saved findings."
+        }
+    };
+    RcaSubmit {
+        markdown: String::new(),
+        verdict: Some(ledger_verdict(subject_id, ledger, eligibility, page_reason)),
+        timeline: Vec::new(),
+        defects: Vec::new(),
+    }
+}
+
+/// The report of a saved run, from its graded record: each cause with its own band and only
+/// its verified citations.
+fn saved_report(
+    subject_type: RunSubjectType,
+    subject_id: &str,
+    saved_by: SavedBy,
+    record: &RcaRunRecord,
+) -> String {
+    let (heading, provenance) = match saved_by {
+        SavedBy::TurnTimeout => (
+            "Saved at the time limit",
+            "The analysis hit its time limit before it submitted a report.",
+        ),
+        SavedBy::NoSubmit => (
+            "Saved without a submitted report",
+            "The analysis ended without submitting a report.",
+        ),
+    };
+    let subject = match subject_type {
+        RunSubjectType::Incident => "incident",
+        RunSubjectType::Alert => "alert",
+    };
+    let mut report = format!(
+        "# Analysis of {subject} {subject_id}\n\n## {heading}\n\n{provenance} This report lists \
+         the hypotheses it recorded; its confidence is at most medium.\n"
+    );
+    report.push_str("\n### Supported causes\n\n");
+    let graded = graded_causes(record);
+    if graded.is_empty() {
+        report.push_str("None: the cause is unknown.\n");
+    }
+    let tentative_run = record.outcome == Some(RcaOutcome::Inconclusive);
+    for (h, band) in &graded {
+        let grade = if *band == Confidence::Low || tentative_run {
+            format!("tentative: {} confidence", band.as_str())
+        } else {
+            format!("{} confidence", band.as_str())
+        };
+        report.push_str(&format!(
+            "- **{}** ({}, {grade})",
+            h.statement,
+            status_text(h)
+        ));
+        let cited = verified_ids(record, &h.id);
+        if !cited.is_empty() {
+            report.push_str(&format!(" · evidence {}", cited.join(", ")));
+        }
+        report.push('\n');
+    }
+    let mut failed: Vec<&DisproofNote> = Vec::new();
+    for note in record.grade.iter().flat_map(|g| &g.disproof) {
+        if note.fails() && !failed.iter().any(|f| f.hypothesis_id == note.hypothesis_id) {
+            failed.push(note);
+        }
+    }
+    if !failed.is_empty() {
+        report.push_str("\n### Ruled out by a disproof check\n\n");
+        for note in &failed {
+            let statement = record
+                .ledger
+                .hypotheses
+                .iter()
+                .find(|h| h.id == note.hypothesis_id)
+                .map_or(note.statement.as_str(), |h| h.statement.as_str());
+            report.push_str(&format!(
+                "- **{statement}**: ruled out by the {} check\n",
+                check_label(note.check)
+            ));
+        }
+    }
+    let unconfirmed: Vec<Hypothesis> = record
+        .ledger
+        .hypotheses
+        .iter()
+        .filter(|h| {
+            !graded.iter().any(|(g, _)| g.id == h.id)
+                && !failed.iter().any(|n| n.hypothesis_id == h.id)
+        })
+        .cloned()
+        .collect();
+    push_hypotheses(&mut report, "Not confirmed", &unconfirmed);
+    push_blind_spots(&mut report, &record.blind_spots);
+    report
+}
+
+/// The causes the grade scored, each with its own band; empty when none survived its checks.
+fn graded_causes(record: &RcaRunRecord) -> Vec<(&Hypothesis, Confidence)> {
+    let Some(grade) = record.grade.as_ref() else {
+        return Vec::new();
+    };
+    let find = |id: &str| record.ledger.hypotheses.iter().find(|h| h.id == id);
+    let failed = |id: &str| {
+        grade
+            .disproof
+            .iter()
+            .any(|n| n.fails() && n.hypothesis_id == id)
+    };
+    if !grade.causes.is_empty() {
+        return grade
+            .causes
+            .iter()
+            .filter_map(|c| Some((find(&c.hypothesis_id)?, min_band(grade.band, c.graded))))
+            .collect();
+    }
+    grade
+        .subject_id
+        .as_deref()
+        .and_then(find)
+        .filter(|h| {
+            matches!(
+                h.status,
+                HypothesisStatus::RootCause | HypothesisStatus::Contributing
+            ) && !failed(&h.id)
+        })
+        .map(|h| vec![(h, grade.band)])
+        .unwrap_or_default()
+}
+
+/// The hypothesis' evidence ids that verified, in evidence-entry order.
+fn verified_ids<'a>(record: &'a RcaRunRecord, hypothesis_id: &str) -> Vec<&'a str> {
+    let mut ids: Vec<&str> = Vec::new();
+    for c in record
+        .evidence
+        .iter()
+        .flat_map(|e| &e.citations)
+        .filter(|c| c.hypothesis_id == hypothesis_id)
+    {
+        if !ids.contains(&c.evidence_id.as_str()) {
+            ids.push(c.evidence_id.as_str());
+        }
+    }
+    ids
+}
+
+fn status_text(h: &Hypothesis) -> String {
+    h.status.as_str().replace('_', " ")
+}
+
+fn push_hypotheses(report: &mut String, heading: &str, hypotheses: &[Hypothesis]) {
+    if hypotheses.is_empty() {
+        return;
+    }
+    report.push_str(&format!("\n### {heading}\n\n"));
+    for h in hypotheses {
+        report.push_str(&format!("- **{}** ({})", h.statement, status_text(h)));
+        if !h.reason.is_empty() {
+            report.push_str(&format!(": {}", h.reason));
+        }
+        report.push('\n');
+    }
+}
+
+fn push_blind_spots(report: &mut String, blind_spots: &[BlindSpot]) {
+    if blind_spots.is_empty() {
+        return;
+    }
+    report.push_str("\n### Not checked\n\n");
+    for spot in blind_spots {
+        report.push_str(&format!("- **{}**: {}\n", spot.title, spot.why));
+    }
 }
 
 /// `rca_runs.result`; `None` (logged) when the record does not serialize.
@@ -1615,6 +2260,22 @@ fn record_json(run_id: &str, record: &RcaRunRecord) -> Option<Value> {
             None
         }
     }
+}
+
+/// The truncation label of a report cut defect: its field path without entry indexes.
+fn cut_field(defect: &str) -> String {
+    let field = defect.split(CUT_DEFECT).next().unwrap_or_default();
+    let mut label = String::with_capacity(field.len());
+    let mut in_index = false;
+    for c in field.chars() {
+        match c {
+            '[' => in_index = true,
+            ']' => in_index = false,
+            c if !in_index => label.push(c),
+            _ => {}
+        }
+    }
+    label
 }
 
 /// The verdict and ledger counts of a run whose end this finalizer wrote, once per run.
@@ -2078,6 +2739,7 @@ where
             None
         }
     };
+    observe_first_hypothesis(org_id, run.started_at, transcript.as_ref());
     reconcile_steering(org_id, &run, transcript.as_ref(), Some(RunState::Cancelled)).await;
     // No verdict is coming, so nothing may go on holding a page for one.
     rca_service::skip_analysis_for_incident(org_id, incident_id).await;
@@ -2128,6 +2790,24 @@ pub(crate) async fn start_resumed_turn(
         .await
         .map_err(|e| RcaTurnError::Other(format!("{e:#}")))?;
     start_rca_turn(turn_run, prompt).await
+}
+
+/// `context` blocks history that the run's recorded first context did not block.
+pub(crate) fn history_newly_blocked(context: &Value, recorded: Option<&Value>) -> bool {
+    blocks_history(context) && !recorded.is_some_and(blocks_history)
+}
+
+/// [history_newly_blocked] against `run_id`'s record; an unreadable record allowed history.
+pub(crate) async fn history_newly_blocked_since(
+    org_id: &str,
+    run_id: &str,
+    context: &Value,
+) -> bool {
+    let recorded = match runs_table::get_rw(org_id, run_id).await {
+        Ok(Some(row)) => runs_table::decode::<Value>(row.context_used.as_deref()),
+        _ => None,
+    };
+    history_newly_blocked(context, recorded.as_ref())
 }
 
 pub(crate) fn count_question_end(org_id: &str, result: &str, run: &RunRow) {
@@ -2277,6 +2957,8 @@ async fn end_at_deadline(org_id: &str, run_id: &str) -> bool {
         reusable_steps: fork::reusable_steps(&events),
         turn_error: None,
         turn_message: None,
+        settled: true,
+        unfenced: false,
         usage: RunUsage::of(&events),
         run,
         item,
@@ -2291,7 +2973,7 @@ async fn sweep_run(run: RunRow, now: i64, timeout_secs: u64) -> anyhow::Result<b
         let turns = ai_chat_turns::list_for_session(&run.org_id, &session_id).await?;
         // Allow the resumed turn its admission grace period before applying lost-turn rules.
         if let Some(turn) = turns.last()
-            && !resumed_after(turn, run.updated_at)
+            && !resumed_after(&turns, &run)
         {
             let Some(result) = lost_turn_result(turn, now, timeout_secs) else {
                 if turn.status == ai_chat_turns::TURN_RUNNING {
@@ -2299,39 +2981,7 @@ async fn sweep_run(run: RunRow, now: i64, timeout_secs: u64) -> anyhow::Result<b
                 }
                 return Ok(false);
             };
-            if turn.status == ai_chat_turns::TURN_RUNNING
-                && let Err(e) = ai_chat_turns::finish(
-                    &run.org_id,
-                    &session_id,
-                    &turn.turn_id,
-                    ai_chat_turns::TURN_INTERRUPTED,
-                    Some(STREAM_INTERRUPTED),
-                    None,
-                    turn.end_seq,
-                    now,
-                )
-                .await
-            {
-                log::warn!(
-                    "[RCA_TURN] could not close the dead turn {} of run {}: {e}",
-                    turn.turn_id,
-                    run.run_id
-                );
-            }
-            let end = TurnEnd {
-                result,
-                committed_seq: turn.end_seq.unwrap_or(ai_chat_sessions::NO_SEQ),
-                error_message: None,
-            };
-            return Ok(finalize(
-                run.org_id,
-                run.run_id,
-                turn.turn_id.clone(),
-                end,
-                None,
-                false,
-            )
-            .await);
+            return end_lost_turn(run, &session_id, turn, result, now).await;
         }
     }
     // No turn row: admission never finished, so the stale rule applies.
@@ -2352,15 +3002,18 @@ async fn sweep_run(run: RunRow, now: i64, timeout_secs: u64) -> anyhow::Result<b
         reusable_steps: None,
         turn_error: None,
         turn_message: None,
+        settled: true,
+        unfenced: false,
         usage: RunUsage::default(),
     };
-    if !rca_runs::fail_run(
+    if !rca_runs::fail_run_with(
         &ending.org_id,
         &ending.run.run_id,
         ending.item.trigger,
         runs_table::STALE_ERROR_CODE,
         runs_table::STALE_ERROR_REASON,
         None,
+        ending.counts(),
     )
     .await?
     {
@@ -2375,6 +3028,80 @@ async fn sweep_run(run: RunRow, now: i64, timeout_secs: u64) -> anyhow::Result<b
     }
     ending.reconcile(Some(RunState::Failed)).await;
     Ok(true)
+}
+
+/// Ends a turn whose node never finalized it, once no late batch of it can commit.
+async fn end_lost_turn(
+    run: RunRow,
+    session_id: &str,
+    turn: &ai_chat_turns::Model,
+    result: TurnResult,
+    now: i64,
+) -> anyhow::Result<bool> {
+    if turn.status == ai_chat_turns::TURN_RUNNING
+        && !ai_chat_turns::finish(
+            &run.org_id,
+            session_id,
+            &turn.turn_id,
+            ai_chat_turns::TURN_INTERRUPTED,
+            Some(STREAM_INTERRUPTED),
+            None,
+            turn.end_seq,
+            now,
+        )
+        .await?
+    {
+        return Ok(false);
+    }
+    // A writer past its grace may still be committing; only a moved epoch proves it can't.
+    let fence = fence_session(&run.org_id, session_id, now).await;
+    if fence == Fence::Busy {
+        log::info!(
+            "[RCA_TURN] session {session_id} of run {} is held by another node",
+            run.run_id
+        );
+        return Ok(false);
+    }
+    let settled = fence == Fence::Fenced;
+    let closed_at = match turn.status.as_str() {
+        ai_chat_turns::TURN_RUNNING => now,
+        _ => turn.ended_at.unwrap_or(turn.started_at),
+    };
+    let unfenced = !settled && now.saturating_sub(closed_at) > FENCE_RETRY_US;
+    if !settled && !unfenced {
+        log::warn!(
+            "[RCA_TURN] cannot fence session {session_id} of run {}; the sweeper retries",
+            run.run_id
+        );
+        return Ok(false);
+    }
+    // An interrupted turn was closed by an end that meant to continue but deferred unfenced.
+    let resume = if turn.status == ai_chat_turns::TURN_INTERRUPTED {
+        turn_run_of(&run).await.ok()
+    } else {
+        None
+    };
+    let end = TurnEnd {
+        result,
+        committed_seq: turn.end_seq.unwrap_or(ai_chat_sessions::NO_SEQ),
+        error_message: None,
+        settled,
+    };
+    let writer = if unfenced {
+        Writer::Unfenced
+    } else {
+        Writer::Reported
+    };
+    Ok(finalize(
+        run.org_id,
+        run.run_id,
+        turn.turn_id.clone(),
+        end,
+        resume,
+        writer,
+        Some(run.continuations),
+    )
+    .await)
 }
 
 /// A `running` turn whose session lease is free lost its node (a restart or a crash): a live
@@ -2400,6 +3127,8 @@ async fn end_orphaned_turn(
         now,
     )
     .await;
+    let settled =
+        matches!(closed, Ok(true)) && fence_held(&run.org_id, &turn.session_id, now).await;
     // The continuation's admission takes the lease again.
     lease.release().await;
     if !closed? {
@@ -2417,10 +3146,12 @@ async fn end_orphaned_turn(
             None
         }
     };
+    // Unfenced, the end defers and the lost-turn sweep retries the fence.
     let end = TurnEnd {
         result: TurnResult::Interrupted,
         committed_seq: turn.end_seq.unwrap_or(ai_chat_sessions::NO_SEQ),
         error_message: None,
+        settled,
     };
     Ok(finalize(
         run.org_id,
@@ -2428,9 +3159,57 @@ async fn end_orphaned_turn(
         turn.turn_id.clone(),
         end,
         resume,
-        true,
+        Writer::Gone,
+        Some(run.continuations),
     )
     .await)
+}
+
+/// Moves the session's epoch under its turn lease so no batch of an ended turn can commit.
+async fn fence_session(org_id: &str, session_id: &str, now: i64) -> Fence {
+    let lease = match lease::acquire(org_id, session_id, 1).await {
+        Ok(lease) => lease,
+        Err(LeaseError::Busy) => return Fence::Busy,
+        Err(e) => {
+            log::warn!("[RCA_TURN] cannot probe the turn lease of {org_id}/{session_id}: {e}");
+            return Fence::Failed;
+        }
+    };
+    let fenced = fence_held(org_id, session_id, now).await;
+    lease.release().await;
+    if fenced { Fence::Fenced } else { Fence::Failed }
+}
+
+/// The caller holds the turn lease, so no live turn's epoch moves.
+async fn fence_held(org_id: &str, session_id: &str, now: i64) -> bool {
+    let epoch_of = || async {
+        let primary = infra::db::get_orm_client_rw().await;
+        ai_chat_sessions::get_with(primary, org_id, session_id)
+            .await
+            .map(|row| row.map(|row| row.session_epoch))
+    };
+    let epoch = match epoch_of().await {
+        Ok(Some(epoch)) => epoch,
+        // No session row, so no watermark a batch could move.
+        Ok(None) => return true,
+        Err(e) => {
+            log::warn!("[RCA_TURN] cannot read the epoch of {org_id}/{session_id}: {e}");
+            return false;
+        }
+    };
+    match ai_chat_sessions::bump_epoch(org_id, session_id, epoch, now).await {
+        Ok(Some(_)) => true,
+        // An inactive chat also refuses the bump; only an epoch that moved fences.
+        Ok(None) => match epoch_of().await {
+            Ok(Some(now_epoch)) => now_epoch > epoch,
+            Ok(None) => true,
+            Err(_) => false,
+        },
+        Err(e) => {
+            log::warn!("[RCA_TURN] cannot fence {org_id}/{session_id}: {e}");
+            false
+        }
+    }
 }
 
 /// The session's turn lease if no live turn holds it. A dead node's lease is gone at once in
@@ -2446,12 +3225,36 @@ async fn free_turn_lease(org_id: &str, session_id: &str) -> Option<TurnLease> {
     }
 }
 
-fn resumed_after(turn: &ai_chat_turns::Model, run_updated_at: i64) -> bool {
+fn continuation_pending(turns: &[ai_chat_turns::Model], run: &RunRow) -> bool {
+    let Some(turn) = turns.last() else {
+        return false;
+    };
+    if turn.status != ai_chat_turns::TURN_INTERRUPTED
+        || run.continuations <= 0
+        || !turn.ended_at.is_some_and(|end| run.updated_at > end)
+    {
+        return false;
+    }
+    // Each claim accounts for one interrupted turn; a later interruption already spent it.
+    let interrupted = turns
+        .iter()
+        .filter(|t| t.status == ai_chat_turns::TURN_INTERRUPTED)
+        .count();
+    interrupted <= usize::try_from(run.continuations).unwrap_or(0)
+}
+
+fn resumed_after(turns: &[ai_chat_turns::Model], run: &RunRow) -> bool {
+    let Some(turn) = turns.last() else {
+        return false;
+    };
+    if continuation_pending(turns, run) {
+        return true;
+    }
     let grace_us = i64::try_from(STALE_GRACE_SECS)
         .unwrap_or(i64::MAX)
         .saturating_mul(1_000_000);
     turn.status != ai_chat_turns::TURN_RUNNING
-        && run_updated_at
+        && run.updated_at
             > turn
                 .ended_at
                 .unwrap_or(turn.started_at)
@@ -2486,7 +3289,10 @@ fn lost_turn_result(
 
 #[cfg(test)]
 mod tests {
-    use config::meta::oncall::AnalysisStatus;
+    use config::meta::oncall::{
+        AnalysisStatus,
+        rca_run::{LedgerCall, TimeWindow},
+    };
     use infra::table::entity::ai_chat_turns as turn_rows;
     use parking_lot::Mutex;
     use sea_orm::{ActiveModelTrait, EntityTrait};
@@ -2545,12 +3351,183 @@ mod tests {
         );
         let none = context_used(&json!({}), &[], &[], &TurnMemory::default());
         assert_eq!(none["memory"], json!([]));
+        assert!(none.get("capabilities").is_none());
+    }
+
+    #[test]
+    fn the_run_grades_against_the_window_it_was_given() {
+        let context = json!({"window_start_us": 1_000, "window_end_us": 9_000,
+            "first_alert_at_us": 3_000, "impact_start_at": 3_000, "past_causes": []});
+        let used = context_used(&context, &[], &[], &TurnMemory::default());
+        let checks = run_check_context(Some(&used.to_string()));
+        assert_eq!(
+            checks.analysis_window,
+            Some(TimeWindow {
+                start: 1_000,
+                end: 9_000
+            })
+        );
+        assert_eq!(checks.rule_out_at(None), Some(3_000));
+        assert_eq!(checks.rule_out_at(Some(5_000)), Some(5_000));
+        assert_eq!(
+            checks.rule_out_at(Some(9_001)),
+            Some(3_000),
+            "outside the window"
+        );
+        let legacy = context_used(&json!({}), &[], &[], &TurnMemory::default());
+        assert_eq!(
+            run_check_context(Some(&legacy.to_string())).rule_out_at(None),
+            None
+        );
+    }
+
+    #[test]
+    fn the_run_grades_with_the_capabilities_it_was_given() {
+        let capabilities = json!({"super_cluster": false, "serving_region": "east"});
+        let used = context_used(
+            &json!({"capabilities": capabilities}),
+            &[],
+            &[],
+            &TurnMemory::default(),
+        );
+        let trust = run_grade_trust(Some(&used.to_string()), "org");
+        assert_eq!(trust.serving_region.as_deref(), Some("east"));
+        assert!(!trust.super_cluster);
+    }
+
+    #[test]
+    fn only_a_block_the_first_turn_lacked_is_new() {
+        let blocked = json!({"history_reads_allowed": false});
+        let recorded = context_used(&blocked, &[], &[], &TurnMemory::default());
+        assert_eq!(recorded["history_reads_allowed"], false);
+        let allowed = context_used(&json!({}), &[], &[], &TurnMemory::default());
+        assert!(allowed.get("history_reads_allowed").is_none());
+        assert!(!history_newly_blocked(&blocked, Some(&recorded)));
+        assert!(history_newly_blocked(&blocked, Some(&allowed)));
+        assert!(history_newly_blocked(&blocked, None));
+        assert!(!history_newly_blocked(&json!({}), None));
+    }
+
+    /// A continuation after the incident became a case drops history and the old session.
+    #[tokio::test]
+    async fn a_continuation_on_a_new_case_gets_no_history_and_a_fresh_session() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        infra::table::alert_incidents::mark_security_case(&org, &inc)
+            .await
+            .unwrap();
+        let turn_run = |context: Value| RcaTurnRun {
+            org_id: org.clone(),
+            run_id: "run".to_string(),
+            subject: RunSubject::Incident(inc.clone()),
+            trigger: RunTrigger::Manual,
+            mode: RunMode::Fresh,
+            context,
+            session_id: Some("ses-old".to_string()),
+        };
+        let mut run = turn_run(json!({"past_causes": ["c"], "previous_analysis": "p"}));
+        let first = context_used(&run.context, &[], &[], &TurnMemory::default());
+        guard_case_history(&mut run, Some(&first), Some("ses-old".to_string()))
+            .await
+            .unwrap();
+        assert_eq!(run.session_id, None);
+        assert_eq!(run.context["history_reads_allowed"], false);
+        assert!(run.context.get("past_causes").is_none());
+        assert!(run.context.get("previous_analysis").is_none());
+
+        let blocked = json!({"history_reads_allowed": false});
+        let first = context_used(&blocked, &[], &[], &TurnMemory::default());
+        let mut run = turn_run(blocked);
+        guard_case_history(&mut run, Some(&first), Some("ses-old".to_string()))
+            .await
+            .unwrap();
+        assert_eq!(run.session_id.as_deref(), Some("ses-old"));
+    }
+
+    /// A first turn built its context a moment before the incident became a case.
+    #[tokio::test]
+    async fn a_first_turn_on_a_new_case_gets_no_history() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        infra::table::alert_incidents::mark_security_case(&org, &inc)
+            .await
+            .unwrap();
+        let mut run = RcaTurnRun {
+            org_id: org.clone(),
+            run_id: "run".to_string(),
+            subject: RunSubject::Incident(inc.clone()),
+            trigger: RunTrigger::Manual,
+            mode: RunMode::Fresh,
+            context: json!({"past_causes": ["c"], "previous_analysis": "p"}),
+            session_id: None,
+        };
+        assert!(block_case_history(&mut run).await.unwrap());
+        assert_eq!(run.context["history_reads_allowed"], false);
+        assert!(run.context.get("past_causes").is_none());
+        assert!(run.context.get("previous_analysis").is_none());
+    }
+
+    /// A retry after a start saved the block and a fresh session must not go back to the old one.
+    #[test]
+    fn a_retried_case_continuation_keeps_the_stored_fresh_session() {
+        let blocked = json!({"history_reads_allowed": false});
+        let saved = context_used(&blocked, &[], &[], &TurnMemory::default());
+        let allowed = context_used(&json!({}), &[], &[], &TurnMemory::default());
+        let old = || Some("ses-old".to_string());
+        let fresh = || Some("ses-new".to_string());
+        assert_eq!(case_session(&blocked, Some(&allowed), old(), old()), None);
+        assert_eq!(
+            case_session(&blocked, Some(&saved), old(), fresh()),
+            fresh()
+        );
+        assert_eq!(case_session(&blocked, Some(&saved), old(), old()), old());
+        assert_eq!(
+            case_session(&json!({}), Some(&allowed), old(), fresh()),
+            old()
+        );
+    }
+
+    fn panicking_finalizer(
+        panics: usize,
+        calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) -> impl Fn() -> Pin<Box<dyn Future<Output = bool> + Send>> {
+        move || -> Pin<Box<dyn Future<Output = bool> + Send>> {
+            let calls = calls.clone();
+            Box::pin(async move {
+                let call = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                assert!(call >= panics, "finalizer panic {call}");
+                true
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_panicked_finalizer_runs_once_more_without_the_sweeper() {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let ended = retry_after_panic("run".to_string(), panicking_finalizer(1, calls.clone()));
+        assert!(ended.await);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_finalizer_that_panics_twice_is_left_to_the_sweeper() {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let ended = retry_after_panic("run".to_string(), panicking_finalizer(5, calls.clone()));
+        assert!(!ended.await);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        assert!(retry_after_panic("run".to_string(), panicking_finalizer(0, calls.clone())).await);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
     use crate::{
         ai_chat::{
             rca_ledger::{
                 decode_run,
-                tests::{H1, H2, hypothesis, ledger_session, submit, verdict},
+                tests::{
+                    H1, H2, PROMQL, SQL_ERRORS, SQL_FAILED, hypothesis, item, ledger_session,
+                    submit, verdict,
+                },
             },
             rca_thread::tests::{
                 SECOND_REPORT, Session, T, VISIBLE_TOOL_CALLS, hits, rca_session, search_sql,
@@ -2697,6 +3674,8 @@ mod tests {
             reusable_steps: fork::reusable_steps(events),
             turn_error: None,
             turn_message: None,
+            settled: true,
+            unfenced: false,
             usage: RunUsage::of(events),
         }
     }
@@ -2962,6 +3941,80 @@ mod tests {
         )
     }
 
+    fn ledger_call(seq: i64, tool: LedgerTool, started: i64, after_s: i64) -> LedgerCall {
+        LedgerCall {
+            seq,
+            at_us: started + after_s * 1_000_000,
+            tool,
+            input: json!({}),
+        }
+    }
+
+    #[test]
+    fn the_first_hypothesis_is_observed_once_as_seconds_after_start() {
+        let (org, started) = ("org_first_hypothesis", 1_700_000_000_000_000);
+        let transcript = RunTranscript {
+            calls: vec![
+                ledger_call(1, LedgerTool::BlindSpot, started, 5),
+                ledger_call(2, LedgerTool::Hypothesis, started, 42),
+                ledger_call(3, LedgerTool::Hypothesis, started, 90),
+            ],
+            ..Default::default()
+        };
+        observe_first_hypothesis(org, started, Some(&transcript));
+        let first = RCA_FIRST_HYPOTHESIS_SECONDS.with_label_values(&[org]);
+        assert_eq!(
+            (first.get_sample_count(), first.get_sample_sum()),
+            (1, 42.0)
+        );
+    }
+
+    #[test]
+    fn a_run_without_a_hypothesis_observes_no_first_hypothesis() {
+        let (org, started) = ("org_no_hypothesis", 1_700_000_000_000_000);
+        let blind_spot_only = RunTranscript {
+            calls: vec![ledger_call(1, LedgerTool::BlindSpot, started, 5)],
+            ..Default::default()
+        };
+        observe_first_hypothesis(org, started, Some(&blind_spot_only));
+        observe_first_hypothesis(org, started, None);
+        let first = RCA_FIRST_HYPOTHESIS_SECONDS.with_label_values(&[org]);
+        assert_eq!(first.get_sample_count(), 0);
+    }
+
+    #[test]
+    fn a_resumed_run_skips_the_hypotheses_its_source_run_recorded() {
+        let (org, started) = ("org_resumed_hypothesis", 1_700_000_000_000_000);
+        let resumed = RunTranscript {
+            calls: vec![
+                ledger_call(1, LedgerTool::Hypothesis, started, -560),
+                ledger_call(2, LedgerTool::Hypothesis, started, 30),
+            ],
+            ..Default::default()
+        };
+        observe_first_hypothesis(org, started, Some(&resumed));
+        let first = RCA_FIRST_HYPOTHESIS_SECONDS.with_label_values(&[org]);
+        assert_eq!(
+            (first.get_sample_count(), first.get_sample_sum()),
+            (1, 30.0)
+        );
+
+        let (org, untimed) = (
+            "org_untimed_hypothesis",
+            ledger_call(1, LedgerTool::Hypothesis, 0, 0),
+        );
+        let only_copied = RunTranscript {
+            calls: vec![
+                ledger_call(1, LedgerTool::Hypothesis, started, -560),
+                untimed,
+            ],
+            ..Default::default()
+        };
+        observe_first_hypothesis(org, started, Some(&only_copied));
+        let first = RCA_FIRST_HYPOTHESIS_SECONDS.with_label_values(&[org]);
+        assert_eq!(first.get_sample_count(), 0);
+    }
+
     #[tokio::test]
     async fn a_cancelled_run_gets_only_its_final_counts() {
         let _db = db().await;
@@ -3156,16 +4209,106 @@ mod tests {
     /// What the finalizer computes from `events`; `ended_at_us` comes from the stored record.
     fn expected_end(events: &[DurableEvent], completed: bool, ended_at_us: i64) -> RunEndResult {
         let transcript = decode_run(events);
-        record_run_end(&RunEndInput {
-            submit: transcript.submit.as_ref(),
-            calls: &transcript.calls,
-            tool_log: &transcript.tool_log,
-            stages_run: &transcript.stages_run,
-            ended_by: EndedBy::Agent,
-            completed,
-            steer_authors: &BTreeMap::new(),
-            ended_at_us,
-        })
+        record_run_end_checked(
+            &RunEndInput {
+                submit: transcript.submit.as_ref(),
+                calls: &transcript.calls,
+                tool_log: &transcript.tool_log,
+                stages_run: &transcript.stages_run,
+                ended_by: EndedBy::Agent,
+                completed,
+                steer_authors: &BTreeMap::new(),
+                ended_at_us,
+            },
+            &GradeTrust::default(),
+            &RunEndOptions {
+                checks: Some(CheckContext::default()),
+                max_band: None,
+            },
+        )
+    }
+
+    /// A log read of the `app` service the server marked complete over the hour before the
+    /// incident.
+    const SQL_COMPLETE: &str = "SELECT count(*) FROM app_logs WHERE service_name = 'app'";
+
+    /// The e5 item a silence pass cites: the `app` service's logs were present.
+    fn presence_item() -> Value {
+        let mut e5 = item("e5", "SearchSQL", SQL_COMPLETE, "supports", "supporting");
+        e5["claim_scope"] = json!({"service": "app", "start_us": 1_792_175_400_000_000_i64,
+            "end_us": 1_792_179_000_000_000_i64});
+        e5
+    }
+
+    /// [ledger_session] plus the complete log read a silence check cites (e5).
+    fn complete_read_session(stages: &[&str]) -> Session {
+        let mut s = ledger_session(stages);
+        let mut read = search_sql(SQL_COMPLETE);
+        read["request_body"]["query"]["start_time"] = json!(1_792_175_400_000_000_i64);
+        read["request_body"]["query"]["end_time"] = json!(1_792_179_000_000_000_i64);
+        s.tool(
+            "msg_a1",
+            "prt_t5",
+            "o2_SearchSQL",
+            "completed",
+            read,
+            json!({"output": json!({"hits": [{"n": 1}], "total": 1, "is_partial": false}).to_string()}),
+            3_000,
+            3_010,
+        );
+        s
+    }
+
+    /// [complete_read_session] whose root cause h1 is re-recorded with every disproof check
+    /// passed; its silence check rests on the complete log read (e5).
+    fn checked_session(stages: &[&str]) -> Session {
+        let mut s = complete_read_session(stages);
+        let mut h1 = hypothesis(
+            "h1",
+            H1,
+            "root_cause",
+            vec![
+                item("e1", "SearchSQL", SQL_ERRORS, "supports", "decisive"),
+                item("e2", "PrometheusRangeQuery", PROMQL, "supports", "decisive"),
+                item("e4", "SearchSQL", SQL_FAILED, "supports", "supporting"),
+                presence_item(),
+            ],
+        );
+        h1["checks"] = json!([
+            {"check": "temporal_precedence", "result": "pass", "evidence_ids": ["e1"]},
+            {"check": "path", "result": "pass", "evidence_ids": ["e2"]},
+            {"check": "amplifier", "result": "pass", "evidence_ids": ["e2"]},
+            {"check": "silence", "result": "pass", "evidence_ids": ["e5"]},
+        ]);
+        record_part(&mut s, "prt_h1c", h1, 3_200);
+        s
+    }
+
+    fn record_part(s: &mut Session, id: &str, input: Value, at: i64) {
+        s.tool(
+            "msg_a1",
+            id,
+            "record_hypothesis",
+            "completed",
+            input,
+            json!({"output": "{}"}),
+            at,
+            at + 1,
+        );
+    }
+
+    /// [reported] over [checked_session].
+    fn reported_checked(verdict: Value) -> Vec<DurableEvent> {
+        let mut s = checked_session(&ALL_STAGES);
+        submit(
+            &mut s,
+            "prt_p1",
+            "completed",
+            json!({"markdown": SECOND_REPORT, "verdict": verdict,
+                "timeline": [{"at": 1, "text": "Errors began", "status": "confirmed", "evidence_ids": ["e1"]}]}),
+            4_000,
+        );
+        s.events
     }
 
     fn run_end_time(record: &RcaRunRecord) -> i64 {
@@ -3220,7 +4363,7 @@ mod tests {
         let _db = db().await;
         let (org, inc) = new_incident(None).await;
         let run_id = start(&org, &inc, RunTrigger::Manual).await;
-        let events = reported(&ALL_STAGES, verdict(H1, "high", "root_cause_identified"));
+        let events = reported_checked(verdict(H1, "high", "root_cause_identified"));
 
         assert!(end(&org, &run_id, &events, TurnResult::Persisted).await);
 
@@ -3228,6 +4371,11 @@ mod tests {
         assert_eq!(run.state, RunState::Completed);
         assert_eq!(run.report.as_deref(), Some(SECOND_REPORT));
         let record = record_of(&run);
+        assert_eq!(
+            (record.saved_by, record.verdict_source),
+            (None, None),
+            "a submitted verdict wins over any save"
+        );
         assert_eq!(
             record,
             expected_end(&events, true, run_end_time(&record)).record
@@ -3454,11 +4602,12 @@ mod tests {
         let run_id = start(&org, &inc, RunTrigger::Manual).await;
         let events = ledger_session(&ALL_STAGES).events;
 
-        assert!(end(&org, &run_id, &events, TurnResult::Persisted).await);
+        // An agent error is never saved, so the run fails with its ledger as the partial record.
+        assert!(end(&org, &run_id, &events, TurnResult::Error).await);
 
         let run = stored(&org, &run_id).await;
         assert_eq!(run.state, RunState::Failed);
-        assert_eq!(run.error.as_ref().unwrap().code, ERROR_NO_REPORT);
+        assert_eq!(run.error.as_ref().unwrap().code, ERROR_AGENT_ERROR);
         assert_eq!(
             (run.outcome.as_deref(), run.confidence.as_deref()),
             (None, None)
@@ -3494,16 +4643,23 @@ mod tests {
         let ending = ending(org, run_id, &s.events).await;
         let transcript = decode_run(&s.events);
         let submitted = ending.with_report_ref(transcript.submit.as_ref().unwrap());
-        let delivered = record_run_end(&RunEndInput {
-            submit: Some(&submitted),
-            calls: &transcript.calls,
-            tool_log: &transcript.tool_log,
-            stages_run: &transcript.stages_run,
-            ended_by: EndedBy::Agent,
-            completed: true,
-            steer_authors: &BTreeMap::new(),
-            ended_at_us: now_micros(),
-        })
+        let delivered = record_run_end_checked(
+            &RunEndInput {
+                submit: Some(&submitted),
+                calls: &transcript.calls,
+                tool_log: &transcript.tool_log,
+                stages_run: &transcript.stages_run,
+                ended_by: EndedBy::Agent,
+                completed: true,
+                steer_authors: &BTreeMap::new(),
+                ended_at_us: now_micros(),
+            },
+            &GradeTrust::default(),
+            &RunEndOptions {
+                checks: Some(CheckContext::default()),
+                max_band: None,
+            },
+        )
         .verdict
         .expect("a graded verdict");
 
@@ -3557,7 +4713,688 @@ mod tests {
         let default_ref = format!("{inc}/rca/{run_id}");
         assert_eq!(stored_ref, default_ref);
         assert_eq!(delivered_ref, default_ref);
-        assert_eq!(submit_defects(&org), 1);
+        assert_eq!(
+            submit_defects(&org),
+            0,
+            "the server fills report_ref itself"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_report_ref_is_not_counted_but_another_repair_is() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let mut v = verdict(H1, "high", "root_cause_identified");
+        v.as_object_mut().unwrap().remove("report_ref");
+        v.as_object_mut().unwrap().remove("claimed_confidence");
+        let input = json!({"markdown": SECOND_REPORT, "verdict": v});
+        let parsed = config::meta::oncall::rca_run::parse_submit(&input).unwrap();
+        assert!(parsed.defects.iter().any(|d| d == REPORT_REF_FILLED));
+        assert_eq!(parsed.defects.len(), 2, "{:?}", parsed.defects);
+
+        complete_with(&org, &run_id, input).await;
+        assert_eq!(submit_defects(&org), 1, "only the other repair counts");
+    }
+
+    #[tokio::test]
+    async fn a_cut_impact_summary_counts_as_a_truncation_not_an_invalid_call() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let mut v = verdict(H1, "high", "root_cause_identified");
+        v["impact"] = json!({"summary": "x".repeat(config::meta::oncall::rca_run::MAX_IMPACT_SUMMARY_CHARS + 40)});
+        let input = json!({"markdown": SECOND_REPORT, "verdict": v});
+
+        complete_with(&org, &run_id, input).await;
+        assert_eq!(submit_defects(&org), 0);
+        let truncated = RCA_LEDGER_TRUNCATED_TOTAL
+            .with_label_values(&[org.as_str(), "verdict.impact.summary"])
+            .get();
+        assert_eq!(truncated, 1);
+        assert_eq!(
+            cut_field("timeline[3].text: cut to 500 characters"),
+            "timeline.text"
+        );
+    }
+
+    // ---- saves from the ledger (R10) and markdown-only submits (R9b) ----
+
+    fn saved_total(org: &str, saved_by: SavedBy) -> u64 {
+        RCA_RUNS_SAVED_TOTAL
+            .with_label_values(&[org, saved_by.as_str()])
+            .get()
+    }
+
+    fn without_report_total(org: &str) -> u64 {
+        RCA_RUNS_WITHOUT_REPORT_TOTAL
+            .with_label_values(&[org])
+            .get()
+    }
+
+    /// [checked_session] with h1 re-recorded as `status` and the given check results.
+    fn session_with_h1(status: &str, results: [&str; 4]) -> Session {
+        let mut s = checked_session(&ALL_STAGES);
+        let mut h1 = hypothesis(
+            "h1",
+            H1,
+            status,
+            vec![
+                item("e1", "SearchSQL", SQL_ERRORS, "supports", "decisive"),
+                item("e2", "PrometheusRangeQuery", PROMQL, "supports", "decisive"),
+                presence_item(),
+            ],
+        );
+        h1["checks"] = ["temporal_precedence", "path", "amplifier", "silence"]
+            .iter()
+            .zip(results)
+            .zip(["e1", "e1", "e1", "e5"])
+            .map(|((check, result), id)| {
+                json!({"check": check, "result": result, "evidence_ids": [id]})
+            })
+            .collect();
+        record_part(&mut s, "prt_h1d", h1, 3_300);
+        s
+    }
+
+    /// The verdict and grade `deliver` hands the on-call ladder: a medium verdict that pages.
+    fn assert_saved_paging(record: &RcaRunRecord, run: &str) {
+        let verdict = record.verdict.as_ref().expect("a delivered verdict");
+        assert_eq!(verdict.confidence, Confidence::Medium, "{run}");
+        assert_eq!(
+            verdict.page_recommendation.action,
+            PageAction::Page,
+            "{run}"
+        );
+        let grade = record.grade.as_ref().expect("a delivered grade");
+        assert_eq!(grade.band, Confidence::Medium, "{run}");
+    }
+
+    #[tokio::test]
+    async fn a_timed_out_run_is_saved_from_its_ledger_capped_at_medium() {
+        use config::meta::oncall::rca_run::{OutcomeReason, RcaOutcome};
+
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let events = checked_session(&ALL_STAGES).events;
+        assert!(decode_run(&events).submit.is_none());
+
+        // A batch that may still commit the report defers the save to the sweeper.
+        let unsettled = RunEnd {
+            settled: false,
+            ..ending(&org, &run_id, &events).await
+        };
+        assert!(!unsettled.end(TurnResult::Timeout, "turn-1", None).await);
+        assert_eq!(stored(&org, &run_id).await.state, RunState::Running);
+        assert_eq!(saved_total(&org, SavedBy::TurnTimeout), 0);
+
+        assert!(end(&org, &run_id, &events, TurnResult::Timeout).await);
+        assert_saved_paging(&record_of(&stored(&org, &run_id).await), "incident");
+
+        let run = stored(&org, &run_id).await;
+        assert_eq!(run.state, RunState::Completed);
+        let report = run.report.clone().unwrap();
+        assert!(
+            report.starts_with(&format!(
+                "# Analysis of incident {inc}\n\n## Saved at the time limit\n\nThe analysis hit its time limit"
+            )),
+            "{report}"
+        );
+        assert!(report.contains(&format!(
+            "### Supported causes\n\n- **{H1}** (root cause, medium confidence) · evidence e1, e2, e5\n"
+        )));
+        assert!(report.contains(&format!("### Not confirmed\n\n- **{H2}** (ruled out)")));
+        assert!(
+            report.contains("### Not checked\n\n- **Trace sampling at 1%**: Few traces kept\n")
+        );
+
+        let record = record_of(&run);
+        assert_eq!(record.saved_by, Some(SavedBy::TurnTimeout));
+        assert_eq!(record.verdict_source, Some(VerdictSource::Ledger));
+        let grade = record.grade.as_ref().unwrap();
+        assert_eq!(
+            (grade.graded, grade.band),
+            (Confidence::High, Confidence::Medium),
+            "graded high, saved at medium"
+        );
+        assert_eq!(
+            (record.outcome, record.outcome_reason),
+            (
+                Some(RcaOutcome::RootCauseIdentified),
+                Some(OutcomeReason::RootCauseGraded)
+            ),
+            "the outcome is derived from the capped band"
+        );
+        let verdict = record.verdict.as_ref().unwrap();
+        assert_eq!(verdict.probable_cause, H1);
+        assert_eq!(verdict.confidence, Confidence::Medium);
+        assert_eq!(verdict.page_recommendation.action, PageAction::Page);
+        assert!(
+            verdict
+                .page_recommendation
+                .reason
+                .starts_with("The analysis hit its time limit")
+        );
+        assert_eq!(verdict.report_ref, inc);
+        assert_eq!(run.confidence.as_deref(), Some("medium"));
+
+        assert_eq!(saved_total(&org, SavedBy::TurnTimeout), 1);
+        assert_eq!(saved_total(&org, SavedBy::NoSubmit), 0);
+        assert_eq!(without_report_total(&org), 0, "a saved run has a report");
+        assert!(!end(&org, &run_id, &events, TurnResult::Timeout).await);
+        assert_eq!(
+            saved_total(&org, SavedBy::TurnTimeout),
+            1,
+            "a repeat finalize counts nothing"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_clean_turn_without_a_submit_is_saved_and_says_so() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        assert!(
+            end(
+                &org,
+                &run_id,
+                &checked_session(&ALL_STAGES).events,
+                TurnResult::Persisted
+            )
+            .await
+        );
+        let run = stored(&org, &run_id).await;
+        assert_eq!(run.state, RunState::Completed);
+        let report = run.report.clone().unwrap();
+        assert!(
+            report.contains("## Saved without a submitted report\n\nThe analysis ended without submitting a report."),
+            "{report}"
+        );
+        let record = record_of(&run);
+        assert_eq!(record.saved_by, Some(SavedBy::NoSubmit));
+        assert!(
+            record
+                .verdict
+                .unwrap()
+                .page_recommendation
+                .reason
+                .starts_with("The analysis ended without submitting")
+        );
+        assert_eq!(
+            (
+                saved_total(&org, SavedBy::NoSubmit),
+                saved_total(&org, SavedBy::TurnTimeout)
+            ),
+            (1, 0)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_turn_or_a_ledger_without_hypotheses_still_fails() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let events = checked_session(&ALL_STAGES).events;
+        let mut failed = ending(&org, &run_id, &events).await;
+        failed.turn_error = Some("provider_error".to_string());
+        assert!(failed.end(TurnResult::Persisted, "turn-1", None).await);
+        let run = stored(&org, &run_id).await;
+        assert_eq!(run.state, RunState::Failed);
+        assert_eq!(run.error.unwrap().code, ERROR_AGENT_ERROR);
+        assert_eq!(without_report_total(&org), 1);
+
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        assert!(
+            end(
+                &org,
+                &run_id,
+                &without_report(rca_session()),
+                TurnResult::Timeout
+            )
+            .await
+        );
+        let run = stored(&org, &run_id).await;
+        assert_eq!(
+            run.error.unwrap().code,
+            ERROR_TIMEOUT,
+            "no hypothesis, nothing to save"
+        );
+        assert_eq!(saved_total(&org, SavedBy::TurnTimeout), 0);
+    }
+
+    #[tokio::test]
+    async fn a_saved_report_names_only_the_causes_that_survived_their_checks() {
+        use config::meta::oncall::rca_run::RcaOutcome;
+
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let mut s = session_with_h1("root_cause", ["pass", "fail", "pass", "pass"]);
+        let mut h3 = hypothesis(
+            "h3",
+            "The pool size was halved",
+            "root_cause",
+            vec![item(
+                "e5",
+                "PrometheusRangeQuery",
+                PROMQL,
+                "supports",
+                "decisive",
+            )],
+        );
+        h3["checks"] = ["temporal_precedence", "path", "amplifier", "silence"]
+            .iter()
+            .map(|check| json!({"check": check, "result": "pass", "evidence_ids": ["e5"]}))
+            .collect();
+        record_part(&mut s, "prt_h3", h3, 3_400);
+
+        assert!(end(&org, &run_id, &s.events, TurnResult::Timeout).await);
+
+        let run = stored(&org, &run_id).await;
+        let report = run.report.clone().unwrap();
+        assert!(report.contains("### Supported causes\n\n- **The pool size was halved** (root cause, medium confidence) · evidence e5\n"), "{report}");
+        assert!(report.contains(&format!(
+            "### Ruled out by a disproof check\n\n- **{H1}**: ruled out by the path check\n"
+        )));
+        let record = record_of(&run);
+        let verdict = record.verdict.as_ref().unwrap();
+        assert_eq!(
+            verdict.probable_cause, "The pool size was halved",
+            "never the failed root"
+        );
+        assert_eq!(record.outcome, Some(RcaOutcome::RootCauseIdentified));
+        assert_eq!(record.grade.as_ref().unwrap().band, Confidence::Medium);
+    }
+
+    #[tokio::test]
+    async fn a_saved_report_without_an_eligible_root() {
+        use config::meta::oncall::rca_run::{OutcomeReason, RcaOutcome};
+
+        let _db = db().await;
+        let cases = [
+            (
+                "contributing",
+                ["pass"; 4],
+                H1,
+                RcaOutcome::ContributingFactor,
+                OutcomeReason::ContributingGraded,
+            ),
+            (
+                "untested",
+                ["pass"; 4],
+                "cause unknown",
+                RcaOutcome::Inconclusive,
+                OutcomeReason::NoConfirmedCause,
+            ),
+            (
+                "root_cause",
+                ["fail", "pass", "pass", "pass"],
+                "cause unknown",
+                RcaOutcome::Inconclusive,
+                OutcomeReason::NoConfirmedCause,
+            ),
+        ];
+        for (status, results, cause, outcome, reason) in cases {
+            let (org, inc) = new_incident(None).await;
+            let run_id = start(&org, &inc, RunTrigger::Manual).await;
+            let events = session_with_h1(status, results).events;
+            assert!(end(&org, &run_id, &events, TurnResult::Timeout).await);
+            let run = stored(&org, &run_id).await;
+            assert_eq!(run.state, RunState::Completed, "{status}");
+            let record = record_of(&run);
+            assert_eq!(
+                record.verdict.as_ref().unwrap().probable_cause,
+                cause,
+                "{status}"
+            );
+            assert_eq!(
+                (record.outcome, record.outcome_reason),
+                (Some(outcome), Some(reason)),
+                "{status}"
+            );
+            let report = run.report.unwrap();
+            if cause == "cause unknown" {
+                assert!(
+                    report.contains("### Supported causes\n\nNone: the cause is unknown.\n"),
+                    "{report}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_saved_report_names_a_weak_cause_tentative_and_cites_only_verified_evidence() {
+        use config::meta::oncall::rca_run::{OutcomeReason, RcaOutcome};
+
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        // A resend merges by evidence id, so the fixture's decisive h1 record (prt_h1b) would
+        // stay cited; it fails here instead, leaving h1 weak.
+        let mut s = complete_read_session(&ALL_STAGES);
+        for e in s
+            .events
+            .iter_mut()
+            .filter(|e| e.data["part"]["id"] == "prt_h1b")
+        {
+            e.data["part"]["state"]["status"] = json!("error");
+        }
+        let mut h1 = hypothesis(
+            "h1",
+            H1,
+            "root_cause",
+            vec![
+                item("e1", "SearchSQL", SQL_ERRORS, "supports", "supporting"),
+                item("e4", "SearchSQL", SQL_FAILED, "supports", "supporting"),
+                presence_item(),
+            ],
+        );
+        h1["checks"] = json!([
+            {"check": "temporal_precedence", "result": "pass", "evidence_ids": ["e1"]},
+            {"check": "path", "result": "pass", "evidence_ids": ["e1"]},
+            {"check": "amplifier", "result": "pass", "evidence_ids": ["e1"]},
+            {"check": "silence", "result": "pass", "evidence_ids": ["e5"]},
+        ]);
+        record_part(&mut s, "prt_h1w", h1, 3_300);
+
+        assert!(end(&org, &run_id, &s.events, TurnResult::Timeout).await);
+
+        let run = stored(&org, &run_id).await;
+        let record = record_of(&run);
+        assert_eq!(
+            (record.outcome, record.outcome_reason),
+            (
+                Some(RcaOutcome::Inconclusive),
+                Some(OutcomeReason::CauseBelowMedium)
+            )
+        );
+        let report = run.report.unwrap();
+        assert!(
+            report.contains(&format!(
+                "### Supported causes\n\n- **{H1}** (root cause, tentative: low confidence) · evidence e1, e5\n"
+            )),
+            "{report}"
+        );
+        assert!(!report.contains("e4"), "e4 never ran: {report}");
+    }
+
+    #[tokio::test]
+    async fn a_saved_report_with_contributing_causes_names_the_graded_one() {
+        use config::meta::oncall::rca_run::RcaOutcome;
+
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let mut s = session_with_h1("contributing", ["pass"; 4]);
+        let mut h3 = hypothesis(
+            "h3",
+            "The pool size was halved",
+            "contributing",
+            vec![
+                item("e1", "SearchSQL", SQL_ERRORS, "supports", "decisive"),
+                presence_item(),
+            ],
+        );
+        h3["checks"] = ["temporal_precedence", "path", "amplifier", "silence"]
+            .iter()
+            .zip(["e1", "e1", "e1", "e5"])
+            .map(|(check, id)| json!({"check": check, "result": "pass", "evidence_ids": [id]}))
+            .collect();
+        record_part(&mut s, "prt_h3", h3, 3_400);
+
+        assert!(end(&org, &run_id, &s.events, TurnResult::Timeout).await);
+
+        let run = stored(&org, &run_id).await;
+        let record = record_of(&run);
+        assert_eq!(record.outcome, Some(RcaOutcome::ContributingFactor));
+        assert_eq!(
+            record.grade.as_ref().unwrap().subject_id.as_deref(),
+            Some("h1")
+        );
+        assert_eq!(record.verdict.as_ref().unwrap().probable_cause, H1);
+        let report = run.report.unwrap();
+        let supported = report
+            .split("### Supported causes")
+            .nth(1)
+            .and_then(|rest| rest.split("\n### ").next())
+            .unwrap();
+        assert!(supported.contains(H1), "{report}");
+        assert!(
+            !supported.contains("The pool size was halved"),
+            "the grader scored only the earliest: {report}"
+        );
+        let unconfirmed = report.split("### Not confirmed").nth(1).unwrap();
+        assert!(
+            unconfirmed.contains("- **The pool size was halved** (contributing)"),
+            "{report}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_delivered_verdict_is_the_graded_cause_and_pages_when_the_named_cause_failed() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let mut s = session_with_h1("root_cause", ["pass", "fail", "pass", "pass"]);
+        let mut h3 = hypothesis(
+            "h3",
+            "The pool size was halved",
+            "root_cause",
+            vec![
+                item("e1", "SearchSQL", SQL_ERRORS, "supports", "decisive"),
+                presence_item(),
+            ],
+        );
+        h3["checks"] = ["temporal_precedence", "path", "amplifier", "silence"]
+            .iter()
+            .zip(["e1", "e1", "e1", "e5"])
+            .map(|(check, id)| json!({"check": check, "result": "pass", "evidence_ids": [id]}))
+            .collect();
+        record_part(&mut s, "prt_h3", h3, 3_400);
+        let mut v = verdict(H1, "high", "root_cause_identified");
+        v["page_recommendation"] = json!({"action": "suppress", "reason": "it is the pool"});
+        submit(
+            &mut s,
+            "prt_p1",
+            "completed",
+            json!({"markdown": SECOND_REPORT, "verdict": v}),
+            4_000,
+        );
+
+        assert!(end(&org, &run_id, &s.events, TurnResult::Persisted).await);
+
+        let record = record_of(&stored(&org, &run_id).await);
+        let delivered = record.verdict.as_ref().unwrap();
+        assert_eq!(delivered.probable_cause, "The pool size was halved");
+        assert_eq!(delivered.page_recommendation.action, PageAction::Page);
+        let agent = record.agent_verdict.as_ref().unwrap();
+        assert_eq!(
+            (
+                agent.probable_cause.as_str(),
+                agent.page_recommendation.action
+            ),
+            (H1, PageAction::Suppress)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cancel_that_wins_the_race_leaves_no_saved_report() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let events = checked_session(&ALL_STAGES).events;
+        let loaded = ending(&org, &run_id, &events).await;
+        cancel_write(&org, &run_id).await;
+
+        assert!(!loaded.end(TurnResult::Timeout, "turn-1", None).await);
+
+        let run = stored(&org, &run_id).await;
+        assert_eq!(run.state, RunState::Cancelled);
+        assert_eq!(run.report, None);
+        assert_eq!(saved_total(&org, SavedBy::TurnTimeout), 0);
+        assert_eq!(
+            completes(&timeline(&org, &inc).await),
+            0,
+            "nothing delivered"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_alert_run_is_saved_with_the_capped_band() {
+        let _db = db().await;
+        let org = format!("rca_{}", runs_table::new_run_id().to_lowercase());
+        let subject = SubjectRef::new(config::meta::oncall::SubjectType::Alert, "al_1", 1);
+        let rca_runs::StartOutcome::Started { run_id } = rca_runs::start_run(rca_runs::StartRun {
+            org_id: org.clone(),
+            subject: RunSubject::Alert {
+                alert_id: "al_1".to_string(),
+                incident_id: None,
+            },
+            trigger: RunTrigger::OncallPage,
+            mode: RunMode::Fresh,
+            started_by: "system".to_string(),
+            guidance: None,
+            skip_cooldown: true,
+            oncall_subjects: Some(serde_json::to_value([&subject]).unwrap()),
+            context_used: None,
+        })
+        .await
+        .unwrap() else {
+            panic!("the alert run did not start");
+        };
+
+        assert!(
+            end(
+                &org,
+                &run_id,
+                &checked_session(&ALL_STAGES).events,
+                TurnResult::Timeout
+            )
+            .await
+        );
+
+        let run = stored(&org, &run_id).await;
+        assert_eq!(run.state, RunState::Completed);
+        assert!(
+            run.report
+                .as_deref()
+                .unwrap()
+                .starts_with("# Analysis of alert al_1\n")
+        );
+        assert_eq!(run.confidence.as_deref(), Some("medium"));
+        let record = record_of(&run);
+        assert_eq!(record.saved_by, Some(SavedBy::TurnTimeout));
+        assert_eq!(record.verdict.as_ref().unwrap().probable_cause, H1);
+        assert_eq!(saved_total(&org, SavedBy::TurnTimeout), 1);
+        assert_saved_paging(&record, "alert");
+    }
+
+    #[tokio::test]
+    async fn a_markdown_only_submit_keeps_its_markdown_and_gets_the_ledgers_verdict() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let mut s = checked_session(&ALL_STAGES);
+        submit(
+            &mut s,
+            "prt_p1",
+            "completed",
+            json!({"markdown": SECOND_REPORT}),
+            4_000,
+        );
+
+        assert!(end(&org, &run_id, &s.events, TurnResult::Persisted).await);
+
+        let run = stored(&org, &run_id).await;
+        assert_eq!(
+            run.report.as_deref(),
+            Some(SECOND_REPORT),
+            "the agent's markdown is kept"
+        );
+        let record = record_of(&run);
+        assert_eq!(
+            (record.saved_by, record.verdict_source),
+            (None, Some(VerdictSource::Ledger))
+        );
+        let verdict = record.verdict.as_ref().unwrap();
+        assert_eq!(verdict.probable_cause, H1);
+        assert_eq!(verdict.confidence, Confidence::Medium);
+        assert_eq!(verdict.page_recommendation.action, PageAction::Page);
+        assert_eq!(record.grade.as_ref().unwrap().graded, Confidence::High);
+        assert_eq!(
+            record.grade.as_ref().unwrap().band,
+            Confidence::Medium,
+            "the band delivered to the ladder"
+        );
+        assert_eq!(
+            saved_total(&org, SavedBy::NoSubmit),
+            0,
+            "a submit is no save"
+        );
+        assert_eq!(
+            submit_defects(&org),
+            1,
+            "the missing verdict is still a submit defect"
+        );
+    }
+
+    /// R9b: o2-ai's persisted `submit_report` parts, strict and repaired, read through the
+    /// ledger decoder as the finalizer reads them.
+    #[test]
+    fn persisted_submit_parts_decode_with_their_defects_and_a_safe_page() {
+        let parts: Map<String, Value> = serde_json::from_str(include_str!(
+            "../../../config/src/meta/oncall/rca_run/testdata/submit_repairs.json"
+        ))
+        .unwrap();
+        let hoisted = "verdict.probable_cause: taken from top level";
+        let cases: [(&str, &[&str], Option<&str>); 7] = [
+            ("strict_valid", &[], Some("cause unknown")),
+            (
+                "string_verdict",
+                &["verdict: was a JSON string"],
+                Some("cause unknown"),
+            ),
+            (
+                "invalid_nested_cause_top_level_fallback",
+                &[hoisted],
+                Some("The pool ran dry after the deploy."),
+            ),
+            (
+                "whitespace_cause_top_level_fallback",
+                &[hoisted],
+                Some("The pool ran dry."),
+            ),
+            (
+                "timeline_25_entries",
+                &["timeline: 5 entries over 20 dropped"],
+                Some("cause unknown"),
+            ),
+            (
+                "missing_claimed_confidence",
+                &["verdict.claimed_confidence: missing, used low"],
+                Some("cause unknown"),
+            ),
+            ("markdown_only", &["verdict: missing"], None),
+        ];
+        assert_eq!(parts.len(), cases.len(), "every persisted part has a case");
+        for (name, defects, cause) in cases {
+            let mut part = parts[name].clone();
+            part["state"]["time"] = json!({"start": T + 4_000, "end": T + 4_001});
+            let mut s = ledger_session(&ALL_STAGES);
+            s.part("msg_a1", part);
+            let submit = decode_run(&s.events)
+                .submit
+                .unwrap_or_else(|| panic!("{name}: no submit"));
+            assert_eq!(submit.defects, defects, "{name}");
+            let verdict = submit.verdict.as_ref();
+            assert_eq!(verdict.map(|v| v.probable_cause.as_str()), cause, "{name}");
+            if let Some(v) = verdict {
+                assert_eq!(v.page_recommendation.action, PageAction::Page, "{name}");
+            }
+            assert!(submit.timeline.len() <= 20, "{name}");
+        }
     }
 
     fn continuation(org_id: &str, run_id: &str, incident_id: &str) -> RcaTurnRun {
@@ -3664,10 +5501,12 @@ mod tests {
             ..continuation(&org, &run_id, &inc)
         };
         // No agent here: the turn stops at its credentials, after its first write.
-        let started =
-            tokio::time::timeout(Duration::from_secs(60), start_forked_rca_turn(run, fork))
-                .await
-                .expect("the start ends");
+        let started = tokio::time::timeout(
+            Duration::from_secs(60),
+            start_forked_rca_turn(run, fork, fresh_prompt(&inc)),
+        )
+        .await
+        .expect("the start ends");
         assert!(started.is_err());
 
         let row = runs_table::get_rw(&org, &run_id).await.unwrap().unwrap();
@@ -3690,6 +5529,58 @@ mod tests {
             "live counts are the final ones"
         );
         assert_eq!(live.stage.as_deref(), Some("changes"));
+    }
+
+    fn fresh_prompt(incident_id: &str) -> RcaPrompt {
+        RcaPrompt::Initial {
+            trigger: RunTrigger::Resume,
+            subject: RcaPromptSubject::Incident {
+                id: incident_id.to_string(),
+                title: "checkout errors".to_string(),
+                alerts: 1,
+                severity: "P2".to_string(),
+            },
+            guidance: None,
+        }
+    }
+
+    /// The incident became a case after the session was copied: the copy may hold history.
+    #[tokio::test]
+    async fn a_resume_on_a_case_marked_after_the_copy_starts_a_fresh_session() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Resume).await;
+        let fork = ForkedSession {
+            session_id: "0195a1b2-c3d4-7e5f-8a9b-f0e4ed000003".to_string(),
+            resumed_from: json!({"run_id": "source", "steps": 2}),
+            reused: ThreadStats::default(),
+            stage: Some("changes".to_string()),
+        };
+        infra::table::alert_incidents::mark_security_case(&org, &inc)
+            .await
+            .unwrap();
+        let run = RcaTurnRun {
+            trigger: RunTrigger::Resume,
+            session_id: None,
+            ..continuation(&org, &run_id, &inc)
+        };
+
+        // No agent here: the turn stops at its credentials, after its first write.
+        let started = tokio::time::timeout(
+            Duration::from_secs(60),
+            start_forked_rca_turn(run, fork, fresh_prompt(&inc)),
+        )
+        .await
+        .expect("the start ends");
+        assert!(started.is_err());
+
+        let row = runs_table::get_rw(&org, &run_id).await.unwrap().unwrap();
+        let session = row.session_id.expect("the start saved its session");
+        assert_ne!(session, "0195a1b2-c3d4-7e5f-8a9b-f0e4ed000003");
+        let used: Value = runs_table::decode(row.context_used.as_deref()).unwrap();
+        assert_eq!(used["history_reads_allowed"], false);
+        assert!(used.get("resumed_from").is_none());
+        assert_eq!(row.stage, None, "nothing copied is carried over");
     }
 
     // ---- the health probe ----
@@ -3825,7 +5716,7 @@ mod tests {
         let run_id = start(&org, &inc, RunTrigger::Manual).await;
         let attempts: Arc<Mutex<Vec<Instant>>> = Arc::default();
         let log = attempts.clone();
-        let ending = ending(&org, &run_id, &without_report(rca_session())).await;
+        let mut ending = ending(&org, &run_id, &without_report(rca_session())).await;
 
         let ended = ending
             .resume_with(
@@ -3868,7 +5759,7 @@ mod tests {
         let run_id = start(&org, &inc, RunTrigger::Manual).await;
         let attempts = Arc::new(Mutex::new(0));
         let count = attempts.clone();
-        let ending = ending(&org, &run_id, &without_report(rca_session())).await;
+        let mut ending = ending(&org, &run_id, &without_report(rca_session())).await;
         let (cancel_org, cancel_run) = (org.clone(), run_id.clone());
 
         let ended = ending
@@ -3903,6 +5794,41 @@ mod tests {
         clock.abort();
     }
 
+    /// Every scheduler node may sweep the same lost turn; only the first claim continues it.
+    #[tokio::test]
+    async fn two_nodes_ending_one_lost_turn_start_one_continuation() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let events = without_report(rca_session());
+        let nodes = [
+            ending(&org, &run_id, &events).await,
+            ending(&org, &run_id, &events).await,
+        ];
+        let starts = Arc::new(Mutex::new(0));
+
+        for mut node in nodes {
+            let count = starts.clone();
+            let ended = node
+                .resume_with(
+                    continuation(&org, &run_id, &inc),
+                    "turn-1",
+                    move |_run| {
+                        *count.lock() += 1;
+                        std::future::ready(Ok(started()))
+                    },
+                    || true,
+                )
+                .await;
+            assert_eq!(ended, Some(false));
+        }
+
+        assert_eq!(*starts.lock(), 1, "the second claim starts nothing");
+        let run = stored(&org, &run_id).await;
+        assert_eq!(run.state, RunState::Running);
+        assert_eq!(run.continuations, 1);
+    }
+
     // Real clock: even the 10x fast_clock turns a 500 ms CI stall into a false 5 s backoff.
     #[tokio::test]
     async fn other_start_errors_fail_the_continuation_at_once() {
@@ -3921,7 +5847,7 @@ mod tests {
             let run_id = start(&org, &inc, RunTrigger::Manual).await;
             let attempts = Arc::new(Mutex::new(0));
             let count = attempts.clone();
-            let ending = ending(&org, &run_id, &without_report(rca_session())).await;
+            let mut ending = ending(&org, &run_id, &without_report(rca_session())).await;
             let began = Instant::now();
 
             let ended = ending
@@ -4742,6 +6668,298 @@ mod tests {
         assert_eq!(run.error.unwrap().code, ERROR_INTERRUPTED);
     }
 
+    async fn epoch(org_id: &str, session_id: &str) -> i64 {
+        ai_chat_sessions::get_with(infra::db::get_orm_client_rw().await, org_id, session_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .session_epoch
+    }
+
+    /// A closed turn past its grace ends only once the sweeper moved the session's epoch; while
+    /// it cannot, the run waits, and past the retry bound it ends with no report.
+    #[tokio::test]
+    async fn the_sweep_ends_a_closed_turn_only_once_its_session_is_fenced() {
+        let _db = db().await;
+        let timeout = get_o2_config().incidents.rca_timeout_secs;
+        let now = now_micros();
+        let sec = 1_000_000;
+        let closed = |session: &str, ended: i64| {
+            turn(
+                session,
+                "t1",
+                ai_chat_turns::TURN_COMPLETED,
+                ended - 60 * sec,
+                Some(ended),
+                None,
+            )
+        };
+        let (org, inc) = new_incident(None).await;
+        let mut runs = Vec::new();
+        for (session, ended) in [
+            ("ses-fence-ok", now - 121 * sec),
+            ("ses-fence-wait", now - 121 * sec),
+            ("ses-fence-gone", now - FENCE_RETRY_US - 121 * sec),
+            ("ses-fence-busy", now - FENCE_RETRY_US - 121 * sec),
+        ] {
+            let incident = if runs.is_empty() {
+                inc.clone()
+            } else {
+                crate::alerts::rca_runs::tests::add_incident(&org, None).await
+            };
+            let run_id = start(&org, &incident, RunTrigger::Manual).await;
+            with_session(&org, &run_id, session).await;
+            crate::alerts::rca_runs::tests::age(&org, &incident, &run_id, 900).await;
+            ai_chat_sessions::get_or_create(&org, session, "u1", "u1@x", "sre", now - 900 * sec)
+                .await
+                .unwrap();
+            add_turn(&org, closed(session, ended)).await;
+            runs.push(run_id);
+        }
+        // The epoch of an inactive chat never moves, so its fence is never proven.
+        for session in ["ses-fence-wait", "ses-fence-gone"] {
+            use infra::table::entity::ai_chat_sessions as sessions;
+            use sea_orm::{ColumnTrait, QueryFilter, sea_query::Expr};
+
+            sessions::Entity::update_many()
+                .col_expr(
+                    sessions::Column::Status,
+                    Expr::value(ai_chat_sessions::STATUS_DELETED),
+                )
+                .filter(sessions::Column::SessionId.eq(session))
+                .exec(infra::db::get_orm_client_rw().await)
+                .await
+                .unwrap();
+        }
+        // Another node working the session holds its lease: that is no failed fence.
+        let _busy = lease::acquire(&org, "ses-fence-busy", 1).await.unwrap();
+        let reports = without_report_total(&org);
+
+        let sweep = |run_id: String| {
+            let org = org.clone();
+            async move {
+                let run = runs_table::get_rw(&org, &run_id).await.unwrap().unwrap();
+                sweep_run(run, now, timeout).await.unwrap()
+            }
+        };
+        assert!(sweep(runs[0].clone()).await);
+        assert_eq!(
+            epoch(&org, "ses-fence-ok").await,
+            2,
+            "the sweeper moved the epoch"
+        );
+        let ok = stored(&org, &runs[0]).await;
+        assert_eq!(ok.state, RunState::Failed);
+        assert_eq!(ok.error.unwrap().code, ERROR_NO_REPORT);
+
+        assert!(!sweep(runs[1].clone()).await);
+        assert_eq!(epoch(&org, "ses-fence-wait").await, 1);
+        assert_eq!(stored(&org, &runs[1]).await.state, RunState::Running);
+
+        assert!(sweep(runs[2].clone()).await);
+        assert_eq!(epoch(&org, "ses-fence-gone").await, 1);
+        let gone = stored(&org, &runs[2]).await;
+        assert_eq!(gone.state, RunState::Failed);
+        assert!(gone.report.is_none());
+        let error = gone.error.unwrap();
+        assert_eq!(error.code, ERROR_NO_REPORT);
+        assert_eq!(error.details.as_deref(), Some(UNFENCED_DETAILS));
+        assert_eq!(without_report_total(&org), reports + 2);
+
+        assert!(!sweep(runs[3].clone()).await);
+        assert_eq!(stored(&org, &runs[3]).await.state, RunState::Running);
+    }
+
+    /// An end that can never be proven settled saves nothing from its ledger.
+    #[tokio::test]
+    async fn an_unfenced_end_saves_no_report_from_its_ledger() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let events = checked_session(&ALL_STAGES).events;
+        let unfenced = RunEnd {
+            settled: false,
+            unfenced: true,
+            ..ending(&org, &run_id, &events).await
+        };
+        assert!(unfenced.end(TurnResult::Timeout, "turn-1", None).await);
+        let run = stored(&org, &run_id).await;
+        assert_eq!(run.state, RunState::Failed);
+        assert!(run.report.is_none());
+        assert_eq!(saved_total(&org, SavedBy::TurnTimeout), 0);
+        let error = run.error.unwrap();
+        assert_eq!(error.code, ERROR_TIMEOUT);
+        assert_eq!(error.details.as_deref(), Some(UNFENCED_DETAILS));
+    }
+
+    /// A committed report is not delivered while a later batch may still land after it.
+    #[tokio::test]
+    async fn an_unsettled_end_never_completes_on_a_committed_report() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let events = one_report("# Report");
+        assert!(decode_run(&events).submit.is_some());
+        let unsettled = RunEnd {
+            settled: false,
+            ..ending(&org, &run_id, &events).await
+        };
+        assert!(!unsettled.end(TurnResult::Persisted, "turn-1", None).await);
+        assert_eq!(stored(&org, &run_id).await.state, RunState::Running);
+        let unfenced = RunEnd {
+            settled: false,
+            unfenced: true,
+            ..ending(&org, &run_id, &events).await
+        };
+        assert!(unfenced.end(TurnResult::Persisted, "turn-1", None).await);
+        let run = stored(&org, &run_id).await;
+        assert_eq!(run.state, RunState::Failed);
+        assert!(run.report.is_none());
+    }
+
+    /// An orphan's end deferred on a failed fence; the later sweep still tries its continuation.
+    #[tokio::test]
+    async fn a_swept_interrupted_turn_still_gets_its_continuation() {
+        let _db = db().await;
+        let timeout = get_o2_config().incidents.rca_timeout_secs;
+        let now = now_micros();
+        let sec = 1_000_000;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        with_session(&org, &run_id, "ses-deferred").await;
+        crate::alerts::rca_runs::tests::age(&org, &inc, &run_id, 300).await;
+        add_turn(
+            &org,
+            turn(
+                "ses-deferred",
+                "t1",
+                ai_chat_turns::TURN_INTERRUPTED,
+                now - 300 * sec,
+                Some(now - 200 * sec),
+                Some(STREAM_INTERRUPTED),
+            ),
+        )
+        .await;
+
+        let run = runs_table::get_rw(&org, &run_id).await.unwrap().unwrap();
+        assert!(sweep_run(run, now, timeout).await.unwrap());
+        let row = runs_table::get_rw(&org, &run_id).await.unwrap().unwrap();
+        assert_eq!(row.continuations, 1, "the run tried its one continuation");
+    }
+
+    #[tokio::test]
+    async fn a_claim_protects_the_run_until_the_next_turn_is_admitted() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let timeout = get_o2_config().incidents.rca_timeout_secs;
+        let now = now_micros();
+        with_session(&org, &run_id, "ses-claimed").await;
+        crate::alerts::rca_runs::tests::age(&org, &inc, &run_id, 300).await;
+        add_turn(
+            &org,
+            turn(
+                "ses-claimed",
+                "t1",
+                ai_chat_turns::TURN_INTERRUPTED,
+                now - 300_000_000,
+                Some(now - 200_000_000),
+                Some(STREAM_INTERRUPTED),
+            ),
+        )
+        .await;
+
+        let selected = runs_table::get_rw(&org, &run_id).await.unwrap().unwrap();
+        let stale_end = ending(&org, &run_id, &without_report(rca_session())).await;
+        let claim = continuation_claim(0, RunUpdate::default());
+        assert!(rca_runs::update_run(&org, &run_id, claim).await.unwrap());
+        let claimed = runs_table::get_rw(&org, &run_id).await.unwrap().unwrap();
+
+        // The other node can be before selection, before the primary reload, or before the write.
+        assert!(!sweep_run(claimed.clone(), now, timeout).await.unwrap());
+        assert!(!sweep_run(selected, now, timeout).await.unwrap());
+        finalize_rca_run(
+            org.clone(),
+            run_id.clone(),
+            "t1".to_string(),
+            TurnEnd {
+                result: TurnResult::Interrupted,
+                committed_seq: ai_chat_sessions::NO_SEQ,
+                error_message: None,
+                settled: true,
+            },
+        )
+        .await;
+        assert!(
+            !stale_end
+                .end(TurnResult::PersistenceFailed, "t1", None)
+                .await
+        );
+        let current = runs_table::get_rw(&org, &run_id).await.unwrap().unwrap();
+        assert_eq!(current.state, RunState::Running.as_str());
+        assert_eq!(current.updated_at, claimed.updated_at);
+        assert_eq!(current.result, claimed.result);
+        assert!(failures(&timeline(&org, &inc).await).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_second_interrupted_turn_is_not_wedged_by_a_later_run_update() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let now = now_micros();
+        with_session(&org, &run_id, "ses-second-int").await;
+        add_turn(
+            &org,
+            turn(
+                "ses-second-int",
+                "t1",
+                ai_chat_turns::TURN_INTERRUPTED,
+                now - 120_000_000,
+                Some(now - 90_000_000),
+                Some(STREAM_INTERRUPTED),
+            ),
+        )
+        .await;
+        add_turn(
+            &org,
+            turn(
+                "ses-second-int",
+                "t2",
+                ai_chat_turns::TURN_INTERRUPTED,
+                now - 60_000_000,
+                Some(now - 10_000_000),
+                Some(STREAM_INTERRUPTED),
+            ),
+        )
+        .await;
+        let claim = continuation_claim(0, RunUpdate::default());
+        assert!(rca_runs::update_run(&org, &run_id, claim).await.unwrap());
+        let row = runs_table::get_rw(&org, &run_id).await.unwrap().unwrap();
+        let turns = ai_chat_turns::list_for_session(&org, "ses-second-int")
+            .await
+            .unwrap();
+        assert!(row.updated_at > turns.last().unwrap().ended_at.unwrap());
+        assert!(!continuation_pending(&turns, &row));
+        assert!(!resumed_after(&turns, &row));
+
+        finalize_rca_run(
+            org.clone(),
+            run_id.clone(),
+            "t2".to_string(),
+            TurnEnd {
+                result: TurnResult::Interrupted,
+                committed_seq: ai_chat_sessions::NO_SEQ,
+                error_message: None,
+                settled: true,
+            },
+        )
+        .await;
+        let done = stored(&org, &run_id).await;
+        assert_eq!(done.state, RunState::Failed);
+        assert_eq!(done.error.unwrap().code, ERROR_INTERRUPTED);
+    }
+
     /// The superseded-turn guard: a turn followed by a continuation no longer ends the run.
     #[tokio::test]
     async fn a_turn_followed_by_another_does_not_end_the_run() {
@@ -4783,6 +7001,7 @@ mod tests {
                 result: TurnResult::Interrupted,
                 committed_seq: 10,
                 error_message: None,
+                settled: true,
             },
         )
         .await;
@@ -4876,6 +7095,7 @@ mod tests {
                     result,
                     committed_seq: ai_chat_sessions::NO_SEQ,
                     error_message: message.map(str::to_string),
+                    settled: true,
                 },
             )
             .await;
@@ -5039,9 +7259,10 @@ mod tests {
 
         assert!(end(&org, &run_id, &asking(), TurnResult::Persisted).await);
 
+        // It does not wait: the turn's recorded hypotheses are saved without a submit.
         let run = stored(&org, &run_id).await;
-        assert_eq!(run.state, RunState::Failed);
-        assert_eq!(run.error.unwrap().code, ERROR_NO_REPORT);
+        assert_eq!(run.state, RunState::Completed);
+        assert_eq!(record_of(&run).saved_by, Some(SavedBy::NoSubmit));
         assert_eq!(
             (
                 run.questions_asked,

@@ -136,6 +136,9 @@ test.describe("Pre-Test Cleanup", () => {
       ['test_folder_a_', 'test_folder_b_', 'test_special_chars_', 'test_folder_sched_', 'bulk_test_folder_', 'cancel_folder_']
     ).catch(e => testLogger.warn(`Report folder cleanup incomplete: ${e.message}`));
 
+    // Leftover links count toward the org's link limit. The e2e_pl_ prefix is reserved for dashboard-public-links.spec.js.
+    await pm.apiCleanup.cleanupPublicLinks([/^e2e_pl_/]);
+
     // Default-folder dashboards owned by any test user; another owner's dashboard is never swept.
     await pm.apiCleanup.cleanupDashboards();
 
@@ -360,6 +363,7 @@ test.describe("Pre-Test Cleanup", () => {
     await pm.apiCleanup.cleanupStreams(
       [
         /^e2e_slo_14269_/,             // slo-error-messages.spec.js (#14269) seeded stream
+        /^e2e_public_links$/,          // dashboard-public-links.spec.js seed stream (re-seeded each run)
         /^cloud_api_smoke$/,           // Cloud/cloudApiSmoke.spec.js seed stream (re-seeded each run)
         /^e2e_13354_/,                 // logs-field-value-rendering.spec.js (#13354)
         /^e2e_13896_/,                 // logs-result-display.spec.js (#13896)
