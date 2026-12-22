@@ -21,6 +21,7 @@
  * No Vue imports. No DOM. No vuex. Just data-in / data-out.
  */
 
+import { onQueryPurge } from "@/composables/query/queryClient";
 import { memoizePayload } from "./memoizePayload";
 import { raw } from "@/types/i18n";
 import type { TurnDetail, TurnMessage } from "./composables/useSessions";
@@ -639,7 +640,11 @@ export interface TraceGroup {
   errorCount: number;
 }
 
-const spanInputs = new WeakMap<object, { raw: string; messages: Message[] }>();
+let spanInputs = new WeakMap<object, { raw: string; messages: Message[] }>();
+// The trace store can hold a span past an org switch, and its entry would live as long.
+onQueryPurge(() => {
+  spanInputs = new WeakMap();
+});
 
 function spanMessages(span: object, input: unknown): Message[] {
   if (typeof input !== "string") return messagesFromInput(input);
