@@ -613,6 +613,7 @@ mod tests {
                             ),
                         }],
                         total: 1,
+                        fabric_cut: false,
                     },
                 )]),
                 absent: Default::default(),
