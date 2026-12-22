@@ -39,6 +39,7 @@ import DashboardPanelTime from "./dashboardPages/dashboard-panel-time";
 import DashboardTimeRange from "./dashboardPages/dashboard-time-range.js";
 import DashboardZoomDrag from "./dashboardPages/dashboard-zoom-drag";
 import DashboardPanelLink from "./dashboardPages/dashboard-panel-link.js";
+import DashboardSeriesOverrides from "./dashboardPages/dashboard-series-overrides.js";
 import LogsVisualise from "./dashboardPages/visualise";
 import { DashboardPage } from "./dashboardPages/dashboardPage.js";
 import { DashboardSaveConflictPage } from "./dashboardPages/dashboard-save-conflict.js";
@@ -266,6 +267,7 @@ class PageManager {
     this.dashboardTimeRange = new DashboardTimeRange(page);
     this.dashboardZoomDrag = new DashboardZoomDrag(page);
     this.dashboardPanelLink = new DashboardPanelLink(page);
+    this.dashboardSeriesOverrides = new DashboardSeriesOverrides(page);
     this.logsVisualise = new LogsVisualise(page);
     this.dashboardPage = new DashboardPage(page);
     this.dashboardSaveConflict = new DashboardSaveConflictPage(page);
