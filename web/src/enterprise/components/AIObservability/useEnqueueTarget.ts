@@ -14,13 +14,12 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { computed, ref, watch } from "vue";
-import { useQuery } from "@tanstack/vue-query";
+import { useMutation, useQuery } from "@tanstack/vue-query";
 import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import type { LlmQueue } from "@/services/llm-queues.service";
-import { llmQueuesQuery } from "@/services/llm-queues.service.queries";
-import llmDiscoveryService from "@/services/llm-discovery.service";
+import { addToQueueMutation, llmQueuesQuery } from "@/services/llm-queues.service.queries";
 
 export interface EnqueueTarget {
   scope: "trace" | "span" | "session";
@@ -62,6 +61,7 @@ export function useEnqueueTarget(target: () => EnqueueTarget) {
   const store = useStore();
   const { queues, loading, loadQueues } = useLazyQueues(orgId);
   const submitting = ref(false);
+  const add = useMutation(() => addToQueueMutation(orgId()));
 
   function orgId(): string {
     return store.state.selectedOrganization?.identifier ?? "";
@@ -71,7 +71,7 @@ export function useEnqueueTarget(target: () => EnqueueTarget) {
     if (submitting.value) return false;
     submitting.value = true;
     try {
-      await llmDiscoveryService.addToQueue(orgId(), queue.id, [target()]);
+      await add.mutateAsync({ queueId: queue.id, items: [target()] });
       toast({
         variant: "success",
         message: t("aiObservability.traceActions.annotate.success", { queue: queue.name }),

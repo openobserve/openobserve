@@ -20,6 +20,8 @@
 // the Workbench. These pin those three things.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { queryClient } from "@/composables/query/queryClient";
+import { llmQueueKeys } from "@/services/llm-queues.service.querykeys";
 
 const mockGetQueue = vi.fn();
 const mockListItems = vi.fn();
@@ -219,6 +221,15 @@ describe("QueueDetailPage", () => {
     expect(mockRemoveItems).toHaveBeenCalledWith("test-org", "q1", ["i2"]);
     expect(mockPush).not.toHaveBeenCalled();
     expect(wrapper.find(".o-table").attributes("data-rows")).toBe("i1,i3");
+  });
+
+  it("marks the cached queue progress stale once an item is removed", async () => {
+    const key = llmQueueKeys.list("test-org");
+    queryClient.setQueryData(key, []);
+    const wrapper = await mountPage();
+    await wrapper.find('[data-test="ai-queue-detail-remove-i2"]').trigger("click");
+    await flushPromises();
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
   });
 
   it("keeps the item when the removal is cancelled", async () => {

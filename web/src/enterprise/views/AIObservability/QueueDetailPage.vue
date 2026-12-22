@@ -236,6 +236,8 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
 import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
+import { useMutation } from "@tanstack/vue-query";
+import { removeQueueItemsMutation } from "@/services/llm-queues.service.queries";
 import llmQueuesService, {
   type LlmQueue,
   type LlmQueueBinding,
@@ -426,6 +428,8 @@ function startReviewing(row?: LlmQueueItem) {
   });
 }
 
+const removeItems = useMutation(() => removeQueueItemsMutation(orgId.value));
+
 async function removeItem(row: LlmQueueItem) {
   const ok = await confirm({
     title: t("aiObservability.queues.detail.removeItemTitle"),
@@ -437,7 +441,7 @@ async function removeItem(row: LlmQueueItem) {
   });
   if (!ok) return;
   try {
-    await llmQueuesService.removeItems(orgId.value, queueId.value, [row.id]);
+    await removeItems.mutateAsync({ queueId: queueId.value, itemIds: [row.id] });
     toast({ variant: "success", message: t("aiObservability.queues.detail.removeItemSuccess") });
     await refresh();
   } catch {

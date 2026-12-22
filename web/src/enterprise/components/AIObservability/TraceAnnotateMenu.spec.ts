@@ -116,6 +116,15 @@ describe("TraceAnnotateMenu", () => {
     expect(second.find(".add-to-queue-menu").attributes("data-queues")).toBe("1");
   });
 
+  it("reads the queues again after adding to one, so its progress is current", async () => {
+    const wrapper = await mountMenu();
+    await wrapper.find(".add-to-queue-menu").trigger("click");
+    await flushPromises();
+    await (wrapper.vm as any).$.setupState.enqueue({ id: "q1", name: "Safety" });
+    await flushPromises();
+    expect(mockListQueues).toHaveBeenCalledTimes(2);
+  });
+
   it("passes the scope down so ineligible queues are filtered by the menu", async () => {
     const spanMenu = await mountMenu();
     expect(spanMenu.find(".add-to-queue-menu").attributes("data-scope")).toBe("span");
