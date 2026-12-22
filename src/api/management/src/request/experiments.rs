@@ -32,6 +32,7 @@ use openobserve_core::{
             dispersion::{self, NormalizationSpans, RowDispersion},
             ingest::{self, IngestError},
             results::{self, ExperimentResultSlot, ExperimentSlotStatus},
+            runner::{self, ExperimentRowEvidence, RowOutputsError},
             summary,
         },
         remote_tasks,
@@ -1104,6 +1105,41 @@ pub async fn compare_experiments(
     MetaHttpResponse::json(response)
 }
 
+/// Fills in the outputs of the rows on one page, after sorting and filtering chose them.
+async fn load_row_outputs(
+    experiment: &Experiment,
+    evidence: &ExperimentRowEvidence,
+    page: &mut ExperimentResultRowPageResponseBody,
+) -> Result<(), RowOutputsError> {
+    let row_ids = page
+        .rows
+        .iter()
+        .map(|row| row.row_id.as_str())
+        .collect::<Vec<_>>();
+    // Older clients ask for up to 100 rows and must always get them.
+    let max_bytes = (page.pagination.page_size > runner::MAX_RESULT_PAGE_SIZE)
+        .then_some(runner::MAX_ROW_PAGE_OUTPUT_BYTES);
+    let mut outputs = evidence.outputs(experiment, &row_ids, max_bytes).await?;
+    for row in &mut page.rows {
+        if let Some(output) = outputs.remove(&row.row_id) {
+            row.output = Some(output);
+        }
+    }
+    Ok(())
+}
+
+/// The page reads "Invalid Experiment row pagination" as a request for smaller pages.
+fn row_outputs_error_response(experiment_id: &str, error: &RowOutputsError) -> Response {
+    if matches!(error, RowOutputsError::TooLarge) {
+        return MetaHttpResponse::bad_request(format!(
+            "Invalid Experiment row pagination: {error}; request at most {} rows",
+            runner::MAX_RESULT_PAGE_SIZE
+        ));
+    }
+    log::error!("[Experiment] failed to load row outputs for {experiment_id}: {error}");
+    MetaHttpResponse::internal_error("Failed to load Experiment rows")
+}
+
 /// List pinned Dataset cases with trial-level evidence reduced to row aggregates.
 #[utoipa::path(
     get,
@@ -1198,12 +1234,16 @@ pub async fn list_experiment_result_rows(
     let scorers = experiment.scorers.clone();
     let dispersions = dispersion::row_dispersions(
         &experiments::row_keys(&slots),
-        &evidence.scores,
+        &evidence.results.scores,
         &scorers,
         &NormalizationSpans::from_configs(&score_configs),
     );
-    let result_slots =
-        results::result_slots(slots, &evidence.executions, &evidence.scores, &scorers);
+    let result_slots = results::result_slots(
+        slots,
+        &evidence.results.executions,
+        &evidence.results.scores,
+        &scorers,
+    );
     let rows = experiment_result_rows(
         result_slots,
         &scorers,
@@ -1211,13 +1251,16 @@ pub async fn list_experiment_result_rows(
         &scorer_definitions,
         &score_configs,
     );
-    let response = paginate_experiment_result_rows(
+    let mut response = paginate_experiment_result_rows(
         rows,
         page,
         page_size,
         query.sort.unwrap_or_default(),
         query.high_dispersion_only.unwrap_or(false),
     );
+    if let Err(error) = load_row_outputs(&experiment, &evidence, &mut response).await {
+        return row_outputs_error_response(&experiment_id, &error);
+    }
     MetaHttpResponse::json(response)
 }
 
@@ -1924,6 +1967,19 @@ mod tests {
                 assert_eq!(large.collect::<Vec<_>>(), joined);
             }
         }
+    }
+
+    /// The experiment page falls back to smaller pages on this status and message.
+    #[tokio::test]
+    async fn an_oversized_row_page_asks_for_smaller_pages() {
+        let refused = row_outputs_error_response("experiment-1", &RowOutputsError::TooLarge);
+        assert_eq!(refused.status(), axum::http::StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(refused.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("Invalid Experiment row pagination"), "{body}");
+        assert!(body.contains("at most 100 rows"), "{body}");
     }
 
     #[test]

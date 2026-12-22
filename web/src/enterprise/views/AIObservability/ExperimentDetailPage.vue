@@ -386,7 +386,7 @@
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
 import { formatCost as formatLlmCost } from "@/utils/llmUtils";
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter, type RouteLocationRaw } from "vue-router";
 import { useStore } from "vuex";
 import { gt, raw, useI18nTyped, type I18nText } from "@/types/i18n";
@@ -479,8 +479,11 @@ const inlinePromptConfig = computed<PromptConfig>(() => ({
   tools: null,
   responseFormat: null,
 }));
-// The server's maximum. It reads the whole run for every row page, so fewer pages cost less.
-const RESULTS_PAGE_SIZE = 1_000;
+// The server reads the whole run for every row page, so fewer pages cost less.
+const LARGE_PAGES = { rows: 1_000, slots: 0 };
+// What every server accepts: older ones, and newer ones when 1,000 rows hold too much output.
+const SMALL_PAGES = { rows: 100, slots: 1 };
+let pageSizes = LARGE_PAGES;
 const resultRows = ref<ExperimentResultRow[]>([]);
 const rowSearch = ref("");
 const statusFilter = ref("");
@@ -490,11 +493,16 @@ const rowDrawerOpen = ref(false);
 const retryingRow = ref(false);
 const slotRetryActive = ref(false);
 const selectedRowDetail = ref<ExperimentRowDetail | null>(null);
-const SLOT_RETRY_POLL_INTERVAL_MS = 2_000;
+const SLOT_RETRY_POLL_MS = 2_000;
+const SLOT_RETRY_POLL_MAX_MS = 60_000;
+// Rows with a retry under way. The drawer may show another row meanwhile.
+const retriedRows = new Set<string>();
 let slotRetryPollTimer: ReturnType<typeof setTimeout> | null = null;
+let slotRetryPollDelay = SLOT_RETRY_POLL_MS;
 let slotRetryPollGeneration = 0;
 let slotRetryRead: AbortController | null = null;
 let rowDetailRead: AbortController | null = null;
+let rowDetailRun = 0;
 let left = false;
 
 // Real browser back when there's history to pop — returns to the Experiments
@@ -972,11 +980,11 @@ const columns = computed<OTableColumnDef[]>(() => [
   },
 ]);
 
-function resultRowOptions(page: number) {
+function resultRowOptions(page: number, pageSize: number) {
   const sort: ExperimentResultRowSort = sortByDispersion.value ? "dispersion_desc" : "dataset";
   return {
     page,
-    pageSize: RESULTS_PAGE_SIZE,
+    pageSize,
     sort,
     highDispersionOnly: highDispersionOnly.value,
   };
@@ -984,13 +992,14 @@ function resultRowOptions(page: number) {
 
 async function fetchAllResultRows(signal?: AbortSignal) {
   const rows: ExperimentResultRow[] = [];
+  const pageSize = pageSizes.rows;
   let page = 1;
   let hasMore = true;
   while (hasMore) {
     const next = await llmExperimentsService.listRows(
       orgId.value,
       experimentId.value,
-      resultRowOptions(page),
+      resultRowOptions(page, pageSize),
       signal,
     );
     rows.push(...next.rows);
@@ -998,6 +1007,21 @@ async function fetchAllResultRows(signal?: AbortSignal) {
     page += 1;
   }
   return rows;
+}
+
+/** Repeats a read once with small pages when the server refuses the large ones, and keeps them. */
+async function withSupportedPages<T>(read: () => Promise<T>): Promise<T> {
+  const asked = pageSizes;
+  try {
+    return await read();
+  } catch (error: any) {
+    const refused =
+      error?.response?.status === 400 &&
+      /^Invalid Experiment (row|result) pagination/.test(error.response.data?.message ?? "");
+    if (!refused || asked === SMALL_PAGES) throw error;
+    pageSizes = SMALL_PAGES;
+    return read();
+  }
 }
 
 function showLoadError(error: any) {
@@ -1023,7 +1047,7 @@ async function refreshRows() {
   rowsRead = controller;
   rowsLoading.value = true;
   try {
-    const rows = await fetchAllResultRows(controller.signal);
+    const rows = await withSupportedPages(() => fetchAllResultRows(controller.signal));
     if (mine === rowsRun) resultRows.value = rows;
   } catch (error: any) {
     if (mine === rowsRun) showLoadError(error);
@@ -1047,14 +1071,14 @@ useShortcuts([
 ]);
 
 // `quiet` is the live poll's read: it shows no loading, never interrupts the user's own read, and a failure waits for the next poll.
-// Resolves to whether this read landed.
-async function refresh(quiet = false): Promise<boolean> {
-  if (left || !orgId.value || !experimentId.value) return false;
+// "skipped" means another read is under way or replaced this one.
+async function refresh(quiet = false): Promise<"landed" | "skipped" | "failed" | "refused"> {
+  if (left || !orgId.value || !experimentId.value) return "skipped";
   // The read in flight schedules the next poll when it settles.
-  if (quiet && refreshRead) return false;
+  if (quiet && refreshRead) return "skipped";
   if (quiet && rowsLoading.value) {
     scheduleLivePoll();
-    return false;
+    return "skipped";
   }
   const mine = ++refreshRun;
   const rowsMine = ++rowsRun;
@@ -1067,26 +1091,28 @@ async function refresh(quiet = false): Promise<boolean> {
     rowsLoading.value = true;
   }
   try {
-    const [nextDetail, rows] = await Promise.all([
-      llmExperimentsService.get(
-        orgId.value,
-        experimentId.value,
-        { resultPage: 1, resultPageSize: 0 },
-        controller.signal,
-      ),
-      fetchAllResultRows(controller.signal),
-    ]);
-    if (mine !== refreshRun) return false;
+    const [nextDetail, rows] = await withSupportedPages(() =>
+      Promise.all([
+        llmExperimentsService.get(
+          orgId.value,
+          experimentId.value,
+          { resultPage: 1, resultPageSize: pageSizes.slots },
+          controller.signal,
+        ),
+        fetchAllResultRows(controller.signal),
+      ]),
+    );
+    if (mine !== refreshRun) return "skipped";
     detail.value = nextDetail;
     // A sort or filter changed during a poll reads its own rows.
     if (rowsMine === rowsRun) resultRows.value = rows;
     lastRunAt.value = Date.now();
-    return true;
+    return "landed";
   } catch (error: any) {
-    if (mine !== refreshRun) return false;
+    if (mine !== refreshRun) return "skipped";
     if (!quiet) showLoadError(error);
     scheduleLivePoll();
-    return false;
+    return isDefinitive(error) ? "refused" : "failed";
   } finally {
     if (mine === refreshRun) refreshRead = null;
     if (mine === refreshRun && !quiet) {
@@ -1118,10 +1144,10 @@ async function openRow(row: { rowId: string }) {
   if (await loadRowDetail(row.rowId)) rowDrawerOpen.value = true;
 }
 
-// Resolves to whether this is still the row the user asked for last.
+// Resolves to whether the row is on screen: false after an error or once the user asked for another.
 async function loadRowDetail(rowId: string): Promise<boolean> {
   rowDetailRead?.abort();
-  slotRetryRead?.abort();
+  rowDetailRun += 1;
   const read = new AbortController();
   rowDetailRead = read;
   try {
@@ -1133,6 +1159,7 @@ async function loadRowDetail(rowId: string): Promise<boolean> {
     );
     if (read.signal.aborted) return false;
     selectedRowDetail.value = rowDetail;
+    return true;
   } catch (error: any) {
     if (read.signal.aborted) return false;
     toast({
@@ -1140,10 +1167,10 @@ async function loadRowDetail(rowId: string): Promise<boolean> {
       message:
         raw(error?.response?.data?.message) || t("aiObservability.experiments.detail.loadError"),
     });
+    return false;
   } finally {
     if (rowDetailRead === read) rowDetailRead = null;
   }
-  return true;
 }
 
 function openTrace(execution: ExperimentExecution) {
@@ -1186,7 +1213,6 @@ async function retryRowSlot(slot: ExperimentResultSlot) {
     }
     if (stillHere) {
       startSlotRetryPolling(slot.rowId);
-      slotRetryActive.value = true;
     }
     toast({ variant: "success", message: t("aiObservability.experiments.retrySuccess") });
   } catch (error: any) {
@@ -1199,74 +1225,98 @@ async function retryRowSlot(slot: ExperimentResultSlot) {
   }
 }
 
-function stopSlotRetryPolling() {
+function pauseSlotRetryPolling() {
   slotRetryPollGeneration += 1;
   slotRetryRead?.abort();
-  slotRetryActive.value = false;
-  if (slotRetryPollTimer !== null) {
-    globalThis.clearTimeout(slotRetryPollTimer);
-    slotRetryPollTimer = null;
-  }
+  if (slotRetryPollTimer !== null) globalThis.clearTimeout(slotRetryPollTimer);
+  slotRetryPollTimer = null;
 }
 
 function stopRowReads() {
-  stopSlotRetryPolling();
+  pauseSlotRetryPolling();
+  retriedRows.clear();
+  slotRetryActive.value = false;
   rowDetailRead?.abort();
 }
 
 function startSlotRetryPolling(rowId: string) {
-  stopSlotRetryPolling();
-  scheduleSlotRetryPoll(rowId, slotRetryPollGeneration);
+  pauseSlotRetryPolling();
+  retriedRows.add(rowId);
+  slotRetryActive.value = true;
+  slotRetryPollDelay = SLOT_RETRY_POLL_MS;
+  scheduleSlotRetryPoll();
 }
 
-function scheduleSlotRetryPoll(rowId: string, generation: number) {
+function scheduleSlotRetryPoll() {
+  if (document.hidden) return;
+  const generation = slotRetryPollGeneration;
   slotRetryPollTimer = globalThis.setTimeout(() => {
     slotRetryPollTimer = null;
-    void pollSlotRetry(rowId, generation);
-  }, SLOT_RETRY_POLL_INTERVAL_MS);
+    void pollSlotRetries(generation);
+  }, slotRetryPollDelay);
 }
 
-async function pollSlotRetry(rowId: string, generation: number) {
+function onVisibilityChange() {
+  if (!retriedRows.size) return;
+  pauseSlotRetryPolling();
+  if (!document.hidden) void pollSlotRetries(slotRetryPollGeneration);
+}
+
+/** A refusal that asking again cannot change, such as a deleted run or a lost permission. */
+function isDefinitive(error: any) {
+  const status = error?.response?.status;
+  return status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+function isRetryPending(rowDetail: ExperimentRowDetail) {
+  return rowDetail.trials.some(
+    (trial) =>
+      ["queued", "pending", "in_progress"].includes(trial.taskStatus) ||
+      trial.scores.some((score) => ["pending", "in_progress"].includes(score.status)),
+  );
+}
+
+async function pollSlotRetries(generation: number) {
   const read = new AbortController();
   slotRetryRead = read;
-  let rowStillPending = true;
-  let runRead = false;
-
-  try {
-    // The user's own row read wins; this one looks again on the next poll.
-    let rowKnown = !rowDetailRead;
-    if (rowKnown && selectedRowDetail.value?.rowId === rowId) {
-      const nextRowDetail = await llmExperimentsService.getRow(
-        orgId.value,
-        experimentId.value,
-        rowId,
-        read.signal,
-      );
-      if (generation !== slotRetryPollGeneration) return;
-      rowKnown = !read.signal.aborted;
-      if (rowKnown && selectedRowDetail.value?.rowId === rowId) {
-        selectedRowDetail.value = nextRowDetail;
-      }
-    }
-    rowStillPending =
-      !rowKnown ||
-      (selectedRowDetail.value?.rowId === rowId &&
-        selectedRowDetail.value.trials.some(
-          (trial) =>
-            ["queued", "pending", "in_progress"].includes(trial.taskStatus) ||
-            trial.scores.some((score) => ["pending", "in_progress"].includes(score.status)),
-        ));
-    // Starts once the row's state is known, so the table cannot keep rows older than a settled row.
-    // It shares the live poll's read, so neither one overwrites the other's newer rows.
-    runRead = await refresh(true);
-  } catch {
-    // Keep polling durable queued work after a transient refresh failure.
-  }
-
+  const userRun = rowDetailRun;
+  const userReading = rowDetailRead !== null;
+  const rowIds = [...retriedRows];
+  const answers = await Promise.allSettled(
+    rowIds.map((rowId) =>
+      llmExperimentsService.getRow(orgId.value, experimentId.value, rowId, read.signal),
+    ),
+  );
   if (generation !== slotRetryPollGeneration) return;
 
-  if (rowStillPending || !runRead) {
-    scheduleSlotRetryPoll(rowId, generation);
+  // The user's own row read wins the drawer; these rows are read again on the next poll.
+  const superseded = userReading || userRun !== rowDetailRun;
+  let failed = false;
+  const settled: string[] = [];
+  answers.forEach((answer, index) => {
+    if (answer.status === "rejected") {
+      if (isDefinitive(answer.reason)) retriedRows.delete(rowIds[index]);
+      else failed = true;
+      return;
+    }
+    if (superseded) return;
+    if (selectedRowDetail.value?.rowId === rowIds[index]) selectedRowDetail.value = answer.value;
+    if (!isRetryPending(answer.value)) settled.push(rowIds[index]);
+  });
+
+  // Starts once the rows' states are known, so the table cannot keep rows older than a settled one.
+  // It shares the live poll's read, so neither one overwrites the other's newer rows.
+  const runRead = await refresh(true);
+  if (generation !== slotRetryPollGeneration) return;
+
+  if (runRead === "landed") settled.forEach((rowId) => retriedRows.delete(rowId));
+  if (runRead === "refused") retriedRows.clear();
+  if (retriedRows.size) {
+    slotRetryPollDelay =
+      failed || runRead === "failed"
+        ? Math.min(slotRetryPollDelay * 2, SLOT_RETRY_POLL_MAX_MS)
+        : SLOT_RETRY_POLL_MS;
+    scheduleSlotRetryPoll();
   } else {
     slotRetryActive.value = false;
     // The retry settled after the mutation expired the list, so a list read meanwhile still shows it running.
@@ -1342,12 +1392,22 @@ async function runAction(
   }
 }
 
-watch([orgId, experimentId], () => refresh(), { immediate: true });
+function openRun() {
+  stopRowReads();
+  rowDrawerOpen.value = false;
+  selectedRowDetail.value = null;
+  detail.value = null;
+  resultRows.value = [];
+  void refresh();
+}
+
+watch([orgId, experimentId], openRun, { immediate: true });
 watch([sortByDispersion, highDispersionOnly], refreshRows);
 watch(orgId, loadScoreConfigs, { immediate: true });
-watch([orgId, experimentId], stopRowReads);
+onMounted(() => document.addEventListener("visibilitychange", onVisibilityChange));
 onUnmounted(() => {
   left = true;
+  document.removeEventListener("visibilitychange", onVisibilityChange);
   stopRowReads();
   cancelReads();
 });

@@ -99,11 +99,13 @@ function rowDetail(rowId: string, taskStatus: ExperimentResultSlot["taskStatus"]
   } as ExperimentRowDetail;
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   route.params.id = "exp-1";
+  // Lets a page an earlier test left mounted read the route before the counts restart.
+  await flushPromises();
   get.mockClear();
   getRow.mockReset();
-  getRow.mockResolvedValue(undefined);
+  getRow.mockImplementation((_org, _run, rowId) => Promise.resolve(rowDetail(rowId)));
   retrySlot.mockReset();
   listRows.mockReset();
   listRows.mockResolvedValue({
@@ -423,6 +425,196 @@ describe("ExperimentDetailPage", () => {
       wrapper.unmount();
     },
   );
+
+  it("keeps polling a retried row while the drawer shows another one", async () => {
+    vi.useFakeTimers();
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "completed" })));
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+    const state = (wrapper.vm as any).$.setupState;
+    let retried = rowDetail("row-1", "queued");
+    getRow.mockImplementation((_org, _run, rowId) =>
+      Promise.resolve(rowId === "row-1" ? retried : rowDetail(rowId)),
+    );
+    state.selectedRowDetail = retried;
+    state.startSlotRetryPolling("row-1");
+    await state.openRow({ rowId: "row-2" });
+
+    await vi.advanceTimersByTimeAsync(6_000);
+    const readsOf = (rowId: string) => getRow.mock.calls.filter((call) => call[2] === rowId).length;
+    expect(readsOf("row-1")).toBe(3);
+    expect(state.selectedRowDetail.rowId).toBe("row-2");
+    expect(state.slotRetryActive).toBe(true);
+
+    retried = rowDetail("row-1");
+    const reads = get.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(get).toHaveBeenCalledTimes(reads + 1);
+    expect(state.slotRetryActive).toBe(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(readsOf("row-1")).toBe(4);
+    expect(state.selectedRowDetail.rowId).toBe("row-2");
+    wrapper.unmount();
+  });
+
+  it("follows every retried row until each one settles", async () => {
+    vi.useFakeTimers();
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "completed" })));
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+    const state = (wrapper.vm as any).$.setupState;
+    getRow.mockImplementation((_org, _run, rowId) =>
+      Promise.resolve(rowDetail(rowId, rowId === "row-1" ? "queued" : "ok")),
+    );
+    state.startSlotRetryPolling("row-1");
+    state.startSlotRetryPolling("row-2");
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(getRow.mock.calls.map((call) => call[2])).toEqual(["row-1", "row-2", "row-1"]);
+    wrapper.unmount();
+  });
+
+  it("pauses slot-retry polling while the tab is hidden and resumes when it is shown", async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "completed" })));
+    getRow.mockResolvedValue(rowDetail("row-1", "queued"));
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+    (wrapper.vm as any).$.setupState.startSlotRetryPolling("row-1");
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(getRow).toHaveBeenCalledTimes(1);
+
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(getRow).toHaveBeenCalledTimes(1);
+
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flushPromises();
+    expect(getRow).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(getRow).toHaveBeenCalledTimes(3);
+    wrapper.unmount();
+    hidden.mockRestore();
+  });
+
+  it("backs slot-retry polling off on passing errors and stops it on a definitive one", async () => {
+    vi.useFakeTimers();
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "completed" })));
+    getRow.mockRejectedValue({ response: { status: 503 } });
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+    const state = (wrapper.vm as any).$.setupState;
+    state.startSlotRetryPolling("row-1");
+    // Reads after 2, 6, 14, 30, 62 and 122 seconds.
+    await vi.advanceTimersByTimeAsync(121_000);
+    expect(getRow).toHaveBeenCalledTimes(5);
+
+    getRow.mockRejectedValue({ response: { status: 404 } });
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(getRow).toHaveBeenCalledTimes(6);
+    expect(state.slotRetryActive).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("stops slot-retry polling when the run itself is refused", async () => {
+    vi.useFakeTimers();
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "completed" })));
+    getRow.mockResolvedValue(rowDetail("row-1", "queued"));
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+    get.mockRejectedValue({ response: { status: 403 } });
+    (wrapper.vm as any).$.setupState.startSlotRetryPolling("row-1");
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(getRow).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it("opens no drawer when a row fails to load", async () => {
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "completed" })));
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+    const state = (wrapper.vm as any).$.setupState;
+    await state.openRow({ rowId: "row-1" });
+    state.rowDrawerOpen = false;
+    getRow.mockRejectedValue({ response: { status: 500 } });
+    await state.openRow({ rowId: "row-2" });
+    expect(state.rowDrawerOpen).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("shows nothing of the previous run while another one loads", async () => {
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "completed" })));
+    listRows.mockResolvedValue({
+      rows: [{ rowId: "row-1", scoreSummaries: [] }],
+      pagination: { page: 1, pageSize: 1_000, totalRows: 1, hasMore: false },
+    });
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+    const state = (wrapper.vm as any).$.setupState;
+    await state.openRow({ rowId: "row-1" });
+    expect(state.resultRows).toHaveLength(1);
+
+    get.mockReturnValue(new Promise(() => {}));
+    route.params.id = "exp-2";
+    await flushPromises();
+    expect(state.rowDrawerOpen).toBe(false);
+    expect(state.selectedRowDetail).toBeNull();
+    expect(state.detail).toBeNull();
+    expect(state.resultRows).toEqual([]);
+    wrapper.unmount();
+  });
+
+  describe("on a server that refuses large pages", () => {
+    const refusal = (message: string) => ({ response: { status: 400, data: { message } } });
+    const sizes = () => [
+      get.mock.calls.map((call) => call[2].resultPageSize),
+      listRows.mock.calls.map((call) => call[2].pageSize),
+    ];
+
+    it("asks again once with small pages and keeps them", async () => {
+      const run = makeExperimentDetail(makeExperiment({ status: "completed" }));
+      get.mockImplementation((_org, _run, options) =>
+        options.resultPageSize === 0
+          ? Promise.reject(refusal("Invalid Experiment result pagination"))
+          : Promise.resolve(run),
+      );
+      listRows.mockImplementation((_org, _run, options) =>
+        options.pageSize > 100
+          ? Promise.reject(refusal("Invalid Experiment row pagination"))
+          : Promise.resolve({
+              rows: [],
+              pagination: { page: 1, pageSize: 100, totalRows: 0, hasMore: false },
+            }),
+      );
+      toast.mockClear();
+      const wrapper = mount(ExperimentDetailPage);
+      await flushPromises();
+      const state = (wrapper.vm as any).$.setupState;
+      expect(state.detail).not.toBeNull();
+      expect(sizes()).toEqual([
+        [0, 1],
+        [1_000, 100],
+      ]);
+
+      await state.refresh();
+      expect(sizes()).toEqual([
+        [0, 1, 1],
+        [1_000, 100, 100],
+      ]);
+      expect(toast).not.toHaveBeenCalled();
+      wrapper.unmount();
+    });
+
+    it("does not repeat a read that failed for another reason", async () => {
+      get.mockRejectedValue(refusal("Invalid Experiment id"));
+      const wrapper = mount(ExperimentDetailPage);
+      await flushPromises();
+      expect(sizes()).toEqual([[0], [1_000]]);
+      wrapper.unmount();
+    });
+  });
 
   it("reads nothing when a cancel is accepted after the page is left", async () => {
     get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "running" })));
