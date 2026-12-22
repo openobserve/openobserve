@@ -14853,6 +14853,7 @@
       "editConflict": "Esta alerta ha cambiado desde que la abriste. Recarga para ver la versión más reciente; tus cambios sin guardar se perderán.",
       "reloadAlert": "Recargar",
       "saveFailedNoResponse": "No se pudo guardar la alerta. Comprueba tu conexión e inténtalo de nuevo.",
+      "saveFailedWithStatus": "No se pudo guardar la alerta (HTTP {status}). Inténtalo de nuevo.",
       "alertSaved": "Alerta guardada exitosamente.",
       "alertSavedNoDestination": "Alerta guardada sin un destino.",
       "cloneAnomalyFailed": "No se pudo clonar la detección de anomalías",
