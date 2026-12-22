@@ -1357,6 +1357,19 @@ describe("SessionsList — cancel and the back-navigation cache", () => {
     expect(mockFetchPage).toHaveBeenCalledWith("test-stream", 3000, 4000, 0, 20, "");
   });
 
+  it("requests no agents for a cached list that unmounts before its streams load", async () => {
+    const streams = Promise.withResolvers<{ list: unknown[] }>();
+    mockGetStreams.mockReturnValue(streams.promise);
+    const wrapper = await mountCached();
+    await wrapper.vm.refresh(1000, 2000, false);
+    mountedWrappers.splice(mountedWrappers.indexOf(wrapper), 1);
+    wrapper.unmount();
+
+    streams.resolve({ list: [{ name: "test-stream", settings: { is_llm_stream: true } }] });
+    await flushPromises();
+    expect(mockListAgents).not.toHaveBeenCalled();
+  });
+
   it("re-fetches on remount after leaving the page during a load", async () => {
     const wrapper = await mountCached();
     mockLoading.value = true;

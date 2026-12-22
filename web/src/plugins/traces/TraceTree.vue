@@ -898,10 +898,9 @@ export default defineComponent({
     });
     watch(
       [() => props.searchQuery, () => props.spanList],
-      ([query], previous) => {
-        const isInitial = !previous || previous.length === 0;
-        if (isInitial && !query?.trim()) return;
-        updateSearch(isInitial || query !== previous[0]);
+      ([query], [previousQuery]) => {
+        if (previousQuery === undefined && !query?.trim()) return;
+        updateSearch(query !== previousQuery);
       },
       { immediate: true },
     );

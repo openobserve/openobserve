@@ -2820,9 +2820,9 @@ export default defineComponent({
         }
       }
 
-      const generation = loadGeneration;
       const keyFields: KeyFieldsConfig = await loadKeyFields();
-      if (generation !== loadGeneration) return;
+      // The config is org-wide, so a trace switch while it loads must not drop it.
+      if (unmounting) return;
       serviceDetectionConfig.value = keyFields["traces"]?.service_detection ?? null;
       nextTick(() => {
         updateHeight();
@@ -2964,11 +2964,13 @@ export default defineComponent({
     let nextAfter: { start_time: string; span_id: string } | null = null;
     // Bumped by every load and reset, so a late page for an earlier trace is dropped.
     let loadGeneration = 0;
+    let unmounting = false;
     let loadController: AbortController | undefined;
     let logStreamsReady: Promise<void>;
     const rumPending = ref(false);
     // The span list is shared state, so a page still in flight must not land after this view goes.
     onBeforeUnmount(() => {
+      unmounting = true;
       loadGeneration++;
       loadController?.abort();
     });

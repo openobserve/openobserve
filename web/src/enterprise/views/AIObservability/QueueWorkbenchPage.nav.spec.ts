@@ -29,6 +29,7 @@ const mockListItems = vi.fn();
 const mockListScoreConfigs = vi.fn();
 const mockGetItemDetail = vi.fn();
 const mockPushToDataset = vi.fn();
+const mockSubmitReview = vi.fn();
 
 vi.mock("@/services/llm-queues.service", () => ({
   default: {
@@ -38,6 +39,7 @@ vi.mock("@/services/llm-queues.service", () => ({
     getItemDetail: (...args: any[]) => mockGetItemDetail(...args),
     listReviews: vi.fn().mockResolvedValue([]),
     pushToDataset: (...args: any[]) => mockPushToDataset(...args),
+    submitReview: (...args: any[]) => mockSubmitReview(...args),
   },
 }));
 
@@ -137,6 +139,7 @@ beforeEach(() => {
   mockListItems.mockReset();
   mockGetItemDetail.mockReset().mockRejectedValue(new Error("no detail"));
   mockPushToDataset.mockReset();
+  mockSubmitReview.mockReset();
 });
 
 describe("QueueWorkbenchPage item navigator", () => {
@@ -316,6 +319,131 @@ describe("QueueWorkbenchPage item navigator", () => {
     expect(wrapper.find('[data-test="ai-queue-workbench-nav-preview-0"]').text()).toBe(
       "Why is the chart flat?",
     );
+  });
+});
+
+describe("QueueWorkbenchPage writes that settle late", () => {
+  const detailOf = (id: string) => ({
+    item: item({ id }),
+    sourceStream: "traces",
+    content: { input: null, output: null, trace: [] },
+    machineScores: [],
+    reviews: [{ submissionId: `sub-${id}`, scores: [], comments: null, createdAt: 10 }],
+  });
+
+  async function mountScored(items: ReturnType<typeof item>[]) {
+    mockGetQueue.mockResolvedValue({
+      id: "q1",
+      name: "Helpfulness review",
+      scoreConfigs: [{ rowId: "r1", scoreConfigId: "sc1", version: 1, name: "Helpfulness" }],
+      targetDatasetId: "ds-1",
+    });
+    mockListItems.mockResolvedValue(items);
+    mockGetItemDetail.mockImplementation(async (_org, _queue, id: string) => detailOf(id));
+    const wrapper = await mountPage();
+    vi.mocked(toast).mockClear();
+    return { wrapper, state: (wrapper.vm as any).$.setupState };
+  }
+
+  const submitError = expect.objectContaining({
+    variant: "error",
+    message: "aiObservability.queues.workbench.submitError",
+  });
+
+  it("reports a failed review after the reviewer moved to another item, and keeps that item's draft", async () => {
+    const write = Promise.withResolvers<void>();
+    mockSubmitReview.mockReturnValueOnce(write.promise);
+    const { state } = await mountScored([item({ id: "a" }), item({ id: "b" })]);
+    state.setDraftValue("sc1", 1);
+    void state.submit();
+    state.selectItem(1);
+    await flushPromises();
+    state.setDraftValue("sc1", 0.5);
+
+    write.reject(new Error("500"));
+    await flushPromises();
+
+    expect(toast).toHaveBeenCalledExactlyOnceWith(submitError);
+    expect(state.currentItem.id).toBe("b");
+    expect(state.draft.sc1).toBe(0.5);
+    expect(state.items[0].status).toBe("pending");
+  });
+
+  it("reports a failed review after the workbench closed", async () => {
+    const write = Promise.withResolvers<void>();
+    mockSubmitReview.mockReturnValueOnce(write.promise);
+    const { wrapper, state } = await mountScored([item({ id: "a" })]);
+    state.setDraftValue("sc1", 1);
+    void state.submit();
+    await flushPromises();
+    wrapper.unmount();
+
+    write.reject(new Error("500"));
+    await flushPromises();
+    expect(toast).toHaveBeenCalledExactlyOnceWith(submitError);
+  });
+
+  it("retries a failed review under the same submission id", async () => {
+    mockSubmitReview.mockRejectedValueOnce(new Error("500")).mockResolvedValueOnce(undefined);
+    const { state } = await mountScored([item({ id: "a" })]);
+    state.setDraftValue("sc1", 1);
+    await state.submit();
+    expect(state.submitting).toBe(false);
+    await state.submit();
+
+    const ids = mockSubmitReview.mock.calls.map((call) => call[3].submissionId);
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe(ids[0]);
+    expect(state.items[0].status).toBe("reviewed");
+  });
+
+  it("marks only the submitted item when its review lands after the reviewer moved on", async () => {
+    const write = Promise.withResolvers<void>();
+    mockSubmitReview.mockReturnValueOnce(write.promise);
+    const { state } = await mountScored([item({ id: "a" }), item({ id: "b" }), item({ id: "c" })]);
+    state.setDraftValue("sc1", 1);
+    void state.submit();
+    state.selectItem(1);
+    await flushPromises();
+    state.setDraftValue("sc1", 0.5);
+
+    write.resolve();
+    await flushPromises();
+
+    expect(state.items.map((row: { status: string }) => row.status)).toEqual([
+      "reviewed",
+      "pending",
+      "pending",
+    ]);
+    expect(state.currentItem.id).toBe("b");
+    expect(state.draft.sc1).toBe(0.5);
+  });
+
+  it("reports a failed dataset push after its drawer was dismissed", async () => {
+    const write = Promise.withResolvers<{ created: boolean }>();
+    mockPushToDataset.mockReturnValueOnce(write.promise);
+    const { wrapper, state } = await mountScored([
+      item({ id: "a", status: "reviewed", reviewedAt: 10 }),
+    ]);
+    state.selectItem(0);
+    await flushPromises();
+    state.openDistill();
+    state.distillExpected = "golden answer";
+    void state.confirmDistill();
+    await flushPromises();
+    expect(mockPushToDataset).toHaveBeenCalledOnce();
+    wrapper.getComponent({ name: "ODrawer" }).vm.$emit("update:open", false);
+    await flushPromises();
+
+    write.reject(new Error("500"));
+    await flushPromises();
+    expect(toast).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        variant: "error",
+        message: "aiObservability.queues.workbench.distill.error",
+      }),
+    );
+    expect(state.distilling).toBe(false);
   });
 });
 

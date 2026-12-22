@@ -17,6 +17,7 @@ import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { ref } from "vue";
 import TraceDetails from "@/plugins/traces/TraceDetails.vue";
+import { TRACE_SERVICE_DETECTION_KEY } from "@/utils/traces/useSpanServiceDetection";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
@@ -26,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   fetchRum: vi.fn(),
   formatRum: vi.fn(),
   notifyError: vi.fn(),
+  loadKeyFields: vi.fn(async (): Promise<unknown> => ({})),
 }));
 
 vi.mock("@/services/search", async (importOriginal) => {
@@ -58,7 +60,7 @@ vi.mock("@/composables/useStreams", () => ({
 }));
 
 vi.mock("@/composables/useServiceCorrelation", () => ({
-  useServiceCorrelation: () => ({ loadKeyFields: vi.fn().mockResolvedValue({}) }),
+  useServiceCorrelation: () => ({ loadKeyFields: mocks.loadKeyFields }),
   TRACE_SERVICE_DETECTION_KEY: Symbol("traceServiceDetection"),
   initServiceCorrelationProviders: vi.fn(),
 }));
@@ -304,6 +306,23 @@ describe("TraceDetails - keyset paging", () => {
     expect(spanIds(wrapper)).toEqual(["b1", "b2"]);
     expect(wrapper.vm.selectedSpanId).toBe("b2");
     expect(wrapper.vm.searchObj.data.traceDetails.showSpanDetails).toBe(true);
+  });
+
+  it("keeps the service detection config when the trace changes while it loads", async () => {
+    const keyFields = deferred<unknown>();
+    mocks.loadKeyFields.mockReturnValueOnce(keyFields.promise);
+    mocks.getTraceDetails.mockImplementation((args: any) =>
+      Promise.resolve(page([span(args.trace_id === "trace-a" ? "r" : "b1", "", 0)], false)),
+    );
+    await mountDetails();
+    setRoute("trace-b");
+    await flushPromises();
+    expect(spanIds(wrapper)).toEqual(["b1"]);
+
+    const detection = { server_kinds: ["2"], rules: [] };
+    keyFields.resolve({ traces: { service_detection: detection } });
+    await flushPromises();
+    expect(wrapper.vm.$.provides[TRACE_SERVICE_DETECTION_KEY].value).toEqual(detection);
   });
 
   it("does not reload when only the route's span_id changes", async () => {

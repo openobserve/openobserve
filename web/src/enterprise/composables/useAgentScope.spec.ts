@@ -14,6 +14,7 @@
 // invisible in practice for Behavior (first agent → non-empty source_stream).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { mount } from "@vue/test-utils";
 import { ref } from "vue";
 import type { Ref } from "vue";
 import type { LocationQuery } from "vue-router";
@@ -316,6 +317,47 @@ describe("useAgentScope — Shape 1 (allAgents:true, Sessions/LLM)", () => {
       expect(scope.agentsLoaded.value).toBe(true);
     },
   );
+
+  it("keeps the newer page's agents when an unmounted page's request lands late", async () => {
+    const shared = { agents: ref<GenAiAgentListItem[]>([]), agentsLoaded: ref(false) };
+    const mountScope = (start: number) => {
+      let scope!: ReturnType<typeof useAgentScope>;
+      const wrapper = mount({
+        setup() {
+          scope = useAgentScope({
+            filterMode: ref("agent"),
+            activeStream: ref(""),
+            orgId: () => "shared-refs-remount",
+            getWindow: () => ({ start, end: start + 60_000_000 }),
+            allAgents: true,
+            ...shared,
+            t,
+          });
+          return () => null;
+        },
+      });
+      return { wrapper, scope };
+    };
+    const old = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+    const latest = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+    listAgents.mockReturnValueOnce(old.promise).mockReturnValueOnce(latest.promise);
+    const first = mountScope(60_000_000);
+    const oldLoad = first.scope.loadAgents();
+    first.wrapper.unmount();
+    const second = mountScope(180_000_000);
+    const latestLoad = second.scope.loadAgents();
+    await vi.waitFor(() => expect(listAgents).toHaveBeenCalledTimes(2));
+
+    old.resolve({ agents: [agentA] });
+    await oldLoad;
+    expect(shared.agents.value).toEqual([]);
+    expect(shared.agentsLoaded.value).toBe(false);
+    latest.resolve({ agents: [agentB] });
+    await latestLoad;
+    expect(shared.agents.value).toEqual([agentB]);
+    expect(shared.agentsLoaded.value).toBe(true);
+    second.wrapper.unmount();
+  });
 
   it("refreshes after an in-flight cached load rather than reusing its response", async () => {
     const scope = useAgentScope({

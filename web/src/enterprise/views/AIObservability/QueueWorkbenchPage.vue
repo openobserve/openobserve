@@ -1168,13 +1168,7 @@ async function submit() {
     toast({ variant: "success", message: t("aiObservability.queues.workbench.submitted") });
     advance();
   } catch {
-    if (
-      gen !== scopeGeneration ||
-      seq !== submitSequence ||
-      currentSubmissionId.value !== submissionId
-    ) {
-      return;
-    }
+    // The reviewer may have moved on believing the review was saved, so a failed write always shows.
     toast({ variant: "error", message: t("aiObservability.queues.workbench.submitError") });
   } finally {
     if (gen === scopeGeneration && seq === submitSequence) submitting.value = false;
@@ -1313,7 +1307,6 @@ async function confirmDistill() {
       },
     });
   } catch {
-    if (gen !== distillGeneration) return;
     toast({ variant: "error", message: t("aiObservability.queues.workbench.distill.error") });
   } finally {
     if (gen === distillGeneration) distilling.value = false;
