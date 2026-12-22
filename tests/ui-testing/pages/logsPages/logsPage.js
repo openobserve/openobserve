@@ -14178,17 +14178,24 @@ export class LogsPage {
         return this.page.waitForResponse((r) => isCompare(r.request()), { timeout });
     }
 
-    // Drill down's panel queries stream with search_type=insights; holding them keeps its placeholders on screen. Returns the unroute.
-    async delayDrillDownPanelQueries(ms = 2000) {
-        const delayed = (url) =>
+    /** Runs `whileHeld` with Drill down's panel queries (search_type=insights) held, so its placeholders stay on screen. */
+    async holdDrillDownPanelQueries(whileHeld) {
+        let release;
+        const gate = new Promise((resolve) => { release = resolve; });
+        const isPanelQuery = (url) =>
             url.pathname.startsWith('/api/') &&
             url.pathname.endsWith('/_search_stream') &&
             url.searchParams.get('search_type') === 'insights';
-        await this.page.route(delayed, async (route) => {
-            await new Promise((resolve) => setTimeout(resolve, ms));
+        // Never unrouted: Playwright continues in-flight requests itself on unroute, so route.continue() would throw.
+        await this.page.route(isPanelQuery, async (route) => {
+            await gate;
             await route.continue();
         });
-        return () => this.page.unroute(delayed);
+        try {
+            await whileHeld();
+        } finally {
+            release();
+        }
     }
 
     // Renders only while a brushed window is compared.
