@@ -355,4 +355,17 @@ describe("llmDiscoveryService.addToQueue", () => {
       refTraceStartTime: 200,
     });
   });
+
+  it("fails only after every request settled, so a caller can then read what was added", async () => {
+    const slow = Promise.withResolvers<{ data: object }>();
+    mockPost.mockRejectedValueOnce(new Error("500")).mockReturnValueOnce(slow.promise);
+    const settled = vi.fn();
+    const item = { scope: "span" as const, targetId: "s", traceId: "t", refTimestamp: 1 };
+    const add = llmDiscoveryService.addToQueue("acme", "queue-1", [item, item]);
+    add.catch(() => {}).finally(settled);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(settled).not.toHaveBeenCalled();
+    slow.resolve({ data: {} });
+    await expect(add).rejects.toThrow("500");
+  });
 });

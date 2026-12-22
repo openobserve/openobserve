@@ -633,6 +633,20 @@ describe("DiscoveryPage add to queue", () => {
     expect(mockAddToQueue).toHaveBeenCalledWith("test-org", "q1", rows);
   });
 
+  it.each([
+    ["added", () => mockAddToQueue.mockResolvedValueOnce(1)],
+    ["only partly added", () => mockAddToQueue.mockRejectedValueOnce(new Error("500"))],
+  ])("marks the cached queue progress stale when rows were %s", async (_name, answer) => {
+    const wrapper = await mountPage();
+    const state = (wrapper.vm as any).$.setupState;
+    const key = llmQueueKeys.list("test-org");
+    queryClient.setQueryData(key, []);
+    answer();
+    await state.addToQueue({ id: "q1", name: "Safety" }, [state.items[0]]);
+    await flushPromises();
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+
   describe("queue controls follow the shared eval gate", () => {
     const evalsEnabled = (w: Awaited<ReturnType<typeof mountPage>>) =>
       (w.vm as unknown as { $: { setupState: { evalsEnabled: boolean } } }).$.setupState

@@ -16,6 +16,8 @@
 import { mutationOptions, queryOptions } from "@tanstack/vue-query";
 import llmQueuesService from "./llm-queues.service";
 import type { LlmQueue } from "./llm-queues.service";
+import llmDiscoveryService from "./llm-discovery.service";
+import { queryClient } from "@/composables/query/queryClient";
 import { llmQueueKeys } from "./llm-queues.service.querykeys";
 import { llmDatasetKeys } from "./llm-datasets.service.querykeys";
 import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
@@ -35,6 +37,27 @@ export const submitQueueReviewMutation = (org: string) =>
     mutationFn: (vars: { queueId: string; itemId: string; payload: any }) =>
       llmQueuesService.submitReview(org, vars.queueId, vars.itemId, vars.payload),
     // The workbench advances to the next item and toasts that itself.
+    meta: { invalidates: [llmQueueKeys.all(org)], silentError: true },
+  });
+
+/** Queued items count towards the progress the queue list shows. */
+export const addToQueueMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: (vars: {
+      queueId: string;
+      items: Parameters<typeof llmDiscoveryService.addToQueue>[2];
+    }) => llmDiscoveryService.addToQueue(org, vars.queueId, vars.items),
+    // Also after a failure: a bulk add can fail with some of its items queued.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: llmQueueKeys.all(org) });
+    },
+    meta: { silentError: true },
+  });
+
+export const removeQueueItemsMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: (vars: { queueId: string; itemIds: string[] }) =>
+      llmQueuesService.removeItems(org, vars.queueId, vars.itemIds),
     meta: { invalidates: [llmQueueKeys.all(org)], silentError: true },
   });
 
