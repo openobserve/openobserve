@@ -459,7 +459,6 @@ export class LogsPage {
         this.drillDownBaselineChip = '[data-test="logs-drilldown-baseline-chip"]';
         this.drillDownStripClear = '[data-test="logs-drilldown-strip-clear"]';
         this.drillDownSqlModeState = '[data-test="logs-drill-down-sql-mode-text"]';
-        this.drillDownToggle = '[data-test="logs-drilldown-toggle"]';
         this.drillDownStripCanvas = 'canvas';
         this.drillDownChipsRow = '[data-test="logs-drilldown-chips"]';
         this.drillDownRailSeparator = '[data-test="logs-drilldown"] .field-list-separator';
@@ -7975,7 +7974,7 @@ export class LogsPage {
     /** SQL mode in Drill down shows its own notice instead of an empty field column (#17737). */
     async expectDrillDownSqlModeNotice() {
         await expect(this.page.locator(this.drillDownSqlModeState)).toBeVisible({ timeout: 15000 });
-        await expect(this.page.locator(this.drillDownToggle).first()).toBeDisabled();
+        await expect(this.drillDownToggle()).toBeDisabled();
         await expect(this.page.locator(this.drillDownDimensions)).toBeHidden();
     }
 
