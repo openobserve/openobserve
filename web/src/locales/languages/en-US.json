@@ -14850,6 +14850,8 @@
       "alertUpdatedNoDestination": "Alert updated without a destination.",
       "editConflict": "This alert was changed since you opened it. Reload to see the latest version; your unsaved edits here will be lost.",
       "reloadAlert": "Reload",
+      "saveFailedNoResponse": "Couldn't save the alert. Check your connection and try again.",
+      "saveFailedWithStatus": "Couldn't save the alert (HTTP {status}). Try again.",
       "alertSaved": "Alert saved successfully.",
       "alertSavedNoDestination": "Alert saved without a destination.",
       "cloneAnomalyFailed": "Failed to clone anomaly detection",
@@ -17439,7 +17441,8 @@
     "preview": "Preview",
     "test": "Test",
     "saved": "Destination saved successfully",
-    "staleSave": "Someone saved this destination after you opened it, so your changes were not saved. The saved destination is now loaded; make your changes again.",
+    "staleSave": "Not saved: changed by someone else. Reloaded; redo your changes.",
+    "readOnlySave": "You can view this destination but not change it.",
     "customWebhook": "Custom (Webhook)",
     "customEmail": "Custom (Email)",
     "custom": "Custom",
@@ -29114,6 +29117,14 @@
       "drawerRequests": "Requests",
       "drawerLimits": "Limits",
       "eventsUnscoped": "All clusters — events are not cluster-labelled",
+      "eventsSource": "Source: {stream}",
+      "eventsSourceTip": "Events for {cluster} are read from {stream}.",
+      "eventsEmptyTitle": "No events for {cluster} in {stream}",
+      "eventsEmptyHint": "Try a wider time range, or check that the collector sends events to {stream}.",
+      "eventsOpenInLogs": "Open in Logs",
+      "eventsNoStreamTitle": "No events stream found",
+      "eventsNoStreamHint": "No readable stream is named {default} or {pattern}. Send Kubernetes events from the collector to one of them, or ask an admin for access.",
+      "eventsStreamCandidates": "{default} or {pattern}",
       "drawerAddresses": "Addresses",
       "drawerOs": "OS",
       "drawerOsImage": "OS image",
@@ -29282,6 +29293,7 @@
       "drawerEvents": "Events",
       "drawerEventsUnscoped": "Events are not cluster-labelled",
       "drawerEventsEmpty": "No events found in this time range",
+      "drawerEventsEmptyIn": "No events found in {stream} for this time range",
       "drawerReason": "Reason",
       "drawerSource": "Source",
       "drawerCount": "Count",
@@ -29310,8 +29322,8 @@
       "mapLabelsHeaderNodes": "Labels (seen on {k} of {n} nodes)",
       "mapLabelsNoneSeenPods": "No pod labels seen in the last 24 hours",
       "mapLabelsNoneSeenNodes": "No node labels seen in the last 24 hours",
-      "mapLabelsNoStream": "Labels need Kubernetes objects in k8s_events",
-      "mapLabelsUnscoped": "Labels unavailable: k8s_events has no cluster label",
+      "mapLabelsNoStream": "No events stream found",
+      "mapLabelsUnscoped": "{stream} has no cluster label",
       "mapLabelsNoData": "Labels unavailable: no map data",
       "mapLabelsLoading": "Loading labels…",
       "mapLabelsFailed": "Labels could not be loaded (query failed)",
@@ -37062,7 +37074,8 @@
           "requests": "Requests ({window})"
         },
         "more": "+{count} more",
-        "eventsNoStream": "No readable k8s_events stream carries pod events.",
+        "eventsNoStream": "No readable {stream} stream carries pod events.",
+        "eventsManyStreams": "Pod events are split across several streams. Open Logs and pick the stream for this cluster.",
         "logsNoStream": "No log stream carries this pod's name and namespace fields.",
         "logsNoClusterField": "This log stream has no cluster field; logs from same-named pods in other clusters may be included",
         "linkFailed": "The pod link could not be opened. Try again.",
@@ -41671,10 +41684,28 @@
       "empty": "No open recommendations",
       "emptyHelp": "Rankings and distributions are in the Logs, Metrics and Traces tabs.",
       "unusedReason": "No search and no checked saved object in {days} day | No search and no checked saved object in {days} days",
-      "perDay": {
-        "logs": "{count} row / day | {count} rows / day",
-        "metrics": "{count} sample / day | {count} samples / day",
-        "traces": "{count} span / day | {count} spans / day"
+      "more": "+{count} more",
+      "capped": "The list shows the first {count} findings",
+      "count": {
+        "sensitive_field": "{count} sensitive field | {count} sensitive fields",
+        "unused_field": "{count} unused field | {count} unused fields",
+        "index_remove": "{count} index to remove | {count} indexes to remove"
+      },
+      "evidence": {
+        "sensitive": "{fields} hold personal data",
+        "unusedFields": "{fields} not used",
+        "indexRemove": "Index on {fields} not used",
+        "unusedStream": "Not searched or used in {days} day | Not searched or used in {days} days",
+        "perDay": "{size}/day"
+      },
+      "findings": {
+        "wholeStream": "Whole stream",
+        "label": "Findings in {stream}"
+      },
+      "child": {
+        "hits": "{hits} of {sampled} sampled row | {hits} of {sampled} sampled rows",
+        "redact": "Redact this field",
+        "ignore": "Ignore this finding"
       }
     },
     "columns": {
@@ -41729,7 +41760,9 @@
       "filtersHelp": "Filter references: times queries in the window used the field as a condition. A query with match_all() counts for every full-text field, so one query can count twice; this is not a number of searches.",
       "shareOfSpans": "Share of spans",
       "samplesPerDay": "Samples / day",
-      "queriesPlain": "Queries"
+      "queriesPlain": "Queries",
+      "problems": "Problems",
+      "problem": "Problem"
     },
     "streams": {
       "all": "All",
@@ -41927,7 +41960,8 @@
       "title": {
         "rows": "Drop rows",
         "field": "Drop a field",
-        "stream": "Drop a metric"
+        "stream": "Drop a metric",
+        "aggregation": "Merge labels"
       },
       "condition": "Condition",
       "runAgain": "Preview again",
@@ -42047,7 +42081,8 @@
       "kind": {
         "rows": "Rows",
         "field": "Field",
-        "stream": "Metric"
+        "stream": "Metric",
+        "aggregation": "Merged labels"
       },
       "wholeStream": "The whole stream",
       "path": {
@@ -42088,7 +42123,12 @@
       "streamDeleted": "Stream deleted",
       "emptyStart": "Start with Drop on a recommendation in the Overview. Each rule you apply then appears here.",
       "goToOverview": "Go to Overview",
-      "search": "Search rules"
+      "search": "Search rules",
+      "merge": {
+        "turnOff": "The Advisor removes this rule from the Fleet configuration and publishes a new version. New data keeps the labels once you roll that version out in Fleet. If the rule is only in your draft, only the draft changes. Labels already removed cannot be recovered.",
+        "stop": "This does not undo the merge: the labels are still removed. To undo it, remove the block from the collector's configuration.",
+        "versionPublished": "Published version {version} without the rule. Roll it out in Fleet to keep the labels again."
+      }
     },
     "effect": {
       "titleRows": "Dropped: {rule}",
@@ -42098,12 +42138,14 @@
       "chart": {
         "rows": "Rows matching the condition, per day",
         "field": "Rows where {field} is present, per day",
-        "stream": "Rows received, per day"
+        "stream": "Rows received, per day",
+        "aggregation": "Rows received, per day"
       },
       "dayValue": {
         "rows": "{count} matching row | {count} matching rows",
         "field": "{count} row holding the field | {count} rows holding the field",
-        "stream": "{count} row | {count} rows"
+        "stream": "{count} row | {count} rows",
+        "aggregation": "{count} row | {count} rows"
       },
       "markRegistered": "The dashed line marks when the rule was registered, {time}.",
       "markRollout": "The dashed line marks when the rollout started, {time}.",
@@ -42121,7 +42163,8 @@
         "notApplicable": "Not applicable",
         "othersNote": {
           "field": "A field rule does not change row counts.",
-          "stream": "The whole metric is removed by intent."
+          "stream": "The whole metric is removed by intent.",
+          "aggregation": "Only the series of this metric are merged."
         },
         "othersLater": "Checked once the rule is in effect",
         "othersFell": "Other rows fell",
@@ -42156,7 +42199,8 @@
       "quantity": {
         "rows": "Matching rows a day: {before} before, {after} since",
         "field": "Rows holding the field a day: {before} before, {after} since",
-        "stream": "Rows a day: {before} before, {after} since"
+        "stream": "Rows a day: {before} before, {after} since",
+        "aggregation": "Rows a day: {before} before, {after} since"
       },
       "others": "Other rows a day: {before} before, {after} since",
       "collateral": "Rows the rule does not match fell by more than half. Check that the change drops only what it should.",
@@ -42170,6 +42214,7 @@
       "fleet": {
         "draft_in_fleet": "Draft in Fleet",
         "draft_discarded": "Draft discarded",
+        "incomplete": "Incomplete",
         "published_not_rolled_out": "Published, not rolled out",
         "rolling_out": "Rolling out",
         "rolled_out": "Rolled out",
@@ -42177,13 +42222,19 @@
         "explain": {
           "draft_in_fleet": "The change is in the configuration's draft. Publish it in Fleet.",
           "draft_discarded": "Neither the draft nor a later version has the change; it was discarded or removed.",
+          "incomplete": "The configuration has only a part of this change, so the metric can be lost or stored twice. Turn this rule off, then merge the labels again.",
           "published_not_rolled_out": "Version {version} has the change; no fleet runs it yet.",
           "rolling_out": "Version {version} is rolling out since {time}.",
           "rolled_out": "Version {version} runs on a fleet since {time}."
         }
       },
       "tooEarlyRollout": "The rollout started less than an hour ago. Open it again later.",
-      "periodRollout": "Before: the 7 days up to {registered}, when the rollout started. Since: from {since}."
+      "periodRollout": "Before: the 7 days up to {registered}, when the rollout started. Since: from {since}.",
+      "titleAggregation": "Merged labels: {labels}",
+      "explainMerge": {
+        "in_effect": "The merged labels have stopped arriving.",
+        "not_in_effect": "The merged labels still arrive. Check that the change reached the collector, and that every sender goes through it."
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42228,7 +42279,6 @@
     "merge": {
       "open": "Analyse merge",
       "title": "Merge labels",
-      "subTitle": "Preview of merging {count} label; nothing is changed. | Preview of merging {count} labels; nothing is changed.",
       "saves": "What merging saves",
       "period": "Approximate active series in the last {minutes} minute: {range}. | Approximate active series in the last {minutes} minutes: {range}.",
       "notCounted": "Not counted.",
@@ -42268,10 +42318,13 @@
         "objectsNotScanned": "No finished run has scanned the saved objects yet.",
         "runErrors": "The last run finished with errors, so some facts may be missing: {error}",
         "objectsNotChecked": "These kinds of saved object are not checked: {kinds}.",
-        "labelLookups": "Label and series lookups through the Prometheus API are not recorded.",
-        "attributeMapping": "Which collector attribute each label comes from is not confirmed.",
-        "notACounter": "Only cumulative counters are aggregated; this metric is a {type}."
-      }
+        "labelLookups": "Label and series lookups through the Prometheus API are not recorded."
+      },
+      "config": "Recommended collector configuration",
+      "configIntro": "It removes {labels} at the collector. The metric keeps its name.",
+      "configExisting": "A rule already merges {labels} of this metric. To merge other labels, take that rule off the Applied list first.",
+      "configByHand": "Add this to the collector, then come back and click I've applied it.",
+      "checking": "Preparing the configuration…"
     },
     "subtitle": "Find unused, oversized and sensitive telemetry, and act on it",
     "lastRun": "Last run: {date}, {time}"
@@ -42316,7 +42369,7 @@
       "sourceCloudHelp": "Read from an external vault when used. Can't be changed later.",
       "sourceNoManageHelp": "Cloud secret needs the external vault management permission. Can't be changed later.",
       "value": "Value",
-      "valueHelp": "Write-only. At least 4 characters.",
+      "valueHelp": "Write-only. Very short values are not masked in replies.",
       "valuePlaceholder": "Enter value",
       "showValue": "Show value",
       "hideValue": "Hide value",
@@ -42344,8 +42397,8 @@
       "nameInvalid": "Use letters, digits and _, starting with a letter or _.",
       "nameTaken": "A secret with this name already exists.",
       "nameReferenced": "Something already references this name. Pick another.",
-      "valueTooShort": "Use at least 4 characters.",
       "backendRequired": "Pick an external vault.",
+      "locatorRequired": "Enter where the secret is stored in the vault.",
       "notFound": "This secret or external vault no longer exists.",
       "forbiddenLead": "You don't have permission to change this secret.",
       "forbiddenDetail": "Contact your administrator if you believe you should have access.",
@@ -42458,6 +42511,8 @@
       "createPersists": "The secret is created now, even if you leave this form without saving.",
       "valueHelp": "Write-only. Nobody can read it back.",
       "uses": "Uses {names}.",
+      "usesNoRedirect": "Uses {names}. Redirects are not followed.",
+      "noRedirect": "Redirects are not followed.",
       "row": {
         "noUse": "You can't use this secret",
         "insecure": "Sent only over https"

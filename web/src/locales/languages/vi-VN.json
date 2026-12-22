@@ -14852,6 +14852,8 @@
       "alertUpdatedNoDestination": "Đã cập nhật cảnh báo mà không có đích.",
       "editConflict": "Cảnh báo này đã bị thay đổi kể từ khi bạn mở nó. Tải lại để xem phiên bản mới nhất; các chỉnh sửa chưa lưu của bạn ở đây sẽ bị mất.",
       "reloadAlert": "Tải lại",
+      "saveFailedNoResponse": "Không thể lưu cảnh báo. Kiểm tra kết nối của bạn và thử lại.",
+      "saveFailedWithStatus": "Không thể lưu cảnh báo (HTTP {status}). Hãy thử lại.",
       "alertSaved": "Cảnh báo đã được lưu thành công.",
       "alertSavedNoDestination": "Đã lưu cảnh báo mà không có đích.",
       "cloneAnomalyFailed": "Không thể sao chép phát hiện bất thường",
@@ -17441,7 +17443,8 @@
     "preview": "Xem trước",
     "test": "Kiểm tra",
     "saved": "Đã lưu đích thành công",
-    "staleSave": "Có người đã lưu đích này sau khi bạn mở nó, vì vậy các thay đổi của bạn chưa được lưu. Đích đã lưu hiện đã được tải; hãy thực hiện lại các thay đổi.",
+    "staleSave": "Chưa lưu: đã bị người khác thay đổi. Đã tải lại; hãy làm lại các thay đổi của bạn.",
+    "readOnlySave": "Bạn có thể xem đích này nhưng không thể thay đổi.",
     "customWebhook": "Tùy chỉnh (Webhook)",
     "customEmail": "Tùy chỉnh (Email)",
     "custom": "Tùy chỉnh",
@@ -29116,6 +29119,14 @@
       "drawerRequests": "Yêu cầu",
       "drawerLimits": "Giới hạn",
       "eventsUnscoped": "Tất cả cụm — sự kiện không được gắn nhãn cụm",
+      "eventsSource": "Nguồn: {stream}",
+      "eventsSourceTip": "Sự kiện cho {cluster} được đọc từ {stream}.",
+      "eventsEmptyTitle": "Không có sự kiện nào cho {cluster} trong {stream}",
+      "eventsEmptyHint": "Hãy thử khoảng thời gian rộng hơn, hoặc kiểm tra xem bộ thu thập có gửi sự kiện đến {stream} không.",
+      "eventsOpenInLogs": "Mở trong Nhật ký",
+      "eventsNoStreamTitle": "Không tìm thấy stream sự kiện",
+      "eventsNoStreamHint": "Không có stream có thể đọc nào tên là {default} hoặc {pattern}. Hãy gửi sự kiện Kubernetes từ bộ thu thập đến một trong số đó, hoặc yêu cầu quản trị viên cấp quyền truy cập.",
+      "eventsStreamCandidates": "{default} hoặc {pattern}",
       "drawerAddresses": "Địa chỉ",
       "drawerOs": "HĐH",
       "drawerOsImage": "Image HĐH",
@@ -29284,6 +29295,7 @@
       "drawerEvents": "Sự kiện",
       "drawerEventsUnscoped": "Sự kiện không được gắn nhãn cụm",
       "drawerEventsEmpty": "Không tìm thấy sự kiện nào trong khoảng thời gian này",
+      "drawerEventsEmptyIn": "Không tìm thấy sự kiện nào trong {stream} cho khoảng thời gian này",
       "drawerReason": "Lý do",
       "drawerSource": "Nguồn",
       "drawerCount": "Số lượng",
@@ -29312,8 +29324,8 @@
       "mapLabelsHeaderNodes": "Nhãn (thấy trên {k} trong {n} node)",
       "mapLabelsNoneSeenPods": "Không thấy nhãn pod nào trong 24 giờ qua",
       "mapLabelsNoneSeenNodes": "Không thấy nhãn node nào trong 24 giờ qua",
-      "mapLabelsNoStream": "Nhãn cần các đối tượng Kubernetes trong k8s_events",
-      "mapLabelsUnscoped": "Nhãn không khả dụng: k8s_events không có nhãn cụm",
+      "mapLabelsNoStream": "Không tìm thấy stream sự kiện",
+      "mapLabelsUnscoped": "{stream} không có nhãn cụm",
       "mapLabelsNoData": "Nhãn không khả dụng: không có dữ liệu bản đồ",
       "mapLabelsLoading": "Đang tải nhãn…",
       "mapLabelsFailed": "Không thể tải nhãn (truy vấn thất bại)",
@@ -37064,7 +37076,8 @@
           "requests": "Yêu cầu ({window})"
         },
         "more": "+{count} mục nữa",
-        "eventsNoStream": "Không có stream k8s_events nào đọc được chứa sự kiện pod.",
+        "eventsNoStream": "Không có stream {stream} nào có thể đọc được mang sự kiện pod.",
+        "eventsManyStreams": "Sự kiện pod được phân tách trên nhiều stream. Mở Nhật ký và chọn stream cho cụm này.",
         "logsNoStream": "Không có stream nhật ký nào chứa các trường tên và namespace của pod này.",
         "logsNoClusterField": "Stream nhật ký này không có trường cluster; nhật ký từ các pod cùng tên ở cluster khác có thể bị bao gồm",
         "linkFailed": "Không thể mở liên kết pod. Hãy thử lại.",
@@ -41667,10 +41680,28 @@
       "empty": "Không có đề xuất nào đang mở",
       "emptyHelp": "Bảng xếp hạng và phân bố nằm trong các tab Nhật ký, Chỉ số và Trace.",
       "unusedReason": "Không có tìm kiếm và không có đối tượng đã lưu nào được kiểm tra trong {days} ngày | Không có tìm kiếm và không có đối tượng đã lưu nào được kiểm tra trong {days} ngày",
-      "perDay": {
-        "logs": "{count} dòng / ngày | {count} dòng / ngày",
-        "metrics": "{count} mẫu / ngày | {count} mẫu / ngày",
-        "traces": "{count} span / ngày | {count} span / ngày"
+      "more": "+{count} mục khác",
+      "capped": "Danh sách hiển thị {count} phát hiện đầu tiên",
+      "count": {
+        "sensitive_field": "{count} trường nhạy cảm | {count} trường nhạy cảm",
+        "unused_field": "{count} trường không dùng | {count} trường không dùng",
+        "index_remove": "{count} chỉ mục cần xóa | {count} chỉ mục cần xóa"
+      },
+      "evidence": {
+        "sensitive": "{fields} chứa dữ liệu cá nhân",
+        "unusedFields": "{fields} không được dùng",
+        "indexRemove": "Chỉ mục trên {fields} không được dùng",
+        "unusedStream": "Không được tìm kiếm hay sử dụng trong {days} ngày | Không được tìm kiếm hay sử dụng trong {days} ngày",
+        "perDay": "{size}/ngày"
+      },
+      "findings": {
+        "wholeStream": "Toàn bộ luồng",
+        "label": "Phát hiện trong {stream}"
+      },
+      "child": {
+        "hits": "{hits} trên {sampled} hàng được lấy mẫu | {hits} trên {sampled} hàng được lấy mẫu",
+        "redact": "Che trường này",
+        "ignore": "Bỏ qua phát hiện này"
       }
     },
     "columns": {
@@ -41725,7 +41756,9 @@
       "filtersHelp": "Lượt tham chiếu bộ lọc: số lần các truy vấn trong khoảng thời gian dùng trường làm điều kiện. Một truy vấn có match_all() được tính cho mọi trường toàn văn, nên một truy vấn có thể được tính hai lần; đây không phải số lần tìm kiếm.",
       "shareOfSpans": "Tỷ lệ span",
       "samplesPerDay": "Mẫu / ngày",
-      "queriesPlain": "Truy vấn"
+      "queriesPlain": "Truy vấn",
+      "problems": "Vấn đề",
+      "problem": "Vấn đề"
     },
     "streams": {
       "all": "Tất cả",
@@ -41923,7 +41956,8 @@
       "title": {
         "rows": "Loại bỏ các dòng",
         "field": "Loại bỏ một trường",
-        "stream": "Loại bỏ một chỉ số"
+        "stream": "Loại bỏ một chỉ số",
+        "aggregation": "Gộp nhãn"
       },
       "condition": "Điều kiện",
       "runAgain": "Xem trước lại",
@@ -42043,7 +42077,8 @@
       "kind": {
         "rows": "Dòng",
         "field": "Trường",
-        "stream": "Chỉ số"
+        "stream": "Chỉ số",
+        "aggregation": "Nhãn đã gộp"
       },
       "wholeStream": "Toàn bộ stream",
       "path": {
@@ -42084,7 +42119,12 @@
       "streamDeleted": "Đã xóa stream",
       "emptyStart": "Bắt đầu bằng Loại bỏ trên một đề xuất trong Tổng quan. Mỗi quy tắc bạn áp dụng sẽ xuất hiện ở đây.",
       "goToOverview": "Đến Tổng quan",
-      "search": "Tìm quy tắc"
+      "search": "Tìm quy tắc",
+      "merge": {
+        "turnOff": "Advisor xóa quy tắc này khỏi cấu hình Fleet và phát hành phiên bản mới. Dữ liệu mới sẽ giữ lại các nhãn khi bạn triển khai phiên bản đó trong Fleet. Nếu quy tắc chỉ có trong bản nháp của bạn, chỉ bản nháp thay đổi. Không thể khôi phục các nhãn đã bị xóa.",
+        "stop": "Thao tác này không hoàn tác việc gộp: các nhãn vẫn bị xóa. Để hoàn tác, hãy xóa khối này khỏi cấu hình của collector.",
+        "versionPublished": "Đã phát hành phiên bản {version} không có quy tắc. Hãy triển khai trong Fleet để giữ lại các nhãn."
+      }
     },
     "effect": {
       "titleRows": "Đã loại bỏ: {rule}",
@@ -42094,12 +42134,14 @@
       "chart": {
         "rows": "Số dòng khớp điều kiện mỗi ngày",
         "field": "Số dòng có {field} mỗi ngày",
-        "stream": "Số dòng nhận được mỗi ngày"
+        "stream": "Số dòng nhận được mỗi ngày",
+        "aggregation": "Số dòng nhận được mỗi ngày"
       },
       "dayValue": {
         "rows": "{count} dòng khớp | {count} dòng khớp",
         "field": "{count} dòng chứa trường | {count} dòng chứa trường",
-        "stream": "{count} dòng | {count} dòng"
+        "stream": "{count} dòng | {count} dòng",
+        "aggregation": "{count} dòng | {count} dòng"
       },
       "markRegistered": "Đường nét đứt đánh dấu thời điểm quy tắc được đăng ký, {time}.",
       "markRollout": "Đường nét đứt đánh dấu thời điểm bắt đầu triển khai, {time}.",
@@ -42117,7 +42159,8 @@
         "notApplicable": "Không áp dụng",
         "othersNote": {
           "field": "Quy tắc trường không thay đổi số dòng.",
-          "stream": "Toàn bộ chỉ số được loại bỏ có chủ ý."
+          "stream": "Toàn bộ chỉ số được loại bỏ có chủ ý.",
+          "aggregation": "Chỉ các chuỗi của chỉ số này được gộp."
         },
         "othersLater": "Được kiểm tra khi quy tắc có hiệu lực",
         "othersFell": "Các dòng khác đã giảm",
@@ -42152,7 +42195,8 @@
       "quantity": {
         "rows": "Số dòng khớp mỗi ngày: {before} trước, {after} kể từ đó",
         "field": "Số dòng chứa trường mỗi ngày: {before} trước, {after} kể từ đó",
-        "stream": "Số dòng mỗi ngày: {before} trước, {after} kể từ đó"
+        "stream": "Số dòng mỗi ngày: {before} trước, {after} kể từ đó",
+        "aggregation": "Số dòng mỗi ngày: {before} trước, {after} kể từ đó"
       },
       "others": "Số dòng khác mỗi ngày: {before} trước, {after} kể từ đó",
       "collateral": "Số dòng không khớp quy tắc đã giảm hơn một nửa. Hãy kiểm tra thay đổi chỉ loại bỏ đúng những gì cần loại bỏ.",
@@ -42166,6 +42210,7 @@
       "fleet": {
         "draft_in_fleet": "Bản nháp trong Fleet",
         "draft_discarded": "Đã hủy bản nháp",
+        "incomplete": "Chưa đầy đủ",
         "published_not_rolled_out": "Đã xuất bản, chưa triển khai",
         "rolling_out": "Đang triển khai",
         "rolled_out": "Đã triển khai",
@@ -42173,13 +42218,19 @@
         "explain": {
           "draft_in_fleet": "Thay đổi nằm trong bản nháp của cấu hình. Hãy xuất bản trong Fleet.",
           "draft_discarded": "Cả bản nháp lẫn phiên bản sau đó đều không có thay đổi; nó đã bị hủy hoặc gỡ bỏ.",
+          "incomplete": "Cấu hình chỉ có một phần của thay đổi này, nên chỉ số có thể bị mất hoặc được lưu hai lần. Hãy tắt quy tắc này, rồi gộp lại các nhãn.",
           "published_not_rolled_out": "Phiên bản {version} có thay đổi; chưa có fleet nào chạy nó.",
           "rolling_out": "Phiên bản {version} đang được triển khai từ {time}.",
           "rolled_out": "Phiên bản {version} chạy trên một fleet từ {time}."
         }
       },
       "tooEarlyRollout": "Quá trình triển khai bắt đầu chưa đến một giờ. Hãy mở lại sau.",
-      "periodRollout": "Trước: 7 ngày tới {registered}, khi bắt đầu triển khai. Từ đó: từ {since}."
+      "periodRollout": "Trước: 7 ngày tới {registered}, khi bắt đầu triển khai. Từ đó: từ {since}.",
+      "titleAggregation": "Nhãn đã gộp: {labels}",
+      "explainMerge": {
+        "in_effect": "Các nhãn đã gộp không còn đến nữa.",
+        "not_in_effect": "Các nhãn đã gộp vẫn đang đến. Hãy kiểm tra thay đổi đã đến Collector chưa và mọi bên gửi có đi qua Collector không."
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42224,7 +42275,6 @@
     "merge": {
       "open": "Phân tích việc gộp",
       "title": "Gộp nhãn",
-      "subTitle": "Xem trước việc gộp {count} nhãn; không có gì bị thay đổi. | Xem trước việc gộp {count} nhãn; không có gì bị thay đổi.",
       "saves": "Việc gộp tiết kiệm được gì",
       "period": "Số chuỗi đang hoạt động ước tính trong {minutes} phút gần nhất: {range}. | Số chuỗi đang hoạt động ước tính trong {minutes} phút gần nhất: {range}.",
       "notCounted": "Chưa được đếm.",
@@ -42264,10 +42314,13 @@
         "objectsNotScanned": "Chưa có lần chạy nào hoàn tất đã quét các đối tượng đã lưu.",
         "runErrors": "Lần chạy gần nhất kết thúc với lỗi nên có thể thiếu một số dữ liệu: {error}",
         "objectsNotChecked": "Các loại đối tượng đã lưu này không được kiểm tra: {kinds}.",
-        "labelLookups": "Các tra cứu nhãn và chuỗi qua Prometheus API không được ghi lại.",
-        "attributeMapping": "Chưa xác nhận mỗi nhãn đến từ thuộc tính collector nào.",
-        "notACounter": "Chỉ các bộ đếm tích lũy được tổng hợp; chỉ số này là {type}."
-      }
+        "labelLookups": "Các tra cứu nhãn và chuỗi qua Prometheus API không được ghi lại."
+      },
+      "config": "Cấu hình Collector được đề xuất",
+      "configIntro": "Cấu hình này bỏ {labels} tại Collector. Tên chỉ số được giữ nguyên.",
+      "configExisting": "Đã có quy tắc gộp {labels} của chỉ số này. Để gộp các nhãn khác, trước tiên hãy bỏ quy tắc đó khỏi danh sách đã áp dụng.",
+      "configByHand": "Thêm phần này vào Collector, sau đó quay lại và nhấp Tôi đã áp dụng.",
+      "checking": "Đang chuẩn bị cấu hình…"
     },
     "subtitle": "Tìm và xử lý telemetry không dùng, quá lớn và nhạy cảm",
     "lastRun": "Lần chạy cuối: {date}, {time}"
@@ -42312,7 +42365,7 @@
       "sourceCloudHelp": "Được đọc từ kho bí mật bên ngoài khi sử dụng. Không thể thay đổi sau này.",
       "sourceNoManageHelp": "Bí mật đám mây cần quyền quản lý kho bí mật bên ngoài. Không thể thay đổi sau này.",
       "value": "Giá trị",
-      "valueHelp": "Chỉ ghi. Ít nhất 4 ký tự.",
+      "valueHelp": "Chỉ ghi. Các giá trị rất ngắn không được che trong phản hồi.",
       "valuePlaceholder": "Nhập giá trị",
       "showValue": "Hiện giá trị",
       "hideValue": "Ẩn giá trị",
@@ -42340,8 +42393,8 @@
       "nameInvalid": "Dùng chữ cái, chữ số và _, bắt đầu bằng chữ cái hoặc _.",
       "nameTaken": "Đã tồn tại secret với tên này.",
       "nameReferenced": "Đã có đối tượng tham chiếu đến tên này. Hãy chọn tên khác.",
-      "valueTooShort": "Dùng ít nhất 4 ký tự.",
       "backendRequired": "Chọn một kho lưu trữ ngoài.",
+      "locatorRequired": "Nhập vị trí lưu bí mật trong kho.",
       "notFound": "Secret hoặc kho lưu trữ ngoài này không còn tồn tại.",
       "forbiddenLead": "Bạn không có quyền thay đổi secret này.",
       "forbiddenDetail": "Liên hệ quản trị viên nếu bạn cho rằng mình cần có quyền truy cập.",
@@ -42454,6 +42507,8 @@
       "createPersists": "Secret được tạo ngay bây giờ, kể cả khi bạn rời biểu mẫu này mà không lưu.",
       "valueHelp": "Chỉ ghi. Không ai có thể đọc lại.",
       "uses": "Được dùng bởi {names}.",
+      "usesNoRedirect": "Dùng {names}. Không theo chuyển hướng.",
+      "noRedirect": "Không theo chuyển hướng.",
       "row": {
         "noUse": "Bạn không thể sử dụng secret này",
         "insecure": "Chỉ được gửi qua https"

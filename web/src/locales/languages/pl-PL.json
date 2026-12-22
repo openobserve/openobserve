@@ -14852,6 +14852,8 @@
       "alertUpdatedNoDestination": "Alert zaktualizowany bez miejsca docelowego.",
       "editConflict": "Ten alert został zmieniony od chwili jego otwarcia. Przeładuj, aby zobaczyć najnowszą wersję; Twoje niezapisane zmiany zostaną utracone.",
       "reloadAlert": "Przeładuj",
+      "saveFailedNoResponse": "Nie udało się zapisać alertu. Sprawdź połączenie i spróbuj ponownie.",
+      "saveFailedWithStatus": "Nie udało się zapisać alertu (HTTP {status}). Spróbuj ponownie.",
       "alertSaved": "Alert zapisany pomyślnie.",
       "alertSavedNoDestination": "Alert zapisany bez miejsca docelowego.",
       "cloneAnomalyFailed": "Nie udało się sklonować wykrywania anomalii",
@@ -17441,7 +17443,8 @@
     "preview": "Podgląd",
     "test": "Test",
     "saved": "Pomyślnie zapisano miejsce docelowe",
-    "staleSave": "Ktoś zapisał to miejsce docelowe po jego otwarciu, więc Twoje zmiany nie zostały zapisane. Zapisane miejsce docelowe zostało teraz wczytane; wprowadź zmiany ponownie.",
+    "staleSave": "Nie zapisano: zmiany wprowadził ktoś inny. Wczytano ponownie; ponów swoje zmiany.",
+    "readOnlySave": "Możesz wyświetlić to miejsce docelowe, ale nie możesz go zmienić.",
     "customWebhook": "Niestandardowy (Webhook)",
     "customEmail": "Niestandardowy (Email)",
     "custom": "Niestandardowy",
@@ -29116,6 +29119,14 @@
       "drawerRequests": "Żądania",
       "drawerLimits": "Limity",
       "eventsUnscoped": "Wszystkie klastry — zdarzenia nie mają etykiety klastra",
+      "eventsSource": "Źródło: {stream}",
+      "eventsSourceTip": "Zdarzenia dla {cluster} są odczytywane z {stream}.",
+      "eventsEmptyTitle": "Brak zdarzeń dla {cluster} w {stream}",
+      "eventsEmptyHint": "Spróbuj szerszego zakresu czasu lub sprawdź, czy kolektor wysyła zdarzenia do {stream}.",
+      "eventsOpenInLogs": "Otwórz w Logach",
+      "eventsNoStreamTitle": "Nie znaleziono strumienia zdarzeń",
+      "eventsNoStreamHint": "Żaden czytelny strumień nie nazywa się {default} ani {pattern}. Wyślij zdarzenia Kubernetes z kolektora do jednego z nich lub poproś administratora o dostęp.",
+      "eventsStreamCandidates": "{default} lub {pattern}",
       "drawerAddresses": "Adresy",
       "drawerOs": "System operacyjny",
       "drawerOsImage": "Obraz systemu operacyjnego",
@@ -29284,6 +29295,7 @@
       "drawerEvents": "Zdarzenia",
       "drawerEventsUnscoped": "Zdarzenia nie mają etykiety klastra",
       "drawerEventsEmpty": "Nie znaleziono zdarzeń w tym zakresie czasu",
+      "drawerEventsEmptyIn": "Nie znaleziono zdarzeń w {stream} dla tego zakresu czasu",
       "drawerReason": "Przyczyna",
       "drawerSource": "Źródło",
       "drawerCount": "Liczba",
@@ -29312,8 +29324,8 @@
       "mapLabelsHeaderNodes": "Etykiety (widoczne na {k} z {n} węzłów)",
       "mapLabelsNoneSeenPods": "Nie zaobserwowano etykiet podów w ciągu ostatnich 24 godzin",
       "mapLabelsNoneSeenNodes": "Nie zaobserwowano etykiet węzłów w ciągu ostatnich 24 godzin",
-      "mapLabelsNoStream": "Etykiety wymagają obiektów Kubernetes w k8s_events",
-      "mapLabelsUnscoped": "Etykiety niedostępne: k8s_events nie ma etykiety klastra",
+      "mapLabelsNoStream": "Nie znaleziono strumienia zdarzeń",
+      "mapLabelsUnscoped": "{stream} nie ma etykiety klastra",
       "mapLabelsNoData": "Etykiety niedostępne: brak danych mapy",
       "mapLabelsLoading": "Wczytywanie etykiet…",
       "mapLabelsFailed": "Nie udało się wczytać etykiet (zapytanie nie powiodło się)",
@@ -37064,7 +37076,8 @@
           "requests": "Żądania ({window})"
         },
         "more": "+{count} więcej",
-        "eventsNoStream": "Żaden czytelny strumień k8s_events nie zawiera zdarzeń podów.",
+        "eventsNoStream": "Żaden czytelny strumień {stream} nie zawiera zdarzeń podów.",
+        "eventsManyStreams": "Zdarzenia podów są podzielone między kilka strumieni. Otwórz Logi i wybierz strumień dla tego klastra.",
         "logsNoStream": "Żaden strumień logów nie zawiera pól nazwy i przestrzeni nazw tego poda.",
         "logsNoClusterField": "Ten strumień logów nie ma pola klastra; mogą zostać uwzględnione logi podów o tej samej nazwie z innych klastrów",
         "linkFailed": "Nie udało się otworzyć linku do poda. Spróbuj ponownie.",
@@ -41667,10 +41680,28 @@
       "empty": "Brak otwartych rekomendacji",
       "emptyHelp": "Rankingi i rozkłady znajdują się na kartach Logi, Metryki i Trace.",
       "unusedReason": "Brak wyszukiwań i sprawdzonych zapisanych obiektów od {days} dnia | Brak wyszukiwań i sprawdzonych zapisanych obiektów od {days} dni",
-      "perDay": {
-        "logs": "{count} wiersz / dzień | {count} wierszy / dzień",
-        "metrics": "{count} próbka / dzień | {count} próbek / dzień",
-        "traces": "{count} span / dzień | {count} spanów / dzień"
+      "more": "+{count} więcej",
+      "capped": "Lista pokazuje pierwsze {count} wyników",
+      "count": {
+        "sensitive_field": "{count} wrażliwe pole | {count} wrażliwe pola",
+        "unused_field": "{count} nieużywane pole | {count} nieużywane pola",
+        "index_remove": "{count} indeks do usunięcia | {count} indeksy do usunięcia"
+      },
+      "evidence": {
+        "sensitive": "{fields} zawierają dane osobowe",
+        "unusedFields": "{fields} nieużywane",
+        "indexRemove": "Indeks na {fields} nieużywany",
+        "unusedStream": "Nie wyszukiwano ani nie używano przez {days} dzień | Nie wyszukiwano ani nie używano przez {days} dni",
+        "perDay": "{size}/dobę"
+      },
+      "findings": {
+        "wholeStream": "Cały strumień",
+        "label": "Ustalenia w {stream}"
+      },
+      "child": {
+        "hits": "{hits} z {sampled} próbkowanego wiersza | {hits} z {sampled} próbkowanych wierszy",
+        "redact": "Zredaguj to pole",
+        "ignore": "Zignoruj to znalezisko"
       }
     },
     "columns": {
@@ -41725,7 +41756,9 @@
       "filtersHelp": "Odwołania filtrów: ile razy zapytania w oknie użyły pola jako warunku. Zapytanie z match_all() liczy się dla każdego pola pełnotekstowego, więc jedno zapytanie może liczyć się podwójnie; to nie jest liczba wyszukiwań.",
       "shareOfSpans": "Udział spanów",
       "samplesPerDay": "Próbki / dzień",
-      "queriesPlain": "Zapytania"
+      "queriesPlain": "Zapytania",
+      "problems": "Problemy",
+      "problem": "Problem"
     },
     "streams": {
       "all": "Wszystkie",
@@ -41923,7 +41956,8 @@
       "title": {
         "rows": "Odrzuć wiersze",
         "field": "Odrzuć pole",
-        "stream": "Odrzuć metrykę"
+        "stream": "Odrzuć metrykę",
+        "aggregation": "Scal etykiety"
       },
       "condition": "Warunek",
       "runAgain": "Podejrzyj ponownie",
@@ -42043,7 +42077,8 @@
       "kind": {
         "rows": "Wiersze",
         "field": "Pole",
-        "stream": "Metryka"
+        "stream": "Metryka",
+        "aggregation": "Scalone etykiety"
       },
       "wholeStream": "Cały strumień",
       "path": {
@@ -42084,7 +42119,12 @@
       "streamDeleted": "Strumień usunięty",
       "emptyStart": "Zacznij od Odrzuć przy rekomendacji w Przeglądzie. Każda zastosowana reguła pojawi się tutaj.",
       "goToOverview": "Przejdź do Przeglądu",
-      "search": "Szukaj reguł"
+      "search": "Szukaj reguł",
+      "merge": {
+        "turnOff": "Advisor usuwa tę regułę z konfiguracji Fleet i publikuje nową wersję. Nowe dane zachowają etykiety, gdy wdrożysz tę wersję w Fleet. Jeśli reguła jest tylko w Twojej wersji roboczej, zmieni się tylko wersja robocza. Już usuniętych etykiet nie można odzyskać.",
+        "stop": "To nie cofa scalenia: etykiety są nadal usuwane. Aby je cofnąć, usuń blok z konfiguracji kolektora.",
+        "versionPublished": "Opublikowano wersję {version} bez reguły. Wdróż ją w Fleet, aby znów zachowywać etykiety."
+      }
     },
     "effect": {
       "titleRows": "Odrzucono: {rule}",
@@ -42094,12 +42134,14 @@
       "chart": {
         "rows": "Wiersze spełniające warunek, dziennie",
         "field": "Wiersze, w których występuje {field}, dziennie",
-        "stream": "Odebrane wiersze, dziennie"
+        "stream": "Odebrane wiersze, dziennie",
+        "aggregation": "Odebrane wiersze, dziennie"
       },
       "dayValue": {
         "rows": "{count} pasujący wiersz | {count} pasujących wierszy",
         "field": "{count} wiersz z tym polem | {count} wierszy z tym polem",
-        "stream": "{count} wiersz | {count} wierszy"
+        "stream": "{count} wiersz | {count} wierszy",
+        "aggregation": "{count} wiersz | {count} wierszy"
       },
       "markRegistered": "Linia przerywana oznacza moment rejestracji reguły, {time}.",
       "markRollout": "Linia przerywana oznacza moment rozpoczęcia wdrażania, {time}.",
@@ -42117,7 +42159,8 @@
         "notApplicable": "Nie dotyczy",
         "othersNote": {
           "field": "Reguła pola nie zmienia liczby wierszy.",
-          "stream": "Cała metryka jest usuwana celowo."
+          "stream": "Cała metryka jest usuwana celowo.",
+          "aggregation": "Scalane są tylko serie tej metryki."
         },
         "othersLater": "Sprawdzane, gdy reguła zacznie obowiązywać",
         "othersFell": "Liczba innych wierszy spadła",
@@ -42152,7 +42195,8 @@
       "quantity": {
         "rows": "Pasujące wiersze dziennie: {before} przed, {after} od tego czasu",
         "field": "Wiersze zawierające pole dziennie: {before} przed, {after} od tego czasu",
-        "stream": "Wiersze dziennie: {before} przed, {after} od tego czasu"
+        "stream": "Wiersze dziennie: {before} przed, {after} od tego czasu",
+        "aggregation": "Wiersze dziennie: {before} przed, {after} od tego czasu"
       },
       "others": "Pozostałe wiersze dziennie: {before} przed, {after} od tego czasu",
       "collateral": "Wiersze niepasujące do reguły spadły o ponad połowę. Sprawdź, czy zmiana odrzuca tylko to, co powinna.",
@@ -42166,6 +42210,7 @@
       "fleet": {
         "draft_in_fleet": "Wersja robocza w Fleet",
         "draft_discarded": "Wersja robocza odrzucona",
+        "incomplete": "Niekompletna",
         "published_not_rolled_out": "Opublikowano, niewdrożono",
         "rolling_out": "Wdrażanie",
         "rolled_out": "Wdrożono",
@@ -42173,13 +42218,19 @@
         "explain": {
           "draft_in_fleet": "Zmiana jest w wersji roboczej konfiguracji. Opublikuj ją w Fleet.",
           "draft_discarded": "Ani wersja robocza, ani późniejsza wersja nie zawiera zmiany; została odrzucona lub usunięta.",
+          "incomplete": "Konfiguracja zawiera tylko część tej zmiany, więc metryka może zostać utracona lub zapisana dwukrotnie. Wyłącz tę regułę, a następnie ponownie scal etykiety.",
           "published_not_rolled_out": "Wersja {version} zawiera zmianę; żadna flota jeszcze jej nie uruchamia.",
           "rolling_out": "Wersja {version} jest wdrażana od {time}.",
           "rolled_out": "Wersja {version} działa we flocie od {time}."
         }
       },
       "tooEarlyRollout": "Wdrażanie rozpoczęło się mniej niż godzinę temu. Otwórz to ponownie później.",
-      "periodRollout": "Przed: 7 dni do {registered}, kiedy rozpoczęło się wdrażanie. Od: od {since}."
+      "periodRollout": "Przed: 7 dni do {registered}, kiedy rozpoczęło się wdrażanie. Od: od {since}.",
+      "titleAggregation": "Scalone etykiety: {labels}",
+      "explainMerge": {
+        "in_effect": "Scalone etykiety przestały napływać.",
+        "not_in_effect": "Scalone etykiety nadal napływają. Sprawdź, czy zmiana dotarła do Collectora i czy każdy nadawca przez niego przechodzi."
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42224,7 +42275,6 @@
     "merge": {
       "open": "Analizuj scalenie",
       "title": "Scal etykiety",
-      "subTitle": "Podgląd scalenia etykiet: {count}; nic nie zostanie zmienione. | Podgląd scalenia etykiet: {count}; nic nie zostanie zmienione.",
       "saves": "Co daje scalenie",
       "period": "Przybliżona liczba aktywnych serii w ostatnich minutach ({minutes}): {range}. | Przybliżona liczba aktywnych serii w ostatnich minutach ({minutes}): {range}.",
       "notCounted": "Nie policzono.",
@@ -42264,10 +42314,13 @@
         "objectsNotScanned": "Żadne zakończone uruchomienie nie przeskanowało jeszcze zapisanych obiektów.",
         "runErrors": "Ostatnie uruchomienie zakończyło się błędami, więc mogą brakować niektórych danych: {error}",
         "objectsNotChecked": "Te rodzaje zapisanych obiektów nie są sprawdzane: {kinds}.",
-        "labelLookups": "Wyszukiwania etykiet i szeregów przez Prometheus API nie są rejestrowane.",
-        "attributeMapping": "Nie potwierdzono, z którego atrybutu kolektora pochodzi każda etykieta.",
-        "notACounter": "Agregowane są tylko liczniki kumulatywne; ta metryka to {type}."
-      }
+        "labelLookups": "Wyszukiwania etykiet i szeregów przez Prometheus API nie są rejestrowane."
+      },
+      "config": "Zalecana konfiguracja Collectora",
+      "configIntro": "Usuwa {labels} w Collectorze. Metryka zachowuje nazwę.",
+      "configExisting": "Reguła już scala {labels} tej metryki. Aby scalić inne etykiety, najpierw usuń tę regułę z listy zastosowanych.",
+      "configByHand": "Dodaj to do Collectora, wróć i kliknij Zastosowałem to.",
+      "checking": "Przygotowywanie konfiguracji…"
     },
     "subtitle": "Znajdź nieużywaną, zbyt dużą i wrażliwą telemetrię i podejmij działania",
     "lastRun": "Ostatnie uruchomienie: {date}, {time}"
@@ -42312,7 +42365,7 @@
       "sourceCloudHelp": "Odczyt z zewnętrznego sejfu podczas użycia. Nie można tego później zmienić.",
       "sourceNoManageHelp": "Sekret w chmurze wymaga uprawnienia do zarządzania zewnętrznymi sejfami. Nie można tego później zmienić.",
       "value": "Wartość",
-      "valueHelp": "Tylko do zapisu. Co najmniej 4 znaki.",
+      "valueHelp": "Tylko do zapisu. Bardzo krótkie wartości nie są maskowane w odpowiedziach.",
       "valuePlaceholder": "Wprowadź wartość",
       "showValue": "Pokaż wartość",
       "hideValue": "Ukryj wartość",
@@ -42340,8 +42393,8 @@
       "nameInvalid": "Używaj liter, cyfr i _, zaczynając od litery lub _.",
       "nameTaken": "Sekret o tej nazwie już istnieje.",
       "nameReferenced": "Coś już odwołuje się do tej nazwy. Wybierz inną.",
-      "valueTooShort": "Użyj co najmniej 4 znaków.",
       "backendRequired": "Wybierz zewnętrzny sejf.",
+      "locatorRequired": "Podaj, gdzie sekret jest przechowywany w sejfie.",
       "notFound": "Ten sekret lub zewnętrzny sejf już nie istnieje.",
       "forbiddenLead": "Nie masz uprawnień do zmiany tego sekretu.",
       "forbiddenDetail": "Skontaktuj się z administratorem, jeśli uważasz, że powinieneś mieć dostęp.",
@@ -42454,6 +42507,8 @@
       "createPersists": "Sekret zostanie utworzony teraz, nawet jeśli opuścisz ten formularz bez zapisywania.",
       "valueHelp": "Tylko do zapisu. Nikt nie może go ponownie odczytać.",
       "uses": "Używany przez: {names}.",
+      "usesNoRedirect": "Używa {names}. Przekierowania nie są wykonywane.",
+      "noRedirect": "Przekierowania nie są wykonywane.",
       "row": {
         "noUse": "Nie możesz użyć tego sekretu",
         "insecure": "Wysyłany tylko przez https"

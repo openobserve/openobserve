@@ -4169,6 +4169,7 @@
     "priorityP3Description": "583eb7ea34f45160",
     "priorityP4Description": "f0ebca8723c2227f",
     "priorityP5Description": "74dc6bd0adf7166a",
+    "readOnlySave": "15d0d7b1aeeb1eb0",
     "readonly": "72bb90897ab1eadc",
     "saved": "022564c54312e2d6",
     "search": "6a279c5b3bf2a5ea",
@@ -4236,7 +4237,7 @@
     "splunkHostnameHelpText": "ddc14f49fdf5e137",
     "splunkSourceHelpText": "bc3aa9597f003d17",
     "splunkSourceTypeHelpText": "7c52848efe4895ce",
-    "staleSave": "6baeb215318381e6",
+    "staleSave": "fc4cb396e375de37",
     "streamHelpText": "9b95e11e72cb906a",
     "streamNameLabel": "3a8cdfe48af343f2",
     "subtitle": "e21b11208f0d28ee",
@@ -7652,6 +7653,8 @@
       "invalidSqlQueryLower": "62d63a6d143ea9bc",
       "promqlQueryEmpty": "a89ee8df0165399c",
       "reloadAlert": "bdc090ec61e3fcfc",
+      "saveFailedNoResponse": "8e12edf0cdfaf1c0",
+      "saveFailedWithStatus": "e59b268a2344c479",
       "selectAllColumnsNotAllowed": "8c3d031e5165211d",
       "sqlPreviewPlaceholder": "ae26af5bc45445dd",
       "sqlQueryEmpty": "6204fa47f37e297f",
@@ -22849,6 +22852,7 @@
       "drawerEnvironment": "9e471951a1b4106e",
       "drawerEvents": "8d14f6e72de8f18a",
       "drawerEventsEmpty": "43f22c4d841b77c6",
+      "drawerEventsEmptyIn": "0ec4a87de4761ae3",
       "drawerEventsFailed": "1c3eac924ab3bcd4",
       "drawerEventsNoStream": "85985e4ca9ac1255",
       "drawerEventsUnscoped": "c05e45cf4f510a5f",
@@ -22926,6 +22930,14 @@
       "drawerUsed": "ae7d8dfac9ff5e0f",
       "emptyHeadline": "e331ed8757939a84",
       "eventClusterUnknown": "75f32c4f48453851",
+      "eventsEmptyHint": "ce46329dcf835384",
+      "eventsEmptyTitle": "6c4095a5c5440345",
+      "eventsNoStreamHint": "56e1f26f4f1c1a87",
+      "eventsNoStreamTitle": "695623f8e8ba134f",
+      "eventsOpenInLogs": "b1b9ccd7743a65a6",
+      "eventsSource": "5cd37bad45e998d2",
+      "eventsSourceTip": "9bfc4c8e02097ef2",
+      "eventsStreamCandidates": "093c3f908e8a571c",
       "eventsUnscoped": "8e7ed091c11e5f58",
       "factReady": "5fa7aac5375c5815",
       "filtered": "1fa89b5003f28ee0",
@@ -23008,12 +23020,12 @@
       "mapLabelsLoading": "9d074ac4650011d4",
       "mapLabelsNoCluster": "91b8b69669a6e7f4",
       "mapLabelsNoData": "f444013e9bde785d",
-      "mapLabelsNoStream": "b4bdd8bb62eee613",
+      "mapLabelsNoStream": "695623f8e8ba134f",
       "mapLabelsNoneSeenNodes": "662b753ba1195be6",
       "mapLabelsNoneSeenPods": "a3e1812ab979dd72",
       "mapLabelsOnlySystem": "2e335b45179fd75a",
       "mapLabelsSeen": "56c83d42f6426ce8",
-      "mapLabelsUnscoped": "34f5300888d173c0",
+      "mapLabelsUnscoped": "8866c159b5a04549",
       "mapLegendOf": "762f359d047afeab",
       "mapLegendShowAll": "2150d8df37e48957",
       "mapLimitsUnavailable": "9c051e2a5f5617ac",
@@ -34356,7 +34368,7 @@
       "sourceNoManageHelp": "6da1e5c1eaa894bb",
       "stored": "91da9626894c82dd",
       "value": "8e37953d23daca5f",
-      "valueHelp": "d4ecd8b660137c40",
+      "valueHelp": "be941bb4addc284d",
       "valuePlaceholder": "917c702de8fa5089",
       "version": "dd167905de0defca",
       "versionHelpAws": "a4ff2460e8841329",
@@ -34374,12 +34386,12 @@
       "deleteForbiddenLead": "8e003cc97e3cefd4",
       "forbiddenDetail": "e9dfa068eab7243d",
       "forbiddenLead": "96d370e6e98a5563",
+      "locatorRequired": "386416cba8a016b9",
       "nameInvalid": "6412a776d2a34a15",
       "nameReferenced": "eb56de3df03de2b5",
       "nameTaken": "9d114d54949db091",
       "notFound": "331b80de126bc23c",
-      "saveFailed": "d57449a3219011f2",
-      "valueTooShort": "b679db58d33f19e1"
+      "saveFailed": "d57449a3219011f2"
     },
     "navDesc": "c0eeb11d683cf80c",
     "platform": {
@@ -34414,6 +34426,7 @@
       "loadFailed": "774eda94276d4a0e",
       "newSecret": "1088a1c0fee84131",
       "noMatch": "2214342ed596d155",
+      "noRedirect": "5674bffb70fb0383",
       "pickerTitle": "d8707d411d997657",
       "row": {
         "insecure": "07c919bf685327ec",
@@ -34422,6 +34435,7 @@
       "search": "b5814f05b923cd5b",
       "useSecret": "e908b29c5c6266f0",
       "uses": "014ce72a6d76c857",
+      "usesNoRedirect": "c7e65a3a0feba0c9",
       "valueHelp": "995b8be9954fa0d2"
     },
     "saved": "ec5bfcc696540443",
@@ -34798,7 +34812,8 @@
           "version": "dd167905de0defca"
         },
         "events": "5de1ec2aca25d3e6",
-        "eventsNoStream": "542df081ebadae21",
+        "eventsManyStreams": "3b170116025953e5",
+        "eventsNoStream": "2b5e5f50f0e7c1d3",
         "linkFailed": "68aac588259b103e",
         "logs": "d4ecbe5750fa3067",
         "logsNoClusterField": "28e848d185fe30f0",
@@ -42220,9 +42235,15 @@
       "emptyStart": "b1f77c14f2736478",
       "goToOverview": "b7cb9fd27584811d",
       "kind": {
+        "aggregation": "75c343724c2fca17",
         "field": "f45fc1dfdc96db27",
         "rows": "101f2ff3de22441f",
         "stream": "2d275a74912cca2e"
+      },
+      "merge": {
+        "stop": "610a5ded69a4be09",
+        "turnOff": "6add1ee29abacdf9",
+        "versionPublished": "6570379092ee8ce2"
       },
       "path": {
         "collector_manual": "584da361b7cf4b1c",
@@ -42287,6 +42308,8 @@
       "metric": "2d275a74912cca2e",
       "name": "dcd1d5223f73b3a9",
       "pattern": "4288ade73ff9d328",
+      "problem": "a1c5ae7bcb34bbf4",
+      "problems": "a7b182f8c24ea564",
       "queries": "ac654cce2b4e0b1b",
       "queriesPlain": "80d2e18c7da9f0be",
       "reason": "f81ab834de5f8491",
@@ -42336,6 +42359,7 @@
         "othersFell": "116ec92f097137af",
         "othersLater": "9fc246d634be622a",
         "othersNote": {
+          "aggregation": "4c2cf191941830b4",
           "field": "0dccf4b478295870",
           "stream": "efd4bbebd80f3c4e"
         },
@@ -42346,6 +42370,7 @@
         "since": "1ab36873debf8850"
       },
       "chart": {
+        "aggregation": "41be55ba68aab612",
         "field": "e409c549bcf4551a",
         "rows": "cabab23715e859d0",
         "stream": "41be55ba68aab612"
@@ -42353,6 +42378,7 @@
       "chartEnds": "676ae50742bfd59f",
       "collateral": "e69e33eacb45a569",
       "dayValue": {
+        "aggregation": "6f3bcf47c4e5a2bd",
         "field": "324c695a052fb4c3",
         "rows": "7c0531e28387971d",
         "stream": "6f3bcf47c4e5a2bd"
@@ -42366,16 +42392,22 @@
         "unknown": "d9078b1513ebb972",
         "unknownStream": "b5073855aad9dec9"
       },
+      "explainMerge": {
+        "in_effect": "21c7d3139581d2d5",
+        "not_in_effect": "63d4d853b516bdec"
+      },
       "fleet": {
         "draft_discarded": "748d6e44c13314c4",
         "draft_in_fleet": "2f836162c0af8a20",
         "explain": {
           "draft_discarded": "512c6df7198b15f0",
           "draft_in_fleet": "ee47811250e41fa3",
+          "incomplete": "939c4c154bd24864",
           "published_not_rolled_out": "b57cffe2a2192ed4",
           "rolled_out": "3a2738643b57a0b7",
           "rolling_out": "45e3c2c01a985122"
         },
+        "incomplete": "75f33cdfc8e52098",
         "published_not_rolled_out": "686dfda43cb0ed83",
         "rolled_out": "6ff351a92d1af985",
         "rolling_out": "9db241c99a7ad23f",
@@ -42396,6 +42428,7 @@
       "period": "4479984551433766",
       "periodRollout": "30644afb357f7d22",
       "quantity": {
+        "aggregation": "d65e1a147d9a06f4",
         "field": "0f255db4cd927225",
         "rows": "5cbf1fe1b208de81",
         "stream": "d65e1a147d9a06f4"
@@ -42409,6 +42442,7 @@
         "unknown": "b764cdc0eab71374"
       },
       "streamDeleted": "4f644be779af3fd8",
+      "titleAggregation": "1446e1e2a0284c71",
       "titleField": "7a5ca04ccd31914b",
       "titleRows": "0657fe3ab551f2a5",
       "titleStream": "cc246d99fcffae5e",
@@ -42494,13 +42528,16 @@
       "changesBoth": "d9def993a02afc44",
       "changesNone": "eae8310a86bffe00",
       "changesOne": "e97790644d965ff0",
+      "checking": "247415772a942c11",
+      "config": "8c470122d250dbaf",
+      "configByHand": "bc698b0c5b9bf7bf",
+      "configExisting": "aed8ae49ad351b3a",
+      "configIntro": "3298ff5b15e58ea6",
       "gap": {
-        "attributeMapping": "019db7e0c65325c6",
         "estimateStopped": "cad1fbce86c38f46",
         "historyDays": "ec7162ec79352ef7",
         "labelLookups": "ca512f8a70c5916f",
         "noRecentData": "94b61c0b9f43f1f8",
-        "notACounter": "544dde56605885fa",
         "objectsNotChecked": "1d373f8e467ec304",
         "objectsNotScanned": "f52547df26d6c476",
         "objectsUnknown": "51a8d887bab8a14d",
@@ -42530,7 +42567,6 @@
       "showFewerLabels": "6e1dc1b5c94581a4",
       "state": "bec90c3313357c57",
       "stays": "cd797aae8e52c1e2",
-      "subTitle": "9f577feb9286d127",
       "title": "ccdfe2ac8a48f164",
       "unaffectedObjects": "60e7628b10b94fb5",
       "values": "054fc0d57c355f19",
@@ -42554,13 +42590,31 @@
     },
     "overview": {
       "all": "a52ace420f2175d0",
+      "capped": "aa2824a3abd102c0",
+      "child": {
+        "hits": "d0cf2dfb51e03b00",
+        "ignore": "ae7b78ec99110eb7",
+        "redact": "d91f6e4fe85ee51b"
+      },
+      "count": {
+        "index_remove": "dc64a17d4dd75993",
+        "sensitive_field": "f256566a32ed4ad7",
+        "unused_field": "c3d79e83a98da6ab"
+      },
       "empty": "c8051c1baf85a73f",
       "emptyHelp": "5de2db192593a26b",
-      "perDay": {
-        "logs": "e83bcf17272c5c3f",
-        "metrics": "e08126be78cf23a4",
-        "traces": "b91eef76dde314bf"
+      "evidence": {
+        "indexRemove": "69f9702aea9334dd",
+        "perDay": "e9a4677f9e74bb99",
+        "sensitive": "0b190ac4ce64bf70",
+        "unusedFields": "c9bf2d77038f8d56",
+        "unusedStream": "f9583fe1f62350ab"
       },
+      "findings": {
+        "label": "1a9a1166a2adc1c6",
+        "wholeStream": "8f6045ae27713654"
+      },
+      "more": "ecccea94c62457a7",
       "unusedReason": "83414dea1ffd9196"
     },
     "patterns": {
@@ -42725,6 +42779,7 @@
       "senderRefused": "482ebb40360ea67f",
       "showDetails": "1af77ee273cbdaae",
       "title": {
+        "aggregation": "ccdfe2ac8a48f164",
         "field": "a5dfd2057976a310",
         "rows": "77664366896215bc",
         "stream": "e22f3c21ecb606af"

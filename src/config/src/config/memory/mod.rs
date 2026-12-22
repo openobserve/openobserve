@@ -50,11 +50,13 @@ pub enum MemoryConsumer {
     AutoObserveListener,
     #[cfg(feature = "enterprise")]
     ServiceVersionsDetect,
+    #[cfg(feature = "enterprise")]
+    AutoObserveLearning,
 }
 
 impl MemoryConsumer {
     /// In declaration order, so `consumer as usize` indexes it.
-    pub const ALL: [MemoryConsumer; 12 + 4 * cfg!(feature = "enterprise") as usize] = [
+    pub const ALL: [MemoryConsumer; 12 + 5 * cfg!(feature = "enterprise") as usize] = [
         MemoryConsumer::MemTable,
         MemoryConsumer::DataFusionPool,
         MemoryConsumer::FileMemoryCache,
@@ -75,6 +77,8 @@ impl MemoryConsumer {
         MemoryConsumer::AutoObserveListener,
         #[cfg(feature = "enterprise")]
         MemoryConsumer::ServiceVersionsDetect,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::AutoObserveLearning,
     ];
 
     pub fn spec(self) -> ConsumerSpec {
@@ -194,6 +198,13 @@ impl MemoryConsumer {
                 ratio_env: "ZO_MEMORY_RATIO_SERVICE_VERSIONS_DETECT",
                 ..spec
             },
+            #[cfg(feature = "enterprise")]
+            MemoryConsumer::AutoObserveLearning => ConsumerSpec {
+                name: "autoobserve_learning",
+                enabled_on: EnabledOn::AutoObserveEngine,
+                ratio_env: "ZO_MEMORY_RATIO_AUTOOBSERVE_LEARNING",
+                ..spec
+            },
         }
     }
 
@@ -257,6 +268,10 @@ pub enum EnabledOn {
     /// `ZO_SERVICE_VERSIONS_ENABLED`, on the scheduler nodes that run deploy detection.
     #[cfg(feature = "enterprise")]
     ServiceVersionsScheduler,
+    /// `O2_AUTOOBSERVE_ENABLED` running the engine, on ingesters: the router sends the coverage
+    /// route and MCP tool calls, which run it, only to them.
+    #[cfg(feature = "enterprise")]
+    AutoObserveEngine,
 }
 
 impl EnabledOn {
@@ -281,6 +296,8 @@ impl EnabledOn {
             EnabledOn::AutoObserveListener => switches.autoobserve_listener && roles.scheduler,
             #[cfg(feature = "enterprise")]
             EnabledOn::ServiceVersionsScheduler => switches.service_versions && roles.scheduler,
+            #[cfg(feature = "enterprise")]
+            EnabledOn::AutoObserveEngine => switches.autoobserve_engine && roles.ingester,
         }
     }
 }
@@ -294,6 +311,8 @@ pub struct Switches {
     /// The AutoObserve listener runs on this node; only an enterprise consumer reads it.
     pub autoobserve_listener: bool,
     pub service_versions: bool,
+    /// The AutoObserve engine runs in this deployment; only an enterprise consumer reads it.
+    pub autoobserve_engine: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -863,6 +882,7 @@ mod tests {
                     telemetry_advisor: switch,
                     autoobserve_listener: switch,
                     service_versions: switch,
+                    autoobserve_engine: switch,
                 };
                 let allocation = allocate(&case).unwrap();
                 let total: usize = allocation
@@ -943,41 +963,48 @@ mod tests {
     }
 
     #[test]
-    fn test_autoobserve_listener_takes_a_share_only_where_it_runs() {
+    fn test_autoobserve_takes_its_shares_only_where_it_runs() {
         const LISTENER: u32 = 2;
-        for (node_role, switch, runs) in [
-            ("all", "", false),
-            ("all", "false", false),
-            ("all", "true", false),
-            ("all", "yes", false),
-            ("all", "junk", false),
-            ("all", "shadow", true),
-            ("all", " On ", true),
-            ("alertmanager", "SHADOW", true),
-            ("ingester", "on", false),
-            ("querier", "on", false),
-            ("compactor", "shadow", false),
-            ("router", "on", false),
+        const LEARNING: u32 = 1;
+        for (node_role, switch, listener, learning) in [
+            ("all", "", false, false),
+            ("all", "false", false, false),
+            ("all", "true", false, true),
+            ("all", "yes", false, true),
+            ("all", "junk", false, false),
+            ("all", "shadow", true, true),
+            ("all", " On ", true, true),
+            ("alertmanager", "SHADOW", true, false),
+            ("ingester", "on", false, true),
+            ("ingester,querier", "true", false, true),
+            ("querier", "on", false, false),
+            ("compactor", "shadow", false, false),
+            ("router", "on", false, false),
         ] {
             let row = format!("{node_role} {switch:?}");
-            // The advisor's share is on in both splits, so the listener's comes beside it.
+            // The advisor's share is on in both splits, so AutoObserve's come beside it.
             let mut main = inputs(node_role, 16 * GB);
             main.switches.telemetry_advisor = true;
             let main = allocate(&main).unwrap();
             let mut case = inputs(node_role, 16 * GB);
             case.switches.telemetry_advisor = true;
             case.switches.autoobserve_listener = settings::autoobserve_listener_runs(switch);
+            case.switches.autoobserve_engine = settings::autoobserve_engine_runs(switch);
             let split = allocate(&case).unwrap();
-            // An OSS build has no listener consumer, so every row keeps main's split.
-            if !(runs && cfg!(feature = "enterprise")) {
+            // An OSS build has neither consumer, so every row keeps main's split.
+            if !(cfg!(feature = "enterprise") && (listener || learning)) {
                 assert_eq!(split.items, main.items, "{row}");
                 continue;
             }
+            let ours = [
+                ("autoobserve_listener", listener, LISTENER),
+                ("autoobserve_learning", learning, LEARNING),
+            ];
             let sum: u128 = enabled(&main)
                 .iter()
                 .map(|c| main.item(*c).unwrap().ratio as u128)
-                .sum::<u128>()
-                + LISTENER as u128;
+                .chain(ours.iter().filter(|o| o.1).map(|o| o.2 as u128))
+                .sum();
             for item in split.items.iter().filter(|i| i.enabled) {
                 let share = split.budget() as u128 * item.ratio as u128 / sum;
                 assert_eq!(
@@ -987,15 +1014,14 @@ mod tests {
                     item.consumer
                 );
             }
-            let ours = split
-                .items
-                .iter()
-                .find(|i| i.consumer.name() == "autoobserve_listener");
-            assert_eq!(
-                ours.map(|i| (i.enabled, i.ratio)),
-                Some((true, LISTENER)),
-                "{row}"
-            );
+            for (name, runs, ratio) in ours {
+                let item = split.items.iter().find(|i| i.consumer.name() == name);
+                assert_eq!(
+                    item.map(|i| (i.enabled, i.ratio)),
+                    Some((runs, ratio)),
+                    "{row} {name}"
+                );
+            }
         }
     }
 
@@ -1260,6 +1286,8 @@ mod tests {
             (AutoObserveListener, 0, 0, Scope::Process, false, ""),
             #[cfg(feature = "enterprise")]
             (ServiceVersionsDetect, 0, 0, Scope::Process, false, ""),
+            #[cfg(feature = "enterprise")]
+            (AutoObserveLearning, 0, 0, Scope::Process, false, ""),
         ];
         assert_eq!(cases.len(), MemoryConsumer::ALL.len());
         for ((consumer, on_querier, on_ingester, scope, required, legacy_env), listed) in

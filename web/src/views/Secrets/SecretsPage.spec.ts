@@ -278,6 +278,35 @@ describe("SecretsPage", () => {
       expect(reopened.form.state.values.value ?? "").toBe("");
     });
 
+    it("shows no field errors on a pristine form after a source switch", async () => {
+      const wrapper = await render();
+      const drawer = await openDrawer(wrapper, null);
+      q("secret-drawer-source-pointer")!.click();
+      await flushPromises();
+      expect(drawer.form.state.values.source).toBe("pointer");
+      drawer.form.setFieldValue("name", "a");
+      await flushPromises();
+      expect(drawer.form.state.values.name).toBe("A");
+      drawer.form.setFieldValue("name", "");
+      await flushPromises();
+      const drawerText = document.getElementById("secret-drawer-form")?.textContent ?? "";
+      expect(drawerText).not.toContain(i18n.global.t("common.nameRequired"));
+      expect(drawerText).not.toContain(i18n.global.t("secrets.errors.backendRequired"));
+      expect(drawerText).not.toContain(i18n.global.t("secrets.errors.locatorRequired"));
+    });
+
+    it("names the locator in its required error", async () => {
+      const wrapper = await render();
+      const drawer = await openDrawer(wrapper, null);
+      q("secret-drawer-source-pointer")!.click();
+      await flushPromises();
+      await drawer.form.handleSubmit();
+      await flushPromises();
+      expect(document.getElementById("secret-drawer-form")?.textContent).toContain(
+        i18n.global.t("secrets.errors.locatorRequired"),
+      );
+    });
+
     it("shows the saved source as a disabled input on edit", async () => {
       const s = secretItem();
       const wrapper = await render(ok({ secrets: [s] }));

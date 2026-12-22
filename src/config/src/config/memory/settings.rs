@@ -48,7 +48,7 @@ pub struct Memory {
     #[cfg(feature = "enterprise")]
     pub telemetry_advisor: TelemetryAdvisorSample,
     #[cfg(feature = "enterprise")]
-    pub autoobserve: AutoObserveListenerCache,
+    pub autoobserve: AutoObserveCaches,
     #[cfg(feature = "enterprise")]
     pub service_versions: ServiceVersionsDetect,
     pub allocation: Allocation,
@@ -237,13 +237,19 @@ pub struct TelemetryAdvisorSample {
 
 #[cfg(feature = "enterprise")]
 #[derive(Serialize, EnvConfig, Default)]
-pub struct AutoObserveListenerCache {
+pub struct AutoObserveCaches {
     #[env_config(
         name = "ZO_MEMORY_RATIO_AUTOOBSERVE_LISTENER",
         default = 2,
         help = "Share of the memory budget for the AutoObserve listener's caches on scheduler nodes: an integer 0-100. It applies only while O2_AUTOOBSERVE_ENABLED is shadow or on; otherwise the listener gets nothing and the other shares are unchanged."
     )]
     pub listener_ratio: u32,
+    #[env_config(
+        name = "ZO_MEMORY_RATIO_AUTOOBSERVE_LEARNING",
+        default = 1,
+        help = "Share of the memory budget for the AutoObserve coverage page's learning cache on ingesters, which serve the coverage page: an integer 0-100. It applies only while O2_AUTOOBSERVE_ENABLED is true, shadow or on; otherwise the cache gets nothing and the other shares are unchanged. Past it, the org read longest ago is dropped and rebuilt on its next coverage read."
+    )]
+    pub learning_ratio: u32,
 }
 
 #[cfg(feature = "enterprise")]
@@ -292,6 +298,7 @@ fn legacy_sizes_to_bytes(memory: &mut Memory) {
 fn budget_inputs(cfg: &Config) -> BudgetInputs {
     let memory = &cfg.memory;
     let defaults = Memory::get_help();
+    let autoobserve = std::env::var("O2_AUTOOBSERVE_ENABLED").unwrap_or_default();
     BudgetInputs {
         mem_total: cfg.limit.mem_total,
         budget_percent: memory.budget_percent,
@@ -303,10 +310,9 @@ fn budget_inputs(cfg: &Config) -> BudgetInputs {
             // The switch is enterprise config, which this crate cannot depend on.
             telemetry_advisor: std::env::var("O2_TELEMETRY_ADVISOR_ENABLED")
                 .is_ok_and(|on| on.trim().eq_ignore_ascii_case("true")),
-            autoobserve_listener: autoobserve_listener_runs(
-                &std::env::var("O2_AUTOOBSERVE_ENABLED").unwrap_or_default(),
-            ),
+            autoobserve_listener: autoobserve_listener_runs(&autoobserve),
             service_versions: cfg.service_versions.enabled,
+            autoobserve_engine: autoobserve_engine_runs(&autoobserve),
         },
         merge_threads: cfg.limit.file_merge_thread_num,
         pool_unbounded: matches!(
@@ -323,6 +329,15 @@ pub(super) fn autoobserve_listener_runs(enabled: &str) -> bool {
     matches!(
         enabled.trim().to_ascii_lowercase().as_str(),
         "shadow" | "on"
+    )
+}
+
+/// The enterprise engine's run condition, which this crate cannot import: `true`, `1`, `yes`,
+/// `shadow` and `on` run it, and any other value leaves AutoObserve off.
+pub(super) fn autoobserve_engine_runs(enabled: &str) -> bool {
+    matches!(
+        enabled.trim().to_ascii_lowercase().as_str(),
+        "true" | "1" | "yes" | "shadow" | "on"
     )
 }
 
@@ -364,6 +379,8 @@ fn consumer_setting(
         MemoryConsumer::AutoObserveListener => memory.autoobserve.listener_ratio,
         #[cfg(feature = "enterprise")]
         MemoryConsumer::ServiceVersionsDetect => memory.service_versions.detect_ratio,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::AutoObserveLearning => memory.autoobserve.learning_ratio,
     };
     let ratio = ratio.to_string();
     ConsumerSetting {
@@ -620,6 +637,8 @@ mod tests {
             (AutoObserveListener, "2"),
             #[cfg(feature = "enterprise")]
             (ServiceVersionsDetect, "1"),
+            #[cfg(feature = "enterprise")]
+            (AutoObserveLearning, "1"),
         ];
         assert_eq!(cases.len(), MemoryConsumer::ALL.len());
         for (consumer, default) in cases {

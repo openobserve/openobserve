@@ -14852,6 +14852,8 @@
       "alertUpdatedNoDestination": "Alerta actualizada sin un destino.",
       "editConflict": "Esta alerta ha cambiado desde que la abriste. Recarga para ver la versión más reciente; tus cambios sin guardar se perderán.",
       "reloadAlert": "Recargar",
+      "saveFailedNoResponse": "No se pudo guardar la alerta. Comprueba tu conexión e inténtalo de nuevo.",
+      "saveFailedWithStatus": "No se pudo guardar la alerta (HTTP {status}). Inténtalo de nuevo.",
       "alertSaved": "Alerta guardada exitosamente.",
       "alertSavedNoDestination": "Alerta guardada sin un destino.",
       "cloneAnomalyFailed": "No se pudo clonar la detección de anomalías",
@@ -17441,7 +17443,8 @@
     "preview": "Vista previa",
     "test": "Prueba",
     "saved": "Destino guardado correctamente",
-    "staleSave": "Alguien guardó este destino después de que lo abrieras, así que tus cambios no se guardaron. El destino guardado ya está cargado; vuelve a hacer tus cambios.",
+    "staleSave": "No guardado: otra persona lo ha modificado. Se ha recargado; vuelve a realizar tus cambios.",
+    "readOnlySave": "Puedes ver este destino, pero no cambiarlo.",
     "customWebhook": "Personalizado (Webhook)",
     "customEmail": "Personalizado (correo electrónico)",
     "custom": "Personalizado",
@@ -29116,6 +29119,14 @@
       "drawerRequests": "Solicitudes",
       "drawerLimits": "Límites",
       "eventsUnscoped": "Todos los clústeres: los eventos no están etiquetados por clúster",
+      "eventsSource": "Origen: {stream}",
+      "eventsSourceTip": "Los eventos para {cluster} se leen de {stream}.",
+      "eventsEmptyTitle": "No hay eventos para {cluster} en {stream}",
+      "eventsEmptyHint": "Prueba un rango de tiempo más amplio o comprueba que el recopilador envía eventos a {stream}.",
+      "eventsOpenInLogs": "Abrir en logs",
+      "eventsNoStreamTitle": "No se encontró ningún stream de eventos",
+      "eventsNoStreamHint": "Ningún stream legible se llama {default} ni {pattern}. Envía eventos de Kubernetes desde el recopilador a uno de ellos o pide acceso a un administrador.",
+      "eventsStreamCandidates": "{default} o {pattern}",
       "drawerAddresses": "Direcciones",
       "drawerOs": "SO",
       "drawerOsImage": "Imagen del SO",
@@ -29284,6 +29295,7 @@
       "drawerEvents": "Eventos",
       "drawerEventsUnscoped": "Los eventos no tienen etiqueta de clúster",
       "drawerEventsEmpty": "No se encontraron eventos en este intervalo de tiempo",
+      "drawerEventsEmptyIn": "No se encontraron eventos en {stream} para este rango de tiempo",
       "drawerReason": "Motivo",
       "drawerSource": "Origen",
       "drawerCount": "Recuento",
@@ -29312,8 +29324,8 @@
       "mapLabelsHeaderNodes": "Etiquetas (vistas en {k} de {n} nodos)",
       "mapLabelsNoneSeenPods": "No se vieron etiquetas de pods en las últimas 24 horas",
       "mapLabelsNoneSeenNodes": "No se vieron etiquetas de nodos en las últimas 24 horas",
-      "mapLabelsNoStream": "Las etiquetas necesitan objetos de Kubernetes en k8s_events",
-      "mapLabelsUnscoped": "Etiquetas no disponibles: k8s_events no tiene etiqueta de clúster",
+      "mapLabelsNoStream": "No se encontró ningún stream de eventos",
+      "mapLabelsUnscoped": "{stream} no tiene etiqueta de clúster",
       "mapLabelsNoData": "Etiquetas no disponibles: no hay datos del mapa",
       "mapLabelsLoading": "Cargando etiquetas…",
       "mapLabelsFailed": "No se pudieron cargar las etiquetas (la consulta falló)",
@@ -37064,7 +37076,8 @@
           "requests": "Solicitudes ({window})"
         },
         "more": "+{count} más",
-        "eventsNoStream": "Ningún stream k8s_events legible contiene eventos de pods.",
+        "eventsNoStream": "Ningún stream {stream} legible contiene eventos de pod.",
+        "eventsManyStreams": "Los eventos de pod están repartidos entre varios streams. Abre logs y elige el stream para este clúster.",
         "logsNoStream": "Ningún stream de logs contiene los campos de nombre y namespace de este pod.",
         "logsNoClusterField": "Este stream de logs no tiene campo de clúster; pueden incluirse logs de pods con el mismo nombre en otros clústeres",
         "linkFailed": "No se pudo abrir el enlace del pod. Inténtalo de nuevo.",
@@ -41667,10 +41680,28 @@
       "empty": "No hay recomendaciones abiertas",
       "emptyHelp": "Las clasificaciones y distribuciones están en las pestañas Logs, Métricas y Trazas.",
       "unusedReason": "Sin búsquedas ni objetos guardados comprobados en {days} día | Sin búsquedas ni objetos guardados comprobados en {days} días",
-      "perDay": {
-        "logs": "{count} fila / día | {count} filas / día",
-        "metrics": "{count} muestra / día | {count} muestras / día",
-        "traces": "{count} span / día | {count} spans / día"
+      "more": "+{count} más",
+      "capped": "La lista muestra los primeros {count} hallazgos",
+      "count": {
+        "sensitive_field": "{count} campo sensible | {count} campos sensibles",
+        "unused_field": "{count} campo sin usar | {count} campos sin usar",
+        "index_remove": "{count} índice para quitar | {count} índices para quitar"
+      },
+      "evidence": {
+        "sensitive": "{fields} contienen datos personales",
+        "unusedFields": "{fields} sin usar",
+        "indexRemove": "Índice en {fields} sin usar",
+        "unusedStream": "Sin búsquedas ni uso en {days} día | Sin búsquedas ni uso en {days} días",
+        "perDay": "{size}/día"
+      },
+      "findings": {
+        "wholeStream": "Todo el stream",
+        "label": "Hallazgos en {stream}"
+      },
+      "child": {
+        "hits": "{hits} de {sampled} fila de la muestra | {hits} de {sampled} filas de la muestra",
+        "redact": "Ocultar este campo",
+        "ignore": "Ignorar este hallazgo"
       }
     },
     "columns": {
@@ -41725,7 +41756,9 @@
       "filtersHelp": "Referencias de filtro: veces que las consultas de la ventana usaron el campo como condición. Una consulta con match_all() cuenta para cada campo de texto completo, así que una consulta puede contar dos veces; no es un número de búsquedas.",
       "shareOfSpans": "Proporción de spans",
       "samplesPerDay": "Muestras / día",
-      "queriesPlain": "Consultas"
+      "queriesPlain": "Consultas",
+      "problems": "Problemas",
+      "problem": "Problema"
     },
     "streams": {
       "all": "Todos",
@@ -41923,7 +41956,8 @@
       "title": {
         "rows": "Descartar filas",
         "field": "Descartar un campo",
-        "stream": "Descartar una métrica"
+        "stream": "Descartar una métrica",
+        "aggregation": "Fusionar etiquetas"
       },
       "condition": "Condición",
       "runAgain": "Previsualizar de nuevo",
@@ -42043,7 +42077,8 @@
       "kind": {
         "rows": "Filas",
         "field": "Campo",
-        "stream": "Métrica"
+        "stream": "Métrica",
+        "aggregation": "Etiquetas fusionadas"
       },
       "wholeStream": "Todo el stream",
       "path": {
@@ -42084,7 +42119,12 @@
       "streamDeleted": "Stream eliminado",
       "emptyStart": "Empiece con Descartar en una recomendación del Resumen. Cada regla que aplique aparecerá aquí.",
       "goToOverview": "Ir al Resumen",
-      "search": "Buscar reglas"
+      "search": "Buscar reglas",
+      "merge": {
+        "turnOff": "El Advisor quita esta regla de la configuración de Fleet y publica una nueva versión. Los datos nuevos conservan las etiquetas cuando despliegue esa versión en Fleet. Si la regla solo está en su borrador, solo cambia el borrador. Las etiquetas ya eliminadas no se pueden recuperar.",
+        "stop": "Esto no deshace la fusión: las etiquetas se siguen eliminando. Para deshacerla, quite el bloque de la configuración del recopilador.",
+        "versionPublished": "Se publicó la versión {version} sin la regla. Despliéguela en Fleet para volver a conservar las etiquetas."
+      }
     },
     "effect": {
       "titleRows": "Descartado: {rule}",
@@ -42094,12 +42134,14 @@
       "chart": {
         "rows": "Filas que cumplen la condición, por día",
         "field": "Filas en las que {field} está presente, por día",
-        "stream": "Filas recibidas, por día"
+        "stream": "Filas recibidas, por día",
+        "aggregation": "Filas recibidas, por día"
       },
       "dayValue": {
         "rows": "{count} fila coincidente | {count} filas coincidentes",
         "field": "{count} fila con el campo | {count} filas con el campo",
-        "stream": "{count} fila | {count} filas"
+        "stream": "{count} fila | {count} filas",
+        "aggregation": "{count} fila | {count} filas"
       },
       "markRegistered": "La línea discontinua marca cuándo se registró la regla, {time}.",
       "markRollout": "La línea discontinua marca cuándo empezó el despliegue, {time}.",
@@ -42117,7 +42159,8 @@
         "notApplicable": "No aplicable",
         "othersNote": {
           "field": "Una regla de campo no cambia el número de filas.",
-          "stream": "La métrica completa se elimina a propósito."
+          "stream": "La métrica completa se elimina a propósito.",
+          "aggregation": "Solo se fusionan las series de esta métrica."
         },
         "othersLater": "Se comprueba cuando la regla esté en vigor",
         "othersFell": "Otras filas han bajado",
@@ -42152,7 +42195,8 @@
       "quantity": {
         "rows": "Filas coincidentes al día: {before} antes, {after} desde entonces",
         "field": "Filas con el campo al día: {before} antes, {after} desde entonces",
-        "stream": "Filas al día: {before} antes, {after} desde entonces"
+        "stream": "Filas al día: {before} antes, {after} desde entonces",
+        "aggregation": "Filas al día: {before} antes, {after} desde entonces"
       },
       "others": "Otras filas al día: {before} antes, {after} desde entonces",
       "collateral": "Las filas que la regla no cubre han caído más de la mitad. Compruebe que el cambio solo descarta lo que debe.",
@@ -42166,6 +42210,7 @@
       "fleet": {
         "draft_in_fleet": "Borrador en Fleet",
         "draft_discarded": "Borrador descartado",
+        "incomplete": "Incompleto",
         "published_not_rolled_out": "Publicado, sin desplegar",
         "rolling_out": "Desplegando",
         "rolled_out": "Desplegado",
@@ -42173,13 +42218,19 @@
         "explain": {
           "draft_in_fleet": "El cambio está en el borrador de la configuración. Publícalo en Fleet.",
           "draft_discarded": "Ni el borrador ni una versión posterior tienen el cambio; se descartó o se eliminó.",
+          "incomplete": "La configuración solo contiene una parte de este cambio, por lo que la métrica puede perderse o almacenarse dos veces. Desactive esta regla y vuelva a combinar las etiquetas.",
           "published_not_rolled_out": "La versión {version} tiene el cambio; ninguna flota la ejecuta todavía.",
           "rolling_out": "La versión {version} se está desplegando desde {time}.",
           "rolled_out": "La versión {version} se ejecuta en una flota desde {time}."
         }
       },
       "tooEarlyRollout": "El despliegue empezó hace menos de una hora. Ábrelo de nuevo más tarde.",
-      "periodRollout": "Antes: los 7 días hasta {registered}, cuando empezó el despliegue. Desde: a partir de {since}."
+      "periodRollout": "Antes: los 7 días hasta {registered}, cuando empezó el despliegue. Desde: a partir de {since}.",
+      "titleAggregation": "Etiquetas fusionadas: {labels}",
+      "explainMerge": {
+        "in_effect": "Las etiquetas fusionadas han dejado de llegar.",
+        "not_in_effect": "Las etiquetas fusionadas siguen llegando. Compruebe que el cambio llegó al Collector y que todos los emisores pasan por él."
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42224,7 +42275,6 @@
     "merge": {
       "open": "Analizar la fusión",
       "title": "Fusionar etiquetas",
-      "subTitle": "Vista previa de la fusión de {count} etiqueta; no se cambia nada. | Vista previa de la fusión de {count} etiquetas; no se cambia nada.",
       "saves": "Lo que ahorra la fusión",
       "period": "Series activas aproximadas en el último {minutes} minuto: {range}. | Series activas aproximadas en los últimos {minutes} minutos: {range}.",
       "notCounted": "No contado.",
@@ -42264,10 +42314,13 @@
         "objectsNotScanned": "Ninguna ejecución terminada ha analizado aún los objetos guardados.",
         "runErrors": "La última ejecución terminó con errores, por lo que pueden faltar algunos datos: {error}",
         "objectsNotChecked": "No se comprueban estos tipos de objeto guardado: {kinds}.",
-        "labelLookups": "Las consultas de etiquetas y series a través de la Prometheus API no se registran.",
-        "attributeMapping": "No se confirma de qué atributo del colector procede cada etiqueta.",
-        "notACounter": "Solo se agregan los contadores acumulativos; esta métrica es de tipo {type}."
-      }
+        "labelLookups": "Las consultas de etiquetas y series a través de la Prometheus API no se registran."
+      },
+      "config": "Configuración recomendada del Collector",
+      "configIntro": "Quita {labels} en el Collector. La métrica conserva su nombre.",
+      "configExisting": "Una regla ya fusiona {labels} de esta métrica. Para fusionar otras etiquetas, quite antes esa regla de la lista de aplicadas.",
+      "configByHand": "Añada esto al Collector, vuelva y haga clic en Ya la he aplicado.",
+      "checking": "Preparando la configuración…"
     },
     "subtitle": "Encuentre telemetría sin uso, sobredimensionada y sensible, y actúe sobre ella",
     "lastRun": "Última ejecución: {date}, {time}"
@@ -42312,7 +42365,7 @@
       "sourceCloudHelp": "Se lee desde una bóveda externa cuando se usa. No se puede cambiar más adelante.",
       "sourceNoManageHelp": "El secreto en la nube necesita el permiso de gestión de bóvedas externas. No se puede cambiar más adelante.",
       "value": "Valor",
-      "valueHelp": "Solo escritura. Al menos 4 caracteres.",
+      "valueHelp": "Solo escritura. Los valores muy cortos no se enmascaran en las respuestas.",
       "valuePlaceholder": "Introduce el valor",
       "showValue": "Mostrar valor",
       "hideValue": "Ocultar valor",
@@ -42340,8 +42393,8 @@
       "nameInvalid": "Usa letras, dígitos y _, empezando por una letra o _.",
       "nameTaken": "Ya existe un secreto con este nombre.",
       "nameReferenced": "Algo ya hace referencia a este nombre. Elige otro.",
-      "valueTooShort": "Usa al menos 4 caracteres.",
       "backendRequired": "Elige una bóveda externa.",
+      "locatorRequired": "Indica dónde se guarda el secreto en el almacén.",
       "notFound": "Este secreto o bóveda externa ya no existe.",
       "forbiddenLead": "No tienes permiso para cambiar este secreto.",
       "forbiddenDetail": "Ponte en contacto con tu administrador si crees que deberías tener acceso.",
@@ -42454,6 +42507,8 @@
       "createPersists": "El secreto se crea ahora, aunque salgas de este formulario sin guardar.",
       "valueHelp": "Solo escritura. Nadie puede volver a leerlo.",
       "uses": "Se usa en {names}.",
+      "usesNoRedirect": "Usa {names}. No se siguen redirecciones.",
+      "noRedirect": "No se siguen redirecciones.",
       "row": {
         "noUse": "No puedes usar este secreto",
         "insecure": "Se envía solo por https"

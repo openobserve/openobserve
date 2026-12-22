@@ -21,17 +21,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="telemetry-advisor-overview-table"
       :data="rows"
       :columns="columns"
-      row-key="finding_key"
-      pagination="server"
-      :current-page="page"
-      :page-size="pageSize"
-      :page-size-options="PAGE_SIZES"
-      :total-count="total"
+      row-key="key"
+      pagination="client"
+      :page-size="20"
       sorting="server"
       :sort-by="sortBy"
       :sort-order="sortOrder"
       :sort-clearable="false"
-      :sort-field-map="{ target: 'stream' }"
       :show-global-filter="false"
       persist-columns
       table-id="telemetry-advisor-overview"
@@ -39,7 +35,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :loading-reset-key="kind"
       :error="loadError"
       :row-actions="rowActions"
-      @pagination-change="onPageChange"
+      expansion="multiple"
+      :get-row-expansion-enabled="canExpand"
       @sort-change="onSortChange"
     >
       <template #toolbar>
@@ -67,36 +64,112 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @click="refresh"
         />
       </template>
-      <template #cell-kind="{ row }">
-        <OTag
-          type="advisorFindingKind"
-          :value="row.kind"
-          :variant="row.kind === 'sensitive_field' ? 'amber-soft' : undefined"
-        />
+      <template #cell-stream="{ row }">
+        <span class="inline-flex min-w-0 items-center gap-1.5">
+          <span class="inline-flex shrink-0">
+            <OIcon
+              :name="TYPE_ICONS[row.stream_type]"
+              size="xs"
+              class="text-text-secondary"
+              data-test="telemetry-advisor-target-type"
+            />
+            <OTooltip :content="t(`telemetryAdvisor.tabs.${row.stream_type}`)" />
+          </span>
+          <ONameLinkCell
+            :to="
+              streamLocation(
+                orgId,
+                row.stream_type,
+                row.stream_name,
+                subTabFor(openKind(row), row.stream_type),
+              )
+            "
+            aria-current="false"
+            data-test="telemetry-advisor-target-stream"
+          >
+            <span class="text-text-body">{{ row.stream_name }}</span>
+          </ONameLinkCell>
+        </span>
       </template>
-      <template #cell-target="{ row }">
-        <AdvisorTarget :finding="row" />
+      <template #cell-problems="{ row }">
+        <span class="flex flex-nowrap items-center gap-1 whitespace-nowrap">
+          <OTag
+            v-for="chip in row.kinds.slice(0, MAX_CHIPS)"
+            :key="chip.kind"
+            type="advisorFindingKind"
+            :value="chip.kind"
+            :label="countLabel(chip)"
+          />
+          <span v-if="row.kinds.length > MAX_CHIPS" class="inline-flex">
+            <OTag
+              variant="default-soft"
+              :label="t('telemetryAdvisor.overview.more', { count: row.kinds.length - MAX_CHIPS })"
+              data-test="telemetry-advisor-overview-more"
+            />
+            <OTooltip :content="raw(hiddenKinds(row))" />
+          </span>
+        </span>
       </template>
       <template #cell-evidence="{ row }">
+        <span v-if="!evidenceOf(row, t)" class="text-text-muted">{{ raw("—") }}</span>
+        <!-- A rich tooltip needs its own trigger: OTruncatedText only takes plain text. -->
         <span
-          v-if="row.kind === 'unused_stream'"
-          :data-test="`telemetry-advisor-overview-rows-${row.stream_name}`"
+          v-else
+          class="flex min-w-0 items-center gap-3"
+          data-test="telemetry-advisor-overview-evidence"
         >
-          {{
-            t(
-              `telemetryAdvisor.overview.perDay.${row.stream_type}`,
-              { count: raw(formatCount(row.est_rows_per_day)) },
-              Math.round(row.est_rows_per_day),
-            )
-          }}
-          <OTooltip :content="raw(row.evidence)" />
+          <OTooltip v-if="row.kinds.length > 1" :overflow-only="row.kinds.length <= 2">
+            <template #content>
+              <ul class="flex flex-col gap-1" data-test="telemetry-advisor-overview-evidence-list">
+                <li v-for="(item, i) in row.kinds" :key="item.kind">
+                  <span class="font-semibold">{{
+                    countLabel(item) ?? t(`telemetryAdvisor.kind.${item.kind}`)
+                  }}</span>
+                  <span>{{ raw(": " + evidenceParts(row, t)[i]) }}</span>
+                </li>
+              </ul>
+            </template>
+          </OTooltip>
+          <span
+            v-for="item in evidenceItems(row).slice(0, MAX_CHIPS)"
+            :key="item.kind"
+            class="flex min-w-0 items-center gap-1.5"
+            data-test="telemetry-advisor-overview-evidence-part"
+          >
+            <span
+              class="size-1.75 shrink-0 rounded-full"
+              :class="KIND_DOT[item.kind] ?? 'bg-badge-default-soft-text'"
+              aria-hidden="true"
+            />
+            <OTruncatedText :tooltip="row.kinds.length < 2 ? undefined : false">{{
+              raw(item.text)
+            }}</OTruncatedText>
+          </span>
+          <OTag
+            v-if="evidenceItems(row).length > MAX_CHIPS"
+            class="shrink-0"
+            variant="default-soft"
+            :label="
+              t('telemetryAdvisor.overview.more', { count: evidenceItems(row).length - MAX_CHIPS })
+            "
+            data-test="telemetry-advisor-overview-evidence-more"
+          />
         </span>
-        <template v-else>{{ raw(row.evidence) }}</template>
       </template>
       <template #cell-volume="{ row }">
-        <span :class="row.est_bytes_per_day > 0 ? '' : 'text-text-muted'">
-          {{ row.est_bytes_per_day > 0 ? formatBytes(row.est_bytes_per_day) : raw("—") }}
+        <span :class="row.volume > 0 ? '' : 'text-text-muted'">
+          {{ row.volume > 0 ? formatBytes(row.volume) : raw("—") }}
         </span>
+      </template>
+      <template #expansion="{ row }">
+        <AdvisorOverviewFindings
+          :row="row"
+          :kind="kind"
+          @redact="onRedact"
+          @ignore="onIgnore"
+          @drop="onDrop"
+          @retention="toSettings(row)"
+        />
       </template>
       <template #empty>
         <OEmptyState
@@ -117,6 +190,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @action="refresh"
         />
       </template>
+      <template v-if="capped" #footer-note>
+        <span data-test="telemetry-advisor-overview-capped">
+          {{ t("telemetryAdvisor.overview.capped", { count: shownFindings }) }}
+        </span>
+      </template>
     </OTable>
     <AdvisorIgnoreDialog v-if="selected" v-model:open="ignoreOpen" :finding="selected" />
     <AdvisorRedactionDialog
@@ -131,65 +209,95 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
-import { keepPreviousData, useQuery } from "@tanstack/vue-query";
+import { useQuery } from "@tanstack/vue-query";
 import OTable from "@/lib/core/Table/OTable.vue";
-import type { OTableColumnDef, OTablePaginationParams } from "@/lib/core/Table/OTable.types";
+import type { OTableColumnDef, OTableRowAction } from "@/lib/core/Table/OTable.types";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OStatStrip from "@/lib/data/StatStrip/OStatStrip.vue";
 import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";
+import ONameLinkCell from "@/lib/core/Table/cells/ONameLinkCell.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useOrgId } from "@/composables/query";
 import { useAdvisorRights } from "@/composables/telemetryAdvisor/useAdvisorRights";
 import { raw, useI18nTyped } from "@/types/i18n";
-import { formatBytes, formatCount } from "@/utils/formatters";
+import { formatBytes } from "@/utils/formatters";
 import {
   FINDING_KINDS,
   serverMessage,
+  type AdvisorStreamType,
   type FindingKind,
-  type FindingSort,
   type FindingView,
 } from "@/services/telemetry_advisor";
-import { advisorFindingsQuery, advisorSummaryQuery } from "@/services/telemetry_advisor.queries";
+import { advisorAllFindingsQuery, advisorSummaryQuery } from "@/services/telemetry_advisor.queries";
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
+import AdvisorOverviewFindings from "./AdvisorOverviewFindings.vue";
 import AdvisorRedactionDialog from "./AdvisorRedactionDialog.vue";
-import AdvisorTarget from "./AdvisorTarget.vue";
 import { isRedactionSet, markRedactionSet } from "./advisorRedactionMarks";
-import { streamLocation, streamSettingsLocation, subTabFor } from "./advisorRoute";
+import {
+  streamLocation,
+  streamSettingsLocation,
+  subTabFor,
+  type StreamSubTab,
+} from "./advisorRoute";
 import { dropTargetOf, openDrop } from "./advisorRule";
+import {
+  evidenceOf,
+  evidenceParts,
+  canExpand,
+  groupByStream,
+  ofKind,
+  sortRows,
+  type StreamRow,
+} from "./advisorStreamRows";
 import { useAdvisorSort } from "./useAdvisorSort";
 import { useUpdatedAt } from "./useUpdatedAt";
 
-const PAGE_SIZES = [20, 50, 100];
+const MAX_CHIPS = 2;
+const TYPE_ICONS = {
+  logs: "search",
+  metrics: "bar-chart",
+  traces: "account-tree",
+} as const satisfies Record<AdvisorStreamType, string>;
+const COUNT_KEYS = {
+  sensitive_field: "telemetryAdvisor.overview.count.sensitive_field",
+  unused_field: "telemetryAdvisor.overview.count.unused_field",
+  index_remove: "telemetryAdvisor.overview.count.index_remove",
+} as const;
 
 const { t } = useI18nTyped();
 const router = useRouter();
 const orgId = useOrgId();
 const { canPost } = useAdvisorRights();
 const kind = ref<FindingKind | "all">("all");
-const page = ref(1);
-const pageSize = ref(20);
-const { sortBy, sortOrder, onSortChange } = useAdvisorSort<FindingSort>(page, "volume", "desc");
+const { sortBy, sortOrder, onSortChange } = useAdvisorSort<"stream" | "volume">(
+  undefined,
+  "volume",
+  "desc",
+);
 
 const summaryQuery = useQuery(() =>
   Object.assign(advisorSummaryQuery(orgId.value), { enabled: !!orgId.value }),
 );
 const findingsQuery = useQuery(() =>
-  Object.assign(
-    advisorFindingsQuery(orgId.value, {
-      kind: kind.value === "all" ? undefined : kind.value,
-      sort: sortBy.value,
-      order: sortOrder.value,
-      page: page.value,
-      page_size: pageSize.value,
-    }),
-    { enabled: !!orgId.value, placeholderData: keepPreviousData },
-  ),
+  Object.assign(advisorAllFindingsQuery(orgId.value), { enabled: !!orgId.value }),
 );
 const updatedAt = useUpdatedAt(findingsQuery.dataUpdatedAt);
-const rows = computed(() => findingsQuery.data.value?.items ?? []);
-const total = computed(() => findingsQuery.data.value?.total ?? 0);
+const shownFindings = computed(() => findingsQuery.data.value?.items.length ?? 0);
+const capped = computed(() => (findingsQuery.data.value?.total ?? 0) > shownFindings.value);
+const streams = computed(() => groupByStream(findingsQuery.data.value?.items ?? []));
+const rows = computed(() =>
+  sortRows(
+    kind.value === "all"
+      ? streams.value
+      : streams.value.filter((r) => r.kinds.some((c) => c.kind === kind.value)),
+    sortBy.value,
+    sortOrder.value !== "asc",
+  ),
+);
 const loadError = computed(() =>
   findingsQuery.isError.value ? (serverMessage(findingsQuery.error.value) ?? "") : null,
 );
@@ -232,16 +340,16 @@ const chips = computed<StatItem[]>(() => {
   ];
 });
 
-const columns = computed<OTableColumnDef<FindingView>[]>(() => [
+const columns = computed<OTableColumnDef<StreamRow>[]>(() => [
+  { id: "stream", header: t("telemetryAdvisor.columns.stream"), size: 260, sortable: true },
+  { id: "problems", header: t("telemetryAdvisor.columns.problems"), size: 300, hideable: true },
   {
-    id: "kind",
-    header: t("telemetryAdvisor.columns.kind"),
-    size: 150,
-    sortable: true,
+    id: "evidence",
+    header: t("telemetryAdvisor.columns.evidence"),
+    size: 420,
     hideable: true,
+    meta: { cellOverflowTooltip: false },
   },
-  { id: "target", header: t("telemetryAdvisor.columns.target"), size: 260, sortable: true },
-  { id: "evidence", header: t("telemetryAdvisor.columns.evidence"), size: 420, hideable: true },
   {
     id: "volume",
     header: t("telemetryAdvisor.columns.estVolume"),
@@ -253,81 +361,147 @@ const columns = computed<OTableColumnDef<FindingView>[]>(() => [
   { id: "actions", header: t("common.actions"), isAction: true },
 ]);
 
+const evidenceItems = (row: StreamRow) => {
+  const parts = evidenceParts(row, t);
+  return row.kinds.map(({ kind: k }, i) => ({ kind: k, text: parts[i] })).filter((p) => p.text);
+};
+const countLabel = ({ kind: k, count }: StreamRow["kinds"][number]) =>
+  count > 1 && k in COUNT_KEYS
+    ? t(COUNT_KEYS[k as keyof typeof COUNT_KEYS], { count }, count)
+    : undefined;
+const hiddenKinds = (row: StreamRow) =>
+  row.kinds
+    .slice(MAX_CHIPS)
+    .map((c) => countLabel(c) ?? t(`telemetryAdvisor.kind.${c.kind}`))
+    .join(", ");
+
 const selected = ref<FindingView | null>(null);
 const ignoreOpen = ref(false);
 const redactOpen = ref(false);
-const openRedaction = (row: FindingView) => {
-  selected.value = row;
-  redactOpen.value = true;
+const pick = (finding: FindingView, open: typeof redactOpen) => {
+  selected.value = finding;
+  open.value = true;
 };
 
-const rowActions = computed(() => [
-  {
-    id: "drop",
-    label: t("telemetryAdvisor.actions.drop"),
-    icon: "block" as const,
-    visible: (row: FindingView) => !!dropTargetOf(row),
-    onSelect: (row: FindingView) => {
-      const target = dropTargetOf(row);
-      if (target) openDrop(target, null, row.evidence);
-    },
-  },
+const sensitiveOf = (row: StreamRow) => ofKind(row, "sensitive_field");
+const unusedOf = (row: StreamRow) => ofKind(row, "unused_stream")[0];
+const dropsOf = (row: StreamRow) =>
+  row.findings.flatMap((f) => {
+    const target = dropTargetOf(f);
+    return target ? [{ finding: f, target }] : [];
+  });
+// With a problem filter on, Open goes to that problem's tab, not the stream's first one.
+const openKind = (row: StreamRow) =>
+  kind.value !== "all" && row.kinds.some((k) => k.kind === kind.value) ? kind.value : row.main.kind;
+const toTab = (row: StreamRow, tab: StreamSubTab) =>
+  router.push(streamLocation(orgId.value, row.stream_type, row.stream_name, tab));
+const openTabs = (row: StreamRow): StreamSubTab[] =>
+  kind.value !== "all" && row.kinds.some((k) => k.kind === kind.value)
+    ? [subTabFor(kind.value, row.stream_type)]
+    : [...new Set(row.kinds.map((k) => subTabFor(k.kind, row.stream_type)))];
+// Same colours as the advisorFindingKind tags in badgeGroups.ts.
+const KIND_DOT: Partial<Record<FindingKind, string>> = {
+  sensitive_field: "bg-badge-error-soft-text",
+  unused_stream: "bg-badge-amber-soft-text",
+  unused_field: "bg-badge-amber-soft-text",
+  index_remove: "bg-badge-blue-soft-text",
+  field_count: "bg-badge-blue-soft-text",
+  index_add: "bg-badge-teal-soft-text",
+  index_add_full_text: "bg-badge-teal-soft-text",
+  query_use_str_match: "bg-badge-teal-soft-text",
+  query_use_match_all: "bg-badge-teal-soft-text",
+};
+
+// Same order as the chips: personal data first, then the unused stream, then unused fields.
+const firstFix = (row: StreamRow) => {
+  if (sensitiveOf(row).length) return "redact";
+  if (unusedOf(row)) return row.stream_type === "metrics" ? "drop" : "retention";
+  return dropsOf(row).length ? "drop" : "";
+};
+const toSettings = (row: StreamRow) =>
+  router.push(
+    streamSettingsLocation(orgId.value, row.stream_type, row.stream_name, "configuration"),
+  );
+const onRedact = (finding: FindingView) => pick(finding, redactOpen);
+const onIgnore = (finding: FindingView) => pick(finding, ignoreOpen);
+const onDrop = (finding: FindingView) => {
+  const target = dropTargetOf(finding);
+  if (target) openDrop(target, null, finding.evidence);
+};
+const fixInline = (id: string) => (row: StreamRow) => firstFix(row) === id;
+const ignoreLabel = (f: FindingView) =>
+  raw(
+    f.kind === "sensitive_field" || f.kind === "unused_field" || f.kind === "index_remove"
+      ? `${t(`telemetryAdvisor.kind.${f.kind}`)} · ${f.field}`
+      : t(`telemetryAdvisor.kind.${f.kind}`),
+  );
+
+const rowActions = computed<OTableRowAction<StreamRow>[]>(() => [
   {
     id: "redact",
     label: t("regex_patterns.redact"),
-    icon: "shield" as const,
-    visible: (row: FindingView) => row.kind === "sensitive_field",
-    disabled: (row: FindingView) =>
-      isRedactionSet(orgId.value, row) ? t("telemetryAdvisor.sensitive.redactionSet") : false,
-    onSelect: openRedaction,
+    icon: "shield",
+    inline: fixInline("redact"),
+    items: (row) =>
+      sensitiveOf(row).map((f) => ({
+        id: f.finding_key,
+        label: raw(f.field),
+        disabled: isRedactionSet(orgId.value, f)
+          ? t("telemetryAdvisor.sensitive.redactionSet")
+          : false,
+        onSelect: () => pick(f, redactOpen),
+      })),
+  },
+  {
+    id: "drop",
+    label: t("telemetryAdvisor.actions.drop"),
+    icon: "block",
+    inline: fixInline("drop"),
+    items: (row) =>
+      dropsOf(row).map(({ finding, target }) => ({
+        id: finding.finding_key,
+        label: raw(finding.kind === "unused_stream" ? finding.stream_name : finding.field),
+        description: raw(formatBytes(finding.est_bytes_per_day)),
+        onSelect: () => openDrop(target, null, finding.evidence),
+      })),
   },
   {
     id: "retention",
     label: t("telemetryAdvisor.actions.shortenRetention"),
-    icon: "hourglass-empty" as const,
-    visible: (row: FindingView) => row.kind === "unused_stream",
-    onSelect: (row: FindingView) =>
-      router.push(
-        streamSettingsLocation(orgId.value, row.stream_type, row.stream_name, "configuration"),
-      ),
+    icon: "hourglass-empty",
+    inline: fixInline("retention"),
+    visible: (row) => !!unusedOf(row),
+    onSelect: toSettings,
   },
   {
     id: "open",
     label: t("telemetryAdvisor.actions.open"),
-    icon: "arrow-forward" as const,
-    onSelect: (row: FindingView) =>
-      router.push(
-        streamLocation(
-          orgId.value,
-          row.stream_type,
-          row.stream_name,
-          subTabFor(row.kind, row.stream_type),
-        ),
-      ),
+    icon: "arrow-forward",
+    inline: true,
+    // One finding row used to open its own tab; a stream row offers each of those tabs.
+    items: (row) =>
+      openTabs(row).map((tab) => ({
+        id: tab,
+        label: t(`telemetryAdvisor.sub.${tab}`),
+        onSelect: () => toTab(row, tab),
+      })),
   },
   {
     id: "ignore",
     label: t("telemetryAdvisor.actions.ignore"),
-    icon: "visibility-off" as const,
-    disabled: () => (canPost.value ? false : t("telemetryAdvisor.noPostRight")),
-    onSelect: (row: FindingView) => {
-      selected.value = row;
-      ignoreOpen.value = true;
-    },
+    icon: "visibility-off",
+    items: (row) =>
+      row.findings.map((f) => ({
+        id: f.finding_key,
+        label: ignoreLabel(f),
+        disabled: canPost.value ? false : t("telemetryAdvisor.noPostRight"),
+        onSelect: () => pick(f, ignoreOpen),
+      })),
   },
 ]);
 
 const onKind = (value: unknown) => {
   kind.value = (value as FindingKind | "all") || "all";
-  page.value = 1;
-};
-const onPageChange = ({ page: next, size }: OTablePaginationParams) => {
-  if (size !== pageSize.value) {
-    pageSize.value = size;
-    page.value = 1;
-    return;
-  }
-  page.value = next;
 };
 const refresh = () => {
   void findingsQuery.refetch();

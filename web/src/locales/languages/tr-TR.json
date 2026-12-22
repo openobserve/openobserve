@@ -14852,6 +14852,8 @@
       "alertUpdatedNoDestination": "Uyarı hedef olmadan güncellendi.",
       "editConflict": "Bu uyarı siz açtıktan sonra değiştirildi. En son sürümü görmek için yeniden yükleyin; buradaki kaydedilmemiş düzenlemeleriniz kaybolacak.",
       "reloadAlert": "Yeniden yükle",
+      "saveFailedNoResponse": "Uyarı kaydedilemedi. Bağlantınızı kontrol edip tekrar deneyin.",
+      "saveFailedWithStatus": "Uyarı kaydedilemedi (HTTP {status}). Tekrar deneyin.",
       "alertSaved": "Uyarı başarıyla kaydedildi.",
       "alertSavedNoDestination": "Uyarı hedef olmadan kaydedildi.",
       "cloneAnomalyFailed": "Anomali algılama klonlanamadı",
@@ -17441,7 +17443,8 @@
     "preview": "Önizleme",
     "test": "Test et",
     "saved": "Hedef başarıyla kaydedildi",
-    "staleSave": "Siz bu hedefi açtıktan sonra başka biri bu hedefi kaydetti, bu yüzden değişiklikleriniz kaydedilmedi. Kaydedilen hedef şimdi yüklendi; değişikliklerinizi yeniden yapın.",
+    "staleSave": "Kaydedilmedi: başka biri tarafından değiştirildi. Yeniden yüklendi; değişikliklerinizi tekrar yapın.",
+    "readOnlySave": "Bu hedefi görüntüleyebilirsiniz ancak değiştiremezsiniz.",
     "customWebhook": "Özel (Webhook)",
     "customEmail": "Özel (E-posta)",
     "custom": "Özel",
@@ -29116,6 +29119,14 @@
       "drawerRequests": "İstekler",
       "drawerLimits": "Sınırlar",
       "eventsUnscoped": "Tüm kümeler — olaylar küme etiketli değil",
+      "eventsSource": "Kaynak: {stream}",
+      "eventsSourceTip": "{cluster} için olaylar {stream} akışından okunur.",
+      "eventsEmptyTitle": "{stream} akışında {cluster} için olay yok",
+      "eventsEmptyHint": "Daha geniş bir zaman aralığı deneyin veya toplayıcının {stream} akışına olay gönderdiğini kontrol edin.",
+      "eventsOpenInLogs": "Günlükler'de Aç",
+      "eventsNoStreamTitle": "Olay akışı bulunamadı",
+      "eventsNoStreamHint": "Adı {default} veya {pattern} olan okunabilir bir akış yok. Kubernetes olaylarını toplayıcıdan bunlardan birine gönderin veya bir yöneticiden erişim isteyin.",
+      "eventsStreamCandidates": "{default} veya {pattern}",
       "drawerAddresses": "Adresler",
       "drawerOs": "İşletim Sistemi",
       "drawerOsImage": "İşletim sistemi imajı",
@@ -29284,6 +29295,7 @@
       "drawerEvents": "Olaylar",
       "drawerEventsUnscoped": "Olaylar küme etiketli değil",
       "drawerEventsEmpty": "Bu zaman aralığında olay bulunamadı",
+      "drawerEventsEmptyIn": "Bu zaman aralığında {stream} akışında olay bulunamadı",
       "drawerReason": "Neden",
       "drawerSource": "Kaynak",
       "drawerCount": "Sayı",
@@ -29312,8 +29324,8 @@
       "mapLabelsHeaderNodes": "Etiketler ({n} düğümün {k} tanesinde görüldü)",
       "mapLabelsNoneSeenPods": "Son 24 saatte pod etiketi görülmedi",
       "mapLabelsNoneSeenNodes": "Son 24 saatte düğüm etiketi görülmedi",
-      "mapLabelsNoStream": "Etiketler için k8s_events içinde Kubernetes nesneleri gerekir",
-      "mapLabelsUnscoped": "Etiketler kullanılamıyor: k8s_events'te küme etiketi yok",
+      "mapLabelsNoStream": "Olay akışı bulunamadı",
+      "mapLabelsUnscoped": "{stream} akışında küme etiketi yok",
       "mapLabelsNoData": "Etiketler kullanılamıyor: harita verisi yok",
       "mapLabelsLoading": "Etiketler yükleniyor…",
       "mapLabelsFailed": "Etiketler yüklenemedi (sorgu başarısız oldu)",
@@ -37064,7 +37076,8 @@
           "requests": "İstekler ({window})"
         },
         "more": "+{count} tane daha",
-        "eventsNoStream": "Pod olaylarını taşıyan okunabilir bir k8s_events akışı yok.",
+        "eventsNoStream": "Pod olaylarını taşıyan okunabilir bir {stream} akışı yok.",
+        "eventsManyStreams": "Pod olayları birkaç akışa dağılmış. Günlükler'i açın ve bu kümenin akışını seçin.",
         "logsNoStream": "Bu pod'un ad ve namespace alanlarını taşıyan bir günlük akışı yok.",
         "logsNoClusterField": "Bu günlük akışında küme alanı yok; diğer kümelerdeki aynı adlı pod'ların günlükleri dahil edilebilir",
         "linkFailed": "Pod bağlantısı açılamadı. Tekrar deneyin.",
@@ -41667,10 +41680,28 @@
       "empty": "Açık öneri yok",
       "emptyHelp": "Sıralamalar ve dağılımlar Günlükler, Metrikler ve İzler sekmelerinde.",
       "unusedReason": "{days} gündür arama ve denetlenen kayıtlı nesne yok | {days} gündür arama ve denetlenen kayıtlı nesne yok",
-      "perDay": {
-        "logs": "{count} satır / gün | {count} satır / gün",
-        "metrics": "{count} örnek / gün | {count} örnek / gün",
-        "traces": "{count} span / gün | {count} span / gün"
+      "more": "+{count} daha",
+      "capped": "Liste ilk {count} bulguyu gösterir",
+      "count": {
+        "sensitive_field": "{count} hassas alan | {count} hassas alan",
+        "unused_field": "{count} kullanılmayan alan | {count} kullanılmayan alan",
+        "index_remove": "Kaldırılacak {count} dizin | Kaldırılacak {count} dizin"
+      },
+      "evidence": {
+        "sensitive": "{fields} kişisel veri içeriyor",
+        "unusedFields": "{fields} kullanılmıyor",
+        "indexRemove": "{fields} üzerindeki dizin kullanılmıyor",
+        "unusedStream": "{days} gündür aranmadı veya kullanılmadı | {days} gündür aranmadı veya kullanılmadı",
+        "perDay": "{size}/gün"
+      },
+      "findings": {
+        "wholeStream": "Tüm akış",
+        "label": "{stream} içindeki bulgular"
+      },
+      "child": {
+        "hits": "Örneklenen {sampled} satırın {hits} tanesi | Örneklenen {sampled} satırın {hits} tanesi",
+        "redact": "Bu alanı maskele",
+        "ignore": "Bu bulguyu yoksay"
       }
     },
     "columns": {
@@ -41725,7 +41756,9 @@
       "filtersHelp": "Filtre başvuruları: penceredeki sorguların alanı koşul olarak kaç kez kullandığı. match_all() içeren bir sorgu her tam metin alanı için sayılır, bu yüzden bir sorgu iki kez sayılabilir; bu bir arama sayısı değildir.",
       "shareOfSpans": "Span payı",
       "samplesPerDay": "Örnek / gün",
-      "queriesPlain": "Sorgular"
+      "queriesPlain": "Sorgular",
+      "problems": "Sorunlar",
+      "problem": "Sorun"
     },
     "streams": {
       "all": "Tümü",
@@ -41923,7 +41956,8 @@
       "title": {
         "rows": "Satırları bırak",
         "field": "Bir alanı bırak",
-        "stream": "Bir metriği bırak"
+        "stream": "Bir metriği bırak",
+        "aggregation": "Etiketleri birleştir"
       },
       "condition": "Koşul",
       "runAgain": "Yeniden önizle",
@@ -42043,7 +42077,8 @@
       "kind": {
         "rows": "Satırlar",
         "field": "Alan",
-        "stream": "Metrik"
+        "stream": "Metrik",
+        "aggregation": "Birleştirilen etiketler"
       },
       "wholeStream": "Akışın tamamı",
       "path": {
@@ -42084,7 +42119,12 @@
       "streamDeleted": "Akış silindi",
       "emptyStart": "Genel Bakış'ta bir önerinin Bırak düğmesiyle başlayın. Uyguladığınız her kural burada görünür.",
       "goToOverview": "Genel Bakış'a git",
-      "search": "Kural ara"
+      "search": "Kural ara",
+      "merge": {
+        "turnOff": "Advisor bu kuralı Fleet yapılandırmasından kaldırır ve yeni bir sürüm yayımlar. Bu sürümü Fleet'te dağıttığınızda yeni veriler etiketleri korur. Kural yalnızca taslağınızdaysa yalnızca taslak değişir. Kaldırılmış etiketler geri getirilemez.",
+        "stop": "Bu, birleştirmeyi geri almaz: etiketler kaldırılmaya devam eder. Geri almak için bloğu toplayıcının yapılandırmasından kaldırın.",
+        "versionPublished": "Kural olmadan {version} sürümü yayımlandı. Etiketleri yeniden korumak için Fleet'te dağıtın."
+      }
     },
     "effect": {
       "titleRows": "Bırakılan: {rule}",
@@ -42094,12 +42134,14 @@
       "chart": {
         "rows": "Koşulla eşleşen satırlar, günlük",
         "field": "{field} alanının bulunduğu satırlar, günlük",
-        "stream": "Alınan satırlar, günlük"
+        "stream": "Alınan satırlar, günlük",
+        "aggregation": "Alınan satırlar, günlük"
       },
       "dayValue": {
         "rows": "{count} eşleşen satır | {count} eşleşen satır",
         "field": "Alanı içeren {count} satır | Alanı içeren {count} satır",
-        "stream": "{count} satır | {count} satır"
+        "stream": "{count} satır | {count} satır",
+        "aggregation": "{count} satır | {count} satır"
       },
       "markRegistered": "Kesikli çizgi, kuralın kaydedildiği anı gösterir: {time}.",
       "markRollout": "Kesikli çizgi, dağıtımın başladığı anı gösterir: {time}.",
@@ -42117,7 +42159,8 @@
         "notApplicable": "Uygulanamaz",
         "othersNote": {
           "field": "Bir alan kuralı satır sayılarını değiştirmez.",
-          "stream": "Metriğin tamamı bilerek kaldırılır."
+          "stream": "Metriğin tamamı bilerek kaldırılır.",
+          "aggregation": "Yalnızca bu metriğin serileri birleştirilir."
         },
         "othersLater": "Kural etkili olduğunda denetlenir",
         "othersFell": "Diğer satırlar azaldı",
@@ -42152,7 +42195,8 @@
       "quantity": {
         "rows": "Günlük eşleşen satırlar: önce {before}, sonra {after}",
         "field": "Günlük alanı içeren satırlar: önce {before}, sonra {after}",
-        "stream": "Günlük satırlar: önce {before}, sonra {after}"
+        "stream": "Günlük satırlar: önce {before}, sonra {after}",
+        "aggregation": "Günlük satırlar: önce {before}, sonra {after}"
       },
       "others": "Günlük diğer satırlar: önce {before}, sonra {after}",
       "collateral": "Kuralla eşleşmeyen satırlar yarıdan fazla düştü. Değişikliğin yalnızca olması gerekeni bıraktığını kontrol edin.",
@@ -42166,6 +42210,7 @@
       "fleet": {
         "draft_in_fleet": "Fleet'te taslak",
         "draft_discarded": "Taslak atıldı",
+        "incomplete": "Eksik",
         "published_not_rolled_out": "Yayımlandı, dağıtılmadı",
         "rolling_out": "Dağıtılıyor",
         "rolled_out": "Dağıtıldı",
@@ -42173,13 +42218,19 @@
         "explain": {
           "draft_in_fleet": "Değişiklik yapılandırmanın taslağında. Fleet'te yayımlayın.",
           "draft_discarded": "Ne taslakta ne de sonraki bir sürümde değişiklik var; atıldı veya kaldırıldı.",
+          "incomplete": "Yapılandırma bu değişikliğin yalnızca bir kısmını içeriyor; bu nedenle metrik kaybolabilir veya iki kez depolanabilir. Bu kuralı kapatın, ardından etiketleri yeniden birleştirin.",
           "published_not_rolled_out": "{version} sürümünde değişiklik var; henüz hiçbir filo onu çalıştırmıyor.",
           "rolling_out": "{version} sürümü {time} tarihinden beri dağıtılıyor.",
           "rolled_out": "{version} sürümü {time} tarihinden beri bir filoda çalışıyor."
         }
       },
       "tooEarlyRollout": "Dağıtım bir saatten kısa süre önce başladı. Daha sonra tekrar açın.",
-      "periodRollout": "Önce: dağıtımın başladığı {registered} anına kadarki 7 gün. Sonra: {since} itibarıyla."
+      "periodRollout": "Önce: dağıtımın başladığı {registered} anına kadarki 7 gün. Sonra: {since} itibarıyla.",
+      "titleAggregation": "Birleştirilen etiketler: {labels}",
+      "explainMerge": {
+        "in_effect": "Birleştirilen etiketler artık gelmiyor.",
+        "not_in_effect": "Birleştirilen etiketler hâlâ geliyor. Değişikliğin Collector'a ulaştığını ve her göndericinin ondan geçtiğini kontrol edin."
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42224,7 +42275,6 @@
     "merge": {
       "open": "Birleştirmeyi analiz et",
       "title": "Etiketleri birleştir",
-      "subTitle": "{count} etiketin birleştirilmesinin önizlemesi; hiçbir şey değişmez. | {count} etiketin birleştirilmesinin önizlemesi; hiçbir şey değişmez.",
       "saves": "Birleştirmenin sağladığı kazanç",
       "period": "Son {minutes} dakikadaki yaklaşık etkin seriler: {range}. | Son {minutes} dakikadaki yaklaşık etkin seriler: {range}.",
       "notCounted": "Sayılmadı.",
@@ -42264,10 +42314,13 @@
         "objectsNotScanned": "Tamamlanmış hiçbir çalıştırma kayıtlı nesneleri henüz taramadı.",
         "runErrors": "Son çalıştırma hatalarla bitti, bu yüzden bazı bilgiler eksik olabilir: {error}",
         "objectsNotChecked": "Bu tür kayıtlı nesneler denetlenmez: {kinds}.",
-        "labelLookups": "Prometheus API üzerinden yapılan etiket ve seri aramaları kaydedilmez.",
-        "attributeMapping": "Her etiketin hangi toplayıcı özniteliğinden geldiği doğrulanmadı.",
-        "notACounter": "Yalnızca kümülatif sayaçlar toplanır; bu metrik bir {type}."
-      }
+        "labelLookups": "Prometheus API üzerinden yapılan etiket ve seri aramaları kaydedilmez."
+      },
+      "config": "Önerilen Collector yapılandırması",
+      "configIntro": "{labels} etiketlerini Collector'da kaldırır. Metriğin adı değişmez.",
+      "configExisting": "Bir kural bu metriğin {labels} etiketlerini zaten birleştiriyor. Başka etiketleri birleştirmek için önce o kuralı uygulananlar listesinden çıkarın.",
+      "configByHand": "Bunu Collector'a ekleyin, sonra geri dönüp Uyguladım'a tıklayın.",
+      "checking": "Yapılandırma hazırlanıyor…"
     },
     "subtitle": "Kullanılmayan, gereğinden büyük ve hassas telemetriyi bulun ve harekete geçin",
     "lastRun": "Son çalıştırma: {date}, {time}"
@@ -42312,7 +42365,7 @@
       "sourceCloudHelp": "Kullanıldığında harici bir kasadan okunur. Daha sonra değiştirilemez.",
       "sourceNoManageHelp": "Bulut gizli değeri harici kasa yönetimi iznini gerektirir. Daha sonra değiştirilemez.",
       "value": "Değer",
-      "valueHelp": "Yalnızca yazılabilir. En az 4 karakter.",
+      "valueHelp": "Yalnızca yazılabilir. Çok kısa değerler yanıtlarda maskelenmez.",
       "valuePlaceholder": "Değer girin",
       "showValue": "Değeri göster",
       "hideValue": "Değeri gizle",
@@ -42340,8 +42393,8 @@
       "nameInvalid": "Harf, rakam ve _ kullanın; harf veya _ ile başlayın.",
       "nameTaken": "Bu ada sahip bir gizli bilgi zaten var.",
       "nameReferenced": "Bu ad zaten başka bir yerde kullanılıyor. Başka bir ad seçin.",
-      "valueTooShort": "En az 4 karakter kullanın.",
       "backendRequired": "Bir harici kasa seçin.",
+      "locatorRequired": "Gizli bilginin kasada nerede saklandığını girin.",
       "notFound": "Bu gizli bilgi veya harici kasa artık mevcut değil.",
       "forbiddenLead": "Bu gizli bilgiyi değiştirme izniniz yok.",
       "forbiddenDetail": "Erişiminiz olması gerektiğini düşünüyorsanız yöneticinizle iletişime geçin.",
@@ -42454,6 +42507,8 @@
       "createPersists": "Gizli bilgi, bu formdan kaydetmeden ayrılsanız bile şimdi oluşturulur.",
       "valueHelp": "Yalnızca yazılabilir. Kimse geri okuyamaz.",
       "uses": "{names} tarafından kullanılıyor.",
+      "usesNoRedirect": "{names} kullanır. Yönlendirmeler izlenmez.",
+      "noRedirect": "Yönlendirmeler izlenmez.",
       "row": {
         "noUse": "Bu gizli bilgiyi kullanamazsınız",
         "insecure": "Yalnızca https üzerinden gönderilir"

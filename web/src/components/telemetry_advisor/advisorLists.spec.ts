@@ -74,7 +74,7 @@ const TABLE_WITH_ROWS = {
     <slot name="cell-name" :row="row" />
     <slot name="cell-lastQueried" :row="row" />
     <button
-      v-for="a in (rowActions || []).filter((x) => x.visible?.(row) ?? true)"
+      v-for="a in (rowActions || []).filter((x) => (x.visible?.(row) ?? true) && (!x.items || x.items(row).length))"
       :key="a.id"
       :data-test="'o2-table-row-action-' + a.id"
       :disabled="!!a.disabled?.(row)"
@@ -173,39 +173,112 @@ describe("Advisor lists", () => {
     expect(redact().attributes("disabled")).toBeUndefined();
   });
 
-  it("offers each kind only the actions it can use, as table row actions", async () => {
-    const finding = (kind: string, stream_type = "logs") => ({
+  it("shows one row per stream, with the actions that stream can use", async () => {
+    const finding = (kind: string, stream_type: string, stream_name: string, field = "f") => ({
       kind,
       stream_type,
-      finding_key: kind + stream_type,
-      stream_name: kind + stream_type,
-      field: "f",
+      stream_name,
+      finding_key: `${kind}/${stream_type}/${stream_name}/${field}`,
+      field,
       evidence: "",
+      est_bytes_per_day: 0,
       ignore: null,
       measured_at: 1,
     });
     api.findings.mockResolvedValue({
       data: {
         items: [
-          finding("unused_stream", "metrics"),
-          finding("unused_stream"),
-          finding("index_remove"),
-          finding("sensitive_field"),
+          finding("unused_stream", "metrics", "m"),
+          finding("unused_stream", "logs", "l"),
+          finding("unused_stream", "logs", "l"),
+          finding("index_remove", "logs", "i"),
+          finding("sensitive_field", "logs", "s", "email"),
+          finding("sensitive_field", "logs", "s", "phone"),
         ],
-        total: 4,
+        total: 6,
       },
     });
     const { wrapper } = mountList(AdvisorOverview, {}, { OTable: TABLE_WITH_ROWS });
     await flushPromises();
+    const table = wrapper.findComponent(OTable);
+    const names = (table.props("data") as { stream_name: string }[]).map((r) => r.stream_name);
+    expect(names.sort()).toEqual(["i", "l", "m", "s"]);
     const actions = wrapper
       .findAll('[data-test^="o2-table-row-action-"]')
       .map((el) => el.attributes("data-test")!.replace("o2-table-row-action-", ""));
-    expect(actions).toEqual([
-      ...["drop", "retention", "open", "ignore"],
-      ...["retention", "open", "ignore"],
-      ...["open", "ignore"],
-      ...["redact", "open", "ignore"],
-    ]);
+    expect(actions.sort()).toEqual(
+      [
+        ...["drop", "retention", "open", "ignore"],
+        ...["retention", "open", "ignore"],
+        ...["open", "ignore"],
+        ...["redact", "open", "ignore"],
+      ].sort(),
+    );
+  });
+
+  it("offers every old action per finding kind, as items where a row holds several", async () => {
+    const finding = (kind: string, stream_type: string, stream_name: string, field = "") => ({
+      kind,
+      stream_type,
+      stream_name,
+      finding_key: `${kind}/${stream_name}/${field}`,
+      field,
+      evidence: "",
+      est_bytes_per_day: 1024,
+      ignore: null,
+      measured_at: 1,
+    });
+    api.findings.mockResolvedValue({
+      data: {
+        items: [
+          finding("unused_stream", "metrics", "m"),
+          finding("unused_field", "logs", "l", "a"),
+          finding("unused_field", "logs", "l", "b"),
+          finding("sensitive_field", "logs", "l", "email"),
+          finding("sensitive_field", "logs", "l", "phone"),
+        ],
+        total: 5,
+      },
+    });
+    const { wrapper } = mountList(AdvisorOverview, {}, { OTable: TABLE_WITH_ROWS });
+    await flushPromises();
+    const actions = wrapper.findComponent(OTable).props("rowActions") as any[];
+    const items = (stream: string, id: string) => {
+      const row = (wrapper.findComponent(OTable).props("data") as any[]).find(
+        (r) => r.stream_name === stream,
+      );
+      return actions
+        .find((a) => a.id === id)
+        .items(row)
+        .map((i: any) => i.id);
+    };
+
+    expect(items("m", "drop")).toEqual(["unused_stream/m/"]);
+    expect(items("l", "drop")).toEqual(["unused_field/l/a", "unused_field/l/b"]);
+    expect(items("l", "redact")).toHaveLength(2);
+    expect(items("l", "ignore")).toHaveLength(4);
+    expect(items("l", "open")).toEqual(["sensitive", "fields"]);
+    expect(items("m", "open")).toEqual(["usage"]);
+    expect(actions.map((a) => a.id)).toEqual(["redact", "drop", "retention", "open", "ignore"]);
+    const table = wrapper.findComponent(OTable);
+    const stream = (table.props("data") as any[]).find((r) => r.stream_name === "l");
+    expect(stream.findings).toHaveLength(4);
+  });
+
+  it("pages every finding and notes when the cap cut the list", async () => {
+    const item = (n: number) => ({
+      kind: "unused_stream",
+      stream_type: "logs",
+      stream_name: `s${n}`,
+    });
+    api.findings
+      .mockResolvedValueOnce({ data: { items: [item(1)], total: 3 } })
+      .mockResolvedValueOnce({ data: { items: [item(2), item(3)], total: 3 } });
+    const { wrapper } = mountList(AdvisorOverview, {}, { OTable: TABLE_WITH_ROWS });
+    await flushPromises();
+    expect(api.findings).toHaveBeenCalledTimes(2);
+    expect(api.findings.mock.calls[1][1]).toMatchObject({ page: 2, page_size: 500 });
+    expect(wrapper.findComponent(OTable).props("data")).toHaveLength(3);
   });
 
   it.each([
@@ -224,11 +297,18 @@ describe("Advisor lists", () => {
   });
 
   it("filters the tracked rules by the search text", async () => {
-    const rule = { kind: "field", path: "pipeline", condition_text: null, registered_by: null };
+    const rule = {
+      kind: "field",
+      path: "pipeline",
+      condition_text: null,
+      registered_by: null,
+      labels: [] as string[],
+    };
     api.rules.mockResolvedValue({
       data: [
         { ...rule, id: "1", stream_name: "shop", field: "email" },
         { ...rule, id: "2", stream_name: "jobs", field: "debug" },
+        { ...rule, id: "3", stream_name: "hits", kind: "aggregation", labels: ["pod"] },
       ],
     });
     const { wrapper } = mountList(
@@ -249,6 +329,9 @@ describe("Advisor lists", () => {
     search.vm.$emit("update:modelValue", "EMAIL");
     await nextTick();
     expect(shown()).toEqual(["1"]);
+    search.vm.$emit("update:modelValue", "pod");
+    await nextTick();
+    expect(shown()).toEqual(["3"]);
     search.vm.$emit("update:modelValue", "nothing");
     await nextTick();
     expect(shown()).toEqual([]);
