@@ -9344,7 +9344,7 @@
     "scatterSizeMax": "En büyük nokta boyutu",
     "yAxisHardMin": "Y ekseni sabit min",
     "yAxisHardMax": "Y ekseni sabit maks",
-    "yAxisHardRangeTooltip": "Eksen tam olarak bu değerde biter; bunu aşan değerler kesilir. Esnek min ve maks değerlerinden önceliklidir.",
+    "yAxisHardRangeTooltip": "Eksen tam olarak bu değerde durur; bunun ötesindeki değerler kesilir. Yumuşak min ve maks değerlerini geçersiz kılar. Sağ y eksenindeki seriler kendi aralıklarını korur.",
     "yAxisScale": "Y ekseni ölçeği",
     "yAxisScaleLinear": "Doğrusal",
     "yAxisScaleLog": "Logaritmik",
@@ -9527,6 +9527,8 @@
     "seriesFormattingLegendSeries": "Göstergedeki seriler",
     "seriesFormattingAllAdded": "Tüm seriler eklendi",
     "seriesFormattingNoSeries": "Henüz seri yok. Önce sorguyu çalıştırın.",
+    "seriesFormattingQueryNoSeries": "Sorgu hiçbir seri döndürmedi.",
+    "seriesFormattingRuleHasError": "Bu kuralda kaydetmeden önce düzeltilmesi gereken bir hata var",
     "seriesFormattingNoMatchingSeries": "Eşleşen seri yok",
     "seriesFormattingBadgeName": "Ad",
     "seriesFormattingBadgeRegex": "Regex",
@@ -9566,7 +9568,9 @@
     "seriesStyleLineDashed": "Kesikli",
     "seriesStyleLineDotted": "Noktalı",
     "seriesStyleLineWidth": "Genişlik",
+    "seriesStyleLineWidthRange": "Genişlik 0 ile {max} arasında olmalıdır",
     "seriesStyleFillOpacity": "Dolgu opaklığı (%)",
+    "seriesStyleFillOpacityRange": "Dolgu opaklığı 0 ile 100 arasında olmalıdır",
     "seriesStyleShowPoints": "Noktalar",
     "seriesStylePointsDefault": "Noktalar: panel varsayılanı",
     "seriesStylePointsShow": "Noktaları göster",
@@ -14182,8 +14186,17 @@
             "managed_db": "Yönetilen veritabanı",
             "pod": "Pod",
             "workload": "İş yükü",
-            "k8s_node": "Kubernetes düğümü"
+            "k8s_node": "Kubernetes düğümü",
+            "net_device": "Ağ cihazı"
           },
+          "reason": {
+            "seenDownBy": "{count} komşu tarafından kapalı görüldü | {count} komşu tarafından kapalı görüldü",
+            "isolated": "İzole"
+          },
+          "cableDown": "{cables} bağlantıdan {down} tanesi kapalı | {cables} bağlantıdan {down} tanesi kapalı",
+          "chassisId": "Şasi Kimliği: {value}",
+          "address": "Adres: {value}",
+          "moreNetwork": "{count} sağlıksız komşu veya bağlı ana bilgisayar daha gösterilmiyor | {count} sağlıksız komşu veya bağlı ana bilgisayar daha gösterilmiyor",
           "cluster": "Küme: {value}",
           "namespace": "Ad alanı: {value}",
           "controller": "Denetleyici: {kind}",
@@ -14223,7 +14236,9 @@
           "related": "Muhtemelen ilişkili"
         },
         "evidence": {
-          "errors": "{client} ile {server} arasındaki çağrılar {time} tarihinden beri başarısız."
+          "errors": "{client} ile {server} arasındaki çağrılar {time} tarihinden beri başarısız.",
+          "ports_down": "{client} ile {server} arasındaki bağlantılar {time} tarihinden beri kapalı.",
+          "cut_off": "{server}, {time} tarihinden beri ağdan kopuk."
         },
         "viewOnMap": "Vaka Haritasında Görüntüle",
         "serviceMapTab": "Hizmet haritası",
@@ -14852,6 +14867,8 @@
       "alertUpdatedNoDestination": "Uyarı hedef olmadan güncellendi.",
       "editConflict": "Bu uyarı siz açtıktan sonra değiştirildi. En son sürümü görmek için yeniden yükleyin; buradaki kaydedilmemiş düzenlemeleriniz kaybolacak.",
       "reloadAlert": "Yeniden yükle",
+      "saveFailedNoResponse": "Uyarı kaydedilemedi. Bağlantınızı kontrol edip tekrar deneyin.",
+      "saveFailedWithStatus": "Uyarı kaydedilemedi (HTTP {status}). Tekrar deneyin.",
       "alertSaved": "Uyarı başarıyla kaydedildi.",
       "alertSavedNoDestination": "Uyarı hedef olmadan kaydedildi.",
       "cloneAnomalyFailed": "Anomali algılama klonlanamadı",
@@ -17441,7 +17458,8 @@
     "preview": "Önizleme",
     "test": "Test et",
     "saved": "Hedef başarıyla kaydedildi",
-    "staleSave": "Siz bu hedefi açtıktan sonra başka biri bu hedefi kaydetti, bu yüzden değişiklikleriniz kaydedilmedi. Kaydedilen hedef şimdi yüklendi; değişikliklerinizi yeniden yapın.",
+    "staleSave": "Kaydedilmedi: başka biri tarafından değiştirildi. Yeniden yüklendi; değişikliklerinizi tekrar yapın.",
+    "readOnlySave": "Bu hedefi görüntüleyebilirsiniz ancak değiştiremezsiniz.",
     "customWebhook": "Özel (Webhook)",
     "customEmail": "Özel (E-posta)",
     "custom": "Özel",
@@ -19558,7 +19576,8 @@
         "managed_db": "Yönetilen veritabanları",
         "pod": "Podlar",
         "workload": "İş yükleri",
-        "k8s_node": "Kubernetes düğümleri"
+        "k8s_node": "Kubernetes düğümleri",
+        "net_device": "Ağ cihazları"
       },
       "loading": "Hizmet grafiği yükleniyor...",
       "retry": "Tekrar dene",
@@ -28528,31 +28547,71 @@
     "hosts": {
       "emptyHeadline": "Henüz size görünür ana bilgisayar telemetrisi yok",
       "emptyRbacHint": "Ekibiniz zaten ana bilgisayar metrikleri topluyorsa, system_* metrik akışlarına erişiminiz olmayabilir — yöneticinize sorun.",
-      "fleetCount": "{total} ana bilgisayar, {active} etkin | {total} ana bilgisayar, {active} etkin",
       "livenessBanner": "Hangi ana bilgisayarların şu anda raporladığı belirlenemedi — durum Bilinmiyor olarak gösteriliyor.",
       "lastSeenBanner": "Etkin olmayan ana bilgisayarlar ve son görülme şu anda kullanılamıyor.",
       "retry": "Yeniden dene",
       "pageError": "Ana bilgisayar listesi yüklenemedi.",
-      "rangeNote": "Hangi ana bilgisayarların listeleneceğini zaman aralığı belirler — daha eski ana bilgisayarları görmek için aralığı genişletin. CPU, bellek, disk ve yük, bu aralığın sonundaki en son örnektir; aralık boyunca ortalama veya tepe değer değildir.",
       "statusActive": "Etkin",
       "statusInactive": "Etkin değil",
       "statusUnknown": "Bilinmiyor",
-      "statusFacet": "Durum",
-      "osFacet": "İşletim Sistemi",
-      "filterPlaceholder": "Ana bilgisayar adına göre filtrele...",
       "refresh": "Yenile",
       "columnHost": "Ana bilgisayar",
       "columnOs": "İşletim Sistemi",
       "columnStatus": "Durum",
-      "columnCpu": "CPU % (güncel)",
-      "columnMemory": "Bellek (güncel)",
-      "columnDisk": "Disk % (güncel)",
-      "columnLoad": "Yük 15 dk (güncel)",
-      "columnCores": "Çekirdekler",
       "columnLastSeen": "Son görülme",
       "memoryAbsolute": "{used} / {total}",
-      "loadPerCore": "({value}/çekirdek)",
+      "perCore": "{value}/çekirdek",
       "windowsLivenessNote": "Windows ana makineleri bu listede yalnızca aracı yük metriğini (system_cpu_load_average_15m) bildirdiğinde görünür — Windows aracılarınız çalışıyor ancak burada görünmüyorsa, toplayıcı yapılandırmasında yük scraper'ını etkinleştirin veya aracıyı güncelleyin.",
+      "fleetSize": "{count} ana bilgisayar | {count} ana bilgisayar",
+      "aboutList": "Bu liste hakkında",
+      "rangeInfo": "Zaman aralığı hangi ana bilgisayarların listeleneceğini belirler. Değerler, aralığın sonundaki en son örnektir. Etkin, ana bilgisayarın aralığın son 10 dakikasında veri gönderdiği anlamına gelir.",
+      "cappedBanner": "Bu zaman aralığı 10.000 satır sınırına ulaştı, bu nedenle bazı ana bilgisayarlar eksik olabilir. Tümünü görmek için daha kısa bir aralık seçin.",
+      "partialBanner": "Sunucu bu zaman aralığının yalnızca bir kısmını okudu, bu nedenle bazı etkin olmayan ana bilgisayarlar eksik olabilir. Daha kısa bir aralık deneyin.",
+      "searchPlaceholder": "Düğüm veya pod adı ara",
+      "statusAll": "Tümü",
+      "kind": "Tür",
+      "anyKind": "Herhangi bir tür",
+      "anyOs": "Herhangi bir işletim sistemi",
+      "clearFilters": "Filtreleri temizle",
+      "filters": "Filtreler",
+      "matches": "{count} ana bilgisayar eşleşiyor | {count} ana bilgisayar eşleşiyor",
+      "kindKubernetes": "Kubernetes düğümü",
+      "kindOther": "Diğer ana bilgisayar",
+      "noMatchTitle": "Eşleşen ana bilgisayar yok",
+      "noMatchDescription": "Başka bir arama deneyin veya tüm ana bilgisayarları görmek için filtreleri temizleyin.",
+      "noHostsTitle": "Bu zaman aralığında ana bilgisayar yok",
+      "noHostsDescription": "Daha eski ana bilgisayarları görmek için daha uzun bir zaman aralığı seçin.",
+      "columnCpuUsage": "CPU",
+      "columnMemoryUsage": "Bellek",
+      "columnDiskUsage": "Disk",
+      "columnLoadTrend": "Yük eğilimi",
+      "statusSince": "{status} · {age} önce",
+      "inactiveTip": "Son görülme {date}. Ana bilgisayar kapalı veya kaldırılmış olabilir.",
+      "lastSeenAtTip": "Son görülme {date}",
+      "coresInUse": "{used} / {total} çekirdek | {used} / {total} çekirdek",
+      "diskMount": "{device} üzerinde {mount}",
+      "betweenSamples": "Son 5 dakikada örnek yok. Bir ana bilgisayar, 10 dakika boyunca sessiz kalana kadar etkin sayılır.",
+      "trendTitle": "Çekirdek başına yük, son 15 dakika",
+      "trendTitleRaw": "1 dk yük, son 15 dakika",
+      "trendPeak": "Zirve {peak}, {time} · şimdi {latest}",
+      "trendWindow": "Dakikada bir çubuk, {from} – {to}",
+      "trendScale": "1.0, ana bilgisayarın sahip olduğu çekirdek sayısı kadar iş yükü anlamına gelir. 1.0'dan itibaren turuncu.",
+      "trendCut": "Çubuklar 2.0'da kesilir.",
+      "trendSort": "Bu sütun 15 dk yük değerine göre sıralanır, böylece çubuklar yüklenirken satırlar sabit kalır.",
+      "trendSortPerCore": "Bu sütun çekirdek başına 15 dk yük değerine göre sıralanır, böylece çubuklar yüklenirken satırlar sabit kalır.",
+      "trendUnavailable": "Eğilim kullanılamıyor. Sayı, 15 dk yük değeridir.",
+      "loadUnavailable": "15 dk yük yüklenemedi. Tekrar denemek için sayfayı yenileyin.",
+      "collectorPod": "Toplayıcı pod",
+      "cluster": "Küme",
+      "lastSeenAt": "{age} önce ({date})",
+      "newerPodNote": "Bu grafikler bağlantıdaki toplayıcı podu gösterir. Daha yeni bir pod olan {pod}, bu ana bilgisayar için ondan sonra bildirdi.",
+      "missingPodNote": "Bağlantıdaki toplayıcı pod olan {pod}, bu zaman aralığında veriye sahip değil. Bu grafikler ana bilgisayarın en son podunu gösterir.",
+      "sharedPodNote": "Bu adda bir toplayıcı pod başka bir makinede de çalıştı, bu nedenle bu grafikler o makinenin verilerini içerebilir.",
+      "hostUnlistedNote": "Bu ana bilgisayar, bu zaman aralığı için listede yok. Grafikler boşsa burada daha uzun bir aralık seçin.",
+      "hostUncheckedNote": "Bu ana bilgisayarın listede olup olmadığı kontrol edilemedi, bu nedenle durumu bilinmiyor. Tekrar denemek için sayfayı yenileyin.",
+      "podUncheckedNote": "Bağlantıdaki toplayıcı podun bu zaman aralığında verisi olup olmadığı kontrol edilemedi, bu nedenle durumu bilinmiyor.",
+      "podStartNote": "Bu toplayıcı podun aralıktaki ilk örneği {time} zamanındadır. Grafikler orada başlar. Daha önceki veriler önceki poda aittir.",
+      "hostNotFound": "Bu ana bilgisayar, bu zaman aralığında veya aralığın bitiminden önceki 24 saat içinde hiç veri göndermedi. Bu paneli kapatın ve ana bilgisayarı içeren bir zaman aralığı seçin.",
       "viewTable": "Tablo",
       "viewDependencies": "Bağımlılıklar",
       "depsCaption": "Zaman aralığının sonuna kadar {window} üzerinden ortalanmış yaklaşık saniye başına bayt",
@@ -29116,6 +29175,14 @@
       "drawerRequests": "İstekler",
       "drawerLimits": "Sınırlar",
       "eventsUnscoped": "Tüm kümeler — olaylar küme etiketli değil",
+      "eventsSource": "Kaynak: {stream}",
+      "eventsSourceTip": "{cluster} için olaylar {stream} akışından okunur.",
+      "eventsEmptyTitle": "{stream} akışında {cluster} için olay yok",
+      "eventsEmptyHint": "Daha geniş bir zaman aralığı deneyin veya toplayıcının {stream} akışına olay gönderdiğini kontrol edin.",
+      "eventsOpenInLogs": "Günlükler'de Aç",
+      "eventsNoStreamTitle": "Olay akışı bulunamadı",
+      "eventsNoStreamHint": "Adı {default} veya {pattern} olan okunabilir bir akış yok. Kubernetes olaylarını toplayıcıdan bunlardan birine gönderin veya bir yöneticiden erişim isteyin.",
+      "eventsStreamCandidates": "{default} veya {pattern}",
       "drawerAddresses": "Adresler",
       "drawerOs": "İşletim Sistemi",
       "drawerOsImage": "İşletim sistemi imajı",
@@ -29284,6 +29351,7 @@
       "drawerEvents": "Olaylar",
       "drawerEventsUnscoped": "Olaylar küme etiketli değil",
       "drawerEventsEmpty": "Bu zaman aralığında olay bulunamadı",
+      "drawerEventsEmptyIn": "Bu zaman aralığında {stream} akışında olay bulunamadı",
       "drawerReason": "Neden",
       "drawerSource": "Kaynak",
       "drawerCount": "Sayı",
@@ -29312,8 +29380,8 @@
       "mapLabelsHeaderNodes": "Etiketler ({n} düğümün {k} tanesinde görüldü)",
       "mapLabelsNoneSeenPods": "Son 24 saatte pod etiketi görülmedi",
       "mapLabelsNoneSeenNodes": "Son 24 saatte düğüm etiketi görülmedi",
-      "mapLabelsNoStream": "Etiketler için k8s_events içinde Kubernetes nesneleri gerekir",
-      "mapLabelsUnscoped": "Etiketler kullanılamıyor: k8s_events'te küme etiketi yok",
+      "mapLabelsNoStream": "Olay akışı bulunamadı",
+      "mapLabelsUnscoped": "{stream} akışında küme etiketi yok",
       "mapLabelsNoData": "Etiketler kullanılamıyor: harita verisi yok",
       "mapLabelsLoading": "Etiketler yükleniyor…",
       "mapLabelsFailed": "Etiketler yüklenemedi (sorgu başarısız oldu)",
@@ -37064,7 +37132,8 @@
           "requests": "İstekler ({window})"
         },
         "more": "+{count} tane daha",
-        "eventsNoStream": "Pod olaylarını taşıyan okunabilir bir k8s_events akışı yok.",
+        "eventsNoStream": "Pod olaylarını taşıyan okunabilir bir {stream} akışı yok.",
+        "eventsManyStreams": "Pod olayları birkaç akışa dağılmış. Günlükler'i açın ve bu kümenin akışını seçin.",
         "logsNoStream": "Bu pod'un ad ve namespace alanlarını taşıyan bir günlük akışı yok.",
         "logsNoClusterField": "Bu günlük akışında küme alanı yok; diğer kümelerdeki aynı adlı pod'ların günlükleri dahil edilebilir",
         "linkFailed": "Pod bağlantısı açılamadı. Tekrar deneyin.",
@@ -41596,8 +41665,6 @@
   },
   "telemetryAdvisor": {
     "title": "Telemetri Danışmanı",
-    "updatedAt": "{time} güncellendi",
-    "refresh": "Yenile",
     "retry": "Yeniden dene",
     "noEditRight": "Bu ayarları görüntüleyebilirsiniz ancak değiştiremezsiniz: değiştirmek için Telemetri Danışmanı üzerinde güncelleme izni gerekir.",
     "noPostRight": "Telemetri Danışmanı üzerinde oluşturma izni gerekir",
@@ -41649,7 +41716,8 @@
       "shortenRetention": "Saklama süresini kısalt",
       "streamSettings": "Akış ayarları",
       "openLogs": "Günlüklerde aç",
-      "drop": "Bırak…"
+      "drop": "Bırak…",
+      "dropField": "Alanı bırak"
     },
     "off": {
       "title": "Telemetri hacminizin nereye gittiğini görün",
@@ -41665,9 +41733,32 @@
     },
     "overview": {
       "all": "Tümü",
-      "chip": "{label} {count}",
       "empty": "Açık öneri yok",
-      "emptyHelp": "Sıralamalar ve dağılımlar Günlükler, Metrikler ve İzler sekmelerinde."
+      "emptyHelp": "Sıralamalar ve dağılımlar Günlükler, Metrikler ve İzler sekmelerinde.",
+      "unusedReason": "{days} gündür arama ve denetlenen kayıtlı nesne yok | {days} gündür arama ve denetlenen kayıtlı nesne yok",
+      "more": "+{count} daha",
+      "capped": "Liste ilk {count} bulguyu gösterir",
+      "count": {
+        "sensitive_field": "{count} hassas alan | {count} hassas alan",
+        "unused_field": "{count} kullanılmayan alan | {count} kullanılmayan alan",
+        "index_remove": "Kaldırılacak {count} dizin | Kaldırılacak {count} dizin"
+      },
+      "evidence": {
+        "sensitive": "{fields} kişisel veri içeriyor",
+        "unusedFields": "{fields} kullanılmıyor",
+        "indexRemove": "{fields} üzerindeki dizin kullanılmıyor",
+        "unusedStream": "{days} gündür aranmadı veya kullanılmadı | {days} gündür aranmadı veya kullanılmadı",
+        "perDay": "{size}/gün"
+      },
+      "findings": {
+        "wholeStream": "Tüm akış",
+        "label": "{stream} içindeki bulgular"
+      },
+      "child": {
+        "hits": "Örneklenen {sampled} satırın {hits} tanesi | Örneklenen {sampled} satırın {hits} tanesi",
+        "redact": "Bu alanı maskele",
+        "ignore": "Bu bulguyu yoksay"
+      }
     },
     "columns": {
       "kind": "Tür",
@@ -41694,8 +41785,6 @@
       "empty": "Boş",
       "avgValue": "Ort. değer",
       "index": "Dizin",
-      "filterRefs": "Filtre referansları",
-      "filterRefsHelp": "Penceredeki sorguların alanı koşul olarak kullanma sayısı. match_all() içeren bir sorgu her tam metin alanı için sayılır, bu nedenle bir sorgu iki kez sayılabilir; bu bir arama sayısı değildir.",
       "grouped": "Gruplandırma",
       "groupedHelp": "Penceredeki alana göre gruplayan, toplulaştıran veya sıralayan sorgular",
       "selected": "Seçilme",
@@ -41708,17 +41797,22 @@
       "fieldsNamed": "Adlandırdığı alanlar",
       "advice": "Öneri",
       "effect": "Etki",
-      "values": "Değerler",
-      "valuesHelp": "Örneklenen satırlar arasındaki farklı değerler",
       "valueOf": "{field} değeri",
-      "rows24h": "Satırlar, 24 sa",
+      "rows7d": "Satırlar, 7 gün",
       "service": "Hizmet",
       "spans24h": "Span'ler, 24 sa",
       "errors": "Hatalar",
       "template": "Şablon",
       "sampleShare": "Örneklem payı",
       "estRows7d": "Tahmini satır, 7 g",
-      "estRows7dHelp": "Örneklem payı ile akışın son 7 gündeki satırlarının çarpımı"
+      "estRows7dHelp": "Örneklem payı ile akışın son 7 gündeki satırlarının çarpımı",
+      "filters": "Filtreler",
+      "filtersHelp": "Filtre başvuruları: penceredeki sorguların alanı koşul olarak kaç kez kullandığı. match_all() içeren bir sorgu her tam metin alanı için sayılır, bu yüzden bir sorgu iki kez sayılabilir; bu bir arama sayısı değildir.",
+      "shareOfSpans": "Span payı",
+      "samplesPerDay": "Örnek / gün",
+      "queriesPlain": "Sorgular",
+      "problems": "Sorunlar",
+      "problem": "Sorun"
     },
     "streams": {
       "all": "Tümü",
@@ -41726,19 +41820,26 @@
       "search": "Akış ara",
       "searchMetric": "Metrik ara",
       "notQueried": "Sorgulanmadı",
-      "openCount": "{count} açık | {count} açık",
       "openLine": "{kind}: {count} · {tab} sekmesi",
-      "empty": "Eşleşen akış yok"
+      "none": "Analiz edilmiş akış yok",
+      "noneHelp": "Akışlar, bir çalıştırma onları analiz ettikten sonra burada görünür."
     },
     "detail": {
       "ignoredLine": "{by} tarafından yoksayıldı, {time}. {reason}",
-      "gateAge": "Henüz kullanılmıyor olarak değerlendirilmedi: akış {window} günlük pencereden daha yeni."
+      "gateAge": "Henüz kullanılmıyor olarak değerlendirilmedi: akış {window} günlük pencereden daha yeni.",
+      "dropTracked": "Bırakma izleniyor",
+      "viewApplied": "Uygulananlar içinde görüntüle",
+      "type": {
+        "logs": "Günlük akışı",
+        "metrics": "Metrik",
+        "traces": "İz akışı"
+      }
     },
     "period": {
       "patternCoverage": "Metin kalıpları son {days} günün {covered} gününü kapsıyor",
       "queries": "Sorgular: son {days} gün",
       "sizes": "{queries} · Boyutlar: son 7 günden {files} dosya örneklendi, {time}",
-      "values": "Satırlar: son 24 saat, bir alanı açtığınızda sorgulanır",
+      "values": "Son 7 güne ait değerler",
       "spans": "Span'ler: son 24 saat, bu sekmeyi açtığınızda sorgulanır"
     },
     "fields": {
@@ -41768,11 +41869,9 @@
       "patternsReason": "Log kalıpları bir satır örnekleminden çıkarılır; bu akışın henüz örneklemi yok."
     },
     "values": {
-      "about": "Bu alanlar hakkında",
-      "fieldsLine": "Örnekte en fazla 50 farklı değere sahip alanlar",
       "noFields": "Örnekte az sayıda değere sahip alan yok",
       "pick": "Bir alan seçin",
-      "noRows": "Son 24 saatte satır yok",
+      "noRows": "Son 7 günde satır yok",
       "other": "Diğer değerler",
       "empty": "(boş)",
       "viewRecords": "Eşleşen kayıtları Günlükler'de görüntüle"
@@ -41786,13 +41885,16 @@
       "addEffect": "Daha hızlı sorgular; tasarruf olarak sayılmaz",
       "fullTextEffect": "Alan üzerinde tam metin aramalarını etkinleştirir",
       "strMatchEffect": "Alt dize aramasının büyük/küçük harf duyarlılığını korur",
-      "matchAllEffect": "Akışın tek tam metin alanında arama yapar"
+      "matchAllEffect": "Akışın tek tam metin alanında arama yapar",
+      "openSettings": "Akış ayarlarında düzenle"
     },
     "services": {
       "about": "İz hacmi hakkında",
       "note": "İz hacmi, hizmetin kendisinde (gürültülü rotaları hariç tutun, örnekleme oranını düşürün) veya bir ağ geçidi toplayıcısında kuyruk örnekleme ile azaltılır. Advisor, izler için herhangi bir öneri sunmaz.",
       "other": "Diğer hizmetler",
-      "empty": "Son 24 saatte span yok"
+      "empty": "Son 24 saatte span yok",
+      "search": "Hizmet adı ara",
+      "noMatch": "Eşleşen hizmet yok"
     },
     "usage": {
       "perDay": "Günlük sorgular",
@@ -41805,24 +41907,27 @@
       "noObjects": "Denetlenen kayıtlı nesnelerin hiçbiri bu akışı okumuyor.",
       "hidden": "{count} kayıtlı nesne daha bu akışı okuyor; açma izniniz yok. | {count} kayıtlı nesne daha bu akışı okuyor; açma izniniz yok.",
       "blindSpots": "Görülmeyenler: OpenObserve'ü atlayan araçlar, VRL içinde veya bir SELECT * sonucundan okunan alanlar ve denetlenmeyen şu tür kayıtlı nesneler: {kinds}.",
-      "about": "Görülenler hakkında"
+      "about": "Görülenler hakkında",
+      "noQueries": "Son {days} günde 0 sorgu | Son {days} günde 0 sorgu"
     },
     "sensitive": {
       "about": "Bu sonuçlar hakkında",
-      "caveat": "Son 7 günde akış başına en fazla 28.000 satırlık bir örnek üzerinde desenler eşleştirilerek bulundu. Ara sıra görülen sızıntıları değil, genellikle hassas değerler içeren alanları bulur; boş bir liste, olmadığının kanıtı değildir. İç içe alanlar taranmaz ve hiçbir değer saklanmaz.",
       "coverage": "Son 7 günde örneklenen {count} günlük akışını kapsar | Son 7 günde örneklenen {count} günlük akışını kapsar",
       "sampleLine": "Örnek: son 7 günde örneklenen dosyalardan satırlar",
       "empty": "Örnekte hiçbir şey bulunamadı",
       "emptyHelp": "Yalnızca örneklenen akışlar taranır; örneklenmeyen bir akış bunu Hassas sekmesinde belirtir.",
       "note": "Zaten bir gizleme desenine bağlı olan bir alan artık bildirilmez.",
       "viewRecords": "Eşleşen kayıtları görüntüle",
-      "configureRedaction": "Gizlemeyi yapılandır"
+      "notProof": "Boş bir liste, kişisel verinin olmadığını kanıtlamaz.",
+      "method": "Desenlerin, son 7 günden akış başına en fazla 28.000 satırlık bir örnekle eşleştirilmesiyle bulunur. Ara sıra sızan değerleri değil, genellikle hassas değerler tutan alanları bulur. İç içe alanlar taranmaz ve hiçbir değer saklanmaz.",
+      "redactionSet": "Gizleme ayarlandı"
     },
     "ignored": {
       "empty": "Yok sayılan bir şey yok",
-      "count": "{count} yok sayılan öneri | {count} yok sayılan öneri",
       "restored": "Geri yüklendi. Listelere geri döner.",
-      "restoreFailed": "Geri yüklenemedi: {message}"
+      "restoreFailed": "Geri yüklenemedi: {message}",
+      "search": "Yok sayılan önerilerde ara",
+      "emptyStart": "Bir öneriyi yok saydığınızda buraya taşınır ve geri yükleyebilirsiniz."
     },
     "ignore": {
       "title": "Öneriyi yok say",
@@ -41842,15 +41947,10 @@
       "pattern": "Desen",
       "regex": "Düzenli ifade",
       "createsPattern": "Bu desen Advisor'ın kendi listesinden gelir. Önce kuruluşunuzun desenlerine eklenir.",
-      "policy": "Bir değer eşleştiğinde",
-      "applyAt": "Uygula",
-      "atSearch": "Aramada",
-      "atIngestion": "Veri alımında",
-      "both": "Her ikisi",
-      "note": "Akışın ayarlarında kendi izniyle kaydedilir. Veri alımında, bundan sonra saklanan veriyi değiştirir.",
-      "confirm": "Kaydet",
+      "note": "Akışın ayarlarında kaydedilir. Veri alımı değişiklikleri yalnızca bundan sonra depolanan veriler için geçerlidir.",
       "done": "Gizleme kaydedildi. Alan, sonraki çalıştırmada bulgulardan çıkar.",
-      "failed": "Gizleme kaydedilemedi: {message}"
+      "failed": "Gizleme kaydedilemedi: {message}",
+      "redact": "Gizle"
     },
     "settings": {
       "open": "Ayarlar",
@@ -41862,18 +41962,15 @@
       "frequency": "Çalıştırma sıklığı",
       "frequencyHelp": "Analizin ne sıklıkla yenilendiği.",
       "window": "Analiz penceresi",
-      "windowHelp": "Sorguların ve hacmin ne kadar geriye dönük sayıldığı; kullanılmayan, bu dönemde hiçbir şeyin onu kullanmadığı anlamına gelir. Boyutlar ve hassas bulgular son 7 günün bir örnekleminden gelir; değer dağılımı ise son 24 saati gösterir.",
+      "windowHelp": "Sorguların ve hacmin ne kadar geriye gidilerek sayılacağını belirler; kullanılmıyor, bu dönemde hiçbir şeyin onu kullanmadığı anlamına gelir. Boyutlar ve hassas bulgular son 7 günden alınan bir örnekten gelir, değer dağılımı ise son 7 günü gösterir.",
       "hours": "{count} saat | {count} saat",
       "days": "{count} gün | {count} gün",
-      "discard": "Vazgeç",
       "save": "Kaydet",
       "lastSaved": "Son kaydedilme: {time}",
       "saved": "Ayarlar kaydedildi",
       "savedOff": "Kaydedildi. Bu kuruluş için analiz planlanmadı.",
       "savedFirstRun": "Kaydedildi. İlk çalıştırmanın zamanı geldi.",
       "saveFailed": "Ayarlar kaydedilemedi: {message}",
-      "runNowHeading": "Şimdi çalıştır",
-      "runNowHint": "Bir sonrakini beklemek yerine şimdi bir çalıştırma isteyin. Bir çalıştırmanın zamanı gelmişse veya bir çalıştırma sürüyorsa, bu isteği o çalıştırma yanıtlar.",
       "runNow": "Şimdi çalıştır",
       "runNeedsEnabled": "Önce Advisor'ı aç",
       "run_queued": "Çalıştırma istendi. Sayfalar, çalıştırma tamamlanana kadar önceki sonuçları göstermeye devam eder.",
@@ -41886,7 +41983,9 @@
       "rulesHeading": "Bulgular nasıl belirlenir",
       "patternRuleLabel": "Günlük deseni",
       "patternRule": "Günlükler. Örneklenen tam metin arama alanında en fazla metni tutan en büyük 20 grup. Koşulu kendi örneklenen satırlarının tümüyle eşleştiğinde ve diğer satırlar eşleşmelerinin en fazla %5'i olduğunda listelenir",
-      "rulesNote": "Bu kurallar her kuruluş için aynıdır. Bir bulgu durumunuza uymuyorsa o bulguyu yok sayın."
+      "rulesNote": "Bu kurallar her kuruluş için aynıdır. Bir bulgu durumunuza uymuyorsa o bulguyu yok sayın.",
+      "scheduleHelp": "Analizin ne zaman çalıştığı ve ne kadar geriye baktığı.",
+      "lastRunLabel": "Son çalıştırma"
     },
     "rule": {
       "where": "Nerede",
@@ -41894,8 +41993,6 @@
       "field": "Alan",
       "value": "Değer",
       "listValue": "Değerler, virgülle ayrılmış",
-      "removeTerm": "Bu terimi kaldır",
-      "addTerm": "Terim ekle",
       "operators": {
         "in": "şunlardan biri",
         "not_in": "şunların hiçbiri değil",
@@ -41911,7 +42008,8 @@
       "title": {
         "rows": "Satırları bırak",
         "field": "Bir alanı bırak",
-        "stream": "Bir metriği bırak"
+        "stream": "Bir metriği bırak",
+        "aggregation": "Etiketleri birleştir"
       },
       "condition": "Koşul",
       "runAgain": "Yeniden önizle",
@@ -41921,23 +42019,31 @@
       "runsColumn": "Çalıştırma",
       "applied": "Uyguladım",
       "existing": "Bu kural zaten izleniyor: {by}, {time} tarihinde kaydetti.",
-      "openApplied": "Uygulananları aç",
       "volume": "Neyi bıraktığı",
       "countLine": "Son 7 gündeki {total} satırın {matched} tanesi eşleşiyor ({share}): günde yaklaşık {perDay} satır ve {bytes}.",
       "countLineNoBytes": "Son 7 gündeki {total} satırın {matched} tanesi eşleşiyor ({share}): günde yaklaşık {perDay} satır.",
       "countLinePartial": "Şimdiye kadar okunan {total} satırdan {matched} tanesi eşleşiyor. Sayım yarıda kesildi, bu yüzden günlük değer gösterilmiyor.",
-      "streamLine": "Günde {bytes} ve {rows} satır. | Günde {bytes} ve {rows} satır.",
       "fieldLine": "Günde yaklaşık {bytes}, akışın depolanan baytlarının {share} kadarı; satırların {empty} kadarında boş.",
       "fieldNoSize": "En son örnekte bu alan için boyut yok.",
       "periodCount": "Şimdi, izinlerinizle son {days} gün üzerinden sayıldı. Baytlar akışın ortalama satır boyutunu kullanır.",
       "periodSample": "Alan boyutu, {time} tarihli örnekten tahmin edildi.",
       "periodVolume": "Akış hacmi, {time} tarihli çalıştırma itibarıyla.",
-      "dependencies": "Neyin daha az veri göreceği (son {days} gün)",
-      "dependenciesWarning": "Kayıtlı nesneler veya sorgular bu kuralın bıraktığı veriyi okuyor. Kural uygulandığında daha az veri görecekler.",
-      "dependenciesNone": "Denetlenenlerin hiçbiri bu kuralın bıraktığı veriyi okumuyor.",
-      "checked": "Denetlenen: panolar, uyarılar, işlem hatları ve son {days} günün sorguları.",
-      "checkedObjects": "Denetlenen: panolar, uyarılar ve işlem hatları.",
-      "why": "Neden",
+      "dependencies": {
+        "stream": "Bu metriği kullanan bir şey var mı?",
+        "field": "Bu alanı kullanan bir şey var mı?",
+        "rows": "Bu satırları kullanan bir şey var mı?"
+      },
+      "dependenciesWarning": {
+        "one": "Evet. Bazı panolar, uyarılar veya aramalar bunu bıraktıktan sonra daha az veri görecek.",
+        "rows": "Evet. Bazı panolar, uyarılar veya aramalar bunları bıraktıktan sonra daha az veri görecek."
+      },
+      "dependenciesNone": {
+        "one": "Hayır. Bunu kullanan hiçbir şey bulamadık.",
+        "rows": "Hayır. Bunları kullanan hiçbir şey bulamadık."
+      },
+      "checked": "Kontrol ettik: gösterge panoları, uyarılar, işlem hatları ve son {days} gündeki aramalar",
+      "checkedObjects": "Kontrol ettik: gösterge panoları, uyarılar ve işlem hatları",
+      "why": "Bu neden öneriliyor: {reason}",
       "reason": {
         "names_field": "Kuralın bir alanını kullanır",
         "reads_stream": "Bu akışı okur",
@@ -41960,40 +42066,71 @@
           "select": "{count} sorgu alanı seçti | {count} sorgu alanı seçti"
         }
       },
-      "notChecked": "Denetlenmedi: {kinds}",
+      "notChecked": {
+        "one": "Denetleyemediklerimiz: {list}. Bırakmadan önce bunları kendiniz denetleyin.",
+        "rows": "Denetleyemediklerimiz: {list}. Bırakmadan önce bunları kendiniz denetleyin."
+      },
       "queriesTruncated": "Yalnızca en sık yapılan aramalar denetlendi; daha seyrek olanlar denetlenmedi.",
       "queryTextsMissing": "Aramalar denetlenmedi: kullanım verilerinde arama metni yok.",
       "pathTitle": "Nerede bırakılacağı",
       "atSender": "Gönderen tarafında",
       "inPipeline": "Bir pipeline'da",
-      "senderNote": "Aktarımdan ve ücretlendirilen alımdan tasarruf sağlar. Bloğu gönderene ekleyin, sonra geri dönüp Uyguladım'a tıklayın.",
-      "keys": "Gönderendeki adlar",
-      "keysHelp": "Kod parçası ve Fleet değişikliği sağdaki adları kullanır. Depolanan bir ad, göndericinizin kullandığı addan farklı olabilir; öyleyse düzeltin.",
-      "storedName": "Depolanan ad",
-      "senderName": "Gönderendeki ad",
-      "pipelineNote": "Akışın gerçek zamanlı işlem hattına, bu terimlerden herhangi biri doğru olduğunda bir kaydı tutan bir koşul düğümü ekleyin, ardından Uyguladım'a tıklayın. Veri alımı yine de ücretlendirilir.",
+      "senderNote": "Bu bloğu göndericinize ekleyin, ardından Uyguladım'a tıklayın.",
+      "pipelineNote": "Akışın gerçek zamanlı işlem hattına, bu koşullardan herhangi biri doğru olduğunda bir kaydı tutan bir koşul düğümü ekleyin, ardından Uyguladım'a tıklayın. Veri alımı yine de ölçümlenmeye devam eder.",
       "vrlNote": "Bu işlevi akışın gerçek zamanlı pipeline'ına ekleyin, sonra Uyguladım'a tıklayın. Alım hâlâ ücretlendirilir.",
       "tracked": "Kural Uygulananlar altında izleniyor",
       "trackFailed": "Kural kaydedilemedi: {message}",
       "saveDraft": "Fleet taslağı olarak kaydet",
-      "createPipeline": "İşlem hattını oluştur",
-      "extendPipeline": "İşlem hattına ekle",
       "otherSenders": "Fleet'in yönetmediği bir gönderici için aynı bloğu elle ekleyin.",
-      "pipelineCreate": "Danışman, bu satırları düşürmek için bu akışta {name} gerçek zamanlı işlem hattını oluşturur. Akışın tek işlem hattı yuvasını kullanır.",
-      "pipelineExtend": "Danışman bu kuralı, bu satırları düşüren {name} işlem hattına ekler.",
-      "pipelineAutoNote": "Danışman bu koşulu kendisi yazar: bu terimlerden herhangi biri doğru olduğunda bir kaydı tutar. Veri alımı yine de ücretlendirilir.",
-      "pipelineCreateField": "Danışman, bu alanı silen {function} fonksiyonunu kaydeder, ardından bunu çalıştırmak için bu akışta {name} gerçek zamanlı işlem hattını oluşturur. Akışın tek işlem hattı yuvasını kaplar.",
-      "pipelineExtendField": "Danışman bu alanı, {name} işlem hattının çalıştırdığı {function} fonksiyonunda siler.",
-      "pipelineAutoNoteField": "Danışman bu fonksiyonu kendisi yazar: alanı her kayıttan siler. Veri alımı hâlâ ölçümlenir.",
+      "pipelineCreate": "Danışman, bu satırları atmak için {name} işlem hattını oluşturur. Akışın tek işlem hattı yuvasını kullanır. Veri alımı yine de ölçümlenmeye devam eder.",
+      "pipelineExtend": "Danışman bu kuralı {name} işlem hattına ekler. Veri alımı yine de ölçümlenmeye devam eder.",
+      "pipelineCreateField": "Danışman, bu alanı atmak için {name} işlem hattını oluşturur. Akışın tek işlem hattı yuvasını kullanır. Veri alımı yine de ölçümlenmeye devam eder.",
+      "pipelineExtendField": "Danışman bu alanı {name} işlem hattında atar. Veri alımı yine de ölçümlenmeye devam eder.",
       "draftSaved": "Fleet taslağı olarak kaydedildi ve Uygulananlar altında izleniyor. Fleet'te yayımlayın ve dağıtın.",
-      "pipelineSaved": "İşlem hattı kaydedildi ve kural Uygulananlar altında izleniyor"
+      "pipelineSaved": "İşlem hattı kaydedildi ve kural Uygulananlar altında izleniyor",
+      "outdated": "Güncel değil",
+      "enterValue": "Bir değer girin",
+      "regexInvalid": "Bu düzenli ifade geçerli değil: {detail}",
+      "usePipeline": "İşlem hattı kullan",
+      "openRule": "Kuralı aç",
+      "newDataOnly": "Yalnızca yeni verilere uygulanır. Bırakılan veriler saklanmaz ve geri alınamaz.",
+      "newDataOnlyField": "Yalnızca yeni verilere uygulanır. Akış özgün verileri saklamıyorsa bırakılan alan geri alınamaz.",
+      "blocked": {
+        "incomplete": "Devam etmek için bir alan seçin ve her koşula bir değer girin.",
+        "regex": "Devam etmek için düzenli ifadeyi düzeltin.",
+        "previewFailed": "Önizleme başarısız oldu. Devam etmek için yeniden deneyin.",
+        "checking": "Bu kuralın neyi bıraktığı denetleniyor…",
+        "countFailed": "Sayım tamamlanmadı. Devam etmek için yeniden deneyin.",
+        "noRows": "Akışta son {days} günde satır yok, bu yüzden kural denetlenemiyor."
+      },
+      "drop": "Bırak",
+      "metricLine": "Bu metriğin yeni verileri artık saklanmayacak. Bu, günde {bytes} ({samples} örnek) tasarruf sağlar. | Bu metriğin yeni verileri artık saklanmayacak. Bu, günde {bytes} ({samples} örnek) tasarruf sağlar.",
+      "senderNameMetric": "Göndericideki metrik adı",
+      "senderNameField": "Göndericideki {field} adı",
+      "senderNameHelp": "Göndericiniz başka bir ad kullanıyorsa, örneğin noktalı bir ad, bunu değiştirin.",
+      "senderNoteCollector": "Ardından {processor} öğesini OpenObserve'e aktaran her metrik işlem hattına ekleyin.",
+      "senderNotePrometheus": "Relabel kuralını buraya gönderen remote_write bölümüne ekleyin.",
+      "rows": {
+        "dropped": "Bırakılan satırlar",
+        "kept": "Tutulan satırlar",
+        "newest": "En yeni {count} satır | En yeni {count} satır",
+        "noneDropped": "Son {days} günde bu koşula uyan satır yok.",
+        "noneKept": "Bu koşul son {days} günün tüm satırlarını bırakır."
+      },
+      "addCondition": "Koşul ekle",
+      "removeCondition": "Bu koşulu kaldır",
+      "showDetails": "Ayrıntıları göster",
+      "hideDetails": "Ayrıntıları gizle",
+      "howUsed": "Nasıl kullanılıyor",
+      "aboutFigures": "Bu rakamlar hakkında",
+      "senderRefused": "Gönderici bu koşulu uygulayamaz. Bunun yerine bu satırları bir işlem hattında bırakın."
     },
     "applied": {
-      "count": "{count} izlenen kural | {count} izlenen kural",
       "kind": {
         "rows": "Satırlar",
         "field": "Alan",
-        "stream": "Metrik"
+        "stream": "Metrik",
+        "aggregation": "Birleştirilen etiketler"
       },
       "wholeStream": "Akışın tamamı",
       "path": {
@@ -42007,15 +42144,39 @@
       "registeredBy": "Kaydeden",
       "registeredAt": "Kayıt zamanı",
       "empty": "İzlenen kural yok",
-      "emptyHelp": "Bir kural, uyguladıktan ve Uyguladım'a tıkladıktan sonra burada görünür.",
       "effect": "Etki",
-      "stop": "İzlemeyi durdur",
-      "stopTitle": "Bu kuralın izlenmesi durdurulsun mu?",
-      "stopMessage": "Advisor kuralı unutur. Gönderendeki veya pipeline'daki değişiklik kalır; geri almayı orada yapın.",
-      "stopped": "Kuralın izlenmesi durduruldu",
-      "stopFailed": "İzleme durdurulamadı: {message}",
+      "stop": "Listeden kaldır",
+      "stopTitle": "Bu kural listeden kaldırılsın mı?",
+      "stopMessage": {
+        "collector_manual": "Bu, bırakmayı kapatmaz. Veriler bırakılmaya devam eder. Kapatmak için bloğu göndericinin yapılandırmasından kaldırın.",
+        "pipeline_manual": "Bu, bırakmayı kapatmaz. Veriler bırakılmaya devam eder. Kapatmak için koşulu veya işlevi akışın işlem hattından kaldırın."
+      },
+      "stopped": "Kural listeden kaldırıldı",
+      "stopFailed": "Kural listeden kaldırılamadı: {message}",
+      "turnOff": "Kapat",
+      "turnOffTitle": "Bu kural kapatılsın mı?",
+      "turnOffMessage": {
+        "pipeline": "Advisor bu kuralı kendi işlem hattından kaldırır; yeni veriler artık bırakılmaz. Daha önce bırakılan veriler geri getirilemez.",
+        "fleet": "Advisor bu kuralı Fleet yapılandırmasından kaldırır ve yeni bir sürüm yayımlar. Bırakma, bu sürümü Fleet'te dağıttığınızda durur. Kural yalnızca taslağınızdaysa yalnızca taslak değişir. Daha önce bırakılan veriler geri getirilemez."
+      },
+      "turnedOff": {
+        "pipeline_changed": "Kural kapatıldı; yeni veriler artık bırakılmıyor",
+        "draft_changed": "Kural Fleet taslağınızdan kaldırıldı",
+        "version_published": "Kuralı içermeyen {version} sürümü yayımlandı. Bırakmayı durdurmak için Fleet'te dağıtın.",
+        "record_only": "Kural zaten yerinde yoktu, bu yüzden yalnızca listeden kaldırıldı",
+        "fleet_record_only": "Fleet yapılandırmasında kural artık yok, bu yüzden yalnızca listeden kaldırıldı. Toplayıcılar hâlâ eski bir sürümü çalıştırıyorsa en son sürümü dağıtın."
+      },
+      "turnOffFailed": "Kural kapatılamadı: {message}",
       "pending": "Beklemede",
-      "streamDeleted": "Akış silindi"
+      "streamDeleted": "Akış silindi",
+      "emptyStart": "Genel Bakış'ta bir önerinin Bırak düğmesiyle başlayın. Uyguladığınız her kural burada görünür.",
+      "goToOverview": "Genel Bakış'a git",
+      "search": "Kural ara",
+      "merge": {
+        "turnOff": "Advisor bu kuralı Fleet yapılandırmasından kaldırır ve yeni bir sürüm yayımlar. Bu sürümü Fleet'te dağıttığınızda yeni veriler etiketleri korur. Kural yalnızca taslağınızdaysa yalnızca taslak değişir. Kaldırılmış etiketler geri getirilemez.",
+        "stop": "Bu, birleştirmeyi geri almaz: etiketler kaldırılmaya devam eder. Geri almak için bloğu toplayıcının yapılandırmasından kaldırın.",
+        "versionPublished": "Kural olmadan {version} sürümü yayımlandı. Etiketleri yeniden korumak için Fleet'te dağıtın."
+      }
     },
     "effect": {
       "titleRows": "Bırakılan: {rule}",
@@ -42025,12 +42186,14 @@
       "chart": {
         "rows": "Koşulla eşleşen satırlar, günlük",
         "field": "{field} alanının bulunduğu satırlar, günlük",
-        "stream": "Alınan satırlar, günlük"
+        "stream": "Alınan satırlar, günlük",
+        "aggregation": "Alınan satırlar, günlük"
       },
       "dayValue": {
         "rows": "{count} eşleşen satır | {count} eşleşen satır",
         "field": "Alanı içeren {count} satır | Alanı içeren {count} satır",
-        "stream": "{count} satır | {count} satır"
+        "stream": "{count} satır | {count} satır",
+        "aggregation": "{count} satır | {count} satır"
       },
       "markRegistered": "Kesikli çizgi, kuralın kaydedildiği anı gösterir: {time}.",
       "markRollout": "Kesikli çizgi, dağıtımın başladığı anı gösterir: {time}.",
@@ -42048,7 +42211,8 @@
         "notApplicable": "Uygulanamaz",
         "othersNote": {
           "field": "Bir alan kuralı satır sayılarını değiştirmez.",
-          "stream": "Metriğin tamamı bilerek kaldırılır."
+          "stream": "Metriğin tamamı bilerek kaldırılır.",
+          "aggregation": "Yalnızca bu metriğin serileri birleştirilir."
         },
         "othersLater": "Kural etkili olduğunda denetlenir",
         "othersFell": "Diğer satırlar azaldı",
@@ -42056,12 +42220,12 @@
       },
       "openFleet": "Fleet'te aç",
       "openPipeline": "İşlem hattını aç",
-      "streamDeleted": "{stream} akışı silindi, bu yüzden ölçülecek bir şey yok. Artık gerekmediğinde kuralın izlenmesini durdurun.",
+      "streamDeleted": "{stream} akışı silindi, bu nedenle ölçülecek bir şey yok.",
       "leftBehind": {
         "collector_manual": "Blok göndericinin yapılandırmasında kalır; bu akışa artık hiçbir gönderici yazmıyorsa oradan kaldırın.",
         "pipeline_manual": "Koşul veya işlev pipeline'da kalır ve bu adla bir akış oluşturulursa yeniden çalışır; artık gerekmiyorsa oradan kaldırın.",
-        "fleet": "Değişiklik Fleet yapılandırmasında kalır; artık gerekmiyorsa onu içermeyen bir sürüm yayımlayın.",
-        "pipeline": "Advisor'ın işlem hattı akışla birlikte silinmedi ve bu adla bir akış oluşturulursa yeniden çalışır; artık gerekmiyorsa İşlem hatları bölümünden silin."
+        "fleet": "Değişiklik Filo yapılandırmasında kalır. Kuralı kapatarak onu içermeyen bir sürüm yayımlayın.",
+        "pipeline": "Danışman'ın işlem hattı akışla birlikte silinmedi ve bu adda bir akış oluşturulursa yeniden etki eder. Kuralı kapatarak işlem hattından kaldırın."
       },
       "state": {
         "in_effect": "Etkili",
@@ -42083,7 +42247,8 @@
       "quantity": {
         "rows": "Günlük eşleşen satırlar: önce {before}, sonra {after}",
         "field": "Günlük alanı içeren satırlar: önce {before}, sonra {after}",
-        "stream": "Günlük satırlar: önce {before}, sonra {after}"
+        "stream": "Günlük satırlar: önce {before}, sonra {after}",
+        "aggregation": "Günlük satırlar: önce {before}, sonra {after}"
       },
       "others": "Günlük diğer satırlar: önce {before}, sonra {after}",
       "collateral": "Kuralla eşleşmeyen satırlar yarıdan fazla düştü. Değişikliğin yalnızca olması gerekeni bıraktığını kontrol edin.",
@@ -42091,12 +42256,13 @@
       "undo": {
         "collector_manual": "Geri almak için bloğu göndericinin yapılandırmasından kaldırın.",
         "pipeline_manual": "Geri almak için koşulu veya işlevi akışın pipeline'ından kaldırın.",
-        "fleet": "Geri almak için yapılandırmanın önceki sürümünü Fleet'te yayımlayın.",
-        "pipeline": "Geri almak için koşulu Advisor'ın işlem hattından kaldırın veya işlem hattını devre dışı bırakın."
+        "fleet": "Geri almak için kuralı kapatın: Danışman onu içermeyen bir sürüm yayımlar, ardından bunu Filo'da dağıtırsınız.",
+        "pipeline": "Geri almak için kuralı kapatın: Danışman onu işlem hattından kaldırır."
       },
       "fleet": {
         "draft_in_fleet": "Fleet'te taslak",
         "draft_discarded": "Taslak atıldı",
+        "incomplete": "Eksik",
         "published_not_rolled_out": "Yayımlandı, dağıtılmadı",
         "rolling_out": "Dağıtılıyor",
         "rolled_out": "Dağıtıldı",
@@ -42104,13 +42270,19 @@
         "explain": {
           "draft_in_fleet": "Değişiklik yapılandırmanın taslağında. Fleet'te yayımlayın.",
           "draft_discarded": "Ne taslakta ne de sonraki bir sürümde değişiklik var; atıldı veya kaldırıldı.",
+          "incomplete": "Yapılandırma bu değişikliğin yalnızca bir kısmını içeriyor; bu nedenle metrik kaybolabilir veya iki kez depolanabilir. Bu kuralı kapatın, ardından etiketleri yeniden birleştirin.",
           "published_not_rolled_out": "{version} sürümünde değişiklik var; henüz hiçbir filo onu çalıştırmıyor.",
           "rolling_out": "{version} sürümü {time} tarihinden beri dağıtılıyor.",
           "rolled_out": "{version} sürümü {time} tarihinden beri bir filoda çalışıyor."
         }
       },
       "tooEarlyRollout": "Dağıtım bir saatten kısa süre önce başladı. Daha sonra tekrar açın.",
-      "periodRollout": "Önce: dağıtımın başladığı {registered} anına kadarki 7 gün. Sonra: {since} itibarıyla."
+      "periodRollout": "Önce: dağıtımın başladığı {registered} anına kadarki 7 gün. Sonra: {since} itibarıyla.",
+      "titleAggregation": "Birleştirilen etiketler: {labels}",
+      "explainMerge": {
+        "in_effect": "Birleştirilen etiketler artık gelmiyor.",
+        "not_in_effect": "Birleştirilen etiketler hâlâ geliyor. Değişikliğin Collector'a ulaştığını ve her göndericinin ondan geçtiğini kontrol edin."
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42131,7 +42303,8 @@
       "alert": "uyarı",
       "pipeline": "işlem hattı",
       "anomaly_detection": "anomali tespiti",
-      "saved_views": "kayıtlı görünümler"
+      "saved_views": "kayıtlı görünümler",
+      "slo": "SLO"
     },
     "patterns": {
       "about": "Bu kalıplar hakkında",
@@ -42154,7 +42327,6 @@
     "merge": {
       "open": "Birleştirmeyi analiz et",
       "title": "Etiketleri birleştir",
-      "subTitle": "{count} etiketin birleştirilmesinin önizlemesi; hiçbir şey değişmez. | {count} etiketin birleştirilmesinin önizlemesi; hiçbir şey değişmez.",
       "saves": "Birleştirmenin sağladığı kazanç",
       "period": "Son {minutes} dakikadaki yaklaşık etkin seriler: {range}. | Son {minutes} dakikadaki yaklaşık etkin seriler: {range}.",
       "notCounted": "Sayılmadı.",
@@ -42194,11 +42366,16 @@
         "objectsNotScanned": "Tamamlanmış hiçbir çalıştırma kayıtlı nesneleri henüz taramadı.",
         "runErrors": "Son çalıştırma hatalarla bitti, bu yüzden bazı bilgiler eksik olabilir: {error}",
         "objectsNotChecked": "Bu tür kayıtlı nesneler denetlenmez: {kinds}.",
-        "labelLookups": "Prometheus API üzerinden yapılan etiket ve seri aramaları kaydedilmez.",
-        "attributeMapping": "Her etiketin hangi toplayıcı özniteliğinden geldiği doğrulanmadı.",
-        "notACounter": "Yalnızca kümülatif sayaçlar toplanır; bu metrik bir {type}."
-      }
-    }
+        "labelLookups": "Prometheus API üzerinden yapılan etiket ve seri aramaları kaydedilmez."
+      },
+      "config": "Önerilen Collector yapılandırması",
+      "configIntro": "{labels} etiketlerini Collector'da kaldırır. Metriğin adı değişmez.",
+      "configExisting": "Bir kural bu metriğin {labels} etiketlerini zaten birleştiriyor. Başka etiketleri birleştirmek için önce o kuralı uygulananlar listesinden çıkarın.",
+      "configByHand": "Bunu Collector'a ekleyin, sonra geri dönüp Uyguladım'a tıklayın.",
+      "checking": "Yapılandırma hazırlanıyor…"
+    },
+    "subtitle": "Kullanılmayan, gereğinden büyük ve hassas telemetriyi bulun ve harekete geçin",
+    "lastRun": "Son çalıştırma: {date}, {time}"
   },
   "secrets": {
     "title": "Gizli değerler",
@@ -42240,7 +42417,7 @@
       "sourceCloudHelp": "Kullanıldığında harici bir kasadan okunur. Daha sonra değiştirilemez.",
       "sourceNoManageHelp": "Bulut gizli değeri harici kasa yönetimi iznini gerektirir. Daha sonra değiştirilemez.",
       "value": "Değer",
-      "valueHelp": "Yalnızca yazılabilir. En az 4 karakter.",
+      "valueHelp": "Yalnızca yazılabilir. Çok kısa değerler yanıtlarda maskelenmez.",
       "valuePlaceholder": "Değer girin",
       "showValue": "Değeri göster",
       "hideValue": "Değeri gizle",
@@ -42268,8 +42445,8 @@
       "nameInvalid": "Harf, rakam ve _ kullanın; harf veya _ ile başlayın.",
       "nameTaken": "Bu ada sahip bir gizli bilgi zaten var.",
       "nameReferenced": "Bu ad zaten başka bir yerde kullanılıyor. Başka bir ad seçin.",
-      "valueTooShort": "En az 4 karakter kullanın.",
       "backendRequired": "Bir harici kasa seçin.",
+      "locatorRequired": "Gizli bilginin kasada nerede saklandığını girin.",
       "notFound": "Bu gizli bilgi veya harici kasa artık mevcut değil.",
       "forbiddenLead": "Bu gizli bilgiyi değiştirme izniniz yok.",
       "forbiddenDetail": "Erişiminiz olması gerektiğini düşünüyorsanız yöneticinizle iletişime geçin.",
@@ -42382,6 +42559,8 @@
       "createPersists": "Gizli bilgi, bu formdan kaydetmeden ayrılsanız bile şimdi oluşturulur.",
       "valueHelp": "Yalnızca yazılabilir. Kimse geri okuyamaz.",
       "uses": "{names} tarafından kullanılıyor.",
+      "usesNoRedirect": "{names} kullanır. Yönlendirmeler izlenmez.",
+      "noRedirect": "Yönlendirmeler izlenmez.",
       "row": {
         "noUse": "Bu gizli bilgiyi kullanamazsınız",
         "insecure": "Yalnızca https üzerinden gönderilir"

@@ -20,6 +20,7 @@ import * as vueRouter from "vue-router";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import reports from "@/services/reports";
+import { queryClient as appQueryClient } from "@/composables/query/queryClient";
 import ReportList from "./ReportList.vue";
 import { reportDraftId } from "./reportDraft";
 import { resetListViewState, useListViewState } from "@/composables/useListViewState";
@@ -259,6 +260,49 @@ describe("ReportList", () => {
   });
 
   // ── Render ──────────────────────────────────────────────────────────────
+
+  describe("load failure", () => {
+    const mountFailing = async (status: number) => {
+      wrapper.unmount();
+      appQueryClient.clear();
+      vi.mocked(reports.listByFolderId).mockRejectedValue({ response: { status } });
+      wrapper = mountComponent().wrapper;
+      await flushPromises();
+    };
+
+    it("shows the load-error state, not no-reports, on a 500", async () => {
+      await mountFailing(500);
+      const presets = wrapper
+        .findAllComponents({ name: "OEmptyState" })
+        .map((c) => c.props("preset"));
+      expect(presets).toContain("load-error");
+      expect(presets).not.toContain("no-reports");
+    });
+
+    it("keeps the filtered empty state when a refresh fails with reports on screen", async () => {
+      await flushPromises();
+      vi.mocked(reports.listByFolderId).mockRejectedValue({ response: { status: 500 } });
+      await (wrapper.vm as any).refreshReports()?.catch?.(() => {});
+      (wrapper.vm as any).filterQuery = "no-such-report";
+      await flushPromises();
+      expect(vi.mocked(reports.listByFolderId)).toHaveBeenCalledTimes(2);
+      const presets = wrapper
+        .findAllComponents({ name: "OEmptyState" })
+        .map((c) => c.props("preset"));
+      expect(presets).not.toContain("load-error");
+      expect(presets).toContain("no-reports");
+    });
+
+    it("does not show load-error on a 403", async () => {
+      await mountFailing(403);
+      const presets = wrapper
+        .findAllComponents({ name: "OEmptyState" })
+        .map((c) => c.props("preset"));
+      expect(presets).not.toContain("load-error");
+      expect((wrapper.vm as any).forbidden).toBe(true);
+      expect((wrapper.vm as any).loadFailed).toBe(false);
+    });
+  });
 
   // ── Initialization ───────────────────────────────────────────────────────
 

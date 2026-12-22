@@ -68,10 +68,7 @@ pub async fn watch() -> Result<(), anyhow::Error> {
                     }
                 };
                 let built = cd.build_key(org, name).await;
-                // A failed build of a changed config removes the key; it never keeps the old one.
-                let login_ref = built.is_ok() && holds_ref(&cd);
-                super::cache::changed(&kname);
-                super::cache::install(kname, built, login_ref);
+                super::cache::install_changed(kname, built, holds_ref(&cd));
             }
             Event::Delete(ev) => {
                 let item_key = ev.key.strip_prefix(prefix).unwrap();

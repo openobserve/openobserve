@@ -263,8 +263,8 @@ pub fn fold_name(name: &str) -> String {
     name.to_ascii_uppercase()
 }
 
-/// Whether `text` is well-formed refs and at most a leading scheme word such as `Bearer`, so
-/// showing it reveals no literal credential.
+/// Whether `text` is well-formed refs and at most a leading scheme word such as `Bearer` set off
+/// by whitespace, so showing it reveals no literal credential (`LITERAL{{secrets.X}}` is mixed).
 pub fn holds_only_refs(text: &str) -> bool {
     let Ok(refs) = parse_refs(text) else {
         return false;
@@ -276,9 +276,11 @@ pub fn holds_only_refs(text: &str) -> bool {
         .windows(2)
         .map(|pair| &text[pair[0].end..pair[1].start]);
     let tail = refs.last().map_or("", |last| &text[last.end..]);
-    let scheme = text[..first.start].trim();
-    between.chain([tail]).all(|gap| gap.trim().is_empty())
-        && scheme.chars().all(|c| c.is_ascii_alphabetic())
+    let prefix = text[..first.start].trim_start();
+    let scheme = prefix.trim_end();
+    let scheme_ok = scheme.is_empty()
+        || (scheme.len() < prefix.len() && scheme.chars().all(|c| c.is_ascii_alphabetic()));
+    between.chain([tail]).all(|gap| gap.trim().is_empty()) && scheme_ok
 }
 
 pub fn default_port(scheme: &str) -> Option<u16> {
@@ -740,6 +742,7 @@ mod tests {
             "{{secrets.KEY}}",
             " {{secrets.KEY}} ",
             "Bearer {{secrets.KEY}}",
+            " Bearer {{secrets.KEY}} ",
             "{{secrets.A}} {{secrets.B}}",
         ] {
             assert!(holds_only_refs(text), "{text:?}");
@@ -751,6 +754,8 @@ mod tests {
             "{{secrets.KEY}} sk-literal",
             "{{secrets.A}}:pw{{secrets.B}}",
             "Bearer sk-1 {{secrets.KEY}}",
+            "LITERAL{{secrets.KEY}}",
+            "Bearer{{secrets.KEY}}",
             "{{secret.KEY}}",
         ] {
             assert!(!holds_only_refs(text), "{text:?}");

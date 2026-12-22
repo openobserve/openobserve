@@ -19,35 +19,49 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OTable
       :frame="false"
       data-test="telemetry-advisor-ignored-table"
-      :data="rows"
+      :data="shownRows"
       :columns="columns"
       row-key="id"
+      :pagination="showRows ? 'client' : 'none'"
+      :show-header="showRows"
       :page-size="20"
+      :skeleton-rows="6"
       :page-size-options="[20, 50, 100]"
       :show-global-filter="false"
+      persist-columns
+      table-id="telemetry-advisor-ignored"
       :loading="ignoresQuery.isPending.value"
       :error="loadError"
       :row-actions="rowActions"
     >
       <template #toolbar>
-        <OText variant="meta" class="min-h-8.5 flex-1 content-center">{{
-          t("telemetryAdvisor.ignored.count", { count: rows.length }, rows.length)
-        }}</OText>
+        <div class="min-w-0 flex-1 max-md:min-w-40">
+          <OSearchInput
+            v-if="showRows"
+            v-model="search"
+            class="w-full"
+            :placeholder="t('telemetryAdvisor.ignored.search')"
+            clearable
+            data-test="telemetry-advisor-ignored-search"
+          />
+        </div>
       </template>
       <template #toolbar-trailing>
-        <OButton
+        <ORefreshButton
+          layout="inline"
           variant="outline"
-          size="icon-sm"
-          icon-left="refresh"
+          :last-run-at="updatedAt"
           :loading="ignoresQuery.isFetching.value"
           data-test="telemetry-advisor-ignored-refresh"
           @click="refresh"
-        >
-          <OTooltip side="bottom" :content="t('telemetryAdvisor.refresh')" />
-        </OButton>
+        />
       </template>
       <template #cell-kind="{ row }">
-        <OTag type="advisorFindingKind" :value="row.kind" />
+        <OTag
+          type="advisorFindingKind"
+          :value="row.kind"
+          :variant="row.kind === 'sensitive_field' ? 'amber-soft' : undefined"
+        />
       </template>
       <template #cell-target="{ row }">
         <AdvisorTarget :finding="row" />
@@ -59,26 +73,36 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #empty>
         <OEmptyState
           v-if="!ignoresQuery.isPending.value"
-          size="block"
+          size="hero"
           illustration="box"
-          :title="t('telemetryAdvisor.ignored.empty')"
+          :title="filtered ? undefined : t('telemetryAdvisor.ignored.empty')"
+          :description="filtered ? undefined : t('telemetryAdvisor.ignored.emptyStart')"
+          :filtered="filtered"
+          :action-label="t('telemetryAdvisor.applied.goToOverview')"
+          action-id="advisor-overview"
+          @action="onEmptyAction"
         />
       </template>
       <template #error="{ message }">
-        <OEmptyState preset="load-error" :description="raw(message)" @action="refresh" />
+        <OEmptyState
+          preset="load-error"
+          size="hero"
+          :description="raw(message)"
+          @action="refresh"
+        />
       </template>
     </OTable>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
+import { useRouter } from "vue-router";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
-import OButton from "@/lib/core/Button/OButton.vue";
-import OText from "@/lib/core/Typography/OText.vue";
-import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
+import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -89,35 +113,53 @@ import { serverMessage, type IgnoreRecord } from "@/services/telemetry_advisor";
 import { advisorIgnoresQuery, restoreFindingMutation } from "@/services/telemetry_advisor.queries";
 import analytics from "@/services/product_analytics";
 import AdvisorTarget from "./AdvisorTarget.vue";
+import { advisorLocation } from "./advisorRoute";
+import { useUpdatedAt } from "./useUpdatedAt";
 
 const { t } = useI18nTyped();
+const router = useRouter();
 const orgId = useOrgId();
 const ignoresQuery = useQuery(() =>
   Object.assign(advisorIgnoresQuery(orgId.value), { enabled: !!orgId.value }),
 );
 const restore = useMutation(() => restoreFindingMutation(orgId.value));
 const rows = computed(() => ignoresQuery.data.value ?? []);
+const updatedAt = useUpdatedAt(ignoresQuery.dataUpdatedAt);
+const search = ref("");
+const filtered = computed(() => !!search.value.trim() && rows.value.length > 0);
+const shownRows = computed(() => {
+  const needle = search.value.trim().toLowerCase();
+  if (!needle) return rows.value;
+  return rows.value.filter((row) =>
+    [row.stream_name, row.field, row.reason, row.created_by].some((text) =>
+      text?.toLowerCase().includes(needle),
+    ),
+  );
+});
+const showRows = computed(() => ignoresQuery.isPending.value || rows.value.length > 0);
 const loadError = computed(() =>
   ignoresQuery.isError.value ? (serverMessage(ignoresQuery.error.value) ?? "") : null,
 );
 
 const columns = computed<OTableColumnDef<IgnoreRecord>[]>(() => [
-  { id: "kind", header: t("telemetryAdvisor.columns.kind"), size: 150 },
+  { id: "kind", header: t("telemetryAdvisor.columns.kind"), size: 150, hideable: true },
   { id: "target", header: t("telemetryAdvisor.columns.target"), size: 280 },
-  { id: "reason", header: t("telemetryAdvisor.columns.reason"), size: 300 },
+  { id: "reason", header: t("telemetryAdvisor.columns.reason"), size: 300, hideable: true },
   {
     id: "by",
     header: t("telemetryAdvisor.columns.ignoredBy"),
     accessorKey: "created_by",
     size: 200,
+    hideable: true,
   },
   {
     id: "when",
     header: t("telemetryAdvisor.columns.ignoredAt"),
     accessorFn: (row) => formatOrgTime(row.created_at / 1000),
     size: 140,
+    hideable: true,
   },
-  { id: "actions", header: raw(""), isAction: true },
+  { id: "actions", header: t("common.actions"), isAction: true },
 ]);
 
 const rowActions = computed(() => [
@@ -143,5 +185,9 @@ const rowActions = computed(() => [
   },
 ]);
 
+const onEmptyAction = () => {
+  if (filtered.value) search.value = "";
+  else void router.push(advisorLocation(orgId.value, { tab: "overview" }));
+};
 const refresh = () => void ignoresQuery.refetch();
 </script>

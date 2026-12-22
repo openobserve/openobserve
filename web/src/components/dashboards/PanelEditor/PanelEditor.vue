@@ -1076,6 +1076,8 @@ const seriesOverridePreviewSource = computed(() => {
     metadata: renderer?.metadata,
     resultMetaData: lastResultMetaData.value,
     hiddenQueries: dashboardPanelData.layout.hiddenQueries ?? [],
+    loading: !!renderer?.loading,
+    failed: !!renderer?.errorDetail?.message,
   };
 });
 

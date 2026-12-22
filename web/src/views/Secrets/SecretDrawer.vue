@@ -234,6 +234,8 @@ const form = useOForm<SecretForm>({
     backendManage: backendManage.value,
   }),
   onSubmit: submit,
+  // A source switch or the name's upper-casing must not put errors on fields the user has not left.
+  validateOn: "leave",
 });
 
 const source = form.useStore((s) => s.values.source);
@@ -312,8 +314,6 @@ function showFailure(err: unknown) {
       return field("name", t("secrets.errors.nameTaken"));
     case "secret_name_referenced":
       return field("name", t("secrets.errors.nameReferenced"));
-    case "value_too_short":
-      return field("value", t("secrets.errors.valueTooShort"));
     case "secret_not_found":
       refusal.value = { lead: t("secrets.errors.notFound") };
       return;

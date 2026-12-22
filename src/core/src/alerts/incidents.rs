@@ -189,6 +189,8 @@ pub struct CorrelationSubject<'a> {
     pub title_inputs: Option<super::incident_title::TitleInputs<'a>>,
     /// The firing's labels as stored on its membership row.
     pub labels: Option<String>,
+    /// The evaluation's other rows reduced to their anchor keys, as stored on the same row.
+    pub row_labels: Option<String>,
     /// Title for a new incident when no template renders one.
     pub case_title: Option<String>,
     /// Case window (µs): join a recent open case with exactly these values, never an ops incident.
@@ -268,6 +270,7 @@ impl CorrelationSubject<'_> {
             alert_kind: self.kind.as_str(),
             correlation_reason,
             labels: self.labels.as_deref(),
+            row_labels: self.row_labels.as_deref(),
             severity: self
                 .severity
                 .or(self.evaluated_severity)
@@ -1183,9 +1186,7 @@ async fn collect_incident_destinations(
     let mut seen: std::collections::HashSet<String> = base_destinations.iter().cloned().collect();
     let mut destinations: Vec<String> = base_destinations.to_vec();
 
-    let incident_alerts = match infra::table::alert_incidents::get_incident_alerts(incident_id)
-        .await
-    {
+    let alert_ids = match infra::table::alert_incidents::incident_alert_ids(incident_id).await {
         Ok(v) => v,
         Err(e) => {
             log::warn!(
@@ -1195,9 +1196,9 @@ async fn collect_incident_destinations(
         }
     };
 
-    for ia in &incident_alerts {
+    for alert_id in &alert_ids {
         if let Some((_folder, other_alert)) =
-            crate::db::alerts::alert::get_alert_from_cache(org_id, &ia.alert_id).await
+            crate::db::alerts::alert::get_alert_from_cache(org_id, alert_id).await
         {
             for dest in other_alert.destinations_for_level(level) {
                 if seen.insert(dest.clone()) {
@@ -1588,9 +1589,7 @@ async fn org_display_name(org_id: &str) -> String {
 /// Send a notification for an incident severity change to all correlated alert destinations.
 #[cfg(feature = "enterprise")]
 async fn send_incident_severity_notification(org_id: &str, incident_id: &str) {
-    let incident_alerts = match infra::table::alert_incidents::get_incident_alerts(incident_id)
-        .await
-    {
+    let alert_ids = match infra::table::alert_incidents::incident_alert_ids(incident_id).await {
         Ok(v) => v,
         Err(e) => {
             log::warn!(
@@ -1600,8 +1599,8 @@ async fn send_incident_severity_notification(org_id: &str, incident_id: &str) {
         }
     };
 
-    let first_alert_id = match incident_alerts.first() {
-        Some(ia) => ia.alert_id.as_str(),
+    let first_alert_id = match alert_ids.first() {
+        Some(id) => id.as_str(),
         None => {
             log::debug!(
                 "[incidents] No alerts in incident {incident_id}, skipping severity notification"
@@ -2368,6 +2367,7 @@ async fn correlate_rows(
         labels: config::meta::alerts::incidents::firing_labels_json(
             &config::meta::alerts::incidents::firing_labels(&alert.query_condition, result_row),
         ),
+        row_labels: other_rows_labels(alert, notify_rows, &semantic_groups, siem),
         case_title,
         siem_case_window,
         case_options,
@@ -2421,21 +2421,13 @@ async fn correlate_rows(
         )
         .await;
     }
-    if siem
-        && !matches!(
-            outcome,
-            IncidentCorrelationOutcome::NewIncidentCreated { .. }
-        )
-        && let Err(e) =
-            infra::table::alert_incidents::mark_security_case(&alert.org_id, outcome.incident_id())
-                .await
-    {
-        log::error!(
-            "[incidents] could not mark {}/{} a security case: {e}",
-            alert.org_id,
-            outcome.incident_id()
-        );
-    }
+    // A reopened ops incident also reports `NewIncidentCreated`; only a created one opened as a
+    // case.
+    let case_marked = !siem
+        || correlation.created
+        || mark_joined_case(&alert.org_id, outcome.incident_id()).await;
+    #[cfg(not(feature = "enterprise"))]
+    let _ = case_marked;
     // Re-read before paging: a check an earlier join spawned may have moved this alert out.
     if moved_out_since_join(&alert.org_id, &outcome, correlation.created, &subject.id).await {
         return Ok(Some(CorrelatedIncident {
@@ -2544,7 +2536,7 @@ async fn correlate_rows(
                 incident_id,
                 &subject.id,
             );
-        } else {
+        } else if case_marked {
             start_unmuted_incident_rca(&alert.org_id, incident_id, routed_origin.as_ref()).await;
         }
     }
@@ -2623,6 +2615,7 @@ pub async fn open_manual_incident(
     groups.insert("service".into(), service.clone());
     groups.insert("where".into(), request.where_key.clone());
     let subject = CorrelationSubject {
+        row_labels: None,
         id: config::meta::service_identity::version_key(
             org,
             &service,
@@ -2809,6 +2802,7 @@ async fn correlate_external_event_with(
     let severity = external.severity.parse().unwrap_or(IncidentSeverity::P3);
     // Build the correlation subject for the external path.
     let subject = CorrelationSubject {
+        row_labels: None,
         id: external.id.clone(),
         name: external.title.clone(),
         org_id: org_id.to_string(),
@@ -3382,6 +3376,7 @@ async fn absorb_roll_up(
                 alert_kind: &link.alert_kind,
                 correlation_reason: cases::ENTITY_REASON,
                 labels: link.labels.as_deref(),
+                row_labels: None,
                 severity: link.severity.as_deref(),
             };
             infra::table::alert_incidents::add_labelled_alert_to_incident(
@@ -4124,6 +4119,25 @@ fn is_worked_case(incident: &infra::table::entity::alert_incidents::Model) -> bo
             .assigned_to
             .as_deref()
             .is_some_and(|a| !a.trim().is_empty())
+}
+
+/// The anchor keys of the rows beyond the first row's own device, which correlation does not
+/// read; none for a security detection.
+fn other_rows_labels(
+    alert: &Alert,
+    notify_rows: &[Map<String, Value>],
+    semantic_groups: &[FieldAlias],
+    siem: bool,
+) -> Option<String> {
+    if siem || notify_rows.len() < 2 {
+        return None;
+    }
+    let fields = o2_enterprise::enterprise::alerts::incident_membership::evidence::GroupFields::new(
+        semantic_groups,
+    );
+    let source = config::meta::alerts::incidents::firing_label_source(&alert.query_condition);
+    let rows = notify_rows.iter().map(|row| source.labels(row));
+    o2_enterprise::enterprise::alerts::incident_map::row_labels_json(rows, &fields)
 }
 
 /// The scalar columns of a result row, as the labels correlation matches on.
@@ -5463,6 +5477,7 @@ async fn correlate_finding(
 
     let reason = CorrelationReason::AlertId.to_string();
     let mut subject = CorrelationSubject {
+        row_labels: None,
         id: f.subject_id.clone(),
         name: f.title.clone(),
         org_id: f.org_id.clone(),
@@ -6263,6 +6278,10 @@ async fn join_ops_incident(
         )
         .await;
     };
+    // Before this join starts a run, so the run's context is built with the case's history blocked.
+    let case_marked = !subject.security_case
+        || existing.security_case
+        || mark_joined_case(org_id, &existing.id).await;
 
     // The write decides under its row lock, so two firings cannot both take the reopen.
     let recorded = match infra::table::incident_events::record_alert(
@@ -6374,7 +6393,12 @@ async fn join_ops_incident(
 
     if is_new_alert_type {
         // A new alert type changes the picture: a fresh run, unless the check moves it out.
-        if subject.membership_checked() {
+        if !case_marked {
+            log::warn!(
+                "[incidents] no run starts for {org_id}/{}: not marked a case",
+                existing.id
+            );
+        } else if subject.membership_checked() {
             membership_on_join(org_id, &existing.id, &subject.id, muted_by, remembered).await;
         } else if muted_by.is_none() {
             start_automatic_rca(
@@ -6504,6 +6528,7 @@ pub async fn after_member_removed(
         .map(|(key, value)| (key.clone(), Value::String(value.clone())))
         .collect();
     let subject = CorrelationSubject {
+        row_labels: None,
         id: firing.alert_id.clone(),
         name: firing.alert_name.clone(),
         org_id: org_id.to_string(),
@@ -6747,6 +6772,17 @@ async fn moved_still_firing(removal: &infra::table::alert_incidents::MemberRemov
         Err(e) => {
             log::warn!("[incidents] firings of moved incident {moved} not read: {e}");
             true
+        }
+    }
+}
+
+/// Marks an existing incident a security case; `false`, logged, when the mark failed.
+async fn mark_joined_case(org_id: &str, incident_id: &str) -> bool {
+    match infra::table::alert_incidents::mark_security_case(org_id, incident_id).await {
+        Ok(()) => true,
+        Err(e) => {
+            log::error!("[incidents] could not mark {org_id}/{incident_id} a security case: {e}");
+            false
         }
     }
 }
@@ -7982,7 +8018,10 @@ pub async fn trigger_rca_for_incident(
         trigger.as_str()
     );
 
-    let previous_analysis = if build_on_previous && resume.is_none() {
+    // The row was read on the primary, so a case marked before this start is honoured here.
+    let resume = resume_on_case(&org_id, &run_id, resume, incident.security_case).await;
+    let (read_previous, read_evidence) = fresh_reads(resume.as_ref(), build_on_previous);
+    let previous_analysis = if read_previous {
         newest_completed_report(&org_id, &incident_id)
             .await
             .unwrap_or_else(|e| {
@@ -7994,8 +8033,7 @@ pub async fn trigger_rca_for_incident(
     } else {
         None
     };
-    // A resume continues a session that already read the bundle.
-    let evidence = if resume.is_none() {
+    let evidence = if read_evidence {
         crate::autoobserve::next_step::evidence_for_incident(&org_id, &incident_id, &run_id).await
     } else {
         None
@@ -8003,7 +8041,10 @@ pub async fn trigger_rca_for_incident(
     let context =
         rca_service::build_incident_context(&org_id, &incident_id, previous_analysis, evidence)
             .await;
-    let context = rca_service::rca_context_json(&context);
+    let mut context = rca_service::rca_context_json(&context);
+    if incident.security_case {
+        super::rca_capabilities::block_history(&mut context);
+    }
 
     #[cfg(feature = "cloud")]
     {
@@ -8096,24 +8137,23 @@ pub async fn trigger_rca_for_incident(
         context,
         session_id: None,
     };
+    let prompt = RcaPrompt::Initial {
+        trigger,
+        subject: RcaPromptSubject::Incident {
+            id: incident_id.clone(),
+            title: incident
+                .title
+                .clone()
+                .unwrap_or_else(|| incident_id.clone()),
+            alerts: u32::try_from(incident.alert_count).unwrap_or(0),
+            severity: incident.severity.clone(),
+        },
+        guidance: guidance_row.as_ref().map(super::rca_steering::render_row),
+    };
+    // A fork dropped at the start, when the case blocks its history, opens with `prompt`.
     let started = match fork {
-        Some(fork) => start_forked_rca_turn(run, fork).await,
-        None => {
-            let prompt = RcaPrompt::Initial {
-                trigger,
-                subject: RcaPromptSubject::Incident {
-                    id: incident_id.clone(),
-                    title: incident
-                        .title
-                        .clone()
-                        .unwrap_or_else(|| incident_id.clone()),
-                    alerts: u32::try_from(incident.alert_count).unwrap_or(0),
-                    severity: incident.severity.clone(),
-                },
-                guidance: guidance_row.as_ref().map(super::rca_steering::render_row),
-            };
-            start_rca_turn(run, prompt).await
-        }
+        Some(fork) => start_forked_rca_turn(run, fork, prompt).await,
+        None => start_rca_turn(run, prompt).await,
     };
     match started {
         Ok(started) => {
@@ -8130,6 +8170,42 @@ pub async fn trigger_rca_for_incident(
         }
         Err(e) => end_turn_failed(e).await,
     }
+}
+
+/// A resume on a security case drops its seed when the source run read history the case
+/// blocks: the copied session would hand that history to this run.
+#[cfg(feature = "enterprise")]
+async fn resume_on_case(
+    org_id: &str,
+    run_id: &str,
+    resume: Option<super::rca_resume::ResumeSeed>,
+    security_case: bool,
+) -> Option<super::rca_resume::ResumeSeed> {
+    let seed = resume?;
+    if !security_case {
+        return Some(seed);
+    }
+    let mut blocked = serde_json::json!({});
+    super::rca_capabilities::block_history(&mut blocked);
+    if super::rca_turn::history_newly_blocked_since(org_id, &seed.source_run_id, &blocked).await {
+        log::info!(
+            "[INCIDENTS::RCA] Run {run_id} starts fresh: run {} read history the case blocks",
+            seed.source_run_id
+        );
+        return None;
+    }
+    Some(seed)
+}
+
+/// Whether a start reads the previous report and the evidence bundle; a resume continues a
+/// session that already read both.
+#[cfg(feature = "enterprise")]
+fn fresh_reads(
+    resume: Option<&super::rca_resume::ResumeSeed>,
+    build_on_previous: bool,
+) -> (bool, bool) {
+    let fresh = resume.is_none();
+    (build_on_previous && fresh, fresh)
 }
 
 #[cfg(feature = "enterprise")]
@@ -9074,6 +9150,7 @@ async fn publish_case_add_alert(
         alert_kind: "internal",
         correlation_reason: "manual",
         labels: None,
+        row_labels: None,
         severity: None,
     };
     o2_enterprise::enterprise::super_cluster::queue::incidents_add_alert(
@@ -9254,6 +9331,7 @@ fn escalation_subject(
     opening: &EscalatedOpening,
 ) -> CorrelationSubject<'static> {
     CorrelationSubject {
+        row_labels: None,
         id: case_id.to_string(),
         name: opening.title.clone(),
         org_id: org_id.into(),
@@ -13001,6 +13079,7 @@ mod tests {
             }
             if member && dimensions.is_some() {
                 let link = alert_incident_alerts::Model {
+                    row_labels: None,
                     incident_id: "selected".to_string(),
                     alert_id: "a1".to_string(),
                     alert_fired_at: 1,
@@ -13151,6 +13230,7 @@ mod tests {
 
             let joined = if let Some(key_type) = key_type {
                 let subject = CorrelationSubject {
+                    row_labels: None,
                     id: id.clone(),
                     name: "a1".to_string(),
                     org_id: org.clone(),
@@ -13316,6 +13396,7 @@ mod tests {
                     .unwrap();
             }
             let subject = CorrelationSubject {
+                row_labels: None,
                 id: alert.to_string(),
                 name: alert.to_string(),
                 org_id: org.clone(),
@@ -13395,6 +13476,7 @@ mod tests {
                 .unwrap();
             for (minute, level) in (2..).zip(levels) {
                 let alert = FirstAlert {
+                    row_labels: None,
                     alert_id: "moved",
                     alert_name: "moved",
                     alert_kind: "internal",
@@ -13601,6 +13683,7 @@ mod tests {
             "every firing moved"
         );
         let subject = CorrelationSubject {
+            row_labels: None,
             id: "unrelated".to_string(),
             name: "unrelated".to_string(),
             org_id: org.clone(),
@@ -13892,6 +13975,7 @@ mod tests {
         let db = correlation_db().await;
         store_correlation_incident(&db, "cluster", 1, dimensions(&["k8s-cluster"])).await;
         let link: alert_incident_alerts::ActiveModel = alert_incident_alerts::Model {
+            row_labels: None,
             incident_id: "cluster".to_string(),
             alert_id: "a1".to_string(),
             alert_fired_at: 1,
@@ -14701,6 +14785,7 @@ mod tests {
                 .await
                 .unwrap();
             let link = alert_incident_alerts::Model {
+                row_labels: None,
                 incident_id: id.to_string(),
                 alert_id: "a1".to_string(),
                 alert_fired_at: fired_at,
@@ -14845,6 +14930,33 @@ mod tests {
         }
     }
 
+    /// A resume dropped because the incident became a case starts fresh, so it reads the bundle.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_resume_dropped_for_a_case_reads_the_evidence_bundle() {
+        use config::meta::alerts::rca_runs::RunTrigger;
+
+        use crate::alerts::rca_runs::tests::{db, new_incident, start};
+
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let source_run = start(&org, &inc, RunTrigger::Manual).await;
+        let seed = resume_seed(&org, &source_run);
+
+        let kept = resume_on_case(&org, "run", Some(seed.clone()), false).await;
+        assert!(kept.is_some());
+        assert_eq!(fresh_reads(kept.as_ref(), true), (false, false));
+
+        let dropped = resume_on_case(&org, "run", Some(seed), true).await;
+        assert!(dropped.is_none(), "the source run's record allowed history");
+        assert_eq!(
+            fresh_reads(dropped.as_ref(), false),
+            (false, true),
+            "the fresh start reads the evidence bundle"
+        );
+        assert_eq!(fresh_reads(dropped.as_ref(), true), (true, true));
+    }
+
     /// A resumed run copies the source's session, and the run and its continuation stay on the
     /// fork.
     #[cfg(feature = "enterprise")]
@@ -14863,7 +14975,7 @@ mod tests {
                     RunSubject, StartOutcome, StartRun, start_run,
                     tests::{db, incident_start, new_incident, start, stored},
                 },
-                rca_turn::{RcaTurnRun, start_forked_rca_turn, turn_run_of},
+                rca_turn::{RcaPrompt, RcaTurnRun, start_forked_rca_turn, turn_run_of},
             },
         };
 
@@ -14947,10 +15059,12 @@ mod tests {
             context: json!({}),
             session_id: None,
         };
-        let started =
-            tokio::time::timeout(Duration::from_secs(60), start_forked_rca_turn(turn, fork))
-                .await
-                .expect("the start ends");
+        let started = tokio::time::timeout(
+            Duration::from_secs(60),
+            start_forked_rca_turn(turn, fork, RcaPrompt::Continue),
+        )
+        .await
+        .expect("the start ends");
         assert!(started.is_err());
 
         let run = stored(&org, &run_id).await;
@@ -15246,6 +15360,7 @@ mod tests {
     ) -> CorrelationSubject<'static> {
         use o2_enterprise::enterprise::security::cases;
         CorrelationSubject {
+            row_labels: None,
             id: id.to_string(),
             name: format!("{id}_rule"),
             org_id: String::new(),
@@ -15515,6 +15630,68 @@ mod tests {
         )));
     }
 
+    /// The join itself marks the ops incident a case, before anything it starts builds a run.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_security_firing_marks_the_ops_incident_it_joins_before_any_run() {
+        use config::meta::alerts::incidents::{IncidentSeverity, KeyType};
+
+        use crate::alerts::rca_runs::tests::db;
+
+        const HOUR: i64 = 3_600_000_000;
+        let _db = db().await;
+        let org = format!("siem_join_ops_{}", config::ider::ksuid());
+        let group = HashMap::from([("service".to_string(), "api".to_string())]);
+        let firing = |id: &str, security_case: bool| CorrelationSubject {
+            siem_case_window: None,
+            case_activity: None,
+            case_entity: None,
+            detection: None,
+            security_case,
+            ..joining_subject(id, IncidentSeverity::P3, "", None, HOUR)
+        };
+        let ops = firing("latency", false);
+        let opened = find_or_create_incident(
+            &org,
+            &group,
+            KeyType::Primary,
+            &ops,
+            HOUR,
+            "dims",
+            "api",
+            None,
+            None,
+            &[],
+        )
+        .await
+        .unwrap();
+        let id = opened.outcome.incident_id().to_string();
+        let siem = firing("waf-sqli", true);
+        let joined = find_or_create_incident(
+            &org,
+            &group,
+            KeyType::Primary,
+            &siem,
+            HOUR + 60_000_000,
+            "dims",
+            "api",
+            None,
+            None,
+            &[],
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            &joined.outcome,
+            IncidentCorrelationOutcome::NewAlertTypeJoined { incident_id, .. } if *incident_id == id
+        ));
+        let row = infra::table::alert_incidents::get_rw(&org, &id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(row.security_case);
+    }
+
     /// A P1/P2 case on an entity takes it out of the roll-ups that list it.
     #[cfg(feature = "enterprise")]
     #[tokio::test]
@@ -15563,6 +15740,7 @@ mod tests {
                 .await
                 .unwrap();
                 let firing = FirstAlert {
+                    row_labels: None,
                     alert_id: alert,
                     alert_name: alert,
                     alert_kind: "internal",
@@ -15642,6 +15820,7 @@ mod tests {
         .await
         .unwrap();
         let firing = |alert_id, alert_name| FirstAlert {
+            row_labels: None,
             alert_id,
             alert_name,
             alert_kind: "internal",
@@ -17559,5 +17738,43 @@ mod tests {
             let ids: Vec<&str> = got.cases.iter().map(|c| c.outcome.incident_id()).collect();
             assert_eq!((got.outcome.incident_id(), ids), (first, all));
         }
+    }
+
+    fn device_row(chassis: &str, port: &str) -> Map<String, Value> {
+        serde_json::json!({"chassis_id": chassis, "interface_name": port, "value": "2"})
+            .as_object()
+            .cloned()
+            .unwrap()
+    }
+
+    fn promql_alert() -> Alert {
+        let mut alert = Alert::default();
+        alert.query_condition.query_type = config::meta::alerts::QueryType::PromQL;
+        alert
+    }
+
+    fn stored_sets(json: Option<String>) -> Vec<std::collections::BTreeMap<String, String>> {
+        let stored = json.and_then(|json| config::meta::alerts::incidents::RowLabels::parse(&json));
+        stored.map(|stored| stored.sets).unwrap_or_default()
+    }
+
+    #[test]
+    fn rows_of_the_first_device_and_of_another_store_only_the_other_device() {
+        let rows = [
+            device_row("c1", "eth1"),
+            device_row("c1", "eth2"),
+            device_row("c2", "eth1"),
+            device_row("c2", "eth2"),
+        ];
+        let sets = stored_sets(other_rows_labels(&promql_alert(), &rows, &[], false));
+        assert_eq!(sets.len(), 1);
+        assert_eq!(sets[0]["chassis_id"], "c2");
+        assert!(!sets[0].contains_key("interface_name"));
+    }
+
+    #[test]
+    fn a_security_detection_stores_no_row_labels() {
+        let rows = [device_row("c1", "eth1"), device_row("c2", "eth1")];
+        assert_eq!(other_rows_labels(&promql_alert(), &rows, &[], true), None);
     }
 }

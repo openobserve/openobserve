@@ -251,6 +251,25 @@ async fn can_deploy_agents(
     }
 }
 
+/// Agent tokens need an org admin on top of the folder route check: `?folder=` can satisfy that
+/// check, yet every token authorizes runners across the whole org.
+async fn require_org_admin(org_id: &str, user_id: &str) -> Result<(), Response> {
+    if openobserve_core::users::is_org_admin(org_id, user_id).await {
+        Ok(())
+    } else {
+        Err(MetaHttpResponse::forbidden("Admin or Root role required"))
+    }
+}
+
+/// A response that carries raw `o2syn_` tokens, which no cache may keep.
+fn token_response<T: serde::Serialize>(body: T) -> Response {
+    (
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(body),
+    )
+        .into_response()
+}
+
 // ── Runs API ──────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Default, Deserialize)]
@@ -1808,11 +1827,11 @@ async fn settle_config_error(
         steps_defined: 0,
         browser_ms: 0,
     };
-    match process_ack(ack, caller).await {
+    let stored = match process_ack(ack, caller).await {
         Ok(outcome) if !outcome.applied => {
             return attempt_error_response(&AttemptError::Superseded);
         }
-        Ok(_) => {}
+        Ok(outcome) => outcome.result_stored,
         Err(e) => {
             tracing::error!(job_id, "[synthetics] job_resolve: config-error ack: {e}");
             // 5xx so the probe retries the resolve and the settlement runs again.
@@ -1820,6 +1839,9 @@ async fn settle_config_error(
                 "config-error settlement failed: {e}"
             ));
         }
+    };
+    if stored {
+        return config_error_response(err);
     }
     if let Err(e) =
         openobserve_synthetics::job_api::report_config_error_result(org_id, job_id, err).await
@@ -1829,6 +1851,10 @@ async fn settle_config_error(
             "[synthetics] job_resolve: config-error result row: {e}"
         );
     }
+    config_error_response(err)
+}
+
+fn config_error_response(err: &openobserve_synthetics::job_api::ConfigError) -> Response {
     (
         StatusCode::UNPROCESSABLE_ENTITY,
         Json(serde_json::json!({
@@ -2548,16 +2574,13 @@ pub struct SetAgentTokenEnabledRequest {
     pub enabled: bool,
 }
 
-// Token handlers require an org admin on top of the folder route check: `?folder=` can satisfy
-// that check, yet every token authorizes runners across the whole org.
-
 #[utoipa::path(
     get,
     path = "/{org_id}/synthetics/agent-tokens",
     context_path = "/api",
     tag = "Synthetics",
     operation_id = "ListSyntheticsAgentTokens",
-    summary = "List the org's private-agent (o2syn_) tokens (values masked)",
+    summary = "List the org's private-agent (o2syn_) tokens with their raw values",
     security(("Authorization" = [])),
     params(("org_id" = String, Path, description = "Organization name")),
     responses(
@@ -2569,9 +2592,15 @@ pub struct SetAgentTokenEnabledRequest {
         ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
-pub async fn list_agent_tokens(Path(org_id): Path<String>) -> Response {
+pub async fn list_agent_tokens(
+    Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if let Err(resp) = require_org_admin(&org_id, &user_email.user_id).await {
+        return resp;
+    }
     match openobserve_synthetics::service::list_agent_tokens(&org_id).await {
-        Ok(tokens) => MetaHttpResponse::json(serde_json::json!({ "tokens": tokens })),
+        Ok(tokens) => token_response(serde_json::json!({ "tokens": tokens })),
         Err(e) => {
             tracing::error!("[synthetics] list_agent_tokens: {e}");
             MetaHttpResponse::error(StatusCode::INTERNAL_SERVER_ERROR.as_u16(), e.to_string())
@@ -2585,6 +2614,9 @@ pub async fn create_agent_token(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<CreateAgentTokenRequest>,
 ) -> Response {
+    if let Err(resp) = require_org_admin(&org_id, &user_email.user_id).await {
+        return resp;
+    }
     match openobserve_synthetics::service::create_agent_token(
         &org_id,
         &body.name,
@@ -2593,7 +2625,7 @@ pub async fn create_agent_token(
     )
     .await
     {
-        Ok(secret) => MetaHttpResponse::json(secret),
+        Ok(secret) => token_response(secret),
         Err(e) => {
             let msg = e.to_string();
             if msg.contains("already exists")
@@ -2613,6 +2645,9 @@ pub async fn rotate_agent_token(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<RotateAgentTokenRequest>,
 ) -> Response {
+    if let Err(resp) = require_org_admin(&org_id, &user_email.user_id).await {
+        return resp;
+    }
     match openobserve_synthetics::service::rotate_agent_token(
         &org_id,
         body.name,
@@ -2620,7 +2655,7 @@ pub async fn rotate_agent_token(
     )
     .await
     {
-        Ok(secret) => MetaHttpResponse::json(secret),
+        Ok(secret) => token_response(secret),
         Err(e) => {
             let msg = e.to_string();
             if msg.contains("already exists") {
@@ -2634,8 +2669,12 @@ pub async fn rotate_agent_token(
 
 pub async fn set_agent_token_enabled(
     Path((org_id, name)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
     Json(body): Json<SetAgentTokenEnabledRequest>,
 ) -> Response {
+    if let Err(resp) = require_org_admin(&org_id, &user_email.user_id).await {
+        return resp;
+    }
     match openobserve_synthetics::service::set_agent_token_enabled(&org_id, &name, body.enabled)
         .await
     {
@@ -2753,6 +2792,151 @@ pub async fn list_locations(
 
 #[cfg(test)]
 mod tests {
+    fn seed_token_caller(org_id: &str, email: &str, role: config::meta::user::UserRole) {
+        use common::infra::config::{ORG_USERS, USERS};
+        USERS.insert(
+            email.to_string(),
+            infra::table::users::UserRecord {
+                email: email.to_string(),
+                first_name: String::new(),
+                last_name: String::new(),
+                password: String::new(),
+                salt: String::new(),
+                is_root: false,
+                password_ext: None,
+                user_type: config::meta::user::UserType::Internal,
+                created_at: 0,
+                updated_at: 0,
+                must_reset_password: false,
+                password_reset_reason: None,
+                flagged_at: None,
+                password_updated_at: None,
+            },
+        );
+        ORG_USERS.insert(
+            format!("{org_id}/{email}"),
+            infra::table::org_users::OrgUserRecord {
+                email: email.to_string(),
+                org_id: org_id.to_string(),
+                role,
+                token: String::new(),
+                rum_token: None,
+                created_at: 0,
+                allow_static_token: false,
+            },
+        );
+    }
+
+    #[tokio::test]
+    async fn only_an_admin_of_the_path_org_passes_the_agent_token_gate() {
+        use config::meta::user::UserRole;
+        let email = "gate-admin@agent-token.test";
+        seed_token_caller("agent-token-own", email, UserRole::Admin);
+        seed_token_caller("agent-token-other", email, UserRole::Editor);
+        assert!(
+            super::require_org_admin("agent-token-own", email)
+                .await
+                .is_ok()
+        );
+        let denied = super::require_org_admin("agent-token-other", email)
+            .await
+            .unwrap_err();
+        assert_eq!(denied.status(), axum::http::StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn every_agent_token_handler_refuses_a_non_admin() {
+        use axum::{Json, extract::Path, http::StatusCode};
+        use config::meta::user::UserRole;
+        use openobserve_api_common::extractors::Headers;
+
+        let org = "agent-token-refuse";
+        for (email, role) in [
+            ("sa@agent-token.test", UserRole::ServiceAccount),
+            ("viewer@agent-token.test", UserRole::Viewer),
+            ("editor@agent-token.test", UserRole::Editor),
+        ] {
+            seed_token_caller(org, email, role);
+            let path = || Path(org.to_string());
+            let caller = || {
+                Headers(crate::service::auth::UserEmail {
+                    user_id: email.to_string(),
+                })
+            };
+            let create = super::CreateAgentTokenRequest {
+                name: "eu".to_string(),
+                location_id: None,
+            };
+            let named = Path((org.to_string(), "eu".to_string()));
+            let disable = super::SetAgentTokenEnabledRequest { enabled: false };
+            let responses = [
+                super::list_agent_tokens(path(), caller()).await,
+                super::create_agent_token(path(), caller(), Json(create)).await,
+                super::rotate_agent_token(path(), caller(), Json(Default::default())).await,
+                super::set_agent_token_enabled(named, caller(), Json(disable)).await,
+            ];
+            for (i, resp) in responses.iter().enumerate() {
+                assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{email} handler {i}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn admin_and_root_can_use_every_agent_token_handler() {
+        use axum::{Json, extract::Path, http::StatusCode};
+        use config::meta::user::UserRole;
+        use openobserve_api_common::extractors::Headers;
+
+        std::fs::create_dir_all(&config::get_config().common.data_db_dir).unwrap();
+        infra::db_init().await.unwrap();
+        infra::table::migrate().await.unwrap();
+        let root = "root@agent-token.test";
+        seed_token_caller(config::DEFAULT_ORG, root, UserRole::Root);
+        let admin = "admin@agent-token.test";
+        let now = config::utils::time::now_micros();
+        for (email, org) in [
+            (admin, format!("agent-token-admin-{now}")),
+            (root, format!("agent-token-root-{now}")),
+        ] {
+            if email == admin {
+                seed_token_caller(&org, email, UserRole::Admin);
+            }
+            let path = || Path(org.clone());
+            let caller = || {
+                Headers(crate::service::auth::UserEmail {
+                    user_id: email.to_string(),
+                })
+            };
+            let create = super::CreateAgentTokenRequest {
+                name: "eu".to_string(),
+                location_id: None,
+            };
+            let named = Path((org.clone(), "eu".to_string()));
+            let disable = super::SetAgentTokenEnabledRequest { enabled: false };
+            let responses = [
+                super::create_agent_token(path(), caller(), Json(create)).await,
+                super::rotate_agent_token(path(), caller(), Json(Default::default())).await,
+                super::set_agent_token_enabled(named, caller(), Json(disable)).await,
+                super::list_agent_tokens(path(), caller()).await,
+            ];
+            for (i, resp) in responses.iter().enumerate() {
+                assert_eq!(resp.status(), StatusCode::OK, "{email} handler {i}");
+                // The toggle, at index 2, answers no token.
+                let cache = resp.headers().get(axum::http::header::CACHE_CONTROL);
+                assert_eq!(
+                    cache.is_some_and(|v| v == "no-store"),
+                    i != 2,
+                    "handler {i}"
+                );
+            }
+            let tokens = openobserve_synthetics::service::list_agent_tokens(&org)
+                .await
+                .unwrap();
+            assert_eq!(tokens.len(), 2, "{email}");
+            assert!(tokens.iter().any(|t| t.name == "eu" && !t.enabled));
+        }
+    }
+
     #[test]
     fn the_ack_handler_stores_and_sends_only_the_redacted_error() {
         let source = include_str!("mod.rs");
@@ -3240,5 +3424,181 @@ mod tests {
             references[1]["undefined_placeholders"],
             serde_json::json!(["PROMO_CODE"])
         );
+    }
+
+    #[cfg(feature = "enterprise")]
+    mod lease_retry {
+        use axum::{Json, extract::Path, http::StatusCode};
+        use config::meta::{
+            folder::{Folder, FolderType},
+            organization::OrganizationType,
+            synthetics::{Synthetic, SyntheticType},
+        };
+        use infra::{
+            db::get_orm_client_rw,
+            table::{
+                entity::synthetics_jobs::{ActiveModel, Entity},
+                folders, organizations, synthetics_checks,
+                synthetics_jobs::{LEASE_TOKEN_PREFIX, LeaseIssuer},
+                synthetics_locations,
+                synthetics_probe_tokens::token_sha256,
+                synthetics_runs,
+            },
+        };
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_admin, licensed, local_secret, meta_store,
+        };
+        use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+
+        async fn public_location(org: &str) -> String {
+            let id = config::ider::ksuid();
+            synthetics_locations::add(&synthetics_locations::SyntheticsLocationRecord {
+                id: id.clone(),
+                org_id: Some(org.into()),
+                kind: synthetics_locations::KIND_PUBLIC.into(),
+                provider: "agent".into(),
+                region: "dc1".into(),
+                label: "dc1".into(),
+                pool: config::ider::ksuid(),
+                enabled: true,
+                created_at: 1,
+                updated_at: 1,
+            })
+            .await
+            .unwrap();
+            id
+        }
+
+        async fn check_with_ref(org: &str, location: &str) -> Synthetic {
+            let folder = Folder {
+                folder_id: "default".into(),
+                name: "default".into(),
+                description: "default".into(),
+                icon: None,
+            };
+            let (folder_id, ..) = folders::get_or_create(org, folder, FolderType::Synthetics)
+                .await
+                .unwrap();
+            let check = Synthetic {
+                id: config::ider::ksuid(),
+                name: "lease-retry".into(),
+                folder_id: folder_id.to_string(),
+                check_type: SyntheticType::Http,
+                target: "https://api.example.com/health".into(),
+                locations: vec![location.to_owned()],
+                config: serde_json::json!({
+                    "method": "GET",
+                    "follow_redirects": false,
+                    "headers": [{"name": "X-Key", "value": "Bearer {{secrets.K}}"}],
+                }),
+                ..Default::default()
+            };
+            let conn = get_orm_client_rw().await;
+            o2_enterprise::enterprise::synthetics::secret_refs::validate(
+                conn,
+                org,
+                "owner@example.com",
+                &check.id,
+                &check,
+            )
+            .await
+            .unwrap();
+            synthetics_checks::create(conn, org, check, true)
+                .await
+                .unwrap()
+        }
+
+        /// A job the dispatcher leased, and the Basic header its runner sends.
+        async fn dispatched_job(org: &str, check: &Synthetic, location: &str) -> (String, String) {
+            let conn = get_orm_client_rw().await;
+            let now = config::utils::time::now_micros();
+            let (id, run_id) = (config::ider::ksuid(), config::ider::ksuid());
+            synthetics_runs::insert_run(
+                conn,
+                synthetics_runs::InsertRunParams {
+                    id: &run_id,
+                    synthetics_id: &check.id,
+                    org_id: org,
+                    scheduled_ts: now,
+                    trigger_type: "manual",
+                    job_count: 1,
+                    created_at: now,
+                },
+            )
+            .await
+            .unwrap();
+            let token = format!("{LEASE_TOKEN_PREFIX}{id}.{}", "a".repeat(43));
+            ActiveModel {
+                id: Set(id.clone()),
+                synthetics_id: Set(check.id.clone()),
+                synthetics_name: Set(check.name.clone()),
+                org_id: Set(org.into()),
+                location: Set(location.into()),
+                pool: Set("pool".into()),
+                scheduled_ts: Set(now),
+                valid_until: Set(now + 600_000_000),
+                status: Set(1),
+                claimed_at: Set(Some(now)),
+                lease_expires_at: Set(Some(now + 600_000_000)),
+                dispatch_attempts: Set(1),
+                run_id: Set(run_id),
+                steps_configured: Set(1),
+                metadata: Set("{}".into()),
+                lease_token_sha256: Set(Some(token_sha256(&token))),
+                lease_issuer: Set(Some(LeaseIssuer::Dispatcher.as_str().into())),
+                ..Default::default()
+            }
+            .insert(conn)
+            .await
+            .unwrap();
+            let basic = config::utils::base64::encode(&format!("lease:{token}"));
+            (id, format!("Basic {basic}"))
+        }
+
+        #[tokio::test]
+        async fn a_failed_result_row_keeps_the_lease_valid_for_the_repeated_ack() {
+            if !meta_store().await {
+                return;
+            }
+            licensed(as_admin(failed_row_case())).await;
+        }
+
+        async fn failed_row_case() {
+            let org = format!("lr_{}", config::ider::ksuid().to_lowercase());
+            let _ = organizations::add(&org, &org, OrganizationType::Custom).await;
+            let location = public_location(&org).await;
+            local_secret(&org, "K", "lease-retry-val").await;
+            let check = check_with_ref(&org, &location).await;
+            let (job_id, auth) = dispatched_job(&org, &check, &location).await;
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert(axum::http::header::AUTHORIZATION, auth.parse().unwrap());
+            let token = headers[axum::http::header::AUTHORIZATION].to_str().unwrap();
+            let lease = config::utils::base64::basic_password(token).unwrap();
+
+            let resolved = super::super::job_resolve(
+                Path(org.clone()),
+                headers.clone(),
+                Json(serde_json::json!({"job_id": job_id, "lease_token": lease})),
+            )
+            .await;
+            assert_eq!(resolved.status(), StatusCode::OK);
+
+            // The org has no ingest token, so the node cannot store the row.
+            for _ in 0..2 {
+                let acked = super::super::job_ack(
+                    Path(org.clone()),
+                    headers.clone(),
+                    Json(serde_json::json!({"job_id": job_id, "status": "down"})),
+                )
+                .await;
+                assert_eq!(acked.status(), StatusCode::INTERNAL_SERVER_ERROR);
+                let row = Entity::find_by_id(&job_id)
+                    .one(get_orm_client_rw().await)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(row.status, 1, "the lease still authenticates the repeat");
+            }
+        }
     }
 }

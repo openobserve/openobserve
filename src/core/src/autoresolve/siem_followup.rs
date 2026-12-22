@@ -1267,6 +1267,7 @@ mod tests {
                 return;
             }
             alert_incident_alerts::Model {
+                row_labels: None,
                 incident_id: case_id.into(),
                 alert_id: ALERT.into(),
                 alert_fired_at: fired_at,

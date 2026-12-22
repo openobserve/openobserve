@@ -30,7 +30,9 @@ use config::{
 use datafusion::{arrow::datatypes::Schema, common::TableReference};
 use hashbrown::{HashMap, HashSet};
 use infra::{
+    bad_sql_err, bad_sql_error,
     errors::{Error, ErrorCodes},
+    no_stream_err,
     schema::SchemaCache,
 };
 use proto::cluster_rpc::SearchQuery;
@@ -42,7 +44,7 @@ use sqlparser::{
 };
 
 use crate::{
-    datafusion::request::Request,
+    datafusion::physical_optimizer::sdr_redact,
     sql::{
         rewriter::track_total_hits::TrackTotalHitsVisitor,
         schema::{
@@ -70,54 +72,54 @@ pub static RE_ONLY_SELECT: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)select[ ]
 pub struct Sql {
     pub sql: String,
     pub is_complex: bool,
+
     pub org_id: String,
     pub stream_type: StreamType,
     pub stream_names: Vec<TableReference>,
-    pub equal_items: HashMap<TableReference, Vec<(String, String)>>, /* table_name ->
-                                                                      * [(field_name, value)] */
-    pub columns: HashMap<TableReference, HashSet<String>>, // table_name -> [field_name]
-    pub aliases: Vec<(String, String)>,                    // field_name, alias
     pub schemas: HashMap<TableReference, Arc<SchemaCache>>,
-    pub limit: i64,
-    pub offset: i64,
+    /// Protected streams this query reads unredacted, so their index fields stay usable.
+    pub raw_streams: RawStreams,
+
+    /// table name -> the field names the query reads.
+    pub columns: HashMap<TableReference, HashSet<String>>,
+    /// (field name, alias) pairs.
+    pub aliases: Vec<(String, String)>,
+    /// table name -> (field name, value) pairs the top-level WHERE pins with `=` or `IN`.
+    pub equal_items: HashMap<TableReference, Vec<(String, String)>>,
+
     pub time_range: (i64, i64),
+    pub histogram_interval: Option<i64>,
+    /// Shifted-time offset of every `histogram()` in microseconds; `None` when they disagree.
+    pub histogram_offset: Option<i64>,
+    pub timezone: Option<String>,
+
     /// One entry per ORDER BY key, named by the column, alias or ordinal target it sorts on,
     /// else by its expression text. Empty only when the query has no ORDER BY.
     pub order_by: Vec<(String, OrderBy)>,
-    pub histogram_interval: Option<i64>,
-    pub timezone: Option<String>,
-    /// Shifted-time offset of every `histogram()` in microseconds; `None` when they disagree.
-    pub histogram_offset: Option<i64>,
-    pub sorted_by_time: bool, // if a plain scan only orders by _timestamp
-    /// Protected streams this query reads unredacted, so their index fields stay usable.
-    pub raw_streams: RawStreams,
+    /// A plain scan that only orders by `_timestamp`.
+    pub sorted_by_time: bool,
+    /// Replaces the request's `from` and `size` when the SQL has its own LIMIT or OFFSET; 0 is the
+    /// default limit, as for an OFFSET alone.
+    pub limit_clause: Option<i64>,
 }
 
 impl Sql {
-    pub async fn new_from_req(req: &Request, query: &SearchQuery) -> Result<Sql, Error> {
-        let search_event_type = req
-            .search_event_type
-            .as_ref()
-            .and_then(|s| s.parse::<SearchEventType>().ok());
-        let mut sql = Self::resolve(
-            query,
-            &req.org_id,
-            req.stream_type,
-            search_event_type,
-            req.protected_reader,
-        )
-        .await?;
-        sql.raw_streams = req.raw_streams.clone();
-        Ok(sql)
+    /// This query over `window`; nothing is parsed again.
+    pub fn for_partition(&self, window: (i64, i64)) -> Self {
+        Self {
+            time_range: window,
+            ..self.clone()
+        }
     }
 
-    pub async fn new(
-        query: &SearchQuery,
-        org_id: &str,
-        stream_type: StreamType,
-        search_event_type: Option<SearchEventType>,
-    ) -> Result<Sql, Error> {
-        Self::resolve(query, org_id, stream_type, search_event_type, None).await
+    /// The search-time redaction this query reads under, which every cache key it uses carries.
+    pub fn redaction_digest(&self) -> Option<String> {
+        sdr_redact::redaction_digest(
+            &self.org_id,
+            self.stream_type,
+            &self.stream_names,
+            Some(&self.raw_streams),
+        )
     }
 
     /// The request-level rewrite, run before the cache key and partitions are made: histogram
@@ -134,31 +136,24 @@ impl Sql {
         Ok(())
     }
 
-    async fn resolve(
+    pub async fn new(
         query: &SearchQuery,
         org_id: &str,
         stream_type: StreamType,
         search_event_type: Option<SearchEventType>,
-        marked_reader: Option<ProtectedReader>,
     ) -> Result<Sql, Error> {
         let cfg = get_config();
         let sql = query.sql.clone();
-        let offset = query.from as i64;
-        let mut limit = query.size as i64;
-
         // 1. get table name
-        let stream_names = resolve_stream_names_with_type(&sql)
-            .map_err(|e| Error::ErrorCode(ErrorCodes::SearchSQLNotValid(e.to_string())))?;
+        let stream_names =
+            resolve_stream_names_with_type(&sql).map_err(|e| bad_sql_error!("{e}"))?;
         // Every data query resolves its streams here, so only a stream's own reader passes.
         let names = stream_names
             .iter()
             .map(|s| s.stream_name())
             .collect::<Vec<_>>();
-        if let Some(refusal) = protected_stream_refusal(
-            names.iter().map(String::as_str),
-            marked_reader.or_else(current_reader),
-        ) {
-            return Err(Error::ErrorCode(refusal));
+        if let Some(refusal) = check_streams(names.iter().map(String::as_str), current_reader()) {
+            return Err(refusal.into());
         }
         let mut total_schemas = HashMap::with_capacity(stream_names.len());
         for stream in stream_names.iter() {
@@ -168,9 +163,7 @@ impl Sql {
                 .await
                 .unwrap_or_else(|_| Schema::empty());
             if schema.fields().is_empty() {
-                return Err(Error::ErrorCode(ErrorCodes::SearchStreamNotFound(
-                    stream_name,
-                )));
+                return no_stream_err!("{stream_name}");
             }
             let schema = without_all_values(schema);
             total_schemas.insert(stream.clone(), Arc::new(SchemaCache::new(schema)));
@@ -180,9 +173,7 @@ impl Sql {
 
         // Search is read-only: reject non-SELECT (e.g. COPY ... TO) that could write files.
         if !is_read_only_sql_statement(&statement) {
-            return Err(Error::ErrorCode(ErrorCodes::SearchSQLNotValid(
-                "only SELECT queries are supported".to_string(),
-            )));
+            return bad_sql_err!("only SELECT queries are supported");
         }
 
         let reference_time = if query.end_time > 0 {
@@ -199,9 +190,7 @@ impl Sql {
         let mut column_visitor = ColumnVisitor::new(&total_schemas);
         let _ = statement.visit(&mut column_visitor);
         if column_visitor.references_all_values {
-            return Err(Error::ErrorCode(ErrorCodes::SearchSQLNotValid(format!(
-                "{ALL_VALUES_COL_NAME} can only be searched with match_all()"
-            ))));
+            return bad_sql_err!("{ALL_VALUES_COL_NAME} can only be searched with match_all()");
         }
 
         let columns = column_visitor.columns.clone();
@@ -228,12 +217,7 @@ impl Sql {
                 matches!(stream.get_stream_type(stream_type), StreamType::Metrics)
             });
 
-        // An explicit SQL LIMIT wins over the request size; the plan keeps it anyway.
-        if let Some(n) = column_visitor.limit
-            && n > 0
-        {
-            limit = n;
-        }
+        let limit_clause = column_visitor.limit.map_err(|e| bad_sql_error!("{e}"))?;
 
         // 6. get match_all() value
         let mut match_visitor = MatchVisitor::new(&total_schemas);
@@ -241,14 +225,13 @@ impl Sql {
 
         // 7. check if have full text search filed in stream
         if match_visitor.has_match_all && !match_visitor.is_support_match_all {
-            return Err(Error::ErrorCode(ErrorCodes::SearchSQLNotValid(
-                "match_all() should directly apply to stream, FROM clause should not be join/subuqery/cte".to_string(),
-            )));
+            return bad_sql_err!(
+                "match_all() should directly apply to stream, FROM clause should not be join/subuqery/cte"
+            );
         } else if match_visitor.match_all_wrong_streams {
-            return Err(Error::ErrorCode(ErrorCodes::SearchSQLNotValid(
+            return bad_sql_err!(
                 "match_all() should only apply to the stream that have full text search fields"
-                    .to_string(),
-            )));
+            );
         }
 
         // 8. generate used schema
@@ -282,7 +265,7 @@ impl Sql {
             HistogramIntervalVisitor::new((query.start_time, query.end_time));
         let _ = statement.visit(&mut histogram_interval_visitor);
         if let Some(error) = histogram_interval_visitor.error {
-            return Err(Error::ErrorCode(ErrorCodes::SearchSQLNotValid(error)));
+            return bad_sql_err!("{error}");
         }
         let histogram_interval = histogram_interval_visitor
             .is_histogram
@@ -311,19 +294,18 @@ impl Sql {
             org_id: org_id.to_string(),
             stream_type,
             stream_names,
-            equal_items: partition_column_visitor.equal_items,
+            schemas: final_schemas,
+            raw_streams: RawStreams::default(),
             columns,
             aliases,
-            schemas: final_schemas,
-            limit,
-            offset,
+            equal_items: partition_column_visitor.equal_items,
             time_range: (query.start_time, query.end_time),
-            order_by,
             histogram_interval,
-            timezone: query.timezone.clone(),
             histogram_offset,
+            timezone: query.timezone.clone(),
+            order_by,
             sorted_by_time: need_sort_by_time,
-            raw_streams: RawStreams::default(),
+            limit_clause,
         })
     }
 
@@ -349,7 +331,7 @@ impl std::fmt::Display for Sql {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "sql: {}, time_range: {:?}, stream: {}/{}/{:?}, equal_items: {:?}, aliases: {:?}, limit: {}, offset: {}, order_by: {:?}, histogram_interval: {:?}, sorted_by_time: {}, is_complex: {}",
+            "sql: {}, time_range: {:?}, stream: {}/{}/{:?}, equal_items: {:?}, aliases: {:?}, limit: {:?}, order_by: {:?}, histogram_interval: {:?}, sorted_by_time: {}, is_complex: {}",
             self.sql,
             self.time_range,
             self.org_id,
@@ -357,8 +339,7 @@ impl std::fmt::Display for Sql {
             self.stream_names,
             self.equal_items,
             self.aliases,
-            self.limit,
-            self.offset,
+            self.limit_clause,
             self.order_by,
             self.histogram_interval,
             self.sorted_by_time,
@@ -369,21 +350,19 @@ impl std::fmt::Display for Sql {
 
 /// A search runs exactly one statement; several are refused instead of all but one dropped.
 pub fn parse_statement(sql: &str) -> Result<Statement, Error> {
-    let mut statements = Parser::parse_sql(&PostgreSqlDialect {}, sql)
-        .map_err(|e| Error::ErrorCode(ErrorCodes::SearchSQLNotValid(e.to_string())))?;
+    let mut statements =
+        Parser::parse_sql(&PostgreSqlDialect {}, sql).map_err(|e| bad_sql_error!("{e}"))?;
 
     let reason = match statements.len() {
         1 => return Ok(statements.remove(0)),
         0 => "empty sql",
         _ => "only one SQL statement is supported",
     };
-    Err(Error::ErrorCode(ErrorCodes::SearchSQLNotValid(
-        reason.to_string(),
-    )))
+    bad_sql_err!("{reason}")
 }
 
 /// The refusal for the first of `names` that `reader` may not search, worded by its owner.
-pub fn protected_stream_refusal<'a>(
+pub fn check_streams<'a>(
     names: impl IntoIterator<Item = &'a str>,
     reader: Option<ProtectedReader>,
 ) -> Option<ErrorCodes> {
@@ -619,24 +598,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_calibration_reader_passes_the_guard_in_scope_and_by_mark() {
+    async fn the_calibration_reader_passes_the_guard_in_scope() {
         let scoped = as_reader(ProtectedReader::AlertCalibration, resolve_sql(DIGEST_SQL)).await;
         let code = refused_as(scoped);
-        assert!(
-            matches!(code, ErrorCodes::SearchStreamNotFound(_)),
-            "{code:?}"
-        );
-
-        let req = Request {
-            org_id: "ops".to_string(),
-            protected_reader: Some(ProtectedReader::AlertCalibration),
-            ..Default::default()
-        };
-        let query = SearchQuery {
-            sql: DIGEST_SQL.to_string(),
-            ..Default::default()
-        };
-        let code = refused_as(Sql::new_from_req(&req, &query).await);
         assert!(
             matches!(code, ErrorCodes::SearchStreamNotFound(_)),
             "{code:?}"
@@ -659,7 +623,7 @@ mod tests {
     #[tokio::test]
     async fn an_unmarked_query_passes_the_guard_on_the_advisor_streams() {
         use config::meta::telemetry_advisor::STREAMS;
-        assert!(protected_stream_refusal(STREAMS, None).is_none());
+        assert!(check_streams(STREAMS, None).is_none());
         for stream in STREAMS {
             let code = refused_as(resolve_sql(&format!(r#"SELECT * FROM "{stream}""#)).await);
             assert!(

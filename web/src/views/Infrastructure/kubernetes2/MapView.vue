@@ -36,7 +36,7 @@ import { shortGroupNames } from "./hexLayout";
 import { groupCard } from "./hoverCard";
 import { detailKindOf } from "./kubernetesEvents";
 import { chipLabel, filterRows, rowKey, type NodeRow, type PodRow } from "./kubernetesModel";
-import type { BuiltinGroup, MapEntity, MapGroup } from "./kubernetesQueries";
+import { type BuiltinGroup, type MapEntity, type MapGroup } from "./kubernetesQueries";
 import {
   DEFAULT_GROUP,
   ENTITY_FILLS,
@@ -213,7 +213,9 @@ const labelsHeader = computed(() => {
 
 const labelsState = computed<I18nText | null>(() => {
   const o = props.objects;
-  if (o.state !== "ok") return t(NOT_OK_TEXT[o.reason ?? o.state]);
+  if (o.state !== "ok") {
+    return t(NOT_OK_TEXT[o.reason ?? o.state], { stream: raw(o.stream ?? "") });
+  }
   if (index.value.keys.length > 0) return null;
   if (index.value.observed > 0) return t("infra.k8s2.mapLabelsOnlySystem");
   return isPods.value

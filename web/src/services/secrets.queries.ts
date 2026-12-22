@@ -28,10 +28,18 @@ import { secretKeys } from "./secrets.querykeys";
 // The drawers and dialogs render every failure themselves.
 const writes = (org: string) => ({ invalidates: [secretKeys.all(org)], silentError: true });
 
+export interface SecretListView {
+  secrets: SecretItem[];
+  canCreate: boolean;
+}
+
 export const secretsListQuery = (org: string) =>
   queryOptions({
     queryKey: secretKeys.list(org),
-    queryFn: async (): Promise<SecretItem[]> => (await secrets.list(org)).data?.secrets ?? [],
+    queryFn: async (): Promise<SecretListView> => {
+      const data = (await secrets.list(org)).data;
+      return { secrets: data?.secrets ?? [], canCreate: data?.can_create !== false };
+    },
     staleTime: NORMAL_STALE_TIME,
   });
 

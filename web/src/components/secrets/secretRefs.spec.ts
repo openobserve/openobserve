@@ -17,6 +17,7 @@ import { describe, expect, it } from "vitest";
 
 import { secretItem, t } from "@/views/Secrets/secretStore.fixtures";
 import {
+  holdsOnlyRefs,
   insertAt,
   refBlock,
   refErrorText,
@@ -25,6 +26,7 @@ import {
   rowBlock,
   secretRef,
   splitRefs,
+  urlRefHelp,
   urlDestination,
   urlPartAt,
   usesText,
@@ -108,6 +110,29 @@ describe("text helpers", () => {
     expect(splitRefs("{{ secrets.x }}")).toEqual([{ text: "{{ secrets.x }}" }]);
   });
 
+  it("matches the server's holds_only_refs cases", () => {
+    for (const text of [
+      "{{secrets.KEY}}",
+      " {{secrets.KEY}} ",
+      "Bearer {{secrets.KEY}}",
+      " Bearer {{secrets.KEY}} ",
+      "{{secrets.A}} {{secrets.B}}",
+    ])
+      expect(holdsOnlyRefs(text), text).toBe(true);
+    for (const text of [
+      "",
+      "sk-literal",
+      "sk-literal {{secrets.KEY}}",
+      "{{secrets.KEY}} sk-literal",
+      "{{secrets.A}}:pw{{secrets.B}}",
+      "Bearer sk-1 {{secrets.KEY}}",
+      "LITERAL{{secrets.KEY}}",
+      "Bearer{{secrets.KEY}}",
+      "{{secret.KEY}}",
+    ])
+      expect(holdsOnlyRefs(text), text).toBe(false);
+  });
+
   it("inserts at the selection and moves the caret after the ref", () => {
     expect(insertAt("https://ops:@h/", { start: 12, end: 12 }, "{{secrets.p}}")).toEqual({
       value: "https://ops:{{secrets.p}}@h/",
@@ -140,6 +165,14 @@ describe("field copy helpers", () => {
     expect(usesText(t, "Bearer {{secrets.DOES_NOT_EXIST}}", new Set(["TW"]))).toBeUndefined();
     expect(usesText(t, "{{secrets.tw}}&{{secrets.gone}}", new Set(["TW"]))).toBeUndefined();
     expect(usesText(t, "{{secrets.tw}}", null)).toBeUndefined();
+  });
+
+  it("says redirects are not followed without tying it to secrets, naming them once known", () => {
+    expect(urlRefHelp(t, "https://h/{{secrets.tw}}", new Set(["TW"]))).toBe(
+      "Uses TW. Redirects are not followed.",
+    );
+    expect(urlRefHelp(t, "https://h/{{secrets.tw}}", null)).toBe("Redirects are not followed.");
+    expect(urlRefHelp(t, "https://h/plain", new Set(["TW"]))).toBeUndefined();
   });
 
   it("notes a refused field only while it holds a ref", () => {

@@ -335,7 +335,7 @@ export const useSearchQuery = (t: TranslateFn) => {
     isDistinctQuery,
     isWithQuery,
     isLimitQuery,
-    getOuterLimit,
+    getSqlPageSize,
     addTransformToQuery,
     fnUnparsedSQL,
     checkTimestampAlias,
@@ -497,14 +497,9 @@ export const useSearchQuery = (t: TranslateFn) => {
       }
 
       // Don't apply LIMIT from SQL when patterns mode is enabled - we need the configured scan size for pattern extraction
-      const limit: any = getOuterLimit(parsedSQL);
       if (isLimitQuery(parsedSQL) && searchObj.meta.logsVisualizeToggle !== "patterns") {
-        queryReq.query.size = limit.value[0].value;
+        queryReq.query.size = getSqlPageSize(parsedSQL);
         searchObj.meta.resultGrid.showPagination = false;
-
-        if (limit.separator == "offset") {
-          queryReq.query.from = limit.value[1].value || 0;
-        }
         delete queryReq.query.track_total_hits;
       }
 
@@ -764,16 +759,8 @@ export const useSearchQuery = (t: TranslateFn) => {
         return null;
       }
 
-      const limit: any = getOuterLimit(parsedSQL);
       if (isLimitQuery(parsedSQL)) {
-        req.query.size = limit.value[0].value;
-
-        if (limit.separator == "offset") {
-          req.query.from = limit.value[1].value || 0;
-        }
-
-        query = fnUnparsedSQL(parsedSQL);
-        query = query.replace(/`/g, '"');
+        req.query.size = getSqlPageSize(parsedSQL);
 
         // CRITICAL: Only clear queryResults.hits in normal mode
         // This prevents resetting the logs page results when opening QueryPlanDialog

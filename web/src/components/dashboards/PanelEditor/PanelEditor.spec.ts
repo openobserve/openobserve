@@ -934,6 +934,27 @@ describe("PanelEditor.vue", () => {
       }
     });
 
+    it("tells the preview whether the panel's run is still loading or failed", async () => {
+      mockChartData.value = { type: "line", config: {} };
+      wrapper = shallowMount(PanelEditor, {
+        props: { pageType: "dashboard" },
+        global: {
+          ...mountGlobal,
+          stubs: {
+            ...mountGlobal.stubs,
+            OverrideConfig: OverrideConfigStub,
+            PanelSchemaRenderer: {
+              ...PanelSchemaRendererStub,
+              data: () => ({ data: [[]], loading: true, errorDetail: { message: "boom" } }),
+            },
+          },
+        },
+      });
+      await nextTick();
+      const source = wrapper.findComponent({ name: "OverrideConfig" }).props("previewSource");
+      expect(source).toMatchObject({ data: [[]], loading: true, failed: true });
+    });
+
     it("gives table mode no preview source", async () => {
       mockDashboardPanelData.data.type = "table";
       mockChartData.value = { type: "table", config: {} };

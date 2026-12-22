@@ -58,6 +58,7 @@ parking_lot.workspace = true
 parquet.workspace = true
 pin-project-lite.workspace = true
 prometheus.workspace = true
+promql-parser.workspace = true
 proto.workspace = true
 reqwest.workspace = true
 rustls.workspace = true

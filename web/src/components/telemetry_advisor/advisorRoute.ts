@@ -15,7 +15,6 @@
 
 import type { LocationQuery, RouteLocationRaw } from "vue-router";
 import type { AdvisorStreamType, FindingKind } from "@/services/telemetry_advisor";
-import { useListViewState } from "@/composables/useListViewState";
 import { b64EncodeUnicode } from "@/utils/zincutils";
 
 export type AdvisorTab =
@@ -34,17 +33,30 @@ const TABS: AdvisorTab[] = [
 ];
 export const STREAM_TYPES: AdvisorStreamType[] = ["logs", "metrics", "traces"];
 
-/** An unused log stream shows Usage and Sensitive only: its fields have nothing to advise. */
-export function subTabsOf(type: AdvisorStreamType, unused: boolean): StreamSubTab[] {
+/** An unused log stream hides the tabs with nothing to advise; Fields stays when its field count is a finding. */
+export function subTabsOf(
+  type: AdvisorStreamType,
+  unused: boolean,
+  tooManyFields = false,
+): StreamSubTab[] {
   if (type === "metrics") return ["usage", "labels"];
   if (type === "traces") return ["usage", "services"];
-  return unused
-    ? ["usage", "sensitive"]
-    : ["usage", "fields", "values", "patterns", "index", "sensitive"];
+  if (!unused) return ["usage", "fields", "values", "patterns", "index", "sensitive"];
+  return tooManyFields ? ["usage", "fields", "sensitive"] : ["usage", "sensitive"];
 }
 
 export const resolveTab = (query: LocationQuery): AdvisorTab =>
   TABS.includes(query.tab as AdvisorTab) ? (query.tab as AdvisorTab) : "overview";
+
+/** The list tab at `back`, the previous in-app address; `fallback` when that was not an Advisor list. */
+export function listTabBefore(back: unknown, fallback: AdvisorTab): AdvisorTab {
+  if (typeof back !== "string") return fallback;
+  const [path, search] = back.split("?");
+  const query = new URLSearchParams(search);
+  return path.endsWith("/advisor") && !query.has("stream")
+    ? resolveTab({ tab: query.get("tab") })
+    : fallback;
+}
 
 export const isStreamType = (tab: string): tab is AdvisorStreamType =>
   STREAM_TYPES.includes(tab as AdvisorStreamType);
@@ -88,36 +100,23 @@ export function advisorLocation(
   return { name: "telemetryAdvisor", query: { org_identifier: org, ...clean } };
 }
 
+export const pipelineEditorLocation = (org: string, id: string): RouteLocationRaw => ({
+  name: "pipelineEditor",
+  query: { id, org_identifier: org },
+});
+
+export const fleetConfigLocation = (org: string, id: string): RouteLocationRaw => ({
+  name: "fleetConfigEditor",
+  params: { id },
+  query: { org_identifier: org },
+});
+
 export const streamLocation = (
   org: string,
   type: AdvisorStreamType,
   stream: string,
   sub?: StreamSubTab,
 ) => advisorLocation(org, { tab: type, stream, sub });
-
-/** Opens the streams page filtered to one stream with its settings drawer, as `?dialog=` does. */
-export function streamSettingsLocation(
-  org: string,
-  type: AdvisorStreamType,
-  stream: string,
-  tab?: "configuration",
-): RouteLocationRaw {
-  const view = useListViewState("logStreams", {
-    filterQuery: "",
-    streamType: "logs",
-    pageSize: 20,
-    currentPage: 1,
-    sortBy: "name",
-    sortOrder: "asc" as "asc" | "desc",
-  });
-  view.streamType = type;
-  view.filterQuery = stream;
-  view.currentPage = 1;
-  return {
-    name: "logstreams",
-    query: { org_identifier: org, dialog: stream, ...(tab && { dialog_tab: tab }) },
-  };
-}
 
 const DAY_MS = 86_400_000;
 
