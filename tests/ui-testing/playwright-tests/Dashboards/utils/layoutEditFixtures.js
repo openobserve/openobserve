@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 // API fixtures for the dashboard layout edit mode spec (openobserve#15215).
-const { getAuthHeaders, getOrgIdentifier } = require("../../utils/cloud-auth.js");
+const { getAuthHeaders, getOrgIdentifier, sessionFetch } = require("../../utils/cloud-auth.js");
 
 const BASE = (process.env.INGESTION_URL || process.env.ZO_BASE_URL || "http://localhost:5080").replace(/\/$/, "");
 const ORG = () => getOrgIdentifier() || process.env.ORGNAME || "default";
@@ -59,7 +59,7 @@ function unwrap(body) {
 async function createLayoutDashboard(title) {
   const suffix = Math.random().toString(36).slice(2, 8);
   const panelIds = [`Panel_ID_A${suffix}`, `Panel_ID_B${suffix}`];
-  const res = await fetch(`${BASE}/api/${ORG()}/dashboards?folder=default`, {
+  const res = await sessionFetch(`${BASE}/api/${ORG()}/dashboards?folder=default`, {
     method: "POST",
     headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -81,7 +81,7 @@ async function createLayoutDashboard(title) {
 
 // Returns { [panelId]: { x, y, w, h } } for the default tab as last saved on the server.
 async function getSavedLayouts(dashboardId) {
-  const res = await fetch(`${BASE}/api/${ORG()}/dashboards/${dashboardId}?folder=default`, {
+  const res = await sessionFetch(`${BASE}/api/${ORG()}/dashboards/${dashboardId}?folder=default`, {
     headers: getAuthHeaders(),
   });
   const body = await res.json().catch(() => ({}));
@@ -93,6 +93,14 @@ async function getSavedLayouts(dashboardId) {
     layouts[panel.id] = { x, y, w, h };
   }
   return layouts;
+}
+
+async function deleteLayoutDashboard(dashboardId) {
+  const res = await sessionFetch(`${BASE}/api/${ORG()}/dashboards/${dashboardId}?folder=default`, {
+    method: "DELETE",
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok && res.status !== 404) throw new Error(`delete dashboard ${dashboardId} -> ${res.status}: ${await res.text()}`);
 }
 
 function trackDashboardPuts(page) {
@@ -108,6 +116,7 @@ module.exports = {
   PANEL_B,
   SECOND_TAB_ID,
   createLayoutDashboard,
+  deleteLayoutDashboard,
   getSavedLayouts,
   trackDashboardPuts,
 };

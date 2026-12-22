@@ -58,7 +58,7 @@ describe("bulkCopy — header and footer", () => {
   it("titles one and many alerts", () => {
     expect(titleOf(t, "no_data", 12)).toBe("Add 12 no-data alerts");
     expect(titleOf(t, "no_data", 1)).toBe("Add 1 no-data alert");
-    expect(t("insight.bulk.create")).toBe("Add alerts");
+    expect(t("insight.bulk.createCount", { count: 1 }, 1)).toBe("Add 1 alert");
   });
 
   it("states the rule and that nothing is saved before Create", () => {

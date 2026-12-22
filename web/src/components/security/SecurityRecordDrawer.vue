@@ -53,6 +53,8 @@ const props = withDefaults(
     shareUrl?: string;
     loading?: boolean;
     dataTest?: string;
+    /** Width in percent of the viewport. */
+    width?: number;
   }>(),
   {
     tone: "primary",
@@ -62,6 +64,7 @@ const props = withDefaults(
     total: null,
     loading: false,
     dataTest: "security-record-drawer",
+    width: 50,
   },
 );
 
@@ -164,7 +167,7 @@ const shownFacts = computed(() =>
   <ODrawer
     :open="open"
     side="right"
-    :width="50"
+    :width="width"
     seamless
     :modal="false"
     :aria-label="eyebrow ? `${eyebrow}: ${title}` : title"

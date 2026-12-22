@@ -523,6 +523,29 @@ pub async fn requested_on_connections_since_with<C: ConnectionTrait>(
         .await?)
 }
 
+/// Every run on one of `incident_ids` created since `since_us` that `requester` did not start,
+/// newest first, whatever connections it chose.
+pub async fn not_requested_on_incidents_since_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    requester: &str,
+    incident_ids: &[String],
+    since_us: i64,
+) -> Result<Vec<Model>, Error> {
+    if incident_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::Requester.ne(requester))
+        .filter(Column::IncidentId.is_in(incident_ids.iter().cloned()))
+        .filter(Column::CreatedAtUs.gte(since_us))
+        .order_by_desc(Column::CreatedAtUs)
+        .order_by_desc(Column::Id)
+        .all(conn)
+        .await?)
+}
+
 /// The state of each incident's newest run created since `since_us`, for the incidents listed.
 pub async fn newest_states_with<C: ConnectionTrait>(
     conn: &C,
@@ -1003,6 +1026,14 @@ mod tests {
                 want.map(|(c, s)| (c.to_string(), s.to_string())).into();
             assert_eq!(newest.len(), 2, "{backend}");
             assert!(want.iter().all(|w| newest.contains(w)), "{backend}");
+            for (requester, want) in [
+                ("system", vec!["r3", "r2", "r1"]),
+                ("dana@acme.com", vec![]),
+            ] {
+                let rows =
+                    not_requested_on_incidents_since_with(&db, "acme", requester, &cases, 10);
+                assert_eq!(ids(rows.await.unwrap()), want, "{backend} {requester}");
+            }
             drop_schema(schema).await;
         }
     }

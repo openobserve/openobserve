@@ -1,6 +1,7 @@
 const { test, expect } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
+const { PA_LOAD_TIMEOUT } = require('../../../pages/rumPages/rumProductAnalyticsPage.js');
 const { seedBuilt, buildFunnelSessions, runAppId } = require('../../utils/rum-analytics-ingestion.js');
 
 const TAGS = ['@bug-2811', '@P1', '@regression', '@rumRegression'];
@@ -32,7 +33,7 @@ test.describe('Product Analytics date picker follows "Show the past 30 days" (EN
     await pa.widenRangeBtn.click();
 
     await expect.poll(() => pa.query().get('period')).toBe('30d');
-    await expect(pa.rankedRow('pages', 0, 'key')).toBeVisible({ timeout: 30000 });
+    await expect(pa.rankedRow('pages', 0, 'key')).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
     await expect(pa.datePicker).toContainText('Past 30 Days');
     await expect(pa.datePicker).not.toContainText('15 Minutes');
   });

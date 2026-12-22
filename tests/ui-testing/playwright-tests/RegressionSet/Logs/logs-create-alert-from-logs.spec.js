@@ -11,7 +11,7 @@ const {
   waitForSearchable,
   deleteStreamOrFail,
 } = require("../../utils/auto-run-helpers.js");
-const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
+const { getOrgIdentifier, isCloudEnvironment } = require("../../utils/cloud-auth.js");
 const { uniqueSuffix } = require("../../utils/unique-suffix.js");
 
 const ORG = getOrgIdentifier() || "default";
@@ -37,12 +37,18 @@ test.describe("Logs to Alerts: Create alert from a Logs query", () => {
     await waitForSearchable(request, ORG, STREAM, rows.length);
   });
 
-  test.afterAll(async ({ request }) => {
+  test.afterAll(async ({ request, browser }) => {
     const errors = [];
-    const api = new APICleanup();
-    for (const id of createdAlertIds) {
-      const response = await api.deleteAlertById(id);
-      if (!response.ok) errors.push(`alert ${id}: ${response.status}`);
+    // The cloud passcode opens ingest routes only, so APICleanup needs a signed-in page there.
+    const context = isCloudEnvironment() ? await browser.newContext() : null;
+    try {
+      const api = new APICleanup(context ? await context.newPage() : null);
+      for (const id of createdAlertIds) {
+        const response = await api.deleteAlertById(id);
+        if (!response.ok) errors.push(`alert ${id}: ${response.status}`);
+      }
+    } finally {
+      await context?.close();
     }
     await deleteStreamOrFail(request, ORG, STREAM);
     expect(errors, "cleanup").toEqual([]);

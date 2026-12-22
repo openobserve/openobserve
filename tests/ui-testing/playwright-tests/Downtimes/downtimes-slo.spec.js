@@ -61,6 +61,7 @@ test.describe('Downtimes correct SLOs', { tag: ['@downtimes', '@enterprise', '@a
     await dt.cleanupDowntimes(page, { prefix: `${wp}_` });
     await deleteSlosByPrefix(page, `${wp}_`);
     await dt.deleteDestinationsByPrefix(page, `${wp}_`);
+    await dt.deleteStreamsByPrefix(page, `${wp}_`);
     await context.close();
   });
 

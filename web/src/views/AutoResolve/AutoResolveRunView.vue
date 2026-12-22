@@ -367,12 +367,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OCardSection>
             <OCardSection role="body" dense class="flex flex-col gap-3">
               <ODescriptionList dense label-width="narrow">
+                <ODescriptionItem :label="t('autoresolve.saved.field.goal')">
+                  <span
+                    class="wrap-anywhere whitespace-pre-wrap"
+                    data-test="autoresolve-run-goal"
+                    >{{ run.goal }}</span
+                  >
+                </ODescriptionItem>
                 <ODescriptionItem :label="t('autoresolve.run.facts.startedBy')">
                   <OUserCell v-if="run.trigger.kind === 'person'" :value="run.requester" />
                   <span v-else class="wrap-anywhere">{{ startedBy }}</span>
                 </ODescriptionItem>
                 <ODescriptionItem :label="t('autoresolve.run.facts.started')">
-                  <OTimeCell :value="run.created_at_us" unit="us" :timezone="timezone" />
+                  <OTimeCell :value="run.created_at_us" unit="us" :timezone="timezone" :now="now" />
                 </ODescriptionItem>
                 <ODescriptionItem :label="t('autoresolve.run.facts.canUse')">
                   <span
@@ -413,7 +420,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     data-test="autoresolve-run-approved-fact"
                   >
                     <OUserCell :value="approvedFact.by" />
-                    <OTimeCell :value="approvedFact.atUs" unit="us" :timezone="timezone" />
+                    <OTimeCell
+                      :value="approvedFact.atUs"
+                      unit="us"
+                      :timezone="timezone"
+                      :now="now"
+                    />
                   </span>
                   <span
                     v-else-if="declinedFact"
@@ -428,7 +440,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       )
                     }}</span>
                     <OUserCell :value="declinedFact.by" />
-                    <OTimeCell :value="declinedFact.atUs" unit="us" :timezone="timezone" />
+                    <OTimeCell
+                      :value="declinedFact.atUs"
+                      unit="us"
+                      :timezone="timezone"
+                      :now="now"
+                    />
                   </span>
                   <template v-else>{{ approvalFact }}</template>
                 </ODescriptionItem>
@@ -542,6 +559,7 @@ import AutoResolveVerdicts from "@/components/autoresolve/AutoResolveVerdicts.vu
 import { useAutoResolveRun } from "@/composables/useAutoResolveRun";
 import { useAutoResolveDecisions } from "@/composables/useAutoResolveDecisions";
 import { useOrgId } from "@/composables/query/useOrgId";
+import { useNow } from "@/composables/useNow";
 import {
   isTerminalRunState,
   type AutoResolveAddedConnection,
@@ -635,6 +653,7 @@ const {
 } = useAutoResolveDecisions(run, refresh);
 
 const timezone = computed(() => store.state.timezone || "UTC");
+const now = useNow();
 
 const title = computed(() => {
   if (run.value) return raw(run.value.goal);

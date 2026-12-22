@@ -157,6 +157,8 @@ describe("AutoResolveRunView", () => {
     const w = mountView(corrected());
 
     expect(w.find('[data-test="autoresolve-run-evidence"]').exists()).toBe(false);
+    const goal = w.find('[data-test="autoresolve-run-facts"] [data-test="autoresolve-run-goal"]');
+    expect(goal.text()).toBe(corrected().goal);
     const timeline = w
       .find('[data-test="autoresolve-run-facts"]')
       .find('[data-test="autoresolve-run-timeline"]');

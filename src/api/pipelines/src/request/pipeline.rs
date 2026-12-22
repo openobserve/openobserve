@@ -23,7 +23,7 @@ use axum::{
 use config::{
     ider,
     meta::{
-        audit::{ChangeAction, ObjectType},
+        audit::{AuditChange, ChangeAction, ObjectType},
         pipeline::Pipeline,
     },
 };
@@ -553,7 +553,7 @@ pub async fn update_pipeline(
         return res;
     }
     // The route has no id; the body names the pipeline.
-    let change = config::meta::audit::AuditChange {
+    let change = AuditChange {
         object_type: Some(ObjectType::Pipeline),
         object_id: Some(pipeline.id.clone()),
         ..Default::default()
@@ -568,10 +568,12 @@ pub async fn update_pipeline(
     #[cfg(not(feature = "enterprise"))]
     let updated = pipeline::update_user_pipeline(&org_id, pipeline).await;
     match updated {
-        Ok(()) => change.attach(MetaHttpResponse::json(MetaHttpResponse::message(
-            StatusCode::OK,
-            "Pipeline updated successfully",
-        ))),
+        Ok(action) => AuditChange { action, ..change }
+            .if_changed(action.is_some())
+            .attach(MetaHttpResponse::json(MetaHttpResponse::message(
+                StatusCode::OK,
+                "Pipeline updated successfully",
+            ))),
         Err(e) => e.into(),
     }
 }
@@ -631,16 +633,13 @@ pub async fn enable_pipeline(
         .unwrap_or_default();
 
     match pipeline::enable_user_pipeline(&org_id, &pipeline_id, enable, starts_from_now).await {
-        Ok(()) => {
+        Ok(flipped) => {
             let resp_msg = format!(
                 "Pipeline successfully {}",
                 if enable { "enabled" } else { "disabled" }
             );
-            let change = config::meta::audit::AuditChange::toggled(
-                config::meta::audit::ObjectType::Pipeline,
-                &pipeline_id,
-                enable,
-            );
+            let change = AuditChange::toggled(ObjectType::Pipeline, &pipeline_id, enable)
+                .if_changed(flipped);
             change.attach(MetaHttpResponse::json(MetaHttpResponse::message(
                 StatusCode::OK,
                 resp_msg,
@@ -739,6 +738,7 @@ pub async fn enable_pipeline_bulk(
     let mut successful = Vec::with_capacity(req.ids.len());
     let mut unsuccessful = Vec::with_capacity(req.ids.len());
     let mut err = None;
+    let mut toggled = Vec::with_capacity(req.ids.len());
 
     for id in req.ids {
         #[cfg(feature = "enterprise")]
@@ -748,7 +748,10 @@ pub async fn enable_pipeline_bulk(
             continue;
         }
         match pipeline::enable_user_pipeline(&org_id, &id, enable, starts_from_now).await {
-            Ok(()) => {
+            Ok(flipped) => {
+                if flipped {
+                    toggled.push((ObjectType::Pipeline, id.clone()));
+                }
                 successful.push(id);
             }
             Err(e) => {
@@ -758,7 +761,6 @@ pub async fn enable_pipeline_bulk(
             }
         }
     }
-    let toggled = successful.iter().map(|id| (ObjectType::Pipeline, id));
     bulk_change(&org_id, ChangeAction::toggle(enable), toggled).attach(MetaHttpResponse::json(
         PipelineBulkEnableResponse {
             successful,

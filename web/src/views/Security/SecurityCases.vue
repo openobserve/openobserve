@@ -1298,6 +1298,17 @@ const detections = computed(() =>
   })),
 );
 
+// A real-time or composite detection cannot start an AutoResolve, as on the detection's own tab.
+const responseDetections = computed(() =>
+  detections.value.map((d) => ({
+    id: d.alertId,
+    name: d.name,
+    gone: d.gone,
+    unavailable: d.unavailable,
+    unsupported: !!d.detection?.alert.is_real_time || d.detection?.alert.alert_type === "Composite",
+  })),
+);
+
 const alertRows = computed(() => caseFirings(siemTriggers.value));
 const caseFiringScope = computed<RcaFiringScope | null>(() => {
   const c = summary.value;
@@ -2846,7 +2857,9 @@ onMounted(() => {
           :incident-id="summary.id"
           record="case"
           :entity-count="shownEntities.length"
-          :detections="detections.map((d) => ({ id: d.alertId, name: d.name }))"
+          :entities="shownEntities"
+          :detections="responseDetections"
+          :can-set-up="canAuthor"
         />
       </template>
 

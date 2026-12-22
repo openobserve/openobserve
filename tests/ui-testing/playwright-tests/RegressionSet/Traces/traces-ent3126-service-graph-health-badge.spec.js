@@ -9,9 +9,10 @@ const {
   generateHexId,
 } = require('../../utils/service-graph-ingestion.js');
 const { ingestOtlpTraces, deleteStream } = require('../../utils/traces-api.js');
+const { isCloudEnvironment } = require('../../utils/cloud-auth.js');
 
-// The service-graph rollup lags ingestion by a few minutes on a local or CI server.
-const TOPOLOGY_WAIT_MS = 6 * 60 * 1000;
+// The service-graph rollup lags ingestion by a few minutes on a local or CI server, and by more than 6 on alpha's shared org.
+const TOPOLOGY_WAIT_MS = (isCloudEnvironment() ? 10 : 6) * 60 * 1000;
 
 test.describe('Service Graph side panel health badge (#3126 B1)', { tag: '@enterprise' }, () => {
   test.describe.configure({ mode: 'parallel' });

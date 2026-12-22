@@ -359,7 +359,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 83] = [
     ("core/src/slo/job.rs", "prom_search", Caller::Background("SLO job")),
     ("core/src/slo/job.rs", "search", Caller::Background("SLO job")),
     ("core/src/slo/reconcile.rs", "search_slices_page", Caller::Background("SLO reconcile")),
-    ("core/src/telemetry_advisor/mod.rs", "read_rows", Caller::Background("Telemetry Advisor runs, and its routes, which carry the telemetry_advisor licence feature")),
+    ("core/src/telemetry_advisor/mod.rs", "search", Caller::Background("Telemetry Advisor runs, and its routes, which carry the telemetry_advisor licence feature")),
     ("core/src/traces/agent_signals/api.rs", "fetch_arm_aggregate", Caller::Routed("traces::get_agent_signals")),
     ("core/src/traces/agent_signals/api.rs", "fetch_arm_failures", Caller::Routed("traces::get_agent_signals")),
     ("core/src/traces/agent_signals/api.rs", "get_agent_signals", Caller::Routed("traces::get_agent_signals")),
