@@ -66,8 +66,7 @@ export const usePanelSearchHandlers = ({
   // prepended partition grows behind them.
   const openResultRows: Map<number, number> = new Map();
 
-  // Buffers search_response_hits per query and writes them to state.data at most once per frame
-  // interval, so a burst of streamed events costs one chart conversion instead of one per worker message.
+  // Written to state.data once per frame interval, so a burst of events costs one chart conversion.
   // Partitions stay separate so each merges in order, as if it had been written on arrival.
   const hitsBuffer: Map<number, HitsSegment[]> = new Map();
   let flushTimer: ReturnType<typeof setTimeout> | undefined;
