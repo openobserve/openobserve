@@ -14180,8 +14180,17 @@
             "managed_db": "Managed database",
             "pod": "Pod",
             "workload": "Workload",
-            "k8s_node": "Kubernetes node"
+            "k8s_node": "Kubernetes node",
+            "net_device": "Network device"
           },
+          "reason": {
+            "seenDownBy": "Seen down by {count} neighbor | Seen down by {count} neighbors",
+            "isolated": "Isolated"
+          },
+          "cableDown": "{down} of {cables} link down | {down} of {cables} links down",
+          "chassisId": "Chassis ID: {value}",
+          "address": "Address: {value}",
+          "moreNetwork": "{count} more unhealthy neighbor or attached host not shown | {count} more unhealthy neighbors or attached hosts not shown",
           "cluster": "Cluster: {value}",
           "namespace": "Namespace: {value}",
           "controller": "Controller: {kind}",
@@ -14221,7 +14230,9 @@
           "related": "Possibly related"
         },
         "evidence": {
-          "errors": "Calls from {client} to {server} failing since {time}."
+          "errors": "Calls from {client} to {server} failing since {time}.",
+          "ports_down": "Links between {client} and {server} down since {time}.",
+          "cut_off": "{server} cut off from the network since {time}."
         },
         "viewOnMap": "View on Incident Map",
         "serviceMapTab": "Service map",
@@ -19559,7 +19570,8 @@
         "managed_db": "Managed databases",
         "pod": "Pods",
         "workload": "Workloads",
-        "k8s_node": "Kubernetes nodes"
+        "k8s_node": "Kubernetes nodes",
+        "net_device": "Network devices"
       },
       "loading": "Loading service graph...",
       "retry": "Retry",

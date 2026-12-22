@@ -2400,6 +2400,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         pod: 0,
         workload: 0,
         k8s_node: 0,
+        net_device: 0,
         total: 3,
       });
     });
@@ -3479,14 +3480,21 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       it("lists the entity kinds in the Show types control only where incidents are read", async () => {
         await mountMap();
         expect(wrapper.vm.kindRows.map((r: any) => r.key)).toEqual(
-          expect.arrayContaining(["host", "managed_db", "pod", "workload", "k8s_node"]),
+          expect.arrayContaining([
+            "host",
+            "managed_db",
+            "pod",
+            "workload",
+            "k8s_node",
+            "net_device",
+          ]),
         );
         wrapper.unmount();
 
         wrapper = createWrapper();
         await flushPromises();
         const keys = wrapper.vm.kindRows.map((r: any) => r.key);
-        for (const kind of ["host", "managed_db", "pod", "workload", "k8s_node"]) {
+        for (const kind of ["host", "managed_db", "pod", "workload", "k8s_node", "net_device"]) {
           expect(keys).not.toContain(kind);
         }
       });
@@ -3512,6 +3520,25 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         expect(row("k8s_node")).toMatchObject({
           label: "Kubernetes nodes",
           count: 1,
+          toggleable: true,
+        });
+      });
+
+      it("labels and counts network devices, a toggle like the other entity kinds", async () => {
+        await mountMap();
+        wrapper.vm.graphData = {
+          nodes: [
+            { id: "a", label: "a", requests: 1, errors: 0 },
+            { id: "net:leaf-1", label: "leaf-1", service_type: "net_device", entity: {} },
+            { id: "net:spine-1", label: "spine-1", service_type: "net_device", entity: {} },
+          ],
+          edges: [],
+        };
+        await flushPromises();
+
+        expect(wrapper.vm.kindRows.find((r: any) => r.key === "net_device")).toMatchObject({
+          label: "Network devices",
+          count: 2,
           toggleable: true,
         });
       });

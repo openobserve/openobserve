@@ -14182,8 +14182,17 @@
             "managed_db": "Database gestito",
             "pod": "Pod",
             "workload": "Carico di lavoro",
-            "k8s_node": "Nodo Kubernetes"
+            "k8s_node": "Nodo Kubernetes",
+            "net_device": "Dispositivo di rete"
           },
+          "reason": {
+            "seenDownBy": "Rilevato non disponibile da {count} vicino | Rilevato non disponibile da {count} vicini",
+            "isolated": "Isolato"
+          },
+          "cableDown": "{down} di {cables} collegamento non attivo | {down} di {cables} collegamenti non attivi",
+          "chassisId": "ID chassis: {value}",
+          "address": "Indirizzo: {value}",
+          "moreNetwork": "{count} altro vicino o host collegato non in salute non mostrato | {count} altri vicini o host collegati non in salute non mostrati",
           "cluster": "Cluster: {value}",
           "namespace": "Namespace: {value}",
           "controller": "Controller: {kind}",
@@ -14223,7 +14232,9 @@
           "related": "Possibilmente correlato"
         },
         "evidence": {
-          "errors": "Chiamate da {client} a {server} in errore da {time}."
+          "errors": "Chiamate da {client} a {server} in errore da {time}.",
+          "ports_down": "Collegamenti tra {client} e {server} non attivi da {time}.",
+          "cut_off": "{server} isolato dalla rete da {time}."
         },
         "viewOnMap": "Visualizza sulla mappa degli incidenti",
         "serviceMapTab": "Mappa dei servizi",
@@ -19561,7 +19572,8 @@
         "managed_db": "Database gestiti",
         "pod": "Pod",
         "workload": "Carichi di lavoro",
-        "k8s_node": "Nodi Kubernetes"
+        "k8s_node": "Nodi Kubernetes",
+        "net_device": "Dispositivi di rete"
       },
       "loading": "Caricamento del grafico del servizio...",
       "retry": "Riprova",
