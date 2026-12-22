@@ -167,8 +167,7 @@ async fn run_datafusion(
         .await?;
 
     register_table(&ctx, &sql).await?;
-    let physical_plan =
-        create_physical_plan(&ctx, &sql.sql, req.offset, req.analyze_profile).await?;
+    let physical_plan = create_physical_plan(&ctx, &sql.sql, req.analyze_profile).await?;
     if cfg.common.print_key_sql {
         log::info!("[trace_id {trace_id}] super cluster leader: physical plan");
         log::info!("{}", generate_plan_string(trace_id, physical_plan.as_ref()));

@@ -316,7 +316,7 @@ pub async fn run_datafusion(
     register_table(&ctx, &sql).await?;
 
     // create physical plan
-    let physical_plan = create_physical_plan(&ctx, &sql.sql, req.offset, req.analyze_profile)
+    let physical_plan = create_physical_plan(&ctx, &sql.sql, req.analyze_profile)
         .await
         .map_err(|e| {
             log::error!("[trace_id {trace_id}] flight->search: create physical plan error: {e}");

@@ -69,9 +69,7 @@ use datafusion::{
         topk_repartition::TopKRepartition, update_aggr_exprs::OptimizeAggregateOrder,
         window_topn::WindowTopN,
     },
-    physical_plan::{
-        ExecutionPlan, coalesce_partitions::CoalescePartitionsExec, limit::GlobalLimitExec,
-    },
+    physical_plan::ExecutionPlan,
     prelude::SessionContext,
 };
 use hashbrown::HashSet;
@@ -125,8 +123,6 @@ pub fn generate_optimizer_rules(
     } else {
         None
     };
-    // `create_physical_plan` skips the offset at the root, so the plan returns those rows too.
-    let limit = limit.map(|limit| limit + req.offset as usize);
     let (start_time, end_time) = sql.time_range;
 
     let mut rules: Vec<Arc<dyn OptimizerRule + Send + Sync>> = Vec::with_capacity(64);
@@ -164,6 +160,7 @@ pub fn generate_optimizer_rules(
         sql.timezone.clone(),
     )));
     if let Some(limit) = limit {
+        // The engine skips `from` rows itself, so the plan never offsets.
         rules.push(Arc::new(AddSortAndLimitRule::new(
             limit,
             0,
@@ -298,12 +295,12 @@ pub fn generate_physical_optimizer_rules(
     rules
 }
 
-/// Plans `sql` for a leader, skipping the first `offset` rows. Only `AnalyzeExec` is rewritten
-/// here; any other rewrite belongs in an optimizer rule.
+// create physical plan
+// NOTE: this function only can rewrite AnalyzeExec
+// another rewrite should move to optimize rule
 pub async fn create_physical_plan(
     ctx: &SessionContext,
     sql: &str,
-    offset: i64,
     analyze_profile: bool,
 ) -> Result<Arc<dyn ExecutionPlan>> {
     let plan = ctx.state().create_logical_plan(sql).await?;
@@ -314,18 +311,7 @@ pub async fn create_physical_plan(
         .with_allow_statements(false)
         .verify_plan(&plan)?;
     let physical_plan = ctx.state().create_physical_plan(&plan).await?;
-    let physical_plan = optimize_distribute_analyze(physical_plan, analyze_profile)?;
-    if offset <= 0 {
-        return Ok(physical_plan);
-    }
-
-    // At the root, so a subquery's own LIMIT cannot hide it as it would from an optimizer rule.
-    let merged = Arc::new(CoalescePartitionsExec::new(physical_plan));
-    Ok(Arc::new(GlobalLimitExec::new(
-        merged,
-        offset as usize,
-        None,
-    )))
+    optimize_distribute_analyze(physical_plan, analyze_profile)
 }
 
 fn stream_index_fields(sql: &Sql) -> HashMap<TableReference, HashSet<String>> {
@@ -355,7 +341,7 @@ mod tests {
         execution::{SessionStateBuilder, runtime_env::RuntimeEnvBuilder},
         optimizer::Optimizer,
         physical_optimizer::optimizer::PhysicalOptimizer,
-        physical_plan::{collect, displayable},
+        physical_plan::displayable,
         prelude::SessionConfig,
     };
     use datafusion_proto::bytes::physical_plan_from_bytes_with_extension_codec;
@@ -584,7 +570,7 @@ mod tests {
             "INSERT INTO t2 VALUES (1)",
         ] {
             assert!(
-                create_physical_plan(&ctx, sql, 0, false).await.is_err(),
+                create_physical_plan(&ctx, sql, false).await.is_err(),
                 "should reject: {sql}"
             );
         }
@@ -595,37 +581,11 @@ mod tests {
         let sql = "EXPLAIN ANALYZE SELECT a FROM t";
         let ctx = SessionContext::new();
         register_tables(&ctx);
-        let plan = create_physical_plan(&ctx, sql, 0, false).await.unwrap();
+        let plan = create_physical_plan(&ctx, sql, false).await.unwrap();
         assert_eq!(plan.schema().fields().len(), 4);
 
-        let plan = create_physical_plan(&ctx, sql, 0, true).await.unwrap();
+        let plan = create_physical_plan(&ctx, sql, true).await.unwrap();
         assert_eq!(plan.schema().field(4).name(), "profile");
-    }
-
-    #[tokio::test]
-    async fn test_create_physical_plan_skips_the_offset_once() {
-        let req = PartitionRequest {
-            limit: 2,
-            offset: 1,
-            ..Default::default()
-        };
-        let state = SessionStateBuilder::new()
-            .with_default_features()
-            .with_optimizer_rules(generate_optimizer_rules(&req, &test_sql()))
-            .build();
-        let ctx = SessionContext::new_with_state(state);
-        register_tables(&ctx);
-
-        let reference = run(&ctx, "SELECT a FROM t WHERE a IN (3, 4) ORDER BY a DESC").await;
-        for sql in [
-            "SELECT a FROM t",
-            "SELECT a FROM (SELECT a FROM t ORDER BY a DESC LIMIT 3) x",
-        ] {
-            let plan = create_physical_plan(&ctx, sql, req.offset, false).await;
-            let batches = collect(plan.unwrap(), ctx.task_ctx()).await.unwrap();
-            let rows = pretty_format_batches(&batches).unwrap().to_string();
-            assert_eq!(rows, reference, "{sql}");
-        }
     }
 
     #[tokio::test]
@@ -949,7 +909,7 @@ mod tests {
                 crate::datafusion::sort_order::FileSortOrder::from_sorted_by_time(sorted_by_time),
             );
         ctx.register_table("t", Arc::new(table))?;
-        create_physical_plan(&ctx, sql, 0, false).await
+        create_physical_plan(&ctx, sql, false).await
     }
 
     #[tokio::test]

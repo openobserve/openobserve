@@ -25,8 +25,6 @@ pub(crate) struct Pagination {
     /// The request's size, which an EXPLAIN still fetches with although nothing caps it.
     fetch_size: i64,
     curr_res_size: i64,
-    /// The request's `from` when the plan skips it, else 0 and the rows are skipped here.
-    pub(crate) plan_offset: i64,
     /// Pagination restarts at the first partition and skips `from` rows across partitions.
     hits_to_skip: i64,
     /// Every streaming aggs chunk holds all rows so far, so each one skips `from` again.
@@ -39,28 +37,19 @@ pub(crate) struct Pagination {
 }
 
 impl Pagination {
-    pub(crate) fn new(req: &Request, capped: bool, whole_window: bool) -> Self {
+    pub(crate) fn new(req: &Request, capped: bool) -> Self {
         // EXPLAIN hits are plan rows, which the requested result size must not cap.
         let req_size = if is_explain_query(&req.query.sql) {
             -1
         } else {
             req.query.size
         };
-
-        // Only a whole window is one plan, whose rows `from` can skip before they become JSON.
-        let (plan_offset, from) = if whole_window {
-            (req.query.from, 0)
-        } else {
-            (0, req.query.from)
-        };
-
         Self {
             req_size,
             fetch_size: req.query.size,
             curr_res_size: 0,
-            plan_offset,
-            hits_to_skip: from,
-            from,
+            hits_to_skip: req.query.from,
+            from: req.query.from,
             capped,
             cut: false,
         }
@@ -173,7 +162,7 @@ mod tests {
     }
 
     fn page(size: i64, from: i64) -> Pagination {
-        Pagination::new(&request(size, from), false, false)
+        Pagination::new(&request(size, from), false)
     }
 
     fn rows(n: usize) -> Response {
@@ -208,10 +197,6 @@ mod tests {
         page.skip(&mut second, false);
         assert_eq!(second.hits[0]["i"], 1);
         assert_eq!(page.rows_to_fetch(false), 2);
-
-        // A whole window's plan skips them instead.
-        let whole = Pagination::new(&request(2, 3), false, true);
-        assert_eq!((whole.plan_offset, whole.rows_to_fetch(false)), (3, 2));
     }
 
     #[test]
@@ -252,7 +237,7 @@ mod tests {
 
     /// A capped page of five rows, which resolve asks for as six.
     fn capped(from: i64) -> Pagination {
-        Pagination::new(&request(6, from), true, false)
+        Pagination::new(&request(6, from), true)
     }
 
     #[test]
