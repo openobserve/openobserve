@@ -41677,7 +41677,6 @@
         "unusedFields": "{fields} ไม่ได้ใช้",
         "indexRemove": "ดัชนีบน {fields} ไม่ได้ใช้",
         "unusedStream": "ไม่ถูกค้นหาหรือใช้งานใน {days} วัน",
-        "andMore": "และอีก {count} รายการ",
         "perDay": "{size}/วัน"
       },
       "findings": {

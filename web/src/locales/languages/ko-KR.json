@@ -41679,7 +41679,6 @@
         "unusedFields": "{fields} 사용되지 않음",
         "indexRemove": "{fields}의 인덱스가 사용되지 않음",
         "unusedStream": "{days}일 동안 검색 또는 사용 없음",
-        "andMore": "외 {count}개",
         "perDay": "{size}/일"
       },
       "findings": {

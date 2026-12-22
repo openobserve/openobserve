@@ -41679,7 +41679,6 @@
         "unusedFields": "{fields} non utilisés",
         "indexRemove": "Index sur {fields} non utilisé",
         "unusedStream": "Ni recherché ni utilisé en {days} jour | Ni recherché ni utilisé en {days} jours",
-        "andMore": "et {count} de plus",
         "perDay": "{size}/jour"
       },
       "findings": {

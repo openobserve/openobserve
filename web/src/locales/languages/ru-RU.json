@@ -41679,7 +41679,6 @@
         "unusedFields": "{fields} не используются",
         "indexRemove": "Индекс по {fields} не используется",
         "unusedStream": "Не искали и не использовали {days} день | Не искали и не использовали {days} дней",
-        "andMore": "и ещё {count}",
         "perDay": "{size}/день"
       },
       "findings": {

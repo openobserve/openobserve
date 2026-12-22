@@ -41679,7 +41679,6 @@
         "unusedFields": "{fields} は使われていません",
         "indexRemove": "{fields} のインデックスは使われていません",
         "unusedStream": "{days} 日間、検索・使用なし",
-        "andMore": "ほか {count} 件",
         "perDay": "{size}/日"
       },
       "findings": {

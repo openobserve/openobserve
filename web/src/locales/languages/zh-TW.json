@@ -41674,7 +41674,6 @@
         "unusedFields": "{fields} 未使用",
         "indexRemove": "{fields} 上的索引未使用",
         "unusedStream": "{days} 天內未被搜尋或使用",
-        "andMore": "及另外 {count} 項",
         "perDay": "{size}/天"
       },
       "findings": {

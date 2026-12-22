@@ -41679,7 +41679,6 @@
         "unusedFields": "{fields} không được dùng",
         "indexRemove": "Chỉ mục trên {fields} không được dùng",
         "unusedStream": "Không được tìm kiếm hay sử dụng trong {days} ngày",
-        "andMore": "và {count} mục khác",
         "perDay": "{size}/ngày"
       },
       "findings": {

@@ -19,7 +19,6 @@ import type { TranslateFn } from "@/types/i18n";
 import {
   canExpand,
   evidenceOf,
-  evidenceShortOf,
   findingEvidenceParts,
   groupByStream,
   hitsOf,
@@ -82,19 +81,6 @@ describe("advisorStreamRows", () => {
     );
     const [unused] = groupByStream([f("unused_stream", "b", { window_days: 7 })]);
     expect(evidenceOf(unused, t)).toBe("unusedStream:7");
-  });
-
-  it("short evidence follows the two shown chips, then counts the rest", () => {
-    const [row] = groupByStream([
-      f("sensitive_field", "a", { field: "email" }),
-      f("unused_stream", "a", { window_days: 7 }),
-      f("field_count", "a", { evidence: "612 fields" }),
-      f("index_remove", "a", { field: "status" }),
-    ]);
-    expect(evidenceShortOf(row, t)).toBe("sensitive:email · unusedStream:7 · andMore:");
-    expect(evidenceOf(row, t)).toBe(
-      "sensitive:email · unusedStream:7 · 612 fields · indexRemove:status",
-    );
   });
 
   it("sorts by volume or name", () => {

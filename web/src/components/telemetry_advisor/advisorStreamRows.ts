@@ -107,21 +107,6 @@ export function evidenceOf(row: StreamRow, t: TranslateFn): string {
   return evidenceParts(row, t).filter(Boolean).join(" · ");
 }
 
-/** The reasons of the chips the row shows, then a count of the rest, so text and chips match. */
-export function evidenceShortOf(
-  row: StreamRow,
-  t: TranslateFn,
-  shown = 2,
-  withRest = true,
-): string {
-  const parts = evidenceParts(row, t);
-  const rest = parts.length - shown;
-  const head = parts.slice(0, shown).filter(Boolean);
-  if (withRest && rest > 0)
-    head.push(t("telemetryAdvisor.overview.evidence.andMore", { count: rest }));
-  return head.join(" · ");
-}
-
 export function sortRows(rows: StreamRow[], by: "stream" | "volume" | undefined, desc: boolean) {
   const byName = (a: StreamRow, b: StreamRow) => a.stream_name.localeCompare(b.stream_name);
   const dir = desc ? -1 : 1;

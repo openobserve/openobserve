@@ -41679,7 +41679,6 @@
         "unusedFields": "{fields} غير مستخدمة",
         "indexRemove": "الفهرس على {fields} غير مستخدم",
         "unusedStream": "لم يُبحث فيه أو يُستخدم منذ {days} يوم | لم يُبحث فيه أو يُستخدم منذ {days} أيام",
-        "andMore": "و{count} أخرى",
         "perDay": "{size}/يوم"
       },
       "findings": {

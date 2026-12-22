@@ -41679,7 +41679,6 @@
         "unusedFields": "{fields} kullanılmıyor",
         "indexRemove": "{fields} üzerindeki dizin kullanılmıyor",
         "unusedStream": "{days} gündür aranmadı veya kullanılmadı",
-        "andMore": "ve {count} tane daha",
         "perDay": "{size}/gün"
       },
       "findings": {
