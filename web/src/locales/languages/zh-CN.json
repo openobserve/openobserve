@@ -41923,7 +41923,8 @@
       "title": {
         "rows": "丢弃行",
         "field": "丢弃字段",
-        "stream": "丢弃指标"
+        "stream": "丢弃指标",
+        "aggregation": "合并标签"
       },
       "condition": "条件",
       "runAgain": "重新预览",
@@ -42043,7 +42044,8 @@
       "kind": {
         "rows": "行",
         "field": "字段",
-        "stream": "指标"
+        "stream": "指标",
+        "aggregation": "合并的标签"
       },
       "wholeStream": "整个数据流",
       "path": {
@@ -42084,7 +42086,12 @@
       "streamDeleted": "数据流已删除",
       "emptyStart": "先在概览中对某条建议选择“丢弃”。你应用的每条规则随后会显示在这里。",
       "goToOverview": "前往概览",
-      "search": "搜索规则"
+      "search": "搜索规则",
+      "merge": {
+        "turnOff": "顾问会从 Fleet 配置中移除此规则并发布一个新版本。在 Fleet 中上线该版本后，新数据会重新保留这些标签。如果规则只在你的草稿中，则只修改草稿。已去掉的标签无法恢复。",
+        "stop": "这不会撤销合并，标签仍会被去掉。要撤销，请从 Collector 的配置中移除该代码块。",
+        "versionPublished": "已发布不含该规则的版本 {version}。请在 Fleet 中上线该版本以重新保留标签。"
+      }
     },
     "effect": {
       "titleRows": "已丢弃：{rule}",
@@ -42094,12 +42101,14 @@
       "chart": {
         "rows": "每天匹配条件的行数",
         "field": "每天存在 {field} 的行数",
-        "stream": "每天接收的行数"
+        "stream": "每天接收的行数",
+        "aggregation": "每天接收的行数"
       },
       "dayValue": {
         "rows": "{count} 行匹配 | {count} 行匹配",
         "field": "{count} 行包含该字段 | {count} 行包含该字段",
-        "stream": "{count} 行 | {count} 行"
+        "stream": "{count} 行 | {count} 行",
+        "aggregation": "{count} 行 | {count} 行"
       },
       "markRegistered": "虚线标记规则注册的时间：{time}。",
       "markRollout": "虚线标记上线开始的时间：{time}。",
@@ -42117,7 +42126,8 @@
         "notApplicable": "不适用",
         "othersNote": {
           "field": "字段规则不会改变行数。",
-          "stream": "整个指标是有意移除的。"
+          "stream": "整个指标是有意移除的。",
+          "aggregation": "只合并该指标的序列。"
         },
         "othersLater": "规则生效后检查",
         "othersFell": "其他行数下降",
@@ -42152,7 +42162,8 @@
       "quantity": {
         "rows": "每天匹配的行数：之前 {before}，之后 {after}",
         "field": "每天包含该字段的行数：之前 {before}，之后 {after}",
-        "stream": "每天的行数：之前 {before}，之后 {after}"
+        "stream": "每天的行数：之前 {before}，之后 {after}",
+        "aggregation": "每天的行数：之前 {before}，之后 {after}"
       },
       "others": "每天其他行数：之前 {before}，之后 {after}",
       "collateral": "不匹配规则的行数下降了一半以上。请检查更改是否只丢弃了应丢弃的内容。",
@@ -42179,7 +42190,12 @@
         }
       },
       "tooEarlyRollout": "上线开始不到一小时，请稍后再打开。",
-      "periodRollout": "之前：上线开始的 {registered} 之前 7 天。之后：从 {since} 起。"
+      "periodRollout": "之前：上线开始的 {registered} 之前 7 天。之后：从 {since} 起。",
+      "titleAggregation": "已合并标签：{labels}",
+      "explainMerge": {
+        "in_effect": "已合并的标签不再到达。",
+        "not_in_effect": "已合并的标签仍在到达。请检查更改是否已到达 Collector，以及每个发送端是否都经过它。"
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42224,7 +42240,6 @@
     "merge": {
       "open": "分析合并",
       "title": "合并标签",
-      "subTitle": "合并 {count} 个标签的预览，不会做任何更改。 | 合并 {count} 个标签的预览，不会做任何更改。",
       "saves": "合并能节省什么",
       "period": "最近 {minutes} 分钟内的活跃序列（近似值）：{range}。 | 最近 {minutes} 分钟内的活跃序列（近似值）：{range}。",
       "notCounted": "未统计。",
@@ -42264,10 +42279,12 @@
         "objectsNotScanned": "尚无已完成的运行扫描过已保存对象。",
         "runErrors": "上次运行以错误结束，因此可能缺少部分信息：{error}",
         "objectsNotChecked": "不会检查以下类型的已保存对象：{kinds}。",
-        "labelLookups": "通过 Prometheus API 进行的标签和序列查找不会被记录。",
-        "attributeMapping": "尚未确认每个标签来自哪个收集器属性。",
-        "notACounter": "仅聚合累积计数器；此指标是 {type}。"
-      }
+        "labelLookups": "通过 Prometheus API 进行的标签和序列查找不会被记录。"
+      },
+      "config": "推荐的 Collector 配置",
+      "configIntro": "它在 Collector 上去掉 {labels}，指标名称保持不变。",
+      "configExisting": "已有规则合并了该指标的 {labels}。要合并其他标签，请先将该规则从“已应用”列表中移除。",
+      "configByHand": "将此配置添加到 Collector，然后返回并点击“我已应用”。"
     },
     "subtitle": "发现未使用、过大和敏感的遥测数据，并采取行动",
     "lastRun": "上次运行：{date}，{time}"

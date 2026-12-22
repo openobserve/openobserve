@@ -41923,7 +41923,8 @@
       "title": {
         "rows": "Supprimer des lignes",
         "field": "Supprimer un champ",
-        "stream": "Supprimer une métrique"
+        "stream": "Supprimer une métrique",
+        "aggregation": "Fusionner les libellés"
       },
       "condition": "Condition",
       "runAgain": "Prévisualiser à nouveau",
@@ -42043,7 +42044,8 @@
       "kind": {
         "rows": "Lignes",
         "field": "Champ",
-        "stream": "Métrique"
+        "stream": "Métrique",
+        "aggregation": "Libellés fusionnés"
       },
       "wholeStream": "Tout le flux",
       "path": {
@@ -42084,7 +42086,12 @@
       "streamDeleted": "Flux supprimé",
       "emptyStart": "Commencez par Écarter sur une recommandation de la Vue d'ensemble. Chaque règle appliquée apparaît ensuite ici.",
       "goToOverview": "Aller à la Vue d'ensemble",
-      "search": "Rechercher des règles"
+      "search": "Rechercher des règles",
+      "merge": {
+        "turnOff": "L'Advisor retire cette règle de la configuration Fleet et publie une nouvelle version. Les nouvelles données conservent les étiquettes une fois cette version déployée dans Fleet. Si la règle n'est que dans votre brouillon, seul le brouillon change. Les étiquettes déjà supprimées ne peuvent pas être récupérées.",
+        "stop": "Cela n'annule pas la fusion : les étiquettes sont toujours supprimées. Pour l'annuler, retirez le bloc de la configuration du collecteur.",
+        "versionPublished": "Version {version} publiée sans la règle. Déployez-la dans Fleet pour conserver à nouveau les étiquettes."
+      }
     },
     "effect": {
       "titleRows": "Supprimé : {rule}",
@@ -42094,12 +42101,14 @@
       "chart": {
         "rows": "Lignes correspondant à la condition, par jour",
         "field": "Lignes où {field} est présent, par jour",
-        "stream": "Lignes reçues, par jour"
+        "stream": "Lignes reçues, par jour",
+        "aggregation": "Lignes reçues, par jour"
       },
       "dayValue": {
         "rows": "{count} ligne correspondante | {count} lignes correspondantes",
         "field": "{count} ligne contenant le champ | {count} lignes contenant le champ",
-        "stream": "{count} ligne | {count} lignes"
+        "stream": "{count} ligne | {count} lignes",
+        "aggregation": "{count} ligne | {count} lignes"
       },
       "markRegistered": "La ligne pointillée marque l'enregistrement de la règle : {time}.",
       "markRollout": "La ligne pointillée marque le début du déploiement : {time}.",
@@ -42117,7 +42126,8 @@
         "notApplicable": "Non applicable",
         "othersNote": {
           "field": "Une règle de champ ne modifie pas le nombre de lignes.",
-          "stream": "La métrique entière est supprimée volontairement."
+          "stream": "La métrique entière est supprimée volontairement.",
+          "aggregation": "Seules les séries de cette métrique sont fusionnées."
         },
         "othersLater": "Vérifié une fois la règle en vigueur",
         "othersFell": "D'autres lignes ont baissé",
@@ -42152,7 +42162,8 @@
       "quantity": {
         "rows": "Lignes correspondantes par jour : {before} avant, {after} depuis",
         "field": "Lignes contenant le champ par jour : {before} avant, {after} depuis",
-        "stream": "Lignes par jour : {before} avant, {after} depuis"
+        "stream": "Lignes par jour : {before} avant, {after} depuis",
+        "aggregation": "Lignes par jour : {before} avant, {after} depuis"
       },
       "others": "Autres lignes par jour : {before} avant, {after} depuis",
       "collateral": "Les lignes qui ne correspondent pas à la règle ont baissé de plus de moitié. Vérifiez que la modification ne supprime que ce qu'elle doit.",
@@ -42179,7 +42190,12 @@
         }
       },
       "tooEarlyRollout": "Le déploiement a commencé il y a moins d'une heure. Rouvrez-le plus tard.",
-      "periodRollout": "Avant : les 7 jours jusqu'à {registered}, début du déploiement. Depuis : à partir de {since}."
+      "periodRollout": "Avant : les 7 jours jusqu'à {registered}, début du déploiement. Depuis : à partir de {since}.",
+      "titleAggregation": "Libellés fusionnés : {labels}",
+      "explainMerge": {
+        "in_effect": "Les libellés fusionnés ont cessé d'arriver.",
+        "not_in_effect": "Les libellés fusionnés arrivent toujours. Vérifiez que la modification a atteint le Collector et que tous les émetteurs passent par lui."
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42224,7 +42240,6 @@
     "merge": {
       "open": "Analyser la fusion",
       "title": "Fusionner les libellés",
-      "subTitle": "Aperçu de la fusion de {count} libellé ; rien n’est modifié. | Aperçu de la fusion de {count} libellés ; rien n’est modifié.",
       "saves": "Ce que la fusion économise",
       "period": "Séries actives approximatives sur la dernière {minutes} minute : {range}. | Séries actives approximatives sur les {minutes} dernières minutes : {range}.",
       "notCounted": "Non compté.",
@@ -42264,10 +42279,12 @@
         "objectsNotScanned": "Aucune exécution terminée n'a encore analysé les objets enregistrés.",
         "runErrors": "La dernière exécution s'est terminée avec des erreurs ; certaines informations peuvent donc manquer : {error}",
         "objectsNotChecked": "Ces types d'objets enregistrés ne sont pas vérifiés : {kinds}.",
-        "labelLookups": "Les recherches de libellés et de séries via la Prometheus API ne sont pas enregistrées.",
-        "attributeMapping": "L'attribut du collecteur dont provient chaque libellé n'est pas confirmé.",
-        "notACounter": "Seuls les compteurs cumulatifs sont agrégés ; cette métrique est de type {type}."
-      }
+        "labelLookups": "Les recherches de libellés et de séries via la Prometheus API ne sont pas enregistrées."
+      },
+      "config": "Configuration recommandée du Collector",
+      "configIntro": "Elle retire {labels} au niveau du Collector. La métrique garde son nom.",
+      "configExisting": "Une règle fusionne déjà {labels} de cette métrique. Pour fusionner d'autres étiquettes, retirez d'abord cette règle de la liste des règles appliquées.",
+      "configByHand": "Ajoutez ceci au Collector, puis revenez et cliquez sur Je l'ai appliquée."
     },
     "subtitle": "Trouvez la télémétrie inutilisée, surdimensionnée et sensible, et agissez dessus",
     "lastRun": "Dernière exécution : {date}, {time}"

@@ -41923,7 +41923,8 @@
       "title": {
         "rows": "Rijen verwijderen",
         "field": "Een veld verwijderen",
-        "stream": "Een metriek verwijderen"
+        "stream": "Een metriek verwijderen",
+        "aggregation": "Labels samenvoegen"
       },
       "condition": "Voorwaarde",
       "runAgain": "Opnieuw in voorvertoning bekijken",
@@ -42043,7 +42044,8 @@
       "kind": {
         "rows": "Rijen",
         "field": "Veld",
-        "stream": "Metriek"
+        "stream": "Metriek",
+        "aggregation": "Samengevoegde labels"
       },
       "wholeStream": "De hele stream",
       "path": {
@@ -42084,7 +42086,12 @@
       "streamDeleted": "Stream verwijderd",
       "emptyStart": "Begin met Verwijderen bij een aanbeveling in het Overzicht. Elke regel die u toepast, verschijnt dan hier.",
       "goToOverview": "Naar Overzicht",
-      "search": "Regels zoeken"
+      "search": "Regels zoeken",
+      "merge": {
+        "turnOff": "De Advisor verwijdert deze regel uit de Fleet-configuratie en publiceert een nieuwe versie. Nieuwe gegevens behouden de labels zodra u die versie in Fleet uitrolt. Staat de regel alleen in uw concept, dan verandert alleen het concept. Al verwijderde labels kunnen niet worden hersteld.",
+        "stop": "Dit maakt de samenvoeging niet ongedaan: de labels worden nog steeds verwijderd. Verwijder daarvoor het blok uit de configuratie van de collector.",
+        "versionPublished": "Versie {version} zonder de regel gepubliceerd. Rol deze uit in Fleet om de labels weer te behouden."
+      }
     },
     "effect": {
       "titleRows": "Verwijderd: {rule}",
@@ -42094,12 +42101,14 @@
       "chart": {
         "rows": "Rijen die aan de voorwaarde voldoen, per dag",
         "field": "Rijen waarin {field} aanwezig is, per dag",
-        "stream": "Ontvangen rijen, per dag"
+        "stream": "Ontvangen rijen, per dag",
+        "aggregation": "Ontvangen rijen, per dag"
       },
       "dayValue": {
         "rows": "{count} overeenkomende rij | {count} overeenkomende rijen",
         "field": "{count} rij met het veld | {count} rijen met het veld",
-        "stream": "{count} rij | {count} rijen"
+        "stream": "{count} rij | {count} rijen",
+        "aggregation": "{count} rij | {count} rijen"
       },
       "markRegistered": "De stippellijn markeert wanneer de regel is geregistreerd, {time}.",
       "markRollout": "De stippellijn markeert wanneer de uitrol begon, {time}.",
@@ -42117,7 +42126,8 @@
         "notApplicable": "Niet van toepassing",
         "othersNote": {
           "field": "Een veldregel verandert het aantal rijen niet.",
-          "stream": "De hele metriek wordt bewust verwijderd."
+          "stream": "De hele metriek wordt bewust verwijderd.",
+          "aggregation": "Alleen de reeksen van deze metriek worden samengevoegd."
         },
         "othersLater": "Wordt gecontroleerd zodra de regel van kracht is",
         "othersFell": "Andere rijen zijn gedaald",
@@ -42152,7 +42162,8 @@
       "quantity": {
         "rows": "Overeenkomende rijen per dag: {before} ervoor, {after} sindsdien",
         "field": "Rijen met het veld per dag: {before} ervoor, {after} sindsdien",
-        "stream": "Rijen per dag: {before} ervoor, {after} sindsdien"
+        "stream": "Rijen per dag: {before} ervoor, {after} sindsdien",
+        "aggregation": "Rijen per dag: {before} ervoor, {after} sindsdien"
       },
       "others": "Overige rijen per dag: {before} ervoor, {after} sindsdien",
       "collateral": "Rijen die niet overeenkomen met de regel daalden met meer dan de helft. Controleer of de wijziging alleen verwijdert wat het moet.",
@@ -42179,7 +42190,12 @@
         }
       },
       "tooEarlyRollout": "De uitrol is minder dan een uur geleden begonnen. Open dit later opnieuw.",
-      "periodRollout": "Voor: de 7 dagen tot {registered}, toen de uitrol begon. Sinds: vanaf {since}."
+      "periodRollout": "Voor: de 7 dagen tot {registered}, toen de uitrol begon. Sinds: vanaf {since}.",
+      "titleAggregation": "Samengevoegde labels: {labels}",
+      "explainMerge": {
+        "in_effect": "De samengevoegde labels komen niet meer binnen.",
+        "not_in_effect": "De samengevoegde labels komen nog steeds binnen. Controleer of de wijziging de Collector heeft bereikt en of elke verzender er doorheen gaat."
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42224,7 +42240,6 @@
     "merge": {
       "open": "Samenvoeging analyseren",
       "title": "Labels samenvoegen",
-      "subTitle": "Voorbeeld van het samenvoegen van {count} label; er wordt niets gewijzigd. | Voorbeeld van het samenvoegen van {count} labels; er wordt niets gewijzigd.",
       "saves": "Wat samenvoegen oplevert",
       "period": "Geschatte actieve reeksen in de laatste {minutes} minuut: {range}. | Geschatte actieve reeksen in de laatste {minutes} minuten: {range}.",
       "notCounted": "Niet geteld.",
@@ -42264,10 +42279,12 @@
         "objectsNotScanned": "Nog geen voltooide run heeft de opgeslagen objecten gescand.",
         "runErrors": "De laatste run is met fouten afgerond, dus sommige gegevens kunnen ontbreken: {error}",
         "objectsNotChecked": "Deze soorten opgeslagen objecten worden niet gecontroleerd: {kinds}.",
-        "labelLookups": "Label- en reeksopzoekingen via de Prometheus API worden niet vastgelegd.",
-        "attributeMapping": "Van welk collector-attribuut elk label afkomstig is, is niet bevestigd.",
-        "notACounter": "Alleen cumulatieve tellers worden geaggregeerd; deze metriek is een {type}."
-      }
+        "labelLookups": "Label- en reeksopzoekingen via de Prometheus API worden niet vastgelegd."
+      },
+      "config": "Aanbevolen Collector-configuratie",
+      "configIntro": "Deze verwijdert {labels} in de Collector. De metriek houdt zijn naam.",
+      "configExisting": "Een regel voegt {labels} van deze metriek al samen. Haal die regel eerst uit de lijst met toegepaste regels om andere labels samen te voegen.",
+      "configByHand": "Voeg dit toe aan de Collector, kom dan terug en klik op Ik heb het toegepast."
     },
     "subtitle": "Vind ongebruikte, te grote en gevoelige telemetrie en onderneem actie",
     "lastRun": "Laatste run: {date}, {time}"

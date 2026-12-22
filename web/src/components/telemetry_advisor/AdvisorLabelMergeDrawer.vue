@@ -19,9 +19,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     v-model:open="open"
     size="lg"
     :title="t('telemetryAdvisor.merge.title')"
-    :sub-title="t('telemetryAdvisor.merge.subTitle', { count: labels.length }, labels.length)"
+    :sub-title="raw(`${stream} · ${labels.join(', ')}`)"
+    :primary-button-label="write ? primaryLabel : undefined"
+    :primary-button-loading="saving"
+    primary-button-data-test="telemetry-advisor-merge-save"
     :secondary-button-label="t('common.close')"
     data-test="telemetry-advisor-merge-drawer"
+    @click:primary="saveRule"
     @click:secondary="open = false"
   >
     <div v-if="mergeQuery.isPending.value" class="flex flex-col gap-3">
@@ -162,12 +166,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </li>
         </ul>
       </section>
+
+      <AdvisorMergeConfig
+        v-model:write="write"
+        :stream="stream"
+        :labels="labels"
+        @open-applied="openApplied"
+      />
     </div>
   </ODrawer>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { useQuery } from "@tanstack/vue-query";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -183,8 +195,11 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatCount, formatOrgDay, formatOrgRange } from "@/utils/formatters";
 import { serverMessage, type CoverageGap, type LabelMergeView } from "@/services/telemetry_advisor";
 import { advisorLabelMergeQuery } from "@/services/telemetry_advisor.queries";
+import AdvisorMergeConfig from "./AdvisorMergeConfig.vue";
 import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
 import { isObjectKind, mergeChange } from "./advisorFormat";
+import { advisorLocation } from "./advisorRoute";
+import { useRuleSave, type RuleWrite } from "./useRuleSave";
 
 const BREAKDOWN_ROWS = 10;
 
@@ -203,6 +218,22 @@ const mergeQuery = useQuery(() =>
 );
 const view = computed(() => mergeQuery.data.value ?? null);
 const refresh = () => void mergeQuery.refetch();
+
+const router = useRouter();
+const { save, saving } = useRuleSave();
+const write = ref<RuleWrite | null>(null);
+const primaryLabel = computed(() =>
+  write.value?.path === "fleet"
+    ? t("telemetryAdvisor.rule.saveDraft")
+    : t("telemetryAdvisor.rule.applied"),
+);
+const saveRule = async () => {
+  if (write.value && (await save(write.value))) open.value = false;
+};
+const openApplied = () => {
+  open.value = false;
+  void router.push(advisorLocation(orgId.value, { tab: "applied" }));
+};
 
 const kindLabel = (kind: string) =>
   isObjectKind(kind) ? t(`telemetryAdvisor.objectKinds.${kind}`) : raw(kind);
@@ -433,10 +464,6 @@ const gapText = (gap: CoverageGap): I18nText => {
       });
     case "label_lookups_not_recorded":
       return t("telemetryAdvisor.merge.gap.labelLookups");
-    case "attribute_mapping_unconfirmed":
-      return t("telemetryAdvisor.merge.gap.attributeMapping");
-    case "not_a_counter":
-      return t("telemetryAdvisor.merge.gap.notACounter", { type: raw(gap.metric_type) });
   }
 };
 </script>

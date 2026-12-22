@@ -41923,7 +41923,8 @@
       "title": {
         "rows": "Satırları bırak",
         "field": "Bir alanı bırak",
-        "stream": "Bir metriği bırak"
+        "stream": "Bir metriği bırak",
+        "aggregation": "Etiketleri birleştir"
       },
       "condition": "Koşul",
       "runAgain": "Yeniden önizle",
@@ -42043,7 +42044,8 @@
       "kind": {
         "rows": "Satırlar",
         "field": "Alan",
-        "stream": "Metrik"
+        "stream": "Metrik",
+        "aggregation": "Birleştirilen etiketler"
       },
       "wholeStream": "Akışın tamamı",
       "path": {
@@ -42084,7 +42086,12 @@
       "streamDeleted": "Akış silindi",
       "emptyStart": "Genel Bakış'ta bir önerinin Bırak düğmesiyle başlayın. Uyguladığınız her kural burada görünür.",
       "goToOverview": "Genel Bakış'a git",
-      "search": "Kural ara"
+      "search": "Kural ara",
+      "merge": {
+        "turnOff": "Advisor bu kuralı Fleet yapılandırmasından kaldırır ve yeni bir sürüm yayımlar. Bu sürümü Fleet'te dağıttığınızda yeni veriler etiketleri korur. Kural yalnızca taslağınızdaysa yalnızca taslak değişir. Kaldırılmış etiketler geri getirilemez.",
+        "stop": "Bu, birleştirmeyi geri almaz: etiketler kaldırılmaya devam eder. Geri almak için bloğu toplayıcının yapılandırmasından kaldırın.",
+        "versionPublished": "Kural olmadan {version} sürümü yayımlandı. Etiketleri yeniden korumak için Fleet'te dağıtın."
+      }
     },
     "effect": {
       "titleRows": "Bırakılan: {rule}",
@@ -42094,12 +42101,14 @@
       "chart": {
         "rows": "Koşulla eşleşen satırlar, günlük",
         "field": "{field} alanının bulunduğu satırlar, günlük",
-        "stream": "Alınan satırlar, günlük"
+        "stream": "Alınan satırlar, günlük",
+        "aggregation": "Alınan satırlar, günlük"
       },
       "dayValue": {
         "rows": "{count} eşleşen satır | {count} eşleşen satır",
         "field": "Alanı içeren {count} satır | Alanı içeren {count} satır",
-        "stream": "{count} satır | {count} satır"
+        "stream": "{count} satır | {count} satır",
+        "aggregation": "{count} satır | {count} satır"
       },
       "markRegistered": "Kesikli çizgi, kuralın kaydedildiği anı gösterir: {time}.",
       "markRollout": "Kesikli çizgi, dağıtımın başladığı anı gösterir: {time}.",
@@ -42117,7 +42126,8 @@
         "notApplicable": "Uygulanamaz",
         "othersNote": {
           "field": "Bir alan kuralı satır sayılarını değiştirmez.",
-          "stream": "Metriğin tamamı bilerek kaldırılır."
+          "stream": "Metriğin tamamı bilerek kaldırılır.",
+          "aggregation": "Yalnızca bu metriğin serileri birleştirilir."
         },
         "othersLater": "Kural etkili olduğunda denetlenir",
         "othersFell": "Diğer satırlar azaldı",
@@ -42152,7 +42162,8 @@
       "quantity": {
         "rows": "Günlük eşleşen satırlar: önce {before}, sonra {after}",
         "field": "Günlük alanı içeren satırlar: önce {before}, sonra {after}",
-        "stream": "Günlük satırlar: önce {before}, sonra {after}"
+        "stream": "Günlük satırlar: önce {before}, sonra {after}",
+        "aggregation": "Günlük satırlar: önce {before}, sonra {after}"
       },
       "others": "Günlük diğer satırlar: önce {before}, sonra {after}",
       "collateral": "Kuralla eşleşmeyen satırlar yarıdan fazla düştü. Değişikliğin yalnızca olması gerekeni bıraktığını kontrol edin.",
@@ -42179,7 +42190,12 @@
         }
       },
       "tooEarlyRollout": "Dağıtım bir saatten kısa süre önce başladı. Daha sonra tekrar açın.",
-      "periodRollout": "Önce: dağıtımın başladığı {registered} anına kadarki 7 gün. Sonra: {since} itibarıyla."
+      "periodRollout": "Önce: dağıtımın başladığı {registered} anına kadarki 7 gün. Sonra: {since} itibarıyla.",
+      "titleAggregation": "Birleştirilen etiketler: {labels}",
+      "explainMerge": {
+        "in_effect": "Birleştirilen etiketler artık gelmiyor.",
+        "not_in_effect": "Birleştirilen etiketler hâlâ geliyor. Değişikliğin Collector'a ulaştığını ve her göndericinin ondan geçtiğini kontrol edin."
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42224,7 +42240,6 @@
     "merge": {
       "open": "Birleştirmeyi analiz et",
       "title": "Etiketleri birleştir",
-      "subTitle": "{count} etiketin birleştirilmesinin önizlemesi; hiçbir şey değişmez. | {count} etiketin birleştirilmesinin önizlemesi; hiçbir şey değişmez.",
       "saves": "Birleştirmenin sağladığı kazanç",
       "period": "Son {minutes} dakikadaki yaklaşık etkin seriler: {range}. | Son {minutes} dakikadaki yaklaşık etkin seriler: {range}.",
       "notCounted": "Sayılmadı.",
@@ -42264,10 +42279,12 @@
         "objectsNotScanned": "Tamamlanmış hiçbir çalıştırma kayıtlı nesneleri henüz taramadı.",
         "runErrors": "Son çalıştırma hatalarla bitti, bu yüzden bazı bilgiler eksik olabilir: {error}",
         "objectsNotChecked": "Bu tür kayıtlı nesneler denetlenmez: {kinds}.",
-        "labelLookups": "Prometheus API üzerinden yapılan etiket ve seri aramaları kaydedilmez.",
-        "attributeMapping": "Her etiketin hangi toplayıcı özniteliğinden geldiği doğrulanmadı.",
-        "notACounter": "Yalnızca kümülatif sayaçlar toplanır; bu metrik bir {type}."
-      }
+        "labelLookups": "Prometheus API üzerinden yapılan etiket ve seri aramaları kaydedilmez."
+      },
+      "config": "Önerilen Collector yapılandırması",
+      "configIntro": "{labels} etiketlerini Collector'da kaldırır. Metriğin adı değişmez.",
+      "configExisting": "Bir kural bu metriğin {labels} etiketlerini zaten birleştiriyor. Başka etiketleri birleştirmek için önce o kuralı uygulananlar listesinden çıkarın.",
+      "configByHand": "Bunu Collector'a ekleyin, sonra geri dönüp Uyguladım'a tıklayın."
     },
     "subtitle": "Kullanılmayan, gereğinden büyük ve hassas telemetriyi bulun ve harekete geçin",
     "lastRun": "Son çalıştırma: {date}, {time}"

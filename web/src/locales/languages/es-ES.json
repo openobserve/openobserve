@@ -41923,7 +41923,8 @@
       "title": {
         "rows": "Descartar filas",
         "field": "Descartar un campo",
-        "stream": "Descartar una métrica"
+        "stream": "Descartar una métrica",
+        "aggregation": "Fusionar etiquetas"
       },
       "condition": "Condición",
       "runAgain": "Previsualizar de nuevo",
@@ -42043,7 +42044,8 @@
       "kind": {
         "rows": "Filas",
         "field": "Campo",
-        "stream": "Métrica"
+        "stream": "Métrica",
+        "aggregation": "Etiquetas fusionadas"
       },
       "wholeStream": "Todo el stream",
       "path": {
@@ -42084,7 +42086,12 @@
       "streamDeleted": "Stream eliminado",
       "emptyStart": "Empiece con Descartar en una recomendación del Resumen. Cada regla que aplique aparecerá aquí.",
       "goToOverview": "Ir al Resumen",
-      "search": "Buscar reglas"
+      "search": "Buscar reglas",
+      "merge": {
+        "turnOff": "El Advisor quita esta regla de la configuración de Fleet y publica una nueva versión. Los datos nuevos conservan las etiquetas cuando despliegue esa versión en Fleet. Si la regla solo está en su borrador, solo cambia el borrador. Las etiquetas ya eliminadas no se pueden recuperar.",
+        "stop": "Esto no deshace la fusión: las etiquetas se siguen eliminando. Para deshacerla, quite el bloque de la configuración del recopilador.",
+        "versionPublished": "Se publicó la versión {version} sin la regla. Despliéguela en Fleet para volver a conservar las etiquetas."
+      }
     },
     "effect": {
       "titleRows": "Descartado: {rule}",
@@ -42094,12 +42101,14 @@
       "chart": {
         "rows": "Filas que cumplen la condición, por día",
         "field": "Filas en las que {field} está presente, por día",
-        "stream": "Filas recibidas, por día"
+        "stream": "Filas recibidas, por día",
+        "aggregation": "Filas recibidas, por día"
       },
       "dayValue": {
         "rows": "{count} fila coincidente | {count} filas coincidentes",
         "field": "{count} fila con el campo | {count} filas con el campo",
-        "stream": "{count} fila | {count} filas"
+        "stream": "{count} fila | {count} filas",
+        "aggregation": "{count} fila | {count} filas"
       },
       "markRegistered": "La línea discontinua marca cuándo se registró la regla, {time}.",
       "markRollout": "La línea discontinua marca cuándo empezó el despliegue, {time}.",
@@ -42117,7 +42126,8 @@
         "notApplicable": "No aplicable",
         "othersNote": {
           "field": "Una regla de campo no cambia el número de filas.",
-          "stream": "La métrica completa se elimina a propósito."
+          "stream": "La métrica completa se elimina a propósito.",
+          "aggregation": "Solo se fusionan las series de esta métrica."
         },
         "othersLater": "Se comprueba cuando la regla esté en vigor",
         "othersFell": "Otras filas han bajado",
@@ -42152,7 +42162,8 @@
       "quantity": {
         "rows": "Filas coincidentes al día: {before} antes, {after} desde entonces",
         "field": "Filas con el campo al día: {before} antes, {after} desde entonces",
-        "stream": "Filas al día: {before} antes, {after} desde entonces"
+        "stream": "Filas al día: {before} antes, {after} desde entonces",
+        "aggregation": "Filas al día: {before} antes, {after} desde entonces"
       },
       "others": "Otras filas al día: {before} antes, {after} desde entonces",
       "collateral": "Las filas que la regla no cubre han caído más de la mitad. Compruebe que el cambio solo descarta lo que debe.",
@@ -42179,7 +42190,12 @@
         }
       },
       "tooEarlyRollout": "El despliegue empezó hace menos de una hora. Ábrelo de nuevo más tarde.",
-      "periodRollout": "Antes: los 7 días hasta {registered}, cuando empezó el despliegue. Desde: a partir de {since}."
+      "periodRollout": "Antes: los 7 días hasta {registered}, cuando empezó el despliegue. Desde: a partir de {since}.",
+      "titleAggregation": "Etiquetas fusionadas: {labels}",
+      "explainMerge": {
+        "in_effect": "Las etiquetas fusionadas han dejado de llegar.",
+        "not_in_effect": "Las etiquetas fusionadas siguen llegando. Compruebe que el cambio llegó al Collector y que todos los emisores pasan por él."
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42224,7 +42240,6 @@
     "merge": {
       "open": "Analizar la fusión",
       "title": "Fusionar etiquetas",
-      "subTitle": "Vista previa de la fusión de {count} etiqueta; no se cambia nada. | Vista previa de la fusión de {count} etiquetas; no se cambia nada.",
       "saves": "Lo que ahorra la fusión",
       "period": "Series activas aproximadas en el último {minutes} minuto: {range}. | Series activas aproximadas en los últimos {minutes} minutos: {range}.",
       "notCounted": "No contado.",
@@ -42264,10 +42279,12 @@
         "objectsNotScanned": "Ninguna ejecución terminada ha analizado aún los objetos guardados.",
         "runErrors": "La última ejecución terminó con errores, por lo que pueden faltar algunos datos: {error}",
         "objectsNotChecked": "No se comprueban estos tipos de objeto guardado: {kinds}.",
-        "labelLookups": "Las consultas de etiquetas y series a través de la Prometheus API no se registran.",
-        "attributeMapping": "No se confirma de qué atributo del colector procede cada etiqueta.",
-        "notACounter": "Solo se agregan los contadores acumulativos; esta métrica es de tipo {type}."
-      }
+        "labelLookups": "Las consultas de etiquetas y series a través de la Prometheus API no se registran."
+      },
+      "config": "Configuración recomendada del Collector",
+      "configIntro": "Quita {labels} en el Collector. La métrica conserva su nombre.",
+      "configExisting": "Una regla ya fusiona {labels} de esta métrica. Para fusionar otras etiquetas, quite antes esa regla de la lista de aplicadas.",
+      "configByHand": "Añada esto al Collector, vuelva y haga clic en Ya la he aplicado."
     },
     "subtitle": "Encuentre telemetría sin uso, sobredimensionada y sensible, y actúe sobre ella",
     "lastRun": "Última ejecución: {date}, {time}"

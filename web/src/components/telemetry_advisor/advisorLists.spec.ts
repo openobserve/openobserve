@@ -224,11 +224,18 @@ describe("Advisor lists", () => {
   });
 
   it("filters the tracked rules by the search text", async () => {
-    const rule = { kind: "field", path: "pipeline", condition_text: null, registered_by: null };
+    const rule = {
+      kind: "field",
+      path: "pipeline",
+      condition_text: null,
+      registered_by: null,
+      labels: [] as string[],
+    };
     api.rules.mockResolvedValue({
       data: [
         { ...rule, id: "1", stream_name: "shop", field: "email" },
         { ...rule, id: "2", stream_name: "jobs", field: "debug" },
+        { ...rule, id: "3", stream_name: "hits", kind: "aggregation", labels: ["pod"] },
       ],
     });
     const { wrapper } = mountList(
@@ -249,6 +256,9 @@ describe("Advisor lists", () => {
     search.vm.$emit("update:modelValue", "EMAIL");
     await nextTick();
     expect(shown()).toEqual(["1"]);
+    search.vm.$emit("update:modelValue", "pod");
+    await nextTick();
+    expect(shown()).toEqual(["3"]);
     search.vm.$emit("update:modelValue", "nothing");
     await nextTick();
     expect(shown()).toEqual([]);

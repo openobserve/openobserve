@@ -30,7 +30,7 @@ use infra::{
 };
 use o2_enterprise::enterprise::{
     fleet::{configs::publish, service::FleetError},
-    telemetry_advisor::runs_processor,
+    telemetry_advisor::{branch_components, runs_processor},
 };
 use serde_yaml::Value;
 
@@ -85,7 +85,7 @@ async fn undo_pipeline(
     let name = advisor_function_name(org, stream);
     let function = match target.kind {
         RuleKind::Field => stored_function(org, &name).await?,
-        RuleKind::Rows | RuleKind::Stream => None,
+        RuleKind::Rows | RuleKind::Stream | RuleKind::Aggregation => None,
     };
     let stored = user_pipeline(org, stream).await?;
     let removal = match pipeline_undo(stored, function.as_ref(), org, &valid) {
@@ -154,9 +154,9 @@ async fn undo_fleet(
         .as_deref()
         .map(|yaml| (yaml, config.draft_by.as_deref().unwrap_or_default()));
     let target = target_of(rule)?;
-    let processor = processor_id(target.kind, &rule.id);
+    let components = components_of(target.kind, &rule.id);
     let config_id = config_id.clone();
-    match fleet_undo(published.as_deref(), draft, user, &processor) {
+    match fleet_undo(published.as_deref(), draft, user, &components) {
         FleetUndo::Nothing => Ok(StopView::RecordOnly),
         FleetUndo::Refused(reason) => Err(ReadError::Conflict(reason)),
         FleetUndo::SaveDraft(yaml) => {
@@ -223,18 +223,29 @@ fn lacking_right(removal: &PipelineRemoval, rights: Rights) -> Option<&'static s
     }
 }
 
+/// Everything the rule put into a configuration, its processor first.
+fn components_of(kind: RuleKind, rule_id: &str) -> Vec<String> {
+    let mut components = vec![processor_id(kind, rule_id)];
+    if kind == RuleKind::Aggregation {
+        components.extend(branch_components(rule_id));
+    }
+    components
+}
+
 /// Publishing clears the open draft, so a draft with other changes is never published over.
 fn fleet_undo(
     published: Option<&str>,
     draft: Option<(&str, &str)>,
     user: &str,
-    processor: &str,
+    components: &[String],
 ) -> FleetUndo {
     let edited = |yaml: &str, save: fn(String) -> FleetUndo| {
-        remove_processor(yaml, processor).map_or_else(FleetUndo::Refused, save)
+        remove_components(yaml, components).map_or_else(FleetUndo::Refused, save)
     };
+    let runs = |yaml: &str| components.iter().any(|id| runs_processor(yaml, id));
+    let holds = |yaml: &str| components.iter().any(|id| yaml.contains(id.as_str()));
     let draft = draft.filter(|(yaml, _)| Some(*yaml) != published);
-    if let Some(yaml) = published.filter(|yaml| runs_processor(yaml, processor)) {
+    if let Some(yaml) = published.filter(|yaml| runs(yaml)) {
         return match draft {
             Some((_, by)) => FleetUndo::Refused(format!(
                 "{by} has an open draft of the configuration; publish it or take its changes back in Fleet, then turn the rule off again"
@@ -243,10 +254,8 @@ fn fleet_undo(
         };
     }
     match draft {
-        Some((yaml, by)) if yaml.contains(processor) && by == user => {
-            edited(yaml, FleetUndo::SaveDraft)
-        }
-        Some((yaml, by)) if yaml.contains(processor) => FleetUndo::Refused(format!(
+        Some((yaml, by)) if holds(yaml) && by == user => edited(yaml, FleetUndo::SaveDraft),
+        Some((yaml, by)) if holds(yaml) => FleetUndo::Refused(format!(
             "the rule is in an open draft of {by}; ask them to remove it, then turn the rule off again"
         )),
         _ => FleetUndo::Nothing,
@@ -255,6 +264,13 @@ fn fleet_undo(
 
 fn version_message(target: &RuleTarget) -> String {
     let stream = &target.stream_name;
+    if target.kind == RuleKind::Aggregation {
+        let labels = target.labels.join(", ");
+        let cut: String = labels.chars().take(MAX_CONDITION_CHARS).collect();
+        return format!(
+            "Telemetry Advisor rule turned off, to stop merging labels of {stream}: {cut}"
+        );
+    }
     let what = match (&target.condition, &target.field) {
         (Some(condition), _) => {
             let text = describe(condition);
@@ -267,16 +283,25 @@ fn version_message(target: &RuleTarget) -> String {
     format!("Telemetry Advisor rule turned off, to stop dropping {what}")
 }
 
-/// Takes the processor `id` out of the text, so comments and layout stay; else what to do by hand.
+/// The text without the rule's components; else what to do by hand.
+fn remove_components(yaml: &str, components: &[String]) -> Result<String, String> {
+    components
+        .iter()
+        .try_fold(yaml.to_string(), |text, id| remove_component(&text, id))
+        .map_err(|why| {
+            let what = match components {
+                [processor] => format!("the processor {processor}"),
+                all => all.join(", "),
+            };
+            format!("{why}; remove {what} from it in Fleet by hand, then turn the rule off again")
+        })
+}
+
+/// Takes the processor or pipeline `id` out of the text, so comments and layout stay.
 /// The line edit may be loose, as its result must parse to exactly the configuration without `id`.
-fn remove_processor(yaml: &str, id: &str) -> Result<String, String> {
-    let by_hand = |why: &str| {
-        format!(
-            "{why}; remove the processor {id} from it in Fleet by hand, then turn the rule off again"
-        )
-    };
-    let root: Value = serde_yaml::from_str(yaml)
-        .map_err(|e| by_hand(&format!("the configuration does not parse: {e}")))?;
+fn remove_component(yaml: &str, id: &str) -> Result<String, String> {
+    let root: Value =
+        serde_yaml::from_str(yaml).map_err(|e| format!("the configuration does not parse: {e}"))?;
     let lines: Vec<&str> = yaml.lines().collect();
     let mut kept: Vec<Option<String>> = lines.iter().map(|l| Some(l.to_string())).collect();
     for (i, line) in lines.iter().enumerate() {
@@ -303,13 +328,13 @@ fn remove_processor(yaml: &str, id: &str) -> Result<String, String> {
         edited.push('\n');
     }
     match serde_yaml::from_str::<Value>(&edited) {
-        Ok(actual) if actual == without_processor(root, id) => Ok(edited),
-        _ => Err(by_hand("the Advisor cannot edit this configuration")),
+        Ok(actual) if actual == without_component(root, id) => Ok(edited),
+        _ => Err("the Advisor cannot edit this configuration".to_string()),
     }
 }
 
-/// The configuration without the processor; a `processors` key it leaves empty goes too.
-fn without_processor(mut root: Value, id: &str) -> Value {
+/// The configuration without the component; a `processors` key it leaves empty goes too.
+fn without_component(mut root: Value, id: &str) -> Value {
     if let Some(top) = root.as_mapping_mut()
         && let Some(defined) = top.get_mut("processors").and_then(Value::as_mapping_mut)
         && defined.remove(id).is_some()
@@ -317,10 +342,13 @@ fn without_processor(mut root: Value, id: &str) -> Value {
     {
         top.remove("processors");
     }
-    let pipelines = root
+    let mut pipelines = root
         .get_mut("service")
         .and_then(|s| s.get_mut("pipelines"))
         .and_then(Value::as_mapping_mut);
+    if let Some(pipelines) = pipelines.as_deref_mut() {
+        pipelines.remove(id);
+    }
     for (_, pipeline) in pipelines.into_iter().flatten() {
         let Some(pipeline) = pipeline.as_mapping_mut() else {
             continue;
@@ -402,7 +430,7 @@ mod tests {
         stream::StreamType,
         telemetry_advisor_rules::advisor_pipeline_condition,
     };
-    use o2_enterprise::enterprise::telemetry_advisor::add_processor;
+    use o2_enterprise::enterprise::telemetry_advisor::{add_branch, add_processor, branch_id};
 
     use super::{
         super::rules::{advisor_pipeline, advisor_pipeline_id, advisor_shape, drop_fields_of},
@@ -479,6 +507,8 @@ service:
             stream_name: "app".into(),
             condition,
             field: field.map(String::from),
+            labels: Vec::new(),
+            window_secs: None,
         }
     }
 
@@ -490,8 +520,47 @@ service:
             (NO_PROCESSORS, "logs/app"),
         ] {
             let added = with(yaml, pipeline, RULE);
-            assert_eq!(remove_processor(&added, RULE).unwrap(), yaml, "{pipeline}");
+            assert_eq!(remove_component(&added, RULE).unwrap(), yaml, "{pipeline}");
         }
+    }
+
+    /// `yaml` with the merge rule `id`: a filter in `pipeline`, and the second pipeline.
+    fn merging(yaml: &str, pipeline: &str, id: &str) -> String {
+        let components = components_of(RuleKind::Aggregation, id);
+        let branch: Vec<_> = components[2..]
+            .iter()
+            .map(|c| (c.clone(), format!("x: {c}\n")))
+            .collect();
+        let edited = with(yaml, pipeline, &components[0]);
+        add_branch(&edited, pipeline, &components[0], &branch_id(id), &branch).unwrap()
+    }
+
+    #[test]
+    fn turning_a_merge_off_takes_its_pipeline_back_and_leaves_another_merge() {
+        let undo = |yaml: &str, id: &str| {
+            remove_components(yaml, &components_of(RuleKind::Aggregation, id)).unwrap()
+        };
+        for (yaml, pipeline) in [
+            (CONFIG, "logs/app"),
+            (CONFIG, "logs/audit"),
+            (NO_PROCESSORS, "logs/app"),
+        ] {
+            let one = merging(yaml, pipeline, "r1");
+            assert_eq!(undo(&one, "r1"), yaml, "{pipeline}");
+            let both = merging(&one, pipeline, "r2");
+            assert_eq!(undo(&both, "r2"), one);
+            assert_eq!(undo(&both, "r1"), merging(yaml, pipeline, "r2"));
+        }
+    }
+
+    #[test]
+    fn a_merge_whose_filter_was_removed_by_hand_still_loses_its_pipeline() {
+        let components = components_of(RuleKind::Aggregation, "r1");
+        let left = remove_component(&merging(CONFIG, "logs/app", "r1"), &components[0]).unwrap();
+        assert_eq!(
+            fleet_undo(Some(&left), None, "me", &components),
+            FleetUndo::Publish(CONFIG.to_string())
+        );
     }
 
     #[test]
@@ -500,10 +569,10 @@ service:
             let first = with(CONFIG, pipeline, RULE);
             let both = with(&first, pipeline, OTHER);
             assert_eq!(
-                remove_processor(&both, RULE).unwrap(),
+                remove_component(&both, RULE).unwrap(),
                 with(CONFIG, pipeline, OTHER)
             );
-            assert_eq!(remove_processor(&both, OTHER).unwrap(), first);
+            assert_eq!(remove_component(&both, OTHER).unwrap(), first);
         }
     }
 
@@ -515,7 +584,7 @@ service:
             &format!("processors: [memory_limiter, \"{RULE}\", batch]"),
         );
         assert_ne!(added, copied);
-        assert_eq!(remove_processor(&copied, RULE).unwrap(), CONFIG);
+        assert_eq!(remove_component(&copied, RULE).unwrap(), CONFIG);
     }
 
     #[test]
@@ -524,7 +593,7 @@ service:
             "processors:\n  {RULE}:\n    logs: {{}}\nservice:\n  pipelines:\n    logs:\n      processors:\n      - {RULE}\n      receivers:\n      - otlp\n"
         );
         assert_eq!(
-            remove_processor(&yaml, RULE).unwrap(),
+            remove_component(&yaml, RULE).unwrap(),
             "service:\n  pipelines:\n    logs:\n      receivers:\n      - otlp\n"
         );
     }
@@ -541,7 +610,11 @@ service:
             "a: [",
             &format!("processors: {{{RULE}: {{}}}}"),
         ] {
-            let reason = remove_processor(yaml, RULE).unwrap_err();
+            let reason = remove_components(yaml, &[RULE.to_string()]).unwrap_err();
+            assert!(
+                reason.contains(&format!("the processor {RULE} ")),
+                "{reason}"
+            );
             assert!(reason.contains("in Fleet by hand"), "{reason}");
         }
     }
@@ -549,7 +622,7 @@ service:
     #[test]
     fn a_published_rule_gets_a_new_version_unless_a_draft_is_open() {
         let carrying = with(CONFIG, "logs/app", RULE);
-        let undo = |published, draft| fleet_undo(published, draft, "me", RULE);
+        let undo = |published, draft| fleet_undo(published, draft, "me", &[RULE.to_string()]);
         assert_eq!(
             undo(Some(&carrying), None),
             FleetUndo::Publish(CONFIG.to_string())
@@ -570,7 +643,7 @@ service:
     #[test]
     fn an_unpublished_rule_leaves_only_the_callers_own_draft() {
         let carrying = with(CONFIG, "logs/app", RULE);
-        let undo = |published, draft| fleet_undo(published, draft, "me", RULE);
+        let undo = |published, draft| fleet_undo(published, draft, "me", &[RULE.to_string()]);
         for published in [Some(CONFIG), None] {
             assert_eq!(
                 undo(published, Some((&carrying, "me"))),
@@ -594,6 +667,15 @@ service:
         assert_eq!(
             version_message(&field),
             "Telemetry Advisor rule turned off, to stop dropping the field host of app"
+        );
+        let merge = RuleTarget {
+            kind: RuleKind::Aggregation,
+            labels: vec!["node".into(), "pod".into()],
+            ..target(None, None)
+        };
+        assert_eq!(
+            version_message(&merge),
+            "Telemetry Advisor rule turned off, to stop merging labels of app: node, pod"
         );
         let long = target(Some(level(&"x".repeat(2_000))), None);
         let message = version_message(&long);

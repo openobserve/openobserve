@@ -41918,7 +41918,8 @@
       "title": {
         "rows": "捨棄列",
         "field": "捨棄欄位",
-        "stream": "捨棄指標"
+        "stream": "捨棄指標",
+        "aggregation": "合併標籤"
       },
       "condition": "條件",
       "runAgain": "重新預覽",
@@ -42038,7 +42039,8 @@
       "kind": {
         "rows": "列",
         "field": "欄位",
-        "stream": "指標"
+        "stream": "指標",
+        "aggregation": "合併的標籤"
       },
       "wholeStream": "整個串流",
       "path": {
@@ -42079,7 +42081,12 @@
       "streamDeleted": "串流已刪除",
       "emptyStart": "先在總覽中對某條建議選擇「捨棄」。您套用的每條規則隨後會顯示在這裡。",
       "goToOverview": "前往總覽",
-      "search": "搜尋規則"
+      "search": "搜尋規則",
+      "merge": {
+        "turnOff": "顧問會從 Fleet 設定中移除此規則並發布新版本。在 Fleet 中推出該版本後，新資料會重新保留這些標籤。如果規則只在您的草稿中，則只會變更草稿。已移除的標籤無法復原。",
+        "stop": "這不會復原合併，標籤仍會被移除。若要復原，請從 Collector 的設定中移除該區塊。",
+        "versionPublished": "已發布不含該規則的版本 {version}。請在 Fleet 中推出該版本以重新保留標籤。"
+      }
     },
     "effect": {
       "titleRows": "已捨棄：{rule}",
@@ -42089,12 +42096,14 @@
       "chart": {
         "rows": "每天符合條件的列數",
         "field": "每天存在 {field} 的列數",
-        "stream": "每天接收的列數"
+        "stream": "每天接收的列數",
+        "aggregation": "每天接收的列數"
       },
       "dayValue": {
         "rows": "{count} 列符合 | {count} 列符合",
         "field": "{count} 列包含該欄位 | {count} 列包含該欄位",
-        "stream": "{count} 列 | {count} 列"
+        "stream": "{count} 列 | {count} 列",
+        "aggregation": "{count} 列 | {count} 列"
       },
       "markRegistered": "虛線標示規則註冊的時間：{time}。",
       "markRollout": "虛線標示推出開始的時間：{time}。",
@@ -42112,7 +42121,8 @@
         "notApplicable": "不適用",
         "othersNote": {
           "field": "欄位規則不會改變列數。",
-          "stream": "整個指標是刻意移除的。"
+          "stream": "整個指標是刻意移除的。",
+          "aggregation": "只合併此指標的序列。"
         },
         "othersLater": "規則生效後檢查",
         "othersFell": "其他列數下降",
@@ -42147,7 +42157,8 @@
       "quantity": {
         "rows": "每天符合的列數：之前 {before}，之後 {after}",
         "field": "每天包含該欄位的列數：之前 {before}，之後 {after}",
-        "stream": "每天的列數：之前 {before}，之後 {after}"
+        "stream": "每天的列數：之前 {before}，之後 {after}",
+        "aggregation": "每天的列數：之前 {before}，之後 {after}"
       },
       "others": "每天其他列數：之前 {before}，之後 {after}",
       "collateral": "不符合規則的列數下降了一半以上。請檢查變更是否只捨棄了應捨棄的內容。",
@@ -42174,7 +42185,12 @@
         }
       },
       "tooEarlyRollout": "推出開始不到一小時，請稍後再開啟。",
-      "periodRollout": "之前：推出開始的 {registered} 之前 7 天。之後：從 {since} 起。"
+      "periodRollout": "之前：推出開始的 {registered} 之前 7 天。之後：從 {since} 起。",
+      "titleAggregation": "已合併標籤：{labels}",
+      "explainMerge": {
+        "in_effect": "已合併的標籤不再到達。",
+        "not_in_effect": "已合併的標籤仍在到達。請檢查變更是否已到達 Collector，以及每個傳送端是否都經過它。"
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42219,7 +42235,6 @@
     "merge": {
       "open": "分析合併",
       "title": "合併標籤",
-      "subTitle": "合併 {count} 個標籤的預覽，不會做任何變更。 | 合併 {count} 個標籤的預覽，不會做任何變更。",
       "saves": "合併能節省什麼",
       "period": "最近 {minutes} 分鐘內的活躍序列（近似值）：{range}。 | 最近 {minutes} 分鐘內的活躍序列（近似值）：{range}。",
       "notCounted": "未統計。",
@@ -42259,10 +42274,12 @@
         "objectsNotScanned": "尚無已完成的執行掃描過已儲存物件。",
         "runErrors": "上次執行以錯誤結束，因此可能缺少部分資訊：{error}",
         "objectsNotChecked": "不會檢查以下類型的已儲存物件：{kinds}。",
-        "labelLookups": "透過 Prometheus API 進行的標籤與序列查詢不會被記錄。",
-        "attributeMapping": "尚未確認每個標籤來自哪個收集器屬性。",
-        "notACounter": "僅聚合累積計數器；此指標是 {type}。"
-      }
+        "labelLookups": "透過 Prometheus API 進行的標籤與序列查詢不會被記錄。"
+      },
+      "config": "建議的 Collector 設定",
+      "configIntro": "它會在 Collector 上移除 {labels}，指標名稱保持不變。",
+      "configExisting": "已有規則合併此指標的 {labels}。若要合併其他標籤，請先將該規則從「已套用」清單中移除。",
+      "configByHand": "將此設定加入 Collector，然後回來並點擊「我已套用」。"
     },
     "subtitle": "找出未使用、過大和敏感的遙測資料，並採取行動",
     "lastRun": "上次執行：{date}，{time}"
