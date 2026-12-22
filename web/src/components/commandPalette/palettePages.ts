@@ -415,6 +415,7 @@ function tableDraft(
   const { access, metaOrg } = shown;
   const leaf = spec.literal ? raw(spec.literal) : t(spec.titleKey as I18nKey);
   const title = parentTitle(parent, t);
+  const keywords = [...(spec.keywords ?? []), ...(spec.keywordKeys ?? []).map((k) => String(t(k)))];
   return {
     route: spec.route,
     label: spec.plain ? leaf : raw(joinLabel(title, leaf)),
@@ -426,7 +427,7 @@ function tableDraft(
     licenseLocked: gated.licenseLocked || access?.licenseLocked || link?.licenseLocked || undefined,
     lockedMessage: gated.lockedMessage ?? link?.lockedMessage ?? spoken(access?.lockedMessage),
     feature: probe.feature,
-    keywords: spec.keywords,
+    keywords: keywords.length ? keywords : undefined,
     aliasOf: spec.aliasOf,
     intent: spec.intent,
     metaOrg,

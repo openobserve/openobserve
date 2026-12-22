@@ -28,6 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       disabled && 'opacity-60',
     ]"
     data-o-setting-row
+    :data-field="name"
     :data-test="dataTest"
     :aria-busy="loading ? 'true' : undefined"
   >

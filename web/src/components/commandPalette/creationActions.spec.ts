@@ -6,7 +6,13 @@ import { raw, type TranslateFn } from "@/types/i18n";
 import type { NavGateContext, NavItem } from "@/lib/core/Navbar/ONavbar.types";
 import { NAV_GROUPS } from "@/lib/core/Navbar/navGroups";
 import { buildFeatureGateContext } from "@/utils/enterpriseFeatures";
-import { CREATION_ACTIONS, type CreationActionId } from "./creationActions";
+import {
+  CREATION_ACTIONS,
+  NEEDS_TEMPLATE_HINT,
+  fallbackFor,
+  type CreationActionId,
+} from "./creationActions";
+import { realRoutersByEdition } from "@/test/unit/helpers/realRouters";
 import { palettePages } from "./palettePages";
 import { PAGE_TABLE, createPaletteEnv } from "./pageTable";
 import { creationRoute } from "./creationRoute";
@@ -27,6 +33,21 @@ const NONCE_CREATE_IDS = [
   "oncall-routing-rule",
   "alert-source",
   "organization",
+  "secret",
+  "secret-backend",
+  "synthetics-token",
+  "synthetics-location",
+  "synthetics-location:import",
+  "regex-pattern:import",
+  "domain:link",
+  "domain:mapping",
+  "domain:block-users",
+  "slack-workspace",
+  "folder:synthetics",
+  "folder:downtimes",
+  "folder:prompts",
+  "alert:template:import",
+  "model-pricing:import",
 ];
 const action = (id: string) => CREATION_ACTIONS.find((candidate) => candidate.id === id)!;
 
@@ -105,7 +126,7 @@ describe("creation actions", () => {
       name: "synthetics-add",
       query: { org_identifier: "acme", type: "tls" },
     });
-    expect(action("synthetic:tls").label(t)).toBe("New SSL / TLS Certificate Check");
+    expect(action("synthetic:tls").label(t)).toBe("New SSL / TLS certificate check");
   });
 
   it("sends palette_intent only to the pages that read it", () => {
@@ -181,6 +202,172 @@ describe("creation actions", () => {
     expect(action("organization").available).toBeUndefined();
   });
 
+  it("opens the settings and IAM create flows through the URL their pages read", () => {
+    const expected: [CreationActionId, string, Record<string, string>, string][] = [
+      ["secret", "secrets", { action: "add", tab: "secrets" }, "secrets:"],
+      ["secret-backend", "secrets", { action: "add", tab: "backends" }, "secrets:"],
+      ["synthetics-token", "syntheticsTokens", { action: "add" }, "syntheticsTokens:"],
+      ["synthetics-location", "syntheticsLocations", { action: "add" }, "syntheticsLocations:"],
+      [
+        "synthetics-location:import",
+        "syntheticsLocations",
+        { action: "import" },
+        "syntheticsLocations:",
+      ],
+      ["regex-pattern:import", "regexPatterns", { action: "import" }, "regexPatterns:"],
+      ["domain:link", "orgDomainMapping", { action: "add", tab: "linked" }, "orgDomainMapping:"],
+      [
+        "domain:mapping",
+        "orgDomainMapping",
+        { action: "add", tab: "mappings" },
+        "orgDomainMapping:",
+      ],
+      [
+        "domain:block-users",
+        "orgDomainMapping",
+        { action: "add", tab: "access" },
+        "orgDomainMapping:",
+      ],
+      ["slack-workspace", "slack", { action: "add" }, "slack:"],
+    ];
+    for (const [id, name, query, page] of expected) {
+      expect(creationRoute(id, "acme"), id).toMatchObject({
+        name,
+        query: { org_identifier: "acme", ...query, palette_intent: expect.any(String) },
+      });
+      expect(action(id).page, id).toBe(page);
+    }
+  });
+
+  it("opens the folder create form of every module whose list page mounts the folder rail", () => {
+    const expected: [CreationActionId, string, Record<string, string>, string][] = [
+      [
+        "folder:synthetics",
+        "synthetics",
+        { action: "addFolder", section: "checks" },
+        "synthetics:",
+      ],
+      ["folder:downtimes", "downtimes", { action: "addFolder" }, "downtimes:"],
+      ["folder:prompts", "aiPrompts", { action: "addFolder" }, "aiPrompts:"],
+    ];
+    for (const [id, name, query, page] of expected) {
+      expect(creationRoute(id, "acme"), id).toMatchObject({
+        name,
+        query: { org_identifier: "acme", ...query, palette_intent: expect.any(String) },
+      });
+      expect(action(id).page, id).toBe(page);
+    }
+    expect(CREATION_ACTIONS.some((a) => a.id === ("folder:slo" as string))).toBe(false);
+  });
+
+  it("opens the alert destination and template import dialogs their pages read", () => {
+    expect(creationRoute("alert:destination:import", "acme")).toEqual({
+      name: "alertDestinations",
+      query: { org_identifier: "acme", action: "import" },
+    });
+    expect(creationRoute("alert:template:import", "acme")).toMatchObject({
+      name: "alertTemplates",
+      query: { org_identifier: "acme", action: "import", palette_intent: expect.any(String) },
+    });
+    expect(action("alert:destination:import").page).toBe("alertDestinations:");
+    expect(action("alert:template:import").page).toBe("alertTemplates:");
+    expect(action("alert:destination:import").needsTemplate).toBeUndefined();
+  });
+
+  it("opens the route-only create pages of AI Observability, analytics, RUM, autoresolve and fleet", () => {
+    const expected: [CreationActionId, string, string][] = [
+      ["experiment", "aiExperimentCreate", "aiExperiments:"],
+      ["remote-task", "aiRemoteTaskCreate", "aiRemoteTasks:"],
+      ["prompt", "aiPromptCreate", "aiPrompts:"],
+      ["model-pricing", "modelPricingEditor", "modelPricing:"],
+      ["funnel", "productAnalyticsFunnelBuilder", "productAnalyticsFunnels:"],
+      ["named-event", "productAnalyticsEventNew", "productAnalyticsEvents:"],
+      ["source-maps", "UploadSourceMaps", "SourceMaps:"],
+      ["autoresolve-saved", "autoresolveSavedNew", "autoresolve:saved"],
+    ];
+    for (const [id, name, page] of expected) {
+      expect(creationRoute(id, "acme"), id).toEqual({ name, query: { org_identifier: "acme" } });
+      expect(action(id).page, id).toBe(page);
+    }
+    expect(creationRoute("model-pricing:import", "acme")).toMatchObject({
+      name: "modelPricing",
+      query: { org_identifier: "acme", action: "import", palette_intent: expect.any(String) },
+    });
+    expect(action("model-pricing:import").page).toBe("modelPricing:");
+    expect(creationRoute("fleet-config", "acme")).toEqual({
+      name: "fleetConfigEditor",
+      params: { id: "new" },
+      query: { org_identifier: "acme" },
+    });
+    expect(action("fleet-config").page).toBe("fleet:configurations");
+  });
+
+  it("labels every row in palette-owned sentence case, so the list reads as one voice", () => {
+    expect(
+      Object.fromEntries(
+        [
+          "eval:scorer",
+          "banner",
+          "alert:anomaly",
+          "synthetic:browser",
+          "synthetic:http",
+          "synthetic:tcp",
+          "synthetic:tls",
+          "synthetic:ssh",
+          "dashboard:import",
+          "function:import",
+          "slo:import",
+        ].map((id) => [id, action(id).label(t)]),
+      ),
+    ).toEqual({
+      "eval:scorer": "New scorer",
+      banner: "New banner",
+      "alert:anomaly": "New anomaly detection alert",
+      "synthetic:browser": "New browser check",
+      "synthetic:http": "New HTTP / API check",
+      "synthetic:tcp": "New TCP port check",
+      "synthetic:tls": "New SSL / TLS certificate check",
+      "synthetic:ssh": "New SSH check",
+      "dashboard:import": "Import dashboard",
+      "function:import": "Import function",
+      "slo:import": "Import SLO",
+    });
+  });
+
+  it("keeps every label a sentence-case verb phrase, so labels cannot drift again", () => {
+    const VERBS = ["New", "Import", "Upload", "Add", "Link", "Block"];
+    const PROPER = new Set(["Slack"]);
+    const offenders = CREATION_ACTIONS.flatMap((a) => {
+      const words = String(a.label(t)).split(" ");
+      const [verb, ...rest] = words;
+      const titleCased = rest.filter((word) => /^[A-Z][a-z]/.test(word) && !PROPER.has(word));
+      return VERBS.includes(verb) && titleCased.length === 0 && rest.length > 0 ? [] : [a.id];
+    });
+    expect(offenders).toEqual([]);
+  });
+
+  it("names a route that exists in at least one real edition router", () => {
+    const routers = realRoutersByEdition();
+    const unknown = CREATION_ACTIONS.filter(
+      (a) => !routers.some((router) => router.hasRoute(a.routeName)),
+    ).map((a) => `${a.id} -> ${a.routeName}`);
+    expect(unknown).toEqual([]);
+  });
+
+  it("gives a template-gated action the alert-template create as its fallback", () => {
+    const gated = CREATION_ACTIONS.filter((a) => a.needsTemplate).map((a) => a.id);
+    expect(gated).toEqual([
+      "alert",
+      "alert:scheduled",
+      "alert:realtime",
+      "alert:composite",
+      "alert:destination",
+    ]);
+    for (const id of gated) expect(fallbackFor(action(id))?.id, id).toBe("alert:template");
+    expect(fallbackFor(action("alert:template"))).toBeUndefined();
+    expect(t(NEEDS_TEMPLATE_HINT)).toBe("Create an alert template first");
+  });
+
   it("hosts every action on a page the palette really lists, so a renamed id or route cannot drop one silently", () => {
     const railNames = new Set([
       "home",
@@ -214,46 +401,56 @@ describe("creation actions", () => {
         component: { render: () => null },
       })),
     });
-    const context: NavGateContext = {
-      isEnterprise: true,
-      isCloud: false,
-      isMeta: true,
-      rbac: true,
-      serviceAccount: true,
-      orgStorage: false,
-      modelPricing: false,
-      serviceStreams: true,
-      onlineEvals: true,
-      oncallEnabled: true,
-      databaseMonitoring: true,
-      downtimesEnabled: true,
-      alertCalibrationEnabled: true,
-      fleetEnabled: true,
-      telemetryAdvisorEnabled: true,
-      autoresolveEnabled: true,
-      hiddenMenus: new Set<string>(),
-      features: {},
-    };
     const saved = { enterprise: config.isEnterprise, cloud: config.isCloud };
-    config.isEnterprise = "true";
-    config.isCloud = "false";
-    try {
+    const listedIn = (edition: { isEnterprise: boolean; isCloud: boolean }) => {
+      const context: NavGateContext = {
+        isEnterprise: edition.isEnterprise,
+        isCloud: edition.isCloud,
+        isMeta: true,
+        rbac: true,
+        serviceAccount: true,
+        orgStorage: false,
+        modelPricing: true,
+        serviceStreams: true,
+        onlineEvals: true,
+        oncallEnabled: true,
+        databaseMonitoring: true,
+        downtimesEnabled: true,
+        alertCalibrationEnabled: true,
+        fleetEnabled: true,
+        telemetryAdvisorEnabled: true,
+        autoresolveEnabled: true,
+        hiddenMenus: new Set<string>(),
+        features: {},
+      };
+      config.isEnterprise = String(edition.isEnterprise);
+      config.isCloud = String(edition.isCloud);
       const zoConfig = {
         meta_org: "acme",
         cipher_keys_enabled: true,
         anomaly_detection_enabled: true,
         online_evals_enabled: true,
+        model_pricing_enabled: true,
+        slack_enabled: true,
+        synthetics_private_locations_enabled: true,
       };
       const featureContext = buildFeatureGateContext(zoConfig);
-      const env = createPaletteEnv(context, featureContext, zoConfig, {
-        visible: true,
-        locked: false,
-      });
-      const listed = new Set(
-        palettePages(links, false, context, featureContext, router, "acme", t, { env }).map(
-          (page) => page.id,
-        ),
+      const env = createPaletteEnv(
+        context,
+        featureContext,
+        zoConfig,
+        { visible: true, locked: false },
+        { adminKnown: true },
       );
+      return palettePages(links, false, context, featureContext, router, "acme", t, { env }).map(
+        (page) => page.id,
+      );
+    };
+    try {
+      const listed = new Set([
+        ...listedIn({ isEnterprise: true, isCloud: false }),
+        ...listedIn({ isEnterprise: false, isCloud: true }),
+      ]);
       const missing = CREATION_ACTIONS.filter((action) => !listed.has(action.page)).map(
         (action) => `${action.id} -> ${action.page}`,
       );

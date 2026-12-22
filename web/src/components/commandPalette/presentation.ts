@@ -71,3 +71,13 @@ export function enabledResourceKinds(
     return !feature || featureState(context.features, feature) === "enabled";
   });
 }
+
+/** Modules whose list page filters by `?folder=`, with the palette row of the page that hosts them. */
+export const FOLDER_MODULES = [
+  { type: "dashboards", page: "dashboards:", route: "dashboards" },
+  { type: "alerts", page: "alertList:", route: "alertList" },
+  { type: "reports", page: "reports:", route: "reports" },
+  { type: "synthetics", page: "synthetics:", route: "synthetics" },
+  { type: "downtimes", page: "downtimes:", route: "downtimes" },
+  { type: "prompts", page: "aiPrompts:", route: "aiPrompts" },
+] as const;

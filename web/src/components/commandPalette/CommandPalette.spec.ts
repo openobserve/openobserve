@@ -7,6 +7,7 @@ import i18n from "@/locales";
 import { queryClient } from "@/composables/query/queryClient";
 import { raw } from "@/types/i18n";
 import resources from "@/services/resources";
+import common from "@/services/common";
 import type { ResourceSearchResponse } from "@/ts/interfaces/resources";
 import config from "@/aws-exports";
 import { templatesQuery } from "@/services/alert_templates.queries";
@@ -15,6 +16,10 @@ import CommandPalette from "./CommandPalette.vue";
 import enUS from "@/locales/languages/en-US.json";
 
 vi.mock("@/services/resources", () => ({ default: { search: vi.fn() } }));
+vi.mock("@/services/common", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/services/common")>();
+  return { ...actual, default: { ...actual.default, list_Folders: vi.fn() } };
+});
 // Whether the user has the assistant; the composable's own rule is pinned in its spec.
 const autobot = vi.hoisted(() => ({ available: true, open: vi.fn() }));
 vi.mock("@/composables/useAutobotAvailable", async () => {
@@ -131,6 +136,7 @@ beforeEach(() => {
   fullConfigLoad.failedOrg = "";
   store.state.userInfo = { ...store.state.userInfo, email: "alice@example.invalid" };
   vi.mocked(resources.search).mockResolvedValue(result);
+  vi.mocked(common.list_Folders).mockResolvedValue({ data: { list: [] } });
   autobot.available = true;
   trial.blocked.clear();
   recents.items = [];
@@ -185,6 +191,27 @@ describe("Command K palette", () => {
       ].map((kind) => `command-type-${kind}`),
     );
     expect(typeChip("all").getAttribute("aria-pressed")).toBe("true");
+  });
+  it("draws All as selected at first open, after a query, after unpicking and after reopening", async () => {
+    const { wrapper } = await setup();
+    const drawn = (kind: string) => typeChip(kind).classList.contains("border-accent");
+    const lit = () => ({ all: drawn("all"), function: drawn("function") });
+    expect(typeChip("all").getAttribute("aria-pressed")).toBe("true");
+    expect(lit()).toEqual({ all: true, function: false });
+    await search("payment");
+    expect(lit()).toEqual({ all: true, function: false });
+    typeChip("function").click();
+    await flushPromises();
+    expect(lit()).toEqual({ all: false, function: true });
+    typeChip("function").click();
+    await flushPromises();
+    expect(lit()).toEqual({ all: true, function: false });
+    typeChip("function").click();
+    await flushPromises();
+    await wrapper.setProps({ open: false });
+    await wrapper.setProps({ open: true });
+    await flushPromises();
+    expect(lit()).toEqual({ all: true, function: false });
   });
   it("shows match counts on the chips only once there is a query", async () => {
     await setup();
@@ -752,6 +779,81 @@ describe("Command K palette", () => {
       expect(askRow()).toBeNull();
     });
   });
+  describe("asking the assistant by what people call it", () => {
+    const askRow = () =>
+      document.querySelector<HTMLElement>('[data-test="command-entry-ask-autobot"]');
+    const pageRow = () =>
+      document.querySelector<HTMLElement>('[data-test="command-entry-autobot:"]');
+    const options = () => document.querySelectorAll('[role="option"]');
+
+    it.each(["ai", "ask ai", "assistant", "chat", "copilot"])(
+      "finds the assistant row for %s and keeps its visible name",
+      async (typed) => {
+        await setup();
+        await search(typed);
+        expect(pageRow()?.textContent?.trim(), typed).toBe(enUS.brand.askAutobot);
+      },
+    );
+
+    it.each(["ask ai", "ASK Autobot", "ask   ai  "])(
+      "opens the plain assistant, with nothing staged, for %s",
+      async (typed) => {
+        const { wrapper } = await setup();
+        await search(typed);
+        expect(askRow()).toBeNull();
+        pageRow()!.click();
+        await wrapper.setProps({ open: false });
+        await flushPromises();
+        expect(autobot.open).toHaveBeenCalledWith(
+          expect.objectContaining({ intent: "open", thread: "current" }),
+        );
+      },
+    );
+
+    it.each([
+      ["ask ai why is checkout slow", "why is checkout slow"],
+      ["Ask Autobot  top errors today", "top errors today"],
+      ["ask how do i connect cursor", "how do i connect cursor"],
+    ])("stages the question after a leading ask in %s", async (typed, question) => {
+      const { wrapper } = await setup();
+      const input = await search(typed);
+      expect(askRow()?.textContent?.trim()).toBe(`Ask ${enUS.brand.autobot}: ${question}`);
+      expect(options()).toHaveLength(1);
+      expect(resources.search).not.toHaveBeenCalled();
+      key(input, "Enter");
+      await wrapper.setProps({ open: false });
+      await flushPromises();
+      expect(autobot.open).toHaveBeenCalledWith(
+        expect.objectContaining({ intent: "stage", payload: { chips: [], text: question } }),
+      );
+    });
+
+    it("searches as usual when ask is followed by a word that is not a question", async () => {
+      await setup();
+      await search("ask logs");
+      expect(resources.search).toHaveBeenCalledTimes(1);
+      expect(askRow()).toBeNull();
+    });
+
+    it("searches as usual for a user without the assistant", async () => {
+      autobot.available = false;
+      await setup();
+      await search("ask ai why is checkout slow");
+      expect(resources.search).toHaveBeenCalledTimes(1);
+      expect(askRow()).toBeNull();
+      expect(pageRow()).toBeNull();
+    });
+
+    it("keeps the Ask row for a question under a type chip and drops the plain page row", async () => {
+      await setup();
+      await search("ask");
+      typeChip("function").click();
+      await flushPromises();
+      expect(pageRow()).toBeNull();
+      await search("how do i create an alert");
+      expect(askRow()).not.toBeNull();
+    });
+  });
   it("keeps focus and state when a destination guard cancels navigation", async () => {
     const { wrapper, router } = await setup();
     router.beforeEach(() => false);
@@ -930,6 +1032,7 @@ describe("Command K pages table and create rows", () => {
     expect(createRows()).toEqual([
       enUS.commandPalette.newAlertDestination,
       enUS.commandPalette.newPipelineDestination,
+      enUS.commandPalette.importAlertDestination,
     ]);
     await wrappers[0].unmount();
     wrappers.pop();
@@ -1032,12 +1135,53 @@ describe("Command K pages table and create rows", () => {
     expect(createRows()).not.toContain(enUS.commandPalette.newCompositeAlert);
   });
 
-  it("hides New alert destination while the cached template list is empty", async () => {
+  it("points New alert destination at New alert template while the cached template list is empty", async () => {
     queryClient.setQueryData(templatesQuery("acme").queryKey, []);
     try {
       await setupRail();
-      await search("destination");
-      expect(createRows()).toEqual([enUS.commandPalette.newPipelineDestination]);
+      await search("new destination");
+      const template = document.querySelector<HTMLElement>(
+        '[data-test="command-entry-create:alert:template"]',
+      )!;
+      expect(template.closest('section[aria-label="Create"]')).not.toBeNull();
+      expect(template.textContent).toContain(enUS.commandPalette.newAlertTemplate);
+      expect(template.textContent).toContain(enUS.commandPalette.createTemplateFirst);
+      expect(template.getAttribute("href")).toContain("alertTemplates");
+      expect(template.getAttribute("href")).toContain("action=add");
+      expect(
+        document.querySelector('[data-test="command-entry-create:alert:destination"]'),
+      ).toBeNull();
+      expect(
+        document.querySelectorAll('[data-test="command-entry-create:alert:template"]'),
+      ).toHaveLength(1);
+    } finally {
+      queryClient.clear();
+    }
+  });
+
+  it("offers New alert template once, without the hint, when templates exist", async () => {
+    await setupRail();
+    await search("new destination");
+    const destination = document.querySelector(
+      '[data-test="command-entry-create:alert:destination"]',
+    );
+    expect(destination?.textContent).toContain(enUS.commandPalette.newAlertDestination);
+    await search("new template");
+    const template = document.querySelector('[data-test="command-entry-create:alert:template"]');
+    expect(template?.textContent).not.toContain(enUS.commandPalette.createTemplateFirst);
+  });
+
+  it("finds the fallback by the words of every create row it stands in for", async () => {
+    queryClient.setQueryData(templatesQuery("acme").queryKey, []);
+    try {
+      await setupRail();
+      for (const typed of ["new alert", "scheduled alert", "alert destination", "new template"]) {
+        await search(typed);
+        expect(
+          document.querySelector('[data-test="command-entry-create:alert:template"]'),
+          typed,
+        ).not.toBeNull();
+      }
     } finally {
       queryClient.clear();
     }
@@ -1572,12 +1716,12 @@ describe("Command K pages table and create rows", () => {
       const links = [...railNames, "functionList"];
       await setupRail(names, links);
       await search("import function");
-      expect(createRows()).toContain(enUS.function.import.title);
+      expect(createRows()).toContain(enUS.commandPalette.importFunction);
       await wrappers.pop()!.unmount();
       trial.blocked.add("importFunction");
       await setupRail(names, links);
       await search("import function");
-      expect(createRows()).not.toContain(enUS.function.import.title);
+      expect(createRows()).not.toContain(enUS.commandPalette.importFunction);
     });
   });
 
@@ -1795,10 +1939,187 @@ describe("Command K pages table and create rows", () => {
         await search("score config");
         expect(createRows()).toEqual([enUS.onlineEvals.scoreConfig.createTitle]);
         await search("scorer");
-        expect(createRows()).toEqual([enUS.onlineEvals.scorerTypeDialog.title]);
+        expect(createRows()).toEqual([enUS.commandPalette.newScorer]);
       } finally {
         delete store.state.zoConfig.online_evals_enabled;
       }
     });
+  });
+});
+
+describe("Command K folders", () => {
+  const modules = [
+    ["dashboards", "dashboards", "dashboards"],
+    ["alerts", "alertList", "alertList"],
+    ["reports", "reports", "reports"],
+    ["synthetics", "synthetics", "synthetics"],
+    ["downtimes", "downtimes", "downtimes"],
+    ["prompts", "aiPrompts", "aiPrompts"],
+  ] as const;
+  const folderData = (rows: Record<string, { folderId: string; name: string }[]>) =>
+    vi.mocked(common.list_Folders).mockImplementation(
+      async (_org: string, type: string) =>
+        ({
+          data: { list: rows[type] ?? [] },
+        }) as never,
+    );
+  async function setupFolders(linkNames: string[]) {
+    const view = defineComponent({ setup: () => () => h("div") });
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        ...[...new Set([...modules.map((m) => m[1]), ...linkNames])].map((name) => ({
+          path: `/${name}`,
+          name,
+          component: view,
+        })),
+        { path: "/", name: "home", component: view },
+      ],
+    });
+    await router.push("/");
+    await router.isReady();
+    const wrapper = mount(CommandPalette, {
+      attachTo: document.body,
+      props: {
+        open: true,
+        flat: true,
+        links: linkNames.map((name) => ({
+          name,
+          title: raw(name),
+          icon: "home",
+          link: `/${name}`,
+        })),
+      },
+      global: { plugins: [store, i18n, router] },
+    });
+    wrappers.push(wrapper);
+    await flushPromises();
+    return { wrapper, router };
+  }
+  const folderRows = () =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        `section[aria-label="${enUS.commandPalette.folders}"] [role="option"]`,
+      ),
+    ].map((option) => ({
+      id: option.getAttribute("data-test"),
+      text: option.textContent?.trim() ?? "",
+      href: option.getAttribute("href") ?? "",
+    }));
+  const everyModule = modules.map((m) => m[1]);
+  beforeEach(() => {
+    queryClient.clear();
+    vi.mocked(resources.search).mockResolvedValue({
+      hits: [],
+      sources: [{ type: "function", status: "complete", has_more: false }],
+      took_ms: 1,
+    });
+  });
+
+  it("finds a folder by name in every module and opens that module's list on it", async () => {
+    folderData(
+      Object.fromEntries(
+        modules.map(([type]) => [type, [{ folderId: `${type}-1`, name: `Payments ${type}` }]]),
+      ),
+    );
+    await setupFolders(everyModule);
+    await search("payments");
+    const rows = folderRows();
+    expect(rows.map((row) => row.id)).toEqual(
+      modules.map(([type]) => `command-entry-folder:${type}:${type}-1`),
+    );
+    for (const [type, route] of modules) {
+      const row = rows.find((candidate) => candidate.id?.includes(`:${type}:`))!;
+      expect(row.text, type).toContain(`Payments ${type}`);
+      expect(row.href, type).toContain(`/${route}?`);
+      expect(row.href, type).toContain("org_identifier=acme");
+      expect(row.href, type).toContain(`folder=${type}-1`);
+    }
+  });
+
+  it("lists no folder of a module whose page the palette does not list", async () => {
+    folderData({
+      dashboards: [{ folderId: "d1", name: "Payments" }],
+      downtimes: [{ folderId: "m1", name: "Payments windows" }],
+    });
+    await setupFolders(everyModule.filter((name) => name !== "downtimes"));
+    await search("payments");
+    expect(folderRows().map((row) => row.id)).toEqual(["command-entry-folder:dashboards:d1"]);
+    expect(vi.mocked(common.list_Folders).mock.calls.map((call) => call[1])).not.toContain(
+      "downtimes",
+    );
+  });
+
+  it("fetches nothing while closed or before anything is typed", async () => {
+    folderData({ dashboards: [{ folderId: "d1", name: "Payments" }] });
+    const { wrapper } = await setupFolders(everyModule);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(common.list_Folders).not.toHaveBeenCalled();
+    await wrapper.setProps({ open: false });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(common.list_Folders).not.toHaveBeenCalled();
+    await wrapper.setProps({ open: true });
+    await flushPromises();
+    expect(common.list_Folders).not.toHaveBeenCalled();
+    await search("payments");
+    expect(common.list_Folders).toHaveBeenCalled();
+    expect(folderRows()).toHaveLength(1);
+  });
+
+  it("matches the name regardless of case and accents, every typed word", async () => {
+    folderData({
+      alerts: [
+        { folderId: "a1", name: "Équipe Payments EU" },
+        { folderId: "a2", name: "Payments" },
+        { folderId: "a3", name: "Billing" },
+      ],
+    });
+    await setupFolders(everyModule);
+    await search("EQUIPE eu");
+    expect(folderRows().map((row) => row.text)).toEqual([
+      expect.stringContaining("Équipe Payments EU"),
+    ]);
+    await search("payments");
+    expect(folderRows().map((row) => row.id)).toEqual([
+      "command-entry-folder:alerts:a2",
+      "command-entry-folder:alerts:a1",
+    ]);
+  });
+
+  it("shows at most three folders per module and eight in all", async () => {
+    const many = (type: string) =>
+      Array.from({ length: 5 }, (_, i) => ({ folderId: `${type}${i}`, name: `Team ${i}` }));
+    folderData(Object.fromEntries(modules.map(([type]) => [type, many(type)])));
+    await setupFolders(everyModule);
+    await search("team");
+    const rows = folderRows();
+    expect(rows).toHaveLength(8);
+    for (const [type] of modules)
+      expect(rows.filter((row) => row.id?.includes(`:${type}:`)).length).toBeLessThanOrEqual(3);
+  });
+
+  it("shows no folder error when a list fails or is refused, and still lists the others", async () => {
+    vi.mocked(common.list_Folders).mockImplementation((async (_org: string, type: string) => {
+      if (type === "alerts") throw Object.assign(new Error("boom"), { response: { status: 500 } });
+      if (type === "reports") throw Object.assign(new Error("no"), { response: { status: 403 } });
+      return { data: { list: [{ folderId: `${type}-1`, name: "Payments" }] } };
+    }) as never);
+    await setupFolders(everyModule);
+    await search("payments");
+    const ids = folderRows().map((row) => row.id);
+    expect(ids).toContain("command-entry-folder:dashboards:dashboards-1");
+    expect(ids.join()).not.toContain("alerts");
+    expect(ids.join()).not.toContain("reports");
+    expect(document.body.textContent).not.toContain(enUS.commandPalette.failed);
+  });
+
+  it("leaves folders out while a type chip is picked", async () => {
+    folderData({ dashboards: [{ folderId: "d1", name: "Payments" }] });
+    await setupFolders(everyModule);
+    await search("payments");
+    expect(folderRows()).toHaveLength(1);
+    typeChip("dashboard").click();
+    await flushPromises();
+    expect(folderRows()).toEqual([]);
   });
 });

@@ -60,7 +60,32 @@ export type CreationActionId =
   | "regex-pattern"
   | "oncall-routing-rule"
   | "alert-source"
-  | "organization";
+  | "organization"
+  | "secret"
+  | "secret-backend"
+  | "synthetics-token"
+  | "synthetics-location"
+  | "synthetics-location:import"
+  | "regex-pattern:import"
+  | "domain:link"
+  | "domain:mapping"
+  | "domain:block-users"
+  | "slack-workspace"
+  | "folder:synthetics"
+  | "folder:downtimes"
+  | "folder:prompts"
+  | "alert:destination:import"
+  | "alert:template:import"
+  | "experiment"
+  | "remote-task"
+  | "prompt"
+  | "model-pricing"
+  | "model-pricing:import"
+  | "funnel"
+  | "named-event"
+  | "source-maps"
+  | "autoresolve-saved"
+  | "fleet-config";
 
 /** Opens a page's own create flow; it lists only while that page is listed and unlocked. */
 export interface CreationAction {
@@ -76,11 +101,16 @@ export interface CreationAction {
   core?: boolean;
   /** Needs an alert template: the list disables its New alert button while the org has none. */
   needsTemplate?: boolean;
+  /** Stands in for the row while `needsTemplate` hides it, so the user is told what comes first. */
+  fallbackAction?: CreationActionId;
   /** The page closes its create flow after an observed 403, so the action follows it. */
   onCallWrite?: boolean;
   /** Hides the row while the server config turns the feature off, as the page's own button does. */
   available?: (_zoConfig: Record<string, unknown>) => boolean;
 }
+
+/** Hint beside the fallback row that replaces a template-gated action. */
+export const NEEDS_TEMPLATE_HINT: I18nKey = "commandPalette.createTemplateFirst";
 
 const named = (key: I18nKey) => (t: TranslateFn) => t(key);
 
@@ -105,11 +135,11 @@ const plain = (name: string, extra: Record<string, string> = {}) => ({
 });
 
 const syntheticLabels: Record<(typeof SYNTHETIC_CHECK_TYPES)[number], I18nKey> = {
-  browser: "synthetics.newCheck.browser",
-  http: "synthetics.newCheck.http",
-  tcp: "synthetics.newCheck.tcp",
-  tls: "synthetics.newCheck.tls",
-  ssh: "synthetics.newCheck.ssh",
+  browser: "commandPalette.newBrowserCheck",
+  http: "commandPalette.newHttpCheck",
+  tcp: "commandPalette.newTcpCheck",
+  tls: "commandPalette.newTlsCheck",
+  ssh: "commandPalette.newSshCheck",
 };
 
 export const CREATION_ACTIONS: CreationAction[] = [
@@ -127,6 +157,7 @@ export const CREATION_ACTIONS: CreationAction[] = [
     ...addOn("alertList"),
     core: true,
     needsTemplate: true,
+    fallbackAction: "alert:template",
   },
   {
     id: "function",
@@ -148,6 +179,7 @@ export const CREATION_ACTIONS: CreationAction[] = [
     page: "alertList:",
     ...addOn("alertList", { alert_type: "scheduled" }),
     needsTemplate: true,
+    fallbackAction: "alert:template",
   },
   {
     id: "alert:realtime",
@@ -155,6 +187,7 @@ export const CREATION_ACTIONS: CreationAction[] = [
     page: "alertList:",
     ...addOn("alertList", { alert_type: "realTime" }),
     needsTemplate: true,
+    fallbackAction: "alert:template",
   },
   {
     id: "alert:composite",
@@ -162,6 +195,7 @@ export const CREATION_ACTIONS: CreationAction[] = [
     page: "alertList:",
     ...addOn("alertList", { alert_type: "composite" }),
     needsTemplate: true,
+    fallbackAction: "alert:template",
     available: (zoConfig) => zoConfig.composite_alerts_available === true,
   },
   {
@@ -176,7 +210,7 @@ export const CREATION_ACTIONS: CreationAction[] = [
   },
   {
     id: "alert:anomaly",
-    label: named("alerts.addAnomalyMode"),
+    label: named("commandPalette.newAnomalyAlert"),
     page: "alertList:anomalyDetection",
     ...plain("addAnomalyDetection", { tab: "anomalyDetection" }),
   },
@@ -186,6 +220,7 @@ export const CREATION_ACTIONS: CreationAction[] = [
     page: "alertDestinations:",
     ...plain("alertDestinations", { action: "add" }),
     needsTemplate: true,
+    fallbackAction: "alert:template",
   },
   {
     id: "alert:template",
@@ -202,20 +237,20 @@ export const CREATION_ACTIONS: CreationAction[] = [
   { id: "slo", label: named("slos.new"), page: "sloList:", ...plain("addSlo") },
   {
     id: "slo:import",
-    label: named("slos.import.title"),
+    label: named("commandPalette.importSlo"),
     page: "sloList:",
     ...plain("importSlo"),
   },
   { id: "report", label: named("reports.add"), page: "reports:", ...plain("createReport") },
   {
     id: "dashboard:import",
-    label: named("dashboard.importDashboard"),
+    label: named("commandPalette.importDashboard"),
     page: "dashboards:",
     ...plain("importDashboard"),
   },
   {
     id: "function:import",
-    label: named("function.import.title"),
+    label: named("commandPalette.importFunction"),
     page: "functionList:",
     ...plain("importFunction"),
   },
@@ -227,7 +262,7 @@ export const CREATION_ACTIONS: CreationAction[] = [
   },
   ...SYNTHETIC_CHECK_TYPES.map((type): CreationAction => ({
     id: `synthetic:${type}`,
-    label: (t) => t("synthetics.newCheck.pageTitle", { label: t(syntheticLabels[type]) }),
+    label: named(syntheticLabels[type]),
     page: "synthetics:",
     routeName: "synthetics-add",
     route: (org) => syntheticsCreateRoute({ orgIdentifier: org }, type),
@@ -271,7 +306,7 @@ export const CREATION_ACTIONS: CreationAction[] = [
   },
   {
     id: "banner",
-    label: named("announcements.settings.addBanner"),
+    label: named("commandPalette.newBanner"),
     page: "announcementBanners:",
     ...plain("announcementBannerEditor"),
   },
@@ -289,7 +324,7 @@ export const CREATION_ACTIONS: CreationAction[] = [
   },
   {
     id: "eval:scorer",
-    label: named("onlineEvals.scorerTypeDialog.title"),
+    label: named("commandPalette.newScorer"),
     page: "aiEvaluations:scorers",
     ...plain("aiEvaluations", { tab: "scorers", action: "add" }),
   },
@@ -373,4 +408,160 @@ export const CREATION_ACTIONS: CreationAction[] = [
     page: "organizations:",
     ...addOn("organizations"),
   },
+  {
+    id: "secret",
+    label: named("commandPalette.newSecret"),
+    page: "secrets:",
+    ...addOn("secrets", { tab: "secrets" }),
+  },
+  {
+    id: "secret-backend",
+    label: named("commandPalette.newExternalVault"),
+    page: "secrets:",
+    ...addOn("secrets", { tab: "backends" }),
+  },
+  {
+    id: "synthetics-token",
+    label: named("commandPalette.newSyntheticsToken"),
+    page: "syntheticsTokens:",
+    ...addOn("syntheticsTokens"),
+  },
+  {
+    id: "synthetics-location",
+    label: named("commandPalette.newSyntheticsLocation"),
+    page: "syntheticsLocations:",
+    ...addOn("syntheticsLocations"),
+  },
+  {
+    id: "synthetics-location:import",
+    label: named("commandPalette.importSyntheticsLocations"),
+    page: "syntheticsLocations:",
+    ...addOn("syntheticsLocations", { action: "import" }),
+  },
+  {
+    id: "regex-pattern:import",
+    label: named("commandPalette.importRegexPattern"),
+    page: "regexPatterns:",
+    ...addOn("regexPatterns", { action: "import" }),
+  },
+  {
+    id: "domain:link",
+    label: named("commandPalette.linkDomain"),
+    page: "orgDomainMapping:",
+    ...addOn("orgDomainMapping", { tab: "linked" }),
+  },
+  {
+    id: "domain:mapping",
+    label: named("commandPalette.addDomainMapping"),
+    page: "orgDomainMapping:",
+    ...addOn("orgDomainMapping", { tab: "mappings" }),
+  },
+  {
+    id: "domain:block-users",
+    label: named("commandPalette.blockUsers"),
+    page: "orgDomainMapping:",
+    ...addOn("orgDomainMapping", { tab: "access" }),
+  },
+  {
+    id: "slack-workspace",
+    label: named("commandPalette.addSlackWorkspace"),
+    page: "slack:",
+    ...addOn("slack"),
+  },
+  {
+    id: "folder:synthetics",
+    label: named("commandPalette.newSyntheticsFolder"),
+    page: "synthetics:",
+    // The folder rail only mounts on the Checks section.
+    ...addOn("synthetics", { action: "addFolder", section: "checks" }),
+  },
+  {
+    id: "folder:downtimes",
+    label: named("commandPalette.newDowntimeFolder"),
+    page: "downtimes:",
+    ...addOn("downtimes", { action: "addFolder" }),
+  },
+  {
+    id: "folder:prompts",
+    label: named("commandPalette.newPromptFolder"),
+    page: "aiPrompts:",
+    ...addOn("aiPrompts", { action: "addFolder" }),
+  },
+  {
+    id: "alert:destination:import",
+    label: named("commandPalette.importAlertDestination"),
+    page: "alertDestinations:",
+    ...plain("alertDestinations", { action: "import" }),
+  },
+  {
+    id: "alert:template:import",
+    label: named("commandPalette.importAlertTemplate"),
+    page: "alertTemplates:",
+    ...addOn("alertTemplates", { action: "import" }),
+  },
+  {
+    id: "experiment",
+    label: named("commandPalette.newExperiment"),
+    page: "aiExperiments:",
+    ...plain("aiExperimentCreate"),
+  },
+  {
+    id: "remote-task",
+    label: named("commandPalette.newRemoteTask"),
+    page: "aiRemoteTasks:",
+    ...plain("aiRemoteTaskCreate"),
+  },
+  {
+    id: "prompt",
+    label: named("commandPalette.newPrompt"),
+    page: "aiPrompts:",
+    ...plain("aiPromptCreate"),
+  },
+  {
+    id: "model-pricing",
+    label: named("commandPalette.addModelPricing"),
+    page: "modelPricing:",
+    ...plain("modelPricingEditor"),
+  },
+  {
+    id: "model-pricing:import",
+    label: named("commandPalette.importModelPricing"),
+    page: "modelPricing:",
+    ...addOn("modelPricing", { action: "import" }),
+  },
+  {
+    id: "funnel",
+    label: named("commandPalette.newFunnel"),
+    page: "productAnalyticsFunnels:",
+    ...plain("productAnalyticsFunnelBuilder"),
+  },
+  {
+    id: "named-event",
+    label: named("commandPalette.newNamedEvent"),
+    page: "productAnalyticsEvents:",
+    ...plain("productAnalyticsEventNew"),
+  },
+  {
+    id: "source-maps",
+    label: named("commandPalette.uploadSourceMaps"),
+    page: "SourceMaps:",
+    ...plain("UploadSourceMaps"),
+  },
+  {
+    id: "autoresolve-saved",
+    label: named("commandPalette.newSavedAutoresolve"),
+    page: "autoresolve:saved",
+    ...plain("autoresolveSavedNew"),
+  },
+  {
+    id: "fleet-config",
+    label: named("commandPalette.newFleetConfiguration"),
+    page: "fleet:configurations",
+    routeName: "fleetConfigEditor",
+    route: (org) => ({ name: "fleetConfigEditor", params: { id: "new" }, query: hostQuery(org) }),
+  },
 ];
+
+/** The action that replaces `action` while the org has no alert template. */
+export const fallbackFor = (action: CreationAction): CreationAction | undefined =>
+  CREATION_ACTIONS.find((candidate) => candidate.id === action.fallbackAction);

@@ -34,6 +34,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <div class="flex items-center max-md:min-w-0 max-md:flex-wrap max-md:gap-y-1.5">
               <OSelect
                 data-test="quota-org"
+                data-field="quota_org"
                 :loading="isOrgLoading"
                 :disabled="editTable || isOrgLoading"
                 :model-value="selectedOrganization?.value"
@@ -45,7 +46,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 valueKey="value"
                 @update:model-value="handleOrgSelect"
               />
-              <div class="app-tabs-container h-9 w-fit">
+              <div class="app-tabs-container h-9 w-fit" data-field="quota_tabs">
                 <AppTabs
                   data-test="quota-tabs"
                   class="tabs-selection-container"
@@ -59,6 +60,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OButton
                 v-if="!editTable"
                 data-test="edit-table-btn"
+                data-field="edit_quota"
                 variant="outline"
                 size="sm"
                 :disabled="
@@ -111,7 +113,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               v-if="selectedOrganization && !rolesDenied"
               class="float-right ms-auto flex items-center max-md:flex-wrap max-md:justify-end max-md:gap-y-1.5"
             >
-              <div class="app-tabs-container me-3 h-9 w-fit">
+              <div class="app-tabs-container me-3 h-9 w-fit" data-field="quota_time_unit">
                 <AppTabs
                   data-test="time-unit-tabs"
                   class="tabs-selection-container"

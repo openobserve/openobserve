@@ -844,6 +844,42 @@ describe("IncidentList.vue", () => {
       replace.mockRestore();
     });
 
+    it("drops the Command K nonce with ?status on arrival", async () => {
+      const replace = vi.spyOn(router, "replace").mockResolvedValue(undefined as any);
+      router.currentRoute.value.query = {
+        status: "open",
+        palette_intent: "n1",
+        org_identifier: "default",
+      } as any;
+      wrapper = createWrapper();
+      await flushPromises();
+      router.currentRoute.value.query = {};
+      expect(replace).toHaveBeenCalledWith({ query: { org_identifier: "default" } });
+      replace.mockRestore();
+    });
+
+    it("applies a Command K status pick made while the list is already open", async () => {
+      const replace = vi.spyOn(router, "replace").mockResolvedValue(undefined as any);
+      wrapper = createWrapper();
+      await flushPromises();
+      expect((wrapper.vm as any).statusFilter).toBe("active");
+      const before = router.currentRoute.value;
+      router.currentRoute.value = {
+        ...before,
+        query: { org_identifier: "default", status: "resolved", palette_intent: "n2" },
+      } as any;
+      await flushPromises();
+      expect((wrapper.vm as any).statusFilter).toBe("resolved");
+      router.currentRoute.value = {
+        ...before,
+        query: { org_identifier: "default", status: "bogus", palette_intent: "n3" },
+      } as any;
+      await flushPromises();
+      expect((wrapper.vm as any).statusFilter).toBe("resolved");
+      router.currentRoute.value = before;
+      replace.mockRestore();
+    });
+
     it("keeps Active as open plus acknowledged and falls back to it for an unknown status", async () => {
       expect((await mountWithStatus("active")).visibleIncidents).toHaveLength(2);
       wrapper.unmount();

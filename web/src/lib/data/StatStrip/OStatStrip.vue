@@ -53,6 +53,8 @@ const props = withDefaults(
      * reset tile is a button that never looks pressed.
      */
     defaultKey?: string | null;
+    /** Keeps the pressed default tile unaccented (the default); false draws it like any selected tile. */
+    quietDefault?: boolean;
     /**
      * Narrows the tile width for strips of short-labelled tiles (filter counts,
      * buckets), so five to seven fit one row. Leave off for long labels.
@@ -84,6 +86,7 @@ const props = withDefaults(
     multiple: false,
     selectedKeys: () => [],
     defaultKey: null,
+    quietDefault: true,
     compact: false,
     resetKey: undefined,
     compactValues: false,
@@ -416,7 +419,7 @@ const clear = () => {
           :loading="showSkeleton"
           :compact-value="item.compactValue ?? compactValues"
           :selected="isPressed(item)"
-          :quiet="item.key === defaultKey"
+          :quiet="quietDefault && item.key === defaultKey"
           :hint="chipHint(item)"
           :description="item.description"
           :hide-value="hideValues"

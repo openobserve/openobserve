@@ -556,6 +556,7 @@ import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
 import useTheme from "@/composables/useTheme";
 import { useRouter } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import { getImageURL } from "@/utils/zincutils";
@@ -1211,6 +1212,13 @@ function confirmDeleteSelected() {
     },
   };
 }
+
+watchPaletteAdd(
+  router,
+  () => router.currentRoute.value.query,
+  () => (showImportModelPricingPage.value = true),
+  { action: "import", routeName: () => router.currentRoute.value.name },
+);
 
 onBeforeMount(() => {
   fetchModels();

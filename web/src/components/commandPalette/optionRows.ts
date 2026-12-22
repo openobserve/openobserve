@@ -23,6 +23,8 @@ import { featureState } from "@/utils/featureGate";
 import { readSlackOrgConfig } from "@/utils/slackSettings";
 import type { SectionAccess } from "@/utils/sectionAccess";
 import type { PaletteEnv } from "./pageTable";
+import { HISTORY_ROWS } from "./historyRows";
+import { FIELD_ROWS } from "./fieldRows";
 
 /** The host page's own state, as far as an option's rule needs to read it. */
 export interface OptionHost {
@@ -375,4 +377,6 @@ export const OPTION_ROWS: OptionRow[] = [
     query: { mode: "workspace" },
     keywords: ["workspace", "saved"],
   },
+  ...HISTORY_ROWS,
+  ...FIELD_ROWS,
 ];

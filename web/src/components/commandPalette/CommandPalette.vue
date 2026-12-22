@@ -42,15 +42,22 @@ import {
   type Rankable,
 } from "./pageRanking";
 import { CREATE_INTENT } from "./searchIntent";
-import { CREATION_ACTIONS } from "./creationActions";
+import {
+  CREATION_ACTIONS,
+  NEEDS_TEMPLATE_HINT,
+  fallbackFor,
+  type CreationAction,
+} from "./creationActions";
 import { useResourceSearch, retryable } from "@/composables/useResourceSearch";
 import { queryClient } from "@/composables/query/queryClient";
 import { templatesQuery } from "@/services/alert_templates.queries";
+import { optionalFoldersQuery } from "@/services/common.queries";
+import { useQueries } from "@tanstack/vue-query";
 import { resourceRoute, recentVisitRoute } from "./resourceRoutes";
 import { creationRoute, keepPageState } from "./creationRoute";
 import { markStreamPick } from "./streamPick";
 import { useRecentlyViewed } from "./useRecentlyViewed";
-import { KIND_LABELS, KIND_ICONS, enabledResourceKinds } from "./presentation";
+import { KIND_LABELS, KIND_ICONS, FOLDER_MODULES, enabledResourceKinds } from "./presentation";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { useAutobotAvailable } from "@/composables/useAutobotAvailable";
 import { useHomeAiTab } from "@/composables/useHomeAiTab";
@@ -84,13 +91,23 @@ const query = ref("");
 const picked = ref<ResourceKind[]>([]);
 const autobotAvailable = useAutobotAvailable();
 const homeAiTab = useHomeAiTab();
+// A leading "ask ai" or "ask autobot" puts the rest to the assistant; a bare "ask" only before a question word.
+function askedAfterVerb(text: string): string | null {
+  const match = /^ask\s+(\S.*)$/is.exec(text);
+  if (!match) return null;
+  const target = /^(\S+)(?:\s+(\S.*))?$/s.exec(match[1]);
+  const named = !!target && ["ai", plainFold(t("brand.autobot"))].includes(plainFold(target[1]));
+  if (named) return target?.[2]?.trim() || null;
+  return isQuestion(match[1]) ? match[1].trim() : null;
+}
 // "@" plus the assistant's name puts a question to it; a handle still being typed offers the same row.
 const autobotQuestion = computed<string | null>(() => {
   if (!autobotAvailable.value) return null;
   const text = query.value.trimStart();
   const word = text.split(/\s/, 1)[0];
   const handle = `@${plainFold(t("brand.autobot"))}`;
-  if (!word.startsWith("@") || !handle.startsWith(plainFold(word))) return null;
+  if (!word.startsWith("@")) return askedAfterVerb(text);
+  if (!handle.startsWith(plainFold(word))) return null;
   const rest = text.slice(word.length).trim();
   return plainFold(word) === handle || !rest ? rest : null;
 });
@@ -193,9 +210,14 @@ const metaText = (entry: Entry) =>
     .filter(Boolean)
     .join(" · ");
 // The assistant is a panel with no route, so it joins the pages as a row that opens it.
-type PageEntry = (Entry | (Omit<Entry, "route"> & { route: null })) & { leaf?: string };
+type PageEntry = (Entry | (Omit<Entry, "route"> & { route: null })) & {
+  leaf?: string;
+  keywords?: string[];
+};
 type Row = Pick<Entry, "id">;
 const ASK_ROW: Row = { id: "ask-autobot" };
+// What people type for the assistant besides its product name; matched by word start like other keywords.
+const ASK_KEYWORDS = ["ai", "ask ai", "assistant", "chat", "copilot"];
 const autobotPage = computed<PageEntry[]>(() =>
   autobotAvailable.value && query.value.trim()
     ? [
@@ -203,6 +225,7 @@ const autobotPage = computed<PageEntry[]>(() =>
           id: "autobot:",
           name: t("brand.askAutobot"),
           leaf: t("brand.autobot"),
+          keywords: ASK_KEYWORDS,
           icon: "assistant-spark",
           route: null,
         },
@@ -256,15 +279,20 @@ const actionRows = computed<Entry[]>(() => {
   void openVersion.value;
   const hosted = new Map(pages.value.map((p) => [p.id, p]));
   const typed = !!query.value.trim();
+  const missing = alertTemplatesMissing();
+  const stoodIn: CreationAction[] = [];
   const rows = CREATION_ACTIONS.flatMap((action) => {
     const host = hosted.get(action.page);
     if (!host || host.locked || host.licenseLocked) return [];
-    if (action.needsTemplate && alertTemplatesMissing()) return [];
     if (action.onCallWrite && !canConfigureOnCall.value) return [];
     if (action.available && !action.available(store.state.zoConfig ?? {})) return [];
     // A page only the meta org shows hosts its create flow there too.
     const where = host.metaOrg ?? org.value;
     if (!router.hasRoute(action.routeName) || !(typed || action.core)) return [];
+    if (action.needsTemplate && missing) {
+      stoodIn.push(action);
+      return [];
+    }
     const route = creationRoute(action.id, where, router.currentRoute.value);
     if (!host.metaOrg && isPaywalled(route)) return [];
     return [
@@ -278,8 +306,36 @@ const actionRows = computed<Entry[]>(() => {
       },
     ];
   });
-  return rows;
+  return withTemplateFirst(rows, stoodIn, hosted);
 });
+// Rows that need a template give way to one row that opens the template form, found by their words.
+function withTemplateFirst(
+  rows: Entry[],
+  stoodIn: CreationAction[],
+  hosted: Map<string, PalettePage>,
+): Entry[] {
+  const fallback = stoodIn[0] && fallbackFor(stoodIn[0]);
+  const host = fallback ? hosted.get(fallback.page) : undefined;
+  if (!fallback || !host || host.locked || host.licenseLocked) return rows;
+  const id = `create:${fallback.id}`;
+  const route = creationRoute(fallback.id, host.metaOrg ?? org.value, router.currentRoute.value);
+  const words = [fallback, ...stoodIn].flatMap((action) => [
+    String(action.label(t)),
+    ...(CREATE_INTENT[action.id] ?? []),
+  ]);
+  const existing = rows.find((row) => row.id === id);
+  const merged = {
+    id,
+    name: fallback.label(t),
+    route: existing?.route ?? route,
+    icon: "add" as const,
+    metaOrg: host.metaOrg,
+    sub: String(t(NEEDS_TEMPLATE_HINT)),
+    keywords: words,
+  };
+  if (!host.metaOrg && isPaywalled(merged.route)) return rows;
+  return existing ? rows.map((row) => (row === existing ? merged : row)) : [...rows, merged];
+}
 const rankedActions = computed<Entry[]>(() =>
   rankMatches(actionRows.value, queryFor(actionRows.value), fold),
 );
@@ -290,6 +346,49 @@ const actionMatches = computed<Entry[]>(() =>
   rankedActions.value.slice(0, query.value.trim() ? MATCHED_ROW_CAP : undefined),
 );
 const actionEntries = computed(() => (filtering.value ? [] : actionMatches.value));
+const FOLDERS_PER_MODULE = 3;
+const FOLDER_ROW_CAP = 8;
+// A module's folders are offered only where its list page is listed, unlocked and in this org.
+const folderHosts = computed(() =>
+  FOLDER_MODULES.flatMap((module) => {
+    const host = pages.value.find((page) => page.id === module.page);
+    return host && !host.locked && !host.licenseLocked && !host.metaOrg ? [{ module, host }] : [];
+  }),
+);
+const foldersWanted = computed(
+  () => props.open && !!org.value && !!query.value.trim() && !asking.value && !filtering.value,
+);
+const folderAnswers = useQueries({
+  queries: () =>
+    folderHosts.value.map(({ module }) => ({
+      ...optionalFoldersQuery(org.value, module.type),
+      enabled: foldersWanted.value,
+    })),
+});
+// A name that starts with the text leads; the rest keep the order the server lists them in.
+const folderEntries = computed<Entry[]>(() => {
+  if (!foldersWanted.value) return [];
+  const text = fold(query.value);
+  const words = text.split(" ");
+  return folderHosts.value
+    .flatMap(({ module, host }, index) => {
+      const named = (folderAnswers.value[index]?.data?.folders ?? [])
+        .map((folder) => ({ folder, name: fold(folder.name) }))
+        .filter(({ name }) => words.every((word) => name.includes(word)))
+        .sort((a, b) => Number(b.name.startsWith(text)) - Number(a.name.startsWith(text)));
+      return named.slice(0, FOLDERS_PER_MODULE).map(({ folder }) => ({
+        id: `folder:${module.type}:${folder.folderId}`,
+        name: raw(folder.name),
+        route: {
+          name: module.route,
+          query: { org_identifier: org.value, folder: folder.folderId },
+        },
+        icon: "folder" as const,
+        sub: String(host.name),
+      }));
+    })
+    .slice(0, FOLDER_ROW_CAP);
+});
 // A page stays in Recent only while the palette still lists it, unlocked; `users` folds into the IAM row.
 const recentPage = (name: string) =>
   pages.value.find((p) => p.id === `${name}:`) ??
@@ -346,6 +445,7 @@ const localGroups = computed(() =>
     : [
         { id: "recent", label: t("commandPalette.recent"), entries: recentEntries.value },
         { id: "pages", label: t("commandPalette.pages"), entries: pageEntries.value },
+        { id: "folders", label: t("commandPalette.folders"), entries: folderEntries.value },
         { id: "actions", label: t("commandPalette.actions"), entries: actionEntries.value },
       ]
   )
@@ -444,7 +544,7 @@ const countLabel = (count: { found: number; more: boolean } | null) =>
 const typeChips = computed<StatItem[]>(() => {
   const counts = peerKinds.value.map((kind) => ({ kind, count: kindCount(kind) }));
   const known = counts.flatMap(({ count }) => (count ? [count] : []));
-  const local = shownPages.value.length + actionMatches.value.length;
+  const local = shownPages.value.length + actionMatches.value.length + folderEntries.value.length;
   const total = known.length
     ? {
         found: known.reduce((sum, count) => sum + count.found, local),
@@ -706,6 +806,7 @@ onScopeDispose(() => {
           :reset-key="hasQuery ? 1 : 0"
           :selected-keys="picked"
           default-key="all"
+          :quiet-default="false"
           @update:selected-keys="setTypes"
         />
       </div>

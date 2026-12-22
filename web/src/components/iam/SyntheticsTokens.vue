@@ -257,6 +257,8 @@ import { useMutation } from "@tanstack/vue-query";
 import { agentTokensQuery } from "@/services/synthetics.queries";
 import { ref, computed, defineComponent, onBeforeMount, watch } from "vue";
 import { useStore } from "vuex";
+import { useRouter } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import { useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
@@ -339,6 +341,13 @@ export default defineComponent({
     const lastUpdatedAt = tokensList.dataUpdatedAt;
     const filterQuery = ref("");
     const showCreateForm = ref(false);
+    const router = useRouter();
+    watchPaletteAdd(
+      router,
+      () => router?.currentRoute.value.query ?? {},
+      () => (showCreateForm.value = true),
+      { routeName: () => router?.currentRoute.value.name },
+    );
     const showRevealedDialog = ref(false);
     const revealedToken = ref<{ name: string; token: string } | null>(null);
     // Install-command ingredients (script/o2 url, org) — fetched on reveal so a

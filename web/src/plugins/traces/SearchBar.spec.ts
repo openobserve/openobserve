@@ -3901,6 +3901,46 @@ describe("SearchBar", () => {
     });
   });
 
+  describe("Recent searches opened by a Command K pick", () => {
+    const arrive = (query: Record<string, string>) => {
+      vi.spyOn(router, "currentRoute", "get").mockReturnValue({
+        value: { name: "traces", query: { org_identifier: "default", ...query } },
+      } as any);
+      return vi.spyOn(router, "replace").mockResolvedValue(undefined as any);
+    };
+    const listed = () =>
+      vi
+        .spyOn(queryHistory, "list")
+        .mockResolvedValue({ data: [] } as Awaited<ReturnType<typeof queryHistory.list>>);
+
+    it("opens the drawer once and drops the intent from the URL", async () => {
+      store.state.zoConfig.query_history_enabled = true;
+      queryClient.clear();
+      const list = listed();
+      const replace = arrive({ action: "recent_searches", palette_intent: "n1" });
+      wrapper = mountSearchBar();
+      await flushPromises();
+      expect(list).toHaveBeenCalledWith("default", expect.objectContaining({ source: "traces" }));
+      expect(replace).toHaveBeenCalledTimes(1);
+      expect(replace).toHaveBeenCalledWith({ query: { org_identifier: "default" } });
+      delete store.state.zoConfig.query_history_enabled;
+      list.mockRestore();
+    });
+
+    it("leaves the drawer closed when the action came without a pick", async () => {
+      store.state.zoConfig.query_history_enabled = true;
+      queryClient.clear();
+      const list = listed();
+      const replace = arrive({ action: "recent_searches" });
+      wrapper = mountSearchBar();
+      await flushPromises();
+      expect(list).not.toHaveBeenCalled();
+      expect(replace).not.toHaveBeenCalled();
+      delete store.state.zoConfig.query_history_enabled;
+      list.mockRestore();
+    });
+  });
+
   describe("the Run button once the editor differs from the searched query", () => {
     const runButton = () => wrapper.find('[data-test="logs-search-bar-refresh-btn"]');
 

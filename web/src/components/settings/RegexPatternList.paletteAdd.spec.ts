@@ -94,6 +94,26 @@ describe("RegexPatternList Command K create pick", () => {
     expect(wrapper.vm.showAddRegexPatternDialog.show).toBe(false);
   });
 
+  it("opens the import page for an import pick, on arrival and on a repeat", async () => {
+    const importPick = (intent: string) => ({
+      name: "regexPatterns",
+      query: { org_identifier: "test-org", action: "import", palette_intent: intent },
+    });
+    await mountAt({ org_identifier: "test-org", action: "import", palette_intent: "a" });
+    expect(wrapper.vm.showImportRegexPatternDialog).toBe(true);
+    expect(wrapper.vm.showAddRegexPatternDialog.show).toBe(false);
+    wrapper.vm.showImportRegexPatternDialog = false;
+    await router.push(importPick("b"));
+    await flushPromises();
+    expect(wrapper.vm.showImportRegexPatternDialog).toBe(true);
+  });
+
+  it("opens no import page in an edition that does not run pattern management", async () => {
+    config.isEnterprise = "false";
+    await mountAt({ org_identifier: "test-org", action: "import", palette_intent: "a" });
+    expect(wrapper.vm.showImportRegexPatternDialog).toBe(false);
+  });
+
   it("ignores a pick that carries the reader to another page", async () => {
     await mountAt();
     await router.push({ name: "elsewhere", query: { action: "add", palette_intent: "a" } });

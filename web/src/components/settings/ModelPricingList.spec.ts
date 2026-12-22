@@ -16,7 +16,7 @@
 import { resetListViewState, useListViewState } from "@/composables/useListViewState";
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { mount, VueWrapper, flushPromises } from "@vue/test-utils";
-import { nextTick } from "vue";
+import { nextTick, reactive } from "vue";
 import { createStore } from "vuex";
 import { createI18n } from "vue-i18n";
 import ModelPricingList from "./ModelPricingList.vue";
@@ -48,7 +48,9 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({
 // Router mock — capture push calls
 const routerPushMock = vi.fn();
 const routerReplaceMock = vi.fn();
-const currentRouteRef = { value: { query: {} as Record<string, any> } };
+const currentRouteRef = reactive({
+  value: { name: "modelPricing", query: {} as Record<string, any> },
+});
 vi.mock("vue-router", () => ({
   useRouter: () => ({
     push: routerPushMock,
@@ -404,6 +406,33 @@ describe("ModelPricingList.vue", () => {
       await flushPromises();
       expect(wrapper.vm.showImportModelPricingPage).toBe(true);
       expect(wrapper.find('[data-test="import-model-pricing-stub"]').exists()).toBe(true);
+    });
+  });
+
+  describe("Command K import pick", () => {
+    const pick = (intent: string) => ({ action: "import", palette_intent: intent });
+
+    it("opens the import page for a pick on the open page, and again on a repeat", async () => {
+      wrapper = mountComponent();
+      await flushPromises();
+      expect(wrapper.vm.showImportModelPricingPage).toBe(false);
+      currentRouteRef.value.query = pick("a");
+      await flushPromises();
+      expect(wrapper.vm.showImportModelPricingPage).toBe(true);
+      expect(routerReplaceMock).toHaveBeenLastCalledWith({ query: {} });
+      wrapper.vm.showImportModelPricingPage = false;
+      currentRouteRef.value.query = pick("b");
+      await flushPromises();
+      expect(wrapper.vm.showImportModelPricingPage).toBe(true);
+    });
+
+    it("ignores an import pick that carries the reader to another page", async () => {
+      wrapper = mountComponent();
+      await flushPromises();
+      currentRouteRef.value = { name: "elsewhere", query: pick("a") };
+      await flushPromises();
+      expect(wrapper.vm.showImportModelPricingPage).toBe(false);
+      currentRouteRef.value = { name: "modelPricing", query: {} };
     });
   });
 

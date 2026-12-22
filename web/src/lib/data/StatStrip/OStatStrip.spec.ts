@@ -406,6 +406,19 @@ describe("OStatStrip filter chips (selectable)", () => {
     expect(badge(w, "Total")).not.toContain("bg-badge-primary-soft-bg");
   });
 
+  it("draws the active default chip with the accent when quietDefault is off", () => {
+    const w = mountChips({ quietDefault: false });
+    const total = chip(w, "Total");
+    expect(total.attributes("aria-pressed")).toBe("true");
+    expect(total.classes()).toEqual(
+      expect.arrayContaining(["border-accent", "bg-surface-accent-hover"]),
+    );
+    expect(badge(w, "Total")).toEqual(
+      expect.arrayContaining(["bg-badge-primary-soft-bg", "text-badge-primary-soft-text"]),
+    );
+    expect(chip(w, "Failed").classes()).toContain("border-border-default");
+  });
+
   it("reserves the semibold label width so selecting never shifts the strip", () => {
     const label = chip(mountChips(), "Total").get('[data-test="o-stat-card-label"]').element
       .parentElement!;

@@ -70,12 +70,14 @@ import config from "@/aws-exports";
 import { useRouter, useRoute, RouterView } from "vue-router";
 import useIsMetaOrg from "@/composables/useIsMetaOrg";
 import { iamSectionAccess } from "@/utils/iamAccess";
+import { useFieldFocus } from "@/composables/useFieldFocus";
 
 const store = useStore();
 const { t } = useI18nTyped();
 const router = useRouter();
 const route = useRoute();
 const { isMetaOrg } = useIsMetaOrg();
+useFieldFocus("iam");
 
 const orgQuery = computed(() => ({
   org_identifier: store.state.selectedOrganization?.identifier,
