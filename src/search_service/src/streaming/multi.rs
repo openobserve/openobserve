@@ -22,7 +22,7 @@ use std::sync::{
 
 use config::{
     meta::{
-        function::{RESULT_ARRAY, VRLResultResolver},
+        function::VRLResultResolver,
         search::{Response, SearchEventContext, SearchEventType, StreamResponses, TimeOffset},
         self_reporting::usage::{RequestStats, UsageType},
         sql::resolve_stream_names,
@@ -350,26 +350,17 @@ fn run_post_vrl(
         .iter_mut()
         .map(|res| std::mem::take(&mut res.hits))
         .collect();
-    let (transformed, errors) = if RESULT_ARRAY.is_match(input_fn) {
-        let query_num = hits.len();
-        match post_vrl_result_array(org_id, &resolver, &hits) {
-            (Some(rows), error) => {
-                let groups = rows.len();
-                (rows, vec![error; groups])
-            }
-            (None, error) => {
-                // Partial, so an alert does not judge rows the VRL never shaped.
-                for res in &mut responses {
-                    res.is_partial = true;
-                }
-                (hits, vec![error; query_num])
-            }
+    // `split_queries` keeps only a `#ResultArray#` VRL as the post-search one.
+    let (transformed, error) = post_vrl_result_array(org_id, &resolver, &hits);
+    let transformed = transformed.unwrap_or_else(|| {
+        // Partial, so an alert does not judge rows the VRL never shaped.
+        for res in &mut responses {
+            res.is_partial = true;
         }
-    } else {
-        post_vrl_rows(org_id, &resolver, hits)
-    };
+        hits
+    });
 
-    for msg in errors.iter().flatten() {
+    if let Some(msg) = &error {
         log::error!("[trace_id {trace_id}] Error applying vrl function in multi_stream: {msg}");
     }
 
@@ -380,9 +371,9 @@ fn run_post_vrl(
         responses.push(res);
     }
 
-    for ((res, rows), error) in responses.iter_mut().zip(transformed).zip(errors) {
+    for (res, rows) in responses.iter_mut().zip(transformed) {
         res.hits = rows;
-        res.function_error.extend(error);
+        res.function_error.extend(error.clone());
     }
     (responses, true)
 }
@@ -422,18 +413,6 @@ fn post_vrl_result_array(
         })
         .collect();
     (Some(transformed), error)
-}
-
-/// A row VRL: each query's rows one by one, keeping the rows that stay objects.
-fn post_vrl_rows(
-    org_id: &str,
-    resolver: &VRLResultResolver,
-    queries: Vec<Vec<json::Value>>,
-) -> (Vec<Vec<json::Value>>, Vec<Option<String>>) {
-    queries
-        .into_iter()
-        .map(|hits| crate::vrl::apply_rows(resolver, hits, org_id, &[String::new()]))
-        .unzip()
 }
 
 /// Writes the usage row of a post-search VRL, which runs once over every query's rows.
@@ -579,25 +558,6 @@ for_each(result) -> |_idx, query_hits| {
         // query_index should be set correctly
         assert_eq!(responses[0].query_index, Some(0));
         assert_eq!(responses[1].query_index, Some(1));
-    }
-
-    #[test]
-    fn test_apply_vrl_runtime_error_sets_function_error_only_on_failing_query() {
-        let vrl_fn = ".x = parse_json!(.m)";
-        let buffered = vec![
-            chunk(vec![json::json!({"m": "{\"a\":1}"})]),
-            chunk(vec![json::json!({"m": "not json"})]),
-        ];
-
-        let (responses, _) = run_post_vrl("test-trace", "", vrl_fn, buffered);
-        assert_eq!(responses.len(), 2);
-        assert!(responses[0].function_error.is_empty());
-        assert_eq!(responses[1].function_error.len(), 1);
-        assert!(
-            responses[1].function_error[0].starts_with("Query function failed on 1 of 1 rows: "),
-            "{:?}",
-            responses[1].function_error
-        );
     }
 
     #[test]

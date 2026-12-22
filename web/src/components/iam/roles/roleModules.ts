@@ -128,6 +128,8 @@ const GROUP_OF: Record<string, ModuleGroupId> = {
   logs_cache: "data",
   re_patterns: "data",
   cipher_keys: "data",
+  secrets: "data",
+  secret_backends: "data",
   search_jobs: "data",
   search_inspector: "data",
   service_streams: "data",

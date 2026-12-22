@@ -20,6 +20,7 @@ use std::{
     cmp::{max, min},
     collections::BTreeSet,
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 pub use cache::{get_cache_stats, remove_org_results};
@@ -32,7 +33,7 @@ use config::{
         self_reporting::usage::{RequestStats, UsageType},
         stream::StreamType,
     },
-    utils::{time::now_micros, took_watcher::TookWatcher},
+    utils::time::now_micros,
 };
 use futures::future::try_join_all;
 use hashbrown::HashMap;
@@ -51,7 +52,7 @@ use promql::{
 };
 use promql_parser::parser;
 use proto::cluster_rpc;
-use search_service::{LeaderInfo, SEARCH_SERVER};
+use search_service::{LeaderInfo, SEARCH_SERVER, work_group::check_work_group};
 use tracing::{Instrument, info_span};
 #[cfg(feature = "enterprise")]
 use {
@@ -160,7 +161,7 @@ pub async fn search_with(
         stmt.query = query;
     }
 
-    let mut stop_watch = TookWatcher::new();
+    let deadline = Instant::now() + Duration::from_secs(timeout);
 
     // get querier nodes from cluster.
     // Use "metrics/" (stream-type sentinel) rather than a bare "metrics" string
@@ -189,26 +190,19 @@ pub async fn search_with(
 
     // Check work group (OSS uses dist_lock, Enterprise uses WorkGroup::Short)
     #[cfg(not(feature = "enterprise"))]
-    let _lock = search_service::work_group::check_work_group(
-        query_tracker,
-        &req.org_id,
-        timeout,
-        &mut stop_watch,
-        "metrics",
-    )
-    .await
-    .map_err(|e| Error::ErrorCode(ErrorCodes::ServerInternalError(e.to_string())))?;
+    let _lock = check_work_group(query_tracker, &req.org_id, deadline, "metrics")
+        .await
+        .map_err(|e| Error::ErrorCode(ErrorCodes::ServerInternalError(e.to_string())))?;
 
     // Enterprise: Always use Short workgroup for metrics queries
     #[cfg(feature = "enterprise")]
-    let _lock = search_service::work_group::check_work_group(
+    let _lock = check_work_group(
         query_tracker,
         &req.org_id,
         Some(user_email),
         req.search_event_type.parse::<SearchEventType>().ok(),
-        timeout,
+        deadline,
         WorkGroup::Short,
-        &mut stop_watch,
         "metrics",
     )
     .await
@@ -225,8 +219,7 @@ pub async fn search_with(
         let wg = &get_o2_config().work_group;
         if wg.max_nodes_per_query > 0 {
             let start_time = std::time::Instant::now();
-            let elapsed_ms = stop_watch.total_millis();
-            let remaining_ms = (timeout * 1000).saturating_sub(elapsed_ms);
+            let remaining_ms = deadline.saturating_duration_since(start_time).as_millis() as u64;
             let guard = Some(
                 o2_enterprise::enterprise::search::admission::acquire_node_slots(
                     trace_id,

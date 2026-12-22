@@ -21,6 +21,7 @@ export default class DashboardLivePreview {
     this.menuItems = page.getByRole("menuitem");
     this.tooltip = page.locator('[data-test="o-tooltip-content"]');
     this.streamSelect = page.locator('[data-test="index-dropdown-stream"]');
+    this.queryEditor = page.locator('[data-test="dashboard-panel-query-editor"]');
     this.chartRenderer = page.locator('[data-test="chart-renderer"]');
     this.dateTimeBtn = page.locator('[data-test="date-time-btn"]');
     this.relativeTab = page.locator('[data-test="date-time-relative-tab"]');
@@ -184,6 +185,11 @@ export default class DashboardLivePreview {
 
   async expectSelectedStream(stream) {
     await expect(this.streamSelect).toContainText(stream, { timeout: 30000 });
+  }
+
+  // The builder writes its SQL only once the stream schema loads, and an Apply before that fails as an empty query.
+  async expectBuilderQueryOn(stream) {
+    await expect(this.queryEditor).toContainText(`"${stream}"`, { timeout: 30000 });
   }
 
   async expectChartRendered() {

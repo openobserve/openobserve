@@ -14,8 +14,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { escapeSingleQuotes } from "@/utils/zincutils";
-import { bodyTypeCol, col, selectAs, type JsonKind } from "./kubernetesFlatten";
-import { EVENTS_STREAM, KIND_INFO, type DetailKind } from "./kubernetesQueries";
+import { bodyTypeCol, col, selectAs, withStreamColumns, type JsonKind } from "./kubernetesFlatten";
+import { KIND_INFO, quoteStream, type DetailKind } from "./kubernetesQueries";
 import {
   INVENTORY_KEY,
   observedDeploymentConditions,
@@ -78,6 +78,19 @@ export function objectListSql(
   cluster: string,
   namespaces: string[],
   variant = LIST_COLUMNS[kind],
+  stream: string,
+) {
+  return withStreamColumns(stream, () =>
+    buildObjectListSql(kind, cluster, namespaces, variant, stream),
+  );
+}
+
+function buildObjectListSql(
+  kind: DetailKind,
+  cluster: string,
+  namespaces: string[],
+  variant: Record<string, ColumnRef> | undefined,
+  stream: string,
 ) {
   const columns = Object.entries({ ...variant, created: CREATED }).map(
     ([alias, c]) => [alias, col(c.path, c.kind)] as const,
@@ -93,6 +106,7 @@ export function objectListSql(
     columns.map(([alias]) => alias).join(", "),
     nsTerm,
     OBJECT_LIST_LIMIT,
+    stream,
   );
 }
 
@@ -100,6 +114,16 @@ export function objectDetailSql(
   kind: DetailKind,
   cluster: string,
   target: { namespace: string; name: string; uid: string | null },
+  stream: string,
+) {
+  return withStreamColumns(stream, () => buildObjectDetailSql(kind, cluster, target, stream));
+}
+
+function buildObjectDetailSql(
+  kind: DetailKind,
+  cluster: string,
+  target: { namespace: string; name: string; uid: string | null },
+  stream: string,
 ) {
   let terms = ` AND event_name = ${q(target.name)}`;
   if (KIND_INFO[kind].namespaced) terms += ` AND k8s_namespace_name = ${q(target.namespace)}`;
@@ -108,7 +132,7 @@ export function objectDetailSql(
   }
   const inner = BODY_PARTS.map((p) => selectAs(col([p], "json"), `body_object_${p}`)).join(", ");
   const outer = BODY_PARTS.map((p) => `body_object_${p}`).join(", ");
-  return objectSql(kind, cluster, inner, outer, terms, 1);
+  return objectSql(kind, cluster, inner, outer, terms, 1, stream);
 }
 
 export function parseObjects(hits: any[]): ObjectRecord[] {
@@ -260,6 +284,7 @@ function objectSql(
   outerColumns: string,
   terms: string,
   limit: number,
+  stream: string,
 ) {
   return (
     `SELECT uid, event_name, k8s_namespace_name, body_type, ${outerColumns}, _timestamp FROM (` +
@@ -267,7 +292,7 @@ function objectSql(
     `${selectAs(bodyTypeCol(), "body_type")}, ${innerColumns}, _timestamp, ` +
     "ROW_NUMBER() OVER (PARTITION BY k8s_cluster, k8s_resource_name, " +
     "COALESCE(k8s_namespace_name, ''), event_name ORDER BY _timestamp DESC) AS rn " +
-    `FROM "${EVENTS_STREAM}" WHERE k8s_resource_name = ${q(KIND_INFO[kind].resource)} ` +
+    `FROM ${quoteStream(stream)} WHERE k8s_resource_name = ${q(KIND_INFO[kind].resource)} ` +
     `AND k8s_cluster = ${q(cluster)}${terms}` +
     `) WHERE rn = 1 ORDER BY _timestamp DESC LIMIT ${limit}`
   );

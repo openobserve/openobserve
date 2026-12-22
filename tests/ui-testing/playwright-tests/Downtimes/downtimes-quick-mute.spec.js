@@ -61,6 +61,7 @@ test.describe('Downtimes quick mute', { tag: ['@downtimes', '@enterprise', '@all
     await dt.cleanupDowntimes(page, { prefix: `${wp}_` });
     await deleteSlosByPrefix(page, `${wp}_`);
     await dt.deleteDestinationsByPrefix(page, `${wp}_`);
+    await dt.deleteStreamsByPrefix(page, `${wp}_`);
     await context.close();
   });
 

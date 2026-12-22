@@ -15,6 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import { makeQuickSecretSchema } from "@/components/secrets/SecretQuickCreate.schema";
 import type { SecretBackend, SecretItem } from "@/services/secrets";
 import {
   AWS_ROLE_ARN,
@@ -110,9 +111,18 @@ describe("secret form", () => {
     r.success ? {} : Object.fromEntries(r.error.issues.map((i) => [i.path[0], i.message]));
 
   it("validates name and value on create", () => {
-    const r = parse({ name: "1bad", value: "abc" });
+    const r = parse({ name: "1bad", value: "" });
     expect(Object.keys(messages(r)).sort()).toEqual(["name", "value"]);
     expect(parse({ name: "ok_name", value: "abcd" }).success).toBe(true);
+  });
+
+  it("accepts a non-empty value of any length", () => {
+    expect(parse({ name: "ok_name", value: "x" }).success).toBe(true);
+    expect(parse({ value: "ab" }, secretItem(), "replacing").success).toBe(true);
+    const quick = (value: string) =>
+      makeQuickSecretSchema(t).safeParse({ name: "OK_NAME", description: "", value });
+    expect(quick("ab").success).toBe(true);
+    expect(quick("").success).toBe(false);
   });
 
   it("refuses an empty value once Replace is chosen", () => {

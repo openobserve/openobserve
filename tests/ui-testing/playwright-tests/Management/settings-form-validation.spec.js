@@ -81,23 +81,28 @@ test.describe("Settings OrganizationSettings form validation", () => {
     }, async ({ page }) => {
         testLogger.info('Testing successful save with valid trace and span IDs');
 
-        // Fill both fields with valid alphanumeric identifiers
-        // Save is enabled only when a value differs from the saved one, so a rerun alternates the trace ID.
-        const savedTraceId = await pm.settingsFormValidation.getTraceIdValue();
-        await pm.settingsFormValidation.fillTraceIdField(
-            savedTraceId === 'trace_id_fv_001' ? 'trace_id_fv_002' : 'trace_id_fv_001'
-        );
-        await pm.settingsFormValidation.fillSpanIdField('span_id_fv_001');
-        await pm.settingsFormValidation.clickOrgSettingsSave();
+        // The org is shared with other specs, whose trace/log queries filter on these field names.
+        const originalFields = await pm.settingsFormValidation.readOrgIdFieldsToRestore();
+        try {
+            // Save is enabled only when a value differs from the saved one, so a rerun alternates the trace ID.
+            const savedTraceId = await pm.settingsFormValidation.getTraceIdValue();
+            await pm.settingsFormValidation.fillTraceIdField(
+                savedTraceId === 'trace_id_fv_001' ? 'trace_id_fv_002' : 'trace_id_fv_001'
+            );
+            await pm.settingsFormValidation.fillSpanIdField('span_id_fv_001');
+            await pm.settingsFormValidation.clickOrgSettingsSave();
 
-        // Saving with valid identifiers surfaces a success toast and no error toast
-        const toastSuccess = pm.settingsFormValidation.getToastSuccessLocator();
-        const toastError   = pm.settingsFormValidation.getToastErrorLocator();
+            const toastSuccess = pm.settingsFormValidation.getToastSuccessLocator();
+            const toastError   = pm.settingsFormValidation.getToastErrorLocator();
 
-        await expect(toastSuccess.first()).toBeVisible({ timeout: 10000 });
-        await expect(toastError).toHaveCount(0);
+            await expect(toastSuccess.first()).toBeVisible({ timeout: 10000 });
+            await expect(toastError).toHaveCount(0);
 
-        testLogger.info('Save with valid identifiers completed successfully');
+            testLogger.info('Save with valid identifiers completed successfully');
+        } finally {
+            await pm.settingsFormValidation.restoreOrgIdFields(originalFields);
+            testLogger.info('Restored org trace/span id fields', originalFields);
+        }
     });
 });
 

@@ -1,24 +1,23 @@
-const { test, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
+const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 const { itemFixture, stubWorkbenchApi } = require('../utils/queue-workbench-fixtures.js');
 
-// Queue Workbench captures the input preview server-side with no API to seed a canned
-// preview, so the spec stubs deterministic responses (see queue-workbench-fixtures.js)
-// and asserts the real rendered DOM. The feature is enterprise-only — its route is absent
-// on the OSS binary, so tests probe availability once and skip on OSS.
-const featureAvailable = {};
+// No API seeds a canned input preview, so the workbench endpoints are stubbed.
 const WORKBENCH_ENT_ONLY =
     'AI Queue Workbench is an enterprise-only feature — absent in the OSS build';
 
 test.describe("LLM Annotation Queue Input Preview testcases", { tag: '@enterprise' }, () => {
     test.describe.configure({ mode: 'parallel' });
     let pm;
+    let buildType;
 
     test.beforeEach(async ({ page }, testInfo) => {
         testLogger.testStart(testInfo.title, testInfo.file);
         await navigateToBase(page);
         pm = new PageManager(page);
+        if (buildType === undefined) buildType = await pm.alertLibraryPage.detectBuildType();
+        test.skip(buildType === 'opensource', WORKBENCH_ENT_ONLY);
         testLogger.info('Test setup completed');
     });
 
@@ -31,10 +30,8 @@ test.describe("LLM Annotation Queue Input Preview testcases", { tag: '@enterpris
         ];
         await stubWorkbenchApi(page, { queueId: 'fixture-queue-1', items });
 
-        if (featureAvailable.workbench === false) test.skip(true, WORKBENCH_ENT_ONLY);
         testLogger.info('Opening the Queue Workbench with two previewed items');
-        featureAvailable.workbench = await pm.queueWorkbenchPage.gotoWorkbench('fixture-queue-1');
-        test.skip(!featureAvailable.workbench, WORKBENCH_ENT_ONLY);
+        expect(await pm.queueWorkbenchPage.gotoWorkbench('fixture-queue-1'), `the Queue Workbench did not render on a ${buildType} build`).toBe(true);
 
         await pm.queueWorkbenchPage.expectNavPreviewText(0, 'How do I rotate keys?');
         await pm.queueWorkbenchPage.expectNavItemContainsText(0, 'trace-a');
@@ -51,10 +48,8 @@ test.describe("LLM Annotation Queue Input Preview testcases", { tag: '@enterpris
         ];
         await stubWorkbenchApi(page, { queueId: 'fixture-queue-2', items });
 
-        if (featureAvailable.workbench === false) test.skip(true, WORKBENCH_ENT_ONLY);
         testLogger.info('Opening the Queue Workbench with a null-preview item');
-        featureAvailable.workbench = await pm.queueWorkbenchPage.gotoWorkbench('fixture-queue-2');
-        test.skip(!featureAvailable.workbench, WORKBENCH_ENT_ONLY);
+        expect(await pm.queueWorkbenchPage.gotoWorkbench('fixture-queue-2'), `the Queue Workbench did not render on a ${buildType} build`).toBe(true);
 
         await pm.queueWorkbenchPage.expectNavItemContainsText(0, 'trace-a');
         await pm.queueWorkbenchPage.expectNavPreviewAbsent(0);
@@ -77,10 +72,8 @@ test.describe("LLM Annotation Queue Input Preview testcases", { tag: '@enterpris
             detailItem,
         });
 
-        if (featureAvailable.workbench === false) test.skip(true, WORKBENCH_ENT_ONLY);
         testLogger.info('Opening the Queue Workbench with a null-preview item whose detail carries a preview');
-        featureAvailable.workbench = await pm.queueWorkbenchPage.gotoWorkbench('fixture-queue-3');
-        test.skip(!featureAvailable.workbench, WORKBENCH_ENT_ONLY);
+        expect(await pm.queueWorkbenchPage.gotoWorkbench('fixture-queue-3'), `the Queue Workbench did not render on a ${buildType} build`).toBe(true);
 
         await pm.queueWorkbenchPage.expectNavPreviewText(0, 'Why is the chart flat?');
         await pm.queueWorkbenchPage.expectNavItemContainsText(0, 'trace-old');
@@ -93,10 +86,8 @@ test.describe("LLM Annotation Queue Input Preview testcases", { tag: '@enterpris
     }, async ({ page }) => {
         await stubWorkbenchApi(page, { queueId: 'fixture-queue-4', items: [] });
 
-        if (featureAvailable.workbench === false) test.skip(true, WORKBENCH_ENT_ONLY);
         testLogger.info('Opening the Queue Workbench with an empty queue');
-        featureAvailable.workbench = await pm.queueWorkbenchPage.gotoWorkbench('fixture-queue-4');
-        test.skip(!featureAvailable.workbench, WORKBENCH_ENT_ONLY);
+        expect(await pm.queueWorkbenchPage.gotoWorkbench('fixture-queue-4'), `the Queue Workbench did not render on a ${buildType} build`).toBe(true);
 
         await pm.queueWorkbenchPage.expectEmptyQueueVisible();
         await pm.queueWorkbenchPage.expectNavItemAbsent(0);

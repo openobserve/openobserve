@@ -16,11 +16,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <span class="inline-flex min-w-0 items-center gap-1.5">
-    <OTag variant="default-soft" size="sm" data-test="telemetry-advisor-target-type">{{
+    <span class="text-text-secondary shrink-0" data-test="telemetry-advisor-target-type">{{
       t(`telemetryAdvisor.tabs.${finding.stream_type}`)
-    }}</OTag>
-    <ONameLinkCell :to="to" data-test="telemetry-advisor-target-stream">
-      {{ finding.stream_name }}
+    }}</span>
+    <!-- The router ignores the query when it marks a link current, so every stream link would match. -->
+    <ONameLinkCell :to="to" aria-current="false" data-test="telemetry-advisor-target-stream">
+      <span class="text-text-body">{{ finding.stream_name }}</span>
     </ONameLinkCell>
     <template v-if="finding.field">
       <span class="text-text-secondary">{{ raw("·") }}</span>
@@ -33,7 +34,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed } from "vue";
 import ONameLinkCell from "@/lib/core/Table/cells/ONameLinkCell.vue";
 import OText from "@/lib/core/Typography/OText.vue";
-import OTag from "@/lib/core/Badge/OTag.vue";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped } from "@/types/i18n";
 import type { FindingView } from "@/services/telemetry_advisor";

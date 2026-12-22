@@ -71,6 +71,19 @@ export const refNames = (text: string): string[] => [...text.matchAll(REF)].map(
 
 export const hasRef = (text: string): boolean => refNames(text).length > 0;
 
+/**
+ * Whether `text` is only refs, whitespace and at most a leading scheme word set off by
+ * whitespace (`Bearer {{secrets.X}}`, not `LITERAL{{secrets.X}}`). [pure]
+ */
+export function holdsOnlyRefs(text: string): boolean {
+  const parts = splitRefs(text);
+  if (!parts.some((p) => p.ref)) return false;
+  return parts.every((p, i) => {
+    if (p.ref) return true;
+    return i === 0 ? /^\s*([A-Za-z]+\s+)?$/.test(p.text) : p.text.trim() === "";
+  });
+}
+
 const firstOf = (text: string, from: number, stops: string): number => {
   for (let i = from; i < text.length; i++) if (stops.includes(text[i])) return i;
   return text.length;
@@ -179,6 +192,19 @@ export function usesText(
   const names = [...new Set(refNames(value).map(foldSecretName))];
   if (!names.length || !known || names.some((n) => !known.has(n))) return undefined;
   return t("secrets.ref.uses", { names: raw(names.join(", ")) });
+}
+
+/** The help under a URL holding refs; no destination follows redirects, so the user learns why one fails. */
+export function urlRefHelp(
+  t: TranslateFn,
+  value: string,
+  known: ReadonlySet<string> | null,
+): I18nText | undefined {
+  if (!hasRef(value)) return undefined;
+  const names = [...new Set(refNames(value).map(foldSecretName))];
+  return known && names.every((n) => known.has(n))
+    ? t("secrets.ref.usesNoRedirect", { names: raw(names.join(", ")) })
+    : t("secrets.ref.noRedirect");
 }
 
 /** The copy key for a field the server never resolves refs in, for callers holding a plain `t`. */

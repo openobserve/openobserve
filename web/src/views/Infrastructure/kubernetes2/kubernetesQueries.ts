@@ -451,6 +451,14 @@ export const POD_ANCHOR = "kube_pod_status_phase";
 
 export const EVENTS_STREAM = "k8s_events";
 
+const EVENTS_STREAM_SUFFIX = `_${EVENTS_STREAM}`;
+
+// Orgs that route events per team name their streams <team>_k8s_events.
+export const isEventsStream = (name: string) =>
+  name === EVENTS_STREAM || name.endsWith(EVENTS_STREAM_SUFFIX);
+
+export const quoteStream = (name: string) => `"${name.replace(/"/g, '""')}"`;
+
 // Absent under a present pod anchor means "no container is in that state", so the result is empty, not unknown.
 export const SPARSE_STREAMS: ReadonlySet<string> = new Set([
   "kube_pod_container_status_waiting_reason",

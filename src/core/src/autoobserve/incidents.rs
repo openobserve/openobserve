@@ -29,7 +29,6 @@ use config::{
     },
     utils::time::now_micros,
 };
-use futures::{StreamExt, TryStreamExt};
 use infra::table::{
     alert_incidents::CaseFilter,
     entity::{alert_incident_alerts, alert_incidents},
@@ -42,7 +41,7 @@ use o2_enterprise::enterprise::{
         api::{Deps, Page},
         context::{
             self, COHORT_NAMES_SHOWN, CohortStreams, IssueContext, IssueIncident, IssueRef,
-            SpentPage, ViewerResolver, for_issues, issue_by_id, issue_for,
+            SpentPage, ViewerResolver, for_issues, issue_by_id, issue_for, issues_for,
         },
         contract::ActionRequest,
         decisions::{Action, Change, DecisionView},
@@ -72,8 +71,6 @@ pub const REFUSED_INCIDENTS_OFF: &str = "incidents are off or not licensed";
 pub const PAGE_PENDING_US: i64 = 2 * INTERVAL_SECS * 1_000_000;
 /// The queue keeps one row per dimension path, so this many rows hold every recent sample.
 const UNROUTED_SCANNED: u64 = 500;
-/// Issue lookups in flight for one page of incidents.
-const ISSUE_READS: usize = 8;
 const KEPT_OPEN: &str = "This incident stays open because someone acknowledged or was assigned it; \
                          resolve it when you are done.";
 
@@ -406,11 +403,9 @@ pub async fn attach_context(
     }
     let members = member_issues(org, items);
     let keys: Vec<IssueKey> = members.iter().map(|(_, key)| key.clone()).collect();
-    let issues: Vec<Option<IssueRef>> = futures::stream::iter(keys)
-        .map(|key| issue_of(org.to_string(), Some(key)))
-        .buffered(ISSUE_READS)
-        .try_collect()
-        .await?;
+    let issues = issues_for(&SearchAdapter, org, &keys).await?;
+    // `per_incident` zips members with answers, so a short answer would drop issues silently.
+    anyhow::ensure!(issues.len() == keys.len(), "one issue answer per member");
     let grouped = per_incident(org, items, &members, issues);
     let found: Vec<IssueRef> = grouped.iter().flatten().cloned().collect();
     if found.is_empty() {
@@ -719,14 +714,6 @@ fn issue_key(item: &AutoObserveIncident) -> Option<IssueKey> {
 fn current_onset(item: &AutoObserveIncident, finding: &str) -> Option<i64> {
     let held = item.firings.iter().filter(|(id, _)| id == finding);
     held.map(|(_, onset)| *onset).max()
-}
-
-/// Owns its inputs: a lookup future borrowing the item fails the handler's `Send` check.
-async fn issue_of(org: String, key: Option<IssueKey>) -> anyhow::Result<Option<IssueRef>> {
-    let Some((kind, entity_id, onset_us)) = key else {
-        return Ok(None);
-    };
-    issue_for(&SearchAdapter, &org, &kind, &entity_id, onset_us).await
 }
 
 /// Every member's issue, so a cohort shows each stream's context; a body without members uses the
@@ -1050,6 +1037,7 @@ mod tests {
 
     fn link(finding_id: &str) -> alert_incident_alerts::Model {
         alert_incident_alerts::Model {
+            row_labels: None,
             incident_id: "inc-1".into(),
             alert_id: format!("{SUBJECT_PREFIX}{finding_id}"),
             alert_fired_at: 10,
