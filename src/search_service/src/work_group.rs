@@ -130,9 +130,7 @@ impl QueuedSearch<'_> {
         };
 
         // A cancel during the attempt would otherwise run the search; returning drops `place`.
-        if !matches!(abort.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
-            return Err(self.canceled("waiting in queue was canceled"));
-        }
+        self.check_canceled(&mut abort)?;
         Ok(place)
     }
 
@@ -189,6 +187,8 @@ impl QueuedSearch<'_> {
         let (trace_id, caller) = (self.query_tracker.trace_id(), self.caller);
         let mut waited = false;
         loop {
+            // A cancel may have come while the search waited for the queue lock.
+            self.check_canceled(abort)?;
             if Instant::now() >= self.deadline {
                 return Err(self.timed_out());
             }
@@ -259,11 +259,20 @@ impl QueuedSearch<'_> {
             return Err(self.timed_out());
         };
         let key = format!("/search/cluster_queue/{work_group}");
-        match dist_lock::lock_with_trace_id(self.query_tracker.trace_id(), &key, secs).await {
-            Ok(lock) => Ok(lock),
-            Err(_) if Instant::now() >= self.deadline => Err(self.timed_out()),
-            Err(e) => Err(Error::Message(e.to_string())),
+        let trace_id = self.query_tracker.trace_id();
+        let lock = dist_lock::lock_with_trace_id(trace_id, &key, secs).await;
+
+        // The lock waits whole seconds, so it can also succeed after the deadline.
+        if Instant::now() >= self.deadline {
+            if let Ok(lock) = &lock
+                && let Err(e) = dist_lock::unlock_with_trace_id(trace_id, lock).await
+            {
+                log::warn!("[trace_id {trace_id}] search: unlock failed after the deadline: {e}");
+            }
+            return Err(self.timed_out());
         }
+
+        lock.map_err(|e| Error::Message(e.to_string()))
     }
 
     fn timed_out(&self) -> Error {
@@ -275,6 +284,14 @@ impl QueuedSearch<'_> {
             self.query_tracker.trace_id(),
             self.caller
         ))
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn check_canceled(&self, abort: &mut oneshot::Receiver<()>) -> Result<()> {
+        match abort.try_recv() {
+            Err(oneshot::error::TryRecvError::Empty) => Ok(()),
+            _ => Err(self.canceled("waiting in queue was canceled")),
+        }
     }
 
     #[cfg(feature = "enterprise")]
