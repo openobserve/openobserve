@@ -195,6 +195,19 @@ fn check_basic(endpoint: &Endpoint) -> Result<(), String> {
 }
 
 fn check_api_key(endpoint: &Endpoint) -> Result<(), String> {
+    // The name is sent as saved, and one with outer spaces is no valid HTTP header name.
+    let padded =
+        |name: &str| name != name.trim() && name.trim().eq_ignore_ascii_case(API_KEY_HEADER);
+    if endpoint
+        .headers
+        .iter()
+        .flatten()
+        .any(|(name, _)| padded(name))
+    {
+        return Err(format!(
+            "Remove the spaces around the {API_KEY_HEADER} header name."
+        ));
+    }
     let mut keys = header_values(endpoint, API_KEY_HEADER);
     match (keys.next(), keys.next()) {
         (Some(key), None) if is_one_secret(key) => Ok(()),
@@ -271,6 +284,20 @@ mod tests {
                 &api_key[..],
                 &apikey_header[..],
                 None,
+            ),
+            (
+                "api_key with a mixed-case header name",
+                "servicenow",
+                &api_key[..],
+                &[("X-SN-ApiKey", "{{secrets.SN_KEY}}")][..],
+                None,
+            ),
+            (
+                "api_key with a padded header name, which no request can carry",
+                "servicenow",
+                &api_key[..],
+                &[("X-SN-ApiKey ", "{{secrets.SN_KEY}}")][..],
+                refused("spaces"),
             ),
             (
                 "a webhook may send x-sn-apikey",

@@ -14739,7 +14739,7 @@
       "servicenowInstanceUrlHelp": "https://your-instance.service-now.com/api/now/table/incident",
       "servicenowInstanceUrlFormat": "URL должен быть вида https://instance.service-now.com/api/now/table/incident",
       "servicenowUsernameHelp": "Имя пользователя ServiceNow с правами на создание инцидентов",
-      "servicenowPasswordHelp": "Пароль или API-токен ServiceNow",
+      "servicenowPasswordHelp": "Пароль ServiceNow",
       "servicenowAssignmentGroup": "Группа назначения (необязательно)",
       "servicenowAssignmentGroupHelp": "Группа для назначения инцидентов (например, ИТ-операции)",
       "servicenowResolutionCode": "Код разрешения (необязательно)",

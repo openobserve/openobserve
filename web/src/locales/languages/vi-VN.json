@@ -14739,7 +14739,7 @@
       "servicenowInstanceUrlHelp": "https://your-instance.service-now.com/api/now/table/incident",
       "servicenowInstanceUrlFormat": "URL phải có dạng https://instance.service-now.com/api/now/table/incident",
       "servicenowUsernameHelp": "Tên người dùng ServiceNow có quyền tạo sự cố",
-      "servicenowPasswordHelp": "Mật khẩu ServiceNow hoặc mã thông báo API",
+      "servicenowPasswordHelp": "Mật khẩu ServiceNow",
       "servicenowAssignmentGroup": "Nhóm phân công (tùy chọn)",
       "servicenowAssignmentGroupHelp": "Nhóm để phân công sự cố (ví dụ: IT Operations)",
       "servicenowResolutionCode": "Mã giải quyết (tùy chọn)",

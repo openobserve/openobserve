@@ -14739,7 +14739,7 @@
       "servicenowInstanceUrlHelp": "https://your-instance.service-now.com/api/now/table/incident",
       "servicenowInstanceUrlFormat": "L'URL doit ressembler à https://instance.service-now.com/api/now/table/incident",
       "servicenowUsernameHelp": "Nom d'utilisateur ServiceNow avec les autorisations de création d'incidents",
-      "servicenowPasswordHelp": "Mot de passe ServiceNow ou jeton API",
+      "servicenowPasswordHelp": "Mot de passe ServiceNow",
       "servicenowAssignmentGroup": "Groupe d'affectation (facultatif)",
       "servicenowAssignmentGroupHelp": "Groupe auquel attribuer les incidents (ex. : Opérations IT)",
       "servicenowResolutionCode": "Code de résolution (facultatif)",

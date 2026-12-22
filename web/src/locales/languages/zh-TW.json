@@ -14734,7 +14734,7 @@
       "servicenowInstanceUrlHelp": "https://your-instance.service-now.com/api/now/table/incident",
       "servicenowInstanceUrlFormat": "URL 應類似 https://instance.service-now.com/api/now/table/incident",
       "servicenowUsernameHelp": "具有事件建立權限的 ServiceNow 使用者名稱",
-      "servicenowPasswordHelp": "ServiceNow 密碼或 API 權杖",
+      "servicenowPasswordHelp": "ServiceNow 密碼",
       "servicenowAssignmentGroup": "指派群組（選填）",
       "servicenowAssignmentGroupHelp": "要指派事件的群組（例如：IT 營運團隊）",
       "servicenowResolutionCode": "解決代碼 (選填)",

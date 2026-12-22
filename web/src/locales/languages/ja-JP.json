@@ -14739,7 +14739,7 @@
       "servicenowInstanceUrlHelp": "https://your-instance.service-now.com/api/now/table/incident",
       "servicenowInstanceUrlFormat": "URLは https://instance.service-now.com/api/now/table/incident の形式である必要があります",
       "servicenowUsernameHelp": "インシデント作成権限を持つServiceNowユーザー名",
-      "servicenowPasswordHelp": "ServiceNowパスワードまたはAPIトークン",
+      "servicenowPasswordHelp": "ServiceNowパスワード",
       "servicenowAssignmentGroup": "割り当てグループ (オプション)",
       "servicenowAssignmentGroupHelp": "インシデントを割り当てるグループ (例: IT運用)",
       "servicenowResolutionCode": "解決コード（任意）",

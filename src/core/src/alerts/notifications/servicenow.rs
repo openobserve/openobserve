@@ -22,8 +22,9 @@ const RATE_LIMIT_RULE_HEADER: &str = "x-ratelimit-rule";
 const BASIC_REFUSED: &str = "ServiceNow refused the username and password (401). The account \
                              may need the snc_basic_auth_api_access role, may have MFA turned \
                              on, or an API access policy may block password sign-in.";
-const API_KEY_REFUSED: &str =
-    "ServiceNow refused the API key (401). Check the key with your ServiceNow team.";
+const API_KEY_REFUSED: &str = "ServiceNow refused the API key (401). Ask your ServiceNow team to \
+                               check that the key is active and that a REST API access policy \
+                               with an API key authentication profile covers the Table API.";
 const REQUEST_FORBIDDEN: &str = "ServiceNow refused the request (403). The account OpenObserve \
                                  signs in with needs a role that can create incidents, such as \
                                  itil, or a table ACL blocks it. Ask your ServiceNow team.";
@@ -36,7 +37,7 @@ pub struct SignInRefused(String);
 impl SignInRefused {
     /// The refusal of `response`, or `None` to keep today's text; `hide_rule` drops the one word
     /// the receiver chose.
-    pub(crate) fn of(
+    pub fn of(
         sign_in: Option<SignIn>,
         response: &reqwest::Response,
         hide_rule: bool,
@@ -76,7 +77,7 @@ fn rejection(
             let rule = rate_rule
                 .map(str::trim)
                 .filter(|rule| !rule.is_empty())
-                .map(|rule| format!(" ({rule})"))
+                .map(|rule| format!(" (rule {rule})"))
                 .unwrap_or_default();
             format!(
                 "ServiceNow is rate limiting requests{rule}. A ServiceNow admin can raise the \
@@ -130,10 +131,7 @@ mod tests {
         let (status, rule) = match path.split(['/', '?']).nth(1) {
             Some("401") => ("401 Unauthorized", ""),
             Some("403") => ("403 Forbidden", ""),
-            Some("429") => (
-                "429 Too Many Requests",
-                "X-RateLimit-Rule: incident-create\r\n",
-            ),
+            Some("429") => ("429 Too Many Requests", "X-RateLimit-Rule: b1c2d3\r\n"),
             _ => ("200 OK", ""),
         };
         let body = r#"{"result":[{"sys_id":"a1"}]}"#;
@@ -188,7 +186,7 @@ mod tests {
                 let (base, _) = reply_server(reply).await;
                 let basic = [(AUTH_KEY, "basic"), (USERNAME_KEY, "abcd")];
                 let api_key = [(AUTH_KEY, "api_key")];
-                let limited = "ServiceNow is rate limiting requests (incident-create). A \
+                let limited = "ServiceNow is rate limiting requests (rule b1c2d3). A \
                                ServiceNow admin can raise the limit for this user.";
                 for (status, metadata, headers, expected) in [
                     (401, &basic[..], ("Authorization", BASIC), BASIC_REFUSED),
@@ -291,11 +289,14 @@ mod tests {
 
     #[test]
     fn a_refused_request_names_the_sign_in_and_never_the_body() {
+        use SignIn::*;
+
         let basic_401 = "ServiceNow refused the username and password (401). The account may need \
                          the snc_basic_auth_api_access role, may have MFA turned on, or an API \
                          access policy may block password sign-in.";
-        let api_key_401 = "ServiceNow refused the API key (401). Check the key with your \
-                           ServiceNow team.";
+        let api_key_401 = "ServiceNow refused the API key (401). Ask your ServiceNow team to check \
+                           that the key is active and that a REST API access policy with an API \
+                           key authentication profile covers the Table API.";
         let forbidden = "ServiceNow refused the request (403). The account OpenObserve signs in \
                          with needs a role that can create incidents, such as itil, or a table \
                          ACL blocks it. Ask your ServiceNow team.";
@@ -305,7 +306,6 @@ mod tests {
                  limit for this user."
             )
         };
-        use SignIn::*;
         for (sign_in, status, rule, expected) in [
             (Some(Basic), 401, None, Some(basic_401.to_owned())),
             (Some(ApiKey), 401, None, Some(api_key_401.to_owned())),
@@ -314,15 +314,15 @@ mod tests {
             (
                 Some(Basic),
                 429,
-                Some("incident-create"),
-                Some(limited(" (incident-create)")),
+                Some("b1c2d3"),
+                Some(limited(" (rule b1c2d3)")),
             ),
             (Some(ApiKey), 429, None, Some(limited(""))),
             (Some(Basic), 500, None, None),
             (Some(ApiKey), 404, None, None),
             (None, 401, None, None),
             (None, 403, None, None),
-            (None, 429, Some("incident-create"), None),
+            (None, 429, Some("b1c2d3"), None),
         ] {
             let status = StatusCode::from_u16(status).unwrap();
             assert_eq!(

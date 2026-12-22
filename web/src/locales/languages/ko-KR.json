@@ -14739,7 +14739,7 @@
       "servicenowInstanceUrlHelp": "https://your-instance.service-now.com/api/now/table/incident",
       "servicenowInstanceUrlFormat": "URL은 https://instance.service-now.com/api/now/table/incident 형식이어야 합니다.",
       "servicenowUsernameHelp": "인시던트 생성 권한이 있는 ServiceNow 사용자 이름",
-      "servicenowPasswordHelp": "ServiceNow 비밀번호 또는 API 토큰",
+      "servicenowPasswordHelp": "ServiceNow 비밀번호",
       "servicenowAssignmentGroup": "할당 그룹 (선택 사항)",
       "servicenowAssignmentGroupHelp": "인시던트를 할당할 그룹 (예: IT 운영)",
       "servicenowResolutionCode": "해결 코드(선택 사항)",

@@ -100,6 +100,10 @@ export const servicenowSignIn = (
   return mentionsSecrets(text(credentials.password)) ? "basic" : "typed";
 };
 
+/** Whether the server says what to check when ServiceNow refuses this sign-in. [pure] */
+export const servicenowExplains = (signIn: ServiceNowSignIn, statusCode?: number): boolean =>
+  signIn !== "typed" && [401, 403, 429].includes(statusCode ?? 0);
+
 /** Whether `field` is read by this sign-in; fields unrelated to signing in always are. [pure] */
 export const servicenowUsesField = (signIn: ServiceNowSignIn, field: string): boolean =>
   !ALL_SIGN_IN_FIELDS.includes(field) || SIGN_IN_FIELDS[signIn].includes(field);
@@ -304,6 +308,8 @@ export const servicenowConfig: PrebuiltConfig = {
       required: false,
       hintKey: "alerts.prebuiltDestinations.servicenowAssignmentGroupHelp",
       persistInMetadata: true,
+      // Without a value the template would send its own placeholder as the group.
+      defaultValue: "",
     },
     {
       key: "resolutionCode",

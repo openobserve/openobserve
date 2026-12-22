@@ -70,6 +70,8 @@ const BASIC_METADATA = {
   servicenow_username: "o2-integration",
   servicenow_password: "{{secrets.SN_PASSWORD}}",
 };
+// A blank group is sent as "", so the template's placeholder never reaches ServiceNow as text.
+const SENT_METADATA = { prebuilt_type: "servicenow", credential_assignmentGroup: "" };
 const API_KEY_HEADERS = { "x-sn-apikey": "{{secrets.SN_KEY}}" };
 
 const mountComp = (destination: Record<string, any> | null = null) => {
@@ -168,7 +170,7 @@ describe("AddDestination ServiceNow sign-in", () => {
     await setCredentials(wrapper, { password: "hunter2" });
     await save(wrapper);
     expect(created().headers).toEqual({ ...JSON_HEADERS, Authorization: OLD_BASIC });
-    expect(created().metadata).toEqual({ prebuilt_type: "servicenow" });
+    expect(created().metadata).toEqual({ ...SENT_METADATA });
   });
 
   it("W1: offers both methods on an enterprise build, Username and password first", async () => {
@@ -213,13 +215,33 @@ describe("AddDestination ServiceNow sign-in", () => {
       const expected = {
         headers: { ...JSON_HEADERS, "X-Region": "eu", ...headers },
         // W7: exact, so no credential_* key may carry the method or the ref.
-        metadata: { prebuilt_type: "servicenow", ...metadata },
+        metadata: { ...SENT_METADATA, ...metadata },
       };
       expect(created()).toMatchObject({ url: INSTANCE });
       expect(created().headers).toEqual(expected.headers);
       expect(created().metadata).toEqual(expected.metadata);
       expect(tested().headers).toEqual(expected.headers);
       expect(tested().metadata).toEqual(expected.metadata);
+    },
+  );
+
+  it.each([
+    ["a password ref", { username: "o2", password: "{{secrets.P}}" }, 401, true],
+    ["an API key ref", { authMethod: "api_key", apiKeySecret: "{{secrets.K}}" }, 429, true],
+    ["a password ref", { username: "o2", password: "{{secrets.P}}" }, 404, undefined],
+    ["a typed password", { username: "o2", password: "hunter2" }, 401, undefined],
+  ])(
+    "Test with %s (%j) answered %d: explained is %s",
+    async (_n, credentials, statusCode, explained) => {
+      vi.mocked(destinationService.test).mockResolvedValueOnce({
+        data: { success: false, statusCode, error: "why" },
+      } as any);
+      wrapper = await openNew();
+      await setCredentials(wrapper, credentials);
+      await clickTest(wrapper);
+      const { result } = wrapper.findComponent({ name: "DestinationTestResult" }).props();
+      expect(result).toMatchObject({ success: false, statusCode, error: "why" });
+      expect(result.explained).toBe(explained);
     },
   );
 
@@ -293,7 +315,7 @@ describe("AddDestination ServiceNow sign-in", () => {
     await setCredentials(wrapper, credentials as Record<string, string>);
     await save(wrapper);
     expect(updated().headers).toEqual({ ...JSON_HEADERS, ...headers });
-    expect(updated().metadata).toEqual({ prebuilt_type: "servicenow", ...metadata });
+    expect(updated().metadata).toEqual({ ...SENT_METADATA, ...metadata });
   });
 
   it.each([
@@ -316,7 +338,7 @@ describe("AddDestination ServiceNow sign-in", () => {
       expect(headerKeys(wrapper)).not.toContain("x-sn-apikey");
       await save(wrapper);
       expect(updated().headers).toEqual({ ...JSON_HEADERS, ...headers });
-      expect(updated().metadata).toEqual({ prebuilt_type: "servicenow", ...metadata });
+      expect(updated().metadata).toEqual({ ...SENT_METADATA, ...metadata });
     },
   );
 

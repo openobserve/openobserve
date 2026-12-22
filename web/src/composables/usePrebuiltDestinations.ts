@@ -37,6 +37,7 @@ import {
 } from "@/utils/prebuilt-templates";
 import { jiraKeepsSavedToken, jiraSetupRequest } from "@/utils/prebuilt-templates/jira";
 import {
+  servicenowExplains,
   servicenowMergeSignIn,
   servicenowSignIn,
   servicenowSignInIssues,
@@ -586,6 +587,12 @@ export function usePrebuiltDestinations() {
         statusCode: testResult.data.statusCode,
         genericSample: !template,
       };
+      if (
+        type === "servicenow" &&
+        servicenowExplains(enterpriseSignIn(credentials), result.statusCode)
+      ) {
+        result.explained = true;
+      }
       return publishTestResult(requestVersion, result);
     } catch (error: any) {
       const refRefusal = refErrorText(t, error?.response?.data?.secret_error);
