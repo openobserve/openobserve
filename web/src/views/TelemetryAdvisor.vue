@@ -31,6 +31,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       tabs-below
       data-test="telemetry-advisor-page"
     >
+      <template #title-trail>
+        <BetaBadge class="shrink-0" />
+      </template>
       <template #actions>
         <OText
           v-if="lastRun"
@@ -102,6 +105,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, onMounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useQuery } from "@tanstack/vue-query";
+import BetaBadge from "@/components/common/BetaBadge.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
