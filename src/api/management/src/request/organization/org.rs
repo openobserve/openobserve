@@ -43,6 +43,10 @@ use {
     },
     o2_enterprise::enterprise::cloud::{
         billings::{MeteringProvider, SubscriptionType},
+        contracts::{
+            admin::{contract_sync_status, list_invoices, resend_invoice, sync_and_reconcile_org},
+            sync_active,
+        },
         list_customer_billings,
     },
     o2_enterprise::enterprise::support_session::staff_identity,
@@ -1092,6 +1096,105 @@ pub async fn set_paid_overage_status(
     apply_paid_overage_change(request.enabled, read, write).await
 }
 
+/// Each contract org's AI-credit limit from its live contract, which the trial quota does not hold.
+#[cfg(feature = "cloud")]
+async fn contract_ai_credit_limits() -> HashMap<String, u64> {
+    use o2_enterprise::enterprise::cloud::org_contracts_synced;
+
+    let rows = match org_contracts_synced::list_active(config::utils::time::now_micros()).await {
+        Ok(rows) => rows,
+        Err(e) => {
+            log::warn!("[CONTRACTS] listing live contracts for AI credit limits failed: {e}");
+            return HashMap::new();
+        }
+    };
+    // a contract cloud refused to apply sets nothing for its org
+    rows.iter()
+        .filter(|row| row.blocked_reason.is_none())
+        .filter_map(|row| {
+            let limit = row.document().ok()?.typed_limits().get("ai_credits")?.limit;
+            Some((row.org_id.clone(), limit))
+        })
+        .collect()
+}
+
+#[cfg(feature = "cloud")]
+fn external_contract_gone(sync_active: bool) -> Option<Response> {
+    sync_active.then(|| {
+        (
+            StatusCode::GONE,
+            Json(MetaHttpResponse::error(
+                StatusCode::GONE,
+                "external contracts are managed in the license server; use contract sync",
+            )),
+        )
+            .into_response()
+    })
+}
+
+#[cfg(feature = "cloud")]
+pub async fn sync_org_contract(Path((org_id, target_org_id)): Path<(String, String)>) -> Response {
+    if org_id != "_meta" {
+        return MetaHttpResponse::unauthorized("not authorized to access this resource");
+    }
+    if !sync_active() {
+        return MetaHttpResponse::bad_request("contract sync is off on this cluster");
+    }
+
+    let now = chrono::Utc::now().timestamp_micros();
+    match sync_and_reconcile_org(&target_org_id, now).await {
+        Ok(result) => MetaHttpResponse::json(result),
+        Err(e) => {
+            log::error!("[CONTRACTS] sync of org {target_org_id} failed: {e:#}");
+            MetaHttpResponse::internal_error(format!("{e:#}"))
+        }
+    }
+}
+
+#[cfg(feature = "cloud")]
+pub async fn get_contract_sync_status(Path(org_id): Path<String>) -> Response {
+    if org_id != "_meta" {
+        return MetaHttpResponse::unauthorized("not authorized to access this resource");
+    }
+    match contract_sync_status().await {
+        Ok(status) => MetaHttpResponse::json(status),
+        Err(e) => MetaHttpResponse::internal_error(e),
+    }
+}
+
+#[cfg(feature = "cloud")]
+pub async fn list_org_contract_invoices(
+    Path((org_id, target_org_id)): Path<(String, String)>,
+) -> Response {
+    if org_id != "_meta" {
+        return MetaHttpResponse::unauthorized("not authorized to access this resource");
+    }
+    match list_invoices(&target_org_id).await {
+        Ok(invoices) => MetaHttpResponse::json(invoices),
+        Err(e) => MetaHttpResponse::internal_error(e),
+    }
+}
+
+#[cfg(feature = "cloud")]
+pub async fn resend_org_contract_invoice(
+    Path((org_id, target_org_id, invoice_id)): Path<(String, String, String)>,
+) -> Response {
+    if org_id != "_meta" {
+        return MetaHttpResponse::unauthorized("not authorized to access this resource");
+    }
+    let now = chrono::Utc::now().timestamp_micros();
+    match resend_invoice(&target_org_id, &invoice_id, now).await {
+        Ok(Some(invoice)) => MetaHttpResponse::json(invoice),
+        Ok(None) => MetaHttpResponse::not_found(format!(
+            "invoice {invoice_id} not found for organization {target_org_id}"
+        )),
+        Err(e) => {
+            log::error!("[CONTRACTS] resending invoice {invoice_id} failed: {e:#}");
+            MetaHttpResponse::internal_error(format!("{e:#}"))
+        }
+    }
+}
+
 #[cfg(feature = "cloud")]
 pub async fn create_external_contract(
     Path(org_id): Path<String>,
@@ -1101,6 +1204,9 @@ pub async fn create_external_contract(
 
     if org_id != "_meta" {
         return MetaHttpResponse::unauthorized("not authorized to access this resource");
+    }
+    if let Some(gone) = external_contract_gone(sync_active()) {
+        return gone;
     }
 
     // Validate the target org exists
@@ -1199,6 +1305,9 @@ pub async fn extend_external_contract(
     if org_id != "_meta" {
         return MetaHttpResponse::unauthorized("not authorized to access this resource");
     }
+    if let Some(gone) = external_contract_gone(sync_active()) {
+        return gone;
+    }
 
     let mut billing = match o2_enterprise::enterprise::cloud::billings::get_billing_by_org_id(
         &req.org_id,
@@ -1247,6 +1356,9 @@ pub async fn revoke_external_contract(
 ) -> Response {
     if org_id != "_meta" {
         return MetaHttpResponse::unauthorized("not authorized to access this resource");
+    }
+    if let Some(gone) = external_contract_gone(sync_active()) {
+        return gone;
     }
 
     // Verify the org has an external contract before deleting
@@ -1876,6 +1988,7 @@ async fn detailed_organizations(
         })
         .collect();
 
+    let contract_credits = contract_ai_credit_limits().await;
     let quota = openobserve_core::trial_quota::synthetics_quota_for_orgs(
         all_orgs.iter().map(|org| org.identifier.clone()).collect(),
     )
@@ -1904,7 +2017,10 @@ async fn detailed_organizations(
                 .map(|(st, ..)| i16::from(*st) as i32)
                 .unwrap_or_default(),
             credits_used: openobserve_core::trial_quota::get_used(&org.identifier),
-            credits_limit: openobserve_core::trial_quota::get_limit(&org.identifier),
+            credits_limit: contract_credits
+                .get(&org.identifier)
+                .copied()
+                .unwrap_or_else(|| openobserve_core::trial_quota::get_limit(&org.identifier)),
             browser_steps_used: synthetics.browser_used,
             browser_steps_limit: synthetics.browser_limit,
             protocol_steps_used: synthetics.protocol_used,
@@ -2292,6 +2408,35 @@ mod tests {
         assert!(super::may_retry_cleanup("admin@retry-rule.test", target).await);
         assert!(!super::may_retry_cleanup("editor@retry-rule.test", target).await);
         assert!(!super::may_retry_cleanup("other-admin@retry-rule.test", target).await);
+    }
+
+    #[cfg(feature = "cloud")]
+    #[test]
+    fn old_contract_routes_are_gone_only_while_sync_is_on() {
+        assert_eq!(
+            external_contract_gone(true).unwrap().status(),
+            StatusCode::GONE
+        );
+        assert!(external_contract_gone(false).is_none());
+    }
+
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn contract_sync_routes_refuse_any_org_but_meta() {
+        let sync = sync_org_contract(Path(("acme".to_string(), "target".to_string()))).await;
+        assert_eq!(sync.status(), StatusCode::FORBIDDEN);
+        let status = get_contract_sync_status(Path("acme".to_string())).await;
+        assert_eq!(status.status(), StatusCode::FORBIDDEN);
+        let invoices =
+            list_org_contract_invoices(Path(("acme".to_string(), "target".to_string()))).await;
+        assert_eq!(invoices.status(), StatusCode::FORBIDDEN);
+        let resend = resend_org_contract_invoice(Path((
+            "acme".to_string(),
+            "target".to_string(),
+            "CO-1-20261101T0000-day".to_string(),
+        )))
+        .await;
+        assert_eq!(resend.status(), StatusCode::FORBIDDEN);
     }
 
     #[cfg(feature = "cloud")]

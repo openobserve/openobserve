@@ -189,6 +189,10 @@ DELETE /api/{org_id}/cipher_keys/bulk | hidden single-customer feature behind O2
 DELETE /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
 GET /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
 PUT /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
+GET /api/{org_id}/contracts/status | _meta operator action of the org admin console, not a public API
+GET /api/{org_id}/contracts/{target_org_id}/invoices | _meta operator action of the org admin console, not a public API
+POST /api/{org_id}/contracts/{target_org_id}/invoices/{invoice_id}/resend | _meta operator action of the org admin console, not a public API
+POST /api/{org_id}/contracts/{target_org_id}/sync | _meta operator action of the org admin console, not a public API
 GET /api/{org_id}/db_monitoring/badges | tab counts of the database monitoring pages, not a public API
 GET /api/{org_id}/db_monitoring/query/plans | per-query read superseded by query/insights, no UI caller, not a public API
 GET /api/{org_id}/db_monitoring/query/server_metrics | per-query read superseded by query/insights, no UI caller, not a public API

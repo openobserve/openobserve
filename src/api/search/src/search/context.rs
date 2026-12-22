@@ -394,7 +394,13 @@ pub(crate) async fn authorize(
         .await
         {
             Ok(true) => {}
-            Ok(false) => return Err(Refusal::refused(res, "Unauthorized Access")),
+            Ok(false) => {
+                let reason = match res.status() {
+                    axum::http::StatusCode::TOO_MANY_REQUESTS => "Over a contract usage limit",
+                    _ => "Unauthorized Access",
+                };
+                return Err(Refusal::refused(res, reason));
+            }
             Err(outage) => return Err(Refusal::refused(outage, "Unauthorized Access")),
         }
     }

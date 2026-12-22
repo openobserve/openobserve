@@ -334,6 +334,16 @@ describe("MenuLink", async () => {
       w.unmount();
     });
 
+    it("says why a license-locked single item is locked, the way a group tile does", async () => {
+      const w = mountTile({ licenseLocked: true, licenseFeature: "logs" });
+      await flushPromises();
+      await w.find('[data-test="menu-link-/billings-item"]').trigger("focus");
+      await flushPromises();
+      const bubble = document.querySelector('[data-test="menu-link-/billings-tooltip"]');
+      expect(bubble?.textContent?.trim()).toBe("Locked: needs logs");
+      w.unmount();
+    });
+
     it("shows no tooltip and no data-truncated when the label fits", async () => {
       const w = mountTile();
       await flushPromises();
