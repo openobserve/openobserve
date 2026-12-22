@@ -15,6 +15,7 @@
 
 use std::sync::Arc;
 
+use arrow_schema::DataType;
 use config::meta::inverted_index::IndexOptimizeMode;
 use datafusion::{
     common::{
@@ -111,6 +112,7 @@ impl<'n> TreeNodeVisitor<'n> for SimpleDistinctVisitor {
                 && !aggregate_input_drops_rows(aggregate)
                 && let Some((group_expr, _)) = aggregate.group_expr().expr().first()
                 && let Some(field) = grouped_index_field(aggregate, group_expr, &self.index_fields)
+                && is_ordered_like_its_text(group_expr, aggregate)
             {
                 // Update the simple_distinct with the correct field name
                 if let Some(simple_distinct) = &mut self.simple_distinct {
@@ -152,6 +154,12 @@ impl<'n> TreeNodeVisitor<'n> for SimpleDistinctVisitor {
         }
         Ok(TreeNodeRecursion::Continue)
     }
+}
+
+/// The index returns the first terms in text order, where 10 sorts before 2.
+fn is_ordered_like_its_text(expr: &Arc<dyn PhysicalExpr>, aggregate: &AggregateExec) -> bool {
+    expr.data_type(&aggregate.input().schema())
+        .is_ok_and(|data_type| data_type.is_string() || data_type == DataType::Boolean)
 }
 
 fn is_simple_str_match(expr: &Arc<dyn PhysicalExpr>) -> Option<String> {
@@ -298,6 +306,40 @@ mod tests {
                 "{sql}: {:?}",
                 get_plan_string(&physical_plan)
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_is_simple_distinct_needs_a_type_ordered_like_its_text() {
+        for (data_type, expected) in [
+            (DataType::Utf8, true),
+            (DataType::Utf8View, true),
+            (DataType::LargeUtf8, true),
+            (DataType::Boolean, true),
+            (DataType::Int64, false),
+            (DataType::UInt64, false),
+            (DataType::Float64, false),
+        ] {
+            let schema = Arc::new(Schema::new(vec![Field::new(
+                "name",
+                data_type.clone(),
+                true,
+            )]));
+            let batch = RecordBatch::new_empty(schema.clone());
+            let table = MemTable::try_new(schema, vec![vec![batch.clone()], vec![batch]]).unwrap();
+            let ctx = SessionContext::new();
+            ctx.register_table("t", Arc::new(table)).unwrap();
+            for order in ["asc", "desc"] {
+                let sql = format!("select name from t group by name order by name {order} limit 2");
+                let plan = ctx.sql(&sql).await.unwrap();
+                let plan = plan.create_physical_plan().await.unwrap();
+                let index_fields = HashSet::from(["name".to_string()]);
+                assert_eq!(
+                    is_simple_distinct(plan, index_fields).is_some(),
+                    expected,
+                    "{data_type} {order}"
+                );
+            }
         }
     }
 

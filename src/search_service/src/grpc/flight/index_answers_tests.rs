@@ -156,7 +156,8 @@ fn batch(part: usize, agents: &[Option<&str>], users: &[Option<&str>]) -> Record
         .map(|row| TIME_RANGE.0 + ((part * ROWS + row) as i64 + 1) * 1_000_000);
     let agent = rows.clone().map(|row| agents[row % agents.len()]);
     let user = rows.clone().map(|row| users[row % users.len()]);
-    let tokens = rows.map(|row| users[row % users.len()].map(|_| (row % 4) as i64));
+    // 10 is the third number, but the second one in text order
+    let tokens = rows.map(|row| users[row % users.len()].map(|_| [1i64, 2, 10, 30][row % 4]));
     RecordBatch::try_from_iter_with_nullable([
         (
             "_timestamp",
@@ -487,7 +488,7 @@ fn filtered_queries() -> Vec<String> {
                  GROUP BY {field} ORDER BY cnt DESC, {field} ASC LIMIT 3"
             ));
             queries.push(format!(
-                "SELECT {field} FROM default {filter} GROUP BY {field} ORDER BY {field} LIMIT 10"
+                "SELECT {field} FROM default {filter} GROUP BY {field} ORDER BY {field} LIMIT 2"
             ));
         }
     }
@@ -545,7 +546,7 @@ fn computed_column_queries() -> Vec<String> {
          ORDER BY _timestamp DESC LIMIT 7"
             .to_string(),
     ];
-    for (field, expr) in [("agent", "user_id"), ("tokens", "CAST(tokens AS BOOLEAN)")] {
+    for (field, expr) in [("agent", "user_id"), ("tokens", "tokens / 10")] {
         let rows = format!("(SELECT _timestamp, {expr} AS {field} FROM default)");
         queries.push(format!(
             "SELECT {field}, count(*) AS cnt FROM {rows} \
