@@ -43,7 +43,10 @@ use parking_lot::Mutex;
 
 use crate::{
     datafusion::{
-        physical_optimizer::utils::{extract_string_literal, get_column_name, is_column, is_value},
+        physical_optimizer::{
+            index_optimizer::utils::{passes_every_row, reads_scan_columns},
+            utils::{extract_string_literal, get_column_name, is_column, is_value},
+        },
         udf::{
             MATCH_FIELD_IGNORE_CASE_UDF_NAME, MATCH_FIELD_UDF_NAME, STR_MATCH_UDF_IGNORE_CASE_NAME,
             STR_MATCH_UDF_NAME,
@@ -210,10 +213,16 @@ impl TreeNodeRewriter for IndexOptimizer {
     fn f_up(&mut self, node: Self::Node) -> Result<Transformed<Self::Node>> {
         if let Some(filter) = node.downcast_ref::<FilterExec>() {
             self.has_filter = true;
+            let input = filter.input();
+            if !passes_every_row(input) {
+                return Ok(Transformed::new(node, false, TreeNodeRecursion::Stop));
+            }
             let mut index_conditions = IndexCondition::new(self.fts_fields.clone());
             let mut other_conditions = Vec::new();
             for expr in split_conjunction(filter.predicate()) {
-                if is_expr_valid_for_index(expr, &self.index_fields, self.match_all) {
+                if !reads_scan_columns(expr, input) {
+                    other_conditions.push(expr.clone());
+                } else if is_expr_valid_for_index(expr, &self.index_fields, self.match_all) {
                     let condition = Condition::from_physical_expr(expr);
                     index_conditions.add_condition(condition);
                 } else if let Some(condition) = fts_like_condition(expr, &self.like_fts_fields) {
@@ -1019,6 +1028,92 @@ mod tests {
                 "Failed for sql: {}",
                 sql
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_index_optimizer_only_moves_filters_that_read_scanned_rows() {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("_timestamp", DataType::Int64, false),
+            Field::new("name", DataType::Utf8, true),
+            Field::new("id", DataType::Utf8, true),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(Int64Array::from(vec![1, 2])),
+                Arc::new(StringArray::from(vec!["a", "b"])),
+                Arc::new(StringArray::from(vec!["1", "1"])),
+            ],
+        )
+        .unwrap();
+        let ctx = SessionContext::new();
+        let provider = MemTable::try_new(schema, vec![vec![batch]]).unwrap();
+        ctx.register_table("t", Arc::new(provider)).unwrap();
+
+        // subquery under `WHERE name = 'a'`, node the filter must stay above
+        let cases = [
+            (
+                "SELECT name, row_number() OVER (PARTITION BY id ORDER BY _timestamp DESC) AS rn FROM t",
+                Some("BoundedWindowAggExec"),
+            ),
+            (
+                "SELECT name, rank() OVER (ORDER BY _timestamp DESC) AS rn FROM t",
+                Some("BoundedWindowAggExec"),
+            ),
+            (
+                "SELECT name, count(*) OVER (PARTITION BY id) AS rn FROM t",
+                Some(" WindowAggExec"),
+            ),
+            ("SELECT name FROM t LIMIT 1", Some("fetch=1")),
+            (
+                "SELECT name FROM t ORDER BY _timestamp DESC LIMIT 1",
+                Some("TopK(fetch=1)"),
+            ),
+            ("SELECT name FROM t OFFSET 1", Some("GlobalLimitExec")),
+            (
+                "SELECT id, max(name) AS name FROM t GROUP BY id",
+                Some("AggregateExec"),
+            ),
+            (
+                "SELECT CASE WHEN random() < 0.5 THEN 'a' ELSE 'b' END AS name FROM t",
+                Some("ProjectionExec"),
+            ),
+            // the planner already moves a filter on the partition key below the window
+            (
+                "SELECT name, row_number() OVER (PARTITION BY name ORDER BY id) AS rn FROM t",
+                None,
+            ),
+            ("SELECT id, name FROM t", None),
+        ];
+        for (subquery, stays_above) in cases {
+            let sql = format!("SELECT * FROM ({subquery}) WHERE name = 'a'");
+            let plan = ctx.state().create_logical_plan(&sql).await.unwrap();
+            let original = ctx.state().create_physical_plan(&plan).await.unwrap();
+            let index_condition = Arc::new(Mutex::new(None));
+            let mut rewriter = IndexOptimizer::new_with_config(
+                HashSet::from(["name".to_string()]),
+                HashSet::new(),
+                index_condition.clone(),
+                true,
+                true,
+            );
+            let rewritten = original.clone().rewrite(&mut rewriter).unwrap().data;
+
+            let original = displayable(original.as_ref()).indent(false).to_string();
+            let rewritten = displayable(rewritten.as_ref()).indent(false).to_string();
+            let condition = index_condition.lock().clone().map(|c| c.conditions);
+            if let Some(node) = stays_above {
+                let filter = original.find("FilterExec").expect(&original);
+                assert!(original[filter..].contains(node), "{sql}\n{original}");
+                assert_eq!(rewritten, original, "{sql}");
+                assert_eq!(condition, None, "{sql}");
+                assert!(!rewriter.can_optimize, "{sql}");
+            } else {
+                let expected = Condition::Equal("name".to_string(), "a".to_string());
+                assert!(!rewritten.contains("FilterExec"), "{sql}\n{rewritten}");
+                assert_eq!(condition, Some(vec![expected]), "{sql}");
+            }
         }
     }
 
