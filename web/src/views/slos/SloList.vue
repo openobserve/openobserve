@@ -79,7 +79,7 @@
       :columns="columns"
       row-key="id"
       :loading="loading"
-      :loading-reset-key="activeFolderId"
+      :loading-reset-key="`${activeFolderId}:${crossFolder}`"
       :error="error"
       :forbidden="forbidden"
       :page-size="pageSize"
@@ -123,10 +123,42 @@
             <OSearchInput
               v-model="search"
               class="w-full"
-              :placeholder="t('slos.searchPlaceholder')"
+              :placeholder="
+                searchAcrossFolders
+                  ? t('slos.searchAllFoldersPlaceholder')
+                  : t('slos.searchPlaceholder')
+              "
               clearable
               data-test="slos-slolist-search"
-            />
+            >
+              <template #icon-right>
+                <OToggleGroup
+                  :model-value="searchAcrossFolders ? 'all' : 'this'"
+                  type="single"
+                  class="me-1 self-center"
+                  @update:model-value="(v) => (searchAcrossFolders = v === 'all')"
+                >
+                  <OToggleGroupItem
+                    value="this"
+                    size="xs"
+                    icon-left="folder-outline"
+                    data-test="slos-slolist-search-this-folder"
+                    :title="isMobile ? t('slos.searchThisFolder') : undefined"
+                  >
+                    <span class="max-md:hidden">{{ t("slos.searchThisFolder") }}</span>
+                  </OToggleGroupItem>
+                  <OToggleGroupItem
+                    value="all"
+                    size="xs"
+                    icon-left="search"
+                    data-test="slos-slolist-search-all-folders"
+                    :title="isMobile ? t('slos.searchAllFolders') : undefined"
+                  >
+                    <span class="max-md:hidden">{{ t("slos.searchAllFolders") }}</span>
+                  </OToggleGroupItem>
+                </OToggleGroup>
+              </template>
+            </OSearchInput>
           </div>
           <OStatStrip
             :items="stats"
@@ -268,6 +300,9 @@
       </template>
 
       <template #cell-folder="{ row }">
+        <span class="text-text-secondary">{{ folderName(row.folder_id) }}</span>
+      </template>
+      <template #cell-crossFolder="{ row }">
         <span class="text-text-secondary">{{ folderName(row.folder_id) }}</span>
       </template>
 
@@ -512,7 +547,7 @@
         <OButton
           variant="primary"
           size="sm-action"
-          :disabled="!moveTarget || moveTarget === activeFolderId"
+          :disabled="!moveTarget || pendingMove.every((r) => r.folder_id === moveTarget)"
           data-test="slos-slolist-move-confirm"
           @click="doMove"
         >
@@ -623,10 +658,29 @@ const readFolder = ref<string | undefined>(undefined);
 // SLOs are licensed under anomaly detection; a locked license reads nothing and says so.
 const { locked: anomalyLocked } = useLicenseLock("anomaly_detection");
 
+const savedView = useListViewState("slos", {
+  search: "",
+  searchAcrossFolders: false,
+  typeFilter: "all",
+  healthFilter: [] as SloHealth[],
+  sortBy: "",
+  sortOrder: "asc" as "asc" | "desc",
+  pageSize: 25,
+});
+const search = ref(savedView.search);
+
+// All-folders search reads the unscoped list (the API lists every folder when none is given), only once a term is typed.
+const searchAcrossFolders = ref(savedView.searchAcrossFolders);
+const crossFolder = computed(() => searchAcrossFolders.value && search.value.trim() !== "");
+const listFolder = computed(() => (crossFolder.value ? undefined : readFolder.value));
+
 const slosList = useQuery(() =>
   // Held until the folder resolves: the reactive key would otherwise fetch an unscoped list first.
-  Object.assign(slosQuery(readOrg.value, readFolder.value), {
-    enabled: !!readOrg.value && readFolder.value !== undefined && !anomalyLocked.value,
+  Object.assign(slosQuery(readOrg.value, listFolder.value), {
+    enabled:
+      !!readOrg.value &&
+      (crossFolder.value || readFolder.value !== undefined) &&
+      !anomalyLocked.value,
   }),
 );
 
@@ -656,15 +710,6 @@ const error = computed<string | null>(() => {
   if (!e) return null;
   return e?.response?.data?.message || e?.message || t("slos.loadFailed");
 });
-const savedView = useListViewState("slos", {
-  search: "",
-  typeFilter: "all",
-  healthFilter: [] as SloHealth[],
-  sortBy: "",
-  sortOrder: "asc" as "asc" | "desc",
-  pageSize: 25,
-});
-const search = ref(savedView.search);
 const typeFilter = ref(savedView.typeFilter);
 const SLO_HEALTHS: readonly SloHealth[] = ["budget_blown", "at_risk", "meeting", "no_data"];
 const isSloHealth = (key: string): key is SloHealth => SLO_HEALTHS.includes(key as SloHealth);
@@ -672,9 +717,10 @@ const healthFilters = ref<SloHealth[]>(readFilterKeys(savedView.healthFilter, is
 const sortBy = ref<string>(savedView.sortBy);
 const sortOrder = ref<"asc" | "desc">(savedView.sortOrder);
 const pageSize = ref<number>(savedView.pageSize);
-watch([search, typeFilter, healthFilters, sortBy, sortOrder, pageSize], () => {
+watch([search, searchAcrossFolders, typeFilter, healthFilters, sortBy, sortOrder, pageSize], () => {
   Object.assign(savedView, {
     search: search.value,
+    searchAcrossFolders: searchAcrossFolders.value,
     typeFilter: typeFilter.value,
     healthFilter: healthFilters.value,
     sortBy: sortBy.value,
@@ -685,6 +731,13 @@ watch([search, typeFilter, healthFilters, sortBy, sortOrder, pageSize], () => {
 const deleteDialog = ref(false);
 const pendingDelete = ref<SloListItem | null>(null);
 const selectedIds = ref<string[]>([]);
+// Selected rows belong to the list that was on screen, so a scope change drops them.
+watch(crossFolder, (on) => {
+  selectedIds.value = [];
+  // The two Folder columns never coexist, so carry a Folder sort across to whichever one is shown.
+  if (on && sortBy.value === "folder") sortBy.value = "crossFolder";
+  else if (!on && sortBy.value === "crossFolder") sortBy.value = "folder";
+});
 const moveDialog = ref(false);
 const moveTarget = ref("");
 const pendingMove = ref<SloListItem[]>([]);
@@ -803,6 +856,19 @@ const columns = computed<OTableColumnDef<SloListItem>[]>(() => [
     sortable: true,
     size: 260,
   },
+  // Its own id, so a saved column choice for "folder" cannot hide it in cross-folder results.
+  ...(crossFolder.value
+    ? [
+        {
+          id: "crossFolder",
+          header: t("slos.column.folder"),
+          accessor: (r: any) => r.folder_id,
+          sortable: true,
+          hideable: true,
+          size: 140,
+        },
+      ]
+    : []),
   { id: "health", header: t("slos.column.status"), accessor: (r: any) => health(r), size: 130 },
   {
     id: "sli",
@@ -840,14 +906,18 @@ const columns = computed<OTableColumnDef<SloListItem>[]>(() => [
     accessor: (r: any) => (r.tags || []).join(","),
     size: 180,
   },
-  {
-    id: "folder",
-    header: t("slos.column.folder"),
-    accessor: (r: any) => r.folder_id,
-    sortable: true,
-    hideable: true,
-    size: 140,
-  },
+  ...(crossFolder.value
+    ? []
+    : [
+        {
+          id: "folder",
+          header: t("slos.column.folder"),
+          accessor: (r: any) => r.folder_id,
+          sortable: true,
+          hideable: true,
+          size: 140,
+        },
+      ]),
   // OTable sizes this column from `actionCount` and clips the cell, so it must equal the desktop buttons in `#cell-actions`.
   {
     id: "actions",
@@ -859,9 +929,7 @@ const columns = computed<OTableColumnDef<SloListItem>[]>(() => [
   },
 ]);
 
-// The list is folder-scoped, so every row shows the same folder — the column
-// is only worth its width after a move, or when checking where something
-// landed. Available via the column toggle, off by default.
+// A folder-scoped list repeats one folder on every row; the column is off by default.
 const defaultColumnVisibility = { folder: false };
 
 function health(row: SloListItem): SloHealth {
@@ -1029,6 +1097,7 @@ async function load(orgId?: string | null, folderId?: string, force = false) {
 
 function onFolderChange(folderId: string) {
   if (folderId === activeFolderId.value) return;
+  searchAcrossFolders.value = false;
   // A folder switch starts a new list: page 1 in table and URL alike.
   currentPage.value = 1;
   const { page: _page, ...carriedQuery } = route.query;
@@ -1057,12 +1126,14 @@ async function doMove() {
   if (!targets.length || !dst) return;
   try {
     await moveSlos.mutateAsync({ ids: targets.map((r) => r.id), dstFolderId: dst });
-    // They left the folder being shown, so drop them from the cached entry
+    // A scoped list no longer contains them, so drop them from its cache entry
     // rather than waiting for the invalidation's refetch to repaint.
     const moved = new Set(targets.map((r) => r.id));
-    queryClient.setQueryData<SloListItem[]>(sloKeys.list(readOrg.value, readFolder.value), (old) =>
-      (old ?? []).filter((r) => !moved.has(r.id)),
-    );
+    if (!crossFolder.value)
+      queryClient.setQueryData<SloListItem[]>(
+        sloKeys.list(readOrg.value, readFolder.value),
+        (old) => (old ?? []).filter((r) => !moved.has(r.id)),
+      );
     selectedIds.value = selectedIds.value.filter((id) => !moved.has(id));
     toast({
       variant: "success",
@@ -1163,7 +1234,7 @@ async function doDelete() {
   try {
     await deleteSlo.mutateAsync(row.id);
     deleteEditorDraftsFor({ kind: "slo", org: String(org.value ?? ""), entityId: row.id });
-    queryClient.setQueryData<SloListItem[]>(sloKeys.list(readOrg.value, readFolder.value), (old) =>
+    queryClient.setQueryData<SloListItem[]>(sloKeys.list(readOrg.value, listFolder.value), (old) =>
       (old ?? []).filter((r) => r.id !== row.id),
     );
     toast({ variant: "success", message: t("slos.deleted") });
