@@ -22,7 +22,7 @@ use std::{
 };
 
 use config::meta::{
-    stream::{SecuritySourceSetting, StreamType},
+    stream::{SecuritySourceSetting, StreamSettings, StreamType},
     user::UserRole,
 };
 use o2_enterprise::enterprise::security::{
@@ -94,19 +94,41 @@ impl SecurityGateEnv for ProductionGate {
         stream: &str,
     ) -> Result<Option<SecuritySourceSetting>, AuthzUnavailable> {
         match infra::schema::try_get_settings(org_id, stream, StreamType::Logs).await {
-            Ok(settings) => Ok(settings.and_then(|s| s.security.clone())),
+            Ok(settings) => stored_security(org_id, stream, settings.as_deref()),
             Err(e) => {
                 log::warn!("[SECURITY] gate: settings of {org_id}/{stream} unreadable: {e}");
-                Err(unavailable(
-                    SITE_SECURITY_GATE,
-                    UnavailableReason::Transport.into(),
-                ))
+                Err(gate_unavailable())
             }
         }
     }
 
     async fn security_read(&self, org_id: &str, user_id: &str) -> SecurityRead {
         try_security_allowed(org_id, user_id, "GET").await
+    }
+}
+
+/// A stream's Security setting as its caller already holds it.
+#[derive(Clone, Copy, Debug)]
+pub enum HeldSetting<'a> {
+    Read(Option<&'a SecuritySourceSetting>),
+    /// Stored but not decodable by this server, so it may hold a Security source.
+    Unreadable,
+}
+
+impl<'a> HeldSetting<'a> {
+    pub fn of(settings: &'a StreamSettings) -> Self {
+        if settings.security_unreadable {
+            Self::Unreadable
+        } else {
+            Self::Read(settings.security.as_ref())
+        }
+    }
+
+    fn maybe_source(self) -> bool {
+        match self {
+            Self::Read(setting) => is_security_source(setting),
+            Self::Unreadable => true,
+        }
     }
 }
 
@@ -190,7 +212,7 @@ pub async fn try_security_gate(
 pub async fn try_security_gate_on_settings(
     org_id: &str,
     user_id: &str,
-    sources: &[(&str, Option<&SecuritySourceSetting>)],
+    sources: &[(&str, HeldSetting<'_>)],
 ) -> Result<Option<String>, AuthzUnavailable> {
     gate_settings(&ProductionGate, org_id, user_id, sources).await
 }
@@ -201,7 +223,7 @@ pub async fn hide_gated_sources<T>(
     org_id: &str,
     user_id: &str,
     streams: &mut Vec<T>,
-    source: impl Fn(&T) -> Option<(&str, Option<&SecuritySourceSetting>)>,
+    source: impl Fn(&T) -> Option<(&str, HeldSetting<'_>)>,
 ) {
     hide_sources(&ProductionGate, org_id, user_id, streams, source).await;
 }
@@ -243,14 +265,24 @@ pub async fn gate_settings(
     env: &dyn SecurityGateEnv,
     org_id: &str,
     user_id: &str,
-    sources: &[(&str, Option<&SecuritySourceSetting>)],
+    sources: &[(&str, HeldSetting<'_>)],
 ) -> Result<Option<String>, AuthzUnavailable> {
     if !env.gate_on() || !env.licensed() || env.is_root(user_id) {
         return Ok(None);
     }
+    if sources
+        .iter()
+        .any(|(_, held)| matches!(held, HeldSetting::Unreadable))
+    {
+        return if env.is_org_admin(org_id, user_id).await {
+            Ok(None)
+        } else {
+            Err(gate_unavailable())
+        };
+    }
     let gated = sources
         .iter()
-        .find(|(_, setting)| is_security_source(*setting))
+        .find(|(_, held)| held.maybe_source())
         .map(|(name, _)| *name);
     decide(env, org_id, user_id, gated).await
 }
@@ -261,10 +293,18 @@ pub async fn hide_sources<T>(
     org_id: &str,
     user_id: &str,
     streams: &mut Vec<T>,
-    source: impl Fn(&T) -> Option<(&str, Option<&SecuritySourceSetting>)>,
+    source: impl Fn(&T) -> Option<(&str, HeldSetting<'_>)>,
 ) {
-    let listed: Vec<_> = streams.iter().filter_map(&source).collect();
-    let refused = match gate_settings(env, org_id, user_id, &listed).await {
+    if !env.gate_on() || !env.licensed() || env.is_root(user_id) {
+        return;
+    }
+    // An unreadable setting may hold a source, so it is listed only to those who may read one.
+    let gated = streams
+        .iter()
+        .filter_map(&source)
+        .find(|(_, held)| held.maybe_source())
+        .map(|(name, _)| name.to_string());
+    let refused = match decide(env, org_id, user_id, gated.as_deref()).await {
         Ok(refused) => refused.is_some(),
         Err(err) => {
             log::warn!("[SECURITY] stream list: Security read check for {user_id} failed: {err}");
@@ -272,7 +312,7 @@ pub async fn hide_sources<T>(
         }
     };
     if refused {
-        streams.retain(|s| source(s).is_none_or(|(_, setting)| !is_security_source(setting)));
+        streams.retain(|s| source(s).is_none_or(|(_, held)| !held.maybe_source()));
     }
 }
 
@@ -441,6 +481,26 @@ pub async fn admit_security_sources_once_with<F: Future<Output = Option<Security
         admitted.clear();
     }
     Ok(admitted)
+}
+
+/// The stored Security setting; one this server cannot decode is `Err`, never a plain stream.
+fn stored_security(
+    org_id: &str,
+    stream: &str,
+    settings: Option<&StreamSettings>,
+) -> Result<Option<SecuritySourceSetting>, AuthzUnavailable> {
+    match settings {
+        Some(settings) if settings.security_unreadable => {
+            log::warn!("[SECURITY] gate: Security setting of {org_id}/{stream} is unreadable");
+            Err(gate_unavailable())
+        }
+        Some(settings) => Ok(settings.security.clone()),
+        None => Ok(None),
+    }
+}
+
+fn gate_unavailable() -> AuthzUnavailable {
+    unavailable(SITE_SECURITY_GATE, UnavailableReason::Transport.into())
 }
 
 /// Refuses `gated` unless the user is exempt or holds Security read; neither is asked without it.
@@ -1011,13 +1071,57 @@ mod tests {
     async fn the_gate_on_held_settings_reads_no_stored_setting() {
         let env = FakeGate::new();
         let source = included();
-        let refused = gate_settings(&env, "org", "sre", &[("fresh", Some(&source))]).await;
+        let held = HeldSetting::Read(Some(&source));
+        let refused = gate_settings(&env, "org", "sre", &[("fresh", held)]).await;
         assert_eq!(refused, Ok(Some("fresh".to_string())));
+        let plain = HeldSetting::Read(None);
         assert_eq!(
-            gate_settings(&env, "org", "sre", &[("fresh", None)]).await,
+            gate_settings(&env, "org", "sre", &[("fresh", plain)]).await,
             Ok(None)
         );
         assert_eq!(*env.settings_reads.lock().unwrap(), 0);
+    }
+
+    fn mangled() -> StreamSettings {
+        StreamSettings::from(r#"{"security": {"verdict": "not-a-verdict", "included": true}}"#)
+    }
+
+    #[tokio::test]
+    async fn an_undecodable_security_setting_fails_closed_on_held_settings() {
+        let settings = mangled();
+        let held = [("mangled", HeldSetting::of(&settings))];
+        let granted = FakeGate {
+            security: Ok(true),
+            ..FakeGate::new()
+        };
+        for env in [FakeGate::new(), granted] {
+            assert_eq!(
+                gate_settings(&env, "org", "sre", &held).await,
+                Err(UnavailableReason::Transport.into())
+            );
+        }
+        let admin = FakeGate {
+            admin: true,
+            ..FakeGate::new()
+        };
+        assert_eq!(gate_settings(&admin, "org", "sre", &held).await, Ok(None));
+    }
+
+    #[test]
+    fn an_undecodable_stored_setting_is_an_error_not_a_plain_stream() {
+        assert_eq!(
+            stored_security("org", "mangled", Some(&mangled())),
+            Err(UnavailableReason::Transport.into())
+        );
+        let source = StreamSettings {
+            security: Some(included()),
+            ..Default::default()
+        };
+        assert_eq!(
+            stored_security("org", "okta_auth", Some(&source)),
+            Ok(Some(included()))
+        );
+        assert_eq!(stored_security("org", "missing", None), Ok(None));
     }
 
     #[test]
@@ -1027,11 +1131,16 @@ mod tests {
         assert!(message.contains("Security read permission"));
     }
 
-    fn listed() -> Vec<(&'static str, StreamType, Option<SecuritySourceSetting>)> {
+    fn listed() -> Vec<(&'static str, StreamType, StreamSettings)> {
+        let source = StreamSettings {
+            security: Some(included()),
+            ..Default::default()
+        };
         vec![
-            ("okta_auth", StreamType::Logs, Some(included())),
-            ("app_logs", StreamType::Logs, None),
-            ("okta_auth", StreamType::Metrics, Some(included())),
+            ("okta_auth", StreamType::Logs, source.clone()),
+            ("app_logs", StreamType::Logs, StreamSettings::default()),
+            ("mangled", StreamType::Logs, mangled()),
+            ("okta_auth", StreamType::Metrics, source),
         ]
     }
 
@@ -1042,8 +1151,8 @@ mod tests {
             "org",
             "sre",
             &mut streams,
-            |(name, stream_type, setting)| {
-                (*stream_type == StreamType::Logs).then_some((*name, setting.as_ref()))
+            |(name, stream_type, settings)| {
+                (*stream_type == StreamType::Logs).then_some((*name, HeldSetting::of(settings)))
             },
         )
         .await;
@@ -1069,7 +1178,7 @@ mod tests {
             security: Ok(true),
             ..FakeGate::new()
         };
-        assert_eq!(list_as(&granted).await.len(), 3);
+        assert_eq!(list_as(&granted).await.len(), 4);
     }
 
     #[tokio::test]

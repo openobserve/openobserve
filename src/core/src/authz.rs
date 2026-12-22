@@ -1449,7 +1449,7 @@ pub async fn check_security_gate(
 pub async fn check_security_gate_on_settings(
     org_id: &str,
     user_id: &str,
-    sources: &[(&str, Option<&config::meta::stream::SecuritySourceSetting>)],
+    sources: &[(&str, crate::security::HeldSetting<'_>)],
 ) -> Option<Response> {
     security_gate_response(
         crate::security::try_security_gate_on_settings(org_id, user_id, sources).await,

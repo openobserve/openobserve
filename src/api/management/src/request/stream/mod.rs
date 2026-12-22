@@ -110,7 +110,10 @@ pub async fn schema(
         && let Some(denied) = openobserve_core::authz::check_security_gate_on_settings(
             &org_id,
             &_user_email.user_id,
-            &[(stream_name.as_str(), schema.settings.security.as_ref())],
+            &[(
+                stream_name.as_str(),
+                openobserve_core::security::HeldSetting::of(&schema.settings),
+            )],
         )
         .await
     {
@@ -659,8 +662,10 @@ pub async fn list(
         &_user_email.user_id,
         &mut indices,
         |s| {
-            (s.stream_type == StreamType::Logs)
-                .then_some((s.name.as_str(), s.settings.security.as_ref()))
+            (s.stream_type == StreamType::Logs).then_some((
+                s.name.as_str(),
+                openobserve_core::security::HeldSetting::of(&s.settings),
+            ))
         },
     )
     .await;
