@@ -1014,8 +1014,10 @@ async function loadSessions(
     ) {
       const cachedStart = loadedStartTime.value ?? start;
       const cachedEnd = loadedEndTime.value ?? end;
+      const gen = loadGen;
       void ensureStreamsLoaded().then(() => {
-        if (availableStreams.value.length > 0 && !agentsLoaded.value && currentOrg() === orgId) {
+        if (gen !== loadGen || currentOrg() !== orgId) return;
+        if (availableStreams.value.length > 0 && !agentsLoaded.value) {
           void loadAgents(cachedStart, cachedEnd, false);
         }
       });
