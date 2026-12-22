@@ -505,7 +505,8 @@ export class MetricsExplorerPage {
         const above = this.page.locator(this.alertContextMenuAbove);
         // The canvas mounts before its data arrives, and a right-click on an empty chart opens nothing.
         await expect(async () => {
-            await chart.locator('xpath=..').click({ button: 'right' });
+            // A menu that opened late would block the next right-click.
+            if (!(await above.isVisible())) await chart.locator('xpath=..').click({ button: 'right' });
             await expect(above).toBeVisible({ timeout: 3000 });
         }).toPass({ timeout: 45000 });
         await above.click();

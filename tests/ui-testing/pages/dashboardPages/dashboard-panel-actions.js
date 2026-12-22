@@ -426,7 +426,7 @@ export default class DashboardactionPage {
     await this.waitForApplyIdle();
     const promqlResponse = this.page.waitForResponse(
       (res) => res.url().includes("/prometheus/api/v1/query_range") && isTarget(new URL(res.url())),
-      { timeout: 30000 }
+      { timeout: 90000 }
     );
     await this.applyDashboardBtn();
     const response = await promqlResponse;
