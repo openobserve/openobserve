@@ -70,19 +70,6 @@ export interface DbmHealthScalar {
 }
 
 /**
- * The two sort tiers: unknown health ranks ABOVE every measured ratio.
- *
- * A saturation ratio is uncapped, so no "big enough" constant could sit above
- * the measured tier — an instance at 400% of its limit is a real reading.
- * Instead `healthSortValue` squashes every measured ratio into [0, 1) via
- * r/(1+r), which preserves the ratios' own order, and the unknown tier sits at
- * exactly 1 — above the whole measured range by construction, with every
- * return finite.
- */
-const UNKNOWN_RANK = 1;
-const MEASURED_RANK = 0;
-
-/**
  * The candidate ratios. One entry today; the list is the extension point, and
  * a `null` ratio means "this input could not be measured", never "zero".
  */
@@ -123,22 +110,4 @@ export const healthScalar = (metrics?: DbmRowMetrics): DbmHealthScalar => {
   // nothing" is the distinction the cell renders differently, so it survives.
   const anyReading = candidates.some((candidate) => candidate.hasReading);
   return { state: anyReading ? "no-limit" : "absent", ratio: null, driver: null };
-};
-
-/**
- * The comparable number the table sorts on. Descending is "needs attention
- * first".
- *
- * Two tiers, so an unknown can never be undercut by a measured ratio however
- * large: the tier dominates, and the ratio only breaks ties within the
- * measured tier. Every return is finite, because a NaN or an Infinity in a
- * comparator produces an order that depends on the input's original position.
- */
-export const healthSortValue = (metrics?: DbmRowMetrics): number => {
-  const scalar = healthScalar(metrics);
-  if (scalar.state !== "measured" || scalar.ratio === null) return UNKNOWN_RANK;
-  // Squashed into [0, 1) so the whole measured tier sits strictly below the
-  // unknown tier no matter how far past its limit an instance has gone, while
-  // preserving the order of the ratios themselves.
-  return MEASURED_RANK + scalar.ratio / (1 + scalar.ratio);
 };

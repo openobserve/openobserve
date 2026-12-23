@@ -35,7 +35,7 @@ import { formatDate } from "../dateTimeUtils";
 import {
   HEATMAP_MAX_CELLS,
   HEATMAP_SPLIT_AREA,
-  addHeatmapWarning,
+  addHeatmapNotice,
   cutHeatmapToBudget,
   cutHistogramsToBudget,
   heatmapBudgetWarning,
@@ -191,7 +191,11 @@ function buildHeatmapGrid(
   extras: any,
 ): HeatmapGrid {
   const cut = cutHeatmapToBudget(timeAxis.length, rowTotals);
-  if (cut) addHeatmapWarning(extras, heatmapBudgetWarning(cut, timeAxis.length, rowTotals.length));
+  if (cut) {
+    addHeatmapNotice(extras, {
+      limits: [heatmapBudgetWarning(cut, timeAxis.length, rowTotals.length)],
+    });
+  }
   const rows = cut ? cut.rows : rowTotals.map((_total, row) => row);
   const keptAxis = cut ? timeAxis.slice(cut.firstColumn) : timeAxis;
   return { ...fillHeatmapCells(rows, keptAxis, valueAt), rows, timeAxis: keptAxis };
@@ -323,22 +327,24 @@ function warnDroppedHistograms(
     total += queryData.histogramsLimited.total;
   }
   if (total > shown) {
-    addHeatmapWarning(
-      extras,
-      gt("dashboard.utils.heatmapHistogramsSeriesLimited", {
-        shown: addCommasToNumber(shown),
-        total: addCommasToNumber(total),
-      }),
-    );
+    addHeatmapNotice(extras, {
+      limits: [
+        gt("dashboard.utils.heatmapHistogramsSeriesLimited", {
+          shown: addCommasToNumber(shown),
+          total: addCommasToNumber(total),
+        }),
+      ],
+    });
   }
   if (shownForHeight < groupCount) {
-    addHeatmapWarning(
-      extras,
-      gt("dashboard.utils.heatmapHistogramsHeightCapped", {
-        shown: addCommasToNumber(shownForHeight),
-        total: addCommasToNumber(groupCount),
-      }),
-    );
+    addHeatmapNotice(extras, {
+      limits: [
+        gt("dashboard.utils.heatmapHistogramsHeightCapped", {
+          shown: addCommasToNumber(shownForHeight),
+          total: addCommasToNumber(groupCount),
+        }),
+      ],
+    });
   }
 }
 
@@ -895,9 +901,9 @@ export class HeatmapConverter implements PromQLChartConverter {
       fitting.map(histogramTotal),
     );
     if (cut) {
-      for (const warning of histogramBudgetWarnings(cut, timeAxis.length, fitting.length)) {
-        addHeatmapWarning(extras, warning);
-      }
+      addHeatmapNotice(extras, {
+        limits: histogramBudgetWarnings(cut, timeAxis.length, fitting.length),
+      });
     }
     const kept = cut ? cut.groups.map((index) => fitting[index]) : fitting;
     const timestamps = cut ? timeAxis.slice(cut.firstColumn) : timeAxis;

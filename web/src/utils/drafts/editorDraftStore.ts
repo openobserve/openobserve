@@ -539,16 +539,6 @@ export const listEditorDrafts = (
   return entries.sort((a, b) => b.savedAt - a.savedAt);
 };
 
-/** Ids of saved items that have a live draft; the new-item draft is not included. */
-export const listEditorDraftIds = (
-  kind: EditorDraftKind,
-  org: string,
-  userEmail: string,
-): string[] =>
-  listEditorDrafts(kind, org, userEmail).flatMap((entry) =>
-    entry.entityId === null ? [] : [entry.entityId],
-  );
-
 /** How many live drafts this user has in this browser, across every kind and org. */
 export const countEditorDraftsFor = (userEmail: string, now: number = Date.now()): number => {
   void editorDraftRevision.value;

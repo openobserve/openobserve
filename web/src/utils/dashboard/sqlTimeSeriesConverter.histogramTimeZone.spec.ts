@@ -21,6 +21,7 @@ import {
 } from "@/utils/dashboard/sqlTimeSeriesConverter";
 import {
   histogramKeyToChartDate,
+  hasHistogramInterval,
   sqlHistogramWidth,
   sqlHistogramTimeZone,
 } from "@/utils/dashboard/histogramTimeZone";
@@ -268,6 +269,25 @@ describe("sqlHistogramTimeZone", () => {
       sqlHistogramTimeZone(`SELECT histogram(_timestamp, '1 hour', 'UTC') AS x FROM t`, undefined),
     ).toBeNull();
   });
+});
+
+describe("hasHistogramInterval", () => {
+  const minute = 60_000;
+  const agrees = (x: string) =>
+    hasHistogramInterval("x_axis_1", `SELECT ${x} AS x_axis_1 FROM t`, undefined, minute);
+
+  it.each([
+    ["an automatic interval", "histogram(_timestamp)"],
+    ["the same interval", "histogram(_timestamp, '1 minute')"],
+    ["one the backend widened", "histogram(_timestamp, '1 second')"],
+  ])("agrees with %s", (_, x) => expect(agrees(x)).toBe(true));
+
+  it.each([
+    ["a wider interval", "histogram(_timestamp, '1 week')"],
+    ["a month", "histogram(_timestamp, '1 month')"],
+    ["an interval it cannot read", "histogram(_timestamp, $interval)"],
+    ["an x that is no histogram", "date_trunc('hour', _timestamp)"],
+  ])("does not agree with %s", (_, x) => expect(agrees(x)).toBe(false));
 });
 
 describe("sqlHistogramWidth", () => {

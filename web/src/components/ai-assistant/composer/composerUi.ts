@@ -51,12 +51,6 @@ export const CHIP_HIT_AREA_CLASS = [
   "[&>button]:relative [&>button]:z-1",
 ].join(" ");
 
-/** A 1.5 × 0.875 rem switch takes a 2.75 rem tap area on touch and below md. */
-export const SWITCH_HIT_AREA_CLASS = [
-  "max-md:[&_[role=switch]]:after:absolute max-md:[&_[role=switch]]:after:-inset-x-2.5 max-md:[&_[role=switch]]:after:-inset-y-4",
-  "pointer-coarse:[&_[role=switch]]:after:absolute pointer-coarse:[&_[role=switch]]:after:-inset-x-2.5 pointer-coarse:[&_[role=switch]]:after:-inset-y-4",
-].join(" ");
-
 /** A strip link reads as inline text but fills the strip's 2.75 rem height on touch and below md. */
 export const STRIP_LINK_CLASS =
   "h-auto! min-h-0! px-0! font-medium max-md:min-h-11! pointer-coarse:min-h-11!";
@@ -120,12 +114,6 @@ export function useComposerLayout(): ComputedRef<ComposerLayout> {
     computed(() => ({ narrow: false, tight: false, wide: false })),
     false,
   );
-}
-
-/** True while focus is in `box` or in a popover, which is teleported out of the box that opened it. */
-export function focusIn(box: Element | null): boolean {
-  const active = document.activeElement;
-  return !!active && (!!box?.contains(active) || !!active.closest("[data-o-popover-content]"));
 }
 
 /** One popover width on every board; 3 px a side short of a 20 rem window. */

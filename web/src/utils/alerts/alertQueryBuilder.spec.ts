@@ -13,32 +13,10 @@
 // limitations under the License.
 
 import { describe, it, expect } from "vitest";
-import { getFormattedCondition, generateSqlQuery, groupByChoices } from "./alertQueryBuilder";
+import { generateSqlQuery, groupByChoices } from "./alertQueryBuilder";
 import { raw } from "@/types/i18n";
 
 describe("alertQueryBuilder", () => {
-  describe("getFormattedCondition", () => {
-    it("should format equality condition", () => {
-      const condition = getFormattedCondition("status", "=", "200");
-      expect(condition).toBe("status = 200");
-    });
-
-    it("should format contains condition", () => {
-      const condition = getFormattedCondition("message", "contains", "error");
-      expect(condition).toBe("message LIKE '%error%'");
-    });
-
-    it("should format not_contains condition", () => {
-      const condition = getFormattedCondition("message", "not_contains", "debug");
-      expect(condition).toBe("message NOT LIKE '%debug%'");
-    });
-
-    it("should format comparison operators", () => {
-      expect(getFormattedCondition("count", ">", 100)).toBe("count > 100");
-      expect(getFormattedCondition("count", "<=", 50)).toBe("count <= 50");
-    });
-  });
-
   describe("generateSqlQuery", () => {
     it("should generate basic SQL query without aggregation", () => {
       const formData = {

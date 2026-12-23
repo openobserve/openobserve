@@ -403,10 +403,6 @@ export function rolloutConfirmed(r: Pick<RolloutRow, "phases">): number {
   return r.phases.reduce((sum, p) => sum + p.confirmed, 0);
 }
 
-export function rolloutRejected(r: Pick<RolloutRow, "phases">): number {
-  return r.phases.reduce((sum, p) => sum + p.rejected, 0);
-}
-
 /** The collectors the halt can be skipped past: members that rejected or failed, not yet excluded. */
 export function failingMembers(r: Pick<RolloutRow, "members">): string[] {
   return r.members

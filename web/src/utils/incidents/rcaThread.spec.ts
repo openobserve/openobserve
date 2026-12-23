@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
+import { gt } from "@/types/i18n";
 import {
   finishedStepCount,
   formatRcaClock,
@@ -21,7 +22,7 @@ import {
   formatRcaElapsed,
   isInterruptedStep,
   RCA_STAGES,
-  rcaStageLabel,
+  RCA_STEPPER_STAGES,
   rcaThreadEntries,
   rcaThreadPlainText,
   rcaToolStatusLabel,
@@ -60,7 +61,7 @@ describe("rcaThread utils", () => {
 
   describe("stages (TH18, TH37)", () => {
     it("lists the seven stages in protocol order with their labels", () => {
-      expect(RCA_STAGES.map((stage) => rcaStageLabel(stage))).toEqual([
+      expect(RCA_STEPPER_STAGES.map((stage) => gt(stage.labelKey))).toEqual([
         "Context",
         "Topology",
         "Changes",
@@ -70,10 +71,6 @@ describe("rcaThread utils", () => {
         "Converge",
       ]);
       expect(RCA_STAGES[4]).toBe("log_patterns");
-    });
-
-    it("shows an unknown stage id as written", () => {
-      expect(rcaStageLabel("custom_stage")).toBe("custom_stage");
     });
   });
 

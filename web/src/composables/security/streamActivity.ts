@@ -5,17 +5,6 @@
 import { runSql } from "./useSecurityStreamPlans";
 import { quoteIdent } from "@/utils/security/sql";
 
-/** The OCSF class uids a stream carries over the window, most frequent first. */
-export async function ocsfClassesIn(
-  orgId: string,
-  stream: string,
-  column: string,
-  startUs: number,
-  endUs: number,
-): Promise<number[]> {
-  return (await ocsfClassCounts(orgId, stream, column, startUs, endUs)).map((c) => c.uid);
-}
-
 /** Rows per OCSF class uid over the window, most frequent first. */
 export async function ocsfClassCounts(
   orgId: string,

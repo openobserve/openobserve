@@ -229,20 +229,3 @@ export const generateARMTemplateURL = (
 
   return `https://portal.azure.com/#create/Microsoft.Template/uri/${templateUri}/parameters/${parameters}`;
 };
-
-/**
- * Generate dashboard URL for the current environment
- */
-export const generateAzureDashboardURL = (
-  integration: AzureIntegration,
-  organizationId: string,
-  baseURL: string,
-): string => {
-  if (!integration.hasDashboard) {
-    return "";
-  }
-
-  // For now, just go to dashboards page
-  // In the future, can link to specific dashboard when dashboardFolderId is used
-  return `${baseURL}/web/dashboards?org_identifier=${organizationId}`;
-};

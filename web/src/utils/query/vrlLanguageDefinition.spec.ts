@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect, beforeEach } from "vitest";
-import { vrlLanguageDefinition, vrlThemeDefinition } from "./vrlLanguageDefinition";
+import { vrlLanguageDefinition } from "./vrlLanguageDefinition";
 import store from "../../test/unit/helpers/store";
 
 describe("vrlLanguageDefinition.ts", () => {
@@ -359,138 +359,6 @@ describe("vrlLanguageDefinition.ts", () => {
     });
   });
 
-  describe("vrlThemeDefinition - Basic Structure", () => {
-    it("should be defined and be an object", () => {
-      expect(vrlThemeDefinition).toBeDefined();
-      expect(typeof vrlThemeDefinition).toBe("object");
-    });
-
-    it("should have correct base theme", () => {
-      expect(vrlThemeDefinition.base).toBe("vs");
-    });
-
-    it("should have inherit set to true", () => {
-      expect(vrlThemeDefinition.inherit).toBe(true);
-    });
-
-    it("should have all required top-level properties", () => {
-      const requiredProps = ["base", "inherit", "rules", "colors"];
-      requiredProps.forEach((prop) => {
-        expect(vrlThemeDefinition).toHaveProperty(prop);
-      });
-    });
-  });
-
-  describe("vrlThemeDefinition - Theme Rules", () => {
-    it("should have rules array defined", () => {
-      expect(Array.isArray(vrlThemeDefinition.rules)).toBe(true);
-    });
-
-    it("should have multiple theme rules", () => {
-      expect(vrlThemeDefinition.rules.length).toBeGreaterThan(10);
-    });
-
-    it("should have background rule", () => {
-      const backgroundRule = vrlThemeDefinition.rules.find(
-        (rule: any) => rule.token === "" && rule.background === "ffffff",
-      );
-      expect(backgroundRule).toBeDefined();
-    });
-
-    it("should have comment styling rules", () => {
-      const commentRules = vrlThemeDefinition.rules.filter((rule: any) =>
-        rule.token.includes("comment"),
-      );
-      expect(commentRules.length).toBeGreaterThan(0);
-    });
-
-    it("should have keyword styling rules", () => {
-      const keywordRule = vrlThemeDefinition.rules.find((rule: any) => rule.token === "keyword");
-      expect(keywordRule).toBeDefined();
-      expect(keywordRule.foreground).toBe("d73a49");
-    });
-
-    it("should have string styling rules", () => {
-      const stringRule = vrlThemeDefinition.rules.find((rule: any) => rule.token === "string");
-      expect(stringRule).toBeDefined();
-      expect(stringRule.foreground).toBe("032f62");
-    });
-
-    it("should have entity styling rules", () => {
-      const entityRule = vrlThemeDefinition.rules.find((rule: any) => rule.token === "entity");
-      expect(entityRule).toBeDefined();
-      expect(entityRule.foreground).toBe("6f42c1");
-    });
-
-    it("should have function invoke styling rules", () => {
-      const functionRules = vrlThemeDefinition.rules.filter((rule: any) =>
-        rule.token.includes("vrl-function-invokes"),
-      );
-      expect(functionRules.length).toBeGreaterThan(0);
-    });
-
-    it("should have all rules with valid structure", () => {
-      vrlThemeDefinition.rules.forEach((rule: any) => {
-        expect(rule).toHaveProperty("token");
-        expect(typeof rule.token).toBe("string");
-
-        if (rule.foreground) {
-          expect(typeof rule.foreground).toBe("string");
-          expect(rule.foreground).toMatch(/^[0-9a-f]{6}$/i);
-        }
-
-        if (rule.background) {
-          expect(typeof rule.background).toBe("string");
-          expect(rule.background).toMatch(/^[0-9a-f]{6}$/i);
-        }
-      });
-    });
-  });
-
-  describe("vrlThemeDefinition - Color Definitions", () => {
-    it("should have colors object defined", () => {
-      expect(typeof vrlThemeDefinition.colors).toBe("object");
-      expect(vrlThemeDefinition.colors).not.toBeNull();
-    });
-
-    it("should have editor foreground color", () => {
-      expect(vrlThemeDefinition.colors).toHaveProperty("editor.foreground");
-      expect(vrlThemeDefinition.colors["editor.foreground"]).toBe("#24292e");
-    });
-
-    it("should have editor background color", () => {
-      expect(vrlThemeDefinition.colors).toHaveProperty("editor.background");
-      expect(vrlThemeDefinition.colors["editor.background"]).toBe("#ffffff");
-    });
-
-    it("should have selection colors", () => {
-      expect(vrlThemeDefinition.colors).toHaveProperty("editor.selectionBackground");
-      expect(vrlThemeDefinition.colors).toHaveProperty("editor.inactiveSelectionBackground");
-    });
-
-    it("should have cursor color", () => {
-      expect(vrlThemeDefinition.colors).toHaveProperty("editorCursor.foreground");
-      expect(vrlThemeDefinition.colors["editorCursor.foreground"]).toBe("#24292e");
-    });
-
-    it("should have whitespace color", () => {
-      expect(vrlThemeDefinition.colors).toHaveProperty("editorWhitespace.foreground");
-      expect(vrlThemeDefinition.colors["editorWhitespace.foreground"]).toBe("#959da5");
-    });
-
-    it("should have indent guide colors", () => {
-      expect(vrlThemeDefinition.colors).toHaveProperty("editorIndentGuide.background");
-      expect(vrlThemeDefinition.colors).toHaveProperty("editorIndentGuide.activeBackground");
-    });
-
-    it("should have all color values in valid hex format", () => {
-      Object.values(vrlThemeDefinition.colors).forEach((color: any) => {
-        expect(typeof color).toBe("string");
-        expect(color).toMatch(/^#[0-9a-f]{6}$/i);
-      });
-    });
-  });
-
   describe("vrlLanguageDefinition - Advanced Tokenizer Features", () => {
     it("should handle regex patterns in different contexts", () => {
       const rootRules = vrlLanguageDefinition.tokenizer.root;
@@ -571,47 +439,15 @@ describe("vrlLanguageDefinition.ts", () => {
     });
   });
 
-  describe("vrlThemeDefinition - Markup and Special Tokens", () => {
-    it("should have markup styling rules", () => {
-      const markupRules = vrlThemeDefinition.rules.filter((rule: any) =>
-        rule.token.startsWith("markup."),
-      );
-      expect(markupRules.length).toBeGreaterThan(5);
-    });
-
-    it("should have invalid token styling", () => {
-      const invalidRules = vrlThemeDefinition.rules.filter((rule: any) =>
-        rule.token.includes("invalid"),
-      );
-      expect(invalidRules.length).toBeGreaterThan(0);
-    });
-
-    it("should have bracket highlighter rules", () => {
-      const bracketRules = vrlThemeDefinition.rules.filter((rule: any) =>
-        rule.token.includes("brackethighlighter"),
-      );
-      expect(bracketRules.length).toBeGreaterThan(5);
-    });
-
-    it("should have support token styling", () => {
-      const supportRules = vrlThemeDefinition.rules.filter((rule: any) =>
-        rule.token.includes("support"),
-      );
-      expect(supportRules.length).toBeGreaterThan(0);
-    });
-  });
-
   describe("vrlLanguageDefinition - Integration with Store", () => {
     it("should work with dark theme from store", () => {
       store.state.theme = "dark";
       expect(vrlLanguageDefinition).toBeDefined();
-      expect(vrlThemeDefinition).toBeDefined();
     });
 
     it("should work with light theme from store", () => {
       store.state.theme = "light";
       expect(vrlLanguageDefinition).toBeDefined();
-      expect(vrlThemeDefinition).toBeDefined();
     });
 
     it("should maintain structure regardless of store state", () => {
@@ -619,7 +455,6 @@ describe("vrlLanguageDefinition.ts", () => {
 
       store.state.theme = "custom";
       expect(vrlLanguageDefinition.keywords.length).toBeGreaterThan(0);
-      expect(vrlThemeDefinition.rules.length).toBeGreaterThan(0);
 
       store.state.theme = originalTheme;
     });
@@ -645,13 +480,6 @@ describe("vrlLanguageDefinition.ts", () => {
       validateRegexInRules(vrlLanguageDefinition.tokenizer.root);
       validateRegexInRules(vrlLanguageDefinition.tokenizer.string);
       validateRegexInRules(vrlLanguageDefinition.tokenizer.function_arg);
-    });
-
-    it("should have consistent color format in theme", () => {
-      const hexColorRegex = /^#[0-9a-f]{6}$/i;
-      Object.values(vrlThemeDefinition.colors).forEach((color) => {
-        expect(color).toMatch(hexColorRegex);
-      });
     });
 
     it("should handle special characters in keywords", () => {

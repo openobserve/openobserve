@@ -145,20 +145,6 @@ export function groupRcaHypotheses(
     .filter((group) => group.items.length > 0);
 }
 
-/** Title of a group; the open group reads "Being tested" while the run is live (redesign). */
-export function rcaHypothesisGroupTitle(id: RcaHypothesisGroupId, live: boolean): I18nText {
-  switch (id) {
-    case "explains":
-      return gt("alerts.incidents.rcaSummary.group.explains");
-    case "open":
-      return live
-        ? gt("alerts.incidents.rcaSummary.group.beingTested")
-        : gt("alerts.incidents.rcaSummary.group.notConfirmed");
-    case "out":
-      return gt("alerts.incidents.rcaSummary.group.ruledOut");
-  }
-}
-
 const STATUS_LABEL: Record<RcaHypothesisStatus, I18nKey> = {
   // "Root cause" is the callout's own words; a hypothesis tag says it was confirmed.
   root_cause: "alerts.incidents.rcaSummary.marker.confirmed",

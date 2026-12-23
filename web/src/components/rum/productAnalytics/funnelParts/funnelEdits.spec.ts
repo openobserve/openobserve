@@ -16,8 +16,6 @@
 import { describe, expect, it } from "vitest";
 import { reactive } from "vue";
 import {
-  fitsSteps,
-  moveStep,
   spanFrom,
   toMs,
   newExclusion,
@@ -46,7 +44,7 @@ const OUT = p("/out");
 describe("funnelEdits", () => {
   it("moving a step down carries every exclusion's a and b with their steps", () => {
     const def = defOf([A, B, C, D], [{ step: OUT, a: 1, b: 3 }]);
-    const edit = moveStep(def, 0, 1)!;
+    const edit = reorderSteps(def, [1, 0, 2, 3]);
     expect(edit.def.steps).toEqual([B, A, C, D]);
     expect(edit.def.x).toEqual([{ step: OUT, a: 2, b: 3 }]);
     expect(edit.dropped).toEqual([]);
@@ -54,14 +52,14 @@ describe("funnelEdits", () => {
 
   it("moving a step carries a within row's a", () => {
     const def = defOf([A, B, C], [{ step: OUT, a: 3, withinMs: 5000 }]);
-    const edit = moveStep(def, 2, -1)!;
+    const edit = reorderSteps(def, [0, 2, 1]);
     expect(edit.def.x).toEqual([{ step: OUT, a: 2, withinMs: 5000 }]);
   });
 
   it("a move that inverts a span drops that exclusion and keeps the rest", () => {
     const keep: ExclusionStep = { step: OUT, a: 1, b: 3 };
     const def = defOf([A, B, C], [{ step: OUT, a: 2, b: 3 }, keep]);
-    const edit = moveStep(def, 1, 1)!;
+    const edit = reorderSteps(def, [0, 2, 1]);
     expect(edit.def.steps).toEqual([A, C, B]);
     expect(edit.dropped).toEqual([{ step: OUT, a: 2, b: 3 }]);
     expect(edit.def.x).toEqual([{ step: OUT, a: 1, b: 2 }]);
@@ -70,15 +68,10 @@ describe("funnelEdits", () => {
   it("a move that puts the excluded page strictly inside its span drops it", () => {
     const x: ExclusionStep = { step: D, a: 1, b: 3 };
     const def = defOf([A, B, C, D], [x]);
-    const edit = moveStep(def, 3, -1)!;
+    const edit = reorderSteps(def, [0, 1, 3, 2]);
     expect(edit.def.steps).toEqual([A, B, D, C]);
     expect(edit.dropped).toEqual([x]);
     expect(edit.def.x).toEqual([]);
-  });
-
-  it("a move past either end does nothing", () => {
-    expect(moveStep(defOf([A, B]), 0, -1)).toBeNull();
-    expect(moveStep(defOf([A, B]), 1, 1)).toBeNull();
   });
 
   it("a drag reorders by identity, even through reactive proxies, and remaps like a move", () => {
@@ -99,7 +92,7 @@ describe("funnelEdits", () => {
   });
 
   it("a definition without x keeps none after a move", () => {
-    expect(moveStep(defOf([A, B]), 0, 1)!.def).not.toHaveProperty("x");
+    expect(reorderSteps(defOf([A, B]), [1, 0]).def).not.toHaveProperty("x");
   });
 
   it("removing a step drops the exclusions that used it and shifts the rest", () => {
@@ -132,14 +125,6 @@ describe("funnelEdits", () => {
       a: 1,
       withinMs: 5000,
     });
-  });
-
-  it("an exclusion fits only when every step number it names exists", () => {
-    expect(fitsSteps({ step: OUT, a: 1, b: 2 }, 2)).toBe(true);
-    expect(fitsSteps({ step: OUT, a: 1, b: 3 }, 2)).toBe(false);
-    expect(fitsSteps({ step: OUT, a: 2, b: 2 }, 3)).toBe(false);
-    expect(fitsSteps({ step: OUT, a: 3, withinMs: 1000 }, 2)).toBe(false);
-    expect(fitsSteps({ step: OUT, a: 2, withinMs: 1000 }, 2)).toBe(true);
   });
 
   it("seconds that round to 0 ms read as cleared, and the cap holds", () => {
@@ -179,11 +164,11 @@ describe("funnelEdits", () => {
       expect(removeStep(pinned(3), 3).def.breakdown).toEqual({ f: "context_payment_method", s: 3 });
     });
     it("a swap carries the pin with its step", () => {
-      expect(moveStep(pinned(3), 2, -1)!.def.breakdown).toEqual({
+      expect(reorderSteps(pinned(3), [0, 2, 1, 3]).def.breakdown).toEqual({
         f: "context_payment_method",
         s: 2,
       });
-      expect(moveStep(pinned(3), 0, 1)!.def.breakdown).toEqual({
+      expect(reorderSteps(pinned(3), [1, 0, 2, 3]).def.breakdown).toEqual({
         f: "context_payment_method",
         s: 3,
       });
