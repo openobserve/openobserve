@@ -68,6 +68,10 @@ pub(crate) enum FullReason {
     Unusable,
     Aged,
     Changed,
+    /// A P4/P5 firing pages nobody unless its own verdict promotes it.
+    Unpaged,
+    /// The firing's identity does not name every group, so no key can tell recurrences apart.
+    Unkeyed,
 }
 
 /// What a firing does: run in full, or answer from the agreeing runs.
@@ -89,6 +93,8 @@ impl Decision {
             Self::Full(FullReason::Unusable) => "full_unusable",
             Self::Full(FullReason::Aged) => "full_aged",
             Self::Full(FullReason::Changed) => "full_changed",
+            Self::Full(FullReason::Unpaged) => "full_unpaged",
+            Self::Full(FullReason::Unkeyed) => "full_unkeyed",
             Self::Reuse {
                 forward_verdict, ..
             } => reuse_label(*forward_verdict),
@@ -96,15 +102,30 @@ impl Decision {
     }
 }
 
-/// What makes two firings one recurrence: the alert, its priority and the groups it paged for.
+/// What makes two firings one recurrence: the alert, its priority, every group the firing found
+/// and the teams it paged. Not the records' dimensions: a record keeps only its team's first group.
 pub(crate) fn key(
     alert_id: &str,
     priority: AlertPriority,
-    dimensions: &[&HashMap<String, String>],
+    groups: &[HashMap<String, String>],
+    teams: &[Option<&str>],
 ) -> String {
-    let mut paths: Vec<String> = dimensions.iter().map(|d| canonical_path(d)).collect();
+    let mut paths: Vec<String> = groups.iter().map(canonical_path).collect();
     paths.sort();
-    serde_json::to_string(&(alert_id, priority.as_str(), paths)).expect("strings serialize to JSON")
+    let mut teams: Vec<&str> = teams.iter().map(|t| t.unwrap_or_default()).collect();
+    teams.sort_unstable();
+    serde_json::to_string(&(alert_id, priority.as_str(), paths, teams))
+        .expect("strings serialize to JSON")
+}
+
+/// The groups a key may be built from: one non-empty identity per result row. A non-multi alert
+/// keeps only the first row, and an empty identity would key every firing alike.
+pub(crate) fn keyed_groups(
+    groups: &[HashMap<String, String>],
+    rows: usize,
+) -> Option<&[HashMap<String, String>]> {
+    let named = !groups.is_empty() && groups.iter().all(|g| !g.is_empty());
+    (named && groups.len() == rows).then_some(groups)
 }
 
 /// The alert's newest `runs` full on-call page runs of this key, newest first.
@@ -179,6 +200,12 @@ pub(crate) fn settle(
 
 /// What the firing does, from the alert's earlier runs of this key and the changes since.
 pub(crate) async fn plan(org_id: &str, alert: &Alert, alert_id: &str, key: &str) -> Decision {
+    let priority = alert
+        .priority
+        .unwrap_or(config::meta::oncall::DEFAULT_PAGING_PRIORITY);
+    if !config::meta::oncall::severity_pages(priority) {
+        return Decision::Full(FullReason::Unpaged);
+    }
     let policy = Policy::configured();
     if policy.runs == 0 {
         return Decision::Full(FullReason::NoPrior);
@@ -190,9 +217,6 @@ pub(crate) async fn plan(org_id: &str, alert: &Alert, alert_id: &str, key: &str)
             return Decision::Full(FullReason::NoPrior);
         }
     };
-    let priority = alert
-        .priority
-        .unwrap_or(config::meta::oncall::DEFAULT_PAGING_PRIORITY);
     let decision = decide(priors, policy, priority, now_micros());
     let Decision::Reuse { same_as, .. } = &decision else {
         return decision;
@@ -707,33 +731,82 @@ mod tests {
     }
 
     #[test]
-    fn the_key_is_the_alert_its_priority_and_the_groups_it_paged_for() {
-        let (a, b) = (groups(&[("service", "a")]), groups(&[("service", "b")]));
-        let key = |alert, priority, dims: &[&HashMap<String, String>]| key(alert, priority, dims);
-        let base = key("al", AlertPriority::P2, &[&a, &b]);
-        assert_eq!(base, r#"["al","P2",["service=a","service=b"]]"#);
+    fn the_key_is_the_alert_its_priority_every_group_and_the_teams_it_paged() {
+        let (a, b, c) = (
+            groups(&[("service", "a")]),
+            groups(&[("service", "b")]),
+            groups(&[("service", "c")]),
+        );
+        let (ab, ba, ac, aa) = (
+            [a.clone(), b.clone()],
+            [b, a.clone()],
+            [a.clone(), c],
+            [a.clone(), a.clone()],
+        );
+        let only_a = std::slice::from_ref(&a);
+        let t1 = [Some("t1")];
+        let base = key("al", AlertPriority::P2, &ab, &t1);
+        assert_eq!(base, r#"["al","P2",["service=a","service=b"],["t1"]]"#);
+        assert_eq!(base, key("al", AlertPriority::P2, &ba, &t1), "group order");
         assert_eq!(
-            base,
-            key("al", AlertPriority::P2, &[&b, &a]),
-            "record order"
+            key("al", AlertPriority::P2, only_a, &[Some("t2"), Some("t1")]),
+            key("al", AlertPriority::P2, only_a, &[Some("t1"), Some("t2")]),
+            "team order"
         );
         for (name, other) in [
-            ("alert", key("al2", AlertPriority::P2, &[&a, &b])),
-            ("priority", key("al", AlertPriority::P3, &[&a, &b])),
-            ("a group", key("al", AlertPriority::P2, &[&a])),
-            ("another group", key("al", AlertPriority::P2, &[&a, &a])),
+            ("alert", key("al2", AlertPriority::P2, &ab, &t1)),
+            ("priority", key("al", AlertPriority::P3, &ab, &t1)),
+            ("a group fewer", key("al", AlertPriority::P2, only_a, &t1)),
             (
-                "a dimension",
-                key("al", AlertPriority::P2, &[&a, &groups(&[("pod", "b")])]),
+                "the same first group, another second",
+                key("al", AlertPriority::P2, &ac, &t1),
+            ),
+            (
+                "only the owning team",
+                key("al", AlertPriority::P2, &ab, &[Some("t2")]),
+            ),
+            (
+                "another team too",
+                key("al", AlertPriority::P2, &ab, &[Some("t1"), None]),
             ),
         ] {
             assert_ne!(base, other, "{name}");
         }
         assert_ne!(
-            key("al", AlertPriority::P2, &[&a, &a]),
-            key("al", AlertPriority::P2, &[&a]),
+            key("al", AlertPriority::P2, &aa, &t1),
+            key("al", AlertPriority::P2, only_a, &t1),
             "duplicates are kept"
         );
+    }
+
+    #[test]
+    fn only_an_identity_that_names_every_row_can_key_a_reuse() {
+        let (a, b) = (groups(&[("service", "a")]), groups(&[("service", "b")]));
+        let both = [a.clone(), b];
+        assert!(keyed_groups(&both, 2).is_some(), "one group per row");
+        assert!(
+            keyed_groups(std::slice::from_ref(&a), 1).is_some(),
+            "a single row"
+        );
+        assert!(
+            keyed_groups(std::slice::from_ref(&a), 3).is_none(),
+            "a non-multi alert read only its first row"
+        );
+        assert!(
+            keyed_groups(&[a, HashMap::new()], 2).is_none(),
+            "a row with no identity"
+        );
+        assert!(keyed_groups(&[], 0).is_none(), "no identity at all");
+    }
+
+    #[tokio::test]
+    async fn a_priority_that_pages_nobody_is_never_reused() {
+        for priority in [AlertPriority::P4, AlertPriority::P5] {
+            let mut alert = Alert::default();
+            alert.priority = Some(priority);
+            let decision = plan("org", &alert, "al", "k").await;
+            assert_eq!(decision.label(), "full_unpaged", "{priority:?}");
+        }
     }
 
     fn org() -> String {

@@ -2651,7 +2651,7 @@ pub(crate) async fn page_for_alert_firing(
         return;
     }
     let group_dimensions = alert_identity(alert, rows).await;
-    page_for_alert_identity(trace_id, alert, &group_dimensions).await;
+    page_for_alert_identity(trace_id, alert, &group_dimensions, rows.len()).await;
 }
 
 /// Why this firing's page was withheld, when it would have reached a team under a valid license.
@@ -2679,6 +2679,7 @@ pub(crate) async fn page_for_alert_identity(
     trace_id: &str,
     alert: &config::meta::alerts::alert::Alert,
     group_dimensions: &[HashMap<String, String>],
+    rows: usize,
 ) {
     let Some(alert_id) = alert.id.as_ref() else {
         return;
@@ -2710,8 +2711,9 @@ pub(crate) async fn page_for_alert_identity(
                     );
                 }
             }
+            let groups = crate::alerts::rca_alert_reuse::keyed_groups(group_dimensions, rows);
             // §2.2: one L0 run for the whole firing, not one per team it woke.
-            trigger_rca_for_alert_firing(trace_id, alert, opened).await;
+            trigger_rca_for_alert_firing(trace_id, alert, groups, opened).await;
         }
         Err(e) => {
             log::error!(
@@ -2732,6 +2734,7 @@ pub(crate) async fn page_for_alert_identity(
 async fn trigger_rca_for_alert_firing(
     trace_id: &str,
     alert: &config::meta::alerts::alert::Alert,
+    groups: Option<&[HashMap<String, String>]>,
     opened: Vec<o2_enterprise::enterprise::oncall::escalation::PagedGroup>,
 ) {
     use config::meta::alerts::rca_runs::{RunMode, RunTrigger};
@@ -2740,7 +2743,7 @@ async fn trigger_rca_for_alert_firing(
     };
 
     use crate::alerts::{
-        rca_alert_reuse::{self, Decision},
+        rca_alert_reuse::{self, Decision, FullReason},
         rca_runs,
         rca_turn::{RcaPrompt, RcaPromptSubject, RcaTurnRun, start_rca_turn},
     };
@@ -2761,6 +2764,7 @@ async fn trigger_rca_for_alert_firing(
         .unwrap_or(config::meta::oncall::DEFAULT_PAGING_PRIORITY);
     let trace_id = trace_id.to_string();
     let alert = alert.clone();
+    let groups = groups.map(<[_]>::to_vec);
 
     tokio::spawn(async move {
         // §2.3: the record's own `AnalysisState` is the in-flight marker a retried opener reads.
@@ -2782,18 +2786,27 @@ async fn trigger_rca_for_alert_firing(
         let subjects: Vec<config::meta::oncall::SubjectRef> =
             pending.iter().map(|p| p.response.subject.clone()).collect();
 
-        let groups: Vec<_> = pending.iter().map(|p| &p.dimensions).collect();
-        let key = rca_alert_reuse::key(&subject_id, severity, &groups);
-        let decision = rca_alert_reuse::plan(&org_id, &alert, &subject_id, &key).await;
-        let decision = match decision {
-            Decision::Reuse {
-                same_as,
-                forward_verdict,
-            } => {
+        let teams: Vec<_> = pending
+            .iter()
+            .map(|p| p.response.team_id.as_deref())
+            .collect();
+        let key = groups.map(|g| rca_alert_reuse::key(&subject_id, severity, &g, &teams));
+        let decision = match key.as_deref() {
+            Some(key) => rca_alert_reuse::plan(&org_id, &alert, &subject_id, key).await,
+            None => Decision::Full(FullReason::Unkeyed),
+        };
+        let decision = match (decision, key.as_deref()) {
+            (
+                Decision::Reuse {
+                    same_as,
+                    forward_verdict,
+                },
+                Some(key),
+            ) => {
                 reuse_alert_firing(
                     &org_id,
                     &subject_id,
-                    &key,
+                    key,
                     &subjects,
                     &opened,
                     &same_as,
@@ -2802,7 +2815,7 @@ async fn trigger_rca_for_alert_firing(
                 .await;
                 return;
             }
-            full => full,
+            (decision, _) => decision,
         };
 
         // One `alert` run per firing; every exit below ends it.
@@ -2818,7 +2831,9 @@ async fn trigger_rca_for_alert_firing(
             guidance: None,
             skip_cooldown: true,
             oncall_subjects: serde_json::to_value(&subjects).ok(),
-            context_used: Some(serde_json::json!({ "reuse_key": key })),
+            context_used: key
+                .as_ref()
+                .map(|key| serde_json::json!({ "reuse_key": key })),
         })
         .await
         {
@@ -2880,7 +2895,7 @@ async fn trigger_rca_for_alert_firing(
             mode: RunMode::Fresh,
             context: rca_service::rca_context_json(&context),
             session_id: None,
-            reuse_key: Some(key),
+            reuse_key: key,
         };
         let prompt = RcaPrompt::Initial {
             trigger: RunTrigger::OncallPage,
@@ -4650,7 +4665,8 @@ async fn handle_alert_triggers(
         if o2_enterprise::enterprise::oncall::is_enabled() && !incident_handled_notification {
             let identity = unmuted_identity(&alert, &folder_id, &data, now).await;
             if !identity.is_empty() {
-                page_for_alert_identity(&scheduler_trace_id, &alert, &identity).await;
+                let rows = correlation_rows.len();
+                page_for_alert_identity(&scheduler_trace_id, &alert, &identity, rows).await;
             }
         }
         // Not `unlicensed_reason_for_firing`: a muted group loses no page, a zero-row match does.

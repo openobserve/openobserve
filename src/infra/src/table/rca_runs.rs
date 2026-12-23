@@ -1300,6 +1300,22 @@ pub async fn newest_completed_for_alert(
     .await
 }
 
+/// The newest completed re-check on the alert; read on the primary.
+pub async fn newest_recheck_for_alert(
+    org_id: &str,
+    alert_id: &str,
+) -> Result<Option<Model>, DbErr> {
+    newest_completed_with(
+        get_orm_client_rw().await,
+        org_id,
+        Condition::all()
+            .add(rca_runs::Column::SubjectType.eq(RunSubjectType::Alert.as_str()))
+            .add(rca_runs::Column::SubjectId.eq(alert_id))
+            .add(rca_runs::Column::Mode.eq(RunMode::Recheck.as_str())),
+    )
+    .await
+}
+
 /// The alert's newest completed on-call page runs, re-checks left out; read on the primary, so a
 /// run that just completed is never skipped.
 pub async fn full_oncall_runs(

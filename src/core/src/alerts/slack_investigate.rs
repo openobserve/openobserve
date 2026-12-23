@@ -220,6 +220,9 @@ async fn rca_running(org_id: &str, alert_id: &str, firing_started_at: i64) -> bo
     if enterprise::alert_verdict_since(org_id, alert_id, firing_started_at)
         .await
         .is_some()
+        || enterprise::reuse_verdict_since(org_id, alert_id, firing_started_at)
+            .await
+            .is_some()
     {
         return true;
     }
@@ -447,6 +450,9 @@ mod enterprise {
         if let Some(verdict) = alert_verdict_since(org_id, alert_id, firing_started_at).await {
             return Some(verdict);
         }
+        if let Some(verdict) = reuse_verdict_since(org_id, alert_id, firing_started_at).await {
+            return Some(verdict);
+        }
         for response in crate::alerts::ack::open_responses(org_id, alert_id).await {
             let Some(analysis) = super::paging_analysis(org_id, &response.id).await else {
                 continue;
@@ -539,10 +545,25 @@ mod enterprise {
         alert_id: &str,
         firing_started_at: i64,
     ) -> Option<AlertRcaVerdict> {
-        let row = infra::table::rca_runs::newest_completed_for_alert(org_id, alert_id)
-            .await
-            .ok()
-            .flatten()?;
+        let row = infra::table::rca_runs::newest_completed_for_alert(org_id, alert_id).await;
+        verdict_since(row.ok().flatten()?, firing_started_at)
+    }
+
+    /// The verdict a re-check gave this firing; a report-only reuse leaves no completed paging
+    /// analysis, so without this the automatic gate would start a paid run.
+    pub(super) async fn reuse_verdict_since(
+        org_id: &str,
+        alert_id: &str,
+        firing_started_at: i64,
+    ) -> Option<AlertRcaVerdict> {
+        let row = infra::table::rca_runs::newest_recheck_for_alert(org_id, alert_id).await;
+        verdict_since(row.ok().flatten()?, firing_started_at)
+    }
+
+    fn verdict_since(
+        row: infra::table::rca_runs::Model,
+        firing_started_at: i64,
+    ) -> Option<AlertRcaVerdict> {
         let run = infra::table::rca_runs::to_run(row);
         if run.ended_at? < firing_started_at {
             return None;
@@ -1133,7 +1154,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn a_recheck_row_is_no_answer_but_an_earlier_full_run_is() {
+        async fn a_recheck_holds_the_automatic_gate_and_lends_its_verdict() {
             let _db = db().await;
             let org = org();
             let full = started(&org, "al_re", RunTrigger::OncallPage).await;
@@ -1174,6 +1195,16 @@ mod tests {
                     .await
                     .is_some(),
                 "the full run before it still answers"
+            );
+            assert!(
+                rca_running(&org, "al_re", recheck_ended - 1).await,
+                "a re-check that answered this firing holds the automatic gate"
+            );
+            assert!(
+                running_rca_verdict(&org, "al_re", recheck_ended - 1)
+                    .await
+                    .is_some(),
+                "and lends the gate its verdict"
             );
         }
 
