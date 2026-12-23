@@ -42,6 +42,7 @@ pub enum TantivyResult {
     RowIdsSelection(Arc<BooleanBuffer>), // per-row match bitmap, length num_rows
     SelectCandidates(Arc<Vec<(i64, u32)>>), //(_timestamp, doc_id) pairs
     NoMatch,                             // the file should be excluded without building a bitmap
+    Undecided,                           // the index can't answer the aggregate, scan the file
     Count(usize),                        // simple count optimization
     Histogram(Vec<u64>),                 // simple histogram optimization
     MultiHistogram(Vec<(i64, String, u64)>), // multi histogram optimization (with breakdown)
@@ -62,7 +63,7 @@ impl TantivyResult {
                 candidates.capacity() * std::mem::size_of::<(i64, u32)>()
                     + std::mem::size_of::<Vec<(i64, u32)>>()
             }
-            Self::NoMatch => 0,
+            Self::NoMatch | Self::Undecided => 0,
             Self::Count(_) => std::mem::size_of::<usize>(),
             Self::Histogram(histogram) => {
                 histogram.capacity() * std::mem::size_of::<u64>() + std::mem::size_of::<Vec<u64>>()

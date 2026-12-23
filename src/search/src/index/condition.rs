@@ -405,6 +405,24 @@ impl Condition {
         fields
     }
 
+    /// Fields whose own index terms this condition reads.
+    pub fn get_term_fields(&self) -> HashSet<String> {
+        match self {
+            Condition::Equal(field, _)
+            | Condition::NotEqual(field, _)
+            | Condition::StrMatch(field, ..)
+            | Condition::In(field, ..) => HashSet::from([field.clone()]),
+            Condition::Or(items) | Condition::And(items) => {
+                items.iter().flat_map(Condition::get_term_fields).collect()
+            }
+            Condition::Not(condition) => condition.get_term_fields(),
+            Condition::MatchAll(_)
+            | Condition::FuzzyMatchAll(..)
+            | Condition::Like { .. }
+            | Condition::All() => HashSet::new(),
+        }
+    }
+
     pub fn to_physical_expr(
         &self,
         schema: &arrow_schema::Schema,
@@ -554,11 +572,12 @@ impl Condition {
         }
     }
 
-    /// Whether the index matches exactly the rows SQL keeps. NULL is indexed as `""`,
-    /// so `<>`, NOT IN, empty-string matches and NULL-able negations also match NULL rows.
+    /// Whether the index matches exactly the rows SQL keeps. NULL is indexed as `""`, so a match
+    /// that keeps `""` also keeps NULL rows, and so does a negated filter that can be NULL.
     pub fn is_exact(&self) -> bool {
         match self {
-            Condition::NotEqual(..) | Condition::In(_, _, true) => false,
+            Condition::NotEqual(_, value) => value.is_empty(),
+            Condition::In(_, values, true) => values.iter().any(String::is_empty),
             // SQL drops a negated NULL, while the index keeps every row the inner query misses
             Condition::Not(condition) => condition.is_exact() && condition.is_never_null(),
             Condition::Equal(_, value) | Condition::StrMatch(_, value, _) => !value.is_empty(),
@@ -568,6 +587,39 @@ impl Condition {
             | Condition::Like { .. }
             | Condition::All() => true,
             Condition::Or(items) | Condition::And(items) => items.iter().all(Condition::is_exact),
+        }
+    }
+
+    /// Adds the fields whose index terms this condition compares. Returns false when the SQL
+    /// filter can also be NULL because of a full text field, which the caller can't check.
+    pub fn add_compared_fields(&self, fields: &mut HashSet<String>) -> bool {
+        match self {
+            Condition::Equal(field, _)
+            | Condition::NotEqual(field, _)
+            | Condition::StrMatch(field, ..)
+            | Condition::In(field, ..) => {
+                fields.insert(field.clone());
+                true
+            }
+            Condition::MatchAll(_) | Condition::All() => true,
+            Condition::FuzzyMatchAll(..) | Condition::Like { .. } => false,
+            Condition::Or(items) | Condition::And(items) => {
+                items.iter().all(|item| item.add_compared_fields(fields))
+            }
+            Condition::Not(condition) => condition.add_compared_fields(fields),
+        }
+    }
+
+    /// Whether every row the index matches holds a non-empty value in `field`.
+    pub fn requires_value(&self, field: &str) -> bool {
+        match self {
+            Condition::Equal(name, _)
+            | Condition::NotEqual(name, _)
+            | Condition::StrMatch(name, ..)
+            | Condition::In(name, ..) => name == field && self.is_exact(),
+            Condition::And(items) => items.iter().any(|item| item.requires_value(field)),
+            Condition::Or(items) => items.iter().all(|item| item.requires_value(field)),
+            _ => false,
         }
     }
 

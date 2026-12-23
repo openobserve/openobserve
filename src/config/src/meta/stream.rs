@@ -414,7 +414,7 @@ impl MemorySize for RemoteStreamParams {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FileSelection {
     /// Row ids matched by the tantivy index, as a per-row bitmap of length
-    /// `num_rows`. `exact` is false when the index skipped conditions, so the rows are a superset.
+    /// `num_rows`. `exact` is false when the rows are a superset of the matching ones.
     Rows {
         rows: Arc<BooleanBuffer>,
         exact: bool,
