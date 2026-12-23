@@ -61,8 +61,7 @@ impl ResolvedSearch {
         let all_streams = stream_names.join(",");
         let query_fn = input.req.query.query_fn.as_deref();
         let vrl = SearchVrl::new(query_fn, &input.org_id, stream_names);
-        fold_for_array_vrl(input, vrl.as_ref());
-        let row_cap = resolve_page(input, &sql);
+        let row_cap = resolve_page(input, &sql, vrl.as_ref());
 
         resolve_input(input).await;
         sql.raw_streams = input.raw_streams.clone().unwrap_or_default();
@@ -118,15 +117,13 @@ async fn resolve_sql(input: &mut SearchInput) -> Result<Sql, infra::errors::Erro
     Ok(sql)
 }
 
-/// Folds the partitions for an array VRL, which runs once, on the complete result.
-fn fold_for_array_vrl(input: &mut SearchInput, vrl: Option<&SearchVrl>) {
+/// Fills in the page the search returns, and returns its row cap.
+fn resolve_page(input: &mut SearchInput, sql: &Sql, vrl: Option<&SearchVrl>) -> Option<usize> {
+    // An array VRL runs once, on the complete result.
     if input.mode == SearchMode::Partitions && vrl.is_some_and(SearchVrl::is_result_array) {
         input.mode = SearchMode::FoldedPartitions;
     }
-}
 
-/// Fills in the page the search returns, and returns its row cap.
-fn resolve_page(input: &mut SearchInput, sql: &Sql) -> Option<usize> {
     let req: &mut Request = &mut input.req;
 
     // The SQL's own LIMIT or OFFSET pages the result, so the request's page is ignored.
@@ -163,7 +160,7 @@ mod tests {
         },
     };
 
-    use super::{ChunkFinish, fold_for_array_vrl, resolve_page, resolve_sql};
+    use super::{ChunkFinish, resolve_page, resolve_sql};
     use crate::{
         input::{SearchInput, SearchMode},
         vrl::SearchVrl,
@@ -202,7 +199,7 @@ mod tests {
             let mut input = SearchInput::new("t", "resolve_test", StreamType::Logs, req);
             input.mode = mode;
             let sql = resolve_sql(&mut input).await.unwrap();
-            let row_cap = resolve_page(&mut input, &sql);
+            let row_cap = resolve_page(&mut input, &sql, None);
             (input.req.query.from, input.req.query.size, row_cap)
         };
 
@@ -230,8 +227,7 @@ mod tests {
             let mut input = SearchInput::new("t", "resolve_test", StreamType::Logs, req);
             input.mode = SearchMode::Partitions;
             let sql = resolve_sql(&mut input).await.unwrap();
-            fold_for_array_vrl(&mut input, vrl.as_ref());
-            let row_cap = resolve_page(&mut input, &sql);
+            let row_cap = resolve_page(&mut input, &sql, vrl.as_ref());
             assert_eq!((input.req.query.size, row_cap), expected);
         }
     }

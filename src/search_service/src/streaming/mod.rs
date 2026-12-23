@@ -495,9 +495,9 @@ mod tests {
     use tracing_subscriber::Registry;
 
     use super::{
-        CAPPED_RESULTS_MSG, ChunkFinish, Emitter, PARTIAL_ERROR_RESPONSE_MESSAGE, PartitionPlan,
-        PartitionedSearch, ResolvedSearch, SearchInput, SearchVrl, Sql, add_partial_error_message,
-        apply_range_warning, apply_row_cap, stream_search,
+        CAPPED_RESULTS_MSG, ChunkFinish, Emitter, PARTIAL_ERROR_RESPONSE_MESSAGE, Pagination,
+        PartitionPlan, PartitionedSearch, ResolvedSearch, SearchInput, SearchVrl, Sql,
+        add_partial_error_message, apply_range_warning, apply_row_cap, stream_search,
     };
     use crate::{
         datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsState,
@@ -623,19 +623,28 @@ mod tests {
     }
 
     #[test]
-    fn the_row_cap_cuts_only_the_last_streaming_aggs_chunk() {
-        let input = SearchInput::new("t", "org", StreamType::Logs, Request::default());
+    fn the_row_cap_spans_partitions_and_cuts_only_the_last_streaming_aggs_chunk() {
+        let mut req = Request::default();
+        req.query.size = 3;
+        let input = SearchInput::new("t", "org", StreamType::Logs, req);
         let (tx, _rx) = mpsc::channel(1);
         let resolved = resolved(None, Some(2));
         let mut run = PartitionedSearch::new(&input, Emitter::new("t".to_string(), tx), resolved);
-        let state = StreamingAggsState::new("s".into(), String::new(), None, false);
-        run.plan = PartitionPlan::Aggregate(StreamingAggsRun::new(state, Vec::new(), false));
-
         let rows = |n: usize| Response {
             hits: (0..n).map(|a| serde_json::json!({ "a": a })).collect(),
             total: n,
             ..Default::default()
         };
+
+        for (found, last, kept) in [(1, false, 1), (3, true, 1)] {
+            let mut res = rows(found);
+            run.cut_to_page(&mut res, last);
+            assert_eq!((res.hits.len(), res.is_partial), (kept, last));
+        }
+
+        let state = StreamingAggsState::new("s".into(), String::new(), None, false);
+        run.pagination = Pagination::new(&input.req);
+        run.plan = PartitionPlan::Aggregate(StreamingAggsRun::new(state, Vec::new(), false));
         for (last, kept) in [(false, 3), (true, 2)] {
             let mut res = rows(3);
             run.cut_to_page(&mut res, last);

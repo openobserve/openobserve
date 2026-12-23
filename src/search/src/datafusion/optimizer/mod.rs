@@ -289,7 +289,7 @@ pub fn generate_physical_optimizer_rules(
         rules.push(Arc::new(SharedSubplanRule::new()));
     }
 
-    // After every rewrite, so a slice-only slice writes the same window as an answering one.
+    // After every rewrite, so a slice-only slice writes the same window as one that returns rows.
     if drain_slice {
         rules.push(Arc::new(SliceOnlyDrainRule));
     }
