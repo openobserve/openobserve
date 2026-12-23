@@ -287,7 +287,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :unpriced-models="row.unpricedModels"
             :status-tracked="costStatusTracked"
             :stream="effectiveStream"
-            :time-window="{ start: startTime, end: endTime }"
+            :time-window="rowsWindow"
             :format="formatUsd"
           />
           <LLMCostCell
@@ -299,7 +299,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :unpriced-tokens="row.unpricedTokens"
             :unpriced-models="row.unpricedModels"
             :stream="effectiveStream"
-            :time-window="{ start: startTime, end: endTime }"
+            :time-window="rowsWindow"
             :format="formatUsd"
           />
         </template>
@@ -1206,6 +1206,12 @@ function onSortChange({ column, order }: { column: string; order: SessionSortOrd
   loadSessions(undefined, undefined, true);
 }
 
+// A relative range moves on while its rows stay, so a row's links and actions use the window it was read for.
+const rowsWindow = computed(() => ({
+  start: loadedStartTime.value ?? props.startTime,
+  end: loadedEndTime.value ?? props.endTime,
+}));
+
 function handleRowClick(row: SessionRow) {
   emit("sessionSelected", row);
   router.push({
@@ -1213,8 +1219,8 @@ function handleRowClick(row: SessionRow) {
     query: {
       stream: effectiveStream.value,
       session_id: row.sessionId,
-      from: loadedStartTime.value ?? props.startTime,
-      to: loadedEndTime.value ?? props.endTime,
+      from: rowsWindow.value.start,
+      to: rowsWindow.value.end,
       org_identifier: store.state.selectedOrganization?.identifier,
       user_id: row.userId || undefined,
     },
