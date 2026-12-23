@@ -371,7 +371,7 @@ mod tests {
         let fields: Vec<Field> = columns
             .iter()
             .map(|c| match *c {
-                "_timestamp" => Field::new(*c, DataType::Int64, false),
+                "_timestamp" | "_o2_id" => Field::new(*c, DataType::Int64, false),
                 _ => Field::new(*c, DataType::Utf8, true),
             })
             .collect();
@@ -445,6 +445,103 @@ mod tests {
             for (name, total, filtered) in scans(&plan) {
                 assert_eq!(filtered, total, "{query}: {name}\n{plan}");
             }
+        }
+    }
+
+    async fn physical(sql: crate::sql::Sql, query: &str) -> Result<String> {
+        let sql = Arc::new(sql);
+        let req = crate::datafusion::request::PartitionRequest {
+            limit: 100,
+            ..Default::default()
+        };
+        let ctx = crate::datafusion::context::SearchContextBuilder::new()
+            .build(&req, &sql)
+            .await
+            .unwrap();
+        crate::datafusion::context::register_table(&ctx, &sql)
+            .await
+            .unwrap();
+        let plan = crate::datafusion::optimizer::create_physical_plan(&ctx, query, false).await?;
+        Ok(datafusion::physical_plan::displayable(plan.as_ref())
+            .indent(false)
+            .to_string())
+    }
+
+    /// `query` on `org`'s seeded `triggers` stream, as the search resolves it.
+    async fn resolved(org: &str, query: &str) -> crate::sql::Sql {
+        let stored = Schema::new(vec![
+            Field::new("_timestamp", DataType::Int64, false),
+            Field::new("key", DataType::Utf8, true),
+            Field::new("marker", DataType::Utf8, true),
+            Field::new("siem", DataType::Boolean, true),
+            Field::new("severity", DataType::Utf8, true),
+        ]);
+        infra::db_init().await.unwrap();
+        infra::schema::merge(org, "triggers", StreamType::Logs, &stored, Some(1))
+            .await
+            .unwrap();
+        let query = proto::cluster_rpc::SearchQuery {
+            sql: query.to_string(),
+            start_time: 1,
+            end_time: 2_000_000_000_000_000,
+            size: 100,
+            ..Default::default()
+        };
+        crate::sql::Sql::new(&query, org, StreamType::Logs, None)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_cte_over_hidden_triggers_plans_with_the_filter() {
+        let shapes = [
+            r#"WITH t AS (SELECT _timestamp, marker FROM "triggers") SELECT marker FROM t WHERE marker IN ('a', 'b')"#,
+            r#"WITH t AS (SELECT marker, _timestamp FROM "triggers") SELECT marker FROM t ORDER BY _timestamp DESC"#,
+            r#"WITH t AS (SELECT * FROM "triggers") SELECT count(*) FROM t"#,
+            r#"WITH t AS (SELECT key FROM "triggers") SELECT key FROM t UNION ALL SELECT key FROM "triggers""#,
+        ];
+        for query in shapes {
+            let plain = resolved("hide_rows_cte", query).await;
+            let text = plain.sql.clone();
+            physical(plain, &text)
+                .await
+                .unwrap_or_else(|e| panic!("plain {query}: {e}"));
+            let mut sql = resolved("hide_rows_cte", query).await;
+            sql.hide_rows(triggers().remove(0), &mark_columns());
+            let text = sql.sql.clone();
+            let plan = physical(sql, &text)
+                .await
+                .unwrap_or_else(|e| panic!("{query}: {e}"));
+            assert!(plan.contains("NOT"), "{query}\n{plan}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_filter_never_changes_whether_a_query_plans() {
+        // The engine's default sort cannot reach `_timestamp` through a filtered CTE that drops it.
+        let shapes = [
+            r#"WITH t AS (SELECT marker FROM "triggers") SELECT marker FROM t"#,
+            r#"WITH t AS (SELECT marker FROM "triggers") SELECT marker FROM t WHERE marker = 'a'"#,
+            r#"SELECT marker FROM (SELECT marker FROM "triggers") s"#,
+            r#"SELECT marker FROM (SELECT marker FROM "triggers") s WHERE marker = 'a'"#,
+            r#"SELECT marker FROM "triggers" WHERE marker = 'a'"#,
+            r#"SELECT * FROM "triggers""#,
+        ];
+        for query in shapes {
+            let plain = resolved("hide_rows_same", query).await;
+            let text = plain.sql.clone();
+            let plain = physical(plain, &text)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string());
+            let mut sql = resolved("hide_rows_same", query).await;
+            sql.hide_rows(triggers().remove(0), &mark_columns());
+            let text = sql.sql.clone();
+            let hidden = physical(sql, &text)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string());
+            assert_eq!(plain, hidden, "{query}");
         }
     }
 
