@@ -146,7 +146,11 @@ export function hasLLMPayload(span: any): boolean {
     if (!trimmed.startsWith('"') || !trimmed.endsWith('"')) return true;
     if (!trimmed.includes("\\")) return !/^"\s*"$/.test(trimmed);
   }
-  const input = decodeAnyValue(value);
+  // Only a quoted string gets here as text, and it is decoded with the messages.
+  return typeof value === "string" ? spanInput(span, value).hasContent : hasContent(value);
+}
+
+function hasContent(input: unknown): boolean {
   if (input === null || input === undefined) return false;
   if (typeof input === "string") return input.trim().length > 0;
   if (Array.isArray(input)) return input.length > 0;
@@ -417,7 +421,10 @@ function messageFromAnyValue(value: unknown, defaultRole: Role): Message | null 
 
 /** Out-of-array system prompts (Vertex, Gemini, Anthropic/Bedrock) become a system message. */
 export function messagesFromInput(raw: unknown): Message[] {
-  const parsed = decodeAnyValue(raw);
+  return decodedInputMessages(decodeAnyValue(raw));
+}
+
+function decodedInputMessages(parsed: unknown): Message[] {
   if (parsed == null) return [];
 
   const arr = resolveMessageArray(parsed);
@@ -462,10 +469,10 @@ export function messagesFromInput(raw: unknown): Message[] {
  * an array — promote the inner `content` into a single message.
  */
 export function messagesFromOutput(raw: unknown): Message[] {
-  return outputMessages(decodeAnyValue(raw));
+  return decodedOutputMessages(decodeAnyValue(raw));
 }
 
-function outputMessages(parsed: unknown): Message[] {
+function decodedOutputMessages(parsed: unknown): Message[] {
   if (parsed == null) return [];
 
   if (isRecord(parsed) && isRecord(parsed.content) && !("role" in parsed)) {
@@ -664,10 +671,13 @@ function perSpan<T>(project: (payload: unknown) => T) {
   };
 }
 
-const spanMessages = perSpan(messagesFromInput);
+const spanInput = perSpan((payload) => {
+  const decoded = decodeAnyValue(payload);
+  return { messages: decodedInputMessages(decoded), hasContent: hasContent(decoded) };
+});
 const spanOutput = perSpan((payload) => {
   const decoded = decodeAnyValue(payload);
-  return { messages: outputMessages(decoded), toolCalls: decodedToolCalls(decoded) };
+  return { messages: decodedOutputMessages(decoded), toolCalls: decodedToolCalls(decoded) };
 });
 
 /** Tools fall back to a time-window match when SDKs flatten the parent chain. */
@@ -692,7 +702,7 @@ export function buildTraceGroup(spans: any[]): TraceGroup | null {
     byParent.get(pid)!.push(t);
   }
 
-  const inp0 = spanMessages(llmTurns[0], getInputRaw(llmTurns[0]));
+  const inp0 = spanInput(llmTurns[0], getInputRaw(llmTurns[0])).messages;
   const sys = inp0.find((m) => m.role === "system");
 
   const rootSpan = spans.find((s) => s.span_kind === "2" && !s.reference_parent_span_id);
@@ -739,7 +749,7 @@ export function buildTraceGroup(spans: any[]): TraceGroup | null {
     }
     if (i === 0) attached = [...leadingTools, ...attached];
 
-    const inputMessages = i === 0 ? inp0 : spanMessages(turnSpan, getInputRaw(turnSpan));
+    const inputMessages = i === 0 ? inp0 : spanInput(turnSpan, getInputRaw(turnSpan)).messages;
     const followupUsers: Message[] = [];
     for (const m of inputMessages) {
       if (m.role !== "user") continue;
@@ -844,7 +854,7 @@ export function buildTurnDetail(traceId: string, spans: any[]): TurnDetail {
       if (m) model = m;
     }
     if (!userMessage) {
-      const inputMsgs = spanMessages(sp, sp.gen_ai_input_messages);
+      const inputMsgs = spanInput(sp, sp.gen_ai_input_messages).messages;
       for (let i = inputMsgs.length - 1; i >= 0; i--) {
         if (inputMsgs[i].role === "user" && inputMsgs[i].content) {
           userMessage = { role: "user", content: raw(inputMsgs[i].content) };
