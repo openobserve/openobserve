@@ -60,6 +60,7 @@ const ODialogStub = {
     secondaryButtonLabel: String,
     persistent: { type: Boolean, default: false },
     showClose: { type: Boolean, default: true },
+    primaryButtonDisabled: { type: Boolean, default: false },
   },
   emits: ["update:open", "click:secondary"],
   template: '<div v-if="open" data-test="dialog-stub"><slot /></div>',
@@ -241,7 +242,9 @@ describe("NewIncidentDialog", () => {
   });
 
   it("still works when the services query fails", async () => {
-    (serviceVersions.services as any).mockRejectedValue(new Error("forbidden"));
+    (serviceVersions.services as any).mockRejectedValue(
+      Object.assign(new Error("forbidden"), { isAxiosError: true, response: { status: 403 } }),
+    );
     (serviceVersions.openIncident as any).mockResolvedValue({
       data: { incident_id: "i-1", created: true },
     });
@@ -250,6 +253,7 @@ describe("NewIncidentDialog", () => {
     expect(wrapper.vm.serviceOptions).toEqual([]);
 
     await fill({ title: "T", service: "typed-service" });
+    expect(wrapper.findComponent({ name: "ODialog" }).props("primaryButtonDisabled")).toBe(false);
     await submit();
     expect(serviceVersions.openIncident).toHaveBeenCalledWith(
       "default",
@@ -406,6 +410,22 @@ describe("NewIncidentDialog", () => {
 
     resolve({ data: { services: [row("web", "k8s:c1/shop")], verdict_counts: {} } });
     await flushPromises();
+    expect(wrapper.vm.form.state.values.where_key).toBe("k8s:c1/shop");
+  });
+
+  it("disables Create until the chosen service's places load", async () => {
+    let resolve: (value: unknown) => void = () => {};
+    (serviceVersions.services as any).mockReturnValue(new Promise((r) => (resolve = r)));
+    wrapper = mountDialog();
+    const disabled = () =>
+      wrapper.findComponent({ name: "ODialog" }).props("primaryButtonDisabled");
+    await flushPromises();
+    expect(disabled()).toBe(false);
+    await fill({ service: "web" });
+    expect(disabled()).toBe(true);
+    resolve({ data: { services: [row("web", "k8s:c1/shop")], verdict_counts: {} } });
+    await flushPromises();
+    expect(disabled()).toBe(false);
     expect(wrapper.vm.form.state.values.where_key).toBe("k8s:c1/shop");
   });
 

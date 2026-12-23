@@ -22,6 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :form-id="FORM_ID"
     :primary-button-label="t('common.create')"
     :secondary-button-label="t('common.cancel')"
+    :primary-button-disabled="placesLoading"
     :persistent="saving"
     :show-close="!saving"
     data-test="incident-new-incident-dialog"
@@ -164,6 +165,8 @@ const knownPlaces = computed(() =>
     t,
   ),
 );
+// A submit before the places load would send the default place, not the service's only one.
+const placesLoading = computed(() => catalog.isLoading.value);
 
 const severityOptions = [
   { label: t("alerts.incidents.severityCritical"), value: INCIDENT_SEVERITIES[0] },
