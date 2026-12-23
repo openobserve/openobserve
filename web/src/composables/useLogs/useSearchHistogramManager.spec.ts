@@ -363,7 +363,7 @@ describe("useSearchHistogramManager", () => {
       expect(mockState.searchObj.loadingHistogram).toBe(true);
     });
 
-    it("should use time_offset when available", async () => {
+    it("counts the whole search range, not the last partition", async () => {
       // Use mockState directly
       mockState.searchObj.data.queryResults = {
         total: 50,
@@ -391,8 +391,8 @@ describe("useSearchHistogramManager", () => {
         initializeSearchConnection,
       );
 
-      expect(queryReq.query.start_time).toBe(1000);
-      expect(queryReq.query.end_time).toBe(2000);
+      expect(queryReq.query.start_time).toBe(0);
+      expect(queryReq.query.end_time).toBe(5000);
     });
   });
 });

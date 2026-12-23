@@ -288,7 +288,7 @@ describe("useHistogram Composable", () => {
       });
     });
 
-    it("keeps the exact total's lower-bound suffix", () => {
+    it("marks the total as a lower bound only until the count arrives", () => {
       mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
       mockState.searchObj.data.queryResults.total = 1234567;
       mockState.searchObj.meta.showHistogram = false;
@@ -297,6 +297,12 @@ describe("useHistogram Composable", () => {
       expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({
         total: "1.2M+",
         totalExact: "1,234,567+",
+      });
+
+      mockState.searchObj.data.queryResults.aggs = [{ zo_sql_num: 1234567 }];
+      expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({
+        total: "1.2M",
+        totalExact: "1,234,567",
       });
     });
 

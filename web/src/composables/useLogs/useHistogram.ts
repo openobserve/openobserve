@@ -83,18 +83,11 @@ export const useHistogram = () => {
       }
 
       let plusSign: string = "";
+      // Without the count's rows the total is only the page plus one, so more events may exist.
       if (
-        searchObj.data.queryResults?.partitionDetail?.partitions?.length > 1 &&
         endCount < totalCount &&
-        searchObj.meta.showHistogram == false
-      ) {
-        plusSign = "+";
-      }
-
-      if (
-        searchObj.communicationMethod === "streaming" &&
-        endCount < totalCount &&
-        !searchObj.meta.showHistogram
+        !searchObj.meta.showHistogram &&
+        !searchObj.data.queryResults.aggs?.length
       ) {
         plusSign = "+";
       }
