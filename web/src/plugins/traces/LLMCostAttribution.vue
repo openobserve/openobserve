@@ -148,7 +148,7 @@ import {
   classicColorPaletteLightTheme,
   getDistinctSeriesColors,
 } from "@/utils/dashboard/colorPalette";
-import { useInsightsLoad, type InsightsView } from "./composables/useInsightsLoad";
+import type { InsightsView } from "./composables/useInsightsLoad";
 import { useShownAnswer } from "./composables/useShownAnswer";
 import { costAttributionCache } from "./llmInsightsCache";
 import {
@@ -183,7 +183,7 @@ const { getStream } = useStreams(t);
 
 type AttributionView = InsightsView & { dim: FilterDim };
 const dim = ref<FilterDim>("model");
-const { shown, held, loading, load, viewKey } = useShownAnswer<AttributionView, AttributionAnswer>(
+const { shown, loading, load, viewKey } = useShownAnswer<AttributionView, AttributionAnswer>(
   costAttributionCache,
   (view) => view.dim === dim.value,
 );
@@ -352,8 +352,4 @@ function pickDim(next: FilterDim) {
 }
 
 watch(() => props.view, ask, { immediate: true });
-// After a Cancel the toggle names the rows that stay.
-useInsightsLoad().onEnd(() => {
-  if (held.value) dim.value = held.value.view.dim;
-});
 </script>

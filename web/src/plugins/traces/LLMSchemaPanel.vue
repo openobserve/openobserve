@@ -39,8 +39,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          needs an explicit full size to fill the box — without it the echarts
          canvas collapses to a sliver. -->
     <div class="llm-schema-panel__body relative h-55 w-full">
+      <div
+        v-if="isStopped"
+        class="flex h-full items-center justify-center"
+        data-test="llm-panel-cancelled"
+      >
+        <OEmptyState
+          size="inline"
+          icon="bar-chart"
+          :title="t('emptyState.searchCancelled.title')"
+          :backdrop="false"
+        />
+      </div>
       <PanelSchemaRenderer
-        v-if="chartData"
+        v-else-if="chartData"
         class="llm-schema-panel__renderer h-full w-full"
         :panelSchema="chartData"
         :selectedTimeObj="selectedTimeObj"
@@ -57,6 +69,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         ]"
         @last-triggered-at-update="askedView = view"
         @metadata-update="onRead"
+        @loading-state-change="onLoading"
+        @load-ended-without-fetch="(isShown: boolean) => isShown && (answer = 'landed')"
         :width="6"
         :height="6"
       />
@@ -65,10 +79,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { computed, shallowRef } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import PanelSchemaRenderer from "@/components/dashboards/PanelSchemaRenderer.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import { dropPanelCache } from "@/composables/dashboard/usePanelCache";
 import LLMPanelCard from "./LLMPanelCard.vue";
 import { type LLMPanelDef, renderPanelSql } from "./config/llmInsightsPanels";
 import { buildLLMPanelSchema } from "./llmPanelSchema";
@@ -111,6 +127,31 @@ function onRead(chart: { queries?: { startTime: number; endTime: number }[] } | 
   const { startTime, endTime } = chart?.queries?.[0] ?? askedView;
   shownView.value = { ...askedView, startTime, endTime };
 }
+
+let answer: "asked" | "reading" | "landed" = "asked";
+/** Only a run that started since `view` was asked for can answer it, not the end of the one before. */
+function onLoading(isLoading: boolean) {
+  if (isLoading) answer = "reading";
+  else if (answer === "reading") answer = "landed";
+}
+
+// Set by the page's Cancel. It unmounts the renderer, which stops its search or its wait to become visible.
+const isStopped = ref(false);
+watch(
+  () => props.view,
+  () => {
+    answer = "asked";
+    isStopped.value = false;
+  },
+);
+page.onEnd(() => {
+  if (answer === "landed") return;
+  isStopped.value = true;
+  // The chart mounts again with the next load, which must not restore what this one was to replace.
+  const org = store.state.selectedOrganization?.identifier ?? "";
+  if (props.folderId && props.dashboardId && chartData.value)
+    void dropPanelCache(org, props.folderId, props.dashboardId, chartData.value.id);
+});
 
 // Chart times are shifted into the viewer's timezone.
 function onChartClick(params: any) {

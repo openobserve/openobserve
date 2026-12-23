@@ -2197,6 +2197,8 @@ pageLoad.onEnd(() => {
   switching.value = false;
   kpiPending.value = false;
   endNumbers();
+  // The cost tile reads the health check, so it must be of the window the totals are of.
+  if (dataHealthWindow.value?.end !== kpiView.value?.endTime) resetDataHealth();
   versionCompare.cancel();
   // A stopped filter check never settles, so its overlay ends here.
   checkingFilter.value = false;

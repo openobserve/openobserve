@@ -39,8 +39,9 @@ export function useShownAnswer<V extends InsightsView, A>(
   const { executeQuery, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
   const last = shallowRef<ShownAnswer<V, A> | null>(null);
   // null: nothing is known of what the page names, which a panel must not report as "none".
-  const held = computed(() => (page.fits(last.value?.view) ? last.value : null));
-  const shown = computed(() => (held.value && isNamed(held.value.view) ? held.value : null));
+  const shown = computed(() =>
+    last.value && page.fits(last.value.view) && isNamed(last.value.view) ? last.value : null,
+  );
   const asking = ref(false);
   const loading = computed(() => asking.value || (page.isLoading() && !shown.value));
   let seq = 0;
@@ -95,8 +96,12 @@ export function useShownAnswer<V extends InsightsView, A>(
     asking.value = false;
   }
 
-  page.onEnd(stop);
+  // The answer before stays only where nothing newer was asked for: beside parts that did load it would pass for new.
+  page.onEnd(() => {
+    if (asking.value) last.value = null;
+    stop();
+  });
   onBeforeUnmount(stop);
 
-  return { shown, held, loading, load, viewKey: page.viewKey };
+  return { shown, loading, load, viewKey: page.viewKey };
 }

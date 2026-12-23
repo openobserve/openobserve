@@ -109,24 +109,34 @@ describe("useShownAnswer", () => {
   });
 
   it.each([
-    { name: "keeps the answer a refresh was to replace", asked: "a", kept: ["first"] },
-    { name: "keeps nothing of another selection", asked: "b", kept: undefined },
-  ])("on Cancel, $name and drops the late one", async ({ asked, kept }) => {
+    { of: "a refresh of the same selection", asked: "a" },
+    { of: "another selection", asked: "b" },
+  ])(
+    "on Cancel of $of, shows nothing, neither the answer before nor the late one",
+    async ({ asked }) => {
+      const { panel, load, end } = mountPanel();
+      executeQuery.mockResolvedValueOnce(["first"]);
+      await load(viewOf());
+      const late = Promise.withResolvers<string[]>();
+      executeQuery.mockReturnValue(late.promise);
+      void load(viewOf({ key: asked, cacheKey: asked, startTime: 3, endTime: 4 }));
+      void load(viewOf({ key: asked, cacheKey: asked, startTime: 5, endTime: 6, refreshKey: 1 }));
+
+      end();
+      expect(panel.loading.value).toBe(false);
+      late.resolve(["late"]);
+      await flushPromises();
+      expect(panel.shown.value).toBeNull();
+      expect(cache.has(asked)).toBe(asked === "a");
+    },
+  );
+
+  it("keeps an answer that landed before the Cancel", async () => {
     const { panel, load, end } = mountPanel();
     executeQuery.mockResolvedValueOnce(["first"]);
     await load(viewOf());
-    const late = Promise.withResolvers<string[]>();
-    executeQuery.mockReturnValue(late.promise);
-    // Twice: a refresh of a selection that never answered changes nothing.
-    void load(viewOf({ key: asked, cacheKey: asked, startTime: 3, endTime: 4 }));
-    void load(viewOf({ key: asked, cacheKey: asked, startTime: 5, endTime: 6, refreshKey: 1 }));
-
     end();
-    expect(panel.loading.value).toBe(false);
-    late.resolve(["late"]);
-    await flushPromises();
-    expect(panel.shown.value?.answer).toEqual(kept);
-    expect(cache.has(asked)).toBe(asked === "a");
+    expect(panel.shown.value?.answer).toEqual(["first"]);
   });
 
   it("shows an answer only while the page names its view, and waits while the page loads another", async () => {
