@@ -14246,6 +14246,7 @@
       "servicenowPickSecret": "Kies een geheim",
       "servicenowSecretRequired": "Kies een geheim.",
       "servicenowUsernameColon": "De gebruikersnaam mag geen dubbele punt (:) bevatten.",
+      "servicenowSecretAlone": "Gebruik één secret afzonderlijk, zonder andere tekst.",
       "usernameRequired": "Gebruikersnaam is vereist",
       "passwordRequired": "Wachtwoord is vereist",
       "emailRecipients": "E-mailadressen van ontvangers",

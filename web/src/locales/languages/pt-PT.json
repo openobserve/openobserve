@@ -14246,6 +14246,7 @@
       "servicenowPickSecret": "Selecione um segredo",
       "servicenowSecretRequired": "Selecione um segredo.",
       "servicenowUsernameColon": "O nome de utilizador não pode conter dois pontos (:).",
+      "servicenowSecretAlone": "Utilize um segredo isoladamente, sem qualquer outro texto.",
       "usernameRequired": "Nome de utilizador é obrigatório",
       "passwordRequired": "Palavra-passe é obrigatória",
       "emailRecipients": "Endereços de e-mail do destinatário",

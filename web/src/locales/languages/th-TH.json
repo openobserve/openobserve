@@ -14244,6 +14244,7 @@
       "servicenowPickSecret": "เลือกซีเคร็ต",
       "servicenowSecretRequired": "เลือกซีเคร็ต",
       "servicenowUsernameColon": "ชื่อผู้ใช้ต้องไม่มีเครื่องหมายโคลอน (:)",
+      "servicenowSecretAlone": "ใช้ข้อมูลลับเพียงรายการเดียวโดยไม่มีข้อความอื่น",
       "usernameRequired": "Username is required",
       "passwordRequired": "Password is required",
       "emailRecipients": "Recipient Email Addresses",

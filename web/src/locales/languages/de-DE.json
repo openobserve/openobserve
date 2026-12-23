@@ -14246,6 +14246,7 @@
       "servicenowPickSecret": "Geheimnis auswählen",
       "servicenowSecretRequired": "Wählen Sie ein Geheimnis.",
       "servicenowUsernameColon": "Der Benutzername darf keinen Doppelpunkt (:) enthalten.",
+      "servicenowSecretAlone": "Verwenden Sie ein Secret allein, ohne weiteren Text.",
       "usernameRequired": "Benutzername ist erforderlich",
       "passwordRequired": "Passwort ist erforderlich",
       "emailRecipients": "E-Mail-Adressen der Empfänger",

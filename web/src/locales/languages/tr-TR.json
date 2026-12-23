@@ -14246,6 +14246,7 @@
       "servicenowPickSecret": "Bir gizli değer seçin",
       "servicenowSecretRequired": "Bir gizli değer seçin.",
       "servicenowUsernameColon": "Kullanıcı adı iki nokta üst üste (:) içeremez.",
+      "servicenowSecretAlone": "Tek bir gizli anahtarı tek başına kullanın, başka metin olmadan.",
       "usernameRequired": "Kullanıcı adı gereklidir",
       "passwordRequired": "Şifre gereklidir",
       "emailRecipients": "Alıcı E-posta Adresleri",

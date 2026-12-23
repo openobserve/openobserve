@@ -14246,6 +14246,7 @@
       "servicenowPickSecret": "Chọn một secret",
       "servicenowSecretRequired": "Chọn một secret.",
       "servicenowUsernameColon": "Tên người dùng không được chứa dấu hai chấm (:).",
+      "servicenowSecretAlone": "Chỉ dùng một secret riêng lẻ, không kèm văn bản nào khác.",
       "usernameRequired": "Tên người dùng là bắt buộc",
       "passwordRequired": "Mật khẩu là bắt buộc",
       "emailRecipients": "Địa chỉ email người nhận",

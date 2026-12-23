@@ -14246,6 +14246,7 @@
       "servicenowPickSecret": "选择密钥",
       "servicenowSecretRequired": "请选择密钥。",
       "servicenowUsernameColon": "用户名不能包含冒号 (:)。",
+      "servicenowSecretAlone": "单独使用一个密钥，不要包含其他文本。",
       "usernameRequired": "用户名是必填项",
       "passwordRequired": "密码是必填项",
       "emailRecipients": "收件人电子邮件地址",
