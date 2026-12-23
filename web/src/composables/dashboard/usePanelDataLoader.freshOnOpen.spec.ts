@@ -38,7 +38,7 @@ const fakes = vi.hoisted(() => ({
   deleteRunningQueries: null as any,
   traceCounter: 0,
   streamLookup: null as any,
-  annotations: [] as any[],
+  annotations: [] as any[] | Promise<any[]>,
 }));
 
 vi.mock("./usePanelCache", () => ({
@@ -694,6 +694,60 @@ describe("usePanelDataLoader: fresh on open", () => {
 
       expect(panel.loader.annotations.value).toEqual([{ annotation_id: "a1" }]);
       expect(fakes.saves).toHaveLength(0);
+    });
+
+    it("when the annotations of a cancelled refresh arrive over the restored rows", async () => {
+      await seedCache(10);
+      const entryBefore = fakes.cache.get("panel-1");
+      let land: (annotations: any[]) => void = () => {};
+      fakes.annotations = new Promise<any[]>((resolve) => (land = resolve));
+      const { loader } = mountPanel({ visit: createVisit(), withAnnotations: true });
+      await settle();
+      expect(fakes.streams).toHaveLength(1);
+
+      window.dispatchEvent(new Event("cancelQuery"));
+      land([{ annotation_id: "a1" }]);
+      await settle();
+
+      expect(loader.data.value).toEqual([hits(10)]);
+      expect(loader.annotations.value).toEqual([]);
+      expect(fakes.saves).toHaveLength(0);
+      expect(fakes.cache.get("panel-1")).toBe(entryBefore);
+    });
+
+    it("when the annotations of a run that was cut short arrive while the next load waits", async () => {
+      let land: (annotations: any[]) => void = () => {};
+      fakes.annotations = new Promise<any[]>((resolve) => (land = resolve));
+      const panel = mountPanel({ visit: createVisit(AUTO_RUN_OFF), withAnnotations: true });
+      await settle();
+      await endPartialRun(panel, 42);
+
+      panel.selectedTimeObj.value = windowEndingAt(NOW + 60_000);
+      await vi.advanceTimersByTimeAsync(10);
+      land([{ annotation_id: "a1" }]);
+      await vi.advanceTimersByTimeAsync(10);
+
+      expect(fakes.streams).toHaveLength(1);
+      expect(panel.loader.annotations.value).toEqual([]);
+      expect(fakes.saves).toHaveLength(0);
+    });
+
+    it("but not the late annotations of a run that had landed before Cancel", async () => {
+      let land: (annotations: any[]) => void = () => {};
+      fakes.annotations = new Promise<any[]>((resolve) => (land = resolve));
+      mountPanel({ visit: createVisit(AUTO_RUN_OFF), withAnnotations: true });
+      await settle();
+      sendHits(0, 42);
+      endStream(0);
+      await settle();
+
+      window.dispatchEvent(new Event("cancelQuery"));
+      land([{ annotation_id: "a1" }]);
+      await settle();
+
+      const { value, cacheTimeRange } = fakes.cache.get("panel-1");
+      expect([value.data, value.annotations]).toEqual([[hits(42)], [{ annotation_id: "a1" }]]);
+      expect(cacheTimeRange.end_time).toBe(NOW);
     });
 
     it("when the executor drops an aborted run before it streams", async () => {

@@ -709,7 +709,9 @@ export const usePanelSQLExecutor = (ctx: {
             );
 
             // Wait for annotations to complete (started in parallel earlier)
-            state.annotations = await annotationsPromise;
+            const annotations = await annotationsPromise;
+            if (runToken !== sqlRunToken) return;
+            state.annotations = annotations;
           } catch (error) {
             // Process API error for "sql"
             processApiError(error, "sql");
@@ -870,7 +872,10 @@ export const usePanelSQLExecutor = (ctx: {
 
           // Wait for annotations to complete if they were started
           if (annotationsPromise) {
-            state.annotations = await annotationsPromise;
+            const annotations = await annotationsPromise;
+            // The rows on screen are another run's by now: saving them would stamp them with this run's window.
+            if (runToken !== sqlRunToken) return;
+            state.annotations = annotations;
           }
           if (!state.loading) {
             saveCurrentStateToCache();
@@ -1354,7 +1359,9 @@ export const usePanelSQLExecutor = (ctx: {
     });
 
     // Wait for annotations to complete (started in parallel)
-    state.annotations = await annotationsPromise;
+    const annotations = await annotationsPromise;
+    if (runToken !== sqlRunToken) return;
+    state.annotations = annotations;
   };
 
   // Lets the loader supersede the running stream as soon as it schedules a rerun, not after its debounce.

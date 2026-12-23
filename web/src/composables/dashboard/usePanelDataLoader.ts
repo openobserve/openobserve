@@ -392,6 +392,8 @@ export const usePanelDataLoader = (
     // Before the restore below, which may put the cached result back over the streamed rows.
     flushHitsBuffer();
     const keptRestoredResult = refreshAfterRestore.release(true);
+    // Back on the restored rows, so what still arrives of the run, such as its annotations, belongs to none on screen.
+    if (keptRestoredResult) invalidateRun();
     // Only set isPartialData to true if the panel was still loading
     if (state.loading && !keptRestoredResult) {
       state.isPartialData = true; // Set to true when cancelled
