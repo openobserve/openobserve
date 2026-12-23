@@ -1226,6 +1226,9 @@ pub struct StreamSettings {
     pub index_fields_updated_at: HashMap<String, i64>,
     #[serde(default)]
     pub security: Option<SecuritySourceSetting>,
+    /// A stored `security` value this server cannot decode; it may hold a Security source.
+    #[serde(skip)]
+    pub security_unreadable: bool,
 }
 
 impl Default for StreamSettings {
@@ -1253,6 +1256,7 @@ impl Default for StreamSettings {
             cross_links: Vec::new(),
             storage_type: StorageType::Normal,
             security: None,
+            security_unreadable: false,
         }
     }
 }
@@ -1517,11 +1521,16 @@ impl From<&str> for StreamSettings {
             .and_then(Value::as_str)
             .and_then(|s| s.parse::<StorageType>().ok())
             .unwrap_or_default();
-        let security = settings.get("security").and_then(|value| {
-            json::from_value::<SecuritySourceSetting>(value.clone())
-                .inspect_err(|e| log::warn!("ignoring unreadable stream security setting: {e}"))
-                .ok()
-        });
+        let (security, security_unreadable) = match settings.get("security") {
+            None | Some(Value::Null) => (None, false),
+            Some(value) => match json::from_value::<SecuritySourceSetting>(value.clone()) {
+                Ok(security) => (Some(security), false),
+                Err(e) => {
+                    log::warn!("unreadable stream security setting: {e}");
+                    (None, true)
+                }
+            },
+        };
         Self {
             partition_keys,
             full_text_search_keys,
@@ -1545,6 +1554,7 @@ impl From<&str> for StreamSettings {
             cross_links,
             storage_type,
             security,
+            security_unreadable,
         }
     }
 }
@@ -2864,6 +2874,18 @@ mod tests {
         let text = json::to_string(&settings).unwrap();
         assert!(text.contains("\"security\""), "{text}");
         assert_eq!(StreamSettings::from(text.as_str()).security, Some(security));
+    }
+
+    #[test]
+    fn test_an_undecodable_security_setting_is_marked_unreadable() {
+        let unreadable = StreamSettings::from(r#"{"security": {"verdict": "not-a-verdict"}}"#);
+        assert_eq!(unreadable.security, None);
+        assert!(unreadable.security_unreadable);
+        for text in [r#"{}"#, r#"{"security": null}"#] {
+            assert!(!StreamSettings::from(text).security_unreadable, "{text}");
+        }
+        let text = json::to_string(&unreadable).unwrap();
+        assert!(!text.contains("unreadable"), "{text}");
     }
 
     #[test]

@@ -17386,6 +17386,7 @@
     "destinationsLoadError": "Error al cargar los destinos"
   },
   "alert_destinations": {
+    "chooseTypeRequired": "Elige un tipo de destino",
     "chooseTypeTitle": "Elegir tipo",
     "selectDestinationType": "Tipo de destino",
     "connectionStepTitle": "Conexión",
@@ -17832,6 +17833,7 @@
       "noMatchHint": "Intenta eliminar un filtro de etiqueta, limpiar las selecciones de prefijo/sufijo, o cambiar de “Con datos” a “Todas”.",
       "noMatchHintFavorites": "Intenta eliminar un filtro de etiqueta, o cambiar de “Con datos” a “Todos”.",
       "noMatchYet": "Aún no se han encontrado métricas con datos",
+      "scanning": "Comprobando si hay datos en las métricas…",
       "noMatchYetHint": "Las métricas comprobadas hasta ahora no han devuelto datos. Muestra más para seguir buscando.",
       "clearAllFilters": "Limpiar todos los filtros",
       "emptyActions": {

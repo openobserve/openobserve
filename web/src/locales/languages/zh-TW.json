@@ -17381,6 +17381,7 @@
     "destinationsLoadError": "載入目標時發生錯誤"
   },
   "alert_destinations": {
+    "chooseTypeRequired": "選擇目標類型",
     "chooseTypeTitle": "選擇類型",
     "selectDestinationType": "選擇目標類型",
     "connectionStepTitle": "連線",
@@ -17827,6 +17828,7 @@
       "noMatchHint": "請嘗試移除標籤篩選器、清除前綴/後綴選項，或從「有資料」切換為「全部」。",
       "noMatchHintFavorites": "嘗試移除標籤篩選器，或從「有資料」切換至「全部」。",
       "noMatchYet": "尚未找到含有資料的指標",
+      "scanning": "正在檢查指標是否有資料…",
       "noMatchYetHint": "目前檢查的指標未傳回資料。顯示更多以繼續尋找。",
       "clearAllFilters": "清除所有篩選器",
       "emptyActions": {

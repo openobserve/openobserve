@@ -17386,6 +17386,7 @@
     "destinationsLoadError": "대상 불러오기 오류"
   },
   "alert_destinations": {
+    "chooseTypeRequired": "대상 유형을 선택하세요",
     "chooseTypeTitle": "유형 선택",
     "selectDestinationType": "대상 유형 선택",
     "connectionStepTitle": "연결",
@@ -17832,6 +17833,7 @@
       "noMatchHint": "라벨 필터를 제거하거나, 접두사/접미사 선택을 지우거나, \"데이터 있음\"에서 \"전체\"로 전환해 보세요.",
       "noMatchHintFavorites": "레이블 필터를 제거하거나 “With data”에서 “All”로 전환해 보십시오.",
       "noMatchYet": "아직 데이터가 있는 메트릭을 찾지 못했습니다",
+      "scanning": "메트릭에 데이터가 있는지 확인하는 중…",
       "noMatchYetHint": "지금까지 확인한 메트릭에서 데이터가 반환되지 않았습니다. 계속 찾으려면 더 표시하세요.",
       "clearAllFilters": "모든 필터 지우기",
       "emptyActions": {

@@ -17386,6 +17386,7 @@
     "destinationsLoadError": "Lỗi khi tải các đích"
   },
   "alert_destinations": {
+    "chooseTypeRequired": "Chọn loại đích",
     "chooseTypeTitle": "Chọn Loại",
     "selectDestinationType": "Chọn Loại Đích",
     "connectionStepTitle": "Kết nối",
@@ -17832,6 +17833,7 @@
       "noMatchHint": "Hãy thử xóa bộ lọc nhãn, xóa lựa chọn tiền tố/hậu tố, hoặc chuyển từ “Có dữ liệu” sang “Tất cả”.",
       "noMatchHintFavorites": "Thử loại bỏ bộ lọc nhãn hoặc chuyển từ “Có dữ liệu” sang “Tất cả”.",
       "noMatchYet": "Chưa tìm thấy chỉ số nào có dữ liệu",
+      "scanning": "Đang kiểm tra chỉ số để tìm dữ liệu…",
       "noMatchYetHint": "Các chỉ số đã kiểm tra đến giờ không trả về dữ liệu. Hiển thị thêm để tiếp tục tìm.",
       "clearAllFilters": "Xóa tất cả bộ lọc",
       "emptyActions": {

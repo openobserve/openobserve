@@ -1124,6 +1124,10 @@
       "notifyFailingHint": "Esta regra disparou, mas não foi possível entregar a última notificação. Verifique os respetivos destinos no Histórico.",
       "correlationWindow": "Definido pelo intervalo de tempo da correlação",
       "createForbidden": "Criar uma deteção requer a permissão de Segurança",
+      "columnsForbidden": "Adicionar as colunas que esta regra lê requer a permissão de autor de Segurança, numa fonte de Segurança que possa ler",
+      "columnsFailed": "Não foi possível adicionar as colunas que esta regra lê",
+      "columnsRefused": "Não foi possível adicionar as colunas que esta regra lê: {reason}",
+      "unseenNotSource": "{stream} não é uma fonte de Segurança, por isso as colunas que esta regra lê ({fields}) não podem ser adicionadas. Inclua primeiro o stream nas fontes de Segurança.",
       "preview": {
         "run": "Pré-visualizar no histórico",
         "hint": "Executa a regra no intervalo escolhido tal como o agendador e indica o que teria disparado",
@@ -1771,12 +1775,10 @@
       "remove": {
         "action": "Remover",
         "title": "Remover indicador",
-        "message": "Remover {indicator} de {table}? A lista é lida e reescrita sem ele, mantendo todas as outras linhas tal como estão armazenadas. Isto não é atómico: os indicadores adicionados a {table} por outra pessoa durante esta operação serão perdidos.",
+        "message": "Remover {indicator} de {table}? O servidor remove todas as linhas que o contêm e mantém todas as outras linhas e colunas. As edições em {table} são executadas uma de cada vez e, se a remoção falhar, a lista é reposta.",
         "confirm": "Remover",
         "done": "Removido {indicator} | Removidas {n} linhas com {indicator}",
         "failed": "Não foi possível remover o indicador",
-        "tooLarge": "{table} tem {n} linhas, mais do que esta página consegue ler, pelo que não pode ser reescrita em segurança. Edite-a na página Tabelas de enriquecimento.",
-        "unverified": "{table} não pôde ser lida na totalidade, pelo que não pode ser reescrita em segurança. Tente novamente ou edite-a na página Tabelas de enriquecimento.",
         "feedHint": "Esta lista é atualizada a partir de um feed; remova o indicador no feed.",
         "feedUnknown": "Não foi possível verificar se esta lista é alimentada a partir de um URL. Recarregue a página para remover indicadores.",
         "notFound": "{indicator} já não está em {table}; pode já ter sido removido."
@@ -1829,7 +1831,6 @@
         "allPresent": "Todos os indicadores já estão em {table}",
         "addedSkippedDupes": "Adicionado {n} indicador a {table}; {dupes} já existia | Adicionados {n} indicadores a {table}; {dupes} já existiam",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} não tem uma coluna indicator, ioc ou value, pelo que não é possível adicionar-lhe indicadores. Escolha outra lista.",
         "replaceTitle": "Substituir a lista",
         "replaceMessage": "Importar com a opção de acrescentar desativada substitui {table} por completo: todas as linhas existentes, as suas colunas e definições são removidas e apenas ficam os indicadores deste ficheiro.",
         "replaceConfirm": "Substituir",

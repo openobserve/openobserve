@@ -17386,6 +17386,7 @@
     "destinationsLoadError": "Fout bij het laden van bestemmingen"
   },
   "alert_destinations": {
+    "chooseTypeRequired": "Kies een bestemmingstype",
     "chooseTypeTitle": "Kies type",
     "selectDestinationType": "Selecteer bestemmingstype",
     "connectionStepTitle": "Verbinding",
@@ -17832,6 +17833,7 @@
       "noMatchHint": "Probeer een labelfilter te verwijderen, voorvoegsel/achtervoegsel selecties te wissen, of te schakelen van “Met gegevens” naar “Alle”.",
       "noMatchHintFavorites": "Probeer een labelfilter te verwijderen, of schakel van “Met gegevens” naar “Alles”.",
       "noMatchYet": "Nog geen metrieken met gegevens gevonden",
+      "scanning": "Metrieken controleren op gegevens…",
       "noMatchYetHint": "De tot nu toe gecontroleerde metrieken leverden geen gegevens op. Toon meer om verder te zoeken.",
       "clearAllFilters": "Alle filters wissen",
       "emptyActions": {

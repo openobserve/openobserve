@@ -17386,6 +17386,7 @@
     "destinationsLoadError": "Hedefler yüklenirken hata oluştu"
   },
   "alert_destinations": {
+    "chooseTypeRequired": "Bir hedef türü seçin",
     "chooseTypeTitle": "Tür seçin",
     "selectDestinationType": "Hedef türü",
     "connectionStepTitle": "Bağlantı",
@@ -17832,6 +17833,7 @@
       "noMatchHint": "Bir etiket filtresini kaldırmayı, ön ek/son ek seçimlerini temizlemeyi veya “Veri ile”den “Tümü”ne geçmeyi deneyin.",
       "noMatchHintFavorites": "Bir etiket filtresini kaldırmayı veya \"Veriyle\"den \"Tümü\"ne geçmeyi deneyin.",
       "noMatchYet": "Henüz verisi olan metrik bulunamadı",
+      "scanning": "Metriklerde veri denetleniyor…",
       "noMatchYetHint": "Şu ana kadar kontrol edilen metrikler veri döndürmedi. Aramaya devam etmek için daha fazla göster.",
       "clearAllFilters": "Tüm filtreleri temizle",
       "emptyActions": {

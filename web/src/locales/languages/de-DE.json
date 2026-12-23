@@ -17386,6 +17386,7 @@
     "destinationsLoadError": "Fehler beim Laden der Ziele"
   },
   "alert_destinations": {
+    "chooseTypeRequired": "Zieltyp auswählen",
     "chooseTypeTitle": "Typ auswählen",
     "selectDestinationType": "Zieltyp",
     "connectionStepTitle": "Verbindung",
@@ -17832,6 +17833,7 @@
       "noMatchHint": "Versuchen Sie, einen Label-Filter zu entfernen, die Präfix-/Suffix-Auswahlen zu löschen oder von „Mit Daten“ auf „Alle“ umzuschalten.",
       "noMatchHintFavorites": "Versuchen Sie, einen Label-Filter zu entfernen oder von „Mit Daten“ zu „Alle“ zu wechseln.",
       "noMatchYet": "Noch keine Metriken mit Daten gefunden",
+      "scanning": "Metriken werden auf Daten geprüft…",
       "noMatchYetHint": "Die bisher geprüften Metriken lieferten keine Daten. Zeigen Sie mehr an, um weiter zu suchen.",
       "clearAllFilters": "Alle Filter löschen",
       "emptyActions": {
