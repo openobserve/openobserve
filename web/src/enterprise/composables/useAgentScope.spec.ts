@@ -379,6 +379,33 @@ describe("useAgentScope — Shape 1 (allAgents:true, Sessions/LLM)", () => {
     expect(scope.agents.value).toEqual([agentB]);
   });
 
+  it("starts no request once its page is gone", async () => {
+    let scope!: ReturnType<typeof useAgentScope>;
+    const wrapper = mount({
+      setup() {
+        scope = useAgentScope({
+          filterMode: ref("agent"),
+          activeStream: ref(""),
+          orgId: () => "gone-before-forced",
+          getWindow: () => ({ start: 60_000_000, end: 120_000_000 }),
+          allAgents: true,
+          t,
+        });
+        return () => null;
+      },
+    });
+    const entry = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+    listAgents.mockReturnValueOnce(entry.promise).mockResolvedValue({ agents: [agentB] });
+    const load = scope.loadAgents();
+    const forced = scope.loadAgents(undefined, undefined, true);
+    await vi.waitFor(() => expect(listAgents).toHaveBeenCalledTimes(1));
+    wrapper.unmount();
+    entry.resolve({ agents: [agentA] });
+    await Promise.all([load, forced]);
+    await scope.loadAgents(180_000_000, 240_000_000);
+    expect(listAgents).toHaveBeenCalledTimes(1);
+  });
+
   it("the starter and joiners of a load wait for a forced refresh started after them", async () => {
     const scope = useAgentScope({
       filterMode: ref("agent"),

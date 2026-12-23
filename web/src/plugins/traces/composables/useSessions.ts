@@ -245,6 +245,7 @@ const agentsError = ref<AgentsLoadError | null>(null);
 // The org `agents` belongs to: another org's list must not decide this org's
 // mode or fill its picker, so SessionsList resets the three above on a mismatch.
 const agentsOrg = ref<string | null>(null);
+const agentsWindow = ref("");
 
 /**
  * Composable owning the Sessions tab's list state and fetch flow.
@@ -722,6 +723,7 @@ export function useSessions() {
     agentsLoaded,
     agentsError,
     agentsOrg,
+    agentsWindow,
     fetchPage,
     fetchSession,
     fetchTurnDetail,
