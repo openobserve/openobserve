@@ -17,15 +17,15 @@
 
 use arrow_schema::Schema;
 use config::{
-    meta::{promql::HASH_LABEL, telemetry_advisor_rules::MERGE_WINDOW_SECS},
+    meta::{
+        promql::{HASH_LABEL, MetricType},
+        telemetry_advisor_rules::MERGE_WINDOW_SECS,
+    },
     utils::{sql::quote_identifier, time::now_micros},
 };
 use serde_json::Value;
 
-use super::{
-    label_merge::{AGGREGATABLE_TYPE, ESTIMATE_MINUTES},
-    read::ReadError,
-};
+use super::{label_merge::ESTIMATE_MINUTES, read::ReadError};
 
 /// Written on every OTLP point and on no other metric, so it also tells how a metric arrives.
 const TEMPORALITY_COLUMN: &str = "aggregation_temporality";
@@ -53,13 +53,8 @@ pub async fn sender_interval(
     stream: &str,
     schema: &Schema,
 ) -> Result<Result<i64, String>, ReadError> {
-    let metric_type = crate::metrics::get_prom_metadata_from_schema(schema)
-        .map(|metadata| metadata.metric_type.to_string());
-    if metric_type.as_deref() != Some(AGGREGATABLE_TYPE) {
-        return Ok(Err(format!(
-            "Only cumulative counters can be merged; this metric's type is {}.",
-            metric_type.as_deref().unwrap_or("unknown")
-        )));
+    if let Some(refused) = refused_type(schema) {
+        return Ok(Err(refused));
     }
     if [TEMPORALITY_COLUMN, MONOTONIC_COLUMN, START_COLUMN]
         .iter()
@@ -118,18 +113,35 @@ pub fn window_for(interval_secs: i64) -> i64 {
     (interval_secs * 2).clamp(*MERGE_WINDOW_SECS.start(), *MERGE_WINDOW_SECS.end())
 }
 
+/// Why the type stored with the metric rules a merge out.
+fn refused_type(schema: &Schema) -> Option<String> {
+    let metric_type = crate::metrics::get_prom_metadata_from_schema(schema)
+        .map_or(MetricType::Unknown, |metadata| metadata.metric_type);
+    match metric_type {
+        MetricType::Counter => None,
+        MetricType::Unknown | MetricType::Empty => Some(
+            "OpenObserve has no type recorded for this metric. Only cumulative counters can be merged."
+                .to_string(),
+        ),
+        other => Some(format!(
+            "Only cumulative counters can be merged; this metric's type is {other}."
+        )),
+    }
+}
+
 fn not_otlp() -> String {
     "Some of this metric's samples are not cumulative counters sent over OTLP, and the Collector can merge only those.".to_string()
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::{collections::HashMap, sync::Arc};
 
     use arrow::{
         array::{ArrayRef, Int64Array, StringArray, UInt64Array},
         record_batch::RecordBatch,
     };
+    use config::meta::promql::METADATA_LABEL;
     use datafusion::{datasource::MemTable, prelude::SessionContext};
     use serde_json::json;
 
@@ -180,6 +192,22 @@ mod tests {
             assert_eq!(measured(&series).await, Some(seconds * 1_000_000));
         }
         assert_eq!(measured(&[vec![0, 10]]).await, None);
+    }
+
+    #[test]
+    fn only_a_metric_stored_as_a_counter_can_be_merged() {
+        let typed = |metric_type: &str| {
+            let metadata = format!(
+                r#"{{"metric_type":"{metric_type}","metric_family_name":"m","help":"","unit":""}}"#
+            );
+            Schema::empty().with_metadata(HashMap::from([(METADATA_LABEL.to_string(), metadata)]))
+        };
+        assert_eq!(refused_type(&typed("Counter")), None);
+        for untyped in [Schema::empty(), typed("Unknown"), typed("")] {
+            let refused = refused_type(&untyped).unwrap();
+            assert!(refused.contains("no type recorded"), "{refused}");
+        }
+        assert!(refused_type(&typed("Gauge")).unwrap().contains("is gauge"));
     }
 
     #[test]
