@@ -30,6 +30,7 @@ use super::{
     platform::{self, NOTHING_TO_CLOSE, Platform, PlatformRejected, platform_of},
     secret_headers,
     send::{SendError, Subject, send_to_destination},
+    servicenow::SignInRefused,
 };
 use crate::alerts::{alert::send_http_notification, destinations, slack_publish};
 
@@ -88,7 +89,9 @@ impl NotifyError {
             Some(SendError::Blocked(m)) => NotifyError::Blocked(m.clone()),
             Some(SendError::Rejected { status, body }) => NotifyError::Rejected {
                 status: status.as_u16(),
-                body: body.clone().unwrap_or_default(),
+                body: SignInRefused::text(&e)
+                    .or_else(|| body.clone())
+                    .unwrap_or_default(),
             },
             Some(SendError::NoOrgMemberRecipient(_)) => {
                 NotifyError::Skipped(SkipReason::NoOrgMemberRecipient)
@@ -386,9 +389,11 @@ fn resolve_answer(platform: Platform, e: anyhow::Error) -> Result<String, Notify
         }
         Some(r) => Err(NotifyError::Rejected {
             status: r.status.as_u16(),
-            body: r.body.clone().unwrap_or_default(),
+            body: SignInRefused::text(&e)
+                .or_else(|| r.body.clone())
+                .unwrap_or_default(),
         }),
-        None => Err(NotifyError::Transport(e.to_string())),
+        None => Err(NotifyError::from_send(e)),
     }
 }
 
