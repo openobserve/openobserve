@@ -116,13 +116,12 @@ impl SearchUsage {
         stats.response_time = self.start.elapsed().as_secs_f64() * 1000.0;
         stats.result_cache_ratio = Some(self.result_cache_ratio / self.partitions);
         stats.scan_files = stats.scan_files.filter(|files| *files > 0);
-        if let Some(mean) = self.cached_ratio.checked_div(self.read_files) {
-            let size = stats.size as u128;
-            stats.cached_ratio = Some(match size {
-                0 => mean,
-                _ => (self.cached_ratio_by_size / size) as usize,
-            });
-        }
+        // Search History drops a row without a ratio, so a search that read no files writes 0.
+        let mean = self.cached_ratio.checked_div(self.read_files).unwrap_or(0);
+        stats.cached_ratio = Some(match stats.size as u128 {
+            0 => mean,
+            size => (self.cached_ratio_by_size / size) as usize,
+        });
         Some(stats)
     }
 }
@@ -288,6 +287,7 @@ mod tests {
             records: 3,
             min_ts: Some(100),
             max_ts: Some(400),
+            cached_ratio: Some(0),
             took_wait_in_queue: Some(0),
             result_cache_ratio: Some(100),
             ..Default::default()
