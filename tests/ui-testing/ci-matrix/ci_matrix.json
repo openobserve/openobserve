@@ -61,20 +61,14 @@
       "alerts-vrl-encoding.spec.js",
       "alertsPagination.spec.js",
       "list-quick-filter-cards.spec.js",
-      "alerts-list-tag-filter.spec.js"
+      "alerts-list-tag-filter.spec.js",
+      "alerts-e2e-flow.spec.js",
+      "alerts-advanced.spec.js"
     ],
     "disabled": [
       {
-        "file": "alerts-e2e-flow.spec.js",
-        "reason": ""
-      },
-      {
-        "file": "alerts-advanced.spec.js",
-        "reason": ""
-      },
-      {
         "file": "alerts-scheduled-features.spec.js",
-        "reason": ""
+        "reason": "2 of 6 cases fail on main: the details dialog no longer shows the copy-conditions button (conditions load lazily on the detail page), and the Would Trigger verdict reads \"Now: ...\" instead of \"Would alert now: ...\"; the other 4 pass"
       }
     ]
   },
@@ -214,6 +208,7 @@
       "dashboard-filter.spec.js",
       "dashboard-folder.spec.js",
       "dashboard-import.spec.js",
+      "dashboard-public-links.spec.js",
       "dashboard-share-link.spec.js",
       "dashboard.spec.js",
       "dashboard2.spec.js",
@@ -381,16 +376,13 @@
       "stale-build-toast.spec.js",
       "oselect-search-scroll-reset.spec.js",
       "navRailHeaderKeyboard.spec.js",
-      "crossFeatureNavigation.spec.js"
+      "crossFeatureNavigation.spec.js",
+      "navRailLocale.spec.js"
     ],
     "disabled": [
       {
         "file": "organizationStatusSteps.spec.js",
         "reason": "cloud-only: the \"Synthetics Status Steps Quota (Organization Management)\" describe calls test.skip(!isCloudEnvironment()), so an OSS shard would report 5 permanent skips. Its home is the enterprise repo's ci_matrix_cloud.json"
-      },
-      {
-        "file": "navRailLocale.spec.js",
-        "reason": "10 of 12 cases pass on a live env; the two that fail are \"Logs keeps a typed, unrun query and the time range across the language reload\" and \"a dirty pipeline editor asks before the language reload\", both undiagnosed"
       }
     ]
   },
@@ -785,7 +777,9 @@
       "first-event.spec.js",
       "legacy-pages.spec.js",
       "token-picker.spec.js",
-      "empty-org-first-run.spec.js"
+      "empty-org-first-run.spec.js",
+      "web-server.spec.js",
+      "empty-pages-flag-off.spec.js"
     ],
     "disabled": []
   },

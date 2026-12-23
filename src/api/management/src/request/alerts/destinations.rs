@@ -54,6 +54,9 @@ pub struct TestDestinationRequest {
     pub method: Option<String>,
     pub headers: Option<HashMap<String, String>>,
     pub body: Option<String>,
+    /// The form's metadata; when sent, `body` is a template the server renders on a sample alert.
+    #[serde(default)]
+    pub metadata: Option<HashMap<String, String>>,
     pub skip_tls_verify: Option<bool>,
     /// Destination type: "http" (default) or "email"
     #[serde(rename = "type", default)]
@@ -66,6 +69,9 @@ pub struct TestDestinationRequest {
     /// The `slack_app` target under test, with the destination body's snake_case fields.
     #[serde(default)]
     pub slack_app: Option<crate::models::destinations::SlackAppFields>,
+    /// The saved destination the form edits; absent or empty for a form never saved.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
@@ -199,21 +205,39 @@ async fn test_http_destination(
             error: Some("HTTP destination must have a url".to_string()),
         });
     }
+    let metadata = test_req.metadata.take();
     let endpoint = config::meta::destinations::Endpoint {
         url: test_req.url.clone(),
         skip_tls_verify: test_req.skip_tls_verify.unwrap_or(false),
         headers: test_req.headers.take().map(|h| h.into_iter().collect()),
+        metadata: metadata
+            .iter()
+            .flatten()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
         ..Default::default()
     };
-    let form = config::meta::destinations::DestinationType::Http(endpoint);
-    if let Err(refused) = secret_headers::check_unsent(org_id, user_id, "", &form).await {
+    let unsent = config::meta::destinations::DestinationType::Http(endpoint);
+    let name = test_req.name.take().unwrap_or_default();
+    if let Err(refused) = secret_headers::check_unsent(org_id, user_id, &name, &unsent).await {
         return secret_ref_response(refused.0, &refused.to_string());
     }
-    let resolved = match secret_headers::resolve_send_type(org_id, "", &form).await {
+    let resolved = match secret_headers::resolve_send_type(org_id, &name, &unsent).await {
         Ok(resolved) => resolved,
         Err(refused) => return secret_ref_response(refused.0, &refused.to_string()),
     };
-    let (form, sent) = resolved.map_or((form, None), |(t, s)| (t, Some(std::sync::Arc::new(s))));
+    let (form, sent) = match resolved {
+        Some((t, s)) => (t, Some(std::sync::Arc::new(s))),
+        None => (unsent.clone(), None),
+    };
+    if metadata.is_some() {
+        let template = test_req.body.take().unwrap_or_default();
+        test_req.body = Some(
+            openobserve_core::alerts::notifications::test_send::render_form_body(
+                org_id, &template, &unsent, &form,
+            ),
+        );
+    }
     if let config::meta::destinations::DestinationType::Http(endpoint) = form {
         test_req.headers = endpoint.headers.map(|h| h.into_iter().collect());
     }
@@ -1208,6 +1232,8 @@ mod tests {
             recipients: None,
             template: None,
             slack_app: None,
+            metadata: None,
+            name: None,
         };
         let user = Headers(UserEmail {
             user_id: "tester@example.com".to_string(),
@@ -1294,6 +1320,8 @@ mod tests {
             recipients: None,
             template: None,
             slack_app: None,
+            metadata: None,
+            name: None,
         };
         let user = Headers(UserEmail {
             user_id: "member@example.com".to_string(),
@@ -1307,6 +1335,123 @@ mod tests {
         let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(body["secret_error"], "use_denied");
         assert!(audits.is_empty(), "{audits:?}");
+    }
+
+    /// A form Test of `url` with `headers` and `metadata`, named `name`, and its JSON body.
+    #[cfg(feature = "enterprise")]
+    async fn form_test(
+        org: &str,
+        url: &str,
+        headers: Option<std::collections::HashMap<String, String>>,
+        metadata: Option<std::collections::HashMap<String, String>>,
+        name: Option<&str>,
+    ) -> (StatusCode, serde_json::Value) {
+        let req = TestDestinationRequest {
+            url: url.to_string(),
+            method: Some("POST".to_string()),
+            headers,
+            body: Some(r#"{"routing_key":"{routing_key}"}"#.to_string()),
+            skip_tls_verify: None,
+            destination_type: DestinationType::Http,
+            recipients: None,
+            template: None,
+            slack_app: None,
+            metadata,
+            name: name.map(str::to_string),
+        };
+        let user = Headers(UserEmail {
+            user_id: "member@example.com".to_string(),
+        });
+        let resp = test_destination(Path(org.to_string()), user, Json(req)).await;
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_named_form_test_keeps_the_refs_its_saved_destination_was_checked_with() {
+        use config::meta::destinations::{
+            Destination as Stored, DestinationType as Kind, Endpoint, Module,
+        };
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_member, licensed, local_secret, meta_store, save_destination_refs,
+        };
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("dt_{}", config::ider::ksuid().to_lowercase());
+        local_secret(&org, "HOOK_KEY", "key-1234").await;
+        // The send to loopback port 9 fails at once, after every ref check has run.
+        let url = "https://127.0.0.1:9/x";
+        let headers: std::collections::HashMap<String, String> =
+            [("X-Key".to_string(), "{{secrets.HOOK_KEY}}".to_string())].into();
+        let saved = Stored {
+            org_id: org.clone(),
+            name: "hook".to_string(),
+            module: Module::Alert {
+                template: None,
+                destination_type: Kind::Http(Endpoint {
+                    url: url.to_string(),
+                    headers: Some(headers.clone().into_iter().collect()),
+                    ..Default::default()
+                }),
+            },
+            ..Default::default()
+        };
+        save_destination_refs(&org, &saved).await;
+        infra::table::destinations::put(saved).await.unwrap();
+
+        let elsewhere = "https://127.0.0.2:9/x";
+        for (url, name, refused) in [
+            (url, None, true),
+            (url, Some(""), true),
+            (elsewhere, Some("hook"), true),
+            (url, Some("hook"), false),
+        ] {
+            let tested = form_test(&org, url, Some(headers.clone()), None, name);
+            let (status, body) = licensed(as_member(tested)).await;
+            if refused {
+                assert_eq!(status, StatusCode::FORBIDDEN, "{name:?}: {body}");
+                assert_eq!(body["secret_error"], "use_denied", "{name:?}: {body}");
+            } else {
+                assert_eq!(status, StatusCode::OK, "{name:?}: {body}");
+                assert!(body.get("secret_error").is_none(), "{body}");
+                assert!(!body.to_string().contains("key-1234"), "{body}");
+            }
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_form_test_resolves_a_ref_held_only_in_its_metadata() {
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_admin, as_member, fetch_audits, licensed, local_secret, meta_store,
+        };
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("dt_{}", config::ider::ksuid().to_lowercase());
+        local_secret(&org, "PD_KEY", "pd-key-1234").await;
+        let url = "https://127.0.0.1:9/v2/enqueue";
+        let metadata =
+            || Some([("routing_key".to_string(), "{{secrets.PD_KEY}}".to_string())].into());
+
+        let denied = form_test(&org, url, None, metadata(), None);
+        let ((status, body), audits) = licensed(fetch_audits(as_member(denied))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["secret_error"], "use_denied", "{body}");
+        assert!(audits.is_empty(), "{audits:?}");
+
+        let tested = form_test(&org, url, None, metadata(), None);
+        let ((status, body), audits) = licensed(fetch_audits(as_admin(tested))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.get("secret_error").is_none(), "{body}");
+        assert!(!body.to_string().contains("pd-key-1234"), "{body}");
+        assert_eq!(audits.len(), 1, "{audits:?}");
+        assert_eq!(audits[0]["slot"], "metadata.routing_key", "{audits:?}");
     }
 
     /// The port of a local server that answers every request with `reply`.
@@ -1437,6 +1582,8 @@ mod tests {
                     recipients: None,
                     template: None,
                     slack_app: None,
+                    metadata: None,
+                    name: None,
                 };
                 let (unresolved, outcome) = send_test_request("default", &req).await;
                 assert_eq!(outcome, OutboundOutcome::NotSent, "{unresolved:?}");

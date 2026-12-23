@@ -4203,4 +4203,36 @@ describe("Schema Component Tests", () => {
       expect(mockUpdateSettings.mock.calls[0][3]).not.toHaveProperty("index_all_values");
     });
   });
+
+  describe("initialTab", () => {
+    const mountOn = async (extra: Record<string, unknown>) => {
+      const stream = {
+        name: "tab-stream",
+        stream_type: "logs",
+        storage_type: "s3",
+        schema: [{ name: "_timestamp", type: "Int64" }],
+        settings: { extended_retention_days: [] },
+        pattern_associations: [],
+      };
+      mockGetStream.mockResolvedValue(stream);
+      const w = mount(LogStream, {
+        props: { modelValue: stream, ...extra },
+        global: { provide: { store }, plugins: [i18n], stubs: { ODrawer: ODrawerStub } },
+      });
+      await flushPromises();
+      return w;
+    };
+
+    it("opens on the tab the caller asks for", async () => {
+      const w = await mountOn({ initialTab: "configuration" });
+      expect(w.vm.activeMainTab).toBe("configuration");
+      w.unmount();
+    });
+
+    it("opens on Schema settings when no tab is asked for and the address names none", async () => {
+      const w = await mountOn({});
+      expect(w.vm.activeMainTab).toBe("schemaSettings");
+      w.unmount();
+    });
+  });
 });

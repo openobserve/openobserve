@@ -166,6 +166,7 @@ const mountDrawer = (ref: DetailsRef, extra: Record<string, unknown> = {}) =>
       hasEvents: true,
       eventsFailed: false,
       eventsScoped: true,
+      eventsStream: "k8s_events",
       events: [],
       range: RANGE,
       refreshNonce: 0,
@@ -664,8 +665,16 @@ describe("K8sDetailsDrawer events", () => {
     expect(wrapper.find('[data-test="k8s2-drawer-events-unscoped"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="k8s2-drawer-events-pending"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="k8s2-drawer-events-no-stream"]').text()).toBe(
-      "No k8s_events stream in this organization",
+      "No k8s_events or *_k8s_events stream in this organization",
     );
+  });
+
+  it("names the stream it read when a resolved stream has no events in range", () => {
+    const wrapper = mountDrawer(refOf("pod", "web-abc-1"), { eventsStream: "team_a_k8s_events" });
+    expect(wrapper.find('[data-test="k8s2-drawer-events-empty"]').text()).toBe(
+      "No events found in team_a_k8s_events for this time range",
+    );
+    expect(wrapper.find('[data-test="k8s2-drawer-events-no-stream"]').exists()).toBe(false);
   });
 });
 

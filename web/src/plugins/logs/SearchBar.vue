@@ -1931,12 +1931,7 @@ import histogram_svg from "../../assets/images/common/histogram_image.svg";
 import { allSelectionFieldsHaveAlias } from "@/utils/query/visualizationUtils";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { isExplainQuery } from "@/utils/query/sqlUtils";
-import {
-  applyDownloadRange,
-  downloadRangeWindow,
-  partialDownloadReason,
-  sqlLimitOf,
-} from "@/utils/logs/downloadRange";
+import { applyDownloadRange, partialDownloadReason } from "@/utils/logs/downloadRange";
 import { isSchemaBackedField } from "@/utils/logs/interestingFields";
 import {
   appendConjunct,
@@ -2147,14 +2142,9 @@ export default defineComponent({
         return;
       }
       const downloadQuery = this.searchObj.data.customDownloadQueryObj.query;
-      const plainSql =
-        this.searchObj.data.customDownloadQueryObj.encoding === "base64"
-          ? b64DecodeUnicode(downloadQuery.sql)
-          : downloadQuery.sql;
-      const sqlLimit = sqlLimitOf(this.fnParsedSQL(plainSql));
-      const rangeWindow = downloadRangeWindow(initNumber, this.downloadCustomRange, sqlLimit);
-      downloadQuery.from = rangeWindow.from;
-      downloadQuery.size = rangeWindow.size;
+      const from = Math.max(initNumber - 1, 0);
+      downloadQuery.from = from;
+      downloadQuery.size = this.downloadCustomRange;
       searchService
         .search(
           {
@@ -2168,9 +2158,9 @@ export default defineComponent({
           this.customDownloadDialog = false;
           const hits = applyDownloadRange(
             res.data.hits,
-            initNumber,
+            from,
             this.downloadCustomRange,
-            sqlLimit,
+            res.data.from,
           );
           const partialReason = partialDownloadReason(res.data);
           const partialMessage =

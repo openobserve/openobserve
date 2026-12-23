@@ -4,7 +4,7 @@ const https = require('https');
 const { expect } = require('@playwright/test')
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const fetch = require('node-fetch');
-const { getAuthHeaders, getOrgIdentifier } = require('../../playwright-tests/utils/cloud-auth.js');
+const { getAuthHeaders, getOrgIdentifier, sessionFetch } = require('../../playwright-tests/utils/cloud-auth.js');
 const { gotoWithAlpha1Reauth } = require('../../playwright-tests/utils/reauth-alpha1.js');
 import { openNavFlyoutChild } from '../commonActions.js';
 import { ingestBase } from '../../playwright-tests/utils/ingest-url.js';
@@ -2346,7 +2346,7 @@ export class PipelinesPage {
         const url = `${baseUrl}/api/${orgId}/streams?type=${streamType}`;
         const deadline = Date.now() + timeoutMs;
         for (;;) {
-            const listed = await fetchWithRetry(url, { method: 'GET', headers: getAuthHeaders() })
+            const listed = await sessionFetch(url, { headers: getAuthHeaders() })
                 .then((res) => (res.ok ? res.json() : { list: [] }))
                 .then((body) => (body.list || []).some((stream) => stream.name === streamName))
                 .catch(() => false);

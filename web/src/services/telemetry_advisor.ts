@@ -277,9 +277,7 @@ export type CoverageGap =
   | { kind: "objects_not_scanned" }
   | { kind: "run_errors"; error: string }
   | { kind: "objects_not_checked"; kinds: string[] }
-  | { kind: "label_lookups_not_recorded" }
-  | { kind: "attribute_mapping_unconfirmed" }
-  | { kind: "not_a_counter"; metric_type: string };
+  | { kind: "label_lookups_not_recorded" };
 
 export interface LabelMergeView {
   labels: string[];
@@ -367,7 +365,7 @@ export interface FieldParams {
   page_size?: number;
 }
 
-export type RuleKind = "rows" | "field" | "stream";
+export type RuleKind = "rows" | "field" | "stream" | "aggregation";
 export type RulePath = "fleet" | "collector_manual" | "pipeline" | "pipeline_manual";
 
 /** One term of a rule condition, in the pipeline condition format (v2). */
@@ -392,6 +390,10 @@ export interface RuleTarget {
   stream_name: string;
   condition?: ConditionGroup | null;
   field?: string | null;
+  /** The labels an `aggregation` rule merges away. */
+  labels?: string[];
+  /** Seconds between two points of a merged series; the preview sets it. */
+  window_secs?: number;
 }
 
 export interface RuleView {
@@ -402,6 +404,7 @@ export interface RuleView {
   condition: ConditionGroup | null;
   condition_text: string | null;
   field: string | null;
+  labels: string[];
   path: RulePath;
   state: string;
   reported_by_user: boolean;
@@ -415,6 +418,8 @@ export interface RuleView {
 /** A search the UI runs on `_search_stream` as an Advisor search. */
 export interface CountQuery {
   sql: string;
+  /** SQL that is true for a row the rule drops; only a rows preview has it. */
+  filter?: string;
   start_time: number;
   end_time: number;
 }
@@ -489,7 +494,12 @@ export interface FleetDiffView {
 }
 
 export type FleetStateName =
-  "draft_in_fleet" | "draft_discarded" | "published_not_rolled_out" | "rolling_out" | "rolled_out";
+  | "draft_in_fleet"
+  | "draft_discarded"
+  | "incomplete"
+  | "published_not_rolled_out"
+  | "rolling_out"
+  | "rolled_out";
 
 export interface FleetEffectView {
   config_id: string;
@@ -574,6 +584,12 @@ export interface TrackBody {
   path: RulePath;
 }
 
+/** What stopping a rule changed besides removing it from the list. */
+export type StopResult =
+  | { outcome: "record_only" | "pipeline_changed" }
+  | { outcome: "draft_changed"; config_id: string }
+  | { outcome: "version_published"; config_id: string; version: number };
+
 export interface FleetTargetsParams {
   kind: RuleKind;
   stream_type: AdvisorStreamType;
@@ -645,7 +661,7 @@ const telemetryAdvisor = {
     http().get<RuleView[]>(`${base(org)}/rules`, { signal }),
   trackRule: (org: string, body: TrackBody) => http().post<RuleView>(`${base(org)}/rules`, body),
   stopTracking: (org: string, id: string) =>
-    http().delete(`${base(org)}/rules/${encodeURIComponent(id)}`),
+    http().delete<StopResult>(`${base(org)}/rules/${encodeURIComponent(id)}`),
   fleetTargets: (org: string, params: FleetTargetsParams, signal?: AbortSignal) =>
     http().get<FleetTargetsView>(`${base(org)}/rules/fleet-targets`, { params, signal }),
   fleetDiff: (org: string, body: FleetDiffBody, signal?: AbortSignal) =>

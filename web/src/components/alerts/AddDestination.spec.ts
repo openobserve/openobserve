@@ -445,8 +445,7 @@ describe("AddDestination - stored copy and ETag", () => {
   };
   const service = () => destinationService as unknown as Record<string, ReturnType<typeof vi.fn>>;
   const sentRevision = () => service().update.mock.calls.at(-1)?.[0]?.revision;
-  const staleCopy =
-    "Someone saved this destination after you opened it, so your changes were not saved. The saved destination is now loaded; make your changes again.";
+  const staleCopy = "Not saved: changed by someone else. Reloaded; redo your changes.";
 
   beforeEach(() => vi.clearAllMocks());
 
@@ -466,6 +465,31 @@ describe("AddDestination - stored copy and ETag", () => {
     const save = wrapper.find('[data-test="add-destination-submit-btn"]');
     expect(save.exists()).toBe(true);
     expect(save.attributes("disabled")).toBeUndefined();
+  });
+
+  it("offers no Save to a caller the server sent no ETag, since only a writer gets one", async () => {
+    vi.spyOn(destinationService, "getWithRevision").mockResolvedValue({
+      destination: saved,
+      revision: "",
+    });
+    wrapper = mountComp({ isAlerts: true, destination: saved });
+    await flushPromises();
+    const save = wrapper.find('[data-test="add-destination-submit-btn"]');
+    expect(save.attributes("aria-disabled")).toBe("true");
+    await save.trigger("click");
+    await flushPromises();
+    expect(service().update).not.toHaveBeenCalled();
+  });
+
+  it("reads no stored copy for a Slack app destination, which its own form edits", async () => {
+    const read = vi.mocked(destinationService.getWithRevision);
+    wrapper = mountComp({
+      isAlerts: true,
+      destination: { name: "ops_app", type: "slack_app", template: "" },
+    });
+    await flushPromises();
+    expect(read).not.toHaveBeenCalled();
+    expect(wrapper.find('[data-test="add-destination-saved-loading"]').exists()).toBe(false);
   });
 
   it("says so and shows no form when the stored copy can't be read", async () => {
@@ -1080,13 +1104,19 @@ describe("AddDestination - prebuilt (single form, no nested <form>)", () => {
       "slack",
       credentials,
       "prebuilt_default",
+      undefined,
     );
 
     form.setFieldValue("template", "prebuilt_slack");
     await nextTick();
     await wrapper.find(testBtn).trigger("click");
     await flushPromises();
-    expect(hoisted.mockTestPrebuilt).toHaveBeenLastCalledWith("slack", credentials, undefined);
+    expect(hoisted.mockTestPrebuilt).toHaveBeenLastCalledWith(
+      "slack",
+      credentials,
+      undefined,
+      undefined,
+    );
   });
 
   it("create: sends a picked prebuilt_default as the template override", async () => {

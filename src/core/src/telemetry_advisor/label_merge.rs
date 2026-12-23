@@ -18,8 +18,9 @@
 use std::collections::{BTreeSet, HashSet};
 
 use config::meta::{
-    promql::{HASH_LABEL, METRICS_STRUCTURAL_LABELS, NAME_LABEL, is_metrics_hash_excluded_label},
+    promql::{HASH_LABEL, NAME_LABEL, is_metrics_hash_excluded_label},
     telemetry_advisor::{LabelImpact, LabelRefs, ObjectRef},
+    telemetry_advisor_rules::is_mergeable_label,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -126,12 +127,6 @@ pub enum CoverageGap {
     },
     /// The Prometheus series, labels and label values APIs write no usage record.
     LabelLookupsNotRecorded,
-    /// Which collector attribute each label comes from is not confirmed.
-    AttributeMappingUnconfirmed,
-    /// Only cumulative counters are aggregated in this stage.
-    NotACounter {
-        metric_type: String,
-    },
 }
 
 /// The counts behind the gaps that the view itself does not carry.
@@ -247,7 +242,7 @@ pub fn merge_labels(requested: &str, labels: &[String]) -> Result<BTreeSet<Strin
         .map(str::trim)
         .filter(|n| !n.is_empty())
     {
-        if METRICS_STRUCTURAL_LABELS.contains(&name) {
+        if !is_mergeable_label(name) {
             return Err(ReadError::Invalid(format!("{name} cannot be merged")));
         }
         if !labels.iter().any(|label| label == name) {
@@ -317,7 +312,7 @@ pub fn object_impact(
     (shown, hidden, unaffected, unknown)
 }
 
-/// The gaps of one analysis; this stage always lacks the attribute mapping and label lookups.
+/// The gaps of one analysis; label lookups are never recorded.
 pub fn coverage_gaps(view: &LabelMergeView, facts: &GapFacts) -> Vec<CoverageGap> {
     let mut gaps = Vec::new();
     if view.estimate.is_none() && facts.estimate_error.is_none() {
@@ -366,12 +361,6 @@ pub fn coverage_gaps(view: &LabelMergeView, facts: &GapFacts) -> Vec<CoverageGap
             .collect(),
     });
     gaps.push(CoverageGap::LabelLookupsNotRecorded);
-    gaps.push(CoverageGap::AttributeMappingUnconfirmed);
-    if view.metric_type != AGGREGATABLE_TYPE {
-        gaps.push(CoverageGap::NotACounter {
-            metric_type: view.metric_type.clone(),
-        });
-    }
     gaps
 }
 
@@ -672,9 +661,8 @@ mod tests {
     }
 
     #[test]
-    fn every_first_stage_analysis_lists_the_unconfirmed_mapping_and_unrecorded_lookups() {
-        let counter = LabelMergeView {
-            metric_type: AGGREGATABLE_TYPE.into(),
+    fn every_analysis_lists_the_unrecorded_lookups() {
+        let measured = LabelMergeView {
             estimate: Some(SeriesEstimate {
                 period_start: 0,
                 period_end: 1,
@@ -690,19 +678,9 @@ mod tests {
             objects_scanned: true,
             ..Default::default()
         };
-        let gaps = coverage_gaps(&counter, &facts);
+        let gaps = coverage_gaps(&measured, &facts);
         assert!(!gaps.contains(&CoverageGap::ObjectsNotScanned));
         assert!(gaps.contains(&CoverageGap::LabelLookupsNotRecorded));
-        assert!(gaps.contains(&CoverageGap::AttributeMappingUnconfirmed));
-        assert!(
-            !gaps
-                .iter()
-                .any(|g| matches!(g, CoverageGap::NotACounter { .. }))
-        );
-        let gauge = LabelMergeView {
-            metric_type: "gauge".into(),
-            ..Default::default()
-        };
         let partial = GapFacts {
             label_days: 3,
             expected_days: 30,
@@ -710,7 +688,7 @@ mod tests {
             unknown_objects: 1,
             ..Default::default()
         };
-        let gaps = coverage_gaps(&gauge, &partial);
+        let gaps = coverage_gaps(&LabelMergeView::default(), &partial);
         for gap in [
             CoverageGap::NoRecentData {
                 minutes: ESTIMATE_MINUTES,
@@ -722,9 +700,6 @@ mod tests {
             CoverageGap::UnparsedSearches { searches: 2 },
             CoverageGap::ObjectsUnknown { objects: 1 },
             CoverageGap::ObjectsNotScanned,
-            CoverageGap::NotACounter {
-                metric_type: "gauge".into(),
-            },
         ] {
             assert!(gaps.contains(&gap), "{gap:?}");
         }

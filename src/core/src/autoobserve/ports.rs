@@ -353,6 +353,15 @@ impl StreamStatsPort for StreamStatsAdapter {
             .collect())
     }
 
+    // The schema now, never the pass's index, so a stream made or deleted since the pass counts.
+    async fn live_streams(&self, org: &str) -> anyhow::Result<Vec<(String, String)>> {
+        Ok(org_streams_now(org)
+            .await
+            .into_iter()
+            .map(|(stream_type, name)| (stream_type.as_str().to_string(), name))
+            .collect())
+    }
+
     async fn refresh_us(&self) -> Option<i64> {
         // Other roles never reload the stats cache, so their counts never move.
         let reloads = LOCAL_NODE.is_ingester()
@@ -1225,6 +1234,31 @@ mod tests {
             "every org from one visit per key"
         );
         assert_eq!(index.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn live_streams_read_the_schema_not_the_passs_index() {
+        let org = format!("ao_live_{}", config::utils::time::now_micros());
+        let (old, new) = (format!("{org}/logs/old"), format!("{org}/logs/new"));
+        infra::schema::STREAM_SCHEMAS_LATEST
+            .write()
+            .await
+            .insert(old.clone(), SchemaCache::new(Schema::empty()));
+        let adapter = StreamStatsAdapter::default();
+        adapter.begin_pass().await;
+        {
+            let mut w = infra::schema::STREAM_SCHEMAS_LATEST.write().await;
+            w.remove(&old);
+            w.insert(new.clone(), SchemaCache::new(Schema::empty()));
+        }
+        assert_eq!(
+            adapter.live_streams(&org).await.unwrap(),
+            vec![("logs".to_string(), "new".to_string())]
+        );
+        infra::schema::STREAM_SCHEMAS_LATEST
+            .write()
+            .await
+            .remove(&new);
     }
 
     /// A stream with no retention of its own keeps data as long as its org's default says.

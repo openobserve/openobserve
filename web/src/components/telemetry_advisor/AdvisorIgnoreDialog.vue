@@ -46,7 +46,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed, useId } from "vue";
-import { useMutation } from "@tanstack/vue-query";
+import { useMutation, useQueryClient } from "@tanstack/vue-query";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
@@ -57,6 +57,7 @@ import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { httpStatus, serverMessage, type FindingView } from "@/services/telemetry_advisor";
 import { ignoreFindingMutation } from "@/services/telemetry_advisor.queries";
+import { telemetryAdvisorKeys } from "@/services/telemetry_advisor.querykeys";
 import analytics from "@/services/product_analytics";
 import { makeIgnoreSchema, REASON_MAX_CHARS, type IgnoreForm } from "./AdvisorIgnoreDialog.schema";
 
@@ -69,6 +70,7 @@ const emit = defineEmits<{ "update:open": [boolean] }>();
 const { t } = useI18nTyped();
 const orgId = useOrgId();
 const formId = `telemetry-advisor-ignore-${useId()}`;
+const queryClient = useQueryClient();
 const ignore = useMutation(() => ignoreFindingMutation(orgId.value));
 
 const form = useOForm<IgnoreForm>({
@@ -99,14 +101,18 @@ async function submit(values: IgnoreForm) {
     });
     analytics.track("telemetry_advisor_finding_ignored", { kind: props.finding.kind });
     toast({ message: t("telemetryAdvisor.ignore.done"), variant: "success" });
-    form.reset();
-    emit("update:open", false);
   } catch (error) {
-    const message =
-      httpStatus(error) === 409
-        ? t("telemetryAdvisor.ignore.already")
-        : t("telemetryAdvisor.ignore.failed", { message: raw(serverMessage(error) ?? "") });
-    toast({ message, variant: "error" });
+    if (httpStatus(error) !== 409) {
+      toast({
+        message: t("telemetryAdvisor.ignore.failed", { message: raw(serverMessage(error) ?? "") }),
+        variant: "error",
+      });
+      return;
+    }
+    void queryClient.invalidateQueries({ queryKey: telemetryAdvisorKeys.results(orgId.value) });
+    toast({ message: t("telemetryAdvisor.ignore.already"), variant: "info" });
   }
+  form.reset();
+  emit("update:open", false);
 }
 </script>

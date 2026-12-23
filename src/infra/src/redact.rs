@@ -17,22 +17,28 @@
 
 use std::fmt;
 
+use aho_corasick::AhoCorasick;
 use base64::{
     Engine,
     engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD},
 };
 use zeroize::Zeroizing;
 
+/// Shorter needles match ordinary text, so masking them would mangle every reply.
+const MIN_MASKED_BYTES: usize = 4;
 const NEEDLE_FORMS: usize = 19;
 
 pub struct Redactor {
     needles: Vec<Zeroizing<String>>,
+    /// `None` only when the needles exceed the automaton's limits; [`Self::redact`] then scans.
+    matcher: Option<AhoCorasick>,
 }
 
 impl Redactor {
     pub fn for_attempt<'a>(values: impl IntoIterator<Item = &'a str>) -> Self {
         let mut redactor = Self {
             needles: Vec::new(),
+            matcher: None,
         };
         for value in values {
             redactor.push_encodings(value);
@@ -51,23 +57,26 @@ impl Redactor {
         if self.is_empty() {
             return text.to_owned();
         }
+        // Every overlapping match, so a secret that overlaps another stays covered in full.
+        let mut matches: Vec<(usize, usize)> = match &self.matcher {
+            Some(matcher) => matcher
+                .find_overlapping_iter(text)
+                .map(|found| (found.start(), found.end()))
+                .collect(),
+            None => self.scan(text),
+        };
+        if matches.is_empty() {
+            return text.to_owned();
+        }
+        matches.sort_unstable();
         let mut output = String::with_capacity(text.len());
         let mut end = 0;
-        // Match the original text so overlapping secrets stay covered and replacement markers stay
-        // intact.
-        for (start, _) in text.char_indices() {
-            let Some(needle) = self
-                .needles
-                .iter()
-                .find(|needle| text[start..].starts_with(needle.as_str()))
-            else {
-                continue;
-            };
+        for (start, match_end) in matches {
             if start >= end {
                 output.push_str(&text[end..start]);
                 output.push_str("[REDACTED]");
             }
-            end = end.max(start + needle.len());
+            end = end.max(match_end);
         }
         output.push_str(&text[end..]);
         output
@@ -78,7 +87,7 @@ impl Redactor {
     }
 
     fn push_encodings(&mut self, value: &str) {
-        if value.is_empty() {
+        if value.len() < MIN_MASKED_BYTES {
             return;
         }
         let percent = urlencoding::encode(value).into_owned();
@@ -119,6 +128,19 @@ impl Redactor {
                 .then_with(|| a.as_str().cmp(b.as_str()))
         });
         self.needles.dedup();
+        self.matcher = AhoCorasick::new(self.needles.iter().map(|needle| needle.as_bytes())).ok();
+    }
+
+    /// The longest needle at each char boundary of `text`, without the automaton.
+    fn scan(&self, text: &str) -> Vec<(usize, usize)> {
+        text.char_indices()
+            .filter_map(|(start, _)| {
+                self.needles
+                    .iter()
+                    .find(|needle| text[start..].starts_with(needle.as_str()))
+                    .map(|needle| (start, start + needle.len()))
+            })
+            .collect()
     }
 }
 
@@ -223,9 +245,9 @@ mod tests {
 
     #[test]
     fn longest_match_and_overlapping_secrets_are_fully_redacted() {
-        let redactor = Redactor::for_attempt(["abc", "abcdef", "defgh", "REDACT"]);
+        let redactor = Redactor::for_attempt(["abcd", "abcdef", "defgh", "REDACT"]);
         assert_eq!(redactor.redact("abcdef"), "[REDACTED]");
-        assert_eq!(redactor.redact("abcdefgh abc"), "[REDACTED] [REDACTED]");
+        assert_eq!(redactor.redact("abcdefgh abcd"), "[REDACTED] [REDACTED]");
     }
 
     #[test]
@@ -233,6 +255,13 @@ mod tests {
         let redactor = Redactor::for_attempt([""]);
         assert!(redactor.is_empty());
         assert_eq!(redactor.redact("message"), "message");
+    }
+
+    #[test]
+    fn values_under_four_bytes_are_not_masked() {
+        let redactor = Redactor::for_attempt(["abc"]);
+        assert!(redactor.is_empty());
+        assert_eq!(redactor.redact("abc xabcx"), "abc xabcx");
     }
 
     #[test]
@@ -283,6 +312,32 @@ mod tests {
         let all = Redactor::for_attempt(values.iter().map(String::as_str));
         assert!(one <= NEEDLE_FORMS, "{one}");
         assert!(all.needles.len() <= NEEDLE_FORMS * values.len());
+    }
+
+    #[test]
+    fn many_needles_redact_as_the_plain_scan_does() {
+        let mut values: Vec<String> = (0..200).map(|i| format!("tok-{i:03}/ö\"")).collect();
+        values.extend(["abcd", "abcdef", "defgh", "cdefg"].map(String::from));
+        let redactor = Redactor::for_attempt(values.iter().map(String::as_str));
+        assert!(redactor.matcher.is_some());
+        let scan = Redactor {
+            needles: redactor.needles.clone(),
+            matcher: None,
+        };
+        let percent = urlencoding::encode(&values[42]).into_owned();
+        let base64 = STANDARD.encode(&values[199]);
+        let text = format!(
+            "é {} x {percent} {base64} abcdefgh abcd defgh tok-1 tok-007/ö\"tok-008/ö\" end",
+            values[0]
+        );
+        let shown = redactor.redact(&text);
+        assert_eq!(shown, scan.redact(&text));
+        assert_eq!(
+            shown,
+            "é [REDACTED] x [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED] tok-1 \
+             [REDACTED][REDACTED] end"
+        );
+        assert_eq!(redactor.redact("nothing here"), "nothing here");
     }
 
     #[test]

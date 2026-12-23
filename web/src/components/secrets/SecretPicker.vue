@@ -109,7 +109,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <OButton
-        v-if="!storeDisabled"
+        v-if="canCreate"
         variant="ghost-primary"
         size="sm"
         icon-left="add"
@@ -239,6 +239,8 @@ const create = useMutation(() => createSecretMutation(orgId.value));
 
 const dest = computed(() => urlDestination(props.destinationUrl));
 const storeDisabled = computed(() => isStoreDisabled(list.error.value));
+// Hidden until the list answers, so a caller who may not create never sees it while it loads.
+const canCreate = computed(() => !storeDisabled.value && list.data.value?.canCreate === true);
 const listFailure = computed<I18nText | null>(() => {
   const err = list.error.value;
   if (!err) return null;
@@ -255,7 +257,7 @@ interface Row {
 }
 
 const rows = computed<Row[]>(() =>
-  (list.data.value ?? [])
+  (list.data.value?.secrets ?? [])
     .filter((s) => matchesSearch(query.value, [s.name, s.description]))
     .map((secret) => {
       const block = rowBlock(secret, dest.value);

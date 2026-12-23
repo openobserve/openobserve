@@ -972,6 +972,11 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    initialTab: {
+      type: String,
+      validator: (v: string) => ["schemaSettings", "configuration", "redButton"].includes(v),
+      default: undefined,
+    },
   },
   components: {
     OSeparator,
@@ -1000,7 +1005,7 @@ export default defineComponent({
     OCardSection,
     OForm,
   },
-  setup({ modelValue }: { modelValue: Record<string, unknown> }) {
+  setup({ modelValue, initialTab }: { modelValue: Record<string, unknown>; initialTab?: string }) {
     type PatternAssociation = {
       field: string;
       pattern_name: string;
@@ -1101,7 +1106,8 @@ export default defineComponent({
     );
     const route = useRoute();
     const activeMainTab = ref(
-      route?.query.dialog_tab === "configuration" ? "configuration" : "schemaSettings",
+      initialTab ??
+        (route?.query.dialog_tab === "configuration" ? "configuration" : "schemaSettings"),
     );
     let previousSchemaVersion: any = null;
     const approxPartition = ref(false);

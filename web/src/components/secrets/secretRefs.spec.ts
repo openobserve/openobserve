@@ -17,14 +17,17 @@ import { describe, expect, it } from "vitest";
 
 import { secretItem, t } from "@/views/Secrets/secretStore.fixtures";
 import {
+  holdsOnlyRefs,
   insertAt,
   refBlock,
   refErrorText,
   refusedFieldHelp,
+  refusedMessageText,
   refusedFieldText,
   rowBlock,
   secretRef,
   splitRefs,
+  urlRefHelp,
   urlDestination,
   urlPartAt,
   usesText,
@@ -108,6 +111,37 @@ describe("text helpers", () => {
     expect(splitRefs("{{ secrets.x }}")).toEqual([{ text: "{{ secrets.x }}" }]);
   });
 
+  it("matches the server's holds_only_refs cases", () => {
+    for (const text of [
+      "{{secrets.KEY}}",
+      " {{secrets.KEY}} ",
+      "Bearer {{secrets.KEY}}",
+      " Bearer {{secrets.KEY}} ",
+      "{{secrets.A}} {{secrets.B}}",
+    ])
+      expect(holdsOnlyRefs(text), text).toBe(true);
+    for (const text of [
+      "",
+      "sk-literal",
+      "sk-literal {{secrets.KEY}}",
+      "{{secrets.KEY}} sk-literal",
+      "{{secrets.A}}:pw{{secrets.B}}",
+      "Bearer sk-1 {{secrets.KEY}}",
+      "LITERAL{{secrets.KEY}}",
+      "Bearer{{secrets.KEY}}",
+      "{{secret.KEY}}",
+    ])
+      expect(holdsOnlyRefs(text), text).toBe(false);
+  });
+
+  it("trims only what Rust's trim trims: U+0085 yes, U+FEFF no", () => {
+    expect(holdsOnlyRefs("\u0085{{secrets.KEY}}\u0085")).toBe(true);
+    expect(holdsOnlyRefs("Bearer\u3000{{secrets.KEY}}")).toBe(true);
+    expect(holdsOnlyRefs("\ufeff{{secrets.KEY}}")).toBe(false);
+    expect(holdsOnlyRefs("{{secrets.KEY}}\ufeff")).toBe(false);
+    expect(holdsOnlyRefs("Bearer\ufeff{{secrets.KEY}}")).toBe(false);
+  });
+
   it("inserts at the selection and moves the caret after the ref", () => {
     expect(insertAt("https://ops:@h/", { start: 12, end: 12 }, "{{secrets.p}}")).toEqual({
       value: "https://ops:{{secrets.p}}@h/",
@@ -122,7 +156,30 @@ describe("text helpers", () => {
   it("maps server secret codes to field copy and leaves others alone", () => {
     expect(refErrorText(t, "use_denied")).toContain("permission");
     expect(refErrorText(t, "ref_typo")).toContain("{{secrets.NAME}}");
+    expect(refErrorText(t, "ref_follows_redirects")).toContain("Follow redirects");
     expect(refErrorText(t, "something_else")).toBeNull();
+  });
+
+  it.each([
+    ["secret_name_ambiguous", "differ only in case"],
+    ["authz_unavailable", "Permissions couldn't be checked"],
+    ["fetch_failed:unavailable", "couldn't be reached"],
+    ["fetch_failed:throttled", "couldn't be reached"],
+    ["fetch_failed:denied", "couldn't be read"],
+    ["fetch_failed:missing", "couldn't be read"],
+    ["fetch_failed:invalid", "couldn't be read"],
+  ])("gives the ref refusal %s its own copy, never the raw code", (code, copy) => {
+    expect(refErrorText(t, code)).toContain(copy);
+    expect(refusedMessageText(t, `Secret ref refused: ${code}`)).toContain(copy);
+  });
+
+  it("maps a Slack settings refusal message to field copy, leaving other messages alone", () => {
+    expect(refusedMessageText(t, "Secret ref refused: ref_not_allowed")).toBe(
+      "Only the client secret can come from the secret store.",
+    );
+    expect(refusedMessageText(t, "Secret ref refused: use_denied")).toContain("permission");
+    expect(refusedMessageText(t, "Slack said no")).toBeNull();
+    expect(refusedMessageText(t, null)).toBeNull();
   });
 });
 
@@ -140,6 +197,14 @@ describe("field copy helpers", () => {
     expect(usesText(t, "Bearer {{secrets.DOES_NOT_EXIST}}", new Set(["TW"]))).toBeUndefined();
     expect(usesText(t, "{{secrets.tw}}&{{secrets.gone}}", new Set(["TW"]))).toBeUndefined();
     expect(usesText(t, "{{secrets.tw}}", null)).toBeUndefined();
+  });
+
+  it("says redirects are not followed without tying it to secrets, naming them once known", () => {
+    expect(urlRefHelp(t, "https://h/{{secrets.tw}}", new Set(["TW"]))).toBe(
+      "Uses TW. Redirects are not followed.",
+    );
+    expect(urlRefHelp(t, "https://h/{{secrets.tw}}", null)).toBe("Redirects are not followed.");
+    expect(urlRefHelp(t, "https://h/plain", new Set(["TW"]))).toBeUndefined();
   });
 
   it("notes a refused field only while it holds a ref", () => {

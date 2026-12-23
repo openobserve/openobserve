@@ -248,7 +248,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 icon-left="undo"
                 :loading="switchPending.has(row.name)"
                 :data-test="`destination-switch-back-${row.name}`"
-                @click="switchBack(row)"
+                @click="askSwitchBack(row)"
                 >{{ t("slackApp.destination.switchBack") }}</OButton
               >
             </div>
@@ -418,6 +418,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     />
 
     <ConfirmDialog
+      :title="t('slackApp.destination.switchBackTitle')"
+      message-keypath="slackApp.destination.switchBackMessage"
+      :message-name="switchBackTarget?.name"
+      :ok-label="t('slackApp.destination.switchBack')"
+      data-test="switch-back-confirm"
+      @update:ok="switchBack"
+      @update:cancel="switchBackTarget = null"
+      v-model="switchBackConfirmVisible"
+    />
+
+    <ConfirmDialog
       :title="t('alert_destinations.deleteDestinationsTitle')"
       :message="t('alerts.confirmDeleteDestinations', { count: selectedDestinations.length })"
       ok-variant="destructive"
@@ -560,8 +571,16 @@ export default defineComponent({
       const installationId = switchInstallation(row);
       if (installationId && (await switchOne(row, installationId))) refreshDestinations();
     };
-    const switchBack = async (row: SlackAppDestination) => {
-      if (await switchBackOne(row)) refreshDestinations();
+    const switchBackTarget = ref<SlackAppDestination | null>(null);
+    const switchBackConfirmVisible = ref(false);
+    const askSwitchBack = (row: SlackAppDestination) => {
+      switchBackTarget.value = row;
+      switchBackConfirmVisible.value = true;
+    };
+    const switchBack = async () => {
+      const row = switchBackTarget.value;
+      switchBackTarget.value = null;
+      if (row && (await switchBackOne(row))) refreshDestinations();
     };
 
     // Email destinations store recipients in emails[], not url. Method is HTTP-only.
@@ -1252,6 +1271,9 @@ export default defineComponent({
       switchInstallation,
       switchPending,
       switchToApp,
+      switchBackTarget,
+      switchBackConfirmVisible,
+      askSwitchBack,
       switchBack,
       isDefaultPrebuiltTemplate,
       oTableRef,

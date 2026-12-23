@@ -401,12 +401,10 @@ export async function cleanupTestDashboard(page, pm, dashboardName) {
  *
  * @param {import('@playwright/test').Page} page - Playwright page
  * @param {import('../../pages/page-manager.js')} pm - PageManager instance
- * @param {string} suffix - unique per-test dashboard-name suffix
+ * @param {string} dashboardName - unique per-test name, chosen by the caller so it can clean up on failure
  * @returns {Promise<string>} the created dashboard name
  */
-export async function createLoadedDashboardWithPanel(page, pm, suffix) {
-  const dashboardName = `RefreshCancel_${suffix}_${Date.now()}`;
-
+export async function createLoadedDashboardWithPanel(page, pm, dashboardName) {
   await pm.dashboardList.menuItem("dashboards-item");
   await waitForDashboardPage(page);
   await pm.dashboardCreate.waitForDashboardUIStable();

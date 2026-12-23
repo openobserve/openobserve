@@ -313,6 +313,15 @@ describe("useStarterPackMatcher", () => {
       expect(api.streams.value).toEqual(["kube_pod_status_phase", EVENTS_STREAM]);
     });
 
+    it("names a team-prefixed events stream and ignores lookalike names", async () => {
+      fake.metrics = ["kube_pod_status_phase"];
+      fake.logs = ["team_a_k8s_events", "k8s_events_archive", "web"];
+      fake.columns = { kube_pod_status_phase: ["k8s_cluster"] };
+      const { api } = setup();
+      await api.check();
+      expect(api.streams.value).toEqual(["kube_pod_status_phase", "team_a_k8s_events"]);
+    });
+
     it("names the streams a signal pack's matcher found", async () => {
       const role = packById("aws-cloudwatch")!.roles![0];
       fake.logs = ["web", "aws_metrics"];

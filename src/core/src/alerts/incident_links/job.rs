@@ -19,7 +19,11 @@ use std::{
     sync::Arc,
 };
 
-use config::meta::{feature::Feature, stream::StreamType};
+use config::meta::{
+    feature::Feature,
+    service_graph::slices::{EdgeSlices, Grid},
+    stream::StreamType,
+};
 use infra::{
     dist_lock::{self, TryLock},
     table::{
@@ -30,18 +34,20 @@ use infra::{
 use o2_enterprise::enterprise::{
     alerts::{
         incident_links::{
-            EVIDENCE_PAD, FOUR_HOURS, LinkIncident, LinkNode, MICROS_PER_MINUTE, RESOLVED_GRACE,
+            EVIDENCE_PAD, FOUR_HOURS, LinkIncident, MICROS_PER_MINUTE, RESOLVED_GRACE,
             linker::PairLink,
             pass::{
-                Pair, changes, distinct, judgeable, latest_onset, link_pairs, linked_to,
-                place_services, prescreen, read_grid, settle_targets, slices_fill, tried_pairs,
+                Judging, Pair, Tried, changes, distinct, judgeable, latest_onset, link_pairs,
+                linked_to, place_services, prescreen, read_grid, settle_targets, slices_fill,
+                split_pairs, tried_pairs,
             },
         },
         incident_map::{
-            nodes::{Kinds, resolve_nodes},
+            fabric_layer::FabricFacts,
+            nodes::{GraphNodes, Kinds, TypedEdge, place_fabric, resolve_nodes},
             reads::{
-                Allowed, Budget, FIRING_LABEL_SETS_MAX, IncidentLabels, ReadScope, Reader, Rows,
-                STREAMS_IN_FLIGHT, Windows,
+                Allowed, Anchored, Budget, FIRING_LABEL_SETS_MAX, IncidentLabels, ReadScope,
+                Reader, Rows, STREAMS_IN_FLIGHT, Windows,
             },
         },
         incident_membership::evidence::{GraphEdge, GroupFields},
@@ -96,7 +102,7 @@ struct Summary {
 /// The pairs a pass can judge, the node names to read for them, and the names a metrics
 /// selector cannot name, whose pairs stay as they are.
 struct Askable<'a> {
-    known: Vec<(&'a Pair, &'a LinkIncident, &'a LinkIncident)>,
+    known: Vec<Tried<'a>>,
     services: Vec<String>,
     skipped: Vec<String>,
 }
@@ -245,19 +251,24 @@ async fn run_org(org: &str, now: i64) -> anyhow::Result<Summary> {
     }
     let graph = typed_edges_fetched(org, (now, CallerKind::Background), SLICE_READ.timeout_secs);
     let graph = whole(graph.await?, "graph")?;
-    let linked = linked_to(&cohort_ids, &stored);
-    let unresolved = place_pool(org, now, (&mut pool, &rows), (&linked, &Kinds::of(&graph))).await;
-    let pairs = judgeable(
-        tried_pairs(&cohort_ids, &pool, &stored, now),
-        &pool,
-        &unresolved,
-    );
-    if pairs.is_empty() {
+    let anchors = async |ids: Vec<String>, proves: bool| {
+        let labels = labels_of(&rows, &ids);
+        read_anchored(org, now, &labels, proves).await
+    };
+    let slices = async |grid: Grid, services: Vec<String>| {
+        let filter = v4::read::ReadFilter::default();
+        v4::read::fetch_edge_slices(org, &filter, &services, grid, SLICE_READ).await
+    };
+    let (pairs, desired) = desired_links(
+        (org, now),
+        (&mut pool, &rows),
+        (&cohort_ids, &stored),
+        (graph, (&anchors, &slices)),
+    )
+    .await?;
+    if pairs == 0 {
         return Ok(Summary::default());
     }
-    let newest = latest_onset(&pool, &cohort_ids);
-    let hub_edges: Vec<GraphEdge> = graph.into_iter().map(|t| t.edge).collect();
-    let desired = judge(org, &pool, &pairs, (newest, now), hub_edges).await?;
     let held: HashMap<Pair, link_rows::Model> = stored
         .into_iter()
         .map(|l| ((l.incident_a.clone(), l.incident_b.clone()), l))
@@ -269,10 +280,45 @@ async fn run_org(org: &str, now: i64) -> anyhow::Result<Summary> {
         async |row| Ok(alert_incident_links::apply_newer(row).await?),
     )
     .await?;
-    Ok(Summary {
-        pairs: pairs.len(),
-        written,
-    })
+    Ok(Summary { pairs, written })
+}
+
+/// The link each pair the pass can judge should have, or none; the pairs it counts. A pair with an
+/// unresolved incident is left out, so its stored link stays.
+async fn desired_links<A, AF, S, SF>(
+    (org, now): (&str, i64),
+    (pool, rows): (&mut [LinkIncident], &[IncidentSummary]),
+    (cohort_ids, stored): (&[String], &[link_rows::Model]),
+    (graph, (read_anchored, fetch_slices)): (Vec<TypedEdge>, (&A, &S)),
+) -> anyhow::Result<(usize, BTreeMap<Pair, Option<PairLink>>)>
+where
+    A: Fn(Vec<String>, bool) -> AF,
+    AF: Future<Output = Anchored>,
+    S: Fn(Grid, Vec<String>) -> SF,
+    SF: Future<Output = anyhow::Result<Fetched<EdgeSlices>>>,
+{
+    let linked = linked_to(cohort_ids, stored);
+    let kinds = Kinds::of(&graph);
+    let (unresolved, fabric) =
+        place_pool((&mut *pool, rows), (&linked, &kinds), read_anchored).await;
+    let pairs = judgeable(
+        tried_pairs(cohort_ids, pool, stored, now),
+        pool,
+        &unresolved,
+    );
+    if pairs.is_empty() {
+        return Ok((0, BTreeMap::new()));
+    }
+    let newest = latest_onset(pool, cohort_ids);
+    let hub_edges: Vec<GraphEdge> = graph.into_iter().map(|t| t.edge).collect();
+    let desired = judge(
+        (org, pool),
+        &pairs,
+        (newest, now),
+        (hub_edges, &fabric, fetch_slices),
+    )
+    .await?;
+    Ok((pairs.len(), desired))
 }
 
 /// A row whose publish fails is not written, so the next pass finds it changed and retries. `put`
@@ -295,84 +341,122 @@ async fn write_published(
     Ok(written)
 }
 
-/// Reads the calls of the nodes these pairs touch and judges each pair; `hub_edges` are the
-/// edges of the 24-hour graph.
-async fn judge(
-    org: &str,
-    pool: &[LinkIncident],
+/// Judges each pair: the graph's call edges for those whose incidents both name graph nodes,
+/// the fabric's cables for those on the fabric, and both pooled for those that are both.
+async fn judge<S, SF>(
+    (org, pool): (&str, &[LinkIncident]),
     pairs: &BTreeSet<Pair>,
     (latest_cohort_onset, now): (i64, i64),
-    hub_edges: Vec<GraphEdge>,
-) -> anyhow::Result<BTreeMap<Pair, Option<PairLink>>> {
-    let (mut desired, pairs) = prescreen(pairs.clone(), pool);
+    (hub_edges, fabric, fetch_slices): (Vec<GraphEdge>, &FabricFacts, &S),
+) -> anyhow::Result<BTreeMap<Pair, Option<PairLink>>>
+where
+    S: Fn(Grid, Vec<String>) -> SF,
+    SF: Future<Output = anyhow::Result<Fetched<EdgeSlices>>>,
+{
+    let (mut desired, live) = prescreen(pairs.clone(), pool);
+    let (graph_pairs, fabric_pairs) = split_pairs(live, pool);
     let by_id: HashMap<&str, &LinkIncident> = pool.iter().map(|i| (i.id.as_str(), i)).collect();
     let Askable {
         known,
         services,
         skipped,
-    } = askable(&pairs, &by_id);
+    } = askable(&graph_pairs, &by_id);
     if !skipped.is_empty() {
         log::warn!("[INCIDENT_LINKS] {org}: services {skipped:?} cannot be named in a query");
     }
     let end = now.min(latest_cohort_onset + EVIDENCE_PAD);
-    let Some(grid) = read_grid(&known, end) else {
-        return Ok(desired);
+    let slices = match read_grid(&known, end) {
+        Some(grid) => Some(whole(fetch_slices(grid, services).await?, "edge slice")?),
+        None => None,
     };
-    let filter = v4::read::ReadFilter::default();
-    let slices = v4::read::fetch_edge_slices(org, &filter, &services, grid, SLICE_READ).await?;
-    let slices = whole(slices, "edge slice")?;
-    desired.extend(link_pairs(known, slices, hub_edges));
+    let on_fabric: Vec<Tried<'_>> = fabric_pairs
+        .iter()
+        .filter_map(|pair| {
+            Some((
+                pair,
+                *by_id.get(pair.0.as_str())?,
+                *by_id.get(pair.1.as_str())?,
+            ))
+        })
+        .collect();
+    let judging = Judging {
+        slices,
+        hub_edges,
+        fabric,
+    };
+    desired.extend(link_pairs((known, on_fabric), judging));
     Ok(desired)
 }
 
-/// Sets each incident's nodes: a service the graph holds, else the dependencies its firings'
-/// addresses reached. Returns the ones it could not resolve, whose pairs stay as they are.
-async fn place_pool(
-    org: &str,
-    now: i64,
+/// Places each incident on graph nodes and on the devices and hosts its firings name. Returns
+/// those left unresolved, whose pairs stay as they are, and what the fabric reads found.
+async fn place_pool<R, RF>(
     (pool, rows): (&mut [LinkIncident], &[IncidentSummary]),
     (linked, kinds): (&HashSet<String>, &Kinds),
-) -> HashSet<String> {
+    read_anchored: &R,
+) -> (HashSet<String>, FabricFacts)
+where
+    R: Fn(Vec<String>, bool) -> RF,
+    RF: Future<Output = Anchored>,
+{
     let targets = place_services(pool, linked, kinds);
-    if targets.is_empty() || !kinds.can_prove() {
-        return settle_targets(pool, &targets, HashMap::new());
+    if targets.is_empty() {
+        return (
+            settle_targets(pool, &targets, GraphNodes::default(), Default::default()),
+            FabricFacts::default(),
+        );
     }
-    let labels: Vec<IncidentLabels> = rows
+    let ids: Vec<String> = rows
         .iter()
         .filter(|r| targets.contains(&r.id))
+        .map(|r| r.id.clone())
+        .collect();
+    let mut anchored = read_anchored(ids, kinds.can_prove()).await;
+    let found = match kinds.can_prove() {
+        true => resolve_nodes(&anchored.facts, kinds),
+        false => GraphNodes::default(),
+    };
+    let places = place_fabric(&anchored.facts);
+    let unresolved = settle_targets(pool, &targets, found, places);
+    (unresolved, std::mem::take(&mut anchored.facts.fabric))
+}
+
+fn labels_of<'a>(rows: &'a [IncidentSummary], ids: &[String]) -> Vec<IncidentLabels<'a>> {
+    rows.iter()
+        .filter(|r| ids.contains(&r.id))
         .map(|r| IncidentLabels {
             id: &r.id,
             group_values: &r.group_values,
+            opened_at: r.first_alert_at,
         })
-        .collect();
-    let found = read_nodes(org, now, &labels, kinds).await;
-    settle_targets(pool, &targets, found)
+        .collect()
 }
 
-/// The nodes each of `labels`' incidents sits on, from its firing labels and the callers'
-/// addresses over the hour before the pass; one it could not read whole has none.
-async fn read_nodes(
+/// What the reads find of `labels`' incidents: their firing labels, the callers' addresses over
+/// the hour before the pass when the graph can prove a node, and the fabric over six hours.
+async fn read_anchored(
     org: &str,
     now: i64,
     labels: &[IncidentLabels<'_>],
-    kinds: &Kinds,
-) -> HashMap<String, Vec<LinkNode>> {
-    let placeholder = &config::get_config().common.dashboard_placeholder;
-    let streams: Vec<String> = crate::db::schema::list_streams_from_cache(org, StreamType::Traces)
-        .await
-        .into_iter()
-        .filter(|stream| stream != placeholder)
-        .collect();
+    graph_proves: bool,
+) -> Anchored {
+    let traces =
+        graph_proves && o2_enterprise::enterprise::license::check_features(&[Feature::Traces]);
+    let streams = match traces {
+        true => trace_streams(org).await,
+        false => Vec::new(),
+    };
     let budget = Budget::default();
     let scope = ReadScope {
         org,
         trace_streams: &streams,
         windows: Windows::trailing_hour(now),
         allowed: Allowed {
-            traces: o2_enterprise::enterprise::license::check_features(&[Feature::Traces]),
+            traces,
             host_metrics: false,
             kubernetes: false,
             flows: false,
+            fabric: o2_enterprise::enterprise::license::check_features(&[Feature::Metrics]),
         },
         budget: &budget,
         limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
@@ -388,8 +472,16 @@ async fn read_nodes(
             infra::table::alert_incidents::firing_labels(&ids, None, health, FIRING_LABEL_SETS_MAX);
         read.await.map_err(|e| e.to_string())
     };
-    let anchored = read_anchors(&scope, labels, (true, &fields), firings).await;
-    resolve_nodes(&anchored.facts, kinds)
+    read_anchors(&scope, labels, (true, &fields), firings).await
+}
+
+async fn trace_streams(org: &str) -> Vec<String> {
+    let placeholder = &config::get_config().common.dashboard_placeholder;
+    crate::db::schema::list_streams_from_cache(org, StreamType::Traces)
+        .await
+        .into_iter()
+        .filter(|stream| stream != placeholder)
+        .collect()
 }
 
 fn askable<'a>(pairs: &'a BTreeSet<Pair>, by_id: &HashMap<&str, &'a LinkIncident>) -> Askable<'a> {
@@ -446,12 +538,45 @@ async fn publish(row: &link_rows::Model) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use o2_enterprise::enterprise::alerts::incident_links::Basis;
+    use std::sync::Mutex;
+
+    use config::meta::{
+        alerts::incident_links::LinkPathKind,
+        promql::value::{InstantValue, Label, Labels, RangeValue, Sample},
+    };
+    use infra::table::alert_incidents::{FiringEvidence, FiringLabels, IncidentFirings};
+    use o2_enterprise::enterprise::alerts::{
+        incident_links::{Basis, LinkNode},
+        incident_map::{
+            fabric_reads::{Seeds, linker_window},
+            reads::{FabricLookup, read_named},
+        },
+        incident_membership::evidence::GraphEdge,
+    };
 
     use super::*;
+    use crate::alerts::incident_links::fabric_reads::{read_fabric_first, read_fabric_rest};
 
     const NOW: i64 = 1_800_000_000_000_000;
     const MIN: i64 = MICROS_PER_MINUTE;
+
+    const SPINE: [(&str, &str); 3] = [
+        ("chassis_id", "bb:1"),
+        ("hostname", "spine-1"),
+        ("source", "10.0.1.1"),
+    ];
+    const LEAF_1: [(&str, &str); 3] = [
+        ("chassis_id", "aa:1"),
+        ("hostname", "leaf-1"),
+        ("source", "10.0.0.1"),
+    ];
+    const LEAF_2: [(&str, &str); 3] = [
+        ("chassis_id", "aa:2"),
+        ("hostname", "leaf-2"),
+        ("source", "10.0.0.2"),
+    ];
+
+    type Asked = Mutex<Vec<Vec<String>>>;
 
     fn incident(id: &str, service: &str, ago_min: i64) -> LinkIncident {
         LinkIncident {
@@ -464,6 +589,7 @@ mod tests {
             namespace: None,
             environment: None,
             nodes: vec![LinkNode::held(service)],
+            fabric: vec![],
             basis: Basis::Service,
         }
     }
@@ -650,45 +776,427 @@ mod tests {
         prod.environment = Some("prod".to_string());
         let pool = [stage, prod];
         let pairs = BTreeSet::from([pair("prod", "stage")]);
-        let desired = judge("acme", &pool, &pairs, (NOW, NOW), vec![])
-            .await
-            .unwrap();
+        let fetch = async |_: Grid, _: Vec<String>| -> anyhow::Result<Fetched<EdgeSlices>> {
+            anyhow::bail!("no slice is read for a pair in two places")
+        };
+        let facts = FabricFacts::default();
+        let desired = judge(
+            ("acme", &pool),
+            &pairs,
+            (NOW, NOW),
+            (vec![], &facts, &fetch),
+        )
+        .await
+        .unwrap();
         assert_eq!(desired, BTreeMap::from([(pair("prod", "stage"), None)]));
         let by_id: HashMap<&str, &LinkIncident> = pool.iter().map(|i| (i.id.as_str(), i)).collect();
         let (_, live) = prescreen(pairs, &pool);
         assert!(askable(&live, &by_id).services.is_empty());
     }
 
-    #[tokio::test]
-    async fn a_graph_with_no_dependency_edge_leaves_every_target_unresolved_without_a_read() {
-        use o2_enterprise::enterprise::alerts::incident_map::nodes::TypedEdge;
-        let row = IncidentSummary {
-            id: "disk".to_string(),
+    fn summary(id: &str, ago_min: i64) -> IncidentSummary {
+        IncidentSummary {
+            id: id.to_string(),
             status: "open".to_string(),
             severity: "P2".to_string(),
             title: None,
             group_values: serde_json::json!({}),
-            first_alert_at: NOW - 20 * MIN,
+            first_alert_at: NOW - ago_min * MIN,
             last_alert_at: NOW,
             resolved_at: None,
-        };
+        }
+    }
+
+    fn typed(client: &str, server: &str) -> TypedEdge {
+        TypedEdge {
+            edge: GraphEdge {
+                env: String::new(),
+                stream: "default".to_string(),
+                client: client.to_string(),
+                server: server.to_string(),
+            },
+            client_type: String::new(),
+            connection_type: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_graph_with_no_dependency_edge_reads_no_addresses_and_leaves_an_unnamed_target_unresolved()
+     {
+        let row = summary("disk", 20);
         let mut pool = vec![
             LinkIncident::new(&row),
             incident("checkout", "checkout", 30),
         ];
-        let edge = TypedEdge {
-            edge: GraphEdge {
-                env: String::new(),
-                stream: "default".to_string(),
-                client: "checkout".to_string(),
-                server: "billing".to_string(),
-            },
-            client_type: String::new(),
-            connection_type: String::new(),
+        let kinds = Kinds::of(&[typed("checkout", "billing")]);
+        let proves = Mutex::new(Vec::new());
+        let read = async |_: Vec<String>, graph_proves: bool| {
+            proves.lock().unwrap().push(graph_proves);
+            Anchored::default()
         };
-        let kinds = Kinds::of(&[edge]);
-        let unresolved =
-            place_pool("acme", NOW, (&mut pool, &[row]), (&HashSet::new(), &kinds)).await;
+        let (unresolved, _) = place_pool(
+            (&mut pool, std::slice::from_ref(&row)),
+            (&HashSet::new(), &kinds),
+            &read,
+        )
+        .await;
         assert_eq!(unresolved, HashSet::from(["disk".to_string()]));
+        assert_eq!(*proves.lock().unwrap(), [false]);
+    }
+
+    fn labelled(pairs: &[(&str, &str)]) -> Labels {
+        pairs
+            .iter()
+            .map(|(k, v)| Arc::new(Label::new(*k, *v)))
+            .collect()
+    }
+
+    fn instant_of(pairs: &[(&str, &str)]) -> InstantValue {
+        InstantValue {
+            labels: labelled(pairs),
+            sample: Sample::new(NOW, 1.0),
+        }
+    }
+
+    fn port(device: &[(&str, &str); 3], name: &str, far: &str) -> Vec<(String, String)> {
+        let mut pairs: Vec<(String, String)> = device
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        pairs.push(("name".to_string(), name.to_string()));
+        pairs.push(("neighbor_system_name".to_string(), far.to_string()));
+        pairs
+    }
+
+    fn port_labels(pairs: &[(String, String)]) -> Labels {
+        pairs
+            .iter()
+            .map(|(k, v)| Arc::new(Label::new(k.as_str(), v.as_str())))
+            .collect()
+    }
+
+    /// F1 and F2 over a spine and two leaves whose ports to it went down 40 minutes before the
+    /// pass for eight minutes; `faults_read` says whether F2's reads answer.
+    async fn fabric_of_dead_spine(faults_read: bool) -> (FabricFacts, Vec<&'static str>) {
+        let ports = [
+            port(&LEAF_1, "e1", "spine-1"),
+            port(&LEAF_2, "e2", "spine-1"),
+            port(&SPINE, "p1", "leaf-1"),
+            port(&SPINE, "p2", "leaf-2"),
+        ];
+        let instant = |query: String, _: i64| {
+            let wiring = query.contains("neighbor_")
+                && query.contains("count by (chassis_id, hostname, source, name");
+            let found = match (query.contains("min_over_time"), wiring) {
+                (true, _) => vec![],
+                (false, true) => ports.iter().map(|p| instant_row(p)).collect(),
+                (false, false) => [&SPINE, &LEAF_1, &LEAF_2]
+                    .iter()
+                    .map(|d| instant_of(&d[..]))
+                    .collect(),
+            };
+            std::future::ready(Ok::<_, String>(found))
+        };
+        let range = |_: String, (from, to, _): (i64, i64, i64)| {
+            if !faults_read {
+                return std::future::ready(Err("boom".to_string()));
+            }
+            let at: Vec<(i64, f64)> = (0..9)
+                .map(|n| NOW - 40 * MIN + n * MIN)
+                .filter(|step| (from..=to).contains(step))
+                .map(|step| (step, (step / 1_000_000) as f64))
+                .collect();
+            let series = |p: &[(String, String)]| RangeValue {
+                labels: port_labels(p),
+                samples: at.iter().map(|(t, v)| Sample::new(*t, *v)).collect(),
+                exemplars: None,
+                time_window: None,
+            };
+            std::future::ready(Ok::<_, String>(vec![series(&ports[0]), series(&ports[1])]))
+        };
+        let lookup = FabricLookup {
+            seeds: Seeds {
+                values: ["spine-1", "leaf-1", "leaf-2"].map(String::from).to_vec(),
+                cut: false,
+                ..Default::default()
+            },
+            window: linker_window(NOW),
+        };
+        let first = read_fabric_first(&instant, &lookup).await;
+        read_fabric_rest((&instant, &range), &lookup, (first, Reader::Linker)).await
+    }
+
+    fn instant_row(pairs: &[(String, String)]) -> InstantValue {
+        InstantValue {
+            labels: port_labels(pairs),
+            sample: Sample::new(NOW, 1.0),
+        }
+    }
+
+    /// Each incident with the devices its firings name, and whether one firing was cut.
+    async fn anchored_on(named: &[(&str, &[&str], bool)], faults_read: bool) -> Anchored {
+        let firings = |ids: Vec<String>| {
+            let read = ids
+                .iter()
+                .filter_map(|id| named.iter().find(|(n, ..)| n == id))
+                .map(|(id, devices, cut)| {
+                    let sets: Vec<FiringLabels> = devices
+                        .iter()
+                        .map(|device| FiringLabels {
+                            incident_id: id.to_string(),
+                            fired_at: NOW - 25 * MIN,
+                            labels: Some(serde_json::json!({ "hostname": device }).to_string()),
+                        })
+                        .collect();
+                    let total = sets.len();
+                    let firings = IncidentFirings {
+                        sets,
+                        total,
+                        fabric_cut: *cut,
+                    };
+                    (id.to_string(), firings)
+                })
+                .collect();
+            std::future::ready(Ok(FiringEvidence {
+                read,
+                ..Default::default()
+            }))
+        };
+        let (budget, limiter, rows) = (Budget::default(), Semaphore::new(1), Rows::default());
+        let scope = ReadScope {
+            org: "acme",
+            trace_streams: &[],
+            windows: Windows::trailing_hour(NOW),
+            allowed: Allowed {
+                traces: false,
+                host_metrics: false,
+                kubernetes: false,
+                flows: false,
+                fabric: true,
+            },
+            budget: &budget,
+            limiter: &limiter,
+            rows: &rows,
+            subject: None,
+            reader: Reader::Linker,
+        };
+        let values = serde_json::json!({});
+        let incidents: Vec<IncidentLabels> = named
+            .iter()
+            .map(|(id, ..)| IncidentLabels {
+                id,
+                group_values: &values,
+                opened_at: NOW - 30 * MIN,
+            })
+            .collect();
+        let groups = o2_enterprise::enterprise::common::semantic_config::load_defaults_from_file();
+        let fields = Arc::new(GroupFields::new(&groups));
+        let mut found = Anchored::default();
+        read_named(&scope, &incidents, (true, &fields), firings, &mut found).await;
+        let (fabric, notes) = fabric_of_dead_spine(faults_read).await;
+        found.facts.fabric = fabric;
+        found.notes.extend(notes.into_iter().map(String::from));
+        found
+    }
+
+    fn ids(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| id.to_string()).collect()
+    }
+
+    fn slices_of(grid: Grid, calls: &[(&str, &str)]) -> Fetched<EdgeSlices> {
+        use config::meta::service_graph::slices::{EdgeKey, EdgeSeries};
+        let series = |(client, server): &(&str, &str)| EdgeSeries {
+            key: EdgeKey {
+                trace_stream: "default".to_string(),
+                agent_env: String::new(),
+                client: client.to_string(),
+                server: server.to_string(),
+            },
+            calls: vec![100.0; grid.len],
+        };
+        Fetched {
+            value: EdgeSlices {
+                grid,
+                calls: calls.iter().map(series).collect(),
+                failed: vec![],
+                entries: vec![],
+            },
+            warnings: vec![],
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pass_over_an_empty_graph_places_fabric_targets_and_links_them_with_no_slice_read() {
+        let rows = [summary("s-inc", 30), summary("p-inc", 28)];
+        let mut pool: Vec<LinkIncident> = rows.iter().map(LinkIncident::new).collect();
+        let found = anchored_on(
+            &[
+                ("s-inc", &["spine-1"], false),
+                ("p-inc", &["leaf-1", "leaf-2"], false),
+            ],
+            true,
+        );
+        let found = found.await;
+        let anchors = Mutex::new(Some(found));
+        let proves = Mutex::new(Vec::new());
+        let read = async |_: Vec<String>, graph_proves: bool| {
+            proves.lock().unwrap().push(graph_proves);
+            anchors.lock().unwrap().take().unwrap()
+        };
+        let asked = Asked::default();
+        let fetch = async |grid: Grid, services: Vec<String>| {
+            asked.lock().unwrap().push(services);
+            Ok(slices_of(grid, &[]))
+        };
+        let (pairs, desired) = desired_links(
+            ("acme", NOW),
+            (&mut pool, &rows),
+            (&ids(&["s-inc", "p-inc"]), &[]),
+            (vec![], (&read, &fetch)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(pairs, 1);
+        assert!(asked.lock().unwrap().is_empty(), "no slice read is issued");
+        assert_eq!(*proves.lock().unwrap(), [false]);
+        let link = desired[&pair("p-inc", "s-inc")]
+            .as_ref()
+            .expect("a cable link");
+        assert_eq!(link.cause.as_deref(), Some("s-inc"));
+        assert_eq!(link.path.len(), 2);
+        assert!(
+            link.path
+                .iter()
+                .all(|e| e.anchored && e.trace_stream.is_empty())
+        );
+    }
+
+    fn on_fabric_and_graph(id: &str, service: &str, fabric: &[&str], ago: i64) -> LinkIncident {
+        LinkIncident {
+            service: None,
+            fabric: fabric.iter().map(|n| n.to_string()).collect(),
+            basis: Basis::Firings,
+            ..incident(id, service, ago)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pool_of_a_call_pair_a_fabric_pair_and_a_mixed_pair_reads_slices_for_the_graph_pairs_only()
+     {
+        let rows = [summary("s-inc", 30), summary("p-inc", 28)];
+        let mut pool: Vec<LinkIncident> = rows.iter().map(LinkIncident::new).collect();
+        pool.extend([
+            incident("a-inc", "a", 30),
+            incident("b-inc", "b", 20),
+            on_fabric_and_graph("m1", "checkout", &["net:bb:1"], 30),
+            on_fabric_and_graph("m2", "payments", &["net:aa:1", "net:aa:2"], 20),
+        ]);
+        let everyone = ids(&["s-inc", "p-inc", "a-inc", "b-inc", "m1", "m2"]);
+        let found = anchored_on(
+            &[
+                ("s-inc", &["spine-1"], false),
+                ("p-inc", &["leaf-1", "leaf-2"], false),
+            ],
+            true,
+        );
+        let anchors = Mutex::new(Some(found.await));
+        let read = async |_: Vec<String>, _: bool| anchors.lock().unwrap().take().unwrap();
+        let asked = Asked::default();
+        let fetch = async |grid: Grid, services: Vec<String>| {
+            asked.lock().unwrap().push(services);
+            Ok(slices_of(grid, &[("a", "b"), ("checkout", "payments")]))
+        };
+        let graph = vec![typed("a", "b"), typed("checkout", "payments")];
+        let (_, desired) = desired_links(
+            ("acme", NOW),
+            (&mut pool, &rows),
+            (&everyone, &[]),
+            (graph, (&read, &fetch)),
+        )
+        .await
+        .unwrap();
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.len(), 1, "one slice read");
+        assert_eq!(asked[0], ["a", "b", "checkout", "payments"]);
+        let kinds = |link: &PairLink| link.path.iter().map(|e| e.kind).collect::<Vec<_>>();
+        let by_cables = desired[&pair("p-inc", "s-inc")].as_ref().unwrap();
+        assert_eq!(by_cables.cause.as_deref(), Some("s-inc"));
+        let by_calls = desired[&pair("a-inc", "b-inc")].as_ref().unwrap();
+        assert!(kinds(by_calls).iter().all(|k| *k == LinkPathKind::Call));
+        let mixed = desired[&pair("m1", "m2")].as_ref().unwrap();
+        assert_eq!(mixed.cause.as_deref(), Some("m1"));
+        assert!(kinds(mixed).contains(&LinkPathKind::Call));
+        assert!(kinds(mixed).contains(&LinkPathKind::Cable));
+        assert_eq!(desired[&pair("a-inc", "s-inc")], None);
+    }
+
+    /// The stored link between the two targets, and what a pass writes for it.
+    async fn written_for_stored_link(found: Anchored) -> (usize, Vec<link_rows::Model>) {
+        let rows = [summary("s-inc", 30), summary("p-inc", 28)];
+        let mut pool: Vec<LinkIncident> = rows.iter().map(LinkIncident::new).collect();
+        let stored = vec![link_row("p-inc", "s-inc", "b_to_a", "[]")];
+        let anchors = Mutex::new(Some(found));
+        let read = async |_: Vec<String>, _: bool| anchors.lock().unwrap().take().unwrap();
+        let fetch = async |_: Grid, _: Vec<String>| -> anyhow::Result<Fetched<EdgeSlices>> {
+            anyhow::bail!("no slice is read for a fabric pair")
+        };
+        let (pairs, desired) = desired_links(
+            ("acme", NOW),
+            (&mut pool, &rows),
+            (&ids(&["s-inc", "p-inc"]), &stored),
+            (vec![], (&read, &fetch)),
+        )
+        .await
+        .unwrap();
+        let held = stored
+            .into_iter()
+            .map(|l| ((l.incident_a.clone(), l.incident_b.clone()), l))
+            .collect();
+        (pairs, changes("acme", &desired, &held, NOW))
+    }
+
+    #[tokio::test]
+    async fn a_failed_fault_read_keeps_the_stored_links_of_its_targets() {
+        let found = anchored_on(
+            &[
+                ("s-inc", &["spine-1"], false),
+                ("p-inc", &["leaf-1"], false),
+            ],
+            false,
+        )
+        .await;
+        assert!(!found.facts.fabric.complete);
+        assert_eq!(found.notes, ["infra:fabric_partial"]);
+        let (pairs, written) = written_for_stored_link(found).await;
+        assert_eq!((pairs, written.len()), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn an_incident_with_a_cut_firing_keeps_its_stored_links() {
+        let found = anchored_on(
+            &[("s-inc", &["spine-1"], false), ("p-inc", &["leaf-1"], true)],
+            true,
+        )
+        .await;
+        assert!(found.facts.fabric.complete);
+        let (pairs, written) = written_for_stored_link(found).await;
+        assert_eq!((pairs, written.len()), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn a_whole_read_that_finds_the_pair_unlinked_withdraws_its_stored_link() {
+        let found = anchored_on(
+            &[
+                ("s-inc", &["spine-1"], false),
+                ("p-inc", &["leaf-1", "leaf-2"], false),
+            ],
+            true,
+        );
+        let mut found = found.await;
+        found.facts.fabric.health.cables.clear();
+        let (pairs, written) = written_for_stored_link(found).await;
+        assert_eq!(pairs, 1);
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0].direction, "withdrawn");
     }
 }

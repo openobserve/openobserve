@@ -176,6 +176,7 @@ export class TracesPage {
     // No-stream prompt rendered before a stream is selected
     // Source: web/src/plugins/traces/TracesNoStreamState.vue
     this.tracesNoStreamCard = '[data-test="traces-no-stream-select-stream-card"]';
+    this.tracesNoStreamsInOrg = '[data-test="traces-no-streams-in-org-text"]';
     // Duration latency heatmap — source: web/src/plugins/traces/metrics/TracesLatencyHeatmap.vue
     this.latencyHeatmap = '[data-test="traces-latency-heatmap"]';
     // A drawn box opens a popover; nothing is applied until one of its actions is clicked.
@@ -194,6 +195,7 @@ export class TracesPage {
     // One notice covers both an empty selection and an empty baseline.
     this.comparisonSideEmpty = '[data-test="traces-drill-down"] [data-test="logs-drilldown-selection-empty"]';
     this.comparisonNoFields = '[data-test="traces-drill-down"] [data-test="logs-drilldown-empty"]';
+    this.comparisonCardLoading = '[data-test="traces-drill-down"] [data-test="loading-progress-travel"]';
     this.drillDownSelectedChip = '[data-test="traces-drill-down"] [data-test="logs-drilldown-selected-chip"]';
     this.drillDownBaselineChip = '[data-test="traces-drill-down"] [data-test="logs-drilldown-baseline-chip"]';
     this.drillDownPresetButton = '[data-test="traces-drill-down"] [data-test="logs-drilldown-preset"]';
@@ -2183,18 +2185,23 @@ export class TracesPage {
     return await this.waitForComparisonState();
   }
 
-  // Returns the selector of the terminal state reached, loaded or empty, so callers branch instead of timing out.
+  // Returns the selector of the terminal state reached, loaded or empty, so callers branch on it.
   async waitForComparisonState(expected = null) {
     const states = [this.comparisonPage, this.comparisonError, this.comparisonSideEmpty, this.comparisonNoFields];
-    // After a comparison change the previous run's state can still be on screen, so wait for the one the caller expects.
-    if (expected) {
-      await this.page.locator(expected).first().waitFor({ state: 'visible', timeout: 120000 }).catch(() => {});
-    }
-    await this.page.locator(states.join(', ')).first().waitFor({ state: 'visible', timeout: 120000 });
-    for (const state of states) {
-      if (await this.page.locator(state).first().isVisible().catch(() => false)) return state;
-    }
-    return '';
+    // The rows container also shows mid-run: Cancel marks a running analysis, card loaders a run about to start.
+    const busy = [this.cancelSearchButton, this.comparisonCardLoading].join(', ');
+    let settled = '';
+    const readSettled = async () => {
+      settled = await this.page.evaluate(([busySelector, selectors]) => {
+        if (document.querySelector(busySelector)) return '';
+        const isShown = (el) => el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().height > 0;
+        return selectors.find((selector) => [...document.querySelectorAll(selector)].some(isShown)) ?? '';
+      }, [busy, states]);
+      return settled;
+    };
+    const poll = expect.poll(readSettled, { timeout: 120000, message: 'Drill down must finish its analysis' });
+    await (expected ? poll.toBe(expected) : poll.not.toBe(''));
+    return settled;
   }
 
   /** Leave the Drill down tab for the Spans view and wait for it to hide. */
@@ -3226,6 +3233,28 @@ export class TracesPage {
     return await this.page.locator(`${this.searchResultList} [data-test="trace-row-operation-name"]`).allInnerTexts();
   }
 
+  async countResultOperationsStartingWith(prefix) {
+    return (await this.getResultOperationNames()).filter((name) => name.startsWith(prefix)).length;
+  }
+
+  /** Resolves once the traces page has fetched `orgId`'s stream list, i.e. the app has entered that org. */
+  waitForOrgStreamList(orgId, timeout = 30000) {
+    return this.page.waitForResponse((res) => new URL(res.url()).pathname.startsWith(`/api/${orgId}/streams`), { timeout });
+  }
+
+  /** Wait until the result area stops loading and shows the empty-org panel, the no-stream card, the not-found text or rows. */
+  async expectResultAreaSettled(timeout = 30000) {
+    const state = async () => {
+      if (await this.page.locator('[data-test="traces-search-loading"]').count()) return 'loading';
+      if (await this.page.locator(this.tracesNoStreamsInOrg).isVisible()) return 'empty-org';
+      if (await this.page.locator(this.tracesNoStreamCard).isVisible()) return 'no-stream';
+      if (await this.page.locator(this.resultNotFoundText).isVisible()) return 'not-found';
+      if (await this.page.locator(this.searchResultItem).count()) return 'rows';
+      return 'blank';
+    };
+    await expect.poll(state, { timeout, message: 'the trace result area must settle after loading' }).toMatch(/^(empty-org|no-stream|not-found|rows)$/);
+  }
+
   async getResultSpanStatuses() {
     return await this.page.locator(`${this.searchResultList} [data-test="span-row-status-pill"]`).allInnerTexts();
   }
@@ -3368,6 +3397,27 @@ export class TracesPage {
     return sent;
   }
 
+  /** Live `{ urls, lastSentAt }` of the trace list requests sent for `stream` from now on; `lastSentAt` starts as now. */
+  trackTraceListRequests(stream) {
+    const sent = { urls: [], lastSentAt: Date.now() };
+    this.page.on('request', (request) => {
+      if (!new URL(request.url()).pathname.endsWith(`/${stream}/traces/latest_stream`)) return;
+      sent.urls.push(request.url());
+      sent.lastSentAt = Date.now();
+    });
+    return sent;
+  }
+
+  /** Resolves to the next trace list request for `stream` sorted by `sortBy`, in `order` (asc or desc) when given. */
+  waitForSortedTraceListRequest(stream, sortBy, order, timeout = 30000) {
+    return this.page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return url.pathname.endsWith(`/${stream}/traces/latest_stream`)
+        && url.searchParams.get('sort_by') === sortBy
+        && (!order || url.searchParams.get('sort_order') === order);
+    }, { timeout });
+  }
+
   async applySavedView(viewName) {
     await this.applySavedViewFromMoreMenu(viewName);
   }
@@ -3379,7 +3429,9 @@ export class TracesPage {
     await expect.poll(async () => (await this.getQueryEditorContent()).trim(), { timeout: 5000 }).toBe(query);
   }
 
+  // The list drops a sort click while a search runs; Run query is disabled (OSS) or hidden behind Cancel (ENT) until it ends.
   async clickResultColumnHeader(columnId) {
+    await expect(this.page.locator(this.refreshButton), 'the running search must end before a sort click').toBeEnabled({ timeout: 30000 });
     await this.page.locator(`${this.searchResultList} th[data-test="o2-table-th-${columnId}"]`).first().click();
   }
 

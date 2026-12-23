@@ -568,16 +568,20 @@ export async function setupMetricPanelWithConfig(page, pm, dashboardName, panelN
  * @param {string} options.chartType  - e.g. "line", "pie", "table"
  * @param {string} [options.panelName]
  * @param {string} [options.query]    - PromQL query string
+ * @param {string} [options.stream]   - metrics stream to select; default keeps the auto-picked one
  */
 export async function buildPromQLPanel(page, pm, dashboardName, {
   chartType,
   panelName = "Test Panel",
   query = "zo_node_memory_usage",
+  stream,
 }) {
   await setupTestDashboard(page, pm, dashboardName);
   await pm.dashboardCreate.addPanel();
   await pm.chartTypeSelector.selectChartType(chartType);
   await pm.chartTypeSelector.selectStreamType("metrics");
+  // PromQL mode seeds the legend and unit from the selected stream, and the auto-pick is the org's freshest one.
+  if (stream) await pm.chartTypeSelector.selectStream(stream);
 
   // Switch to PromQL mode — button only visible after selecting metrics stream type
   const promqlBtn = page.locator('[data-test="dashboard-promql-query-type"]');
@@ -691,6 +695,7 @@ export async function setupPromQLRegionPiePanelWithConfig(page, pm, dashboardNam
     chartType: "pie",
     panelName,
     query: "sum by (region) (last_over_time(cpu_usage[1h]))",
+    stream: "cpu_usage",
   });
   await pm.dashboardPanelConfigs.openConfigPanel();
   testLogger.info("PromQL region pie panel with config ready", { dashboardName, panelName });

@@ -92,7 +92,12 @@ describe("SearchBar custom range download with a partial response", () => {
 
   it("explains the range restriction instead of 'no data' when the slice is empty", async () => {
     vi.mocked(searchService.search).mockResolvedValue({
-      data: { hits: rows(999), is_partial: true, function_error: ["range restriction of 1 hours"] },
+      data: {
+        from: 0,
+        hits: rows(999),
+        is_partial: true,
+        function_error: ["range restriction of 1 hours"],
+      },
     } as any);
     wrapper!.vm.searchObj.data.customDownloadQueryObj = {
       query: { sql: 'select * from "app" limit 5000', from: 0, size: 50 },

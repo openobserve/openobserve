@@ -300,7 +300,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </div>
             <!-- Name + Template row for custom alert destinations -->
             <div v-if="isAlerts && dtVal === 'custom'" class="flex w-full gap-3">
-              <div class="w-1/2 py-1">
+              <div v-if="!destination" class="w-1/2 py-1">
                 <OFormInput
                   data-test="add-destination-name-input"
                   name="name"
@@ -545,7 +545,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <div class="flex flex-wrap items-center justify-end gap-2">
             <OButton
               data-test="add-destination-cancel-btn"
-              v-close-popup="true"
               variant="outline"
               size="sm-action"
               @click="closeEditor"
@@ -558,9 +557,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="sm-action"
               type="submit"
               form="add-destination-form"
-              :disabled="awaitingLoad"
+              :disabled="awaitingLoad || readOnly"
+              :focusable-unavailable="readOnly"
               @click="onSaveClick"
-              >{{ t("alerts.save") }}</OButton
+              >{{ t("alerts.save") }}
+              <OTooltip
+                v-if="readOnly"
+                align="end"
+                :content="t('alert_destinations.readOnlySave')"
+              />
+              <template v-if="readOnly" #unavailable-reason>{{
+                t("alert_destinations.readOnlySave")
+              }}</template></OButton
             >
           </div>
         </div>
@@ -604,6 +612,7 @@ import type { PropType } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
@@ -657,7 +666,7 @@ import { urlCarriesCredential } from "@/utils/drafts/urlCredentials";
 import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vue";
 import SecretRefFormInput from "@/components/secrets/SecretRefFormInput.vue";
 import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
-import { refErrorText } from "@/components/secrets/secretRefs";
+import { holdsOnlyRefs, refErrorText } from "@/components/secrets/secretRefs";
 
 const props = defineProps({
   templates: {
@@ -800,24 +809,31 @@ const headerNames = computed(() => apiHeaders.value.map((h) => h.key).filter(Boo
 
 const orgId = useOrgId();
 
+// The Slack app type is edited by its own form from the prop, so it needs no writer read.
+const readsSavedCopy = computed(
+  () => !!props.destination?.name && !isSlackAppDestination(props.destination),
+);
 // The form and the ETag its save sends both come from this one read, never from the list copy.
 const savedRead = useQuery(() =>
   Object.assign(destinationRevisionQuery(orgId.value, props.destination?.name ?? ""), {
-    enabled: !!props.destination?.name,
+    enabled: readsSavedCopy.value,
+    // The form keeps the copy it loaded, so a focus refetch would only cost a read.
+    refetchOnWindowFocus: false,
   }),
 );
 const loaded = ref<{ name: string; revision: string; destination: DestinationPayload } | null>(
   null,
 );
 const awaitingLoad = computed(
-  () => !!props.destination?.name && loaded.value?.name !== props.destination.name,
+  () => readsSavedCopy.value && loaded.value?.name !== props.destination?.name,
 );
 const loadFailed = computed(() => !!savedRead.error.value);
 
 /** The stored copy the form edits, or the prop when creating. */
 function savedCopy(): DestinationPayload | null {
-  if (!props.destination?.name) return props.destination;
-  return loaded.value?.name === props.destination.name ? loaded.value.destination : null;
+  if (!readsSavedCopy.value) return props.destination;
+  const name = props.destination?.name;
+  return name && loaded.value?.name === name ? loaded.value.destination : null;
 }
 
 // A refetch must not replace the copy the form shows, or a stale form would save with a fresh ETag.
@@ -834,6 +850,14 @@ function adoptRead(read: { destination: unknown; revision: string } | undefined,
 watch(
   () => savedRead.data.value,
   (read) => adoptRead(read),
+);
+
+// The server sends the ETag only to a caller who may PUT, so a loaded copy without one is read-only.
+const readOnly = computed(
+  () =>
+    !!props.destination?.name &&
+    loaded.value?.name === props.destination.name &&
+    !loaded.value.revision,
 );
 
 /** The ETag the save sends as If-Match. */
@@ -853,6 +877,8 @@ async function onStaleSave() {
     return;
   }
   adoptRead(read.data, true);
+  // The reloaded copy is the new baseline; the save click took one from the replaced edits.
+  if (draftsActive) destinationDraft.markSaved();
 }
 
 const slackSetupMethod = form.useStore(
@@ -1142,8 +1168,9 @@ const getDestinationTypeIcon = (typeId: string) => {
 
 onActivated(() => setupDestinationData());
 onBeforeMount(async () => {
-  adoptRead(savedRead.data.value);
-  setupDestinationData();
+  // A cached read sets the form up itself.
+  if (savedRead.data.value) adoptRead(savedRead.data.value);
+  else setupDestinationData();
   await Promise.all([fetchOrgUsers(), fetchCreateUserRoles()]);
 });
 
@@ -1461,13 +1488,19 @@ const handleTestDestination = async () => {
       headers: headersFromRows(apiHeaders.value),
       skipTlsVerify: skipTlsVerifyVal.value,
       template: templateVal.value,
+      name: props.destination?.name,
     });
     return;
   }
   if (!isPrebuiltDestination.value) return;
 
   try {
-    await testDestination(dtVal.value, prebuiltCredentials.value, pickedPrebuiltTemplate.value);
+    await testDestination(
+      dtVal.value,
+      prebuiltCredentials.value,
+      pickedPrebuiltTemplate.value,
+      props.destination?.name,
+    );
   } catch {
     // testDestination owns user-facing sanitized error state.
   }
@@ -1592,7 +1625,7 @@ async function handlePrebuiltSave(value: AddDestinationForm) {
   } catch (err: any) {
     // The composable presents a sanitized error toast and rethrows so submission
     // state settles without exposing credential-bearing request details.
-    if (err?.response?.status === 412) onStaleSave();
+    if (err?.response?.status === 412) await onStaleSave();
   }
 }
 
@@ -1683,7 +1716,7 @@ function saveCustomDestination(value: AddDestinationForm) {
         message: t("alert_destinations.saved"),
       });
     })
-    .catch((err: any) => {
+    .catch(async (err: any) => {
       dismiss();
       const refRefusal = refErrorText(t, err.response?.data?.secret_error);
       if (refRefusal) {
@@ -1692,7 +1725,7 @@ function saveCustomDestination(value: AddDestinationForm) {
       }
       if (err.response?.status === 403 || isAuthzOutageError(err)) return;
       if (updating && err.response?.status === 412) {
-        onStaleSave();
+        await onStaleSave();
         return;
       }
       toast({
@@ -1728,11 +1761,13 @@ const urlCarriesSecret = (url: string, destinationType: string): boolean =>
   SECRET_URL_TYPES.has(destinationType) || urlCarriesCredential(url);
 
 // Header values carry auth, and a URL that can hold a token is one, so neither is drafted.
+// A value of only secret refs names secrets without holding one, so it is kept.
 const redactDestinationDraft = (data: AddDestinationForm) => {
   const copy = JSON.parse(JSON.stringify(data)) as AddDestinationForm;
   const paths: string[] = [];
   const blank = (holder: Record<string, unknown>, key: string, path: string) => {
-    if (typeof holder[key] !== "string" || holder[key] === "") return;
+    const value = holder[key];
+    if (typeof value !== "string" || value === "" || holdsOnlyRefs(value)) return;
     holder[key] = "";
     paths.push(path);
   };
@@ -1817,8 +1852,9 @@ const destinationDraft = useEditorDraft<AddDestinationForm>({
   entityLabel: () => t("common.editorDraft.entities.alert_destination"),
   entityId: () => props.destination?.name ?? null,
   snapshot: () => ({ ...formValues.value }),
-  apply: async (data, { notKeptPaths }) => {
+  apply: async (data, { notKeptPaths, revision }) => {
     form.reset({ ...data, name: props.destination ? form.state.values.name : data.name });
+    if (revision && loaded.value?.revision) loaded.value = { ...loaded.value, revision };
     notKeptHeaderKeys = new Map(
       notKeptPaths.flatMap((path) => {
         const header = /^\/apiHeaders\/(\d+)\/value$/.exec(path);
@@ -1831,6 +1867,7 @@ const destinationDraft = useEditorDraft<AddDestinationForm>({
     flagReentries(notKeptPaths);
   },
   base: serverDestination,
+  revision: revisionToSend,
   // The Slack app type is edited by its own form, which keeps no draft.
   hasChanges: () => !isSlackApp.value,
   // The saved destination keeps headers as a map and has no form fields, so the form's redaction cannot run on it.
@@ -1838,8 +1875,13 @@ const destinationDraft = useEditorDraft<AddDestinationForm>({
     const saved = base as NonNullable<ReturnType<typeof serverDestination>>;
     return {
       ...saved,
-      url: urlCarriesSecret(saved.url, "") ? "" : saved.url,
-      headers: Object.fromEntries(Object.keys(saved.headers).map((key) => [key, ""])),
+      url: urlCarriesSecret(saved.url, "") && !holdsOnlyRefs(saved.url) ? "" : saved.url,
+      headers: Object.fromEntries(
+        Object.entries(saved.headers).map(([key, value]) => [
+          key,
+          holdsOnlyRefs(String(value ?? "")) ? value : "",
+        ]),
+      ),
     };
   },
   save: async () => {

@@ -1306,7 +1306,9 @@
       "keepInBrowser": "Keep in this browser",
       "leaveMessageInBrowser": "Save the {entity}, keep your changes in this browser, or discard them.",
       "retentionInBrowser": "Changes are kept in this browser for {days} days, or until you sign out. Only the {max} newest of each kind are kept.",
-      "dotUndated": "Unsaved draft"
+      "dotUndated": "Unsaved draft",
+      "changedOnServerRefused": "This {entity} was changed after your draft was saved, so saving the draft will be refused. Choose Start fresh to edit the latest version.",
+      "changedOnServerRefusedInBrowser": "This {entity} was changed after your changes were kept in this browser, so saving them will be refused. Choose Start fresh to edit the latest version."
     },
     "justNow": "just now"
   },
@@ -9344,7 +9346,7 @@
     "scatterSizeMax": "Max point size",
     "yAxisHardMin": "Y-axis hard min",
     "yAxisHardMax": "Y-axis hard max",
-    "yAxisHardRangeTooltip": "The axis stops exactly at this value; values beyond it are cut off. Overrides the soft min and max.",
+    "yAxisHardRangeTooltip": "The axis stops exactly at this value; values beyond it are cut off. Overrides the soft min and max. Series on the right y-axis keep their own range.",
     "yAxisScale": "Y-axis scale",
     "yAxisScaleLinear": "Linear",
     "yAxisScaleLog": "Log",
@@ -9525,6 +9527,8 @@
     "seriesFormattingLegendSeries": "Series in the legend",
     "seriesFormattingAllAdded": "All series added",
     "seriesFormattingNoSeries": "No series yet. Run the query first.",
+    "seriesFormattingQueryNoSeries": "The query returned no series.",
+    "seriesFormattingRuleHasError": "This rule has an error to fix before saving",
     "seriesFormattingNoMatchingSeries": "No matching series",
     "seriesFormattingBadgeName": "Name",
     "seriesFormattingBadgeRegex": "Regex",
@@ -9564,7 +9568,9 @@
     "seriesStyleLineDashed": "Dashed",
     "seriesStyleLineDotted": "Dotted",
     "seriesStyleLineWidth": "Width",
+    "seriesStyleLineWidthRange": "Width must be between 0 and {max}",
     "seriesStyleFillOpacity": "Fill opacity (%)",
+    "seriesStyleFillOpacityRange": "Fill opacity must be between 0 and 100",
     "seriesStyleShowPoints": "Points",
     "seriesStylePointsDefault": "Points: panel default",
     "seriesStylePointsShow": "Show points",
@@ -14180,8 +14186,17 @@
             "managed_db": "Managed database",
             "pod": "Pod",
             "workload": "Workload",
-            "k8s_node": "Kubernetes node"
+            "k8s_node": "Kubernetes node",
+            "net_device": "Network device"
           },
+          "reason": {
+            "seenDownBy": "Seen down by {count} neighbor | Seen down by {count} neighbors",
+            "isolated": "Isolated"
+          },
+          "cableDown": "{down} of {cables} link down | {down} of {cables} links down",
+          "chassisId": "Chassis ID: {value}",
+          "address": "Address: {value}",
+          "moreNetwork": "{count} more unhealthy neighbor or attached host not shown | {count} more unhealthy neighbors or attached hosts not shown",
           "cluster": "Cluster: {value}",
           "namespace": "Namespace: {value}",
           "controller": "Controller: {kind}",
@@ -14221,7 +14236,9 @@
           "related": "Possibly related"
         },
         "evidence": {
-          "errors": "Calls from {client} to {server} failing since {time}."
+          "errors": "Calls from {client} to {server} failing since {time}.",
+          "ports_down": "Links between {client} and {server} down since {time}.",
+          "cut_off": "{server} cut off from the network since {time}."
         },
         "viewOnMap": "View on Incident Map",
         "serviceMapTab": "Service map",
@@ -14850,6 +14867,8 @@
       "alertUpdatedNoDestination": "Alert updated without a destination.",
       "editConflict": "This alert was changed since you opened it. Reload to see the latest version; your unsaved edits here will be lost.",
       "reloadAlert": "Reload",
+      "saveFailedNoResponse": "Couldn't save the alert. Check your connection and try again.",
+      "saveFailedWithStatus": "Couldn't save the alert (HTTP {status}). Try again.",
       "alertSaved": "Alert saved successfully.",
       "alertSavedNoDestination": "Alert saved without a destination.",
       "cloneAnomalyFailed": "Failed to clone anomaly detection",
@@ -16590,7 +16609,7 @@
     "countOncallPolicy": "{count} escalation policy | {count} escalation policies",
     "countOncallTeamChannel": "{count} team channel | {count} team channels",
     "countAnomalyDetection": "{count} anomaly detector | {count} anomaly detectors",
-    "countIncidentIntegration": "{count} incident integration | {count} incident integrations",
+    "countIncidentIntegration": "{count} alert source | {count} alert sources",
     "sectionOtherConsumers": "Also used by",
     "countDowntime": "{count} downtime | {count} downtimes"
   },
@@ -17439,7 +17458,8 @@
     "preview": "Preview",
     "test": "Test",
     "saved": "Destination saved successfully",
-    "staleSave": "Someone saved this destination after you opened it, so your changes were not saved. The saved destination is now loaded; make your changes again.",
+    "staleSave": "Not saved: changed by someone else. Reloaded; redo your changes.",
+    "readOnlySave": "You can view this destination but not change it.",
     "customWebhook": "Custom (Webhook)",
     "customEmail": "Custom (Email)",
     "custom": "Custom",
@@ -19556,7 +19576,8 @@
         "managed_db": "Managed databases",
         "pod": "Pods",
         "workload": "Workloads",
-        "k8s_node": "Kubernetes nodes"
+        "k8s_node": "Kubernetes nodes",
+        "net_device": "Network devices"
       },
       "loading": "Loading service graph...",
       "retry": "Retry",
@@ -25439,7 +25460,8 @@
           "ne": "not equals",
           "not_contains": "does not contain"
         },
-        "title": "HTTP Request"
+        "title": "HTTP Request",
+        "followRedirectsRefHint": "Secrets are sent only when redirects are not followed. Turn this off to use them."
       },
       "port": "Port",
       "ssh": {
@@ -28526,31 +28548,71 @@
     "hosts": {
       "emptyHeadline": "No host telemetry visible to you yet",
       "emptyRbacHint": "If your team already collects host metrics, you may not have access to the system_* metric streams — ask your admin.",
-      "fleetCount": "{total} host, {active} active | {total} hosts, {active} active",
       "livenessBanner": "Couldn't determine which hosts are currently reporting — status shown as Unknown.",
       "lastSeenBanner": "Inactive hosts and last-seen are unavailable right now.",
       "retry": "Retry",
       "pageError": "Couldn't load the hosts list.",
-      "rangeNote": "The time range decides which hosts are listed — widen it to see older hosts. CPU, memory, disk and load are each the latest sample at the end of that range, not an average or peak across it.",
       "statusActive": "Active",
       "statusInactive": "Inactive",
       "statusUnknown": "Unknown",
-      "statusFacet": "Status",
-      "osFacet": "OS",
-      "filterPlaceholder": "Filter by host name...",
       "refresh": "Refresh",
       "columnHost": "Host",
       "columnOs": "OS",
       "columnStatus": "Status",
-      "columnCpu": "CPU % (current)",
-      "columnMemory": "Memory (current)",
-      "columnDisk": "Disk % (current)",
-      "columnLoad": "Load 15m (current)",
-      "columnCores": "Cores",
       "columnLastSeen": "Last seen",
       "memoryAbsolute": "{used} / {total}",
-      "loadPerCore": "({value}/core)",
+      "perCore": "{value}/core",
       "windowsLivenessNote": "Windows hosts appear in this list only when the agent reports the load metric (system_cpu_load_average_15m) — if your Windows agents are running but missing here, enable the load scraper in the collector config or update the agent.",
+      "fleetSize": "{count} host | {count} hosts",
+      "aboutList": "About this list",
+      "rangeInfo": "The time range decides which hosts are listed. Values are the latest sample at the end of the range. Active means the host sent data in the last 10 minutes of the range.",
+      "cappedBanner": "This time range reached the limit of 10,000 rows, so some hosts may be missing. Choose a shorter range to see them all.",
+      "partialBanner": "The server read only part of this time range, so some inactive hosts may be missing. Try a shorter range.",
+      "searchPlaceholder": "Search node or pod name",
+      "statusAll": "All",
+      "kind": "Kind",
+      "anyKind": "Any kind",
+      "anyOs": "Any OS",
+      "clearFilters": "Clear filters",
+      "filters": "Filters",
+      "matches": "{count} host matches | {count} hosts match",
+      "kindKubernetes": "Kubernetes node",
+      "kindOther": "Other host",
+      "noMatchTitle": "No hosts match",
+      "noMatchDescription": "Try another search, or clear the filters to see every host.",
+      "noHostsTitle": "No hosts in this time range",
+      "noHostsDescription": "Choose a longer time range to see older hosts.",
+      "columnCpuUsage": "CPU",
+      "columnMemoryUsage": "Memory",
+      "columnDiskUsage": "Disk",
+      "columnLoadTrend": "Load trend",
+      "statusSince": "{status} · {age} ago",
+      "inactiveTip": "Last seen {date}. The host may be down or removed.",
+      "lastSeenAtTip": "Last seen {date}",
+      "coresInUse": "{used} / {total} core | {used} / {total} cores",
+      "diskMount": "{mount} on {device}",
+      "betweenSamples": "No sample in the last 5 minutes. A host counts as active until it has been silent for 10 minutes.",
+      "trendTitle": "Load per core, last 15 minutes",
+      "trendTitleRaw": "Load 1m, last 15 minutes",
+      "trendPeak": "Peak {peak} at {time} · now {latest}",
+      "trendWindow": "One bar per minute, {from} – {to}",
+      "trendScale": "1.0 means as much work as the host has cores. Orange from 1.0.",
+      "trendCut": "Bars are cut at 2.0.",
+      "trendSort": "This column sorts by Load 15m, so rows stay still while the bars load.",
+      "trendSortPerCore": "This column sorts by Load 15m per core, so rows stay still while the bars load.",
+      "trendUnavailable": "Trend unavailable. The number is Load 15m.",
+      "loadUnavailable": "Load 15m couldn't be loaded. Refresh the page to try again.",
+      "collectorPod": "Collector pod",
+      "cluster": "Cluster",
+      "lastSeenAt": "{age} ago ({date})",
+      "newerPodNote": "These charts show the collector pod in the link. A newer pod, {pod}, reported for this host after it.",
+      "missingPodNote": "The collector pod in the link, {pod}, has no data in this time range. These charts show the host's latest pod.",
+      "sharedPodNote": "A collector pod with this name also ran on another machine, so these charts may include that machine's data.",
+      "hostUnlistedNote": "This host isn't in the list for this time range. If the charts are empty, choose a longer range here.",
+      "hostUncheckedNote": "Couldn't check whether this host is in the list, so its status is unknown. Refresh the page to try again.",
+      "podUncheckedNote": "Couldn't check whether the collector pod in the link has data in this time range, so its status is unknown.",
+      "podStartNote": "This collector pod's first sample in the range is at {time}. Charts start there. Earlier data belongs to the previous pod.",
+      "hostNotFound": "This host sent no data in this time range or in the 24 hours before it ends. Close this panel and choose a time range that includes the host.",
       "viewTable": "Table",
       "viewDependencies": "Dependencies",
       "depsCaption": "Approximate bytes per second, averaged over {window} to the end of the time range",
@@ -29114,6 +29176,14 @@
       "drawerRequests": "Requests",
       "drawerLimits": "Limits",
       "eventsUnscoped": "All clusters — events are not cluster-labelled",
+      "eventsSource": "Source: {stream}",
+      "eventsSourceTip": "Events for {cluster} are read from {stream}.",
+      "eventsEmptyTitle": "No events for {cluster} in {stream}",
+      "eventsEmptyHint": "Try a wider time range, or check that the collector sends events to {stream}.",
+      "eventsOpenInLogs": "Open in Logs",
+      "eventsNoStreamTitle": "No events stream found",
+      "eventsNoStreamHint": "No readable stream is named {default} or {pattern}. Send Kubernetes events from the collector to one of them, or ask an admin for access.",
+      "eventsStreamCandidates": "{default} or {pattern}",
       "drawerAddresses": "Addresses",
       "drawerOs": "OS",
       "drawerOsImage": "OS image",
@@ -29282,6 +29352,7 @@
       "drawerEvents": "Events",
       "drawerEventsUnscoped": "Events are not cluster-labelled",
       "drawerEventsEmpty": "No events found in this time range",
+      "drawerEventsEmptyIn": "No events found in {stream} for this time range",
       "drawerReason": "Reason",
       "drawerSource": "Source",
       "drawerCount": "Count",
@@ -29310,8 +29381,8 @@
       "mapLabelsHeaderNodes": "Labels (seen on {k} of {n} nodes)",
       "mapLabelsNoneSeenPods": "No pod labels seen in the last 24 hours",
       "mapLabelsNoneSeenNodes": "No node labels seen in the last 24 hours",
-      "mapLabelsNoStream": "Labels need Kubernetes objects in k8s_events",
-      "mapLabelsUnscoped": "Labels unavailable: k8s_events has no cluster label",
+      "mapLabelsNoStream": "No events stream found",
+      "mapLabelsUnscoped": "{stream} has no cluster label",
       "mapLabelsNoData": "Labels unavailable: no map data",
       "mapLabelsLoading": "Loading labels…",
       "mapLabelsFailed": "Labels could not be loaded (query failed)",
@@ -34191,6 +34262,8 @@
       "saveFailed": "The destination could not be saved.",
       "switched": "{name} now posts through the {product} app",
       "switchedBack": "{name} posts through its webhook again",
+      "switchBackTitle": "Switch back to webhook?",
+      "switchBackMessage": "{name} goes back to its saved webhook. Its messages lose the Acknowledge, Mute and Investigate buttons.",
       "switchFailed": "Could not switch {name}: {reason}",
       "switchedAll": "{count} destination switched | {count} destinations switched",
       "switchThisDetail": "Switch it to the {product} app for Acknowledge, Mute and Investigate buttons. Its name, template and alerts stay the same; Switch back restores the webhook."
@@ -37062,7 +37135,8 @@
           "requests": "Requests ({window})"
         },
         "more": "+{count} more",
-        "eventsNoStream": "No readable k8s_events stream carries pod events.",
+        "eventsNoStream": "No readable {stream} stream carries pod events.",
+        "eventsManyStreams": "Pod events are split across several streams. Open Logs and pick the stream for this cluster.",
         "logsNoStream": "No log stream carries this pod's name and namespace fields.",
         "logsNoClusterField": "This log stream has no cluster field; logs from same-named pods in other clusters may be included",
         "linkFailed": "The pod link could not be opened. Try again.",
@@ -41600,8 +41674,6 @@
   },
   "telemetryAdvisor": {
     "title": "Telemetry Advisor",
-    "updatedAt": "Updated {time}",
-    "refresh": "Refresh",
     "retry": "Retry",
     "noEditRight": "You can view these settings but not change them: changing them needs the update permission on Telemetry Advisor.",
     "noPostRight": "Needs the create permission on Telemetry Advisor",
@@ -41653,7 +41725,8 @@
       "shortenRetention": "Shorten retention",
       "streamSettings": "Stream settings",
       "openLogs": "Open in Logs",
-      "drop": "Drop…"
+      "drop": "Drop…",
+      "dropField": "Drop field"
     },
     "off": {
       "title": "See where your telemetry volume goes",
@@ -41669,9 +41742,32 @@
     },
     "overview": {
       "all": "All",
-      "chip": "{label} {count}",
       "empty": "No open recommendations",
-      "emptyHelp": "Rankings and distributions are in the Logs, Metrics and Traces tabs."
+      "emptyHelp": "Rankings and distributions are in the Logs, Metrics and Traces tabs.",
+      "unusedReason": "No search and no checked saved object in {days} day | No search and no checked saved object in {days} days",
+      "more": "+{count} more",
+      "capped": "The list shows the first {count} findings",
+      "count": {
+        "sensitive_field": "{count} sensitive field | {count} sensitive fields",
+        "unused_field": "{count} unused field | {count} unused fields",
+        "index_remove": "{count} index to remove | {count} indexes to remove"
+      },
+      "evidence": {
+        "sensitive": "{fields} hold personal data",
+        "unusedFields": "{fields} not used",
+        "indexRemove": "Index on {fields} not used",
+        "unusedStream": "Not searched or used in {days} day | Not searched or used in {days} days",
+        "perDay": "{size}/day"
+      },
+      "findings": {
+        "wholeStream": "Whole stream",
+        "label": "Findings in {stream}"
+      },
+      "child": {
+        "hits": "{hits} of {sampled} sampled row | {hits} of {sampled} sampled rows",
+        "redact": "Redact this field",
+        "ignore": "Ignore this finding"
+      }
     },
     "columns": {
       "kind": "Kind",
@@ -41698,8 +41794,6 @@
       "empty": "Empty",
       "avgValue": "Avg value",
       "index": "Index",
-      "filterRefs": "Filter references",
-      "filterRefsHelp": "Times queries in the window used the field as a condition. A query with match_all() counts for every full-text field, so one query can count twice; this is not a number of searches.",
       "grouped": "Grouped by",
       "groupedHelp": "Queries in the window that group, aggregate or sort by the field",
       "selected": "Selected by",
@@ -41712,17 +41806,22 @@
       "fieldsNamed": "Fields it names",
       "advice": "Advice",
       "effect": "Effect",
-      "values": "Values",
-      "valuesHelp": "Distinct values among the sampled rows",
       "valueOf": "Value of {field}",
-      "rows24h": "Rows, 24 h",
+      "rows7d": "Rows, 7 days",
       "service": "Service",
       "spans24h": "Spans, 24 h",
       "errors": "Errors",
       "template": "Template",
       "sampleShare": "Sample share",
       "estRows7d": "Est. rows, 7 d",
-      "estRows7dHelp": "Sample share times the stream's rows over the last 7 days"
+      "estRows7dHelp": "Sample share times the stream's rows over the last 7 days",
+      "filters": "Filters",
+      "filtersHelp": "Filter references: times queries in the window used the field as a condition. A query with match_all() counts for every full-text field, so one query can count twice; this is not a number of searches.",
+      "shareOfSpans": "Share of spans",
+      "samplesPerDay": "Samples / day",
+      "queriesPlain": "Queries",
+      "problems": "Problems",
+      "problem": "Problem"
     },
     "streams": {
       "all": "All",
@@ -41730,19 +41829,26 @@
       "search": "Search stream",
       "searchMetric": "Search metric",
       "notQueried": "Not queried",
-      "openCount": "{count} open | {count} open",
       "openLine": "{kind}: {count} · {tab} tab",
-      "empty": "No streams match"
+      "none": "No analysed streams",
+      "noneHelp": "Streams appear here after a run analyses them."
     },
     "detail": {
       "ignoredLine": "Ignored by {by}, {time}. {reason}",
-      "gateAge": "Not judged unused yet: the stream is younger than the {window}-day window."
+      "gateAge": "Not judged unused yet: the stream is younger than the {window}-day window.",
+      "dropTracked": "Drop tracked",
+      "viewApplied": "View in Applied",
+      "type": {
+        "logs": "Log stream",
+        "metrics": "Metric",
+        "traces": "Trace stream"
+      }
     },
     "period": {
       "patternCoverage": "Text patterns cover {covered} of the last {days} days",
       "queries": "Queries: last {days} days",
       "sizes": "{queries} · Sizes: {files} files sampled from the last 7 days, {time}",
-      "values": "Rows: last 24 hours, queried when you open a field",
+      "values": "Values from the last 7 days",
       "spans": "Spans: last 24 hours, queried when you open this tab"
     },
     "fields": {
@@ -41772,11 +41878,9 @@
       "patternsReason": "Log patterns are mined from a sample of rows, which this stream does not have yet."
     },
     "values": {
-      "about": "About these fields",
-      "fieldsLine": "Fields with at most 50 distinct values in the sample",
       "noFields": "No field with few values in the sample",
       "pick": "Pick a field",
-      "noRows": "No rows in the last 24 hours",
+      "noRows": "No rows in the last 7 days",
       "other": "Other values",
       "empty": "(empty)",
       "viewRecords": "View matching records in Logs"
@@ -41790,13 +41894,16 @@
       "addEffect": "Faster queries; not counted as savings",
       "fullTextEffect": "Enables full-text searches on the field",
       "strMatchEffect": "Preserves the case sensitivity of the substring search",
-      "matchAllEffect": "Searches the stream’s only full-text field"
+      "matchAllEffect": "Searches the stream’s only full-text field",
+      "openSettings": "Edit in stream settings"
     },
     "services": {
       "about": "About trace volume",
       "note": "Trace volume is reduced in the service itself (exclude noisy routes, lower the sampling rate) or with tail sampling in a gateway collector. The Advisor makes no recommendation for traces.",
       "other": "Other services",
-      "empty": "No spans in the last 24 hours"
+      "empty": "No spans in the last 24 hours",
+      "search": "Search service name",
+      "noMatch": "No service matches"
     },
     "usage": {
       "perDay": "Queries per day",
@@ -41809,24 +41916,27 @@
       "noObjects": "No checked saved object reads this stream.",
       "hidden": "{count} more saved object reads this stream; you have no permission to open it. | {count} more saved objects read this stream; you have no permission to open them.",
       "blindSpots": "Not seen: tools that bypass OpenObserve, fields read in VRL or from a SELECT * result, and these kinds of saved object, which are not checked: {kinds}.",
-      "about": "About what is seen"
+      "about": "About what is seen",
+      "noQueries": "0 queries in the last {days} day | 0 queries in the last {days} days"
     },
     "sensitive": {
       "about": "About these results",
-      "caveat": "Found by matching patterns against a sample of up to 28,000 rows per stream from the last 7 days. It finds fields that usually hold sensitive values, not occasional leaks; an empty list is not proof of absence. Nested fields are not scanned and no values are stored.",
       "coverage": "Covers {count} log stream sampled in the last 7 days | Covers {count} log streams sampled in the last 7 days",
       "sampleLine": "Sample: rows from the files sampled in the last 7 days",
       "empty": "Nothing found in the sample",
       "emptyHelp": "Only sampled streams are scanned; a stream that was not sampled says so on its Sensitive tab.",
       "note": "A field already bound to a redaction pattern is no longer reported.",
       "viewRecords": "View matching records",
-      "configureRedaction": "Configure redaction"
+      "notProof": "An empty list is not proof that no personal data exists.",
+      "method": "Found by matching patterns against a sample of up to 28,000 rows per stream from the last 7 days. It finds fields that usually hold sensitive values, not occasional leaks. Nested fields are not scanned and no values are stored.",
+      "redactionSet": "Redaction set"
     },
     "ignored": {
       "empty": "Nothing is ignored",
-      "count": "{count} ignored recommendation | {count} ignored recommendations",
       "restored": "Restored. It returns to the lists.",
-      "restoreFailed": "Could not restore: {message}"
+      "restoreFailed": "Could not restore: {message}",
+      "search": "Search ignored recommendations",
+      "emptyStart": "When you ignore a recommendation, it moves here and you can restore it."
     },
     "ignore": {
       "title": "Ignore recommendation",
@@ -41846,15 +41956,10 @@
       "pattern": "Pattern",
       "regex": "Regular expression",
       "createsPattern": "This pattern comes from the Advisor's own list. It is added to your organization's patterns first.",
-      "policy": "When a value matches",
-      "applyAt": "Apply",
-      "atSearch": "At search",
-      "atIngestion": "At ingestion",
-      "both": "Both",
-      "note": "Saved in the stream's settings under its own permission. At ingestion changes data stored from now on.",
-      "confirm": "Save",
+      "note": "Saved in the stream's settings. Ingestion changes only data stored from now on.",
       "done": "Redaction saved. The field drops out of the findings on the next run.",
-      "failed": "Could not save the redaction: {message}"
+      "failed": "Could not save the redaction: {message}",
+      "redact": "Redact"
     },
     "settings": {
       "open": "Settings",
@@ -41866,18 +41971,15 @@
       "frequency": "Run frequency",
       "frequencyHelp": "How often the analysis is refreshed.",
       "window": "Analysis window",
-      "windowHelp": "How far back queries and volume are counted; unused means nothing used it in this period. Sizes and sensitive findings come from a sample of the last 7 days, and value distribution shows the last 24 hours.",
+      "windowHelp": "How far back queries and volume are counted; unused means nothing used it in this period. Sizes and sensitive findings come from a sample of the last 7 days, and value distribution shows the last 7 days.",
       "hours": "{count} hour | {count} hours",
       "days": "{count} day | {count} days",
-      "discard": "Discard",
       "save": "Save",
       "lastSaved": "Last saved {time}",
       "saved": "Settings saved",
       "savedOff": "Saved. No analysis is scheduled for this organization.",
       "savedFirstRun": "Saved. The first run is due now.",
       "saveFailed": "Could not save the settings: {message}",
-      "runNowHeading": "Run now",
-      "runNowHint": "Request a run now instead of waiting for the next one. If a run is due or in progress, that run answers the request.",
       "runNow": "Run now",
       "runNeedsEnabled": "Turn the Advisor on first",
       "run_queued": "Run requested. Pages keep the previous results until it finishes.",
@@ -41890,7 +41992,9 @@
       "rulesHeading": "How findings are decided",
       "patternRuleLabel": "Log pattern",
       "patternRule": "Logs. The 20 largest groups in the sampled full-text-search field holding the most text. Listed when its condition matches all of its own sampled rows, and other rows are at most 5% of its matches",
-      "rulesNote": "These rules are the same for every organization. If one finding does not fit your case, ignore that finding."
+      "rulesNote": "These rules are the same for every organization. If one finding does not fit your case, ignore that finding.",
+      "scheduleHelp": "When the analysis runs and how far back it looks.",
+      "lastRunLabel": "Last run"
     },
     "rule": {
       "where": "Where",
@@ -41898,8 +42002,6 @@
       "field": "Field",
       "value": "Value",
       "listValue": "Values, separated by commas",
-      "removeTerm": "Remove this term",
-      "addTerm": "Add a term",
       "operators": {
         "in": "is one of",
         "not_in": "is none of",
@@ -41915,7 +42017,8 @@
       "title": {
         "rows": "Drop rows",
         "field": "Drop a field",
-        "stream": "Drop a metric"
+        "stream": "Drop a metric",
+        "aggregation": "Merge labels"
       },
       "condition": "Condition",
       "runAgain": "Preview again",
@@ -41925,23 +42028,31 @@
       "runsColumn": "Runs",
       "applied": "I've applied it",
       "existing": "This rule is already tracked: {by} registered it at {time}.",
-      "openApplied": "Open Applied",
       "volume": "What it drops",
       "countLine": "{matched} of {total} rows in the last 7 days match ({share}): about {perDay} rows and {bytes} a day.",
       "countLineNoBytes": "{matched} of {total} rows in the last 7 days match ({share}): about {perDay} rows a day.",
       "countLinePartial": "{matched} of {total} rows read so far match. The count was cut short, so no daily figure is shown.",
-      "streamLine": "{bytes} and {rows} row a day. | {bytes} and {rows} rows a day.",
       "fieldLine": "About {bytes} a day, {share} of the stream's stored bytes; empty in {empty} of rows.",
       "fieldNoSize": "The latest sample has no size for this field.",
       "periodCount": "Counted now over the last {days} days, with your permissions. Bytes use the stream's average row size.",
       "periodSample": "Field size estimated from the sample of {time}.",
       "periodVolume": "Stream volume as of the run of {time}.",
-      "dependencies": "What would see less data (last {days} days)",
-      "dependenciesWarning": "Saved objects or searches read what this rule drops. They see less data once it applies.",
-      "dependenciesNone": "Nothing checked reads what this rule drops.",
-      "checked": "Checked: dashboards, alerts, pipelines, and searches of the last {days} days.",
-      "checkedObjects": "Checked: dashboards, alerts and pipelines.",
-      "why": "Why",
+      "dependencies": {
+        "stream": "Is anything using this metric?",
+        "field": "Is anything using this field?",
+        "rows": "Is anything using these rows?"
+      },
+      "dependenciesWarning": {
+        "one": "Yes. Some dashboards, alerts or searches will see less data after you drop it.",
+        "rows": "Yes. Some dashboards, alerts or searches will see less data after you drop them."
+      },
+      "dependenciesNone": {
+        "one": "No. We found nothing that uses it.",
+        "rows": "No. We found nothing that uses them."
+      },
+      "checked": "We checked: dashboards, alerts, pipelines, and searches from the last {days} days",
+      "checkedObjects": "We checked: dashboards, alerts, and pipelines",
+      "why": "Why this is recommended: {reason}",
       "reason": {
         "names_field": "Uses a field of the rule",
         "reads_stream": "Reads this stream",
@@ -41964,40 +42075,71 @@
           "select": "{count} search selected the field | {count} searches selected the field"
         }
       },
-      "notChecked": "Not checked: {kinds}",
+      "notChecked": {
+        "one": "We could not check: {list}. Check these yourself before you drop it.",
+        "rows": "We could not check: {list}. Check these yourself before you drop them."
+      },
       "queriesTruncated": "Only the most frequent searches were checked; rarer ones were not.",
       "queryTextsMissing": "Searches were not checked: the usage data has no search text.",
       "pathTitle": "Where to drop it",
       "atSender": "At the sender",
       "inPipeline": "In a pipeline",
-      "senderNote": "Saves transfer and metered ingest. Add the block to the sender, then come back and click I've applied it.",
-      "keys": "Names at the sender",
-      "keysHelp": "The snippet and the Fleet change use the names on the right. A stored name can differ from the one your sender uses; correct it if it does.",
-      "storedName": "Stored name",
-      "senderName": "Name at the sender",
-      "pipelineNote": "Add a condition node to the stream's realtime pipeline that keeps a record when any of these terms is true, then click I've applied it. Ingest is still metered.",
+      "senderNote": "Add this block to your sender, then click I've applied it.",
+      "pipelineNote": "Add a condition node to the stream's realtime pipeline that keeps a record when any of these conditions is true, then click I've applied it. Ingest is still metered.",
       "vrlNote": "Add this function to the stream's realtime pipeline, then click I've applied it. Ingest is still metered.",
       "tracked": "The rule is tracked under Applied",
       "trackFailed": "Could not register the rule: {message}",
       "saveDraft": "Save as a Fleet draft",
-      "createPipeline": "Create the pipeline",
-      "extendPipeline": "Add to the pipeline",
       "otherSenders": "For a sender Fleet does not manage, add the same block by hand.",
-      "pipelineCreate": "The Advisor creates the realtime pipeline {name} on this stream to drop these rows. It takes the stream's only pipeline slot.",
-      "pipelineExtend": "The Advisor adds this rule to its pipeline {name}, which drops these rows.",
-      "pipelineAutoNote": "The Advisor writes this condition itself: it keeps a record when any of these terms is true. Ingest is still metered.",
-      "pipelineCreateField": "The Advisor saves the function {function}, which deletes this field, then creates the realtime pipeline {name} on this stream to run it. It takes the stream's only pipeline slot.",
-      "pipelineExtendField": "The Advisor deletes this field in its function {function}, run by its pipeline {name}.",
-      "pipelineAutoNoteField": "The Advisor writes this function itself: it deletes the field from every record. Ingest is still metered.",
+      "pipelineCreate": "The Advisor creates the pipeline {name} to drop these rows. It takes the stream's only pipeline slot. Ingest is still metered.",
+      "pipelineExtend": "The Advisor adds this rule to its pipeline {name}. Ingest is still metered.",
+      "pipelineCreateField": "The Advisor creates the pipeline {name} to drop this field. It takes the stream's only pipeline slot. Ingest is still metered.",
+      "pipelineExtendField": "The Advisor drops this field in its pipeline {name}. Ingest is still metered.",
       "draftSaved": "Saved as a Fleet draft and tracked under Applied. Publish and roll it out in Fleet.",
-      "pipelineSaved": "The pipeline is saved and the rule is tracked under Applied"
+      "pipelineSaved": "The pipeline is saved and the rule is tracked under Applied",
+      "outdated": "Out of date",
+      "enterValue": "Enter a value",
+      "regexInvalid": "This regular expression is not valid: {detail}",
+      "usePipeline": "Use a pipeline",
+      "openRule": "Open rule",
+      "newDataOnly": "Applies to new data only. Dropped data is not stored and cannot be recovered.",
+      "newDataOnlyField": "Applies to new data only. The dropped field cannot be recovered, unless the stream stores the original data.",
+      "blocked": {
+        "incomplete": "Choose a field and enter a value in every condition to continue.",
+        "regex": "Correct the regular expression to continue.",
+        "previewFailed": "The preview failed. Retry it to continue.",
+        "checking": "Checking what this rule drops…",
+        "countFailed": "The count did not finish. Retry it to continue.",
+        "noRows": "The stream has no rows in the last {days} days, so the rule cannot be checked."
+      },
+      "drop": "Drop",
+      "metricLine": "New data for this metric will no longer be stored. This saves {bytes} ({samples} sample) a day. | New data for this metric will no longer be stored. This saves {bytes} ({samples} samples) a day.",
+      "senderNameMetric": "Metric name at the sender",
+      "senderNameField": "Name of {field} at the sender",
+      "senderNameHelp": "Change this if your sender uses another name, for example one with dots.",
+      "senderNoteCollector": "Then add {processor} to each metrics pipeline that exports to OpenObserve.",
+      "senderNotePrometheus": "Add the relabel rule to the remote_write that sends here.",
+      "rows": {
+        "dropped": "Dropped rows",
+        "kept": "Kept rows",
+        "newest": "{count} newest row | {count} newest rows",
+        "noneDropped": "No rows match this condition in the last {days} days.",
+        "noneKept": "This condition drops every row of the last {days} days."
+      },
+      "addCondition": "Add condition",
+      "removeCondition": "Remove this condition",
+      "showDetails": "Show details",
+      "hideDetails": "Hide details",
+      "howUsed": "How it is used",
+      "aboutFigures": "About these figures",
+      "senderRefused": "The sender cannot apply this condition. Drop these rows in a pipeline instead."
     },
     "applied": {
-      "count": "{count} tracked rule | {count} tracked rules",
       "kind": {
         "rows": "Rows",
         "field": "Field",
-        "stream": "Metric"
+        "stream": "Metric",
+        "aggregation": "Merged labels"
       },
       "wholeStream": "The whole stream",
       "path": {
@@ -42011,15 +42153,39 @@
       "registeredBy": "Registered by",
       "registeredAt": "Registered at",
       "empty": "No tracked rules",
-      "emptyHelp": "A rule appears here after you apply it and click I've applied it.",
       "effect": "Effect",
-      "stop": "Stop tracking",
-      "stopTitle": "Stop tracking this rule?",
-      "stopMessage": "The Advisor forgets the rule. The change at the sender or in the pipeline stays; undo it there.",
-      "stopped": "Stopped tracking the rule",
-      "stopFailed": "Could not stop tracking: {message}",
+      "stop": "Remove from list",
+      "stopTitle": "Remove this rule from the list?",
+      "stopMessage": {
+        "collector_manual": "This does not turn the drop off. Data will still be dropped. To turn it off, remove the block from the sender's configuration.",
+        "pipeline_manual": "This does not turn the drop off. Data will still be dropped. To turn it off, remove the condition or function from the stream's pipeline."
+      },
+      "stopped": "Removed the rule from the list",
+      "stopFailed": "Could not remove the rule from the list: {message}",
+      "turnOff": "Turn off",
+      "turnOffTitle": "Turn off this rule?",
+      "turnOffMessage": {
+        "pipeline": "The Advisor removes this rule from its pipeline, so new data is no longer dropped. Data already dropped cannot be recovered.",
+        "fleet": "The Advisor removes this rule from the Fleet configuration and publishes a new version. The drop stops when you roll that version out in Fleet. If the rule is only in your draft, only the draft changes. Data already dropped cannot be recovered."
+      },
+      "turnedOff": {
+        "pipeline_changed": "Rule turned off; new data is no longer dropped",
+        "draft_changed": "Removed the rule from your Fleet draft",
+        "version_published": "Published version {version} without the rule. Roll it out in Fleet to stop the drop.",
+        "record_only": "The rule was already gone, so it was only removed from the list",
+        "fleet_record_only": "The Fleet configuration no longer has the rule, so it was only removed from the list. If collectors still run an older version, roll out the latest one."
+      },
+      "turnOffFailed": "Could not turn the rule off: {message}",
       "pending": "Pending",
-      "streamDeleted": "Stream deleted"
+      "streamDeleted": "Stream deleted",
+      "emptyStart": "Start with Drop on a recommendation in the Overview. Each rule you apply then appears here.",
+      "goToOverview": "Go to Overview",
+      "search": "Search rules",
+      "merge": {
+        "turnOff": "The Advisor removes this rule from the Fleet configuration and publishes a new version. New data keeps the labels once you roll that version out in Fleet. If the rule is only in your draft, only the draft changes. Labels already removed cannot be recovered.",
+        "stop": "This does not undo the merge: the labels are still removed. To undo it, remove the block from the collector's configuration.",
+        "versionPublished": "Published version {version} without the rule. Roll it out in Fleet to keep the labels again."
+      }
     },
     "effect": {
       "titleRows": "Dropped: {rule}",
@@ -42029,12 +42195,14 @@
       "chart": {
         "rows": "Rows matching the condition, per day",
         "field": "Rows where {field} is present, per day",
-        "stream": "Rows received, per day"
+        "stream": "Rows received, per day",
+        "aggregation": "Rows received, per day"
       },
       "dayValue": {
         "rows": "{count} matching row | {count} matching rows",
         "field": "{count} row holding the field | {count} rows holding the field",
-        "stream": "{count} row | {count} rows"
+        "stream": "{count} row | {count} rows",
+        "aggregation": "{count} row | {count} rows"
       },
       "markRegistered": "The dashed line marks when the rule was registered, {time}.",
       "markRollout": "The dashed line marks when the rollout started, {time}.",
@@ -42052,7 +42220,8 @@
         "notApplicable": "Not applicable",
         "othersNote": {
           "field": "A field rule does not change row counts.",
-          "stream": "The whole metric is removed by intent."
+          "stream": "The whole metric is removed by intent.",
+          "aggregation": "Only the series of this metric are merged."
         },
         "othersLater": "Checked once the rule is in effect",
         "othersFell": "Other rows fell",
@@ -42060,12 +42229,12 @@
       },
       "openFleet": "Open in Fleet",
       "openPipeline": "Open the pipeline",
-      "streamDeleted": "The stream {stream} was deleted, so there is nothing to measure. Stop tracking the rule once you no longer need it.",
+      "streamDeleted": "The stream {stream} was deleted, so there is nothing to measure.",
       "leftBehind": {
         "collector_manual": "The block stays in the sender's configuration; remove it there if no sender writes this stream any more.",
         "pipeline_manual": "The condition or function stays in the pipeline, which acts again if a stream of this name is created; remove it there if you no longer need it.",
-        "fleet": "The change stays in the Fleet configuration; publish a version without it if you no longer need it.",
-        "pipeline": "The Advisor's pipeline was not deleted with the stream and acts again if a stream of this name is created; delete it in Pipelines if you no longer need it."
+        "fleet": "The change stays in the Fleet configuration. Turn the rule off to publish a version without it.",
+        "pipeline": "The Advisor's pipeline was not deleted with the stream, and acts again if a stream of this name is created. Turn the rule off to remove it from the pipeline."
       },
       "state": {
         "in_effect": "In effect",
@@ -42087,7 +42256,8 @@
       "quantity": {
         "rows": "Matching rows a day: {before} before, {after} since",
         "field": "Rows holding the field a day: {before} before, {after} since",
-        "stream": "Rows a day: {before} before, {after} since"
+        "stream": "Rows a day: {before} before, {after} since",
+        "aggregation": "Rows a day: {before} before, {after} since"
       },
       "others": "Other rows a day: {before} before, {after} since",
       "collateral": "Rows the rule does not match fell by more than half. Check that the change drops only what it should.",
@@ -42095,12 +42265,13 @@
       "undo": {
         "collector_manual": "To undo, remove the block from the sender's configuration.",
         "pipeline_manual": "To undo, remove the condition or function from the stream's pipeline.",
-        "fleet": "To undo, publish the previous version of the configuration in Fleet.",
-        "pipeline": "To undo, remove the condition from the Advisor's pipeline, or disable the pipeline."
+        "fleet": "To undo, turn the rule off: the Advisor publishes a version without it, which you then roll out in Fleet.",
+        "pipeline": "To undo, turn the rule off: the Advisor removes it from its pipeline."
       },
       "fleet": {
         "draft_in_fleet": "Draft in Fleet",
         "draft_discarded": "Draft discarded",
+        "incomplete": "Incomplete",
         "published_not_rolled_out": "Published, not rolled out",
         "rolling_out": "Rolling out",
         "rolled_out": "Rolled out",
@@ -42108,13 +42279,19 @@
         "explain": {
           "draft_in_fleet": "The change is in the configuration's draft. Publish it in Fleet.",
           "draft_discarded": "Neither the draft nor a later version has the change; it was discarded or removed.",
+          "incomplete": "The configuration has only a part of this change, so the metric can be lost or stored twice. Turn this rule off, then merge the labels again.",
           "published_not_rolled_out": "Version {version} has the change; no fleet runs it yet.",
           "rolling_out": "Version {version} is rolling out since {time}.",
           "rolled_out": "Version {version} runs on a fleet since {time}."
         }
       },
       "tooEarlyRollout": "The rollout started less than an hour ago. Open it again later.",
-      "periodRollout": "Before: the 7 days up to {registered}, when the rollout started. Since: from {since}."
+      "periodRollout": "Before: the 7 days up to {registered}, when the rollout started. Since: from {since}.",
+      "titleAggregation": "Merged labels: {labels}",
+      "explainMerge": {
+        "in_effect": "The merged labels have stopped arriving.",
+        "not_in_effect": "The merged labels still arrive. Check that the change reached the collector, and that every sender goes through it."
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42135,7 +42312,8 @@
       "alert": "alert",
       "pipeline": "pipeline",
       "anomaly_detection": "anomaly detection",
-      "saved_views": "saved views"
+      "saved_views": "saved views",
+      "slo": "SLO"
     },
     "patterns": {
       "about": "About these patterns",
@@ -42158,7 +42336,6 @@
     "merge": {
       "open": "Analyse merge",
       "title": "Merge labels",
-      "subTitle": "Preview of merging {count} label; nothing is changed. | Preview of merging {count} labels; nothing is changed.",
       "saves": "What merging saves",
       "period": "Approximate active series in the last {minutes} minute: {range}. | Approximate active series in the last {minutes} minutes: {range}.",
       "notCounted": "Not counted.",
@@ -42198,11 +42375,16 @@
         "objectsNotScanned": "No finished run has scanned the saved objects yet.",
         "runErrors": "The last run finished with errors, so some facts may be missing: {error}",
         "objectsNotChecked": "These kinds of saved object are not checked: {kinds}.",
-        "labelLookups": "Label and series lookups through the Prometheus API are not recorded.",
-        "attributeMapping": "Which collector attribute each label comes from is not confirmed.",
-        "notACounter": "Only cumulative counters are aggregated; this metric is a {type}."
-      }
-    }
+        "labelLookups": "Label and series lookups through the Prometheus API are not recorded."
+      },
+      "config": "Recommended collector configuration",
+      "configIntro": "It removes {labels} at the collector. The metric keeps its name.",
+      "configExisting": "A rule already merges {labels} of this metric. To merge other labels, take that rule off the Applied list first.",
+      "configByHand": "Add this to the collector, then come back and click I've applied it.",
+      "checking": "Preparing the configuration…"
+    },
+    "subtitle": "Find unused, oversized and sensitive telemetry, and act on it",
+    "lastRun": "Last run: {date}, {time}"
   },
   "secrets": {
     "title": "Secrets",
@@ -42216,35 +42398,34 @@
     "storeDisabledDesc": "Your licence doesn't include the secret store, or this cluster can't run it. Contact your administrator.",
     "emptyTitle": "No secrets yet",
     "emptyDesc": "Store a value once, then reference it by name. Values are write-only: nobody can read them back.",
-    "emptyActionDesc": "Store a value, or point at a cloud secret manager",
+    "emptyActionDesc": "Store a value in OpenObserve, or link one from an external vault",
     "search": "Search secrets",
     "colName": "Name",
     "colDescription": "Description",
-    "colSource": "Source",
+    "colSource": "Stored in",
     "colUsedBy": "Used by",
     "colUpdated": "Updated",
-    "sourceLocal": "Local",
-    "sourceCloud": "Cloud secret",
+    "sourceExternal": "External vault",
     "sourceCell": "{provider} · {backend}",
     "updatedBy": "{time} by {user}",
     "saved": "Secret {name} saved",
     "drawer": {
       "addTitle": "New secret",
       "editTitle": "Edit secret",
+      "viewTitle": "Secret",
       "name": "Name",
       "nameHelp": "Letters, digits and _, starting with a letter or _. Can't be changed later.",
       "namePlaceholder": "e.g. {example}",
       "readOnlyHelp": "Can't be changed.",
       "description": "Description",
       "descriptionPlaceholder": "What this value is for",
-      "source": "Source",
-      "sourceLocal": "Local value",
-      "sourceCloud": "Cloud secret",
+      "source": "Stored in",
+      "sourceExternal": "External vault",
       "sourceHelp": "Can't be changed later.",
-      "sourceCloudHelp": "Read from an external vault when used. Can't be changed later.",
-      "sourceNoManageHelp": "Cloud secret needs the external vault management permission. Can't be changed later.",
+      "sourceExternalHelp": "Read from the external vault each time it's used. Can't be changed later.",
+      "sourceNoManageHelp": "External vault secrets need the external vault management permission. Can't be changed later.",
       "value": "Value",
-      "valueHelp": "Write-only. At least 4 characters.",
+      "valueHelp": "Write-only. Values shorter than 4 bytes are not masked in replies or logs.",
       "valuePlaceholder": "Enter value",
       "showValue": "Show value",
       "hideValue": "Hide value",
@@ -42266,14 +42447,15 @@
       "versionHelpAzure": "Version ID.",
       "jsonKey": "JSON key",
       "jsonKeyHelp": "For a JSON secret: one top-level field.",
-      "pointerReadonly": "Changing where this secret is read from needs the external vault management permission."
+      "pointerReadonly": "Changing where this secret is read from needs the external vault management permission.",
+      "shortValueWarning": "{name} is shorter than 4 bytes, so it is not masked in replies or logs."
     },
     "errors": {
       "nameInvalid": "Use letters, digits and _, starting with a letter or _.",
       "nameTaken": "A secret with this name already exists.",
       "nameReferenced": "Something already references this name. Pick another.",
-      "valueTooShort": "Use at least 4 characters.",
       "backendRequired": "Pick an external vault.",
+      "locatorRequired": "Enter where the secret is stored in the vault.",
       "notFound": "This secret or external vault no longer exists.",
       "forbiddenLead": "You don't have permission to change this secret.",
       "forbiddenDetail": "Contact your administrator if you believe you should have access.",
@@ -42290,7 +42472,7 @@
     },
     "backends": {
       "emptyTitle": "No external vaults yet",
-      "emptyDesc": "An external vault is one cloud account OpenObserve reads secrets from. It only reads; it never writes there.",
+      "emptyDesc": "An external vault is a secret manager account OpenObserve reads secrets from. It only reads; it never writes there.",
       "emptyActionDesc": "{first}, {second} or {third}",
       "search": "Search external vaults",
       "forbiddenDesc": "Managing external vaults needs its own permission. Contact your administrator if you believe you should have access.",
@@ -42386,6 +42568,8 @@
       "createPersists": "The secret is created now, even if you leave this form without saving.",
       "valueHelp": "Write-only. Nobody can read it back.",
       "uses": "Uses {names}.",
+      "usesNoRedirect": "Uses {names}. Redirects are not followed.",
+      "noRedirect": "Redirects are not followed.",
       "row": {
         "noUse": "You can't use this secret",
         "insecure": "Sent only over https"
@@ -42404,7 +42588,13 @@
         "insecureTransport": "A secret is sent only over https.",
         "refTypo": "Write a reference as {example}, with no spaces.",
         "storeDisabled": "Secrets aren't available here.",
-        "fieldRefused": "This field can't hold a secret."
+        "fieldRefused": "This field can't hold a secret.",
+        "followsRedirects": "A secret is sent only by a check that does not follow redirects. Turn off Follow redirects.",
+        "nameAmbiguous": "Two secrets match this reference because their names differ only in case. Rename one of them.",
+        "authzUnavailable": "Permissions couldn't be checked. Try again in a few minutes.",
+        "fetchUnavailable": "The external vault couldn't be reached. Try again in a few minutes.",
+        "fetchFailed": "A referenced secret couldn't be read from its external vault.",
+        "slackRefNotAllowed": "Only the client secret can come from the secret store."
       }
     },
     "platform": {

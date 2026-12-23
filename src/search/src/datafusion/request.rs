@@ -14,8 +14,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use config::meta::{
-    search::{RawStreams, default_use_cache},
-    self_reporting::protected_streams::{ProtectedReader, current_reader},
+    cluster::RoleGroup,
+    search::{RawStreams, SearchEventType, default_use_cache},
     stream::StreamType,
 };
 use proto::cluster_rpc::{self, IndexInfo, QueryIdentifier, SearchInfo, SuperClusterInfo};
@@ -23,7 +23,7 @@ use proto::cluster_rpc::{self, IndexInfo, QueryIdentifier, SearchInfo, SuperClus
 use crate::datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsSlice;
 
 #[derive(Debug, Clone)]
-pub struct Request {
+pub struct PartitionRequest {
     pub trace_id: String,
     pub org_id: String,
     pub stream_type: StreamType,
@@ -39,14 +39,17 @@ pub struct Request {
     pub use_index: bool,
     pub overwrite_cache: bool,
     pub histogram_interval: i64,
-    /// The protected-stream reader that issued this request; spawned planning has no task-local.
-    pub protected_reader: Option<ProtectedReader>,
+    /// Rows the plan returns: 0 falls back to the default limit, `QUERY_WITH_NO_LIMIT` caps
+    /// nothing.
+    pub limit: i64,
+    /// Rows skipped before the returned ones; a partitioned search skips them itself.
+    pub offset: i64,
     /// Adds the structured `profile` column to EXPLAIN ANALYZE output.
     pub analyze_profile: bool,
     pub raw_streams: RawStreams,
 }
 
-impl Default for Request {
+impl Default for PartitionRequest {
     fn default() -> Self {
         Self {
             trace_id: "".to_string(),
@@ -63,14 +66,15 @@ impl Default for Request {
             use_index: true,
             overwrite_cache: false,
             histogram_interval: 0,
-            protected_reader: None,
+            limit: 0,
+            offset: 0,
             analyze_profile: false,
             raw_streams: RawStreams::default(),
         }
     }
 }
 
-impl Request {
+impl PartitionRequest {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         trace_id: String,
@@ -98,7 +102,8 @@ impl Request {
             use_index: true,
             overwrite_cache,
             histogram_interval,
-            protected_reader: None,
+            limit: 0,
+            offset: 0,
             analyze_profile: false,
             raw_streams: RawStreams::default(),
         }
@@ -128,13 +133,16 @@ impl Request {
         self.raw_streams = raw_streams;
     }
 
-    /// Mark the request with the protected-stream reader whose scope issues it, if any.
-    pub fn mark_protected_reader(&mut self) {
-        self.protected_reader = current_reader();
+    /// The querier group this search runs on; interactive when it names no event type.
+    pub fn role_group(&self) -> Option<RoleGroup> {
+        self.search_event_type
+            .as_ref()
+            .map(|v| v.parse::<SearchEventType>().ok().map(RoleGroup::from))
+            .unwrap_or(Some(RoleGroup::Interactive))
     }
 }
 
-impl From<FlightSearchRequest> for Request {
+impl From<FlightSearchRequest> for PartitionRequest {
     fn from(req: FlightSearchRequest) -> Self {
         Self {
             trace_id: req.query_identifier.trace_id,
@@ -151,8 +159,9 @@ impl From<FlightSearchRequest> for Request {
             use_index: req.index_info.use_index,
             overwrite_cache: req.search_info.clear_cache,
             histogram_interval: req.search_info.histogram_interval,
-            // Never carried across nodes.
-            protected_reader: None,
+            // Never carried across nodes: the leader's plan already holds them.
+            limit: 0,
+            offset: 0,
             analyze_profile: false,
             raw_streams: RawStreams::from(req.raw_streams),
         }
@@ -206,7 +215,6 @@ impl From<FlightSearchRequest> for cluster_rpc::FlightSearchRequest {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::self_reporting::protected_streams::as_reader;
     use proto::cluster_rpc::{IndexInfo, QueryIdentifier, SearchInfo, SuperClusterInfo};
 
     use super::*;
@@ -245,7 +253,7 @@ mod tests {
     #[test]
     fn test_from_flight_request_to_request_maps_fields() {
         let flight = make_flight_request();
-        let req = Request::from(flight);
+        let req = PartitionRequest::from(flight);
         assert_eq!(req.trace_id, "trace-1");
         assert_eq!(req.org_id, "myorg");
         assert_eq!(req.timeout, 30);
@@ -277,31 +285,17 @@ mod tests {
         wire.raw_streams.clear();
         let old_bytes = wire.encode_to_vec();
         let decoded = cluster_rpc::FlightSearchRequest::decode(old_bytes.as_slice()).unwrap();
-        let req = Request::from(FlightSearchRequest::from(decoded));
+        let req = PartitionRequest::from(FlightSearchRequest::from(decoded));
         assert!(req.raw_streams.is_empty());
-    }
-
-    #[tokio::test]
-    async fn the_mark_is_never_carried_across_nodes() {
-        let reader = ProtectedReader::AlertCalibration;
-        let remote = as_reader(reader, async { Request::from(make_flight_request()) }).await;
-        assert_eq!(remote.protected_reader, None);
-        let local = as_reader(reader, async {
-            let mut req = Request::default();
-            req.mark_protected_reader();
-            req
-        })
-        .await;
-        assert_eq!(local.protected_reader, Some(reader));
     }
 
     #[test]
     fn test_from_flight_request_maps_use_index() {
         let mut flight = make_flight_request();
-        assert!(Request::from(flight.clone()).use_index);
+        assert!(PartitionRequest::from(flight.clone()).use_index);
         flight.index_info.use_index = false;
-        assert!(!Request::from(flight).use_index);
-        assert!(Request::default().use_index);
+        assert!(!PartitionRequest::from(flight).use_index);
+        assert!(PartitionRequest::default().use_index);
     }
 
     #[test]
@@ -329,7 +323,7 @@ mod tests {
 
     #[test]
     fn test_add_work_group_sets_field() {
-        let mut req = Request::default();
+        let mut req = PartitionRequest::default();
         assert!(req.work_group.is_none());
         req.add_work_group(Some("my_group".to_string()));
         assert_eq!(req.work_group, Some("my_group".to_string()));
@@ -337,7 +331,7 @@ mod tests {
 
     #[test]
     fn test_add_work_group_clears_field() {
-        let mut req = Request::default();
+        let mut req = PartitionRequest::default();
         req.add_work_group(Some("group".to_string()));
         req.add_work_group(None);
         assert!(req.work_group.is_none());
@@ -345,7 +339,7 @@ mod tests {
 
     #[test]
     fn test_set_local_mode_sets_field() {
-        let mut req = Request::default();
+        let mut req = PartitionRequest::default();
         assert!(req.local_mode.is_none());
         req.set_local_mode(Some(true));
         assert_eq!(req.local_mode, Some(true));
@@ -355,7 +349,7 @@ mod tests {
 
     #[test]
     fn test_set_use_cache_overrides_default() {
-        let mut req = Request::default();
+        let mut req = PartitionRequest::default();
         req.set_use_cache(true);
         assert!(req.use_cache);
         req.set_use_cache(false);

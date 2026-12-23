@@ -47,7 +47,10 @@ const DEFAULT_SOURCE = {
   url: "/api/v2/myorg/incidents/events/o2iat_abcd1234efgh5678",
 };
 
-function buildWrapper(zoConfig: Record<string, unknown> = { incidents_enabled: true }) {
+function buildWrapper(
+  zoConfig: Record<string, unknown> = { incidents_enabled: true },
+  query: Record<string, string> = {},
+) {
   const store = createStore({
     state: {
       selectedOrganization: { identifier: "myorg" },
@@ -59,7 +62,7 @@ function buildWrapper(zoConfig: Record<string, unknown> = { incidents_enabled: t
   });
   const i18n = createI18n({ legacy: false, locale: "en", messages: { en: {} } });
   return mount(ExternalAlertSourcesList, {
-    global: { plugins: [store, i18n] },
+    global: { plugins: [store, i18n], mocks: { $route: { query } } },
   });
 }
 
@@ -84,6 +87,11 @@ describe("ExternalAlertSourcesList", () => {
       data: { senders: [] },
     });
     (destinationService.list as any).mockResolvedValue({ data: [] });
+  });
+
+  it("prefills the filter from the search query", () => {
+    const wrapper = buildWrapper(undefined, { search: "pager" });
+    expect((wrapper.vm as any).filterQuery).toBe("pager");
   });
 
   it("fetches integrations and senders on mount", async () => {

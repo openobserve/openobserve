@@ -28,6 +28,7 @@ const stubs = {
     emits: ["select"],
     template: `<button data-menu-item @click="$emit('select')"><slot /></button>`,
   },
+  ODropdownSub: { template: `<div data-sub><slot name="trigger" /><slot /></div>` },
 };
 
 function action(id: string, extra: Partial<OTableRowAction> = {}): OTableRowAction {
@@ -197,5 +198,113 @@ describe("OTableRowActions", () => {
 
     expect(actions[3].onSelect).toHaveBeenCalledTimes(1);
     expect(actions[2].onSelect).not.toHaveBeenCalled();
+  });
+
+  describe("items", () => {
+    const item = (id: string, onSelect = vi.fn()) => ({ id, label: raw(id), onSelect });
+
+    it("one item runs directly from the inline button", async () => {
+      const one = item("a");
+      const { wrapper } = render([action("drop", { items: () => [one] })]);
+
+      await wrapper.find('[data-test="o2-table-row-action-drop"]').trigger("click");
+
+      expect(one.onSelect).toHaveBeenCalledTimes(1);
+      expect(wrapper.find("[data-menu-item]").exists()).toBe(false);
+    });
+
+    it("two items open a menu and selecting one runs it", async () => {
+      const [a, b] = [item("a"), item("b")];
+      const { wrapper } = render([action("drop", { items: () => [a, b] })]);
+
+      await wrapper.find('[data-test="o2-table-row-action-drop-item-b"]').trigger("click");
+
+      expect(b.onSelect).toHaveBeenCalledTimes(1);
+      expect(a.onSelect).not.toHaveBeenCalled();
+    });
+
+    it("no items hides the action", () => {
+      const out = render([action("drop", { items: () => [] }), action("open")]);
+      expect(out.inline).toEqual(["open"]);
+    });
+
+    it("in the overflow menu several items become a sub menu", async () => {
+      const [a, b] = [item("a"), item("b")];
+      const actions = [
+        action("edit"),
+        action("pause"),
+        action("drop", { items: () => [a, b] }),
+        action("delete"),
+      ];
+      const { wrapper } = render(actions);
+
+      expect(
+        wrapper.find('[data-sub] [data-test="o2-table-row-action-drop-item-a"]').exists(),
+      ).toBe(true);
+      await wrapper.find('[data-test="o2-table-row-action-drop-item-a"]').trigger("click");
+      expect(a.onSelect).toHaveBeenCalledTimes(1);
+    });
+
+    it("an action-level disabled blocks the overflow sub menu with its reason", () => {
+      const actions = [
+        action("edit"),
+        action("pause"),
+        action("drop", {
+          items: () => [item("a"), item("b")],
+          disabled: () => raw("No right"),
+        }),
+        action("delete"),
+      ];
+      const sub = render(actions).wrapper.find("[data-sub]");
+      expect(sub.attributes("disabled")).toBeDefined();
+      expect(sub.attributes("description")).toBe("No right");
+    });
+
+    it("all items disabled disables the inline trigger with the first reason", async () => {
+      const blocked = (id: string, why: string) => ({ ...item(id), disabled: raw(why) });
+      const { wrapper } = render([
+        action("drop", { items: () => [blocked("a", "First"), blocked("b", "Second")] }),
+      ]);
+      const trigger = wrapper.find('[data-test="o2-table-row-action-drop"]');
+
+      expect(trigger.attributes("aria-disabled")).toBe("true");
+      expect(wrapper.text()).toContain("First");
+    });
+
+    it("one enabled item keeps the inline trigger enabled", () => {
+      const { wrapper } = render([
+        action("drop", { items: () => [{ ...item("a"), disabled: true }, item("b")] }),
+      ]);
+      const trigger = wrapper.find('[data-test="o2-table-row-action-drop"]');
+      expect(trigger.attributes("aria-disabled")).toBeUndefined();
+    });
+
+    it("all items disabled disables the overflow sub menu", () => {
+      const off = { ...item("a"), disabled: raw("Why") };
+      const actions = [
+        action("edit"),
+        action("pause"),
+        action("drop", { items: () => [off, { ...item("b"), disabled: true }] }),
+        action("delete"),
+      ];
+      const sub = render(actions).wrapper.find("[data-sub]");
+      expect(sub.attributes("disabled")).toBeDefined();
+    });
+
+    it("in the overflow menu one item is a plain menu item that runs it", async () => {
+      const one = item("a");
+      const actions = [
+        action("edit"),
+        action("pause"),
+        action("drop", { items: () => [one] }),
+        action("delete"),
+      ];
+      const { wrapper } = render(actions);
+
+      await wrapper.find('[data-test="o2-table-row-action-drop-menu"]').trigger("click");
+
+      expect(wrapper.find("[data-sub]").exists()).toBe(false);
+      expect(one.onSelect).toHaveBeenCalledTimes(1);
+    });
   });
 });

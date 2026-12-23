@@ -4,7 +4,7 @@ import { resolveModelVendorLogo } from "./modelVendorLogo";
 import { classifyEntity } from "./serviceClassification";
 import { cssToken } from "@/utils/theme";
 import { serviceHealthFromErrorRate, type ServiceHealthStatus } from "./serviceHealth";
-import { gt, raw, type I18nText } from "@/types/i18n";
+import { gt, raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import { escapeHtml } from "@/utils/html";
 import { dataZoomBrushStyle } from "@/utils/chartTheme";
 import {
@@ -1067,6 +1067,10 @@ const KIND_ICON_SVG: Record<string, string> = {
   k8s_node:
     `<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/>` +
     `<path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/>`,
+  net_device:
+    `<rect x="2" y="7" width="20" height="10" rx="2"/>` +
+    `<line x1="6" y1="12" x2="6.01" y2="12"/><line x1="10" y1="12" x2="10.01" y2="12"/>` +
+    `<line x1="14" y1="12" x2="14.01" y2="12"/><line x1="18" y1="12" x2="18.01" y2="12"/>`,
   queue:
     `<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>` +
     `<line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>` +
@@ -1660,19 +1664,29 @@ const MIN_NETWORK_LABEL_FONT_SIZE = 7;
 /** A highlighted agent's disc against its neighbours'. */
 const AGENT_DISC_SCALE = 1.3;
 
+// Leaves and spines share a kind, so `columnKindOf` splits them for the two columns after the hosts.
 const ENTITY_COLUMNS: readonly (readonly string[])[] = [
   ["workload"],
   ["pod"],
   ["k8s_node", "host", "managed_db"],
+  ["net_edge"],
+  ["net_core"],
 ];
 
-function entityColumnRanks(entities: { id: string; service_type?: string }[]): Map<string, number> {
-  const column = (kind?: string) => {
-    const at = ENTITY_COLUMNS.findIndex((kinds) => kinds.includes(kind ?? ""));
-    return at < 0 ? ENTITY_COLUMNS.length - 1 : at;
+const columnKindOf = (e: { service_type?: string; entity?: { edge?: boolean } }) =>
+  e.service_type === "net_device" ? (e.entity?.edge ? "net_edge" : "net_core") : e.service_type;
+
+const HOST_COLUMN = ENTITY_COLUMNS.findIndex((kinds) => kinds.includes("host"));
+
+function entityColumnRanks(
+  entities: { id: string; service_type?: string; entity?: { edge?: boolean } }[],
+): Map<string, number> {
+  const column = (e: (typeof entities)[number]) => {
+    const at = ENTITY_COLUMNS.findIndex((kinds) => kinds.includes(columnKindOf(e) ?? ""));
+    return at < 0 ? HOST_COLUMN : at;
   };
-  const used = [...new Set(entities.map((e) => column(e.service_type)))].sort((a, b) => a - b);
-  return new Map(entities.map((e) => [e.id, used.indexOf(column(e.service_type)) + 1]));
+  const used = [...new Set(entities.map(column))].sort((a, b) => a - b);
+  return new Map(entities.map((e) => [e.id, used.indexOf(column(e)) + 1]));
 }
 
 /**
@@ -2032,20 +2046,26 @@ export const convertServiceGraphToNetwork = (
     const edgeColor = isDarkMode ? "#4a5568" : "#b0b7c3";
 
     const flow = edge.edge_kind === "flow";
+    const cabled = edge.edge_kind === "cabled";
     const still = flow ? { cap: STILL_EDGE_CAP } : {};
+    const color = cabled && edge.down > 0 ? borderColorFor("critical") : edgeColor;
+    // A cable inside one column would run straight through the devices between its ends.
+    const sameColumn = cabled && rank.has(edge.from) && rank.get(edge.from) === rank.get(edge.to);
     const skips =
-      !!edge.edge_kind && Math.abs((rank.get(edge.to) ?? 0) - (rank.get(edge.from) ?? 0)) > 1;
+      !!edge.edge_kind &&
+      (sameColumn || Math.abs((rank.get(edge.to) ?? 0) - (rank.get(edge.from) ?? 0)) > 1);
     return {
       source: edge.from,
       target: edge.to,
       value: edge.total_requests || 0,
       // Edge tooltips are handled by the mini chart overlay — disable ECharts native tooltip
       tooltip: { show: false },
-      symbol: flow ? ["none", "none"] : ["none", "arrow"],
+      ...(cabled ? { cables: edge.cables, down: edge.down } : {}),
+      symbol: flow || cabled ? ["none", "none"] : ["none", "arrow"],
       symbolSize: [0, edge.edge_kind ? INFRA_ARROW_SIZE : 10],
       lineStyle: {
         width: edge.edge_kind ? INFRA_EDGE_WIDTH : NETWORK_EDGE_WIDTH,
-        color: edgeColor,
+        color,
         curveness: flow || skips ? INFRA_CURVENESS : curveness,
         type: flow ? "dashed" : "solid",
         opacity: restingEdgeOpacity(overlay.badges, edge.from, edge.to),
@@ -2059,7 +2079,7 @@ export const convertServiceGraphToNetwork = (
           type: flow ? "dashed" : "solid",
           width: edge.edge_kind ? INFRA_EDGE_WIDTH : NETWORK_EDGE_WIDTH,
           opacity: 1,
-          color: edgeColor,
+          color,
           ...still,
         },
       },
@@ -2243,7 +2263,41 @@ const kubernetesPlaceLines = (entity: DrawnEntity): string[] =>
     entity.controller
       ? gt("alerts.incidents.map.infra.controller", { kind: controllerLabel(entity.controller) })
       : null,
-    entity.more ? gt("alerts.incidents.map.infra.more", { count: entity.more }, entity.more) : null,
+    entity.more
+      ? gt(
+          `alerts.incidents.map.infra.${entity.kind === "host" || entity.kind === "net_device" ? "moreNetwork" : "more"}`,
+          { count: entity.more },
+          entity.more,
+        )
+      : null,
+  ].flatMap((line) => (line ? [escapeHtml(line)] : []));
+
+/** "2 of 4 links down": the cable's ports that were down at some step, of all its ports. */
+export const cableLinksText = (t: TranslateFn, cables: number, down: number): I18nText =>
+  t("alerts.incidents.map.infra.cableDown", { down, cables }, cables);
+
+// A device's reasons are machine strings; one this build does not know shows as sent.
+const networkReasonText = (reason: string): I18nText => {
+  const [name, value = ""] = reason.split(":");
+  const [a, b] = value.split("/").map(Number);
+  if (name === "seen_down_by" && Number.isInteger(a)) {
+    return gt("alerts.incidents.map.infra.reason.seenDownBy", { count: a }, a);
+  }
+  if (name === "isolated" && !value) return gt("alerts.incidents.map.infra.reason.isolated");
+  if (name === "cables_down" && Number.isInteger(a) && Number.isInteger(b)) {
+    return cableLinksText(gt, b, a);
+  }
+  return raw(reason);
+};
+
+const networkLines = (entity: DrawnEntity): string[] =>
+  [
+    entity.chassis_id
+      ? gt("alerts.incidents.map.infra.chassisId", { value: raw(entity.chassis_id) })
+      : null,
+    entity.address
+      ? gt("alerts.incidents.map.infra.address", { value: raw(entity.address) })
+      : null,
   ].flatMap((line) => (line ? [escapeHtml(line)] : []));
 
 const entityTooltipHtml = (entity: DrawnEntity, badgeNote: string): string => {
@@ -2260,12 +2314,14 @@ const entityTooltipHtml = (entity: DrawnEntity, badgeNote: string): string => {
       ),
     );
   }
+  if (entity.kind === "net_device") lines.push(...networkLines(entity));
   lines.push(...kubernetesPlaceLines(entity));
   if (entity.state) {
     lines.push(escapeHtml(gt(`alerts.incidents.map.infra.state.${entity.state}`)));
   }
   if (entity.suspect) lines.push(escapeHtml(gt("alerts.incidents.map.infra.suspect")));
-  lines.push(...entity.reasons.map((reason) => escapeHtml(reason)));
+  const reasonText = entity.kind === "net_device" ? networkReasonText : raw;
+  lines.push(...entity.reasons.map((reason) => escapeHtml(reasonText(reason))));
   if (entity.named.length) {
     lines.push(escapeHtml(gt("alerts.incidents.map.infra.namedBy")));
     lines.push(...entity.named.map((i) => `• ${escapeHtml(incidentTitle(gt, i))}`));
@@ -2356,6 +2412,10 @@ const borderColorResolver = (isDarkMode: boolean) => {
     return color;
   };
 };
+
+/** A cable with a link down: the failing ring colour, the same on the first draw and on hover. */
+export const cableDownColor = (isDarkMode: boolean): string =>
+  nodeBorderColor("critical", isDarkMode);
 
 const formatNumber = (num: number) => {
   if (num >= 1000000) return (num / 1000000).toFixed(1) + "M";

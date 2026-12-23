@@ -25,9 +25,10 @@ export const decodeUrlSafeBase64 = (text) =>
 
 // Import testLogger for proper logging
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
-const { getAuthHeaders, getOrgIdentifier, isCloudEnvironment, authedRequest } = require('../../playwright-tests/utils/cloud-auth.js');
+const { getAuthHeaders, getOrgIdentifier, isCloudEnvironment, authedRequest, sessionFetch } = require('../../playwright-tests/utils/cloud-auth.js');
 const MonacoEditorHelper = require('../../playwright-tests/utils/MonacoEditorHelper.js');
 const { decodeSql } = require('../../playwright-tests/utils/dashboard-auto-run-fixtures.js');
+const { chartTotal } = require('../../playwright-tests/utils/auto-run-helpers.js');
 const { FilterBuilderDriver } = require('../generalPages/filterBuilderPage.js');
 
 export class LogsPage {
@@ -734,51 +735,33 @@ export class LogsPage {
     }
 
     async selectIndexAndStreamJoin() {
-        // Select both default and e2e_automate streams for join queries.
-        // Retry loop with force-click fallback for cloud stability (Pattern 3).
-        //
-        // Post-OSelect-migration the legacy `log-search-index-list-stream-toggle-*`
-        // data-tests are gone; OSelect emits each option with `data-test-value="<stream>"`.
-        // Clicking the wrapper itself bubbles into the inner reka-ui PopoverTrigger and
-        // opens the popover (we avoid `[role="button"]` because native `<button>` has an
-        // implicit role that attribute selectors don't match).
-        const selectWrapper = this.page.locator('[data-test="log-search-index-list-select-stream"]');
-        const defaultOption = this.page.locator(
-            '[data-test="log-search-index-list-select-stream-option"][data-test-value="default"]',
-        );
-        const e2eOption = this.page.locator(
-            '[data-test="log-search-index-list-select-stream-option"][data-test-value="e2e_automate"]',
-        );
+        const trigger = this.getStreamPickerTrigger();
+        // A row click replaces the selection and closes the picker, so the first stream starts from a clean selection.
+        await (await this.filterStreamPickerTo('default')).click();
+        await this.expectStreamPickerClosed();
+        // Only the checkbox cell adds to the selection instead of replacing it.
+        await (await this.filterStreamPickerTo('e2e_automate')).locator('[data-select-checkbox]').click();
+        // The checkbox cell's hover tooltip can be the topmost layer, so one Escape may only close the tooltip.
+        await expect(async () => {
+            await this.page.keyboard.press('Escape');
+            await expect(this.getStreamPickerPopover()).toBeHidden({ timeout: 2000 });
+        }).toPass({ timeout: 15000 });
+        await expect
+            .poll(async () => ((await trigger.getAttribute('data-test-selected-value')) || '').split(',').sort(), {
+                message: 'both default and e2e_automate should be selected in the stream picker',
+                timeout: 15000,
+            })
+            .toEqual(['default', 'e2e_automate']);
+    }
 
-        await selectWrapper.waitFor({ state: 'visible', timeout: 15000 });
-        await selectWrapper.click({ force: true });
-
-        // Select default stream with retry — re-open popover on miss.
-        for (let attempt = 1; attempt <= 3; attempt++) {
-            if (await defaultOption.first().isVisible({ timeout: 3000 }).catch(() => false)) {
-                await defaultOption.first().click({ force: true });
-                break;
-            }
-            await selectWrapper.click({ force: true });
-        }
-
-        // OSelect multi-mode keeps the popover open after toggle, but be defensive —
-        // if the popover closed, re-open it before picking the second stream.
-        if (!(await e2eOption.first().isVisible({ timeout: 2000 }).catch(() => false))) {
-            await selectWrapper.click({ force: true });
-        }
-
-        // Select e2e_automate stream with retry.
-        for (let attempt = 1; attempt <= 3; attempt++) {
-            if (await e2eOption.first().isVisible({ timeout: 3000 }).catch(() => false)) {
-                await e2eOption.first().click({ force: true });
-                break;
-            }
-            await selectWrapper.click({ force: true });
-        }
-
-        // Close the popover so the field list can render under it.
-        await this.page.keyboard.press('Escape').catch(() => {});
+    async filterStreamPickerTo(streamName) {
+        // The list is virtualised, so in an org with many streams an unfiltered target row may never be drawn.
+        await this.getStreamPickerTrigger().click({ timeout: 30000 });
+        await this.getStreamPickerPopover().waitFor({ state: 'visible', timeout: 15000 });
+        await this.page.locator(this.indexDropDownSearch).fill(streamName);
+        const option = this.getStreamPickerOption(streamName);
+        await expect(option, `stream "${streamName}" should be offered by the stream picker`).toBeVisible({ timeout: 30000 });
+        return option;
     }
 
     /**
@@ -950,25 +933,8 @@ export class LogsPage {
     }
 
     async selectIndexStreamDefault() {
-        // Post-OSelect-migration: pick the `default` option by data-test-value
-        // instead of the legacy `log-search-index-list-stream-toggle-default` toggle.
-        // Click the wrapper to open the popover (the inner reka-ui PopoverTrigger is a
-        // native <button> with implicit role — [role="button"] attribute selector
-        // doesn't match it).
-        const selectWrapper = this.page.locator('[data-test="log-search-index-list-select-stream"]');
-        const defaultOption = this.page.locator(
-            '[data-test="log-search-index-list-select-stream-option"][data-test-value="default"]',
-        );
-        await selectWrapper.waitFor({ state: 'visible', timeout: 15000 });
-        await selectWrapper.click({ force: true });
-        for (let attempt = 1; attempt <= 3; attempt++) {
-            if (await defaultOption.first().isVisible({ timeout: 3000 }).catch(() => false)) {
-                await defaultOption.first().click({ force: true });
-                break;
-            }
-            await selectWrapper.click({ force: true });
-        }
-        await this.page.keyboard.press('Escape').catch(() => {});
+        await (await this.filterStreamPickerTo('default')).click();
+        await this.expectStreamPickerClosed();
     }
 
     async selectIndexStream(streamName) {
@@ -6047,15 +6013,8 @@ export class LogsPage {
     }
 
     async enableQuickModeIfDisabled() {
-        // Fast pre-check: the "interesting fields" toggle item (data-test
-        // "logs-interesting-fields-btn") is rendered by FieldListPagination ONLY in the
-        // no-user-defined-schema branch AND only when showQuickMode is true, so its
-        // presence is a reliable "quick mode already on" signal. It is intentionally
-        // absent on user-defined-schema streams (cloud/enterprise) — in that case we
-        // fall through and verify the actual switch state via the utilities menu.
-        const quickModeIndicator = this.page.locator(
-            '[data-test="logs-interesting-fields-btn"]',
-        ).first();
+        // The field list footer offers the interesting-fields toggle only in quick mode, with or without a defined schema.
+        const quickModeIndicator = this.page.locator(this.interestingFieldsToggleBtn).first();
         // NOTE: the user-defined-schema toggle group (data-test
         // "logs-page-field-list-user-defined-schema-toggle") is NOT a reliable
         // quick-mode signal — FieldListPagination renders it whenever the stream
@@ -6076,6 +6035,7 @@ export class LogsPage {
         // inner button data-test="logs-search-bar-quick-mode-switch-btn" with data-state="checked|unchecked".
         const quickModeItem = this.page.locator('[data-test="logs-search-bar-menu-quick-mode-toggle-btn"]');
         const quickModeSwitch = this.page.locator('[data-test="logs-search-bar-quick-mode-switch"]');
+        const quickModeSwitchState = quickModeSwitch.locator('[data-test$="-btn"]');
         let enabled = false;
         for (let attempt = 0; attempt < 3; attempt++) {
             await this.page.keyboard.press('Escape').catch(() => {});
@@ -6087,22 +6047,20 @@ export class LogsPage {
             if (!menuOpened) continue;
 
             // Read OSwitch state via data-test on the inner button.
-            const state = await quickModeSwitch
-                .locator('[data-test$="-btn"]')
+            const state = await quickModeSwitchState
                 .getAttribute('data-state')
                 .catch(() => null);
-            if (state === 'checked') {
-                await this.page.keyboard.press('Escape').catch(() => {});
-                enabled = true;
-                break;
+            if (state !== 'checked') {
+                // Click the inner OSwitch — its @click.stop handler invokes handleQuickMode
+                // synchronously regardless of the ODropdownItem select event timing.
+                await quickModeSwitch.first().click({ force: true });
             }
-
-            // Click the inner OSwitch — its @click.stop handler invokes handleQuickMode
-            // synchronously regardless of the ODropdownItem select event timing.
-            await quickModeSwitch.first().click({ force: true });
+            // A forced click can miss while the menu animates, so only the switch's own state counts.
+            enabled = await expect(quickModeSwitchState)
+                .toHaveAttribute('data-state', 'checked', { timeout: 4000 })
+                .then(() => true).catch(() => false);
             await this.page.keyboard.press('Escape').catch(() => {});
-            enabled = true;
-            break;
+            if (enabled) break;
         }
 
         if (!enabled) {
@@ -6113,15 +6071,7 @@ export class LogsPage {
         // popper still intercepts pointer events on the page (query editor clicks fail).
         await quickModeItem.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
 
-        // Confirm Quick Mode actually took effect: the per-field interesting (star)
-        // buttons only render when searchObj.meta.quickMode is true. Wait for one to
-        // surface (best-effort — ensureFieldIsInteresting has its own retry loop that
-        // re-applies the field-search filter if the button hasn't appeared yet).
-        await this.page
-            .locator('[data-test^="log-search-index-list-interesting-"]')
-            .first()
-            .waitFor({ state: 'attached', timeout: 8000 })
-            .catch(() => {});
+        await expect(quickModeIndicator, 'Quick mode must show its field list toggle').toBeVisible({ timeout: 15000 });
     }
 
     async clickTimestampField() {
@@ -13435,13 +13385,12 @@ export class LogsPage {
      * @param {number} timeout
      */
     async waitForStreamsListed(names, timeout = 20000) {
-        const fetch = (await import('node-fetch')).default;
         const orgId = getOrgIdentifier();
         const url = `${process.env.INGESTION_URL}/api/${orgId}/streams?type=logs`;
         const deadline = Date.now() + timeout;
         while (Date.now() < deadline) {
             try {
-                const res = await fetch(url, { headers: getAuthHeaders() });
+                const res = await sessionFetch(url, { headers: getAuthHeaders() });
                 const body = await res.json();
                 const existing = new Set((body.list || []).map((s) => s.name));
                 if (names.every((n) => existing.has(n))) {
@@ -13459,10 +13408,9 @@ export class LogsPage {
 
     /** Every logs stream in the org as `{ name, internal }`, read from the streams API. */
     async getLogStreams() {
-        const fetch = (await import('node-fetch')).default;
         const orgId = getOrgIdentifier();
         const url = `${process.env.INGESTION_URL}/api/${orgId}/streams?type=logs`;
-        const res = await fetch(url, { headers: getAuthHeaders() });
+        const res = await sessionFetch(url, { headers: getAuthHeaders() });
         if (!res.ok) throw new Error(`Listing streams failed: HTTP ${res.status}`);
         const body = await res.json();
         return (body.list || []).map((s) => ({ name: s.name, internal: s.is_internal === true }));
@@ -13954,16 +13902,16 @@ export class LogsPage {
 
     /**
      * Live list of every POST `_search`/`_search_stream` sent from now on, optionally only those whose SQL names `stream`.
-     * Each entry: `{ type, searchType, histogram, size, from, sql, startTime, endTime, done }`, with the SQL decoded and whitespace-collapsed.
+     * Each entry: `{ type, searchType, histogram, size, from, sql, startTime, endTime, done, failed }`, with the SQL decoded and whitespace-collapsed.
      */
     trackSearchRequests({ stream } = {}) {
         const sent = [];
-        const settle = (req) => {
+        const settle = (req, failed) => {
             const entry = sent.find((r) => r.req === req);
-            if (entry) entry.done = true;
+            if (entry) Object.assign(entry, { done: true, failed });
         };
-        this.page.on('requestfinished', settle);
-        this.page.on('requestfailed', settle);
+        this.page.on('requestfinished', (req) => settle(req, false));
+        this.page.on('requestfailed', (req) => settle(req, true));
         this.page.on('request', (req) => {
             const url = new URL(req.url());
             if (req.method() !== 'POST' || !/\/_search(_stream)?$/.test(url.pathname)) return;
@@ -13988,6 +13936,7 @@ export class LogsPage {
             sent.push({
                 req,
                 done: false,
+                failed: false,
                 type: url.searchParams.get('type'),
                 searchType: url.searchParams.get('search_type'),
                 histogram: url.searchParams.get('is_ui_histogram') === 'true',
@@ -14007,10 +13956,50 @@ export class LogsPage {
         return sent.filter((r) => r.searchType === 'ui' && !r.histogram && r.size !== 0).map((r) => r.sql);
     }
 
+    // Visualize charts search as "dashboards"; an auto-run logs search with the same SQL must not stand in for one.
+    /** The Visualize chart searches among trackSearchRequests() entries. */
+    chartSearches(sent) {
+        return sent.filter((r) => !r.histogram && r.searchType !== 'ui');
+    }
+
     async expectTrackedSearchesSettled(sent, timeout = 60000) {
         await expect
             .poll(() => sent.filter((r) => !r.done).length, { timeout, message: 'every tracked search must finish' })
             .toBe(0);
+    }
+
+    /** Rows the visible Visualize chart holds and whether it is still loading, read from its PanelSchemaRenderer; null before it mounts. */
+    async getVisualizeChartState() {
+        return await this.page.evaluate(() => {
+            const visited = new Set();
+            const stack = [document.querySelector('#app')?._vnode];
+            let found = null;
+            while (stack.length && !found) {
+                const node = stack.pop();
+                if (!node || typeof node !== 'object' || visited.has(node)) continue;
+                visited.add(node);
+                const inst = node.component;
+                // The logs histogram keeps its own hidden PanelSchemaRenderer mounted while Visualize is open.
+                if (inst?.type?.name === 'PanelSchemaRenderer' && inst.subTree?.el?.getClientRects?.().length) {
+                    found = inst.setupState;
+                    continue;
+                }
+                if (inst) stack.push(inst.subTree);
+                if (node.suspense) stack.push(node.suspense.activeBranch);
+                if (Array.isArray(node.children)) stack.push(...node.children);
+            }
+            if (!found) return null;
+            return { loading: !!found.loading, rows: JSON.parse(JSON.stringify(found.data?.[0] ?? [])) };
+        });
+    }
+
+    // Chrome may flag an answered chart stream as aborted and drop its body, so the rows the chart holds are read instead.
+    /** The asked-for `keys` of `{ loading, bars, total }` for the visible Visualize chart; it counts as loading before it mounts. */
+    async getVisualizeChartSummary(...keys) {
+        const state = await this.getVisualizeChartState();
+        const held = state?.rows ?? [];
+        const all = { loading: state?.loading ?? true, bars: held.length, total: chartTotal(held) };
+        return Object.fromEntries(keys.map((k) => [k, all[k]]));
     }
 
     /** Polls until the grid shows exactly `count` rows and every one contains `text`. */
@@ -14175,17 +14164,24 @@ export class LogsPage {
         return this.page.waitForResponse((r) => isCompare(r.request()), { timeout });
     }
 
-    // Drill down's panel queries stream with search_type=insights; holding them keeps its placeholders on screen. Returns the unroute.
-    async delayDrillDownPanelQueries(ms = 2000) {
-        const delayed = (url) =>
+    /** Runs `whileHeld` with Drill down's panel queries (search_type=insights) held, so its placeholders stay on screen. */
+    async holdDrillDownPanelQueries(whileHeld) {
+        let release;
+        const gate = new Promise((resolve) => { release = resolve; });
+        const isPanelQuery = (url) =>
             url.pathname.startsWith('/api/') &&
             url.pathname.endsWith('/_search_stream') &&
             url.searchParams.get('search_type') === 'insights';
-        await this.page.route(delayed, async (route) => {
-            await new Promise((resolve) => setTimeout(resolve, ms));
+        // Never unrouted: Playwright continues in-flight requests itself on unroute, so route.continue() would throw.
+        await this.page.route(isPanelQuery, async (route) => {
+            await gate;
             await route.continue();
         });
-        return () => this.page.unroute(delayed);
+        try {
+            await whileHeld();
+        } finally {
+            release();
+        }
     }
 
     // Renders only while a brushed window is compared.
@@ -14697,6 +14693,35 @@ export class LogsPage {
             if (reached) return presses;
         }
         throw new Error(`The Internal streams header was not highlighted within ${maxPresses} ${key} presses`);
+    }
+
+    async revealStreamPickerHeader() {
+        const firstRow = this.getStreamPickerPopover().locator('[data-vrow]').first();
+        await firstRow.waitFor({ state: 'visible', timeout: 15000 });
+        // The list draws only the rows near its scroll position, so in an org with many user streams the header starts undrawn.
+        const found = await firstRow.evaluate(async (row) => {
+            const scroller = row.closest('[role="listbox"]');
+            if (!scroller) throw new Error('stream picker row has no role=listbox scroller');
+            const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const headerSelector = '[data-test="log-search-index-list-select-stream-header"]';
+            scroller.scrollTop = 0;
+            await frame();
+            for (;;) {
+                const header = scroller.querySelector(headerSelector);
+                if (header) {
+                    header.scrollIntoView({ block: 'nearest' });
+                    await frame();
+                    return true;
+                }
+                if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight) return false;
+                const before = scroller.scrollTop;
+                scroller.scrollTop += Math.max(1, Math.floor(scroller.clientHeight / 2));
+                await frame();
+                if (scroller.scrollTop === before) return false;
+            }
+        });
+        expect(found, 'the picker must render an Internal streams header').toBe(true);
+        await expect(this.getStreamPickerHeader()).toBeInViewport();
     }
 
     /** Puts `count` made-up user streams ahead of the real ones in the logs stream list the page loads. */
@@ -15298,9 +15323,11 @@ export class LogsPage {
 
     /** Serves the streams list with these data bounds for `stream`, since stream stats lag ingest by ZO_CALCULATE_STATS_INTERVAL. */
     async routeStreamDocTimeRange(stream, docTimeMinUs, docTimeMaxUs) {
-        await this.page.route(/\/api\/[^/]+\/streams(\?|$)/, async (route) => {
+        const isLogsStreamList = (url) => /\/api\/[^/]+\/streams$/.test(url.pathname) && url.searchParams.get('type') === 'logs';
+        await this.page.route(isLogsStreamList, async (route) => {
             if (route.request().method() !== 'GET') return route.continue();
-            const response = await route.fetch();
+            // One dropped proxy socket would fail the whole test; maxRetries resends on ECONNRESET only.
+            const response = await route.fetch({ maxRetries: 3 });
             const body = await response.json().catch(() => null);
             if (!body || !Array.isArray(body.list)) return route.fulfill({ response });
             for (const entry of body.list) {
