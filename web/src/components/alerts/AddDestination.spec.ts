@@ -244,6 +244,15 @@ describe("AddDestination - custom path schema gating + payload parity", () => {
     expect(destinationService.create).not.toHaveBeenCalled();
   });
 
+  it("asks for a destination type when Save is pressed before choosing one", async () => {
+    wrapper = mountComp({ isAlerts: true });
+    await flushPromises();
+    vi.mocked(toast).mockClear();
+    await wrapper.find('[data-test="add-destination-submit-btn"]').trigger("click");
+    const messages = vi.mocked(toast).mock.calls.map((c) => c[0].message);
+    expect(messages).toContain("Choose a destination type");
+  });
+
   it("submits an exact custom HTTP (alerts) payload when valid", async () => {
     wrapper = mountComp({ isAlerts: true });
     const form = await toCustomHttp(wrapper);
