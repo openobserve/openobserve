@@ -13,69 +13,16 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { gt, type TranslateFn } from "@/types/i18n";
 
 import {
-  defaultOutputSchema,
   defaultTestValue,
   extractTemplateVariables,
-  formatDate,
   formatTemplateVariable,
-  parseJson,
-  parseOptionalJson,
   relativeTime,
   showError,
   splitCsv,
-  statusClass,
-  stringifyJson,
 } from "./evalFormat";
 
 beforeEach(() => {
   mockToast.mockClear();
-});
-
-describe("parseJson", () => {
-  it("returns the parsed object on valid JSON", () => {
-    expect(parseJson('{"a":1}', "label")).toEqual({ a: 1 });
-  });
-
-  it("throws with a label-prefixed message on invalid JSON", () => {
-    expect(() => parseJson("{not-json", "Output schema")).toThrow(
-      "Output schema must be valid JSON",
-    );
-  });
-});
-
-describe("parseOptionalJson", () => {
-  it("returns null for empty string", () => {
-    expect(parseOptionalJson("", "label")).toBeNull();
-  });
-
-  it("returns null for whitespace-only string — the form treats whitespace as no input", () => {
-    expect(parseOptionalJson("   \n", "label")).toBeNull();
-  });
-
-  it("parses non-empty input", () => {
-    expect(parseOptionalJson('{"b":2}', "label")).toEqual({ b: 2 });
-  });
-
-  it("throws on invalid non-empty input", () => {
-    expect(() => parseOptionalJson("garbage", "Output schema")).toThrow(
-      "Output schema must be valid JSON",
-    );
-  });
-});
-
-describe("stringifyJson", () => {
-  // These three values all serialize to "" so the form input reads as empty
-  // instead of literally writing "undefined" / "null" / "\"\"" into the
-  // textarea on first render.
-  it("returns empty string for undefined / null / empty string", () => {
-    expect(stringifyJson(undefined)).toBe("");
-    expect(stringifyJson(null)).toBe("");
-    expect(stringifyJson("")).toBe("");
-  });
-
-  it("pretty-prints objects with 2-space indent", () => {
-    expect(stringifyJson({ a: 1 })).toBe('{\n  "a": 1\n}');
-  });
 });
 
 describe("splitCsv", () => {
@@ -145,38 +92,6 @@ describe("defaultTestValue", () => {
   });
 });
 
-describe("defaultOutputSchema", () => {
-  it("returns the canonical `{score, reasoning}` schema", () => {
-    const schema = defaultOutputSchema();
-    expect(schema.type).toBe("object");
-    expect(schema.properties).toEqual({
-      score: { type: "number" },
-      reasoning: { type: "string" },
-    });
-  });
-
-  it("returns a fresh object each call — the form mutates it in-place", () => {
-    expect(defaultOutputSchema()).not.toBe(defaultOutputSchema());
-  });
-});
-
-describe("formatDate", () => {
-  // Zero / falsy values mean "never updated"; the helper has to surface that
-  // explicitly so the UI doesn't render "Jan 1 1970".
-  it("returns 'Never' for 0 / falsy values", () => {
-    expect(formatDate(0)).toBe("Never");
-    expect(formatDate(null as any)).toBe("Never");
-    expect(formatDate(undefined as any)).toBe("Never");
-  });
-
-  it("returns a non-empty locale-formatted string for valid timestamps", () => {
-    const out = formatDate(1735689600000); // 2025-01-01 UTC
-    expect(typeof out).toBe("string");
-    expect(out.length).toBeGreaterThan(0);
-    expect(out).not.toBe("Never");
-  });
-});
-
 describe("relativeTime", () => {
   // Echo the key and named args; TranslateFn's overloads can't be inferred
   // from a single arrow, so the stub is cast through unknown.
@@ -196,30 +111,6 @@ describe("relativeTime", () => {
   it("returns an em dash for future or invalid times", () => {
     expect(relativeTime(Date.now() + 60_000, t)).toBe("—");
     expect(relativeTime(Number.NaN, t)).toBe("—");
-  });
-});
-
-describe("statusClass", () => {
-  it("maps healthy statuses to is-good", () => {
-    for (const s of ["active", "default", "configured"]) {
-      expect(statusClass(s)).toEqual({ "is-good": true, "is-warn": false, "is-muted": false });
-    }
-  });
-
-  it("maps draft / paused statuses to is-warn", () => {
-    for (const s of ["draft", "paused"]) {
-      expect(statusClass(s)).toEqual({ "is-good": false, "is-warn": true, "is-muted": false });
-    }
-  });
-
-  it("maps archived / inactive statuses to is-muted", () => {
-    for (const s of ["archived", "inactive"]) {
-      expect(statusClass(s)).toEqual({ "is-good": false, "is-warn": false, "is-muted": true });
-    }
-  });
-
-  it("returns all false for an unknown status", () => {
-    expect(statusClass("???")).toEqual({ "is-good": false, "is-warn": false, "is-muted": false });
   });
 });
 

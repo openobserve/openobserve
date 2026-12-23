@@ -12,7 +12,6 @@ import {
   aliasesQuery,
   createAliasMutation,
   updateAliasMutation,
-  deleteAliasMutation,
   bulkAliasesMutation,
   undoAliasesMutation,
 } from "./service_versions.queries";
@@ -357,7 +356,6 @@ describe("alias transport", () => {
       aliasKey: "k",
       body: { status: "rejected" },
     });
-    await new MutationObserver(queryClient, deleteAliasMutation("org")).mutate("k");
     await new MutationObserver(queryClient, bulkAliasesMutation("org")).mutate({
       action: "accept",
       alias_keys: ["k"],
@@ -368,12 +366,12 @@ describe("alias transport", () => {
     const keys = invalidate.mock.calls.map((call) => call[0]?.queryKey);
     expect(
       keys.filter((key) => JSON.stringify(key) === JSON.stringify(serviceVersionKeys.all("org"))),
-    ).toHaveLength(5);
+    ).toHaveLength(4);
     expect(
       keys.filter(
         (key) => JSON.stringify(key) === JSON.stringify(serviceStreamKeys.servicesList("org")),
       ),
-    ).toHaveLength(5);
+    ).toHaveLength(4);
     const conflict = { isAxiosError: true, response: { status: 409, data: stage8.collision_409 } };
     transport.put.mockRejectedValueOnce(conflict);
     const update = new MutationObserver(queryClient, updateAliasMutation("org"));

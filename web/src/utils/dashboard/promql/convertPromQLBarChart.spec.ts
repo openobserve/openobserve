@@ -53,10 +53,6 @@ vi.mock("./shared/axisBuilder", () => ({
   })),
 }));
 
-vi.mock("./shared/gridBuilder", () => ({
-  buildLegendConfig: vi.fn(() => ({ show: true })),
-}));
-
 vi.mock("../colorPalette", () => ({
   getSeriesColor: vi.fn((colorConfig, name) => {
     const colors: Record<string, string> = {

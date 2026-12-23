@@ -18,7 +18,6 @@ import {
   exemplarBaseUnit,
   exemplarPlacement,
   interpolateParsed,
-  interpolateSeriesValue,
   isWholeHistogramQuantile,
   parseSeries,
   selectorMetricNames,
@@ -105,17 +104,6 @@ describe("interpolateParsed", () => {
     expect(interpolateParsed(parsed, 220)).toBe(70);
     expect(interpolateParsed(parsed, 160)).toBe(40);
   });
-
-  it("matches the one-off form on a long series", () => {
-    const values: [unknown, unknown][] = Array.from({ length: 2000 }, (_, i) => [
-      i * 15,
-      String(i),
-    ]);
-    const parsed = parseSeries(values);
-    for (const ts of [0, 7, 14_999, 29_985, 40_000]) {
-      expect(interpolateParsed(parsed, ts)).toBe(interpolateSeriesValue(values, ts));
-    }
-  });
 });
 
 describe("interpolateSeriesValue", () => {
@@ -125,6 +113,8 @@ describe("interpolateSeriesValue", () => {
     [220, "NaN"],
     [280, "100"],
   ];
+  const interpolateSeriesValue = (series: [unknown, unknown][], tsSec: number) =>
+    interpolateParsed(parseSeries(series), tsSec);
 
   it("interpolates between neighbours", () => {
     expect(interpolateSeriesValue(values, 130)).toBe(25);

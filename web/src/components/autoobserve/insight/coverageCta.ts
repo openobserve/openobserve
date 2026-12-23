@@ -578,15 +578,6 @@ export const probeScope = (row: CoverageRow): ServiceScope | null => {
   return traces ? scopeOf(row, traces) : null;
 };
 
-/** Traces for this service over the last hour, on its own traces stream. */
-export const tracesRoute = (row: CoverageRow, org: string, nowUs: number): RouteLocationRaw =>
-  buildTracesRoute({
-    stream: streamOf(row, "traces")?.name ?? "default",
-    filters: { service_name: nameOf(row) },
-    timeRange: { start_time: nowUs - HOUR_US, end_time: nowUs },
-    org,
-  });
-
 /** The stream each source's charts read and its filters, so the page it opens shows the same scope. */
 export type ChartScopes = Partial<Record<"traces" | "logs", RouteScope & { stream: string }>>;
 

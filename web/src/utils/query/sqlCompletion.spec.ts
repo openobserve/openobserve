@@ -531,26 +531,6 @@ describe("buildFunctionArgs — one tab stop per argument", () => {
   });
 });
 
-describe("A2 — dynamic entries must be reported as an incomplete list", () => {
-  it("reports static catalog entries as complete", async () => {
-    const { hasDynamicEntries } = await import("./sqlCompletion");
-    expect(hasDynamicEntries(SQL_FUNCTIONS)).toBe(false);
-    expect(hasDynamicEntries(SQL_KEYWORDS)).toBe(false);
-  });
-
-  it("reports a callable label as dynamic", async () => {
-    const { hasDynamicEntries } = await import("./sqlCompletion");
-    expect(hasDynamicEntries([{ label: (w: string) => w, kind: "Text" } as any])).toBe(true);
-  });
-
-  it("reports a callable insertText as dynamic", async () => {
-    const { hasDynamicEntries } = await import("./sqlCompletion");
-    expect(
-      hasDynamicEntries([{ label: "x", insertText: (w: string) => w, kind: "Text" } as any]),
-    ).toBe(true);
-  });
-});
-
 describe("back-compat — legacy callable label/insertText entries still build", () => {
   const legacy = {
     label: (kw: string) => `custom_fn('${kw}')`,

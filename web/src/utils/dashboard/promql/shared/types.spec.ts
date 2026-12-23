@@ -21,7 +21,6 @@ import type {
   PromQLChartConverter,
   ConversionContext,
   AggregationFunction,
-  TableColumnConfig,
   GeoMapConfig,
   MapsConfig,
 } from "./types";
@@ -317,92 +316,6 @@ describe("PromQL Types", () => {
       expect(processWithAggregation("last")).toBe("Processing with last");
       expect(processWithAggregation("avg")).toBe("Processing with avg");
       expect(processWithAggregation("sum")).toBe("Processing with sum");
-    });
-  });
-
-  describe("TableColumnConfig", () => {
-    it("should accept column config with all properties", () => {
-      const column: TableColumnConfig = {
-        name: "timestamp",
-        field: "timestamp",
-        label: "Timestamp",
-        align: "left",
-        sortable: true,
-        format: (val) => new Date(val).toISOString(),
-        type: "timestamp",
-      };
-
-      expect(column.name).toBe("timestamp");
-      expect(column.align).toBe("left");
-      expect(column.sortable).toBe(true);
-      expect(column.type).toBe("timestamp");
-      expect(column.format?.(1609459200000)).toContain("2021");
-    });
-
-    it("should accept column config without optional properties", () => {
-      const column: TableColumnConfig = {
-        name: "value",
-        field: "value",
-        label: "Value",
-        align: "right",
-        sortable: false,
-      };
-
-      expect(column.format).toBeUndefined();
-      expect(column.type).toBeUndefined();
-    });
-
-    it("should accept all alignment options", () => {
-      const leftAlign: TableColumnConfig = {
-        name: "left",
-        field: "left",
-        label: "Left",
-        align: "left",
-        sortable: true,
-      };
-      const centerAlign: TableColumnConfig = {
-        name: "center",
-        field: "center",
-        label: "Center",
-        align: "center",
-        sortable: true,
-      };
-      const rightAlign: TableColumnConfig = {
-        name: "right",
-        field: "right",
-        label: "Right",
-        align: "right",
-        sortable: true,
-      };
-
-      expect(leftAlign.align).toBe("left");
-      expect(centerAlign.align).toBe("center");
-      expect(rightAlign.align).toBe("right");
-    });
-
-    it("should accept all column types", () => {
-      const types: Array<TableColumnConfig["type"]> = [
-        "string",
-        "number",
-        "timestamp",
-        "duration",
-        "bytes",
-        "boolean",
-        "link",
-        "json",
-      ];
-
-      types.forEach((type) => {
-        const column: TableColumnConfig = {
-          name: "test",
-          field: "test",
-          label: "Test",
-          align: "left",
-          sortable: false,
-          type: type,
-        };
-        expect(column.type).toBe(type);
-      });
     });
   });
 

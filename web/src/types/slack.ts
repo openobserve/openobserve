@@ -430,18 +430,6 @@ export interface SlackLinkingUpdateRequest {
   domains?: string[];
 }
 
-export interface SlackLinkMatch {
-  slack_user_id: string;
-  name: string;
-  email: string;
-  o2_user: string;
-}
-
-export interface SlackLinkMatchesResponse {
-  members: SlackLinkMatch[];
-  next_cursor: string | null;
-}
-
 export interface SlackConnectionStartRequest {
   purpose: SlackConnectionPurpose;
 }

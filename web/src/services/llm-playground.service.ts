@@ -267,11 +267,6 @@ function wireResponseFormat(request: PlaygroundRunRequest): unknown | undefined 
   };
 }
 
-/** True when a response schema was asked for but this provider cannot carry it. */
-export function dropsResponseSchema(request: PlaygroundRunRequest): boolean {
-  return Boolean(request.responseSchema) && providerDropsResponseSchema(request.providerType);
-}
-
 /**
  * The request body the server accepts.
  *

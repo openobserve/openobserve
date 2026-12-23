@@ -14,12 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import {
-  processPromQLData,
-  getInstantValue,
-  fillMissingTimestamps,
-  applyAggregation,
-} from "./dataProcessor";
+import { processPromQLData, fillMissingTimestamps, applyAggregation } from "./dataProcessor";
 import type { PromQLResponse } from "./types";
 
 // Mock the legendBuilder module
@@ -499,42 +494,6 @@ describe("dataProcessor", () => {
 
       expect(result[0].series[0].values).toEqual([]);
       expect(result[0].series[0].data).toEqual({});
-    });
-  });
-
-  describe("getInstantValue", () => {
-    it("should return the last value from sorted array", () => {
-      const values: Array<[number, string]> = [
-        [1609459200, "1"],
-        [1609459260, "2"],
-        [1609459320, "3"],
-      ];
-
-      expect(getInstantValue(values)).toBe("3");
-    });
-
-    it("should sort values by timestamp before getting last", () => {
-      const values: Array<[number, string]> = [
-        [1609459260, "2"],
-        [1609459320, "3"],
-        [1609459200, "1"],
-      ];
-
-      expect(getInstantValue(values)).toBe("3");
-    });
-
-    it("should return 0 for empty array", () => {
-      expect(getInstantValue([])).toBe("0");
-    });
-
-    it("should return 0 for null/undefined", () => {
-      expect(getInstantValue(null as any)).toBe("0");
-      expect(getInstantValue(undefined as any)).toBe("0");
-    });
-
-    it("should handle single value", () => {
-      const values: Array<[number, string]> = [[1609459200, "42"]];
-      expect(getInstantValue(values)).toBe("42");
     });
   });
 

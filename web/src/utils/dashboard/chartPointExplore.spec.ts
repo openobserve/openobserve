@@ -25,7 +25,6 @@ import {
   logsAvailability,
   metricsAvailability,
   pointFamily,
-  pointGroupFilters,
   pointGroupScope,
   promqlDurationUs,
   promqlLookBackUs,
@@ -45,6 +44,8 @@ const builder = (alias: string, field: string, extra: Record<string, unknown> = 
   ...extra,
 });
 const histogramX = builder("x_axis_1", "_timestamp", { functionName: "histogram" });
+const pointGroupFilters = (...args: Parameters<typeof pointGroupScope>) =>
+  pointGroupScope(...args).filters;
 
 describe("pointFamily", () => {
   it.each([

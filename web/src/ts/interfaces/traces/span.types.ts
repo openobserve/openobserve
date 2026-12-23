@@ -104,16 +104,6 @@ export interface EnrichedSpan extends Span {
 }
 
 /**
- * Span Tree Node - For tree visualization
- */
-export interface SpanTreeNode {
-  span: EnrichedSpan;
-  parent?: SpanTreeNode;
-  children: SpanTreeNode[];
-  index: number; // Visual index in flat list
-}
-
-/**
  * Span Filter Criteria
  */
 export interface SpanFilter {
@@ -125,19 +115,4 @@ export interface SpanFilter {
   searchText?: string; // Full-text search
   attributeFilters?: Record<string, any>; // Attribute key-value filters
   errorOnly?: boolean; // Show only error spans
-}
-
-/**
- * Span Sort Options
- */
-export enum SpanSortField {
-  TIMESTAMP = "timestamp",
-  DURATION = "duration",
-  SERVICE = "service",
-  OPERATION = "operation",
-}
-
-export interface SpanSort {
-  field: SpanSortField;
-  ascending: boolean;
 }

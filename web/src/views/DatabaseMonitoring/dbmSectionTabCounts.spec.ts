@@ -57,7 +57,7 @@ vi.mock("@/services/db_monitoring", () => ({
 }));
 
 const { default: dbMonitoringService } = await import("@/services/db_monitoring");
-const { fetchDbmTabCounts, tabCountProps, withOwnCount, emptyDbmTabCounts } =
+const { fetchDbmTabCounts, tabCountProps, emptyDbmTabCounts } =
   await import("@/composables/dbm/useDbmTabCounts");
 
 const service = dbMonitoringService as unknown as Record<string, ReturnType<typeof vi.fn>>;
@@ -404,53 +404,6 @@ describe("a failed slice blanks its own badge and nothing else", () => {
   });
 });
 
-describe("the active tab still overrides its own badge", () => {
-  /**
-   * Each page counts its own tab from the rows it actually loaded, which is
-   * fresher than the shared fan-out's number and can differ from it
-   * legitimately — the page applies its own filters. That behaviour predates
-   * the hoist and must survive it: the shell supplies the sibling badges, the
-   * page supplies its own.
-   */
-  it("takes the page's own count in place of the shared one", () => {
-    const shared = { ...emptyDbmTabCounts(), activityCount: 500 };
-    expect(tabCountProps(withOwnCount(shared, "activityCount", 3)).activityCount).toBe(3);
-  });
-
-  /** The other badges are untouched by an override. */
-  it("leaves the badges it did not override alone", () => {
-    const shared = { ...emptyDbmTabCounts(), activityCount: 500, queryCount: 9 };
-    expect(tabCountProps(withOwnCount(shared, "activityCount", 3)).queryCount).toBe(9);
-  });
-
-  /**
-   * `undefined` means "I have no better number" and the shared one stands;
-   * `null` is a real "unknown" the page is asserting, so it wins and blanks the
-   * badge. Conflating them would let a page that has not loaded yet silently
-   * publish a zero-ish blank over a number the shell already has.
-   */
-  it("keeps the shared count when the page offers undefined", () => {
-    const shared = { ...emptyDbmTabCounts(), activityCount: 500 };
-    expect(tabCountProps(withOwnCount(shared, "activityCount", undefined)).activityCount).toBe(500);
-  });
-
-  it("lets a page assert null over a shared number", () => {
-    const shared = { ...emptyDbmTabCounts(), activityCount: 500 };
-    expect(tabCountProps(withOwnCount(shared, "activityCount", null)).activityCount).toBeNull();
-  });
-
-  /**
-   * DeadlocksPage and BlockedQueriesPage publish BARE NUMBERS where the shared
-   * snapshot holds a claim, and have always rendered them without the `+`.
-   * Quietly promoting them to claims would be a visible change nobody asked
-   * for, so the override accepts either.
-   */
-  it("accepts a bare number where the shared snapshot holds a claim", () => {
-    const shared = { ...emptyDbmTabCounts(), deadlockCount: { count: 90, complete: false } };
-    expect(badgeCount(withOwnCount(shared, "deadlockCount", 43).deadlockCount)).toBe("43");
-  });
-});
-
 /**
  * The one property no unit test can see: that a page does not quietly fan out
  * behind the shell's back.
@@ -743,39 +696,12 @@ describe("an empty vantage withholds its overlap badge (D6/L2)", () => {
  * sample does not. Verified live: `oss_traces` answers `hits: 100` with
  * `by_state: []`, and the shared `/badges` envelope carries the same shape.
  *
- * `null` is an assertion of unknown, so `withOwnCount` lets it WIN — stamping
+ * `null` is an assertion of unknown, so it WINS — stamping
  * "we cannot count" over a shared snapshot that had counted perfectly well.
  * The page must publish `undefined` ("I have no better number") instead, which
  * is the same convention DatabasesPage uses via `loading ? undefined : …`.
  */
 describe("the Activity badge does not blank a good shared count", () => {
-  const overrideAs = (own: number | null | undefined) =>
-    tabCountProps(
-      withOwnCount({ ...emptyDbmTabCounts(), activityCount: 389 }, "activityCount", own),
-    ).activityCount;
-
-  /** The unsampled-breakdown case, which is what the reader actually hit. */
-  it("keeps the shared count when the page's own breakdown is empty", () => {
-    // What `activitySampleTotal([])` yields, coalesced as the page now does.
-    const sampleTotal: number | null = null;
-    expect(overrideAs(sampleTotal ?? undefined)).toBe(389);
-  });
-
-  /** A real breakdown still wins — the override is not being disabled. */
-  it("still prefers the page's own count once it has one", () => {
-    expect(overrideAs(389)).toBe(389);
-    expect(overrideAs(12)).toBe(12);
-  });
-
-  /**
-   * A genuinely-measured zero must still be publishable: `0` is a number, not
-   * an absence, so `??` must not swallow it into the shared count.
-   */
-  it("lets a measured zero through", () => {
-    const sampleTotal: number | null = 0;
-    expect(overrideAs(sampleTotal ?? undefined)).toBe(0);
-  });
-
   /**
    * The page must not hand `null` to the override any more — and it must
    * PUBLISH the count rather than substitute it into its own copy, so the

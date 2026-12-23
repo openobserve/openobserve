@@ -33,11 +33,6 @@ export function streamsBySource(streams: StreamSchema[]): Map<string, string[]> 
   return map;
 }
 
-/** Source types a rule was written for (the server lists them on each catalog rule). */
-export function sourcesForRule(rule: CatalogRule, sources: SourceType[]): SourceType[] {
-  return sources.filter((source) => rule.sources.includes(source.id));
-}
-
 export function rulesForSource(source: SourceType, rules: CatalogRule[]): CatalogRule[] {
   return rules.filter((rule) => rule.sources.includes(source.id));
 }
