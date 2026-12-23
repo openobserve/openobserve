@@ -753,7 +753,6 @@ async fn apply_change(
     }
 }
 
-/// Suppresses firings like the closed case's; the case is closed either way.
 /// Whether an unexpired suppression came from closing case `id` already; unknown when unreadable.
 async fn case_suppressed(org_id: &str, id: &str) -> Option<bool> {
     let tuning = db::organization::read_org_setting(org_id, |s| s.security_tuning.shared())
@@ -769,6 +768,7 @@ async fn case_suppressed(org_id: &str, id: &str) -> Option<bool> {
     )
 }
 
+/// Suppresses firings like the closed case's; the case is closed either way.
 async fn suppress_similar(
     org_id: &str,
     id: &str,

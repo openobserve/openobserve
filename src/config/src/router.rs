@@ -256,7 +256,8 @@ fn is_security_search_path(method: &str, segments: &[&str]) -> bool {
         | ["entities", "graph" | "detail"]
         | ["ueba"]
         | ["events", "search"]
-        | ["detections", "preview"] => method.eq_ignore_ascii_case("POST"),
+        | ["detections", "preview"]
+        | ["sources", "classify"] => method.eq_ignore_ascii_case("POST"),
         _ => false,
     }
 }
@@ -597,6 +598,7 @@ mod tests {
             ("POST", "/api/org1/security/ueba"),
             ("POST", "/api/org1/security/events/search"),
             ("POST", "/api/org1/security/detections/preview"),
+            ("POST", "/api/org1/security/sources/classify"),
             (
                 "GET",
                 "/api/org1/security/intel/lists/ioc_manual/indicators",

@@ -1333,7 +1333,6 @@ mod tests {
         }
     }
 
-    /// One JSON-RPC request answered for `access`, as the parsed response body.
     // The Security tools come from the MCP-only spec part, so only the registry shows them.
     #[cfg(feature = "enterprise")]
     #[tokio::test]
@@ -1409,6 +1408,7 @@ mod tests {
         }
     }
 
+    /// One JSON-RPC request answered for `access`, as the parsed response body.
     async fn answer(access: ToolAccess, method: &str, params: Value) -> Value {
         let request = MCPRequest {
             jsonrpc: "2.0".to_string(),
