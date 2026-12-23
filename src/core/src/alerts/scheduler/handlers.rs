@@ -10358,42 +10358,80 @@ mod tests {
     async fn a_repeat_hands_back_the_entity_it_brought_to_its_case() {
         const HOUR: i64 = 3_600_000_000;
         let _db = crate::alerts::rca_runs::tests::db().await;
-        let mut alert = config::meta::alerts::alert::Alert::default();
-        alert.id = Some(<svix_ksuid::Ksuid as svix_ksuid::KsuidLike>::new(
-            None, None,
-        ));
-        alert.org_id = format!("repeat_case_{}", now_micros());
-        alert.name = "kerberoasting".to_string();
-        alert.creates_incident = true;
-        alert.context_attributes = Some(
-            [
-                ("siem", "true"),
-                ("sigma_title", "Kerberoasting"),
-                ("sigma_level", "high"),
-            ]
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .into(),
-        );
-        let mut joined = Vec::new();
-        for (ip, at) in [("198.51.100.7", HOUR), ("198.51.100.9", 2 * HOUR)] {
-            let row = serde_json::json!({ "src_ip": ip, "_timestamp": at });
-            let rows = [row.as_object().unwrap().clone()];
-            let cases = correlate_repeated_incident("t", &alert, &rows, at, None, None, None).await;
-            joined.extend(cases.into_iter().map(|c| {
-                (
-                    c.outcome.incident_id().to_string(),
-                    c.entity.map(|e| e.value),
-                )
-            }));
-        }
-        let case = joined[0].0.clone();
+        let repeat = |automatic: bool| async move {
+            let mut alert = config::meta::alerts::alert::Alert::default();
+            alert.id = Some(<svix_ksuid::Ksuid as svix_ksuid::KsuidLike>::new(
+                None, None,
+            ));
+            alert.org_id = format!("repeat_case_{automatic}_{}", now_micros());
+            alert.name = "kerberoasting".to_string();
+            alert.creates_incident = true;
+            alert.context_attributes = Some(
+                [
+                    ("siem", "true"),
+                    ("sigma_title", "Kerberoasting"),
+                    ("sigma_level", "high"),
+                ]
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .into(),
+            );
+            // Stored settings without a default grouping read as Automatic: one roll-up.
+            if automatic {
+                common::infra::config::ORGANIZATION_SETTING
+                    .write()
+                    .await
+                    .insert(
+                        format!(
+                            "{}/{}",
+                            db::organization::ORG_SETTINGS_KEY_PREFIX,
+                            alert.org_id
+                        ),
+                        common::meta::organization::OrganizationSetting {
+                            security_cases:
+                                o2_enterprise::enterprise::security::cases::CaseSettings {
+                                    default_grouping: None,
+                                    ..Default::default()
+                                },
+                            ..Default::default()
+                        },
+                    );
+            }
+            let mut joined = Vec::new();
+            for (ip, at) in [("198.51.100.7", HOUR), ("198.51.100.9", 2 * HOUR)] {
+                let row = serde_json::json!({ "src_ip": ip, "_timestamp": at });
+                let rows = [row.as_object().unwrap().clone()];
+                let cases =
+                    correlate_repeated_incident("t", &alert, &rows, at, None, None, None).await;
+                joined.extend(cases.into_iter().map(|c| {
+                    (
+                        c.outcome.incident_id().to_string(),
+                        c.entity.map(|e| e.value),
+                    )
+                }));
+            }
+            joined
+        };
+        let rolled = repeat(true).await;
+        let case = rolled[0].0.clone();
         assert_eq!(
-            joined,
+            rolled,
             [
                 (case.clone(), Some("198.51.100.7".to_string())),
                 (case, Some("198.51.100.9".to_string())),
+            ],
+            "an Automatic org lists both addresses on the detection's roll-up"
+        );
+        // An org without stored settings groups by entity (20-case-grouping.md, decision 2).
+        let own = repeat(false).await;
+        let entities: Vec<_> = own.iter().map(|(_, e)| e.clone()).collect();
+        assert_eq!(
+            entities,
+            [
+                Some("198.51.100.7".to_string()),
+                Some("198.51.100.9".to_string())
             ]
         );
+        assert_ne!(own[0].0, own[1].0, "each address gets its own case");
     }
 
     #[cfg(feature = "enterprise")]
