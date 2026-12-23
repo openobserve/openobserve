@@ -743,6 +743,10 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
   function agentsLoadedFor(start: number, end: number): boolean {
     return agentsLoaded.value && agentsWindow.value === windowKey(opts.orgId(), start, end);
   }
+  async function runningRead(queryKey: readonly unknown[]): Promise<void> {
+    const query = queryClient.getQueryCache().find({ queryKey, exact: true });
+    if (query && query.state.fetchStatus !== "idle") await query.promise?.catch(() => {});
+  }
   async function joinLatest(key: string): Promise<void> {
     for (let current = inFlight; current?.key === key; current = inFlight) {
       await current.promise;
@@ -775,10 +779,11 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
       opts.orgId() !== org;
     const promise = (async () => {
       try {
-        if (force && previous) await previous;
-        if (superseded()) return;
         const options = genAiAgentsQuery(org, startTime, endTime);
         if (force) {
+          // The running request may be one Cancel gave up, or another page's: joining it would show older agents.
+          await runningRead(options.queryKey);
+          if (superseded()) return;
           await queryClient.invalidateQueries({
             queryKey: options.queryKey,
             exact: true,

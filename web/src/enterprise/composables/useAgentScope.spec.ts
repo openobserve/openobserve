@@ -410,6 +410,52 @@ describe("useAgentScope — Shape 1 (allAgents:true, Sessions/LLM)", () => {
     expect(shown.agentsLoadedFor(180_000_000, 240_000_000)).toBe(true);
   });
 
+  it.each(["cancelled by this page", "sent by another page"])(
+    "a forced refresh reads again after a request %s",
+    async (kind) => {
+      const scopeFor = () =>
+        useAgentScope({
+          filterMode: ref("agent"),
+          activeStream: ref(""),
+          orgId: () => `refresh-after-${kind}`,
+          getWindow: () => ({ start: 60_000_000, end: 120_000_000 }),
+          allAgents: true,
+          t,
+        });
+      const running = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+      listAgents.mockReturnValueOnce(running.promise).mockResolvedValueOnce({ agents: [agentB] });
+      const sender = scopeFor();
+      void sender.loadAgents();
+      sender.cancelAgents();
+      const shown = kind === "cancelled by this page" ? sender : scopeFor();
+      const refresh = shown.loadAgents(undefined, undefined, true);
+      running.resolve({ agents: [agentA] });
+      await refresh;
+      expect(listAgents).toHaveBeenCalledTimes(2);
+      expect(shown.agents.value).toEqual([agentB]);
+    },
+  );
+
+  it("shows the running request's agents when an ordinary load follows Cancel", async () => {
+    const scope = useAgentScope({
+      filterMode: ref("agent"),
+      activeStream: ref(""),
+      orgId: () => "load-after-cancel",
+      getWindow: () => ({ start: 60_000_000, end: 120_000_000 }),
+      allAgents: true,
+      t,
+    });
+    const running = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+    listAgents.mockReturnValueOnce(running.promise);
+    void scope.loadAgents();
+    scope.cancelAgents();
+    const load = scope.loadAgents();
+    running.resolve({ agents: [agentA] });
+    await load;
+    expect(listAgents).toHaveBeenCalledTimes(1);
+    expect(scope.agents.value).toEqual([agentA]);
+  });
+
   it("starts no request once its page is gone", async () => {
     let scope!: ReturnType<typeof useAgentScope>;
     const wrapper = mount({
