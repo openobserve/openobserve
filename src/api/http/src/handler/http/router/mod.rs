@@ -1583,9 +1583,8 @@ pub async fn root_session_audit_middleware(request: Request, next: Next) -> Resp
     audit_middleware(request, next).await
 }
 
-/// The chat, confirm, cancel, steer and feedback routes drive the assistant itself; `/{org}/mcp`
-/// checks each tool, and `agent_edits` and `toolsets/evaluate` check the internal secret and the
-/// running turn.
+/// The assistant's own routes, `/{org}/mcp`, and the secret-checked `agent_edits` and
+/// `toolsets/evaluate` run their own checks.
 fn assistant_approval_exempt(path: &str) -> bool {
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     matches!(

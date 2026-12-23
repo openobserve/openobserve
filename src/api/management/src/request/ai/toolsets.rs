@@ -403,7 +403,7 @@ pub struct AgentToolset {
     /// Tool name globs never offered, even when allowed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked_tools: Option<Vec<String>>,
-    /// Tool name globs that may change things; absent means every tool not marked read-only.
+    /// Tool name globs that may change things; absent means every tool, an empty list none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub write_tools: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
