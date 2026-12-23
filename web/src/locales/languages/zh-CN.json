@@ -17385,6 +17385,7 @@
     "destinationsLoadError": "加载目标时出错"
   },
   "alert_destinations": {
+    "chooseTypeRequired": "选择目标类型",
     "chooseTypeTitle": "选择类型",
     "selectDestinationType": "目标类型",
     "connectionStepTitle": "连接",
@@ -17831,6 +17832,7 @@
       "noMatchHint": "尝试移除标签过滤器，清除前缀/后缀选择，或从“有数据”切换到“全部”。",
       "noMatchHintFavorites": "尝试移除标签过滤器，或从“有数据”切换到“全部”。",
       "noMatchYet": "暂未找到有数据的指标",
+      "scanning": "正在检查指标数据…",
       "noMatchYetHint": "目前已检查的指标均未返回数据。显示更多以继续查找。",
       "clearAllFilters": "清除所有过滤器",
       "emptyActions": {

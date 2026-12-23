@@ -17385,6 +17385,7 @@
     "destinationsLoadError": "宛先の読み込み中にエラーが発生しました"
   },
   "alert_destinations": {
+    "chooseTypeRequired": "宛先タイプを選択してください",
     "chooseTypeTitle": "タイプを選択",
     "selectDestinationType": "宛先タイプを選択",
     "connectionStepTitle": "接続",
@@ -17831,6 +17832,7 @@
       "noMatchHint": "ラベルフィルターを削除するか、プレフィックス/サフィックスの選択をクリアするか、「データあり」から「すべて」に切り替えてみてください。",
       "noMatchHintFavorites": "ラベルフィルターを削除するか、「データあり」から「すべて」に切り替えてみてください。",
       "noMatchYet": "データのあるメトリクスはまだ見つかりません",
+      "scanning": "メトリクスにデータがあるか確認中…",
       "noMatchYetHint": "これまでにチェックしたメトリクスはデータを返しませんでした。さらに表示して探し続けてください。",
       "clearAllFilters": "すべてのフィルターをクリア",
       "emptyActions": {

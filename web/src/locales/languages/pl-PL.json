@@ -17385,6 +17385,7 @@
     "destinationsLoadError": "Błąd podczas ładowania miejsc docelowych"
   },
   "alert_destinations": {
+    "chooseTypeRequired": "Wybierz typ miejsca docelowego",
     "chooseTypeTitle": "Wybierz typ",
     "selectDestinationType": "Wybierz typ miejsca docelowego",
     "connectionStepTitle": "Połączenie",
@@ -17831,6 +17832,7 @@
       "noMatchHint": "Spróbuj usunąć filtr etykiety, wyczyścić wybór prefiksu/sufiksu lub przełączyć z „Z danymi” na „Wszystkie”.",
       "noMatchHintFavorites": "Spróbuj usunąć filtr etykiety lub przełączyć z „Z danymi” na „Wszystkie”.",
       "noMatchYet": "Nie znaleziono jeszcze metryk z danymi",
+      "scanning": "Sprawdzanie metryk pod kątem danych…",
       "noMatchYetHint": "Sprawdzone dotąd metryki nie zwróciły danych. Pokaż więcej, aby szukać dalej.",
       "clearAllFilters": "Wyczyść wszystkie filtry",
       "emptyActions": {
