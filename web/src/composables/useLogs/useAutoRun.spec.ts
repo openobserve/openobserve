@@ -581,7 +581,7 @@ describe("generations and cancellation", () => {
     expect(h.resetLoading).not.toHaveBeenCalled();
   });
 
-  it("pagination hands the in-flight same-scope histogram and count over to the new generation and accepts it", () => {
+  it("pagination hands the in-flight same-scope histogram over to the new generation and accepts it", () => {
     const h = makeHarness();
     h.engine.requestRun("run");
     const first = h.lastGen();
@@ -589,9 +589,8 @@ describe("generations and cancellation", () => {
     h.executors.histogram({ ...h.hits()[0].ctx });
     h.engine.requestRun("pagination");
     const aborted = h.abortTrace.mock.calls.map((c) => c[0]);
-    expect(aborted.sort()).toEqual(["hits-1"]);
+    expect(aborted.sort()).toEqual(["hits-1", "pc-1"]);
     expect(h.engine.isTraceCurrent("hist-2")).toBe(true);
-    expect(h.engine.isTraceCurrent("pc-1")).toBe(true);
     expect(h.engine.isTraceCurrent("hits-1")).toBe(false);
     expect(h.engine.currentGeneration()?.traces.map((t) => t.traceId)).toContain("hist-2");
     expect(h.hits()).toHaveLength(2);
