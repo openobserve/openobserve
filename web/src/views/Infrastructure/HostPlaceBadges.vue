@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed, type Component } from "vue";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import AwsLogo from "~icons/logos/aws";
 import GoogleCloudLogo from "~icons/logos/google-cloud";
 import KubernetesLogo from "~icons/logos/kubernetes";
@@ -32,6 +32,12 @@ const props = defineProps<{
   kubernetesDataTest: string;
 }>();
 
+interface Badge {
+  dataTest: string;
+  label: I18nText;
+  logo?: Component;
+}
+
 const { t } = useI18nTyped();
 
 const CLOUD_LOGOS = new Map<string, Component>([
@@ -40,7 +46,7 @@ const CLOUD_LOGOS = new Map<string, Component>([
   ["azure", AzureLogo],
 ]);
 
-const badges = computed(() => [
+const badges = computed<Badge[]>(() => [
   ...(props.cloud
     ? [
         {
@@ -55,7 +61,7 @@ const badges = computed(() => [
         {
           dataTest: props.kubernetesDataTest,
           label: t("infra.hosts.kubernetesNode", { product: raw("Kubernetes") }),
-          logo: KubernetesLogo as Component,
+          logo: KubernetesLogo,
         },
       ]
     : []),

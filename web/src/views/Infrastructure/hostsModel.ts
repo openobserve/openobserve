@@ -318,9 +318,10 @@ const newestFirst = <T extends ClusterHit>(hits: T[]) =>
 /** The machine behind each node name; a reused name means the live machine, then the newest. */
 function uidsByNode(sightings: Sighting[]): Map<string, string> {
   const out = new Map<string, string>();
-  for (const sighting of sightings.filter((s) => s.uid).sort(liveThenNewest)) {
+  for (const sighting of [...sightings].sort(liveThenNewest)) {
+    const { uid } = sighting;
     const key = nodeKey(sighting);
-    if (key && !out.has(key)) out.set(key, sighting.uid!);
+    if (uid && key && !out.has(key)) out.set(key, uid);
   }
   return out;
 }
