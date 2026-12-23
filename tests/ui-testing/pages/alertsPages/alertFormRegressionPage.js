@@ -43,6 +43,15 @@ export class AlertFormRegressionPage {
       '[data-test="multi-time-range-alerts-add-btn"]',
     );
     this.compareWindows = page.locator('[data-test="add-alert-compare-window"]');
+    this.description = page.locator(
+      '[data-test="add-alert-description-textarea"] textarea',
+    );
+    this.editConflictToast = page
+      .locator('[data-test="o-toast-message"]')
+      .filter({ hasText: "This alert was changed since you opened it" });
+    this.editConflictReload = page.locator(
+      '[data-test="alert-edit-conflict-reload-btn"]',
+    );
     this.importRenameInput = page.locator(
       '[data-test="alert-import-name-input"]',
     );
@@ -154,6 +163,33 @@ export class AlertFormRegressionPage {
       { timeout: 60000 },
     );
     await response.finished();
+  }
+
+  async expectEditConflict() {
+    await expect(this.editConflictToast).toBeVisible({ timeout: 15000 });
+    await expect(this.editConflictReload).toHaveText("Reload");
+  }
+
+  /** Presses Reload on the conflict toast; the editor reopens from the stored alert. */
+  async reloadAfterConflict() {
+    await this.editConflictReload.click();
+    await expect(this.submit).toBeVisible({ timeout: 30000 });
+    await expect(this.streamTrigger).not.toHaveAttribute(
+      "data-test-selected-value",
+      "",
+      { timeout: 30000 },
+    );
+  }
+
+  async setDescription(text) {
+    await openAlertAdvancedTab(this.page);
+    await this.description.fill(text);
+    await expect(this.description).toHaveValue(text);
+  }
+
+  async expectDescription(text) {
+    await openAlertAdvancedTab(this.page);
+    await expect(this.description).toHaveValue(text, { timeout: 15000 });
   }
 
   async expectNoPreviewVerdict() {
