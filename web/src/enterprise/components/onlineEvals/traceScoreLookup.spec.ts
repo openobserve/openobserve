@@ -33,13 +33,15 @@ vi.mock("@/composables/useStreamingSearch", () => ({
   }),
 }));
 
+const mockConfigs = vi.fn();
 vi.mock("@/services/online-evals.service", () => ({
-  default: { scoreConfigs: { list: async () => [] } },
+  default: { scoreConfigs: { list: () => mockConfigs() } },
 }));
 
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { queryClient } from "@/composables/query/queryClient";
+import { scoreConfigsQuery } from "@/services/online-evals.service.queries";
 import StepJudgeScores from "./StepJudgeScores.vue";
 import TraceScoreChips from "./TraceScoreChips.vue";
 
@@ -62,6 +64,7 @@ describe("one trace open", () => {
   beforeEach(() => {
     queryClient.clear();
     mockRows.mockReset();
+    mockConfigs.mockReset().mockResolvedValue([]);
     value = 1;
     mockRows.mockImplementation(async (sql: string) => {
       const trace = /trace_id AS VARCHAR\) = '([^']+)'/.exec(sql)![1];
@@ -113,6 +116,31 @@ describe("one trace open", () => {
     await header.get('[data-test="trace-score-chips-retry"]').trigger("click");
     await bothShow("3.00");
     expect(header.text() + step.text()).not.toContain("Couldn't load scores");
+  });
+
+  it("shows a failing score as neutral with a Retry in both once its config cannot be read, and as failing again after Retry", async () => {
+    mockConfigs.mockResolvedValue([
+      { id: "judge-t1", name: "Judge", healthyThreshold: { direction: "gte", value: 5 } },
+    ]);
+    const { header, step } = openTrace();
+    const isFailing = () => {
+      expect(header.find("[data-failing]").exists()).toBe(true);
+      expect(step.find('[data-test^="step-judge-score-failing-"]').exists()).toBe(true);
+      expect(header.text() + step.text()).not.toContain("Failed to load score configs");
+    };
+    await vi.waitFor(isFailing);
+
+    mockConfigs.mockRejectedValueOnce(new Error("503"));
+    await queryClient.refetchQueries({ queryKey: scoreConfigsQuery("acme").queryKey });
+    await flushPromises();
+    for (const view of [header, step]) {
+      expect(view.text()).toContain("Failed to load score configs");
+      expect(view.text()).toContain("1.00");
+      expect(view.html()).not.toMatch(/data-failing|score-(failing|passing)|badge-(success|amber)/);
+    }
+
+    await header.get('[data-test="trace-score-chips-retry"]').trigger("click");
+    await vi.waitFor(isFailing);
   });
 
   it("asks for the trace's scores once for the header and the step panel, and again per annotation or trace", async () => {

@@ -60,7 +60,7 @@ export interface TraceScoreChip {
   reasoning: string | null;
   /** Epoch ms; an async Eval Job can score a trace long after it landed. */
   scoredAtMs: number | null;
-  /** Whether the value misses the config's healthy rule; null without a rule. */
+  /** Whether the value misses the config's healthy rule; null without a rule, which is neither pass nor fail. */
   failing: boolean | null;
   /** The healthy rule as text, e.g. "≥ 0.7"; empty without one. */
   threshold: string;
@@ -226,6 +226,12 @@ export function useTraceScoreChips() {
       !scoresStreamMissing(error.value),
   );
   const rangeLimited = computed(() => error.value instanceof QueryRangeError);
+  // Without access to the configs a Retry cannot help; the scores then only stay without a verdict.
+  const configsFailed = computed(() => {
+    const read = configResult.value;
+    const status = (read?.error as { response?: { status?: number } } | null)?.response?.status;
+    return !!read?.isError && !read.isFetching && status !== 403;
+  });
   const chips = computed<TraceScoreChip[]>(() =>
     answer.value && configs.value ? chipsFrom(answer.value.rows, configs.value) : [],
   );
@@ -428,5 +434,5 @@ export function useTraceScoreChips() {
     if (mine === loadSeq) result.value = mineHeld.observer.getCurrentResult();
   }
 
-  return { chips, loading, failed, rangeLimited, load };
+  return { chips, loading, failed, rangeLimited, configsFailed, load };
 }

@@ -26,12 +26,14 @@ const chipsRef = ref<TraceScoreChip[]>([]);
 const loadingRef = ref(false);
 const failedRef = ref(false);
 const rangeLimitedRef = ref(false);
+const configsFailedRef = ref(false);
 vi.mock("./composables/useTraceScoreChips", () => ({
   useTraceScoreChips: () => ({
     chips: chipsRef,
     loading: loadingRef,
     failed: failedRef,
     rangeLimited: rangeLimitedRef,
+    configsFailed: configsFailedRef,
     load: mockLoad,
   }),
 }));
@@ -103,7 +105,7 @@ describe("TraceScoreChips overflow", () => {
 
   beforeEach(() => {
     loadingRef.value = false;
-    failedRef.value = rangeLimitedRef.value = false;
+    failedRef.value = rangeLimitedRef.value = configsFailedRef.value = false;
     chipsRef.value = [];
   });
 
@@ -163,6 +165,29 @@ describe("TraceScoreChips overflow", () => {
     mockLoad.mockClear();
     await wrapper.get('[data-test="trace-score-chips-retry"]').trigger("click");
     expect(mockLoad).toHaveBeenCalledWith("span", "span-1", 1_000, true);
+  });
+
+  it("says the score configs could not be read, next to scores that are neither green nor amber", async () => {
+    configsFailedRef.value = true;
+    chipsRef.value = [makeChip({ key: "raw", failing: null })];
+    const wrapper = await mountChips();
+
+    expect(wrapper.get('[data-test="trace-score-chips-failed"]').text()).toContain(
+      "aiObservability.annotate.loadError",
+    );
+    const classes = wrapper.get('[data-test="trace-score-chip-raw"]').attributes("class");
+    expect(classes).toContain("border-s-badge-default-ol-border");
+    expect(wrapper.html()).not.toMatch(/success|amber/);
+    mockLoad.mockClear();
+    await wrapper.get('[data-test="trace-score-chips-retry"]').trigger("click");
+    expect(mockLoad).toHaveBeenCalledWith("span", "span-1", 1_000, true);
+  });
+
+  it("keeps a target without scores on its empty state when only the score configs failed", async () => {
+    configsFailedRef.value = true;
+    const wrapper = await mountChips({ empty: `<button data-test="annotate-cta" />` });
+    expect(wrapper.find('[data-test="annotate-cta"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="trace-score-chips-failed"]').exists()).toBe(false);
   });
 
   it("explains the maximum query range instead of offering a Retry that cannot help", async () => {
@@ -231,7 +256,7 @@ describe("TraceScoreChips overflow", () => {
 describe("TraceScoreChips in the trace header", () => {
   beforeEach(() => {
     loadingRef.value = false;
-    failedRef.value = rangeLimitedRef.value = false;
+    failedRef.value = rangeLimitedRef.value = configsFailedRef.value = false;
   });
 
   it("shows only the run's own scores, failing ones first and marked", async () => {

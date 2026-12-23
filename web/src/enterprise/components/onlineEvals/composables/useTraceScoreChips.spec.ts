@@ -666,7 +666,9 @@ describe("useTraceScoreChips lookup", () => {
     try {
       mockListScoreConfigs
         .mockResolvedValueOnce(config(0.7))
-        .mockRejectedValueOnce(new Error("503"));
+        .mockRejectedValueOnce(new Error("503"))
+        .mockResolvedValueOnce(config(0.7))
+        .mockRejectedValueOnce({ response: { status: 403 } });
       mockSearch.mockResolvedValue(complete([score("ka", { scorer_id: "judge-1" })]));
       const header = reader();
       await header.load("trace", "a", START_US);
@@ -676,6 +678,17 @@ describe("useTraceScoreChips lookup", () => {
       expect(header.chips.value).toMatchObject([
         { label: "judge-1", failing: null, threshold: "" },
       ]);
+      expect([header.configsFailed.value, header.failed.value]).toEqual([true, false]);
+
+      await header.load("trace", "a", START_US, true);
+      expect(header.chips.value).toMatchObject([{ label: "k", failing: false }]);
+      expect(header.configsFailed.value).toBe(false);
+
+      // Without access to the configs a Retry cannot help, so that is no failure.
+      await vi.advanceTimersByTimeAsync(5 * 60_000 + 1);
+      await header.load("trace", "a", START_US, true);
+      expect(header.chips.value).toMatchObject([{ label: "judge-1", failing: null }]);
+      expect(header.configsFailed.value).toBe(false);
     } finally {
       vi.useRealTimers();
     }
