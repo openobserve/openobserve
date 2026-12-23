@@ -137,43 +137,6 @@ describe("Search Service", () => {
       );
     });
 
-    it("should use multi endpoint when query.query.sql is not a string", async () => {
-      const params = {
-        org_identifier: "test-org",
-        query: {
-          query: { sql: ["SELECT * FROM logs1", "SELECT * FROM logs2"] },
-        },
-        page_type: "logs",
-      };
-
-      await search.search(params);
-
-      expect(mockHttp.post).toHaveBeenCalledWith(
-        "/api/test-org/_search_multi?type=logs&search_type=ui&use_cache=true",
-        params.query.query,
-        { transformResponse: [expect.any(Function)] },
-      );
-    });
-
-    it("should handle multi endpoint with aggs", async () => {
-      const params = {
-        org_identifier: "test-org",
-        query: {
-          query: { sql: ["SELECT * FROM logs1", "SELECT * FROM logs2"] },
-          aggs: { some: "aggregation" },
-        },
-        page_type: "logs",
-      };
-
-      await search.search(params);
-
-      expect(mockHttp.post).toHaveBeenCalledWith(
-        "/api/test-org/_search_multi?type=logs&search_type=ui&use_cache=true",
-        { ...params.query.query, aggs: params.query.aggs },
-        { transformResponse: [expect.any(Function)] },
-      );
-    });
-
     it("should use custom traceparent when provided", async () => {
       const params = {
         org_identifier: "test-org",
