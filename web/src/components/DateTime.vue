@@ -2820,7 +2820,7 @@ export default defineComponent({
 
     const openFromShortcut = async () => {
       await loadRangeInput().catch(() => undefined);
-      if (menuOpen.value || props.disable) return;
+      if (menuOpen.value || props.disable || !viewActive.value) return;
       menuOpen.value = true;
       onMenuOpenChange(true);
     };

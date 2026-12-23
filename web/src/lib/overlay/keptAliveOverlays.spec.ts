@@ -533,15 +533,98 @@ describe("menus, selects and popovers of a kept-alive view", () => {
     expect(onValue).not.toHaveBeenCalled();
   });
 
-  it("OContextMenu closes with its page", async () => {
-    const page = pages(() => overlay(OContextMenu, "menu"));
-    await settle();
-    find("menu-trigger")!.dispatchEvent(
-      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }),
-    );
-    await settle();
-    expect(find("menu")).not.toBeNull();
-    await go(page, 1);
-    expect(find("menu")).toBeNull();
+  it.each([false, true])(
+    "OSelect reports its open and close once (searchable: %s)",
+    async (searchable) => {
+      const events: string[] = [];
+      const page = pages(() =>
+        h(OSelect, {
+          label: raw("Stream"),
+          searchable,
+          options: [{ label: raw("a"), value: "a" }],
+          onOpen: () => events.push("open"),
+          onClose: () => events.push("close"),
+        }),
+      );
+      await settle();
+      const open = async () => {
+        document.querySelector<HTMLElement>("label")!.click();
+        await settle();
+      };
+      await open();
+      await go(page, 1);
+      expect(events).toEqual(["open", "close"]);
+      await go(page, 0);
+      expect(events).toEqual(["open", "close"]);
+      await open();
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+      await settle();
+      expect(events).toEqual(["open", "close", "open", "close"]);
+    },
+  );
+
+  describe("OContextMenu", () => {
+    const rightClick = async () => {
+      find("menu-trigger")!.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }),
+      );
+      await settle();
+      expect(find("menu")).not.toBeNull();
+    };
+
+    it("closes with its page, reports it once, and opens again after the return", async () => {
+      const onOpen = vi.fn();
+      const page = pages(() => overlay(OContextMenu, "menu", { "onUpdate:open": onOpen }));
+      await settle();
+      await rightClick();
+      await go(page, 1);
+      expect(find("menu")).toBeNull();
+      expect(onOpen.mock.calls).toEqual([[true], [false]]);
+      await go(page, 0);
+      expect(find("menu")).toBeNull();
+      await rightClick();
+    });
+
+    it("sends no Escape that another overlay or the next page would take", async () => {
+      const page = pages(() => overlay(OContextMenu, "menu"));
+      await settle();
+      await rightClick();
+      const onKey = vi.fn();
+      window.addEventListener("keydown", onKey, true);
+      try {
+        await go(page, 1);
+        expect(find("menu")).toBeNull();
+        expect(onKey).not.toHaveBeenCalled();
+      } finally {
+        window.removeEventListener("keydown", onKey, true);
+      }
+    });
+
+    it("leaves the focus of the next page alone, and returns it when the reader closes the menu", async () => {
+      // Outside the page, like the link of the main menu: still there to take the focus back.
+      const link = document.body.appendChild(document.createElement("button"));
+      const page = pages(
+        () => overlay(OContextMenu, "menu"),
+        () => h("input", { "data-test": "next-input" }),
+      );
+      await settle();
+      link.focus();
+      await rightClick();
+      page.value = 1;
+      await nextTick();
+      find("next-input")!.focus();
+      await settle();
+      expect(document.activeElement).toBe(find("next-input"));
+
+      await go(page, 0);
+      link.focus();
+      await rightClick();
+      window.dispatchEvent(new Event("scroll"));
+      await settle();
+      expect(find("menu")).toBeNull();
+      expect(document.activeElement).toBe(link);
+    });
   });
 });

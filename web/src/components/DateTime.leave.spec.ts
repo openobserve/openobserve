@@ -20,6 +20,7 @@ import DateTime from "@/components/DateTime.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import { warmRangeInput } from "@/test/unit/helpers/dateTimePicker";
+import { openPrimaryTimeRangePicker } from "@/utils/timeRangeShortcut";
 
 let host: VueWrapper;
 const shown = ref(true);
@@ -57,6 +58,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   host.unmount();
+  vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
 
@@ -138,4 +140,27 @@ it("still applies a typed amount when the reader closes the panel", async () => 
   await settle();
   expect(onChange).toHaveBeenCalled();
   expect(picker().vm.triggerLabel).toBe("Past 42 Minutes");
+});
+
+it("opens from its shortcut, but not once its kept page went away", async () => {
+  // jsdom has no layout, and the shortcut skips a picker without a box.
+  vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+  const { vm } = picker();
+  const toggle = async () => {
+    document.querySelector<HTMLElement>("#date-time-button")!.click();
+    await settle();
+  };
+  await toggle();
+  expect(vm.menuOpen).toBe(false);
+  openPrimaryTimeRangePicker();
+  await settle();
+  expect(vm.menuOpen).toBe(true);
+  await toggle();
+  expect(vm.menuOpen).toBe(false);
+  // The code of the panel's input loads first, and the page is left meanwhile.
+  openPrimaryTimeRangePicker();
+  shown.value = false;
+  await settle();
+  expect(vm.menuOpen).toBe(false);
+  expect(panel()).toBeNull();
 });

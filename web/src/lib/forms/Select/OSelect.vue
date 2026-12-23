@@ -1191,6 +1191,11 @@ watch(popoverOpen, (open, wasOpen) => {
   } else if (!open && wasOpen) emit("close");
 });
 
+watch(selectOpen, (open) => {
+  if (open) emit("open");
+  else emit("close");
+});
+
 watch(isOpen, (open) => {
   if (typeof window === "undefined") return;
   if (open) {
@@ -2163,8 +2168,6 @@ const fieldWidthClass = computed(() => {
       @update:open="
         (v) => {
           selectOpen = v;
-          if (v) emit('open');
-          else emit('close');
         }
       "
     >
