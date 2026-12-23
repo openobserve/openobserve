@@ -34,8 +34,15 @@ describe("AssistantToolsetStatus", () => {
       "Failed refresh - retrying with backoff",
     );
     expect(shown({ state: "failing", since: 5, connection: "failed" })).toBe(
-      "Failed due to api refusal, check API auth",
+      "Refresh failed. Check the API auth if it keeps failing",
     );
+  });
+
+  it("cuts a long label with its full text on hover", () => {
+    const status = { state: "failing", since: 5, connection: "failed" };
+    const w = mount(AssistantToolsetStatus, { props: { row: rowWith(status) } });
+    const tag = w.find('[data-test="ai-toolset-vendor-status"]');
+    expect(tag.find('[data-test="o-truncated-text"]').text()).toBe(shown(status));
   });
 
   it("labels a missing sign-in over the health the list would show", () => {

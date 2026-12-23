@@ -42,7 +42,7 @@ describe("AssistantToolsetOAuthConnection", () => {
       "Failed refresh - retrying with backoff",
     );
     expect(refreshTag(mountPanel({ refresh: "failed" })).text()).toBe(
-      "Failed due to api refusal, check API auth",
+      "Refresh failed. Check the API auth if it keeps failing",
     );
   });
 

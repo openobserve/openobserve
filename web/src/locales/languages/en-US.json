@@ -40575,7 +40575,7 @@
         "ok": "OK",
         "okIn": "OK · {ms} ms",
         "reconnectRequired": "Reconnect required",
-        "refreshFailed": "Failed due to api refusal, check API auth",
+        "refreshFailed": "Refresh failed. Check the API auth if it keeps failing",
         "refreshRetrying": "Failed refresh - retrying with backoff",
         "refreshing": "Refreshing"
       },
