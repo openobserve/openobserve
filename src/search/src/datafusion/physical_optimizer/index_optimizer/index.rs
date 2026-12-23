@@ -18,6 +18,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+use arrow_schema::{DataType, Schema};
 use config::tantivy::tokenizer::o2_collect_search_tokens;
 use datafusion::{
     common::{
@@ -32,7 +33,7 @@ use datafusion::{
     physical_optimizer::PhysicalOptimizerRule,
     physical_plan::{
         ExecutionPlan, PhysicalExpr,
-        expressions::{BinaryExpr, Column, InListExpr, LikeExpr, NotExpr},
+        expressions::{BinaryExpr, CastExpr, Column, InListExpr, LikeExpr, NotExpr},
         filter::{FilterExec, FilterExecBuilder},
         limit::LocalLimitExec,
         projection::ProjectionExec,
@@ -45,8 +46,8 @@ use parking_lot::Mutex;
 use crate::{
     datafusion::{
         physical_optimizer::{
-            index_optimizer::utils::{passes_every_row, reads_scan_columns},
-            utils::{extract_string_literal, get_column_name, is_column, is_value},
+            index_optimizer::utils::{is_index_column, passes_every_row, reads_scan_columns},
+            utils::{extract_string_literal, get_column_name, is_value},
         },
         udf::{
             MATCH_FIELD_IGNORE_CASE_UDF_NAME, MATCH_FIELD_UDF_NAME, STR_MATCH_UDF_IGNORE_CASE_NAME,
@@ -224,12 +225,18 @@ impl TreeNodeRewriter for IndexOptimizer {
             if !passes_every_row(input) {
                 return Ok(Transformed::new(node, false, TreeNodeRecursion::Stop));
             }
+            let schema = input.schema();
             let mut index_conditions = IndexCondition::new(self.fts_fields.clone());
             let mut other_conditions = Vec::new();
             for expr in split_conjunction(filter.predicate()) {
                 if !reads_scan_columns(expr, input) {
                     other_conditions.push(expr.clone());
-                } else if is_expr_valid_for_index(expr, &self.index_fields, self.match_all) {
+                } else if is_expr_valid_for_index(
+                    expr,
+                    schema.as_ref(),
+                    &self.index_fields,
+                    self.match_all,
+                ) {
                     // with `x = 1` the planner sorts the rows of a window by the other keys only,
                     // so this filter has to stay below the window
                     if self.has_window && is_equality(expr) {
@@ -313,40 +320,32 @@ fn construct_filter_exec(
 // Check if the expression is valid for the index.
 fn is_expr_valid_for_index(
     expr: &Arc<dyn PhysicalExpr>,
+    schema: &Schema,
     index_fields: &HashSet<String>,
     match_all: bool,
 ) -> bool {
     if let Some(expr) = expr.downcast_ref::<BinaryExpr>() {
         match expr.op() {
             Operator::Eq | Operator::NotEq => {
-                let column = if is_value(expr.left()) && is_column(expr.right()) {
-                    get_column_name(expr.right())
-                } else if is_value(expr.right()) && is_column(expr.left()) {
-                    get_column_name(expr.left())
+                let (column, value) = if is_value(expr.left()) {
+                    (expr.right(), expr.left())
                 } else {
-                    return false;
+                    (expr.left(), expr.right())
                 };
-
-                if !index_fields.contains(column) {
-                    return false;
-                }
+                return is_value(value)
+                    && compares_index_terms(column, schema, std::slice::from_ref(value))
+                    && index_fields.contains(get_column_name(column));
             }
             Operator::And | Operator::Or => {
-                return is_expr_valid_for_index(expr.left(), index_fields, match_all)
-                    && is_expr_valid_for_index(expr.right(), index_fields, match_all);
+                return is_expr_valid_for_index(expr.left(), schema, index_fields, match_all)
+                    && is_expr_valid_for_index(expr.right(), schema, index_fields, match_all);
             }
             _ => return false,
         }
     } else if let Some(expr) = expr.downcast_ref::<InListExpr>() {
-        if !is_column(expr.expr()) || !index_fields.contains(get_column_name(expr.expr())) {
-            return false;
-        }
-
-        for value in expr.list() {
-            if !is_value(value) {
-                return false;
-            }
-        }
+        return expr.list().iter().all(is_value)
+            && compares_index_terms(expr.expr(), schema, expr.list())
+            && index_fields.contains(get_column_name(expr.expr()));
     } else if let Some(expr) = expr.downcast_ref::<ScalarFunctionExpr>() {
         let name = expr.name();
         return match name {
@@ -364,17 +363,49 @@ fn is_expr_valid_for_index(
             | MATCH_FIELD_IGNORE_CASE_UDF_NAME => {
                 // building the index condition panics on a needle that is not a non-null string
                 expr.args().len() == 2
+                    && is_index_column(&expr.args()[0], schema)
                     && index_fields.contains(get_column_name(&expr.args()[0]))
                     && extract_string_literal(&expr.args()[1]).is_ok()
             }
             _ => false,
         };
     } else if let Some(expr) = expr.downcast_ref::<NotExpr>() {
-        return is_expr_valid_for_index(expr.arg(), index_fields, match_all);
-    } else {
+        return is_expr_valid_for_index(expr.arg(), schema, index_fields, match_all);
+    }
+    false
+}
+
+/// Whether comparing `column` with `values` gives the same answer on the stored index terms.
+fn compares_index_terms(
+    column: &Arc<dyn PhysicalExpr>,
+    schema: &Schema,
+    values: &[Arc<dyn PhysicalExpr>],
+) -> bool {
+    if is_index_column(column, schema) {
+        return true;
+    }
+    let Some(cast) = column.downcast_ref::<CastExpr>() else {
+        return false;
+    };
+    if cast.expr().downcast_ref::<Column>().is_none() || !cast.cast_type().is_string() {
         return false;
     }
-    true
+    let Ok(stored) = cast.expr().data_type(schema) else {
+        return false;
+    };
+    // files without an index parse the literal back into the column type, so '007' must not pass
+    values.iter().all(|value| {
+        extract_string_literal(value).is_ok_and(|value| is_canonical_text(&value, &stored))
+    })
+}
+
+fn is_canonical_text(value: &str, data_type: &DataType) -> bool {
+    match data_type {
+        DataType::Int64 => value.parse::<i64>().is_ok_and(|v| v.to_string() == value),
+        DataType::UInt64 => value.parse::<u64>().is_ok_and(|v| v.to_string() == value),
+        DataType::Boolean => matches!(value, "true" | "false"),
+        _ => false,
+    }
 }
 
 // only `col [I]LIKE '%x%'` on a plain column, since the index stores the uncast value
@@ -406,7 +437,10 @@ fn fts_like_condition(
 mod tests {
     use std::sync::Arc;
 
-    use arrow::array::{ArrayRef, Int64Array, RecordBatch, StringArray};
+    use arrow::array::{
+        ArrayRef, BooleanArray, Float64Array, Int32Array, Int64Array, RecordBatch, StringArray,
+        UInt64Array,
+    };
     use arrow_schema::{DataType, Field, FieldRef, Schema};
     use datafusion::{
         catalog::MemTable,
@@ -584,11 +618,21 @@ mod tests {
             (eq(column("status"), literal("test")), false, None),
         ];
 
+        let schema = Schema::new(vec![
+            Field::new("name", DataType::Utf8, true),
+            Field::new("id", DataType::Utf8, true),
+            Field::new("status", DataType::Utf8, true),
+        ]);
         for (expr, is_valid, condition) in case {
             if is_valid {
-                assert!(is_expr_valid_for_index(&expr, &index_fields, true));
+                assert!(is_expr_valid_for_index(&expr, &schema, &index_fields, true));
             } else {
-                assert!(!is_expr_valid_for_index(&expr, &index_fields, true));
+                assert!(!is_expr_valid_for_index(
+                    &expr,
+                    &schema,
+                    &index_fields,
+                    true
+                ));
             }
             if let Some(condition) = condition {
                 assert_eq!(Condition::from_physical_expr(&expr), condition);
@@ -640,10 +684,15 @@ mod tests {
             ),
         ];
 
+        let schema = Schema::new(vec![
+            Field::new("name", DataType::Utf8, true),
+            Field::new("message", DataType::Utf8, true),
+            Field::new("status", DataType::Utf8, true),
+        ]);
         for (expr, condition) in cases {
             assert_eq!(fts_like_condition(&expr, &fts_fields), condition, "{expr}");
             assert!(
-                !is_expr_valid_for_index(&expr, &index_fields, true),
+                !is_expr_valid_for_index(&expr, &schema, &index_fields, true),
                 "{expr}"
             );
         }
@@ -1234,6 +1283,174 @@ mod tests {
 
             assert_eq!(index_condition.lock().clone(), None, "{sql}");
             assert!(!rewriter.can_optimize, "{sql}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_index_optimizer_rejects_non_byte_preserving_casts_in_eq_in_and_cross_field_or() {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("_timestamp", DataType::Int64, false),
+            Field::new("user_id", DataType::Utf8, true),
+            Field::new("trace_id", DataType::Utf8, true),
+            Field::new("code", DataType::Int32, true),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(Int64Array::from(vec![1])),
+                Arc::new(StringArray::from(vec!["007"])),
+                Arc::new(StringArray::from(vec!["t-other"])),
+                Arc::new(Int32Array::from(vec![7])),
+            ],
+        )
+        .unwrap();
+        let ctx = SessionContext::new();
+        ctx.register_udf(str_match::STR_MATCH_UDF.clone());
+        let provider = MemTable::try_new(schema, vec![vec![batch]]).unwrap();
+        ctx.register_table("t", Arc::new(provider)).unwrap();
+
+        let index_fields = HashSet::from([
+            "user_id".to_string(),
+            "trace_id".to_string(),
+            "code".to_string(),
+        ]);
+        for sql in [
+            "SELECT count(*) FROM t WHERE CAST(user_id AS BIGINT) = 7 OR trace_id = 'x'",
+            "SELECT count(*) FROM t WHERE CAST(user_id AS BIGINT) IN (7, 8)",
+            "SELECT count(*) FROM t WHERE CAST(code AS BIGINT) = 7",
+            "SELECT count(*) FROM t WHERE str_match(CAST(code AS VARCHAR), '7')",
+            "SELECT count(*) FROM t WHERE str_match(code, '7')",
+        ] {
+            let plan = ctx.state().create_logical_plan(sql).await.unwrap();
+            let physical_plan = ctx.state().create_physical_plan(&plan).await.unwrap();
+            let index_condition = Arc::new(Mutex::new(None));
+            let mut rewriter = IndexOptimizer::new_with_config(
+                index_fields.clone(),
+                HashSet::new(),
+                index_condition.clone(),
+                true,
+                true,
+            );
+            let _ = physical_plan.rewrite(&mut rewriter).unwrap().data;
+            assert_eq!(index_condition.lock().clone(), None, "{sql}");
+            assert!(!rewriter.can_optimize, "{sql}");
+        }
+
+        let sql = "SELECT count(*) FROM t WHERE CAST(user_id AS VARCHAR) = '007' OR trace_id = 'x'";
+        let plan = ctx.state().create_logical_plan(sql).await.unwrap();
+        let physical_plan = ctx.state().create_physical_plan(&plan).await.unwrap();
+        let index_condition = Arc::new(Mutex::new(None));
+        let mut rewriter = IndexOptimizer::new_with_config(
+            index_fields.clone(),
+            HashSet::new(),
+            index_condition.clone(),
+            false,
+            true,
+        );
+        let _ = physical_plan.rewrite(&mut rewriter).unwrap().data;
+        assert_eq!(
+            index_condition.lock().clone(),
+            Some(IndexCondition {
+                conditions: vec![Condition::Or(vec![
+                    Condition::Equal("user_id".to_string(), "007".to_string()),
+                    Condition::Equal("trace_id".to_string(), "x".to_string()),
+                ])],
+                ..Default::default()
+            })
+        );
+
+        let sql = "SELECT count(*) FROM t WHERE str_match(CAST(user_id AS VARCHAR), '007')";
+        let plan = ctx.state().create_logical_plan(sql).await.unwrap();
+        let physical_plan = ctx.state().create_physical_plan(&plan).await.unwrap();
+        let index_condition = Arc::new(Mutex::new(None));
+        let mut rewriter = IndexOptimizer::new_with_config(
+            index_fields,
+            HashSet::new(),
+            index_condition.clone(),
+            false,
+            true,
+        );
+        let _ = physical_plan.rewrite(&mut rewriter).unwrap().data;
+        assert_eq!(
+            index_condition.lock().clone(),
+            Some(IndexCondition {
+                conditions: vec![Condition::StrMatch(
+                    "user_id".to_string(),
+                    "007".to_string(),
+                    true
+                )],
+                ..Default::default()
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn test_index_optimizer_on_typed_columns_against_string_literals() {
+        let batch = RecordBatch::try_from_iter_with_nullable([
+            ("i", Arc::new(Int64Array::from(vec![200])) as ArrayRef, true),
+            ("u", Arc::new(UInt64Array::from(vec![200])) as _, true),
+            ("b", Arc::new(BooleanArray::from(vec![true])) as _, true),
+            ("f", Arc::new(Float64Array::from(vec![7.0])) as _, true),
+            ("s", Arc::new(StringArray::from(vec!["200"])) as _, true),
+        ])
+        .unwrap();
+        let ctx = SessionContext::new();
+        ctx.register_udf(str_match::STR_MATCH_UDF.clone());
+        ctx.register_batch("t", batch).unwrap();
+        let equal = |field: &str, value: &str| Condition::Equal(field.into(), value.into());
+        let any_of = |field: &str, values: &[&str], negated| {
+            let values = values.iter().map(|value| value.to_string()).collect();
+            Condition::In(field.into(), values, negated)
+        };
+
+        for (filter, expected) in [
+            // DataFusion moves these casts onto the literal
+            ("i = '200'", Some(equal("i", "200"))),
+            ("i = '0200'", Some(equal("i", "200"))),
+            ("u = '200'", Some(equal("u", "200"))),
+            ("f = '7'", Some(equal("f", "7"))),
+            ("CAST(i AS VARCHAR) = '200'", Some(equal("i", "200"))),
+            (
+                "i IN (200, NULL, 404, 500, 503)",
+                Some(any_of("i", &["200", "404", "500", "503"], false)),
+            ),
+            // these keep the cast on the column
+            (
+                "CAST(i AS VARCHAR) IN ('200', '404')",
+                Some(any_of("i", &["200", "404"], false)),
+            ),
+            (
+                "CAST(u AS VARCHAR) NOT IN ('200', '404')",
+                Some(any_of("u", &["200", "404"], true)),
+            ),
+            ("CAST(b AS VARCHAR) = 'true'", Some(equal("b", "true"))),
+            ("CAST(b AS VARCHAR) = 'TRUE'", None),
+            ("CAST(i AS VARCHAR) = '0200'", None),
+            ("CAST(i AS VARCHAR) IN ('200', '0404')", None),
+            ("CAST(i AS VARCHAR) IN ('200', 'abc')", None),
+            ("CAST(f AS VARCHAR) = '7.0'", None),
+            ("s = 200", None),
+            ("i = 200.5", None),
+            ("str_match(i, '200')", None),
+        ] {
+            let sql = format!("SELECT count(*) FROM t WHERE {filter}");
+            let plan = ctx.state().create_logical_plan(&sql).await.unwrap();
+            let physical_plan = ctx.state().create_physical_plan(&plan).await.unwrap();
+            let index_condition = Arc::new(Mutex::new(None));
+            let mut rewriter = IndexOptimizer::new_with_config(
+                HashSet::from(["i", "u", "b", "f", "s"].map(String::from)),
+                HashSet::new(),
+                index_condition.clone(),
+                true,
+                true,
+            );
+            let _ = physical_plan.rewrite(&mut rewriter).unwrap();
+            let conditions = index_condition.lock().take().map(|found| found.conditions);
+            assert_eq!(
+                conditions,
+                expected.map(|condition| vec![condition]),
+                "{filter}"
+            );
         }
     }
 }

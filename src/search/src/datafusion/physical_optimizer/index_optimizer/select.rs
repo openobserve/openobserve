@@ -15,7 +15,7 @@
 
 use std::sync::Arc;
 
-use config::{TIMESTAMP_COL_NAME, meta::inverted_index::IndexOptimizeMode};
+use config::meta::inverted_index::IndexOptimizeMode;
 use datafusion::{
     common::{
         Result,
@@ -24,9 +24,8 @@ use datafusion::{
     physical_plan::{ExecutionPlan, sorts::sort_preserving_merge::SortPreservingMergeExec},
 };
 
-use crate::datafusion::physical_optimizer::{
-    index_optimizer::utils::is_complex_plan,
-    utils::{get_column_name, is_column},
+use crate::datafusion::physical_optimizer::index_optimizer::utils::{
+    is_complex_plan, is_timestamp_column,
 };
 
 #[rustfmt::skip]
@@ -69,14 +68,11 @@ impl<'n> TreeNodeVisitor<'n> for SimpleSelectVisitor {
                 && fetch > 0
                 && sort_merge.expr().len() == 1
                 && sort_merge.expr().iter().collect::<Vec<_>>().len() == 1
-                && is_column(&sort_merge.expr().first().expr)
+                && is_timestamp_column(&sort_merge.expr().first().expr, sort_merge.input())
             {
-                let column_name = get_column_name(&sort_merge.expr().first().expr);
-                if column_name == TIMESTAMP_COL_NAME {
-                    self.is_simple_select =
-                        Some((fetch, !sort_merge.expr().first().options.descending));
-                    return Ok(TreeNodeRecursion::Continue);
-                }
+                self.is_simple_select =
+                    Some((fetch, !sort_merge.expr().first().options.descending));
+                return Ok(TreeNodeRecursion::Continue);
             }
             // if not simple select, stop visiting
             self.is_simple_select = None;
@@ -135,13 +131,22 @@ mod tests {
                 "SELECT name, count(*) as cnt from t group by name order by cnt desc limit 10",
                 None,
             ),
+            // the index orders rows by the stored timestamp only
+            (
+                "SELECT * from (SELECT name, cast(name as bigint) as _timestamp from t) order by _timestamp desc limit 10",
+                None,
+            ),
+            (
+                "SELECT * from (SELECT name, -_timestamp as _timestamp from t) order by _timestamp desc limit 10",
+                None,
+            ),
         ];
 
         for (sql, expected) in cases {
             let plan = ctx.state().create_logical_plan(sql).await?;
             let physical_plan = ctx.state().create_physical_plan(&plan).await?;
 
-            assert_eq!(expected, is_simple_select(physical_plan));
+            assert_eq!(expected, is_simple_select(physical_plan), "{sql}");
         }
 
         Ok(())

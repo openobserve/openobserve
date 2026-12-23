@@ -15,6 +15,8 @@
 
 use std::sync::Arc;
 
+use arrow_schema::{DataType, Schema};
+use config::TIMESTAMP_COL_NAME;
 use datafusion::{
     common::tree_node::TreeNode,
     physical_expr::utils::collect_columns,
@@ -22,13 +24,15 @@ use datafusion::{
         ExecutionPlan, PhysicalExpr,
         aggregates::{AggregateExec, AggregateInputMode},
         execution_plan::CardinalityEffect,
-        expressions::Column,
+        expressions::{CastExpr, Column},
+        filter::FilterExec,
         limit::GlobalLimitExec,
         projection::ProjectionExec,
     },
 };
+use hashbrown::HashSet;
 
-use crate::datafusion::physical_optimizer::utils::is_count_rows_aggregate;
+use crate::datafusion::physical_optimizer::utils::{get_column_name, is_count_rows_aggregate};
 
 // check if the plan contains join, union, interleave, unnest, partial sort(use for streaming
 // table), bounded window agg, window agg
@@ -71,10 +75,54 @@ pub fn reads_scan_columns(expr: &Arc<dyn PhysicalExpr>, input: &Arc<dyn Executio
         .all(|column| is_scan_column(column, input))
 }
 
+/// Whether `expr`, evaluated over `input`, is the stored timestamp without a cast.
+pub fn is_timestamp_column(expr: &Arc<dyn PhysicalExpr>, input: &Arc<dyn ExecutionPlan>) -> bool {
+    expr.downcast_ref::<Column>()
+        .is_some_and(|column| column.name() == TIMESTAMP_COL_NAME && is_scan_column(column, input))
+}
+
+/// The index field `aggregate` groups by as `expr`, when the index stores the group's exact text.
+pub fn grouped_index_field<'a>(
+    aggregate: &AggregateExec,
+    expr: &'a Arc<dyn PhysicalExpr>,
+    index_fields: &HashSet<String>,
+) -> Option<&'a str> {
+    let input = aggregate.input();
+    // a final aggregate repeats the names of the partial one below it, which reads the rows
+    let reads_rows = aggregate.mode().input_mode() == AggregateInputMode::Raw;
+    let is_stored_text = if reads_rows {
+        is_index_column(expr, &input.schema()) && reads_scan_columns(expr, input)
+    } else {
+        expr.downcast_ref::<Column>().is_some()
+    };
+    let field = get_column_name(expr);
+    (is_stored_text && index_fields.contains(field)).then_some(field)
+}
+
+/// The aggregate below `input` and which of its output columns `expr` is, without a cast.
+pub fn aggregate_output<'a>(
+    expr: &Arc<dyn PhysicalExpr>,
+    input: &'a Arc<dyn ExecutionPlan>,
+) -> Option<(&'a AggregateExec, usize)> {
+    let column = expr.downcast_ref::<Column>()?;
+    let is_aggregate = |node: &Arc<dyn ExecutionPlan>| node.is::<AggregateExec>();
+    let (node, index) = trace_column(input, column.index(), is_aggregate)?;
+    Some((node.downcast_ref::<AggregateExec>()?, index))
+}
+
 /// Whether the aggregate's only expression is a row count without a `FILTER` clause.
 pub fn is_unfiltered_count_rows(aggregate: &AggregateExec) -> bool {
-    aggregate.aggr_expr().len() == 1
-        && is_count_rows_aggregate(&aggregate.aggr_expr()[0])
+    let [count] = aggregate.aggr_expr() else {
+        return false;
+    };
+    // a computed column can take the timestamp's name and hold NULL
+    let counts_rows = aggregate.mode().input_mode() != AggregateInputMode::Raw
+        || count
+            .expressions()
+            .iter()
+            .all(|arg| reads_scan_columns(arg, aggregate.input()));
+    is_count_rows_aggregate(count)
+        && counts_rows
         && aggregate.filter_expr().iter().all(Option::is_none)
 }
 
@@ -88,30 +136,90 @@ pub fn aggregate_input_drops_rows(aggregate: &AggregateExec) -> bool {
 }
 
 fn is_scan_column(column: &Column, input: &Arc<dyn ExecutionPlan>) -> bool {
-    let (mut node, mut index) = (input, column.index());
-    loop {
-        if let Some(projection) = node.downcast_ref::<ProjectionExec>() {
-            let source = projection.expr().get(index);
-            let Some(source) = source.and_then(|e| e.expr.downcast_ref::<Column>()) else {
-                return false;
-            };
-            index = source.index();
-        }
+    let is_scan = |node: &Arc<dyn ExecutionPlan>| node.children().is_empty();
+    trace_column(input, column.index(), is_scan).is_some_and(|(scan, index)| {
+        let schema = scan.schema();
+        let field = schema.fields().get(index);
+        field.is_some_and(|field| field.name() == column.name())
+    })
+}
+
+/// Follows output column `index` of `node` down to the first plan `is_source` accepts, or `None`
+/// when a step on the way computes the column.
+fn trace_column(
+    mut node: &Arc<dyn ExecutionPlan>,
+    mut index: usize,
+    is_source: impl Fn(&Arc<dyn ExecutionPlan>) -> bool,
+) -> Option<(&Arc<dyn ExecutionPlan>, usize)> {
+    while !is_source(node) {
         let children = node.children();
-        let Some(child) = children.first().copied() else {
-            let schema = node.schema();
-            return schema
-                .fields()
-                .get(index)
-                .map(|field| field.name().as_str())
-                == Some(column.name());
+        let [child] = children.as_slice() else {
+            return None;
         };
-        node = child;
+        if let Some(projection) = node.downcast_ref::<ProjectionExec>() {
+            let source = &projection.expr().get(index)?.expr;
+            index = source.downcast_ref::<Column>()?.index();
+        } else if let Some(filter) = node.downcast_ref::<FilterExec>() {
+            if let Some(kept) = filter.projection() {
+                index = *kept.get(index)?;
+            }
+        } else if node.is::<AggregateExec>()
+            || node.schema().fields().len() != child.schema().fields().len()
+        {
+            return None;
+        }
+        node = *child;
     }
+    Some((node, index))
 }
 
 fn limits_rows(node: &Arc<dyn ExecutionPlan>) -> bool {
     node.fetch().is_some() || node.downcast_ref::<GlobalLimitExec>().is_some()
+}
+
+/// Whether the index stores the value of `expr` as text, unchanged by a cast.
+pub fn is_index_column(expr: &Arc<dyn PhysicalExpr>, schema: &Schema) -> bool {
+    if expr.downcast_ref::<Column>().is_some() {
+        expr.data_type(schema)
+            .is_ok_and(|dt| is_tantivy_indexed_type(&dt))
+    } else if let Some(cast) = expr.downcast_ref::<CastExpr>() {
+        is_index_column(cast.expr(), schema)
+            && cast
+                .expr()
+                .data_type(schema)
+                .is_ok_and(|src| is_byte_preserving_cast(&src, cast.cast_type()))
+    } else {
+        false
+    }
+}
+
+// Other Arrow types are indexed as empty strings in tantivy_utils::index_builder.
+fn is_tantivy_indexed_type(dt: &DataType) -> bool {
+    matches!(
+        dt,
+        DataType::Utf8
+            | DataType::LargeUtf8
+            | DataType::Utf8View
+            | DataType::Int64
+            | DataType::UInt64
+            | DataType::Float64
+            | DataType::Boolean
+    )
+}
+
+// Only casts that preserve stored term bytes can safely query Tantivy or bloom.
+fn is_byte_preserving_cast(from: &DataType, to: &DataType) -> bool {
+    if !is_tantivy_indexed_type(from) {
+        return false;
+    }
+    from == to
+        || matches!(
+            (from, to),
+            (
+                DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View,
+                DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View,
+            )
+        )
 }
 
 #[cfg(test)]
@@ -131,7 +239,7 @@ pub mod tests {
             coalesce_partitions::CoalescePartitionsExec,
             empty::EmptyExec,
             expressions::lit,
-            filter::FilterExec,
+            filter::{FilterExec, FilterExecBuilder},
             joins::CrossJoinExec,
             limit::LocalLimitExec,
             repartition::RepartitionExec,
@@ -221,6 +329,13 @@ pub mod tests {
         assert!(!reads_scan_columns(&column("a", 0), &renamed));
         assert!(!reads_scan_columns(&column("b", 1), &renamed));
         assert!(reads_scan_columns(&lit(1), &renamed));
+
+        let filtered = FilterExecBuilder::new(lit(true), scan)
+            .apply_projection(Some(vec![1]))
+            .unwrap();
+        let filtered: Arc<dyn ExecutionPlan> = Arc::new(filtered.build().unwrap());
+        assert!(reads_scan_columns(&column("b", 0), &filtered));
+        assert!(!reads_scan_columns(&column("a", 0), &filtered));
     }
 
     // get the first final aggregate plan from bottom to top
