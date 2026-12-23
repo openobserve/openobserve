@@ -490,6 +490,7 @@ import useNotifications from "@/composables/useNotifications";
 import { panelAxisLabels, validateSQLPanelFields } from "@/utils/dashboard/panelValidation";
 import { useAnnotationsData } from "@/composables/dashboard/useAnnotationsData";
 import { usePanelAnnotationSources } from "@/composables/dashboard/usePanelAnnotationSources";
+import { fadeCrowdedMarkers } from "@/utils/dashboard/annotationCrowding";
 import QueryAnnotationTooltip from "./QueryAnnotationTooltip.vue";
 import type { QueryAnnotationMarker } from "@/ts/interfaces/dashboard";
 import {
@@ -1136,9 +1137,21 @@ export default defineComponent({
       () => panelSchema.value?.id,
       () => panelSchema.value?.type,
     );
+    const markersPlotWidth = ref(0);
+    // Kept apart from the merge below: with nothing crowded it stays the same array, so nothing redraws.
+    const readableAnnotationMarkers = computed(() =>
+      fadeCrowdedMarkers(
+        sourceAnnotationMarkers.value,
+        {
+          start: toMicros(props.selectedTimeObj?.start_time),
+          end: toMicros(props.selectedTimeObj?.end_time),
+        },
+        markersPlotWidth.value,
+      ),
+    );
     const panelAnnotations = computed(() => [
       ...(annotations.value ?? []),
-      ...sourceAnnotationMarkers.value,
+      ...readableAnnotationMarkers.value,
     ]);
 
     const {
@@ -2182,6 +2195,7 @@ export default defineComponent({
       // The frame resizes its own chart; a new run would re-run the code and drop the user's zoom and legend picks.
       if (panelSchema.value?.type === "custom_chart") return;
       if (chartPanelRef.value) {
+        markersPlotWidth.value = chartPanelRef.value.clientWidth;
         await nextTick();
         await convertPanelDataCommon();
       }
@@ -2193,6 +2207,7 @@ export default defineComponent({
 
     onMounted(() => {
       if (chartPanelRef.value) {
+        markersPlotWidth.value = chartPanelRef.value.clientWidth;
         resizeObserver = new ResizeObserver(() => {
           // Debounce the resize handler to prevent "ResizeObserver loop" errors
           // This error occurs when the callback takes longer than one animation frame
