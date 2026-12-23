@@ -604,9 +604,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </template>
                 <!-- Below these widths the labelled tabs and the waterfall controls no longer share one row. -->
                 <span
-                  :class="
-                    searchNavShown ? '@max-[62rem]/tabs:hidden' : '@max-[55.5rem]/tabs:hidden'
-                  "
+                  :class="[
+                    browserDataBesideTabs
+                      ? searchNavShown
+                        ? '@max-[72.5rem]/tabs:hidden'
+                        : '@max-[66rem]/tabs:hidden'
+                      : searchNavShown
+                        ? '@max-[62rem]/tabs:hidden'
+                        : '@max-[55.5rem]/tabs:hidden',
+                  ]"
                   >{{ "label" in tab ? raw(tab.label) : t(tab.labelKey) }}</span
                 >
                 <OTooltip
@@ -615,6 +621,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 />
               </OToggleGroupItem>
             </OToggleGroup>
+            <TraceBrowserData
+              v-if="!showHeader && browserDataSlot"
+              :class="{ 'invisible @min-[55.5rem]/tabs:hidden': !browserDataShown }"
+              :waiting="waitingRumSpans.length > 0"
+              @show="showBrowserData"
+            />
           </div>
 
           <div
@@ -1341,6 +1353,7 @@ import { licenseDeniedFeatures } from "@/utils/featureGate";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import useStreams from "@/composables/useStreams";
 import useRumSpanBuilder, {
+  BROWSER_DATA_LIMIT_MS,
   BROWSER_DATA_WAIT_MS,
   hasDanglingParent,
 } from "@/composables/rum/useRumSpanBuilder";
@@ -2067,6 +2080,12 @@ export default defineComponent({
     const browserDataShown = computed(
       () => waitingRumSpans.value.length > 0 || (rumPending.value && spanList.value.length > 0),
     );
+    // Without a header the hint sits in the tab row, which can wrap for it; its space stays, so rows never jump.
+    const browserDataSlot = ref(false);
+    watch(browserDataShown, (shown) => {
+      if (shown) browserDataSlot.value = true;
+    });
+    const browserDataBesideTabs = computed(() => !props.showHeader && browserDataShown.value);
     const browserDataInActions = computed(() => browserDataShown.value && !xl2Up.value);
     const shortHeaderIds = computed(
       () => hasLLMSpans.value || (browserDataInActions.value && lgUp.value),
@@ -2499,6 +2518,7 @@ export default defineComponent({
     // Keep equal to the `@max-[..]/tabs:hidden` label breakpoints in the template.
     const VIEW_TAB_LABELS_MIN_PX = 888;
     const VIEW_TAB_LABELS_WITH_SEARCH_NAV_MIN_PX = 992;
+    const VIEW_TAB_BROWSER_DATA_PX = 168;
     const viewTabsBar = ref<HTMLElement | null>(null);
     const viewTabsWidth = ref<number | null>(null);
     watch(viewTabsBar, (el, _prev, onCleanup) => {
@@ -2511,9 +2531,9 @@ export default defineComponent({
     });
     const viewTabsIconOnly = computed(() => {
       if (viewTabsWidth.value === null) return false;
-      const min = searchNavShown.value
-        ? VIEW_TAB_LABELS_WITH_SEARCH_NAV_MIN_PX
-        : VIEW_TAB_LABELS_MIN_PX;
+      const min =
+        (searchNavShown.value ? VIEW_TAB_LABELS_WITH_SEARCH_NAV_MIN_PX : VIEW_TAB_LABELS_MIN_PX) +
+        (browserDataBesideTabs.value ? VIEW_TAB_BROWSER_DATA_PX : 0);
       return viewTabsWidth.value < min;
     });
 
@@ -3025,6 +3045,7 @@ export default defineComponent({
       loadController = undefined;
       rumPending.value = false;
       waitingRumSpans.value = [];
+      browserDataSlot.value = false;
       drawWaitsForRum = false;
       pagedTrace = null;
       nativeSpans = [];
@@ -3053,39 +3074,53 @@ export default defineComponent({
       if (!spanPageSize.value) spanPageSize.value = page.hits?.length ?? 0;
     };
 
+    const lookUpRum = async (traceId: string, generation: number, signal: AbortSignal) => {
+      await logStreamsReady;
+      if (generation !== loadGeneration || signal.aborted) return;
+      let spanCount: number;
+      do {
+        spanCount = nativeSpans.length;
+        const { tracedResources, viewEvents, actionEvents, allViewEvents } =
+          await fetchRumEventsForTrace(traceId, nativeSpans, signal);
+        if (generation !== loadGeneration || signal.aborted) return;
+        const found = formatRumEventsAsSpans(
+          tracedResources,
+          viewEvents,
+          actionEvents,
+          allViewEvents,
+        );
+        if (found.length) {
+          rumEnrichmentRan = true;
+          if (drawWaitsForRum) rumSpans = found;
+          else {
+            // Browser rows go above the others and stretch the axis, so they wait until the reader asks.
+            waitingRumSpans.value = found;
+            if (isWaitingRumSpan(selectedSpanId.value)) showBrowserData();
+          }
+          return;
+        }
+        // A page can extend the search window while the previous lookup is in flight.
+      } while (nativeSpans.length > spanCount && hasDanglingParent(nativeSpans));
+    };
+
     const enrichWithRum = async (traceId: string, generation: number, signal: AbortSignal) => {
       rumPending.value = true;
+      const lookup = new AbortController();
+      const stopped = new Promise<void>((resolve) =>
+        lookup.signal.addEventListener("abort", () => resolve()),
+      );
+      const stop = () => lookup.abort();
+      signal.addEventListener("abort", stop);
+      // Requests have no timeout of their own, so a lookup that never answers would load for good.
+      const limit = setTimeout(stop, BROWSER_DATA_LIMIT_MS);
       try {
-        await logStreamsReady;
-        if (generation !== loadGeneration || signal.aborted) return;
-        let spanCount: number;
-        do {
-          spanCount = nativeSpans.length;
-          const { tracedResources, viewEvents, actionEvents, allViewEvents } =
-            await fetchRumEventsForTrace(traceId, nativeSpans, signal);
-          if (generation !== loadGeneration || signal.aborted) return;
-          const found = formatRumEventsAsSpans(
-            tracedResources,
-            viewEvents,
-            actionEvents,
-            allViewEvents,
-          );
-          if (found.length) {
-            rumEnrichmentRan = true;
-            if (drawWaitsForRum) rumSpans = found;
-            else {
-              // Browser rows go above the others and stretch the axis, so they wait until the reader asks.
-              waitingRumSpans.value = found;
-              if (isWaitingRumSpan(selectedSpanId.value)) showBrowserData();
-            }
-            return;
-          }
-          // A page can extend the search window while the previous lookup is in flight.
-        } while (nativeSpans.length > spanCount && hasDanglingParent(nativeSpans));
+        await Promise.race([lookUpRum(traceId, generation, lookup.signal), stopped]);
       } catch (error) {
         if (!signal.aborted && !isCancelledRequest(error))
           console.error("Error enriching trace:", error);
       } finally {
+        clearTimeout(limit);
+        signal.removeEventListener("abort", stop);
         if (generation === loadGeneration && !signal.aborted) {
           rumPending.value = false;
           if (!drawWaitsForRum && selectedSpanId.value && !spanMap.value[selectedSpanId.value])
@@ -3100,7 +3135,10 @@ export default defineComponent({
     const showBrowserData = () => {
       rumSpans = waitingRumSpans.value;
       waitingRumSpans.value = [];
+      browserDataSlot.value = false;
       publishSpans(pagedTrace.trace_id);
+      // The new rows go above, and can push the open span out of view.
+      if (selectedSpanId.value) scrollSpanIntoView(selectedSpanId.value);
     };
 
     // RUM wins over a first-page span with its id; a later page's native span replaces the synthetic one.
@@ -4211,6 +4249,8 @@ export default defineComponent({
       hasReplaySession,
       browserDataShown,
       browserDataInActions,
+      browserDataSlot,
+      browserDataBesideTabs,
       shortHeaderIds,
       lgUp,
       waitingRumSpans,

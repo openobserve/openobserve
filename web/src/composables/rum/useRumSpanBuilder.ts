@@ -41,6 +41,8 @@ const BROWSER_REQUEST_LAG_US = 300_000_000;
 const PAGE_VIEW_WINDOW_US = 3_600_000_000;
 /** How long the first draw of a trace waits for its browser data; a lookup is two searches in a row. */
 export const BROWSER_DATA_WAIT_MS = 1_000;
+/** A lookup without an answer by then ends like a failed one. */
+export const BROWSER_DATA_LIMIT_MS = 120_000;
 
 // Only a browser request can own a parent id that no span in the trace owns.
 export const hasDanglingParent = (spans: any[]): boolean => {
