@@ -341,7 +341,7 @@ export default defineComponent({
     const showCreateForm = ref(false);
     const showRevealedDialog = ref(false);
     const revealedToken = ref<{ name: string; token: string } | null>(null);
-    // Install-command ingredients (script/o2 url, org) — fetched once so a
+    // Install-command ingredients (script/o2 url, org) — fetched on reveal so a
     // freshly revealed token can ship as a ready-to-run command, not just a raw
     // string the operator has to splice into a setup flow themselves.
     const agentSetup = ref<AgentSetup | null>(null);
@@ -461,6 +461,7 @@ export default defineComponent({
     const reveal = (name: string, token: string) => {
       revealedToken.value = { name, token };
       showRevealedDialog.value = true;
+      if (agentSetup.value?.org !== orgIdForList.value) fetchAgentSetup();
     };
 
     const createToken = async (value: CreateTokenForm) => {
@@ -545,6 +546,7 @@ export default defineComponent({
     };
 
     const fetchAgentSetup = async () => {
+      agentSetup.value = null;
       try {
         const res = await syntheticsService.getAgentSetup(
           store.state.selectedOrganization.identifier,
@@ -558,7 +560,6 @@ export default defineComponent({
 
     onBeforeMount(() => {
       fetchTokens();
-      fetchAgentSetup();
     });
 
     // ── Keyboard shortcuts ────────────────────────────────────────────────

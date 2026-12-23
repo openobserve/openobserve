@@ -25,7 +25,7 @@ import type { StreamsByType } from "@/types/alertLibrary";
 import { generateTraceContext } from "@/utils/zincutils";
 import {
   DETECTION_STREAMS,
-  EVENTS_STREAM,
+  isEventsStream,
 } from "@/views/Infrastructure/kubernetes2/kubernetesQueries";
 
 import { detectedStreams } from "./packDetect";
@@ -87,7 +87,7 @@ const typeOf = (streams: StreamsByType, name: string) =>
 
 const kubernetesFit = (metrics: string[], logs: string[]) => {
   const present = DETECTION_STREAMS.filter((name) => metrics.includes(name));
-  return logs.includes(EVENTS_STREAM) ? [...present, EVENTS_STREAM] : present;
+  return [...present, ...logs.filter(isEventsStream)];
 };
 
 /** The org streams a pack's "Fits" line names; Home and the full match check both read them here. */
@@ -225,7 +225,7 @@ export function useStarterPackMatcher(
     }
     const arriving =
       present.length > 0 ||
-      logs.includes(EVENTS_STREAM) ||
+      logs.some(isEventsStream) ||
       workloadStateFromNames("kubernetes", { metrics, logs }) === "detected";
     return { next: arriving ? "waiting" : "none", seen: [], found, types };
   };

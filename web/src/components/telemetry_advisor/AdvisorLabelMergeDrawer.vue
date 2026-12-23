@@ -19,10 +19,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     v-model:open="open"
     size="lg"
     :title="t('telemetryAdvisor.merge.title')"
-    :sub-title="t('telemetryAdvisor.merge.subTitle', { count: labels.length }, labels.length)"
-    :secondary-button-label="t('common.close')"
+    :sub-title="raw(`${stream} · ${labels.join(', ')}`)"
     data-test="telemetry-advisor-merge-drawer"
-    @click:secondary="open = false"
   >
     <div v-if="mergeQuery.isPending.value" class="flex flex-col gap-3">
       <OSkeleton class="rounded-default h-16 w-full" />
@@ -162,12 +160,61 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </li>
         </ul>
       </section>
+
+      <AdvisorMergeConfig v-model:step="step" :stream="stream" :labels="labels" />
     </div>
+    <template #footer>
+      <div class="flex items-center justify-between gap-4 max-md:flex-col max-md:items-stretch">
+        <div class="flex h-8 min-w-0 flex-1 items-center max-md:flex-none">
+          <OTruncatedText
+            v-if="blockedReason"
+            as="p"
+            :lines="2"
+            class="text-text-secondary text-xs leading-4"
+            role="status"
+            data-test="telemetry-advisor-merge-blocked"
+            >{{ blockedReason }}</OTruncatedText
+          >
+        </div>
+        <div class="flex shrink-0 items-center justify-end gap-2">
+          <OButton
+            variant="outline"
+            size="sm-action"
+            :disabled="saving"
+            data-test="o-drawer-secondary-btn"
+            @click="open = false"
+          >
+            {{ step.state === "refused" ? t("common.close") : t("common.cancel") }}
+          </OButton>
+          <OButton
+            v-if="step.state === 'existing'"
+            variant="primary"
+            size="sm-action"
+            data-test="telemetry-advisor-merge-open-rule"
+            @click="openApplied"
+          >
+            {{ t("telemetryAdvisor.rule.openRule") }}
+          </OButton>
+          <OButton
+            v-else-if="step.state !== 'refused'"
+            variant="primary"
+            size="sm-action"
+            :disabled="!write || saving"
+            :loading="saving"
+            data-test="telemetry-advisor-merge-save"
+            @click="saveRule"
+          >
+            {{ primaryLabel }}
+          </OButton>
+        </div>
+      </div>
+    </template>
   </ODrawer>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { useQuery } from "@tanstack/vue-query";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -183,8 +230,11 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatCount, formatOrgDay, formatOrgRange } from "@/utils/formatters";
 import { serverMessage, type CoverageGap, type LabelMergeView } from "@/services/telemetry_advisor";
 import { advisorLabelMergeQuery } from "@/services/telemetry_advisor.queries";
+import AdvisorMergeConfig from "./AdvisorMergeConfig.vue";
 import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
 import { isObjectKind, mergeChange } from "./advisorFormat";
+import { advisorLocation } from "./advisorRoute";
+import { useRuleSave, type MergeStep } from "./useRuleSave";
 
 const BREAKDOWN_ROWS = 10;
 
@@ -203,6 +253,29 @@ const mergeQuery = useQuery(() =>
 );
 const view = computed(() => mergeQuery.data.value ?? null);
 const refresh = () => void mergeQuery.refetch();
+
+const router = useRouter();
+const { save, saving } = useRuleSave();
+const step = ref<MergeStep>({ state: "checking" });
+const write = computed(() => (step.value.state === "ready" ? step.value.write : null));
+const primaryLabel = computed(() =>
+  write.value?.path === "fleet"
+    ? t("telemetryAdvisor.rule.saveDraft")
+    : t("telemetryAdvisor.rule.applied"),
+);
+/** What keeps the save button disabled, shown beside it. */
+const blockedReason = computed(() => {
+  if (mergeQuery.isError.value) return null;
+  if (step.value.state === "failed") return t("telemetryAdvisor.rule.blocked.previewFailed");
+  return step.value.state === "checking" ? t("telemetryAdvisor.merge.checking") : null;
+});
+const saveRule = async () => {
+  if (write.value && (await save(write.value))) open.value = false;
+};
+const openApplied = () => {
+  open.value = false;
+  void router.push(advisorLocation(orgId.value, { tab: "applied" }));
+};
 
 const kindLabel = (kind: string) =>
   isObjectKind(kind) ? t(`telemetryAdvisor.objectKinds.${kind}`) : raw(kind);
@@ -433,10 +506,6 @@ const gapText = (gap: CoverageGap): I18nText => {
       });
     case "label_lookups_not_recorded":
       return t("telemetryAdvisor.merge.gap.labelLookups");
-    case "attribute_mapping_unconfirmed":
-      return t("telemetryAdvisor.merge.gap.attributeMapping");
-    case "not_a_counter":
-      return t("telemetryAdvisor.merge.gap.notACounter", { type: raw(gap.metric_type) });
   }
 };
 </script>

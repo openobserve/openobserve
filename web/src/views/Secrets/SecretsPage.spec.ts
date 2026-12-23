@@ -53,7 +53,8 @@ let client = createTestQueryClient();
 // A page left mounted would react to a later test's org change after its DOM is gone.
 let mounted: VueWrapper[] = [];
 
-const q = (id: string) => document.querySelector<HTMLElement>(`[data-test="${id}"]`);
+const q = <E extends HTMLElement = HTMLElement>(id: string) =>
+  document.querySelector<E>(`[data-test="${id}"]`);
 const text = (id: string) => q(id)?.textContent?.replace(/\s+/g, " ").trim() ?? "";
 
 async function render(
@@ -96,7 +97,7 @@ describe("SecretsPage", () => {
     it("lists secrets with source and an add button", async () => {
       await render();
       expect(text("secrets-row-pagerduty_routing_key")).toBe("pagerduty_routing_key");
-      expect(text("secrets-row-pagerduty_routing_key-source")).toBe("Local");
+      expect(text("secrets-row-pagerduty_routing_key-source")).toBe("OpenObserve");
       expect(q("secrets-add-btn")).not.toBeNull();
     });
 
@@ -126,6 +127,33 @@ describe("SecretsPage", () => {
     it("shows the empty state with no secrets", async () => {
       await render(ok({ secrets: [] }));
       expect(q("secrets-empty-state")).not.toBeNull();
+      expect(q("secrets-empty-add")).not.toBeNull();
+    });
+
+    it("hides the toolbar add button when the list says the caller cannot create", async () => {
+      await render(ok({ secrets: [secretItem()], can_create: false }));
+      expect(q("secrets-row-pagerduty_routing_key")).not.toBeNull();
+      expect(q("secrets-add-btn")).toBeNull();
+    });
+
+    it("hides the empty state's add card when the caller cannot create", async () => {
+      await render(ok({ secrets: [], can_create: false }));
+      expect(q("secrets-empty-state")).not.toBeNull();
+      expect(q("secrets-empty-add")).toBeNull();
+    });
+
+    it("shows no add button while the list is still loading", async () => {
+      api.list.mockReturnValue(new Promise(() => {}) as never);
+      api.listBackends.mockResolvedValue(ok({ backends: [] }));
+      client = createTestQueryClient();
+      mounted.push(
+        mount(SecretsPage, {
+          global: { plugins: [i18n, store, withQueryClient(client)] },
+          attachTo: document.body,
+        }),
+      );
+      await flushPromises();
+      expect(q("secrets-add-btn")).toBeNull();
     });
 
     it("hides Add backend and shows no-access when backends are refused", async () => {
@@ -209,6 +237,33 @@ describe("SecretsPage", () => {
       expect(headers).not.toContain(i18n.global.t("secrets.colUsedBy"));
     });
 
+    it("shows edit and delete only where the row allows them", async () => {
+      await render(
+        ok({
+          secrets: [
+            secretItem(),
+            secretItem({ id: "s2", name: "no_update", can_update: false }),
+            secretItem({ id: "s3", name: "no_delete", can_delete: false }),
+            secretItem({
+              id: "s4",
+              name: "old_server",
+              can_update: undefined,
+              can_delete: undefined,
+            }),
+          ],
+        }),
+      );
+      const has = (id: string) => q(id) !== null || q(`${id}-menu`) !== null;
+      expect(has("secrets-row-pagerduty_routing_key-edit")).toBe(true);
+      expect(has("secrets-row-pagerduty_routing_key-delete")).toBe(true);
+      expect(has("secrets-row-no_update-edit")).toBe(false);
+      expect(has("secrets-row-no_update-delete")).toBe(true);
+      expect(has("secrets-row-no_delete-edit")).toBe(true);
+      expect(has("secrets-row-no_delete-delete")).toBe(false);
+      expect(has("secrets-row-old_server-edit")).toBe(false);
+      expect(has("secrets-row-old_server-delete")).toBe(false);
+    });
+
     it("opens Edit from the name link", async () => {
       const wrapper = await render();
       q("secrets-row-pagerduty_routing_key")!.click();
@@ -278,6 +333,35 @@ describe("SecretsPage", () => {
       expect(reopened.form.state.values.value ?? "").toBe("");
     });
 
+    it("shows no field errors on a pristine form after a source switch", async () => {
+      const wrapper = await render();
+      const drawer = await openDrawer(wrapper, null);
+      q("secret-drawer-source-pointer")!.click();
+      await flushPromises();
+      expect(drawer.form.state.values.source).toBe("pointer");
+      drawer.form.setFieldValue("name", "a");
+      await flushPromises();
+      expect(drawer.form.state.values.name).toBe("A");
+      drawer.form.setFieldValue("name", "");
+      await flushPromises();
+      const drawerText = document.getElementById("secret-drawer-form")?.textContent ?? "";
+      expect(drawerText).not.toContain(i18n.global.t("common.nameRequired"));
+      expect(drawerText).not.toContain(i18n.global.t("secrets.errors.backendRequired"));
+      expect(drawerText).not.toContain(i18n.global.t("secrets.errors.locatorRequired"));
+    });
+
+    it("names the locator in its required error", async () => {
+      const wrapper = await render();
+      const drawer = await openDrawer(wrapper, null);
+      q("secret-drawer-source-pointer")!.click();
+      await flushPromises();
+      await drawer.form.handleSubmit();
+      await flushPromises();
+      expect(document.getElementById("secret-drawer-form")?.textContent).toContain(
+        i18n.global.t("secrets.errors.locatorRequired"),
+      );
+    });
+
     it("shows the saved source as a disabled input on edit", async () => {
       const s = secretItem();
       const wrapper = await render(ok({ secrets: [s] }));
@@ -286,7 +370,7 @@ describe("SecretsPage", () => {
         '[data-test="secret-drawer-source"] input, input[data-test="secret-drawer-source"]',
       );
       expect(input?.disabled).toBe(true);
-      expect(input?.value).toBe(i18n.global.t("secrets.drawer.sourceLocal"));
+      expect(input?.value).toBe("OpenObserve");
     });
 
     it("creates a local secret with the value only in the request", async () => {
@@ -305,9 +389,39 @@ describe("SecretsPage", () => {
         local: { value: "xoxb-1234" },
       });
       expect(vi.mocked(toast).mock.calls[0][0]).toMatchObject({ variant: "success" });
+      expect(vi.mocked(toast)).toHaveBeenCalledTimes(1);
     });
 
-    it("blocks Cloud secret without backend-manage", async () => {
+    it("saves a value under 4 bytes and warns that it is not masked", async () => {
+      const wrapper = await render();
+      const drawer = await openDrawer(wrapper, null);
+      api.create.mockResolvedValue(ok({}));
+      drawer.form.setFieldValue("name", "pin");
+      drawer.form.setFieldValue("value", "é1");
+      await drawer.form.handleSubmit();
+      await flushPromises();
+      expect(api.create).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(toast).mock.calls.map((c) => c[0])).toEqual([
+        expect.objectContaining({ variant: "success" }),
+        {
+          variant: "warning",
+          message: i18n.global.t("secrets.drawer.shortValueWarning", { name: "PIN" }),
+        },
+      ]);
+    });
+
+    it("does not warn for a 4-byte value", async () => {
+      const wrapper = await render();
+      const drawer = await openDrawer(wrapper, null);
+      api.create.mockResolvedValue(ok({}));
+      drawer.form.setFieldValue("name", "pin");
+      drawer.form.setFieldValue("value", "é12");
+      await drawer.form.handleSubmit();
+      await flushPromises();
+      expect(vi.mocked(toast).mock.calls.map((c) => c[0].variant)).toEqual(["success"]);
+    });
+
+    it("blocks an external vault secret without backend-manage", async () => {
       const wrapper = await render(undefined, failure(403, ""));
       await openDrawer(wrapper, null);
       const item = q("secret-drawer-source-pointer");
@@ -372,6 +486,61 @@ describe("SecretsPage", () => {
       await drawer.form.handleSubmit();
       await flushPromises();
       expect(text("secret-drawer-error")).toContain(i18n.global.t("secrets.errors.forbiddenLead"));
+    });
+
+    it("opens a row without update rights read-only, with no Save", async () => {
+      const s = secretItem({ can_update: false });
+      const wrapper = await render(ok({ secrets: [s] }));
+      await openDrawer(wrapper, s);
+      expect(text("secret-drawer-readonly")).toContain(
+        i18n.global.t("secrets.errors.forbiddenLead"),
+      );
+      expect(q("secret-drawer-save")).toBeNull();
+      const description = document.querySelector<HTMLInputElement>(
+        '[data-test="secret-drawer-description-input"] input, input[data-test="secret-drawer-description-input"]',
+      );
+      expect(description?.disabled).toBe(true);
+      expect(q<HTMLButtonElement>("secret-drawer-value-input-replace")?.disabled).toBe(true);
+      expect(text("secret-drawer-title")).toBe(i18n.global.t("secrets.drawer.viewTitle"));
+    });
+
+    it("locks an external vault row's fields for a backend manager without update rights", async () => {
+      const s = secretItem({
+        source: "pointer",
+        backend_id: "b1",
+        locator: "arn:aws:secretsmanager:us-east-1:1:secret:pd",
+        has_value: false,
+        can_update: false,
+      });
+      const wrapper = await render(ok({ secrets: [s] }));
+      await openDrawer(wrapper, s);
+      expect(q("secret-drawer-readonly")).not.toBeNull();
+      expect(q("secret-drawer-save")).toBeNull();
+      for (const id of [
+        "secret-drawer-locator-input",
+        "secret-drawer-version-input",
+        "secret-drawer-json-key-input",
+      ]) {
+        const input = document.querySelector<HTMLInputElement>(
+          `[data-test="${id}"] input, input[data-test="${id}"]`,
+        );
+        expect(input, id).not.toBeNull();
+        expect(input?.disabled, id).toBe(true);
+      }
+      expect(text("secret-drawer-title")).toBe(i18n.global.t("secrets.drawer.viewTitle"));
+    });
+
+    it("keeps Save and editable fields when the row allows update", async () => {
+      const s = secretItem({ can_update: true });
+      const wrapper = await render(ok({ secrets: [s] }));
+      await openDrawer(wrapper, s);
+      expect(q("secret-drawer-readonly")).toBeNull();
+      expect(q("secret-drawer-save")).not.toBeNull();
+      expect(text("secret-drawer-title")).toBe(i18n.global.t("secrets.drawer.editTitle"));
+      const description = document.querySelector<HTMLInputElement>(
+        '[data-test="secret-drawer-description-input"] input, input[data-test="secret-drawer-description-input"]',
+      );
+      expect(description?.disabled).toBe(false);
     });
 
     it("puts a taken name on the name field", async () => {

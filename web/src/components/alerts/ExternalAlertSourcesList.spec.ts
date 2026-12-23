@@ -47,7 +47,10 @@ const DEFAULT_SOURCE = {
   url: "/api/v2/myorg/incidents/events/o2iat_abcd1234efgh5678",
 };
 
-function buildWrapper(zoConfig: Record<string, unknown> = { incidents_enabled: true }) {
+function buildWrapper(
+  zoConfig: Record<string, unknown> = { incidents_enabled: true },
+  query: Record<string, string> = {},
+) {
   const store = createStore({
     state: {
       selectedOrganization: { identifier: "myorg" },
@@ -59,7 +62,7 @@ function buildWrapper(zoConfig: Record<string, unknown> = { incidents_enabled: t
   });
   const i18n = createI18n({ legacy: false, locale: "en", messages: { en: {} } });
   return mount(ExternalAlertSourcesList, {
-    global: { plugins: [store, i18n] },
+    global: { plugins: [store, i18n], mocks: { $route: { query } } },
   });
 }
 
@@ -84,6 +87,34 @@ describe("ExternalAlertSourcesList", () => {
       data: { senders: [] },
     });
     (destinationService.list as any).mockResolvedValue({ data: [] });
+  });
+
+  it("shows the load-error state with Retry, not the empty state, when the list call fails", async () => {
+    (alertSources.list as any).mockRejectedValue({ response: { status: 500 } });
+    const wrapper = await mountAndSettle();
+    expect(wrapper.find('[data-test="alert-sources-load-error"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="alert-sources-empty-state"]').exists()).toBe(false);
+
+    // Retry reloads the list and each source's status, like the refresh button.
+    (alertSources.list as any).mockResolvedValue({ data: { integrations: [DEFAULT_SOURCE] } });
+    wrapper.findComponent('[data-test="alert-sources-load-error"]').vm.$emit("action");
+    await flushPromises();
+    expect(alertSources.listSenders).toHaveBeenCalledWith("myorg", "int-1");
+    expect(wrapper.find('[data-test="alert-sources-load-error"]').exists()).toBe(false);
+  });
+
+  it("keeps the rows, not the load-error state, when a refresh fails", async () => {
+    const wrapper = await mountAndSettle();
+    (alertSources.list as any).mockRejectedValue({ response: { status: 500 } });
+    await (wrapper.vm as any).refreshAll();
+    await flushPromises();
+    expect((wrapper.vm as any).loadFailed).toBe(false);
+    expect(wrapper.find('[data-test="alert-sources-load-error"]').exists()).toBe(false);
+  });
+
+  it("prefills the filter from the search query", () => {
+    const wrapper = buildWrapper(undefined, { search: "pager" });
+    expect((wrapper.vm as any).filterQuery).toBe("pager");
   });
 
   it("fetches integrations and senders on mount", async () => {

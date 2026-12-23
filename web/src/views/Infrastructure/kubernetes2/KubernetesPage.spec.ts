@@ -20,6 +20,7 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import { defineComponent, h } from "vue";
 import i18n from "@/locales";
 import analytics from "@/services/product_analytics";
+import { b64DecodeUnicode } from "@/utils/formatters";
 import searchService from "@/services/search";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { queryClient } from "@/composables/query/queryClient";
@@ -79,6 +80,10 @@ const recorder = (name: string, emits: string[] = []) =>
       details: Object,
       row: Object,
       chip: String,
+      source: String,
+      sourceTip: String,
+      hasEvents: Boolean,
+      eventsEmpty: Object,
       anchorMissing: String,
       loading: Boolean,
       objects: Object,
@@ -91,7 +96,14 @@ const recorder = (name: string, emits: string[] = []) =>
     },
   });
 
-const ListStub = recorder("K8sListView", ["open", "update", "refresh", "action"]);
+const ListStub = recorder("K8sListView", [
+  "open",
+  "update",
+  "refresh",
+  "action",
+  "openLogs",
+  "setupGuide",
+]);
 const MapStub = recorder("MapView", ["open", "update", "navigate", "refresh"]);
 const DependenciesStub = recorder("DependenciesView", ["open", "update", "refresh"]);
 const ClusterStub = recorder("ClusterOverview", ["open", "refresh", "navigate"]);
@@ -192,6 +204,7 @@ describe("KubernetesPage", () => {
           name: "infraKubernetes2",
           component: { template: "<div />" },
         },
+        { path: "/logs", name: "logs", component: { template: "<div />" } },
       ],
     });
     await router.push({ path: "/infra/kubernetes-2", query });
@@ -487,7 +500,13 @@ describe("KubernetesPage", () => {
     ])("is skipped with reason %s", async (reason, streams) => {
       fixture = { ...fixture, CL1N: [{ metric: { k8s_cluster: "alpha" }, value: 1 }] };
       await mountPage({ view: "map", cluster: "alpha" }, streams);
-      expect(objects()).toEqual({ state: "skipped", reason });
+      expect(objects()).toMatchObject({ state: "skipped", reason });
+    });
+
+    it("names the events stream on the unscoped reason", async () => {
+      fixture = { ...fixture, CL1N: [{ metric: { k8s_cluster: "alpha" }, value: 1 }] };
+      await mountPage({ view: "map", cluster: "alpha" }, { eventFields: [] });
+      expect(objects()).toEqual({ state: "skipped", reason: "unscoped", stream: "k8s_events" });
     });
 
     it("is failed when O:pod is rejected, and ok once it settles", async () => {
@@ -974,6 +993,86 @@ describe("KubernetesPage", () => {
     expect(wrapper.findComponent(ListStub).props("chip")).toBe(
       "All clusters — events are not cluster-labelled",
     );
+  });
+
+  describe("events stream states (#18223)", () => {
+    const onEvents = (logs: string[], eventFields = ["k8s_cluster"], query = {}) =>
+      mountPage({ view: "events", cluster: "alpha", ...query }, { logs, eventFields });
+
+    it("shows the Source chip and its tooltip when events come from a team stream", async () => {
+      await onEvents(["team_a_k8s_events"]);
+      const list = wrapper.findComponent(ListStub);
+      expect(list.props("source")).toBe("Source: team_a_k8s_events");
+      expect(list.props("sourceTip")).toBe("Events for alpha are read from team_a_k8s_events.");
+    });
+
+    it("shows no Source chip for the default stream", async () => {
+      await onEvents(["k8s_events"]);
+      expect(wrapper.findComponent(ListStub).props("source")).toBeUndefined();
+      expect(wrapper.findComponent(ListStub).props("sourceTip")).toBeUndefined();
+    });
+
+    it("shows no Source chip on views other than Events", async () => {
+      await mountPage({ view: "pods", cluster: "alpha" }, { logs: ["team_a_k8s_events"] });
+      expect(wrapper.findComponent(ListStub).props("source")).toBeUndefined();
+    });
+
+    it("names the cluster and stream searched when the stream has no rows", async () => {
+      await onEvents(["team_a_k8s_events"]);
+      const list = wrapper.findComponent(ListStub);
+      expect(list.props("hasEvents")).toBe(true);
+      expect(list.props("eventsEmpty")).toEqual({ cluster: "alpha", stream: "team_a_k8s_events" });
+    });
+
+    it("keeps today's empty state when the stream has no cluster label", async () => {
+      await onEvents(["team_a_k8s_events"], []);
+      expect(wrapper.findComponent(ListStub).props("eventsEmpty")).toBeNull();
+    });
+
+    it("reports no events stream when the org has none", async () => {
+      await onEvents([]);
+      const list = wrapper.findComponent(ListStub);
+      expect(list.props("hasEvents")).toBe(false);
+      expect(list.props("source")).toBeUndefined();
+    });
+
+    it("opens the stream in Logs in a new tab, pre-filled with the cluster filter", async () => {
+      const open = vi.spyOn(window, "open").mockReturnValue(null);
+      await onEvents(["team_a_k8s_events"]);
+      wrapper.findComponent(ListStub).vm.$emit("openLogs");
+      await flushPromises();
+      expect(open).toHaveBeenCalledTimes(1);
+      const [href, target, features] = open.mock.calls[0];
+      const url = new URL(String(href), "http://localhost");
+      expect(url.pathname).toBe("/logs");
+      expect(url.searchParams.get("stream")).toBe("team_a_k8s_events");
+      expect(url.searchParams.get("org_identifier")).toBe("org1");
+      expect(b64DecodeUnicode(url.searchParams.get("query") ?? "")).toBe("k8s_cluster = 'alpha'");
+      expect(Number(url.searchParams.get("to"))).toBeGreaterThan(
+        Number(url.searchParams.get("from")),
+      );
+      expect([target, features]).toEqual(["_blank", "noopener"]);
+      expect(analytics.track).toHaveBeenCalledWith("infra_k8s_events_stream_opened_in_logs");
+      open.mockRestore();
+    });
+
+    it("does not open Logs when nothing was searched", async () => {
+      const open = vi.spyOn(window, "open").mockReturnValue(null);
+      await onEvents(["team_a_k8s_events"], []);
+      wrapper.findComponent(ListStub).vm.$emit("openLogs");
+      expect(open).not.toHaveBeenCalled();
+      open.mockRestore();
+    });
+
+    it("sends the setup guide action to the Kubernetes ingestion page", async () => {
+      await onEvents([]);
+      const push = vi.spyOn(router, "push").mockResolvedValue(undefined as any);
+      wrapper.findComponent(ListStub).vm.$emit("setupGuide");
+      expect(push).toHaveBeenCalledWith({
+        name: "ingestFromKubernetes",
+        query: { org_identifier: "org1" },
+      });
+    });
   });
 
   it("puts no Refresh in the page header, and a view's Refresh forces every read", async () => {

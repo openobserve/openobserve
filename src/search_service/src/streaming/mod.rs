@@ -266,6 +266,8 @@ impl<'a> PartitionedSearch<'a> {
     /// client has left. `last` marks the window's final chunk.
     async fn send_chunk(&mut self, mut res: Response, window: (i64, i64), last: bool) -> bool {
         self.finish.apply(&mut res);
+        // Partitions are searched from 0, so say which `from` the page was cut with.
+        res.from = self.input.req.query.from;
 
         // A streaming aggs chunk is replaced by the next, so only the last one is capped, else it
         // reads partial.
@@ -531,7 +533,9 @@ mod tests {
 
     #[tokio::test]
     async fn the_row_cap_cuts_only_the_last_streaming_aggs_chunk() {
-        let input = SearchInput::new("t", "org", StreamType::Logs, Request::default());
+        let mut req = Request::default();
+        req.query.from = 7;
+        let input = SearchInput::new("t", "org", StreamType::Logs, req);
         let (tx, mut rx) = mpsc::channel(2);
         let resolved = resolved(None, Some(2));
         let mut run = PartitionedSearch::new(
@@ -562,6 +566,7 @@ mod tests {
         assert!(!chunks[0].is_partial);
         assert_eq!(chunks[1].hits.len(), 2);
         assert!(chunks[1].is_partial);
+        assert_eq!((chunks[0].from, chunks[1].from), (7, 7));
     }
 
     #[tokio::test]

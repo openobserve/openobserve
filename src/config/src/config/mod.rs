@@ -223,7 +223,8 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 207: drop the Workflows tables, alert workflows columns, folders, trigger secrets and keys.
 // 208: secret store integration: synthetics_probe_tokens.location_id and secret_ref_validations.
 // 209: index autoresolve_runs by incident, for the runs an incident lists.
-pub const DB_SCHEMA_VERSION: u64 = 209;
+// 210: add alert_incident_alerts.row_labels, the anchor keys of a firing's other rows.
+pub const DB_SCHEMA_VERSION: u64 = 210;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

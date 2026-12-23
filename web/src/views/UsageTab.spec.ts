@@ -608,6 +608,54 @@ describe("UsageTab", () => {
       const icons = wrapper.findAllComponents(".OIcon-stub").map((i) => i.props("name"));
       expect(icons).not.toContain("lock");
     });
+
+    it("hides the rows that custom_hide_menus hides in the left nav", async () => {
+      wrapper = mountUsageTab();
+      await flushPromises();
+      const signals = ["traces", "metrics", "rum", "incidents"];
+      for (const signal of signals) expect(link(signal).exists()).toBe(true);
+
+      store.commit("setConfig", {
+        ...store.state.zoConfig,
+        custom_hide_menus: "traces,metrics,rum,incidentList,dashboards",
+      });
+      await flushPromises();
+
+      for (const signal of signals) expect(link(signal).exists()).toBe(false);
+      expect(wrapper.find('[data-test="home-usage-tab-dashboards-card"]').exists()).toBe(false);
+      expect(link("logs").exists()).toBe(true);
+    });
+
+    it("hides Incidents when the backend reports the incidents feature as hidden", async () => {
+      wrapper = mountUsageTab();
+      await flushPromises();
+      expect(link("incidents").exists()).toBe(true);
+
+      store.commit("setConfig", {
+        ...store.state.zoConfig,
+        custom_hide_menus: "incidents",
+        features: { incidents: "hidden" },
+      });
+      await flushPromises();
+
+      expect(link("incidents").exists()).toBe(false);
+      expect(link("logs").exists()).toBe(true);
+    });
+
+    it("hides Functions and the Pipelines button when the Pipeline rail entry is hidden", async () => {
+      wrapper = mountUsageTab();
+      await flushPromises();
+      const functions = () => wrapper.find('[data-test="home-usage-tab-functions-card"]');
+      const pipelinesBtn = () => wrapper.find('[data-test="home-usage-tab-view-pipelines-btn"]');
+      expect(functions().exists()).toBe(true);
+      expect(pipelinesBtn().exists()).toBe(true);
+
+      store.commit("setConfig", { ...store.state.zoConfig, custom_hide_menus: "pipeline" });
+      await flushPromises();
+
+      expect(functions().exists()).toBe(false);
+      expect(pipelinesBtn().exists()).toBe(false);
+    });
   });
 
   describe("summary failure with the empty-data flag on", () => {

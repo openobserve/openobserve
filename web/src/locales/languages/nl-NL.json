@@ -1306,7 +1306,9 @@
       "keepInBrowser": "Keep in this browser",
       "leaveMessageInBrowser": "Sla de {entity} op, bewaar je wijzigingen in deze browser, of verwerp ze.",
       "retentionInBrowser": "Wijzigingen worden {days} dagen in deze browser bewaard, of totdat je uitlogt. Alleen de {max} nieuwste van elke soort worden bewaard.",
-      "dotUndated": "Unsaved draft"
+      "dotUndated": "Unsaved draft",
+      "changedOnServerRefused": "Deze {entity} is gewijzigd nadat je concept is opgeslagen, dus het opslaan van het concept wordt geweigerd. Kies 'Opnieuw beginnen' om de nieuwste versie te bewerken.",
+      "changedOnServerRefusedInBrowser": "Deze {entity} is gewijzigd nadat je wijzigingen in deze browser zijn bewaard, dus het opslaan ervan wordt geweigerd. Kies 'Opnieuw beginnen' om de nieuwste versie te bewerken."
     },
     "justNow": "zojuist"
   },
@@ -9344,7 +9346,7 @@
     "scatterSizeMax": "Max. puntgrootte",
     "yAxisHardMin": "Vast minimum Y-as",
     "yAxisHardMax": "Vast maximum Y-as",
-    "yAxisHardRangeTooltip": "De as stopt precies bij deze waarde; waarden daarbuiten worden afgekapt. Gaat voor het zachte minimum en maximum.",
+    "yAxisHardRangeTooltip": "De as stopt precies bij deze waarde; waarden daarbuiten worden afgesneden. Overschrijft de zachte min en max. Reeksen op de rechter y-as behouden hun eigen bereik.",
     "yAxisScale": "Schaal Y-as",
     "yAxisScaleLinear": "Lineair",
     "yAxisScaleLog": "Logaritmisch",
@@ -9527,6 +9529,8 @@
     "seriesFormattingLegendSeries": "Series in de legenda",
     "seriesFormattingAllAdded": "Alle series toegevoegd",
     "seriesFormattingNoSeries": "Nog geen series. Voer eerst de query uit.",
+    "seriesFormattingQueryNoSeries": "De query heeft geen reeksen teruggegeven.",
+    "seriesFormattingRuleHasError": "Deze regel heeft een fout die je moet oplossen voordat je opslaat",
     "seriesFormattingNoMatchingSeries": "Geen overeenkomende series",
     "seriesFormattingBadgeName": "Naam",
     "seriesFormattingBadgeRegex": "Regex",
@@ -9566,7 +9570,9 @@
     "seriesStyleLineDashed": "Gestreept",
     "seriesStyleLineDotted": "Gestippeld",
     "seriesStyleLineWidth": "Breedte",
+    "seriesStyleLineWidthRange": "Breedte moet tussen 0 en {max} liggen",
     "seriesStyleFillOpacity": "Vuldekking (%)",
+    "seriesStyleFillOpacityRange": "Vulopaciteit moet tussen 0 en 100 liggen",
     "seriesStyleShowPoints": "Punten",
     "seriesStylePointsDefault": "Punten: paneelstandaard",
     "seriesStylePointsShow": "Punten tonen",
@@ -14182,8 +14188,17 @@
             "managed_db": "Beheerde database",
             "pod": "Pod",
             "workload": "Workload",
-            "k8s_node": "Kubernetes-node"
+            "k8s_node": "Kubernetes-node",
+            "net_device": "Netwerkapparaat"
           },
+          "reason": {
+            "seenDownBy": "Down gezien door {count} buur | Down gezien door {count} buren",
+            "isolated": "Geïsoleerd"
+          },
+          "cableDown": "{down} van {cables} verbinding down | {down} van {cables} verbindingen down",
+          "chassisId": "Chassis-ID: {value}",
+          "address": "Adres: {value}",
+          "moreNetwork": "{count} extra ongezonde buur of aangesloten host niet weergegeven | {count} extra ongezonde buren of aangesloten hosts niet weergegeven",
           "cluster": "Cluster: {value}",
           "namespace": "Namespace: {value}",
           "controller": "Controller: {kind}",
@@ -14223,7 +14238,9 @@
           "related": "Mogelijk gerelateerd"
         },
         "evidence": {
-          "errors": "Aanroepen van {client} naar {server} mislukken sinds {time}."
+          "errors": "Aanroepen van {client} naar {server} mislukken sinds {time}.",
+          "ports_down": "Verbindingen tussen {client} en {server} down sinds {time}.",
+          "cut_off": "{server} losgekoppeld van het netwerk sinds {time}."
         },
         "viewOnMap": "Bekijken op incidentenkaart",
         "serviceMapTab": "Servicekaart",
@@ -14852,6 +14869,8 @@
       "alertUpdatedNoDestination": "Alarm bijgewerkt zonder bestemming.",
       "editConflict": "Dit alarm is gewijzigd sinds je het hebt geopend. Herlaad om de nieuwste versie te zien; je niet-opgeslagen wijzigingen hier gaan verloren.",
       "reloadAlert": "Herladen",
+      "saveFailedNoResponse": "Kon het alarm niet opslaan. Controleer je verbinding en probeer het opnieuw.",
+      "saveFailedWithStatus": "Kon het alarm niet opslaan (HTTP {status}). Probeer het opnieuw.",
       "alertSaved": "Melding succesvol opgeslagen.",
       "alertSavedNoDestination": "Alarm opgeslagen zonder bestemming.",
       "cloneAnomalyFailed": "Kan anomaliedetectie niet klonen",
@@ -16592,7 +16611,7 @@
     "countOncallPolicy": "{count} escalatiebeleid | {count} escalatiebeleidsregels",
     "countOncallTeamChannel": "{count} teamkanaal | {count} teamkanalen",
     "countAnomalyDetection": "{count} anomaliedetector | {count} anomaliedetectoren",
-    "countIncidentIntegration": "{count} incidentintegratie | {count} incidentintegraties",
+    "countIncidentIntegration": "{count} alarmbron | {count} alarmbronnen",
     "sectionOtherConsumers": "Ook gebruikt door",
     "countDowntime": "{count} onderhoudsperiode | {count} onderhoudsperiodes"
   },
@@ -17366,6 +17385,7 @@
     "destinationsLoadError": "Fout bij het laden van bestemmingen"
   },
   "alert_destinations": {
+    "chooseTypeRequired": "Kies een bestemmingstype",
     "chooseTypeTitle": "Kies type",
     "selectDestinationType": "Selecteer bestemmingstype",
     "connectionStepTitle": "Verbinding",
@@ -17441,7 +17461,8 @@
     "preview": "voorsmaak",
     "test": "Test",
     "saved": "Bestemming succesvol opgeslagen",
-    "staleSave": "Iemand heeft deze bestemming opgeslagen nadat je die hebt geopend, dus je wijzigingen zijn niet opgeslagen. De opgeslagen bestemming is nu geladen; maak je wijzigingen opnieuw.",
+    "staleSave": "Niet opgeslagen: door iemand anders gewijzigd. Opnieuw geladen; voer je wijzigingen opnieuw uit.",
+    "readOnlySave": "Je kunt deze bestemming bekijken, maar niet wijzigen.",
     "customWebhook": "Op maat (Webhook)",
     "customEmail": "Aangepast (e-mail)",
     "custom": "Op maat",
@@ -17811,6 +17832,7 @@
       "noMatchHint": "Probeer een labelfilter te verwijderen, voorvoegsel/achtervoegsel selecties te wissen, of te schakelen van “Met gegevens” naar “Alle”.",
       "noMatchHintFavorites": "Probeer een labelfilter te verwijderen, of schakel van “Met gegevens” naar “Alles”.",
       "noMatchYet": "Nog geen metrieken met gegevens gevonden",
+      "scanning": "Metrieken controleren op gegevens…",
       "noMatchYetHint": "De tot nu toe gecontroleerde metrieken leverden geen gegevens op. Toon meer om verder te zoeken.",
       "clearAllFilters": "Alle filters wissen",
       "emptyActions": {
@@ -19558,7 +19580,8 @@
         "managed_db": "Beheerde databases",
         "pod": "Pods",
         "workload": "Workloads",
-        "k8s_node": "Kubernetes-nodes"
+        "k8s_node": "Kubernetes-nodes",
+        "net_device": "Netwerkapparaten"
       },
       "loading": "Servicegraph laden...",
       "retry": "Opnieuw proberen",
@@ -25441,7 +25464,8 @@
           "ne": "niet gelijk aan",
           "not_contains": "bevat niet"
         },
-        "title": "HTTP-verzoek"
+        "title": "HTTP-verzoek",
+        "followRedirectsRefHint": "Geheimen worden alleen verzonden als doorverwijzingen niet worden gevolgd. Zet dit uit om ze te gebruiken."
       },
       "port": "Poort",
       "ssh": {
@@ -28528,31 +28552,71 @@
     "hosts": {
       "emptyHeadline": "Nog geen hosttelemetrie zichtbaar voor u",
       "emptyRbacHint": "Als uw team al hostmetrieken verzamelt, hebt u mogelijk geen toegang tot de system_*-metriekstreams — vraag het uw beheerder.",
-      "fleetCount": "{total} host, {active} actief | {total} hosts, {active} actief",
       "livenessBanner": "Kon niet bepalen welke hosts momenteel rapporteren — status weergegeven als Onbekend.",
       "lastSeenBanner": "Inactieve hosts en laatst gezien zijn momenteel niet beschikbaar.",
       "retry": "Opnieuw proberen",
       "pageError": "Kon de hostslijst niet laden.",
-      "rangeNote": "Het tijdsbereik bepaalt welke hosts worden weergegeven — verbreed het om oudere hosts te zien. CPU, geheugen, schijf en load zijn elk de laatste meting aan het einde van dat bereik, niet een gemiddelde of piek over dat bereik.",
       "statusActive": "Actief",
       "statusInactive": "Inactief",
       "statusUnknown": "Onbekend",
-      "statusFacet": "Status",
-      "osFacet": "OS",
-      "filterPlaceholder": "Filteren op hostnaam...",
       "refresh": "Vernieuwen",
       "columnHost": "Host",
       "columnOs": "OS",
       "columnStatus": "Status",
-      "columnCpu": "CPU % (huidig)",
-      "columnMemory": "Geheugen (huidig)",
-      "columnDisk": "Schijf % (huidig)",
-      "columnLoad": "Load 15m (huidig)",
-      "columnCores": "Kernen",
       "columnLastSeen": "Laatst gezien",
       "memoryAbsolute": "{used} / {total}",
-      "loadPerCore": "({value}/kern)",
+      "perCore": "{value}/core",
       "windowsLivenessNote": "Windows-hosts verschijnen alleen in deze lijst wanneer de agent de loadmetriek (system_cpu_load_average_15m) rapporteert — als je Windows-agents draaien maar hier ontbreken, schakel dan de load-scraper in de collectorconfiguratie in of werk de agent bij.",
+      "fleetSize": "{count} host | {count} hosts",
+      "aboutList": "Over deze lijst",
+      "rangeInfo": "Het tijdsbereik bepaalt welke hosts worden vermeld. Waarden zijn het laatste sample aan het einde van het bereik. Actief betekent dat de host in de laatste 10 minuten van het bereik gegevens heeft verzonden.",
+      "cappedBanner": "Dit tijdsbereik heeft de limiet van 10.000 rijen bereikt, dus sommige hosts kunnen ontbreken. Kies een korter bereik om ze allemaal te zien.",
+      "partialBanner": "De server heeft slechts een deel van dit tijdsbereik gelezen, dus sommige inactieve hosts kunnen ontbreken. Probeer een korter bereik.",
+      "searchPlaceholder": "Zoek op node- of podnaam",
+      "statusAll": "Alle",
+      "kind": "Soort",
+      "anyKind": "Elke soort",
+      "anyOs": "Elk OS",
+      "clearFilters": "Filters wissen",
+      "filters": "Filters",
+      "matches": "{count} host komt overeen | {count} hosts komen overeen",
+      "kindKubernetes": "Kubernetes-node",
+      "kindOther": "Andere host",
+      "noMatchTitle": "Geen overeenkomende hosts",
+      "noMatchDescription": "Probeer een andere zoekopdracht of wis de filters om alle hosts te zien.",
+      "noHostsTitle": "Geen hosts in dit tijdsbereik",
+      "noHostsDescription": "Kies een langer tijdsbereik om oudere hosts te zien.",
+      "columnCpuUsage": "CPU",
+      "columnMemoryUsage": "Geheugen",
+      "columnDiskUsage": "Schijf",
+      "columnLoadTrend": "Belastingstrend",
+      "statusSince": "{status} · {age} geleden",
+      "inactiveTip": "Laatst gezien {date}. De host is mogelijk down of verwijderd.",
+      "lastSeenAtTip": "Laatst gezien {date}",
+      "coresInUse": "{used} / {total} core | {used} / {total} cores",
+      "diskMount": "{mount} op {device}",
+      "betweenSamples": "Geen sample in de laatste 5 minuten. Een host geldt als actief tot hij 10 minuten stil is geweest.",
+      "trendTitle": "Belasting per core, laatste 15 minuten",
+      "trendTitleRaw": "Belasting 1m, laatste 15 minuten",
+      "trendPeak": "Piek {peak} om {time} · nu {latest}",
+      "trendWindow": "Eén balk per minuut, {from} – {to}",
+      "trendScale": "1.0 betekent evenveel werk als de host cores heeft. Oranje vanaf 1.0.",
+      "trendCut": "Balken worden afgekapt op 2.0.",
+      "trendSort": "Deze kolom sorteert op Belasting 15m, zodat rijen stil blijven staan terwijl de balken laden.",
+      "trendSortPerCore": "Deze kolom sorteert op Belasting 15m per core, zodat rijen stil blijven staan terwijl de balken laden.",
+      "trendUnavailable": "Trend niet beschikbaar. Het getal is Belasting 15m.",
+      "loadUnavailable": "Belasting 15m kon niet worden geladen. Vernieuw de pagina om het opnieuw te proberen.",
+      "collectorPod": "Collector-pod",
+      "cluster": "Cluster",
+      "lastSeenAt": "{age} geleden ({date})",
+      "newerPodNote": "Deze grafieken tonen de collector-pod uit de link. Een nieuwere pod, {pod}, rapporteerde daarna voor deze host.",
+      "missingPodNote": "De collector-pod uit de link, {pod}, heeft geen gegevens in dit tijdsbereik. Deze grafieken tonen de nieuwste pod van de host.",
+      "sharedPodNote": "Een collector-pod met deze naam heeft ook op een andere machine gedraaid, dus deze grafieken kunnen gegevens van die machine bevatten.",
+      "hostUnlistedNote": "Deze host staat niet in de lijst voor dit tijdsbereik. Als de grafieken leeg zijn, kies hier een langer bereik.",
+      "hostUncheckedNote": "Kon niet controleren of deze host in de lijst staat, dus de status is onbekend. Vernieuw de pagina om het opnieuw te proberen.",
+      "podUncheckedNote": "Kon niet controleren of de collector-pod uit de link gegevens heeft in dit tijdsbereik, dus de status is onbekend.",
+      "podStartNote": "Het eerste sample van deze collector-pod in het bereik is om {time}. De grafieken beginnen daar. Eerdere gegevens horen bij de vorige pod.",
+      "hostNotFound": "Deze host heeft geen gegevens verzonden in dit tijdsbereik of in de 24 uur voordat het eindigt. Sluit dit paneel en kies een tijdsbereik dat de host bevat.",
       "viewTable": "Tabel",
       "viewDependencies": "Afhankelijkheden",
       "depsCaption": "Bij benadering bytes per seconde, gemiddeld over {window} tot het einde van het tijdsbereik",
@@ -29116,6 +29180,14 @@
       "drawerRequests": "Requests",
       "drawerLimits": "Limieten",
       "eventsUnscoped": "Alle clusters — events zijn niet gelabeld per cluster",
+      "eventsSource": "Bron: {stream}",
+      "eventsSourceTip": "Gebeurtenissen voor {cluster} worden gelezen uit {stream}.",
+      "eventsEmptyTitle": "Geen gebeurtenissen voor {cluster} in {stream}",
+      "eventsEmptyHint": "Probeer een breder tijdbereik, of controleer of de collector gebeurtenissen naar {stream} stuurt.",
+      "eventsOpenInLogs": "Openen in logs",
+      "eventsNoStreamTitle": "Geen stream met gebeurtenissen gevonden",
+      "eventsNoStreamHint": "Er is geen leesbare stream met de naam {default} of {pattern}. Stuur Kubernetes-gebeurtenissen vanuit de collector naar een van deze streams, of vraag een beheerder om toegang.",
+      "eventsStreamCandidates": "{default} of {pattern}",
       "drawerAddresses": "Adressen",
       "drawerOs": "OS",
       "drawerOsImage": "OS-image",
@@ -29284,6 +29356,7 @@
       "drawerEvents": "Gebeurtenissen",
       "drawerEventsUnscoped": "Gebeurtenissen hebben geen clusterlabel",
       "drawerEventsEmpty": "Geen gebeurtenissen gevonden in dit tijdsbereik",
+      "drawerEventsEmptyIn": "Geen gebeurtenissen gevonden in {stream} voor dit tijdbereik",
       "drawerReason": "Reden",
       "drawerSource": "Bron",
       "drawerCount": "Aantal",
@@ -29312,8 +29385,8 @@
       "mapLabelsHeaderNodes": "Labels (gezien op {k} van {n} nodes)",
       "mapLabelsNoneSeenPods": "Geen podlabels gezien in de afgelopen 24 uur",
       "mapLabelsNoneSeenNodes": "Geen nodelabels gezien in de afgelopen 24 uur",
-      "mapLabelsNoStream": "Labels vereisen Kubernetes-objecten in k8s_events",
-      "mapLabelsUnscoped": "Labels niet beschikbaar: k8s_events heeft geen clusterlabel",
+      "mapLabelsNoStream": "Geen stream met gebeurtenissen gevonden",
+      "mapLabelsUnscoped": "{stream} heeft geen clusterlabel",
       "mapLabelsNoData": "Labels niet beschikbaar: geen kaartgegevens",
       "mapLabelsLoading": "Labels laden…",
       "mapLabelsFailed": "Labels konden niet worden geladen (query mislukt)",
@@ -34193,6 +34266,8 @@
       "saveFailed": "De bestemming kon niet worden opgeslagen.",
       "switched": "{name} plaatst nu berichten via de {product}-app",
       "switchedBack": "{name} plaatst weer berichten via de eigen webhook",
+      "switchBackTitle": "Terugschakelen naar webhook?",
+      "switchBackMessage": "{name} keert terug naar zijn opgeslagen webhook. De berichten verliezen de knoppen Bevestigen, Dempen en Onderzoeken.",
       "switchFailed": "Kon {name} niet overschakelen: {reason}",
       "switchedAll": "{count} bestemming overgeschakeld | {count} bestemmingen overgeschakeld",
       "switchThisDetail": "Schakel deze over naar de {product}-app voor de knoppen Bevestigen, Dempen en Onderzoeken. De naam, het sjabloon en de alarmen blijven hetzelfde; Terugschakelen herstelt de webhook."
@@ -37064,7 +37139,8 @@
           "requests": "Requests ({window})"
         },
         "more": "+{count} meer",
-        "eventsNoStream": "Geen leesbare k8s_events-stream bevat pod-gebeurtenissen.",
+        "eventsNoStream": "Geen leesbare {stream}-stream bevat pod-gebeurtenissen.",
+        "eventsManyStreams": "Pod-gebeurtenissen zijn verspreid over meerdere streams. Open logs en kies de stream voor dit cluster.",
         "logsNoStream": "Geen log stream bevat de naam- en namespacevelden van deze pod.",
         "logsNoClusterField": "Deze log stream heeft geen clusterveld; logs van gelijknamige pods in andere clusters kunnen worden meegenomen",
         "linkFailed": "De pod-link kon niet worden geopend. Probeer het opnieuw.",
@@ -41667,10 +41743,28 @@
       "empty": "Geen openstaande aanbevelingen",
       "emptyHelp": "Ranglijsten en verdelingen staan in de tabbladen Logs, Metrieken en Traces.",
       "unusedReason": "Geen zoekopdracht en geen gecontroleerd opgeslagen object in {days} dag | Geen zoekopdracht en geen gecontroleerd opgeslagen object in {days} dagen",
-      "perDay": {
-        "logs": "{count} rij / dag | {count} rijen / dag",
-        "metrics": "{count} sample / dag | {count} samples / dag",
-        "traces": "{count} span / dag | {count} spans / dag"
+      "more": "+{count} meer",
+      "capped": "De lijst toont de eerste {count} bevindingen",
+      "count": {
+        "sensitive_field": "{count} gevoelig veld | {count} gevoelige velden",
+        "unused_field": "{count} ongebruikt veld | {count} ongebruikte velden",
+        "index_remove": "{count} index om te verwijderen | {count} indexen om te verwijderen"
+      },
+      "evidence": {
+        "sensitive": "{fields} bevatten persoonsgegevens",
+        "unusedFields": "{fields} niet gebruikt",
+        "indexRemove": "Index op {fields} niet gebruikt",
+        "unusedStream": "{days} dag niet gezocht of gebruikt | {days} dagen niet gezocht of gebruikt",
+        "perDay": "{size}/dag"
+      },
+      "findings": {
+        "wholeStream": "Hele stream",
+        "label": "Bevindingen in {stream}"
+      },
+      "child": {
+        "hits": "{hits} van {sampled} gesamplede rij | {hits} van {sampled} gesamplede rijen",
+        "redact": "Dit veld maskeren",
+        "ignore": "Deze bevinding negeren"
       }
     },
     "columns": {
@@ -41710,10 +41804,8 @@
       "fieldsNamed": "Velden die het noemt",
       "advice": "Advies",
       "effect": "Effect",
-      "values": "Waarden",
-      "valuesHelp": "Unieke waarden onder de bemonsterde rijen",
       "valueOf": "Waarde van {field}",
-      "rows24h": "Rijen, 24 u",
+      "rows7d": "Rijen, 7 dagen",
       "service": "Service",
       "spans24h": "Spans, 24 u",
       "errors": "Fouten",
@@ -41725,7 +41817,9 @@
       "filtersHelp": "Filterverwijzingen: hoe vaak query's in het venster het veld als voorwaarde gebruikten. Een query met match_all() telt mee voor elk full-textveld, dus één query kan dubbel tellen; dit is geen aantal zoekopdrachten.",
       "shareOfSpans": "Aandeel spans",
       "samplesPerDay": "Samples / dag",
-      "queriesPlain": "Query's"
+      "queriesPlain": "Query's",
+      "problems": "Problemen",
+      "problem": "Probleem"
     },
     "streams": {
       "all": "Alle",
@@ -41752,7 +41846,7 @@
       "patternCoverage": "Tekstpatronen zijn geanalyseerd voor {covered} van de afgelopen {days} dagen",
       "queries": "Query's: laatste {days} dagen",
       "sizes": "{queries} · Groottes: {files} bestanden gesampled uit de laatste 7 dagen, {time}",
-      "values": "Rijen: laatste 24 uur, opgevraagd wanneer je een veld opent",
+      "values": "Waarden uit de laatste 7 dagen",
       "spans": "Spans: laatste 24 uur, opgevraagd wanneer je dit tabblad opent"
     },
     "fields": {
@@ -41782,11 +41876,9 @@
       "patternsReason": "Logpatronen worden gewonnen uit een steekproef van rijen, die deze stream nog niet heeft."
     },
     "values": {
-      "about": "Over deze velden",
-      "fieldsLine": "Velden met maximaal 50 distincte waarden in het sample",
-      "noFields": "Geen veld met weinig waarden in het sample",
+      "noFields": "Geen veld met weinig waarden in de steekproef",
       "pick": "Kies een veld",
-      "noRows": "Geen rijen in de laatste 24 uur",
+      "noRows": "Geen rijen in de laatste 7 dagen",
       "other": "Andere waarden",
       "empty": "(leeg)",
       "viewRecords": "Bekijk overeenkomende records in logs"
@@ -41877,7 +41969,7 @@
       "frequency": "Uitvoeringsfrequentie",
       "frequencyHelp": "Hoe vaak de analyse wordt vernieuwd.",
       "window": "Analyseperiode",
-      "windowHelp": "Hoe ver terug query's en volume worden geteld; ongebruikt betekent dat er in deze periode niets gebruik van heeft gemaakt. Groottes en gevoelige bevindingen komen uit een steekproef van de laatste 7 dagen, en de waardeverdeling toont de laatste 24 uur.",
+      "windowHelp": "Hoe ver terug query's en volume worden geteld; ongebruikt betekent dat niets het in deze periode heeft gebruikt. Groottes en gevoelige bevindingen komen uit een steekproef van de laatste 7 dagen, en waardeverdeling toont de laatste 7 dagen.",
       "hours": "{count} uur | {count} uur",
       "days": "{count} dag | {count} dagen",
       "save": "Opslaan",
@@ -41923,7 +42015,8 @@
       "title": {
         "rows": "Rijen verwijderen",
         "field": "Een veld verwijderen",
-        "stream": "Een metriek verwijderen"
+        "stream": "Een metriek verwijderen",
+        "aggregation": "Labels samenvoegen"
       },
       "condition": "Voorwaarde",
       "runAgain": "Opnieuw in voorvertoning bekijken",
@@ -42043,7 +42136,8 @@
       "kind": {
         "rows": "Rijen",
         "field": "Veld",
-        "stream": "Metriek"
+        "stream": "Metriek",
+        "aggregation": "Samengevoegde labels"
       },
       "wholeStream": "De hele stream",
       "path": {
@@ -42084,7 +42178,12 @@
       "streamDeleted": "Stream verwijderd",
       "emptyStart": "Begin met Verwijderen bij een aanbeveling in het Overzicht. Elke regel die u toepast, verschijnt dan hier.",
       "goToOverview": "Naar Overzicht",
-      "search": "Regels zoeken"
+      "search": "Regels zoeken",
+      "merge": {
+        "turnOff": "De Advisor verwijdert deze regel uit de Fleet-configuratie en publiceert een nieuwe versie. Nieuwe gegevens behouden de labels zodra u die versie in Fleet uitrolt. Staat de regel alleen in uw concept, dan verandert alleen het concept. Al verwijderde labels kunnen niet worden hersteld.",
+        "stop": "Dit maakt de samenvoeging niet ongedaan: de labels worden nog steeds verwijderd. Verwijder daarvoor het blok uit de configuratie van de collector.",
+        "versionPublished": "Versie {version} zonder de regel gepubliceerd. Rol deze uit in Fleet om de labels weer te behouden."
+      }
     },
     "effect": {
       "titleRows": "Verwijderd: {rule}",
@@ -42094,12 +42193,14 @@
       "chart": {
         "rows": "Rijen die aan de voorwaarde voldoen, per dag",
         "field": "Rijen waarin {field} aanwezig is, per dag",
-        "stream": "Ontvangen rijen, per dag"
+        "stream": "Ontvangen rijen, per dag",
+        "aggregation": "Ontvangen rijen, per dag"
       },
       "dayValue": {
         "rows": "{count} overeenkomende rij | {count} overeenkomende rijen",
         "field": "{count} rij met het veld | {count} rijen met het veld",
-        "stream": "{count} rij | {count} rijen"
+        "stream": "{count} rij | {count} rijen",
+        "aggregation": "{count} rij | {count} rijen"
       },
       "markRegistered": "De stippellijn markeert wanneer de regel is geregistreerd, {time}.",
       "markRollout": "De stippellijn markeert wanneer de uitrol begon, {time}.",
@@ -42117,7 +42218,8 @@
         "notApplicable": "Niet van toepassing",
         "othersNote": {
           "field": "Een veldregel verandert het aantal rijen niet.",
-          "stream": "De hele metriek wordt bewust verwijderd."
+          "stream": "De hele metriek wordt bewust verwijderd.",
+          "aggregation": "Alleen de reeksen van deze metriek worden samengevoegd."
         },
         "othersLater": "Wordt gecontroleerd zodra de regel van kracht is",
         "othersFell": "Andere rijen zijn gedaald",
@@ -42152,7 +42254,8 @@
       "quantity": {
         "rows": "Overeenkomende rijen per dag: {before} ervoor, {after} sindsdien",
         "field": "Rijen met het veld per dag: {before} ervoor, {after} sindsdien",
-        "stream": "Rijen per dag: {before} ervoor, {after} sindsdien"
+        "stream": "Rijen per dag: {before} ervoor, {after} sindsdien",
+        "aggregation": "Rijen per dag: {before} ervoor, {after} sindsdien"
       },
       "others": "Overige rijen per dag: {before} ervoor, {after} sindsdien",
       "collateral": "Rijen die niet overeenkomen met de regel daalden met meer dan de helft. Controleer of de wijziging alleen verwijdert wat het moet.",
@@ -42166,6 +42269,7 @@
       "fleet": {
         "draft_in_fleet": "Concept in Fleet",
         "draft_discarded": "Concept verwijderd",
+        "incomplete": "Onvolledig",
         "published_not_rolled_out": "Gepubliceerd, niet uitgerold",
         "rolling_out": "Wordt uitgerold",
         "rolled_out": "Uitgerold",
@@ -42173,13 +42277,19 @@
         "explain": {
           "draft_in_fleet": "De wijziging staat in het concept van de configuratie. Publiceer het in Fleet.",
           "draft_discarded": "Noch het concept noch een latere versie bevat de wijziging; het is verwijderd of weggehaald.",
+          "incomplete": "De configuratie bevat maar een deel van deze wijziging, waardoor de metriek verloren kan gaan of dubbel kan worden opgeslagen. Schakel deze regel uit en voeg de labels daarna opnieuw samen.",
           "published_not_rolled_out": "Versie {version} bevat de wijziging; nog geen fleet voert haar uit.",
           "rolling_out": "Versie {version} wordt sinds {time} uitgerold.",
           "rolled_out": "Versie {version} draait sinds {time} op een fleet."
         }
       },
       "tooEarlyRollout": "De uitrol is minder dan een uur geleden begonnen. Open dit later opnieuw.",
-      "periodRollout": "Voor: de 7 dagen tot {registered}, toen de uitrol begon. Sinds: vanaf {since}."
+      "periodRollout": "Voor: de 7 dagen tot {registered}, toen de uitrol begon. Sinds: vanaf {since}.",
+      "titleAggregation": "Samengevoegde labels: {labels}",
+      "explainMerge": {
+        "in_effect": "De samengevoegde labels komen niet meer binnen.",
+        "not_in_effect": "De samengevoegde labels komen nog steeds binnen. Controleer of de wijziging de Collector heeft bereikt en of elke verzender er doorheen gaat."
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42224,7 +42334,6 @@
     "merge": {
       "open": "Samenvoeging analyseren",
       "title": "Labels samenvoegen",
-      "subTitle": "Voorbeeld van het samenvoegen van {count} label; er wordt niets gewijzigd. | Voorbeeld van het samenvoegen van {count} labels; er wordt niets gewijzigd.",
       "saves": "Wat samenvoegen oplevert",
       "period": "Geschatte actieve reeksen in de laatste {minutes} minuut: {range}. | Geschatte actieve reeksen in de laatste {minutes} minuten: {range}.",
       "notCounted": "Niet geteld.",
@@ -42264,10 +42373,13 @@
         "objectsNotScanned": "Nog geen voltooide run heeft de opgeslagen objecten gescand.",
         "runErrors": "De laatste run is met fouten afgerond, dus sommige gegevens kunnen ontbreken: {error}",
         "objectsNotChecked": "Deze soorten opgeslagen objecten worden niet gecontroleerd: {kinds}.",
-        "labelLookups": "Label- en reeksopzoekingen via de Prometheus API worden niet vastgelegd.",
-        "attributeMapping": "Van welk collector-attribuut elk label afkomstig is, is niet bevestigd.",
-        "notACounter": "Alleen cumulatieve tellers worden geaggregeerd; deze metriek is een {type}."
-      }
+        "labelLookups": "Label- en reeksopzoekingen via de Prometheus API worden niet vastgelegd."
+      },
+      "config": "Aanbevolen Collector-configuratie",
+      "configIntro": "Deze verwijdert {labels} in de Collector. De metriek houdt zijn naam.",
+      "configExisting": "Een regel voegt {labels} van deze metriek al samen. Haal die regel eerst uit de lijst met toegepaste regels om andere labels samen te voegen.",
+      "configByHand": "Voeg dit toe aan de Collector, kom dan terug en klik op Ik heb het toegepast.",
+      "checking": "Configuratie voorbereiden…"
     },
     "subtitle": "Vind ongebruikte, te grote en gevoelige telemetrie en onderneem actie",
     "lastRun": "Laatste run: {date}, {time}"
@@ -42284,35 +42396,34 @@
     "storeDisabledDesc": "Je licentie omvat geen secret store, of dit cluster kan die niet draaien. Neem contact op met je beheerder.",
     "emptyTitle": "Nog geen secrets",
     "emptyDesc": "Sla een waarde één keer op en verwijs er daarna naar bij naam. Waarden zijn write-only: niemand kan ze teruglezen.",
-    "emptyActionDesc": "Sla een waarde op of verwijs naar een cloud-secretmanager",
+    "emptyActionDesc": "Sla een waarde op in OpenObserve, of koppel er een uit een externe vault",
     "search": "Secrets zoeken",
     "colName": "Naam",
     "colDescription": "Beschrijving",
-    "colSource": "Bron",
+    "colSource": "Opgeslagen in",
     "colUsedBy": "Gebruikt door",
     "colUpdated": "Bijgewerkt",
-    "sourceLocal": "Lokaal",
-    "sourceCloud": "Cloud-secret",
+    "sourceExternal": "Externe vault",
     "sourceCell": "{provider} · {backend}",
     "updatedBy": "{time} door {user}",
     "saved": "Secret {name} opgeslagen",
     "drawer": {
       "addTitle": "Nieuw secret",
       "editTitle": "Secret bewerken",
+      "viewTitle": "Geheim",
       "name": "Naam",
       "nameHelp": "Letters, cijfers en _, beginnend met een letter of _. Kan later niet worden gewijzigd.",
       "namePlaceholder": "bijv. {example}",
       "readOnlyHelp": "Kan niet worden gewijzigd.",
       "description": "Beschrijving",
       "descriptionPlaceholder": "Waarvoor deze waarde is",
-      "source": "Bron",
-      "sourceLocal": "Lokale waarde",
-      "sourceCloud": "Cloud-secret",
+      "source": "Opgeslagen in",
+      "sourceExternal": "Externe vault",
       "sourceHelp": "Kan later niet worden gewijzigd.",
-      "sourceCloudHelp": "Wordt bij gebruik uit een externe vault gelezen. Kan later niet worden gewijzigd.",
-      "sourceNoManageHelp": "Cloud-secret vereist de bevoegdheid om externe vaults te beheren. Kan later niet worden gewijzigd.",
+      "sourceExternalHelp": "Wordt bij elk gebruik uit de externe vault gelezen. Kan later niet worden gewijzigd.",
+      "sourceNoManageHelp": "Secrets uit een externe vault vereisen de beheermachtiging voor externe vaults. Kan later niet worden gewijzigd.",
       "value": "Waarde",
-      "valueHelp": "Alleen schrijven. Minimaal 4 tekens.",
+      "valueHelp": "Alleen schrijven. Waarden korter dan 4 bytes worden niet gemaskeerd in antwoorden of logs.",
       "valuePlaceholder": "Voer waarde in",
       "showValue": "Waarde tonen",
       "hideValue": "Waarde verbergen",
@@ -42334,14 +42445,15 @@
       "versionHelpAzure": "Versie-ID.",
       "jsonKey": "JSON-sleutel",
       "jsonKeyHelp": "Voor een JSON-geheim: één veld op het hoogste niveau.",
-      "pointerReadonly": "Om te wijzigen waar dit geheim wordt gelezen, is de beheermachtiging voor de externe vault nodig."
+      "pointerReadonly": "Om te wijzigen waar dit geheim wordt gelezen, is de beheermachtiging voor de externe vault nodig.",
+      "shortValueWarning": "{name} is korter dan 4 bytes en wordt daarom niet gemaskeerd in antwoorden of logs."
     },
     "errors": {
       "nameInvalid": "Gebruik letters, cijfers en _, beginnend met een letter of _.",
       "nameTaken": "Er bestaat al een geheim met deze naam.",
       "nameReferenced": "Iets verwijst al naar deze naam. Kies een andere naam.",
-      "valueTooShort": "Gebruik minimaal 4 tekens.",
       "backendRequired": "Kies een externe vault.",
+      "locatorRequired": "Geef aan waar het geheim in de kluis staat.",
       "notFound": "Dit geheim of deze externe vault bestaat niet meer.",
       "forbiddenLead": "Je hebt geen toestemming om dit geheim te wijzigen.",
       "forbiddenDetail": "Neem contact op met je beheerder als je denkt dat je toegang zou moeten hebben.",
@@ -42358,7 +42470,7 @@
     },
     "backends": {
       "emptyTitle": "Nog geen externe vaults",
-      "emptyDesc": "Een externe vault is één cloudaccount waaruit OpenObserve geheimen leest. Het leest alleen; het schrijft er nooit.",
+      "emptyDesc": "Een externe vault is een secretmanager-account waaruit OpenObserve secrets leest. Het leest alleen; het schrijft er nooit naartoe.",
       "emptyActionDesc": "{first}, {second} of {third}",
       "search": "Externe vaults zoeken",
       "forbiddenDesc": "Voor het beheren van externe vaults is een aparte bevoegdheid nodig. Neem contact op met je beheerder als je denkt dat je toegang zou moeten hebben.",
@@ -42366,7 +42478,7 @@
       "colProvider": "Provider",
       "colConfiguration": "Configuratie",
       "colUpdated": "Bijgewerkt",
-      "azureConfig": "{cloud} cloud · tenant {tenant}",
+      "azureConfig": "{cloud}-cloud · tenant {tenant}",
       "cloudPublic": "Openbaar",
       "cloudUsgov": "Amerikaanse overheid",
       "cloudChina": "China",
@@ -42454,6 +42566,8 @@
       "createPersists": "Het geheim wordt nu aangemaakt, zelfs als je dit formulier verlaat zonder op te slaan.",
       "valueHelp": "Alleen schrijven. Niemand kan het teruglezen.",
       "uses": "Wordt gebruikt door {names}.",
+      "usesNoRedirect": "Gebruikt {names}. Omleidingen worden niet gevolgd.",
+      "noRedirect": "Omleidingen worden niet gevolgd.",
       "row": {
         "noUse": "Je kunt dit geheim niet gebruiken",
         "insecure": "Wordt alleen via https verzonden"
@@ -42472,7 +42586,13 @@
         "insecureTransport": "Een geheim wordt alleen via https verzonden.",
         "refTypo": "Schrijf een verwijzing als {example}, zonder spaties.",
         "storeDisabled": "Geheimen zijn hier niet beschikbaar.",
-        "fieldRefused": "Dit veld kan geen geheim bevatten."
+        "fieldRefused": "Dit veld kan geen geheim bevatten.",
+        "followsRedirects": "Een geheim wordt alleen verzonden door een controle die geen doorverwijzingen volgt. Zet 'Doorverwijzingen volgen' uit.",
+        "nameAmbiguous": "Twee geheimen komen overeen met deze verwijzing omdat hun namen alleen in hoofdletters verschillen. Hernoem er een.",
+        "authzUnavailable": "Machtigingen konden niet worden gecontroleerd. Probeer het over een paar minuten opnieuw.",
+        "fetchUnavailable": "De externe vault is niet bereikbaar. Probeer het over een paar minuten opnieuw.",
+        "fetchFailed": "Een geheim waarnaar wordt verwezen, kon niet uit de externe vault worden gelezen.",
+        "slackRefNotAllowed": "Alleen het clientgeheim kan uit de geheimenopslag komen."
       }
     },
     "platform": {

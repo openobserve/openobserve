@@ -32,6 +32,6 @@ export function useKnownSecretNames(value: () => string): ComputedRef<ReadonlySe
   });
   // Refs match names without case, so the set holds the upper-cased form `usesText` looks up.
   return computed(() =>
-    list.data.value ? new Set(list.data.value.map((s) => foldSecretName(s.name))) : null,
+    list.data.value ? new Set(list.data.value.secrets.map((s) => foldSecretName(s.name))) : null,
   );
 }

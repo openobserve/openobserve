@@ -50,7 +50,7 @@ use infra::redact::Redactor;
 use super::{
     context::NotificationContext,
     format::derive_channel_format,
-    platform::platform_of,
+    platform::{Platform, platform_of},
     preview::synthetic_context,
     render::render,
     resolve::resolve_content,
@@ -70,6 +70,15 @@ static RATE_LIMITER: LazyLock<RwLock<HashMap<String, (i64, u32)>>> =
 
 /// Longest receiver body a test-send error shows.
 const MAX_ERROR_BODY_CHARS: usize = 200;
+
+/// Hosts of the sample links in `preview::synthetic_context` and `examples`.
+const SAMPLE_HOSTS: [&str; 2] = ["https://example.openobserve.ai", "https://o2.acme.com"];
+
+/// A metadata ref the store gave no value: a test never sends its text and never drops it.
+#[cfg(feature = "enterprise")]
+const UNRESOLVED_METADATA_REF: &str = "use_denied";
+#[cfg(not(feature = "enterprise"))]
+const UNRESOLVED_METADATA_REF: &str = "store_disabled";
 
 #[derive(Debug)]
 pub enum TestSendError {
@@ -180,7 +189,8 @@ pub fn build_test_message(
     dest_type: &DestinationType,
     spec: &ContentSpec,
 ) -> Result<RenderedMessage, TestSendError> {
-    Ok(build_test_message_with_title(dest_type, spec, NotificationKind::Alert)?.1)
+    let ctx = test_context(NotificationKind::Alert);
+    Ok(build_test_message_with_title(dest_type, spec, NotificationKind::Alert, &ctx)?.1)
 }
 
 /// Same as [`build_test_message`], but also returns the marked title used to
@@ -191,25 +201,25 @@ fn build_test_message_with_title(
     dest_type: &DestinationType,
     spec: &ContentSpec,
     kind: NotificationKind,
+    ctx: &NotificationContext,
 ) -> Result<(String, RenderedMessage), TestSendError> {
     // Hold the draft to the same bar `templates::save` applies, so a
     // test-send cannot "succeed" on a template that cannot be saved.
     spec.validate().map_err(TestSendError::InvalidContent)?;
 
     let format = derive_channel_format(dest_type);
-    let ctx = test_context(kind);
     // The live path (`notify::route`) skips this platform for this event, so a test must not send.
     if platform_of(dest_type).is_some() && kind.platform_action(ctx.event) == PlatformAction::Skip {
         return Err(TestSendError::PlatformSkipped(kind));
     }
-    let mut content = resolve_content(spec, &ctx, format.channel_family());
+    let mut content = resolve_content(spec, ctx, format.channel_family());
     content.title = format!("{TEST_MARKER}{}", content.title);
     let title = content.title.clone();
 
     let rendered =
-        render(format, &content, &ctx).map_err(|e| TestSendError::RenderFailed(e.to_string()))?;
+        render(format, &content, ctx).map_err(|e| TestSendError::RenderFailed(e.to_string()))?;
 
-    Ok((title, rendered))
+    Ok((title, with_routing_key(dest_type, ctx, rendered)))
 }
 
 /// The sample a test-send renders: the alert fixture, or the kind's own example.
@@ -217,6 +227,89 @@ fn test_context(kind: NotificationKind) -> NotificationContext {
     match kind {
         NotificationKind::Alert => synthetic_context(Some(AlertLevel::Critical)),
         kind => super::examples::example_context(kind, false),
+    }
+}
+
+/// [`test_context`] with `org_id`'s links on this deployment and the metadata a live send of
+/// `dest_type` renders with, prebuilt credential defaults included.
+fn send_context(
+    kind: NotificationKind,
+    org_id: &str,
+    web_root: &str,
+    dest_type: &DestinationType,
+) -> NotificationContext {
+    let mut ctx = test_context(kind);
+    on_deployment(&mut ctx, org_id, web_root);
+    ctx.metadata = send_metadata(dest_type);
+    ctx
+}
+
+/// Points the sample's org and links at `org_id` under `web_root`.
+fn on_deployment(ctx: &mut NotificationContext, org_id: &str, web_root: &str) {
+    let sample_org = std::mem::replace(&mut ctx.org_name, org_id.to_string());
+    let (from, to) = (
+        format!("org_identifier={sample_org}"),
+        format!("org_identifier={org_id}"),
+    );
+    for url in [&mut ctx.alert_url, &mut ctx.alert_detail_url] {
+        if let Some(path) = SAMPLE_HOSTS.iter().find_map(|h| url.strip_prefix(h)) {
+            *url = format!("{web_root}{}", path.replace(&from, &to));
+        }
+    }
+}
+
+/// The metadata `send::notification_metadata` gives a live send: the endpoint's own, then
+/// the prebuilt type's credential defaults for keys it leaves blank.
+fn send_metadata(dest_type: &DestinationType) -> Vec<(String, String)> {
+    let DestinationType::Http(endpoint) = dest_type else {
+        return Vec::new();
+    };
+    let mut metadata: Vec<(String, String)> = endpoint
+        .metadata
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    metadata.sort();
+    let prebuilt_type = endpoint
+        .destination_type
+        .as_deref()
+        .or_else(|| endpoint.metadata.get("prebuilt_type").map(String::as_str));
+    for (key, value) in prebuilt_type
+        .map(config::prebuilt_loader::credential_metadata_defaults)
+        .unwrap_or_default()
+    {
+        match metadata.iter_mut().find(|(existing, _)| existing == key) {
+            Some((_, existing)) if existing.trim().is_empty() => *existing = value.clone(),
+            Some(_) => {}
+            None => metadata.push((key.clone(), value.clone())),
+        }
+    }
+    metadata
+}
+
+/// A live PagerDuty send gets its routing key from `platform::stamp_key`, which needs an
+/// episode a test has not got, so the test stamps the key alone.
+fn with_routing_key(
+    dest_type: &DestinationType,
+    ctx: &NotificationContext,
+    rendered: RenderedMessage,
+) -> RenderedMessage {
+    let RenderedMessage::Http { body } = &rendered else {
+        return rendered;
+    };
+    let key = ctx
+        .metadata
+        .iter()
+        .find(|(k, v)| k == "routing_key" && !v.is_empty());
+    let (Some(Platform::PagerDuty), Some((_, key))) = (platform_of(dest_type), key) else {
+        return rendered;
+    };
+    let Ok(serde_json::Value::Object(mut event)) = serde_json::from_str(body) else {
+        return rendered;
+    };
+    event.insert("routing_key".into(), serde_json::Value::String(key.clone()));
+    RenderedMessage::Http {
+        body: serde_json::Value::Object(event).to_string(),
     }
 }
 
@@ -230,9 +323,10 @@ pub async fn test_send(
     spec: &ContentSpec,
     kind: NotificationKind,
 ) -> Result<String, TestSendError> {
+    let web_root = web_root();
     if let DestinationType::SlackApp(target) = dest_type {
         spec.validate().map_err(TestSendError::InvalidContent)?;
-        let ctx = test_context(kind);
+        let ctx = send_context(kind, org_id, &web_root, dest_type);
         let content = resolve_content(spec, &ctx, "slack");
         let wire = crate::alerts::slack_publish::wire_from_content(&content, &ctx);
         check_rate_limit(user_id)?;
@@ -240,9 +334,10 @@ pub async fn test_send(
             .await
             .map_err(|e| TestSendError::DispatchFailed(e.to_string()));
     }
-    let (title, rendered) = build_test_message_with_title(dest_type, spec, kind)?;
-    // A test renders a sample, never the destination's metadata, so its refs are not fetched.
-    let dest_type = &without_metadata_refs(dest_type);
+    // Content is checked on a render without metadata refs, before anything is fetched or charged.
+    let stripped = without_metadata_refs(dest_type);
+    let ctx = send_context(kind, org_id, &web_root, &stripped);
+    let (title, rendered) = build_test_message_with_title(&stripped, spec, kind, &ctx)?;
     email_reaches_a_member(org_id, dest_type)
         .await
         .map_err(|e| TestSendError::DispatchFailed(dispatch_error_text(&e, None)))?;
@@ -253,9 +348,23 @@ pub async fn test_send(
     let resolved = secret_headers::resolve_send_type(org_id, dest_name, dest_type)
         .await
         .map_err(TestSendError::SecretRef)?;
-    let (dest_type, values) = match resolved {
-        Some((with_values, values)) => (with_values, Some(std::sync::Arc::new(values))),
-        None => (dest_type.clone(), None),
+    let has_metadata_refs = !secret_headers::secret_metadata_keys(dest_type).is_empty();
+    let (dest_type, title, rendered, values) = match resolved {
+        Some((with_values, values)) => {
+            let (title, rendered) = if has_metadata_refs {
+                render_with_values(org_id, dest_type, &with_values, spec, kind, &values)?
+            } else {
+                (title, rendered)
+            };
+            let values = std::sync::Arc::new(values);
+            (with_values, title, rendered, Some(values))
+        }
+        None if has_metadata_refs => {
+            return Err(TestSendError::SecretRef(SecretRefused(
+                UNRESOLVED_METADATA_REF,
+            )));
+        }
+        None => (stripped, title, rendered, None),
     };
     let sent = dispatch_test_message(org_id, &dest_type, &title, rendered);
     let sent = match &values {
@@ -267,6 +376,48 @@ pub async fn test_send(
         .map_err(|e| TestSendError::DispatchFailed(dispatch_error_text(&e, redactor)))
 }
 
+/// A form test's body: `template` rendered here on the sample alert with the metadata of
+/// `resolved`, so a ref the form holds in `unresolved` is filled by the store, never sent as text.
+pub fn render_form_body(
+    org_id: &str,
+    template: &str,
+    unresolved: &DestinationType,
+    resolved: &DestinationType,
+) -> String {
+    let mut ctx = test_context(NotificationKind::Alert);
+    on_deployment(&mut ctx, org_id, &web_root());
+    if let DestinationType::Http(endpoint) = resolved {
+        ctx.metadata = endpoint
+            .metadata
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        ctx.metadata.sort();
+        ctx.secret_metadata = secret_headers::secret_metadata_keys(unresolved);
+    }
+    super::custom::apply_custom_template(template, &ctx, false)
+}
+
+/// The saved test's title and body rendered from `resolved`, whose metadata holds the store's
+/// values for the refs of `stored`; a render error never shows a value.
+fn render_with_values(
+    org_id: &str,
+    stored: &DestinationType,
+    resolved: &DestinationType,
+    spec: &ContentSpec,
+    kind: NotificationKind,
+    values: &secret_headers::Sent,
+) -> Result<(String, RenderedMessage), TestSendError> {
+    let mut ctx = send_context(kind, org_id, &web_root(), resolved);
+    ctx.secret_metadata = secret_headers::secret_metadata_keys(stored);
+    build_test_message_with_title(resolved, spec, kind, &ctx).map_err(|e| match e {
+        TestSendError::RenderFailed(text) => {
+            TestSendError::RenderFailed(values.redactor().redact(&text))
+        }
+        e => e,
+    })
+}
+
 /// `dest_type` without the metadata values that hold a `{{secrets.NAME}}` ref.
 fn without_metadata_refs(dest_type: &DestinationType) -> DestinationType {
     let mut kept = dest_type.clone();
@@ -274,6 +425,11 @@ fn without_metadata_refs(dest_type: &DestinationType) -> DestinationType {
         endpoint.metadata.retain(|_, v| !mentions_secrets(v));
     }
     kept
+}
+
+fn web_root() -> String {
+    let cfg = get_config();
+    format!("{}{}", cfg.common.web_url, cfg.common.base_uri)
 }
 
 /// Fails when an email destination has no org-member recipient left, so a test that would
@@ -475,8 +631,13 @@ mod tests {
             sns_topic_arn: "arn:aws:sns:us-east-1:123456789012:topic".into(),
             aws_region: "us-east-1".into(),
         });
-        let (title, rendered) =
-            build_test_message_with_title(&dest, &sample_spec(), NotificationKind::Alert).unwrap();
+        let (title, rendered) = build_test_message_with_title(
+            &dest,
+            &sample_spec(),
+            NotificationKind::Alert,
+            &test_context(NotificationKind::Alert),
+        )
+        .unwrap();
         assert!(title.starts_with(TEST_MARKER));
         assert_eq!(title, format!("{TEST_MARKER}Sample CPU alert fired"));
         match rendered {
@@ -500,6 +661,7 @@ mod tests {
                 &platform_dest(platform),
                 &sample_spec(),
                 NotificationKind::Downtime,
+                &test_context(NotificationKind::Downtime),
             )
             .expect_err("a live downtime send skips this platform");
             assert!(matches!(
@@ -515,14 +677,20 @@ mod tests {
             &platform_dest("pagerduty"),
             &sample_spec(),
             NotificationKind::Alert,
+            &test_context(NotificationKind::Alert),
         )
         .expect("a live alert firing triggers the platform");
     }
 
     #[test]
     fn a_downtime_test_to_slack_still_builds() {
-        build_test_message_with_title(&slack_dest(), &sample_spec(), NotificationKind::Downtime)
-            .expect("only platforms are skipped");
+        build_test_message_with_title(
+            &slack_dest(),
+            &sample_spec(),
+            NotificationKind::Downtime,
+            &test_context(NotificationKind::Downtime),
+        )
+        .expect("only platforms are skipped");
     }
 
     /// Requests that fail before dispatch do not use the caller's test-send quota.
@@ -571,6 +739,202 @@ mod tests {
             body: Some(body.to_string()),
         }
         .into()
+    }
+
+    #[test]
+    fn a_form_test_body_is_rendered_with_the_store_value_of_a_ref_routing_key() {
+        let with_key = |key: &str| {
+            DestinationType::Http(Endpoint {
+                url: "https://events.pagerduty.com/v2/enqueue".into(),
+                destination_type: Some("pagerduty".into()),
+                metadata: [
+                    ("routing_key".to_string(), key.to_string()),
+                    ("severity".to_string(), "critical".to_string()),
+                ]
+                .into(),
+                ..Default::default()
+            })
+        };
+        let unresolved = with_key("{{secrets.pd_key}}");
+        let resolved = with_key("pd-{alert_name}");
+        let template =
+            r#"{"routing_key":"{routing_key}","severity":"{severity}","summary":"{alert_name}"}"#;
+        let body = render_form_body("default", template, &unresolved, &resolved);
+        let body: serde_json::Value = serde_json::from_str(&body).expect(&body);
+        assert_eq!(body["routing_key"], "pd-{alert_name}");
+        assert_eq!(body["severity"], "critical");
+        assert_eq!(body["summary"], "Sample CPU alert");
+    }
+
+    #[test]
+    fn a_saved_pagerduty_test_carries_the_destinations_plain_routing_key() {
+        let dest = DestinationType::Http(Endpoint {
+            url: "https://events.pagerduty.com/v2/enqueue".into(),
+            destination_type: Some("pagerduty".into()),
+            metadata: [("routing_key".to_string(), "abc".to_string())].into(),
+            ..Default::default()
+        });
+        let kind = NotificationKind::Alert;
+        let ctx = send_context(kind, "acme_org", "https://o2.example.net", &dest);
+        let (_, rendered) =
+            build_test_message_with_title(&dest, &sample_spec(), kind, &ctx).unwrap();
+        let RenderedMessage::Http { body } = rendered else {
+            panic!("expected Http rendered message");
+        };
+        let event: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(event["routing_key"], "abc", "{body}");
+
+        let stripped = without_metadata_refs(&with_metadata(&dest, "{{secrets.PD}}"));
+        let ctx = send_context(kind, "acme_org", "https://o2.example.net", &stripped);
+        let (_, rendered) =
+            build_test_message_with_title(&stripped, &sample_spec(), kind, &ctx).unwrap();
+        let RenderedMessage::Http { body } = rendered else {
+            panic!("expected Http rendered message");
+        };
+        assert!(!body.contains("routing_key"), "{body}");
+    }
+
+    fn with_metadata(dest: &DestinationType, routing_key: &str) -> DestinationType {
+        let mut dest = dest.clone();
+        if let DestinationType::Http(endpoint) = &mut dest {
+            endpoint
+                .metadata
+                .insert("routing_key".into(), routing_key.into());
+        }
+        dest
+    }
+
+    fn webhook_with_token(token: &str) -> DestinationType {
+        DestinationType::Http(Endpoint {
+            url: "https://hooks.example.net/in".into(),
+            metadata: [
+                ("credential_token".to_string(), token.to_string()),
+                ("team".to_string(), "ops".to_string()),
+            ]
+            .into(),
+            ..Default::default()
+        })
+    }
+
+    fn http_body(rendered: RenderedMessage) -> serde_json::Value {
+        let RenderedMessage::Http { body } = rendered else {
+            panic!("expected Http rendered message");
+        };
+        serde_json::from_str(&body).expect(&body)
+    }
+
+    #[test]
+    fn a_saved_test_renders_the_store_value_of_a_metadata_ref() {
+        let kind = NotificationKind::Alert;
+        let values = secret_headers::Sent::new(Redactor::for_attempt(["tok-9876", "pd-key"]));
+        let stored = webhook_with_token("{{secrets.TOK}}");
+        let resolved = webhook_with_token("tok-9876");
+        let (_, rendered) =
+            render_with_values("o", &stored, &resolved, &sample_spec(), kind, &values).unwrap();
+        let body = http_body(rendered);
+        assert_eq!(body["context"]["credential_token"], "tok-9876", "{body}");
+        assert_eq!(body["context"]["team"], "ops", "{body}");
+        assert!(!body.to_string().contains("{{secrets."), "{body}");
+
+        let pd = DestinationType::Http(Endpoint {
+            url: "https://events.pagerduty.com/v2/enqueue".into(),
+            destination_type: Some("pagerduty".into()),
+            ..Default::default()
+        });
+        let (stored, resolved) = (
+            with_metadata(&pd, "{{secrets.PD}}"),
+            with_metadata(&pd, "pd-key"),
+        );
+        let (_, rendered) =
+            render_with_values("o", &stored, &resolved, &sample_spec(), kind, &values).unwrap();
+        assert_eq!(http_body(rendered)["routing_key"], "pd-key");
+    }
+
+    #[tokio::test]
+    async fn a_saved_test_with_plain_metadata_fetches_nothing() {
+        let plain = webhook_with_token("tok-plain");
+        assert!(secret_headers::secret_metadata_keys(&plain).is_empty());
+        let resolved = secret_headers::resolve_send_type("o", "hook", &plain).await;
+        assert!(
+            matches!(resolved, Ok(None)),
+            "a plain destination is never resolved"
+        );
+    }
+
+    /// OSS has no store, so a metadata ref gets no value; `hooks.invalid` shows any send.
+    #[cfg(not(feature = "enterprise"))]
+    #[test]
+    fn a_metadata_ref_without_a_value_fails_the_test_and_sends_nothing() {
+        let _guard = rate_limit_guard();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let dest = webhook_with_token("{{secrets.TOK}}");
+        let DestinationType::Http(mut endpoint) = dest else {
+            unreachable!()
+        };
+        endpoint.url = "https://hooks.invalid/in".into();
+        let dest = DestinationType::Http(endpoint);
+        let tested = rt.block_on(test_send(
+            "o",
+            "metadata-ref-user",
+            "hook",
+            &dest,
+            &sample_spec(),
+            NotificationKind::Alert,
+        ));
+        assert!(
+            matches!(
+                tested,
+                Err(TestSendError::SecretRef(SecretRefused("store_disabled")))
+            ),
+            "{tested:?}"
+        );
+    }
+
+    #[test]
+    fn a_saved_test_renders_the_prebuilt_credential_defaults() {
+        let dest = DestinationType::Http(Endpoint {
+            url: "https://api.opsgenie.com/v2/alerts".into(),
+            destination_type: Some("opsgenie".into()),
+            ..Default::default()
+        });
+        let ctx = send_context(NotificationKind::Alert, "o", "https://h", &dest);
+        assert!(
+            ctx.metadata
+                .iter()
+                .any(|(k, v)| k == "credential_priority" && v == "P3"),
+            "{:?}",
+            ctx.metadata
+        );
+    }
+
+    #[test]
+    fn a_test_links_to_the_callers_org_on_this_deployment() {
+        let web = "https://o2.example.net/base";
+        let alert = send_context(NotificationKind::Alert, "acme_org", web, &slack_dest());
+        assert_eq!(alert.org_name, "acme_org");
+        assert_eq!(alert.alert_url, format!("{web}/alerts/sample"));
+        assert_eq!(
+            alert.alert_detail_url,
+            format!("{web}/web/alerts/detail/sample?org_identifier=acme_org")
+        );
+        let incident = send_context(NotificationKind::Incident, "acme_org", web, &slack_dest());
+        for url in [&incident.alert_url, &incident.alert_detail_url] {
+            assert!(url.is_empty() || url.starts_with(web), "{url}");
+            assert!(!url.contains("org_identifier=acme&"), "{url}");
+            assert!(!url.ends_with("org_identifier=acme"), "{url}");
+        }
+
+        let body = render_form_body(
+            "acme_org",
+            "{alert_url} {org_name}",
+            &slack_dest(),
+            &slack_dest(),
+        );
+        assert!(!body.contains("example.openobserve.ai"), "{body}");
+        assert!(body.ends_with(" acme_org"), "{body}");
     }
 
     #[test]

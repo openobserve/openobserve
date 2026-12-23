@@ -21,7 +21,7 @@ import { queryClient } from "@/composables/query/queryClient";
 import * as queries from "@/services/kubernetes.queries";
 import { useKubernetesInventory, type K8sTime } from "./useKubernetesInventory";
 import { CLUSTER_QUERIES, QUERY_STREAM, queryText, type QueryId } from "./kubernetesQueries";
-import { col, setStreamColumns } from "./kubernetesFlatten";
+import { col, setStreamColumns, withStreamColumns } from "./kubernetesFlatten";
 import { parseUrlState, type K8sUrlState } from "./kubernetesUrlState";
 
 const getStreams = vi.fn();
@@ -384,7 +384,9 @@ describe("useKubernetesInventory", () => {
 
     it("clears the previous column set when a later stream load fails", async () => {
       await setup({ view: "events" }, { eventFields: ["k8s_cluster", "body"] });
-      expect(col(["kind"])).toBe("json_get_str(body,'object','kind')");
+      expect(withStreamColumns("k8s_events", () => col(["kind"]))).toBe(
+        "json_get_str(body,'object','kind')",
+      );
       getStreams.mockRejectedValue(new Error("down"));
       const inv = useKubernetesInventory(
         () => parseUrlState({ view: "events" }),
@@ -392,7 +394,7 @@ describe("useKubernetesInventory", () => {
         () => "org2",
       );
       await inv.loadStreams();
-      expect(col(["kind"])).toBe("body_object_kind");
+      expect(withStreamColumns("k8s_events", () => col(["kind"]))).toBe("body_object_kind");
     });
   });
 

@@ -63,6 +63,8 @@ pub struct RuleView {
     pub condition: Option<ConditionGroup>,
     pub condition_text: Option<String>,
     pub field: Option<String>,
+    /// The labels an `aggregation` rule merges away.
+    pub labels: Vec<String>,
     pub path: String,
     pub state: String,
     pub reported_by_user: bool,
@@ -80,6 +82,10 @@ impl RuleView {
             .condition
             .as_deref()
             .and_then(|c| serde_json::from_str(c).ok());
+        let (field, labels) = rule.kind.parse().map_or_else(
+            |_| (rule.field.clone(), Vec::new()),
+            |kind| RuleTarget::read_field(kind, rule.field.as_deref()),
+        );
         Self {
             id: rule.id.clone(),
             stream_type: rule.stream_type.clone(),
@@ -87,7 +93,8 @@ impl RuleView {
             kind: rule.kind.clone(),
             condition_text: condition.as_ref().map(describe),
             condition,
-            field: rule.field.clone(),
+            field,
+            labels,
             path: rule.path.clone(),
             state: rule.state.clone(),
             reported_by_user: rule.reported_by_user,
@@ -254,8 +261,8 @@ pub struct FleetTargetsQuery {
 pub struct FleetEffectView {
     pub config_id: String,
     pub pipeline: Option<String>,
-    /// `draft_in_fleet`, `draft_discarded`, `published_not_rolled_out`, `rolling_out` or
-    /// `rolled_out`.
+    /// `draft_in_fleet`, `draft_discarded`, `incomplete`, `published_not_rolled_out`,
+    /// `rolling_out` or `rolled_out`.
     pub state: String,
     pub version: Option<i64>,
     pub started_at: Option<i64>,
@@ -438,7 +445,21 @@ pub fn effect_queries(
             format!("SUM(CASE WHEN {condition} THEN 1 ELSE 0 END)")
         }
         (RuleKind::Field, _, Some(field)) => format!("COUNT({})", quote_identifier(field)),
+        (RuleKind::Aggregation, ..) => {
+            let carried: Vec<String> = valid
+                .target
+                .labels
+                .iter()
+                .map(|label| format!("COALESCE({}, '') <> ''", quote_identifier(label)))
+                .collect();
+            format!("SUM(CASE WHEN {} THEN 1 ELSE 0 END)", carried.join(" OR "))
+        }
         _ => "COUNT(*)".to_string(),
+    };
+    // A merge is judged by its labels leaving, and shown by the rows it leaves.
+    let daily_quantity = match valid.target.kind {
+        RuleKind::Aggregation => "COUNT(*)",
+        _ => quantity.as_str(),
     };
     let stream = quote_identifier(&valid.target.stream_name);
     let sql = format!("SELECT COUNT(*) AS total, {quantity} AS quantity FROM {stream}");
@@ -458,7 +479,7 @@ pub fn effect_queries(
     let first = before.start_time - before.start_time.rem_euclid(day_micros(1));
     let daily = CountQuery {
         sql: format!(
-            "SELECT histogram(_timestamp, '1 day') AS day, COUNT(*) AS total, {quantity} AS quantity FROM {stream} GROUP BY day ORDER BY day"
+            "SELECT histogram(_timestamp, '1 day') AS day, COUNT(*) AS total, {daily_quantity} AS quantity FROM {stream} GROUP BY day ORDER BY day"
         ),
         start_time: first,
         end_time: now.min(first + day_micros(EFFECT_CHART_DAYS)),
@@ -494,6 +515,10 @@ pub fn pipeline_view(valid: &ValidTarget) -> PipelineView {
                 "A pipeline runs after ingest has parsed and metered the data, so it cannot stop a stream; drop it at the sender."
                     .to_string(),
             ),
+            ..Default::default()
+        },
+        RuleKind::Aggregation => PipelineView {
+            not_offered: Some("A pipeline cannot aggregate a counter; do it at the sender.".to_string()),
             ..Default::default()
         },
     }
@@ -941,6 +966,8 @@ mod tests {
                     conditions,
                 }),
                 field: None,
+                labels: Vec::new(),
+                window_secs: None,
             },
         )
         .unwrap()
@@ -1114,6 +1141,8 @@ mod tests {
                 stream_name: "app".into(),
                 condition: None,
                 field: Some("request.headers".into()),
+                labels: Vec::new(),
+                window_secs: None,
             },
         )
         .unwrap();
@@ -1126,6 +1155,37 @@ mod tests {
             pipeline_view(&field).vrl.as_deref(),
             Some("del(.\"request.headers\")")
         );
+    }
+
+    #[test]
+    fn an_aggregation_rule_counts_rows_still_carrying_a_label_and_charts_all_rows() {
+        let valid = validate_target(
+            "acme",
+            &RuleTarget {
+                kind: RuleKind::Aggregation,
+                stream_type: StreamType::Metrics,
+                stream_name: "requests_total".into(),
+                condition: None,
+                field: None,
+                labels: vec!["pod".into(), "node".into()],
+                window_secs: Some(30),
+            },
+        )
+        .unwrap();
+        let queries = effect_queries(&valid, None, 0, day_micros(1));
+        assert_eq!(
+            queries.after.sql,
+            "SELECT COUNT(*) AS total, SUM(CASE WHEN COALESCE(\"node\", '') <> '' OR COALESCE(\"pod\", '') <> '' THEN 1 ELSE 0 END) AS quantity FROM \"requests_total\""
+        );
+        assert!(
+            queries
+                .daily
+                .sql
+                .contains("COUNT(*) AS total, COUNT(*) AS quantity"),
+            "{}",
+            queries.daily.sql
+        );
+        assert!(pipeline_view(&valid).not_offered.is_some());
     }
 
     #[test]
@@ -1331,6 +1391,8 @@ mod tests {
                 stream_name: "app".into(),
                 condition: None,
                 field: Some(name.into()),
+                labels: Vec::new(),
+                window_secs: None,
             },
         )
         .unwrap()

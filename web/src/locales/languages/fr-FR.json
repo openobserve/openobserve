@@ -1306,7 +1306,9 @@
       "keepInBrowser": "Conserver dans ce navigateur",
       "leaveMessageInBrowser": "Enregistrez cet élément ({entity}), conservez vos modifications dans ce navigateur, ou abandonnez-les.",
       "retentionInBrowser": "Les modifications sont conservées dans ce navigateur pendant {days} jours, ou jusqu'à votre déconnexion. Seules les {max} plus récentes de chaque type sont conservées.",
-      "dotUndated": "Brouillon non enregistré"
+      "dotUndated": "Brouillon non enregistré",
+      "changedOnServerRefused": "Cet élément ({entity}) a été modifié après l'enregistrement de votre brouillon : l'enregistrement du brouillon sera donc refusé. Choisissez « Repartir de zéro » pour modifier la dernière version.",
+      "changedOnServerRefusedInBrowser": "Cet élément ({entity}) a été modifié après la conservation de vos modifications dans ce navigateur : leur enregistrement sera donc refusé. Choisissez « Repartir de zéro » pour modifier la dernière version."
     },
     "justNow": "à l'instant"
   },
@@ -9344,7 +9346,7 @@
     "scatterSizeMax": "Taille max. du point",
     "yAxisHardMin": "Min. fixe de l'axe Y",
     "yAxisHardMax": "Max. fixe de l'axe Y",
-    "yAxisHardRangeTooltip": "L'axe s'arrête exactement à cette valeur ; les valeurs au-delà sont coupées. Prime sur le min et le max souples.",
+    "yAxisHardRangeTooltip": "L'axe s'arrête exactement à cette valeur ; les valeurs au-delà sont tronquées. Remplace les valeurs min et max souples. Les séries sur l'axe y de droite conservent leur propre plage.",
     "yAxisScale": "Échelle de l'axe Y",
     "yAxisScaleLinear": "Linéaire",
     "yAxisScaleLog": "Logarithmique",
@@ -9527,6 +9529,8 @@
     "seriesFormattingLegendSeries": "Séries de la légende",
     "seriesFormattingAllAdded": "Toutes les séries sont ajoutées",
     "seriesFormattingNoSeries": "Aucune série pour l'instant. Exécutez d'abord la requête.",
+    "seriesFormattingQueryNoSeries": "La requête n'a renvoyé aucune série.",
+    "seriesFormattingRuleHasError": "Cette règle contient une erreur à corriger avant l'enregistrement",
     "seriesFormattingNoMatchingSeries": "Aucune série correspondante",
     "seriesFormattingBadgeName": "Nom",
     "seriesFormattingBadgeRegex": "Regex",
@@ -9566,7 +9570,9 @@
     "seriesStyleLineDashed": "Tirets",
     "seriesStyleLineDotted": "Pointillés",
     "seriesStyleLineWidth": "Épaisseur",
+    "seriesStyleLineWidthRange": "La largeur doit être comprise entre 0 et {max}",
     "seriesStyleFillOpacity": "Opacité du remplissage (%)",
+    "seriesStyleFillOpacityRange": "L'opacité de remplissage doit être comprise entre 0 et 100",
     "seriesStyleShowPoints": "Points",
     "seriesStylePointsDefault": "Points : valeur par défaut du panneau",
     "seriesStylePointsShow": "Afficher les points",
@@ -14182,8 +14188,17 @@
             "managed_db": "Base de données managée",
             "pod": "Pod",
             "workload": "Charge de travail",
-            "k8s_node": "Nœud Kubernetes"
+            "k8s_node": "Nœud Kubernetes",
+            "net_device": "Équipement réseau"
           },
+          "reason": {
+            "seenDownBy": "Détecté hors ligne par {count} voisin | Détecté hors ligne par {count} voisins",
+            "isolated": "Isolé"
+          },
+          "cableDown": "{down} sur {cables} lien hors ligne | {down} sur {cables} liens hors ligne",
+          "chassisId": "ID du châssis : {value}",
+          "address": "Adresse : {value}",
+          "moreNetwork": "{count} autre voisin ou hôte rattaché non sain non affiché | {count} autres voisins ou hôtes rattachés non sains non affichés",
           "cluster": "Cluster : {value}",
           "namespace": "Espace de noms : {value}",
           "controller": "Contrôleur : {kind}",
@@ -14223,7 +14238,9 @@
           "related": "Possiblement lié"
         },
         "evidence": {
-          "errors": "Appels de {client} vers {server} en échec depuis {time}."
+          "errors": "Appels de {client} vers {server} en échec depuis {time}.",
+          "ports_down": "Liens entre {client} et {server} hors ligne depuis {time}.",
+          "cut_off": "{server} est coupé du réseau depuis {time}."
         },
         "viewOnMap": "Voir sur la carte des incidents",
         "serviceMapTab": "Carte des services",
@@ -14852,6 +14869,8 @@
       "alertUpdatedNoDestination": "Alerte mise à jour sans destination.",
       "editConflict": "Cette alerte a été modifiée depuis que vous l'avez ouverte. Rechargez pour voir la dernière version ; vos modifications non enregistrées ici seront perdues.",
       "reloadAlert": "Recharger",
+      "saveFailedNoResponse": "Impossible d'enregistrer l'alerte. Vérifiez votre connexion et réessayez.",
+      "saveFailedWithStatus": "Impossible d'enregistrer l'alerte (HTTP {status}). Réessayez.",
       "alertSaved": "Alerte enregistrée avec succès.",
       "alertSavedNoDestination": "Alerte enregistrée sans destination.",
       "cloneAnomalyFailed": "Échec du clonage de la détection d'anomalies",
@@ -16592,7 +16611,7 @@
     "countOncallPolicy": "{count} politique d'escalade | {count} politiques d'escalade",
     "countOncallTeamChannel": "{count} canal d'équipe | {count} canaux d'équipe",
     "countAnomalyDetection": "{count} détecteur d'anomalies | {count} détecteurs d'anomalies",
-    "countIncidentIntegration": "{count} intégration d'incident | {count} intégrations d'incident",
+    "countIncidentIntegration": "{count} source d'alerte | {count} sources d'alerte",
     "sectionOtherConsumers": "Aussi utilisé par",
     "countDowntime": "{count} période de maintenance | {count} périodes de maintenance"
   },
@@ -17366,6 +17385,7 @@
     "destinationsLoadError": "Erreur lors du chargement des destinations"
   },
   "alert_destinations": {
+    "chooseTypeRequired": "Choisissez un type de destination",
     "chooseTypeTitle": "Choisir le type",
     "selectDestinationType": "Type de destination",
     "connectionStepTitle": "Connexion",
@@ -17441,7 +17461,8 @@
     "preview": "Aperçu",
     "test": "Tester",
     "saved": "Destination enregistrée avec succès",
-    "staleSave": "Quelqu'un a enregistré cette destination après que vous l'avez ouverte, vos modifications n'ont donc pas été enregistrées. La destination enregistrée est maintenant chargée ; refaites vos modifications.",
+    "staleSave": "Non enregistré : modifié par quelqu'un d'autre. Rechargé ; refaites vos modifications.",
+    "readOnlySave": "Vous pouvez voir cette destination, mais pas la modifier.",
     "customWebhook": "Personnalisé (Webhook)",
     "customEmail": "Personnalisé (e-mail)",
     "custom": "Personnalisé",
@@ -17811,6 +17832,7 @@
       "noMatchHint": "Essayez de retirer un filtre de label, d'effacer les sélections de préfixe/suffixe ou de passer de « Avec données » à « Toutes ».",
       "noMatchHintFavorites": "Essayez de retirer un filtre de label ou de passer de « Avec données » à « Toutes ».",
       "noMatchYet": "Aucune métrique contenant des données trouvée pour l'instant",
+      "scanning": "Recherche de données dans les métriques…",
       "noMatchYetHint": "Les métriques vérifiées jusqu'ici n'ont renvoyé aucune donnée. Affichez-en davantage pour continuer la recherche.",
       "clearAllFilters": "Effacer tous les filtres",
       "emptyActions": {
@@ -19558,7 +19580,8 @@
         "managed_db": "Bases de données managées",
         "pod": "Pods",
         "workload": "Charges de travail",
-        "k8s_node": "Nœuds Kubernetes"
+        "k8s_node": "Nœuds Kubernetes",
+        "net_device": "Équipements réseau"
       },
       "loading": "Chargement du graphe de services...",
       "retry": "Réessayer",
@@ -25441,7 +25464,8 @@
           "ne": "n'est pas égal à",
           "not_contains": "ne contient pas"
         },
-        "title": "Requête HTTP"
+        "title": "Requête HTTP",
+        "followRedirectsRefHint": "Les secrets ne sont envoyés que si les redirections ne sont pas suivies. Désactivez cette option pour les utiliser."
       },
       "port": "Port",
       "ssh": {
@@ -28528,31 +28552,71 @@
     "hosts": {
       "emptyHeadline": "Aucune télémétrie d'hôte ne vous est encore visible",
       "emptyRbacHint": "Si votre équipe collecte déjà des métriques d'hôte, vous n'avez peut-être pas accès aux flux de métriques system_* — demandez à votre administrateur.",
-      "fleetCount": "{total} hôte, {active} actif | {total} hôtes, {active} actifs",
       "livenessBanner": "Impossible de déterminer quels hôtes remontent actuellement des données — statut affiché : Inconnu.",
       "lastSeenBanner": "Les hôtes inactifs et la date de dernière activité sont indisponibles pour le moment.",
       "retry": "Réessayer",
       "pageError": "Impossible de charger la liste des hôtes.",
-      "rangeNote": "La plage temporelle détermine quels hôtes sont listés — élargissez-la pour voir des hôtes plus anciens. Le CPU, la mémoire, le disque et la charge correspondent chacun au dernier échantillon à la fin de cette plage, et non à une moyenne ou à un pic sur l'ensemble de celle-ci.",
       "statusActive": "Actif",
       "statusInactive": "Inactif",
       "statusUnknown": "Inconnu",
-      "statusFacet": "Statut",
-      "osFacet": "OS",
-      "filterPlaceholder": "Filtrer par nom d'hôte...",
       "refresh": "Actualiser",
       "columnHost": "Hôte",
       "columnOs": "OS",
       "columnStatus": "Statut",
-      "columnCpu": "CPU % (actuel)",
-      "columnMemory": "Mémoire (actuelle)",
-      "columnDisk": "Disque % (actuel)",
-      "columnLoad": "Charge 15 min (actuelle)",
-      "columnCores": "Cœurs",
       "columnLastSeen": "Dernière activité",
       "memoryAbsolute": "{used} / {total}",
-      "loadPerCore": "({value}/cœur)",
+      "perCore": "{value}/cœur",
       "windowsLivenessNote": "Les hôtes Windows n'apparaissent dans cette liste que lorsque l'agent rapporte la métrique de charge (system_cpu_load_average_15m) — si vos agents Windows sont en cours d'exécution mais absents ici, activez le scraper de charge dans la configuration du collecteur ou mettez à jour l'agent.",
+      "fleetSize": "{count} hôte | {count} hôtes",
+      "aboutList": "À propos de cette liste",
+      "rangeInfo": "La plage temporelle détermine quels hôtes sont listés. Les valeurs correspondent au dernier échantillon à la fin de la plage. Un hôte est actif s'il a envoyé des données au cours des 10 dernières minutes de la plage.",
+      "cappedBanner": "Cette plage temporelle a atteint la limite de 10 000 lignes ; certains hôtes peuvent donc être manquants. Choisissez une plage plus courte pour les voir tous.",
+      "partialBanner": "Le serveur n'a lu qu'une partie de cette plage temporelle ; certains hôtes inactifs peuvent donc être manquants. Essayez une plage plus courte.",
+      "searchPlaceholder": "Rechercher un nom de nœud ou de pod",
+      "statusAll": "Tous",
+      "kind": "Type",
+      "anyKind": "Tous les types",
+      "anyOs": "Tous les OS",
+      "clearFilters": "Effacer les filtres",
+      "filters": "Filtres",
+      "matches": "{count} hôte correspond | {count} hôtes correspondent",
+      "kindKubernetes": "Nœud Kubernetes",
+      "kindOther": "Autre hôte",
+      "noMatchTitle": "Aucun hôte ne correspond",
+      "noMatchDescription": "Essayez une autre recherche ou effacez les filtres pour voir tous les hôtes.",
+      "noHostsTitle": "Aucun hôte dans cette plage temporelle",
+      "noHostsDescription": "Choisissez une plage temporelle plus longue pour voir les hôtes plus anciens.",
+      "columnCpuUsage": "CPU",
+      "columnMemoryUsage": "Mémoire",
+      "columnDiskUsage": "Disque",
+      "columnLoadTrend": "Tendance de charge",
+      "statusSince": "{status} · il y a {age}",
+      "inactiveTip": "Dernière apparition : {date}. L'hôte est peut-être hors service ou supprimé.",
+      "lastSeenAtTip": "Dernière apparition : {date}",
+      "coresInUse": "{used} / {total} cœur | {used} / {total} cœurs",
+      "diskMount": "{mount} sur {device}",
+      "betweenSamples": "Aucun échantillon au cours des 5 dernières minutes. Un hôte est considéré comme actif jusqu'à 10 minutes de silence.",
+      "trendTitle": "Charge par cœur, 15 dernières minutes",
+      "trendTitleRaw": "Charge 1m, 15 dernières minutes",
+      "trendPeak": "Pic {peak} à {time} · maintenant {latest}",
+      "trendWindow": "Une barre par minute, {from} – {to}",
+      "trendScale": "1,0 signifie autant de travail que l'hôte a de cœurs. Orange à partir de 1,0.",
+      "trendCut": "Les barres sont tronquées à 2,0.",
+      "trendSort": "Cette colonne trie par Charge 15m, afin que les lignes restent stables pendant le chargement des barres.",
+      "trendSortPerCore": "Cette colonne trie par Charge 15m par cœur, afin que les lignes restent stables pendant le chargement des barres.",
+      "trendUnavailable": "Tendance indisponible. Le nombre correspond à Charge 15m.",
+      "loadUnavailable": "La charge 15m n'a pas pu être chargée. Actualisez la page pour réessayer.",
+      "collectorPod": "Pod collecteur",
+      "cluster": "Cluster",
+      "lastSeenAt": "il y a {age} ({date})",
+      "newerPodNote": "Ces graphiques affichent le pod collecteur du lien. Un pod plus récent, {pod}, a remonté des données pour cet hôte après lui.",
+      "missingPodNote": "Le pod collecteur du lien, {pod}, n'a aucune donnée dans cette plage temporelle. Ces graphiques affichent le dernier pod de l'hôte.",
+      "sharedPodNote": "Un pod collecteur portant ce nom a également été exécuté sur une autre machine ; ces graphiques peuvent donc inclure les données de cette machine.",
+      "hostUnlistedNote": "Cet hôte ne figure pas dans la liste pour cette plage temporelle. Si les graphiques sont vides, choisissez une plage plus longue ici.",
+      "hostUncheckedNote": "Impossible de vérifier si cet hôte figure dans la liste ; son statut est donc inconnu. Actualisez la page pour réessayer.",
+      "podUncheckedNote": "Impossible de vérifier si le pod collecteur du lien a des données dans cette plage temporelle ; son statut est donc inconnu.",
+      "podStartNote": "Le premier échantillon de ce pod collecteur dans la plage se situe à {time}. Les graphiques commencent à ce moment-là. Les données antérieures appartiennent au pod précédent.",
+      "hostNotFound": "Cet hôte n'a envoyé aucune donnée sur cette plage temporelle ni dans les 24 heures précédant sa fin. Fermez ce panneau et choisissez une plage temporelle qui inclut l'hôte.",
       "viewTable": "Tableau",
       "viewDependencies": "Dépendances",
       "depsCaption": "Débit approximatif en octets par seconde, moyenné sur {window} jusqu'à la fin de la plage temporelle",
@@ -29116,6 +29180,14 @@
       "drawerRequests": "Requêtes",
       "drawerLimits": "Limites",
       "eventsUnscoped": "Tous les clusters — les événements ne sont pas étiquetés par cluster",
+      "eventsSource": "Source : {stream}",
+      "eventsSourceTip": "Les événements pour {cluster} sont lus depuis {stream}.",
+      "eventsEmptyTitle": "Aucun événement pour {cluster} dans {stream}",
+      "eventsEmptyHint": "Essayez une plage horaire plus large ou vérifiez que le collecteur envoie des événements à {stream}.",
+      "eventsOpenInLogs": "Ouvrir dans Logs",
+      "eventsNoStreamTitle": "Aucun flux d'événements trouvé",
+      "eventsNoStreamHint": "Aucun flux lisible ne s'appelle {default} ou {pattern}. Envoyez les événements Kubernetes depuis le collecteur vers l'un d'eux, ou demandez l'accès à un administrateur.",
+      "eventsStreamCandidates": "{default} ou {pattern}",
       "drawerAddresses": "Adresses",
       "drawerOs": "OS",
       "drawerOsImage": "Image de l'OS",
@@ -29284,6 +29356,7 @@
       "drawerEvents": "Événements",
       "drawerEventsUnscoped": "Les événements ne sont pas étiquetés par cluster",
       "drawerEventsEmpty": "Aucun événement trouvé dans cette plage temporelle",
+      "drawerEventsEmptyIn": "Aucun événement trouvé dans {stream} pour cette plage horaire",
       "drawerReason": "Motif",
       "drawerSource": "Source",
       "drawerCount": "Nombre",
@@ -29312,8 +29385,8 @@
       "mapLabelsHeaderNodes": "Étiquettes (vues sur {k} des {n} nœuds)",
       "mapLabelsNoneSeenPods": "Aucune étiquette de pod vue au cours des 24 dernières heures",
       "mapLabelsNoneSeenNodes": "Aucune étiquette de nœud vue au cours des 24 dernières heures",
-      "mapLabelsNoStream": "Les étiquettes nécessitent des objets Kubernetes dans k8s_events",
-      "mapLabelsUnscoped": "Étiquettes indisponibles : k8s_events n'a pas d'étiquette de cluster",
+      "mapLabelsNoStream": "Aucun flux d'événements trouvé",
+      "mapLabelsUnscoped": "{stream} ne possède pas d'étiquette de cluster",
       "mapLabelsNoData": "Étiquettes indisponibles : aucune donnée de carte",
       "mapLabelsLoading": "Chargement des étiquettes…",
       "mapLabelsFailed": "Impossible de charger les étiquettes (échec de la requête)",
@@ -34193,6 +34266,8 @@
       "saveFailed": "La destination n'a pas pu être enregistrée.",
       "switched": "{name} publie désormais via l'application {product}",
       "switchedBack": "{name} publie à nouveau via son webhook",
+      "switchBackTitle": "Revenir au webhook ?",
+      "switchBackMessage": "{name} revient à son webhook enregistré. Ses messages perdent les boutons Prendre en charge, Mettre en sourdine et Investiguer.",
       "switchFailed": "Impossible de basculer {name} : {reason}",
       "switchedAll": "{count} destination basculée | {count} destinations basculées",
       "switchThisDetail": "Basculez-la vers l'application {product} pour les boutons Acquitter, Mettre en sourdine et Investiguer. Son nom, son modèle et ses alertes restent identiques ; Revenir en arrière restaure le webhook."
@@ -37064,7 +37139,8 @@
           "requests": "Requêtes ({window})"
         },
         "more": "+{count} autres",
-        "eventsNoStream": "Aucun flux k8s_events lisible ne contient d'événements de pod.",
+        "eventsNoStream": "Aucun flux {stream} lisible ne contient d'événements de pods.",
+        "eventsManyStreams": "Les événements de pods sont répartis sur plusieurs flux. Ouvrez Logs et choisissez le flux de ce cluster.",
         "logsNoStream": "Aucun flux de logs ne contient les champs nom et namespace de ce pod.",
         "logsNoClusterField": "Ce flux de logs n'a pas de champ cluster ; les logs de pods portant le même nom dans d'autres clusters peuvent être inclus",
         "linkFailed": "Le lien du pod n'a pas pu être ouvert. Réessayez.",
@@ -41667,10 +41743,28 @@
       "empty": "Aucune recommandation ouverte",
       "emptyHelp": "Les classements et les distributions se trouvent dans les onglets Logs, Métriques et Traces.",
       "unusedReason": "Aucune recherche ni objet enregistré vérifié en {days} jour | Aucune recherche ni objet enregistré vérifié en {days} jours",
-      "perDay": {
-        "logs": "{count} ligne / jour | {count} lignes / jour",
-        "metrics": "{count} échantillon / jour | {count} échantillons / jour",
-        "traces": "{count} span / jour | {count} spans / jour"
+      "more": "+{count} de plus",
+      "capped": "La liste affiche les {count} premiers constats",
+      "count": {
+        "sensitive_field": "{count} champ sensible | {count} champs sensibles",
+        "unused_field": "{count} champ inutilisé | {count} champs inutilisés",
+        "index_remove": "{count} index à supprimer | {count} index à supprimer"
+      },
+      "evidence": {
+        "sensitive": "{fields} contiennent des données personnelles",
+        "unusedFields": "{fields} non utilisés",
+        "indexRemove": "Index sur {fields} non utilisé",
+        "unusedStream": "Ni recherché ni utilisé en {days} jour | Ni recherché ni utilisé en {days} jours",
+        "perDay": "{size}/jour"
+      },
+      "findings": {
+        "wholeStream": "Flux entier",
+        "label": "Constats dans {stream}"
+      },
+      "child": {
+        "hits": "{hits} sur {sampled} ligne échantillonnée | {hits} sur {sampled} lignes échantillonnées",
+        "redact": "Masquer ce champ",
+        "ignore": "Ignorer ce constat"
       }
     },
     "columns": {
@@ -41710,10 +41804,8 @@
       "fieldsNamed": "Champs cités",
       "advice": "Conseil",
       "effect": "Effet",
-      "values": "Valeurs",
-      "valuesHelp": "Valeurs distinctes parmi les lignes échantillonnées",
       "valueOf": "Valeur de {field}",
-      "rows24h": "Lignes, 24 h",
+      "rows7d": "Lignes, 7 jours",
       "service": "Service",
       "spans24h": "Spans, 24 h",
       "errors": "Erreurs",
@@ -41725,7 +41817,9 @@
       "filtersHelp": "Références de filtre : nombre de fois où des requêtes de la fenêtre ont utilisé le champ comme condition. Une requête avec match_all() compte pour chaque champ plein texte, donc une requête peut compter deux fois ; ce n'est pas un nombre de recherches.",
       "shareOfSpans": "Part des spans",
       "samplesPerDay": "Échantillons / jour",
-      "queriesPlain": "Requêtes"
+      "queriesPlain": "Requêtes",
+      "problems": "Problèmes",
+      "problem": "Problème"
     },
     "streams": {
       "all": "Tous",
@@ -41752,7 +41846,7 @@
       "patternCoverage": "Les motifs de texte couvrent {covered} des {days} derniers jours",
       "queries": "Requêtes : {days} derniers jours",
       "sizes": "{queries} · Tailles : {files} fichiers échantillonnés sur les 7 derniers jours, {time}",
-      "values": "Lignes : dernières 24 heures, interrogées lorsque vous ouvrez un champ",
+      "values": "Valeurs des 7 derniers jours",
       "spans": "Spans : dernières 24 heures, interrogés lorsque vous ouvrez cet onglet"
     },
     "fields": {
@@ -41782,11 +41876,9 @@
       "patternsReason": "Les motifs de logs sont extraits d'un échantillon de lignes, que ce flux n'a pas encore."
     },
     "values": {
-      "about": "À propos de ces champs",
-      "fieldsLine": "Champs avec au plus 50 valeurs distinctes dans l'échantillon",
       "noFields": "Aucun champ avec peu de valeurs dans l'échantillon",
       "pick": "Choisir un champ",
-      "noRows": "Aucune ligne sur les 24 dernières heures",
+      "noRows": "Aucune ligne au cours des 7 derniers jours",
       "other": "Autres valeurs",
       "empty": "(vide)",
       "viewRecords": "Afficher les enregistrements correspondants dans Logs"
@@ -41877,7 +41969,7 @@
       "frequency": "Fréquence d'exécution",
       "frequencyHelp": "Fréquence à laquelle l'analyse est actualisée.",
       "window": "Fenêtre d'analyse",
-      "windowHelp": "Période sur laquelle les requêtes et le volume sont comptés ; « unused » signifie que rien ne l'a utilisé durant cette période. Les tailles et les constats sensibles proviennent d'un échantillon des 7 derniers jours, et la distribution des valeurs porte sur les 24 dernières heures.",
+      "windowHelp": "Période sur laquelle les requêtes et le volume sont comptabilisés ; « inutilisé » signifie que rien ne l'a utilisé pendant cette période. Les tailles et les constats de sensibilité proviennent d'un échantillon des 7 derniers jours, et la distribution des valeurs porte sur les 7 derniers jours.",
       "hours": "{count} heure | {count} heures",
       "days": "{count} jour | {count} jours",
       "save": "Enregistrer",
@@ -41923,7 +42015,8 @@
       "title": {
         "rows": "Supprimer des lignes",
         "field": "Supprimer un champ",
-        "stream": "Supprimer une métrique"
+        "stream": "Supprimer une métrique",
+        "aggregation": "Fusionner les libellés"
       },
       "condition": "Condition",
       "runAgain": "Prévisualiser à nouveau",
@@ -42043,7 +42136,8 @@
       "kind": {
         "rows": "Lignes",
         "field": "Champ",
-        "stream": "Métrique"
+        "stream": "Métrique",
+        "aggregation": "Libellés fusionnés"
       },
       "wholeStream": "Tout le flux",
       "path": {
@@ -42084,7 +42178,12 @@
       "streamDeleted": "Flux supprimé",
       "emptyStart": "Commencez par Écarter sur une recommandation de la Vue d'ensemble. Chaque règle appliquée apparaît ensuite ici.",
       "goToOverview": "Aller à la Vue d'ensemble",
-      "search": "Rechercher des règles"
+      "search": "Rechercher des règles",
+      "merge": {
+        "turnOff": "L'Advisor retire cette règle de la configuration Fleet et publie une nouvelle version. Les nouvelles données conservent les étiquettes une fois cette version déployée dans Fleet. Si la règle n'est que dans votre brouillon, seul le brouillon change. Les étiquettes déjà supprimées ne peuvent pas être récupérées.",
+        "stop": "Cela n'annule pas la fusion : les étiquettes sont toujours supprimées. Pour l'annuler, retirez le bloc de la configuration du collecteur.",
+        "versionPublished": "Version {version} publiée sans la règle. Déployez-la dans Fleet pour conserver à nouveau les étiquettes."
+      }
     },
     "effect": {
       "titleRows": "Supprimé : {rule}",
@@ -42094,12 +42193,14 @@
       "chart": {
         "rows": "Lignes correspondant à la condition, par jour",
         "field": "Lignes où {field} est présent, par jour",
-        "stream": "Lignes reçues, par jour"
+        "stream": "Lignes reçues, par jour",
+        "aggregation": "Lignes reçues, par jour"
       },
       "dayValue": {
         "rows": "{count} ligne correspondante | {count} lignes correspondantes",
         "field": "{count} ligne contenant le champ | {count} lignes contenant le champ",
-        "stream": "{count} ligne | {count} lignes"
+        "stream": "{count} ligne | {count} lignes",
+        "aggregation": "{count} ligne | {count} lignes"
       },
       "markRegistered": "La ligne pointillée marque l'enregistrement de la règle : {time}.",
       "markRollout": "La ligne pointillée marque le début du déploiement : {time}.",
@@ -42117,7 +42218,8 @@
         "notApplicable": "Non applicable",
         "othersNote": {
           "field": "Une règle de champ ne modifie pas le nombre de lignes.",
-          "stream": "La métrique entière est supprimée volontairement."
+          "stream": "La métrique entière est supprimée volontairement.",
+          "aggregation": "Seules les séries de cette métrique sont fusionnées."
         },
         "othersLater": "Vérifié une fois la règle en vigueur",
         "othersFell": "D'autres lignes ont baissé",
@@ -42152,7 +42254,8 @@
       "quantity": {
         "rows": "Lignes correspondantes par jour : {before} avant, {after} depuis",
         "field": "Lignes contenant le champ par jour : {before} avant, {after} depuis",
-        "stream": "Lignes par jour : {before} avant, {after} depuis"
+        "stream": "Lignes par jour : {before} avant, {after} depuis",
+        "aggregation": "Lignes par jour : {before} avant, {after} depuis"
       },
       "others": "Autres lignes par jour : {before} avant, {after} depuis",
       "collateral": "Les lignes qui ne correspondent pas à la règle ont baissé de plus de moitié. Vérifiez que la modification ne supprime que ce qu'elle doit.",
@@ -42166,6 +42269,7 @@
       "fleet": {
         "draft_in_fleet": "Brouillon dans Fleet",
         "draft_discarded": "Brouillon abandonné",
+        "incomplete": "Incomplet",
         "published_not_rolled_out": "Publié, non déployé",
         "rolling_out": "Déploiement en cours",
         "rolled_out": "Déployé",
@@ -42173,13 +42277,19 @@
         "explain": {
           "draft_in_fleet": "La modification figure dans le brouillon de la configuration. Publiez-le dans Fleet.",
           "draft_discarded": "Ni le brouillon ni une version ultérieure ne contient la modification ; elle a été abandonnée ou supprimée.",
+          "incomplete": "La configuration ne contient qu'une partie de cette modification ; la métrique peut donc être perdue ou stockée deux fois. Désactivez cette règle, puis fusionnez à nouveau les étiquettes.",
           "published_not_rolled_out": "La version {version} contient la modification ; aucune flotte ne l'exécute encore.",
           "rolling_out": "La version {version} est en cours de déploiement depuis {time}.",
           "rolled_out": "La version {version} s'exécute sur une flotte depuis {time}."
         }
       },
       "tooEarlyRollout": "Le déploiement a commencé il y a moins d'une heure. Rouvrez-le plus tard.",
-      "periodRollout": "Avant : les 7 jours jusqu'à {registered}, début du déploiement. Depuis : à partir de {since}."
+      "periodRollout": "Avant : les 7 jours jusqu'à {registered}, début du déploiement. Depuis : à partir de {since}.",
+      "titleAggregation": "Libellés fusionnés : {labels}",
+      "explainMerge": {
+        "in_effect": "Les libellés fusionnés ont cessé d'arriver.",
+        "not_in_effect": "Les libellés fusionnés arrivent toujours. Vérifiez que la modification a atteint le Collector et que tous les émetteurs passent par lui."
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42224,7 +42334,6 @@
     "merge": {
       "open": "Analyser la fusion",
       "title": "Fusionner les libellés",
-      "subTitle": "Aperçu de la fusion de {count} libellé ; rien n’est modifié. | Aperçu de la fusion de {count} libellés ; rien n’est modifié.",
       "saves": "Ce que la fusion économise",
       "period": "Séries actives approximatives sur la dernière {minutes} minute : {range}. | Séries actives approximatives sur les {minutes} dernières minutes : {range}.",
       "notCounted": "Non compté.",
@@ -42264,10 +42373,13 @@
         "objectsNotScanned": "Aucune exécution terminée n'a encore analysé les objets enregistrés.",
         "runErrors": "La dernière exécution s'est terminée avec des erreurs ; certaines informations peuvent donc manquer : {error}",
         "objectsNotChecked": "Ces types d'objets enregistrés ne sont pas vérifiés : {kinds}.",
-        "labelLookups": "Les recherches de libellés et de séries via la Prometheus API ne sont pas enregistrées.",
-        "attributeMapping": "L'attribut du collecteur dont provient chaque libellé n'est pas confirmé.",
-        "notACounter": "Seuls les compteurs cumulatifs sont agrégés ; cette métrique est de type {type}."
-      }
+        "labelLookups": "Les recherches de libellés et de séries via la Prometheus API ne sont pas enregistrées."
+      },
+      "config": "Configuration recommandée du Collector",
+      "configIntro": "Elle retire {labels} au niveau du Collector. La métrique garde son nom.",
+      "configExisting": "Une règle fusionne déjà {labels} de cette métrique. Pour fusionner d'autres étiquettes, retirez d'abord cette règle de la liste des règles appliquées.",
+      "configByHand": "Ajoutez ceci au Collector, puis revenez et cliquez sur Je l'ai appliquée.",
+      "checking": "Préparation de la configuration…"
     },
     "subtitle": "Trouvez la télémétrie inutilisée, surdimensionnée et sensible, et agissez dessus",
     "lastRun": "Dernière exécution : {date}, {time}"
@@ -42284,35 +42396,34 @@
     "storeDisabledDesc": "Votre licence n’inclut pas le magasin de secrets, ou ce cluster ne peut pas l’exécuter. Contactez votre administrateur.",
     "emptyTitle": "Aucun secret pour l’instant",
     "emptyDesc": "Stockez une valeur une fois, puis référencez-la par son nom. Les valeurs sont en écriture seule : personne ne peut les relire.",
-    "emptyActionDesc": "Stockez une valeur ou pointez vers un gestionnaire de secrets cloud",
+    "emptyActionDesc": "Stockez une valeur dans OpenObserve, ou liez-en une depuis un coffre-fort externe",
     "search": "Rechercher des secrets",
     "colName": "Nom",
     "colDescription": "Description",
-    "colSource": "Source",
+    "colSource": "Stocké dans",
     "colUsedBy": "Utilisé par",
     "colUpdated": "Mis à jour",
-    "sourceLocal": "Local",
-    "sourceCloud": "Secret cloud",
+    "sourceExternal": "Coffre externe",
     "sourceCell": "{provider} · {backend}",
     "updatedBy": "{time} par {user}",
     "saved": "Secret {name} enregistré",
     "drawer": {
       "addTitle": "Nouveau secret",
       "editTitle": "Modifier le secret",
+      "viewTitle": "Secret",
       "name": "Nom",
       "nameHelp": "Lettres, chiffres et _, commençant par une lettre ou _. Ne pourra pas être modifié par la suite.",
       "namePlaceholder": "ex. {example}",
       "readOnlyHelp": "Ne peut pas être modifié.",
       "description": "Description",
       "descriptionPlaceholder": "À quoi sert cette valeur",
-      "source": "Source",
-      "sourceLocal": "Valeur locale",
-      "sourceCloud": "Secret cloud",
+      "source": "Stocké dans",
+      "sourceExternal": "Coffre externe",
       "sourceHelp": "Ne pourra pas être modifié par la suite.",
-      "sourceCloudHelp": "Lu depuis un coffre externe lors de son utilisation. Ne pourra pas être modifié par la suite.",
-      "sourceNoManageHelp": "Le secret cloud nécessite l’autorisation de gestion des coffres externes. Ne pourra pas être modifié par la suite.",
+      "sourceExternalHelp": "Lu depuis le coffre externe à chaque utilisation. Ne pourra pas être modifié par la suite.",
+      "sourceNoManageHelp": "Les secrets du coffre-fort externe nécessitent la permission de gestion du coffre-fort externe. Non modifiable ultérieurement.",
       "value": "Valeur",
-      "valueHelp": "Écriture seule. Au moins 4 caractères.",
+      "valueHelp": "En écriture seule. Les valeurs inférieures à 4 octets ne sont pas masquées dans les réponses ou les logs.",
       "valuePlaceholder": "Saisir la valeur",
       "showValue": "Afficher la valeur",
       "hideValue": "Masquer la valeur",
@@ -42334,14 +42445,15 @@
       "versionHelpAzure": "ID de version.",
       "jsonKey": "Clé JSON",
       "jsonKeyHelp": "Pour un secret JSON : un champ de premier niveau.",
-      "pointerReadonly": "Modifier la source de lecture de ce secret nécessite l'autorisation de gestion du coffre externe."
+      "pointerReadonly": "Modifier la source de lecture de ce secret nécessite l'autorisation de gestion du coffre externe.",
+      "shortValueWarning": "{name} fait moins de 4 octets : il n'est donc pas masqué dans les réponses ni dans les journaux."
     },
     "errors": {
       "nameInvalid": "Utilisez des lettres, des chiffres et _, et commencez par une lettre ou _.",
       "nameTaken": "Un secret portant ce nom existe déjà.",
       "nameReferenced": "Un élément référence déjà ce nom. Choisissez-en un autre.",
-      "valueTooShort": "Utilisez au moins 4 caractères.",
       "backendRequired": "Sélectionnez un coffre-fort externe.",
+      "locatorRequired": "Indiquez où le secret est stocké dans le coffre.",
       "notFound": "Ce secret ou coffre-fort externe n'existe plus.",
       "forbiddenLead": "Vous n'avez pas l'autorisation de modifier ce secret.",
       "forbiddenDetail": "Contactez votre administrateur si vous pensez devoir y avoir accès.",
@@ -42358,7 +42470,7 @@
     },
     "backends": {
       "emptyTitle": "Aucun coffre-fort externe pour le moment",
-      "emptyDesc": "Un coffre-fort externe correspond à un compte cloud depuis lequel OpenObserve lit des secrets. Il ne fait que lire ; il n'y écrit jamais.",
+      "emptyDesc": "Un coffre-fort externe est un compte de gestionnaire de secrets dont OpenObserve lit les secrets. Il ne fait que lire ; il n'y écrit jamais.",
       "emptyActionDesc": "{first}, {second} ou {third}",
       "search": "Rechercher des coffres-forts externes",
       "forbiddenDesc": "La gestion des coffres-forts externes nécessite une autorisation dédiée. Contactez votre administrateur si vous pensez devoir y avoir accès.",
@@ -42454,6 +42566,8 @@
       "createPersists": "Le secret est créé maintenant, même si vous quittez ce formulaire sans enregistrer.",
       "valueHelp": "Écriture seule. Personne ne peut le relire.",
       "uses": "Utilisé par {names}.",
+      "usesNoRedirect": "Utilise {names}. Les redirections ne sont pas suivies.",
+      "noRedirect": "Les redirections ne sont pas suivies.",
       "row": {
         "noUse": "Vous ne pouvez pas utiliser ce secret",
         "insecure": "Envoyé uniquement via https"
@@ -42472,7 +42586,13 @@
         "insecureTransport": "Un secret est envoyé uniquement via https.",
         "refTypo": "Écrivez une référence sous la forme {example}, sans espaces.",
         "storeDisabled": "Les secrets ne sont pas disponibles ici.",
-        "fieldRefused": "Ce champ ne peut pas contenir de secret."
+        "fieldRefused": "Ce champ ne peut pas contenir de secret.",
+        "followsRedirects": "Un secret n'est envoyé que par un test qui ne suit pas les redirections. Désactivez « Suivre les redirections ».",
+        "nameAmbiguous": "Deux secrets correspondent à cette référence car leurs noms ne diffèrent que par la casse. Renommez l'un d'eux.",
+        "authzUnavailable": "Impossible de vérifier les autorisations. Réessayez dans quelques minutes.",
+        "fetchUnavailable": "Le coffre externe est injoignable. Réessayez dans quelques minutes.",
+        "fetchFailed": "Impossible de lire un secret référencé depuis son coffre externe.",
+        "slackRefNotAllowed": "Seul le secret client peut provenir du coffre de secrets."
       }
     },
     "platform": {

@@ -41,41 +41,25 @@ test.describe("Logs Quickmode testcases", () => {
     await page.waitForLoadState('domcontentloaded');
     
     // Simple setup - select stream
-    try {
-      await pm.logsPage.selectStream("e2e_automate");
-      testLogger.info('Stream selected successfully');
-    } catch (error) {
-      testLogger.warn('Stream selection failed, continuing test', { error: error.message });
-    }
+    await pm.logsPage.selectStream("e2e_automate");
+    testLogger.info('Stream selected successfully');
     
     // Apply query to load data
     await applyQueryButton(page);
     
     // Enable quick mode toggle if it's not already enabled - using page object method
-    try {
-      await pm.logsPage.enableQuickModeIfDisabled();
-      testLogger.info('Quick mode enabled');
-    } catch (error) {
-      testLogger.warn('Quick mode toggle failed', { error: error.message });
-    }
+    await pm.logsPage.enableQuickModeIfDisabled();
+    testLogger.info('Quick mode enabled');
     
     // Click all fields button using page object
-    try {
-      await pm.logsPage.clickAllFieldsButton();
-      testLogger.info('All fields button clicked');
-    } catch (error) {
-      testLogger.warn('All fields button click failed', { error: error.message });
-    }
+    await pm.logsPage.clickAllFieldsButton();
+    testLogger.info('All fields button clicked');
 
     // Reset SQL mode to OFF so that clickSQLModeToggle reliably turns it ON.
     // If a previous test (or localStorage restore) left the editor in SQL mode,
     // clickSQLModeToggle would clear the editor instead of building a SELECT query.
-    try {
-      await pm.logsPage.disableSqlModeIfNeeded();
-      testLogger.info('SQL mode reset to OFF');
-    } catch (error) {
-      testLogger.warn('SQL mode reset failed, continuing', { error: error.message });
-    }
+    await pm.logsPage.disableSqlModeIfNeeded();
+    testLogger.info('SQL mode reset to OFF');
 
     testLogger.info('Test setup completed');
   });

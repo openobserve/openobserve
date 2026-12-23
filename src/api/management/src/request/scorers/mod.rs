@@ -692,9 +692,7 @@ async fn run_scorer_test(
                     score_config_info,
                 )
                 .await
-                .map_err(|e| {
-                    ScorerError::InfraError(infra::errors::Error::Message(e.to_string()))
-                })?;
+                .map_err(judge_prepare_error)?;
 
             match prepared.run(&attrs).await {
                 Ok(output) => {
@@ -806,6 +804,14 @@ async fn run_scorer_test(
                 }
             }
         }
+    }
+}
+
+/// Prepare resolves the provider key ref, so a refused ref keeps its store code.
+fn judge_prepare_error(error: anyhow::Error) -> ScorerError {
+    match error.downcast_ref::<SecretError>() {
+        Some(code) => ScorerError::SecretRef(*code),
+        None => ScorerError::InfraError(infra::errors::Error::Message(error.to_string())),
     }
 }
 
@@ -938,6 +944,69 @@ mod tests {
             let resp = scorer_error_response(err);
             assert_eq!(resp.status().as_u16(), expected);
         }
+    }
+
+    #[tokio::test]
+    async fn a_refused_judge_provider_key_ref_keeps_its_store_code() {
+        let refused = scorer_error_response(judge_prepare_error(anyhow::Error::from(
+            SecretError::UseDenied,
+        )));
+        assert_eq!(refused.status().as_u16(), 403);
+        let body = axum::body::to_bytes(refused.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["secret_error"], "use_denied");
+        let other = judge_prepare_error(anyhow::anyhow!("db down"));
+        assert_eq!(scorer_error_response(other).status().as_u16(), 500);
+    }
+
+    #[tokio::test]
+    async fn the_judge_prepare_path_refuses_a_key_ref_with_its_store_code() {
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_admin, licensed, local_secret, meta_store, unlicensed,
+        };
+        use openobserve_core::llm_evaluations::prepared_scorers::PreparedLlmJudgeScorer;
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("sc_{}", config::ider::ksuid().to_lowercase());
+        local_secret(&org, "LLM_KEY", "sk-store-1234").await;
+        let provider = infra::table::providers::Provider {
+            id: String::new(),
+            org_id: org.clone(),
+            name: "judge provider".into(),
+            provider_type: "openai_compatible".into(),
+            endpoint: Some("https://llm.example.com/v1".into()),
+            default_model: "gpt-4o".into(),
+            available_models: vec!["gpt-4o".into()],
+            auth_config: serde_json::json!({"api_key": "{{secrets.LLM_KEY}}"}),
+            rate_limits: None,
+            is_default: false,
+            created_at: 0,
+            updated_at: 0,
+        };
+        let saved = openobserve_core::providers::save_provider(&org, "owner@example.com", provider);
+        let saved = licensed(as_admin(saved)).await.expect("an admin save");
+        let body: ScorerTestRequestBody = serde_json::from_value(serde_json::json!({
+            "name": "probe",
+            "scorer": judge(&saved.id),
+            "inputVariables": {}
+        }))
+        .unwrap();
+        let scorer = scorer_for_test(&org, &body).unwrap();
+        // With the store off, the recorded key ref is refused rather than sent as text.
+        let prepared = PreparedLlmJudgeScorer::prepare_with_score_config_info(&org, &scorer, None);
+        let Err(error) = unlicensed(prepared).await else {
+            panic!("a key ref with the store off must not prepare");
+        };
+        let refused = scorer_error_response(judge_prepare_error(error));
+        assert_eq!(refused.status().as_u16(), 403);
+        let body = axum::body::to_bytes(refused.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["secret_error"], "store_disabled", "{body}");
     }
 
     #[test]
