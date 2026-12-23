@@ -217,19 +217,20 @@ pub(super) struct PrecomputedAggregates {
     pub(super) index_aggregate: Option<IndexAggregate>,
 }
 
-/// Also returns the files left for the storage scan, `None` when the request has no file ids.
+/// Also returns the files left for the storage scan, `None` when the request has no file ids, and
+/// how many files of the request were not found.
 pub(super) async fn split_scan_files(
     query: &Arc<QueryParams>,
     req: &FlightSearchRequest,
     settings: &StreamSearchSettings,
     index: &IndexPlan,
     scan_stats: &mut ScanStats,
-) -> Result<(PrecomputedAggregates, Option<Vec<FileKey>>), Error> {
+) -> Result<(PrecomputedAggregates, Option<Vec<FileKey>>, usize), Error> {
     if req.search_info.file_id_list.is_empty() {
-        return Ok((PrecomputedAggregates::default(), None));
+        return Ok((PrecomputedAggregates::default(), None, 0));
     }
     let trace_id = query.trace_id.as_str();
-    let (mut scan_files, file_list_took) =
+    let (mut scan_files, missing_files, file_list_took) =
         get_file_list_by_ids(query, settings, &req.search_info.file_id_list).await?;
     log::info!(
         "{}",
@@ -318,7 +319,7 @@ pub(super) async fn split_scan_files(
         metadata_count_files,
         index_aggregate,
     };
-    Ok((aggregates, Some(scan_files)))
+    Ok((aggregates, Some(scan_files), missing_files))
 }
 
 pub(super) async fn collect_table_providers(
@@ -437,14 +438,14 @@ async fn get_file_list_by_ids(
     query: &QueryParams,
     settings: &StreamSearchSettings,
     ids: &[i64],
-) -> Result<(Vec<FileKey>, usize), Error> {
+) -> Result<(Vec<FileKey>, usize, usize), Error> {
     let start = std::time::Instant::now();
     let time_range = Some(lookup_range(query).await);
     let partition_keys = settings
         .settings
         .as_ref()
         .map_or(&[][..], |settings| &settings.partition_keys);
-    let file_list = crate::file_list::query_by_ids(
+    let (file_list, missing_files) = crate::file_list::query_by_ids(
         &query.trace_id,
         &query.org_id,
         query.stream_type,
@@ -472,7 +473,7 @@ async fn get_file_list_by_ids(
     }
     files.par_sort_unstable_by(|a, b| a.key.cmp(&b.key));
     files.dedup_by(|a, b| a.key == b.key);
-    Ok((files, start.elapsed().as_millis() as usize))
+    Ok((files, missing_files, start.elapsed().as_millis() as usize))
 }
 
 fn split_metadata_count_files(
@@ -554,10 +555,11 @@ mod tests {
         };
         for start in [whole.0, TS] {
             assert_eq!(lookup_range(&query).await.0, start);
-            let (files, _) = get_file_list_by_ids(&query, &Default::default(), &[ids[0].id])
-                .await
-                .unwrap();
-            assert_eq!(files.len(), 1);
+            let (files, missing_files, _) =
+                get_file_list_by_ids(&query, &Default::default(), &[ids[0].id])
+                    .await
+                    .unwrap();
+            assert_eq!((files.len(), missing_files), (1, 0));
             let key = format!("{ENRICHMENT_TABLE_META_STREAM_STATS_KEY}/old_upload/{table}");
             let value = serde_json::to_vec(&stats).unwrap().into();
             let db = infra::db::get_db().await;
