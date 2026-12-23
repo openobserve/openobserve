@@ -145,7 +145,7 @@ export class AlertFormRegressionPage {
     await expect(this.previewVerdict).toHaveCount(1, { timeout: 60000 });
   }
 
-  /** Resolves once the preview's streamed search for a query containing `fragment` has fully arrived. */
+  /** Resolves once the preview's search for a query containing `fragment` has been answered. */
   async waitForPreviewRun(fragment) {
     const response = await this.page.waitForResponse(
       (r) =>
@@ -153,7 +153,14 @@ export class AlertFormRegressionPage {
         (r.request().postData() || "").includes(fragment),
       { timeout: 60000 },
     );
-    await response.finished();
+    // An aborted text/event-stream never reports finished; callers' web-first assertions wait for the outcome.
+    if (
+      !(await response.headerValue("content-type"))?.includes(
+        "text/event-stream",
+      )
+    ) {
+      await response.finished();
+    }
   }
 
   async expectNoPreviewVerdict() {
