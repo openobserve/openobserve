@@ -1297,7 +1297,7 @@ describe("SessionsList — cancel and the back-navigation cache", () => {
   async function mountCached() {
     mockHasLoadedOnce.value = true;
     mockLoadedOrg.value = "test-org";
-    mockSessions.value = [makeSession({ sessionId: "sess-old" })];
+    mockSessions.value = [makeSession({ sessionId: "sess-old", firstUserMessage: "Hello" })];
     mockRouteQuery = { type: "stream" };
     window.history.replaceState({ forward: "/ai/session-details" }, "");
     const wrapper = await mountComponent();
@@ -1416,6 +1416,21 @@ describe("SessionsList — cancel and the back-navigation cache", () => {
     expect(mockFetchPage).not.toHaveBeenCalled();
     expect(mockAgents.value.map((a) => a.name)).toEqual(["window-b"]);
   });
+
+  it.each(["sessionDetails", "aiSessionDetails"])(
+    "links a row of %s to the window its page was loaded for, not the current one",
+    async (detailRouteName) => {
+      const wrapper = await mountCached();
+      const current = { startTime: 5000, endTime: 6000, rangeKey: "relative:15m", detailRouteName };
+      await wrapper.setProps(current);
+      const cells = wrapper.findAllComponents({ name: "LLMCostCell" });
+      expect(cells).toHaveLength(1);
+      expect(cells[0].props("timeWindow")).toEqual({ start: 1000, end: 2000 });
+      await wrapper.get("[data-session-id='sess-old']").trigger("click");
+      const query = mockRouterPush.mock.calls[0][0].query;
+      expect(query).toMatchObject({ from: 1000, to: 2000 });
+    },
+  );
 
   it("requests no agents for a cached list that unmounts before its streams load", async () => {
     const streams = Promise.withResolvers<{ list: unknown[] }>();
