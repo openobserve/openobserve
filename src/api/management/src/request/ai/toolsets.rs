@@ -1941,9 +1941,8 @@ async fn insert_checked(
     Ok(clashed)
 }
 
-/// Writes `entry` under the row lock if the row still has `read_updated_at`, after its secret refs
-/// pass the save-time check in the same transaction; `None` when the row is gone. The flag says
-/// the edit dropped a connection the locked row held.
+/// Writes under the row lock if `read_updated_at` still holds and the secret refs pass; `None`
+/// when the row is gone. The flag says the edit dropped a connection the locked row held.
 async fn write_checked(
     user_id: &str,
     org: &str,
@@ -2273,9 +2272,8 @@ fn refused_token(failure: &DiscoverFailure) -> bool {
     failure.code == "discovery_failed" && oauth_code::says_401(&failure.message)
 }
 
-/// `call` with `token`; when the MCP server answered 401, `renew` marks the token refused and
-/// gives the one for a single more `call`, whose answer stands. Plain closures, not async ones:
-/// those leave a handler's future unprovably `Send`.
+/// On a 401, `renew` gives the token for one more `call`, whose answer stands.
+/// Plain closures: async ones leave a handler's future unprovably `Send`.
 async fn once_more_after_401<K: Clone, T, E, Call, Renewed>(
     token: K,
     call: impl Fn(K) -> Call,
