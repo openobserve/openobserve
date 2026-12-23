@@ -1845,9 +1845,9 @@ describe("HeatmapConverter time grid, empty cells and cell budget", () => {
     expect(result.yAxis.data).toHaveLength(50_000);
     expect(result.yAxis.data[0]).toBe("s1");
     expect(extras.legends).toHaveLength(50_000);
-    expect(extras.limitNumberOfSeriesWarningMessage).toBe(
+    expect(extras.heatmapNotice.limits).toEqual([
       "Showing 50,000 of 50,001 rows to stay within the heatmap cell limit",
-    );
+    ]);
   });
 
   it("keeps every histogram bucket and cuts the oldest columns to fit the cell budget", () => {
@@ -1871,9 +1871,9 @@ describe("HeatmapConverter time grid, empty cells and cell budget", () => {
     expect(result.xAxis[0].data).toHaveLength(100);
     expect(result.xAxis[0].data[0]).toBe("00:21:00");
     expect(result.series[0].data).toHaveLength(50_000);
-    expect(extras.limitNumberOfSeriesWarningMessage).toBe(
+    expect(extras.heatmapNotice.limits).toEqual([
       "Showing the last 100 of 120 columns to stay within the heatmap cell limit",
-    );
+    ]);
   });
 
   it("adds the date to the labels when the range crosses a calendar day", () => {
@@ -2044,8 +2044,8 @@ describe("prometheus_histogram mode with several histograms in one query", () =>
     for (const grid of result.grid) {
       expect((parseFloat(grid.height) / 100) * 365).toBeGreaterThanOrEqual(30);
     }
-    expect(extras.limitNumberOfSeriesWarningMessage).toContain("5");
-    expect(extras.limitNumberOfSeriesWarningMessage).toContain("6");
+    expect(extras.heatmapNotice.limits.join()).toContain("5");
+    expect(extras.heatmapNotice.limits.join()).toContain("6");
   });
 
   it("warns when the series limit left whole histograms out", () => {
@@ -2060,7 +2060,7 @@ describe("prometheus_histogram mode with several histograms in one query", () =>
       histogramConfig,
       extras,
     );
-    expect(extras.limitNumberOfSeriesWarningMessage).toContain("9");
+    expect(extras.heatmapNotice.limits.join()).toContain("9");
   });
 
   it("hands drilldowns each grid's raw le values", () => {
@@ -2154,9 +2154,9 @@ describe("prometheus_histogram mode with several histograms in one query", () =>
     expect(Array.isArray(result.yAxis)).toBe(false);
     expect(result.yAxis.data).toHaveLength(300);
     expect(result.xAxis[0].data).toHaveLength(100);
-    expect(extras.limitNumberOfSeriesWarningMessage).toBe(
+    expect(extras.heatmapNotice.limits).toEqual([
       "Showing the 1 busiest of 3 histograms to stay within the heatmap cell limit",
-    );
+    ]);
     expect(result.series[0].data.find((cell: any) => cell[1] === 0)[2]).toBe(3);
   });
 
@@ -2177,9 +2177,9 @@ describe("prometheus_histogram mode with several histograms in one query", () =>
 
     expect(result.title.map((title: any) => title.text)).toEqual(['pod="a"', 'pod="c"']);
     expect(result.yAxis.map((axis: any) => axis.data.length)).toEqual([300, 300]);
-    expect(extras.limitNumberOfSeriesWarningMessage).toBe(
+    expect(extras.heatmapNotice.limits).toEqual([
       "Showing the 2 busiest of 3 histograms to stay within the heatmap cell limit",
-    );
+    ]);
   });
 });
 

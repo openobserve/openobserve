@@ -130,6 +130,11 @@ export interface SelectProps {
    */
   selectAll?: boolean;
   /**
+   * Whether the Select all choice is in effect, for a field where it means more than every listed option
+   * being ticked, e.g. options added later too. Left out, the row reads the ticks.
+   */
+  selectAllChecked?: boolean;
+  /**
    * Multi-select only: when every selectable option is in the model value, shows
    * this text in the trigger instead of listing every selected label as chips.
    */
@@ -218,6 +223,8 @@ export interface SelectProps {
 export interface SelectEmits {
   (_e: "update:modelValue", _value: SelectModelValue): void;
   (_e: "clear"): void;
+  /** Fired after `update:modelValue` when the Select all row did it, not one option after another. */
+  (_e: "select-all"): void;
   /** Fired when the user types into the search input */
   (_e: "search", _value: string): void;
   /** Listbox mode: the option list was scrolled to its end, so a paged consumer can append more options. */

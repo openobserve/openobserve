@@ -63,7 +63,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{ raw(serverMessage(effectQuery.error.value) ?? "") }}
       </OBanner>
       <OBanner v-else-if="failed" variant="error" dense data-test="telemetry-advisor-effect-error">
-        {{ raw(daily.error.value || before.error.value || after.error.value) }}
+        {{ raw(failed.error.value) }}
       </OBanner>
       <OBanner
         v-else-if="view?.rule.stream_deleted"
@@ -205,6 +205,7 @@ import {
   bytesPerUnit,
   dailyQuantities,
   effectOf,
+  lastHour,
   measured,
   writtenByAdvisor,
   type Effect,
@@ -229,6 +230,7 @@ const orgId = useOrgId();
 const router = useRouter();
 const before = useAdvisorSearch(() => orgId.value);
 const after = useAdvisorSearch(() => orgId.value);
+const recent = useAdvisorSearch(() => orgId.value);
 const daily = useAdvisorSearch(() => orgId.value);
 const processors = useAdvisorSearch(() => orgId.value);
 const points = useAdvisorSearch(() => orgId.value);
@@ -246,6 +248,9 @@ const measures = computed(() => {
   const state = view.value?.fleet?.state;
   return !state || state === "rolling_out" || state === "rolled_out";
 });
+const isMerge = computed(() => props.rule.kind === "aggregation");
+/** The counts the state needs; only a merge is judged by its last hour. */
+const counts = computed(() => (isMerge.value ? [before, after, recent] : [before, after]));
 const fleetLine = computed(() => {
   const fleet = view.value?.fleet;
   if (!fleet) return raw("");
@@ -263,6 +268,7 @@ watch(
     const searches: [typeof daily, CountQuery][] = [[daily, next.daily]];
     if (measures.value) {
       searches.push([before, next.before], [after, next.after]);
+      if (isMerge.value) searches.push([recent, lastHour(next.after)]);
       if (next.drops?.state === "query") {
         searches.push([processors, next.drops.processors]);
         if (next.drops.points) searches.push([points, next.drops.points]);
@@ -281,19 +287,21 @@ watch(
 );
 
 const failed = computed(() =>
-  [daily, before, after].some((search) => search.state.value === "error"),
+  [daily, ...counts.value].find((search) => search.state.value === "error"),
 );
 const effect = computed(() => {
   const next = measure.value;
-  if (!next || before.state.value !== "done" || after.state.value !== "done") return null;
+  if (!next || counts.value.some((search) => search.state.value !== "done")) return null;
+  const now = lastHour(next.after);
   return effectOf(
     props.rule.kind,
     measured(before.hits.value, next.before.start_time, next.before.end_time),
     measured(after.hits.value, next.after.start_time, next.after.end_time),
     bytesPerUnit(props.rule.kind, next.stored),
     {
-      partial: before.partial.value || after.partial.value,
+      partial: counts.value.some((search) => search.partial.value),
       rolledOut: view.value?.fleet?.state === "rolled_out",
+      recent: isMerge.value ? measured(recent.hits.value, now.start_time, now.end_time) : undefined,
     },
   );
 });
@@ -420,10 +428,36 @@ const stateFigures = (value: Effect): Pick<Card, "value" | "note"> => {
   };
 };
 
+const savedFigures = (value: Effect): Pick<Card, "value" | "note"> => {
+  if (value.savedBytesPerDay != null) {
+    return {
+      value: t("telemetryAdvisor.effect.cards.savedValue", {
+        bytes: raw(formatBytes(value.savedBytesPerDay)),
+      }),
+      note: t("telemetryAdvisor.effect.cards.savedFrom"),
+    };
+  }
+  if (value.state !== "in_effect") {
+    return {
+      value: t("telemetryAdvisor.effect.cards.nothingSaved"),
+      note: t("telemetryAdvisor.effect.cards.savedLater"),
+    };
+  }
+  // In effect without a figure: either no fewer rows arrive, or a row's size is not known.
+  return value.afterPerDay >= value.beforePerDay
+    ? {
+        value: t("telemetryAdvisor.effect.cards.savedNone"),
+        note: t("telemetryAdvisor.effect.cards.savedNoneWhy"),
+      }
+    : {
+        value: t("telemetryAdvisor.effect.cards.savedUnknown"),
+        note: t("telemetryAdvisor.effect.cards.savedUnknownWhy"),
+      };
+};
+
 const cards = computed<Card[]>(() => {
   const value = effect.value;
   if (!value) return [];
-  const saved = value.savedBytesPerDay;
   return [
     {
       key: "state",
@@ -434,15 +468,8 @@ const cards = computed<Card[]>(() => {
     {
       key: "saved",
       label: t("telemetryAdvisor.effect.cards.saved"),
-      value:
-        saved == null
-          ? t("telemetryAdvisor.effect.cards.nothingSaved")
-          : t("telemetryAdvisor.effect.cards.savedValue", { bytes: raw(formatBytes(saved)) }),
-      note:
-        saved == null
-          ? t("telemetryAdvisor.effect.cards.savedLater")
-          : t("telemetryAdvisor.effect.cards.savedFrom"),
-      tone: saved == null ? "default-soft" : "success-soft",
+      ...savedFigures(value),
+      tone: value.savedBytesPerDay == null ? "default-soft" : "success-soft",
     },
     mergeDrops.value ? dropsCard(mergeDrops.value) : othersCard(value),
   ];

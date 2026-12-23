@@ -362,6 +362,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
                         @boxplot-notice-update="handleBoxplotNoticeUpdate"
                         @hostmap-notice-update="handleHostmapNoticeUpdate"
+                        @heatmap-notice-update="handleHeatmapNoticeUpdate"
                         @limit-number-of-series-warning-message-update="
                           handleLimitNumberOfSeriesWarningMessage
                         "
@@ -727,6 +728,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
                           @boxplot-notice-update="handleBoxplotNoticeUpdate"
                           @hostmap-notice-update="handleHostmapNoticeUpdate"
+                          @heatmap-notice-update="handleHeatmapNoticeUpdate"
                           @limit-number-of-series-warning-message-update="
                             handleLimitNumberOfSeriesWarningMessage
                           "
@@ -1028,6 +1030,7 @@ const {
   handleFlameGraphNoticeUpdate,
   handleBoxplotNoticeUpdate,
   handleHostmapNoticeUpdate,
+  handleHeatmapNoticeUpdate,
   metaDataValue,
   seriesDataUpdate,
   collapseFieldList: baseCollapseFieldList,

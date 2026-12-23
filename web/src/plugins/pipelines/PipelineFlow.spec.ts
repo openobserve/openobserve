@@ -115,13 +115,6 @@ vi.mock("./DropzoneBackground.vue", () => ({
   },
 }));
 
-vi.mock("./EdgeWithButton.vue", () => ({
-  default: {
-    name: "EdgeWithButton",
-    template: '<div class="mock-edge-with-button"></div>',
-  },
-}));
-
 // Mock Vuex store
 const mockStore = {
   state: {},

@@ -368,14 +368,15 @@ import useChartZoom from "@/composables/traces/useChartZoom";
 import { getEffectiveTimeRange } from "@/utils/date";
 import { useServicePanelRoute } from "./composables/useServicePanelRoute";
 import {
+  createHoverLook,
   createHoverScheduler,
+  HOVER_INTENT_MS,
   dedupeHoverEdges,
-  drawnLineStyles,
-  hoverLinks,
+  graphHoverPlan,
   hoverPath,
-  hoverTreeEdges,
-  hoverTreeNodes,
   treeBackEdges,
+  treeHoverPlan,
+  type HoverLookPlan,
 } from "./composables/useGraphEdgeHover";
 
 export default defineComponent({
@@ -1045,6 +1046,8 @@ export default defineComponent({
         canvas.chartWidth,
         tree,
       );
+      // The node tooltip opens with the hover look, once the pointer rests on a node.
+      if (newOptions.options?.tooltip) newOptions.options.tooltip.triggerOn = "none";
 
       // Cache the options, but not filtered states, so removing a filter renders fresh.
       lastChartOptions = hasActiveFilters
@@ -1124,73 +1127,136 @@ export default defineComponent({
     );
 
     // --- Flowing edge animation on node hover ---
-    //
-    // ECharts' emphasis.lineStyle only fires on direct edge hover, NOT when a
-    // connected node is hovered. We handle it explicitly: on node mouseover we
-    // call setOption to switch adjacent edges to dashed (→ CSS animation fires),
-    // on mouseout we restore them to solid.
-    //
-    // We replicate the same edge deduplication used in convertServiceGraphToNetwork
-    // so the links array index order matches ECharts' internal data array.
+    // A hover is drawn as element states, not setOption: a merge re-renders every node and edge.
     let hoverEdgesFor: unknown = null;
     let hoverEdges: any[] = [];
+    let hoverKinds = new Map<string, string | undefined>();
     const dedupedHoverEdges = () => {
       if (hoverEdgesFor !== filteredGraphData.value) {
         hoverEdgesFor = filteredGraphData.value;
         hoverEdges = dedupeHoverEdges(filteredGraphData.value.edges || []);
+        hoverKinds = new Map(hoverEdges.map((e) => [`${e.from}|||${e.to}`, e.edge_kind]));
       }
       return hoverEdges;
     };
 
-    // Read once per drawn option, so a hover restyles without walking the drawn links.
-    let drawnStyles: ReturnType<typeof drawnLineStyles> = new Map();
     // Tree View draws its calls in their own series and fades its nodes itself, along a hover's path.
     let drawnTreeEdges: TreeEdgeDatum[] | null = null;
     let drawnTreeBack = new Set<string>();
-    let drawnTreeNodes: any[] = [];
 
-    const applyEdgeStylesForHover = (hoveredNodeId: string | null) => {
+    const hoverLook = createHoverLook();
+    // What a hover key names, for ECharts' highlight and downplay actions.
+    type HoverTarget = { seriesIndex: number; dataType?: "edge"; dataIndex: number };
+    const hoverTarget = (key: string): HoverTarget => {
+      const [kind, series, index] = key.split(":");
+      const target: HoverTarget = { seriesIndex: +series, dataIndex: +index };
+      if (kind === "e" && target.seriesIndex === 0) target.dataType = "edge";
+      return target;
+    };
+    const hoverKey = (params: any): string | null => {
+      const at = `${params.seriesIndex}:${params.dataIndex}`;
+      if (params.dataType === "node") return `n:${at}:${params.data?.id ?? params.name}`;
+      if (params.dataType === "edge" || params.seriesId === TREE_EDGE_SERIES_ID) return `e:${at}`;
+      return null;
+    };
+    const hoverNodeId = (key: string | null) =>
+      key?.startsWith("n:") ? key.split(":").slice(3).join(":") : null;
+    let hoverPointer = { x: 0, y: 0 };
+    // ECharts' own placement for a pointer-triggered tooltip: 20 off the pointer, flipped at the edges.
+    const nearPointer = (
+      _point: unknown,
+      _params: unknown,
+      _el: unknown,
+      _rect: unknown,
+      size: any,
+    ) => {
+      const [w, h] = size.contentSize;
+      const [vw, vh] = size.viewSize;
+      const { x, y } = hoverPointer;
+      return [x + w + 22 > vw ? x - w - 20 : x + 20, y + h + 20 > vh ? y - h - 20 : y + 20];
+    };
+    let heldKey: string | null = null;
+    let crossedKey: string | null = null;
+    let rehold = false;
+    let cancelEdgeTooltip = () => {};
+    const showNodeTip = (key: string) =>
+      chartRendererRef.value?.chart?.dispatchAction({
+        type: "showTip",
+        ...hoverTarget(key),
+        position: nearPointer,
+      });
+    const dispatchHover = (type: "highlight" | "downplay", key: string) =>
+      chartRendererRef.value?.chart?.dispatchAction({ type, ...hoverTarget(key) });
+
+    const applyEdgeStylesForHover = (key: string | null) => {
       const chart = chartRendererRef.value?.chart;
-      if (!chart) return false;
-
-      if (drawnTreeEdges) {
-        const path =
-          hoveredNodeId === null
-            ? null
-            : hoverPath(dedupedHoverEdges(), hoveredNodeId, drawnTreeBack);
-        const curves = hoverTreeEdges(drawnTreeEdges, hoveredNodeId, path ?? undefined);
-        chart.setOption(
-          {
-            series: [
-              { data: hoverTreeNodes(drawnTreeNodes, path) },
-              { id: TREE_EDGE_SERIES_ID, data: curves },
-            ],
-          },
-          { notMerge: false, lazyUpdate: false },
-        );
-        return true;
+      const model = chart?.getModel?.();
+      const graphSeries = model?.getSeriesByIndex(0);
+      if (!graphSeries) return false;
+      const hoveredNodeId = hoverNodeId(key);
+      const plan: HoverLookPlan = new Map();
+      if (hoveredNodeId !== null && drawnTreeEdges) {
+        const path = hoverPath(dedupedHoverEdges(), hoveredNodeId, drawnTreeBack);
+        const edgeData = model.getSeriesByIndex(1)?.getData();
+        treeHoverPlan(plan, graphSeries.getData(), edgeData, drawnTreeEdges, hoveredNodeId, path);
+      } else if (hoveredNodeId !== null) {
+        dedupedHoverEdges();
+        const arrow = chartData.value.options?.series?.[0]?.edgeSymbolSize?.[1];
+        graphHoverPlan(plan, graphSeries, hoveredNodeId, hoverKinds, arrow);
       }
-      const links: unknown[] = hoverLinks(dedupedHoverEdges(), hoveredNodeId, drawnStyles);
-      // A merge replaces the whole links array, so the incident arrows must ride along.
-      if (overlayDraw.value?.links.length) {
-        const drawn = chartData.value.options?.series?.[0]?.links ?? [];
-        links.push(...drawn.filter((link: any) => link.is_incident_link));
-      }
-      chart.setOption({ series: [{ links }] }, { notMerge: false, lazyUpdate: false });
+      hoverLook.show(plan);
+      if (heldKey) dispatchHover("downplay", heldKey);
+      if (key) dispatchHover("highlight", key);
+      // The node tooltip follows the hover, not the pointer, so passing over a node opens nothing.
+      if (key && hoveredNodeId !== null) showNodeTip(key);
+      else if (hoverNodeId(heldKey) !== null) chart.dispatchAction({ type: "hideTip" });
+      heldKey = key;
+      crossedKey = null;
+      rehold = false;
       return true;
     };
 
     // ECharts fires mouseout and the next mouseover in one dispatch, so only the last state is applied.
     const edgeHover = createHoverScheduler(applyEdgeStylesForHover);
-    const updateEdgeStylesForHover = (hoveredNodeId: string | null) =>
-      edgeHover.request(hoveredNodeId);
-    // A new option or a new chart instance redraws the original links.
+    // ECharts ends its blur and emphasis on every mouseout and starts them on every item the pointer
+    // crosses, so once it has handled the event the held hover is dispatched again, before the paint.
+    const reholdHover = () => {
+      if (!rehold) return;
+      rehold = false;
+      if (crossedKey && crossedKey !== heldKey) dispatchHover("downplay", crossedKey);
+      if (heldKey) dispatchHover("highlight", heldKey);
+      crossedKey = null;
+    };
+    const onHoverEvent = (params: any, over: boolean) => {
+      const key = hoverKey(params);
+      if (!key) return;
+      const edge = key.startsWith("e:");
+      if (over) crossedKey = key;
+      // A hovered node's own edges, which also run under its disc and label, keep its hover.
+      const held = hoverNodeId(heldKey);
+      const ownEdge =
+        edge && held !== null && [params.data?.source, params.data?.target].includes(held);
+      // An edge's tooltip hides the node's, so coming back to the held node shows it again.
+      if (over && key === heldKey && !edge) showNodeTip(key);
+      if (over && ownEdge) edgeHover.request(heldKey);
+      else edgeHover.request(over ? key : null, HOVER_INTENT_MS);
+      if (!rehold) queueMicrotask(reholdHover);
+      rehold = true;
+    };
+    // A new option or a new chart instance redraws every element in its own look.
     watch([chartData, chartKey, () => chartRendererRef.value?.chart], () => {
       const series = chartData.value.options?.series;
-      drawnStyles = drawnLineStyles(series?.[0]?.links ?? []);
       drawnTreeEdges = series?.[1]?.id === TREE_EDGE_SERIES_ID ? series[1].data : null;
-      drawnTreeNodes = drawnTreeEdges ? series[0].data : [];
       drawnTreeBack = treeBackEdges(drawnTreeEdges ?? []);
+      // The node tooltip opens on a hover, not the pointer, so ECharts never closes it on its own.
+      if (heldKey) {
+        dispatchHover("downplay", heldKey);
+        chartRendererRef.value?.chart?.dispatchAction({ type: "hideTip" });
+      }
+      heldKey = null;
+      crossedKey = null;
+      cancelEdgeTooltip();
+      hoverLook.clear();
       edgeHover.reset();
     });
 
@@ -1201,8 +1267,11 @@ export default defineComponent({
       roamFrame = 0;
       if (!drawnTreeEdges) return;
       chartRendererRef.value?.chart?.setOption({ series: [{ id: TREE_EDGE_SERIES_ID }] });
+      // The redraw clears the curves' states, so a hovered path keeps its look through a pan or zoom.
+      hoverLook.reapply();
     };
     const onGraphRoam = () => {
+      cancelEdgeTooltip();
       if (drawnTreeEdges && !roamFrame) roamFrame = requestAnimationFrame(redrawTreeEdges);
     };
     // Bound on every paint, so a pan straight after a redraw or on a new instance still moves the curves.
@@ -1360,12 +1429,29 @@ export default defineComponent({
         }
       };
 
-      // The tooltip opens where the pointer met the edge, so it closes once the pointer moves on.
-      const onMouseMove = () => {
+      // The tooltip opens where the pointer rests on the edge, so it closes once the pointer moves on.
+      let pointer = { x: 0, y: 0 };
+      let showTimer: ReturnType<typeof setTimeout> | undefined;
+      let pendingShow: (() => void) | null = null;
+      // A redraw moves the edges, so an edge tooltip still waiting for the pointer to rest is dropped.
+      cancelEdgeTooltip = () => {
+        clearTimeout(showTimer);
+        pendingShow = null;
+      };
+      const onMouseMove = (e: any) => {
+        pointer = { x: e.offsetX ?? 0, y: e.offsetY ?? 0 };
+        hoverPointer = pointer;
+        edgeHover.nudge();
+        if (pendingShow) {
+          clearTimeout(showTimer);
+          showTimer = setTimeout(pendingShow, HOVER_INTENT_MS);
+        }
         if (activeKey) scheduleHide();
       };
 
       const onGlobalOut = () => {
+        clearTimeout(showTimer);
+        pendingShow = null;
         if (hideTimer) {
           clearTimeout(hideTimer);
           hideTimer = null;
@@ -1391,15 +1477,31 @@ export default defineComponent({
           clearTimeout(hideTimer);
           hideTimer = null;
         }
-        const mouseX = params.event?.offsetX ?? params.event?.zrX ?? 0;
-        const mouseY = params.event?.offsetY ?? params.event?.zrY ?? 0;
-        const key = `edge:${parentName}->${childName}`;
-        activeKey = key;
-        showEdgeTooltip(mouseX, mouseY, parentName, childName);
+        pointer = {
+          x: params.event?.offsetX ?? params.event?.zrX ?? 0,
+          y: params.event?.offsetY ?? params.event?.zrY ?? 0,
+        };
+        const show = () => {
+          pendingShow = null;
+          showEdgeTooltip(pointer.x, pointer.y, parentName, childName);
+          // An edge with nothing to show keeps the node's tooltip, and the next edge waits again.
+          const shown = tooltipEl.style.display === "block";
+          if (shown) chart.dispatchAction({ type: "hideTip" });
+          activeKey = shown ? `edge:${parentName}->${childName}` : null;
+        };
+        clearTimeout(showTimer);
+        // A pointer passing over an edge opens nothing; one already reading a tooltip moves on at once.
+        if (activeKey) show();
+        else {
+          pendingShow = show;
+          showTimer = setTimeout(show, HOVER_INTENT_MS);
+        }
       };
 
       const onEChartsEdgeMouseout = (params: any) => {
         if (!isCallEdge(params)) return;
+        clearTimeout(showTimer);
+        pendingShow = null;
         if (!hideTimer) {
           hideTimer = setTimeout(() => {
             hideTimer = null;
@@ -1409,15 +1511,8 @@ export default defineComponent({
         }
       };
 
-      // Node hover → animate adjacent edges
-      const onNodeMouseover = (params: any) => {
-        if (params.dataType !== "node") return;
-        updateEdgeStylesForHover(params.data?.id ?? params.name ?? null);
-      };
-      const onNodeMouseout = (params: any) => {
-        if (params.dataType !== "node") return;
-        updateEdgeStylesForHover(null);
-      };
+      const onNodeMouseover = (params: any) => onHoverEvent(params, true);
+      const onNodeMouseout = (params: any) => onHoverEvent(params, false);
 
       chart.on("mouseover", onEChartsEdgeMouseover);
       chart.on("mouseout", onEChartsEdgeMouseout);
@@ -1432,6 +1527,7 @@ export default defineComponent({
         chart.off("mouseover", onNodeMouseover);
         chart.off("mouseout", onNodeMouseout);
         if (hideTimer) clearTimeout(hideTimer);
+        clearTimeout(showTimer);
         tooltipEl.remove();
       };
     };

@@ -25,7 +25,12 @@ import { LIVE_COMMIT_DEBOUNCE_MS } from "@/composables/dashboard/useVariablesMan
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
-import searchService from "@/services/search";
+
+const streams = vi.hoisted(() => ({ search: vi.fn() }));
+vi.mock("@/composables/useStreamingSearch", async () => {
+  const { streamSearchMock } = await import("@/test/unit/helpers/streamSearch");
+  return { default: () => streamSearchMock(streams.search) };
+});
 
 // Stub ODialog so tests are deterministic (no Portal/Teleport) and so we
 // can drive open/close + button click emits without touching the real
@@ -1632,6 +1637,10 @@ describe("RenderDashboardCharts", () => {
             title: "deploy",
           },
         ],
+        tabs: [
+          { tabId: "default", name: "Default", panels: [{ id: "P1", type: "line", layout: {} }] },
+          { tabId: "tables", name: "Tables", panels: [{ id: "P2", type: "table", layout: {} }] },
+        ],
       },
       currentTimeObj: {
         __global: {
@@ -1641,17 +1650,32 @@ describe("RenderDashboardCharts", () => {
       },
     };
 
+    it("does not query a source whose panels are all on another tab", async () => {
+      streams.search.mockReset().mockResolvedValue([]);
+      const data = withSource.dashboardData;
+      wrapper = createWrapper({
+        ...withSource,
+        dashboardData: {
+          ...data,
+          annotationSources: [{ ...data.annotationSources[0], panels: ["P3"] }],
+          tabs: [
+            data.tabs[0],
+            { tabId: "charts", name: "Charts", panels: [{ id: "P3", type: "line", layout: {} }] },
+          ],
+        },
+      });
+      await flushPromises();
+      expect(streams.search).not.toHaveBeenCalled();
+    });
+
     it("holds the all-loaded flag (and so report capture) until the sources settle", async () => {
       let release: () => void = () => undefined;
-      vi.mocked(searchService.search).mockImplementation(
-        () =>
-          new Promise((resolve) => {
-            release = () => resolve({ data: { hits: [] } } as never);
-          }) as never,
+      streams.search.mockImplementation(
+        () => new Promise((resolve) => (release = () => resolve([]))),
       );
       wrapper = createWrapper(withSource);
       await flushPromises();
-      expect(searchService.search).toHaveBeenCalledTimes(1);
+      expect(streams.search).toHaveBeenCalledTimes(1);
       expect(wrapper.emitted("panelsValues")?.at(-1)).not.toEqual([true]);
 
       release();

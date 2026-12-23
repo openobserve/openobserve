@@ -477,6 +477,20 @@ describe("Schema Component Tests", () => {
       expect(wrapper.vm.isStringFieldType("LargeUtf8")).toBe(true);
     });
 
+    it.each([
+      ["logs", true],
+      ["traces", true],
+      ["metrics", false],
+      ["profiles", false],
+    ])("shows the SDR column on %s: %s", (streamType, shown) => {
+      const w = mount(LogStream, {
+        props: { modelValue: { name: "test-stream", stream_type: streamType } },
+        global: { provide: { store }, plugins: [i18n], stubs: { ODrawer: ODrawerStub } },
+      }) as any;
+      expect(w.vm.columns.some((c: any) => c.id === "patterns")).toBe(shown);
+      w.unmount();
+    });
+
     // Test 18: updateDefinedSchemaFields function - removing fields
     it("should update defined schema fields when removing", () => {
       wrapper.vm.indexData.defined_schema_fields = ["field1", "field2", "field3"];
