@@ -45,6 +45,9 @@ export interface SecretItem {
   used_by: SecretUsedBy;
   /** Whether the caller may put this secret in a ref; listing it needs a different right. */
   can_use: boolean;
+  /** Absent from an older server; treated as false, so the row hides the action. */
+  can_update?: boolean;
+  can_delete?: boolean;
 }
 
 export interface SecretListResponse {

@@ -514,17 +514,6 @@ fn refused(error: SecretError) -> object_store::Error {
 mod tests {
     use super::*;
 
-    fn gcp(access_key: &str) -> String {
-        get_gcp(GcpCredentials {
-            bucket_name: "b".to_string(),
-            server_url: String::new(),
-            access_key: access_key.to_string(),
-        })
-        .err()
-        .map(|e| e.to_string())
-        .unwrap_or_default()
-    }
-
     #[derive(Debug)]
     struct Refusing;
 
@@ -535,6 +524,26 @@ mod tests {
         async fn get_credential(&self) -> object_store::Result<Arc<AwsCredential>> {
             Err(refused(SecretError::UseDenied))
         }
+    }
+
+    #[derive(Debug, Default)]
+    struct CountingKeys(std::sync::atomic::AtomicUsize);
+
+    impl HeldKeys for CountingKeys {
+        fn mark_stale(&self) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    fn gcp(access_key: &str) -> String {
+        get_gcp(GcpCredentials {
+            bucket_name: "b".to_string(),
+            server_url: String::new(),
+            access_key: access_key.to_string(),
+        })
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default()
     }
 
     #[tokio::test]
@@ -560,15 +569,6 @@ mod tests {
             Some(&SecretError::UseDenied),
             "{e}"
         );
-    }
-
-    #[derive(Debug, Default)]
-    struct CountingKeys(std::sync::atomic::AtomicUsize);
-
-    impl HeldKeys for CountingKeys {
-        fn mark_stale(&self) {
-            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        }
     }
 
     async fn stale_marks_after(replies: &[&str]) -> usize {

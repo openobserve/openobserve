@@ -6152,7 +6152,6 @@ mod send_path_tests {
         );
         assert!(lines.iter().all(|l| !l.contains("key-1234")), "{lines:?}");
 
-        // A test-send renders a sample, so it never fetches a metadata ref.
         let spec = config::meta::alerts::content_spec::ContentSpec {
             title: "t".into(),
             body: "b".into(),
@@ -6160,8 +6159,15 @@ mod send_path_tests {
         };
         let kind = config::meta::alerts::notification_kind::NotificationKind::Alert;
         let tested = crate::alerts::notifications::test_send(&org, "u", "pd", &http, &spec, kind);
-        let (_, audits) = licensed(fetch_audits(as_admin(tested))).await;
-        assert!(audits.is_empty(), "{audits:?}");
+        let (tested, audits) = licensed(fetch_audits(as_admin(tested))).await;
+        assert_eq!(audits.len(), 1, "{audits:?}");
+        assert_eq!(audits[0]["slot"], "metadata.routing_key");
+        let bodies = seen.lock().unwrap().clone();
+        assert_eq!(bodies.len(), 4, "{bodies:?}");
+        let tested_body: serde_json::Value = serde_json::from_str(&bodies[3]).expect("valid JSON");
+        assert_eq!(tested_body["context"]["routing_key"], value, "test-send");
+        let shown = tested.expect_err("the receiver answers 401").to_string();
+        assert!(!shown.contains("key-1234"), "{shown}");
     }
 
     #[cfg(feature = "enterprise")]

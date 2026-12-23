@@ -238,6 +238,61 @@ describe("OverrideConfigPopup in chart mode", () => {
     expect($('[data-test="series-override-row-1"]')!.className).toContain("bg-accent/6");
   });
 
+  it("puts the cursor in the pattern field of a regex rule it adds, not back on the menu button", async () => {
+    await mountChart();
+    $('[data-test="dashboard-series-format-add-trigger"]')!.focus();
+    await openAddMenu();
+    await pickMenuItem($('[data-test="dashboard-series-format-add-regex"]')!);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(document.activeElement?.getAttribute("data-test")).toBe(
+      "dashboard-series-format-match-value-field",
+    );
+  });
+
+  it("Save opens the rule with an invalid regex at its pattern field and marks that row", async () => {
+    await mountChart({ entries: [series("cart", [{ type: "series_color", value: "#ff0000" }])] });
+    await openAddMenu();
+    await pickMenuItem($('[data-test="dashboard-series-format-add-regex"]')!);
+    await setInput("dashboard-series-format-match-value", "dev([");
+    $('[data-test="series-override-row-0"]')!.click();
+    await flushPromises();
+
+    expect($('[data-test="series-override-row-0-error"]')).toBeNull();
+    expect($('[data-test="series-override-row-1-error"]')!.getAttribute("aria-label")).toBe(
+      "This rule has an error to fix before saving",
+    );
+    await save();
+    expect(wrapper.emitted("save")).toBeUndefined();
+    expect($('[data-test="series-override-row-1"]')!.className).toContain("bg-accent/6");
+    expect(document.activeElement?.getAttribute("data-test")).toBe(
+      "dashboard-series-format-match-value-field",
+    );
+  });
+
+  it("Save refuses an out-of-range line width or fill opacity and focuses the field", async () => {
+    await mountChart({
+      entries: [
+        series("cart"),
+        series("search", [
+          { type: "line_width", value: -5 },
+          { type: "fill_opacity", value: 250 },
+        ]),
+      ],
+    });
+    expect($('[data-test="series-override-row-1-error"]')).not.toBeNull();
+    await save();
+    expect(wrapper.emitted("save")).toBeUndefined();
+    expect(document.activeElement?.getAttribute("data-test")).toBe(
+      "dashboard-series-format-line-width-field",
+    );
+
+    await setInput("dashboard-series-format-line-width", "3");
+    await setInput("dashboard-series-format-fill-opacity", "25");
+    expect($('[data-test="series-override-row-1-error"]')).toBeNull();
+    await save();
+    expect(wrapper.emitted("save")).toHaveLength(1);
+  });
+
   it("writes the display name, unit, decimals and colour, and only the settings that are set", async () => {
     await mountChart();
     await openAddMenu();
@@ -405,6 +460,19 @@ describe("OverrideConfigPopup in chart mode", () => {
     expect(wrapper.emitted("save")).toHaveLength(1);
   });
 
+  it("saves a line panel whose stored value mapping regex is invalid, as it hides value mappings", async () => {
+    await mountChart({
+      entries: [
+        series("cart", [
+          { type: "value_mappings", value: [{ type: "regex", pattern: "(", text: "x" }] },
+        ]),
+      ],
+    });
+    expect($('[data-test="series-override-row-0-error"]')).toBeNull();
+    await save();
+    expect(wrapper.emitted("save")).toHaveLength(1);
+  });
+
   it("keeps unit, decimals and colour and has no value mappings on a line panel", async () => {
     await mountChart({ entries: [series("cart")] });
     expect($('[data-test="dashboard-series-format-value-mappings"]')).toBeNull();
@@ -566,6 +634,43 @@ describe("OverrideConfigPopup in chart mode", () => {
       );
       expect(convertPanelData).not.toHaveBeenCalled();
     });
+
+    it("says the query returned no series once it ran empty, in the match line and the add menu", async () => {
+      convertPanelData.mockImplementation(async (schema: any) => ({
+        chartType: schema.type,
+        options: { series: [] },
+        extras: {},
+      }));
+      await mountChart({
+        seriesNames: [],
+        previewSource: { ...source(), data: [[]] },
+        entries: [series("cart")],
+      });
+      await vi.waitFor(() =>
+        expect(matchLine()!.textContent!.trim()).toBe("The query returned no series."),
+      );
+      await openAddMenu();
+      expect(document.body.textContent).toContain("The query returned no series.");
+      expect(document.body.textContent).not.toContain("Run the query first");
+    });
+
+    it.each([{ loading: true }, { failed: true }])(
+      "asks to run the query while its run is unfinished (%o)",
+      async (state) => {
+        convertPanelData.mockImplementation(async (schema: any) => ({
+          chartType: schema.type,
+          options: { series: [] },
+          extras: {},
+        }));
+        await mountChart({
+          seriesNames: [],
+          previewSource: { ...source(), data: [[]], ...state },
+          entries: [series("cart")],
+        });
+        await waitForPreview();
+        expect(matchLine()!.textContent!.trim()).toBe("No series yet. Run the query first.");
+      },
+    );
 
     it("converts the fetched data with the draft overrides and redraws on each edit", async () => {
       await mountChart({

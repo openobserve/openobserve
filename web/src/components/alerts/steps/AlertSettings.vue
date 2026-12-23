@@ -173,8 +173,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :to="sectionTargets?.settingsNotifyMore"
           :disabled="!sectionTargets?.settingsNotifyMore"
         >
-          <!-- Creates Incident — all alert types, enterprise/cloud with Incidents on -->
-          <template v-if="incidentsEnabled && tierShows('createsIncident')">
+          <!-- Creates Incident — scheduled-style alert types only; real-time alerts never open incidents -->
+          <template
+            v-if="incidentsEnabled && isRealTime !== 'true' && tierShows('createsIncident')"
+          >
             <OSettingRow
               :label="t('alerts.plain.openIncident')"
               :description="t('alerts.alertSettings.createsIncidentHelp')"

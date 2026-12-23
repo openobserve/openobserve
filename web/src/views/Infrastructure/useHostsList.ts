@@ -13,53 +13,41 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// Hosts-list data plane (design 4.8): 6 PromQL instant queries + 1 SQL
-// last-seen, joined client-side on host_name. The picker's END anchors the
-// utilization samples; its full range only bounds last-seen and membership.
+// The picker's END anchors every value; its full range only bounds last-seen and which hosts are listed.
 
-import { computed, onScopeDispose, ref, watch } from "vue";
-import { useStore } from "vuex";
+import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from "vue";
 import searchService from "@/services/search";
-import streamService from "@/services/stream";
-import { timestampToTimezoneDate } from "@/utils/timezone";
+import useHttpStreaming from "@/composables/useStreamingSearch";
 import {
   HOSTS_CORES_QUERY,
   HOSTS_CPU_QUERY,
-  HOSTS_DISK_QUERY,
+  HOSTS_DISK_TOTAL_QUERY,
+  HOSTS_DISK_USED_QUERY,
+  HOSTS_LAST_SEEN_LIMIT,
   HOSTS_LIVENESS_QUERY,
   HOSTS_LOAD_QUERY,
-  HOSTS_MEMORY_STATES,
+  HOSTS_LOAD_TREND_QUERY,
   HOSTS_MEMORY_USAGE_QUERY,
   HOSTS_MEMORY_UTILIZATION_QUERY,
   hostsLastSeenSql,
 } from "./hostsQueries";
-
-export type HostStatus = "ACTIVE" | "INACTIVE" | "UNKNOWN";
-
-export interface HostRow {
-  /** The series key: the collector's own hostname, which on a K8s DaemonSet is its POD name. */
-  host_name: string;
-  os_type: string | null;
-  /** The K8s node this host's collector runs on; null off-cluster. */
-  k8s_node_name: string | null;
-  /** What the Host column shows: the node when we know it, else the series key. */
-  display_name: string;
-  status: HostStatus;
-  cpu: number | null;
-  memoryPct: number | null;
-  memoryUsedBytes: number | null;
-  memoryTotalBytes: number | null;
-  disk: number | null;
-  /** The raw {thread} count the host's own `uptime` prints — never pre-divided by cores. */
-  load: number | null;
-  cores: number | null;
-  /** Populated only when cores resolved AND the fleet is not already collector-normalized. */
-  loadPerCore: number | null;
-  lastSeen: string | null;
-  /** The raw µs behind `lastSeen` — the curated drawer badges off THIS host's
-   * own last-seen, which a formatted string cannot be compared against. */
-  lastSeenUs: number | null;
-}
+import {
+  joinHosts,
+  silenceUs,
+  type HostKind,
+  type HostRow,
+  type HostStatus,
+  type LastSeenHit,
+  type VectorEntry,
+} from "./hostsModel";
+import {
+  TREND_STEP,
+  joinTrends,
+  trendWindow,
+  type LoadTrend,
+  type TrendState,
+} from "./hostsLoadTrend";
+import { loadStreamColumns, streamRows, streamSeries } from "./hostsStreams";
 
 export interface HostsRefreshArgs {
   orgId: string;
@@ -67,332 +55,312 @@ export interface HostsRefreshArgs {
   end: number;
 }
 
-const PAGE_SIZE = 50;
-const NAME_FILTER_DEBOUNCE_MS = 300;
-const LAST_SEEN_FORMAT = "yyyy-MM-dd HH:mm:ss";
+export interface HostsSort {
+  by: string;
+  desc: boolean;
+}
 
-const median = (values: number[]): number => {
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = sorted.length >> 1;
-  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+export interface FacetCount<T extends string = string> {
+  value: T;
+  count: number;
+}
+
+export interface HostsFacet<T extends string = string> {
+  /** False with none picked and fewer than two values; OS needs only one, so it stays findable. */
+  visible: boolean;
+  options: FacetCount<T>[];
+}
+
+export type HostsFacetId = "kind" | "os";
+
+export interface HostsFacets {
+  /** Hosts under every filter but Status, the count of its All choice. */
+  total: number;
+  status: FacetCount<HostStatus>[];
+  kind: HostsFacet<HostKind>;
+  os: HostsFacet;
+}
+
+/** The sizes OTable's pager offers. */
+const PAGE_SIZES = [20, 50, 100, 250, 500];
+
+export const DEFAULT_PAGE_SIZE = 50;
+
+const NAME_FILTER_DEBOUNCE_MS = 300;
+
+const DEFAULT_SORT: HostsSort = { by: "cpu", desc: true };
+
+// Ascending silence: the host that went quiet last comes first.
+const INACTIVE_SORT: HostsSort = { by: "status", desc: false };
+
+const NO_BANNERS = { liveness: false, lastSeen: false, capped: false, partial: false };
+
+const FACET_VALUE = {
+  kind: (row: HostRow) => row.kind,
+  os: (row: HostRow) => row.os_type,
 };
 
-/** One host's memory reading: the % and the byte pair always come from the SAME source. */
-interface MemoryReading {
-  pct: number | null;
-  usedBytes: number | null;
-  totalBytes: number | null;
-}
-
-const EMPTY_MEMORY: MemoryReading = { pct: null, usedBytes: null, totalBytes: null };
-
-/** Primary is OTel's utilization gauge; the usage-sum fallback double-counts, so a host never mixes the two. */
-function readMemory(
-  utilization: Map<string, number> | undefined,
-  usage: Map<string, number> | undefined,
-): MemoryReading {
-  const usedBytes = usage?.get("used") ?? null;
-  const usedRatio = utilization?.get("used");
-  if (utilization != null && usedRatio != null) {
-    // Six redundant MemTotal estimates from separate scrapes; the median rejects a skewed one.
-    const totals: number[] = [];
-    for (const state of HOSTS_MEMORY_STATES) {
-      const ratio = utilization.get(state);
-      const bytes = usage?.get(state);
-      if (ratio != null && ratio > 0 && bytes != null) totals.push(bytes / ratio);
-    }
-    return {
-      pct: usedRatio * 100,
-      usedBytes,
-      totalBytes: totals.length ? median(totals) : null,
-    };
-  }
-  if (usage == null || usedBytes == null) return EMPTY_MEMORY;
-  let total = 0;
-  for (const bytes of usage.values()) total += bytes;
-  if (!(total > 0)) return EMPTY_MEMORY;
-  return { pct: (usedBytes / total) * 100, usedBytes, totalBytes: total };
-}
-
-/** Threshold tint for the % columns — value is always printed alongside. */
-export function utilizationTint(value: number | null): "" | "warn" | "critical" {
-  if (value == null) return "";
-  if (value >= 90) return "critical";
-  if (value >= 70) return "warn";
-  return "";
-}
-
-// Whether the load stream has k8s_node_name, per org: last-seen groups by node only where it does. Checked again after
-// a few minutes, so a cluster that starts sending is picked up; a failed check is not kept, and leaves the column out
-// rather than fail the query.
-const NODE_COLUMN_TTL_MS = 5 * 60 * 1000;
-const nodeColumn = new Map<string, { at: number; has: Promise<boolean> }>();
-
-function hasNodeColumn(orgId: string): Promise<boolean> {
-  const cached = nodeColumn.get(orgId);
-  if (cached && Date.now() - cached.at < NODE_COLUMN_TTL_MS) return cached.has;
-  const has = streamService
-    .schema(orgId, "system_cpu_load_average_15m", "metrics")
-    .then((res: any) =>
-      ((res?.data?.schema ?? []) as Array<{ name: string }>).some(
-        (f) => f.name === "k8s_node_name",
-      ),
-    )
-    .catch(() => {
-      nodeColumn.delete(orgId);
-      return false;
-    });
-  nodeColumn.set(orgId, { at: Date.now(), has });
-  return has;
-}
+export const validPageSize = (size: number) =>
+  PAGE_SIZES.includes(size) ? size : DEFAULT_PAGE_SIZE;
 
 export function useHostsList() {
-  const store = useStore();
+  const stream = useHttpStreaming();
 
-  const rows = ref<HostRow[]>([]);
-  const banners = ref({ liveness: false, lastSeen: false });
+  const rows = shallowRef<HostRow[]>([]);
+  /** The window the rows were read for; null until a load succeeds. */
+  const loadedRange = shallowRef<{ start: number; end: number } | null>(null);
+  const banners = ref({ ...NO_BANNERS });
   const pageError = ref<string | null>(null);
+  const trends = shallowRef<Map<string, LoadTrend>>(new Map());
+  const trendState = ref<TrendState>("idle");
+  /** The Load 15m query failed, so a missing value does not mean a silent host. */
+  const loadFailed = ref(false);
 
   const nameFilter = ref("");
-  const statusFilter = ref<string[]>([]);
+  /** One status, or "" for all. */
+  const statusFilter = ref("");
+  const kindFilter = ref<HostKind[]>([]);
   const osFilter = ref<string[]>([]);
-  const sortBy = ref("cpu");
+  /** The field the user sorted by; null leaves the choice to the list. */
+  const sortBy = ref<string | null>(null);
   const sortDesc = ref(true);
   const page = ref(1);
+  const pageSize = ref(DEFAULT_PAGE_SIZE);
 
-  // metrics_query takes no AbortSignal — superseded responses are generation-dropped, not cancelled.
   let generation = 0;
+  let requests = new AbortController();
 
-  const vectorToMap = (settled: PromiseSettledResult<any>): Map<string, number> | null => {
-    if (settled.status !== "fulfilled") return null;
-    const out = new Map<string, number>();
-    const result: any[] = settled.value?.data?.data?.result ?? [];
-    for (const entry of result) {
-      const host = entry?.metric?.host_name;
-      if (!host) continue;
-      const value = Number(entry.value?.[1]);
-      // Prometheus emits "NaN" for 0/0 — a non-finite sample must blank the cell, not render "NaN%".
-      if (!Number.isFinite(value)) continue;
-      out.set(host, value);
-    }
-    return out;
+  const supersede = () => {
+    requests.abort();
+    requests = new AbortController();
+    return { gen: ++generation, signal: requests.signal };
   };
 
-  const vectorToStateMap = (
-    settled: PromiseSettledResult<any>,
-  ): Map<string, Map<string, number>> | null => {
-    if (settled.status !== "fulfilled") return null;
-    const out = new Map<string, Map<string, number>>();
-    const result: any[] = settled.value?.data?.data?.result ?? [];
-    for (const entry of result) {
-      const host = entry?.metric?.host_name;
-      const state = entry?.metric?.state;
-      if (!host || !state) continue;
-      const value = Number(entry.value?.[1]);
-      if (!Number.isFinite(value)) continue;
-      let states = out.get(host);
-      if (!states) out.set(host, (states = new Map()));
-      states.set(state, value);
+  const loadTrend = async (
+    { orgId, end }: HostsRefreshArgs,
+    rawFleet: boolean,
+    { gen, signal }: { gen: number; signal: AbortSignal },
+  ) => {
+    const range = trendWindow(end);
+    trendState.value = "loading";
+    try {
+      const series = await streamSeries(
+        stream,
+        { orgId, ...range, query: HOSTS_LOAD_TREND_QUERY, step: TREND_STEP },
+        signal,
+      );
+      if (gen !== generation) return;
+      trends.value = joinTrends(rows.value, series, { startUs: range.start, rawFleet });
+      trendState.value = "ready";
+    } catch {
+      if (gen === generation) trendState.value = "error";
     }
-    return out;
   };
 
-  const refresh = async ({ orgId, start, end }: HostsRefreshArgs) => {
-    const gen = ++generation;
-    // Utilization is the latest sample at the window's END, not an aggregate:
-    // /api/v1/query takes no range, and this engine cannot evaluate the
-    // subquery that wrapping `irate`/ratio expressions in max_over_time needs.
+  const refresh = async (args: HostsRefreshArgs) => {
+    const { orgId, start, end } = args;
+    const run = supersede();
+    // Values are the latest sample at the window's END: /api/v1/query takes no range, and this engine
+    // cannot evaluate the subquery that wrapping `irate` in max_over_time needs.
     const instant = (query: string) =>
       searchService.metrics_query({
         org_identifier: orgId,
-        // metrics_query interpolates the query RAW into the URL — encode here.
+        // metrics_query interpolates the query RAW into the URL, so encode here.
         query: encodeURIComponent(query),
         end_time: end,
+        signal: run.signal,
       });
-    const lastSeenSql = hasNodeColumn(orgId).then(hostsLastSeenSql);
-    const results = await Promise.allSettled([
+    const readLastSeen = async () => {
+      // Fails with the schema: without the machine id a restarted host's old pod would read as a second host.
+      const columns = await loadStreamColumns(orgId);
+      return streamRows<LastSeenHit>(
+        stream,
+        { orgId, start, end, sql: hostsLastSeenSql(columns), size: HOSTS_LAST_SEEN_LIMIT },
+        run.signal,
+      );
+    };
+    const [lastSeen, liveness, load, ...metrics] = await Promise.allSettled([
+      readLastSeen(),
       instant(HOSTS_LIVENESS_QUERY),
+      instant(HOSTS_LOAD_QUERY),
       instant(HOSTS_CPU_QUERY),
       instant(HOSTS_MEMORY_UTILIZATION_QUERY),
       instant(HOSTS_MEMORY_USAGE_QUERY),
-      instant(HOSTS_DISK_QUERY),
-      instant(HOSTS_LOAD_QUERY),
+      instant(HOSTS_DISK_USED_QUERY),
+      instant(HOSTS_DISK_TOTAL_QUERY),
       instant(HOSTS_CORES_QUERY),
-      lastSeenSql.then((sql) =>
-        searchService.search(
-          {
-            org_identifier: orgId,
-            query: {
-              query: {
-                sql,
-                start_time: start,
-                end_time: end,
-                from: 0,
-                // Silent ceiling: hosts beyond 10k rows drop from last-seen with no error surfaced.
-                size: 10000,
-              },
-            },
-            page_type: "metrics",
-          },
-          "ui",
-        ),
-      ),
     ]);
-    if (gen !== generation) return;
+    if (run.gen !== generation) return;
 
-    const [liveness, cpu, memUtilization, memUsage, disk, load, cores, lastSeen] = results;
-
-    if (results.every((r) => r.status === "rejected")) {
+    trends.value = new Map();
+    trendState.value = "idle";
+    loadFailed.value = load.status === "rejected";
+    const failed = [lastSeen, liveness, load, ...metrics].every((r) => r.status === "rejected");
+    if (failed) {
       rows.value = [];
-      banners.value = { liveness: false, lastSeen: false };
-      pageError.value = (results[0] as PromiseRejectedResult).reason?.message ?? "error";
+      loadedRange.value = null;
+      banners.value = { ...NO_BANNERS };
+      pageError.value = (liveness as PromiseRejectedResult).reason?.message ?? "error";
       return;
     }
+
+    const [cpu, memUtilization, memUsage, diskUsed, diskTotal, cores] = metrics.map(vectorOf);
+    const { hits, partial } =
+      lastSeen.status === "fulfilled" ? lastSeen.value : { hits: [], partial: false };
+    const capped = hits.length >= HOSTS_LAST_SEEN_LIMIT;
+    const livenessFailed = liveness.status === "rejected";
+    const joined = joinHosts({
+      start,
+      end,
+      livenessFailed,
+      liveness: vectorOf(liveness),
+      lastSeen: hits,
+      cut: capped || partial,
+      cpu,
+      memUtilization,
+      memUsage,
+      diskUsed,
+      diskTotal,
+      load: vectorOf(load),
+      cores,
+    });
     pageError.value = null;
     banners.value = {
-      liveness: liveness.status === "rejected",
+      liveness: livenessFailed,
       lastSeen: lastSeen.status === "rejected",
+      capped,
+      partial,
     };
-
-    // Liveness reduces per host_name: first non-empty os_type wins.
-    const liveHosts = new Map<string, string | null>();
-    const nodeByHost = new Map<string, string>();
-    if (liveness.status === "fulfilled") {
-      const result: any[] = liveness.value?.data?.data?.result ?? [];
-      for (const entry of result) {
-        const host = entry?.metric?.host_name;
-        if (!host) continue;
-        const osType = entry?.metric?.os_type || null;
-        if (!liveHosts.has(host) || (liveHosts.get(host) == null && osType != null)) {
-          liveHosts.set(host, osType);
-        }
-        const node = entry?.metric?.k8s_node_name;
-        if (node && !nodeByHost.has(host)) nodeByHost.set(host, node);
-      }
-    }
-
-    const lastSeenByHost = new Map<string, number>();
-    // Grouping by node can emit >1 row per host; the most recent one wins so the row count cannot grow.
-    const lastSeenNodeByHost = new Map<string, string>();
-    if (lastSeen.status === "fulfilled") {
-      for (const hit of lastSeen.value?.data?.hits ?? []) {
-        if (!hit?.host_name) continue;
-        const seen = Number(hit.last_seen);
-        const previous = lastSeenByHost.get(hit.host_name);
-        if (previous != null && !(seen > previous)) continue;
-        lastSeenByHost.set(hit.host_name, seen);
-        if (hit.k8s_node_name) lastSeenNodeByHost.set(hit.host_name, hit.k8s_node_name);
-      }
-    }
-
-    const cpuMap = vectorToMap(cpu);
-    const diskMap = vectorToMap(disk);
-    const loadMap = vectorToMap(load);
-    const coresMap = vectorToMap(cores);
-    // Utilization alone rejecting only costs the primary path; usage carries the fallback.
-    const memUtilizationMap = vectorToStateMap(memUtilization);
-    const memUsageMap = vectorToStateMap(memUsage);
-
-    // loadscraper's cpu_average pre-divides by cores under the same metric name, and only a raw fleet exceeds 1.0.
-    const fleetReportsRawLoad = [...(loadMap?.values() ?? [])].some((value) => value > 1);
-
-    const hostNames = new Set<string>([...liveHosts.keys(), ...lastSeenByHost.keys()]);
-    const timezone = store.state.timezone;
-    const joined: HostRow[] = [];
-    for (const host of hostNames) {
-      // Liveness down must read UNKNOWN, never a false fleet-wide INACTIVE.
-      const status: HostStatus =
-        liveness.status === "rejected" ? "UNKNOWN" : liveHosts.has(host) ? "ACTIVE" : "INACTIVE";
-      const memory = readMemory(memUtilizationMap?.get(host), memUsageMap?.get(host));
-      const hostLoad = loadMap?.get(host) ?? null;
-      const hostCores = coresMap?.get(host) ?? null;
-      const lastSeenRaw = lastSeenByHost.get(host);
-      // Liveness wins: it is the live label, and last-seen only fills the gap for hosts it never covers.
-      const nodeName = nodeByHost.get(host) ?? lastSeenNodeByHost.get(host) ?? null;
-      joined.push({
-        host_name: host,
-        os_type: liveHosts.get(host) ?? null,
-        k8s_node_name: nodeName,
-        // A pod name identifies the collector, not the machine — prefer the node.
-        display_name: nodeName ?? host,
-        status,
-        cpu: cpuMap?.get(host) ?? null,
-        memoryPct: memory.pct,
-        memoryUsedBytes: memory.usedBytes,
-        memoryTotalBytes: memory.totalBytes,
-        disk: diskMap?.get(host) ?? null,
-        load: hostLoad,
-        cores: hostCores,
-        loadPerCore:
-          hostLoad != null && hostCores != null && hostCores > 0 && fleetReportsRawLoad
-            ? hostLoad / hostCores
-            : null,
-        lastSeen:
-          lastSeenRaw != null
-            ? timestampToTimezoneDate(lastSeenRaw, timezone, LAST_SEEN_FORMAT)
-            : null,
-        lastSeenUs: lastSeenRaw ?? null,
-      });
-    }
-    rows.value = joined;
+    loadedRange.value = { start, end };
+    rows.value = joined.rows;
+    // Not awaited: the table must never wait for, or fail with, the trend.
+    if (joined.rows.length) void loadTrend(args, joined.rawFleet, run);
   };
 
-  const fleetCount = computed(() => ({
-    total: rows.value.length,
-    active: rows.value.filter((r) => r.status === "ACTIVE").length,
-  }));
-
-  const facets = computed(() => {
-    const statusCount = (status: HostStatus) =>
-      rows.value.filter((r) => r.status === status).length;
-    // Fixed order, UNKNOWN appended last only when present — the rail never shifts.
-    const status = [
-      { value: "ACTIVE", count: statusCount("ACTIVE") },
-      { value: "INACTIVE", count: statusCount("INACTIVE") },
-    ];
-    const unknown = statusCount("UNKNOWN");
-    if (unknown > 0) status.push({ value: "UNKNOWN", count: unknown });
-
-    const osCounts = new Map<string, number>();
-    for (const row of rows.value) {
-      if (row.os_type) osCounts.set(row.os_type, (osCounts.get(row.os_type) ?? 0) + 1);
-    }
-    return {
-      status,
-      os: [...osCounts.entries()].map(([value, count]) => ({ value, count })),
-    };
-  });
+  /** Drops the fleet and every request in flight, for a switch to another org. */
+  const reset = () => {
+    supersede();
+    rows.value = [];
+    loadedRange.value = null;
+    banners.value = { ...NO_BANNERS };
+    pageError.value = null;
+    trends.value = new Map();
+    trendState.value = "idle";
+    loadFailed.value = false;
+  };
 
   const debouncedName = ref("");
   let nameTimer: ReturnType<typeof setTimeout> | null = null;
-  watch(nameFilter, (value) => {
+  const stopNameTimer = () => {
     if (nameTimer) clearTimeout(nameTimer);
+  };
+  watch(nameFilter, (value) => {
+    stopNameTimer();
     nameTimer = setTimeout(() => {
       debouncedName.value = value;
     }, NAME_FILTER_DEBOUNCE_MS);
   });
+
   onScopeDispose(() => {
-    if (nameTimer) clearTimeout(nameTimer);
+    stopNameTimer();
+    supersede();
+  });
+
+  const picked: Record<HostsFacetId, Ref<string[]>> = {
+    kind: kindFilter,
+    os: osFilter,
+  };
+
+  // The Status chips are hidden while liveness is down, and a filter nobody can see must not apply.
+  const activeStatus = computed(() => (banners.value.liveness ? "" : statusFilter.value));
+
+  const rowsUnder = (except?: HostsFacetId | "status") => {
+    const name = debouncedName.value.trim().toLowerCase();
+    const named = (text: string) => text.toLowerCase().includes(name);
+    return rows.value.filter((row) => {
+      if (name && !named(row.display_name) && !row.hostNames.some((pod) => named(pod.host_name)))
+        return false;
+      if (except !== "status" && activeStatus.value && row.status !== activeStatus.value)
+        return false;
+      return (Object.keys(picked) as HostsFacetId[]).every(
+        (id) =>
+          id === except ||
+          !picked[id].value.length ||
+          picked[id].value.includes(FACET_VALUE[id](row) ?? ""),
+      );
+    });
+  };
+
+  const facetOf = <T extends string>(
+    id: HostsFacetId,
+    valueOf: (row: HostRow) => T | null,
+    chosen: readonly T[],
+  ): HostsFacet<T> => {
+    const valuesIn = (list: HostRow[]) => list.map(valueOf).filter((value): value is T => !!value);
+    const fleet = new Set(valuesIn(rows.value));
+    const counts = new Map([...fleet, ...chosen].sort().map((value) => [value, 0]));
+    for (const value of valuesIn(rowsUnder(id))) counts.set(value, (counts.get(value) ?? 0) + 1);
+    return {
+      visible: fleet.size > (id === "os" ? 0 : 1) || chosen.length > 0,
+      options: [...counts].map(([value, count]) => ({ value, count })),
+    };
+  };
+
+  const facets = computed<HostsFacets>(() => {
+    const underOthers = rowsUnder("status");
+    const statusCount = (value: HostStatus) => ({
+      value,
+      count: underOthers.filter((row) => row.status === value).length,
+    });
+    const status = [statusCount("ACTIVE"), statusCount("INACTIVE")];
+    // UNKNOWN is a choice only while a host has it or a link picked it.
+    const unknown = rows.value.some((row) => row.status === "UNKNOWN");
+    if (unknown || statusFilter.value === "UNKNOWN") status.push(statusCount("UNKNOWN"));
+    return {
+      total: underOthers.length,
+      status,
+      kind: facetOf("kind", FACET_VALUE.kind, kindFilter.value),
+      os: facetOf("os", FACET_VALUE.os, osFilter.value),
+    };
+  });
+
+  const fleetSize = computed(() => rows.value.length);
+
+  const multiCluster = computed(
+    () => new Set(rows.value.map((row) => row.cluster).filter(Boolean)).size > 1,
+  );
+
+  const filterCount = computed(
+    () =>
+      Object.values(picked).filter((values) => values.value.length).length +
+      (activeStatus.value ? 1 : 0),
+  );
+
+  const filtered = computed(() => !!nameFilter.value || filterCount.value > 0);
+
+  const clearFilters = () => {
+    nameFilter.value = "";
+    debouncedName.value = "";
+    statusFilter.value = "";
+    for (const values of Object.values(picked)) values.value = [];
+  };
+
+  const activeSort = computed<HostsSort>(() => {
+    if (sortBy.value) return { by: sortBy.value, desc: sortDesc.value };
+    return activeStatus.value === "INACTIVE" ? INACTIVE_SORT : DEFAULT_SORT;
   });
 
   const filteredRows = computed(() => {
-    const name = debouncedName.value.toLowerCase();
-    const filtered = rows.value.filter((row) => {
-      if (
-        name &&
-        !row.display_name.toLowerCase().includes(name) &&
-        !row.host_name.toLowerCase().includes(name)
-      )
-        return false;
-      if (statusFilter.value.length && !statusFilter.value.includes(row.status)) return false;
-      if (osFilter.value.length && !osFilter.value.includes(row.os_type ?? "")) return false;
-      return true;
-    });
-    const key = sortBy.value as keyof HostRow;
-    const dir = sortDesc.value ? -1 : 1;
-    // A raw {thread} count is incomparable across a fleet of 1–32 cores, so Load ranks per-core.
-    const sortValue = (row: HostRow) => (key === "load" ? (row.loadPerCore ?? row.load) : row[key]);
-    return [...filtered].sort((a, b) => {
+    const { by, desc } = activeSort.value;
+    const end = loadedRange.value?.end ?? 0;
+    const sortValue = (row: HostRow) => {
+      // A raw {thread} count is incomparable across a fleet of 1 to 32 cores, so Load ranks per core.
+      if (by === "load") return row.loadPerCore ?? row.load;
+      if (by === "status") return silenceUs(row, end);
+      return row[by as keyof HostRow];
+    };
+    const dir = desc ? -1 : 1;
+    return rowsUnder().sort((a, b) => {
       const av = sortValue(a);
       const bv = sortValue(b);
       // A blanked sort column sorts last regardless of direction.
@@ -405,29 +373,57 @@ export function useHostsList() {
   });
 
   const pagedRows = computed(() =>
-    filteredRows.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE),
+    filteredRows.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value),
   );
 
-  // A refresh/filter that shrinks the list must never strand the pager on an empty page.
-  watch(filteredRows, (current) => {
-    const lastPage = Math.max(1, Math.ceil(current.length / PAGE_SIZE));
+  const setPageSize = (size: number) => {
+    pageSize.value = validPageSize(size);
+    page.value = 1;
+  };
+
+  // A refresh or filter that shrinks the list must never strand the pager on an empty page. Before the
+  // first load the list is empty for another reason, and a page from the link has to survive that.
+  const clampPage = () => {
+    if (!loadedRange.value) return;
+    const lastPage = Math.max(1, Math.ceil(filteredRows.value.length / pageSize.value));
     if (page.value > lastPage) page.value = lastPage;
-  });
+  };
+  // After the page's own watchers, or a filter change would land on the last page instead of the first.
+  watch([filteredRows, pageSize], clampPage, { flush: "post" });
 
   return {
     rows,
+    loadedRange,
     filteredRows,
     pagedRows,
     facets,
-    fleetCount,
+    fleetSize,
+    multiCluster,
     banners,
     pageError,
+    trends,
+    trendState,
+    loadFailed,
     nameFilter,
     statusFilter,
+    kindFilter,
     osFilter,
+    filterCount,
+    filtered,
+    clearFilters,
     sortBy,
     sortDesc,
+    activeSort,
     page,
+    pageSize,
+    setPageSize,
     refresh,
+    reset,
   };
 }
+
+const vectorOf = (settled: PromiseSettledResult<unknown>): VectorEntry[] => {
+  if (settled.status === "rejected") return [];
+  const answer = settled.value as { data?: { data?: { result?: VectorEntry[] } } } | undefined;
+  return answer?.data?.data?.result ?? [];
+};
