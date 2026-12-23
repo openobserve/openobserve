@@ -44,11 +44,6 @@ export function inEnv(scope: EnvSet, env: string) {
   return envEntries(scope).includes(env === NO_ENV ? null : env);
 }
 
-/** The envs a scope was seen in besides the one its chip shows. */
-export function otherEnvs(scope: EnvSet) {
-  return envSet(scope).filter((env) => env !== scope.env);
-}
-
 /** Scopes pinned to the env, else the scopes that were also seen in it. */
 export function scopesInEnv<T extends EnvSet>(scopes: T[], env: string): T[] {
   const pinned = scopes.filter((scope) => scope.env === env && !scope.no_env);

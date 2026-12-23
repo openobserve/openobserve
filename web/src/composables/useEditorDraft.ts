@@ -168,6 +168,8 @@ export interface EditorDraftController {
   pendingReentries: () => string[];
   /** Makes a change the user did not type count as unsaved, by taking the baseline before it runs. */
   applyProgrammaticChange: (change: () => void | Promise<void>) => Promise<void>;
+  /** Takes the form as it is now as the baseline, so setup the user did not type does not count as unsaved. */
+  rebaseline: () => void;
   readonly storageAvailable: boolean;
   readonly state: EditorDraftDialogState;
   chooseRestore: (choice: EditorDraftRestoreChoice) => void;
@@ -839,6 +841,7 @@ export const useEditorDraft = <T>(options: UseEditorDraftOptions<T>): EditorDraf
     pendingReentries: () =>
       blankRedactedPaths(options.snapshot(), notKept.value.paths, notKept.value.labels),
     applyProgrammaticChange,
+    rebaseline,
     storageAvailable,
     state,
     chooseRestore,

@@ -34,10 +34,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OTag>
       <OTag
         v-else
+        class="min-w-0"
         :variant="HEALTH_VARIANT[health]"
-        :label="t(HEALTH_KEY[health])"
         :data-test="`ai-toolset-${row.name}-status`"
-      />
+      >
+        <OTruncatedText>{{ t(HEALTH_KEY[health]) }}</OTruncatedText>
+      </OTag>
       <OTruncatedText
         v-if="!testing && !result && health === 'failing' && row.lastError"
         class="text-text-secondary min-w-0 text-xs"

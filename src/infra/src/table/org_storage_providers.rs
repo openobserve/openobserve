@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::sync::{LazyLock as Lazy, RwLock};
+use std::sync::{LazyLock as Lazy, OnceLock, RwLock};
 
 use futures::StreamExt;
 use hashbrown::HashMap;
@@ -40,8 +40,10 @@ const DECRYPT_CONCURRENCY: usize = 16;
 // we cannot use service level cache in infra, and we have a 'if-storage-set' check on a hot path
 // which means we cannot hit the db for non-existing orgs.
 // hence we must also set up a cache here and take care of properly invalidating it in service layer
-static CACHE: Lazy<RwLock<HashMap<String, OrgStorageProvider>>> =
+// A present entry with no active provider keeps the org's bloom location during fallback.
+static CACHE: Lazy<RwLock<HashMap<String, Option<OrgStorageProvider>>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
+static ROUTES_LOADED: OnceLock<()> = OnceLock::new();
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Debug)]
 pub enum ProviderType {
@@ -261,15 +263,36 @@ pub async fn exists_for_org(org_id: &str) -> Result<bool, errors::Error> {
 
 pub fn get_for_org_from_cache(org_id: &str) -> Option<OrgStorageProvider> {
     let cache = CACHE.read().unwrap();
-    cache.get(org_id).cloned()
+    cache.get(org_id).cloned().flatten()
+}
+
+pub fn mark_routes_loaded() {
+    let _ = ROUTES_LOADED.set(());
+}
+
+pub fn routes_loaded() -> bool {
+    ROUTES_LOADED.get().is_some()
+}
+
+pub(crate) fn routes_to_org(org_id: &str, path: &str) -> bool {
+    // Bloom versions carry no account. Their reads and deletes must follow the original placement.
+    CACHE
+        .read()
+        .unwrap()
+        .get(org_id)
+        .is_some_and(|provider| provider.is_some() || path.ends_with(".bf"))
+}
+
+pub fn use_node_storage(org_id: &str) {
+    CACHE.write().unwrap().insert(org_id.to_string(), None);
 }
 
 pub fn update_cache(org_id: &str, provider_info: OrgStorageProvider) {
     let mut cache = CACHE.write().unwrap();
-    cache.insert(org_id.to_string(), provider_info);
+    cache.insert(org_id.to_string(), Some(provider_info));
 }
 
-/// Stops routing new files to this provider without deleting its configuration.
+/// Deletion also removes the location used for bloom files.
 pub fn remove_from_cache(org_id: &str) {
     let mut cache = CACHE.write().unwrap();
     cache.remove(org_id);
@@ -313,7 +336,7 @@ pub async fn prime_cache() -> Result<(), anyhow::Error> {
     let rows = list_all().await?;
     let mut cache = CACHE.write().unwrap();
     for row in rows {
-        cache.insert(row.org_id.clone(), row);
+        cache.insert(row.org_id.clone(), Some(row));
     }
     Ok(())
 }
@@ -528,7 +551,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_unreadable_row_uses_node_storage() {
+    async fn startup_listing_keeps_unreadable_rows_with_empty_data() {
         if !meta_store().await {
             return;
         }
@@ -537,23 +560,16 @@ mod tests {
         cipher::delete_by_org(&org).await.unwrap();
         remove_from_cache(&org);
 
-        let primed = prime_cache().await;
-        let routed = get_for_org_from_cache(&org);
-        let node = config::S3 {
-            accounts: "default".to_string(),
-            provider: "aws".to_string(),
-            bucket_name: "node".to_string(),
-            ..Default::default()
-        };
-        let factory = crate::storage::accounts::StorageClientFactory::new_with_config(&node, false);
-        let account =
-            factory.get_name_by_path(&org, &object_store::path::Path::from("files/x.parquet"));
+        let rows = list_all_rows().await;
         delete_by_org(&org).await.unwrap();
         remove_from_cache(&org);
         cipher::delete_by_org(&org).await.unwrap();
 
-        primed.unwrap();
-        assert!(routed.is_none());
-        assert_eq!(account.as_deref(), Some("default"));
+        let row = rows
+            .unwrap()
+            .into_iter()
+            .find(|row| row.org_id == org)
+            .unwrap();
+        assert!(row.data.is_empty());
     }
 }

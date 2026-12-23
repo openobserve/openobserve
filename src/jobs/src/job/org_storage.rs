@@ -22,7 +22,14 @@ const RECOVER_INTERVAL_SECS: u64 = 60;
 
 pub async fn run() -> Result<(), anyhow::Error> {
     log::info!("setting up org level storages");
-    load_until_done(load_providers, Duration::from_secs(RECOVER_INTERVAL_SECS)).await;
+    load_until_done(
+        load_providers,
+        Duration::from_secs(RECOVER_INTERVAL_SECS),
+        || {
+            tokio::task::spawn(super::files::run());
+        },
+    )
+    .await;
     tokio::task::spawn(test_storage_validity());
     tokio::task::spawn(recover_unavailable_storage());
     log::info!("successfully spawned storage config test job");
@@ -30,17 +37,21 @@ pub async fn run() -> Result<(), anyhow::Error> {
 }
 
 /// Retries the startup load, so a DB outage at boot does not leave the orgs' own storage unloaded.
-async fn load_until_done<L, LF>(load: L, every: Duration)
+async fn load_until_done<L, LF>(load: L, every: Duration, start_files: impl FnOnce())
 where
     L: Fn() -> LF,
     LF: Future<Output = Result<(), anyhow::Error>>,
 {
-    while let Err(e) = load().await {
+    // Give healthy BYOB routes the first upload without blocking all WAL flushes on a DB outage.
+    let mut result = load().await;
+    start_files();
+    while let Err(e) = result {
         log::error!(
             "[org_storage] loading the org storage providers failed, retrying in {}s: {e}",
             every.as_secs()
         );
         tokio::time::sleep(every).await;
+        result = load().await;
     }
 }
 
@@ -119,26 +130,34 @@ async fn test_storage_validity() {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::cell::Cell;
 
     use super::*;
 
     #[tokio::test]
-    async fn a_failed_startup_load_is_retried_until_it_succeeds() {
-        let attempts = AtomicUsize::new(0);
-        let load = || {
-            let attempt = attempts.fetch_add(1, Ordering::SeqCst);
-            async move {
-                if attempt < 2 {
+    async fn files_start_once_after_the_first_attempt_even_if_storage_needs_retries() {
+        for failures in [0, 2] {
+            let attempts = Cell::new(0);
+            let started = Cell::new(false);
+            let load = || async {
+                let attempt = attempts.get();
+                assert_eq!(started.get(), attempt > 0);
+                attempts.set(attempt + 1);
+                if attempt < failures {
                     Err(anyhow::anyhow!("meta store down"))
                 } else {
                     Ok(())
                 }
-            }
-        };
+            };
 
-        load_until_done(load, Duration::from_millis(1)).await;
+            load_until_done(load, Duration::from_millis(1), || {
+                assert_eq!(attempts.get(), 1);
+                assert!(!started.replace(true));
+            })
+            .await;
 
-        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+            assert!(started.get());
+            assert_eq!(attempts.get(), failures + 1);
+        }
     }
 }

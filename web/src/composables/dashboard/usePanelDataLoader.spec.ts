@@ -1771,6 +1771,66 @@ describe("usePanelDataLoader", () => {
     });
   });
 
+  describe("switching a PromQL heatmap to whole histograms", () => {
+    const reloadsAfterSwitch = async (uniqueSeriesSeen: number, queryType = "promql") => {
+      shouldRequireApiCall = false;
+      let streams = 0;
+      streamOverride = () => {
+        streams++;
+        return "held-stream";
+      };
+      const heatmap = (config: Record<string, unknown>) =>
+        createMockPanelSchema({ type: "heatmap", queryType, config }).value;
+      const panelSchema = ref(heatmap({}));
+      const loader = usePanelDataLoader(
+        panelSchema,
+        createMockSelectedTimeObj({
+          start_time: new Date(Date.now() - 3600000),
+          end_time: new Date(),
+        }),
+        createMockVariablesData(),
+        ref(null),
+        ref(true),
+        ref("dashboards"),
+        ref("test-dashboard"),
+        ref("test-folder"),
+        ref(null),
+        ref(null),
+        ref(null),
+        ref(null),
+        ref(null),
+        ref(false),
+      );
+      try {
+        loader.metadata.value = {
+          queries: [],
+          seriesLimiting: {
+            totalMetricsReceived: uniqueSeriesSeen,
+            uniqueSeriesSeen,
+            metricsStored: 100,
+            maxSeries: 100,
+          },
+        };
+        panelSchema.value = heatmap({ heatmap_mode: "prometheus_histogram", unit: "s" });
+        await flushPromises();
+        const afterSwitch = streams;
+        panelSchema.value = heatmap({ heatmap_mode: "prometheus_histogram", unit: "ms" });
+        await flushPromises();
+        return [afterSwitch > 0, streams - afterSwitch];
+      } finally {
+        shouldRequireApiCall = true;
+      }
+    };
+
+    it.each([
+      ["loads again when the cap had cut single series", 216, "promql", true],
+      ["redraws the loaded data when nothing was cut", 100, "promql", false],
+      ["never reloads a SQL panel", 216, "sql", false],
+    ])("%s", async (_name, seen, queryType, reloads) => {
+      expect(await reloadsAfterSwitch(seen, queryType)).toEqual([reloads, 0]);
+    });
+  });
+
   describe("enrichment table panels superseded while the stats load", () => {
     it("fires only the newer run's query", async () => {
       global.AbortController = class {

@@ -215,11 +215,4 @@ export function firingTotal(alerts: OverviewAlertsData | undefined): number {
   return ALERT_LEVELS.reduce((sum, level) => sum + levelCount(alerts, level), 0);
 }
 
-export function levelTone(level: OverviewAlertLevel): "error" | "warning" | "success" | "neutral" {
-  if (level === "critical") return "error";
-  if (level === "warning") return "warning";
-  if (level === "ok") return "success";
-  return "neutral";
-}
-
 export type HealthTone = "error" | "warning" | "info" | "neutral" | "success";

@@ -92,8 +92,3 @@ export function getAICardLogos(slug: string | undefined): {
     resolveAICardLogo(slug, typeof v === "string" ? v : undefined) || undefined;
   return { logo: pick(card.logo), logoDark: pick(card.logo_dark) };
 }
-
-/** All content slugs that have rich cards (useful for tests/debugging). */
-export function availableCardSlugs(): string[] {
-  return Object.keys(rawBySlug).sort();
-}

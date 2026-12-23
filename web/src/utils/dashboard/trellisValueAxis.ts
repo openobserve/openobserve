@@ -193,14 +193,6 @@ export const trellisAxisTickStep = (
   return niceStep(lo, hi, splitNumber);
 };
 
-/** The text ECharts draws for a value tick when the axis has no formatter. */
-export const echartsDefaultAxisLabel = (value: number): string => {
-  const [integer, fraction] = String(value).split(".");
-  return (
-    integer.replace(/(\d{1,3})(?=(?:\d{3})+(?!\d))/g, "$1,") + (fraction ? `.${fraction}` : "")
-  );
-};
-
 /** A tick label for cells too narrow for full ones: the printed number steps through K, M and B, keeping the unit's
  * prefix or suffix, in the fewest decimals within half a percent, so a raw bound of -1234 reads -1.23K. */
 export const compactTrellisTickLabel = (

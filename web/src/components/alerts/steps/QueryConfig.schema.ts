@@ -50,7 +50,6 @@ export const conditionNodeSchema = z.looseObject({
   values: z.array(z.unknown()).optional(),
   logicalOperator: z.string().optional(),
 });
-export type ConditionNode = z.infer<typeof conditionNodeSchema>;
 
 /** A group node — recursive: `conditions[]` holds leaves and/or sub-groups. */
 export const conditionGroupNodeSchema = z.looseObject({
@@ -61,7 +60,6 @@ export const conditionGroupNodeSchema = z.looseObject({
     return z.array(z.union([conditionGroupNodeSchema, conditionNodeSchema])).optional();
   },
 });
-export type ConditionGroupNode = z.infer<typeof conditionGroupNodeSchema>;
 
 export function isConditionGroupNode(item: unknown): boolean {
   const node = item as Record<string, unknown> | null | undefined;
@@ -157,7 +155,6 @@ export const makeConditionsTreeSchema = (t: Translator) =>
   conditionGroupNodeSchema.superRefine((root, ctx) =>
     refineConditionsTree(root, ctx, [], t("alerts.validation.fieldRequired")),
   );
-export type ConditionsTree = z.infer<typeof conditionGroupNodeSchema>;
 
 // ════════════════════════════════════════════════════════════════════════════
 //  FULL QueryConfig form schema — QueryConfig scalars, group_by[], PromQL
@@ -723,42 +720,3 @@ export const makeQueryConfigSchema = (t: Translator) =>
         }
       }
     });
-
-export type QueryConfigForm = z.infer<ReturnType<typeof makeQueryConfigSchema>>;
-
-/**
- * Typed defaults projected from the parent-owned runtime model (props). A
- * factory over the live records, NOT an inline literal (playbook Step-1). The
- * `_meta` block seeds the discriminators from the initial props; the component
- * keeps them fresh via `watch → setFieldValue`.
- */
-export const queryConfigDefaults = (args: {
-  triggerCondition: Record<string, any> | null | undefined;
-  inputData: Record<string, any> | null | undefined;
-  logGroupBy: string[];
-  meta: QueryConfigMeta;
-}): QueryConfigForm => {
-  const tc = args.triggerCondition ?? {};
-  const inputData = args.inputData ?? {};
-  return {
-    trigger_condition: {
-      operator: tc.operator ?? ">=",
-      threshold: tc.threshold ?? 1,
-      frequency: tc.frequency ?? 10,
-    },
-    query_condition: {
-      conditions: inputData.conditions ?? {
-        filterType: "group",
-        logicalOperator: "AND",
-        groupId: "",
-        conditions: [],
-      },
-      aggregation: inputData.aggregation ?? null,
-      promql_condition: inputData.promql_condition ?? null,
-      promql_rule_mode: inputData.promql_rule_mode ?? false,
-      promql_multi_alert: inputData.promql_multi_alert ?? false,
-    },
-    logGroupBy: [...args.logGroupBy],
-    _meta: { ...args.meta },
-  } as QueryConfigForm;
-};

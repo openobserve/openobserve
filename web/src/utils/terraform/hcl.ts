@@ -149,10 +149,6 @@ export function boolWhen(value: unknown, emitWhen: boolean): string | null {
   return value === emitWhen ? String(emitWhen) : null;
 }
 
-export function bool(value: unknown): string | null {
-  return typeof value === "boolean" ? String(value) : null;
-}
-
 /** A single-line list of strings; null when there is nothing to list. */
 export function list(value: unknown): string | null {
   if (!Array.isArray(value)) return null;

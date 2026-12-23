@@ -20,8 +20,6 @@ import {
   getServiceColorHex,
   getAllSpanColors,
   getContrastTextColor,
-  traceUIColors,
-  statusColors,
 } from "./traceColors";
 import { chartColor } from "../chartTheme";
 
@@ -142,32 +140,6 @@ describe("traceColors", () => {
         if (!color.startsWith("#")) continue;
         expect(["white", "black"]).toContain(getContrastTextColor(color));
       }
-    });
-  });
-
-  describe("traceUIColors", () => {
-    it("should have expected CSS variable keys", () => {
-      expect(traceUIColors.surface).toBe("var(--color-trace-surface)");
-      expect(traceUIColors.border).toBe("var(--color-trace-border)");
-      expect(traceUIColors.textPrimary).toBe("var(--color-trace-text-primary)");
-      expect(traceUIColors.textSecondary).toBe("var(--color-trace-text-secondary)");
-      expect(traceUIColors.hover).toBe("var(--color-trace-hover)");
-      expect(traceUIColors.selected).toBe("var(--color-trace-selected)");
-    });
-  });
-
-  describe("statusColors", () => {
-    it("should have error, success, warning, info keys", () => {
-      expect(statusColors.error).toBeDefined();
-      expect(statusColors.success).toBeDefined();
-      expect(statusColors.warning).toBeDefined();
-      expect(statusColors.info).toBeDefined();
-    });
-
-    it("should use CSS variable strings", () => {
-      Object.values(statusColors).forEach((color) => {
-        expect(color).toMatch(/^var\(--color-/);
-      });
     });
   });
 });

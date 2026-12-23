@@ -101,6 +101,12 @@ pub(crate) async fn build_for_stream(
         return Ok(false);
     }
 
+    // Before the first provider list, an empty route could put a bloom in the wrong bucket.
+    #[cfg(feature = "enterprise")]
+    if !infra::table::org_storage_providers::routes_loaded() {
+        return Ok(false);
+    }
+
     // Resolve target fields from current stream settings: a field is bloomed
     // only when the operator put it in BOTH `bloom_filter_fields` and
     // `index_fields` (bloom is built on top of the tantivy index).

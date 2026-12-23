@@ -291,11 +291,23 @@ export function histogramBudgetWarnings(
   return warnings;
 }
 
-/** Adds `message` to the panel's warning, which the header shows through the series-limit notice. */
-export function addHeatmapWarning(extras: any, message: string): void {
-  if (!extras) return;
-  const existing = extras.limitNumberOfSeriesWarningMessage;
-  extras.limitNumberOfSeriesWarningMessage = existing ? `${existing}. ${message}` : message;
+/** What a heatmap left out: `limits` says what a cap hid, `duplicateRows` counts rows whose cell another row already filled. */
+export interface HeatmapNotice {
+  limits: string[];
+  duplicateRows: number;
+}
+
+/** Adds to the panel's heatmap notice; tiles of a multi-query panel add up in one. */
+export function addHeatmapNotice(
+  extras: { heatmapNotice?: HeatmapNotice } | null | undefined,
+  added: Partial<HeatmapNotice> | null | undefined,
+): void {
+  if (!extras || !(added?.limits?.length || added?.duplicateRows)) return;
+  const { limits = [], duplicateRows = 0 } = extras.heatmapNotice ?? {};
+  extras.heatmapNotice = {
+    limits: [...new Set([...limits, ...(added.limits ?? [])])],
+    duplicateRows: duplicateRows + (added.duplicateRows ?? 0),
+  };
 }
 
 function smallestPositiveCell(cellSets: any[][]): number {

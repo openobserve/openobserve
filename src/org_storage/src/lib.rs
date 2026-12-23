@@ -46,22 +46,21 @@ struct Installs {
     held: HashMap<String, i64>,
     /// The last watch event, save or delete per org. Its handler installs the row it read from the
     /// database, so an install from an earlier read yields to it.
-    changes: HashMap<String, Change>,
+    changes: HashMap<String, u64>,
     seq: u64,
     /// Orgs using node storage, with the `updated_at` of the row whose build failed.
     unavailable: HashMap<String, i64>,
 }
 
 impl Installs {
-    fn mark(&mut self, org_id: &str) -> Change {
+    fn mark(&mut self, org_id: &str) -> u64 {
         self.seq += 1;
-        let change = Change { seq: self.seq };
-        self.changes.insert(org_id.to_string(), change);
-        change
+        self.changes.insert(org_id.to_string(), self.seq);
+        self.seq
     }
 
     /// Whether the org's last change is still `seen`, read before the caller's database read.
-    fn unchanged(&self, org_id: &str, seen: Option<Change>) -> bool {
+    fn unchanged(&self, org_id: &str, seen: Option<u64>) -> bool {
         self.changes.get(org_id).copied() == seen
     }
 
@@ -75,11 +74,6 @@ impl Installs {
         self.held.remove(org_id);
         self.unavailable.remove(org_id);
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Change {
-    seq: u64,
 }
 
 pub(crate) async fn get_provider(
@@ -117,6 +111,7 @@ pub(crate) async fn get_provider(
 /// Routes new files to BYOB only after the provider builds successfully.
 pub async fn load(rows: Vec<OrgStorageProvider>) -> Result<(), anyhow::Error> {
     load_with(rows, build).await;
+    org_storage_providers::mark_routes_loaded();
     Ok(())
 }
 
@@ -225,7 +220,7 @@ pub async fn set_provider_validity(provider: &OrgStorageProvider, valid: bool) {
     if valid && infra::storage::has_account(&infra::storage::org_account(org)) {
         org_storage_providers::update_cache(org, provider.clone());
     } else {
-        org_storage_providers::remove_from_cache(org);
+        org_storage_providers::use_node_storage(org);
     }
 }
 
@@ -238,21 +233,17 @@ where
     // a build may resolve refs, one store fetch each; boot waits for the slowest, not the sum
     let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(BUILD_CONCURRENCY));
     let mut builds = tokio::task::JoinSet::new();
-    let mut orgs = HashMap::new();
     for row in rows {
         let (gate, build) = (gate.clone(), build.clone());
-        let org_id = row.org_id.clone();
-        let task = builds.spawn(async move {
+        builds.spawn(async move {
             let _permit = gate.acquire_owned().await;
             let built = isolated_build(build(row.clone())).await;
             install_read(row, None, built).await;
         });
-        orgs.insert(task.id(), org_id);
     }
     while let Some(built) = builds.join_next().await {
         if let Err(e) = built {
-            let org = orgs.get(&e.id()).map_or("unknown", String::as_str);
-            log::error!("[org_storage] org {org}: its storage provider build did not finish: {e}");
+            log::error!("[org_storage] storage provider install did not finish: {e}");
         }
     }
 }
@@ -261,7 +252,7 @@ where
 /// installs its own read, so this one yields to it.
 async fn install_read(
     row: OrgStorageProvider,
-    seen: Option<Change>,
+    seen: Option<u64>,
     built: Result<Box<dyn ObjectStore>, anyhow::Error>,
 ) -> bool {
     let mut installs = INSTALLS.lock().await;
@@ -284,7 +275,7 @@ async fn install_read(
                 .unavailable
                 .insert(row.org_id.clone(), row.updated_at);
             // Existing files and in-flight writes still carry the previous account.
-            org_storage_providers::remove_from_cache(&row.org_id);
+            org_storage_providers::use_node_storage(&row.org_id);
             db::cache_config(row).await;
         }
     }
@@ -376,7 +367,7 @@ where
     I: Fn(OrgStorageProvider, Box<dyn ObjectStore>) -> IF,
     IF: Future<Output = ()>,
 {
-    let waiting: Vec<(String, i64, Option<Change>)> = {
+    let waiting: Vec<(String, i64, Option<u64>)> = {
         let installs = INSTALLS.lock().await;
         installs
             .unavailable
@@ -588,7 +579,12 @@ mod tests {
         set_provider_validity(&row(&org, 5), false).await;
         assert_eq!(cached(&org), Some(9));
 
+        let bloom = format!("files/{org}/bloom/test_logs/2026/05/08/14/42.bf");
+        let location = || infra::storage::get_account(&org, &bloom);
+        let original = location();
+        assert_eq!(original, Some(infra::storage::org_account(&org)));
         set_provider_validity(&current, false).await;
+        assert_eq!(location(), original);
         assert_eq!(cached(&org), None);
         assert!(infra::storage::has_account(&infra::storage::org_account(
             &org
@@ -597,7 +593,24 @@ mod tests {
         set_provider_validity(&row(&org, 5), true).await;
         assert_eq!(cached(&org), None);
         set_provider_validity(&current, true).await;
+        assert_eq!(location(), original);
         assert_eq!(cached(&org), Some(9));
+    }
+
+    #[tokio::test]
+    async fn startup_queues_an_unreadable_row_without_routing_to_it() {
+        let org = format!("osp_unreadable_boot_{}", config::ider::ksuid());
+        load(vec![row(&org, 3)]).await.unwrap();
+        assert!(org_storage_providers::routes_loaded());
+        assert_eq!(
+            infra::storage::get_account(
+                &org,
+                &format!("files/{org}/bloom/test_logs/2026/05/08/14/42.bf")
+            ),
+            Some(infra::storage::org_account(&org))
+        );
+        assert_eq!(cached(&org), None);
+        assert_eq!(INSTALLS.lock().await.unavailable.get(&org), Some(&3));
     }
 
     #[tokio::test]

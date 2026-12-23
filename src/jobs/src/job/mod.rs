@@ -744,6 +744,10 @@ pub async fn init() -> Result<(), anyhow::Error> {
             roles::patch_sre_readonly_role_autobot(&org).await
         })
         .await;
+        patch_sre_readonly("sre_readonly_ai_put_v1", |org| async move {
+            roles::patch_sre_readonly_role_ai(&org).await
+        })
+        .await;
     }
 
     tokio::task::spawn(promql_self_consume::run());
@@ -1112,6 +1116,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
         admission::ledger::spawn_ttl_cleanup_task(sweep_ms);
     }
 
+    #[cfg(not(feature = "enterprise"))]
     tokio::task::spawn(files::run());
     tokio::task::spawn(stats::run());
     tokio::task::spawn(compactor::run());

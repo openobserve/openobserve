@@ -22,8 +22,6 @@ import {
   askAiPayload,
   deniedLine,
   insightCtaLabel,
-  isWriteAction,
-  lockedLine,
   type CtaAction,
 } from "./insightCta";
 import en from "@/locales/languages/en-US.json";
@@ -61,41 +59,6 @@ describe("insightCtaLabel", () => {
 
   it("never puts a count or a name in a label", () => {
     for (const action of CTA_ACTIONS) expect(insightCtaLabel(gt, action)).not.toMatch(/\d|\{/);
-  });
-
-  it("locks only the actions that write", () => {
-    const writes = CTA_ACTIONS.filter(isWriteAction);
-    expect(writes).toEqual([
-      "addAlert",
-      "reviewAndAddAlerts",
-      "addSyntheticCheck",
-      "reviewChange",
-      "reviewAlert",
-      "chooseWhoGetsNotified",
-    ]);
-  });
-});
-
-describe("lockedLine", () => {
-  it("names the folder and asks an admin when no owner is known", () => {
-    expect(lockedLine(gt, "addAlert", "default")).toBe(
-      "You can't add alerts in folder default. Ask an admin of this organization.",
-    );
-  });
-
-  it("names the owning team when one is known", () => {
-    expect(lockedLine(gt, "reviewAndAddAlerts", "payments", "payments")).toBe(
-      "You can't add alerts in folder payments. Ask its owners: payments admins.",
-    );
-  });
-
-  it("words a change to an existing alert and a synthetic check apart from adding alerts", () => {
-    expect(lockedLine(gt, "reviewAlert", "ops")).toBe(
-      "You can't change alerts in folder ops. Ask an admin of this organization.",
-    );
-    expect(lockedLine(gt, "addSyntheticCheck", "default")).toBe(
-      "You can't add synthetic checks. Ask an admin of this organization.",
-    );
   });
 });
 

@@ -50,8 +50,8 @@ use {
                 upstream_retry_after,
             },
             toolsets::push::{
-                AgentTools, load_agent_skills, load_agent_tools, load_turn_memory,
-                report_unavailable, unregistered,
+                AgentTools, GivenToolsets, given_toolsets, load_agent_skills, load_agent_tools,
+                load_turn_memory, refused_calls, report_refused, report_unavailable, unregistered,
             },
         },
         common::{
@@ -809,6 +809,8 @@ struct TurnMeter {
     record: Option<(String, String)>,
     /// The agent the chat moves to once o2-ai starts this turn.
     handoff: Option<&'static str>,
+    /// The toolsets a direct turn was sent; a persisted turn marks its own.
+    given: GivenToolsets,
     first_event: bool,
     refused: bool,
 }
@@ -822,6 +824,7 @@ impl TurnMeter {
             charge,
             record,
             handoff: None,
+            given: GivenToolsets::new(),
             first_event: false,
             refused: false,
         }
@@ -883,6 +886,14 @@ impl TurnMeter {
             self.refused = true;
             return refusal.to_sse_frame();
         }
+        let refused = FINAL_FRAMES
+            .contains(&frame_type.as_str())
+            .then(|| frame.remove("toolsets_refused"))
+            .flatten();
+        if refused.is_some() {
+            let refused = refused_calls(refused.as_ref(), &self.given);
+            report_refused(&self.charge.org_id, refused);
+        }
         match frame_type.as_str() {
             "error" => error::normalize_error_frame(&mut frame),
             "usage" => openobserve_core::ai_chat::projection::keep_usage_credits(&mut frame),
@@ -895,6 +906,7 @@ impl TurnMeter {
                 }
                 openobserve_core::ai_chat::projection::keep_usage_credits(&mut frame);
             }
+            "cancelled" if refused.is_some() => {}
             _ => return line,
         }
         Bytes::from(format!("data: {}\n", Value::Object(frame)))
@@ -3698,7 +3710,7 @@ async fn chat_turn(
         .await;
         tools.mcps = turn_tools(prompt_body.mode, tools.mcps);
         tools.unavailable = turn_tools(prompt_body.mode, tools.unavailable);
-        let given_toolsets = tools.mcps.iter().map(|m| m.name.clone()).collect();
+        let given = given_toolsets(&tools.mcps);
         // This endpoint never persists a turn, so its memory is read-only.
         let owner = memory_owner(user_id, agent_type).await;
         let memory = load_turn_memory(
@@ -3798,9 +3810,10 @@ async fn chat_turn(
             .await
         {
             Ok(response) => {
-                let unavailable =
-                    unregistered(response.toolsets_unavailable.as_ref(), &given_toolsets);
+                let unavailable = unregistered(response.toolsets_unavailable.as_ref(), &given);
                 report_unavailable(org_id_str, unavailable);
+                let refused = refused_calls(response.toolsets_refused.as_ref(), &given);
+                report_refused(org_id_str, refused);
                 #[cfg(feature = "cloud")]
                 if let Err(error) = openobserve_core::trial_quota::authorize_ai_usage(
                     org_id_str,
@@ -4583,6 +4596,7 @@ async fn direct_turn(turn: StreamTurn) -> Response {
         }
         None => tools.load_into(&mut query).await,
     }
+    let given = given_toolsets(query.mcps.as_deref().unwrap_or_default());
     // The upstream accepts before headers or usage go out, so startup errors keep statuses.
     let response = match client
         .query_stream_with_headers(agent_type, query, &caller, forward_headers.as_ref())
@@ -4640,6 +4654,7 @@ async fn direct_turn(turn: StreamTurn) -> Response {
     });
 
     let mut meter = TurnMeter::new(TurnPhase::charged(), charge, None);
+    meter.given = given;
     let toolset_use = super::toolsets::ToolsetUse::load(&org_id).await;
     let session = session_id
         .filter(|sid| is_valid_session_id(sid))
@@ -5427,6 +5442,21 @@ mod tests {
     #[cfg(feature = "enterprise")]
     fn frames_of(out: &[Bytes]) -> Vec<serde_json::Map<String, Value>> {
         out.iter().filter_map(|line| data_frame(line)).collect()
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn refused_toolsets_never_reach_the_browser() {
+        for kind in FINAL_FRAMES {
+            let mut meter = test_meter(1);
+            let frame = serde_json::json!({
+                "type": kind, "toolsets_refused": [{"name": "dt", "status": 401}]
+            });
+            let out = meter.feed(format!("data: {frame}\n\n").as_bytes()).await;
+            let frames = frames_of(&out);
+            assert_eq!(frames[0]["type"], kind);
+            assert!(!frames[0].contains_key("toolsets_refused"), "{frames:?}");
+        }
     }
 
     #[cfg(feature = "enterprise")]

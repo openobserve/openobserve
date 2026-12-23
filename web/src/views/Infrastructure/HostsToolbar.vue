@@ -25,9 +25,13 @@ import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
-import { hostKindLabel, hostStatusLabel } from "./hostsFormat";
-import type { HostKind } from "./hostsModel";
-import type { FacetCount, HostsFacetId, HostsFacets } from "./useHostsList";
+import { cloudName, hostStatusLabel, osName } from "./hostsFormat";
+import {
+  CLOUD_NOT_REPORTED,
+  type FacetCount,
+  type HostsFacetId,
+  type HostsFacets,
+} from "./useHostsList";
 
 const props = defineProps<{
   facets: HostsFacets;
@@ -45,7 +49,8 @@ const emit = defineEmits<{ clear: [] }>();
 
 const name = defineModel<string>("name", { required: true });
 const status = defineModel<string>("status", { required: true });
-const kind = defineModel<HostKind[]>("kind", { required: true });
+const cloud = defineModel<string[]>("cloud", { required: true });
+const kubernetes = defineModel<string[]>("kubernetes", { required: true });
 const os = defineModel<string[]>("os", { required: true });
 
 const { t } = useI18nTyped();
@@ -65,29 +70,47 @@ const statusChips = computed(() => [
   })),
 ]);
 
-const withCounts = <T extends string>(options: FacetCount<T>[], labelOf: (value: T) => I18nText) =>
-  options.map(({ value, count }) => ({
-    label: labelOf(value),
-    value,
-    suffix: raw(String(count)),
-  }));
+/** By the name shown, with "not reported" last since it is the lack of a value. */
+const withCounts = (options: FacetCount[], labelOf: (value: string) => I18nText) =>
+  options
+    .map(({ value, count }) => ({ label: labelOf(value), value, suffix: raw(String(count)) }))
+    .sort(
+      (a, b) =>
+        Number(a.value === CLOUD_NOT_REPORTED) - Number(b.value === CLOUD_NOT_REPORTED) ||
+        a.label.localeCompare(b.label),
+    );
+
+const product = raw("Kubernetes");
 
 const menus = computed(() =>
   (
     [
       {
-        id: "kind",
-        model: kind,
-        label: t("infra.hosts.kind"),
-        placeholder: t("infra.hosts.anyKind"),
-        options: withCounts(props.facets.kind.options, (kind) => t(hostKindLabel(kind))),
+        id: "cloud",
+        model: cloud,
+        label: t("infra.hosts.cloud"),
+        placeholder: t("infra.hosts.anyCloud"),
+        options: withCounts(props.facets.cloud.options, (value) =>
+          value === CLOUD_NOT_REPORTED ? t("infra.hosts.cloudNotReported") : cloudName(value),
+        ),
+      },
+      {
+        id: "kubernetes",
+        model: kubernetes,
+        label: product,
+        placeholder: t("infra.hosts.kubernetesOrNot", { product }),
+        options: withCounts(props.facets.kubernetes.options, (value) =>
+          value === "yes"
+            ? t("infra.hosts.kubernetesNode", { product })
+            : t("infra.hosts.notInKubernetes", { product }),
+        ),
       },
       {
         id: "os",
         model: os,
         label: t("infra.hosts.columnOs"),
         placeholder: t("infra.hosts.anyOs"),
-        options: withCounts(props.facets.os.options, (name) => raw(name)),
+        options: withCounts(props.facets.os.options, osName),
       },
     ] as const
   )
@@ -112,7 +135,7 @@ const onStatus = (value: unknown) => {
 };
 
 const onMenu = (id: HostsFacetId, value: unknown) => {
-  const models: Record<HostsFacetId, Ref<string[]>> = { kind, os };
+  const models: Record<HostsFacetId, Ref<string[]>> = { cloud, kubernetes, os };
   models[id].value = (Array.isArray(value) ? value : []).map(String);
   track(id);
 };
