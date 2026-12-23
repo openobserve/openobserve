@@ -561,6 +561,7 @@ describe("Logs Index — first landing and URL loads (item 2)", { timeout: 30000
       const { logs, histogram } = await ready();
       wrapper.vm.searchObj.data.queryResults = { hits: [{ a: 1 }] };
       wrapper.vm.searchObj.meta.jobId = "";
+      wrapper.vm.searchObj.meta.refreshHistogram = false;
       const request = vi.spyOn(wrapper.vm.autoRun, "request");
       wrapper.vm.searchObj.meta.showHistogram = false;
       await flushPromises();
@@ -569,6 +570,7 @@ describe("Logs Index — first landing and URL loads (item 2)", { timeout: 30000
       wrapper.vm.searchObj.meta.showHistogram = true;
       await flushPromises();
       await vi.waitFor(() => expect(histogram).toHaveBeenCalledTimes(1));
+      expect(wrapper.vm.searchObj.meta.refreshHistogram).toBe(true);
       expect(wrapper.vm.autoRun.engine.hasPendingRequest()).toBe(false);
       expect(request.mock.results.map((r: any) => r.value)).toEqual(["scheduled"]);
       expect(logs).not.toHaveBeenCalled();

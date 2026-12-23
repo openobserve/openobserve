@@ -5523,6 +5523,8 @@ export default defineComponent({
           this.searchObj.meta.jobId == ""
         ) {
           this.searchObj.meta.histogramDirtyFlag = false;
+          // The search's first histogram cleared it, and without it none is requested.
+          this.searchObj.meta.refreshHistogram = true;
 
           this.autoRun.request("histogram");
         }
