@@ -715,6 +715,56 @@ describe("usePanelDataLoader: fresh on open", () => {
       expect(fakes.cache.get("panel-1")).toBe(entryBefore);
     });
 
+    it("but annotations saved over the restored rows of a cancelled refresh, with the window of those rows", async () => {
+      await seedCache(10);
+      const { cacheTimeRange } = fakes.cache.get("panel-1");
+      const first = mountPanel({ visit: createVisit(), withAnnotations: true });
+      await settle();
+      sendHits(0, 42);
+      window.dispatchEvent(new Event("cancelQuery"));
+      await settle();
+      fakes.annotations = [{ annotation_id: "a1" }];
+      await first.loader.reloadAnnotations();
+
+      const entry = fakes.cache.get("panel-1");
+      expect([entry.value.data, entry.value.annotations]).toEqual([
+        [hits(10)],
+        [{ annotation_id: "a1" }],
+      ]);
+      expect(entry.cacheTimeRange).toEqual(cacheTimeRange);
+
+      first.wrapper.unmount();
+      const { loader } = mountPanel({ visit: createVisit(AUTO_RUN_OFF), withAnnotations: true });
+      await settle();
+      expect(loader.data.value).toEqual([hits(10)]);
+      expect(loader.annotations.value).toEqual([{ annotation_id: "a1" }]);
+    });
+
+    it("when saved annotations are read again and a newer run lands meanwhile", async () => {
+      const panel = mountPanel({ visit: createVisit(AUTO_RUN_OFF), withAnnotations: true });
+      await settle();
+      sendHits(0, 42);
+      endStream(0);
+      await settle();
+      let land: (annotations: any[]) => void = () => {};
+      fakes.annotations = new Promise<any[]>((resolve) => (land = resolve));
+      const reading = panel.loader.reloadAnnotations();
+      fakes.annotations = [];
+
+      panel.selectedTimeObj.value = windowEndingAt(NOW + 60_000);
+      await settle();
+      sendHits(1, 43);
+      endStream(1);
+      await settle();
+      const entry = fakes.cache.get("panel-1");
+      expect(entry.cacheTimeRange.end_time).toBe(NOW + 60_000);
+      land([{ annotation_id: "old" }]);
+      await reading;
+
+      expect(panel.loader.annotations.value).toEqual([]);
+      expect(fakes.cache.get("panel-1")).toBe(entry);
+    });
+
     it("when the annotations of a run that was cut short arrive while the next load waits", async () => {
       let land: (annotations: any[]) => void = () => {};
       fakes.annotations = new Promise<any[]>((resolve) => (land = resolve));

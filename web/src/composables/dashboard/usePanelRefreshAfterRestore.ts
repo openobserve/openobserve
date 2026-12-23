@@ -133,12 +133,13 @@ export const usePanelRefreshAfterRestore = <S extends PanelLoaderState>({
 
   // Held at query start, not at restore, so a run superseded while waiting for variables still holds.
   const holdIfQueued = () => {
-    if (!queued) return;
+    if (!queued) return false;
     queued = false;
     const restored = Object.fromEntries(HELD_RESULT_KEYS.map((key) => [key, state[key]]));
     heldResult.value = restored as Pick<S, HeldKey>;
     handedOver.value = false;
     state.lastTriggeredAt = new Date().getTime();
+    return true;
   };
 
   const release = (keepRestored: boolean) => {

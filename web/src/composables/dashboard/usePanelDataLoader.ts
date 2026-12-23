@@ -265,6 +265,8 @@ export const usePanelDataLoader = (
   // The window the displayed data was produced with — the executed range on a
   // live run, the entry's range on a cache restore. Can differ from the picker.
   let renderedTimeRange: { start: number; end: number } | null = null;
+  // That of the restored rows, while the refresh queued behind them runs.
+  let heldTimeRange: typeof renderedTimeRange = null;
 
   // Refetch annotations alone (after an annotation save/delete) — the panel's
   // query result is untouched, so re-running loadData would be wasted work.
@@ -273,6 +275,8 @@ export const usePanelDataLoader = (
     if (!shouldFetchAnnotations() || !window) return;
     try {
       const annotationList = await refreshAnnotations(window.start, window.end);
+      // Another run's rows are on screen by now, and saving them would stamp them with this window.
+      if (renderedTimeRange !== window) return;
       state.annotations = annotationList || [];
       // Write through, or the cached panel entry restores the stale list. Keep
       // the entry's cacheTimeRange as the data's window — the picker may have
@@ -392,8 +396,12 @@ export const usePanelDataLoader = (
     // Before the restore below, which may put the cached result back over the streamed rows.
     flushHitsBuffer();
     const keptRestoredResult = refreshAfterRestore.release(true);
-    // Back on the restored rows, so what still arrives of the run, such as its annotations, belongs to none on screen.
-    if (keptRestoredResult) invalidateRun();
+    if (keptRestoredResult) {
+      // What still arrives of the run, such as its annotations, belongs to no rows on screen.
+      invalidateRun();
+      renderedTimeRange = heldTimeRange;
+      isShownResultWhole = !state.errorDetail?.message;
+    }
     // Only set isPartialData to true if the panel was still loading
     if (state.loading && !keptRestoredResult) {
       state.isPartialData = true; // Set to true when cancelled
@@ -579,13 +587,13 @@ export const usePanelDataLoader = (
         endISOTimestamp = tableRange.to;
       }
 
+      if (refreshAfterRestore.holdIfQueued()) heldTimeRange = renderedTimeRange;
       renderedTimeRange = { start: startISOTimestamp, end: endISOTimestamp };
 
       log("loadData: panelcache: no cache restored, continue firing, runCount ", runCount);
 
       runCount++;
 
-      refreshAfterRestore.holdIfQueued();
       failedRefreshHold.loadStarted();
       fetched = true;
       isShownResultWhole = false;
