@@ -319,6 +319,27 @@ describe("useAlertForm in the alert page", () => {
       expect(wrapper.vm.formData.name).toBe("Alert_from_Unnamed_Panel");
     });
 
+    it.each([
+      ["Escaped", ["typed_alert"], "Escape"],
+      ["cleared", ["typed_alert", ""], "Enter"],
+    ])("takes the prefill's name when typing is %s after it loads", async (_, typed, key) => {
+      await openHeld();
+      const input = await editName(...typed);
+      await finish();
+      await input.trigger("keydown", { key });
+      await flushPromises();
+      expect(wrapper.vm.formData.name).toBe("Alert_from_Unnamed_Panel");
+    });
+
+    it("keeps a name committed after it loads", async () => {
+      await openHeld();
+      const input = await editName("typed_alert");
+      await finish();
+      await input.trigger("blur");
+      await flushPromises();
+      expect(wrapper.vm.formData.name).toBe("typed_alert");
+    });
+
     it("keeps a committed name when a later edit is Escaped", async () => {
       await openHeld();
       await (await editName("typed_alert")).trigger("blur");

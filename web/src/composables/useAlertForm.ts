@@ -764,6 +764,8 @@ export function useAlertForm(
 
   // The page sets this for a name the user typed, so a prefill can tell it from the auto-namer's.
   const nameTyped = ref(false);
+  // A prefill name that landed under a typed one; the header takes it if the user backs out of typing.
+  const heldPrefillName = ref("");
 
   /** Reset the whole form (edit-prefill / post-save reset) to a complete alert
    *  object, re-seeding the form-only extras (logGroupBy / _meta). */
@@ -2296,6 +2298,7 @@ export function useAlertForm(
         floorMinutes: Math.max(1, Math.ceil(minAutoRefreshInterval() / 60)),
       });
       if (typedName?.trim()) data.name = typedName;
+      heldPrefillName.value = nameTyped.value ? (prefill.name ?? "") : "";
       if (seeded.aggregation) isAggregationEnabled.value = true;
       if (seeded.vrl) showVrlFunction.value = true;
 
@@ -3659,6 +3662,7 @@ export function useAlertForm(
     visibleFieldMeta,
     setF,
     nameTyped,
+    heldPrefillName,
     resetForm,
 
     // Methods

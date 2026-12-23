@@ -2718,6 +2718,12 @@ export default defineComponent({
     // Escape restores the old name through the input handler, so only the auto-namer knows whose it is.
     const settleHeaderName = (name: string) => {
       alertAutoName.onCommit(name);
+      const prefillName = alertForm.heldPrefillName.value;
+      alertForm.heldPrefillName.value = "";
+      if (prefillName && alertAutoName.isAuto.value) {
+        alertForm.setF("name", prefillName);
+        alertAutoName.markManual();
+      }
       alertForm.nameTyped.value = !alertAutoName.isAuto.value;
     };
     // The header has no field of its own to leave, so committing it shows the name's error.
