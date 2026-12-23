@@ -25,23 +25,47 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :title="t('aiObservability.title')"
         collapsible
       >
-        <template v-if="footerItem" #footer="{ collapsed }">
-          <OButton
-            variant="outline-primary"
-            :size="collapsed ? 'icon-md' : 'md'"
-            :active="activeSection === footerItem.key"
-            :icon-left="collapsed ? undefined : 'play-arrow'"
-            :icon-right="footerItem.locked && !collapsed ? 'lock' : undefined"
-            :aria-label="collapsed ? footerItem.label : undefined"
-            :aria-current="activeSection === footerItem.key ? 'page' : undefined"
-            :class="collapsed ? undefined : 'w-full'"
-            :data-test="footerItem.locked ? `${footerItem.dataTest}-locked` : footerItem.dataTest"
-            @click="openEntry(footerItem)"
-          >
-            <OIcon v-if="collapsed" name="play-arrow" size="sm" />
-            <template v-else>{{ footerItem.label }}</template>
-            <OTooltip v-if="collapsed" :content="footerItem.label" side="right" />
-          </OButton>
+        <template v-if="configureItems.length" #footer="{ collapsed }">
+          <ODropdown :side="isMobile ? 'top' : 'right'" :align="isMobile ? 'start' : 'end'">
+            <template #trigger>
+              <OButton
+                variant="ghost"
+                :size="collapsed ? 'icon-md' : 'md'"
+                :icon-left="collapsed ? undefined : 'settings'"
+                :icon-right="collapsed ? undefined : 'chevron-right'"
+                :aria-label="collapsed ? groupLabels.Configure : undefined"
+                :aria-current="configureActive ? 'true' : undefined"
+                :class="[
+                  collapsed ? 'mx-auto flex' : 'w-full px-2!',
+                  configureActive
+                    ? 'bg-tabs-active-bg! text-tabs-active-text! ring-tabs-indicator! ring-1! ring-inset'
+                    : undefined,
+                ]"
+                data-test="ai-secondary-nav-configure"
+              >
+                <OIcon v-if="collapsed" name="settings" size="sm" />
+                <span v-else class="flex-1 text-start">{{ groupLabels.Configure }}</span>
+                <OTooltip v-if="collapsed" :content="groupLabels.Configure" side="right" />
+              </OButton>
+            </template>
+            <ODropdownItem
+              v-for="item in configureItems"
+              :key="item.key"
+              :icon-left="item.icon"
+              :aria-current="activeSection === item.key ? 'page' : undefined"
+              :data-test="item.locked ? `${item.dataTest}-locked` : item.dataTest"
+              @select="openEntry(item)"
+            >
+              {{ item.label }}
+              <template v-if="item.locked || activeSection === item.key" #icon-right>
+                <OIcon
+                  :name="item.locked ? 'lock' : 'check'"
+                  size="sm"
+                  :label="item.locked ? item.lockedLabel : undefined"
+                />
+              </template>
+            </ODropdownItem>
+          </ODropdown>
         </template>
       </SectionRail>
     </template>
@@ -66,6 +90,8 @@ import { useRoute, useRouter } from "vue-router";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
+import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import SectionRail from "@/components/common/SectionRail.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
@@ -128,7 +154,7 @@ watch(railCollapsed, (value) => {
 });
 
 // A tablet keeps the page wide with the rail folded, as Alerts gives up its folders; the toggle still opens it for the visit.
-const { isTablet } = useBreakpoint();
+const { isMobile, isTablet } = useBreakpoint();
 const tabletRailOpen = ref(false);
 const railFolded = computed({
   get: () => (isTablet.value ? !tabletRailOpen.value : railCollapsed.value),
@@ -160,7 +186,6 @@ type SectionEntry = Omit<SectionHubItem, "icon" | "dataTest"> & {
   dataTest: string;
   group: AiObservabilityGroup;
   tabOf?: AiObservabilityTabbedItemKey;
-  footer?: true;
 };
 
 // Derived from AI_OBSERVABILITY_SECTIONS, the list the routers use, so nav keys can't drift from routes.
@@ -204,7 +229,6 @@ const sectionEntries = computed<SectionEntry[]>(() => {
       dataTest: section.dataTest,
       group: section.group,
       tabOf: section.tabOf,
-      footer: section.footer,
       locked,
       lockedMessage,
       lockedLabel: locked ? lockedMessage : undefined,
@@ -225,7 +249,6 @@ const tabsByItem = computed(() => {
 const railItems = computed<SectionEntry[]>(() => {
   const items: SectionEntry[] = [];
   for (const entry of sectionEntries.value) {
-    if (entry.footer) continue;
     if (!entry.tabOf) {
       items.push(entry);
       continue;
@@ -249,8 +272,11 @@ const railItems = computed<SectionEntry[]>(() => {
   return items;
 });
 
-/** The section pinned to the rail's foot (Playground), when the rail lists it. */
-const footerItem = computed(() => sectionEntries.value.find((entry) => entry.footer));
+// Setup pages share one menu at the rail's foot instead of a row each.
+const configureItems = computed(() => railItems.value.filter((i) => i.group === "Configure"));
+const configureActive = computed(() =>
+  AI_OBSERVABILITY_SECTIONS.some((s) => s.group === "Configure" && s.key === activeSection.value),
+);
 
 // A locked entry goes where a locked rail item does (see SectionRail).
 function openEntry(entry: SectionEntry) {
@@ -294,18 +320,19 @@ provide(AI_SECTION_TABS, {
   open: openTab,
 });
 
-const sectionGroupOrder = ["Monitor", "Evaluate", "Annotate", "Configure"];
+const sectionGroupOrder = ["Monitor", "Evaluate", "Improve"];
 
 const groupLabels = computed<Record<string, I18nText>>(() => ({
   Monitor: t("aiObservability.sections.monitor"),
-  Annotate: t("aiObservability.sections.annotate"),
   Evaluate: t("aiObservability.sections.evaluate"),
+  Improve: t("aiObservability.sections.improve"),
   Configure: t("aiObservability.sections.configure"),
 }));
 
 const sectionGroups = computed<SectionHubGroup[]>(() => {
   const buckets = new Map<string, SectionHubItem[]>();
   for (const item of railItems.value) {
+    if (item.group === "Configure") continue;
     const g = item.group;
     if (!buckets.has(g)) buckets.set(g, []);
     buckets.get(g)!.push(item);

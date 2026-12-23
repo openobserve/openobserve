@@ -124,6 +124,14 @@ function item(wrapper: Shell, key: string) {
   return itemsOf(wrapper).find((i) => i.key === key)!;
 }
 
+function configureOf(wrapper: Shell) {
+  return wrapper.find('[data-test="ai-secondary-nav-configure"]');
+}
+
+function configureKeysOf(wrapper: Shell) {
+  return (wrapper.vm as any).$.setupState.configureItems.map((i: RailItem) => i.key);
+}
+
 function tabsOf(wrapper: Shell) {
   return wrapper.findAll("[data-tab]").map((tab) => tab.attributes("data-tab"));
 }
@@ -135,24 +143,24 @@ function activeTabOf(wrapper: Shell) {
 const ALL_GROUP_LABELS = [
   "aiObservability.sections.monitor",
   "aiObservability.sections.evaluate",
-  "aiObservability.sections.annotate",
+  "aiObservability.sections.improve",
 ];
 
 const MONITOR_KEYS = ["llmInsights", "sessions", "costUsage", "agents"];
 
-// Group order (`sectionGroupOrder`), not AI_OBSERVABILITY_SECTIONS's flat order; Playground sits outside the groups.
 const ALL_ITEM_KEYS = [
   ...MONITOR_KEYS,
   "evaluations",
-  "experiments",
   "scorers",
-  "prompts",
   "discovery",
   "queues",
   "datasets",
+  "prompts",
+  "playground",
+  "experiments",
 ];
 
-// The rail's last group, below the others.
+// Listed in the menu at the rail's foot, not as rail rows.
 const CONFIGURE_KEYS = ["llmProviders", "agentMapping"];
 
 // The first import transforms the shell's whole import graph; pay for it once, outside a test's timeout.
@@ -185,7 +193,7 @@ describe("AIObservabilityShell — OSS builds (isEnterprise and isCloud both fal
     }
   });
 
-  it("drops every Enterprise-only item, the footer and the Tools menu instead of locking them", async () => {
+  it("drops every Enterprise-only item and the Configure menu instead of locking them", async () => {
     const wrapper = await mountShell();
     const keys = itemsOf(wrapper).map((i) => i.key);
     for (const key of [...ALL_ITEM_KEYS, ...CONFIGURE_KEYS].filter(
@@ -194,7 +202,7 @@ describe("AIObservabilityShell — OSS builds (isEnterprise and isCloud both fal
       expect(keys, key).not.toContain(key);
     }
     expect(itemsOf(wrapper).some((i) => i.locked)).toBe(false);
-    expect((wrapper.vm as any).$.setupState.footerItem).toBeUndefined();
+    expect(configureOf(wrapper).exists()).toBe(false);
   });
 
   it("points each tabbed item at its first tab's route", async () => {
@@ -219,12 +227,10 @@ describe("AIObservabilityShell — enterprise/cloud builds with online evaluatio
     mockIsEnterprise = "true";
     const wrapper = await mountShell();
     const groups = groupsOf(wrapper);
-    expect(groups.map((g) => g.label)).toEqual([
-      ...ALL_GROUP_LABELS,
-      "aiObservability.sections.configure",
-    ]);
+    expect(groups.map((g) => g.label)).toEqual(ALL_GROUP_LABELS);
     expect(groups[0].items.map((i) => i.key)).toEqual(MONITOR_KEYS);
-    expect(itemsOf(wrapper).map((i) => i.key)).toEqual([...ALL_ITEM_KEYS, ...CONFIGURE_KEYS]);
+    expect(itemsOf(wrapper).map((i) => i.key)).toEqual(ALL_ITEM_KEYS);
+    expect(configureKeysOf(wrapper)).toEqual(CONFIGURE_KEYS);
     expect(itemsOf(wrapper).every((i) => !i.locked)).toBe(true);
   });
 
@@ -232,7 +238,7 @@ describe("AIObservabilityShell — enterprise/cloud builds with online evaluatio
     mockIsCloud = "true";
     const wrapper = await mountShell();
     const groups = groupsOf(wrapper);
-    expect(groups).toHaveLength(4);
+    expect(groups).toHaveLength(3);
     expect(groups[0].items.map((i) => i.key)).toEqual(MONITOR_KEYS);
     expect(itemsOf(wrapper).every((i) => !i.locked)).toBe(true);
   });
@@ -246,26 +252,51 @@ describe("AIObservabilityShell — enterprise/cloud builds with online evaluatio
     expect(wrapper.find('[data-test="online-evals-disabled"]').exists()).toBe(false);
   });
 
-  it("lists Configure pages as rail rows, kept under their Settings route name", async () => {
+  it("keeps the Configure pages out of the rail rows and lights their menu on one of them", async () => {
     mockIsEnterprise = "true";
     mockRoute.name = "genAiAgentMapping";
     const wrapper = await mountShell();
-    expect(wrapper.findComponent(SectionRailStub).props("activeKey")).toBe("agentMapping");
-    expect(item(wrapper, "agentMapping").to.name).toBe("genAiAgentMapping");
+    const keys = itemsOf(wrapper).map((i) => i.key);
+    for (const key of CONFIGURE_KEYS) expect(keys, key).not.toContain(key);
+    expect(configureOf(wrapper).attributes("aria-current")).toBe("true");
+
+    mockRoute.name = "aiDatasets";
+    await nextTick();
+    expect(configureOf(wrapper).attributes("aria-current")).toBeUndefined();
   });
 
-  it("pins Playground to the rail's foot and lights it on its page", async () => {
+  it("opens a Configure page from the menu under its Settings route name, keeping the org", async () => {
+    mockIsEnterprise = "true";
+    const wrapper = await mountShell();
+    await configureOf(wrapper).trigger("click");
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-test="ai-secondary-nav-agent-mapping"]')).toBeTruthy(),
+    );
+    document
+      .querySelector<HTMLElement>('[data-test="ai-secondary-nav-agent-mapping"]')!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await nextTick();
+    expect(mockPush).toHaveBeenCalledWith({
+      name: "genAiAgentMapping",
+      query: { org_identifier: "test-org" },
+    });
+    wrapper.unmount();
+  });
+
+  it("lists model pricing in Configure only while its flag is on", async () => {
+    mockState.zoConfig = { ...mockState.zoConfig, model_pricing_enabled: true };
+    mockIsEnterprise = "true";
+    const wrapper = await mountShell();
+    expect(configureKeysOf(wrapper)).toEqual(["llmProviders", "modelPricing", "agentMapping"]);
+  });
+
+  it("lists Playground beside Prompts and lights it on its page", async () => {
     mockIsEnterprise = "true";
     mockRoute.name = "aiPlayground";
     const wrapper = await mountShell();
-    expect(itemsOf(wrapper).map((i) => i.key)).not.toContain("playground");
     expect(wrapper.findComponent(SectionRailStub).props("activeKey")).toBe("playground");
+    expect(item(wrapper, "playground").to.name).toBe("aiPlayground");
     expect(wrapper.find('[data-test="ai-section-tabs"]').exists()).toBe(false);
-    const button = wrapper.find('[data-test="ai-secondary-nav-playground"]');
-    expect(button.attributes("aria-current")).toBe("page");
-    mockPush.mockClear();
-    await button.trigger("click");
-    expect(mockPush).toHaveBeenCalledWith(expect.objectContaining({ name: "aiPlayground" }));
   });
 });
 
@@ -344,16 +375,16 @@ describe("AIObservabilityShell — enterprise/cloud builds with online evaluatio
     const wrapper = await mountShell();
     expect(groupsOf(wrapper).map((g) => g.label)).toEqual([
       "aiObservability.sections.monitor",
-      "aiObservability.sections.evaluate",
+      "aiObservability.sections.improve",
     ]);
     expect(itemsOf(wrapper).map((i) => i.key)).toEqual([...MONITOR_KEYS, "prompts"]);
   });
 
-  it("drops the Playground button, leaving Prompts as it is", async () => {
+  it("drops Playground, leaving Prompts as it is", async () => {
     mockRoute.name = "aiPrompts";
     const wrapper = await mountShell();
     expect(wrapper.findComponent(SectionRailStub).props("activeKey")).toBe("prompts");
-    expect(wrapper.find('[data-test="ai-secondary-nav-playground"]').exists()).toBe(false);
+    expect(itemsOf(wrapper).map((i) => i.key)).not.toContain("playground");
   });
 
   it("renders the disabled state instead of the page on a deep link to an evaluation route", async () => {

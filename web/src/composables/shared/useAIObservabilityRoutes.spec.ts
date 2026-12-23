@@ -29,13 +29,14 @@ describe("useAIObservabilityRouteChildren — online evaluations gate", () => {
   // Each of these reads an API the server registers only with O2_EVAL_ENABLED.
   it("marks every evaluation page and its sub-routes", () => {
     expect(namesWhere(true)).toEqual([
+      "aiEvaluations",
       "aiDiscovery",
       "aiQueues",
       "aiQueueDetail",
       "aiQueueWorkbench",
       "aiDatasets",
       "aiDatasetDetail",
-      "aiEvaluations",
+      "aiPlayground",
       "aiExperiments",
       "aiExperimentCreate",
       "aiExperimentCompare",
@@ -44,7 +45,6 @@ describe("useAIObservabilityRouteChildren — online evaluations gate", () => {
       "aiRemoteTaskCreate",
       "aiRemoteTaskEdit",
       "aiRemoteTaskDetail",
-      "aiPlayground",
       // `/providers` is registered only with evaluations on.
       "llmProviders",
     ]);

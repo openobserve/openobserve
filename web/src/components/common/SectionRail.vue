@@ -121,10 +121,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OTabs>
     </div>
 
-    <!-- Pinned below the scrolling groups, e.g. the AI rail's Playground and Tools. -->
+    <!-- Pinned below the scrolling groups, e.g. the AI rail's Configure menu. -->
     <div
       v-if="$slots.footer"
-      class="border-border-default bg-surface-base shrink-0 border-t p-2.5"
+      class="border-border-default bg-surface-base shrink-0 border-t px-1 py-2"
       data-test="section-rail-footer"
     >
       <slot name="footer" :collapsed="collapsed" />

@@ -249,7 +249,7 @@ const FEATURE_GATES: Record<FeatureKey, FeatureGateDefinition> = {
     pitchKey: "enterpriseFeature.pitch.alertInsights",
     cloudOffers: false,
   },
-  // The AI Observability rail's Monitor/Annotate/Experiment/Evaluate sections
+  // The AI Observability rail's Monitor/Evaluate/Improve/Configure sections
   // beyond LLM Insights + Sessions — same dual predicate as incidents/oncall
   // since Cloud offers the whole module, not just the OSS-shipped half (see
   // `sectionItems` in enterprise/views/AIObservability/Index.vue).

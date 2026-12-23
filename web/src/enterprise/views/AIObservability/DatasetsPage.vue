@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <!--
-  Datasets — the first slice of the AI Observability "Annotate" section. Golden
+  Datasets — the first slice of the AI Observability "Improve" section. Golden
   (MVCC) datasets that the annotation workflow feeds into, read live from
   llm-datasets.service.ts. No page-level date range — datasets are
   configuration objects, not time-series — so it uses OPageLayout directly

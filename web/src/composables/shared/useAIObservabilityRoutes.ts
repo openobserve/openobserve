@@ -66,7 +66,7 @@ const AIModelPricingEditorPage = () => import("@/components/settings/ModelPricin
 // AI menu item active) instead of the Traces session-details route.
 const SessionDetails = () => import("@/plugins/traces/SessionDetails.vue");
 
-export type AiObservabilityGroup = "Monitor" | "Annotate" | "Evaluate" | "Configure";
+export type AiObservabilityGroup = "Monitor" | "Evaluate" | "Improve" | "Configure";
 
 /** Rail items that hold several sections as tabs (see `tabOf` below). */
 export type AiObservabilityTabbedItemKey =
@@ -122,8 +122,6 @@ export interface AiObservabilitySection {
   tabQuery?: string;
   /** The rail item this section is a tab of; omitted, it is a rail item of its own. */
   tabOf?: AiObservabilityTabbedItemKey;
-  /** Pinned to the foot of the rail, outside the groups (Playground). */
-  footer?: true;
   /** A `/config` flag that must be true to list this section, in every edition. */
   requiresConfigFlag?: "online_evals_enabled" | "model_pricing_enabled";
   /** Omitted only for `prompts`, whose routes come from the external,
@@ -211,39 +209,6 @@ export const AI_OBSERVABILITY_SECTIONS: AiObservabilitySection[] = [
     dataTest: "ai-section-tab-agent-behavior",
   },
   {
-    key: "discovery",
-    featureKey: "discovery",
-    routeName: "aiDiscovery",
-    path: "discovery",
-    component: AIDiscoveryPage,
-    labelKey: "aiObservability.nav.discovery",
-    icon: "saved-search",
-    group: "Annotate",
-    dataTest: "ai-secondary-nav-discovery",
-  },
-  {
-    key: "queues",
-    featureKey: "queues",
-    routeName: "aiQueues",
-    path: "queues",
-    component: AIQueuesPage,
-    labelKey: "aiObservability.nav.queues",
-    icon: "fact-check",
-    group: "Annotate",
-    dataTest: "ai-secondary-nav-queues",
-  },
-  {
-    key: "datasets",
-    featureKey: "datasets",
-    routeName: "aiDatasets",
-    path: "datasets",
-    component: AIDatasetsPage,
-    labelKey: "aiObservability.nav.datasets",
-    icon: "table-chart",
-    group: "Annotate",
-    dataTest: "ai-secondary-nav-datasets",
-  },
-  {
     key: "quality",
     featureKey: "evaluations",
     routeName: "aiEvaluations",
@@ -272,30 +237,6 @@ export const AI_OBSERVABILITY_SECTIONS: AiObservabilitySection[] = [
     tabQuery: "jobs",
   },
   {
-    key: "experiments",
-    featureKey: "experiments",
-    routeName: "aiExperiments",
-    path: "experiments",
-    component: AIExperimentsPage,
-    labelKey: "aiObservability.nav.experiments",
-    icon: "science",
-    group: "Evaluate",
-    tabOf: "experiments",
-    dataTest: "ai-section-tab-experiments",
-  },
-  {
-    key: "remoteTasks",
-    featureKey: "remoteTasks",
-    routeName: "aiRemoteTasks",
-    path: "remote-tasks",
-    component: AIRemoteTasksPage,
-    labelKey: "aiObservability.nav.remoteTasks",
-    icon: "cloud-upload",
-    group: "Evaluate",
-    tabOf: "experiments",
-    dataTest: "ai-section-tab-remote-tasks",
-  },
-  {
     key: "scorers",
     featureKey: "evaluations",
     routeName: "aiEvaluations",
@@ -322,12 +263,45 @@ export const AI_OBSERVABILITY_SECTIONS: AiObservabilitySection[] = [
     tabQuery: "scoreConfigs",
   },
   {
+    key: "discovery",
+    featureKey: "discovery",
+    routeName: "aiDiscovery",
+    path: "discovery",
+    component: AIDiscoveryPage,
+    labelKey: "aiObservability.nav.discovery",
+    icon: "saved-search",
+    group: "Evaluate",
+    dataTest: "ai-secondary-nav-discovery",
+  },
+  {
+    key: "queues",
+    featureKey: "queues",
+    routeName: "aiQueues",
+    path: "queues",
+    component: AIQueuesPage,
+    labelKey: "aiObservability.nav.queues",
+    icon: "fact-check",
+    group: "Evaluate",
+    dataTest: "ai-secondary-nav-queues",
+  },
+  {
+    key: "datasets",
+    featureKey: "datasets",
+    routeName: "aiDatasets",
+    path: "datasets",
+    component: AIDatasetsPage,
+    labelKey: "aiObservability.nav.datasets",
+    icon: "table-chart",
+    group: "Improve",
+    dataTest: "ai-secondary-nav-datasets",
+  },
+  {
     key: "prompts",
     featureKey: "prompts",
     routeName: "aiPrompts",
     labelKey: "aiObservability.nav.prompts",
     icon: "edit",
-    group: "Evaluate",
+    group: "Improve",
     dataTest: "ai-secondary-nav-prompts",
   },
   {
@@ -338,9 +312,32 @@ export const AI_OBSERVABILITY_SECTIONS: AiObservabilitySection[] = [
     component: AIPlaygroundPage,
     labelKey: "aiObservability.nav.playground",
     icon: "play-circle",
-    group: "Evaluate",
-    footer: true,
+    group: "Improve",
     dataTest: "ai-secondary-nav-playground",
+  },
+  {
+    key: "experiments",
+    featureKey: "experiments",
+    routeName: "aiExperiments",
+    path: "experiments",
+    component: AIExperimentsPage,
+    labelKey: "aiObservability.nav.experiments",
+    icon: "science",
+    group: "Improve",
+    tabOf: "experiments",
+    dataTest: "ai-section-tab-experiments",
+  },
+  {
+    key: "remoteTasks",
+    featureKey: "remoteTasks",
+    routeName: "aiRemoteTasks",
+    path: "remote-tasks",
+    component: AIRemoteTasksPage,
+    labelKey: "aiObservability.nav.remoteTasks",
+    icon: "cloud-upload",
+    group: "Improve",
+    tabOf: "experiments",
+    dataTest: "ai-section-tab-remote-tasks",
   },
   {
     key: "llmProviders",
