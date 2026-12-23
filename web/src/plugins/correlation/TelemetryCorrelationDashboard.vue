@@ -4381,9 +4381,6 @@ watch(
 
 <style scoped>
 /* keep(lib-override:o2-traces-tabs): reach child TraceDetails and O2 tab internals via :deep */
-.telemetry-correlation-traces :deep(.trace-details-content) {
-  padding: 0 !important;
-}
 .telemetry-correlation-traces :deep(.trace-combined-header-wrapper) {
   margin-bottom: 0 !important;
 }

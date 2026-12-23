@@ -48,9 +48,7 @@ import {
   selectableInterestingFields,
 } from "@/utils/logs/interestingFields";
 import {
-  appendConjunct,
   isHeldPlan,
-  materializeFreeText,
   renderPlan,
   stripCommentLines,
   type FilterPlan,
@@ -66,8 +64,6 @@ import {
   type FilterResolveContext,
 } from "@/composables/useLogs/freeTextSearch";
 import { closeDrawerForQuery } from "@/composables/useLogs/logsRowNav";
-
-export { appendConjunct, materializeFreeText, planStreamsFilter, type FilterResolveContext };
 
 export const NON_SQL_LIMIT_MESSAGE =
   "LIMIT is not supported without SQL mode. Remove it from the filter.";

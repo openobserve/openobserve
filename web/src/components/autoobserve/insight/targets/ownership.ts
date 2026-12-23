@@ -17,8 +17,6 @@ import alertsService from "@/services/alerts";
 import { gt } from "@/types/i18n";
 import type { NotifyPick, TeamPick } from "@/utils/alerts/prefill/fromAutoObserve";
 
-export type { NotifyPick, TeamPick };
-
 /** The part of an alert list row ownership reads (`GET /api/v2/{org}/alerts`). */
 export interface OwnedAlert {
   id?: string | null;

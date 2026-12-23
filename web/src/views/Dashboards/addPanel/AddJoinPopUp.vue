@@ -274,7 +274,6 @@ const JOIN_STREAM_TYPES = ["logs", "metrics", "traces", "enrichment_tables"] as 
 
 const JOIN_LOGICAL_OPERATORS = {
   AND: "AND",
-  OR: "OR",
 } as const;
 
 export default defineComponent({

@@ -3350,10 +3350,6 @@ export default defineComponent({
 }
 
 .traces-correlated-metrics-container {
-  :deep(.dimension-sidebar) {
-    padding-left: 0.25rem;
-  }
-
   :deep(.dimension-sidebar-search-container) {
     padding: 0.375rem 0.2rem !important;
   }
@@ -3361,9 +3357,5 @@ export default defineComponent({
 
 .traces-correlated-logs-container :deep(.logs-table-container .o2-scroll-container) {
   height: 100% !important;
-}
-
-.traces-events-table-container :deep(.table-container) {
-  border-radius: 0 !important;
 }
 </style>

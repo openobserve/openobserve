@@ -20,7 +20,7 @@ import DurationPercentilesBody from "./DurationPercentilesBody.vue";
 import type { ActiveFilterValues } from "./activeFilterValues";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { readTracesActiveFilters, writeTracesValueFilters } from "./tracesValueFilters";
-export { buildTracesValueFilter, tracesFilterField } from "./tracesValueFilters";
+export { buildTracesValueFilter } from "./tracesValueFilters";
 import type { FieldPanelSource, PanelField, StreamOption, ValuesRequest } from "./fieldPanel.types";
 
 const STREAM_TYPE = "traces";

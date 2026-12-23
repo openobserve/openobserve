@@ -971,8 +971,4 @@ export default defineComponent({
   overflow: hidden;
   resize: none;
 }
-.import-folder-dropdown-container :deep(.add-folder-btn) {
-  margin-bottom: 0 !important;
-  margin-top: 0.75rem !important;
-}
 </style>

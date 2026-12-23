@@ -38,7 +38,6 @@ const { fake, api, copy, toast, policy } = vi.hoisted(() => ({
     listForChat: vi.fn(),
     update: vi.fn(),
     revoke: vi.fn(),
-    chatTurns: vi.fn(),
   },
   copy: vi.fn(),
   toast: vi.fn(),

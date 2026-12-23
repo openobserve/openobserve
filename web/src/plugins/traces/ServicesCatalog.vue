@@ -2567,25 +2567,9 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-/* keep(lib-override:o-tabs): the vertical entity-type rail restyles OTabs' own
-   .o-tabs / .o-tabs--vertical / .o-tab DOM (rendered by the OTabs/OTab library
-   components) so the active row matches the Dashboards folder-list rail —
-   reachable only via :deep. */
+/* keep(lib-override:o-tabs): the entity-type rail lets the OTabs root grow with its rows; reachable only via :deep. */
 .catalog-type-filter :deep(.o-tabs) {
   height: auto !important;
   max-height: none !important;
-}
-
-.catalog-type-filter :deep(.o-tabs--vertical) {
-  margin: 0;
-}
-
-/* Horizontal padding intentionally omitted — OTab's vertical variant derives it
-   from --spacing-page-edge so this rail lines up with the page header. */
-.catalog-type-filter :deep(.o-tabs--vertical .o-tab) {
-  justify-content: flex-start;
-  border-radius: 0.5rem;
-  font-weight: 500;
-  width: 100%;
 }
 </style>

@@ -258,19 +258,7 @@ export default defineComponent({
 </script>
 
 <style scoped>
-/* keep(lib-override:o2-tabs.o2-splitter): vertical-tab label/active styling, the
-   splitter before-pane divider, and full-height tab panels — all target O2
-   component internals reached via :deep(). */
-.functions-tabs :deep(.o-tabs--vertical .o-tab__content.tab_content .o-tab__icon + .o-tab__label) {
-  padding-left: 0.875rem;
-  font-weight: 600;
-}
-
-.functions-tabs :deep(.o-tabs--vertical .o-tab--active) {
-  color: var(--color-tab-text-color);
-  background-color: var(--color-theme-tab-bg);
-}
-
+/* keep(lib-override:o2-tabs.o2-splitter): the splitter before-pane divider and full-height tab panels, O2 internals reached via :deep(). */
 :deep(.o-splitter__before) {
   /* eslint-disable-next-line local/no-hardcoded-px -- hairline: the splitter rule is a 1-device-pixel border and must not scale with text or it smears at fractional zoom */
   border-right: 1px solid var(--color-border-default);

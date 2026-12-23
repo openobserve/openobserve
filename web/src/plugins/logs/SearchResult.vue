@@ -3865,8 +3865,4 @@ export default defineComponent({
   margin: 0.5rem 0;
   border-radius: 0.5rem;
 }
-
-.histogram-error__message {
-  min-height: 2rem;
-}
 </style>

@@ -23,7 +23,7 @@
  */
 
 // Export types
-export type { PageContext, ContextProvider, OverviewNowSnapshot } from "./types";
+export type { ContextProvider } from "./types";
 
 // Export registry
 export { contextRegistry, default as registry } from "./registry";
