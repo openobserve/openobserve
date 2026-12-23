@@ -42289,6 +42289,33 @@
       "explainMerge": {
         "in_effect": "Scalone etykiety przestały napływać.",
         "not_in_effect": "Scalone etykiety nadal napływają. Sprawdź, czy zmiana dotarła do Collectora i czy każdy nadawca przez niego przechodzi."
+      },
+      "drops": {
+        "title": "Punkty odrzucone przez Collectora",
+        "card": "Odrzucone punkty",
+        "counted": "{dropped} z {total}",
+        "since": "Zliczane przez Collectora od {time}.",
+        "notMeasured": "Nie zmierzono",
+        "notMeasuredNote": "To nie jest równoznaczne z brakiem odrzuceń.",
+        "none": "Collector zgłasza brak odrzuconych punktów.",
+        "lost": "Collector utracił zliczenia. Odrzucony punkt scalonej serii to całe jej okno, z każdym nadawcą w nim zliczonym.",
+        "reason": {
+          "late": "{count} dotarł zbyt późno: nowsze okno jego serii zostało już zapisane. | {count} dotarły zbyt późno: nowsze okno ich serii zostało już zapisane.",
+          "olderStart": "{count} rozpoczął się przed scalonym licznikiem: poprzedni odczyt nadawcy był starszy niż pierwsze okno licznika. | {count} rozpoczęły się przed scalonym licznikiem: poprzedni odczyt nadawcy był starszy niż pierwsze okno licznika.",
+          "other": "{count} z błędem {error}."
+        },
+        "scope": "Zliczenie obejmuje każdy procesor deltatocumulative Collectora: to scalenie etykiet oraz wszelkie dodane przez Ciebie. Nie wskazuje, który z nich odrzucił punkt. | Zliczenie obejmuje każdy procesor deltatocumulative Collectora: {count} scaleń etykiet oraz wszelkie dodane przez Ciebie. Nie wskazuje, który z nich odrzucił punkt.",
+        "restarts": "Collector uruchomił się ponownie lub wczytał nową konfigurację raz, o {time}. Scalony licznik zaczął ponownie od 0, co rate i increase traktują jako reset licznika. | Collector uruchomił się ponownie lub wczytał nową konfigurację {count} razy, ostatnio o {time}. Za każdym razem scalony licznik zaczynał ponownie od 0, co rate i increase traktują jako reset licznika.",
+        "seen": "Ostatni raport: {time}.",
+        "noPoints": "Collector, który wykonuje to scalenie, raportuje do tej organizacji, ale nie zliczył jeszcze żadnego scalonego punktu.",
+        "collectors": "{count} Collectorów wykonywało to scalenie jednocześnie. Każdy zapisuje własną część sumy do tej samej serii, więc scalony licznik jest błędny. Skieruj każdego nadawcę przez jednego Collectora.",
+        "cutShort": "Zliczanie zostało przerwane, więc nie można ustalić odrzuconych punktów. Otwórz to ponownie później.",
+        "failed": "Zliczanie nie powiodło się: {error}",
+        "notReadable": "Potrzebujesz uprawnień do odczytu dla {streams}, aby zobaczyć, co odrzucił Collector.",
+        "notSent": {
+          "fleet": "Żaden Collector wykonujący to scalenie nie zgłosił własnych metryk do tej organizacji od czasu zmiany. Collectory flotowe raportują co minutę.",
+          "collector_manual": "Żaden Collector wykonujący to scalenie nie zgłosił własnych metryk do tej organizacji, więc nie można zobaczyć odrzuconych punktów. Dodaj to do konfiguracji Collectora:"
+        }
       }
     },
     "fleet": {

@@ -42289,6 +42289,33 @@
       "explainMerge": {
         "in_effect": "As etiquetas fundidas deixaram de chegar.",
         "not_in_effect": "As etiquetas fundidas continuam a chegar. Verifique se a alteração chegou ao Collector e se todos os emissores passam por ele."
+      },
+      "drops": {
+        "title": "Pontos descartados pelo Collector",
+        "card": "Pontos descartados",
+        "counted": "{dropped} de {total}",
+        "since": "Contabilizado pelo Collector desde {time}.",
+        "notMeasured": "Não medido",
+        "notMeasuredNote": "Isto não é o mesmo que não haver pontos descartados.",
+        "none": "O Collector não reporta pontos descartados.",
+        "lost": "O Collector perdeu contagens. Um ponto descartado de uma série fundida é uma janela inteira dessa série, com todos os emissores contabilizados nela.",
+        "reason": {
+          "late": "{count} chegou demasiado tarde: já tinha sido escrita uma janela mais recente da sua série. | {count} chegaram demasiado tarde: já tinha sido escrita uma janela mais recente das suas séries.",
+          "olderStart": "{count} começou antes do contador fundido: a leitura anterior de um emissor era mais antiga do que a primeira janela do contador. | {count} começaram antes do contador fundido: a leitura anterior de um emissor era mais antiga do que a primeira janela do contador.",
+          "other": "{count} com o erro {error}."
+        },
+        "scope": "A contagem abrange todos os processadores deltatocumulative do Collector: esta fusão de etiquetas e quaisquer outras que tenha adicionado. Não indica qual deles descartou um ponto. | A contagem abrange todos os processadores deltatocumulative do Collector: {count} fusões de etiquetas e quaisquer outras que tenha adicionado. Não indica qual deles descartou um ponto.",
+        "restarts": "O Collector reiniciou ou carregou uma nova configuração uma vez, em {time}. O contador fundido começou novamente em 0, o que rate e increase tratam como uma reposição do contador. | O Collector reiniciou ou carregou uma nova configuração {count} vezes, pela última vez em {time}. De cada vez, o contador fundido começou novamente em 0, o que rate e increase tratam como uma reposição do contador.",
+        "seen": "Último relatório: {time}.",
+        "noPoints": "O Collector que executa esta fusão reporta a esta organização, mas ainda não contabilizou nenhum ponto fundido.",
+        "collectors": "{count} Collectors executaram esta fusão ao mesmo tempo. Cada um escreve a sua própria parte do total na mesma série, pelo que o contador fundido está errado. Encaminhe todos os emissores através de um único Collector.",
+        "cutShort": "A contagem foi interrompida, pelo que não é possível determinar os pontos descartados. Abra-a novamente mais tarde.",
+        "failed": "A contagem falhou: {error}",
+        "notReadable": "Precisa de acesso de leitura a {streams} para ver o que o Collector descartou.",
+        "notSent": {
+          "fleet": "Nenhum Collector que executa esta fusão reportou as suas próprias métricas a esta organização desde a alteração. Os Collectors da frota reportam a cada minuto.",
+          "collector_manual": "Nenhum Collector que executa esta fusão reportou as suas próprias métricas a esta organização, pelo que não é possível ver os pontos descartados. Adicione isto à configuração do Collector:"
+        }
       }
     },
     "fleet": {

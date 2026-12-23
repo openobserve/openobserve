@@ -42289,6 +42289,33 @@
       "explainMerge": {
         "in_effect": "병합된 레이블이 더 이상 도착하지 않습니다.",
         "not_in_effect": "병합된 레이블이 여전히 도착합니다. 변경 사항이 Collector에 반영되었는지, 모든 전송 측이 Collector를 거치는지 확인하세요."
+      },
+      "drops": {
+        "title": "Collector가 드롭한 포인트",
+        "card": "드롭된 포인트",
+        "counted": "{dropped} / {total}",
+        "since": "Collector가 {time} 이후로 집계한 수치입니다.",
+        "notMeasured": "측정되지 않음",
+        "notMeasuredNote": "드롭이 없는 것과는 다릅니다.",
+        "none": "Collector가 드롭된 포인트가 없다고 보고합니다.",
+        "lost": "Collector가 카운트를 잃었습니다. 병합된 시계열에서 드롭된 포인트는 해당 시계열의 윈도우 전체이며, 그 안에 모든 전송자가 포함되어 집계됩니다.",
+        "reason": {
+          "late": "{count}개가 너무 늦게 도착했습니다: 해당 시계열의 더 새로운 윈도우가 이미 기록되었습니다. | {count}개가 너무 늦게 도착했습니다: 해당 시계열의 더 새로운 윈도우가 이미 기록되었습니다.",
+          "olderStart": "{count}개가 병합된 카운터보다 먼저 시작되었습니다: 전송자의 이전 판독값이 카운터의 첫 윈도우보다 오래되었습니다. | {count}개가 병합된 카운터보다 먼저 시작되었습니다: 전송자의 이전 판독값이 카운터의 첫 윈도우보다 오래되었습니다.",
+          "other": "{count}개, 오류 {error}."
+        },
+        "scope": "이 집계는 Collector의 모든 deltatocumulative 프로세서를 포함합니다. 여기에는 이 레이블 병합과 직접 추가한 병합이 포함됩니다. 어느 프로세서에서 포인트가 드롭되었는지는 알려주지 않습니다. | 이 집계는 Collector의 모든 deltatocumulative 프로세서를 포함합니다. 여기에는 {count}개의 레이블 병합과 직접 추가한 병합이 포함됩니다. 어느 프로세서에서 포인트가 드롭되었는지는 알려주지 않습니다.",
+        "restarts": "Collector가 {time}에 한 번 재시작되거나 새 구성을 로드했습니다. 병합된 카운터가 0부터 다시 시작되었으며, rate와 increase는 이를 카운터 재설정으로 처리합니다. | Collector가 {count}번 재시작되거나 새 구성을 로드했습니다. 마지막은 {time}입니다. 매번 병합된 카운터가 0부터 다시 시작되었으며, rate와 increase는 이를 카운터 재설정으로 처리합니다.",
+        "seen": "마지막 보고: {time}.",
+        "noPoints": "이 병합을 실행하는 Collector는 이 조직에 보고하지만 아직 병합된 포인트를 집계하지 않았습니다.",
+        "collectors": "{count}개의 Collector가 이 병합을 동시에 실행했습니다. 각각 전체 값의 일부를 같은 시계열에 기록하므로 병합된 카운터가 잘못됩니다. 모든 전송자가 하나의 Collector를 통하도록 라우팅하세요.",
+        "cutShort": "집계가 중단되어 드롭된 포인트를 확인할 수 없습니다. 나중에 다시 열어 보세요.",
+        "failed": "집계에 실패했습니다: {error}",
+        "notReadable": "Collector가 드롭한 항목을 확인하려면 {streams}에 대한 읽기 권한이 필요합니다.",
+        "notSent": {
+          "fleet": "이 변경 이후 이 병합을 실행하는 Collector가 이 조직에 자체 메트릭을 보고하지 않았습니다. 플릿 Collector는 매분 보고합니다.",
+          "collector_manual": "이 병합을 실행하는 Collector가 이 조직에 자체 메트릭을 보고하지 않아 드롭된 포인트를 확인할 수 없습니다. Collector 구성에 다음을 추가하세요:"
+        }
       }
     },
     "fleet": {
