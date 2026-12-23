@@ -508,7 +508,8 @@ async fn load_batch(
             return None;
         }
     };
-    let mut batch = super::summarized_batch(&hits, range, summary_partial);
+    let mut batch = TraceBatch::from_hits(&hits, range);
+    batch.is_partial = summary_partial;
     if !batch.multi_service_ids.is_empty() && sender.is_closed() {
         return None;
     }

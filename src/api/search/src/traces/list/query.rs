@@ -147,7 +147,8 @@ impl TraceSearchContext {
         }
         let request = service_request(&self.stream_name, batch, base_request, columns, range);
         let response = self.search(&request).await?;
-        absorb_services(batch, response);
+        batch.is_partial |= response.is_partial;
+        batch.fill_services(response.hits);
         Ok(())
     }
 
@@ -279,12 +280,6 @@ pub fn trace_id_list_sql(trace_ids: &[String]) -> String {
         .map(|id| quote_sql_string(id))
         .collect::<Vec<_>>()
         .join(",")
-}
-
-/// A partial service search leaves some traces without their breakdown, so the batch is partial.
-pub(super) fn absorb_services(batch: &mut TraceBatch, response: Response) {
-    batch.is_partial |= response.is_partial;
-    batch.fill_services(response.hits);
 }
 
 fn build_service_breakdown_query(

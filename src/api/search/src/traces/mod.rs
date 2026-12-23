@@ -32,6 +32,7 @@ use config::{
     get_config,
     meta::{otlp::OtlpRequestType, search::PaginatedResponse, stream::StreamType},
     metrics,
+    utils::json,
 };
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
@@ -342,9 +343,23 @@ pub async fn get_latest_traces(
         list::TraceListResult::Empty(response) => return MetaHttpResponse::json(response),
         list::TraceListResult::Complete(batch) => batch,
     };
+    let is_partial = batch.is_partial;
+    let traces = batch.into_sorted_items(plan.sort);
     let time = start.elapsed().as_secs_f64();
     record_latest_traces_metrics(&org_id, "200", time);
-    MetaHttpResponse::json(list::page(batch, &plan, (time * 1000.0) as usize, trace_id))
+    MetaHttpResponse::json(PaginatedResponse {
+        took: (time * 1000.0) as usize,
+        total: traces.len(),
+        from: plan.options.from,
+        size: plan.options.size,
+        hits: traces
+            .into_iter()
+            .map(|trace| json::to_value(trace).unwrap())
+            .collect(),
+        trace_id,
+        function_error: plan.options.range_error,
+        is_partial: Some(is_partial),
+    })
 }
 
 /// #{"ratelimit_module":"Traces", "ratelimit_module_operation":"list"}#
@@ -476,10 +491,13 @@ fn record_latest_traces_metrics(org_id: &str, status: &str, elapsed: f64) {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(not(feature = "cloud"))]
-    use config::utils::json;
-
     use super::*;
+
+    #[test]
+    fn other_paginated_lists_do_not_claim_completeness() {
+        let body = json::to_value(PaginatedResponse::default()).unwrap();
+        assert!(body.get("is_partial").is_none());
+    }
 
     #[test]
     fn test_filter_handlers_authorize_the_sql_they_run() {
