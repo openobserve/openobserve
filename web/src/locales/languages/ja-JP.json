@@ -1306,7 +1306,9 @@
       "keepInBrowser": "Keep in this browser",
       "leaveMessageInBrowser": "{entity}を保存するか、変更をこのブラウザに保持するか、破棄してください。",
       "retentionInBrowser": "変更はこのブラウザに {days} 日間、またはサインアウトするまで保持されます。各種類につき最新の {max} 件のみが保持されます。",
-      "dotUndated": "Unsaved draft"
+      "dotUndated": "Unsaved draft",
+      "changedOnServerRefused": "この{entity}は下書きの保存後に変更されたため、下書きの保存は拒否されます。最新バージョンを編集するには「新規に開始」を選択してください。",
+      "changedOnServerRefusedInBrowser": "この{entity}は変更内容がこのブラウザーに保持された後に変更されたため、保存は拒否されます。最新バージョンを編集するには「新規に開始」を選択してください。"
     },
     "justNow": "たった今"
   },
@@ -9344,7 +9346,7 @@
     "scatterSizeMax": "最大点サイズ",
     "yAxisHardMin": "Y 軸のハード最小値",
     "yAxisHardMax": "Y 軸のハード最大値",
-    "yAxisHardRangeTooltip": "軸はこの値でちょうど止まり、これを超える値は切り取られます。ソフト最小値と最大値より優先されます。",
+    "yAxisHardRangeTooltip": "軸はこの値で正確に停止し、それより先の値は切り捨てられます。ソフトの最小値と最大値を上書きします。右 Y 軸のシリーズは独自の範囲を維持します。",
     "yAxisScale": "Y 軸のスケール",
     "yAxisScaleLinear": "線形",
     "yAxisScaleLog": "対数",
@@ -9527,6 +9529,8 @@
     "seriesFormattingLegendSeries": "凡例のシリーズ",
     "seriesFormattingAllAdded": "すべてのシリーズを追加済み",
     "seriesFormattingNoSeries": "シリーズがまだありません。先にクエリを実行してください。",
+    "seriesFormattingQueryNoSeries": "クエリはシリーズを返しませんでした。",
+    "seriesFormattingRuleHasError": "このルールには保存する前に修正が必要なエラーがあります",
     "seriesFormattingNoMatchingSeries": "一致するシリーズはありません",
     "seriesFormattingBadgeName": "名前",
     "seriesFormattingBadgeRegex": "正規表現",
@@ -9566,7 +9570,9 @@
     "seriesStyleLineDashed": "破線",
     "seriesStyleLineDotted": "点線",
     "seriesStyleLineWidth": "幅",
+    "seriesStyleLineWidthRange": "幅は 0 から {max} の間である必要があります",
     "seriesStyleFillOpacity": "塗りつぶしの不透明度 (%)",
+    "seriesStyleFillOpacityRange": "塗りつぶしの不透明度は 0 から 100 の間である必要があります",
     "seriesStyleShowPoints": "ポイント",
     "seriesStylePointsDefault": "ポイント: パネルのデフォルト",
     "seriesStylePointsShow": "ポイントを表示",
@@ -14182,8 +14188,17 @@
             "managed_db": "マネージドデータベース",
             "pod": "Pod",
             "workload": "ワークロード",
-            "k8s_node": "Kubernetes ノード"
+            "k8s_node": "Kubernetes ノード",
+            "net_device": "ネットワークデバイス"
           },
+          "reason": {
+            "seenDownBy": "{count} 台の隣接機器からダウンを検出 | {count} 台の隣接機器からダウンを検出",
+            "isolated": "分離"
+          },
+          "cableDown": "{cables} 本中 {down} 本のリンクがダウン | {cables} 本中 {down} 本のリンクがダウン",
+          "chassisId": "シャーシ ID: {value}",
+          "address": "アドレス: {value}",
+          "moreNetwork": "他に {count} 台の異常な隣接デバイスまたは接続ホストが非表示です | 他に {count} 台の異常な隣接デバイスまたは接続ホストが非表示です",
           "cluster": "クラスター: {value}",
           "namespace": "名前空間: {value}",
           "controller": "コントローラー: {kind}",
@@ -14223,7 +14238,9 @@
           "related": "関連している可能性"
         },
         "evidence": {
-          "errors": "{time} 以降、{client} から {server} への呼び出しが失敗しています。"
+          "errors": "{time} 以降、{client} から {server} への呼び出しが失敗しています。",
+          "ports_down": "{client} と {server} の間のリンクが {time} からダウンしています。",
+          "cut_off": "{server} は {time} からネットワークから切断されています。"
         },
         "viewOnMap": "インシデントマップで表示",
         "serviceMapTab": "サービスマップ",
@@ -16594,7 +16611,7 @@
     "countOncallPolicy": "{count} 件のエスカレーションポリシー | {count} 件のエスカレーションポリシー",
     "countOncallTeamChannel": "{count} 件のチームチャネル | {count} 件のチームチャネル",
     "countAnomalyDetection": "{count} 件の異常検知器 | {count} 件の異常検知器",
-    "countIncidentIntegration": "{count} 件のインシデント連携 | {count} 件のインシデント連携",
+    "countIncidentIntegration": "{count} アラートソース | {count} アラートソース",
     "sectionOtherConsumers": "その他の使用元",
     "countDowntime": "{count} 件のダウンタイム | {count} 件のダウンタイム"
   },
@@ -17368,6 +17385,7 @@
     "destinationsLoadError": "宛先の読み込み中にエラーが発生しました"
   },
   "alert_destinations": {
+    "chooseTypeRequired": "宛先タイプを選択してください",
     "chooseTypeTitle": "タイプを選択",
     "selectDestinationType": "宛先タイプを選択",
     "connectionStepTitle": "接続",
@@ -17814,6 +17832,7 @@
       "noMatchHint": "ラベルフィルターを削除するか、プレフィックス/サフィックスの選択をクリアするか、「データあり」から「すべて」に切り替えてみてください。",
       "noMatchHintFavorites": "ラベルフィルターを削除するか、「データあり」から「すべて」に切り替えてみてください。",
       "noMatchYet": "データのあるメトリクスはまだ見つかりません",
+      "scanning": "メトリクスにデータがあるか確認中…",
       "noMatchYetHint": "これまでにチェックしたメトリクスはデータを返しませんでした。さらに表示して探し続けてください。",
       "clearAllFilters": "すべてのフィルターをクリア",
       "emptyActions": {
@@ -19561,7 +19580,8 @@
         "managed_db": "マネージドデータベース",
         "pod": "Pod",
         "workload": "ワークロード",
-        "k8s_node": "Kubernetes ノード"
+        "k8s_node": "Kubernetes ノード",
+        "net_device": "ネットワークデバイス"
       },
       "loading": "サービスグラフを読み込んでいます...",
       "retry": "再試行",
@@ -25444,7 +25464,8 @@
           "ne": "等しくない",
           "not_contains": "含まない"
         },
-        "title": "HTTPリクエスト"
+        "title": "HTTPリクエスト",
+        "followRedirectsRefHint": "シークレットは、リダイレクトをフォローしない場合にのみ送信されます。使用するにはこれをオフにしてください。"
       },
       "port": "ポート",
       "ssh": {
@@ -28531,31 +28552,71 @@
     "hosts": {
       "emptyHeadline": "表示できるホストテレメトリがまだありません",
       "emptyRbacHint": "チームがすでにホストメトリクスを収集している場合、system_* メトリクスストリームへのアクセス権がない可能性があります。管理者に確認してください。",
-      "fleetCount": "{total} ホスト、{active} アクティブ | {total} ホスト、{active} アクティブ",
       "livenessBanner": "現在レポートしているホストを特定できませんでした。ステータスは不明として表示されています。",
       "lastSeenBanner": "非アクティブなホストと最終確認日時は現在利用できません。",
       "retry": "再試行",
       "pageError": "ホスト一覧を読み込めませんでした。",
-      "rangeNote": "時間範囲によって一覧に表示されるホストが決まります。古いホストを表示するには範囲を広げてください。CPU、メモリ、ディスク、負荷はそれぞれその範囲の終了時点の最新サンプルであり、範囲全体の平均やピークではありません。",
       "statusActive": "アクティブ",
       "statusInactive": "非アクティブ",
       "statusUnknown": "不明",
-      "statusFacet": "ステータス",
-      "osFacet": "OS",
-      "filterPlaceholder": "ホスト名でフィルター...",
       "refresh": "更新",
       "columnHost": "ホスト",
       "columnOs": "OS",
       "columnStatus": "ステータス",
-      "columnCpu": "CPU %(現在)",
-      "columnMemory": "メモリ(現在)",
-      "columnDisk": "ディスク %(現在)",
-      "columnLoad": "ロードアベレージ 15分（現在）",
-      "columnCores": "コア数",
       "columnLastSeen": "最終確認",
       "memoryAbsolute": "{used} / {total}",
-      "loadPerCore": "({value}/コア)",
+      "perCore": "{value}/コア",
       "windowsLivenessNote": "Windows ホストは、エージェントがロードメトリクス（system_cpu_load_average_15m）を報告した場合にのみこのリストに表示されます。Windows エージェントが実行中なのにここに表示されない場合は、コレクター設定でロードスクレイパーを有効にするか、エージェントを更新してください。",
+      "fleetSize": "{count} ホスト | {count} ホスト",
+      "aboutList": "このリストについて",
+      "rangeInfo": "時間範囲によって、一覧に表示されるホストが決まります。値は範囲末尾の最新サンプルです。「アクティブ」は、範囲の最後の10分間にホストがデータを送信したことを意味します。",
+      "cappedBanner": "この時間範囲は 10,000 行の上限に達したため、一部のホストが欠落している可能性があります。すべて表示するには、より短い範囲を選択してください。",
+      "partialBanner": "サーバーはこの時間範囲の一部しか読み取らなかったため、一部の非アクティブなホストが欠落している可能性があります。より短い範囲をお試しください。",
+      "searchPlaceholder": "ノードまたはポッド名を検索",
+      "statusAll": "すべて",
+      "kind": "種類",
+      "anyKind": "すべての種類",
+      "anyOs": "すべての OS",
+      "clearFilters": "フィルターをクリア",
+      "filters": "フィルター",
+      "matches": "{count} ホストが一致 | {count} ホストが一致",
+      "kindKubernetes": "Kubernetes ノード",
+      "kindOther": "その他のホスト",
+      "noMatchTitle": "一致するホストがありません",
+      "noMatchDescription": "別の検索を試すか、フィルターをクリアしてすべてのホストを表示してください。",
+      "noHostsTitle": "この時間範囲にはホストがありません",
+      "noHostsDescription": "より長い時間範囲を選択すると、以前のホストを表示できます。",
+      "columnCpuUsage": "CPU",
+      "columnMemoryUsage": "メモリ",
+      "columnDiskUsage": "ディスク",
+      "columnLoadTrend": "負荷の推移",
+      "statusSince": "{status} · {age} 前",
+      "inactiveTip": "最終確認: {date}。ホストがダウンしているか、削除された可能性があります。",
+      "lastSeenAtTip": "最終確認: {date}",
+      "coresInUse": "{used} / {total} コア | {used} / {total} コア",
+      "diskMount": "{mount}（{device} 上）",
+      "betweenSamples": "過去5分間にサンプルがありません。ホストは10分間データが送信されなくなるまでアクティブとして扱われます。",
+      "trendTitle": "コアあたりの負荷（過去15分）",
+      "trendTitleRaw": "負荷 1m（過去15分）",
+      "trendPeak": "ピーク {peak}（{time}） · 現在 {latest}",
+      "trendWindow": "1分ごとに1本のバー、{from} – {to}",
+      "trendScale": "1.0 はホストのコア数と同じだけの処理量を意味します。1.0 からオレンジ色になります。",
+      "trendCut": "バーは 2.0 で打ち切られます。",
+      "trendSort": "この列は 15分負荷で並べ替えるため、バーの読み込み中も行は動きません。",
+      "trendSortPerCore": "この列はコアあたりの 15分負荷で並べ替えるため、バーの読み込み中も行は動きません。",
+      "trendUnavailable": "推移は利用できません。数値は 15分負荷です。",
+      "loadUnavailable": "15分負荷を読み込めませんでした。ページを更新して再試行してください。",
+      "collectorPod": "コレクターポッド",
+      "cluster": "クラスター",
+      "lastSeenAt": "{age} 前（{date}）",
+      "newerPodNote": "これらのチャートはリンク先のコレクターポッドを表示しています。その後、より新しいポッド {pod} がこのホストのデータを報告しました。",
+      "missingPodNote": "リンク先のコレクターポッド {pod} には、この時間範囲のデータがありません。これらのチャートはホストの最新ポッドを表示しています。",
+      "sharedPodNote": "この名前のコレクターポッドは別のマシンでも実行されていたため、これらのチャートにはそのマシンのデータが含まれる可能性があります。",
+      "hostUnlistedNote": "このホストはこの時間範囲の一覧にありません。チャートが空の場合は、ここでより長い範囲を選択してください。",
+      "hostUncheckedNote": "このホストが一覧にあるか確認できなかったため、ステータスは不明です。ページを更新して再試行してください。",
+      "podUncheckedNote": "リンク先のコレクターポッドにこの時間範囲のデータがあるか確認できなかったため、ステータスは不明です。",
+      "podStartNote": "このコレクターポッドの範囲内の最初のサンプルは {time} です。チャートはそこから始まります。それ以前のデータは前のポッドのものです。",
+      "hostNotFound": "このホストは、この時間範囲またはその終了前24時間以内にデータを送信していません。このパネルを閉じて、ホストを含む時間範囲を選択してください。",
       "viewTable": "テーブル",
       "viewDependencies": "依存関係",
       "depsCaption": "時間範囲の末尾までの {window} 間で平均した、1 秒あたりの概算バイト数",
@@ -34205,6 +34266,8 @@
       "saveFailed": "宛先を保存できませんでした。",
       "switched": "{name} は {product} アプリ経由で投稿するようになりました",
       "switchedBack": "{name} は再び Webhook 経由で投稿します",
+      "switchBackTitle": "Webhook に戻しますか？",
+      "switchBackMessage": "{name} は保存済みの Webhook に戻ります。そのメッセージには、確認、ミュート、調査のボタンが表示されなくなります。",
       "switchFailed": "{name} を切り替えられませんでした: {reason}",
       "switchedAll": "{count} 件の宛先を切り替えました | {count} 件の宛先を切り替えました",
       "switchThisDetail": "確認、ミュート、調査のボタンを使うため、{product} アプリに切り替えます。名前、テンプレート、アラートはそのままです。元に戻すと Webhook が復元されます。"
@@ -41741,10 +41804,8 @@
       "fieldsNamed": "指定フィールド",
       "advice": "推奨",
       "effect": "効果",
-      "values": "値",
-      "valuesHelp": "サンプリングされた行の中で異なる値",
       "valueOf": "{field} の値",
-      "rows24h": "行数（24 時間）",
+      "rows7d": "行数（7 日間）",
       "service": "サービス",
       "spans24h": "スパン数（24 時間）",
       "errors": "エラー",
@@ -41785,7 +41846,7 @@
       "patternCoverage": "直近 {days} 日間のうち {covered} 日分のテキストパターンを集計",
       "queries": "クエリ: 過去 {days} 日間",
       "sizes": "{queries} · サイズ: 過去 7 日間からサンプリングした {files} ファイル、{time}",
-      "values": "行: 過去 24 時間、フィールドを開いたときにクエリされます",
+      "values": "過去7日間の値",
       "spans": "スパン: 過去 24 時間、このタブを開いたときにクエリされます"
     },
     "fields": {
@@ -41815,11 +41876,9 @@
       "patternsReason": "ログパターンは行のサンプルから抽出されますが、このストリームにはまだサンプルがありません。"
     },
     "values": {
-      "about": "これらのフィールドについて",
-      "fieldsLine": "サンプル内で個別値が最大 50 個のフィールド",
       "noFields": "サンプル内に値が少ないフィールドはありません",
       "pick": "フィールドを選択",
-      "noRows": "過去 24 時間に行はありません",
+      "noRows": "過去7日間に行がありません",
       "other": "その他の値",
       "empty": "(空)",
       "viewRecords": "一致するレコードをログで表示"
@@ -41910,7 +41969,7 @@
       "frequency": "実行頻度",
       "frequencyHelp": "分析が更新される頻度です。",
       "window": "分析期間",
-      "windowHelp": "クエリとボリュームを遡って集計する期間です。未使用とは、この期間に何も使用しなかったことを意味します。サイズと機密性に関する検出結果は直近 7 日間のサンプルから取得し、値の分布は直近 24 時間を表示します。",
+      "windowHelp": "クエリとボリュームを集計する期間です。「未使用」はこの期間に使用がなかったことを意味します。サイズと機密性に関する検出結果は過去7日間のサンプルから取得され、値の分布は過去7日間を表示します。",
       "hours": "{count} 時間 | {count} 時間",
       "days": "{count} 日 | {count} 日",
       "save": "保存",
@@ -41956,7 +42015,8 @@
       "title": {
         "rows": "行を破棄",
         "field": "フィールドを破棄",
-        "stream": "メトリクスを破棄"
+        "stream": "メトリクスを破棄",
+        "aggregation": "ラベルを統合"
       },
       "condition": "条件",
       "runAgain": "再度プレビュー",
@@ -42076,7 +42136,8 @@
       "kind": {
         "rows": "行",
         "field": "フィールド",
-        "stream": "メトリクス"
+        "stream": "メトリクス",
+        "aggregation": "統合したラベル"
       },
       "wholeStream": "ストリーム全体",
       "path": {
@@ -42117,7 +42178,12 @@
       "streamDeleted": "ストリーム削除済み",
       "emptyStart": "まず概要で推奨の「破棄」を選びます。適用したルールはここに表示されます。",
       "goToOverview": "概要へ移動",
-      "search": "ルールを検索"
+      "search": "ルールを検索",
+      "merge": {
+        "turnOff": "アドバイザーは Fleet の構成からこのルールを削除し、新しいバージョンを公開します。そのバージョンを Fleet でロールアウトすると、新しいデータにラベルが再び残ります。ルールが自分の下書きにしかない場合は、下書きだけが変わります。すでに削除されたラベルは復元できません。",
+        "stop": "これはマージを元に戻しません。ラベルは引き続き削除されます。元に戻すには、Collector の構成からこのブロックを削除してください。",
+        "versionPublished": "ルールを含まないバージョン {version} を公開しました。ラベルを再び残すには、Fleet でロールアウトしてください。"
+      }
     },
     "effect": {
       "titleRows": "破棄: {rule}",
@@ -42127,12 +42193,14 @@
       "chart": {
         "rows": "条件に一致する 1 日あたりの行数",
         "field": "{field} を含む 1 日あたりの行数",
-        "stream": "受信した 1 日あたりの行数"
+        "stream": "受信した 1 日あたりの行数",
+        "aggregation": "受信した 1 日あたりの行数"
       },
       "dayValue": {
         "rows": "一致する行 {count} 件 | 一致する行 {count} 件",
         "field": "フィールドを含む行 {count} 件 | フィールドを含む行 {count} 件",
-        "stream": "{count} 行 | {count} 行"
+        "stream": "{count} 行 | {count} 行",
+        "aggregation": "{count} 行 | {count} 行"
       },
       "markRegistered": "破線はルールが登録された時点({time})を示します。",
       "markRollout": "破線はロールアウトが開始された時点({time})を示します。",
@@ -42150,7 +42218,8 @@
         "notApplicable": "該当なし",
         "othersNote": {
           "field": "フィールドルールは行数を変えません。",
-          "stream": "メトリクス全体を意図的に削除しています。"
+          "stream": "メトリクス全体を意図的に削除しています。",
+          "aggregation": "統合されるのはこのメトリクスのシリーズだけです。"
         },
         "othersLater": "ルールが有効になるとチェックされます",
         "othersFell": "その他の行が減少しました",
@@ -42185,7 +42254,8 @@
       "quantity": {
         "rows": "1 日あたりの一致行数: 以前 {before}、以降 {after}",
         "field": "フィールドを含む 1 日あたりの行数: 以前 {before}、以降 {after}",
-        "stream": "1 日あたりの行数: 以前 {before}、以降 {after}"
+        "stream": "1 日あたりの行数: 以前 {before}、以降 {after}",
+        "aggregation": "1 日あたりの行数: 以前 {before}、以降 {after}"
       },
       "others": "1 日あたりのその他の行数: 以前 {before}、以降 {after}",
       "collateral": "ルールに一致しない行が半分以上減少しました。変更が破棄すべきものだけを破棄しているか確認してください。",
@@ -42199,6 +42269,7 @@
       "fleet": {
         "draft_in_fleet": "Fleet でドラフト",
         "draft_discarded": "ドラフト破棄済み",
+        "incomplete": "不完全",
         "published_not_rolled_out": "公開済み・未ロールアウト",
         "rolling_out": "ロールアウト中",
         "rolled_out": "ロールアウト済み",
@@ -42206,13 +42277,46 @@
         "explain": {
           "draft_in_fleet": "変更は構成のドラフトにあります。Fleet で公開してください。",
           "draft_discarded": "ドラフトにも後のバージョンにも変更がありません。破棄または削除されました。",
+          "incomplete": "設定にこの変更の一部しか含まれていないため、メトリクスが失われるか二重に保存される可能性があります。このルールをオフにしてから、ラベルをもう一度統合してください。",
           "published_not_rolled_out": "バージョン {version} に変更が含まれています。まだ実行しているフリートはありません。",
           "rolling_out": "バージョン {version} は {time} からロールアウト中です。",
           "rolled_out": "バージョン {version} は {time} からフリートで実行されています。"
         }
       },
       "tooEarlyRollout": "ロールアウト開始から 1 時間未満です。後でもう一度開いてください。",
-      "periodRollout": "前: ロールアウトが始まった {registered} までの 7 日間。以降: {since} から。"
+      "periodRollout": "前: ロールアウトが始まった {registered} までの 7 日間。以降: {since} から。",
+      "titleAggregation": "統合したラベル: {labels}",
+      "explainMerge": {
+        "in_effect": "統合したラベルの受信が止まりました。",
+        "not_in_effect": "統合したラベルがまだ届いています。変更が Collector に反映されているか、すべての送信側が Collector を経由しているかを確認してください。"
+      },
+      "drops": {
+        "title": "Collector がドロップしたポイント",
+        "card": "ドロップされたポイント",
+        "counted": "{dropped} / {total}",
+        "since": "{time} 以降 Collector がカウント。",
+        "notMeasured": "未計測",
+        "notMeasuredNote": "これはドロップがないことと同じではありません。",
+        "none": "Collector はドロップされたポイントがないと報告しています。",
+        "lost": "Collector はカウントを失いました。マージされたシリーズのドロップされたポイントはその 1 ウィンドウ全体であり、すべての送信者がその中にカウントされています。",
+        "reason": {
+          "late": "{count} は到着が遅すぎました。そのシリーズのより新しいウィンドウがすでに書き込まれていたためです。 | {count} は到着が遅すぎました。そのシリーズのより新しいウィンドウがすでに書き込まれていたためです。",
+          "olderStart": "{count} はマージされたカウンターより前に開始しました。送信者の前回の読み取りがカウンターの最初のウィンドウより古かったためです。 | {count} はマージされたカウンターより前に開始しました。送信者の前回の読み取りがカウンターの最初のウィンドウより古かったためです。",
+          "other": "エラー {error} のもの: {count}"
+        },
+        "scope": "このカウントは Collector のすべての deltatocumulative プロセッサを対象としています。このラベルマージと、ご自身で追加したものを含みます。どれがポイントをドロップしたかは示しません。 | このカウントは Collector のすべての deltatocumulative プロセッサを対象としています。{count} 個のラベルマージと、ご自身で追加したものを含みます。どれがポイントをドロップしたかは示しません。",
+        "restarts": "Collector は {time} に一度再起動したか、新しい設定を読み込みました。マージされたカウンターは 0 から再開し、rate と increase はこれをカウンターリセットとして扱います。 | Collector は {count} 回再起動したか新しい設定を読み込みました。最後は {time} です。そのたびにマージされたカウンターは 0 から再開し、rate と increase はこれをカウンターリセットとして扱います。",
+        "seen": "最後のレポート: {time}。",
+        "noPoints": "このマージを実行する Collector はこの組織にレポートしていますが、まだマージされたポイントをカウントしていません。",
+        "collectors": "{count} 個の Collector が同時にこのマージを実行しました。それぞれが合計の一部を同じシリーズに書き込むため、マージされたカウンターは正しくありません。すべての送信者を 1 つの Collector を経由させてください。",
+        "cutShort": "カウントが途中で打ち切られたため、ドロップされたポイントを判別できません。後でもう一度開いてください。",
+        "failed": "カウントに失敗しました: {error}",
+        "notReadable": "Collector がドロップしたものを確認するには、{streams} への読み取りアクセスが必要です。",
+        "notSent": {
+          "fleet": "この変更以降、このマージを実行する Collector はいずれもこの組織に自身のメトリクスをレポートしていません。Fleet コレクターは毎分レポートします。",
+          "collector_manual": "このマージを実行する Collector はこの組織に自身のメトリクスをレポートしていないため、ドロップされたポイントを確認できません。以下を Collector の設定に追加してください:"
+        }
+      }
     },
     "fleet": {
       "title": "Fleet",
@@ -42257,7 +42361,6 @@
     "merge": {
       "open": "統合を分析",
       "title": "ラベルを統合",
-      "subTitle": "{count} 個のラベルを統合した場合のプレビューです。何も変更されません。 | {count} 個のラベルを統合した場合のプレビューです。何も変更されません。",
       "saves": "マージで削減できるもの",
       "period": "直近 {minutes} 分間のおおよそのアクティブなシリーズ：{range}。 | 直近 {minutes} 分間のおおよそのアクティブなシリーズ：{range}。",
       "notCounted": "集計されていません。",
@@ -42297,10 +42400,13 @@
         "objectsNotScanned": "完了した実行で保存済みオブジェクトをスキャンしたものはまだありません。",
         "runErrors": "前回の実行はエラーで終了したため、一部の情報が欠けている可能性があります: {error}",
         "objectsNotChecked": "次の種類の保存済みオブジェクトはチェックされません: {kinds}。",
-        "labelLookups": "Prometheus API によるラベルと時系列の検索は記録されません。",
-        "attributeMapping": "各ラベルがどのコレクタ属性に由来するかは確認されていません。",
-        "notACounter": "集計されるのは累積カウンターのみです。このメトリクスは {type} です。"
-      }
+        "labelLookups": "Prometheus API によるラベルと時系列の検索は記録されません。"
+      },
+      "config": "推奨される Collector の設定",
+      "configIntro": "Collector で {labels} を取り除きます。メトリクス名は変わりません。",
+      "configExisting": "このメトリクスの {labels} をマージするルールがすでにあります。ほかのラベルをマージするには、先にそのルールを適用済みの一覧から外してください。",
+      "configByHand": "これを Collector に追加してから、ここに戻って「適用しました」をクリックしてください。",
+      "checking": "設定を準備しています…"
     },
     "subtitle": "未使用、肥大化、機密のテレメトリを見つけて対処します",
     "lastRun": "前回の実行: {date} {time}"
@@ -42317,35 +42423,34 @@
     "storeDisabledDesc": "ライセンスにシークレットストアが含まれていないか、このクラスターでは実行できません。管理者に問い合わせてください。",
     "emptyTitle": "シークレットはまだありません",
     "emptyDesc": "値を一度保存し、名前で参照します。値は書き込み専用のため、誰も読み戻すことはできません。",
-    "emptyActionDesc": "値を保存するか、クラウドシークレットマネージャーを指定します",
+    "emptyActionDesc": "OpenObserve に値を保存するか、外部ボールトから値をリンクします",
     "search": "シークレットを検索",
     "colName": "名前",
     "colDescription": "説明",
-    "colSource": "ソース",
+    "colSource": "保存先",
     "colUsedBy": "使用元",
     "colUpdated": "更新日時",
-    "sourceLocal": "ローカル",
-    "sourceCloud": "クラウドシークレット",
+    "sourceExternal": "外部ボールト",
     "sourceCell": "{provider} · {backend}",
     "updatedBy": "{time} に {user} が更新",
     "saved": "シークレット {name} を保存しました",
     "drawer": {
       "addTitle": "新しいシークレット",
       "editTitle": "シークレットを編集",
+      "viewTitle": "シークレット",
       "name": "名前",
       "nameHelp": "使用できる文字は英字、数字、_ で、先頭は英字または _ である必要があります。後から変更できません。",
       "namePlaceholder": "例: {example}",
       "readOnlyHelp": "変更できません。",
       "description": "説明",
       "descriptionPlaceholder": "この値の用途",
-      "source": "ソース",
-      "sourceLocal": "ローカル値",
-      "sourceCloud": "クラウドシークレット",
+      "source": "保存先",
+      "sourceExternal": "外部ボールト",
       "sourceHelp": "後から変更できません。",
-      "sourceCloudHelp": "使用時に外部ボールトから読み取ります。後から変更できません。",
-      "sourceNoManageHelp": "クラウドシークレットには外部ボールトの管理権限が必要です。後から変更できません。",
+      "sourceExternalHelp": "使用するたびに外部ボールトから読み取ります。後から変更できません。",
+      "sourceNoManageHelp": "外部ボールトのシークレットには外部ボールト管理権限が必要です。後から変更できません。",
       "value": "値",
-      "valueHelp": "書き込み専用です。非常に短い値は応答でマスクされません。",
+      "valueHelp": "書き込み専用です。4 バイト未満の値は、応答やログでマスクされません。",
       "valuePlaceholder": "値を入力",
       "showValue": "値を表示",
       "hideValue": "値を非表示",
@@ -42367,7 +42472,8 @@
       "versionHelpAzure": "バージョン ID。",
       "jsonKey": "JSON キー",
       "jsonKeyHelp": "JSON シークレットの場合: トップレベルのフィールドを1つ指定します。",
-      "pointerReadonly": "このシークレットの読み取り元を変更するには、外部 Vault の管理権限が必要です。"
+      "pointerReadonly": "このシークレットの読み取り元を変更するには、外部 Vault の管理権限が必要です。",
+      "shortValueWarning": "{name} は 4 バイト未満のため、応答やログでマスクされません。"
     },
     "errors": {
       "nameInvalid": "英字、数字、_ を使用し、先頭は英字または _ にしてください。",
@@ -42391,7 +42497,7 @@
     },
     "backends": {
       "emptyTitle": "外部 Vault はまだありません",
-      "emptyDesc": "外部 Vault は、OpenObserve がシークレットを読み取るための1つのクラウドアカウントです。読み取りのみを行い、書き込みは行いません。",
+      "emptyDesc": "外部ボールトは、OpenObserve がシークレットを読み取るシークレットマネージャーアカウントです。読み取りのみを行い、書き込みは決して行いません。",
       "emptyActionDesc": "{first}、{second}、または {third}",
       "search": "外部 Vault を検索",
       "forbiddenDesc": "外部 Vault の管理には専用の権限が必要です。アクセス権が必要と思われる場合は、管理者にお問い合わせください。",
@@ -42507,7 +42613,13 @@
         "insecureTransport": "シークレットは https 経由でのみ送信されます。",
         "refTypo": "参照は {example} のように、スペースなしで記述してください。",
         "storeDisabled": "ここではシークレットを利用できません。",
-        "fieldRefused": "このフィールドにはシークレットを指定できません。"
+        "fieldRefused": "このフィールドにはシークレットを指定できません。",
+        "followsRedirects": "シークレットは、リダイレクトをフォローしないチェックでのみ送信されます。「リダイレクトをフォロー」をオフにしてください。",
+        "nameAmbiguous": "名前の大文字と小文字だけが異なる 2 つのシークレットがこの参照に一致します。どちらかの名前を変更してください。",
+        "authzUnavailable": "権限を確認できませんでした。数分後にもう一度お試しください。",
+        "fetchUnavailable": "外部ボールトに接続できませんでした。数分後にもう一度お試しください。",
+        "fetchFailed": "参照されたシークレットを外部ボールトから読み取れませんでした。",
+        "slackRefNotAllowed": "シークレットストアから取得できるのはクライアントシークレットのみです。"
       }
     },
     "platform": {

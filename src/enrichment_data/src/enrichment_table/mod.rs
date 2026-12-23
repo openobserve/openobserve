@@ -43,245 +43,52 @@ use crate::enrichment::storage::Values;
 pub mod cache;
 pub mod geoip;
 pub mod runtime;
+pub mod snapshot;
 mod upload;
 pub mod url_processor;
+pub mod write_lock;
 
 // Re-export the initialization function for easy access
 pub use url_processor::init_url_processor;
 
+/// Saves a table's rows; a threat-intel list is written under its table write lock.
 pub async fn save_enrichment_data(
     org_id: &str,
     table_name: &str,
-    mut payload: Vec<json::Map<String, json::Value>>,
+    payload: Vec<json::Map<String, json::Value>>,
     append_data: bool,
 ) -> Result<HttpResponse, Error> {
-    // let start = std::time::Instant::now();
-    let started_at = Utc::now().timestamp_micros();
-    let cfg = get_config();
-
-    // let mut hour_key = String::new();
-    // let mut buf: HashMap<String, SchemaRecords> = HashMap::new();
-    let table_name = table_name.trim();
-    let stream_name = format_stream_name(table_name.to_string());
-
-    if !LOCAL_NODE.is_ingester() {
-        return Ok(MetaHttpResponse::error_with_header(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "not an ingester",
-        ));
-    }
-
-    // check if we are allowed to ingest
-    if db::compact::retention::is_deleting_stream(
-        org_id,
-        StreamType::EnrichmentTables,
-        &stream_name,
-        None,
-    ) {
-        return Ok(MetaHttpResponse::error_with_header(
-            StatusCode::BAD_REQUEST,
-            format!("enrichment table [{stream_name}] is being deleted"),
-        ));
-    }
-    // checked before a replace deletes the table's current data
-    if let Some(violation) =
-        infra::file_list::stream_key_violation(org_id, StreamType::EnrichmentTables, &stream_name)
-    {
-        return Ok(MetaHttpResponse::bad_request(violation));
-    }
-
-    // Estimate the size of the payload in json format in bytes
-    let mut bytes_in_payload = 0;
-    for p in payload.iter() {
-        match json::to_value(p) {
-            Ok(v) => bytes_in_payload += json::estimate_json_bytes(&v),
-            Err(_) => {
-                return Ok(MetaHttpResponse::bad_request(
-                    "Invalid JSON payload: Could not convert file data into valid JSON object",
-                ));
-            }
+    let stream_name = format_stream_name(table_name.trim().to_string());
+    let lock = match write_lock::TableWriteLock::acquire_if_guarded(org_id, &stream_name).await {
+        Ok(lock) => lock,
+        Err(e) => {
+            return Ok(MetaHttpResponse::service_unavailable(format!(
+                "enrichment table [{stream_name}] is being written, try again: {e}"
+            )));
         }
-    }
-
-    let current_size_in_bytes = if append_data {
-        db::enrichment_table::get_table_size(org_id, &stream_name).await
-    } else {
-        // If we are not appending data, we do not need to check the current size
-        // we will simply use the payload size to check if it exceeds the max size
-        0.0
     };
-    let enrichment_table_max_size = cfg.limit.enrichment_table_max_size as f64;
-    let total_expected_size_in_bytes = current_size_in_bytes + bytes_in_payload as f64;
-    let total_expected_size_in_mb = total_expected_size_in_bytes / SIZE_IN_MB;
-    log::info!(
-        "enrichment table [{stream_name}] current stats in bytes: {current_size_in_bytes:?} vs total expected size in mb: {total_expected_size_in_mb} vs max_table_size in mb: {enrichment_table_max_size}"
-    );
+    let res = save_unlocked(org_id, table_name, payload, append_data).await;
+    if let Some(lock) = lock {
+        lock.release().await;
+    }
+    res
+}
 
-    // we need to check if the storage size exceeds the max size
-    // if not, we can append the data
-    // if it does, we need to return an error
-    if total_expected_size_in_mb > enrichment_table_max_size {
-        return Ok(MetaHttpResponse::bad_request(format!(
-            "enrichment table [{stream_name}] total expected storage size {total_expected_size_in_mb} exceeds max storage size {enrichment_table_max_size}"
+/// [`save_enrichment_data`] for a caller already holding the table's write lock.
+pub async fn save_enrichment_data_under(
+    lock: &write_lock::TableWriteLock,
+    org_id: &str,
+    table_name: &str,
+    payload: Vec<json::Map<String, json::Value>>,
+    append_data: bool,
+) -> Result<HttpResponse, Error> {
+    // A lock lost to another writer means this write was planned from a read that may be stale.
+    if !lock.is_held().await {
+        return Ok(MetaHttpResponse::service_unavailable(format!(
+            "enrichment table [{table_name}] write lock was lost; nothing was written"
         )));
     }
-
-    let mut stream_schema_map: HashMap<String, SchemaCache> = HashMap::new();
-    let upload =
-        upload::begin_upload(org_id, &stream_name, append_data, &mut stream_schema_map).await;
-
-    // Taken before redaction: a dropped field is a redaction outcome, not a schema change.
-    let schema_probe: Option<json::Map<String, json::Value>> = payload.first().cloned();
-
-    apply_redaction(org_id, &stream_name, &mut payload).await;
-
-    let mut records = vec![];
-    let mut records_size = 0;
-    let timestamp = Utc::now().timestamp_micros();
-    for mut json_record in payload {
-        // Use now as _timestamp in the json records, as we don't
-        // care about the timestamp in enrichment tables. Also, we can use the timestamp
-        // as start_time and end_time in the meta table stats.
-        json_record.insert(
-            TIMESTAMP_COL_NAME.to_string(),
-            json::Value::Number(timestamp.into()),
-        );
-
-        let record = json::Value::Object(json_record);
-        let record_size = json::estimate_json_bytes(&record);
-        records.push(record);
-        records_size += record_size;
-    }
-
-    let mut record_vals = vec![];
-    for record in records.iter() {
-        record_vals.push(record.as_object().unwrap());
-    }
-
-    // disallow schema change for enrichment tables
-    let mut probe = schema_probe.unwrap_or_default();
-    if !probe.is_empty() {
-        probe.insert(
-            TIMESTAMP_COL_NAME.to_string(),
-            json::Value::Number(timestamp.into()),
-        );
-    }
-    let probe_ref = vec![&probe];
-    let inferred_schema = infer_json_schema_from_map(
-        &stream_name,
-        StreamType::EnrichmentTables,
-        probe_ref.into_iter(),
-    )
-    .map_err(|_e| std::io::Error::other("Error inferring schema"))?;
-    let db_schema = stream_schema_map
-        .get(&stream_name)
-        .map(|s| s.schema().as_ref().clone())
-        .unwrap_or_else(Schema::empty);
-    if !db_schema.fields().is_empty() && db_schema.fields().ne(inferred_schema.fields()) {
-        log::error!("Schema mismatch for enrichment table {org_id}/{stream_name}");
-        return Ok(MetaHttpResponse::error_with_header(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Schema mismatch for enrichment table {org_id}/{stream_name}"),
-        ));
-    }
-
-    let _ = upload::check_upload_schema(
-        upload,
-        org_id,
-        &stream_name,
-        &mut stream_schema_map,
-        record_vals,
-        timestamp,
-    )
-    .await;
-
-    if records.is_empty() {
-        return Ok(MetaHttpResponse::json(MetaHttpResponse::message(
-            StatusCode::OK,
-            "Saved enrichment table",
-        )));
-    }
-
-    let schema = stream_schema_map
-        .get(&stream_name)
-        .unwrap()
-        .schema()
-        .as_ref()
-        .clone()
-        .with_metadata(HashMap::new());
-    let schema = Arc::new(schema);
-
-    // If data size is less than the merge threshold, we can store it in the database
-    let merge_threshold_mb = crate::enrichment::storage::remote::get_merge_threshold_mb()
-        .await
-        .unwrap_or(100) as f64;
-    if (records_size as f64) < merge_threshold_mb * SIZE_IN_MB {
-        if let Err(e) =
-            crate::enrichment::storage::database::store(org_id, &stream_name, &records, timestamp)
-                .await
-        {
-            log::error!("Error writing enrichment table to database: {e}");
-            let mut resp =
-                MetaHttpResponse::internal_error("Error writing enrichment table to database");
-            resp.headers_mut().insert(
-                ERROR_HEADER,
-                error_header_value(&format!("Error writing enrichment table to database: {e}")),
-            );
-            return Ok(resp);
-        }
-    } else {
-        // If data size is greater than the merge threshold, we can store it directly to s3
-        if let Err(e) =
-            crate::enrichment::storage::remote::store(org_id, &stream_name, &records, timestamp)
-                .await
-        {
-            log::error!("Error writing enrichment table to S3: {e}");
-        }
-    }
-
-    // write data to local cache
-    if let Err(e) = crate::enrichment::storage::local::store(
-        org_id,
-        &stream_name,
-        Values::Json(std::sync::Arc::new(records)),
-        timestamp,
-    )
-    .await
-    {
-        log::error!("Error writing enrichment table to local cache: {e}");
-    }
-
-    let mut enrich_meta_stats = db::enrichment_table::get_meta_table_stats(org_id, &stream_name)
-        .await
-        .unwrap_or_default();
-
-    if !append_data {
-        enrich_meta_stats.start_time = started_at;
-    }
-    if enrich_meta_stats.start_time == 0 {
-        enrich_meta_stats.start_time =
-            db::enrichment_table::get_start_time(org_id, &stream_name).await;
-    }
-    enrich_meta_stats.end_time = timestamp;
-    enrich_meta_stats.size = total_expected_size_in_bytes as i64;
-    // The stream_stats table takes some time to update, so we need to update the enrichment table
-    // size in the meta table to avoid exceeding the `ZO_ENRICHMENT_TABLE_LIMIT`.
-    let _ = db::enrichment_table::update_meta_table_stats(org_id, &stream_name, enrich_meta_stats)
-        .await;
-
-    // notify update
-    if !schema.fields().is_empty()
-        && let Err(e) = db::enrichment_table::notify_update(org_id, &stream_name).await
-    {
-        log::error!("Error notifying enrichment table {org_id}/{stream_name} update: {e}");
-    }
-
-    log::info!("save enrichment data to: {org_id}/{table_name}/{append_data} success with stats");
-
-    Ok(MetaHttpResponse::json(MetaHttpResponse::message(
-        StatusCode::OK,
-        "Saved enrichment table",
-    )))
+    save_unlocked(org_id, table_name, payload, append_data).await
 }
 
 pub async fn delete_enrichment_table(
@@ -407,6 +214,12 @@ pub async fn cleanup_enrichment_table_resources(
     stream_type: StreamType,
 ) {
     log::info!("cleaning up enrichment table  resources {stream_name}");
+    // A deletion proceeds even when the lock cannot be had; a pending rewrite then sees no table.
+    let lock = write_lock::TableWriteLock::acquire_if_guarded(org_id, stream_name)
+        .await
+        .inspect_err(|e| log::error!("[ENRICHMENT_TABLE] write lock for {stream_name}: {e}"))
+        .ok()
+        .flatten();
 
     if let Err(e) = crate::enrichment::storage::local::delete(org_id, stream_name).await {
         log::error!("Error deleting enrichment table from local cache: {e}");
@@ -427,6 +240,9 @@ pub async fn cleanup_enrichment_table_resources(
 
     // delete stream stats cache
     stats::remove_stream_stats(org_id, stream_name, stream_type);
+    if let Some(lock) = lock {
+        lock.release().await;
+    }
     log::info!("deleted enrichment table  {stream_name}");
 }
 
@@ -476,61 +292,251 @@ pub async fn delete_from_file_list(
     Ok(())
 }
 
-/// Redacts an enrichment payload in place, so sensitive values cannot reach a search-result join.
-pub(crate) async fn apply_redaction(
-    _org_id: &str,
-    _stream_name: &str,
-    _payload: &mut [json::Map<String, json::Value>],
-) {
-    #[cfg(feature = "enterprise")]
+async fn save_unlocked(
+    org_id: &str,
+    table_name: &str,
+    payload: Vec<json::Map<String, json::Value>>,
+    append_data: bool,
+) -> Result<HttpResponse, Error> {
+    // let start = std::time::Instant::now();
+    let started_at = Utc::now().timestamp_micros();
+    let cfg = get_config();
+
+    // let mut hour_key = String::new();
+    // let mut buf: HashMap<String, SchemaRecords> = HashMap::new();
+    let table_name = table_name.trim();
+    let stream_name = format_stream_name(table_name.to_string());
+
+    if !LOCAL_NODE.is_ingester() {
+        return Ok(MetaHttpResponse::error_with_header(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "not an ingester",
+        ));
+    }
+
+    // check if we are allowed to ingest
+    if db::compact::retention::is_deleting_stream(
+        org_id,
+        StreamType::EnrichmentTables,
+        &stream_name,
+        None,
+    ) {
+        return Ok(MetaHttpResponse::error_with_header(
+            StatusCode::BAD_REQUEST,
+            format!("enrichment table [{stream_name}] is being deleted"),
+        ));
+    }
+    // checked before a replace deletes the table's current data
+    if let Some(violation) =
+        infra::file_list::stream_key_violation(org_id, StreamType::EnrichmentTables, &stream_name)
     {
-        if config::meta::self_reporting::redaction::is_self_reporting_stream(
-            _org_id,
-            _stream_name,
-            config::meta::stream::StreamType::EnrichmentTables,
-        ) {
-            return;
-        }
-        // Enrichment rows genuinely carry no timestamp; a real zero would claim a 1970 window.
-        let mut rows: Vec<(i64, json::Map<String, json::Value>)> = _payload
-            .iter_mut()
-            .map(|record| (0_i64, std::mem::take(record)))
-            .collect();
-        match o2_enterprise::enterprise::re_patterns::get_pattern_manager().await {
-            Ok(pattern_manager) => {
-                if let Err(e) = pattern_manager.process_at_ingestion(
-                    _org_id,
-                    StreamType::EnrichmentTables,
-                    _stream_name,
-                    &mut rows,
-                ) {
-                    log::error!(
-                        "[ENRICHMENT_TABLE] error applying SDR patterns for table {_stream_name}: {e}"
-                    );
-                }
+        return Ok(MetaHttpResponse::bad_request(violation));
+    }
+
+    // Estimate the size of the payload in json format in bytes
+    let mut bytes_in_payload = 0;
+    for p in payload.iter() {
+        match json::to_value(p) {
+            Ok(v) => bytes_in_payload += json::estimate_json_bytes(&v),
+            Err(_) => {
+                return Ok(MetaHttpResponse::bad_request(
+                    "Invalid JSON payload: Could not convert file data into valid JSON object",
+                ));
             }
-            Err(e) => {
-                log::error!(
-                    "[ENRICHMENT_TABLE] failed to get pattern manager for SDR redaction: {e}"
-                );
-                let scope = config::meta::self_reporting::redaction::EvidenceScope::new(
-                    _org_id,
-                    _stream_name,
-                    StreamType::EnrichmentTables,
-                );
-                usage_reporting::redaction_evidence::publish_scan_unavailable(
-                    &scope,
-                    config::meta::self_reporting::redaction::FailPosture::Open,
-                    rows.len() as u64,
-                    config::meta::self_reporting::redaction::DataWindow::default(),
-                )
-                .await;
-            }
-        }
-        for (record, (_, redacted)) in _payload.iter_mut().zip(rows) {
-            *record = redacted;
         }
     }
+
+    let current_size_in_bytes = if append_data {
+        db::enrichment_table::get_table_size(org_id, &stream_name).await
+    } else {
+        // If we are not appending data, we do not need to check the current size
+        // we will simply use the payload size to check if it exceeds the max size
+        0.0
+    };
+    let enrichment_table_max_size = cfg.limit.enrichment_table_max_size as f64;
+    let total_expected_size_in_bytes = current_size_in_bytes + bytes_in_payload as f64;
+    let total_expected_size_in_mb = total_expected_size_in_bytes / SIZE_IN_MB;
+    log::info!(
+        "enrichment table [{stream_name}] current stats in bytes: {current_size_in_bytes:?} vs total expected size in mb: {total_expected_size_in_mb} vs max_table_size in mb: {enrichment_table_max_size}"
+    );
+
+    // we need to check if the storage size exceeds the max size
+    // if not, we can append the data
+    // if it does, we need to return an error
+    if total_expected_size_in_mb > enrichment_table_max_size {
+        return Ok(MetaHttpResponse::bad_request(format!(
+            "enrichment table [{stream_name}] total expected storage size {total_expected_size_in_mb} exceeds max storage size {enrichment_table_max_size}"
+        )));
+    }
+
+    let mut stream_schema_map: HashMap<String, SchemaCache> = HashMap::new();
+    let upload =
+        upload::begin_upload(org_id, &stream_name, append_data, &mut stream_schema_map).await;
+
+    let mut records = vec![];
+    let mut records_size = 0;
+    let timestamp = Utc::now().timestamp_micros();
+    for mut json_record in payload {
+        // Use now as _timestamp in the json records, as we don't
+        // care about the timestamp in enrichment tables. Also, we can use the timestamp
+        // as start_time and end_time in the meta table stats.
+        json_record.insert(
+            TIMESTAMP_COL_NAME.to_string(),
+            json::Value::Number(timestamp.into()),
+        );
+
+        let record = json::Value::Object(json_record);
+        let record_size = json::estimate_json_bytes(&record);
+        records.push(record);
+        records_size += record_size;
+    }
+
+    let mut record_vals = vec![];
+    for record in records.iter() {
+        record_vals.push(record.as_object().unwrap());
+    }
+
+    // disallow schema change for enrichment tables
+    let inferred_schema = infer_json_schema_from_map(
+        &stream_name,
+        StreamType::EnrichmentTables,
+        record_vals.iter().take(1).copied(),
+    )
+    .map_err(|_e| std::io::Error::other("Error inferring schema"))?;
+    let db_schema = stream_schema_map
+        .get(&stream_name)
+        .map(|s| s.schema().as_ref().clone())
+        .unwrap_or_else(Schema::empty);
+    if !db_schema.fields().is_empty() && db_schema.fields().ne(inferred_schema.fields()) {
+        log::error!("Schema mismatch for enrichment table {org_id}/{stream_name}");
+        return Ok(MetaHttpResponse::error_with_header(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Schema mismatch for enrichment table {org_id}/{stream_name}"),
+        ));
+    }
+
+    let check = upload::check_upload_schema(
+        upload,
+        org_id,
+        &stream_name,
+        &mut stream_schema_map,
+        record_vals,
+        timestamp,
+    )
+    .await;
+    let schema = match checked_schema(check.map(drop), &stream_schema_map, &stream_name) {
+        Ok(schema) => schema,
+        Err(res) => return Ok(res),
+    };
+
+    if records.is_empty() {
+        return Ok(MetaHttpResponse::json(MetaHttpResponse::message(
+            StatusCode::OK,
+            "Saved enrichment table",
+        )));
+    }
+
+    // If data size is less than the merge threshold, we can store it in the database
+    let merge_threshold_mb = crate::enrichment::storage::remote::get_merge_threshold_mb()
+        .await
+        .unwrap_or(100) as f64;
+    if (records_size as f64) < merge_threshold_mb * SIZE_IN_MB {
+        if let Err(e) =
+            crate::enrichment::storage::database::store(org_id, &stream_name, &records, timestamp)
+                .await
+        {
+            log::error!("Error writing enrichment table to database: {e}");
+            let mut resp =
+                MetaHttpResponse::internal_error("Error writing enrichment table to database");
+            resp.headers_mut().insert(
+                ERROR_HEADER,
+                error_header_value(&format!("Error writing enrichment table to database: {e}")),
+            );
+            return Ok(resp);
+        }
+    } else {
+        // If data size is greater than the merge threshold, we can store it directly to s3
+        if let Err(e) =
+            crate::enrichment::storage::remote::store(org_id, &stream_name, &records, timestamp)
+                .await
+        {
+            log::error!("Error writing enrichment table to S3: {e}");
+            return Ok(MetaHttpResponse::internal_error(format!(
+                "Error writing enrichment table to storage: {e}"
+            )));
+        }
+    }
+
+    // write data to local cache
+    if let Err(e) = crate::enrichment::storage::local::store(
+        org_id,
+        &stream_name,
+        Values::Json(std::sync::Arc::new(records)),
+        timestamp,
+    )
+    .await
+    {
+        log::error!("Error writing enrichment table to local cache: {e}");
+    }
+
+    let mut enrich_meta_stats = db::enrichment_table::get_meta_table_stats(org_id, &stream_name)
+        .await
+        .unwrap_or_default();
+
+    if !append_data {
+        enrich_meta_stats.start_time = started_at;
+    }
+    if enrich_meta_stats.start_time == 0 {
+        enrich_meta_stats.start_time =
+            db::enrichment_table::get_start_time(org_id, &stream_name).await;
+    }
+    enrich_meta_stats.end_time = timestamp;
+    enrich_meta_stats.size = total_expected_size_in_bytes as i64;
+    // The stream_stats table takes some time to update, so we need to update the enrichment table
+    // size in the meta table to avoid exceeding the `ZO_ENRICHMENT_TABLE_LIMIT`.
+    let _ = db::enrichment_table::update_meta_table_stats(org_id, &stream_name, enrich_meta_stats)
+        .await;
+
+    // notify update
+    if !schema.fields().is_empty()
+        && let Err(e) = db::enrichment_table::notify_update(org_id, &stream_name).await
+    {
+        log::error!("Error notifying enrichment table {org_id}/{stream_name} update: {e}");
+    }
+
+    log::info!("save enrichment data to: {org_id}/{table_name}/{append_data} success with stats");
+
+    Ok(MetaHttpResponse::json(MetaHttpResponse::message(
+        StatusCode::OK,
+        "Saved enrichment table",
+    )))
+}
+
+/// The schema an upload writes with; a replace has already deleted the table by then, so a failed
+/// check or a missing schema is an error response for the caller to recover from, never a panic.
+fn checked_schema(
+    check: anyhow::Result<()>,
+    schemas: &HashMap<String, SchemaCache>,
+    stream_name: &str,
+) -> Result<Arc<Schema>, HttpResponse> {
+    if let Err(e) = check {
+        log::error!("Schema check for enrichment table {stream_name} failed: {e}");
+        return Err(MetaHttpResponse::internal_error(format!(
+            "Schema check for enrichment table {stream_name} failed: {e}"
+        )));
+    }
+    let Some(schema) = schemas.get(stream_name) else {
+        return Err(MetaHttpResponse::internal_error(format!(
+            "enrichment table [{stream_name}] has no schema after its schema check"
+        )));
+    };
+    Ok(Arc::new(
+        schema
+            .schema()
+            .as_ref()
+            .clone()
+            .with_metadata(HashMap::new()),
+    ))
 }
 
 #[cfg(test)]
@@ -539,6 +545,50 @@ mod tests {
     use futures_util::stream;
 
     use super::*;
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_an_upload_to_an_intel_list_waits_for_its_write_lock() {
+        let name = format!("ioc_locked_{}", config::ider::generate_trace_id());
+        let held = write_lock::TableWriteLock::acquire("org1", &name)
+            .await
+            .unwrap();
+        let upload = {
+            let name = name.clone();
+            tokio::spawn(async move {
+                let row = json::Map::from_iter([(
+                    "indicator".to_string(),
+                    json::Value::String("1.2.3.4".into()),
+                )]);
+                save_enrichment_data("org1", &name, vec![row], false).await
+            })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(
+            !upload.is_finished(),
+            "the upload ran while another writer held the list"
+        );
+        held.release().await;
+        upload.await.unwrap().unwrap();
+    }
+
+    #[test]
+    fn test_a_failed_or_empty_schema_check_is_an_error_not_a_panic() {
+        let failed = checked_schema(
+            Err(anyhow::anyhow!("meta store down")),
+            &HashMap::new(),
+            "t",
+        );
+        assert_eq!(
+            failed.unwrap_err().status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+        let missing = checked_schema(Ok(()), &HashMap::new(), "t");
+        assert_eq!(
+            missing.unwrap_err().status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
 
     #[tokio::test]
     async fn test_save_enrichment_data_rejects_a_table_key_too_long() {

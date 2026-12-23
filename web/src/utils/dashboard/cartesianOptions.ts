@@ -371,8 +371,8 @@ const applyHardRange = (options: any, panelSchema: any) => {
   const hardMax = usableHardBound(config, config.y_axis_hard_max);
   if (hardMin === null && hardMax === null) return;
   for (const axis of valueAxesOf(options, panelSchema.type)) {
-    // A hidden series axis keeps its own scale; pinning it to the visible range would flatten the series.
-    if (axis.show === false) continue;
+    // A hidden or right series axis holds series of another scale, so the limit bounds only the primary axis.
+    if (axis.show === false || axis.position === "right") continue;
     if (hardMin !== null) axis.min = hardMin;
     if (hardMax !== null) axis.max = hardMax;
   }

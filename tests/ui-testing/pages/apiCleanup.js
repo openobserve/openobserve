@@ -1065,13 +1065,12 @@ class APICleanup {
 
     /**
      * Publish a public link on a dashboard.
-     * @param {{expiresAt?: number}} [options] - Expiry in microseconds since epoch
-     * @returns {Promise<{id: string, name: string, dashboardId: string}>}
+     * @param {{expiresAt?: number, ranges?: object[], defaultRange?: object}} [options] - Expiry in microseconds since epoch; ranges default to the past hour
+     * @returns {Promise<{id: string, name: string, dashboardId: string, slug: string}>}
      */
-    async createPublicLink(dashboardId, name, { expiresAt = null } = {}) {
-        const range = { type: 'relative', secs: 3600 };
+    async createPublicLink(dashboardId, name, { expiresAt = null, ranges = [{ type: 'relative', secs: 3600 }], defaultRange = ranges[0] } = {}) {
         const payload = {
-            name, visibility: 'public', time_range: { ranges: [range], default: range },
+            name, visibility: 'public', time_range: { ranges, default: defaultRange },
             frozen_variables: {}, refresh_secs: 300, ...(expiresAt ? { expires_at: expiresAt } : {}),
         };
         const response = await this._fetch(`${this.baseUrl}/api/${this.org}/dashboards/${dashboardId}/public_links`, {
@@ -1081,7 +1080,7 @@ class APICleanup {
         });
         if (!response.ok) throw new Error(`createPublicLink: HTTP ${response.status} — ${await response.text()}`);
         const link = await response.json();
-        return { id: link.id, name, dashboardId };
+        return { id: link.id, name, dashboardId, slug: link.slug };
     }
 
     async pausePublicLink(dashboardId, linkId) {
@@ -1098,6 +1097,29 @@ class APICleanup {
             headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
         });
         if (!response.ok) testLogger.error('Failed to delete public link', { linkId, status: response.status });
+    }
+
+    /** Deletes every public link of one dashboard, so none outlives the dashboard it was made on. */
+    async deleteDashboardPublicLinks(dashboardId) {
+        const response = await this._fetch(`${this.baseUrl}/api/${this.org}/dashboards/${dashboardId}/public_links`, {
+            method: 'GET',
+            headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
+        });
+        if (!response.ok) return testLogger.error('Failed to list public links', { dashboardId, status: response.status });
+        for (const link of (await response.json()).list || []) await this.deletePublicLink(dashboardId, link.id);
+    }
+
+    /** Deletes the org's public links whose name matches any of `patterns` (RegExp). */
+    async cleanupPublicLinks(patterns) {
+        let links = [];
+        try {
+            links = await this.listPublicLinksStrict();
+        } catch (error) {
+            return testLogger.error('Failed to list public links for cleanup', { error: error.message });
+        }
+        const matching = links.filter((link) => patterns.some((pattern) => pattern.test(link.name || '')));
+        for (const link of matching) await this.deletePublicLink(link.dashboard_id, link.id);
+        testLogger.info('Public link cleanup completed', { deleted: matching.length });
     }
 
     /** Every public link of the org with its server-derived status; throws on a failed call. */
@@ -1147,6 +1169,16 @@ class APICleanup {
 
     async publicLinkStatus(linkId) {
         return (await this.listPublicLinksStrict()).find((link) => link.id === linkId)?.status ?? null;
+    }
+
+    // The server turns public dashboards off when ZO_DISK_CACHE_ENABLED=false, which hides every public-link control.
+    async publicDashboardsEnabled() {
+        const response = await this._fetch(`${this.baseUrl}/api/${this.org}/config`, {
+            method: 'GET',
+            headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
+        });
+        if (!response.ok) throw new Error(`publicDashboardsEnabled: HTTP ${response.status} — ${await response.text()}`);
+        return (await response.json()).public_dashboards_enabled !== false;
     }
 
     /**

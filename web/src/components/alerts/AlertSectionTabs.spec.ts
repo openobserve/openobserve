@@ -59,6 +59,17 @@ describe("AlertSectionTabs", () => {
     ]);
   });
 
+  it("names every tab for assistive tech even when the label is hidden", () => {
+    const wrapper = mountTabs();
+    const names = wrapper.findAll('[role="tab"]').map((tab) => tab.attributes("aria-label"));
+    expect(names).toEqual([
+      "All Alerts",
+      "Notification Destinations",
+      "Destination Templates",
+      "Alert Library",
+    ]);
+  });
+
   it("keeps a hidden section's saved place when another tab is dragged", async () => {
     store.state.zoConfig.custom_hide_menus = "alertLibrary";
     localStorage.setItem(

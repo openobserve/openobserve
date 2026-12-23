@@ -27,6 +27,7 @@ test.describe("Dashboard page shortcuts behind a drawer (#3127)", () => {
   test("x does nothing while the Public links drawer has focus, and still exports once it closes", {
     tag: ["@bug-ent3127", "@P3", "@regression", "@dashboardRegression"],
   }, async ({ page }) => {
+    test.skip(!(await pm.apiCleanup.publicDashboardsEnabled()), "public dashboards are off on this server (public_dashboards_enabled=false, e.g. ZO_DISK_CACHE_ENABLED=false)");
     await pm.dashboardShareExport.trackExportClicks();
     await pm.dashboardShareExport.openPublicLinksPanel();
     await pm.dashboardShareExport.focusPublicLinksPanelHeader();

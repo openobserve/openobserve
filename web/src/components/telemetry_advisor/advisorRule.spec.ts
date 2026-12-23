@@ -211,6 +211,40 @@ describe("effect state", () => {
     expect(effect.savedBytesPerDay).toBeNull();
   });
 
+  it("judges a merge by the merged labels and saves the fall of all rows", () => {
+    const effect = effectOf("aggregation", week(7000, 7000), day(100, 0), unit);
+    expect(effect.state).toBe("in_effect");
+    expect(effect.beforePerDay).toBe(1000);
+    expect(effect.afterPerDay).toBe(100);
+    expect(effect.savedBytesPerDay).toBe(900 * unit);
+    expect(effect.others).toBeNull();
+  });
+
+  it("does not call a merge in effect while the merged labels still arrive", () => {
+    const effect = effectOf("aggregation", week(7000, 7000), day(500, 400), unit);
+    expect(effect.state).toBe("not_in_effect");
+    expect(effect.savedBytesPerDay).toBeNull();
+  });
+
+  it("tells a merge that leaves very few rows from a metric that stopped", () => {
+    const deep = effectOf("aggregation", week(700000, 700000), day(100, 0), unit);
+    expect(deep.state).toBe("in_effect");
+    expect(deep.savedBytesPerDay).toBe(99900 * unit);
+    expect(effectOf("aggregation", week(7000, 7000), day(0, 0), unit).state).toBe("unknown");
+  });
+
+  it("does not take a traffic drop for a merge while every row still has the labels", () => {
+    const effect = effectOf("aggregation", week(700000, 700000), day(100, 100), unit);
+    expect(effect.state).toBe("not_in_effect");
+    expect(effect.savedBytesPerDay).toBeNull();
+  });
+
+  it("claims no saving for a merge that left as many rows", () => {
+    const effect = effectOf("aggregation", week(7000, 7000), day(1000, 0), unit);
+    expect(effect.state).toBe("in_effect");
+    expect(effect.savedBytesPerDay).toBeNull();
+  });
+
   it("needs a week before with something to drop, and an hour after", () => {
     expect(effectOf("rows", week(7000, 0), day(1000, 0), unit).state).toBe("no_baseline");
     const soon: Measured = { total: 1, quantity: 0, startTime: 0, endTime: HOUR / 2 };

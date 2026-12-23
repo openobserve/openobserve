@@ -67,6 +67,9 @@ export interface TopologyEdge {
   no_traffic?: boolean;
   /** Set on an infrastructure edge; call edges have none. */
   edge_kind?: InfraEdgeKind;
+  /** Set on a cabled edge: its ports, and how many were down. */
+  cables?: number;
+  down?: number;
 }
 
 const noTraffic = (item: any) => (item.no_traffic ? { no_traffic: true } : {});
@@ -112,6 +115,8 @@ export function mapTopologyResponse(raw: Pick<TopologyResponse, "nodes" | "edges
       p99_latency_ns: e.p99_latency_ns ?? 0,
       connection_type: e.connection_type ?? undefined,
       ...(e.edge_kind ? { edge_kind: e.edge_kind } : {}),
+      ...(e.cables != null ? { cables: e.cables } : {}),
+      ...(e.down != null ? { down: e.down } : {}),
       ...noTraffic(e),
     }));
   // The layouts are order-sensitive and the backend sends no order, so identical topologies must sort alike.
@@ -123,7 +128,14 @@ export function mapTopologyResponse(raw: Pick<TopologyResponse, "nodes" | "edges
   return { nodes, edges };
 }
 
-const DRAWN_KINDS: readonly string[] = ["host", "managed_db", "pod", "workload", "k8s_node"];
+const DRAWN_KINDS: readonly string[] = [
+  "host",
+  "managed_db",
+  "pod",
+  "workload",
+  "k8s_node",
+  "net_device",
+];
 
 // An entity that shares a graph node's id yields to it, so a malformed response never replaces a service.
 function drawnEntities(overlay: IncidentOverlay | undefined, graphIds: Set<string>): DrawnEntity[] {
@@ -142,4 +154,10 @@ function drawnEntities(overlay: IncidentOverlay | undefined, graphIds: Set<strin
 }
 
 const infraEdges = (overlay: IncidentOverlay | undefined) =>
-  (overlay?.infra?.edges ?? []).map((e) => ({ from: e.from, to: e.to, edge_kind: e.kind }));
+  (overlay?.infra?.edges ?? []).map((e) => ({
+    from: e.from,
+    to: e.to,
+    edge_kind: e.kind,
+    cables: e.cables,
+    down: e.down,
+  }));

@@ -31,6 +31,7 @@ import DashboardLegendsCopy from "./dashboardPages/dashboard-legends-copy";
 import DashboardFilter from "./dashboardPages/dashboard-filter";
 import DashboardImport from "./dashboardPages/dashboard-import.js";
 import DashboardShareExportPage from "./dashboardPages/dashboard-share-export";
+import { OrgPublicLinksPage, PublicDashboardViewerPage, PublicLinksPanelPage } from "./dashboardPages/dashboard-public-links.js";
 import DashboardPrintPage from "./dashboardPages/dashboard-print";
 import DashboardTvPlaylistPage from "./dashboardPages/dashboard-tv-playlist.js";
 import DashboardTimeRefresh from "./dashboardPages/dashboard-refresh";
@@ -258,6 +259,9 @@ class PageManager {
     this.dashboardFilter = new DashboardFilter(page);
     this.dashboardImport = new DashboardImport(page);
     this.dashboardShareExport = new DashboardShareExportPage(page);
+    this.dashboardPublicLinks = new PublicLinksPanelPage(page);
+    this.dashboardPublicLinksList = new OrgPublicLinksPage(page);
+    this.publicDashboardViewer = new PublicDashboardViewerPage(page);
     this.dashboardPrint = new DashboardPrintPage(page);
     this.dashboardTvPlaylist = new DashboardTvPlaylistPage(page);
     this.dashboardTimeRefresh = new DashboardTimeRefresh(page);

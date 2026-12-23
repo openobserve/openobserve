@@ -67,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="secrets-empty-state"
         @action="(id?: string) => id === 'clear-filters' && (search = '')"
       >
-        <template v-if="!search" #actions>
+        <template v-if="!search && canCreate" #actions>
           <EmptyStateActionCard
             icon="key"
             :label="t('secrets.addSecret')"
@@ -157,11 +157,12 @@ const props = defineProps<{
   loading: boolean;
   forbidden: boolean;
   failed: boolean;
-  /** Null when the backends list was refused; pointer rows then read "Cloud secret". */
+  /** Null when the backends list was refused; pointer rows then read "External vault". */
   backends: SecretBackend[] | null;
   fetching: boolean;
   /** Epoch ms of the last successful read, for the refresh button's age label. */
   lastRunAt: number;
+  canCreate: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -240,6 +241,7 @@ const rowActions = computed<OTableRowAction<SecretItem>[]>(() => [
     label: t("common.edit"),
     icon: "edit",
     onSelect: (row) => emit("edit", row),
+    visible: (row) => row.can_update === true,
     dataTest: (row) => `secrets-row-${row.name}-edit`,
   },
   {
@@ -247,6 +249,7 @@ const rowActions = computed<OTableRowAction<SecretItem>[]>(() => [
     label: t("common.delete"),
     icon: "delete",
     onSelect: (row) => emit("delete", row),
+    visible: (row) => row.can_delete === true,
     dataTest: (row) => `secrets-row-${row.name}-delete`,
   },
 ]);
