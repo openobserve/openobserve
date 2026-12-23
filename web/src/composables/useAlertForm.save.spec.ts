@@ -300,6 +300,16 @@ describe("useAlertForm in the alert page", () => {
       });
     });
 
+    it("keeps the builder when Realtime is picked while it loads", async () => {
+      await openHeld();
+      await wrapper.vm.onAlertTypePick("true");
+      await finish();
+      expect(wrapper.vm.formData).toMatchObject({
+        is_real_time: "true",
+        query_condition: { type: "custom" },
+      });
+    });
+
     it.each([
       ["typed then Escaped", ["typed_alert"], "Escape"],
       ["typed then cleared", ["typed_alert", ""], "Enter"],

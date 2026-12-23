@@ -2297,6 +2297,8 @@ export function useAlertForm(
         sql,
         floorMinutes: Math.max(1, Math.ceil(minAutoRefreshInterval() / 60)),
       });
+      // Realtime runs the builder only, and the user can pick it during the waits above.
+      if (data.is_real_time === "true") data.query_condition.type = "custom";
       if (typedName?.trim()) data.name = typedName;
       heldPrefillName.value = nameTyped.value ? (prefill.name ?? "") : "";
       if (seeded.aggregation) isAggregationEnabled.value = true;
