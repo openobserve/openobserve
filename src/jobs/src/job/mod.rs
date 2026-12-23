@@ -1112,12 +1112,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
         admission::ledger::spawn_ttl_cleanup_task(sweep_ms);
     }
 
-    tokio::task::spawn(async {
-        // a flush before the org storage load would write an org's files to the default account
-        #[cfg(feature = "enterprise")]
-        org_storage::loaded().await;
-        files::run().await
-    });
+    tokio::task::spawn(files::run());
     tokio::task::spawn(stats::run());
     tokio::task::spawn(compactor::run());
     tokio::task::spawn(flatten_compactor::run());

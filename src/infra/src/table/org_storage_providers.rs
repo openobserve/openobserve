@@ -40,7 +40,7 @@ const DECRYPT_CONCURRENCY: usize = 16;
 // we cannot use service level cache in infra, and we have a 'if-storage-set' check on a hot path
 // which means we cannot hit the db for non-existing orgs.
 // hence we must also set up a cache here and take care of properly invalidating it in service layer
-static CACHE: Lazy<RwLock<HashMap<String, Option<OrgStorageProvider>>>> =
+static CACHE: Lazy<RwLock<HashMap<String, OrgStorageProvider>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -185,10 +185,7 @@ impl From<Model> for OrgStorageProvider {
 }
 
 pub async fn add(entry: OrgStorageProvider) -> Result<(), errors::Error> {
-    add_on(get_orm_client_rw().await, &entry).await?;
-    let mut cache = CACHE.write().unwrap();
-    cache.insert(entry.org_id.clone(), Some(entry));
-    Ok(())
+    add_on(get_orm_client_rw().await, &entry).await
 }
 
 /// [`add`] on the caller's connection; the cache is the caller's to update after commit.
@@ -241,38 +238,12 @@ pub async fn get_for_update_on<C: ConnectionTrait>(
 }
 
 pub async fn get_for_org(org_id: &str) -> Result<Option<OrgStorageProvider>, errors::Error> {
-    {
-        let cache = CACHE.read().unwrap();
-        if let Some(v) = cache.get(org_id) {
-            return Ok(v.clone());
-        }
+    if let Some(provider) = get_for_org_from_cache(org_id) {
+        return Ok(Some(provider));
     }
 
-    let client = get_orm_client_rw().await;
-
-    let res = Entity::find()
-        .filter(Column::OrgId.eq(org_id))
-        .one(client)
-        .await?;
-
-    let ret = match res {
-        Some(row) => {
-            let mut provider = OrgStorageProvider::from(row);
-            provider.data = cipher::decrypt_for_org(&provider.org_id, &provider.data).await?;
-            Some(provider)
-        }
-        None => None,
-    };
-
-    // we always cache even when it is None, cause the check is on a hot path,
-    // so better to return No quickly from cache and bear pain of invalidation
-    // than to hit db every time we check for an org for which it is not set
-    {
-        let mut cache = CACHE.write().unwrap();
-        cache.insert(org_id.to_string(), ret.clone());
-    }
-
-    Ok(ret)
+    // A config read must not restore a route disabled by a failed build or validation.
+    get_on(get_orm_client_rw().await, org_id).await
 }
 
 /// Whether the org has a provider row, read from the database and never from the cache.
@@ -290,16 +261,15 @@ pub async fn exists_for_org(org_id: &str) -> Result<bool, errors::Error> {
 
 pub fn get_for_org_from_cache(org_id: &str) -> Option<OrgStorageProvider> {
     let cache = CACHE.read().unwrap();
-    cache.get(org_id).and_then(|v| v.clone())
+    cache.get(org_id).cloned()
 }
 
 pub fn update_cache(org_id: &str, provider_info: OrgStorageProvider) {
     let mut cache = CACHE.write().unwrap();
-    cache.insert(org_id.to_string(), Some(provider_info));
+    cache.insert(org_id.to_string(), provider_info);
 }
 
-// be careful when using this fn. Ideally this should only be used when completely
-// removing the org level storage for an org.
+/// Stops routing new files to this provider without deleting its configuration.
 pub fn remove_from_cache(org_id: &str) {
     let mut cache = CACHE.write().unwrap();
     cache.remove(org_id);
@@ -312,10 +282,9 @@ pub async fn list_all() -> Result<Vec<OrgStorageProvider>, errors::Error> {
     Ok(rows)
 }
 
-/// Every org's provider row; one that cannot be decrypted has empty `data`, so its org still
-/// routes to its own (failing) account and never to node storage.
+/// Keep unreadable rows with empty data so the recovery job can retry them.
 pub async fn list_all_rows() -> Result<Vec<OrgStorageProvider>, errors::Error> {
-    // The primary, never a lagging replica: the startup load gates readiness on these rows.
+    // The primary, never a lagging replica: the startup load uses these rows.
     let client = get_orm_client_rw().await;
 
     let rows = Entity::find().all(client).await?;
@@ -327,7 +296,7 @@ pub async fn list_all_rows() -> Result<Vec<OrgStorageProvider>, errors::Error> {
                 Ok(decrypted) => t.data = decrypted,
                 Err(e) => {
                     log::error!(
-                        "[org_storage] org={}: its provider row cannot be decrypted, so its storage fails: {e}",
+                        "[org_storage] org={}: its provider row cannot be decrypted, using node storage at startup: {e}",
                         t.org_id
                     );
                     t.data = String::new();
@@ -341,16 +310,12 @@ pub async fn list_all_rows() -> Result<Vec<OrgStorageProvider>, errors::Error> {
 }
 
 pub async fn prime_cache() -> Result<(), anyhow::Error> {
-    prime_cache_with(&list_all_rows().await?);
-    Ok(())
-}
-
-/// Fills the cache from rows already read by [`list_all_rows`], so startup reads them once.
-pub fn prime_cache_with(rows: &[OrgStorageProvider]) {
+    let rows = list_all().await?;
     let mut cache = CACHE.write().unwrap();
     for row in rows {
-        cache.insert(row.org_id.clone(), Some(row.clone()));
+        cache.insert(row.org_id.clone(), row);
     }
+    Ok(())
 }
 
 /// Deletes the storage provider entry for the given org.
@@ -507,6 +472,7 @@ mod tests {
         let missing = get_for_org(&none).await;
         let minted = has_dek(&none).await;
         let found = get_for_org(&some).await;
+        assert!(get_for_org_from_cache(&some).is_none());
         for org in [&none, &some] {
             delete_by_org(org).await.unwrap();
             remove_from_cache(org);
@@ -562,7 +528,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_unreadable_row_still_routes_its_org_to_its_own_storage() {
+    async fn an_unreadable_row_uses_node_storage() {
         if !meta_store().await {
             return;
         }
@@ -587,12 +553,7 @@ mod tests {
         cipher::delete_by_org(&org).await.unwrap();
 
         primed.unwrap();
-        let routed = routed.expect("an unreadable row let its org fall back to node storage");
-        assert!(routed.data.is_empty(), "no stale or partial config is kept");
-        assert_eq!(
-            account,
-            Some(format!("{org}:default")),
-            "routed to node storage"
-        );
+        assert!(routed.is_none());
+        assert_eq!(account.as_deref(), Some("default"));
     }
 }

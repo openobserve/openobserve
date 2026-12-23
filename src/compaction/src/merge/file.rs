@@ -281,7 +281,7 @@ pub async fn merge_files(
 
         if cfg.search.inverted_index_enabled && stream_type.support_index() && need_index {
             generate_inverted_index(
-                org_id,
+                &account,
                 &new_file_key,
                 &full_text_search_fields,
                 &index_fields,
@@ -315,7 +315,7 @@ pub async fn merge_files(
 
 #[allow(clippy::too_many_arguments)]
 async fn generate_inverted_index(
-    org_id: &str,
+    account: &str,
     new_file_key: &str,
     fts_fields: &[String],
     index_fields: &[String],
@@ -328,7 +328,7 @@ async fn generate_inverted_index(
     let index_size = create_tantivy_index(
         TantivyIndexOptions {
             caller: "COMPACTOR",
-            org_id,
+            account,
             data_file_name: new_file_key,
             storage_tier,
         },
