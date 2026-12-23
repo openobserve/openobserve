@@ -43,24 +43,6 @@ export function periodToLabel(period: string): string {
   return gt(units[unit] ?? "common.pastUnit", { count: value });
 }
 
-/** A rolling period that contains `period`. */
-export function nextWiderPeriod(period: string): string {
-  const value = parseInt(period, 10);
-  const unit = period.slice(-1);
-  const toMins: Record<string, number> = {
-    s: 1 / 60,
-    m: 1,
-    h: 60,
-    d: 1440,
-    w: 10080,
-    M: 43200,
-  };
-  const mins = value * (toMins[unit] ?? 1);
-  if (mins <= 60) return "1d";
-  if (mins <= 1440) return "7d";
-  return "30d";
-}
-
 /**
  * Composable for "widen time range" empty-state UI logic.
  *
@@ -75,29 +57,15 @@ export default function useWidenRange(
     absoluteExpandDesc?: string;
   } = {},
 ) {
-  const { absoluteRangeLabel = "", absoluteExpandDesc = "" } = options;
+  const { absoluteRangeLabel = "" } = options;
 
   const relPeriod = computed(() => relativeTimePeriod() || "");
   const isRelative = computed(() => dateType() === "relative" && !!relPeriod.value);
-  const suggestedPeriod = computed(() =>
-    isRelative.value ? nextWiderPeriod(relPeriod.value) : "7d",
-  );
   const currentPeriodLabel = computed(() =>
     isRelative.value ? periodToLabel(relPeriod.value) : absoluteRangeLabel,
   );
-  const suggestedPeriodLabel = computed(() => periodToLabel(suggestedPeriod.value));
-  const expandRangeSublabel = computed(() => {
-    if (!isRelative.value) return absoluteExpandDesc;
-    if (!suggestedPeriod.value) return "";
-    return `${currentPeriodLabel.value} → ${suggestedPeriodLabel.value}`;
-  });
 
   return {
-    relPeriod,
-    isRelative,
-    suggestedPeriod,
     currentPeriodLabel,
-    suggestedPeriodLabel,
-    expandRangeSublabel,
   };
 }

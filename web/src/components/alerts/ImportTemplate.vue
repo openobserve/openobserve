@@ -501,7 +501,6 @@ export default defineComponent({
       updateTemplateBody,
       updateTemplateTitle,
       isTemplateImporting,
-      store,
       // Exposed validation and helper functions for testing
       validateTemplateInputs,
       checkTemplatesInList,

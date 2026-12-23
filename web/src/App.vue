@@ -117,7 +117,6 @@ export default {
     };
 
     return {
-      store,
       layoutDirection,
       TOOLTIP_DELAY_MS,
       TOOLTIP_SKIP_DELAY_MS,

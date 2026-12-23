@@ -64,8 +64,6 @@ export interface QueryErrorInput {
 export interface QueryErrorResult {
   /** Normalized numeric error code (0 = generic). */
   errorCode: ComputedRef<number>;
-  /** Plain text of the error message — HTML stripped, TraceID removed. */
-  cleanMessage: ComputedRef<string>;
   /**
    * First sentence (≤ 160 chars) — safe to show inline without overwhelming
    * the UI when the backend appends the full list of valid field names.
@@ -313,7 +311,6 @@ export function useQueryError(input: QueryErrorInput): QueryErrorResult {
 
   return {
     errorCode,
-    cleanMessage,
     summaryLine,
     detailBody,
     hasDetail,

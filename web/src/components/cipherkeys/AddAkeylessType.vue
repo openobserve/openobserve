@@ -303,7 +303,6 @@ export default defineComponent({
       authenticationTypeOptions.find((option) => option.value === value)?.label ?? "";
 
     return {
-      raw,
       t,
       authenticationTypeOptions,
       secretTypeOptions,

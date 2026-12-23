@@ -441,5 +441,5 @@ onMounted(() => {
   analytics.track("user_management_opened");
 });
 
-defineExpose({ rows, page, search, orgFilter, refresh, toggleBlocked, openDetail });
+defineExpose({ rows, page, search, orgFilter, refresh });
 </script>
