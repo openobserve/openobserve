@@ -26,9 +26,7 @@ use config::{
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{auth::UserEmail, traces};
-use search::datafusion::udf::json_array_udf::{
-    JSON_ARRAY_FIRST_UDF_NAME, JSON_ARRAY_FROM_LAST_UDF_NAME,
-};
+use search::datafusion::udf::json_array_udf::JSON_ARRAY_FIND_UDF_NAME;
 use search_service::input::{CacheMode, RangeLimit, SearchInput};
 use serde::Serialize;
 use tracing::{Instrument, Span};
@@ -506,7 +504,7 @@ fn page_session(hit: &json::Value) -> Option<PageSession> {
     tag = "Traces",
     operation_id = "GetSessionDetails",
     summary = "Get session turn details",
-    description = "Retrieves per-turn trace summaries for a single LLM session. The response uses the same trace-summary hit shape as the trace latest endpoint, but aggregates each matched trace across all spans so turn status reflects child span errors. Each turn's gen_ai_input_messages holds its prompt from the last user message on, not the whole conversation. is_partial is true when a node or the session time index answered incompletely, so some turns may be missing.",
+    description = "Retrieves per-turn trace summaries for a single LLM session. The response uses the same trace-summary hit shape as the trace latest endpoint, but aggregates each matched trace across all spans so turn status reflects child span errors. Each turn's gen_ai_input_messages holds only its last user message, not the whole conversation. is_partial is true when a node or the session time index answered incompletely, so some turns may be missing.",
     security(
         ("Authorization"= [])
     ),
@@ -527,7 +525,7 @@ fn page_session(hit: &json::Value) -> Option<PageSession> {
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get per-turn trace summaries for a single LLM session by session_id. Each turn's prompt starts at its last user message; check is_partial for incomplete results.", "category": "traces"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get per-turn trace summaries for a single LLM session by session_id. Each turn's prompt is its last user message; check is_partial for incomplete results.", "category": "traces"})),
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"}))
     )
 )]
@@ -1333,22 +1331,22 @@ const USER_ROLES: [&str; 2] = ["user", "human"];
 /// The prompt's first user message as a one-message prompt, or the prompt whole when it has
 /// none: readers parse the shape they already know, and no prompt shape loses its text.
 fn first_user_message_expr(column: &str) -> String {
-    let roles = user_roles_args();
-    format!(
-        "COALESCE('[' || {JSON_ARRAY_FIRST_UDF_NAME}({column}, 'role', {roles}) || ']', {column})"
-    )
+    user_message_expr(column, 0)
 }
 
-/// The prompt from its last user message on, or the prompt whole when it has none. A turn's
-/// first prompt carries the conversation so far; its last user message is the turn's request.
+/// The prompt's last user message, shaped like [`first_user_message_expr`]. A turn's first
+/// prompt carries the conversation so far; its last user message is the turn's request.
 fn turn_request_expr(column: &str) -> String {
-    let roles = user_roles_args();
-    format!("COALESCE({JSON_ARRAY_FROM_LAST_UDF_NAME}({column}, 'role', {roles}), {column})")
+    user_message_expr(column, -1)
 }
 
-/// One argument per role: a single scan matches any of them, in any case, in array order.
-fn user_roles_args() -> String {
-    USER_ROLES.map(|role| format!("'{role}'")).join(", ")
+/// One scan matches any user role, in any case, in array order.
+fn user_message_expr(column: &str, index: i64) -> String {
+    let roles = USER_ROLES.map(|role| format!("'{role}'")).join(", ");
+    format!(
+        "COALESCE('[' || {JSON_ARRAY_FIND_UDF_NAME}({column}, 'role', array[{roles}], {index}) \
+         || ']', {column})"
+    )
 }
 
 /// Whether a prompt cut at a user message lost the text it was cut for: the message it
@@ -2492,7 +2490,8 @@ mod tests {
         // Only the prompt's first user message is aggregated, wrapped as a one-message prompt.
         assert!(sql.contains(
             "FIRST_VALUE(COALESCE(\
-             '[' || json_array_first(gen_ai_input_messages, 'role', 'user', 'human') || ']', \
+             '[' || json_array_find(gen_ai_input_messages, 'role', array['user', 'human'], 0) \
+             || ']', \
              gen_ai_input_messages) ORDER BY start_time ASC, span_id ASC)"
         ));
         assert!(!sql.contains("array_agg(DISTINCT trace_id)"));
@@ -3554,7 +3553,8 @@ mod tests {
         };
         assert!(details(&validated).contains(
             "FIRST_VALUE(COALESCE(\
-             json_array_from_last(gen_ai_input_messages, 'role', 'user', 'human'), \
+             '[' || json_array_find(gen_ai_input_messages, 'role', array['user', 'human'], -1) \
+             || ']', \
              gen_ai_input_messages) ORDER BY start_time ASC, span_id ASC) \
              FILTER (WHERE gen_ai_input_messages IS NOT NULL AND gen_ai_input_messages != '') \
              as gen_ai_input_messages"
@@ -3562,7 +3562,8 @@ mod tests {
         let mut legacy = super::super::schema_compat::ValidatedLlmSchema::fallback(false);
         legacy.has_input_messages = true;
         assert!(details(&legacy).contains(
-            "FIRST_VALUE(COALESCE(json_array_from_last(llm_input, 'role', 'user', 'human'), \
+            "FIRST_VALUE(COALESCE(\
+             '[' || json_array_find(llm_input, 'role', array['user', 'human'], -1) || ']', \
              llm_input) ORDER BY start_time ASC, span_id ASC)"
         ));
     }
@@ -3765,9 +3766,7 @@ mod tests {
             datasource::MemTable,
             prelude::SessionContext,
         };
-        use search::datafusion::udf::json_array_udf::{
-            JSON_ARRAY_FIRST_UDF, JSON_ARRAY_FROM_LAST_UDF,
-        };
+        use search::datafusion::udf::json_array_udf::JSON_ARRAY_FIND_UDF;
 
         let fields: Vec<Field> = columns
             .iter()
@@ -3777,8 +3776,7 @@ mod tests {
         let values = columns.into_iter().map(|(_, values)| values).collect();
         let batch = RecordBatch::try_new(schema.clone(), values).unwrap();
         let ctx = SessionContext::new();
-        ctx.register_udf(JSON_ARRAY_FIRST_UDF.clone());
-        ctx.register_udf(JSON_ARRAY_FROM_LAST_UDF.clone());
+        ctx.register_udf(JSON_ARRAY_FIND_UDF.clone());
         let table = MemTable::try_new(schema, vec![vec![batch]]).unwrap();
         ctx.register_table("bench_traces", Arc::new(table)).unwrap();
         let batches = ctx.sql(sql).await.unwrap().collect().await.unwrap();
@@ -3840,10 +3838,7 @@ mod tests {
             );
             assert_eq!(
                 request,
-                json!([
-                    {"role": second, "content": "second"},
-                    {"role": "assistant", "content": "b"},
-                ]),
+                json!([{"role": second, "content": "second"}]),
                 "{first} then {second}"
             );
         }
