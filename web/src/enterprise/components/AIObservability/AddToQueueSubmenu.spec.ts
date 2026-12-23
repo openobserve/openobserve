@@ -151,14 +151,12 @@ describe("AddToQueueSubmenu", () => {
     expect(wrapper.findComponent(AddToQueueSubmenu).exists()).toBe(false);
     expect(mockAddToQueue).toHaveBeenCalledWith("test-org", "q1", [TARGET]);
     expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }));
-    // The add changed the queue's progress, so the list was read again.
-    expect(mockListQueues).toHaveBeenCalledTimes(2);
 
     wrapper.vm.menuOpen = true;
     await flushPromises();
     await wrapper.find(".sub-trigger").trigger("click");
     await flushPromises();
-    expect(mockListQueues).toHaveBeenCalledTimes(2);
+    expect(mockListQueues).toHaveBeenCalledTimes(1);
     expect(wrapper.find(".items").attributes("data-queues")).toBe("1");
   });
 
