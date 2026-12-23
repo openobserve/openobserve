@@ -30,7 +30,12 @@ use search_service as SearchService;
 use tokio::sync::mpsc;
 use tracing::{Instrument, Span};
 
-use super::{plan::TraceListPlan, query::TraceSearchContext, response::TraceBatch, topk::TopKHeap};
+use super::{
+    plan::TraceListPlan,
+    query::TraceSearchContext,
+    response::{ListNotices, TraceBatch},
+    topk::TopKHeap,
+};
 use crate::search::{error_utils::map_error_to_http_response, utils::SearchStreamGuard};
 
 #[cfg_attr(test, derive(Clone))]
@@ -110,7 +115,7 @@ impl CandidateMerge {
 struct TracePages<'a> {
     sender: &'a mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
     trace_id: &'a str,
-    range_error: &'a str,
+    notices: ListNotices,
     any_partial: bool,
     partial_reported: bool,
 }
@@ -123,10 +128,7 @@ impl TracePages<'_> {
         (start_time, end_time): (i64, i64),
     ) -> bool {
         let mut results = page_response(hits, total, self.trace_id, self.any_partial);
-        if !self.range_error.is_empty() {
-            results.function_error.push(self.range_error.to_owned());
-            self.range_error = "";
-        }
+        self.notices.attach(&mut results);
         if self
             .sender
             .send(Ok(StreamResponses::SearchResponse {
@@ -148,8 +150,11 @@ impl TracePages<'_> {
     }
 
     async fn finish(mut self, range: (i64, i64), total: usize, hits: Option<Vec<json::Value>>) {
-        // Empty, duplicate or skipped rows can leave a partial read without a page to carry it.
-        if hits.is_some() || (self.any_partial && !self.partial_reported) {
+        // Empty, duplicate or skipped rows can leave a partial read or a failure without a page.
+        if hits.is_some()
+            || self.notices.has_unsent_failure()
+            || (self.any_partial && !self.partial_reported)
+        {
             self.send(hits.unwrap_or_default(), total, range).await;
         }
         let _ = self.sender.send(Ok(StreamResponses::Done)).await;
@@ -303,7 +308,7 @@ async fn run(
     let mut pages = TracePages {
         sender: &sender,
         trace_id: &trace_id,
-        range_error: &plan.options.range_error,
+        notices: ListNotices::new(&plan.options.range_error),
         any_partial: false,
         partial_reported: false,
     };
@@ -333,7 +338,7 @@ async fn run(
         req1.query.from = 0;
         req1.query.size = fetch_size;
 
-        let agg_res = match ctx.search(&req1).await {
+        let mut agg_res = match ctx.search(&req1).await {
             Ok(res) => res,
             Err(e) => {
                 log::error!(
@@ -345,6 +350,7 @@ async fn run(
         };
 
         pages.any_partial |= agg_res.is_partial;
+        pages.notices.collect(&mut agg_res);
 
         // Empty partitions do not rule out matches later in a sparse trace stream.
         let deduped_hits: Vec<_> = agg_res
@@ -417,6 +423,7 @@ async fn run(
             (p_start, p_end),
             &base_req,
             &sender,
+            &mut pages.notices,
         )
         .await
         else {
@@ -469,6 +476,7 @@ async fn run(
             (start_time, end_time),
             &base_req,
             &sender,
+            &mut pages.notices,
         )
         .await
         else {
@@ -495,8 +503,11 @@ async fn load_batch(
     range: (i64, i64),
     base_request: &Request,
     sender: &mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
+    notices: &mut ListNotices,
 ) -> Option<TraceBatch> {
-    let (hits, summary_partial) = match ctx.summarize_traces(plan, base_request, hits, range).await
+    let (hits, summary_partial) = match ctx
+        .summarize_traces(plan, base_request, hits, range, notices)
+        .await
     {
         Ok(summary) => summary,
         Err(error) => {
@@ -515,7 +526,13 @@ async fn load_batch(
     }
     let service_range = batch.range;
     if let Err(error) = ctx
-        .fill_services(&mut batch, base_request, &plan.columns, service_range)
+        .fill_services(
+            &mut batch,
+            base_request,
+            &plan.columns,
+            service_range,
+            notices,
+        )
         .await
     {
         log::error!(
@@ -651,7 +668,7 @@ mod tests {
             TracePages {
                 sender: &tx,
                 trace_id: "trace",
-                range_error: "range restricted",
+                notices: ListNotices::new("range restricted"),
                 any_partial: pending,
                 partial_reported: false,
             }
@@ -690,7 +707,7 @@ mod tests {
             let mut pages = TracePages {
                 sender: &tx,
                 trace_id: "trace",
-                range_error: "limited",
+                notices: ListNotices::new("limited"),
                 any_partial: first_partial,
                 partial_reported: false,
             };
@@ -709,6 +726,35 @@ mod tests {
                 assert_eq!(results.hits.is_empty(), index == 2);
                 assert_eq!(results.function_error.is_empty(), index != 0);
             }
+            assert!(matches!(rx.try_recv(), Ok(Ok(StreamResponses::Done))));
+            assert!(rx.try_recv().is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failure_no_page_carried_is_sent_once_before_done() {
+        for sent_with_rows in [false, true] {
+            let (tx, mut rx) = mpsc::channel(4);
+            let mut pages = TracePages {
+                sender: &tx,
+                trace_id: "trace",
+                notices: ListNotices::new("range cut"),
+                any_partial: false,
+                partial_reported: false,
+            };
+            pages.notices.collect(&mut config::meta::search::Response {
+                function_error: vec!["cast failed".to_string()],
+                ..Default::default()
+            });
+            if sent_with_rows {
+                assert!(pages.send(vec![row("a", 1)], 1, (10, 20)).await);
+            }
+            pages.finish((10, 20), 0, None).await;
+            let Ok(Ok(StreamResponses::SearchResponse { results, .. })) = rx.try_recv() else {
+                panic!("expected a page with the failure");
+            };
+            assert_eq!(results.hits.is_empty(), !sent_with_rows);
+            assert_eq!(results.function_error, ["range cut", "cast failed"]);
             assert!(matches!(rx.try_recv(), Ok(Ok(StreamResponses::Done))));
             assert!(rx.try_recv().is_err());
         }

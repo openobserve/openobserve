@@ -414,7 +414,10 @@ const loadDashboard = async () => {
     redRun = null;
     redStream.cancel();
 
-    const baseFilters: string[] = getBaseFilters();
+    const filterTerms: string[] = getBaseFilters();
+    // An OR in one term must not bind past the AND that joins it to the others.
+    const bracketedTerms = filterTerms.map((term) => `(${term})`);
+    const baseFilters = filterTerms.length > 1 ? bracketedTerms : filterTerms;
     const fromClause = `"${streamName}"`;
     heatmapRequest.value = {
       sql: buildLatencyHeatmapSql(streamName, baseFilters, interval.sql, fromClause),
@@ -433,15 +436,7 @@ const loadDashboard = async () => {
 
         // Special handling for "Errors" panel - always filter by error status
         if (panel.title === "Errors") {
-          const errorFilters = ["span_status = 'ERROR'"];
-          const parsedFilter = parseEffectiveFilter();
-          if (parsedFilter) errorFilters.push(parsedFilter);
-
-          if (baseFilters.length) {
-            errorFilters.push(...baseFilters);
-          }
-
-          whereClause = errorFilters.length ? "WHERE " + errorFilters.join(" AND ") : "";
+          whereClause = "WHERE " + ["span_status = 'ERROR'", ...bracketedTerms].join(" AND ");
         } else {
           whereClause = baseFilters.length ? "WHERE " + baseFilters.join(" AND ") : "";
         }

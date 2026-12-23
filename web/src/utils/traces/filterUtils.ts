@@ -123,9 +123,10 @@ export const relaxFieldCondition = (queryStr: string, fieldName: string): string
  */
 export const applyFilterTerm = (
   filter: string,
-  baseValue: string,
+  baseText: string,
   mode: "replace" | "append" = "replace",
 ): string => {
+  const baseValue = dropTrailingSemicolons(baseText);
   const fieldName = mode === "append" ? null : getFieldFromExpression(filter);
   // ANDing onto a bare top-level OR would bind only to its last branch.
   const base = baseValue.trim();
@@ -148,7 +149,7 @@ export const applyFilterTerm = (
 /** Merges a span filter term into the explorer query: `=` replaces the field's top-level `=` conditions, any other term is appended unless already there. */
 export const mergeFilterTerm = (term: string, baseQuery: string): string => {
   if (isCommentOnly(term)) return baseQuery;
-  const base = baseQuery.trim();
+  const base = dropTrailingSemicolons(baseQuery).trim();
   if (!base) return term;
   // A comment-only query has no condition for `and` to join.
   if (isCommentOnly(base)) return `${base}\n${term}`;
@@ -337,6 +338,15 @@ const maskSqlComments = (query: string): { masked: string; openLineComment: bool
 const endsInLineComment = (sql: string): boolean => maskSqlComments(sql).openLineComment;
 
 const isCommentOnly = (sql: string): boolean => maskSqlComments(sql).masked.trim() === "";
+
+/** `sql` without the `;` that ends it, keeping any comment after it; text that has none comes back as typed. */
+const dropTrailingSemicolons = (sql: string): string => {
+  const { masked } = maskSqlComments(sql);
+  const end = masked.replace(/[;\s]+$/, "").length;
+  if (!masked.includes(";", end)) return sql;
+  const kept = [...sql.slice(end)].filter((_ch, i) => masked[end + i] !== ";").join("");
+  return (sql.slice(0, end) + kept).trimEnd();
+};
 
 const joinWithAnd = (conditions: string[]): string =>
   conditions.reduce((sql, next) => `${sql}${endsInLineComment(sql) ? "\n" : " "}and ${next}`);

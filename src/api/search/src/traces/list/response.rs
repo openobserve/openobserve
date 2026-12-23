@@ -13,8 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::utils::json;
+use config::{meta::search::Response as SearchResponse, utils::json};
 use hashbrown::HashMap;
+use search::utils::is_permissable_function_error;
+use search_service::streaming::collect::merge_function_errors;
 use serde::Serialize;
 
 use super::plan::TraceSort;
@@ -127,6 +129,47 @@ impl TraceBatch {
         }
         if end > 0 && end / 1000 + 1 > self.range.1 {
             self.range.1 = end / 1000 + 1;
+        }
+    }
+}
+
+/// The messages one list's searches answered with, each sent on a single page.
+#[derive(Default)]
+pub struct ListNotices {
+    range_error: Option<String>,
+    failures: Vec<String>,
+    sent: usize,
+}
+
+impl ListNotices {
+    pub(super) fn new(range_error: &str) -> Self {
+        Self {
+            range_error: (!range_error.is_empty()).then(|| range_error.to_string()),
+            ..Default::default()
+        }
+    }
+
+    /// Keeps what the plain span search would show for `response`.
+    pub(super) fn collect(&mut self, response: &mut SearchResponse) {
+        if is_permissable_function_error(&response.function_error) {
+            return;
+        }
+        merge_function_errors(
+            &mut self.failures,
+            std::mem::take(&mut response.function_error),
+        );
+    }
+
+    pub(super) fn has_unsent_failure(&self) -> bool {
+        self.failures.len() > self.sent
+    }
+
+    pub(super) fn attach(&mut self, page: &mut SearchResponse) {
+        page.function_error.extend(self.range_error.take());
+        if self.has_unsent_failure() {
+            page.function_error
+                .extend_from_slice(&self.failures[self.sent..]);
+            self.sent = self.failures.len();
         }
     }
 }
@@ -260,7 +303,85 @@ fn insert_summary(
 
 #[cfg(test)]
 mod tests {
+    use config::meta::search::{CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE};
+
     use super::*;
+
+    fn answer(is_partial: bool, messages: &[&str]) -> SearchResponse {
+        SearchResponse {
+            is_partial,
+            function_error: messages.iter().map(|m| m.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn page_with_hit() -> SearchResponse {
+        let mut page = SearchResponse::default();
+        page.add_hit(json::json!({"trace_id": "a"}));
+        page
+    }
+
+    #[test]
+    fn a_failure_repeated_by_every_partition_reaches_one_page_beside_the_range_notice() {
+        let mut notices = ListNotices::new("range cut");
+        for _ in 0..3 {
+            notices.collect(&mut answer(
+                true,
+                &["cast failed", PARTIAL_ERROR_RESPONSE_MESSAGE],
+            ));
+        }
+        assert!(notices.has_unsent_failure());
+
+        let mut page = SearchResponse::default();
+        notices.attach(&mut page);
+        assert_eq!(
+            page.function_error,
+            ["range cut", "cast failed", PARTIAL_ERROR_RESPONSE_MESSAGE]
+        );
+        assert!(!notices.has_unsent_failure());
+    }
+
+    #[test]
+    fn a_later_page_carries_only_the_failures_not_sent_yet() {
+        let mut notices = ListNotices::new("");
+        notices.collect(&mut answer(true, &["cast failed"]));
+        notices.attach(&mut SearchResponse::default());
+
+        notices.collect(&mut answer(true, &["cast failed", "shard timed out"]));
+        let mut page = page_with_hit();
+        notices.attach(&mut page);
+        assert_eq!(page.function_error, ["shard timed out"]);
+        assert_eq!(page.hits, page_with_hit().hits);
+    }
+
+    #[test]
+    fn a_clean_run_leaves_its_pages_as_they_were() {
+        let mut notices = ListNotices::new("");
+        notices.collect(&mut answer(false, &[]));
+        // A span search shows neither the row cap nor a bare partial notice as an error.
+        notices.collect(&mut answer(
+            true,
+            &[CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE],
+        ));
+        assert!(!notices.has_unsent_failure());
+
+        let mut page = page_with_hit();
+        let before = json::to_string(&page).unwrap();
+        notices.attach(&mut page);
+        assert_eq!(json::to_string(&page).unwrap(), before);
+    }
+
+    #[test]
+    fn a_cut_range_without_a_failure_adds_no_page_of_its_own() {
+        let mut notices = ListNotices::new("range cut");
+        assert!(!notices.has_unsent_failure());
+        let mut page = page_with_hit();
+        notices.attach(&mut page);
+        assert_eq!(page.function_error, ["range cut"]);
+        let mut next = page_with_hit();
+        notices.attach(&mut next);
+        assert!(next.function_error.is_empty());
+    }
 
     #[test]
     fn test_trace_service_name_item_default() {
