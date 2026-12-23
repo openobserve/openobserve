@@ -46,7 +46,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
       <!-- Kept mounted behind a reason, so a new window or a refresh still reads the graph. -->
       <div v-show="!forbidden && !unplaced" class="flex min-h-0 flex-1 flex-col">
-        <!-- Graph view only: tree view draws a spanning tree, which drops edges and link arrows. -->
         <ServiceGraph
           ref="graphRef"
           viz-type="graph"

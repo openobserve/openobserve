@@ -2204,18 +2204,10 @@ describe("ChartRenderer motion", () => {
     wrapper.unmount();
   });
 
-  it("zeroes a tree's own entrance and keeps a 1 ms update, as on the service graph", async () => {
-    const { convertServiceGraphToTree } = await import("@/utils/traces/convertTraceData");
-    const { options } = convertServiceGraphToTree(
-      {
-        nodes: [
-          { id: "a", label: "a", requests: 1, errors: 0, errorRate: 0 },
-          { id: "b", label: "b", requests: 1, errors: 0, errorRate: 0 },
-        ],
-        edges: [{ from: "a", to: "b", total_requests: 1, failed_requests: 0 }],
-      } as any,
-      "horizontal",
-    );
+  it("zeroes a tree's own entrance and keeps a 1 ms update", async () => {
+    const options = {
+      series: [{ type: "tree", data: [{ name: "a", children: [{ name: "b" }] }] }],
+    };
     const wrapper = mountKept(ref({ chartType: "tree", options, extras: {} }), ref(true));
     await flushPromises();
     const drawnOptions = await drawn();

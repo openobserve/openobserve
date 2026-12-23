@@ -61,12 +61,16 @@ describe("applyGraphCollapse — collapse", () => {
     const exts = many("external", 6);
     const g = {
       nodes: [N("svc"), ...exts],
-      edges: exts.map((e) => ({
-        from: "svc",
-        to: e.id,
-        total_requests: 2,
-        failed_requests: 1,
-      })),
+      edges: [
+        ...exts.map((e) => ({
+          from: "svc",
+          to: e.id,
+          total_requests: 2,
+          failed_requests: 1,
+        })),
+        { from: "svc", to: "svc", total_requests: 3, failed_requests: 0 },
+        { from: "external0", to: "external0", total_requests: 1, failed_requests: 0 },
+      ],
     };
     // 7 nodes > threshold 5 → collapse
     const out = applyGraphCollapse(g, st({ threshold: 5 }));
@@ -83,6 +87,9 @@ describe("applyGraphCollapse — collapse", () => {
     expect(ge[0].total_requests).toBe(12);
     expect(ge[0].failed_requests).toBe(6);
     expect(out.nodes.some((n) => n.id === "svc")).toBe(true);
+    // A kept node keeps its self call; a folded dependency's self call makes no group of its own.
+    expect(out.edges.filter((e) => e.from === e.to).map((e) => e.to)).toEqual(["svc"]);
+    expect(out.nodes.some((n) => n.id === "__group_external__external0")).toBe(false);
   });
 
   it("gives EACH caller its own group of only the externals IT calls (the real bug)", () => {
