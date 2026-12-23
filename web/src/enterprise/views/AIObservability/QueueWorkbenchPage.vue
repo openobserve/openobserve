@@ -783,12 +783,12 @@ import llmQueuesService, {
   type LlmScoreConfigOption,
   type ScoreConfigDataType,
 } from "@/services/llm-queues.service";
-import { llmDatasetsQuery } from "@/services/llm-datasets.service.queries";
+import llmDatasetsService from "@/services/llm-datasets.service";
 import {
   pushQueueItemToDatasetMutation,
   submitQueueReviewMutation,
 } from "@/services/llm-queues.service.queries";
-import { useMutation, useQuery } from "@tanstack/vue-query";
+import { useMutation } from "@tanstack/vue-query";
 import { isEqual } from "lodash-es";
 import { toggleFullscreen as domToggleFullscreen } from "@/utils/dom";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
@@ -1297,22 +1297,10 @@ const distillDatasetId = ref("");
 const distillExpected = ref("");
 const distillTags = ref<string[]>([]);
 const distillTagsLabelId = useId();
+const datasets = ref<{ id: string; name: string }[]>([]);
+const datasetsLoading = ref(false);
 let distillTarget: DistillTarget | null = null;
 let distillGeneration = 0;
-
-const datasetQuery = useQuery(() =>
-  Object.assign(llmDatasetsQuery(orgId.value), {
-    enabled: distillOpen.value && Boolean(orgId.value),
-  }),
-);
-const datasets = computed<{ id: string; name: string }[]>(() => datasetQuery.data.value ?? []);
-const datasetsLoading = datasetQuery.isLoading;
-
-watch(datasetQuery.error, (error) => {
-  if (error && distillOpen.value) {
-    toast({ variant: "error", message: t("aiObservability.queues.workbench.distill.loadError") });
-  }
-});
 
 const datasetOptions = computed(() =>
   datasets.value.map((dataset) => ({ label: raw(dataset.name), value: dataset.id })),
@@ -1351,7 +1339,19 @@ function closeDistill() {
   distillDatasetId.value = "";
 }
 
-function openDistill() {
+async function loadDatasets() {
+  if (datasets.value.length || datasetsLoading.value || !orgId.value) return;
+  datasetsLoading.value = true;
+  try {
+    datasets.value = await llmDatasetsService.list(orgId.value);
+  } catch {
+    toast({ variant: "error", message: t("aiObservability.queues.workbench.distill.loadError") });
+  } finally {
+    datasetsLoading.value = false;
+  }
+}
+
+async function openDistill() {
   const item = currentItem.value;
   if (!canDistill.value || !item) return;
   ++distillGeneration;
@@ -1367,6 +1367,7 @@ function openDistill() {
   // The queue's target dataset is the default destination when it has one.
   distillDatasetId.value = queue.value?.targetDatasetId ?? "";
   distillOpen.value = true;
+  await loadDatasets();
 }
 
 async function confirmDistill() {

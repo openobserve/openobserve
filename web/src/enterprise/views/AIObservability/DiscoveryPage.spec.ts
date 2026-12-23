@@ -21,8 +21,6 @@
 // that enqueuing goes through one path for a row and for a bulk selection.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { queryClient } from "@/composables/query/queryClient";
-import { llmQueueKeys } from "@/services/llm-queues.service.querykeys";
 
 import { ref } from "vue";
 import type * as Vuex from "vuex";
@@ -633,43 +631,6 @@ describe("DiscoveryPage add to queue", () => {
     expect(mockAddToQueue).toHaveBeenCalledWith("test-org", "q1", rows);
   });
 
-  it.each([
-    ["added", () => mockAddToQueue.mockResolvedValueOnce(1)],
-    ["only partly added", () => mockAddToQueue.mockRejectedValueOnce(new Error("500"))],
-  ])("marks the cached queue progress stale when rows were %s", async (_name, answer) => {
-    const wrapper = await mountPage();
-    const state = (wrapper.vm as any).$.setupState;
-    const key = llmQueueKeys.list("test-org");
-    queryClient.setQueryData(key, []);
-    answer();
-    await state.addToQueue({ id: "q1", name: "Safety" }, [state.items[0]]);
-    await flushPromises();
-    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
-  });
-
-  it("keeps queue counts stale when a read from before the add lands after the page is left", async () => {
-    const wrapper = await mountPage();
-    const state = (wrapper.vm as any).$.setupState;
-    const key = llmQueueKeys.list("test-org");
-    queryClient.removeQueries({ queryKey: key });
-    const read = Promise.withResolvers<object[]>();
-    const add = Promise.withResolvers<number>();
-    mockListQueues.mockReturnValueOnce(read.promise);
-    mockAddToQueue.mockReturnValueOnce(add.promise);
-    state.loadQueues();
-    await flushPromises();
-    void state.addToQueue({ id: "q1", name: "Safety" }, [state.items[0]]);
-    await flushPromises();
-    wrapper.unmount();
-
-    add.resolve(1);
-    await flushPromises();
-    read.resolve([]);
-    await flushPromises();
-    expect(queryClient.getQueryState(key)).toMatchObject({ data: [], isInvalidated: true });
-    expect(mockToast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
-  });
-
   describe("queue controls follow the shared eval gate", () => {
     const evalsEnabled = (w: Awaited<ReturnType<typeof mountPage>>) =>
       (w.vm as unknown as { $: { setupState: { evalsEnabled: boolean } } }).$.setupState
@@ -719,9 +680,7 @@ describe("DiscoveryPage add to queue", () => {
     expect(mockListQueues).not.toHaveBeenCalled();
 
     await (wrapper.vm as any).$.setupState.loadQueues();
-    await flushPromises();
     expect(mockListQueues).toHaveBeenCalledWith("test-org");
-    expect(queryClient.getQueryData(llmQueueKeys.list("test-org"))).toEqual([]);
   });
 
   it("does not refetch (and so does not drop the selection) when enqueuing fails", async () => {

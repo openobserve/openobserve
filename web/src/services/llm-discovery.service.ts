@@ -252,8 +252,7 @@ const llmDiscoveryService = {
     items: Pick<LlmDiscoveryItem, "scope" | "targetId" | "traceId" | "refTimestamp">[],
   ): Promise<number> {
     const url = `/api/${orgId}/annotation_queues/${queueId}/items`;
-    // Every request settles first, so a caller that reads after a failure sees what was added.
-    const results = await Promise.allSettled(
+    await Promise.all(
       items.map((it) =>
         http().post(url, {
           refType: it.scope,
@@ -263,8 +262,6 @@ const llmDiscoveryService = {
         }),
       ),
     );
-    const failed = results.find((result) => result.status === "rejected");
-    if (failed) throw failed.reason;
     analytics.track("llm_discovery_items_queued", { count: items.length });
     return items.length;
   },

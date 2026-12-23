@@ -13,13 +13,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { computed, ref, watch } from "vue";
-import { useMutation, useQuery } from "@tanstack/vue-query";
+import { ref } from "vue";
 import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import type { LlmQueue } from "@/services/llm-queues.service";
-import { addToQueueMutation, llmQueuesQuery } from "@/services/llm-queues.service.queries";
+import llmQueuesService, { type LlmQueue } from "@/services/llm-queues.service";
+import llmDiscoveryService from "@/services/llm-discovery.service";
 
 export interface EnqueueTarget {
   scope: "trace" | "span" | "session";
@@ -29,49 +28,35 @@ export interface EnqueueTarget {
   refTimestamp: number;
 }
 
-export function useLazyQueues(orgId: () => string) {
-  const { t } = useI18nTyped();
-  const openedOrg = ref("");
-  const list = useQuery(() =>
-    Object.assign(llmQueuesQuery(orgId()), { enabled: !!orgId() && openedOrg.value === orgId() }),
-  );
-  const queues = computed<LlmQueue[]>(() => list.data.value ?? []);
-
-  function loadQueues() {
-    if (!orgId()) return;
-    if (openedOrg.value !== orgId()) {
-      openedOrg.value = orgId();
-    } else if (list.isStale.value && !list.isFetching.value) {
-      void list.refetch();
-    }
-  }
-
-  watch(list.error, (error) => {
-    if (error && openedOrg.value === orgId()) {
-      toast({ variant: "error", message: t("aiObservability.discovery.queuesError") });
-    }
-  });
-
-  return { queues, loading: list.isLoading, loadQueues };
-}
-
 /** Lazily loads the org's queues and adds one trace, span or session to a picked queue. */
 export function useEnqueueTarget(target: () => EnqueueTarget) {
   const { t } = useI18nTyped();
   const store = useStore();
-  const { queues, loading, loadQueues } = useLazyQueues(orgId);
+  const queues = ref<LlmQueue[]>([]);
+  const loading = ref(false);
   const submitting = ref(false);
-  const add = useMutation(() => addToQueueMutation(orgId()));
 
   function orgId(): string {
     return store.state.selectedOrganization?.identifier ?? "";
+  }
+
+  async function loadQueues() {
+    if (queues.value.length || loading.value || !orgId()) return;
+    loading.value = true;
+    try {
+      queues.value = await llmQueuesService.list(orgId());
+    } catch {
+      toast({ variant: "error", message: t("aiObservability.discovery.queuesError") });
+    } finally {
+      loading.value = false;
+    }
   }
 
   async function enqueue(queue: LlmQueue): Promise<boolean> {
     if (submitting.value) return false;
     submitting.value = true;
     try {
-      await add.mutateAsync({ queueId: queue.id, items: [target()] });
+      await llmDiscoveryService.addToQueue(orgId(), queue.id, [target()]);
       toast({
         variant: "success",
         message: t("aiObservability.traceActions.annotate.success", { queue: queue.name }),
