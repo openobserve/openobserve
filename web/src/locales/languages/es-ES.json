@@ -20975,7 +20975,7 @@
       "addSuccess": "Añadido a {queue}: la fila permanece en Discovery y la cola de anotación registra su estado de revisión.",
       "addSuccessWithSkipped": "Se añadieron {enqueued} a {queue} ({skipped} ya estaban en la cola).",
       "addAlreadyQueued": "Todos los {count} elementos seleccionados ya están en {queue}.",
-      "addPartial": "Se añadieron {enqueued} a {queue}, {skipped} ya estaban en la cola, {failed} fallaron. Los elementos fallidos siguen seleccionados.",
+      "addPartial": "Se añadieron {enqueued} a {queue}, {skipped} ya estaban en la cola, {failed} fallaron.",
       "addError": "No se pudieron añadir los elementos a la cola de anotación",
       "openQueue": "Abrir la cola de anotación",
       "queuesError": "No se pudieron cargar las colas de anotación"

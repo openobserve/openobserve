@@ -20975,7 +20975,7 @@
       "addSuccess": "{queue} に追加しました。行は Discovery に残り、アノテーションキューがレビューステータスを追跡します。",
       "addSuccessWithSkipped": "{enqueued} 件を {queue} に追加しました（{skipped} 件は既にキュー済み）。",
       "addAlreadyQueued": "選択した {count} 件はすべて既に {queue} に含まれています。",
-      "addPartial": "{enqueued} 件を {queue} に追加、{skipped} 件は既にキュー済み、{failed} 件が失敗しました。失敗した項目は選択されたままです。",
+      "addPartial": "{enqueued} 件を {queue} に追加、{skipped} 件は既にキュー済み、{failed} 件が失敗しました。",
       "addError": "アノテーションキューへのアイテムの追加に失敗しました",
       "openQueue": "アノテーションキューを開く",
       "queuesError": "アノテーションキューの読み込みに失敗しました"

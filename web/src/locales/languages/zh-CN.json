@@ -20975,7 +20975,7 @@
       "addSuccess": "已添加到 {queue} — 该行仍保留在 Discovery 中，标注队列会跟踪其复核状态。",
       "addSuccessWithSkipped": "已添加 {enqueued} 项到 {queue}（{skipped} 项已在队列中）。",
       "addAlreadyQueued": "所选的 {count} 项均已在 {queue} 中。",
-      "addPartial": "已添加 {enqueued} 项到 {queue}，{skipped} 项已在队列中，{failed} 项失败。失败项保持选中状态。",
+      "addPartial": "已添加 {enqueued} 项到 {queue}，{skipped} 项已在队列中，{failed} 项失败。",
       "addError": "添加条目到标注队列失败",
       "openQueue": "打开标注队列",
       "queuesError": "加载标注队列失败"

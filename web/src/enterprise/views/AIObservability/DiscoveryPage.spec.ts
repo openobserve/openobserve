@@ -137,6 +137,8 @@ vi.mock("@/lib/core/Table/OTable.vue", () => ({
     template: `<div class="o-table" :data-table-id="tableId" :data-total="totalCount"
       :data-page="currentPage" :data-pagination="pagination"
       :data-columns="(columns || []).map(c => c.id).join(',')">
+      <button data-test="o2-table-select-all"
+        @click="(data || []).length && $emit('update:selectedIds', data.map(r => r.targetId))" />
       <slot name="toolbar" /><slot name="selection-actions" /><slot name="footer-note" />
       <div v-for="row in data || []" class="o-row" @click="$emit('rowClick', row)">
         <slot name="cell-trace" :row="row" /><slot name="cell-quality" :row="row" />
@@ -724,7 +726,7 @@ describe("DiscoveryPage add to queue", () => {
     expect(mockToast).toHaveBeenCalledWith(
       expect.objectContaining({
         variant: "error",
-        message: "Added 1 to Safety, 0 already queued, 1 failed. Failed items remain selected.",
+        message: "Added 1 to Safety, 0 already queued, 1 failed.",
       }),
     );
     expect(state.selectedIds).toEqual(["trace-2"]);
@@ -916,6 +918,35 @@ describe("DiscoveryPage add to queue", () => {
       await pending;
 
       expect(mockSearch).toHaveBeenCalledTimes(3);
+      expect(state.items[0].scope).toBe("session");
+      expect(state.selectedIds).toEqual([]);
+    });
+
+    it("lets Select all pick no row of the old scope while the new one loads", async () => {
+      const item = searchResult().items[0];
+      const page = (scope: string) => ({
+        ...searchResult(),
+        items: [{ ...item, scope, targetId: "abc" }],
+      });
+      const selectAll = () => wrapper.find('[data-test="o2-table-select-all"]').trigger("click");
+      mockSearch.mockResolvedValueOnce(page("trace"));
+      const finish = slowAdd();
+      const wrapper = await mountPage();
+      const state = (wrapper.vm as any).$.setupState;
+      await selectAll();
+      expect(state.selectedIds).toEqual(["abc"]);
+      const pending = state.addToQueue({ id: "q1", name: "Safety" }, [state.items[0]]);
+
+      mockSearch.mockReturnValueOnce(new Promise(() => {}));
+      state.onScopeChange("session");
+      await flushPromises();
+      await selectAll();
+      expect(state.selectedIds).toEqual([]);
+
+      // The add ends now, and its reload brings a session with the same ID.
+      mockSearch.mockResolvedValueOnce(page("session"));
+      finish();
+      await pending;
       expect(state.items[0].scope).toBe("session");
       expect(state.selectedIds).toEqual([]);
     });

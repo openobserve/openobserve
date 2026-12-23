@@ -21031,7 +21031,7 @@
       "addSuccess": "Added to {queue} — the row stays in Discovery, and the annotation queue tracks its review status.",
       "addSuccessWithSkipped": "Added {enqueued} to {queue} ({skipped} already queued).",
       "addAlreadyQueued": "All {count} selected items are already in {queue}.",
-      "addPartial": "Added {enqueued} to {queue}, {skipped} already queued, {failed} failed. Failed items remain selected.",
+      "addPartial": "Added {enqueued} to {queue}, {skipped} already queued, {failed} failed.",
       "addError": "Failed to add items to the annotation queue",
       "openQueue": "Open annotation queue",
       "queuesError": "Failed to load annotation queues"

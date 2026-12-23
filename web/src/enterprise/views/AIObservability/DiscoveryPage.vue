@@ -808,8 +808,10 @@ function reload() {
 
 function onScopeChange(value: unknown) {
   scope.value = value as DiscoveryScope;
-  // An ID picked in the old scope can name another object in the new one.
+  // An ID of the old scope can name another object in the new one, so neither the old picks
+  // nor the old rows, which Select all would still take, may outlive the change.
   selectedIds.value = [];
+  items.value = [];
   try {
     localStorage.setItem(LS_DISCOVERY_SCOPE_KEY, scope.value);
   } catch {

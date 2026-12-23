@@ -20975,7 +20975,7 @@
       "addSuccess": "Добавлено в {queue} — строка остаётся в Discovery, а очередь аннотаций отслеживает статус её проверки.",
       "addSuccessWithSkipped": "Добавлено {enqueued} в {queue} ({skipped} уже в очереди).",
       "addAlreadyQueued": "Все {count} выбранных элементов уже находятся в {queue}.",
-      "addPartial": "Добавлено {enqueued} в {queue}, {skipped} уже в очереди, {failed} с ошибкой. Элементы с ошибкой остались выбранными.",
+      "addPartial": "Добавлено {enqueued} в {queue}, {skipped} уже в очереди, {failed} с ошибкой.",
       "addError": "Не удалось добавить элементы в очередь аннотаций",
       "openQueue": "Открыть очередь аннотаций",
       "queuesError": "Не удалось загрузить очереди аннотаций"
