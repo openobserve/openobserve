@@ -225,5 +225,9 @@ describe("OrgStorageSettings", () => {
     expect(wrapper.text()).toContain("gcp-bucket");
     expect(wrapper.text()).toContain("my-project");
     expect(wrapper.text()).toContain("sa@my-project.iam.gserviceaccount.com");
+    expect(wrapper.text()).toContain("Project ID");
+    expect(wrapper.text()).toContain("Service account email");
+    expect(wrapper.text()).toContain("Active");
+    expect(wrapper.text()).not.toContain("—");
   });
 });

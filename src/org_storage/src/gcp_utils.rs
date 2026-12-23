@@ -15,7 +15,7 @@
 
 use std::{
     sync::{
-        Arc,
+        Arc, LazyLock,
         atomic::{AtomicI64, Ordering},
     },
     time::Duration,
@@ -37,6 +37,13 @@ const SA_TOKEN_BASE_URL: &str =
 
 // 1hr in sec
 const SA_TOKEN_LIFETIME_STR: &str = "3600s";
+
+static HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .expect("gcp token http client")
+});
 
 #[allow(unused)]
 #[derive(Debug)]
@@ -98,10 +105,10 @@ impl object_store::CredentialProvider for CredentialProvider {
                     "attempting to refresh credentials via sts for org {}",
                     self.org_id
                 );
-                let (expiry, token) = get_sa_credentials(&self.org_id,&self.service_account_name)
+                let (expiry, token) = get_sa_credentials(&self.org_id, &self.service_account_name)
                 .await
                 .map_err(|e| {
-                    log::info!(
+                    log::error!(
                         "error in refreshing gcp credentials via service account for org {} : {e}",
                         self.org_id
                     );
@@ -138,28 +145,38 @@ impl object_store::CredentialProvider for CredentialProvider {
     }
 }
 
-// function to do assume role with sts and get temporary credentials and expiry
 async fn get_sa_credentials(
     org_id: &str,
     service_account: &str,
 ) -> Result<(i64, String), anyhow::Error> {
-    // need the specific header, otherwise it does not allow request
-    let self_token_request = reqwest::Client::default()
+    // the metadata server refuses any request without this header
+    let response = HTTP_CLIENT
         .get(SELF_TOKEN_BASE_URL)
         .header("Metadata-Flavor", "Google")
         .send()
-        .await?;
-    let self_token: SelfTokenResponse = self_token_request.json().await?;
+        .await
+        .map_err(|e| anyhow::anyhow!("could not reach the GCP metadata server: {e}"))?;
+    let self_token: SelfTokenResponse =
+        read_json(org_id, "fetching the node's own GCP token", response).await?;
 
-    let sa_token_request = reqwest::Client::default()
-    .post(format!("{SA_TOKEN_BASE_URL}/{}:generateAccessToken",service_account))
-    .header("Authorization", format!("Bearer {}",self_token.access_token))
-    .header("Content-Type", "Content-Type")
-    .json(&serde_json::json!({"scope": ["https://www.googleapis.com/auth/devstorage.read_write"],"lifetime": SA_TOKEN_LIFETIME_STR}))
-    .send()
+    let response = HTTP_CLIENT
+        .post(format!(
+            "{SA_TOKEN_BASE_URL}/{service_account}:generateAccessToken"
+        ))
+        .bearer_auth(&self_token.access_token)
+        .json(&serde_json::json!({
+            "scope": ["https://www.googleapis.com/auth/devstorage.read_write"],
+            "lifetime": SA_TOKEN_LIFETIME_STR,
+        }))
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!("could not reach the GCP IAM credentials API: {e}"))?;
+    let sa_token: SaTokenResponse = read_json(
+        org_id,
+        &format!("impersonating service account {service_account}"),
+        response,
+    )
     .await?;
-
-    let sa_token: SaTokenResponse = sa_token_request.json().await?;
 
     let expiry = match chrono::DateTime::parse_from_rfc3339(&sa_token.expire_time) {
         Ok(v) => v.timestamp(),
@@ -172,6 +189,38 @@ async fn get_sa_credentials(
         }
     };
     Ok((expiry, sa_token.access_token))
+}
+
+/// A success body holds a token, so only a failed call's body is logged.
+async fn read_json<T: serde::de::DeserializeOwned>(
+    org_id: &str,
+    step: &str,
+    response: reqwest::Response,
+) -> Result<T, anyhow::Error> {
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        log::error!("[org_storage] org {org_id}: GCP {step} failed with {status}: {body}");
+        return Err(anyhow::anyhow!(
+            "GCP {step} failed ({status}): {}",
+            google_error_message(&body)
+        ));
+    }
+    serde_json::from_str(&body).map_err(|e| {
+        log::error!(
+            "[org_storage] org {org_id}: GCP {step} returned an unexpected {} byte body: {e}",
+            body.len()
+        );
+        anyhow::anyhow!("GCP {step} returned an unexpected response: {e}")
+    })
+}
+
+/// Google APIs wrap a failure as `{"error": {"message": ..}}`; anything else is shown as sent.
+fn google_error_message(body: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v["error"]["message"].as_str().map(str::to_string))
+        .unwrap_or_else(|| body.trim().to_string())
 }
 
 pub async fn get_gcp_from_service_account(
@@ -216,4 +265,20 @@ pub async fn get_gcp_from_service_account(
         .with_retry(retry_config);
 
     builder.build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_google_error_shows_its_message_and_any_other_body_as_sent() {
+        let google =
+            r#"{"error":{"code":403,"message":"Permission denied","status":"PERMISSION_DENIED"}}"#;
+        assert_eq!(google_error_message(google), "Permission denied");
+        assert_eq!(
+            google_error_message("  <html>404</html>\n"),
+            "<html>404</html>"
+        );
+    }
 }

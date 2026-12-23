@@ -64,8 +64,8 @@ export const makeOrgStorageEditorSchema = (t: (_key: string) => string) =>
           break;
         case "GcpServiceAccount":
           require("bucket_name", "storage_settings.bucketNameRequired");
-          require("project_name", "storage_settings.projectNameRequired");
-          require("service_account_name", "storage_settings.serviceAccountNameRequired");
+          require("project_name", "storage_settings.projectIdRequired");
+          require("service_account_name", "storage_settings.serviceAccountEmailRequired");
           break;
         case "AwsRoleArn":
           require("bucket_name", "storage_settings.bucketNameRequired");

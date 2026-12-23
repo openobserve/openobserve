@@ -222,7 +222,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <OFormInput
                       data-test="storage-settings-project-name-input"
                       name="project_name"
-                      :label="t('settings.orgStorageEditor.projectNameLabel')"
+                      :label="t('settings.orgStorageEditor.projectIdLabel')"
                       required
                       width="lg"
                       :disabled="isEditMode"
@@ -230,7 +230,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <OFormInput
                       data-test="storage-settings-service-account-name-input"
                       name="service_account_name"
-                      :label="t('settings.orgStorageEditor.serviceAccountNameLabel')"
+                      :label="t('settings.orgStorageEditor.serviceAccountEmailLabel')"
                       required
                       width="lg"
                     />
@@ -500,9 +500,9 @@ function buildDataPayload(value: OrgStorageEditorForm) {
       data.secret_key = value.secret_key;
       break;
     case "GcpServiceAccount":
-      data.bucket_name = value.bucket_name;
-      data.project_name = value.project_name;
-      data.service_account_name = value.service_account_name;
+      data.bucket_name = value.bucket_name.trim();
+      data.project_name = value.project_name.trim();
+      data.service_account_name = value.service_account_name.trim();
       break;
     case "AwsRoleArn":
       data.bucket_name = value.bucket_name;
@@ -555,12 +555,11 @@ async function submitStorage(value: OrgStorageEditorForm) {
       return;
     }
     if (err.response?.status === 403) return;
+    const reason = raw(err.response?.data?.error || err.response?.data?.message);
     toast({
       variant: "error",
-      message:
-        err.response?.data?.error ||
-        err.response?.data?.message ||
-        t("settings.orgStorageEditor.saveStorageConfigError"),
+      title: reason ? t("settings.orgStorageEditor.saveStorageConfigError") : undefined,
+      message: reason || t("settings.orgStorageEditor.saveStorageConfigError"),
     });
   }
 }

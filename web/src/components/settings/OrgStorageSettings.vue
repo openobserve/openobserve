@@ -186,7 +186,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <div class="text-base leading-tight font-bold">
                     {{ configuredProviderLabel }}
                   </div>
-                  <OTag type="activeFlag" class="mt-1" />
+                  <OTag type="activeFlag" value="active" class="mt-1" />
                 </div>
               </div>
               <OButton
@@ -314,10 +314,10 @@ const configuredFields = computed(() => {
     { key: "access_key", label: t("storage_settings.accessKey"), value: data.access_key },
     { key: "secret_key", label: t("storage_settings.secretKey"), value: data.secret_key },
     { key: "role_arn", label: t("storage_settings.roleArn"), value: data.role_arn },
-    { key: "project_name", label: t("storage_settings.projectName"), value: data.project_name },
+    { key: "project_name", label: t("storage_settings.projectId"), value: data.project_name },
     {
       key: "service_account_name",
-      label: t("storage_settings.serviceAccountName"),
+      label: t("storage_settings.serviceAccountEmail"),
       value: data.service_account_name,
     },
   ];

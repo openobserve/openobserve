@@ -412,14 +412,14 @@ describe("OrgStorageEditor", () => {
       expect(mockCreate).not.toHaveBeenCalled();
     });
 
-    it("creates the GCP config with the correct payload when valid", async () => {
+    it("creates the GCP config with trimmed fields when valid", async () => {
       const wrapper = createWrapper("add");
       await selectProvider(wrapper, "GcpServiceAccount");
 
       const form = getForm(wrapper);
-      form.setFieldValue("bucket_name", "gcp-bucket");
-      form.setFieldValue("project_name", "my-project");
-      form.setFieldValue("service_account_name", "sa@my-project.iam.gserviceaccount.com");
+      form.setFieldValue("bucket_name", " gcp-bucket ");
+      form.setFieldValue("project_name", "my-project\t");
+      form.setFieldValue("service_account_name", " sa@my-project.iam.gserviceaccount.com ");
       await nextTick();
 
       await form.handleSubmit();
@@ -571,6 +571,27 @@ describe("OrgStorageEditor", () => {
       });
     });
   });
+  it("titles a failed save and keeps the server's reason as the message", async () => {
+    const reason = "GCP impersonating service account sa@p.iam failed (403 Forbidden): denied";
+    mockCreate.mockRejectedValueOnce({ response: { status: 400, data: { message: reason } } });
+    const wrapper = createWrapper("add");
+    await selectProvider(wrapper, "GcpServiceAccount");
+    const form = getForm(wrapper);
+    form.setFieldValue("bucket_name", "b");
+    form.setFieldValue("project_name", "p");
+    form.setFieldValue("service_account_name", "sa@p.iam");
+    await nextTick();
+
+    await form.handleSubmit();
+    await flushPromises();
+
+    expect(mockToast).toHaveBeenLastCalledWith({
+      variant: "error",
+      title: "Couldn't save storage configuration",
+      message: reason,
+    });
+  });
+
   it("closes its loading toast when the save is refused with a 403", async () => {
     const dismissLoading = vi.fn();
     mockToast.mockReturnValueOnce(dismissLoading);
