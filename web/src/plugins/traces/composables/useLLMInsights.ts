@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { ref } from "vue";
+import { computed, ref, shallowRef } from "vue";
 import { gt } from "@/types/i18n";
 import { b64EncodeUnicode, generateTraceContext } from "@/utils/zincutils";
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
@@ -32,6 +32,7 @@ import { createStreamingHits } from "@/utils/traces/streamingHits";
 import { failureReasons, searchFailed } from "@/utils/searchComplete";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
 import { useStore } from "vuex";
+import type { InsightsView } from "./useInsightsLoad";
 
 export interface LLMKPI {
   requestCount: number;
@@ -118,7 +119,14 @@ export function useLLMInsights() {
   const p95Unavailable = ref(false);
   // The server's reasons (maybe none) when an answer behind the tiles was cut short; null when all were whole.
   const partialReasons = ref<string[] | null>(null);
-  const error = ref<string | null>(null);
+  // What the numbers above, or the failure below, were asked for.
+  const view = shallowRef<InsightsView | null>(null);
+  const failure = ref<string | null>(null);
+  // Hidden while a load runs, so a Cancel leaves the page as it was before it.
+  const error = computed({
+    get: () => (loading.value ? null : failure.value),
+    set: (message) => (failure.value = message),
+  });
   const hasLoadedOnce = ref(false);
   const availableStreams = ref<string[]>([]);
   const streamsLoaded = ref(false);
@@ -128,11 +136,6 @@ export function useLLMInsights() {
   const settleCancelled = new Map<string, () => void>();
   // Bumped per fetchAll so a slower earlier load can't overwrite a newer selection's tiles.
   let fetchSeq = 0;
-  // What a running load cleared; Cancel puts it back, as the numbers it belongs to are still the ones shown.
-  let shown: { error: string | null; p95Unavailable: boolean } = {
-    error: null,
-    p95Unavailable: false,
-  };
 
   /** Stops this instance's in-flight queries on the server and settles their promises. */
   function abortActive() {
@@ -151,10 +154,6 @@ export function useLLMInsights() {
     // Results of the cancelled queries must not land or be cached.
     fetchSeq++;
     abortActive();
-    if (loading.value) {
-      error.value = shown.error;
-      p95Unavailable.value = shown.p95Unavailable;
-    }
     loading.value = false;
     p95Loading.value = false;
   }
@@ -416,7 +415,7 @@ export function useLLMInsights() {
     agent?: GenAiAgentListItem | null,
     extraFilter = "",
     costStatusTracked = false,
-    options?: { includeLatency?: boolean },
+    options?: { includeLatency?: boolean; view?: InsightsView },
   ): Promise<{
     kpi: LLMKPI;
     sparklines: LLMSparklineSeries;
@@ -428,11 +427,8 @@ export function useLLMInsights() {
     const isLatest = () => seq === fetchSeq;
     // The load this one supersedes resolves null; its queries stop scanning on the server.
     abortActive();
-    if (!loading.value) shown = { error: error.value, p95Unavailable: p95Unavailable.value };
     loading.value = true;
     p95Loading.value = includeLatency;
-    p95Unavailable.value = false;
-    error.value = null;
 
     // The returned snapshot (KPI cache) is built from these, never from the shared refs.
     const own: {
@@ -449,6 +445,8 @@ export function useLLMInsights() {
       kpi.value = { ...EMPTY_KPI, ...own.summary.totals, p95DurationMicros: own.p95 };
       p95Unavailable.value = own.p95Missing;
       partialReasons.value = cutShort();
+      failure.value = null;
+      view.value = options?.view ?? null;
       hasLoadedOnce.value = true;
     };
 
@@ -467,8 +465,11 @@ export function useLLMInsights() {
       })
       .catch((e: any) => {
         if (!isLatest()) return;
-        error.value = e?.message || gt("traces.failedToFetchLlmInsights");
+        view.value = options?.view ?? null;
+        failure.value = e?.message || gt("traces.failedToFetchLlmInsights");
         console.error("LLM Insights summary fetch error:", e);
+        // A P95 has no tile to go in now, so the load ends here.
+        abortActive();
       })
       .finally(() => {
         if (isLatest()) loading.value = false;
@@ -502,14 +503,15 @@ export function useLLMInsights() {
   }
 
   /** Shows a cached selection's numbers, superseding and cancelling any in-flight `fetchAll`. */
-  function restore(snapshot: { kpi: LLMKPI; sparklines: LLMSparklineSeries }) {
+  function restore(snapshot: { kpi: LLMKPI; sparklines: LLMSparklineSeries; view?: InsightsView }) {
     fetchSeq++;
     abortActive();
     kpi.value = snapshot.kpi;
     sparklines.value = snapshot.sparklines;
     // Only whole answers are cached.
     partialReasons.value = null;
-    error.value = null;
+    failure.value = null;
+    view.value = snapshot.view ?? null;
     loading.value = false;
     p95Loading.value = false;
     p95Unavailable.value = false;
@@ -524,6 +526,7 @@ export function useLLMInsights() {
     p95Unavailable,
     partialReasons,
     error,
+    view,
     hasLoadedOnce,
     availableStreams,
     streamsLoaded,

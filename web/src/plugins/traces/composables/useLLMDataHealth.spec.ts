@@ -132,6 +132,7 @@ describe("useLLMDataHealth — scope changes", () => {
     void h.fetchHealth("org", { ...params, refresh: true });
     expect(h.health.value).not.toBeNull();
     expect(h.checkedWindow.value).toEqual({ start: 1, end: 2 });
+    expect(h.checkedStream.value).toBe("llm");
   });
 
   it("a cancelled rerun keeps the last check and drops its late answer", async () => {
@@ -162,25 +163,32 @@ describe("useLLMDataHealth — scope changes", () => {
     expect([h.error.value, h.unsupported.value]).toEqual([true, true]);
   });
 
-  it.each([
-    { name: "another agent", moved: { agent: "b" } },
-    { name: "a longer window", moved: { end_time: 600_000, refresh: true } },
-  ])(
-    "a cancelled refresh does not put the last check back under $name that never answered",
-    async ({ moved }) => {
-      const h = useLLMDataHealth();
-      getDataHealth.mockResolvedValueOnce(response());
-      await h.fetchHealth("org", params);
-      getDataHealth.mockReturnValue(new Promise(() => {}));
-      void h.fetchHealth("org", { ...params, ...moved });
-      void h.fetchHealth("org", { ...params, ...moved, refresh: true });
-      void h.fetchHealth("org", { ...params, ...moved, refresh: true });
-      h.cancel();
-      expect(h.health.value).toBeNull();
-      expect(h.checkedWindow.value).toBeNull();
-      expect(h.loading.value).toBe(false);
-    },
-  );
+  it("a cancelled load does not put the check of another view back", async () => {
+    const h = useLLMDataHealth();
+    getDataHealth.mockResolvedValueOnce(response());
+    await h.fetchHealth("org", params, "view a");
+    getDataHealth.mockReturnValue(new Promise(() => {}));
+    void h.fetchHealth("org", { ...params, agent: "b" }, "view b");
+    void h.fetchHealth("org", { ...params, agent: "b", refresh: true }, "view b");
+    h.cancel("view b");
+    expect(h.health.value).toBeNull();
+    expect(h.checkedWindow.value).toBeNull();
+    expect(h.loading.value).toBe(false);
+  });
+
+  it("a page filter asks for no new check, and a Cancel under it keeps the one shown", async () => {
+    const h = useLLMDataHealth();
+    getDataHealth.mockResolvedValueOnce(response());
+    await h.fetchHealth("org", params, "no filter");
+    await h.fetchHealth("org", params, "filtered");
+    expect(getDataHealth).toHaveBeenCalledTimes(1);
+
+    getDataHealth.mockReturnValueOnce(new Promise(() => {}));
+    void h.fetchHealth("org", { ...params, end_time: 600_000, refresh: true }, "filtered");
+    h.cancel("filtered");
+    expect(h.health.value?.checked_at).toBe(1);
+    expect(h.checkedWindow.value).toEqual({ start: 1, end: 2 });
+  });
 
   it("a cancelled check of a moved window puts the last check back", async () => {
     const h = useLLMDataHealth();
@@ -308,7 +316,8 @@ describe("useLLMDataHealth — scope changes", () => {
     pending.resolve({ data: { ...response().data, checked_at: 99 } });
     await req;
     getDataHealth.mockResolvedValueOnce({ data: { ...response().data, checked_at: 100 } });
-    await h.fetchHealth("org", { ...params, start_time: 60_000, end_time: 180_000 });
-    expect(h.health.value?.checked_at).toBe(100);
+    const next = useLLMDataHealth();
+    await next.fetchHealth("org", { ...params, start_time: 60_000, end_time: 180_000 });
+    expect(next.health.value?.checked_at).toBe(100);
   });
 });

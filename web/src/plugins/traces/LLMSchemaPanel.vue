@@ -52,6 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :allowDrilldown="false"
         :class="panel.drill ? 'cursor-pointer' : ''"
         @chart-click="onChartClick"
+        @last-triggered-at-update="shownView = view"
         :width="6"
         :height="6"
       />
@@ -60,7 +61,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { computed } from "vue";
+import { computed, shallowRef } from "vue";
 import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import PanelSchemaRenderer from "@/components/dashboards/PanelSchemaRenderer.vue";
@@ -70,16 +71,13 @@ import { buildLLMPanelSchema } from "./llmPanelSchema";
 import { getUTCTimestampFromZonedTimestamp } from "@/utils/dashboard/dateTimeUtils";
 import CreateAlertAction from "@/components/alerts/CreateAlertAction.vue";
 import { buildAiPrefill } from "@/utils/alerts/prefill/fromAi";
+import type { InsightsView } from "./composables/useInsightsLoad";
 import type { LLMPanelDrill } from "./llmInsightsDrill";
 
 interface Props {
   panel: LLMPanelDef;
-  streamName: string;
-  // epoch microseconds (same units LLMTrendPanel receives)
-  startTime: number;
-  endTime: number;
-  // Bare agent predicate (no leading AND); "" = All Agents.
-  agentFilter?: string;
+  /** What the page asks this panel for. */
+  view: InsightsView;
   // Panel-cache identity, forwarded to PanelSchemaRenderer. The dashboards
   // engine restores a panel's result from its IndexedDB cache on mount (keyed
   // `folderId:dashboardId:panelId`) and skips the query when it hits — but the
@@ -90,27 +88,32 @@ interface Props {
   folderId?: string;
   /** The agent in scope, for "Create alert" (none = every agent on the stream). */
   alertAgent?: string | null;
-  refreshKey?: number;
 }
 
 const props = defineProps<Props>();
 const emit = defineEmits<{ (e: "drill", drill: LLMPanelDrill): void }>();
 
 const buildAlert = () =>
-  buildAiPrefill({ kind: props.panel.alert!, stream: props.streamName, agent: props.alertAgent });
+  buildAiPrefill({ kind: props.panel.alert!, stream: props.view.stream, agent: props.alertAgent });
 const store = useStore();
+
+// The view of the chart on screen: the renderer says when a load, restored or queried, takes its place.
+const shownView = shallowRef(props.view);
 
 // Chart times are shifted into the viewer's timezone.
 function onChartClick(params: any) {
   if (!props.panel.drill || !params) return;
-  if (props.panel.type === "horizontal-bar") {
-    emit("drill", { panel: props.panel, series: String(params.name ?? ""), atMicros: null });
+  const { panel } = props;
+  const view = shownView.value;
+  if (panel.type === "horizontal-bar") {
+    emit("drill", { panel, series: String(params.name ?? ""), atMicros: null, view });
     return;
   }
   const x = Array.isArray(params.value) ? params.value[0] : params.name;
   const ms = typeof x === "number" ? x : Date.parse(String(x));
   emit("drill", {
-    panel: props.panel,
+    panel,
+    view,
     series: params.seriesName ?? null,
     atMicros: Number.isFinite(ms)
       ? getUTCTimestampFromZonedTimestamp(ms, store.state.timezone || "UTC")
@@ -135,11 +138,11 @@ const sql = computed(() => {
     "histogram($1)",
   );
   let rendered = renderPanelSql(autoBucketSql, {
-    stream: props.streamName,
-    startTime: props.startTime,
-    endTime: props.endTime,
+    stream: props.view.stream,
+    startTime: props.view.startTime,
+    endTime: props.view.endTime,
     interval: "",
-    agentFilter: props.agentFilter,
+    agentFilter: props.view.scope,
     unattributedLabel: t("llmAttribution.unattributed"),
   });
 
@@ -153,11 +156,11 @@ const sql = computed(() => {
 });
 
 const chartData = computed(() =>
-  props.streamName
+  props.view.stream
     ? buildLLMPanelSchema({
         panel: props.panel,
         sql: sql.value,
-        stream: props.streamName,
+        stream: props.view.stream,
         t,
       })
     : null,
@@ -170,11 +173,11 @@ const chartData = computed(() =>
 // getTime() is in ms, which the backend then misreads as µs (→ a 1970 window
 // → empty results). Matches how PreviewAlert / dashboards build selectedTimeObj.
 const selectedTimeObj = computed(() => {
-  void props.refreshKey;
+  const { startTime, endTime, refreshKey } = props.view;
   return {
-    start_time: new Date(props.startTime),
-    end_time: new Date(props.endTime),
-    ...(props.refreshKey ? { refreshKey: props.refreshKey } : {}),
+    start_time: new Date(startTime),
+    end_time: new Date(endTime),
+    ...(refreshKey ? { refreshKey } : {}),
   };
 });
 </script>

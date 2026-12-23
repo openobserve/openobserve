@@ -14,22 +14,20 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { mount } from "@vue/test-utils";
 import { defineComponent, nextTick, ref } from "vue";
 import AiCancelView from "@/enterprise/components/AIObservability/AiCancelView.vue";
 import AiCancelGate from "@/enterprise/components/AIObservability/AiCancelGate.vue";
 import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefreshControls.vue";
 import EmptyStateActionCard from "@/lib/core/EmptyState/EmptyStateActionCard.vue";
-import { useAiOnCancel, useAiViewKey } from "./useAiCancelView";
+import { useAiViewKey } from "./useAiCancelView";
 
-const panelCancel = vi.fn();
 // A panel inside the page with its own view input (a filter) and its own reads.
 const Panel = defineComponent({
   props: { filter: { type: String, required: true } },
   setup(props) {
     useAiViewKey(() => props.filter);
-    useAiOnCancel(panelCancel);
     return () => null;
   },
 });
@@ -98,7 +96,6 @@ describe("useAiCancelView: the AI pages' Cancel rule", () => {
     expect(wrapper.find('[data-test="page-cancelled"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="page-data"]').exists()).toBe(true);
     expect(stamp(wrapper)).toBe(before);
-    expect(panelCancel).toHaveBeenCalled();
   });
 
   it("clears to the cancelled state, with no stamp, when the range changed before Cancel", async () => {

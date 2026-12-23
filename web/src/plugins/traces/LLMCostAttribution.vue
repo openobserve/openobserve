@@ -78,7 +78,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :empty-message="
           failed
             ? t('llmAttribution.loadFailed')
-            : cancelled
+            : !shown
               ? t('emptyState.searchCancelled.title')
               : t('llmAttribution.empty')
         "
@@ -108,8 +108,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :tokens="row.tokens"
             :unpriced-tokens="row.unpriced"
             scope="row"
-            :stream="stream"
-            :time-window="{ start: startTime, end: endTime }"
+            :stream="shownView.stream"
+            :time-window="{ start: shownView.startTime, end: shownView.endTime }"
             :format="(c: number) => `$${formatCost(c)}`"
           />
         </template>
@@ -123,7 +123,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
@@ -147,27 +147,25 @@ import {
   classicColorPaletteLightTheme,
   getDistinctSeriesColors,
 } from "@/utils/dashboard/colorPalette";
-import { useLLMStreamQuery } from "./composables/useLLMStreamQuery";
-import { costAttributionCache, selectionKey } from "./llmInsightsCache";
-import { useAiOnCancel } from "@/enterprise/composables/useAiCancelView";
+import { useInsightsLoad, type InsightsView } from "./composables/useInsightsLoad";
+import { useShownAnswer } from "./composables/useShownAnswer";
+import { costAttributionCache } from "./llmInsightsCache";
 import {
   ATTRIBUTION_ATTRIBUTES,
   costByDimensionSql,
   costByModelSql,
   toAttributionRows,
-  type AttributionHit,
+  type AttributionAnswer,
 } from "./llmAttribution";
 import { FILTER_COLUMNS, type FilterDim } from "./llmInsightsDrill";
 
 const props = defineProps<{
-  stream: string;
-  /** The page's bare scope predicate (agent + filters). */
-  scope: string;
-  startTime: number;
-  endTime: number;
-  refreshKey?: number;
+  /** What the page asks this panel for. */
+  view: InsightsView;
 }>();
-const emit = defineEmits<{ (e: "filter", dim: FilterDim, value: string): void }>();
+const emit = defineEmits<{
+  (e: "filter", dim: FilterDim, value: string, view: InsightsView): void;
+}>();
 
 // Model first: every LLM call carries one, so the view is never empty.
 const DIMS: FilterDim[] = ["model", "user", "tenant", "feature"];
@@ -181,33 +179,23 @@ const router = useRouter();
 const store = useStore();
 const org = () => store.state.selectedOrganization?.identifier ?? "";
 const { getStream } = useStreams(t);
-const { executeQuery, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
+
+type AttributionView = InsightsView & { dim: FilterDim };
+const { shown, loading, load } = useShownAnswer<AttributionView, AttributionAnswer>(
+  costAttributionCache,
+);
 
 const dim = ref<FilterDim>("model");
-const schemaColumns = ref<Set<string>>(new Set());
-const hits = ref<AttributionHit[]>([]);
-const loading = ref(false);
-const failed = ref(false);
-// A Cancel before this selection's first answer leaves nothing known, which is not "no usage".
-const cancelled = ref(false);
-let landed = false;
-let lastSpan = 0;
-const partialReasons = ref<string[] | null>(null);
-let seq = 0;
-let lastRefreshKey = props.refreshKey;
-// The dimension of the rows shown; Cancel returns the toggle to it.
-let shownDim: FilterDim = dim.value;
-
-const columnPresent = computed(() => schemaColumns.value.has(FILTER_COLUMNS[dim.value]));
+const shownView = computed(() => shown.value?.view ?? { ...props.view, dim: dim.value });
+const hits = computed(() => shown.value?.answer?.hits ?? []);
+const failed = computed(() => shown.value?.answer === null);
+const partialReasons = computed(() => shown.value?.partialReasons ?? null);
+const columnPresent = computed(() => loading.value || shown.value?.answer?.columnPresent !== false);
 const result = computed(() => toAttributionRows(hits.value));
 // Spend in the window, none of it carrying a value: only an Unattributed row.
 const noneAttributed = computed(
   () =>
-    !loading.value &&
-    !failed.value &&
-    hits.value.length > 0 &&
-    result.value.rows.length === 0 &&
-    !result.value.more,
+    !loading.value && hits.value.length > 0 && result.value.rows.length === 0 && !result.value.more,
 );
 
 const about = (d: FilterDim) => t(`llmAttribution.about.${d}`, { attribute: ATTRIBUTES[d] });
@@ -303,7 +291,7 @@ const summary = computed(() =>
     ? t("llmAttribution.summary", {
         total: totalText.value,
         share: (result.value.attributedShare * 100).toFixed(0),
-        dim: t(`llmAttribution.dims.${dim.value}`).toLowerCase(),
+        dim: t(`llmAttribution.dims.${shownView.value.dim}`).toLowerCase(),
       })
     : "",
 );
@@ -323,7 +311,7 @@ const columns: OTableColumnDef[] = [
 ];
 
 function onRowClick(row: Row) {
-  if (row.kind === "value") emit("filter", dim.value, row.value);
+  if (row.kind === "value") emit("filter", shownView.value.dim, row.value, shownView.value);
 }
 
 async function streamColumns(stream: string): Promise<Set<string>> {
@@ -338,102 +326,33 @@ async function streamColumns(stream: string): Promise<Set<string>> {
 // Fetched once per stream and awaited by every load, so none runs on another stream's columns.
 let schema: { stream: string; columns: Promise<Set<string>> } | null = null;
 
-async function load() {
-  // Bump first, so a load still in flight for the previous inputs cannot land; then stop its scan on the server.
-  const mine = ++seq;
-  const cacheGen = costAttributionCache.getGeneration();
-  const forced = props.refreshKey !== lastRefreshKey;
-  lastRefreshKey = props.refreshKey;
-  cancelAll();
-  const { stream, scope, startTime, endTime } = props;
-  const by = dim.value;
-  const column = FILTER_COLUMNS[by];
-  loading.value = !!stream;
-  const show = (rows: AttributionHit[], reasons: string[] | null = null, isFailed = false) => {
-    hits.value = rows;
-    partialReasons.value = reasons;
-    failed.value = isFailed;
-    cancelled.value = false;
-    landed = true;
-    shownDim = by;
-  };
-  if (!stream) {
-    show([]);
-    return;
-  }
+function ask() {
+  const view: AttributionView = { ...props.view, dim: dim.value };
+  const { stream, scope } = view;
+  const column = FILTER_COLUMNS[view.dim];
   if (schema?.stream !== stream) schema = { stream, columns: streamColumns(stream) };
-  const known = await schema.columns;
-  if (mine !== seq) return;
-  schemaColumns.value = known;
-  if (!known.has(column)) {
-    show([]);
-    loading.value = false;
-    return;
-  }
-  const cols = { hasCostStatus: known.has("gen_ai_usage_cost_status") };
-  const ck = `${by}::${selectionKey(org(), stream, scope, startTime, endTime)}`;
-  const cached = !forced ? costAttributionCache.get(ck) : undefined;
-  if (cached !== undefined) {
-    show(cached);
-    loading.value = false;
-    return;
-  }
-  try {
+  const { columns } = schema;
+  void load(view, `${view.dim}::${view.cacheKey}`, async (run) => {
+    const known = await columns;
+    if (!known.has(column)) return { hits: [], columnPresent: false };
+    const cols = { hasCostStatus: known.has("gen_ai_usage_cost_status") };
     const sql =
-      by === "model"
+      view.dim === "model"
         ? costByModelSql(stream, scope, cols)
         : costByDimensionSql(stream, column, scope, cols);
-    let reasons: string[] | null = null;
-    const rows = await executeQuery(sql, startTime, endTime, "traces", {
-      onIncomplete: (why) => (reasons = why),
-    });
-    if (mine === seq) {
-      if (!reasons) costAttributionCache.set(ck, rows, cacheGen);
-      show(rows, reasons);
-    }
-  } catch (e) {
-    if (mine !== seq) return;
-    show([], null, true);
-    console.error("[LLM cost attribution] fetch error", e);
-  } finally {
-    if (mine === seq) loading.value = false;
-  }
+    return { hits: await run(sql), columnPresent: true };
+  });
 }
 
 function pickDim(next: FilterDim) {
   if (next === dim.value) return;
   dim.value = next;
-  load();
+  ask();
 }
 
-// One watcher, so a stream change that also moves the scope loads once, after the stream's schema is known.
-watch(
-  () => [props.stream, props.scope, props.startTime, props.endTime, props.refreshKey],
-  () => {
-    // Only a refresh keeps the selection; Cancel must not leave another one's rows on this one.
-    const span = props.endTime - props.startTime;
-    if (props.refreshKey === lastRefreshKey || span !== lastSpan) landed = false;
-    lastSpan = span;
-    load();
-  },
-  { immediate: true },
-);
-onBeforeUnmount(() => {
-  seq++;
-  cancelAll();
+watch(() => props.view, ask, { immediate: true });
+// After a Cancel the toggle names the rows that stay.
+useInsightsLoad().onEnd(() => {
+  if (shown.value) dim.value = shown.value.view.dim;
 });
-// The page's Cancel keeps the rows already shown.
-useAiOnCancel(() => {
-  seq++;
-  cancelAll();
-  dim.value = shownDim;
-  if (!landed) {
-    hits.value = [];
-    partialReasons.value = null;
-    failed.value = false;
-    cancelled.value = true;
-  }
-  loading.value = false;
-});
-defineExpose({ cancelAll });
 </script>

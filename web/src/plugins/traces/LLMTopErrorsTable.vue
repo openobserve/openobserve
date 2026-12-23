@@ -42,7 +42,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :empty-message="
         failed
           ? t('aiObservability.panels.topErrors.loadFailed')
-          : cancelled
+          : !shown
             ? t('emptyState.searchCancelled.title')
             : t('aiObservability.panels.topErrors.empty')
       "
@@ -79,7 +79,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, watch } from "vue";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OTable from "@/lib/core/Table/OTable.vue";
@@ -89,21 +89,17 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { COL, type OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import LLMPanelCard from "./LLMPanelCard.vue";
 import { renderPanelSql, type LLMPanelDef } from "./config/llmInsightsPanels";
-import { useLLMStreamQuery } from "./composables/useLLMStreamQuery";
-import { panelTableCache, selectionKey } from "./llmInsightsCache";
-import { useAiOnCancel } from "@/enterprise/composables/useAiCancelView";
+import type { InsightsView } from "./composables/useInsightsLoad";
+import { useShownAnswer } from "./composables/useShownAnswer";
+import { panelTableCache } from "./llmInsightsCache";
 import type { LLMPanelDrill } from "./llmInsightsDrill";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import { LLM_EVENT_TIME_FORMAT } from "@/utils/llmUtils";
 
 const props = defineProps<{
   panel: LLMPanelDef;
-  streamName: string;
-  startTime: number;
-  endTime: number;
-  /** Bare scope predicate (agent + search); "" for all. */
-  agentFilter?: string;
-  refreshKey?: number;
+  /** What the page asks this table for. */
+  view: InsightsView;
 }>();
 const emit = defineEmits<{
   (e: "drill", drill: LLMPanelDrill): void;
@@ -113,23 +109,14 @@ const emit = defineEmits<{
 const { t } = useI18nTyped();
 const store = useStore();
 const timezone = computed(() => store.state.timezone || "UTC");
-const { executeQuery, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
+const { shown, loading, load } = useShownAnswer<InsightsView, any[]>(panelTableCache);
 
-const rows = ref<any[]>([]);
-const loading = ref(false);
-const failed = ref(false);
-const partialReasons = ref<string[] | null>(null);
-// A Cancel before this selection's first answer leaves nothing known, which is not "no errors".
-const cancelled = ref(false);
-let landed = false;
-let lastSpan = 0;
+const rows = computed(() => shown.value?.answer ?? []);
+const partialReasons = computed(() => shown.value?.partialReasons ?? null);
+const failed = computed(() => shown.value?.answer === null);
 // Nothing to list: the card shrinks to its header so a healthy window costs no space.
-const isEmpty = computed(
-  () => !loading.value && !failed.value && !cancelled.value && rows.value.length === 0,
-);
+const isEmpty = computed(() => !loading.value && shown.value?.answer?.length === 0);
 watch(isEmpty, (empty) => emit("empty", empty), { immediate: true });
-let seq = 0;
-let lastRefreshKey = props.refreshKey;
 
 const columns: OTableColumnDef[] = [
   {
@@ -183,83 +170,28 @@ function whereParts(row: { operation?: string | null; operations?: number }): {
 }
 
 function onRowClick(row: any) {
-  emit("drill", { panel: props.panel, series: String(row.message ?? ""), atMicros: null });
-}
-
-async function load() {
-  if (seq > 0) cancelAll();
-  const mine = ++seq;
-  const forced = props.refreshKey !== lastRefreshKey;
-  lastRefreshKey = props.refreshKey;
-  if (!props.streamName || !props.startTime || !props.endTime) return;
-  // Only a refresh keeps the selection; Cancel must not leave another one's rows on this one.
-  const span = props.endTime - props.startTime;
-  if (!forced || span !== lastSpan) landed = false;
-  lastSpan = span;
-  const orgId = store.state.selectedOrganization?.identifier ?? "";
-  const ck = `${props.panel.id}::${selectionKey(orgId, props.streamName, props.agentFilter ?? "", props.startTime, props.endTime)}`;
-  const cached = !forced ? panelTableCache.get(ck) : undefined;
-  if (cached !== undefined) {
-    rows.value = cached;
-    partialReasons.value = null;
-    landed = true;
-    loading.value = false;
-    failed.value = false;
-    cancelled.value = false;
-    return;
-  }
-  const cacheGen = panelTableCache.getGeneration();
-  loading.value = true;
-  cancelled.value = false;
-  try {
-    const sql = renderPanelSql(props.panel.query.sql, {
-      stream: props.streamName,
-      startTime: props.startTime,
-      endTime: props.endTime,
-      interval: "",
-      agentFilter: props.agentFilter,
-    });
-    let reasons: string[] | null = null;
-    const hits = (await executeQuery(sql, props.startTime, props.endTime, "traces", {
-      onIncomplete: (why) => (reasons = why),
-    })) as any[];
-    if (mine !== seq) return;
-    if (!reasons) panelTableCache.set(ck, hits, cacheGen);
-    rows.value = hits;
-    partialReasons.value = reasons;
-    failed.value = false;
-    landed = true;
-  } catch (e) {
-    if (mine !== seq) return;
-    rows.value = [];
-    partialReasons.value = null;
-    failed.value = true;
-    landed = true;
-    console.error(`[LLM panel ${props.panel.id}] fetch error`, e);
-  } finally {
-    if (mine === seq) loading.value = false;
-  }
+  if (!shown.value) return;
+  emit("drill", {
+    panel: props.panel,
+    series: String(row.message ?? ""),
+    atMicros: null,
+    view: shown.value.view,
+  });
 }
 
 watch(
-  () => [props.streamName, props.startTime, props.endTime, props.agentFilter, props.refreshKey],
-  load,
+  () => props.view,
+  (view) => {
+    if (!view.stream || !view.startTime || !view.endTime) return;
+    const sql = renderPanelSql(props.panel.query.sql, {
+      stream: view.stream,
+      startTime: view.startTime,
+      endTime: view.endTime,
+      interval: "",
+      agentFilter: view.scope,
+    });
+    void load(view, `${props.panel.id}::${view.cacheKey}`, (run) => run(sql));
+  },
   { immediate: true },
 );
-onUnmounted(() => {
-  seq++;
-  cancelAll();
-});
-// The page's Cancel keeps the rows already shown.
-useAiOnCancel(() => {
-  seq++;
-  cancelAll();
-  if (loading.value && !landed) {
-    rows.value = [];
-    partialReasons.value = null;
-    failed.value = false;
-    cancelled.value = true;
-  }
-  loading.value = false;
-});
 </script>

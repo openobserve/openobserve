@@ -192,24 +192,31 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="llm-insights"
     />
 
-    <VersionCompareView
+    <!-- Kept mounted: it holds the picked versions, which the scope row still shows. -->
+    <AiCancelGate
       v-if="genAiAgentMappingAccess.allowed && compareMode"
-      pickers-target="#llm-insights-compare-pickers"
-      :version-list="compareVersionList"
-      :initial-pair="compareInitialPair"
-      :stream="effectiveStream"
-      :windows="versionCompare.windows.value"
-      :result="versionCompare.result.value"
-      :error-diff="versionCompare.errorDiff.value"
-      :sparklines-a="versionCompare.sparklinesA.value"
-      :sparklines-b="versionCompare.sparklinesB.value"
-      :sampled-note="versionCompare.sampledNote.value"
-      :loading="versionCompare.loading.value"
-      class="flex-1 overflow-y-auto pb-3"
-      data-test="llm-insights-compare-view"
-      @exit="exitCompareMode"
-      @run="onCompareRun"
-    />
+      :cancelled="versionCompare.cancelled.value"
+      keep-mounted
+      data-test="llm-insights-compare-cancelled"
+    >
+      <VersionCompareView
+        pickers-target="#llm-insights-compare-pickers"
+        :version-list="compareVersionList"
+        :initial-pair="compareInitialPair"
+        :stream="effectiveStream"
+        :windows="versionCompare.windows.value"
+        :result="versionCompare.result.value"
+        :error-diff="versionCompare.errorDiff.value"
+        :sparklines-a="versionCompare.sparklinesA.value"
+        :sparklines-b="versionCompare.sparklinesB.value"
+        :sampled-note="versionCompare.sampledNote.value"
+        :loading="versionCompare.loading.value"
+        class="flex-1 overflow-y-auto pb-3"
+        data-test="llm-insights-compare-view"
+        @exit="leaveCompareMode"
+        @run="onCompareRun"
+      />
+    </AiCancelGate>
 
     <!-- Single-select dashboard body — hidden entirely while compareMode is
          ON (VersionCompareView renders in its place above). Grouped under one
@@ -372,7 +379,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :samples-loading="dataHealthSamplesLoading"
           @rerun="loadDataHealth(true)"
           @load-samples="fetchSamples"
-          @view-trace="onViewTrace"
+          @view-trace="onHealthTrace"
         />
         <!-- A new agent version against the previous one. Enterprise only. -->
         <ReleaseWatchCard
@@ -528,11 +535,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <LLMTopErrorsTable
               v-if="panel.type === 'error-table'"
               :panel="panel"
-              :stream-name="effectiveStream"
-              :start-time="startTime"
-              :end-time="endTime"
-              :agent-filter="scopeClause"
-              :refresh-key="effectiveRefreshKey"
+              :view="view"
               @drill="onDrill"
               @empty="(e: boolean) => (emptyTables[panel.id] = e)"
             />
@@ -540,25 +543,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <LLMFailingToolsTable
               v-else-if="panel.type === 'tool-table'"
               :panel="panel"
-              :stream-name="effectiveStream"
-              :start-time="startTime"
-              :end-time="endTime"
-              :agent-filter="scopeClause"
-              :refresh-key="effectiveRefreshKey"
+              :view="view"
               @drill="onDrill"
               @empty="(e: boolean) => (emptyTables[panel.id] = e)"
             />
             <LLMSchemaPanel
               v-else
               :panel="panel"
-              :streamName="effectiveStream"
-              :startTime="startTime"
-              :endTime="endTime"
-              :agent-filter="scopeClause"
+              :view="view"
               :dashboard-id="panelCacheDashboardId"
               :folder-id="PANEL_CACHE_FOLDER"
               :alert-agent="effectiveAgent?.name ?? null"
-              :refresh-key="effectiveRefreshKey"
               @drill="onDrill"
             />
           </div>
@@ -567,11 +562,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- Below the trends: it breaks the cost trend down. -->
         <LLMCostAttribution
           v-if="hasEligibleStream"
-          :stream="effectiveStream"
-          :scope="scopeClause"
-          :start-time="startTime"
-          :end-time="endTime"
-          :refresh-key="effectiveRefreshKey"
+          :view="view"
           class="mt-2.5"
           @filter="openAttributionTraces"
         />
@@ -587,12 +578,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- The traces behind a clicked chart point or tile. -->
     <LLMTraceListDrawer
       v-model:open="traceListOpen"
-      :stream="effectiveStream"
-      :scope="scopeClause"
+      :stream="traceListView?.stream ?? effectiveStream"
+      :scope="traceListView?.scope ?? ''"
       :selection="traceListSelection"
       :title="traceListTitle"
       :subtitle="traceListSubtitle"
-      @view-trace="onViewTrace"
+      @view-trace="(id: string) => traceListView && openTrace(id, traceListView)"
       @filter="onFilterToModel"
       @open-in-traces="openTraceListInTraces"
     />
@@ -603,7 +594,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { ref, computed, nextTick, onMounted, onUnmounted, watch } from "vue";
+import { ref, computed, nextTick, onMounted, onUnmounted, shallowRef, watch } from "vue";
 import type { AcceptableValue } from "reka-ui";
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
@@ -705,7 +696,8 @@ import {
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import AiScopeBar from "@/enterprise/components/AIObservability/AiScopeBar.vue";
 import AiCancelGate from "@/enterprise/components/AIObservability/AiCancelGate.vue";
-import { useAiViewKey } from "@/enterprise/composables/useAiCancelView";
+import { useAiCancelViewState } from "@/enterprise/composables/useAiCancelView";
+import { provideInsightsLoad, sameView, type InsightsView } from "./composables/useInsightsLoad";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import LLMPartialChip from "./LLMPartialChip.vue";
@@ -740,6 +732,11 @@ const localRefreshGen = ref(0);
 let lastPageRefreshKey = props.refreshKey ?? 0;
 const effectiveRefreshKey = computed(() => (props.refreshKey ?? 0) + localRefreshGen.value);
 let disposed = false;
+const pageLoad = provideInsightsLoad(() => [
+  store.state.selectedOrganization?.identifier ?? "",
+  effectiveStream.value,
+  scopeClause.value,
+]);
 
 const {
   kpi,
@@ -748,6 +745,7 @@ const {
   p95Loading,
   p95Unavailable,
   partialReasons: kpiPartialReasons,
+  view: kpiView,
   error,
   fetchAll,
   restore,
@@ -761,6 +759,7 @@ const {
 const {
   health: dataHealth,
   checkedWindow: dataHealthWindow,
+  checkedStream: dataHealthStream,
   loading: dataHealthLoading,
   error: dataHealthError,
   samples: dataHealthSamples,
@@ -784,51 +783,27 @@ const unpricedModelNames = computed(() => {
       })
     : names;
 });
-let lastDataHealthScope = "";
-let shownDataHealthScope = "";
-function dataHealthScopeKey(start = props.startTime, end = props.endTime): string {
-  const agent = effectiveAgent.value;
-  return JSON.stringify([
-    store.state.selectedOrganization?.identifier ?? "",
-    effectiveStream.value,
-    agent?.name ?? "",
-    agent?.id ?? "",
-    agent?.env === ALL_AGENTS_VALUE ? "" : (agent?.env ?? ""),
-    agent?.version ?? "",
-    start,
-    end,
-  ]);
-}
-function hasCurrentDataHealth(start: number, end: number): boolean {
-  return (
-    (dataHealth.value !== null || dataHealthLoading.value) &&
-    lastDataHealthScope === dataHealthScopeKey(start, end)
-  );
-}
-function clearDataHealth() {
-  lastDataHealthScope = "";
-  shownDataHealthScope = "";
-  resetDataHealth();
-}
 function loadDataHealth(refresh = false, start = props.startTime, end = props.endTime) {
   const agent = effectiveAgent.value;
-  if (!dataHealthLoading.value) shownDataHealthScope = lastDataHealthScope;
-  lastDataHealthScope = dataHealthScopeKey(start, end);
-  fetchHealth(store.state.selectedOrganization?.identifier ?? "", {
-    stream_name: effectiveStream.value,
-    start_time: start,
-    end_time: end,
-    ...agentHealthScope(agent),
-    env: agent?.env === ALL_AGENTS_VALUE ? undefined : agent?.env,
-    version: agent?.version,
-    refresh,
-  });
+  fetchHealth(
+    store.state.selectedOrganization?.identifier ?? "",
+    {
+      stream_name: effectiveStream.value,
+      start_time: start,
+      end_time: end,
+      ...agentHealthScope(agent),
+      env: agent?.env === ALL_AGENTS_VALUE ? undefined : agent?.env,
+      version: agent?.version,
+      refresh,
+    },
+    pageLoad.viewKey(),
+  );
 }
 // The tile's unpriced note comes from the health check, so open the window it counted.
 function openUnpricedTab() {
   router.push(
     pricingGapsRoute(
-      effectiveStream.value,
+      dataHealthStream.value || effectiveStream.value,
       store.state.selectedOrganization?.identifier ?? "",
       dataHealthWindow.value,
     ),
@@ -996,7 +971,7 @@ async function fetchReleaseVersions(
   // Until an answer asked for since the last clear lands, the shared query may still hold or fetch an older one.
   const afresh = bypassCache || cacheGen !== versionsGeneration;
   const request = genAiAgentMappingService
-    .listVersionsForCompare(orgId, agentName, env, nowMicros, pageStart, afresh)
+    .listVersionsForCompare(orgId, agentName, env, nowMicros, pageStart, afresh, pageLoad.signal())
     .then((list) => {
       versionsGeneration = Math.max(versionsGeneration, cacheGen);
       releaseVersionsCache.set(key, list, cacheGen);
@@ -1011,11 +986,12 @@ async function fetchReleaseVersions(
 
 async function loadReleaseVersions() {
   const mine = ++releaseVersionSeq;
+  const load = pageLoad.signal();
+  const isLate = () => load.aborted || mine !== releaseVersionSeq;
   const forced = effectiveRefreshKey.value !== lastReleaseRefreshKey;
   lastReleaseRefreshKey = effectiveRefreshKey.value;
   const orgId = store.state.selectedOrganization?.identifier;
   if (
-    disposed ||
     !genAiAgentMappingAccess.allowed ||
     filterMode.value !== "agent" ||
     !orgId ||
@@ -1037,7 +1013,7 @@ async function loadReleaseVersions() {
       queryKey: genAiAgentKeys.all(orgId),
       refetchType: "none",
     });
-    if (disposed || mine !== releaseVersionSeq) return;
+    if (isLate()) return;
   }
   const res = await fetchReleaseVersions(
     orgId,
@@ -1046,7 +1022,7 @@ async function loadReleaseVersions() {
     props.startTime,
     forced,
   ).catch(() => null);
-  if (disposed || mine !== releaseVersionSeq) return;
+  if (isLate()) return;
   if (res !== null) {
     releaseVersionKey = res.key;
     releaseVersionList.value = res.list;
@@ -1111,7 +1087,25 @@ const filterClause = computed(() =>
 const scopeClause = computed(() =>
   [agentFilterClause.value, filterClause.value].filter(Boolean).join(" AND "),
 );
-useAiViewKey(() => [effectiveStream.value, scopeClause.value]);
+
+function viewOf(startTime: number, endTime: number): InsightsView {
+  const org = store.state.selectedOrganization?.identifier ?? "";
+  const stream = effectiveStream.value;
+  const scope = scopeClause.value;
+  return {
+    key: pageLoad.viewKey(),
+    cacheKey: selectionKey(org, stream, scope, startTime, endTime),
+    stream,
+    scope,
+    startTime,
+    endTime,
+    refreshKey: effectiveRefreshKey.value,
+  };
+}
+// What the panels are asked for. What they show carries the view it was asked for itself.
+const view = computed<InsightsView>((prev) =>
+  sameView(viewOf(props.startTime, props.endTime), prev),
+);
 
 const scopeBarRef = ref<{ openAgentPicker: () => void } | null>(null);
 const searchBarRef = ref<{ focus: () => void } | null>(null);
@@ -1210,42 +1204,44 @@ async function filterProblem(stream: string, query: string): Promise<string> {
 
 async function applySearch(query: string) {
   const mine = ++searchSeq;
+  const load = pageLoad.signal();
   searchError.value = "";
   rejectedSearch.value = "";
   if (query === searchQuery.value) return;
   const problem = query ? await filterProblem(effectiveStream.value, query) : "";
-  if (mine !== searchSeq) return;
+  if (load.aborted || mine !== searchSeq) return;
   if (problem) {
     searchError.value = problem;
     return;
   }
   searchQuery.value = query;
-  loadInsights(undefined, undefined, { skipDataHealth: true });
+  loadInsights();
 }
 
-watch(error, async (e) => {
+/** A failed load may owe its error to the applied filter; then the filter goes back to the bar with the reason. */
+async function checkFailedFilter() {
   const query = searchQuery.value;
-  // Cancel puts the last load's error back, and that load already checked its filter.
-  if (!e || !query || compareMode.value || cancelledSeq === loadSeq) return;
+  if (!query || compareMode.value) return;
+  const load = pageLoad.signal();
   const mine = ++searchSeq;
   const overlay = ++overlaySeq;
   checkingFilter.value = true;
   try {
     const problem = await filterProblem(effectiveStream.value, query);
-    if (!problem || mine !== searchSeq || query !== searchQuery.value) return;
+    if (load.aborted || !problem || mine !== searchSeq || query !== searchQuery.value) return;
     searchQuery.value = "";
     searchError.value = problem;
     rejectedSearch.value = query;
-    loadInsights(undefined, undefined, { skipDataHealth: true });
+    loadInsights();
   } finally {
     // A newer check owns the flag until it settles.
     if (overlay === overlaySeq) checkingFilter.value = false;
   }
-});
+}
 
 // Opens the matching traces in place so the dashboard's own filter stays as the user set it.
-function openAttributionTraces(dim: FilterDim, value: string) {
-  openTraceList({ seriesSql: FILTER_COLUMNS[dim], seriesValue: value }, raw(value));
+function openAttributionTraces(dim: FilterDim, value: string, of: InsightsView) {
+  openTraceList({ seriesSql: FILTER_COLUMNS[dim], seriesValue: value }, raw(value), of);
 }
 
 function setFilter(dim: FilterDim, value: string) {
@@ -1260,6 +1256,7 @@ function setFilter(dim: FilterDim, value: string) {
 // cheap) first; the wide-window `listVersionsForCompare` call is what actually
 // feeds the compare bar once entered (enumeration covers the retention window
 // and the page date-picker window, whichever reaches further back).
+const cancelView = useAiCancelViewState();
 const compareMode = ref(false);
 const compareVersionList = ref<GenAiAgentListItem[]>([]);
 // The pair to open on (Release watch's card); null lets the view pick latest vs previous.
@@ -1303,6 +1300,7 @@ let compareSeq = 0;
 async function enterCompareMode(pair?: { a: string; b: string }) {
   if (!pair && !canCompare.value) return;
   const mine = ++compareSeq;
+  const load = pageLoad.signal();
   compareInitialPair.value = pair ?? null;
   compareMode.value = true;
   const orgId = store.state.selectedOrganization?.identifier;
@@ -1317,7 +1315,11 @@ async function enterCompareMode(pair?: { a: string; b: string }) {
     env,
     props.startTime,
   ).catch(() => null);
-  if (disposed || mine !== compareSeq || !compareMode.value) return;
+  if (mine !== compareSeq || !compareMode.value) return;
+  if (load.aborted) {
+    versionCompare.cancelled.value = true;
+    return;
+  }
   compareVersionList.value = (res?.list ?? []).filter(
     (v) => v.source_stream === stream && (!unsetEnv || !v.env),
   );
@@ -1333,8 +1335,22 @@ function exitCompareMode() {
   comparePair.value = null;
   versionCompare.windows.value = null;
   versionCompare.result.value = null;
+  versionCompare.cancelled.value = false;
   // Force a fresh setPair() (and its intentional blank) on the next compare entry.
   lastComparePairKey.value = null;
+}
+
+const pageWindow = () => ({
+  start: props.startTime,
+  end: props.endTime,
+  picked: pageLoad.viewKey(),
+});
+
+/** Back to the page, which loads what it names now if a Cancel kept that from loading. */
+function leaveCompareMode() {
+  exitCompareMode();
+  if (cancelView?.cancelled.value || loadInFlight.value) return;
+  if (kpiView.value && kpiView.value.key !== pageLoad.viewKey()) void loadInsights();
 }
 
 async function onCompareRun(payload: {
@@ -1360,8 +1376,7 @@ async function onCompareRun(payload: {
   } else {
     versionCompare.updatePair(payload.a, payload.b);
   }
-  const sharedWindow =
-    payload.align === "sameWallClock" ? { start: props.startTime, end: props.endTime } : undefined;
+  const sharedWindow = payload.align === "sameWallClock" ? pageWindow() : undefined;
   await versionCompare.run(effectiveStream.value, payload.manual, sharedWindow);
   if (versionCompare.result.value && !versionCompare.errorA.value && !versionCompare.errorB.value) {
     analytics.track("agent_version_compare_completed", { align: payload.align });
@@ -1374,10 +1389,7 @@ async function onCompareRun(payload: {
 watch([() => props.startTime, () => props.endTime], async () => {
   if (!compareMode.value || compareAlign.value !== "sameWallClock") return;
   if (!versionCompare.windows.value) return;
-  await versionCompare.run(effectiveStream.value, undefined, {
-    start: props.startTime,
-    end: props.endTime,
-  });
+  await versionCompare.run(effectiveStream.value, undefined, pageWindow());
 });
 
 // Changing the agent identity (name or env) while comparing invalidates the
@@ -1486,13 +1498,8 @@ function ensurePanelCacheStub(id: string) {
 watch(
   () => store.state.selectedOrganization?.identifier,
   () => {
-    loadSeq++;
-    releaseVersionSeq++;
-    compareSeq++;
+    pageLoad.end();
     releaseVersionKey = "";
-    lastDataHealthScope = "";
-    shownDataHealthScope = "";
-    inFlightReleaseVersions.clear();
     clearDashboardStubs();
   },
   { flush: "sync" },
@@ -1539,15 +1546,18 @@ const alertPackOpen = ref(false);
 // --- Click-through -----------------------------------------------------------
 const traceListOpen = ref(false);
 const traceListSelection = ref<TraceListSelection | null>(null);
+// The view of the result the list was opened from.
+const traceListView = shallowRef<InsightsView | null>(null);
 const traceListTitle = ref<I18nText>(raw(""));
 const traceListSubtitle = ref<I18nText | undefined>(undefined);
 
-function openTraceList(sel: Partial<TraceListSelection>, title: I18nText) {
+function openTraceList(sel: Partial<TraceListSelection>, title: I18nText, of: InsightsView) {
   const selection: TraceListSelection = {
-    startTime: props.startTime,
-    endTime: props.endTime,
+    startTime: of.startTime,
+    endTime: of.endTime,
     ...sel,
   };
+  traceListView.value = of;
   traceListSelection.value = selection;
   traceListTitle.value = title;
   const tz = store.state.timezone || "UTC";
@@ -1562,11 +1572,10 @@ function openTraceList(sel: Partial<TraceListSelection>, title: I18nText) {
 function onDrill(d: LLMPanelDrill) {
   const drill = d.panel.drill;
   if (!drill) return;
-  const start = d.atMicros ?? props.startTime;
+  const { startTime, endTime } = d.view;
+  const start = d.atMicros ?? startTime;
   const end =
-    d.atMicros !== null
-      ? d.atMicros + autoHistogramBucketMicros(props.startTime, props.endTime)
-      : props.endTime;
+    d.atMicros !== null ? d.atMicros + autoHistogramBucketMicros(startTime, endTime) : endTime;
   // The series past the top N fold into "others": no one value selects them.
   if (d.panel.query.topSeries?.others && d.series === "others") return;
   // Usage with no model (agent span only) lists those traces, not a model.
@@ -1576,13 +1585,13 @@ function onDrill(d: LLMPanelDrill) {
   // The title names the series; the only empty one is the Top errors row with no message.
   const series = d.series || t("aiObservability.panels.topErrors.noMessage");
   const bySeries = !!drill.seriesSql && !agentOnly;
-  const bucket = { from: Math.max(start, props.startTime), to: Math.min(end, props.endTime) };
+  const bucket = { from: Math.max(start, startTime), to: Math.min(end, endTime) };
   // Traces binned by their first span are judged over the whole window, as the chart counted them.
   const byStart = !!drill.byTraceStart && d.atMicros !== null;
   openTraceList(
     {
-      startTime: byStart ? props.startTime : bucket.from,
-      endTime: byStart ? props.endTime : bucket.to,
+      startTime: byStart ? startTime : bucket.from,
+      endTime: byStart ? endTime : bucket.to,
       ...(byStart ? { startedFrom: bucket.from, startedTo: bucket.to } : {}),
       seriesSql: bySeries ? drill.seriesSql : undefined,
       seriesValue: bySeries ? (d.series ?? undefined) : undefined,
@@ -1591,6 +1600,7 @@ function onDrill(d: LLMPanelDrill) {
       llmSpans: drill.llmSpans,
     },
     t("llmInsightsDrill.title", { panel: t(d.panel.titleKey), series }),
+    d.view,
   );
 }
 
@@ -1601,13 +1611,14 @@ function onFilterToModel(model: string) {
 
 function openTraceListInTraces() {
   const sel = traceListSelection.value;
-  if (!sel) return;
+  const of = traceListView.value;
+  if (!sel || !of) return;
   const series =
     sel.seriesSql && sel.seriesValue !== undefined
       ? `${sel.seriesSql} = ${sqlLiteral(sel.seriesValue)}`
       : "";
   const where = [
-    scopeClause.value,
+    of.scope,
     series,
     // A span filter cannot say "no errored span in the trace", so an OK bar opens its errored traces too.
     sel.errored ? "span_status = 'ERROR'" : "",
@@ -1621,7 +1632,7 @@ function openTraceListInTraces() {
   const href = router.resolve({
     name: "traces",
     query: {
-      stream: effectiveStream.value,
+      stream: of.stream,
       from: String(sel.startedFrom ?? sel.startTime),
       to: String(sel.startedTo ?? sel.endTime),
       query: b64EncodeUnicode(where),
@@ -1632,15 +1643,23 @@ function openTraceListInTraces() {
   window.open(href, "_blank");
 }
 
-function onViewTrace(traceId: string) {
+function openTrace(
+  traceId: string,
+  { stream, startTime, endTime }: Pick<InsightsView, "stream" | "startTime" | "endTime">,
+) {
   if (!traceId) return;
-  drawerTrace.value = {
-    traceId,
-    stream: effectiveStream.value,
-    startTime: props.startTime,
-    endTime: props.endTime,
-  };
+  drawerTrace.value = { traceId, stream, startTime, endTime };
   traceDrawerOpen.value = true;
+}
+
+function onHealthTrace(traceId: string) {
+  const window = dataHealthWindow.value;
+  if (!window) return;
+  openTrace(traceId, {
+    stream: dataHealthStream.value,
+    startTime: window.start,
+    endTime: window.end,
+  });
 }
 
 // Load the trace-stream list at most once per mount. Both the initial mount
@@ -1827,7 +1846,8 @@ function tableSpansRow(id: string): boolean {
 
 // A tile lists the traces behind its number; the error tile lists only the failed ones.
 function openKpiTraces(card: KpiCard) {
-  openTraceList(card.id === "errors" ? { errored: true } : {}, card.label);
+  if (!kpiView.value) return;
+  openTraceList(card.id === "errors" ? { errored: true } : {}, card.label, kpiView.value);
 }
 
 const kpiCards = computed<KpiCard[]>(() => {
@@ -1944,21 +1964,6 @@ const kpiCards = computed<KpiCard[]>(() => {
   ];
 });
 
-// The KPI strip is dashboard-owned (fetched by useLLMInsights), so it can't ride
-// the chart panels' IndexedDB cache. `kpiCache` (shared module singleton — see
-// llmInsightsCache.ts) is its in-memory equivalent, keyed by the same
-// stream+agent+window scope and restored on a tab toggle / same-window revisit.
-function kpiCacheKey(start: number, end: number): string {
-  const agentKey = selectionAgentKey();
-  return selectionKey(
-    store.state.selectedOrganization?.identifier ?? "",
-    effectiveStream.value,
-    agentKey,
-    start,
-    end,
-  );
-}
-
 // Identity of the agent loadInsights last resolved and loaded for, and the load
 // that is between loading the agents and settling the selection. The
 // selected-agent watcher below skips both, so the selection loadInsights itself
@@ -1969,8 +1974,13 @@ let loadedAgentKey = "";
 let resolvingLoad = -1;
 // A load whose awaits resolve after a newer load began must not fetch, or its stale numbers win the tiles.
 let loadSeq = 0;
-// `loadSeq` as the last Cancel left it.
-let cancelledSeq = -1;
+
+/** A load with nothing to ask for: the one it replaces must not land, nor its failure cover this one's notice. */
+function endWithoutQueries() {
+  cancelAll();
+  error.value = null;
+  resetDataHealth();
+}
 
 // Single fetch entry point. Always pulls from the current props (which the
 // parent keeps in sync via `recomputeInsightsTimeRange`). Stream selector
@@ -1981,9 +1991,11 @@ let cancelledSeq = -1;
 async function loadInsights(
   startTime?: number,
   endTime?: number,
-  opts?: { force?: boolean; windowPicked?: boolean; skipDataHealth?: boolean },
+  opts?: { force?: boolean; windowPicked?: boolean },
 ) {
   const mine = ++loadSeq;
+  const load = pageLoad.signal();
+  const isLate = () => load.aborted || mine !== loadSeq;
   loadInFlight.value = true;
   try {
     const force = opts?.force ?? false;
@@ -2007,7 +2019,7 @@ async function loadInsights(
           queryKey: genAiAgentKeys.all(orgId),
           refetchType: "none",
         });
-        if (disposed || mine !== loadSeq) return;
+        if (isLate()) return;
       }
     }
     insightsWindow.value = { start, end };
@@ -2021,11 +2033,11 @@ async function loadInsights(
           ? loadAgents(start, end, force)
           : null;
       await streamsLoad;
-      if (disposed || mine !== loadSeq) return;
+      if (isLate()) return;
       if (availableStreams.value.length === 0) {
         scopeReady.value = true;
         syncFilterUrl();
-        clearDataHealth();
+        endWithoutQueries();
         return;
       }
       if (agentsLoad && (!modeExplicit.value || filterMode.value === "agent")) {
@@ -2034,7 +2046,7 @@ async function loadInsights(
     } finally {
       if (resolvingLoad === mine) resolvingLoad = -1;
     }
-    if (disposed || mine !== loadSeq) return;
+    if (isLate()) return;
     if ((!modeSettled || opts?.windowPicked) && !modeExplicit.value) {
       filterMode.value = resolveScopeMode(null, agents.value.length, agentsError.value);
     }
@@ -2072,27 +2084,24 @@ async function loadInsights(
     // Stream comes from the agent (Agent tab) or the picker (Stream tab).
     const stream = effectiveStream.value;
     if (!hasEligibleStream.value) {
-      clearDataHealth();
+      endWithoutQueries();
       return;
     }
     // A large non-agent scan waits for "Pick an agent" or "Run anyway"; nothing queries meanwhile.
     if (largeStreamHold(start, end) !== null) {
-      cancelAll();
-      // Another selection's failure must not cover this one's notice.
-      error.value = null;
-      clearDataHealth();
+      endWithoutQueries();
       return;
     }
-    // Data health ignores `q`, so skip only when a check for this scope is already loaded or in flight.
-    if (!opts?.skipDataHealth || !hasCurrentDataHealth(start, end)) {
-      loadDataHealth(force, start, end);
-    }
+    loadDataHealth(force, start, end);
 
-    const ck = kpiCacheKey(start, end);
-    const snap = !force ? kpiCache.get(ck) : undefined;
+    const asked = viewOf(start, end);
+    const snap = !force ? kpiCache.get(asked.cacheKey) : undefined;
     if (snap !== undefined) {
       // Also supersedes an in-flight load for the previous selection, which would otherwise land on these tiles.
-      restore(snap);
+      restore({
+        ...snap,
+        view: { ...asked, startTime: snap.view.startTime, endTime: snap.view.endTime },
+      });
       lastRunAt.value = snap.lastRunAt;
       return;
     }
@@ -2102,7 +2111,7 @@ async function loadInsights(
     kpiPending.value = true;
     switching.value = false;
     const schema = await getStream(stream, "traces", true).catch(() => null);
-    if (disposed || mine !== loadSeq) return;
+    if (isLate()) return;
     const costStatusTracked = (schema?.schema ?? []).some(
       (f: { name: string }) => f.name === "gen_ai_usage_cost_status",
     );
@@ -2114,19 +2123,22 @@ async function loadInsights(
       effectiveAgent.value,
       filterClause.value,
       costStatusTracked,
+      { view: asked },
     );
-    if (disposed || mine !== loadSeq) return;
+    if (isLate()) return;
+    if (error.value) void checkFailedFilter();
     // Snapshot this call's result so returning to this selection skips the network.
     // A failed P95 or a partial answer is not cached, so a return to this selection asks for it again.
     if (result && !p95Unavailable.value && !result.partialReasons) {
+      const { kpi, sparklines } = result;
       kpiCache.set(
-        ck,
-        { kpi: result.kpi, sparklines: result.sparklines, lastRunAt: lastRunAt.value },
+        asked.cacheKey,
+        { kpi, sparklines, lastRunAt: lastRunAt.value, view: asked },
         kpiGen,
       );
     }
   } finally {
-    if (mine === loadSeq) {
+    if (!isLate()) {
       switching.value = false;
       kpiPending.value = false;
       loadInFlight.value = false;
@@ -2204,27 +2216,28 @@ watch(
 // The header's Cancel/Refresh: the whole load and a compare run, not just the KPI summary.
 const loading = computed(() => loadInFlight.value || versionCompare.loading.value);
 
-// The header's Cancel; the agents request is shared, so it runs on and only its result is dropped.
-function cancel() {
-  // A load still waiting on the stream list or the agents must not go on to fetch.
-  cancelledSeq = ++loadSeq;
+// Cancel, another organization and leaving the page all end its load; nothing still on its way may land.
+pageLoad.onEnd(() => {
+  resolvingLoad = -1;
+  // The next load asks for itself: a request of this one may stop before it answers.
+  inFlightReleaseVersions.clear();
+  // The agents request is shared, so it runs on and only its result is dropped.
   dropAgentsLoad();
   loadInFlight.value = false;
   switching.value = false;
   kpiPending.value = false;
-  // cancelAll ends `kpiLoading`, which the watcher above stamps as a run; a cancelled load is not one.
+  // cancelAll ends `kpiLoading`, which the watcher above stamps as a run; an ended load is not one.
   const stamped = lastRunAt.value;
   cancelAll();
   lastRunAt.value = stamped;
-  if (dataHealthLoading.value) lastDataHealthScope = shownDataHealthScope;
-  cancelDataHealth();
+  cancelDataHealth(pageLoad.viewKey());
   versionCompare.cancel();
-  // A cancelled filter check never settles, so its result is dropped here.
-  searchSeq++;
-  overlaySeq++;
+  // A stopped filter check never settles, so its overlay ends here.
   checkingFilter.value = false;
   filterCheck.cancelAll();
-}
+});
+// The header's Cancel.
+const cancel = pageLoad.end;
 
 defineExpose({
   refresh,
@@ -2237,7 +2250,7 @@ defineExpose({
   // auto-exit-on-identity-change behavior (agent, env, stream) is assertable.
   compareMode,
   comparePair,
-  exitCompareMode,
+  exitCompareMode: leaveCompareMode,
   selectedAgentName,
   selectedEnv,
   selectedVersion,
@@ -2258,17 +2271,6 @@ onMounted(() => {
 // the user pays for work they don't see.
 onUnmounted(() => {
   disposed = true;
-  loadSeq++;
-  releaseVersionSeq++;
-  compareSeq++;
-  searchSeq++;
-  overlaySeq++;
-  cancelAll();
-  if (dataHealthLoading.value) lastDataHealthScope = shownDataHealthScope;
-  cancelDataHealth();
-  versionCompare.cancel();
-  filterCheck.cancelAll();
-  inFlightReleaseVersions.clear();
   clearDashboardStubs();
 });
 </script>

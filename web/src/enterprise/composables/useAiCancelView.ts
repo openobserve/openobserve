@@ -33,8 +33,9 @@ interface AiCancelViewContext {
   refresh: () => void;
   onRefresh: () => void;
   onCancel: () => void;
+  /** Names what the page stands on now; Cancel keeps data only while it names the data shown. */
+  viewKey: () => string;
   addViewKey: (key: () => unknown) => () => void;
-  addCancelHandler: (handler: () => void) => () => void;
 }
 
 const AI_CANCEL_VIEW: InjectionKey<AiCancelViewContext> = Symbol("aiCancelView");
@@ -47,7 +48,6 @@ export function provideAiCancelView(source: {
   refresh: () => void;
 }) {
   const keys = new Set<() => unknown>();
-  const cancelHandlers = new Set<() => void>();
   const viewKey = () => JSON.stringify([source.viewKey?.(), ...[...keys].map((key) => key())]);
 
   const cancelled = ref(false);
@@ -73,7 +73,6 @@ export function provideAiCancelView(source: {
     cancelPending = true;
     cancelled.value = shownView !== viewKey();
     cancelCount.value++;
-    cancelHandlers.forEach((handler) => handler());
   }
 
   const refresh = () => {
@@ -87,13 +86,10 @@ export function provideAiCancelView(source: {
     refresh,
     onRefresh,
     onCancel,
+    viewKey,
     addViewKey: (key) => {
       keys.add(key);
       return () => keys.delete(key);
-    },
-    addCancelHandler: (handler) => {
-      cancelHandlers.add(handler);
-      return () => cancelHandlers.delete(handler);
     },
   });
 
@@ -105,13 +101,6 @@ export function useAiViewKey(key: () => unknown) {
   const ctx = inject(AI_CANCEL_VIEW, null);
   if (!ctx) return;
   onBeforeUnmount(ctx.addViewKey(key));
-}
-
-/** Runs a descendant's own cancel with the page's, for panels that load on their own. */
-export function useAiOnCancel(handler: () => void) {
-  const ctx = inject(AI_CANCEL_VIEW, null);
-  if (!ctx) return;
-  onBeforeUnmount(ctx.addCancelHandler(handler));
 }
 
 export function useAiCancelViewState() {

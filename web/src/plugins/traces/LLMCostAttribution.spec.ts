@@ -32,11 +32,6 @@ vi.mock("vuex", () => ({
   useStore: () => ({ state: { selectedOrganization: { identifier: "o" } } }),
 }));
 
-const { cancelHandlers } = vi.hoisted(() => ({ cancelHandlers: [] as Array<() => void> }));
-vi.mock("@/enterprise/composables/useAiCancelView", () => ({
-  useAiOnCancel: (handler: () => void) => cancelHandlers.push(handler),
-}));
-
 const push = vi.fn();
 vi.mock("vue-router", () => ({ useRouter: () => ({ push }) }));
 
@@ -64,6 +59,7 @@ vi.mock("@/lib/core/Table/OTable.vue", () => ({
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import LLMCostAttribution from "./LLMCostAttribution.vue";
+import type { InsightsView } from "./composables/useInsightsLoad";
 import { clearInsightsCaches } from "./llmInsightsCache";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 
@@ -92,9 +88,23 @@ function respond(rows: ReturnType<typeof hit>[], totals?: Totals) {
 const segment = (w: any, key: string) => w.find(`[data-test="o-segmented-bar-segment-${key}"]`);
 const dot = (w: any, key: string) => w.find(`[data-test="row-${key}"] [aria-hidden="true"]`);
 
+/** What the page asks for, as LLMInsightsDashboard builds it. */
+const viewOf = (over: Partial<InsightsView> = {}): InsightsView => {
+  const view = {
+    key: "",
+    stream: "llm",
+    scope: "",
+    startTime: 1,
+    endTime: 2,
+    refreshKey: 0,
+    ...over,
+  };
+  return { cacheKey: `${view.scope}@${view.startTime}-${view.endTime}`, ...view };
+};
+
 async function mountPanel() {
   const wrapper = mount(LLMCostAttribution, {
-    props: { stream: "llm", scope: "", startTime: 1, endTime: 2 },
+    props: { view: viewOf() },
     global: {
       stubs: {
         OButton: { template: `<button v-bind="$attrs"><slot /></button>`, inheritAttrs: false },
@@ -132,7 +142,7 @@ describe("LLMCostAttribution share bar", () => {
     const before = segment(wrapper, "v:acme").element.style.backgroundColor;
 
     respond([hit("initech", 9), hit("acme", 1)]);
-    await wrapper.setProps({ scope: "x = 1" });
+    await wrapper.setProps({ view: viewOf({ scope: "x = 1" }) });
     await flushPromises();
 
     expect(segment(wrapper, "v:acme").element.style.backgroundColor).toBe(before);
@@ -145,7 +155,7 @@ describe("LLMCostAttribution dimension switch", () => {
     const wrapper = await mountPanel();
     const late = Promise.withResolvers<unknown[]>();
     executeQuery.mockReturnValue(late.promise);
-    await wrapper.setProps({ scope: "x = 1" });
+    await wrapper.setProps({ view: viewOf({ scope: "x = 1" }) });
     // feature_name is not in the schema: the panel shows the setup hint and must stay empty.
     wrapper.findComponent(OToggleGroup).vm.$emit("update:modelValue", "feature");
     await flushPromises();
@@ -180,55 +190,16 @@ describe("LLMCostAttribution dimension switch", () => {
   });
 });
 
-describe("LLMCostAttribution after Cancel", () => {
-  it("returns to the dimension whose rows are shown", async () => {
+describe("LLMCostAttribution row click", () => {
+  it("names the dimension and the view of the rows shown, not the ones still loading", async () => {
     respond([hit("gpt-4o", 6)]);
     const wrapper = await mountPanel();
     executeQuery.mockReturnValue(new Promise(() => {}));
-    const toggle = wrapper.findComponent(OToggleGroup);
-    toggle.vm.$emit("update:modelValue", "user");
-    await flushPromises();
-    expect(toggle.props("modelValue")).toBe("user");
-    expect(executeQuery).toHaveBeenCalledTimes(2);
-
-    cancelHandlers.at(-1)?.();
-    await flushPromises();
-    expect(toggle.props("modelValue")).toBe("model");
-    expect(wrapper.find('[data-test="row-v:gpt-4o"]').exists()).toBe(true);
-    // Going back asks for nothing.
-    expect(executeQuery).toHaveBeenCalledTimes(2);
-  });
-
-  it.each([
-    { name: "keeps the rows a refresh was to replace", switchFirst: false },
-    {
-      name: "does not keep another selection's rows under one that never answered",
-      switchFirst: true,
-    },
-  ])("$name", async ({ switchFirst }) => {
-    respond([hit("gpt-4o", 6)]);
-    const wrapper = await mountPanel();
-    executeQuery.mockReturnValue(new Promise(() => {}));
-    if (switchFirst) await wrapper.setProps({ scope: "agent = 'b'" });
-    await wrapper.setProps({ startTime: 60_001, endTime: 60_002, refreshKey: 1 });
-    cancelHandlers.at(-1)?.();
-    await flushPromises();
-    expect(wrapper.find('[data-test="row-v:gpt-4o"]').exists()).toBe(!switchFirst);
-    expect(wrapper.findComponent({ name: "OTable" }).props("emptyMessage")).toBe(
-      switchFirst ? "emptyState.searchCancelled.title" : "llmAttribution.empty",
-    );
-  });
-
-  it("still says it could not load when it stops the refresh of a failed load", async () => {
-    executeQuery.mockRejectedValueOnce(new Error("boom"));
-    const wrapper = await mountPanel();
-    executeQuery.mockReturnValue(new Promise(() => {}));
-    await wrapper.setProps({ refreshKey: 1 });
-    cancelHandlers.at(-1)?.();
-    await flushPromises();
-    expect(wrapper.findComponent({ name: "OTable" }).props("emptyMessage")).toBe(
-      "llmAttribution.loadFailed",
-    );
+    wrapper.findComponent(OToggleGroup).vm.$emit("update:modelValue", "user");
+    await wrapper.setProps({ view: viewOf({ startTime: 60_001, endTime: 60_002, refreshKey: 1 }) });
+    const table = wrapper.findComponent({ name: "OTable" });
+    table.vm.$emit("row-click", (table.props("data") as unknown[])[0]);
+    expect(wrapper.emitted("filter")).toEqual([["model", "gpt-4o", { ...viewOf(), dim: "model" }]]);
   });
 });
 

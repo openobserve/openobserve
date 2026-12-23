@@ -15,6 +15,7 @@
 
 // Filters are trace-level: a trace matches when any of its spans matches.
 
+import type { InsightsView } from "./composables/useInsightsLoad";
 import { TRACE_ERROR_SPANS_SQL, TRACE_ERRORED_SQL } from "./llmTraceOutcome";
 import {
   agentFallbackUsage,
@@ -33,6 +34,8 @@ export interface LLMPanelDrill {
   panel: LLMPanelDef;
   series: string | null;
   atMicros: number | null;
+  /** What the clicked result was asked for. */
+  view: InsightsView;
 }
 
 /** The span column a page click filters on (a model series, a Cost by row). */

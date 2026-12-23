@@ -67,6 +67,7 @@ vi.mock("./composables/useLLMInsights", () => ({
     sparklines: mockSparklines,
     loading: mockLoading,
     p95Loading: mockP95Loading,
+    view: ref(null),
     p95Unavailable: ref(false),
     partialReasons: ref(null),
     error: mockError,
@@ -475,6 +476,7 @@ describe("LLMInsightsDashboard — compare after a refresh", () => {
     expect(view.props("result")).not.toBeNull();
     mockFetchAll.mockClear();
     return {
+      wrapper,
       view,
       refresh: async () => {
         await (wrapper.vm as any).refresh();
@@ -508,6 +510,25 @@ describe("LLMInsightsDashboard — compare after a refresh", () => {
     expect(view.props("versionList")).toEqual(listed);
     expect(view.props("result")).not.toBeNull();
     expect(compareRuns()).toHaveLength(0);
+  });
+
+  it("compares nothing again when the refreshed list lands after Cancel, only on the next refresh", async () => {
+    const { wrapper, view, refresh } = await refreshInCompare();
+    const listed = view.props("versionList");
+    const moved = [{ ...AGENT_V15, last_seen: LAST_SEEN }, AGENT_V14];
+    let answer!: (list: unknown[]) => void;
+    mockListVersionsForCompare.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    await refresh();
+    (wrapper.vm as any).cancel();
+    answer(moved);
+    await flushPromises();
+    expect(view.props("versionList")).toEqual(listed);
+    expect(compareRuns()).toHaveLength(0);
+
+    mockListVersionsForCompare.mockResolvedValue(moved);
+    await refresh();
+    expect(view.props("versionList")).toEqual(moved);
+    expect(compareRuns()).toHaveLength(2);
   });
 });
 
@@ -642,6 +663,7 @@ describe("LLMInsightsDashboard — filter mode change", () => {
       null,
       "",
       false,
+      expect.anything(),
     );
   });
 });
@@ -663,6 +685,7 @@ describe("LLMInsightsDashboard — per-variant KPI cache", () => {
       expect.objectContaining({ version: "1.4.0" }),
       "",
       false,
+      expect.anything(),
     );
   });
 });

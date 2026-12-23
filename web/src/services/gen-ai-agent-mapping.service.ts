@@ -267,7 +267,7 @@ const genAiAgentMappingService = {
     return responses.flatMap((r) => r.data.results);
   },
   // Reaches back to the page start so every version the Version dropdown lists is offered as a compare slot.
-  // `afresh` waits out a request already running, which fetchQuery would join even when invalidated, and asks again.
+  // `afresh` waits out a running request (fetchQuery joins one even when invalidated), then asks unless aborted.
   listVersionsForCompare: async (
     orgIdentifier: string,
     agentName: string,
@@ -275,6 +275,7 @@ const genAiAgentMappingService = {
     nowMicros: number,
     pageStartMicros?: number,
     afresh = false,
+    signal?: AbortSignal,
   ): Promise<GenAiAgentListItem[]> => {
     const start = Math.min(nowMicros - RETENTION_MS * 1000, pageStartMicros ?? Infinity);
     const { start: qStart, end: qEnd } = quantizeRange(start, nowMicros, MEDIUM_STALE_TIME);
@@ -286,6 +287,7 @@ const genAiAgentMappingService = {
     if (afresh) {
       const scope = { queryKey: options.queryKey, exact: true };
       if (queryClient.isFetching(scope)) await queryClient.fetchQuery(options).catch(() => null);
+      signal?.throwIfAborted();
       await queryClient.invalidateQueries({ ...scope, refetchType: "none" });
     }
     const response = await queryClient.fetchQuery(options);

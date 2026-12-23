@@ -105,6 +105,10 @@ export function useVersionCompare() {
   let runToken = 0;
   // True until the run's result lands, its raw samples included.
   const running = ref(false);
+  // What the last run asked for and what the result is of: Cancel keeps a result only of the same.
+  let askedKey = "";
+  let shownKey = "";
+  const cancelled = ref(false);
   // What a run moves before its result lands; Cancel puts it back next to the result still shown.
   let before: {
     windows: CompareWindows | null;
@@ -129,10 +133,12 @@ export function useVersionCompare() {
   function setPair(variantA: GenAiAgentListItem, variantB: GenAiAgentListItem) {
     // The previous pair's queries must not run on or write into the new pair's arms.
     cancel();
+    cancelled.value = false;
     a.value = variantA;
     b.value = variantB;
     windows.value = null;
     result.value = null;
+    shownKey = "";
     errorDiff.value = null;
     armA.error.value = null;
     armB.error.value = null;
@@ -217,7 +223,7 @@ export function useVersionCompare() {
   async function run(
     stream: string,
     manualWindows?: { a?: { start: number; end: number }; b?: { start: number; end: number } },
-    sharedWindow?: { start: number; end: number },
+    sharedWindow?: { start: number; end: number; picked?: string },
   ): Promise<void> {
     const token = ++runToken;
     const live = () => token === runToken;
@@ -268,6 +274,9 @@ export function useVersionCompare() {
     if (manualWindows?.a) resolved.a = manualWindows.a;
     if (manualWindows?.b) resolved.b = manualWindows.b;
     running.value = true;
+    cancelled.value = false;
+    const versions = [va.env, va.version, vb.env, vb.version];
+    askedKey = JSON.stringify([versions, align.value, manualWindows, sharedWindow?.picked]);
     before ??= {
       windows: windows.value,
       sparklinesA: armA.sparklines.value,
@@ -395,6 +404,7 @@ export function useVersionCompare() {
     about: { errors?: ErrorDiff | null; note?: string } = {},
   ) {
     result.value = landed;
+    shownKey = askedKey;
     errorDiff.value = about.errors ?? null;
     sampledNote.value = about.note ?? null;
     before = null;
@@ -426,6 +436,7 @@ export function useVersionCompare() {
       armB.sparklines.value = before.sparklinesB;
     }
     before = null;
+    if (running.value) cancelled.value = shownKey !== askedKey;
     running.value = false;
   }
 
@@ -444,6 +455,8 @@ export function useVersionCompare() {
     sparklinesA: armA.sparklines,
     sparklinesB: armB.sparklines,
     loading: running,
+    /** The last run was cancelled, and the result left is of other versions, alignment or windows. */
+    cancelled,
     errorA: armA.error,
     errorB: armB.error,
     windows,

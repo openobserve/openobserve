@@ -17,7 +17,8 @@
 import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
 import { onQueryPurge, quantizeRange } from "@/composables/query/queryClient";
 import type { LLMKPI, LLMSparklineSeries } from "./composables/useLLMInsights";
-import type { AttributionHit } from "./llmAttribution";
+import type { InsightsView } from "./composables/useInsightsLoad";
+import type { AttributionAnswer } from "./llmAttribution";
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
 
 const MAX_ENTRIES = 60;
@@ -27,11 +28,12 @@ export function clearInsightsCaches(): void {
   for (const clear of cacheClearers) clear();
 }
 
-/** One KPI-strip result, snapshotted for a single selection+window. */
+/** One KPI-strip result with the view it was asked for. */
 export interface KpiSnapshot {
   kpi: LLMKPI;
   sparklines: LLMSparklineSeries;
   lastRunAt: number | null;
+  view: InsightsView;
 }
 
 const BUCKET_MS = 60_000;
@@ -54,6 +56,15 @@ export function selectionKey(
   const { start: s, end: e } = bucketRange(start, end);
   return `${org}::${stream}::${agent}::${s}-${e}`;
 }
+
+/** A panel's answer with the window it was asked for, which a return within the same minute may differ from. */
+export interface CachedAnswer<A> {
+  answer: A;
+  startTime: number;
+  endTime: number;
+}
+
+export type SelectionCache<T> = ReturnType<typeof createSelectionCache<T>>;
 
 export function createSelectionCache<T>(ttlMs = MEDIUM_STALE_TIME) {
   const map = new Map<string, { value: T; expiresAt: number }>();
@@ -106,6 +117,6 @@ export function createSelectionCache<T>(ttlMs = MEDIUM_STALE_TIME) {
 }
 
 export const kpiCache = createSelectionCache<KpiSnapshot>();
-export const panelTableCache = createSelectionCache<unknown[]>();
-export const costAttributionCache = createSelectionCache<AttributionHit[]>();
+export const panelTableCache = createSelectionCache<CachedAnswer<any[]>>();
+export const costAttributionCache = createSelectionCache<CachedAnswer<AttributionAnswer>>();
 export const releaseVersionsCache = createSelectionCache<GenAiAgentListItem[]>();

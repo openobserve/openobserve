@@ -19,11 +19,6 @@ vi.mock("./composables/useLLMStreamQuery", () => ({
   useLLMStreamQuery: () => ({ executeQuery, cancelAll: vi.fn() }),
 }));
 
-const { cancelHandlers } = vi.hoisted(() => ({ cancelHandlers: [] as Array<() => void> }));
-vi.mock("@/enterprise/composables/useAiCancelView", () => ({
-  useAiOnCancel: (handler: () => void) => cancelHandlers.push(handler),
-}));
-
 vi.mock("vuex", () => ({ useStore: () => ({ state: { timezone: "UTC" } }) }));
 
 vi.mock("vue-i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }));
@@ -47,13 +42,28 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import LLMFailingToolsTable from "./LLMFailingToolsTable.vue";
 import { LLM_INSIGHTS_PANELS } from "./config/llmInsightsPanels";
+import type { InsightsView } from "./composables/useInsightsLoad";
 import { clearInsightsCaches } from "./llmInsightsCache";
 
 const panel = LLM_INSIGHTS_PANELS.find((p) => p.id === "failing-tools")!;
 
-async function mountTable(agentFilter = "") {
+/** What the page asks for, as LLMInsightsDashboard builds it. */
+const viewOf = (over: Partial<InsightsView> = {}): InsightsView => {
+  const view = {
+    key: "",
+    stream: "llm",
+    scope: "",
+    startTime: 1,
+    endTime: 2,
+    refreshKey: 0,
+    ...over,
+  };
+  return { cacheKey: `${view.scope}@${view.startTime}-${view.endTime}`, ...view };
+};
+
+async function mountTable(scope = "") {
   const wrapper = mount(LLMFailingToolsTable, {
-    props: { panel, streamName: "llm", startTime: 1, endTime: 2, agentFilter },
+    props: { panel, view: viewOf({ scope }) },
   });
   await flushPromises();
   return wrapper;
@@ -76,7 +86,12 @@ describe("LLMFailingToolsTable", () => {
     expect(row.text()).toBe("25%");
     await row.trigger("click");
     expect(wrapper.emitted("drill")?.[0]).toEqual([
-      { panel, series: "web_search", atMicros: null },
+      {
+        panel,
+        series: "web_search",
+        atMicros: null,
+        view: viewOf({ scope: "gen_ai_agent_name = 'omp'" }),
+      },
     ]);
   });
 
@@ -86,61 +101,6 @@ describe("LLMFailingToolsTable", () => {
     expect(wrapper.find('[data-test="empty"]').text()).toBe(
       "aiObservability.panels.failingTools.loadFailed",
     );
-  });
-
-  it("says the search was cancelled, not that the window is clean, when Cancel beats the first answer", async () => {
-    executeQuery.mockReturnValue(new Promise(() => {}));
-    const wrapper = await mountTable();
-    cancelHandlers.at(-1)?.();
-    await flushPromises();
-    expect(wrapper.find('[data-test="empty"]').text()).toBe("emptyState.searchCancelled.title");
-    expect(wrapper.emitted("empty")?.at(-1)).toEqual([false]);
-  });
-
-  it("keeps the rows already shown when Cancel stops a refresh", async () => {
-    executeQuery.mockResolvedValueOnce([
-      { tool: "web_search", failures: 1, calls: 2, traces: 1, last_failed: 1 },
-    ]);
-    const wrapper = await mountTable();
-    executeQuery.mockReturnValueOnce(new Promise(() => {}));
-    await wrapper.setProps({ startTime: 60_001, endTime: 60_002, refreshKey: 1 });
-    cancelHandlers.at(-1)?.();
-    await flushPromises();
-    expect(wrapper.findAll('[data-test^="row-"]')).toHaveLength(1);
-    expect(wrapper.find('[data-test="empty"]').text()).toBe(
-      "aiObservability.panels.failingTools.empty",
-    );
-  });
-
-  it("does not keep another selection's rows when Cancel stops the refresh of one that never answered", async () => {
-    executeQuery.mockResolvedValueOnce([
-      { tool: "web_search", failures: 1, calls: 2, traces: 1, last_failed: 1 },
-    ]);
-    const wrapper = await mountTable("agent = 'a'");
-    executeQuery.mockReturnValue(new Promise(() => {}));
-    await wrapper.setProps({ agentFilter: "agent = 'b'" });
-    await wrapper.setProps({ refreshKey: 1 });
-    cancelHandlers.at(-1)?.();
-    await flushPromises();
-    expect(wrapper.findAll('[data-test^="row-"]')).toHaveLength(0);
-    expect(wrapper.find('[data-test="empty"]').text()).toBe("emptyState.searchCancelled.title");
-    expect(wrapper.emitted("empty")?.at(-1)).toEqual([false]);
-  });
-
-  it("still says it could not load when Cancel stops the refresh of a failed load", async () => {
-    executeQuery.mockResolvedValueOnce([{ tool: "grep", calls: 2, failures: 1 }]);
-    const wrapper = await mountTable();
-    executeQuery.mockRejectedValueOnce(new Error("boom"));
-    await wrapper.setProps({ refreshKey: 1 });
-    await flushPromises();
-    executeQuery.mockReturnValueOnce(new Promise(() => {}));
-    await wrapper.setProps({ refreshKey: 2 });
-    cancelHandlers.at(-1)?.();
-    await flushPromises();
-    expect(wrapper.find('[data-test="empty"]').text()).toBe(
-      "aiObservability.panels.failingTools.loadFailed",
-    );
-    expect(wrapper.emitted("empty")?.at(-1)).toEqual([false]);
   });
 
   it("draws an empty panel as an empty dashboard panel: the shared inline empty state", async () => {
@@ -211,7 +171,7 @@ describe("LLMFailingToolsTable", () => {
     executeQuery.mockResolvedValueOnce([
       { tool: "b", failures: 1, calls: 2, traces: 1, last_failed: 1 },
     ]);
-    await wrapper.setProps({ endTime: 120_000 });
+    await wrapper.setProps({ view: viewOf({ endTime: 120_000 }) });
     await flushPromises();
     landOld();
     await flushPromises();

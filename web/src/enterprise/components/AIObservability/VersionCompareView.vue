@@ -202,6 +202,7 @@ import type { AlignMode, CompareWindows } from "@/plugins/traces/versionCompare/
 import type { CompareResult } from "@/plugins/traces/versionCompare/compareResult";
 import { formatDuration, formatMicros } from "@/plugins/traces/versionCompare/formatDuration";
 import type { LLMSparklineSeries } from "@/plugins/traces/composables/useLLMInsights";
+import { useAiCancelViewState } from "@/enterprise/composables/useAiCancelView";
 import type { ErrorDiff } from "@/services/gen-ai-agent-mapping.service";
 
 defineOptions({ name: "VersionCompareView" });
@@ -442,10 +443,15 @@ interface ManualWindows {
   a?: { start: number; end: number };
   b?: { start: number; end: number };
 }
+const cancelView = useAiCancelViewState();
 // What the last requested run was based on.
 let ran: { seen: string; manual?: ManualWindows } | null = null;
+// Counts the Cancels too: a list that lands after one runs again even when nothing in it moved.
 const seenKey = () =>
-  JSON.stringify([armAMeta.value, armBMeta.value].map((v) => [v?.first_seen, v?.last_seen]));
+  JSON.stringify([
+    cancelView?.cancelCount.value,
+    ...[armAMeta.value, armBMeta.value].map((v) => [v?.first_seen, v?.last_seen]),
+  ]);
 
 function requestRun(manual?: ManualWindows) {
   const a = armAMeta.value;
