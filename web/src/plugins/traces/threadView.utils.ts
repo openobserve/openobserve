@@ -591,8 +591,7 @@ function withUnmatchedToolCalls(turnSpan: any, spans: any[]): any[] {
   const ids = new Set(spans.map((t) => String(t.gen_ai_tool_call_id ?? "")).filter(Boolean));
   // Spans without call ids cannot be matched to parts: trust the spans.
   if (spans.length && !ids.size) return spans;
-  const { toolCalls } = spanOutput(turnSpan, getOutputRaw(turnSpan));
-  const extra = toolCalls
+  const extra = spanToolCalls(turnSpan)
     // A call without a name has nothing to show on a card.
     .filter((c) => c.name && !ids.has(c.id) && (c.id || !spans.length))
     .map((c, i) => ({
@@ -679,6 +678,11 @@ const spanOutput = perSpan((payload) => {
   const decoded = decodeAnyValue(payload);
   return { messages: decodedOutputMessages(decoded), toolCalls: decodedToolCalls(decoded) };
 });
+
+/** `toolCallParts` of the span's own output, decoded once with its messages. */
+export function spanToolCalls(span: any): ToolCallPart[] {
+  return spanOutput(span, getOutputRaw(span)).toolCalls;
+}
 
 /** Tools fall back to a time-window match when SDKs flatten the parent chain. */
 export function buildTraceGroup(spans: any[]): TraceGroup | null {

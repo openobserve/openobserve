@@ -1217,8 +1217,7 @@ import {
   buildTurnDetail,
   classify,
   classifyCacheUse,
-  getOutputRaw,
-  toolCallParts,
+  spanToolCalls,
   type TurnCacheUse,
 } from "./threadView.utils";
 import { patternsForAgent, type HarnessPatternRule, type HarnessStripped } from "./harnessText";
@@ -1846,7 +1845,7 @@ function payloadOnlyToolCalls(traceId: string, llmSpans: any[], toolSpans: any[]
   if (toolSpans.length && !ids.size) return [];
   const out: any[] = [];
   for (const span of llmSpans) {
-    toolCallParts(getOutputRaw(span)).forEach((c, i) => {
+    spanToolCalls(span).forEach((c, i) => {
       // An id-less call can't be told apart from the tool spans.
       if (!c.name || ids.has(c.id) || (!c.id && toolSpans.length)) return;
       if (c.id) ids.add(c.id);
