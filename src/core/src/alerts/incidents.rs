@@ -98,6 +98,8 @@ const COHORT_IDS_SCANNED: u64 = 64;
 pub const FINDING_KIND_DIMENSION: &str = "autoobserve_finding";
 pub const FINDING_STREAM_TYPE_DIMENSION: &str = "stream_type";
 pub const FINDING_STREAM_NAME_DIMENSION: &str = "stream_name";
+/// Hidden: a service finding's engine entity id, which its stream and service cannot rebuild.
+pub const FINDING_ENTITY_DIMENSION: &str = "autoobserve_entity";
 /// Stored in `rca_off_reason` when `O2_INCIDENTS_RCA_ENABLED` (or incidents) is off.
 pub const RCA_OFF_DISABLED: &str = "rca_disabled";
 /// Stored when AI is off, no agent is set or the licence lacks AI (`rca_agent_available`).
@@ -2982,12 +2984,14 @@ pub(crate) async fn budgeted_page(
 }
 
 /// Never empty: an open incident with no group values is joined by any later dimensional alert.
+/// `service` is a service finding's (service, engine entity id); a stream finding has neither.
 pub fn finding_dimensions(
     decision_kind: &str,
     stream_type: &str,
     stream_name: &str,
+    service: Option<(&str, &str)>,
 ) -> HashMap<String, String> {
-    HashMap::from([
+    let mut dims = HashMap::from([
         (
             FINDING_KIND_DIMENSION.to_string(),
             decision_kind.to_string(),
@@ -3000,7 +3004,15 @@ pub fn finding_dimensions(
             FINDING_STREAM_NAME_DIMENSION.to_string(),
             stream_name.to_string(),
         ),
-    ])
+    ]);
+    if let Some((service, entity_id)) = service {
+        dims.insert(
+            config::meta::oncall::SERVICE_DIMENSION.to_string(),
+            service.to_string(),
+        );
+        dims.insert(FINDING_ENTITY_DIMENSION.to_string(), entity_id.to_string());
+    }
+    dims
 }
 
 /// One member recovering doesn't end it; acknowledged, assigned and security cases close by hand.
@@ -5846,7 +5858,7 @@ fn cohort_title_of(
         o2_enterprise::enterprise::autoobserve::plugins::stream::cohort_title(
             dim(FINDING_KIND_DIMENSION)?,
             dim(FINDING_STREAM_TYPE_DIMENSION)?,
-            dim(FINDING_STREAM_NAME_DIMENSION)?,
+            dim(config::meta::oncall::SERVICE_DIMENSION).or(dim(FINDING_STREAM_NAME_DIMENSION))?,
             members.len(),
         ),
     )
@@ -10040,7 +10052,7 @@ mod tests {
                 org_id: org_id.to_string(),
                 subject_id: "autoobserve:finding-a".to_string(),
                 title: TITLE.to_string(),
-                dimensions: finding_dimensions("stream_silence", "logs", "checkout"),
+                dimensions: finding_dimensions("stream_silence", "logs", "checkout", None),
                 triggered_at: at,
                 streams: vec![("logs".to_string(), "checkout".to_string())],
                 page_title: TITLE.to_string(),
@@ -10058,7 +10070,7 @@ mod tests {
                 org_id: org_id.to_string(),
                 subject_id: format!("autoobserve:{kind}-{name}"),
                 title: title.clone(),
-                dimensions: finding_dimensions(kind, "logs", &name),
+                dimensions: finding_dimensions(kind, "logs", &name, None),
                 triggered_at: at,
                 streams: vec![("logs".to_string(), name)],
                 page_title: title,
@@ -12248,6 +12260,7 @@ mod tests {
                 action: ActionKind::Investigate,
                 signal_at: ONSET,
                 peers: Vec::new(),
+                details: std::collections::BTreeMap::new(),
             };
             let f = finding_incident(&page_subject(&request).unwrap(), &org, &[]);
             let id = open(&f, &pager).await.unwrap();
@@ -14152,7 +14165,7 @@ mod tests {
     fn finding_dims_never_absorb_or_are_absorbed_by_an_alert() {
         use config::meta::alerts::incidents::DimensionRelationship;
 
-        let ours = finding_dimensions("stream_silence", "logs", "checkout");
+        let ours = finding_dimensions("stream_silence", "logs", "checkout", None);
         assert_eq!(ours.len(), 3);
         assert_eq!(ours[FINDING_KIND_DIMENSION], "stream_silence");
         assert_eq!(ours[FINDING_STREAM_TYPE_DIMENSION], "logs");
@@ -14161,6 +14174,21 @@ mod tests {
         assert_eq!(
             DimensionRelationship::check(&ours, &alert),
             DimensionRelationship::PartialOverlap
+        );
+        let entity = "default/gateway@k8s:prod-eu/shop";
+        let service = finding_dimensions(
+            "service_errors",
+            "traces",
+            "default",
+            Some(("gateway", entity)),
+        );
+        assert_eq!(service.len(), 5);
+        assert_eq!(service["service"], "gateway");
+        assert_eq!(service[FINDING_ENTITY_DIMENSION], entity);
+        assert_eq!(
+            DimensionRelationship::check(&service, &alert),
+            DimensionRelationship::Incompatible,
+            "another service's alert never joins a service finding"
         );
         assert_eq!(
             DimensionRelationship::check(&ours, &HashMap::new()),

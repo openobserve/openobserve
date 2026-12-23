@@ -28,6 +28,7 @@ import {
   issueSparkPoints,
   issueEndUs,
   issueMeta,
+  issueNext,
   issueSparkMarkers,
   issueStreams,
   issueTimeline,
@@ -111,6 +112,30 @@ describe("issueMeta", () => {
       "40 minutes",
       "2 streams → 1 incident",
     ]);
+  });
+
+  it("a recovered service finding ends at its members' return, not at a stream's", () => {
+    const svc = (backMin: number | null) => ({
+      ...member("gateway", 0, backMin),
+      stream_type: null,
+      stream_name: null,
+    });
+    const service = item({
+      finding: {
+        ...item().finding,
+        kind: "service_errors",
+        stream_type: null,
+        stream_name: null,
+        service: "gateway",
+      },
+      incident: { ...item().incident, status: "resolved" },
+      members: [svc(20), svc(30)],
+    });
+    expect(issueEndUs(service)).toBe(us + 30 * MIN_US);
+    expect(issueEndUs({ ...service, members: [svc(20), svc(null)] })).toBeNull();
+    expect(String(issueNext(gt, zone, service, T0))).toBe(
+      "Nothing to do now: the error rate is back to usual.",
+    );
   });
 
   it("a resolved incident with no recorded return shows only its start", () => {

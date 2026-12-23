@@ -13272,13 +13272,14 @@
         "stream_silence": "Stopped sending data",
         "stream_drop": "Volume dropped sharply",
         "stream_rise": "Volume rose sharply",
+        "service_errors": "Error rate rose sharply",
         "other": "Stream finding"
       },
       "findingDetailsHeader": "Finding details",
       "findingWhatHappened": "What happened",
       "findingStarted": "Started",
-      "findingNote": "AutoObserve opened this incident from a stream finding, so there is no alert rule to show.",
-      "findingNoteNoFacts": "AutoObserve opened this incident from a stream finding. Its stream details are not available.",
+      "findingNote": "AutoObserve opened this incident from a finding, so there is no alert rule to show.",
+      "findingNoteNoFacts": "AutoObserve opened this incident from a finding. Its details are not available.",
       "clickOnTriggerToViewDetails": "Click on a trigger in the table to view details",
       "refreshCorrelatedData": "Refresh correlated data",
       "showingCorrelatedTraces": "Showing correlated traces from incident timeframe",
@@ -13646,6 +13647,8 @@
       "correlatedByFinding": "AutoObserve finding",
       "triggerLabel": "{key}: {value}",
       "triggerLabelKey": "{key}:",
+      "findingService": "Service",
+      "findingWindow": "Judged over",
       "findingStreamType": "Stream type",
       "findingStreamName": "Stream name",
       "map": {
@@ -35488,11 +35491,11 @@
         "page": {
           "paged": "Paged {team}",
           "pagedTeam": "Paged the on-call team",
-          "unrouted": "Nobody was paged: when it stopped, no on-call team owned this service and the org had no default team.",
+          "unrouted": "Nobody was paged: no on-call team owned this service and the org had no default team.",
           "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
           "pending": "Paging on-call: the on-call service hasn't confirmed the page yet."
         },
-        "nextRouting": "Set up on-call routing so the next stop pages someone.",
+        "nextRouting": "Set up on-call routing so the next incident pages someone.",
         "recoveredAt": "Back at {time}.",
         "stream_silence": {
           "headline": "{count} streams stopped sending data",
@@ -35526,6 +35529,13 @@
           "recovered": "{stream} ({type}) is back to its usual volume. It rose at {time}.",
           "recoveredMany": "{streams} are back to their usual volume. They rose at {time}.",
           "recoveredSome": "Back to usual: {streams}."
+        },
+        "service_errors": {
+          "headline": "{count} services have a much higher error rate than usual",
+          "why": "{service} has had a much higher error rate than usual since {time}.",
+          "next": "Check recent deploys of the service and the services it calls. The incident resolves once its error rate is back to usual.",
+          "recovered": "{service} is back to its usual error rate. It rose at {time}.",
+          "nextResolved": "Nothing to do now: the error rate is back to usual."
         }
       }
     },

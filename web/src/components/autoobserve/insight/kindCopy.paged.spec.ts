@@ -79,10 +79,10 @@ describe("pagedFindingCopy (W2)", () => {
     const c = copy(item({ page: page("unrouted") }));
     expect(c.page).toEqual({
       tone: "warning",
-      text: "Nobody was paged: when it stopped, no on-call team owned this service and the org had no default team.",
+      text: "Nobody was paged: no on-call team owned this service and the org had no default team.",
       routing: true,
     });
-    expect(c.next).toContain("Set up on-call routing so the next stop pages someone.");
+    expect(c.next).toContain("Set up on-call routing so the next incident pages someone.");
   });
 
   it("failed is red with the one fixed reason", () => {
@@ -124,7 +124,7 @@ describe("pagedFindingCopy (W2)", () => {
     expect(c.headline).toBe("12 streams stopped sending data");
     expect(c.why).toBe("ingest_1, ingest_2, ingest_3, and 9 more have sent no data since 9:12 AM.");
     expect(c.next).toBe(
-      "One cause is likely, such as a shared collector. Set up on-call routing so the next stop pages someone.",
+      "One cause is likely, such as a shared collector. Set up on-call routing so the next incident pages someone.",
     );
   });
 
@@ -193,6 +193,21 @@ describe("pagedFindingCopy (W2)", () => {
   it("a resolved drop says the volume is back to usual", () => {
     const c = copy(resolved(item({ kind: "stream_drop" })));
     expect(c.why).toBe("ingest_a (logs) is back to its usual volume. It dropped at 9:12 AM.");
+  });
+
+  it("a service error names the service while open and once its error rate is back", () => {
+    const i = item({ kind: "service_errors" });
+    i.finding = { ...i.finding, stream_type: null, stream_name: null, service: "gateway" };
+    expect(copy(i).why).toBe("gateway has had a much higher error rate than usual since 9:12 AM.");
+    expect(copy(i).next).toBe(
+      "Check recent deploys of the service and the services it calls. The incident resolves once its error rate is back to usual.",
+    );
+    i.members = [{ ...member(1), stream_type: null, stream_name: null, recovered_at: BACK_US }];
+    const c = copy(resolved(i));
+    expect(c.why).toBe(
+      "gateway is back to its usual error rate. It rose at 9:12 AM. Back at 9:25 AM.",
+    );
+    expect(c.next).toBeNull();
   });
 
   it("a pending page says the page is waiting on the on-call service", () => {

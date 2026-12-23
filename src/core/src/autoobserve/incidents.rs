@@ -41,7 +41,8 @@ use o2_enterprise::enterprise::{
         api::{Deps, Page},
         context::{
             self, COHORT_NAMES_SHOWN, CohortStreams, IssueContext, IssueIncident, IssueRef,
-            SpentPage, ViewerResolver, for_issues, issue_by_id, issue_for, issues_for,
+            SpentPage, ViewerResolver, for_issues, issue_by_finding, issue_by_id, issue_for,
+            issues_by_finding, issues_for,
         },
         contract::ActionRequest,
         decisions::{Action, Change, DecisionView},
@@ -74,7 +75,8 @@ const UNROUTED_SCANNED: u64 = 500;
 const KEPT_OPEN: &str = "This incident stays open because someone acknowledged or was assigned it; \
                          resolve it when you are done.";
 
-/// A finding's decision kind, stream entity id and onset.
+/// A finding's decision kind, the key its issue is read by and its onset: a stream finding's entity
+/// id, or a service finding's own id (`SERVICE_ERRORS` rows are looked up by finding id).
 type IssueKey = (String, String, i64);
 /// One member's issue lookup: its incident's index and its key.
 type MemberIssue = (usize, IssueKey);
@@ -221,6 +223,9 @@ pub struct FindingView {
     pub kind: Option<String>,
     pub stream_type: Option<String>,
     pub stream_name: Option<String>,
+    /// The traced service of a service finding; omitted for a stream finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
     pub first_seen_at: i64,
 }
 
@@ -300,12 +305,17 @@ pub fn finding_incident(s: &PageSubject, org: &str, records: &[ServiceRecord]) -
         org_id: org.to_string(),
         subject_id: format!("{SUBJECT_PREFIX}{}", s.finding_id),
         title: s.title.clone(),
-        dimensions: finding_dimensions(&s.decision_kind, &s.stream_type, &s.stream_name),
+        dimensions: finding_dimensions(
+            &s.decision_kind,
+            &s.stream_type,
+            &s.stream_name,
+            s.service.as_deref().map(|svc| (svc, s.entity_id.as_str())),
+        ),
         triggered_at: s.signal_at,
         page_title: cohort_title(
             &s.decision_kind,
             &s.stream_type,
-            &s.stream_name,
+            s.service.as_deref().unwrap_or(&s.stream_name),
             streams.len(),
         ),
         streams,
@@ -403,9 +413,11 @@ pub async fn attach_context(
     }
     let members = member_issues(org, items);
     let keys: Vec<IssueKey> = members.iter().map(|(_, key)| key.clone()).collect();
-    let issues = issues_for(&SearchAdapter, org, &keys).await?;
-    // `per_incident` zips members with answers, so a short answer would drop issues silently.
-    anyhow::ensure!(issues.len() == keys.len(), "one issue answer per member");
+    let (services, streams): (Vec<IssueKey>, Vec<IssueKey>) =
+        keys.iter().cloned().partition(is_service_key);
+    let streams = issues_for(&SearchAdapter, org, &streams).await?;
+    let services = issues_by_finding(&SearchAdapter, org, &services).await?;
+    let issues = in_key_order(&keys, streams, services)?;
     let grouped = per_incident(org, items, &members, issues);
     let found: Vec<IssueRef> = grouped.iter().flatten().cloned().collect();
     if found.is_empty() {
@@ -482,6 +494,7 @@ pub fn item_of(
             kind: dim(FINDING_KIND_DIMENSION),
             stream_type: dim(FINDING_STREAM_TYPE_DIMENSION),
             stream_name: dim(FINDING_STREAM_NAME_DIMENSION),
+            service: dim(config::meta::oncall::SERVICE_DIMENSION),
             first_seen_at: link.alert_fired_at,
         },
         incident: IncidentView {
@@ -640,11 +653,12 @@ fn decision_line(change: Change, view: &DecisionView) -> Option<String> {
     }
 }
 
-/// Each AutoObserve firing of an incident as the issue it pages for: kind, stream and onset.
+/// Each AutoObserve firing of an incident as the issue it pages for; `kind` is the incident's.
 fn member_firings(
     org: &str,
     links: &[alert_incident_alerts::Model],
     names: &HashMap<String, (String, String)>,
+    kind: Option<&str>,
 ) -> Vec<IssueKey> {
     let mut out = BTreeSet::new();
     for link in links
@@ -654,12 +668,8 @@ fn member_firings(
         let Some(id) = link.alert_id.strip_prefix(SUBJECT_PREFIX) else {
             continue;
         };
-        let Some((stream_type, name)) = names.get(id) else {
-            continue;
-        };
-        let entity = format!("{stream_type}/{name}");
-        if let Some(kind) = paged_kind(org, id, &entity) {
-            out.insert((kind.to_string(), entity, link.alert_fired_at));
+        if let Some((kind, key)) = member_key(org, kind, id, names.get(id)) {
+            out.insert((kind, key, link.alert_fired_at));
         }
     }
     out.into_iter().collect()
@@ -702,12 +712,17 @@ fn issue_incident(
     }
 }
 
-/// The finding's decision kind, its stream's entity id and the onset of its current firing.
+/// The finding's decision kind, its issue's lookup key and the onset of its current firing.
 fn issue_key(item: &AutoObserveIncident) -> Option<IssueKey> {
     let f = &item.finding;
-    let entity_id = format!("{}/{}", f.stream_type.as_ref()?, f.stream_name.as_ref()?);
+    let kind = f.kind.clone()?;
+    let key = if kind == decision_kinds::SERVICE_ERRORS {
+        f.id.clone()
+    } else {
+        format!("{}/{}", f.stream_type.as_ref()?, f.stream_name.as_ref()?)
+    };
     let onset = current_onset(item, &f.id).unwrap_or(f.first_seen_at);
-    Some((f.kind.clone()?, entity_id, onset))
+    Some((kind, key, onset))
 }
 
 /// The finding's newest firing in the incident, the episode `next_step::finding_key` runs RCA on.
@@ -724,14 +739,12 @@ fn member_issues(org: &str, items: &[AutoObserveIncident]) -> Vec<MemberIssue> {
         if item.members.is_empty() {
             out.extend(issue_key(item).map(|key| (n, key)));
         }
+        let kind = item.finding.kind.as_deref();
         for m in &item.members {
-            let (Some(stream_type), Some(name)) = (&m.stream_type, &m.stream_name) else {
-                continue;
-            };
-            let entity = format!("{stream_type}/{name}");
-            if let Some(kind) = paged_kind(org, &m.id, &entity) {
+            let stream = m.stream_type.clone().zip(m.stream_name.clone());
+            if let Some((kind, key)) = member_key(org, kind, &m.id, stream.as_ref()) {
                 let onset = current_onset(item, &m.id).unwrap_or(m.first_seen_at);
-                out.push((n, (kind.to_string(), entity, onset)));
+                out.push((n, (kind, key, onset)));
             }
         }
     }
@@ -799,10 +812,21 @@ async fn report_response(
     {
         return Ok(());
     }
-    let keys = member_firings(org, &links, &stream_names(org).await);
+    // Every member of a cohort shares its incident's kind, which says how its issue is read.
+    let incident = infra::table::alert_incidents::get(org, incident_id).await?;
+    let kind = incident.as_ref().and_then(|i| {
+        let kind = i.group_values.get(FINDING_KIND_DIMENSION)?;
+        kind.as_str().map(str::to_string)
+    });
+    let keys = member_firings(org, &links, &stream_names(org).await, kind.as_deref());
     let deps = Deps::live().map_err(|e| anyhow::anyhow!("AutoObserve is not running: {e:?}"))?;
-    for (kind, entity_id, onset_us) in keys {
-        if let Some(issue) = issue_for(&SearchAdapter, org, &kind, &entity_id, onset_us).await? {
+    for (kind, key, onset_us) in keys {
+        let issue = if kind == decision_kinds::SERVICE_ERRORS {
+            issue_by_finding(&SearchAdapter, org, &kind, &key, onset_us).await?
+        } else {
+            issue_for(&SearchAdapter, org, &kind, &key, onset_us).await?
+        };
+        if let Some(issue) = issue {
             outcomes::report(&deps, responded.report(org, issue)).await;
         }
     }
@@ -948,9 +972,54 @@ async fn routes_nowhere(org: &str, members: &[MemberView]) -> anyhow::Result<boo
     Ok(routed.team_id().is_none())
 }
 
-/// The paged decision kind whose finding on this stream has this id.
+/// A member's kind and lookup key: a service finding by its own id, a stream finding by its
+/// stream's entity; `kind` is the incident's, which every member of a cohort shares.
+fn member_key(
+    org: &str,
+    kind: Option<&str>,
+    finding: &str,
+    stream: Option<&(String, String)>,
+) -> Option<(String, String)> {
+    if kind == Some(decision_kinds::SERVICE_ERRORS) {
+        return Some((
+            decision_kinds::SERVICE_ERRORS.to_string(),
+            finding.to_string(),
+        ));
+    }
+    let (stream_type, name) = stream?;
+    let entity = format!("{stream_type}/{name}");
+    paged_kind(org, finding, &entity).map(|kind| (kind.to_string(), entity))
+}
+
+fn is_service_key(key: &IssueKey) -> bool {
+    key.0 == decision_kinds::SERVICE_ERRORS
+}
+
+/// Each key's issue in key order from the two reads; a short answer errors, never drops an issue.
+fn in_key_order(
+    keys: &[IssueKey],
+    streams: Vec<Option<IssueRef>>,
+    services: Vec<Option<IssueRef>>,
+) -> anyhow::Result<Vec<Option<IssueRef>>> {
+    let wanted = keys.iter().filter(|k| is_service_key(k)).count();
+    anyhow::ensure!(
+        services.len() == wanted && streams.len() == keys.len() - wanted,
+        "one issue answer per member"
+    );
+    let (mut streams, mut services) = (streams.into_iter(), services.into_iter());
+    let next = |k: &IssueKey| {
+        if is_service_key(k) {
+            services.next()
+        } else {
+            streams.next()
+        }
+    };
+    Ok(keys.iter().map(next).map(Option::flatten).collect())
+}
+
+/// The stream decision kind whose finding on this stream has this id.
 fn paged_kind(org: &str, finding: &str, entity: &str) -> Option<&'static str> {
-    decision_kinds::PAGED
+    decision_kinds::STREAM
         .iter()
         .find(|kind| finding_id(org, kind, entity) == finding)
         .copied()
@@ -967,7 +1036,7 @@ async fn stream_names(org: &str) -> HashMap<String, (String, String)> {
     let mut names = HashMap::new();
     for (stream_type, name) in streams {
         let entity = format!("{stream_type}/{name}");
-        for kind in decision_kinds::PAGED {
+        for kind in decision_kinds::STREAM {
             names.insert(
                 finding_id(org, kind, &entity),
                 (stream_type.to_string(), name.clone()),
@@ -997,6 +1066,7 @@ mod tests {
             action: ActionKind::Investigate,
             signal_at: 1_762_300_000_000_000,
             peers: Vec::new(),
+            details: BTreeMap::new(),
         };
         page_subject(&request).unwrap()
     }
@@ -1052,7 +1122,13 @@ mod tests {
     }
 
     fn finding_dims() -> serde_json::Value {
-        serde_json::to_value(finding_dimensions("stream_silence", "logs", "checkout")).unwrap()
+        serde_json::to_value(finding_dimensions(
+            "stream_silence",
+            "logs",
+            "checkout",
+            None,
+        ))
+        .unwrap()
     }
 
     #[test]
@@ -1110,7 +1186,32 @@ mod tests {
         assert_eq!(f.triggered_at, s.signal_at);
         assert_eq!(
             f.dimensions,
-            finding_dimensions("stream_silence", "logs", "checkout")
+            finding_dimensions("stream_silence", "logs", "checkout", None)
+        );
+
+        let entity = "default/gateway@k8s:prod-eu/shop";
+        let gateway = PageSubject {
+            decision_kind: decision_kinds::SERVICE_ERRORS.into(),
+            stream_type: "traces".into(),
+            stream_name: "default".into(),
+            entity_id: entity.into(),
+            service: Some("gateway".into()),
+            ..subject()
+        };
+        let f = finding_incident(&gateway, "demo-org", &records);
+        assert_eq!(
+            f.dimensions,
+            finding_dimensions(
+                "service_errors",
+                "traces",
+                "default",
+                Some(("gateway", entity))
+            )
+        );
+        assert_eq!(
+            f.page_title,
+            page_title(decision_kinds::SERVICE_ERRORS, "traces", "gateway"),
+            "a service page names the service, not its trace stream"
         );
     }
 
@@ -1134,6 +1235,7 @@ mod tests {
             action: ActionKind::Investigate,
             signal_at: 1,
             peers: Vec::new(),
+            details: BTreeMap::new(),
         };
         let e = IncidentInvestigation.start(&request).await.unwrap_err();
         let on = incidents_enabled();
@@ -1401,6 +1503,68 @@ mod tests {
                 vec![(silence, None)],
             ]
         );
+
+        // A cohort of services: no member has a stream name, so each reads by its own finding id.
+        let errors = decision_kinds::SERVICE_ERRORS;
+        let cohort: Vec<(String, String, i64)> =
+            [("gateway", 10), ("ingester", 20), ("querier", 30)]
+                .into_iter()
+                .map(|(service, at)| {
+                    let entity = format!("default/{service}@k8s:prod-eu/o2");
+                    (finding_id(org, errors, &entity), entity, at)
+                })
+                .collect();
+        let links: Vec<_> = cohort
+            .iter()
+            .map(|(id, _, at)| alert_incident_alerts::Model {
+                alert_fired_at: *at,
+                ..link(id)
+            })
+            .collect();
+        let lead = finding_dimensions(
+            "service_errors",
+            "traces",
+            "default",
+            Some(("gateway", &cohort[0].1)),
+        );
+        let mut services = item_of(&incident(serde_json::to_value(lead).unwrap()), &links[0]);
+        services.members = members_of(&links, &HashMap::new());
+        assert_eq!(services.finding.service.as_deref(), Some("gateway"));
+        let want: Vec<MemberIssue> = cohort
+            .iter()
+            .map(|(id, _, at)| (0, (errors.to_string(), id.clone(), *at)))
+            .collect();
+        let got = member_issues(org, std::slice::from_ref(&services));
+        assert_eq!(got, want, "each member's issue by its own finding id");
+
+        // The two reads answer back in key order, however stream and service keys interleave.
+        let named = |id: &str| {
+            Some(IssueRef {
+                org: org.into(),
+                decision_kind: errors.into(),
+                subject: subject_of(kinds::STREAM, "logs/checkout"),
+                decision_id: id.into(),
+                onset_us: 1,
+                detected_us: 1,
+                recovered_us: None,
+                shadow: false,
+                source: None,
+            })
+        };
+        let stream = (silence.to_string(), "logs/checkout".to_string(), 1);
+        let mixed = [want[0].1.clone(), stream, want[1].1.clone()];
+        let ordered = in_key_order(&mixed, vec![named("s")], vec![named("a"), named("b")]).unwrap();
+        let ids: Vec<&str> = ordered
+            .iter()
+            .flatten()
+            .map(|i| i.decision_id.as_str())
+            .collect();
+        assert_eq!(ids, ["a", "s", "b"]);
+        let short = in_key_order(&mixed, Vec::new(), vec![named("a"), named("b")]);
+        assert!(
+            short.is_err(),
+            "a short answer never drops an issue silently"
+        );
     }
 
     #[test]
@@ -1429,8 +1593,19 @@ mod tests {
                 vec![key(10), key(300)],
             ),
         ] {
-            assert_eq!(member_firings(org, &links, &names), want);
+            assert_eq!(member_firings(org, &links, &names, Some(silence)), want);
         }
+        let entity = "default/gateway@k8s:prod-eu/shop";
+        let gateway_id = finding_id(org, decision_kinds::SERVICE_ERRORS, entity);
+        let gateway = link(&gateway_id);
+        let errors = decision_kinds::SERVICE_ERRORS;
+        let service = (errors.to_string(), gateway_id, 10);
+        let held = std::slice::from_ref(&gateway);
+        assert_eq!(member_firings(org, held, &names, Some(errors)), [service]);
+        assert!(
+            member_firings(org, held, &names, Some(silence)).is_empty(),
+            "a stream incident never reads a link by its finding id"
+        );
         let issue = IssueRef {
             org: org.into(),
             decision_kind: silence.into(),

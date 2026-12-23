@@ -32,7 +32,7 @@ import type {
   UnfoldOutcome,
 } from "../aoTypes";
 import type { InsightZone } from "../insight/insightCopy";
-import { pagedFindingCopy } from "../insight/kindCopy";
+import { SERVICE_ERRORS_KIND, pagedFindingCopy } from "../insight/kindCopy";
 import type { AoSparkMarker, AoSparkPoint } from "./aoSparkline";
 import { usualBetween, type IssueBaseline } from "./issueBaseline";
 import { findingSentence } from "./incidentsCopy";
@@ -159,8 +159,14 @@ export const issueKindLabel = (t: TranslateFn, kind: string | null): I18nText =>
 /** When every stream is back, the last one's return; null while any is out or none was recorded. */
 export const issueEndUs = (item: AutoObserveIncidentItem): number | null => {
   const streams = issueStreams(item);
-  if (!streams.length || streams.some((s) => s.recoveredUs == null)) return null;
-  return Math.max(...streams.map((s) => s.recoveredUs as number));
+  // A service finding's members have no stream, so each member's own return counts.
+  const backs = streams.length
+    ? streams.map((s) => s.recoveredUs)
+    : item.finding.kind === SERVICE_ERRORS_KIND
+      ? (item.members ?? []).map((m) => m.recovered_at)
+      : [];
+  if (!backs.length || backs.some((b) => b == null)) return null;
+  return Math.max(...(backs as number[]));
 };
 
 /** The chart window every view of one incident shares, so they share one query per stream. */
@@ -219,7 +225,12 @@ export const issueNext = (
   item: AutoObserveIncidentItem,
   nowMs: number,
 ): I18nText =>
-  pagedFindingCopy(t, zone, item, nowMs).next ?? t("autoobserve.issueLive.nextResolved");
+  pagedFindingCopy(t, zone, item, nowMs).next ??
+  t(
+    item.finding.kind === SERVICE_ERRORS_KIND
+      ? "insight.kind.paged.service_errors.nextResolved"
+      : "autoobserve.issueLive.nextResolved",
+  );
 
 // Before detection, buckets ahead of the first stored row are a gap: nothing says the stream was quiet then.
 export const issueSparkPoints = (series: IssueSeries): AoSparkPoint[] => {
