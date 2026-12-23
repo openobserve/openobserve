@@ -19,26 +19,34 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <!-- One live region for both states, so a screen reader hears that the data is ready. -->
   <span class="inline-flex items-center" role="status">
     <OTag
-      v-if="waiting"
       type="logsResultChip"
       value="neutral"
       :size="dense ? 'sm' : undefined"
-      clickable
+      :clickable="waiting"
+      class="max-sm:max-w-36"
       :class="{ 'py-1!': dense }"
-      data-test="trace-details-browser-data-show"
+      :data-test="
+        waiting ? 'trace-details-browser-data-show' : 'trace-details-browser-data-loading'
+      "
       @click="emit('show')"
     >
-      {{ t("traces.traceDetails.showBrowserData") }}
-      <OTooltip :content="t('traces.traceDetails.showBrowserDataHint')" />
+      <!-- Both labels share one cell, so the row around it never changes width between the states. -->
+      <span
+        class="inline-grid min-w-0 grid-cols-[minmax(0,auto)] items-center justify-items-center"
+      >
+        <span
+          class="col-start-1 row-start-1 inline-flex max-w-full items-center gap-1.5"
+          :class="{ invisible: waiting }"
+        >
+          <OSpinner size="xs" instant class="max-sm:hidden" aria-hidden="true" />
+          <span class="truncate">{{ t("traces.traceDetails.loadingBrowserData") }}</span>
+        </span>
+        <span class="col-start-1 row-start-1 max-w-full truncate" :class="{ invisible: !waiting }">
+          {{ t("traces.traceDetails.showBrowserData") }}
+        </span>
+      </span>
+      <OTooltip v-if="waiting" :content="t('traces.traceDetails.showBrowserDataHint')" />
     </OTag>
-    <span
-      v-else
-      class="text-text-secondary inline-flex items-center gap-1.5 text-xs whitespace-nowrap"
-      data-test="trace-details-browser-data-loading"
-    >
-      <OSpinner size="xs" instant />
-      {{ t("traces.traceDetails.loadingBrowserData") }}
-    </span>
   </span>
 </template>
 
