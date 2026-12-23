@@ -73,7 +73,11 @@ function deps(over: Partial<BulkDeps> = {}): BulkDeps {
     create: vi.fn(async () => undefined),
     takenNames: new Set(),
     failureReason: (e) => raw(String((e as Error).message)),
-    messages: { duplicate: (name) => raw(`taken ${name}`), correlationBlocked: raw("blocked") },
+    messages: {
+      duplicate: (name) => raw(`taken ${name}`),
+      correlationBlocked: raw("blocked"),
+      notSource: (stream, fields) => raw(`not a source ${stream}: ${fields}`),
+    },
     ...over,
   };
 }
@@ -139,6 +143,74 @@ describe("runBulkInstall", () => {
     expect(result.status).toBe("installed");
     expect(d.addColumns).toHaveBeenCalledWith("gh", unseen);
     expect(order).toEqual(["add", "validate"]);
+  });
+
+  it("reports a refused column add as the column step and saves nothing", async () => {
+    const res = compiled();
+    res.compiled!.unseenFields = [{ name: "eventtype", type: "Utf8" }];
+    const failureReason = vi.fn((_e: unknown, step: string) => raw(step));
+    const d = deps({
+      compile: vi.fn(async () => res),
+      addColumns: vi.fn(async () => Promise.reject({ response: { status: 403 } })),
+      failureReason,
+    });
+    const [result] = await runBulkInstall([target(rule("a"))], settings, d);
+    expect(result.status).toBe("failed");
+    expect(result.reason).toBe("columns");
+    expect(failureReason).toHaveBeenCalledWith({ response: { status: 403 } }, "columns");
+    expect(d.validate).not.toHaveBeenCalled();
+    expect(d.create).not.toHaveBeenCalled();
+  });
+
+  it("blames a save refused after a successful column add on the create step", async () => {
+    const res = compiled();
+    res.compiled!.unseenFields = [{ name: "eventtype", type: "Utf8" }];
+    const failureReason = vi.fn((_e: unknown, step: string) => raw(step));
+    const d = deps({
+      compile: vi.fn(async () => res),
+      addColumns: vi.fn(async () => undefined),
+      create: vi.fn(async () => Promise.reject({ response: { status: 403 } })),
+      failureReason,
+    });
+    const [result] = await runBulkInstall([target(rule("a"))], settings, d);
+    expect(d.addColumns).toHaveBeenCalled();
+    expect(result.reason).toBe("create");
+  });
+
+  it("releases the name a failed column add claimed, so a later rule may take it", async () => {
+    const needsColumns = compiled();
+    needsColumns.compiled!.unseenFields = [{ name: "eventtype", type: "Utf8" }];
+    const d = deps({
+      compile: vi
+        .fn()
+        .mockResolvedValueOnce(needsColumns)
+        .mockResolvedValueOnce(compiled()) as BulkDeps["compile"],
+      addColumns: vi.fn(async () => Promise.reject(new Error("refused"))),
+      concurrency: 1,
+    });
+    const results = await runBulkInstall([target(rule("a")), target(rule("a"))], settings, d);
+    expect(results.map((r) => r.status)).toEqual(["failed", "installed"]);
+  });
+
+  it("fails a rule needing new columns on a non-source stream before any write", async () => {
+    const res = compiled();
+    res.compiled!.unseenFields = [{ name: "eventtype", type: "Utf8" }];
+    const d = deps({
+      compile: vi.fn(async () => res),
+      addColumns: vi.fn(async () => undefined),
+      isSource: vi.fn(async () => false),
+    });
+    const [result] = await runBulkInstall([target(rule("a"))], settings, d);
+    expect(result.status).toBe("failed");
+    expect(result.reason).toBe("not a source gh: eventtype");
+    expect(d.addColumns).not.toHaveBeenCalled();
+    expect(d.create).not.toHaveBeenCalled();
+  });
+
+  it("still installs a rule needing no columns on a non-source stream", async () => {
+    const d = deps({ isSource: vi.fn(async () => false) });
+    const [result] = await runBulkInstall([target(rule("a"))], settings, d);
+    expect(result.status).toBe("installed");
   });
 
   it("creates exactly what the dialog builder produces, in the chosen folder", async () => {

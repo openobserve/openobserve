@@ -16,12 +16,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { computeTreeLayout } from "./computeTreeLayout";
-import {
-  convertServiceGraphToNetwork,
-  convertServiceGraphToTree,
-  getServiceIconDataUrl,
-} from "./convertTraceData";
+import { convertServiceGraphToNetwork, getServiceIconDataUrl } from "./convertTraceData";
 import { buildSyntheticServiceGraph } from "./__fixtures__/syntheticServiceGraph";
 
 // Golden outputs for the service-graph converters on seeded synthetic graphs.
@@ -37,18 +32,9 @@ const canonical = (value: unknown): string =>
     return v;
   });
 
-const walkTree = (items: any[] | undefined, out: string[]) => {
-  for (const item of items ?? []) {
-    const fmt = item?.label?.formatter;
-    if (typeof fmt === "function") out.push(fmt({ name: item.name }));
-    walkTree(item?.children, out);
-  }
-};
-
 const formatterOutputs = (result: any): string[] => {
   const out: string[] = [];
   const series = result?.options?.series?.[0];
-  if (series?.type === "tree") walkTree(series.data, out);
   if (series?.type === "graph") {
     for (const node of series.data) out.push(series.label.formatter({ data: node }));
   }
@@ -109,17 +95,6 @@ describe("service graph golden output", () => {
   for (const n of SIZES) {
     describe(`N=${n}`, () => {
       const graph = buildSyntheticServiceGraph(n);
-
-      it("computeTreeLayout", () => {
-        expect(fingerprint(`tree-layout-${n}`, computeTreeLayout(graph))).toMatchSnapshot();
-      });
-
-      it("convertServiceGraphToTree variants", () => {
-        const horizontal = convertServiceGraphToTree(graph, "horizontal", true, 700, false);
-        const vertical = convertServiceGraphToTree(graph, "vertical", false, 400, true);
-        expect(golden(`tree-h-dark-${n}`, horizontal)).toMatchSnapshot();
-        expect(golden(`tree-v-light-hl-${n}`, vertical)).toMatchSnapshot();
-      });
 
       it("convertServiceGraphToNetwork layered variants", () => {
         const dark = convertServiceGraphToNetwork(graph, "layered", undefined, true);
@@ -186,7 +161,6 @@ describe("service graph golden output", () => {
     document.body.style.setProperty("--color-indigo-300", "#a5b4fc");
     document.body.style.setProperty("--color-indigo-900", "#1e1b4b");
     const graph = buildSyntheticServiceGraph(60, 7);
-    const tree = convertServiceGraphToTree(graph, "horizontal", true, 700, true);
     const net = convertServiceGraphToNetwork(
       graph,
       "layered",
@@ -197,7 +171,6 @@ describe("service graph golden output", () => {
       700,
       true,
     );
-    expect(golden("tokens-tree", tree)).toMatchSnapshot();
     expect(golden("tokens-layered", net)).toMatchSnapshot();
   });
 

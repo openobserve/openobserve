@@ -788,11 +788,12 @@ pub async fn dead_letter_expired<C: ConnectionTrait>(
     Ok(dead)
 }
 
-/// A hash binds completion to one lease. Tokenless matches only attempts claimed without a lease.
+/// A hash binds completion to one lease. Tokenless matches only the given attempt claimed
+/// without a lease, so a late ack of an earlier attempt cannot settle a requeued one.
 #[derive(Clone, Copy, Debug)]
 pub enum CompletionProof<'a> {
     Lease(&'a str),
-    Tokenless,
+    Tokenless(i32),
 }
 
 /// Outcome of `fail_dispatch` — whether the job gets another dispatch attempt
@@ -913,7 +914,9 @@ pub async fn complete_attempt<C: ConnectionTrait>(
         CompletionProof::Lease(hash) => update
             .filter(Column::LeaseTokenSha256.eq(hash))
             .filter(Column::LeaseExpiresAt.gt(now_us)),
-        CompletionProof::Tokenless => update.filter(Column::LeaseTokenSha256.is_null()),
+        CompletionProof::Tokenless(attempt) => update
+            .filter(Column::LeaseTokenSha256.is_null())
+            .filter(Column::DispatchAttempts.eq(attempt)),
     };
     if update.exec(conn).await?.rows_affected == 0 {
         return Ok(None);
@@ -1280,6 +1283,40 @@ mod tests {
         .unwrap();
         assert_eq!(leased.len(), 1);
         leased.pop().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_tokenless_ack_settles_only_the_attempt_it_ran() {
+        let db = jobs_db().await;
+        enqueue(&db, browser_params(1)).await.unwrap();
+        let lease = lease_one(&db, "legacy", SCHEDULED_TS, None).await;
+        assert!(lease.lease_token.is_none());
+        let first = lease.row.dispatch_attempts;
+        Entity::update_many()
+            .col_expr(Column::DispatchAttempts, Expr::value(first + 1))
+            .filter(Column::Id.eq(lease.row.id.as_str()))
+            .exec(&db)
+            .await
+            .unwrap();
+        let complete = |attempt| {
+            complete_attempt(
+                &db,
+                &lease.row.id,
+                4,
+                None,
+                SCHEDULED_TS,
+                None,
+                CompletionProof::Tokenless(attempt),
+            )
+        };
+        assert_eq!(complete(first).await.unwrap(), None);
+        let held = Entity::find_by_id(lease.row.id.clone())
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(held.status, 1, "the earlier attempt's ack settles nothing");
+        assert!(complete(first + 1).await.unwrap().is_some());
     }
 
     #[tokio::test]

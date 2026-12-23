@@ -20,6 +20,8 @@ pub mod aggregation;
 #[cfg(feature = "enterprise")]
 pub mod label_merge;
 #[cfg(feature = "enterprise")]
+mod merge_drops;
+#[cfg(feature = "enterprise")]
 pub mod port;
 pub mod read;
 #[cfg(feature = "enterprise")]

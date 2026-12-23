@@ -464,6 +464,18 @@ mod tests {
     }
 
     #[test]
+    fn test_intel_list_writes_reach_an_ingester() {
+        for path in [
+            "/api/org1/security/intel/lists/ioc_streams/indicators",
+            "/api/org1/security/intel/lists/ioc_schema/indicators/remove",
+            "/api/org1/security/intel/lists/threat_intel_summary/indicators",
+        ] {
+            assert!(!is_querier_route(path), "{path}");
+            assert!(!is_fixed_querier_route(path), "{path}");
+        }
+    }
+
+    #[test]
     fn test_is_querier_route_ingester_exclusion() {
         // streams/_json is a querier-prefix route but ends with an ingester suffix
         assert!(!is_querier_route("/api/org1/streams/_json"));

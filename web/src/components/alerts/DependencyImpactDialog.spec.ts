@@ -47,12 +47,29 @@ const graph: DepGraph = buildGraph(
       type: "http",
       uses: [{ consumer: "synthetic_check", id: "c1", name: "checkout-journey" }],
     },
+    {
+      name: "escal",
+      type: "http",
+      uses: [
+        { consumer: "oncall_policy", id: "pol1", name: "team01" },
+        { consumer: "oncall_team_channel", id: "team01", name: "Platform" },
+        { consumer: "downtime", id: "dt1", name: "nightly", folder_id: "f1" },
+        { consumer: "incident_integration", id: "ii1", name: "pager-hook" },
+        { consumer: "synthetic_check", id: "c9", name: "login-check", folder_id: "f2" },
+        { consumer: "composite_alert", id: "ca1", name: "combo", folder_id: "f3" },
+        { consumer: "anomaly_detection", id: "an1", name: "spike", folder_id: "f4" },
+      ],
+    },
     { name: "idle", type: "http" },
   ],
   [{ name: "tpl-http", type: "http" }],
 );
 
 const loadGraph = vi.fn();
+const listTeams = vi.fn(() => Promise.resolve({ data: [{ id: "team01", name: "Platform" }] }));
+vi.mock("@/services/oncall", () => ({
+  default: { listTeams: (...args: unknown[]) => listTeams(...(args as [])) },
+}));
 const deleteAlert = vi.fn(() => Promise.resolve({ data: {} }));
 vi.mock("@/services/alerts", () => ({
   default: { delete_by_alert_id: (...args: unknown[]) => deleteAlert(...args) },
@@ -398,5 +415,99 @@ describe("DependencyImpactDialog", () => {
     // The host is told what went, so a list only reloads when its own kind did.
     expect(w.emitted("deleted")).toEqual([["alert"]]);
     expect(w.emitted("update:open")).toBeUndefined();
+  });
+
+  describe("consumer rows", () => {
+    const click = async (name: string) => {
+      const row = document.querySelector(
+        `[data-test="dependency-impact-row-${name}"]`,
+      ) as HTMLElement;
+      row.click();
+      await flushPromises();
+      return row;
+    };
+
+    it.each([
+      ["Platform", "/oncall/teams/team01/escalation", {}],
+      ["team01", "/oncall/teams/team01/escalation", {}],
+      ["nightly", "/downtimes/dt1", { folder: "f1" }],
+      ["ingest-pipe", "/pipeline/pipelines/edit", { id: "p1" }],
+      ["combo", "/alerts/detail/ca1", { folder: "f3" }],
+      ["login-check", "/synthetics/c9/results", { folder: "f2" }],
+      ["spike", "/alerts/anomaly/edit/an1", { folder: "f4" }],
+      ["pager-hook", "/alert-sources", { search: "pager-hook" }],
+    ])("%s row opens its page in a new tab and keeps the dialog", async (name, path, query) => {
+      const open = vi.spyOn(window, "open").mockReturnValue(null);
+      const w = mountDialog({
+        kind: "destination",
+        name: name === "ingest-pipe" ? "slack" : "escal",
+      });
+      await flushPromises();
+      await click(name);
+      const [href, target, features] = open.mock.calls[0] as string[];
+      const u = new URL(href, "http://x");
+      expect(u.pathname).toContain(path);
+      expect(Object.fromEntries(u.searchParams)).toMatchObject({
+        org_identifier: "default",
+        ...query,
+      });
+      expect([target, features]).toEqual(["_blank", "noopener,noreferrer"]);
+      expect(w.emitted("update:open")).toBeUndefined();
+      open.mockRestore();
+    });
+
+    it("shows the team name for a policy row instead of its id", async () => {
+      mountDialog({ kind: "destination", name: "escal" });
+      await flushPromises();
+      expect(
+        document.querySelector('[data-test="dependency-impact-blocker-oncall_policy"]')
+          ?.textContent,
+      ).toContain("Platform");
+    });
+
+    it("refetches team names when the dialog opens again", async () => {
+      const w = mountDialog({ kind: "destination", name: "escal" });
+      await flushPromises();
+      listTeams.mockResolvedValueOnce({ data: [{ id: "team01", name: "Core" }] });
+      await w.setProps({ open: false });
+      await w.setProps({ open: true });
+      await flushPromises();
+      expect(
+        document.querySelector('[data-test="dependency-impact-blocker-oncall_policy"]')
+          ?.textContent,
+      ).toContain("Core");
+    });
+
+    const typeSearch = async (term: string) => {
+      const input = document.querySelector(
+        '[data-test="dependency-impact-search"] input',
+      ) as HTMLInputElement;
+      input.value = term;
+      input.dispatchEvent(new Event("input"));
+      await flushPromises();
+    };
+    const section = (kind: string) =>
+      document.querySelector(`[data-test="dependency-impact-blocker-${kind}"]`);
+
+    it("search hides non-matching consumer rows and empty sections", async () => {
+      mountDialog({ kind: "destination", name: "escal" });
+      await flushPromises();
+      await typeSearch("night");
+      expect(rowNames()).toEqual(["dependency-impact-row-nightly"]);
+      expect(section("synthetic_check")).toBeFalsy();
+      // No alert matches, but a consumer row does: the empty alerts lane is not shown above it.
+      expect(document.querySelector('[data-test="dependency-impact-lane-alert"]')).toBeFalsy();
+      await typeSearch("zzz");
+      expect(rowNames()).toEqual([]);
+      expect(document.querySelector('[data-test="dependency-impact-no-matches"]')).toBeTruthy();
+    });
+
+    it("search matches a policy row by its team name", async () => {
+      mountDialog({ kind: "destination", name: "escal" });
+      await flushPromises();
+      await typeSearch("platf");
+      expect(section("oncall_policy")).toBeTruthy();
+      expect(section("downtime")).toBeFalsy();
+    });
   });
 });

@@ -25,6 +25,8 @@ use o2_enterprise::enterprise::cipher::{
     CipherData, CipherError, Key, REBUILD_EVERY, secret_refs::holds_ref,
 };
 
+const LIST_RETRY_EVERY: Duration = Duration::from_secs(60);
+
 /// The keys the rebuild builds again: a ref login's last good build, or a change whose build hit
 /// an outage. An outage keeps the old build only for a while after this instant.
 static LAST_GOOD: LazyLock<Mutex<HashMap<String, Instant>>> =
@@ -35,15 +37,7 @@ static CHANGED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(H
 
 pub async fn cache() -> Result<(), anyhow::Error> {
     log::info!("retrieving and caching cipher keys in memory");
-    for entry in user_keys().await? {
-        let data: CipherData = serde_json::from_str(&entry.data)?;
-        let name = format!("{}:{}", entry.org, entry.name);
-        match data.build_key(&entry.org, &entry.name).await {
-            Ok(key) => install(name, Ok(key), holds_ref(&data)),
-            // the other keys stay usable; a query of this one fails "key unavailable"
-            Err(e) => log::warn!("error in retrieving key {name}  : {e}"),
-        }
-    }
+    load_keys(user_keys, LIST_RETRY_EVERY).await;
     tokio::task::spawn(rebuild_ref_keys());
     log::info!("successfully cached cipher keys in memory");
     Ok(())
@@ -69,7 +63,10 @@ pub(super) fn install(name: String, built: Result<Key, CipherError>, login_ref: 
                 return;
             }
             log::error!("cipher key {name} is unavailable: {e}");
-            last_good.remove(&name);
+            // an outage past the grace keeps the marker, so the rebuild retries the key
+            if since.is_none() || !e.keeps_built_key(Duration::ZERO) {
+                last_good.remove(&name);
+            }
             REGISTRY.write().remove_key(&name);
         }
     }
@@ -108,6 +105,43 @@ fn start_rebuild() {
 
 fn is_tracked(name: &str) -> bool {
     LAST_GOOD.lock().unwrap().contains_key(name)
+}
+
+/// Installs every key, retrying the list until it answers; a key the watch changed meanwhile keeps
+/// the watch's build.
+async fn load_keys<L, LF>(list: L, retry_every: Duration)
+where
+    L: Fn() -> LF,
+    LF: Future<Output = Result<Vec<CipherEntry>, anyhow::Error>>,
+{
+    let entries = loop {
+        start_rebuild();
+        match list().await {
+            Ok(entries) => break entries,
+            Err(e) => {
+                log::error!(
+                    "listing cipher keys failed, retrying in {}s: {e}",
+                    retry_every.as_secs()
+                );
+                tokio::time::sleep(retry_every).await;
+            }
+        }
+    };
+    for entry in entries {
+        let name = format!("{}:{}", entry.org, entry.name);
+        let data = match serde_json::from_str::<CipherData>(&entry.data) {
+            Ok(data) => data,
+            Err(e) => {
+                log::warn!("cipher key {name} cannot be read: {e}");
+                continue;
+            }
+        };
+        match data.build_key(&entry.org, &entry.name).await {
+            Ok(key) => install_rebuilt(name, Ok(key), holds_ref(&data)),
+            // the other keys stay usable; a query of this one fails "key unavailable"
+            Err(e) => log::warn!("error in retrieving key {name}  : {e}"),
+        }
+    }
 }
 
 /// [`install`] for a rebuild pass; a change since the pass started wins.
@@ -160,20 +194,46 @@ async fn user_keys() -> Result<Vec<CipherEntry>, anyhow::Error> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use o2_enterprise::enterprise::cipher::{
+        algorithm::Algorithm, mechanism::Mechanism, store::Store,
+    };
+
     use super::*;
+
+    /// Tests that clear CHANGED take this, so a clear never lands inside another test's pass.
+    static PASS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     fn outage() -> Result<Key, CipherError> {
         Err(CipherError::NetworkError("gateway down".into()))
     }
 
-    // Only this test clears CHANGED; a parallel clear would hide another test's change.
+    fn local_entry(org: &str, name: &str) -> CipherEntry {
+        let data = CipherData {
+            store: Store::Local(format!("{}AA==", "AAAA".repeat(21))),
+            mechanism: Mechanism::Plain {
+                algorithm: Algorithm::Aes256Siv,
+            },
+        };
+        CipherEntry {
+            org: org.to_owned(),
+            created_at: 0,
+            created_by: String::new(),
+            name: name.to_owned(),
+            data: serde_json::to_string(&data).unwrap(),
+            kind: cipher::EntryKind::CipherKey,
+            is_system: false,
+        }
+    }
+
     #[test]
     fn a_rebuild_never_installs_over_a_change_seen_after_it_started() {
+        let _pass = PASS.blocking_lock();
         let name = "gen_org:deleted_key";
         let stamp = Instant::now();
         LAST_GOOD.lock().unwrap().insert(name.to_owned(), stamp);
         start_rebuild();
-        // the watch event lands after the pass listed the keys and before it builds this one
         changed(name);
         let failed = Err(CipherError::AuthenticationError("revoked".into()));
         install_rebuilt(name.to_owned(), failed, true);
@@ -189,6 +249,32 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn the_first_load_retries_its_list_and_never_resurrects_a_key_deleted_meanwhile() {
+        let _pass = PASS.lock().await;
+        let attempts = AtomicUsize::new(0);
+        let list = || {
+            let attempt = attempts.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if attempt == 0 {
+                    return Err(anyhow::anyhow!("meta store down"));
+                }
+                forget("first_load_org:deleted_key");
+                Ok(vec![
+                    local_entry("first_load_org", "deleted_key"),
+                    local_entry("first_load_org", "kept_key"),
+                ])
+            }
+        };
+
+        load_keys(list, Duration::from_millis(1)).await;
+
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        let registry = REGISTRY.read();
+        assert!(registry.get_key("first_load_org:kept_key").is_some());
+        assert!(registry.get_key("first_load_org:deleted_key").is_none());
+    }
+
     #[test]
     fn a_changed_key_whose_build_hits_an_outage_is_kept_and_retried() {
         let name = "watch_org:static_key";
@@ -202,5 +288,22 @@ mod tests {
         let refused = Err(CipherError::AuthenticationError("bad login".into()));
         install_changed(name.to_owned(), refused, false);
         assert!(!is_tracked(name), "a refused login drops the key");
+    }
+
+    #[test]
+    fn an_outage_past_the_grace_drops_the_build_but_the_rebuild_still_retries_the_key() {
+        let name = "grace_org:static_key";
+        let expired = Instant::now()
+            .checked_sub(Duration::from_secs(16 * 60))
+            .expect("the clock runs longer than the grace");
+        LAST_GOOD.lock().unwrap().insert(name.to_owned(), expired);
+
+        install(name.to_owned(), outage(), false);
+
+        assert!(REGISTRY.read().get_key(name).is_none());
+        assert!(
+            is_tracked(name),
+            "the rebuild must retry it once the backend is back"
+        );
     }
 }

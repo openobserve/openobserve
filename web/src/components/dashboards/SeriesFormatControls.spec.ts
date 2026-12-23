@@ -154,3 +154,77 @@ describe("SeriesFormatControls decimals", () => {
     document.body.innerHTML = "";
   });
 });
+
+describe("SeriesFormatControls style ranges and messages", () => {
+  let wrapper: VueWrapper<any> | undefined;
+
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = undefined;
+    document.body.innerHTML = "";
+  });
+
+  const mountWith = (props: Record<string, unknown>, style: Record<string, unknown> = {}) => {
+    const draft = emptySeriesOverrideDraft("name", "api");
+    wrapper = mount(SeriesFormatControls, {
+      attachTo: document.body,
+      props: {
+        override: { ...draft, style: { ...draft.style, ...style } },
+        chartType: "line",
+        seriesNames: ["api"],
+        ...props,
+      },
+      global: { plugins: [i18n, store] },
+    });
+    return wrapper;
+  };
+  const $ = (dataTest: string) => document.querySelector(`[data-test="${dataTest}"]`);
+
+  it("says why a line width or fill opacity out of range is refused, and marks the field", () => {
+    mountWith({}, { lineWidth: "-5", fillOpacity: "250" });
+    expect($("dashboard-series-format-line-width-error")?.textContent).toBe(
+      "Width must be between 0 and 20",
+    );
+    expect($("dashboard-series-format-fill-opacity-error")?.textContent).toBe(
+      "Fill opacity must be between 0 and 100",
+    );
+    expect($("dashboard-series-format-line-width-field")?.getAttribute("aria-invalid")).toBe(
+      "true",
+    );
+    expect($("dashboard-series-format-fill-opacity-field")?.getAttribute("aria-invalid")).toBe(
+      "true",
+    );
+    const description = (field: string) =>
+      ($(field)?.getAttribute("aria-describedby") ?? "")
+        .split(" ")
+        .map((id) => document.getElementById(id)?.textContent)
+        .join(" ");
+    expect(description("dashboard-series-format-line-width-field")).toContain(
+      "Width must be between 0 and 20",
+    );
+    expect(description("dashboard-series-format-fill-opacity-field")).toContain(
+      "Fill opacity must be between 0 and 100",
+    );
+  });
+
+  it("shows no range error for values in range or left empty", () => {
+    mountWith({}, { lineWidth: "3", fillOpacity: "" });
+    expect($("dashboard-series-format-line-width-error")).toBeNull();
+    expect($("dashboard-series-format-fill-opacity-error")).toBeNull();
+  });
+
+  it("the fill opacity placeholder is Default", () => {
+    mountWith({});
+    expect($("dashboard-series-format-fill-opacity-field")?.getAttribute("placeholder")).toBe(
+      "Default",
+    );
+  });
+
+  it("with no series, asks to run the query until it has run, then says it returned none", async () => {
+    const w = mountWith({ seriesNames: [] });
+    const line = () => w.find('[data-test="dashboard-series-format-match-line"]');
+    expect(line().text()).toBe("No series yet. Run the query first.");
+    await w.setProps({ queryRan: true });
+    expect(line().text()).toBe("The query returned no series.");
+  });
+});

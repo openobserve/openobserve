@@ -28,6 +28,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import FilterBuilder from "@/components/filterBar/FilterBuilder.vue";
 import type { FilterField } from "@/utils/query/filterBar";
+import { hasRef } from "@/components/secrets/secretRefs";
 
 const props = defineProps<{ check: ProtocolCheck; validationErrors?: Record<string, string> }>();
 const emit = defineEmits<{ "update:check": [value: ProtocolCheck] }>();
@@ -70,6 +71,18 @@ const timeoutMs = computed({
 const followRedirects = computed({
   get: () => cfg.value.follow_redirects,
   set: (v: boolean) => update({ follow_redirects: v }),
+});
+// A followed redirect would carry the secret to another host, so the server refuses refs then.
+const refsNeedNoRedirects = computed(() => {
+  const c = props.check;
+  const values = [
+    c.auth?.password,
+    ...(c.headers ?? []).map((h) => h.value),
+    ...(c.cookies ?? []).map((k) => k.value),
+    ...(c.variables ?? []).map((v) => v.value),
+    ...cfg.value.headers.map((h) => h.value),
+  ];
+  return cfg.value.follow_redirects && values.some((v) => hasRef(v ?? ""));
 });
 const body = computed({
   get: () => cfg.value.body,
@@ -115,11 +128,19 @@ function removeHeader(index: number) {
         />
       </div>
 
-      <OSwitch
-        v-model="followRedirects"
-        :label="t('synthetics.protocolConfig.http.followRedirects')"
-        data-test="synthetics-check-http-follow-redirects-switch"
-      />
+      <div class="flex flex-col gap-1">
+        <OSwitch
+          v-model="followRedirects"
+          :label="t('synthetics.protocolConfig.http.followRedirects')"
+          data-test="synthetics-check-http-follow-redirects-switch"
+        />
+        <span
+          v-if="refsNeedNoRedirects"
+          class="text-input-hint text-xs leading-snug"
+          data-test="synthetics-check-http-follow-redirects-hint"
+          >{{ t("synthetics.protocolConfig.http.followRedirectsRefHint") }}</span
+        >
+      </div>
 
       <!-- Headers -->
       <div>
