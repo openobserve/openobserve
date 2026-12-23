@@ -107,6 +107,7 @@ describe("assistantToolsets", () => {
     expect(healthOf(row("failed"))).toBe("failed");
     expect(row("failed").refresh).toBe("failed");
     expect(healthOf(row("reconnect_required"))).toBe("reconnect");
+    expect(healthOf(row("app_changed"))).toBe("reconnect");
     expect(healthOf(row("not_connected"))).toBe("unconnected");
     for (const other of ["ok", "weird", 3, undefined]) {
       expect(healthOf(row(other))).toBe("ok");

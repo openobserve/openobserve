@@ -306,10 +306,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :hide-redirect-uri="appMode === 'shared'"
                       :connection="connection"
                       :reconnect-required="reconnectRequired"
+                      :app-changed="appChanged"
                       :refresh="refresh"
                       :connecting="oauthConnect.connecting.value"
                       :can-manage="!readOnly"
                       :can-connect="canConnect"
+                      :can-disconnect="canDisconnect"
                       :blocked-reason="connectBlockedReason"
                       @connect="oauthConnect.open"
                       @disconnect="disconnect"
@@ -709,6 +711,7 @@ let serverDraft: ToolsetDraft | null = null;
 // Set while the leave dialog's Save runs, so a successful save does not close the form itself.
 let leaveSave: { saved: boolean } | null = null;
 let draftStarted = false;
+let draftReady = false;
 // Set while a Connect or Disconnect reload runs; its response must not reset unsaved edits.
 let reloading = false;
 // The version the form's values came from; a kept dirty form must not claim a newer one on save.
@@ -835,6 +838,12 @@ const reconnectRequired = computed(() => {
   if (typeof status?.connection === "string") return status.connection === "reconnect_required";
   return status?.state === "failing" && status.last_error === RECONNECT_REQUIRED;
 });
+// An admin changed or removed the shared app that issued this sign-in; the vendor refused nothing.
+const appChanged = computed(
+  () =>
+    (record.data.value as { status?: { connection?: unknown } })?.status?.connection ===
+    "app_changed",
+);
 // The token refresh as the row stores it, which the list shows too.
 const refresh = computed(() => refreshOf((record.data.value as { status?: unknown })?.status));
 const connectBlockedReason = computed<I18nKey | undefined>(() => {
@@ -850,12 +859,12 @@ const oauthConnect = useToolsetOAuthConnect({
   onForbidden: () => void refuseWrite(),
 });
 const disconnecting = ref(false);
+// Needs no app, so a sign-in whose shared app was removed can still be cleared.
+const canDisconnect = computed(
+  () => !connectBlockedReason.value && !oauthConnect.connecting.value && !disconnecting.value,
+);
 const canConnect = computed(
-  () =>
-    !connectBlockedReason.value &&
-    (appMode.value === "own" || appMode.value === "shared") &&
-    !oauthConnect.connecting.value &&
-    !disconnecting.value,
+  () => canDisconnect.value && (appMode.value === "own" || appMode.value === "shared"),
 );
 
 function pickClientSecret(name: string) {
@@ -993,7 +1002,8 @@ watch(
   mcpPresets,
   () => {
     const tile = appliedTile.value;
-    if (!isEdit && tile && knownTile(tile) && filledTile.value !== tile) applyTile(tile);
+    if (!isEdit && tile && knownTile(tile) && filledTile.value !== tile)
+      void applyTileAsSetup(tile);
     if (isEdit && !preset.value)
       preset.value = presetById((values.value.mcp.extra.preset as { id?: unknown })?.id);
     if (isEdit) settleMethod();
@@ -1010,7 +1020,7 @@ watch(
     if (tile === appliedTile.value) return;
     appliedTile.value = tile;
     if (!tile) pickedTile.value = filledTile.value;
-    else if (knownTile(tile)) applyTile(tile);
+    else if (knownTile(tile)) void applyTileAsSetup(tile);
   },
 );
 
@@ -1050,6 +1060,8 @@ const toolsetDraft = useEditorDraft<ToolsetDraft>({
     to.query.id !== from.query.id,
 });
 
+draftReady = true;
+
 // A new toolset's draft starts once the presets are in, so a preset's draft reopens on its own type.
 if (!isEdit) {
   const stopStart = watch(
@@ -1082,6 +1094,16 @@ function setToolLists(lists: ToolLists) {
   form.setFieldValue("mcp.allowed_tools", lists.allowed);
   form.setFieldValue("mcp.blocked_tools", lists.blocked);
   form.setFieldValue("mcp.write_tools", lists.write);
+}
+
+/** A form nobody has edited takes the preset's defaults as its baseline, so leaving it offers no draft. */
+async function applyTileAsSetup(tile: string) {
+  // The presets watch runs before the draft exists, when nothing is tracked yet.
+  const pristine = !draftReady || !toolsetDraft.hasUnsavedChanges();
+  applyTile(tile);
+  if (!pristine || !draftReady) return;
+  await nextTick();
+  toolsetDraft.rebaseline();
 }
 
 /** A new type's own fields start fresh; a name or description the last preset filled goes too. */
@@ -1220,7 +1242,7 @@ function syncPresetParams() {
 function continueToForm() {
   const tile = pickedTile.value;
   if (!tile) return;
-  applyTile(tile);
+  void applyTileAsSetup(tile);
   appliedTile.value = tile;
   void pushToolsetForm(router, queryWithTile(tile));
 }

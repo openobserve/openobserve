@@ -1190,6 +1190,22 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
       delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     }
   });
+  it("keeps no draft of a preset form that was opened and left untouched", async () => {
+    localStorage.clear();
+    vi.mocked(aiToolsets.prebuilt).mockResolvedValue({
+      data: { presets: [PAGERDUTY] },
+    } as never);
+    const w = (wrapper = await mountForm({}));
+    await w.find('[data-test="ai-toolsets-add-pagerduty"]').trigger("click");
+    // The click on Continue takes the draft baseline before the preset fills the form.
+    await w.find('[data-test="ai-toolset-continue-btn"]').trigger("click");
+    await settle();
+    expect(w.find('[data-test="ai-toolset-mcp-url"] input').exists()).toBe(true);
+    wrapper.unmount();
+    wrapper = null;
+    expect(Object.keys(localStorage).filter((key) => key.includes("draft"))).toEqual([]);
+  });
+
   it("never offers the authorization-code fields on a custom MCP", async () => {
     const w = (wrapper = await mountForm({}, {}, MCP_CREATE));
     expect(w.find('[data-test="ai-toolset-oauth-connection"]').exists()).toBe(false);
@@ -1295,6 +1311,18 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
     } as never);
     const w = (wrapper = await mountForm({ editId: "ts_1" }));
     expect(w.find('[data-test="ai-toolset-oauth-reconnect-required"]').exists()).toBe(true);
+  });
+
+  it("shows the app-changed text and no Connected when the shared app changed", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({
+      data: { ...CODE, status: { state: "failing", since: 1, connection: "app_changed" } },
+    } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    expect(w.find('[data-test="ai-toolset-oauth-reconnect-required"]').text()).toBe(
+      en.aiToolset.oauth.appChanged,
+    );
+    expect(w.find('[data-test="ai-toolset-oauth-connected-as"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-oauth-not-connected"]').exists()).toBe(true);
   });
 
   it("does not ask to reconnect from a stale health text once the sign-in is OK", async () => {

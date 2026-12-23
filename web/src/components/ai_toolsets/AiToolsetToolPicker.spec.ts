@@ -380,7 +380,7 @@ describe("AiToolsetToolPicker", () => {
     const w = mountPicker({ tools: TOOLS, status: "ok", lists: start });
     expect(
       w.find(`${sel("ai-toolset-tool-get_metric")} ${sel("ai-toolset-tool-note")}`).text(),
-    ).toBe("Not on the server");
+    ).toBe("Not offered by the server");
     await radio(w, "ai-toolset-tool-get_metric", "off").trigger("click");
     expect(last(w)).toEqual({ allowed: ["other_x"], blocked: null, write: [] });
     await w.setProps({ lists: last(w) });
