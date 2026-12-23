@@ -16,7 +16,7 @@
 import { fileURLToPath, URL } from "node:url";
 import { spawn } from "node:child_process";
 
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, transformWithEsbuild } from "vite";
 
 import { assistantBundlePlugin } from "./scripts/assistantBundlePlugin";
 
@@ -98,6 +98,33 @@ const fontLicensePlugin = {
       fileName: "fonts/OFL.txt",
       source: fs.readFileSync(src, "utf8"),
     });
+  },
+};
+
+const monacoWorkerDir = path.resolve(__dirname, "dist/monacoeditorwork");
+
+// vite-plugin-monaco-editor has no minify option, so its workers are minified after it writes them.
+const minifyMonacoWorkersPlugin = {
+  name: "minify-monaco-workers",
+  apply: "build" as const,
+  async closeBundle() {
+    if (!(await fs.pathExists(monacoWorkerDir))) return;
+    for (const file of await fs.readdir(monacoWorkerDir)) {
+      const target = path.join(monacoWorkerDir, file);
+      const code = await fs.readFile(target, "utf8");
+      const result = await transformWithEsbuild(code, file, { minify: true, sourcemap: false });
+      await fs.writeFile(target, result.code);
+    }
+  },
+};
+
+// The app only uses the 4x3 flags; without this every 1x1 flag ships as well.
+const dropSquareFlagsPlugin = {
+  name: "drop-square-flags",
+  enforce: "pre" as const,
+  transform(code: string, id: string) {
+    if (!id.includes("flag-icons/css/")) return;
+    return { code: code.replace(/\.fi-[a-z-]+\.fis\{[^}]*\}/g, ""), map: null };
   },
 };
 
@@ -208,6 +235,7 @@ export default defineConfig(({ mode }) => {
       vue(),
       localeSplitPlugin({ inject: !isTesting }),
       fontLicensePlugin,
+      dropSquareFlagsPlugin,
       process.env.ENTRY_REPORT === "true" && entryReportPlugin(__dirname),
       debugFilterPlugin,
       process.env.VITE_COVERAGE === "true" &&
@@ -232,8 +260,11 @@ export default defineConfig(({ mode }) => {
       vueJsx(),
       !isTesting &&
         (monacoEditorPlugin as any).default({
-          customDistPath: () => path.resolve(__dirname, "dist/monacoeditorwork"),
+          // Each `vs/language/*` contribution the app imports needs its worker here; ts.worker alone is 12 MB.
+          languageWorkers: ["editorWorkerService", "html", "json"],
+          customDistPath: () => monacoWorkerDir,
         }),
+      minifyMonacoWorkersPlugin,
       isTesting && monacoEditorTestResolver(),
     ].filter(Boolean),
     css: {},
