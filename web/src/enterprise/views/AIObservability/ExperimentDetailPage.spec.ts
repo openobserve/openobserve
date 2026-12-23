@@ -16,7 +16,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { flushPromises, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { reactive } from "vue";
 import {
   makeExperimentDetail,
@@ -35,9 +35,8 @@ vi.mock("vue-router", () => ({
   useRoute: () => route,
   useRouter: () => ({ push, back }),
 }));
-vi.mock("vuex", () => ({
-  useStore: () => ({ state: { selectedOrganization: { identifier: "acme" } } }),
-}));
+const store = reactive({ state: { selectedOrganization: { identifier: "acme" } } });
+vi.mock("vuex", () => ({ useStore: () => store }));
 const get = vi.fn();
 const getRow = vi.fn();
 const listRows = vi.fn();
@@ -99,10 +98,12 @@ function rowDetail(rowId: string, taskStatus: ExperimentResultSlot["taskStatus"]
   } as ExperimentRowDetail;
 }
 
-beforeEach(async () => {
+// A page left mounted would read again when a later test changes the route or organization.
+enableAutoUnmount(afterEach);
+
+beforeEach(() => {
   route.params.id = "exp-1";
-  // Lets a page an earlier test left mounted read the route before the counts restart.
-  await flushPromises();
+  store.state.selectedOrganization.identifier = "acme";
   get.mockClear();
   getRow.mockReset();
   getRow.mockImplementation((_org, _run, rowId) => Promise.resolve(rowDetail(rowId)));
@@ -406,6 +407,34 @@ describe("ExperimentDetailPage", () => {
       await flushPromises();
       expect(listRows).toHaveBeenCalledTimes(1);
       wrapper.unmount();
+    });
+
+    it("reads them once more when another run opens with the dispersion sort or filter on", async () => {
+      for (const kept of ["sortByDispersion", "highDispersionOnly"]) {
+        route.params.id = "exp-1";
+        listRows.mockClear();
+        get.mockResolvedValue(run("completed"));
+        listRows.mockResolvedValue(rowsPage({ a: "completed" }));
+        const wrapper = mount(ExperimentDetailPage);
+        await flushPromises();
+        expect(listRows).toHaveBeenCalledTimes(1);
+        state(wrapper)[kept] = true;
+        await flushPromises();
+        expect(listRows).toHaveBeenCalledTimes(2);
+
+        // The last score of "b" lands after its page was read.
+        listRows
+          .mockResolvedValueOnce(rowsPage({ a: "completed" }))
+          .mockResolvedValue(rowsPage({ b: "completed", a: "completed" }));
+        route.params.id = "exp-2";
+        await flushPromises();
+        expect(shown(wrapper)).toEqual(["b:completed", "a:completed"]);
+        expect(listRows).toHaveBeenCalledTimes(4);
+
+        await state(wrapper).refresh();
+        expect(listRows).toHaveBeenCalledTimes(5);
+        wrapper.unmount();
+      }
     });
 
     it("stops the extra read once the page is left", async () => {
@@ -790,12 +819,15 @@ describe("ExperimentDetailPage", () => {
           : Promise.resolve(run),
       );
       const signals: AbortSignal[] = [];
+      let firstWasStopped: boolean | undefined;
       listRows.mockImplementation((_org, _run, _options, signal) => {
+        if (signals.length === 1) firstWasStopped = signals[0].aborted;
         signals.push(signal);
         return new Promise(() => {});
       });
       const wrapper = mount(ExperimentDetailPage);
       await flushPromises();
+      expect(firstWasStopped).toBe(true);
       expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
 
       wrapper.unmount();
@@ -820,6 +852,82 @@ describe("ExperimentDetailPage", () => {
       expect(sizes()).toEqual([[0], [1_000]]);
       wrapper.unmount();
     });
+  });
+
+  it("drops the read of the previous run when the organization is cleared", async () => {
+    const summary = deferred<ExperimentDetail>();
+    get.mockReturnValueOnce(summary.promise);
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+    const state = (wrapper.vm as any).$.setupState;
+
+    store.state.selectedOrganization.identifier = "";
+    await flushPromises();
+    expect((get.mock.calls[0][3] as AbortSignal).aborted).toBe(true);
+    expect((listRows.mock.calls[0][3] as AbortSignal).aborted).toBe(true);
+    expect([state.loading, state.rowsLoading]).toEqual([false, false]);
+
+    summary.resolve(makeExperimentDetail(makeExperiment({ status: "completed" })));
+    await flushPromises();
+    expect(state.detail).toBeNull();
+    wrapper.unmount();
+  });
+
+  it("asks for no further page of rows once the page is left", async () => {
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "completed" })));
+    const first = deferred<any>();
+    listRows.mockReturnValueOnce(first.promise);
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+    wrapper.unmount();
+    first.resolve({
+      rows: [],
+      pagination: { page: 1, pageSize: 1_000, totalRows: 2_000, hasMore: true },
+    });
+    await flushPromises();
+    expect(listRows).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the table loading while a newer sort is out when an older refresh ends", async () => {
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "completed" })));
+    const wrapper = mount(ExperimentDetailPage);
+    await flushPromises();
+    const state = (wrapper.vm as any).$.setupState;
+    const [older, sorted] = [deferred<any>(), deferred<any>()];
+    listRows.mockReturnValueOnce(older.promise).mockReturnValueOnce(sorted.promise);
+    void state.refresh();
+    state.sortByDispersion = true;
+    await flushPromises();
+
+    const page = { page: 1, pageSize: 1_000, totalRows: 0, hasMore: false };
+    older.resolve({ rows: [], pagination: page });
+    await flushPromises();
+    expect([state.loading, state.rowsLoading]).toEqual([false, true]);
+    sorted.resolve({ rows: [], pagination: page });
+    await flushPromises();
+    expect(state.rowsLoading).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("keeps the score configs of the newest organization when an older answer comes last", async () => {
+    get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "completed" })));
+    const [older, newer] = [deferred<any>(), deferred<any>()];
+    const fetchQuery = vi
+      .spyOn(queryClient, "fetchQuery")
+      .mockReturnValueOnce(older.promise)
+      .mockReturnValueOnce(newer.promise);
+    const wrapper = mount(ExperimentDetailPage);
+    store.state.selectedOrganization.identifier = "other";
+    await flushPromises();
+    expect(fetchQuery).toHaveBeenCalledTimes(2);
+
+    newer.resolve([{ entityId: "newer" }]);
+    await flushPromises();
+    older.resolve([{ entityId: "older" }]);
+    await flushPromises();
+    expect((wrapper.vm as any).$.setupState.scoreConfigs).toEqual([{ entityId: "newer" }]);
+    wrapper.unmount();
+    fetchQuery.mockRestore();
   });
 
   it("reads nothing when a cancel is accepted after the page is left", async () => {

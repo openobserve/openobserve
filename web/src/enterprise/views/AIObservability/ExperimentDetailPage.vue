@@ -524,10 +524,13 @@ const scorerIds = computed(() => (detail.value?.preview.pinnedScorers ?? []).map
 // every experiment opened, and every Score Config write invalidates the entry.
 const scoreConfigs = ref<ScoreConfig[]>([]);
 async function loadScoreConfigs() {
-  if (!orgId.value) return;
+  const org = orgId.value;
+  if (!org) return;
   try {
-    scoreConfigs.value = await queryClient.fetchQuery(scoreConfigsQuery(orgId.value));
+    const configs = await queryClient.fetchQuery(scoreConfigsQuery(org));
+    if (org === orgId.value) scoreConfigs.value = configs;
   } catch {
+    if (org !== orgId.value) return;
     // Non-fatal: without configs, boolean cells just render unhighlighted —
     // same as before this feature existed.
     scoreConfigs.value = [];
@@ -996,6 +999,7 @@ async function fetchAllResultRows(signal: AbortSignal) {
   let page = 1;
   let hasMore = true;
   while (hasMore) {
+    signal.throwIfAborted();
     const next = await llmExperimentsService.listRows(
       orgId.value,
       experimentId.value,
@@ -1068,10 +1072,12 @@ async function readRows(quiet: boolean) {
 
 const refreshRows = () => readRows(false);
 
-/** Rows are read next to the run, so those of a run that ended meanwhile can be older than its end. */
+/** Rows are read next to the run, so those of a run that ended meanwhile can be older than its end.
+ *  A kept sort or filter can then miss a row without any row looking unfinished. */
 function rowsMayPredateEnd(next: ExperimentDetail, rows: ExperimentResultRow[], quiet: boolean) {
   if (isLiveExperiment(next.experiment)) return false;
   if (detail.value && isLiveExperiment(detail.value.experiment)) return true;
+  if (!detail.value && (sortByDispersion.value || highDispersionOnly.value)) return true;
   return !quiet && rows.some((row) => ["pending", "running", "scoring"].includes(row.status));
 }
 
@@ -1140,7 +1146,8 @@ async function refresh(quiet = false): Promise<"landed" | "skipped" | "failed" |
     if (mine === refreshRun) refreshRead = null;
     if (mine === refreshRun && !quiet) {
       loading.value = false;
-      rowsLoading.value = false;
+      // A sort or filter chosen meanwhile may still be reading its rows.
+      if (rowsMine === rowsRun) rowsLoading.value = false;
     }
   }
 }
@@ -1424,6 +1431,8 @@ function openRun() {
   selectedRowDetail.value = null;
   detail.value = null;
   resultRows.value = [];
+  // Without an organization `refresh` reads nothing, so it would leave the previous read running.
+  cancelReads();
   void refresh();
 }
 
