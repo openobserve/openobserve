@@ -266,7 +266,7 @@ export const usePanelDataLoader = (
   // live run, the entry's range on a cache restore. Can differ from the picker.
   let renderedTimeRange: { start: number; end: number } | null = null;
   // That of the restored rows, while the refresh queued behind them runs.
-  let heldTimeRange: typeof renderedTimeRange = null;
+  let heldTimeRange: { start: number; end: number } | null = null;
 
   // Refetch annotations alone (after an annotation save/delete) — the panel's
   // query result is untouched, so re-running loadData would be wasted work.
