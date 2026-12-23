@@ -2601,6 +2601,8 @@ fn service_route_table() -> Router {
         .route("/{org_id}/alerts/destinations/{destination_name}", get(alerts::destinations::get_destination).put(alerts::destinations::update_destination).delete(alerts::destinations::delete_destination))
         .route("/{org_id}/alerts/destinations/test", post(alerts::destinations::test_destination))
         .route("/{org_id}/alerts/destinations/jira/setup", post(alerts::destinations::jira_setup))
+        .route("/{org_id}/alerts/destinations/{destination_name}/test", post(alerts::destinations::test_named_destination))
+        .route("/{org_id}/alerts/destinations/{destination_name}/jira/setup", post(alerts::destinations::named_jira_setup))
         .route("/{org_id}/alerts/destinations/{destination_name}/test_send", post(alerts::destinations::test_send))
         .route("/{org_id}/alerts/destinations/bulk", delete(alerts::destinations::delete_destination_bulk))
 
@@ -7594,6 +7596,52 @@ mod tests {
         let post = &spec["paths"]["/api/{org_id}/alerts/destinations/jira/setup"]["post"];
         assert_eq!(post["operationId"], "JiraDestinationSetup", "{post}");
         assert!(post["responses"]["403"].is_object(), "{post}");
+    }
+
+    #[test]
+    fn the_named_destination_tests_are_published_as_updates_with_their_403_and_404() {
+        let spec = serde_json::to_value(super::openapi::ApiDoc::openapi()).unwrap();
+        for (action, id) in [
+            ("test", "TestNamedDestination"),
+            ("jira/setup", "NamedJiraDestinationSetup"),
+        ] {
+            let path = format!("/api/{{org_id}}/alerts/destinations/{{destination_name}}/{action}");
+            let post = &spec["paths"][&path]["post"];
+            assert_eq!(post["operationId"], id, "{post}");
+            assert_eq!(post["x-o2-ratelimit"]["operation"], "update", "{post}");
+            assert_eq!(post["x-o2-mcp"]["enabled"], false, "{post}");
+            for status in ["403", "404"] {
+                assert!(post["responses"][status].is_object(), "{status} {post}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_destination_named_test_or_jira_never_shadows_the_literal_test_routes() {
+        let app = service_route_table().route_layer(middleware::from_fn(
+            |request: Request<Body>, _next: Next| async move { matched_route(&request).unwrap() },
+        ));
+        const NAMED_TEST: &str = "/{org_id}/alerts/destinations/{destination_name}/test";
+        const NAMED_JIRA: &str = "/{org_id}/alerts/destinations/{destination_name}/jira/setup";
+        for (path, route) in [
+            ("test", "/{org_id}/alerts/destinations/test"),
+            ("jira/setup", "/{org_id}/alerts/destinations/jira/setup"),
+            ("ops/test", NAMED_TEST),
+            ("test/test", NAMED_TEST),
+            ("jira/test", NAMED_TEST),
+            ("ops/jira/setup", NAMED_JIRA),
+            ("test/jira/setup", NAMED_JIRA),
+            ("jira/jira/setup", NAMED_JIRA),
+        ] {
+            let request = Request::post(format!("/acme/alerts/destinations/{path}"))
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&body), route, "{path}");
+        }
     }
 
     #[cfg(feature = "enterprise")]

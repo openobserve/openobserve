@@ -81,6 +81,12 @@ export interface JiraTestIssueResponse {
 const destinationPath = (org: string, name: string) =>
   `/api/${encodeURIComponent(org)}/alerts/destinations/${encodeURIComponent(name)}`;
 
+// A saved destination's own route needs Update on it; the org route needs Create.
+const testPath = (org: string, savedName?: string) =>
+  savedName
+    ? destinationPath(org, savedName)
+    : `/api/${encodeURIComponent(org)}/alerts/destinations`;
+
 const destination = {
   create: ({ org_identifier, data, module }: any) => {
     let url = `/api/${org_identifier}/alerts/destinations`;
@@ -142,9 +148,9 @@ const destination = {
         return res;
       });
   },
-  test: ({ org_identifier, data }: any) => {
+  test: ({ org_identifier, destination_name, data }: any) => {
     return http()
-      .post(`/api/${org_identifier}/alerts/destinations/test`, data)
+      .post(`${testPath(org_identifier, destination_name)}/test`, data)
       .then((res) => {
         analytics.track("alert_destination_test_completed", { success: !!res.data?.success });
         return res;
@@ -180,11 +186,8 @@ const destination = {
     return { destination: res.data, revision: String(res.headers?.etag ?? "") };
   },
   // The browser cannot call Jira directly, so lookups and the test issue go through the server.
-  jiraSetup: <T>(org_identifier: string, data: JiraSetupRequest) =>
-    http().post<T>(
-      `/api/${encodeURIComponent(org_identifier)}/alerts/destinations/jira/setup`,
-      data,
-    ),
+  jiraSetup: <T>(org_identifier: string, data: JiraSetupRequest, destination_name?: string) =>
+    http().post<T>(`${testPath(org_identifier, destination_name)}/jira/setup`, data),
   // Renders a content-template spec/saved template and DISPATCHES it to the
   // named destination's real channel, marked `[TEST] `. See Task 15 — unlike
   // `test()` above (which only exercises raw URL/webhook connectivity), this

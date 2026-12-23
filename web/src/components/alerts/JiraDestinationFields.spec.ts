@@ -163,17 +163,21 @@ describe("JiraDestinationFields - connect", () => {
 
   it("sends the connect request and shows the account and projects", async () => {
     await connectNew();
-    expect(jiraSetup).toHaveBeenCalledWith("default", {
-      url: "https://acme.atlassian.net",
-      deployment: "cloud",
-      email: "alerts-bot@example.com",
-      token: "secret-token",
-      action: "connect",
-      project_key: "",
-      issue_type_id: "",
-      priority_id: "",
-      fields: {},
-    });
+    expect(jiraSetup).toHaveBeenCalledWith(
+      "default",
+      {
+        url: "https://acme.atlassian.net",
+        deployment: "cloud",
+        email: "alerts-bot@example.com",
+        token: "secret-token",
+        action: "connect",
+        project_key: "",
+        issue_type_id: "",
+        priority_id: "",
+        fields: {},
+      },
+      undefined,
+    );
     expect(wrapper.find('[data-test="jira-connected-as"]').text()).toContain("Alerts Bot");
     expect(select("credentials.projectKey").props("options")).toEqual([
       { label: "Operations (OPS)", value: "OPS" },
@@ -350,6 +354,7 @@ describe("JiraDestinationFields - edit", () => {
   it("connects with the saved destination name and an empty token, then loads every list", async () => {
     await mountFields(saved);
     expect(actions()).toEqual(["connect", "issue_types", "fields"]);
+    expect(jiraSetup.mock.calls.map((call) => call[2])).toEqual(Array(3).fill("jira-ops"));
     expect(jiraSetup.mock.calls[0][1]).toMatchObject({
       token: "",
       destination: "jira-ops",

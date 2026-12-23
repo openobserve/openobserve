@@ -514,6 +514,39 @@ describe("usePrebuiltDestinations", () => {
       expect(Array.isArray(callArg.data.recipients)).toBe(true);
     });
 
+    it.each(["ops", undefined])("tests every type under the saved name %s", async (name) => {
+      mockDestTest.mockResolvedValue({ data: { success: true } });
+      mockJiraSetup.mockResolvedValue({ data: { key: "OPS-1", url: "https://jira/OPS-1" } });
+      mockGetByName.mockResolvedValue({ data: { name: "raw", type: "http", body: "{}" } });
+      const { testDestination, testCustomDestination } = usePrebuiltDestinations();
+      const jira = {
+        deployment: "data_center",
+        url: "https://jira.example.com",
+        token: "t",
+        projectKey: "OPS",
+        issueTypeId: "1",
+      };
+
+      await testDestination("slack", makeSlackCredentials(), undefined, name);
+      await testDestination("email", { recipients: "a@example.com" }, undefined, name);
+      await testDestination("jira", jira, undefined, name);
+      await testCustomDestination({
+        url: "https://hooks.example.com/in",
+        method: "post",
+        headers: {},
+        skipTlsVerify: false,
+        template: "raw",
+        name,
+      });
+
+      expect(mockDestTest.mock.calls.map(([request]) => request.destination_name)).toEqual([
+        name,
+        name,
+        name,
+      ]);
+      expect(mockJiraSetup.mock.calls.map((call) => call[2])).toEqual([name]);
+    });
+
     it("clears a stale test result on demand", async () => {
       mockDestTest.mockResolvedValue({ data: { success: true, statusCode: 200 } });
       const { testDestination, clearTestResult, lastTestResult } = usePrebuiltDestinations();
@@ -1089,6 +1122,7 @@ describe("usePrebuiltDestinations", () => {
           issue_type_id: "10004",
           fields: { customfield_10020: { id: "10101" } },
         }),
+        undefined,
       );
       expect(mockDestTest).not.toHaveBeenCalled();
       expect(result).toMatchObject({
@@ -1104,12 +1138,13 @@ describe("usePrebuiltDestinations", () => {
       });
       const { testDestination } = usePrebuiltDestinations();
       const saved = { ...jiraCloud, token: "", savedDestination: "jira-ops" };
-      const result = await testDestination("jira", saved);
+      const result = await testDestination("jira", saved, undefined, "jira-ops");
 
       expect(result).toMatchObject({ success: true });
       expect(mockJiraSetup).toHaveBeenCalledWith(
         "test-org",
         expect.objectContaining({ action: "test_issue", token: "", destination: "jira-ops" }),
+        "jira-ops",
       );
     });
 

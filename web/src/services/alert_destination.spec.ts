@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, beforeEach, vi } from "vitest";
-import destination from "@/services/alert_destination";
+import destination, { type JiraSetupRequest } from "@/services/alert_destination";
 import http from "@/services/http";
 import analytics from "@/services/product_analytics";
 
@@ -428,6 +428,23 @@ describe("alert_destination service", () => {
         params.data,
       );
     });
+  });
+
+  it.each([
+    ["the org route for a new destination", undefined, ""],
+    ["the saved destination's own route", "a b/c", "a%20b%2Fc/"],
+  ])("tests and looks up Jira through %s", async (_label, destination_name, segment) => {
+    const data = { type: "email" };
+    const jira = { action: "connect" } as JiraSetupRequest;
+    mockHttpInstance.post.mockResolvedValue({ data: { success: true } });
+
+    await destination.test({ org_identifier: "org1", destination_name, data });
+    await destination.jiraSetup("org1", jira, destination_name);
+
+    expect(mockHttpInstance.post.mock.calls).toEqual([
+      [`/api/org1/alerts/destinations/${segment}test`, data],
+      [`/api/org1/alerts/destinations/${segment}jira/setup`, jira],
+    ]);
   });
 
   describe("testSend", () => {

@@ -322,7 +322,17 @@ describe("refusals and test send", () => {
         slackApp: expect.objectContaining({ installation_id: "inst-1", channel_id: "C9" }),
       }),
     });
+    expect(vi.mocked(destinationService.test).mock.calls[0][0].destination_name).toBeUndefined();
     expect(byTest("test-result-success")).not.toBeNull();
+  });
+
+  it("tests a saved destination under its own name", async () => {
+    await mountForm(existing());
+    byTest("slack-app-dest-test")!.click();
+    await settle();
+    expect(destinationService.test).toHaveBeenCalledWith(
+      expect.objectContaining({ destination_name: "payments-alerts-slack" }),
+    );
   });
 });
 
@@ -425,6 +435,10 @@ describe("Connect Slack from the form (7.2, MK-20)", () => {
     await mountForm();
     await connect();
     expect(byTest("slack-app-dest-name")?.querySelector("input")?.value).toBe("slack-sre-prod");
+    byTest("slack-app-dest-test")!.click();
+    await settle();
+    const [request] = vi.mocked(destinationService.test).mock.calls[0];
+    expect(request.destination_name, "New needs only Create").toBeUndefined();
     await save();
     expect(destinationService.create).not.toHaveBeenCalled();
     expect(destinationService.update).toHaveBeenCalledWith(

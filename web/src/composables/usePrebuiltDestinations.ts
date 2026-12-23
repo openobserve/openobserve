@@ -493,6 +493,7 @@ export function usePrebuiltDestinations() {
           const response = await alertDestinationService.jiraSetup<JiraTestIssueResponse>(
             organizationIdentifier.value,
             jiraSetupRequest(credentials, "test_issue"),
+            name,
           );
           return publishTestResult(requestVersion, {
             success: true,
@@ -520,6 +521,7 @@ export function usePrebuiltDestinations() {
 
         const testResult = await alertDestinationService.test({
           org_identifier: organizationIdentifier.value,
+          destination_name: name,
           data: {
             type: "email",
             recipients: emailRecipients,
@@ -542,6 +544,7 @@ export function usePrebuiltDestinations() {
         : ((await prebuiltTemplateBody(type)) ?? "");
       const testResult = await alertDestinationService.test({
         org_identifier: organizationIdentifier.value,
+        destination_name: name,
         data: {
           url: testUrl,
           method: config.method,
@@ -645,6 +648,7 @@ export function usePrebuiltDestinations() {
 
       const testResult = await alertDestinationService.test({
         org_identifier: organizationIdentifier.value,
+        destination_name: input.name,
         data: {
           url: input.url.trim(),
           method: input.method,
