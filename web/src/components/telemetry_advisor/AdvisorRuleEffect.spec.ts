@@ -19,6 +19,7 @@ import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/locales";
 import type { DropsView, RuleView } from "@/services/telemetry_advisor";
+import type { AdvisorSearch } from "@/composables/telemetryAdvisor/useAdvisorLiveSearch";
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import AdvisorMergeDrops from "./AdvisorMergeDrops.vue";
 import AdvisorRuleEffect from "./AdvisorRuleEffect.vue";
@@ -47,8 +48,9 @@ vi.mock("@/composables/telemetryAdvisor/useAdvisorLiveSearch", async () => {
     useAdvisorSearch: () => {
       const search = { hits: ref<unknown[]>([]), state: ref("idle"), partial: ref(false) };
       const error = ref("");
-      const run = ({ sql }: { sql: string }) => {
-        const answer = answers[sql] ?? [];
+      const run = ({ sql, startTime, endTime }: AdvisorSearch) => {
+        const span = endTime - startTime === 3_600_000_000 ? `${sql} last hour` : sql;
+        const answer = answers[span] ?? answers[sql] ?? [];
         search.partial.value = sql === cutShort.sql;
         search.state.value = typeof answer === "string" ? "error" : "done";
         if (typeof answer === "string") error.value = answer;
@@ -122,6 +124,19 @@ describe("AdvisorRuleEffect of a label merge", () => {
   afterEach(() => {
     cutShort.sql = "";
     for (const key of Object.keys(answers)) delete answers[key];
+  });
+
+  it("judges the merge by the last hour and shows the figures of the day", async () => {
+    answers["after last hour"] = [{ total: 5, quantity: 5 }];
+    const wrapper = await mountEffect(null);
+    expect(wrapper.find(at("effect-card-state")).text()).toContain("Not in effect");
+    expect(wrapper.find(at("effect-card-state")).text()).toContain("100 a day since");
+  });
+
+  it("shows why the count of the last hour failed", async () => {
+    answers["after last hour"] = "boom";
+    const wrapper = await mountEffect(null);
+    expect(wrapper.find(at("effect-error")).text()).toContain("boom");
   });
 
   it("shows the Collector's drops beside the state, which they do not change", async () => {
