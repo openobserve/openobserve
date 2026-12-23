@@ -792,7 +792,7 @@ async fn guard_unredacting(
     use openobserve_core::authz::unredact::{refuse_unredacting, weakened_by_settings};
 
     let changes = &settings.pattern_associations;
-    if changes.add.is_empty() && changes.remove.is_empty() {
+    if !stream_type.support_sdr() || (changes.add.is_empty() && changes.remove.is_empty()) {
         return Ok(());
     }
     let stored = infra::table::re_pattern_stream_map::list_by_stream_primary(

@@ -180,7 +180,10 @@ pub fn streams_hidden_by_pattern(
             return Err(UnredactRefusal::ForeignAssociation);
         }
         let stream = (row.stream_type, row.stream.clone());
-        if row.policy != PatternPolicy::Detect && !streams.contains(&stream) {
+        if row.stream_type.support_sdr()
+            && row.policy != PatternPolicy::Detect
+            && !streams.contains(&stream)
+        {
             streams.push(stream);
         }
     }
@@ -526,11 +529,15 @@ mod tests {
             at(ORG, "app", PatternPolicy::Redact),
             at(ORG, "app", PatternPolicy::Hash),
             at(ORG, "audit", PatternPolicy::Detect),
+            PatternAssociationEntry {
+                stream_type: StreamType::Metrics,
+                ..at(ORG, "legacy", PatternPolicy::Redact)
+            },
             at("other", "billing", PatternPolicy::Redact),
         ];
         assert!(streams_hidden_by_pattern(ORG, &rows).is_err());
         assert_eq!(
-            streams_hidden_by_pattern(ORG, &rows[..3]).unwrap(),
+            streams_hidden_by_pattern(ORG, &rows[..4]).unwrap(),
             vec![(StreamType::Logs, "app".to_string())]
         );
     }
