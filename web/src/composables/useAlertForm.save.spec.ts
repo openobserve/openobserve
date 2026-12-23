@@ -261,6 +261,27 @@ describe("useAlertForm in the alert page", () => {
       await flushPromises();
     };
 
+    it("locks everything but the header until it loads, Save included", async () => {
+      const body = () => wrapper.find('[data-test="add-alert-form-body"]');
+      const save = () => wrapper.find('[data-test="add-alert-submit-btn"]');
+      await openHeld();
+      expect(body().attributes("inert")).toBeDefined();
+      expect(save().attributes("aria-disabled")).toBe("true");
+      expect(body().element.contains(wrapper.find(`${NAME}-trigger"]`).element)).toBe(false);
+      wrapper.vm.updateDestinations(["email"]);
+      await wrapper.vm.saveAlert();
+      await flushPromises();
+      expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+
+      await finish();
+      expect(body().attributes("inert")).toBeUndefined();
+      expect(save().attributes("aria-disabled")).not.toBe("true");
+      await wrapper.vm.saveAlert();
+      await vi.waitFor(() => expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(1));
+      const sent = vi.mocked(alertsService.create_by_alert_id).mock.calls[0][1] as any;
+      expect(sent.query_condition).toMatchObject({ type: "sql", sql });
+    });
+
     it("keeps a name the user typed while it loads", async () => {
       await openHeld();
       await editName("typed_alert");
