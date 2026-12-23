@@ -852,7 +852,8 @@ export default defineComponent({
             ? matches.findIndex((entry: unknown) => matchKey(entry) === matchKey(previous))
             : -1;
         currentIndex.value = preserved >= 0 ? preserved : 0;
-        if (queryChanged || preserved < 0) {
+        // Rows that join the list must not pull the view away from the open span.
+        if (queryChanged || (preserved < 0 && !props.selectedSpanId)) {
           nextTick(() => {
             scrollToMatch();
           });

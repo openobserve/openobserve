@@ -184,7 +184,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <TraceBrowserData
                   dense
                   :waiting="waitingRumSpans.length > 0"
-                  @show="showBrowserData"
+                  @show="onShowBrowserData"
                 />
               </template>
             </div>
@@ -195,7 +195,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <TraceBrowserData
               v-if="browserDataInActions"
               :waiting="waitingRumSpans.length > 0"
-              @show="showBrowserData"
+              @show="onShowBrowserData"
             />
             <!-- Apply filters button -->
             <OButton
@@ -466,7 +466,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <TraceBrowserData
                   v-if="browserDataShown"
                   :waiting="waitingRumSpans.length > 0"
-                  @show="showBrowserData"
+                  @show="onShowBrowserData"
                 />
               </div>
             </div>
@@ -607,8 +607,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :class="[
                     browserDataBesideTabs
                       ? searchNavShown
-                        ? '@max-[72.5rem]/tabs:hidden'
-                        : '@max-[66rem]/tabs:hidden'
+                        ? '@max-[73.5rem]/tabs:hidden'
+                        : '@max-[67rem]/tabs:hidden'
                       : searchNavShown
                         ? '@max-[62rem]/tabs:hidden'
                         : '@max-[55.5rem]/tabs:hidden',
@@ -625,7 +625,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               v-if="!showHeader && browserDataSlot"
               :class="{ 'invisible @min-[55.5rem]/tabs:hidden': !browserDataShown }"
               :waiting="waitingRumSpans.length > 0"
-              @show="showBrowserData"
+              @show="onShowBrowserData"
             />
           </div>
 
@@ -2075,10 +2075,11 @@ export default defineComponent({
     });
 
     const rumPending = ref(false);
+    const drawWaitsForRum = ref(false);
     const waitingRumSpans = shallowRef<Span[]>([]);
     const { lgUp, xl2Up } = useBreakpoint();
     const browserDataShown = computed(
-      () => waitingRumSpans.value.length > 0 || (rumPending.value && spanList.value.length > 0),
+      () => waitingRumSpans.value.length > 0 || (rumPending.value && !drawWaitsForRum.value),
     );
     // Without a header the hint sits in the tab row, which can wrap for it; its space stays, so rows never jump.
     const browserDataSlot = ref(false);
@@ -2092,9 +2093,7 @@ export default defineComponent({
     );
 
     // Gate and target share one span so the button never links to a session with nothing to play.
-    const replaySpan = computed(() =>
-      resolveReplaySpan([...spanList.value, ...waitingRumSpans.value]),
-    );
+    const replaySpan = computed(() => resolveReplaySpan(spanList.value));
     const hasReplaySession = computed(() => replaySpan.value !== null);
     const { locked: rumLocked, lockedReason: rumLockedReason } = useLicenseLock("rum");
 
@@ -2518,7 +2517,7 @@ export default defineComponent({
     // Keep equal to the `@max-[..]/tabs:hidden` label breakpoints in the template.
     const VIEW_TAB_LABELS_MIN_PX = 888;
     const VIEW_TAB_LABELS_WITH_SEARCH_NAV_MIN_PX = 992;
-    const VIEW_TAB_BROWSER_DATA_PX = 168;
+    const VIEW_TAB_BROWSER_DATA_PX = 184;
     const viewTabsBar = ref<HTMLElement | null>(null);
     const viewTabsWidth = ref<number | null>(null);
     watch(viewTabsBar, (el, _prev, onCleanup) => {
@@ -3037,7 +3036,6 @@ export default defineComponent({
     let rumSpans: any[] = [];
     let firstPageSpanIds = new Set<string>();
     let rumEnrichmentRan = false;
-    let drawWaitsForRum = false;
 
     const resetPaging = () => {
       loadGeneration++;
@@ -3046,7 +3044,7 @@ export default defineComponent({
       rumPending.value = false;
       waitingRumSpans.value = [];
       browserDataSlot.value = false;
-      drawWaitsForRum = false;
+      drawWaitsForRum.value = false;
       pagedTrace = null;
       nativeSpans = [];
       rumSpans = [];
@@ -3091,7 +3089,7 @@ export default defineComponent({
         );
         if (found.length) {
           rumEnrichmentRan = true;
-          if (drawWaitsForRum) rumSpans = found;
+          if (drawWaitsForRum.value) rumSpans = found;
           else {
             // Browser rows go above the others and stretch the axis, so they wait until the reader asks.
             waitingRumSpans.value = found;
@@ -3123,7 +3121,11 @@ export default defineComponent({
         signal.removeEventListener("abort", stop);
         if (generation === loadGeneration && !signal.aborted) {
           rumPending.value = false;
-          if (!drawWaitsForRum && selectedSpanId.value && !spanMap.value[selectedSpanId.value])
+          if (
+            !drawWaitsForRum.value &&
+            selectedSpanId.value &&
+            !spanMap.value[selectedSpanId.value]
+          )
             restoreSelection();
         }
       }
@@ -3139,6 +3141,15 @@ export default defineComponent({
       publishSpans(pagedTrace.trace_id);
       // The new rows go above, and can push the open span out of view.
       if (selectedSpanId.value) scrollSpanIntoView(selectedSpanId.value);
+    };
+
+    // The pressed button goes away, so the keyboard continues from the open view tab.
+    const onShowBrowserData = async () => {
+      showBrowserData();
+      await nextTick();
+      viewTabsBar.value
+        ?.querySelector<HTMLElement>('.trace-details-view-tabs [data-state="on"]')
+        ?.focus({ preventScroll: true });
     };
 
     // RUM wins over a first-page span with its id; a later page's native span replaces the synthetic one.
@@ -3165,14 +3176,16 @@ export default defineComponent({
     const publishPage = async (traceId: string, signal: AbortSignal) => {
       if (!rumEnrichmentRan && !rumPending.value && hasDanglingParent(nativeSpans)) {
         const generation = loadGeneration;
-        drawWaitsForRum = true;
+        drawWaitsForRum.value = true;
+        let wait: ReturnType<typeof setTimeout> | undefined;
         // Quick browser data is drawn with the page, so nothing moves and nobody has to ask for it.
         await Promise.race([
           enrichWithRum(traceId, generation, signal),
-          new Promise((resolve) => setTimeout(resolve, BROWSER_DATA_WAIT_MS)),
+          new Promise((resolve) => (wait = setTimeout(resolve, BROWSER_DATA_WAIT_MS))),
         ]);
+        clearTimeout(wait);
         if (generation !== loadGeneration || signal.aborted) return;
-        drawWaitsForRum = false;
+        drawWaitsForRum.value = false;
       }
       publishSpans(traceId);
     };
@@ -4254,7 +4267,7 @@ export default defineComponent({
       shortHeaderIds,
       lgUp,
       waitingRumSpans,
-      showBrowserData,
+      onShowBrowserData,
       rumLocked,
       rumLockedReason,
       logsLocked,

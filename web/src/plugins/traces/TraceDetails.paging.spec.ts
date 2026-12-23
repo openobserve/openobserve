@@ -27,8 +27,21 @@ const mocks = vi.hoisted(() => ({
   fetchRum: vi.fn(),
   formatRum: vi.fn(),
   notifyError: vi.fn(),
+  scrollToIndex: vi.fn(),
   loadKeyFields: vi.fn(async (): Promise<unknown> => ({})),
 }));
+
+vi.mock("@tanstack/vue-virtual", async (importOriginal) => {
+  const actual = (await importOriginal()) as Record<string, any>;
+  return {
+    ...actual,
+    useVirtualizer: (options: unknown) => {
+      const virtualizer = actual.useVirtualizer(options);
+      virtualizer.value.scrollToIndex = mocks.scrollToIndex;
+      return virtualizer;
+    },
+  };
+});
 
 vi.mock("@/services/search", async (importOriginal) => {
   const actual = (await importOriginal()) as { default: Record<string, unknown> };
@@ -174,11 +187,14 @@ const spanIds = (wrapper: any) => wrapper.vm.spanList.map((s: any) => s.span_id)
 describe("TraceDetails - keyset paging", () => {
   let wrapper: any;
 
-  async function mountDetails(props: Record<string, unknown> = { traceId: "trace-a" }) {
+  async function mountDetails(
+    props: Record<string, unknown> = { traceId: "trace-a" },
+    stubs: Record<string, unknown> = STUBS,
+  ) {
     wrapper = mount(TraceDetails, {
       attachTo: "#app",
       props,
-      global: { plugins: [i18n, router], provide: { store }, stubs: STUBS },
+      global: { plugins: [i18n, router], provide: { store }, stubs },
     });
     await flushPromises();
     await vi.waitFor(() => expect(wrapper.vm.spanList.length).toBeGreaterThan(0));
@@ -551,6 +567,13 @@ describe("TraceDetails - keyset paging", () => {
     ]);
   });
 
+  const shownText = (selector: string) =>
+    wrapper
+      .find(selector)
+      .findAll("span.row-start-1")
+      .filter((label: any) => !label.classes("invisible"))
+      .map((label: any) => label.text())
+      .join("");
   const rowIds = () => wrapper.vm.spanPositionList.map((row: { spanId: string }) => row.spanId);
   const replayable = { rum_session_id: "s1", rum_session_has_replay: true };
 
@@ -563,7 +586,7 @@ describe("TraceDetails - keyset paging", () => {
     );
     await mountDetails();
     const axis = JSON.stringify(wrapper.vm.baseTracePosition);
-    expect(wrapper.find(BROWSER_LOADING).text()).toBe("Loading browser data");
+    expect(shownText(BROWSER_LOADING)).toBe("Loading browser data");
     expect(wrapper.find(BROWSER_SHOW).exists()).toBe(false);
 
     rum.resolve({});
@@ -571,9 +594,12 @@ describe("TraceDetails - keyset paging", () => {
     expect(rowIds()).toEqual(["a", "b"]);
     expect(JSON.stringify(wrapper.vm.baseTracePosition)).toBe(axis);
     expect(wrapper.find(BROWSER_LOADING).exists()).toBe(false);
-    expect(wrapper.vm.hasReplaySession).toBe(true);
+    expect(shownText(BROWSER_SHOW)).toBe("Show browser data");
+    // The replay button shares the tab row, so it comes with the rows.
+    expect(wrapper.vm.hasReplaySession).toBe(false);
 
     await wrapper.find(BROWSER_SHOW).trigger("click");
+    expect(wrapper.vm.hasReplaySession).toBe(true);
     expect(rowIds()).toEqual(["browser", "a", "b"]);
     expect(JSON.stringify(wrapper.vm.baseTracePosition)).not.toBe(axis);
     expect(wrapper.find(BROWSER_SHOW).exists()).toBe(false);
@@ -686,7 +712,8 @@ describe("TraceDetails - keyset paging", () => {
     rum.resolve({});
     await flushPromises();
     expect(region!.isConnected).toBe(true);
-    expect(region!.textContent).toContain("Show browser data");
+    expect(region!.contains(wrapper.find(BROWSER_SHOW).element)).toBe(true);
+    expect(shownText(BROWSER_SHOW)).toBe("Show browser data");
   });
 
   it("scrolls the open span back into view when browser data is added above it", async () => {
@@ -703,6 +730,69 @@ describe("TraceDetails - keyset paging", () => {
     await wrapper.find(BROWSER_SHOW).trigger("click");
     await flushPromises();
     expect(scrollToSpan).toHaveBeenCalledExactlyOnceWith("a");
+  });
+
+  it("keeps the open span in view when the added rows match the search", async () => {
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.formatRum.mockReturnValueOnce([
+      span("browser", "", 0, "Frontend", { operation_name: "rum_view_checkout" }),
+    ]);
+    mocks.getTraceDetails.mockResolvedValueOnce(
+      page([span("a", "browser", 1000), span("b", "a", 1100), span("c", "a", 1200)], false),
+    );
+    const { "trace-tree": _stub, ...stubs } = STUBS;
+    await mountDetails(undefined, stubs);
+    wrapper.vm.updateSelectedSpan("c");
+    wrapper.vm.searchQuery = "rum_view_";
+    rum.resolve({});
+    await flushPromises();
+    mocks.scrollToIndex.mockClear();
+    await wrapper.find(BROWSER_SHOW).trigger("click");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(rowIds()).toEqual(["browser", "a", "b", "c"]);
+    expect(wrapper.vm.searchResults).toBe(1);
+    expect(mocks.scrollToIndex.mock.calls.map(([index]) => index)).toEqual([3]);
+  });
+
+  it("moves focus to the open view tab only after the button is pressed", async () => {
+    const waitingData = async () => {
+      const rum = deferred<unknown>();
+      mocks.fetchRum.mockReturnValueOnce(rum.promise);
+      mocks.formatRum.mockReturnValueOnce([span("browser", "", 0, "Frontend")]);
+      mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "browser", 1000)], false));
+      await mountDetails();
+      rum.resolve({});
+      await flushPromises();
+    };
+    await waitingData();
+    wrapper.vm.updateSelectedSpan("browser");
+    await flushPromises();
+    expect(rowIds()).toEqual(["browser", "a"]);
+    expect(document.activeElement).toBe(document.body);
+    wrapper.unmount();
+
+    await waitingData();
+    wrapper.find(BROWSER_SHOW).element.focus();
+    await wrapper.find(BROWSER_SHOW).trigger("click");
+    await flushPromises();
+    expect(document.activeElement?.getAttribute("data-test")).toBe("trace-details-waterfall-tab");
+  });
+
+  it("shows no hint on a later page before the lookup has passed its wait", async () => {
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.getTraceDetails
+      .mockResolvedValueOnce(page([span("a", "", 1000)], true))
+      .mockResolvedValueOnce(page([span("b", "browser", 1100)], false));
+    await mountDetails();
+    await wrapper.find(LOAD_MORE).trigger("click");
+    await vi.waitFor(() => expect(mocks.fetchRum).toHaveBeenCalledTimes(1));
+    await flushPromises();
+    expect(wrapper.find(BROWSER_LOADING).exists()).toBe(false);
+    await vi.waitFor(() => expect(wrapper.find(BROWSER_LOADING).exists()).toBe(true));
+    rum.resolve({});
+    await flushPromises();
   });
 
   it("stops a browser data lookup that never answers, and ignores a later answer", async () => {
