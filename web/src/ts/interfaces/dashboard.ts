@@ -89,4 +89,6 @@ export interface QueryAnnotationMarker {
     name: string;
     color: string;
   };
+  /** Set only while the marker sits in a crowd that would hide the series. */
+  opacity?: number;
 }

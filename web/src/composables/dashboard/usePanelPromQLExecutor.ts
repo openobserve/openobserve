@@ -30,6 +30,7 @@ import {
 } from "@/utils/query/searchError";
 import { gt, raw, type I18nText } from "@/types/i18n";
 import { convertOffsetToSeconds } from "@/utils/dashboard/dateTimeUtils";
+import { isHistogramHeatmap } from "@/utils/dashboard/promql/shared/histogramBuckets";
 import { firedMatcher } from "@/plugins/correlation/alertSignal";
 import {
   formulaInputs,
@@ -180,6 +181,7 @@ export const usePanelPromQLExecutor = (ctx: {
         totalMetricsReceived: number;
         uniqueSeriesSeen: number;
         metricsStored: number;
+        histogramsSeen?: number;
       }[] = [];
 
       const queries: any[] = panelSchema.value.queries;
@@ -370,6 +372,7 @@ export const usePanelPromQLExecutor = (ctx: {
                 panelSchema.value?.config?.fired_series;
 
               const isShifted = queryIndex !== panelQueryIndex;
+              const wholeHistograms = isHistogramHeatmap(panelSchema.value);
               // Create chunk processor for efficient metric merging
               const chunkProcessor = createPromQLChunkProcessor({
                 maxSeries,
@@ -378,6 +381,7 @@ export const usePanelPromQLExecutor = (ctx: {
                   ? () => (queryResults[panelQueryIndex]?.result ?? []).map((m: any) => m?.metric)
                   : undefined,
                 prefer: firedSeries ? firedMatcher(firedSeries) : undefined,
+                wholeHistograms,
               });
               chunkProcessors[queryIndex] = chunkProcessor;
 
@@ -478,6 +482,7 @@ export const usePanelPromQLExecutor = (ctx: {
                   totalMetricsReceived: stats.totalMetricsReceived,
                   uniqueSeriesSeen: stats.uniqueSeriesSeen ?? stats.metricsStored,
                   metricsStored: stats.metricsStored,
+                  histogramsSeen: stats.histogramsSeen,
                 };
                 // Summed, so a stream that dropped series keeps uniqueSeriesSeen above metricsStored.
                 const sumOf = (key: keyof (typeof streamStats)[number]) =>
@@ -493,6 +498,9 @@ export const usePanelPromQLExecutor = (ctx: {
                     uniqueSeriesSeen: sumOf("uniqueSeriesSeen"),
                     metricsStored: sumOf("metricsStored"),
                     maxSeries,
+                    ...(wholeHistograms && {
+                      histogramsSeen: Array.from(streamStats, (s) => s?.histogramsSeen ?? 0),
+                    }),
                   },
                 };
 

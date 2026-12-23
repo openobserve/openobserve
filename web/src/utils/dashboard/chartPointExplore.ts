@@ -28,7 +28,7 @@ import { escapeSqlLiteral } from "@/utils/queryUtils";
 /** One `field = value` condition; a null value matches rows where the field is empty. */
 export interface FieldFilter {
   field: string;
-  value: string | number | null;
+  value: string | number | boolean | null;
 }
 
 /** One View logs / traces / metrics row of the point menu; `detail` is its slice or why it cannot open. */
@@ -456,12 +456,12 @@ export const pointGroupScope = (
 const namesOneColumn = (field: string): boolean =>
   !["", "*"].includes(stripSqlIdentifierQuotes(field).trim());
 
-/** One condition as SQL: IS NULL for NULL, unquoted for numbers, an escaped literal otherwise. */
+/** One condition as SQL: IS NULL for NULL, unquoted for numbers and booleans, an escaped literal otherwise. */
 export const fieldPredicate = ({ field, value }: FieldFilter): string => {
   // A name such as `user-agent` or `@service` reads as one column only when quoted.
   const column = quoteSqlIdentifierIfNeeded(field);
   if (value === null || value === undefined) return `${column} IS NULL`;
-  if (typeof value === "number") return `${column} = ${value}`;
+  if (typeof value === "number" || typeof value === "boolean") return `${column} = ${value}`;
   return `${column} = '${escapeSqlLiteral(value)}'`;
 };
 

@@ -68,7 +68,7 @@ use crate::{
         cpu_cores::estimated_secs,
         stream_files::{ScannedStream, approx_stream_file, collect_stream_files},
     },
-    streaming::collect::{FailOn, collect_chunks, collect_multi},
+    streaming::collect::{collect_chunks, collect_multi},
 };
 
 // search manager
@@ -105,12 +105,11 @@ pub async fn search_multi(
     mut inputs: Vec<SearchInput>,
     per_query_response: bool,
     post_vrl: Option<String>,
-    fail_on: FailOn,
 ) -> Result<Response, Error> {
     for input in &mut inputs {
         input.mode = SearchMode::WholeWindow;
     }
-    collect_multi(inputs, per_query_response, post_vrl, fail_on).await
+    collect_multi(inputs, per_query_response, post_vrl).await
 }
 
 /// Cuts `window` of one stream into newest-first windows sized by the data it holds there, as a

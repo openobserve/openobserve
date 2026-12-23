@@ -280,6 +280,24 @@ describe("dataProcessor", () => {
       expect(processed[0].histogramsLimited).toEqual({ shown: 2, total: 3 });
     });
 
+    it("counts histograms the loader already dropped, for the current period only", async () => {
+      const result = ["1", "2", "+Inf"].map((le) => ({
+        metric: { le, pod: "a" },
+        values: [[1000, "1"]],
+      }));
+      const processed = await processPromQLData(
+        [{ result }, { result }] as any,
+        { ...mockPanelSchema, type: "heatmap", config: { heatmap_mode: "prometheus_histogram" } },
+        mockStore,
+        { parentQueryIndex: [0, 0], nameSuffixes: ["", "1 day ago"] },
+        [9, 9],
+      );
+      expect(processed.map((query) => query.histogramsLimited)).toEqual([
+        { shown: 1, total: 9 },
+        undefined,
+      ]);
+    });
+
     it("slices plain heatmaps by series, as before", async () => {
       const result = ["1", "2"].flatMap((le) =>
         ["a", "b"].map((pod) => ({ metric: { le, pod }, values: [[1000, "1"]] })),

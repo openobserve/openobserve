@@ -755,7 +755,7 @@ describe("usePanelDataLoader: fresh on open", () => {
         content: { results: { hits: hits(4) } },
       });
       expect(loader.isFirstLoadSettled.value).toBe(false);
-      await Promise.resolve();
+      vi.advanceTimersToNextFrame();
 
       expect(loader.data.value).toEqual([hits(4)]);
       expect(loader.loading.value).toBe(true);
@@ -791,7 +791,7 @@ describe("usePanelDataLoader: fresh on open", () => {
         type: "search_response_hits",
         content: { results: { query_index: 1, hits: hits(3) } },
       });
-      await Promise.resolve();
+      vi.advanceTimersToNextFrame();
 
       expect(loader.loading.value).toBe(true);
       expect(loader.data.value[1]).toEqual(hits(3));

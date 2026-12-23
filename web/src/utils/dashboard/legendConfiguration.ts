@@ -1774,7 +1774,12 @@ export const applyLegendConfiguration = (
   if (legendPosition === "vertical") {
     applyRightLegendPositioning(panelSchema, options, chartPanelRef);
   } else {
+    const colorBarSpace = panelSchema.type === "heatmap" ? options.grid?.bottom : undefined;
     applyBottomLegendPositioning(panelSchema, options, chartPanelRef);
+    // A legend band shorter than the heatmap's colour bar would put the plot over the bar.
+    if (typeof colorBarSpace === "number") {
+      options.grid.bottom = Math.max(Number(options.grid.bottom) || 0, colorBarSpace);
+    }
   }
 
   // Apply special positioning for pie and donut charts
