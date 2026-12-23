@@ -1467,6 +1467,7 @@ mod tests {
         }));
         let (form, values) = form.await.unwrap().expect("a resolved form");
         let body = test_send::render_form_body(
+            &org,
             r#"{"who":"{servicenow_username}","pw":"{servicenow_password}"}"#,
             &sn,
             &form,
@@ -1526,7 +1527,7 @@ mod tests {
             content_spec::ContentSpec, notification_kind::NotificationKind,
         };
         use o2_enterprise::enterprise::secret_store::test_utils::{
-            licensed, local_secret, meta_store, save_destination_refs,
+            as_member, licensed, local_secret, meta_store, save_destination_refs,
         };
 
         use crate::{
@@ -1603,6 +1604,7 @@ mod tests {
                     endpoint.headers = headers;
                     let endpoint = endpoint.clone();
                     save_destination_refs(&org, &dest).await;
+                    infra::table::destinations::put(dest).await.unwrap();
                     let stored = DestinationType::Http(endpoint.clone());
                     let tested = test_send(
                         &org,
@@ -1612,9 +1614,8 @@ mod tests {
                         &spec,
                         NotificationKind::Alert,
                     );
-                    let tested = licensed(tested).await.unwrap_err();
-                    // A signed test gets as far as the `.invalid` host; an unsigned one is not
-                    // sent.
+                    let tested = licensed(as_member(tested)).await.unwrap_err();
+                    // An unsigned test stops before it reaches the `.invalid` host.
                     assert!(
                         matches!(tested, TestSendError::DispatchFailed(_)),
                         "{name}: {tested:?}"
