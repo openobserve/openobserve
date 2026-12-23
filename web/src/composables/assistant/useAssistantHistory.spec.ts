@@ -33,7 +33,7 @@ import { CACHED_TURNS_SCHEMA, LOCAL_CAP, SERVER_CACHE_CAP, type LocalRecord } fr
 import { writeAnnotation } from "./prefs";
 import { LIVE_SAVE_GRACE_MS } from "./historyDb";
 import { POLL_FAST_MS, assistantClientId } from "./historyElsewhere";
-import { patchCards, serverCardOf, waitingCardOf } from "./historyRecords";
+import { patchCards, serverCardOf, waitingCardsOf } from "./historyRecords";
 import { approvalOf } from "./reducer";
 import { runsList } from "./runs";
 import { createApprovalsRuntime, type ApprovalsRuntime } from "./useAssistantApprovals";
@@ -2219,14 +2219,16 @@ describe("useAssistantHistory reload of a chat waiting on an approval", () => {
     const frame = cardFrame();
     const messages = cachedWith(frame).messages;
     const detail = running([]);
-    expect(waitingCardOf(detail, "t1", messages, undefined, {}, Date.now())?.card.id).toBe("apr_1");
+    expect(waitingCardsOf(detail, "t1", messages, undefined, {}, Date.now())[0]?.card.id).toBe(
+      "apr_1",
+    );
     const answered = {
       [approvalAnnotationKey("apr_1")]: { approvalOutcome: { state: "declined" as const, at: 1 } },
     };
-    expect(waitingCardOf(detail, "t1", messages, undefined, answered, Date.now())).toBeNull();
+    expect(waitingCardsOf(detail, "t1", messages, undefined, answered, Date.now())).toEqual([]);
     expect(
-      waitingCardOf({ ...detail, active_turn: false }, "t1", messages, undefined, {}, Date.now()),
-    ).toBeNull();
+      waitingCardsOf({ ...detail, active_turn: false }, "t1", messages, undefined, {}, Date.now()),
+    ).toEqual([]);
   });
 });
 

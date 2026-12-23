@@ -49,8 +49,6 @@ export const STEPS: Record<ChartRange, { count: number; stepMs: number }> = {
   "7d": { count: 168, stepMs: 60 * 60_000 },
 };
 
-export const CHART_SIGNALS: Signal[] = ["requests", "errors", "latency", "saturation"];
-
 // One accent per metric, so the four charts and their tiles read apart at a glance.
 export const ACCENT: Record<Signal, `--${string}`> = {
   requests: "--color-chart-series-1",

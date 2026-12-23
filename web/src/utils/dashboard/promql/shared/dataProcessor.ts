@@ -233,19 +233,6 @@ function applySeriesLimit(
 }
 
 /**
- * Get instant query value (last value in time series)
- *
- * @param values - Array of [timestamp, value] tuples
- * @returns The most recent value, or "0" if empty
- */
-export function getInstantValue(values: Array<[number, string]>): string {
-  if (!values || values.length === 0) return "0";
-
-  const sorted = values.sort((a, b) => a[0] - b[0]);
-  return sorted[sorted.length - 1][1];
-}
-
-/**
  * Fill missing timestamps with null values for consistent chart rendering
  *
  * @param dataObj - Timestamp -> value mapping

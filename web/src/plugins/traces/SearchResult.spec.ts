@@ -156,10 +156,6 @@ vi.mock("./metrics/TracesMetricsDashboard.vue", () => ({
   },
 }));
 
-vi.mock("@/utils/traces/convertTraceData", () => ({
-  convertTraceData: vi.fn(),
-}));
-
 const globalOptions = {
   plugins: [i18n, router],
   provide: {

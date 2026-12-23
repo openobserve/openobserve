@@ -356,13 +356,6 @@ export interface TenantDetailResponse extends AiFactoryEnvelope {
   timeseries: TenantTimePoint[];
 }
 
-export type ImpactNote =
-  | "multi_rack_first_row_only"
-  | "comparison_not_loss"
-  | "energy_upper_bound"
-  | "hosts_truncated"
-  | "window_truncated";
-
 export interface ImpactWorkload {
   id: string;
   kind: WorkloadKind;

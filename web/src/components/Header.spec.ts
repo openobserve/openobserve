@@ -64,13 +64,6 @@ vi.mock("@/constants/starterPacks", () => ({
 vi.mock("@/utils/cookies", () => ({
   getLanguage: vi.fn(() => "en-us"),
   setLanguage: vi.fn(),
-  getSidebarStatus: vi.fn(),
-  setSidebarStatus: vi.fn(),
-  getSize: vi.fn(),
-  setSize: vi.fn(),
-  getToken: vi.fn(),
-  setToken: vi.fn(),
-  removeToken: vi.fn(),
 }));
 
 const ASSISTANT_BUTTON = '[data-test="assistant-header-button-stub"]';

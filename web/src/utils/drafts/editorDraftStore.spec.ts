@@ -35,7 +35,6 @@ import {
   hasEditorDraft,
   hashDraftValue,
   isEditorDraftStorageAvailable,
-  listEditorDraftIds,
   listEditorDrafts,
   readEditorDraft,
   stableStringify,
@@ -246,7 +245,7 @@ describe("editorDraftStore", () => {
       storeRaw({ ...scope, kind: "alert", entityId: "a1" }, now - 10_000);
 
       expect(cleanupEditorDrafts(now)).toBe(3);
-      expect(listEditorDraftIds("function", "org1", "me@x.io")).toHaveLength(
+      expect(listEditorDrafts("function", "org1", "me@x.io")).toHaveLength(
         EDITOR_DRAFT_MAX_PER_KIND,
       );
       expect(readEditorDraft({ ...scope, entityId: "fn0" })).not.toBeNull();
@@ -283,7 +282,9 @@ describe("editorDraftStore", () => {
       resumeEditorDraftSession(scope.userEmail);
 
       expect(readEditorDraft(fleet)?.data).toEqual({ yamlText });
-      expect(listEditorDraftIds("fleet_config", scope.org, scope.userEmail)).toEqual(["edge"]);
+      expect(
+        listEditorDrafts("fleet_config", scope.org, scope.userEmail).map((d) => d.entityId),
+      ).toEqual(["edge"]);
     });
 
     it("reads the draft index, not the drafts themselves", () => {
@@ -389,7 +390,6 @@ describe("editorDraftStore", () => {
         { entityId: null, variant: "tcp", savedAt: now - 4 },
         { entityId: "new~tcp", variant: null, savedAt: now - 5 },
       ]);
-      expect(listEditorDraftIds("function", "org1", "me@x.io")).toEqual(["fn1", "new", "new~tcp"]);
     });
 
     it("deletes every user's variant drafts of a deleted source, exact variant only", () => {

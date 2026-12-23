@@ -19,7 +19,6 @@ import {
   bucketSeconds,
   cyclePrices,
   forecastCycle,
-  priceAt,
   PRICED_EVENTS,
   priceCaseSql,
   summarizeTrend,
@@ -53,19 +52,6 @@ describe("trendsModel", () => {
   it("prices a unit from base_cost, unit_divisor and that cycle's discount", () => {
     expect(prices[0].rates.Ingestion).toBeCloseTo(0.000439453125, 12);
     expect(prices[1].rates.Ingestion).toBeCloseTo(0.0004638671875, 12);
-  });
-
-  it("prices a range that crosses two cycles by each cycle's own rate", () => {
-    const inFirst = priceAt(prices, "Ingestion", first.cycle_start + DAY);
-    const inSecond = priceAt(prices, "Ingestion", second.cycle_start + DAY);
-    expect(inFirst).toBeCloseTo(0.000439453125, 12);
-    expect(inSecond).toBeCloseTo(0.0004638671875, 12);
-  });
-
-  it("keeps the earlier price across a gap and the first price before any cycle", () => {
-    const gapped = cyclePrices([first, cycle(second.cycle_start + 10 * DAY, 5)]);
-    expect(priceAt(gapped, "Ingestion", second.cycle_start + DAY)).toBeCloseTo(0.000439453125, 12);
-    expect(priceAt(gapped, "Ingestion", first.cycle_start - DAY)).toBeCloseTo(0.000439453125, 12);
   });
 
   it("prices only billable AI credits, not the informational NewIncident record", () => {

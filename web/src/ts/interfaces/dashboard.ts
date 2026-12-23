@@ -25,14 +25,6 @@ interface MarkLine {
   data: any[];
 }
 
-export interface TrellisLayout {
-  layout: "vertical" | "horizontal" | "custom" | null;
-  num_of_columns: number;
-  group_by_y_axis: boolean;
-  // Absent, null or an unknown value renders as shared.
-  y_axis_mode?: TrellisYAxisMode | null;
-}
-
 export type TrellisYAxisMode = "shared" | "independent";
 export interface SeriesObject {
   name: string;

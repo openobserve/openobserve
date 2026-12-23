@@ -16,16 +16,12 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import {
   isExplainQuery,
-  isSqlQuery,
-  buildSqlQuery,
-  convertQueryIntoSingleLine,
   addLabelsToSQlQuery,
   addLabelToSQlQuery,
   getStreamFromQuery,
   isGivenFieldInOrderBy,
   extractFields,
   getFieldsFromQuery,
-  changeHistogramInterval,
   getStreamNameFromQuery,
   formatValue,
   parseCondition,
@@ -46,8 +42,6 @@ vi.mock("@/utils/zincutils", () => ({
   splitQuotedString: vi.fn((str: string) => str.split(",")),
   escapeSingleQuotes: vi.fn((str: string) => str?.replace(/'/g, "''")),
 }));
-
-let mockParser: any;
 
 vi.mock("@/composables/useParser", () => ({
   default: () => ({
@@ -81,101 +75,6 @@ describe("isExplainQuery", () => {
     const start = Date.now();
     expect(isExplainQuery(hostile)).toBe(false);
     expect(Date.now() - start).toBeLessThan(200);
-  });
-});
-
-describe("isSqlQuery", () => {
-  describe("returns true for full SQL statements", () => {
-    it("detects SELECT * FROM", () => {
-      expect(isSqlQuery('SELECT * FROM "stream"')).toBe(true);
-    });
-
-    it("detects SELECT with aggregation and GROUP BY", () => {
-      expect(
-        isSqlQuery('SELECT histogram(_timestamp) as x, count(*) as y FROM "stream" GROUP BY x'),
-      ).toBe(true);
-    });
-
-    it("detects WITH … SELECT (CTE)", () => {
-      expect(isSqlQuery('WITH cte AS (SELECT * FROM "s") SELECT * FROM cte')).toBe(true);
-    });
-
-    it("is case-insensitive", () => {
-      expect(isSqlQuery('select * from "stream"')).toBe(true);
-      expect(isSqlQuery('Select * From "stream"')).toBe(true);
-    });
-
-    it("handles leading whitespace and newlines", () => {
-      expect(isSqlQuery('  SELECT * FROM "stream"')).toBe(true);
-      expect(isSqlQuery('\n\nSELECT * FROM "stream"')).toBe(true);
-    });
-  });
-
-  describe("returns true for EXPLAIN statements", () => {
-    it("detects EXPLAIN", () => {
-      expect(isSqlQuery('EXPLAIN SELECT * FROM "stream"')).toBe(true);
-    });
-
-    it("detects EXPLAIN ANALYZE", () => {
-      expect(isSqlQuery('explain analyze select * from "stream"')).toBe(true);
-    });
-
-    it("detects EXPLAIN ANALYZE VERBOSE with aggregation", () => {
-      expect(
-        isSqlQuery(
-          "explain analyze verbose select stream_name,sum(size) as total from usage WHERE event = 'Ingestion' group by stream_name ORDER BY total DESC limit 10",
-        ),
-      ).toBe(true);
-    });
-
-    it("handles leading whitespace and mixed case", () => {
-      expect(isSqlQuery('\n  Explain Analyze SELECT 1 FROM "s"')).toBe(true);
-    });
-
-    it("rejects field names that start with 'explain'", () => {
-      expect(isSqlQuery("explain_count > 5")).toBe(false);
-      expect(isSqlQuery("explain = 'true'")).toBe(false);
-    });
-  });
-
-  describe("returns false for filter / WHERE-clause expressions (non-SQL mode)", () => {
-    it("rejects a simple equality filter", () => {
-      expect(isSqlQuery("level = 'error'")).toBe(false);
-    });
-
-    it("rejects compound filter conditions", () => {
-      expect(isSqlQuery("level = 'error' AND status = 500")).toBe(false);
-    });
-
-    it("rejects function-based filters", () => {
-      expect(isSqlQuery("str_match(log, 'error')")).toBe(false);
-      expect(isSqlQuery("match_all('error')")).toBe(false);
-    });
-
-    it("rejects field names that contain 'from'", () => {
-      expect(isSqlQuery("source_from = 'web'")).toBe(false);
-    });
-
-    it("rejects SQL inside a string value", () => {
-      expect(isSqlQuery("match_all('SELECT * FROM x')")).toBe(false);
-    });
-
-    it("rejects field names that start with 'select'", () => {
-      expect(isSqlQuery("select_count > 5")).toBe(false);
-    });
-
-    it("rejects field names that start with 'with'", () => {
-      expect(isSqlQuery("with_clause = 'true'")).toBe(false);
-    });
-
-    it("rejects empty string", () => {
-      expect(isSqlQuery("")).toBe(false);
-    });
-
-    it("rejects null-like values", () => {
-      expect(isSqlQuery(null as unknown as string)).toBe(false);
-      expect(isSqlQuery(undefined as unknown as string)).toBe(false);
-    });
   });
 });
 
@@ -227,133 +126,6 @@ describe("sqlUtils", () => {
     it("should handle single character string", () => {
       const result = formatValue("a");
       expect(result).toBe("'a'");
-    });
-  });
-
-  describe("buildSqlQuery", () => {
-    it("should build a simple SQL query with fields array", () => {
-      const query = buildSqlQuery("test_table", ["field1", "field2"], "");
-      expect(query).toBe('SELECT field1, field2 FROM "test_table"');
-    });
-
-    it("should build SQL query with where clause", () => {
-      const query = buildSqlQuery("logs", ["*"], "level = 'ERROR'");
-      expect(query).toBe("SELECT * FROM \"logs\" WHERE level = 'ERROR'");
-    });
-
-    it("should build SQL query with empty fields array", () => {
-      const query = buildSqlQuery("logs", [], "");
-      expect(query).toBe('SELECT * FROM "logs"');
-    });
-
-    it("should build SQL query with multiple fields", () => {
-      const query = buildSqlQuery(
-        "application_logs",
-        ["level", "message", "_timestamp"],
-        "level IN ('ERROR', 'WARN')",
-      );
-      expect(query).toBe(
-        "SELECT level, message, _timestamp FROM \"application_logs\" WHERE level IN ('ERROR', 'WARN')",
-      );
-    });
-
-    it("should handle empty table name", () => {
-      const query = buildSqlQuery("", ["*"], "");
-      expect(query).toBe('SELECT * FROM ""');
-    });
-
-    it("should handle empty where clause", () => {
-      const query = buildSqlQuery("logs", ["level", "message"], "");
-      expect(query).toBe('SELECT level, message FROM "logs"');
-    });
-
-    it("should handle whitespace-only where clause", () => {
-      const query = buildSqlQuery("logs", ["*"], "   ");
-      expect(query).toBe('SELECT * FROM "logs"');
-    });
-
-    it("should handle complex where clause", () => {
-      const query = buildSqlQuery(
-        "events",
-        ["timestamp", "event"],
-        "timestamp > '2023-01-01' AND event = 'login'",
-      );
-      expect(query).toBe(
-        "SELECT timestamp, event FROM \"events\" WHERE timestamp > '2023-01-01' AND event = 'login'",
-      );
-    });
-  });
-
-  describe("convertQueryIntoSingleLine", () => {
-    beforeEach(() => {
-      mockAstify.mockImplementation((query) => {
-        // Handle edge cases properly - mock the behavior where parser fails for edge cases
-        if (query === undefined || query === null || query === "") {
-          throw new Error("Cannot parse empty/null/undefined query");
-        }
-        if (typeof query === "string" && query.trim() === "") {
-          throw new Error("Cannot parse whitespace-only query");
-        }
-        return {
-          type: "select",
-          columns: [{ expr: { column: "*", type: "column_ref" } }],
-          from: [{ table: "logs" }],
-        };
-      });
-      mockSqlify.mockReturnValue("SELECT * FROM `logs`");
-    });
-
-    it("should return null for null input", async () => {
-      const result = await convertQueryIntoSingleLine(null);
-      expect(result).toBe(null);
-    });
-
-    it("should return empty string for empty input", async () => {
-      const result = await convertQueryIntoSingleLine("");
-      expect(result).toBe("");
-    });
-
-    it("should convert multiline query to single line", async () => {
-      const multilineQuery = `SELECT *
-        FROM logs
-        WHERE level = 'ERROR'`;
-      const result = await convertQueryIntoSingleLine(multilineQuery);
-      expect(result).toBe('SELECT * FROM "logs"');
-    });
-
-    it("should replace backticks with double quotes", async () => {
-      mockSqlify.mockReturnValue("SELECT * FROM `logs` WHERE `level` = 'ERROR'");
-      const result = await convertQueryIntoSingleLine("SELECT * FROM logs");
-      expect(result).toBe('SELECT * FROM "logs" WHERE "level" = \'ERROR\'');
-    });
-
-    it("should return query as-is for invalid SQL", async () => {
-      mockAstify.mockImplementation(() => {
-        throw new Error("Parse error");
-      });
-      const invalidQuery = "invalid sql syntax";
-      const result = await convertQueryIntoSingleLine(invalidQuery);
-      expect(result).toBe(invalidQuery);
-    });
-
-    it("should return undefined for undefined input", async () => {
-      const result = await convertQueryIntoSingleLine(undefined);
-      expect(result).toBe(undefined);
-    });
-
-    it("should handle whitespace query", async () => {
-      const whitespaceQuery = "   \n\t  \n  ";
-      const result = await convertQueryIntoSingleLine(whitespaceQuery);
-      expect(result).toBe(whitespaceQuery);
-    });
-
-    it("should return query unchanged when parser fails", async () => {
-      mockAstify.mockImplementation(() => {
-        throw new Error("Parse error");
-      });
-      const malformedQuery = "SELECT * FROM";
-      const result = await convertQueryIntoSingleLine(malformedQuery);
-      expect(result).toBe(malformedQuery);
     });
   });
 
@@ -681,24 +453,6 @@ describe("sqlUtils", () => {
     });
   });
 
-  describe("changeHistogramInterval", () => {
-    it("should return null for null input", async () => {
-      const result = await changeHistogramInterval(null, "1h");
-      expect(result).toBe(null);
-    });
-
-    it("should return empty string for empty input", async () => {
-      const result = await changeHistogramInterval("", "1h");
-      expect(result).toBe("");
-    });
-
-    it("should return query unchanged when parser fails", async () => {
-      const malformedQuery = "SELECT * FROM";
-      const result = await changeHistogramInterval(malformedQuery, "1h");
-      expect(result).toBe(malformedQuery);
-    });
-  });
-
   describe("getStreamFromQuery", () => {
     it("should return empty string when parser throws error", async () => {
       const result = await getStreamFromQuery("invalid query");
@@ -858,17 +612,11 @@ describe("sqlUtils", () => {
         throw new Error("Parser error");
       });
 
-      const result1 = await convertQueryIntoSingleLine("SELECT * FROM table");
-      expect(result1).toBe("SELECT * FROM table");
-
       const result2 = await getStreamFromQuery("SELECT * FROM table");
       expect(result2).toBe("");
 
       const result3 = await isGivenFieldInOrderBy("SELECT * FROM table ORDER BY id", "id");
       expect(result3).toBe(null);
-
-      const result4 = await changeHistogramInterval("SELECT histogram(ts) FROM table", "1h");
-      expect(result4).toBe("SELECT histogram(ts) FROM table");
     });
 
     it("should cover more edge cases in extractFields function", () => {
@@ -891,20 +639,6 @@ describe("sqlUtils", () => {
       const undefinedFields = extractFields(undefinedColumnAst, "_timestamp");
       expect(undefinedFields).toHaveLength(1);
       expect(undefinedFields[0].column).toBe("_timestamp");
-    });
-
-    it("should handle more buildSqlQuery edge cases", () => {
-      // Test with mixed types in fields array
-      const result1 = buildSqlQuery("table", ["field1", null, "field2", undefined], "");
-      expect(result1).toBe('SELECT field1, , field2,  FROM "table"');
-
-      // Test with single field
-      const result2 = buildSqlQuery("table", ["single_field"], "id > 0");
-      expect(result2).toBe('SELECT single_field FROM "table" WHERE id > 0');
-
-      // Test with special characters in table name
-      const result3 = buildSqlQuery("table-with-dash", ["field"], "");
-      expect(result3).toBe('SELECT field FROM "table-with-dash"');
     });
 
     it("should test various operator combinations in formatValue internal logic", async () => {
@@ -1205,54 +939,6 @@ describe("sqlUtils", () => {
 
       const fieldsWithUndefinedArgs = extractFields(astWithUndefinedArgs, "_timestamp");
       expect(fieldsWithUndefinedArgs[0].column).toBe("_timestamp");
-    });
-
-    it("should test buildSqlQuery with comprehensive edge cases", () => {
-      // Test with very long field names
-      const longFields = [
-        "very_long_field_name_that_exceeds_normal_length",
-        "another_extremely_long_field_name",
-      ];
-      const result1 = buildSqlQuery("test", longFields, "");
-      expect(result1).toContain("very_long_field_name_that_exceeds_normal_length");
-
-      // Test with SQL keywords as field names
-      const sqlKeywords = ["select", "from", "where", "order", "group"];
-      const result2 = buildSqlQuery("table", sqlKeywords, "");
-      expect(result2).toBe('SELECT select, from, where, order, group FROM "table"');
-
-      // Test with special characters in where clause
-      const result3 = buildSqlQuery("logs", ["*"], "message LIKE '%error%' AND level = 'ERROR'");
-      expect(result3).toContain("LIKE '%error%'");
-    });
-
-    // NEW: Test the importSqlParser function initialization
-    it("should test importSqlParser initialization paths", async () => {
-      // This will cover lines 6-14 in importSqlParser
-      // The function should only initialize once and return cached parser
-
-      // Reset parser state for this test
-      const originalParser = mockParser;
-      mockParser = {
-        astify: vi.fn(),
-        sqlify: vi.fn(),
-      };
-
-      // First call should initialize
-      try {
-        await convertQueryIntoSingleLine("test");
-      } catch (error) {
-        // Expected due to mock limitations
-      }
-
-      // Second call should use cached parser
-      try {
-        await convertQueryIntoSingleLine("test2");
-      } catch (error) {
-        // Expected due to mock limitations
-      }
-
-      mockParser = originalParser;
     });
 
     it("should test formatValue function with various inputs to cover lines 70-86", async () => {
@@ -2757,139 +2443,6 @@ describe("sqlUtils", () => {
     });
   });
 
-  describe("changeHistogramInterval", () => {
-    beforeEach(() => {
-      mockAstify.mockReturnValue({
-        columns: [
-          {
-            expr: {
-              type: "function",
-              name: { name: [{ value: "histogram" }] },
-              args: {
-                type: "expr_list",
-                value: [{ column: { expr: { value: "_timestamp" } } }],
-              },
-            },
-          },
-        ],
-      });
-      mockSqlify.mockReturnValue("SELECT histogram(`_timestamp`, '5m') FROM `logs`");
-    });
-
-    it("should return query as-is when query is null", async () => {
-      const result = await changeHistogramInterval(null, "5m");
-      expect(result).toBe(null);
-    });
-
-    it("should return query as-is when query is empty", async () => {
-      const result = await changeHistogramInterval("", "5m");
-      expect(result).toBe("");
-    });
-
-    it("should add histogram interval when not present", async () => {
-      const result = await changeHistogramInterval("SELECT histogram(_timestamp) FROM logs", "5m");
-      expect(result).toBe('SELECT histogram("_timestamp", \'5m\') FROM "logs"');
-    });
-
-    it("should handle null histogram interval", async () => {
-      mockAstify.mockReturnValue({
-        columns: [
-          {
-            expr: {
-              type: "function",
-              name: { name: [{ value: "histogram" }] },
-              args: {
-                type: "expr_list",
-                value: [
-                  { column: { expr: { value: "_timestamp" } } },
-                  { type: "single_quote_string", value: "1h" },
-                ],
-              },
-            },
-          },
-        ],
-      });
-
-      await changeHistogramInterval("SELECT histogram(_timestamp, '1h') FROM logs", null);
-      expect(mockSqlify).toHaveBeenCalled();
-    });
-
-    it("should handle queries without histogram function", async () => {
-      mockAstify.mockReturnValue({
-        columns: [
-          {
-            expr: {
-              type: "column_ref",
-              column: { expr: { value: "level" } },
-            },
-          },
-        ],
-      });
-
-      const result = await changeHistogramInterval("SELECT level FROM logs", "5m");
-      expect(result).toBe('SELECT histogram("_timestamp", \'5m\') FROM "logs"');
-    });
-
-    it("should handle parser errors", async () => {
-      mockAstify.mockImplementation(() => {
-        throw new Error("Parse error");
-      });
-
-      const query = "invalid sql";
-      const result = await changeHistogramInterval(query, "5m");
-      expect(result).toBe(query);
-    });
-
-    it("should handle multiple columns with histogram", async () => {
-      mockAstify.mockReturnValue({
-        columns: [
-          {
-            expr: {
-              type: "function",
-              name: { name: [{ value: "histogram" }] },
-              args: {
-                type: "expr_list",
-                value: [{ column: { expr: { value: "_timestamp" } } }],
-              },
-            },
-          },
-          {
-            expr: {
-              type: "aggr_func",
-              name: "count",
-            },
-          },
-        ],
-      });
-
-      await changeHistogramInterval("SELECT histogram(_timestamp), COUNT(*) FROM logs", "10m");
-      expect(mockSqlify).toHaveBeenCalled();
-    });
-
-    it("should handle histogram with existing interval", async () => {
-      mockAstify.mockReturnValue({
-        columns: [
-          {
-            expr: {
-              type: "function",
-              name: { name: [{ value: "histogram" }] },
-              args: {
-                type: "expr_list",
-                value: [
-                  { column: { expr: { value: "_timestamp" } } },
-                  { type: "single_quote_string", value: "1h" },
-                ],
-              },
-            },
-          },
-        ],
-      });
-
-      await changeHistogramInterval("SELECT histogram(_timestamp, '1h') FROM logs", "5m");
-      expect(mockSqlify).toHaveBeenCalled();
-    });
-  });
-
   describe("getStreamNameFromQuery", () => {
     beforeEach(() => {
       mockAstify.mockReturnValue({
@@ -3360,93 +2913,6 @@ describe("sqlUtils", () => {
     });
   });
 
-  describe("buildSqlQuery - Extended Scenarios", () => {
-    it("should handle very long field lists", () => {
-      const manyFields = Array.from({ length: 100 }, (_, i) => `field${i}`);
-      const query = buildSqlQuery("test", manyFields, "");
-      expect(query).toContain("field0, field1");
-      expect(query).toContain("field99");
-    });
-
-    it("should handle fields with special characters", () => {
-      const query = buildSqlQuery(
-        "logs",
-        ["field-with-dash", "field_with_underscore", "field.with.dots"],
-        "",
-      );
-      expect(query).toBe(
-        'SELECT field-with-dash, field_with_underscore, field.with.dots FROM "logs"',
-      );
-    });
-
-    it("should handle complex WHERE clauses with nested conditions", () => {
-      const complexWhere =
-        "(level = 'ERROR' OR level = 'WARN') AND (timestamp > '2023-01-01' AND timestamp < '2023-12-31')";
-      const query = buildSqlQuery("logs", ["*"], complexWhere);
-      expect(query).toBe(`SELECT * FROM "logs" WHERE ${complexWhere}`);
-    });
-
-    it("should handle table names with special characters", () => {
-      const query = buildSqlQuery("table-with-dash", ["*"], "");
-      expect(query).toBe('SELECT * FROM "table-with-dash"');
-    });
-
-    it("should handle SQL injection attempts in table name", () => {
-      const query = buildSqlQuery("logs'; DROP TABLE users; --", ["*"], "");
-      expect(query).toBe('SELECT * FROM "logs\'; DROP TABLE users; --"');
-    });
-
-    it("should handle SQL injection attempts in where clause", () => {
-      const maliciousWhere = "1=1; DROP TABLE users; --";
-      const query = buildSqlQuery("logs", ["*"], maliciousWhere);
-      expect(query).toBe(`SELECT * FROM "logs" WHERE ${maliciousWhere}`);
-    });
-  });
-
-  describe("convertQueryIntoSingleLine - Advanced Cases", () => {
-    beforeEach(() => {
-      mockAstify.mockImplementation((query) => {
-        if (query === undefined || query === null || query === "") {
-          throw new Error("Cannot parse empty/null/undefined query");
-        }
-        if (typeof query === "string" && query.trim() === "") {
-          throw new Error("Cannot parse whitespace-only query");
-        }
-        return {
-          type: "select",
-          columns: [{ expr: { column: "*", type: "column_ref" } }],
-          from: [{ table: "logs" }],
-        };
-      });
-      mockSqlify.mockReturnValue("SELECT * FROM `logs`");
-    });
-
-    it("should handle extremely long queries", async () => {
-      const longQuery =
-        "SELECT " + Array.from({ length: 1000 }, (_, i) => `col${i}`).join(", ") + " FROM logs";
-      const result = await convertQueryIntoSingleLine(longQuery);
-      expect(result).toBe('SELECT * FROM "logs"');
-    });
-
-    it("should handle queries with unicode characters", async () => {
-      const unicodeQuery = "SELECT 測試, émoji FROM ログ WHERE 名前 = '太郎'";
-      const result = await convertQueryIntoSingleLine(unicodeQuery);
-      expect(result).toBe('SELECT * FROM "logs"');
-    });
-
-    it("should handle queries with multiple line breaks and tabs", async () => {
-      const messyQuery = "SELECT\n\t\t*\n\n\n\t\tFROM\t\t\nlogs\n\t\tWHERE\n\t\tlevel\t=\t'ERROR'";
-      const result = await convertQueryIntoSingleLine(messyQuery);
-      expect(result).toBe('SELECT * FROM "logs"');
-    });
-
-    it("should handle queries with mixed quote types", async () => {
-      mockSqlify.mockReturnValue('SELECT * FROM `logs` WHERE `level` = "ERROR"');
-      const result = await convertQueryIntoSingleLine("SELECT * FROM logs");
-      expect(result).toBe('SELECT * FROM "logs" WHERE "level" = "ERROR"');
-    });
-  });
-
   describe("addLabelToSQlQuery - Comprehensive Operator Testing", () => {
     beforeEach(() => {
       mockAstify.mockReturnValue({
@@ -3752,23 +3218,6 @@ describe("sqlUtils", () => {
   });
 
   describe("Boundary Value Tests", () => {
-    it("should handle zero-length strings appropriately", async () => {
-      const result = await convertQueryIntoSingleLine("");
-      expect(result).toBe("");
-    });
-
-    it("should handle single character inputs", async () => {
-      mockAstify.mockImplementation((query) => {
-        if (query.length === 1) {
-          throw new Error("Single character query");
-        }
-        return { from: [{ table: "test" }] };
-      });
-
-      const result = await convertQueryIntoSingleLine("a");
-      expect(result).toBe("a");
-    });
-
     it("should handle maximum integer values", async () => {
       const result = formatValue(Number.MAX_SAFE_INTEGER.toString());
       expect(result).toBe(`'${Number.MAX_SAFE_INTEGER}'`);

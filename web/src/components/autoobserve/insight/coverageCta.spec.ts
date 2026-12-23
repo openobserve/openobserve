@@ -19,7 +19,7 @@ import config from "@/aws-exports";
 import { gt, raw } from "@/types/i18n";
 import type { CoverageCell, CoverageRow } from "../aoTypes";
 import { b64DecodeUnicode } from "@/utils/zincutils";
-import { cantBuildKinds, cellInsight, gapInsight, serviceRoute, tracesRoute } from "./coverageCta";
+import { cantBuildKinds, cellInsight, gapInsight, serviceRoute } from "./coverageCta";
 import { serviceKeyOf, useRecentlyCreated } from "./bulk/useRecentlyCreated";
 import type { CoverageCell as Cell } from "../aoTypes";
 
@@ -385,7 +385,7 @@ describe("Other checks (flagged surface 3)", () => {
 
 describe("drawer header", () => {
   it("opens Traces filtered to the service, on its traces stream", () => {
-    const to = tracesRoute(row([LOGS, TRACES]), "demo-org", 1_000_000) as {
+    const to = serviceRoute(row([LOGS, TRACES]), "demo-org", 1_000_000) as {
       name: string;
       query: Record<string, string>;
     };

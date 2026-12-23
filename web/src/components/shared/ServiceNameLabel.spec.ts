@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import ServiceNameLabel from "./ServiceNameLabel.vue";
 import { labelRows } from "./ServiceNameLabel.fixtures";
-import { serviceLabelProps, serviceRefFrom } from "@/types/serviceRef";
+import { serviceLabelProps } from "@/types/serviceRef";
 
 const push = vi.hoisted(() => vi.fn());
 vi.mock("vue-router", async (original) => ({
@@ -87,10 +87,6 @@ describe("ServiceNameLabel", () => {
     const w = render(labelRows.qualified);
     expect(w.get('[data-test="svcver-service-name-qualifier"]').text()).toBe("· pentest");
     expect(w.find('[data-test="svcver-service-name-detected"]').exists()).toBe(true);
-    expect(serviceRefFrom(labelRows.qualified)).toEqual({
-      key: "pentest-openobserve-alertquerier",
-      display: "querier · pentest",
-    });
   });
 
   it("keeps a detection-only name in mono without a detected line", () => {
@@ -119,9 +115,5 @@ describe("ServiceNameLabel", () => {
     expect(w.attributes("data-display-source")).toBe("none");
     expect(w.find(".font-mono").exists()).toBe(false);
     expect(ids(w)).toEqual(["svcver-service-name"]);
-    expect(serviceRefFrom(labelRows.noDisplay)).toEqual({
-      key: labelRows.noDisplay.service_name,
-      display: labelRows.noDisplay.service_name,
-    });
   });
 });

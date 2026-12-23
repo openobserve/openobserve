@@ -41,22 +41,12 @@ export const PERCENT_STACK_CHART_TYPES: ReadonlySet<string> = new Set([
 
 export const SORTABLE_BAR_CHART_TYPES: ReadonlySet<string> = new Set(["bar", "h-bar"]);
 
-export const BAR_CHART_TYPES: ReadonlySet<string> = new Set([
-  "bar",
-  "h-bar",
-  "stacked",
-  "h-stacked",
-]);
-
-export const LINE_CHART_TYPES: ReadonlySet<string> = new Set(["line", "area", "area-stacked"]);
-
 export const CARTESIAN_TOOLTIP_MODES = ["single", "all", "hidden"] as const;
 export const Y_AXIS_SCALES = ["linear", "log"] as const;
 export const Y_AXIS_LOG_BASES = [2, 10] as const;
 export const LINE_STYLES = ["solid", "dashed", "dotted"] as const;
 export const STACK_MODES = ["normal", "percent"] as const;
 export const SORT_ORDERS = ["none", "asc", "desc"] as const;
-export const MARK_AREA_AXES = ["x", "y"] as const;
 
 // What an unset option renders as; the config panel names these in its Default choices.
 export const DEFAULT_TOOLTIP_MODE = "all";

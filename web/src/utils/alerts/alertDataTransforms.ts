@@ -35,20 +35,6 @@ export interface V2Group {
   groupId?: string;
 }
 
-export interface V1Condition {
-  column: string;
-  operator: string;
-  value: string | number;
-  ignore_case?: boolean;
-  id?: string;
-}
-
-export interface V1Group {
-  groupId: string;
-  label: "and" | "or";
-  items: (V1Condition | V1Group)[];
-}
-
 /**
  * Ensures all groups have groupId and all conditions have id
  * This is needed because data from backend might not have these fields

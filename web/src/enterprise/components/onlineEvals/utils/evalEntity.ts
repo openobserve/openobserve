@@ -12,10 +12,6 @@ export function valueOf<T = any>(row: any, camelKey: string, snakeKey: string): 
   return row?.[camelKey] ?? row?.[snakeKey];
 }
 
-export function booleanOf(row: any, camelKey: string, snakeKey: string) {
-  return Boolean(valueOf(row, camelKey, snakeKey));
-}
-
 export function entityId(row: ScoreConfig | Scorer) {
   return String(valueOf(row, "entityId", "entity_id") || row.id);
 }

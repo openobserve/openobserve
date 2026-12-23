@@ -16,12 +16,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  HOME_RETURN_QUERY_KEY,
   armHomeReturn,
   decodeHomeReturn,
   encodeHomeReturn,
   homeReturnFor,
-  withHomeReturn,
   type HomeReturnState,
 } from "./homeReturn";
 
@@ -50,36 +48,6 @@ describe("homeReturn", () => {
     ["another focus", "focus=chat"],
   ])("decodes %s to null", (_label, value) => {
     expect(decodeHomeReturn(value)).toBeNull();
-  });
-
-  it("adds home_return to a named location, keeps the existing query and org_identifier last", () => {
-    const location = withHomeReturn(
-      { name: "traces", query: { org_identifier: "o1", tab: "services-catalog" } },
-      { row: "service:a", period: "1h" },
-    );
-    expect(location).toEqual({
-      name: "traces",
-      query: {
-        tab: "services-catalog",
-        [HOME_RETURN_QUERY_KEY]: "row=service%3Aa&period=1h",
-        org_identifier: "o1",
-      },
-    });
-    expect(Object.keys((location as { query: object }).query).at(-1)).toBe("org_identifier");
-  });
-
-  it("adds home_return to a location without a query", () => {
-    expect(withHomeReturn({ path: "/logs" }, { focus: "ask" })).toEqual({
-      path: "/logs",
-      query: { [HOME_RETURN_QUERY_KEY]: "focus=ask" },
-    });
-  });
-
-  it("adds home_return to a string location before its hash, org_identifier last", () => {
-    const href = withHomeReturn("/web/alerts?org_identifier=o1&folder=f#top", { row: "alert:x" });
-    expect(href).toBe("/web/alerts?folder=f&home_return=row%3Dalert%253Ax&org_identifier=o1#top");
-    const query = new URLSearchParams((href as string).split("?")[1].split("#")[0]);
-    expect(decodeHomeReturn(query.get(HOME_RETURN_QUERY_KEY))).toEqual({ row: "alert:x" });
   });
 
   it("arms per sid and reads back a copy", () => {
