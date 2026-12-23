@@ -14951,6 +14951,7 @@ name = "web"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "flate2",
  "mime_guess",
  "rust-embed-for-web",
  "tokio",

@@ -13,7 +13,18 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{fs, path::Path};
+use std::{
+    env, fs,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
+};
+
+use flate2::{Compression, write::GzEncoder};
 
 fn main() {
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
@@ -43,4 +54,84 @@ fn main() {
             dist.display()
         );
     }
+
+    // With debug assertions the UI is read from disk at runtime, so there is nothing to embed.
+    if env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_none() {
+        embed_compressed(&dist);
+    }
+}
+
+/// Writes `assets.rs`: every UI file, sorted by path, gzipped when that saves space.
+fn embed_compressed(dist: &Path) {
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
+    let store = out.join("ui");
+    if store.exists() {
+        fs::remove_dir_all(&store).expect("failed to clear old UI files");
+    }
+    fs::create_dir_all(&store).expect("failed to create the UI folder");
+
+    let mut files = Vec::new();
+    list_files(dist, &mut files);
+
+    let next = AtomicUsize::new(0);
+    let rows = Mutex::new(Vec::with_capacity(files.len()));
+    let workers = thread::available_parallelism().map_or(1, |n| n.get());
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(file) = files.get(index) else { break };
+                    let name = file
+                        .strip_prefix(dist)
+                        .expect("listed under dist")
+                        .to_str()
+                        .expect("UI file names are UTF-8")
+                        .replace('\\', "/");
+                    let raw = fs::read(file).expect("failed to read a UI file");
+                    // The server rewrites the base href inside HTML, so HTML stays plain.
+                    let packed = (!name.ends_with(".html"))
+                        .then(|| gzip(&raw))
+                        .filter(|gz| gz.len() * 100 < raw.len() * 95);
+                    let gzipped = packed.is_some();
+                    let stored = store.join(index.to_string());
+                    fs::write(&stored, packed.unwrap_or(raw)).expect("failed to store a UI file");
+                    rows.lock().unwrap().push((name, gzipped, stored));
+                }
+            });
+        }
+    });
+
+    let mut rows = rows.into_inner().unwrap();
+    // `asset()` finds a file by binary search.
+    rows.sort();
+    let mut table = String::from("&[\n");
+    for (name, gzipped, stored) in rows {
+        let stored = stored.to_str().expect("OUT_DIR is UTF-8");
+        table.push_str(&format!(
+            "({name:?}, Asset {{ gzipped: {gzipped}, data: include_bytes!({stored:?}) }}),\n"
+        ));
+    }
+    table.push(']');
+    fs::write(out.join("assets.rs"), table).expect("failed to write assets.rs");
+}
+
+fn list_files(dir: &Path, files: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries {
+        let path = entry.expect("failed to list the UI folder").path();
+        if path.is_dir() {
+            list_files(&path, files);
+        } else {
+            files.push(path);
+        }
+    }
+}
+
+fn gzip(raw: &[u8]) -> Vec<u8> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
+    encoder.write_all(raw).expect("failed to gzip a UI file");
+    encoder.finish().expect("failed to gzip a UI file")
 }
