@@ -20172,6 +20172,9 @@
       "notScoredYet": "Not scored yet"
     },
     "traceDetails": {
+      "loadingBrowserData": "Loading browser data",
+      "showBrowserData": "Show browser data",
+      "showBrowserDataHint": "Adds the page view, user actions and browser requests of this trace to the spans",
       "sessionId": "Session ID",
       "viewSession": "View session",
       "evaluate": "Evaluate",

@@ -20173,6 +20173,9 @@
       "notScoredYet": "未スコア"
     },
     "traceDetails": {
+      "loadingBrowserData": "ブラウザーデータを読み込み中",
+      "showBrowserData": "ブラウザーデータを表示",
+      "showBrowserDataHint": "このトレースのページビュー、ユーザー操作、ブラウザーリクエストをスパンに追加します",
       "sessionId": "セッションID",
       "viewSession": "セッションを表示",
       "evaluate": "評価",

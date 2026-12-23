@@ -20173,6 +20173,9 @@
       "notScoredYet": "Pas encore évalué"
     },
     "traceDetails": {
+      "loadingBrowserData": "Chargement des données du navigateur",
+      "showBrowserData": "Afficher les données du navigateur",
+      "showBrowserDataHint": "Ajoute aux spans la page vue, les actions de l'utilisateur et les requêtes du navigateur de cette trace",
       "sessionId": "ID de session",
       "viewSession": "Voir la session",
       "evaluate": "Évaluer",

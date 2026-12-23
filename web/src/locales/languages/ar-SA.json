@@ -20173,6 +20173,9 @@
       "notScoredYet": "لم يتم التقييم بعد"
     },
     "traceDetails": {
+      "loadingBrowserData": "جارٍ تحميل بيانات المتصفح",
+      "showBrowserData": "إظهار بيانات المتصفح",
+      "showBrowserDataHint": "يضيف عرض الصفحة وإجراءات المستخدم وطلبات المتصفح الخاصة بهذا التتبع إلى الامتدادات",
       "sessionId": "معرف الجلسة",
       "viewSession": "عرض الجلسة",
       "evaluate": "تقييم",

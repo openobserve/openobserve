@@ -20171,6 +20171,9 @@
       "notScoredYet": "Not scored yet"
     },
     "traceDetails": {
+      "loadingBrowserData": "กำลังโหลดข้อมูลเบราว์เซอร์",
+      "showBrowserData": "แสดงข้อมูลเบราว์เซอร์",
+      "showBrowserDataHint": "เพิ่มการดูหน้าเว็บ การกระทำของผู้ใช้ และคำขอของเบราว์เซอร์ในเทรซนี้ลงในสแปน",
       "sessionId": "Session ID",
       "viewSession": "ดูเซสชัน",
       "evaluate": "ประเมิน",

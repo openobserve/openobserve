@@ -55,14 +55,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
 
           <template #subtitle>
-            <!-- An LLM trace adds score chips and labelled actions, so only there are the ids shortened and shrinkable. -->
+            <!-- Score chips and labelled actions (LLM traces) or the browser data state take room, so only then are the ids shortened and shrinkable. -->
             <div
               class="text-2xs text-text-secondary flex items-center space-x-2 whitespace-nowrap"
-              :class="{ 'min-w-0 *:shrink-0': hasLLMSpans }"
+              :class="{
+                'min-w-0 *:shrink-0': shortHeaderIds,
+                'overflow-hidden': browserDataInActions && !lgUp,
+              }"
             >
               <span>{{ formatTimestamp(traceStartTime, store.state.timezone) }}</span>
               <div class="bg-text-label h-4 w-px py-0" />
-              <span v-if="!hasLLMSpans">
+              <span v-if="!shortHeaderIds">
                 {{ t("traces.traceId") }}:
                 <span data-test="trace-details-trace-id" class="text-text-body font-mono">
                   {{ effectiveTraceId }}
@@ -93,7 +96,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <!-- Session ID (LLM traces) -->
               <template v-if="sessionId">
                 <div class="bg-text-label h-4 w-px py-0" />
-                <span v-if="!hasLLMSpans">
+                <span v-if="!shortHeaderIds">
                   {{ t("traces.traceDetails.sessionId") }}:
                   <span data-test="trace-details-session-id" class="text-text-body font-mono">
                     {{ sessionId }}
@@ -176,10 +179,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :start-time-us="traceEvaluationRange.startTime"
                 />
               </span>
+              <template v-if="browserDataShown && !browserDataInActions">
+                <div class="bg-text-label h-4 w-px py-0" />
+                <TraceBrowserData
+                  dense
+                  :waiting="waitingRumSpans.length > 0"
+                  @show="showBrowserData"
+                />
+              </template>
             </div>
           </template>
 
           <template #actions>
+            <!-- The subtitle row is hidden on phones and too full below 2xl. -->
+            <TraceBrowserData
+              v-if="browserDataInActions"
+              :waiting="waitingRumSpans.length > 0"
+              @show="showBrowserData"
+            />
             <!-- Apply filters button -->
             <OButton
               v-if="areFiltersAdded"
@@ -446,6 +463,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :start-time-us="traceEvaluationRange.startTime"
                   />
                 </span>
+                <TraceBrowserData
+                  v-if="browserDataShown"
+                  :waiting="waitingRumSpans.length > 0"
+                  @show="showBrowserData"
+                />
               </div>
             </div>
           </div>
@@ -1261,7 +1283,6 @@ import { cloneDeep } from "lodash-es";
 import type { ButtonSize } from "@/lib/core/Button/OButton.types";
 import ShareButton from "@/components/common/ShareButton.vue";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
-import useBreakpoint from "@/composables/useBreakpoint";
 import FeatureLockExempt from "@/components/common/FeatureLockExempt.vue";
 import LicenseDeniedState from "@/components/common/LicenseDeniedState.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -1270,6 +1291,8 @@ import TraceDetailsSidebar from "./TraceDetailsSidebar.vue";
 import TraceTree from "./TraceTree.vue";
 import TraceDAG from "./TraceDAG.vue";
 import TraceHeader from "./TraceHeader.vue";
+import useBreakpoint from "@/composables/useBreakpoint";
+import TraceBrowserData from "./components/TraceBrowserData.vue";
 import TraceErrorSpansMenu from "./components/TraceErrorSpansMenu.vue";
 import { errorSpansDeepestFirst } from "./utils/traceErrorSummary";
 import { buildTraceAiPayload, type AiChatHandoff } from "./utils/traceAiPayload";
@@ -1324,7 +1347,10 @@ import { copyToClipboard } from "@/utils/clipboard";
 import { licenseDeniedFeatures } from "@/utils/featureGate";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import useStreams from "@/composables/useStreams";
-import useRumSpanBuilder, { hasDanglingParent } from "@/composables/rum/useRumSpanBuilder";
+import useRumSpanBuilder, {
+  BROWSER_DATA_WAIT_MS,
+  hasDanglingParent,
+} from "@/composables/rum/useRumSpanBuilder";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import { useRouter } from "vue-router";
 import searchService from "@/services/search";
@@ -1643,6 +1669,7 @@ export default defineComponent({
     TraceTree,
     TraceDAG,
     TraceHeader,
+    TraceBrowserData,
     TraceErrorSpansMenu,
     FlameGraphView,
     ChartZoomControls,
@@ -2062,8 +2089,21 @@ export default defineComponent({
       return store.state.zoConfig.service_streams_enabled !== false;
     });
 
+    const rumPending = ref(false);
+    const waitingRumSpans = shallowRef<Span[]>([]);
+    const { lgUp, xl2Up } = useBreakpoint();
+    const browserDataShown = computed(
+      () => waitingRumSpans.value.length > 0 || (rumPending.value && spanList.value.length > 0),
+    );
+    const browserDataInActions = computed(() => browserDataShown.value && !xl2Up.value);
+    const shortHeaderIds = computed(
+      () => hasLLMSpans.value || (browserDataInActions.value && lgUp.value),
+    );
+
     // Gate and target share one span so the button never links to a session with nothing to play.
-    const replaySpan = computed(() => resolveReplaySpan(spanList.value));
+    const replaySpan = computed(() =>
+      resolveReplaySpan([...spanList.value, ...waitingRumSpans.value]),
+    );
     const hasReplaySession = computed(() => replaySpan.value !== null);
     const { locked: rumLocked, lockedReason: rumLockedReason } = useLicenseLock("rum");
 
@@ -2218,7 +2258,6 @@ export default defineComponent({
     });
 
     // The run's judge scores belong to LLM traces, and only enterprise records them.
-    const { xl2Up } = useBreakpoint();
     // Labelled actions are an LLM-trace layout; other traces keep main's icon-only row.
     const standaloneCompact = computed(() => !hasLLMSpans.value || !xl2Up.value);
     const standaloneActionSize = computed<ButtonSize>(() => {
@@ -3012,7 +3051,6 @@ export default defineComponent({
     let unmounting = false;
     let loadController: AbortController | undefined;
     let logStreamsReady: Promise<void>;
-    const rumPending = ref(false);
     // The span list is shared state, so a page still in flight must not land after this view goes.
     onBeforeUnmount(() => {
       unmounting = true;
@@ -3024,12 +3062,15 @@ export default defineComponent({
     let rumSpans: any[] = [];
     let firstPageSpanIds = new Set<string>();
     let rumEnrichmentRan = false;
+    let drawWaitsForRum = false;
 
     const resetPaging = () => {
       loadGeneration++;
       loadController?.abort();
       loadController = undefined;
       rumPending.value = false;
+      waitingRumSpans.value = [];
+      drawWaitsForRum = false;
       pagedTrace = null;
       nativeSpans = [];
       rumSpans = [];
@@ -3075,9 +3116,13 @@ export default defineComponent({
             allViewEvents,
           );
           if (found.length) {
-            rumSpans = found;
             rumEnrichmentRan = true;
-            publishSpans(traceId);
+            if (drawWaitsForRum) rumSpans = found;
+            else {
+              // Browser rows go above the others and stretch the axis, so they wait until the reader asks.
+              waitingRumSpans.value = found;
+              if (isWaitingRumSpan(selectedSpanId.value)) showBrowserData();
+            }
             return;
           }
           // A page can extend the search window while the previous lookup is in flight.
@@ -3088,9 +3133,19 @@ export default defineComponent({
       } finally {
         if (generation === loadGeneration && !signal.aborted) {
           rumPending.value = false;
-          if (selectedSpanId.value && !spanMap.value[selectedSpanId.value]) restoreSelection();
+          if (!drawWaitsForRum && selectedSpanId.value && !spanMap.value[selectedSpanId.value])
+            restoreSelection();
         }
       }
+    };
+
+    const isWaitingRumSpan = (spanId?: string) =>
+      waitingRumSpans.value.some((span) => span.span_id === spanId);
+
+    const showBrowserData = () => {
+      rumSpans = waitingRumSpans.value;
+      waitingRumSpans.value = [];
+      publishSpans(pagedTrace.trace_id);
     };
 
     // RUM wins over a first-page span with its id; a later page's native span replaces the synthetic one.
@@ -3114,9 +3169,17 @@ export default defineComponent({
       buildTracesTree();
     };
 
-    const publishPage = (traceId: string, signal: AbortSignal) => {
+    const publishPage = async (traceId: string, signal: AbortSignal) => {
       if (!rumEnrichmentRan && !rumPending.value && hasDanglingParent(nativeSpans)) {
-        void enrichWithRum(traceId, loadGeneration, signal);
+        const generation = loadGeneration;
+        drawWaitsForRum = true;
+        // Quick browser data is drawn with the page, so nothing moves and nobody has to ask for it.
+        await Promise.race([
+          enrichWithRum(traceId, generation, signal),
+          new Promise((resolve) => setTimeout(resolve, BROWSER_DATA_WAIT_MS)),
+        ]);
+        if (generation !== loadGeneration || signal.aborted) return;
+        drawWaitsForRum = false;
       }
       publishSpans(traceId);
     };
@@ -3155,7 +3218,8 @@ export default defineComponent({
         }
         firstPageSpanIds = new Set(traceRes.data.hits.map((span: any) => span.span_id));
         appendSpanPage(traceRes.data);
-        publishPage(data.trace_id, signal);
+        await publishPage(data.trace_id, signal);
+        if (generation !== loadGeneration || signal.aborted) return;
         analytics.track("trace_details_loaded", { mode: props.mode });
       } catch (error) {
         if (generation !== loadGeneration || signal.aborted || isCancelledRequest(error)) return;
@@ -3189,7 +3253,7 @@ export default defineComponent({
         )
           return;
         appendSpanPage(traceRes.data ?? {});
-        publishPage(trace.trace_id, signal);
+        await publishPage(trace.trace_id, signal);
       } catch (error) {
         if (generation !== loadGeneration || signal.aborted || isCancelledRequest(error)) return;
         console.error("Error loading more trace spans:", error);
@@ -3937,6 +4001,7 @@ export default defineComponent({
     const updateSelectedSpan = (spanId: string, swichToWaterfall: boolean = false) => {
       hoveredSpanId.value = ""; // clear any hover state on click
       showTraceDetails.value = false;
+      if (isWaitingRumSpan(spanId)) showBrowserData();
       searchObj.data.traceDetails.showSpanDetails = true;
       searchObj.data.traceDetails.selectedSpanId = spanId;
       if (swichToWaterfall && activeTab.value !== "waterfall") {
@@ -4171,6 +4236,12 @@ export default defineComponent({
       handleTreeViewCorrelatedLogs,
       redirectToSessionReplay,
       hasReplaySession,
+      browserDataShown,
+      browserDataInActions,
+      shortHeaderIds,
+      lgUp,
+      waitingRumSpans,
+      showBrowserData,
       rumLocked,
       rumLockedReason,
       logsLocked,

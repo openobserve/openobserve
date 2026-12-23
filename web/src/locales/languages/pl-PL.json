@@ -20173,6 +20173,9 @@
       "notScoredYet": "Nie oceniono jeszcze"
     },
     "traceDetails": {
+      "loadingBrowserData": "Ładowanie danych przeglądarki",
+      "showBrowserData": "Pokaż dane przeglądarki",
+      "showBrowserDataHint": "Dodaje do spanów wyświetlenie strony, działania użytkownika i żądania przeglądarki z tego śladu",
       "sessionId": "ID sesji",
       "viewSession": "Wyświetl sesję",
       "evaluate": "Oceń",

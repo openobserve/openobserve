@@ -39,6 +39,8 @@ const BROWSER_REQUEST_LEAD_US = 60_000_000;
 const BROWSER_REQUEST_LAG_US = 300_000_000;
 // A page view outlives any trace started from it, so its rows are found around the request.
 const PAGE_VIEW_WINDOW_US = 3_600_000_000;
+/** How long the first draw of a trace waits for its browser data; a lookup is two searches in a row. */
+export const BROWSER_DATA_WAIT_MS = 1_000;
 
 // Only a browser request can own a parent id that no span in the trace owns.
 export const hasDanglingParent = (spans: any[]): boolean => {

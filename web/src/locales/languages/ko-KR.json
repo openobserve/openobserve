@@ -20173,6 +20173,9 @@
       "notScoredYet": "아직 채점되지 않음"
     },
     "traceDetails": {
+      "loadingBrowserData": "브라우저 데이터 불러오는 중",
+      "showBrowserData": "브라우저 데이터 표시",
+      "showBrowserDataHint": "이 트레이스의 페이지 보기, 사용자 작업, 브라우저 요청을 스팬에 추가합니다",
       "sessionId": "세션 ID",
       "viewSession": "세션 보기",
       "evaluate": "평가",
