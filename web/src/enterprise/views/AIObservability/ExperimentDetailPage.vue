@@ -1013,7 +1013,7 @@ async function fetchAllResultRows(signal: AbortSignal) {
   return rows;
 }
 
-/** Repeats a read once with small pages when the server refuses the large ones, and keeps them. */
+/** Repeats a refused read once with small pages, and keeps them until another run opens. */
 async function withSupportedPages<T>(
   signal: AbortSignal,
   read: (signal: AbortSignal) => Promise<T>,
@@ -1431,6 +1431,8 @@ function openRun() {
   selectedRowDetail.value = null;
   detail.value = null;
   resultRows.value = [];
+  // Only the previous run may have been too big for large pages.
+  pageSizes = LARGE_PAGES;
   // Without an organization `refresh` reads nothing, so it would leave the previous read running.
   cancelReads();
   void refresh();

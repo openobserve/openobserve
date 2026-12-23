@@ -811,6 +811,28 @@ describe("ExperimentDetailPage", () => {
       wrapper.unmount();
     });
 
+    it("asks for large pages again when another run opens", async () => {
+      const small = makeExperimentDetail(makeExperiment({ id: "exp-2", status: "completed" }));
+      get.mockImplementation((_org, _run, options) =>
+        options.resultPageSize === 0 && get.mock.calls.length === 1
+          ? Promise.reject(refusal("Invalid Experiment result pagination"))
+          : Promise.resolve(small),
+      );
+      mount(ExperimentDetailPage);
+      await flushPromises();
+      expect(sizes()).toEqual([
+        [0, 1],
+        [1_000, 100],
+      ]);
+
+      route.params.id = "exp-2";
+      await flushPromises();
+      expect(sizes()).toEqual([
+        [0, 1, 0],
+        [1_000, 100, 1_000],
+      ]);
+    });
+
     it("stops the other request of a refused read before it asks again", async () => {
       const run = makeExperimentDetail(makeExperiment({ status: "completed" }));
       get.mockImplementation((_org, _run, options) =>
