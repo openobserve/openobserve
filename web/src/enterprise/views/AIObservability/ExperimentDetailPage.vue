@@ -495,8 +495,8 @@ const slotRetryActive = ref(false);
 const selectedRowDetail = ref<ExperimentRowDetail | null>(null);
 const SLOT_RETRY_POLL_MS = 2_000;
 const SLOT_RETRY_POLL_MAX_MS = 60_000;
-// Rows with a retry under way. The drawer may show another row meanwhile.
-const retriedRows = new Set<string>();
+// The trials with a retry under way, by row. The drawer may show another row meanwhile.
+const retriedTrials = new Map<string, Set<number>>();
 let slotRetryPollTimer: ReturnType<typeof setTimeout> | null = null;
 let slotRetryPollDelay = SLOT_RETRY_POLL_MS;
 let slotRetryPollGeneration = 0;
@@ -990,7 +990,7 @@ function resultRowOptions(page: number, pageSize: number) {
   };
 }
 
-async function fetchAllResultRows(signal?: AbortSignal) {
+async function fetchAllResultRows(signal: AbortSignal) {
   const rows: ExperimentResultRow[] = [];
   const pageSize = pageSizes.rows;
   let page = 1;
@@ -1010,17 +1010,27 @@ async function fetchAllResultRows(signal?: AbortSignal) {
 }
 
 /** Repeats a read once with small pages when the server refuses the large ones, and keeps them. */
-async function withSupportedPages<T>(read: () => Promise<T>): Promise<T> {
+async function withSupportedPages<T>(
+  signal: AbortSignal,
+  read: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
   const asked = pageSizes;
+  const attempt = new AbortController();
+  const stop = () => attempt.abort();
+  signal.addEventListener("abort", stop);
   try {
-    return await read();
+    return await read(attempt.signal);
   } catch (error: any) {
+    // One request failed; the others of this attempt may still be running.
+    stop();
     const refused =
       error?.response?.status === 400 &&
       /^Invalid Experiment (row|result) pagination/.test(error.response.data?.message ?? "");
-    if (!refused || asked === SMALL_PAGES) throw error;
+    if (!refused || asked === SMALL_PAGES || signal.aborted) throw error;
     pageSizes = SMALL_PAGES;
-    return read();
+    return withSupportedPages(signal, read);
+  } finally {
+    signal.removeEventListener("abort", stop);
   }
 }
 
@@ -1047,7 +1057,7 @@ async function refreshRows() {
   rowsRead = controller;
   rowsLoading.value = true;
   try {
-    const rows = await withSupportedPages(() => fetchAllResultRows(controller.signal));
+    const rows = await withSupportedPages(controller.signal, fetchAllResultRows);
     if (mine === rowsRun) resultRows.value = rows;
   } catch (error: any) {
     if (mine === rowsRun) showLoadError(error);
@@ -1091,15 +1101,15 @@ async function refresh(quiet = false): Promise<"landed" | "skipped" | "failed" |
     rowsLoading.value = true;
   }
   try {
-    const [nextDetail, rows] = await withSupportedPages(() =>
+    const [nextDetail, rows] = await withSupportedPages(controller.signal, (signal) =>
       Promise.all([
         llmExperimentsService.get(
           orgId.value,
           experimentId.value,
           { resultPage: 1, resultPageSize: pageSizes.slots },
-          controller.signal,
+          signal,
         ),
-        fetchAllResultRows(controller.signal),
+        fetchAllResultRows(signal),
       ]),
     );
     if (mine !== refreshRun) return "skipped";
@@ -1212,7 +1222,7 @@ async function retryRowSlot(slot: ExperimentResultSlot) {
       };
     }
     if (stillHere) {
-      startSlotRetryPolling(slot.rowId);
+      startSlotRetryPolling(slot.rowId, slot.trialIndex);
     }
     toast({ variant: "success", message: t("aiObservability.experiments.retrySuccess") });
   } catch (error: any) {
@@ -1234,14 +1244,14 @@ function pauseSlotRetryPolling() {
 
 function stopRowReads() {
   pauseSlotRetryPolling();
-  retriedRows.clear();
+  retriedTrials.clear();
   slotRetryActive.value = false;
   rowDetailRead?.abort();
 }
 
-function startSlotRetryPolling(rowId: string) {
+function startSlotRetryPolling(rowId: string, trialIndex: number) {
   pauseSlotRetryPolling();
-  retriedRows.add(rowId);
+  retriedTrials.set(rowId, (retriedTrials.get(rowId) ?? new Set()).add(trialIndex));
   slotRetryActive.value = true;
   slotRetryPollDelay = SLOT_RETRY_POLL_MS;
   scheduleSlotRetryPoll();
@@ -1257,7 +1267,7 @@ function scheduleSlotRetryPoll() {
 }
 
 function onVisibilityChange() {
-  if (!retriedRows.size) return;
+  if (!retriedTrials.size) return;
   pauseSlotRetryPolling();
   if (!document.hidden) void pollSlotRetries(slotRetryPollGeneration);
 }
@@ -1268,11 +1278,14 @@ function isDefinitive(error: any) {
   return status >= 400 && status < 500 && status !== 408 && status !== 429;
 }
 
+/** Other trials of the row can stay pending for good, such as those a stopped run never started. */
 function isRetryPending(rowDetail: ExperimentRowDetail) {
+  const retried = retriedTrials.get(rowDetail.rowId);
   return rowDetail.trials.some(
     (trial) =>
-      ["queued", "pending", "in_progress"].includes(trial.taskStatus) ||
-      trial.scores.some((score) => ["pending", "in_progress"].includes(score.status)),
+      retried?.has(trial.trialIndex) &&
+      (["queued", "pending", "in_progress"].includes(trial.taskStatus) ||
+        trial.scores.some((score) => ["pending", "in_progress"].includes(score.status))),
   );
 }
 
@@ -1281,7 +1294,7 @@ async function pollSlotRetries(generation: number) {
   slotRetryRead = read;
   const userRun = rowDetailRun;
   const userReading = rowDetailRead !== null;
-  const rowIds = [...retriedRows];
+  const rowIds = [...retriedTrials.keys()];
   const answers = await Promise.allSettled(
     rowIds.map((rowId) =>
       llmExperimentsService.getRow(orgId.value, experimentId.value, rowId, read.signal),
@@ -1295,7 +1308,7 @@ async function pollSlotRetries(generation: number) {
   const settled: string[] = [];
   answers.forEach((answer, index) => {
     if (answer.status === "rejected") {
-      if (isDefinitive(answer.reason)) retriedRows.delete(rowIds[index]);
+      if (isDefinitive(answer.reason)) retriedTrials.delete(rowIds[index]);
       else failed = true;
       return;
     }
@@ -1309,9 +1322,9 @@ async function pollSlotRetries(generation: number) {
   const runRead = await refresh(true);
   if (generation !== slotRetryPollGeneration) return;
 
-  if (runRead === "landed") settled.forEach((rowId) => retriedRows.delete(rowId));
-  if (runRead === "refused") retriedRows.clear();
-  if (retriedRows.size) {
+  if (runRead === "landed") settled.forEach((rowId) => retriedTrials.delete(rowId));
+  if (runRead === "refused") retriedTrials.clear();
+  if (retriedTrials.size) {
     slotRetryPollDelay =
       failed || runRead === "failed"
         ? Math.min(slotRetryPollDelay * 2, SLOT_RETRY_POLL_MAX_MS)
