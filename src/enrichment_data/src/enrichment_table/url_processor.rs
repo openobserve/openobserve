@@ -1860,7 +1860,7 @@ async fn save_enrichment_batch(
 async fn save_batch_unlocked(
     org_id: &str,
     table_name: &str,
-    mut payload: Vec<json::Map<String, json::Value>>,
+    payload: Vec<json::Map<String, json::Value>>,
     append_data: bool,
     is_first_batch: bool,
 ) -> Result<(arrow_schema::Schema, i64)> {
@@ -1905,8 +1905,6 @@ async fn save_batch_unlocked(
         &mut stream_schema_map,
     )
     .await;
-
-    super::apply_redaction(org_id, &stream_name, &mut payload).await;
 
     // Prepare records with timestamp
     let mut records = vec![];
