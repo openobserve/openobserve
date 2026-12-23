@@ -114,9 +114,6 @@ vi.mock("@/views/Dashboards/Dashboards.vue", () => ({ default: { name: "Dashboar
 vi.mock("@/components/alerts/AlertList.vue", () => ({ default: { name: "AlertList" } }));
 vi.mock("@/components/settings/index.vue", () => ({ default: { name: "Settings" } }));
 vi.mock("@/components/functions/FunctionList.vue", () => ({ default: { name: "FunctionList" } }));
-vi.mock("@/components/functions/AssociatedStreamFunction.vue", () => ({
-  default: { name: "AssociatedStreamFunction" },
-}));
 vi.mock("@/components/functions/EnrichmentTableList.vue", () => ({
   default: { name: "EnrichmentTableList" },
 }));

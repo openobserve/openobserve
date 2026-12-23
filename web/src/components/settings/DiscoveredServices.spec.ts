@@ -33,14 +33,6 @@ vi.mock("@/services/service_streams", () => ({
   },
 }));
 
-vi.mock("@/components/common/GroupHeader.vue", () => ({
-  default: {
-    name: "GroupHeader",
-    template: '<div class="group-header"><slot /></div>',
-    props: ["title", "showIcon"],
-  },
-}));
-
 import serviceStreamsService from "@/services/service_streams";
 import { serviceStreamKeys } from "@/services/service_streams.querykeys";
 import { queryClient } from "@/composables/query/queryClient";

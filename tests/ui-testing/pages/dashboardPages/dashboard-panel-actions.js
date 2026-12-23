@@ -789,6 +789,27 @@ export default class DashboardactionPage {
     return [...new Set(names)];
   }
 
+  /** Selector of the chart inside the dashboard panel titled `title`. */
+  panelChartScope(title) {
+    return `[data-test="dashboard-panel-container"][data-test-panel-title="${title}"] [data-test="chart-renderer"]`;
+  }
+
+  /** Names of the series one dashboard panel draws. */
+  async getPanelSeriesNames(title) {
+    return this.getChartSeriesNames(this.panelChartScope(title));
+  }
+
+  /** Each named series of one dashboard panel with the sum of its points, sorted by name. */
+  async getPanelSeriesTotals(title) {
+    return (await this.getChartSeries(this.panelChartScope(title)))
+      .filter((s) => s.name)
+      .map((s) => ({
+        name: s.name,
+        total: s.values.filter((v) => typeof v === "number").reduce((a, b) => a + b, 0),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   async getChartSeries(scopeSelector = '[data-test="chart-renderer"]') {
     const charts = await this.getChartOptionSnapshots(scopeSelector);
     return charts.flatMap((chart) =>
@@ -947,7 +968,7 @@ export default class DashboardactionPage {
 
   // page.evaluate cannot share code, so the Vue-tree chart lookup lives in one page-side function handed to each reader.
   // Walks `_vnode` because `__vueParentComponent` is dev-only; returns [{ chart, host }] for charts inside the scope.
-  async _withLiveCharts(scopeSelector, reader) {
+  async _withLiveCharts(scopeSelector, reader, extra = {}) {
     const finder = await this.page.evaluateHandle(() => (scopeSel) => {
       const scopes = Array.from(document.querySelectorAll(scopeSel));
       const found = [];
@@ -982,7 +1003,7 @@ export default class DashboardactionPage {
       return found;
     });
     try {
-      return await finder.evaluate(reader, { scopeSel: scopeSelector });
+      return await finder.evaluate(reader, { scopeSel: scopeSelector, ...extra });
     } finally {
       await finder.dispose();
     }

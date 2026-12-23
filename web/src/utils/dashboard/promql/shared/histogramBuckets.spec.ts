@@ -25,7 +25,7 @@ import {
 describe("limitWholeHistograms", () => {
   const bucket = (pod: string, le: string) => ({ metric: { pod, le } });
 
-  it("keeps the first histograms that fit whole, in input order", () => {
+  it("keeps equally busy histograms in input order", () => {
     const series = [bucket("a", "1"), bucket("b", "1"), bucket("a", "+Inf"), bucket("b", "+Inf")];
     expect(limitWholeHistograms(series, 3)).toEqual({
       kept: [series[0], series[2]],
@@ -33,6 +33,22 @@ describe("limitWholeHistograms", () => {
       total: 2,
     });
     expect(limitWholeHistograms(series, 4).kept).toEqual(series);
+  });
+
+  it("keeps the busiest histogram by its topmost bucket, and one asked for before any other", () => {
+    const counted = (pod: string, le: string, count: string) => ({
+      metric: { pod, le },
+      values: [[1, count]] as [number, string][],
+    });
+    const series = [
+      counted("idle", "1", "9"),
+      counted("idle", "+Inf", "9"),
+      counted("busy", "1", "0"),
+      counted("busy", "+Inf", "70"),
+    ];
+    expect(limitWholeHistograms(series, 2).kept).toEqual(series.slice(2));
+    const isIdle = (entry: (typeof series)[number]) => entry.metric.pod === "idle";
+    expect(limitWholeHistograms(series, 2, isIdle).kept).toEqual(series.slice(0, 2));
   });
 
   it("keeps one histogram whole even when it alone passes the limit", () => {

@@ -42,7 +42,6 @@ use crate::{
     input::{CacheMode, RangeLimit, SearchInput},
     search, search_by_partitions, search_multi,
     searcher::Searcher,
-    streaming::collect::FailOn,
 };
 
 #[tonic::async_trait]
@@ -149,7 +148,7 @@ impl Search for Searcher {
             );
         }
 
-        let ret = search_multi(inputs, per_query_response, post_vrl, FailOn::FirstQuery).await;
+        let ret = search_multi(inputs, per_query_response, post_vrl).await;
         search_reply(req.trace_id, ret)
     }
 

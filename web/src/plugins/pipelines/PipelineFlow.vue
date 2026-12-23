@@ -54,19 +54,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     @dragleave="onDragLeave"
     class="basic-flow"
   >
-    <!-- <template #edge-button="buttonEdgeProps">
-      <EdgeWithButton
-        :id="buttonEdgeProps.id"
-        :source-x="buttonEdgeProps.sourceX"
-        :source-y="buttonEdgeProps.sourceY"
-        :target-x="buttonEdgeProps.targetX"
-        :target-y="buttonEdgeProps.targetY"
-        :source-position="buttonEdgeProps.sourcePosition"
-        :target-position="buttonEdgeProps.targetPosition"
-        :marker-end="buttonEdgeProps.markerEnd"
-        :style="buttonEdgeProps.style"
-      />
-    </template> -->
     <template #edge-custom="customEdgeProps">
       <FlowEdge
         :id="customEdgeProps.id"
