@@ -395,17 +395,18 @@ impl AppRouteAudit {
         }
     }
 
-    /// Endpoint 12's record of `outcome` on the page `ask` names. [pure][no-fail]
+    /// Endpoint 12's record of `outcome`, naming only a page this phone was sent. [pure][no-fail]
     fn acknowledge(
         outcome: &'static str,
         session: &MobileSession,
         ask: &PhoneAckRequest,
         org_id: String,
     ) -> Self {
+        let sent = !org_id.is_empty();
         Self {
             org_id,
-            target: Some(ask.response_id.clone()),
-            registration_id: Some(ask.registration_id.clone()),
+            target: sent.then(|| ask.response_id.clone()),
+            registration_id: sent.then(|| ask.registration_id.clone()),
             ..Self::session(MobileAuditEvent::Acknowledge(outcome), session)
         }
     }
@@ -2868,7 +2869,7 @@ pub(crate) mod tests {
             bare("refreshed"),
             bare("signed_out"),
             page("still_paging"),
-            page("acknowledge_refused"),
+            serde_json::json!({"event": "acknowledge_refused", "install_id": "i_1"}),
         ];
         for (named, want) in every_event().iter().zip(want) {
             let got: serde_json::Value = serde_json::from_str(&named.body()).unwrap();
@@ -2981,7 +2982,7 @@ pub(crate) mod tests {
                 None,
             ),
             (
-                ("POST", "v1/mobile/acknowledge", "", Some("p_1")),
+                ("POST", "v1/mobile/acknowledge", "", None),
                 StatusCode::FORBIDDEN,
                 Some("s_1"),
                 None,
