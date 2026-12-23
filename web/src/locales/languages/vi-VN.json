@@ -34134,6 +34134,15 @@
       "removed": "Không có gì được đăng: ứng dụng Slack đã bị xóa khỏi {workspace}, nên bản tóm tắt hôm nay chưa được gửi. Các lựa chọn của bạn vẫn được giữ. Cài đặt lại ứng dụng trong mục Cài đặt chung để tiếp tục.",
       "removedWithCounts": "Không có gì được đăng: ứng dụng Slack đã bị xóa khỏi {workspace}, nên bản tóm tắt hôm nay ({counts}) chưa được gửi. Các lựa chọn của bạn vẫn được giữ. Cài đặt lại ứng dụng trong mục Cài đặt chung để tiếp tục.",
       "goToReinstall": "Chuyển đến Cài đặt lại",
+      "failing": {
+        "since": "Các bài đăng đến {channel} đã thất bại kể từ {when}.",
+        "now": "Các bài đăng đến {channel} đang thất bại.",
+        "tokenRevoked": "Slack đã thu hồi quyền truy cập của ứng dụng vào {workspace}. Cài đặt lại ứng dụng trong General để tiếp tục.",
+        "appGone": "Ứng dụng Slack mà kênh này được lưu cùng không còn kết nối. Chọn lại kênh để tiếp tục.",
+        "notInChannel": "OpenObserve không có trong {channel}. Trong Slack, nhập /invite {'@'}OpenObserve trong {channel}, hoặc chọn kênh khác.",
+        "channelGone": "Kênh đã bị lưu trữ hoặc xóa. Chọn kênh khác để tiếp tục.",
+        "other": "OpenObserve không thể đăng ở đó. Nếu vẫn tiếp tục thất bại, hãy cài đặt lại ứng dụng trong General."
+      },
       "digestTime": "Giờ tóm tắt hàng ngày",
       "digestHelp": "Mỗi ngày một lần, chỉ khi có mục chưa xử lý. Ngày không có mục nào chưa xử lý sẽ không đăng gì. Giờ đã chọn giữ nguyên múi giờ; thiết lập mới sẽ bắt đầu theo múi giờ trình duyệt của bạn.",
       "digestHelpShort": "Mỗi ngày một lần, chỉ khi có mục chưa xử lý.",

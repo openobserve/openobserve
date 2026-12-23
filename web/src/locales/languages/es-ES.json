@@ -34134,6 +34134,15 @@
       "removed": "No se publica nada: la aplicación de Slack se eliminó de {workspace}, así que el resumen de hoy no se envió. Tus opciones se conservan. Reinstala la aplicación en General para reanudar.",
       "removedWithCounts": "No se publica nada: la aplicación de Slack se eliminó de {workspace}, así que el resumen de hoy ({counts}) no se envió. Tus opciones se conservan. Reinstala la aplicación en General para reanudar.",
       "goToReinstall": "Ir a Reinstalar",
+      "failing": {
+        "since": "Las publicaciones en {channel} han estado fallando desde {when}.",
+        "now": "Las publicaciones en {channel} están fallando.",
+        "tokenRevoked": "Slack ha revocado el acceso de la aplicación a {workspace}. Vuelve a instalar la aplicación en General para reanudar.",
+        "appGone": "La aplicación de Slack con la que se guardó este canal ya no está conectada. Vuelve a seleccionar el canal para reanudar.",
+        "notInChannel": "OpenObserve no está en {channel}. En Slack, escribe /invite {'@'}OpenObserve en {channel} o elige otro canal.",
+        "channelGone": "El canal se ha archivado o eliminado. Elige otro canal para reanudar.",
+        "other": "OpenObserve no ha podido publicar allí. Si sigue fallando, vuelve a instalar la aplicación en General."
+      },
       "digestTime": "Hora del resumen diario",
       "digestHelp": "Una vez al día, solo cuando algo está abierto. Un día sin nada abierto no publica nada. La hora mantiene su zona horaria; un ajuste nuevo empieza en la zona de tu navegador.",
       "digestHelpShort": "Una vez al día, solo cuando algo está abierto.",

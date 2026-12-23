@@ -34134,6 +34134,15 @@
       "removed": "不会发布任何内容：Slack 应用已从 {workspace} 中移除，所以今天的摘要未发送。您的选择已保留。请在“通用”中重新安装该应用以恢复。",
       "removedWithCounts": "不会发布任何内容：Slack 应用已从 {workspace} 中移除，所以今天的摘要（{counts}）未发送。您的选择已保留。请在“通用”中重新安装该应用以恢复。",
       "goToReinstall": "前往重新安装",
+      "failing": {
+        "since": "自 {when} 起，向 {channel} 发布消息一直失败。",
+        "now": "向 {channel} 发布消息失败。",
+        "tokenRevoked": "Slack 已撤销该应用对 {workspace} 的访问权限。请在 General 中重新安装应用以恢复。",
+        "appGone": "保存该频道时所用的 Slack 应用已不再连接。请重新选择频道以恢复。",
+        "notInChannel": "OpenObserve 不在 {channel} 中。请在 Slack 的 {channel} 中输入 /invite {'@'}OpenObserve，或选择其他频道。",
+        "channelGone": "该频道已被归档或删除。请选择其他频道以恢复。",
+        "other": "OpenObserve 无法在此发布消息。如果持续失败，请在 General 中重新安装应用。"
+      },
       "digestTime": "每日摘要时间",
       "digestHelp": "每天一次，仅在存在未解决事项时发送。没有未解决事项的日子不会发布内容。时间会保留其所在时区；新设置会从浏览器所在时区开始。",
       "digestHelpShort": "每天一次，仅在存在未解决事项时发送。",

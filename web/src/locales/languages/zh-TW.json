@@ -34129,6 +34129,15 @@
       "removed": "不會發布任何內容：Slack 應用程式已從 {workspace} 移除，因此今天的摘要並未傳送。您的選擇已保留。請在「一般」中重新安裝應用程式以繼續。",
       "removedWithCounts": "不會發布任何內容：Slack 應用程式已從 {workspace} 移除，因此今天的摘要（{counts}）並未傳送。您的選擇已保留。請在「一般」中重新安裝應用程式以繼續。",
       "goToReinstall": "前往重新安裝",
+      "failing": {
+        "since": "發佈至 {channel} 的訊息自 {when} 起持續失敗。",
+        "now": "發佈至 {channel} 的訊息目前失敗。",
+        "tokenRevoked": "Slack 已撤銷應用程式對 {workspace} 的存取權。請在「一般」中重新安裝應用程式以繼續。",
+        "appGone": "此頻道儲存時所用的 Slack 應用程式已不再連線。請重新選擇頻道以繼續。",
+        "notInChannel": "OpenObserve 不在 {channel} 中。請在 Slack 中於 {channel} 輸入 /invite {'@'}OpenObserve，或選擇其他頻道。",
+        "channelGone": "此頻道已封存或刪除。請選擇其他頻道以繼續。",
+        "other": "OpenObserve 無法在該處發佈訊息。若持續失敗，請在「一般」中重新安裝應用程式。"
+      },
       "digestTime": "每日摘要時間",
       "digestHelp": "每天一次，僅在有未結事項時發布。當天若沒有未結事項，則不發布任何內容。時間會保留其時區；新設定會從瀏覽器的時區開始。",
       "digestHelpShort": "每天一次，僅在有未結事項時發布。",

@@ -34134,6 +34134,15 @@
       "removed": "Non viene pubblicato nulla: l'app Slack è stata rimossa da {workspace}, quindi il riepilogo di oggi non è stato inviato. Le tue scelte sono state conservate. Reinstalla l'app in Generale per riprendere.",
       "removedWithCounts": "Non viene pubblicato nulla: l'app Slack è stata rimossa da {workspace}, quindi il riepilogo di oggi ({counts}) non è stato inviato. Le tue scelte sono state conservate. Reinstalla l'app in Generale per riprendere.",
       "goToReinstall": "Vai alla reinstallazione",
+      "failing": {
+        "since": "I messaggi in {channel} non vengono inviati da {when}.",
+        "now": "I messaggi in {channel} non vengono inviati.",
+        "tokenRevoked": "Slack ha revocato l'accesso dell'app a {workspace}. Reinstalla l'app in Generale per riprendere.",
+        "appGone": "L'app Slack con cui è stato salvato questo canale non è più collegata. Seleziona di nuovo il canale per riprendere.",
+        "notInChannel": "OpenObserve non è in {channel}. In Slack, digita /invite {'@'}OpenObserve in {channel} oppure seleziona un altro canale.",
+        "channelGone": "Il canale è stato archiviato o eliminato. Seleziona un altro canale per riprendere.",
+        "other": "OpenObserve non è riuscito a pubblicare lì. Se continua a non funzionare, reinstalla l'app in Generale."
+      },
       "digestTime": "Ora del riepilogo giornaliero",
       "digestHelp": "Una volta al giorno, solo quando c'è qualcosa di aperto. Un giorno senza nulla di aperto non pubblica nulla. L'orario mantiene il proprio fuso orario; una nuova impostazione parte dal fuso orario del browser.",
       "digestHelpShort": "Una volta al giorno, solo quando c'è qualcosa di aperto.",

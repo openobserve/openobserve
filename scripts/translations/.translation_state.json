@@ -38895,6 +38895,15 @@
         "unknown": "74f830317218f2bd",
         "yourEdits": "8b5ececad3d8442f"
       },
+      "failing": {
+        "appGone": "7f413469427d0836",
+        "channelGone": "a926affd68f90eea",
+        "notInChannel": "5cf36596f43c668c",
+        "now": "9f81fdeb10555594",
+        "other": "57e5611dc48af8c6",
+        "since": "abdf1ca63f0f3894",
+        "tokenRevoked": "0536778f2d92385a"
+      },
       "goToReinstall": "eaa14793ce99206e",
       "lastDigest": "f78e1f772fdbcf63",
       "lastDigestIn": "f469012ab86e933b",

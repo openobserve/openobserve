@@ -34134,6 +34134,15 @@
       "removed": "Nic nie jest publikowane: aplikacja Slack została usunięta z {workspace}, więc dzisiejsze podsumowanie nie zostało wysłane. Twoje wybory są zachowane. Zainstaluj aplikację ponownie w sekcji Ogólne, aby wznowić.",
       "removedWithCounts": "Nic nie jest publikowane: aplikacja Slack została usunięta z {workspace}, więc dzisiejsze podsumowanie ({counts}) nie zostało wysłane. Twoje wybory są zachowane. Zainstaluj aplikację ponownie w sekcji Ogólne, aby wznowić.",
       "goToReinstall": "Przejdź do ponownej instalacji",
+      "failing": {
+        "since": "Publikowanie w {channel} nie powodzi się od {when}.",
+        "now": "Publikowanie w {channel} nie powodzi się.",
+        "tokenRevoked": "Slack odebrał aplikacji dostęp do {workspace}. Zainstaluj aplikację ponownie w sekcji Ogólne, aby wznowić.",
+        "appGone": "Aplikacja Slack, z którą zapisano ten kanał, nie jest już połączona. Wybierz kanał ponownie, aby wznowić.",
+        "notInChannel": "OpenObserve nie jest w {channel}. W Slacku wpisz /invite {'@'}OpenObserve w {channel} lub wybierz inny kanał.",
+        "channelGone": "Kanał został zarchiwizowany lub usunięty. Wybierz inny kanał, aby wznowić.",
+        "other": "OpenObserve nie mógł tam publikować. Jeśli problem będzie się powtarzał, zainstaluj aplikację ponownie w sekcji Ogólne."
+      },
       "digestTime": "Godzina dziennego podsumowania",
       "digestHelp": "Raz dziennie, tylko gdy coś jest otwarte. Dzień, w którym nic nie jest otwarte, nie publikuje niczego. Godzina zachowuje swoją strefę czasową; nowe ustawienie zaczyna od strefy czasowej przeglądarki.",
       "digestHelpShort": "Raz dziennie, tylko gdy coś jest otwarte.",
