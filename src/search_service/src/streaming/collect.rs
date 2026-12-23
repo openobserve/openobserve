@@ -164,6 +164,7 @@ pub fn merge_function_errors(acc: &mut Vec<String>, child: Vec<String>) {
 /// Runs the search and collects the chunks it sends into one response.
 pub(crate) async fn collect_chunks(input: SearchInput) -> Result<Response, infra::errors::Error> {
     let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
+    let trace_id = input.trace_id.clone();
 
     let collect = async move {
         let mut merged: Option<Response> = None;
@@ -186,7 +187,11 @@ pub(crate) async fn collect_chunks(input: SearchInput) -> Result<Response, infra
                 Err(e) => return Err(e),
             }
         }
-        Ok(merged.unwrap_or_default())
+
+        // A chunk carries its partition's id, but the folded response is the whole search's.
+        let mut res = merged.unwrap_or_default();
+        res.set_trace_id(trace_id);
+        Ok(res)
     };
 
     let (_, folded) = futures::join!(stream_search(input, tx), collect);
