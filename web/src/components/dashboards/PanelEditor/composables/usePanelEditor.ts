@@ -142,6 +142,7 @@ export function usePanelEditor(options: UsePanelEditorOptions) {
     handleFlameGraphNoticeUpdate,
     handleBoxplotNoticeUpdate,
     handleHostmapNoticeUpdate,
+    handleHeatmapNoticeUpdate,
   } = usePanelNotices(() => store.state.timezone);
 
   /** Series limit warning message */
@@ -896,6 +897,7 @@ export function usePanelEditor(options: UsePanelEditorOptions) {
     handleFlameGraphNoticeUpdate,
     handleBoxplotNoticeUpdate,
     handleHostmapNoticeUpdate,
+    handleHeatmapNoticeUpdate,
     metaDataValue,
     seriesDataUpdate,
     collapseFieldList,

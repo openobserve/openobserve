@@ -81,12 +81,11 @@ const QUERIER_ROUTES: [(&str, usize); 58] = [
 ];
 /// Entries that match their whole remaining path, so `overview_x/...` stays unrouted.
 const EXACT_QUERIER_ROUTES: [&str; 2] = ["overview", "resources/_search"];
-const QUERIER_ROUTES_BY_BODY: [&str; 7] = [
+const QUERIER_ROUTES_BY_BODY: [&str; 6] = [
     "/_search",
     "/_search_stream",
     "/_values_stream",
     "/_search_multi_stream",
-    "/_search_multi",
     "/prometheus/api/v1/query_range",
     "/prometheus/api/v1/query_exemplars",
 ];

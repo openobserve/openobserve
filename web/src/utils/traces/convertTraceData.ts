@@ -1885,7 +1885,9 @@ export const convertServiceGraphToNetwork = (
       label: {
         show: false,
       },
+      // An edge hover lights only the edge: links would inherit the series' adjacency fade.
       emphasis: {
+        focus: "none",
         lineStyle: {
           type: flow ? "dashed" : "solid",
           width,
@@ -2500,7 +2502,7 @@ const incidentLinkOptions = (links: DrawnIncidentLink[], nodeIds: Set<string>) =
         symbolSize: [0, 12],
         lineStyle,
         label: { show: false },
-        emphasis: { lineStyle: { ...lineStyle, width: 3.5 } },
+        emphasis: { focus: "none", lineStyle: { ...lineStyle, width: 3.5 } },
       };
     });
 };

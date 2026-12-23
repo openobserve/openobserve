@@ -241,6 +241,7 @@
                     @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
                     @boxplot-notice-update="handleBoxplotNoticeUpdate"
                     @hostmap-notice-update="handleHostmapNoticeUpdate"
+                    @heatmap-notice-update="handleHeatmapNoticeUpdate"
                     @limit-number-of-series-warning-message-update="
                       handleLimitNumberOfSeriesWarningMessage
                     "
@@ -523,6 +524,7 @@ export default defineComponent({
       handleFlameGraphNoticeUpdate,
       handleBoxplotNoticeUpdate,
       handleHostmapNoticeUpdate,
+      handleHeatmapNoticeUpdate,
     } = usePanelNotices(() => store.state.timezone);
     const limitNumberOfSeriesWarningMessage = ref("");
     const sparklineWarning = ref("");
@@ -1114,6 +1116,7 @@ export default defineComponent({
       handleFlameGraphNoticeUpdate,
       handleBoxplotNoticeUpdate,
       handleHostmapNoticeUpdate,
+      handleHeatmapNoticeUpdate,
       canEditFromNotice,
       onNoticeEditPanel,
       limitNumberOfSeriesWarningMessage,
