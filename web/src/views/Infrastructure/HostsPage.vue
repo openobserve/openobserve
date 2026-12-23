@@ -20,33 +20,40 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   MainLayout's bare router-view, so the page must survive remounts.
 -->
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch, type Ref } from "vue";
 import { useStore } from "vuex";
 import { useRoute, useRouter } from "vue-router";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import analytics from "@/services/product_analytics";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import type { OTableColumnDef, OTableSortParams } from "@/lib/core/Table/OTable.types";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OText from "@/lib/core/Typography/OText.vue";
-import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
-import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
-import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
-import OProgressBar from "@/lib/data/ProgressBar/OProgressBar.vue";
-import type { ProgressBarVariant } from "@/lib/data/ProgressBar/OProgressBar.types";
+import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import DateTime from "@/components/DateTime.vue";
 import DataSourceSetupCard from "@/components/ingestion/setupCard/DataSourceSetupCard.vue";
 import HostDetailDrawer from "./HostDetailDrawer.vue";
 import HostsDependenciesView from "./HostsDependenciesView.vue";
-import { useHostsList, utilizationTint, type HostRow } from "./useHostsList";
+import HostLoadCell from "./HostLoadCell.vue";
+import HostStatusCell from "./HostStatusCell.vue";
+import HostsToolbar from "./HostsToolbar.vue";
+import HostUsageCell from "./HostUsageCell.vue";
+import { hostKindLabel } from "./hostsFormat";
+import { isBetweenSamples, rowOfPod, type HostRow } from "./hostsModel";
+import { useHostLink } from "./useHostLink";
+import { DEFAULT_PAGE_SIZE, useHostsList, validPageSize } from "./useHostsList";
 import { HOSTS_DEFAULT_RELATIVE_PERIOD, HOSTS_DEFAULT_WINDOW_US } from "./hostsQueries";
+import { formatBytes } from "./kubernetes2/kubernetesModel";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { useWorkloadDetection } from "@/composables/useWorkloadDetection";
-import { formatUnitValue, getUnitValue } from "@/utils/dashboard/convertDataIntoUnitValue";
 
 const store = useStore();
 const route = useRoute();
@@ -56,19 +63,30 @@ const { t } = useI18nTyped();
 const detection = useWorkloadDetection();
 const list = useHostsList();
 const {
+  loadedRange,
   filteredRows,
   pagedRows,
   facets,
-  fleetCount,
+  fleetSize,
+  multiCluster,
   banners,
   pageError,
+  trends,
+  trendState,
+  loadFailed,
   nameFilter,
   statusFilter,
+  kindFilter,
   osFilter,
+  filterCount,
+  filtered,
   sortBy,
   sortDesc,
+  activeSort,
   page,
+  pageSize,
 } = list;
+const { isMobile } = useBreakpoint();
 
 const hostsState = computed(() => detection.states.value.hosts);
 const loading = ref(false);
@@ -77,19 +95,26 @@ const nowUs = () => Date.now() * 1000;
 const range = ref({ start: nowUs() - HOSTS_DEFAULT_WINDOW_US, end: nowUs(), relative: true });
 
 const orgId = computed(() => store.state.selectedOrganization?.identifier ?? "");
+const timezone = computed(() => store.state.timezone ?? "UTC");
+/** The end of the range the rows were read for, which the picker may already have left. */
+const endUs = computed(() => loadedRange.value?.end ?? range.value.end);
 
 const dateTimePickerRef = ref<{ refresh?: () => void } | null>(null);
 
 // Set when a reload on the Dependencies tab skipped the list, so the table catches up when shown.
 let listStale = false;
 
+// A refresh that replaces another must not lose the loading state to it.
+let refreshRun = 0;
+
 const refreshList = async () => {
+  const run = ++refreshRun;
   listStale = false;
   loading.value = true;
   try {
     await list.refresh({ orgId: orgId.value, start: range.value.start, end: range.value.end });
   } finally {
-    loading.value = false;
+    if (run === refreshRun) loading.value = false;
   }
 };
 
@@ -165,71 +190,92 @@ const first = (v: unknown): string | undefined => {
 // Bookmarks predating the Host column's rename still carry ?sort=host_name.
 const LEGACY_SORT_FIELD: Record<string, string> = { host_name: "display_name" };
 
-const restoreFromQuery = () => {
-  const q = route.query;
-  if (first(q.name)) nameFilter.value = first(q.name)!;
-  if (q.status) statusFilter.value = [q.status].flat().map(String);
-  if (q.os) osFilter.value = [q.os].flat().map(String);
+const SORT_FIELD_BY_COLUMN: Record<string, string> = {
+  host: "display_name",
+  os: "os_type",
+  status: "status",
+  cpu: "cpu",
+  memory: "memoryPct",
+  disk: "disk",
+  load: "load",
+};
+
+const URL_FIELDS = ["name", "status", "kind", "os", "page", "pageSize", "sort", "desc"] as const;
+
+const all = (v: unknown): string[] => (v == null ? [] : [v].flat().map(String));
+
+// A link can name both statuses, which together leave nothing out: that is All.
+const statusOf = (v: unknown) => {
+  const known = new Set(all(v).filter((s) => ["ACTIVE", "INACTIVE", "UNKNOWN"].includes(s)));
+  return known.size === 1 ? [...known][0] : "";
+};
+
+const same = (a: unknown, b: unknown) =>
+  Array.isArray(a) && Array.isArray(b) ? a.join("\n") === b.join("\n") : a === b;
+
+/** Sets every field from the URL, absent ones to their defaults, and only where it differs. */
+const applyQuery = (q: Record<string, unknown>) => {
+  const set = <T,>(target: Ref<T>, value: T) => {
+    if (!same(target.value, value)) target.value = value;
+  };
   const pageParam = Number(first(q.page));
-  if (Number.isFinite(pageParam) && pageParam > 1) page.value = pageParam;
-  if (first(q.sort)) sortBy.value = LEGACY_SORT_FIELD[first(q.sort)!] ?? first(q.sort)!;
-  if (first(q.desc)) sortDesc.value = first(q.desc) !== "false";
+  const sort = first(q.sort) ?? "";
+  const field = LEGACY_SORT_FIELD[sort] ?? sort;
+  // A column that no longer exists sorts nothing, so its link opens on the default order.
+  const sorted = Object.values(SORT_FIELD_BY_COLUMN).includes(field);
+  set(nameFilter, first(q.name) ?? "");
+  set(statusFilter, statusOf(q.status));
+  set(
+    kindFilter,
+    all(q.kind).filter((kind) => kind === "kubernetes" || kind === "other"),
+  );
+  set(osFilter, all(q.os));
+  set(pageSize, validPageSize(Number(first(q.pageSize))));
+  set(page, Number.isInteger(pageParam) && pageParam > 1 ? pageParam : 1);
+  set(sortBy, sorted ? field : null);
+  set(sortDesc, !sorted || first(q.desc) !== "false");
 };
 
 const syncQuery = () => {
   const q: Record<string, any> = { ...route.query };
-  const put = (key: string, value: any, isDefault: boolean) => {
+  const put = (key: (typeof URL_FIELDS)[number], value: any, isDefault: boolean) => {
     if (isDefault) delete q[key];
     else q[key] = value;
   };
   put("name", nameFilter.value, !nameFilter.value);
-  put("status", statusFilter.value, statusFilter.value.length === 0);
-  put("os", osFilter.value, osFilter.value.length === 0);
+  put("status", statusFilter.value, !statusFilter.value);
+  put("kind", kindFilter.value, !kindFilter.value.length);
+  put("os", osFilter.value, !osFilter.value.length);
   put("page", String(page.value), page.value <= 1);
-  const defaultSort = sortBy.value === "cpu" && sortDesc.value;
-  put("sort", sortBy.value, defaultSort);
-  put("desc", String(sortDesc.value), defaultSort);
+  put("pageSize", String(pageSize.value), pageSize.value === DEFAULT_PAGE_SIZE);
+  put("sort", sortBy.value, !sortBy.value);
+  put("desc", String(sortDesc.value), !sortBy.value);
   router.replace({ query: q });
 };
 
 // Suppressed during the org-switch reset so state watchers don't re-add stale params.
 let suppressQuerySync = false;
-watch(
-  [nameFilter, statusFilter, osFilter, page, sortBy, sortDesc],
-  ([name, status, os, pg], [oldName, oldStatus, oldOs, oldPg]) => {
-    if (suppressQuerySync) return;
-    const filterChanged = name !== oldName || status !== oldStatus || os !== oldOs;
-    // A filter change invalidates the page; a same-tick page write (URL restore) wins.
-    if (filterChanged && pg === oldPg && pg !== 1) {
-      page.value = 1;
-      return;
-    }
-    syncQuery();
-  },
-);
+const filterState = () => [nameFilter.value, statusFilter.value, kindFilter.value, osFilter.value];
+watch([filterState, page, pageSize, sortBy, sortDesc], ([filters, pg], [oldFilters, oldPg]) => {
+  if (suppressQuerySync) return;
+  const filterChanged = filters.some((value, i) => value !== oldFilters[i]);
+  // A filter change invalidates the page; a same-tick page write (URL restore) wins.
+  if (filterChanged && pg === oldPg && pg !== 1) {
+    page.value = 1;
+    return;
+  }
+  syncQuery();
+});
 
-// Back and Forward between the tabs move the URL without remounting, so the table's state follows it. Every field
-// is set, absent ones to their defaults, and only where it differs, so the page's own URL writes change nothing.
+// Back and Forward between the tabs move the URL without remounting, so the table's state follows it, and the
+// page's own URL writes change nothing.
 const ownRoute = route.name;
-const sameList = (a: string[], b: string[]) => a.join("\n") === b.join("\n");
 watch(
   () => route.query,
   async (q) => {
     if (route.name !== ownRoute) return;
-    const status = q.status ? [q.status].flat().map(String) : [];
-    const os = q.os ? [q.os].flat().map(String) : [];
-    const pageParam = Number(first(q.page));
-    const sort = first(q.sort);
     suppressQuerySync = true;
-    if (nameFilter.value !== (first(q.name) ?? "")) nameFilter.value = first(q.name) ?? "";
-    if (!sameList(statusFilter.value, status)) statusFilter.value = status;
-    if (!sameList(osFilter.value, os)) osFilter.value = os;
-    const nextPage = Number.isFinite(pageParam) && pageParam > 1 ? pageParam : 1;
-    if (page.value !== nextPage) page.value = nextPage;
-    const nextSort = sort ? (LEGACY_SORT_FIELD[sort] ?? sort) : "cpu";
-    if (sortBy.value !== nextSort) sortBy.value = nextSort;
-    const nextDesc = first(q.desc) ? first(q.desc) !== "false" : true;
-    if (sortDesc.value !== nextDesc) sortDesc.value = nextDesc;
+    applyQuery(q);
     // The state watchers run before this resumes, so they see the restore as their own and write nothing back.
     await nextTick();
     suppressQuerySync = false;
@@ -241,20 +287,22 @@ watch(
   () => store.state.selectedOrganization?.identifier,
   async (next, prev) => {
     if (!next || next === prev) return;
+    const run = ++refreshRun;
+    // The old org's hosts must not stand under the new one's name while detection runs.
+    list.reset();
+    loading.value = true;
     suppressQuerySync = true;
-    nameFilter.value = "";
-    statusFilter.value = [];
-    osFilter.value = [];
-    page.value = 1;
-    sortBy.value = "cpu";
-    sortDesc.value = true;
+    applyQuery({});
     const q: Record<string, any> = { ...route.query };
-    for (const key of ["host", "name", "status", "os", "page", "sort", "desc"]) delete q[key];
+    for (const key of ["host", "host_id", ...URL_FIELDS]) delete q[key];
     await router.replace({ query: q });
     suppressQuerySync = false;
     // The new org's fan-out only runs once detection confirms host streams exist there.
     await detection.refresh();
+    // A changed run means the watcher below, or a later org switch, already took over.
+    if (run !== refreshRun) return;
     if (hostsState.value === "detected") refreshList();
+    else loading.value = false;
   },
 );
 
@@ -264,7 +312,7 @@ watch(hostsState, (state, prev) => {
 });
 
 onMounted(() => {
-  restoreFromQuery();
+  applyQuery(route.query);
   detection.refresh();
   if (hostsState.value === "detected") refreshList();
 });
@@ -273,7 +321,9 @@ onMounted(() => {
 const view = computed(() =>
   first(route.query.view) === "dependencies" ? "dependencies" : "table",
 );
-const knownHosts = computed(() => list.rows.value.map((r) => r.host_name));
+const knownHosts = computed(() => [
+  ...new Set(list.rows.value.flatMap((row) => row.hostNames.map((pod) => pod.host_name))),
+]);
 watch(view, (next) => {
   if (next === "table" && listStale && hostsState.value === "detected") refreshList();
 });
@@ -293,175 +343,122 @@ const onLowTraffic = (show: boolean) => {
   router.replace({ query: show ? { ...rest, lowTraffic: "true" } : rest });
 };
 
-// ── Drawer — deep-linked via ?host= so it survives reload ───────────────────
+// ── Drawer — deep-linked via ?host= (and the machine's ?host_id=) so it survives reload ──
 const drawerHost = computed(() => first(route.query.host) ?? "");
-const drawerStatus = computed(
-  () => list.rows.value.find((r) => r.host_name === drawerHost.value)?.status ?? "UNKNOWN",
-);
-// Falls back to the series key so a deep link to a host outside the loaded rows still gets a heading.
-const drawerDisplayName = computed(
-  () =>
-    list.rows.value.find((r) => r.host_name === drawerHost.value)?.display_name ?? drawerHost.value,
-);
-const drawerOs = computed(
-  () => list.rows.value.find((r) => r.host_name === drawerHost.value)?.os_type ?? null,
-);
-// The row's OWN last-seen: stream stats are fleet-wide, so a dead host behind a
-// live fleet would leave the drawer's panels un-badged (§5.3, §7.3).
-const drawerLastSeenUs = computed(
-  () => list.rows.value.find((r) => r.host_name === drawerHost.value)?.lastSeenUs ?? null,
-);
-const openDrawer = (host: string) => {
-  router.replace({ query: { ...route.query, host } });
+const drawerLink = useHostLink({
+  orgId,
+  rows: list.rows,
+  loadedRange,
+  host: drawerHost,
+  hostId: computed(() => first(route.query.host_id) ?? ""),
+  listIncomplete: computed(
+    () => banners.value.lastSeen || banners.value.capped || banners.value.partial,
+  ),
+  chartAlways: computed(() => view.value === "dependencies"),
+});
+const drawerPod = computed(() => drawerLink.value.pod?.host_name ?? drawerHost.value);
+
+const openDrawer = (host: string, row: HostRow | null) => {
+  const { host_id: _hostId, ...rest } = route.query;
+  const uid = row?.k8s_node_uid;
+  router.replace({ query: { ...rest, host, ...(uid ? { host_id: uid } : {}) } });
   analytics.track("infra_host_detail_opened", { view: view.value });
 };
+const openRow = (row: HostRow) => openDrawer(row.host_name, row);
+const openFromMap = (host: string) => openDrawer(host, rowOfPod(list.rows.value, host));
 const closeDrawer = () => {
-  const q: Record<string, any> = { ...route.query };
-  delete q.host;
-  router.replace({ query: q });
+  const { host: _host, host_id: _hostId, ...rest } = route.query;
+  router.replace({ query: rest });
 };
-
-// ── Facets ───────────────────────────────────────────────────────────────────
-const toggleStatus = (value: string) => {
-  analytics.track("infra_hosts_filter_applied", { facet: "status" });
-  statusFilter.value = statusFilter.value.includes(value)
-    ? statusFilter.value.filter((v) => v !== value)
-    : [...statusFilter.value, value];
-};
-const toggleOs = (value: string) => {
-  analytics.track("infra_hosts_filter_applied", { facet: "os" });
-  osFilter.value = osFilter.value.includes(value)
-    ? osFilter.value.filter((v) => v !== value)
-    : [...osFilter.value, value];
-};
-
-const statusLabel = (status: string) =>
-  status === "ACTIVE"
-    ? t("infra.hosts.statusActive")
-    : status === "INACTIVE"
-      ? t("infra.hosts.statusInactive")
-      : t("infra.hosts.statusUnknown");
 
 // ── Table ─────────────────────────────────────────────────────────────────────
+const usageColumn = (id: string, header: I18nText, accessorKey: string) => ({
+  id,
+  header,
+  accessorKey,
+  size: 160,
+  minSize: 120,
+  sortable: true,
+  meta: { align: "right" as const },
+});
+
 const columns = computed<OTableColumnDef<HostRow>[]>(() => [
-  { id: "host", header: t("infra.hosts.columnHost"), accessorKey: "display_name", sortable: true },
-  { id: "os", header: t("infra.hosts.columnOs"), accessorKey: "os_type", size: 96, sortable: true },
   {
-    id: "status",
-    header: t("infra.hosts.columnStatus"),
-    accessorKey: "status",
-    size: 110,
+    id: "host",
+    header: t("infra.hosts.columnHost"),
+    accessorKey: "display_name",
+    size: 420,
+    minSize: 160,
     sortable: true,
   },
-  // Wider than a bare "100%" — the utilization bar shares the cell with the number.
-  {
-    id: "cpu",
-    header: t("infra.hosts.columnCpu"),
-    accessorKey: "cpu",
-    size: 150,
-    minSize: 110,
-    sortable: true,
-    meta: { align: "right" },
-  },
-  {
-    id: "memory",
-    header: t("infra.hosts.columnMemory"),
-    accessorKey: "memoryPct",
-    size: 150,
-    minSize: 110,
-    sortable: true,
-    meta: { align: "right" },
-  },
-  {
-    id: "disk",
-    header: t("infra.hosts.columnDisk"),
-    accessorKey: "disk",
-    size: 150,
-    minSize: 110,
-    sortable: true,
-    meta: { align: "right" },
-  },
-  {
-    id: "load",
-    header: t("infra.hosts.columnLoad"),
-    accessorKey: "load",
-    size: 130,
-    sortable: true,
-    meta: { align: "right" },
-  },
-  {
-    id: "cores",
-    header: t("infra.hosts.columnCores"),
-    accessorKey: "cores",
-    size: 80,
-    sortable: true,
-    meta: { align: "right" },
-  },
-  {
-    id: "lastSeen",
-    header: t("infra.hosts.columnLastSeen"),
-    accessorKey: "lastSeen",
-    size: 170,
-    sortable: true,
-  },
+  { id: "os", header: t("infra.hosts.columnOs"), accessorKey: "os_type", size: 80, sortable: true },
+  // On a phone the status sits under the host name, where no sideways scroll hides it.
+  ...(isMobile.value
+    ? []
+    : [
+        {
+          id: "status",
+          header: t("infra.hosts.columnStatus"),
+          accessorKey: "status",
+          size: 150,
+          sortable: true,
+        },
+      ]),
+  usageColumn("cpu", t("infra.hosts.columnCpuUsage"), "cpu"),
+  usageColumn("memory", t("infra.hosts.columnMemoryUsage"), "memoryPct"),
+  usageColumn("disk", t("infra.hosts.columnDiskUsage"), "disk"),
+  { ...usageColumn("load", t("infra.hosts.columnLoadTrend"), "load"), size: 190 },
 ]);
 
-const SORT_FIELD_BY_COLUMN: Record<string, string> = {
-  host: "display_name",
-  os: "os_type",
-  status: "status",
-  cpu: "cpu",
-  memory: "memoryPct",
-  disk: "disk",
-  load: "load",
-  cores: "cores",
-  lastSeen: "lastSeen",
-};
-
 const onSortChange = (params: OTableSortParams) => {
-  sortBy.value = SORT_FIELD_BY_COLUMN[params.column] ?? params.column;
+  sortBy.value = SORT_FIELD_BY_COLUMN[params.column] ?? null;
   sortDesc.value = params.order === "desc";
 };
 
-const sortColumnId = computed(() => {
-  // A raw host_name can still arrive by paths that bypass restoreFromQuery's legacy mapping.
-  const field = LEGACY_SORT_FIELD[sortBy.value] ?? sortBy.value;
-  return Object.entries(SORT_FIELD_BY_COLUMN).find(([, f]) => f === field)?.[0] ?? "cpu";
-});
+const pageBanners = computed(() =>
+  [
+    { id: "liveness", shown: banners.value.liveness, text: t("infra.hosts.livenessBanner") },
+    { id: "lastseen", shown: banners.value.lastSeen, text: t("infra.hosts.lastSeenBanner") },
+    { id: "partial", shown: banners.value.partial, text: t("infra.hosts.partialBanner") },
+    { id: "capped", shown: banners.value.capped, text: t("infra.hosts.cappedBanner") },
+  ].filter((banner) => banner.shown),
+);
 
-const tintClass = (value: number | null) => {
-  const tint = utilizationTint(value);
-  return tint === "critical" ? "text-error font-medium" : tint === "warn" ? "text-warning" : "";
-};
+const sortColumnId = computed(
+  () =>
+    Object.entries(SORT_FIELD_BY_COLUMN).find(([, f]) => f === activeSort.value.by)?.[0] ?? "cpu",
+);
 
-// Bar tone reads the same utilizationTint as the number, so the two can never disagree.
-const tintVariant = (value: number | null): ProgressBarVariant => {
-  const tint = utilizationTint(value);
-  return tint === "critical" ? "danger" : tint === "warn" ? "warning" : "default";
-};
-
-const barValue = (value: number | null) => (value == null ? 0 : value / 100);
-
-const pct = (value: number | null) => (value == null ? raw("—") : raw(`${Math.round(value)}%`));
-const num = (value: number | null) => (value == null ? raw("—") : raw(value.toFixed(2)));
-
-// Absent whenever cores never resolved, or the collector already divided load itself.
-const loadPerCore = (row: HostRow) =>
-  row.loadPerCore != null
-    ? t("infra.hosts.loadPerCore", { value: row.loadPerCore.toFixed(2) })
+const absolute = (used: number | null, total: number | null) =>
+  used != null && total != null
+    ? t("infra.hosts.memoryAbsolute", { used: formatBytes(used), total: formatBytes(total) })
     : undefined;
 
-// The shared dashboard byte scaler, so a 900MB container and a 512GB host both read correctly.
-const bytes = (value: number) => formatUnitValue(getUnitValue(value, "bytes", "", 1));
-
-// Either byte value missing means no absolutes — the percentage already carries the em-dash.
-const memoryAbsolute = (row: HostRow) =>
-  row.memoryUsedBytes != null && row.memoryTotalBytes != null
-    ? t("infra.hosts.memoryAbsolute", {
-        used: bytes(row.memoryUsedBytes),
-        total: bytes(row.memoryTotalBytes),
-      })
+const coresInUse = (row: HostRow) =>
+  row.cpu != null && row.cores
+    ? t(
+        "infra.hosts.coresInUse",
+        { used: ((row.cpu / 100) * row.cores).toFixed(1), total: row.cores },
+        row.cores,
+      )
     : undefined;
+
+/** Why an active host shows a dash; undefined when the value is there or missing for another reason. */
+const dashTip = (row: HostRow, value: number | null) =>
+  value == null && isBetweenSamples(row, endUs.value) ? t("infra.hosts.betweenSamples") : undefined;
+
+const diskTip = (row: HostRow) =>
+  row.diskMount
+    ? t("infra.hosts.diskMount", { mount: raw(row.diskMount), device: raw(row.diskDevice ?? "—") })
+    : dashTip(row, row.disk);
+
+const podLine = (row: HostRow) =>
+  [
+    multiCluster.value ? row.cluster : null,
+    row.host_name !== row.display_name ? row.host_name : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
 // ── Empty-state onboarding (design 4.8: empty-state-as-onboarding) ──────────
 const OS_SLUGS = ["linux", "windows", "macos"] as const;
@@ -471,7 +468,7 @@ const osToggleLabel = (slug: string) =>
 </script>
 
 <template>
-  <OPageLayout :title="t('menu.hosts')" icon="dns" bleed>
+  <OPageLayout :title="t('menu.hosts')" icon="dns" bleed tabs-below>
     <template v-if="hostsState === 'detected'" #header-tabs>
       <OTabs :model-value="view" align="left" data-test="hosts-view-tabs" @change="onViewChange">
         <OTab
@@ -490,20 +487,25 @@ const osToggleLabel = (slug: string) =>
     </template>
     <template #actions>
       <div class="flex items-center gap-2">
-        <OText
-          v-if="hostsState === 'detected'"
-          variant="meta"
-          class="max-md:hidden"
-          data-test="hosts-fleet-count"
-        >
-          {{
-            t(
-              "infra.hosts.fleetCount",
-              { total: fleetCount.total, active: fleetCount.active },
-              fleetCount.total,
-            )
-          }}
-        </OText>
+        <template v-if="hostsState === 'detected'">
+          <OButton
+            variant="ghost"
+            size="icon-xs"
+            icon-left="info"
+            :aria-label="t('infra.hosts.aboutList')"
+            data-test="hosts-range-note"
+          >
+            <OTooltip :content="t('infra.hosts.rangeInfo')" max-width="24rem" />
+          </OButton>
+          <OText
+            v-if="loadedRange"
+            variant="meta"
+            class="max-md:hidden"
+            data-test="hosts-fleet-count"
+            >{{ t("infra.hosts.fleetSize", { count: fleetSize }, fleetSize) }}</OText
+          >
+          <OSkeleton v-else-if="loading" class="h-4 w-16 max-md:hidden" />
+        </template>
         <DateTime
           ref="dateTimePickerRef"
           auto-apply
@@ -569,7 +571,7 @@ const osToggleLabel = (slug: string) =>
       :refresh-nonce="refreshNonce"
       :known-hosts="knownHosts"
       :low-traffic="first(route.query.lowTraffic) === 'true'"
-      @open="openDrawer"
+      @open="openFromMap"
       @update:low-traffic="onLowTraffic"
       @refresh="onRefreshClick"
       @loading="(now: boolean) => (mapLoading = now)"
@@ -596,235 +598,190 @@ const osToggleLabel = (slug: string) =>
       :aria-label="t('infra.hosts.viewTable')"
       class="flex h-full min-h-0 flex-col gap-2"
     >
-      <div
-        v-if="banners.liveness"
-        class="border-border-default bg-surface-base rounded-default flex items-center justify-between gap-2 border px-3 py-2"
-        data-test="hosts-liveness-banner"
-      >
-        <OText variant="meta">{{ t("infra.hosts.livenessBanner") }}</OText>
-        <OButton variant="outline" size="sm-action" data-test="hosts-retry" @click="refreshList">
-          {{ t("infra.hosts.retry") }}
-        </OButton>
-      </div>
-      <div
-        v-if="banners.lastSeen"
-        class="border-border-default bg-surface-base rounded-default flex items-center gap-2 border px-3 py-2"
-        data-test="hosts-lastseen-banner"
-      >
-        <OText variant="meta">{{ t("infra.hosts.lastSeenBanner") }}</OText>
-      </div>
-
-      <div class="flex min-h-0 flex-1">
-        <!-- Facet rail — fixed order; UNKNOWN appends last only when present.
-             Panel surface + right border match FolderList.vue so the rail reads
-             like the app's other left rails. -->
-        <div
-          class="w-rail bg-surface-panel border-border-default flex h-full shrink-0 flex-col gap-3 overflow-y-auto border-e px-1.5 py-2"
+      <div v-if="pageBanners.length" class="px-page-edge flex flex-col gap-2 pt-2">
+        <OBanner
+          v-for="banner in pageBanners"
+          :key="banner.id"
+          variant="warning"
+          dense
+          inline-actions
+          :content="banner.text"
+          :data-test="`hosts-${banner.id}-banner`"
         >
-          <OSearchInput
-            v-model="nameFilter"
-            :placeholder="t('infra.hosts.filterPlaceholder')"
-            data-test="hosts-name-filter"
-          />
-          <section class="flex flex-col gap-1">
-            <OText variant="label" class="px-1 font-semibold">{{
-              t("infra.hosts.statusFacet")
-            }}</OText>
-            <div
-              v-for="facet in facets.status"
-              :key="facet.value"
-              :data-test="`hosts-facet-status-${facet.value}`"
-              class="rounded-default hover:bg-surface-subtle flex items-center justify-between gap-2 px-1 py-1"
-              :class="statusFilter.includes(facet.value) ? 'bg-surface-subtle' : ''"
+          <template v-if="banner.id === 'liveness'" #actions>
+            <OButton
+              variant="outline"
+              size="sm-action"
+              data-test="hosts-retry"
+              @click="refreshList"
             >
-              <OCheckbox
-                :model-value="statusFilter.includes(facet.value)"
-                size="sm"
-                class="min-w-0 flex-1"
-                @update:model-value="toggleStatus(facet.value)"
-              >
-                <template #label>
-                  <span class="truncate text-xs">{{ statusLabel(facet.value) }}</span>
-                </template>
-              </OCheckbox>
-              <OTag type="countChip" value="neutral" size="xs" shape="rounded">{{
-                facet.count
-              }}</OTag>
-            </div>
-          </section>
-          <section v-if="facets.os.length" class="flex flex-col gap-1">
-            <OText variant="label" class="px-1 font-semibold">{{ t("infra.hosts.osFacet") }}</OText>
-            <div
-              v-for="facet in facets.os"
-              :key="facet.value"
-              :data-test="`hosts-facet-os-${facet.value}`"
-              class="rounded-default hover:bg-surface-subtle flex items-center justify-between gap-2 px-1 py-1"
-              :class="osFilter.includes(facet.value) ? 'bg-surface-subtle' : ''"
-            >
-              <OCheckbox
-                :model-value="osFilter.includes(facet.value)"
-                size="sm"
-                class="min-w-0 flex-1"
-                @update:model-value="toggleOs(facet.value)"
-              >
-                <template #label>
-                  <OTruncatedText class="block text-xs">{{ raw(facet.value) }}</OTruncatedText>
-                </template>
-              </OCheckbox>
-              <OTag type="countChip" value="neutral" size="xs" shape="rounded">{{
-                facet.count
-              }}</OTag>
-            </div>
-          </section>
-          <OText variant="meta" class="px-1 pb-2" data-test="hosts-range-note">{{
-            t("infra.hosts.rangeNote")
-          }}</OText>
-        </div>
+              {{ t("infra.hosts.retry") }}
+            </OButton>
+          </template>
+        </OBanner>
+      </div>
 
-        <div class="min-h-0 flex-1">
-          <OTable
-            :data="pagedRows"
-            :columns="columns"
-            :loading="loading"
-            row-key="host_name"
-            sorting="server"
-            :sort-by="sortColumnId"
-            :sort-order="sortDesc ? 'desc' : 'asc'"
-            pagination="server"
-            :page-size="50"
-            :current-page="page"
-            :total-count="filteredRows.length"
-            :show-global-filter="false"
-            @sort-change="onSortChange"
-            @pagination-change="(p) => (page = p.page)"
-          >
-            <template #cell-host="{ row }">
-              <OButton
-                variant="ghost-primary"
-                size="xs"
-                :data-test="`hosts-row-${row.host_name}`"
-                @click="openDrawer(row.host_name)"
-              >
-                {{ raw(row.display_name) }}
-              </OButton>
-            </template>
-            <template #cell-os="{ row }">
-              <span>{{ raw(row.os_type ?? "—") }}</span>
-            </template>
-            <template #cell-status="{ row }">
-              <OTag
-                :variant="
-                  row.status === 'ACTIVE'
-                    ? 'success-soft'
-                    : row.status === 'INACTIVE'
-                      ? 'default-soft'
-                      : 'amber-soft'
-                "
-                size="xs"
-                >{{ statusLabel(row.status) }}</OTag
-              >
-            </template>
-            <template #cell-cpu="{ row }">
-              <div
-                class="flex w-full min-w-0 items-center justify-end gap-2"
-                :data-test="`hosts-cell-cpu-${row.host_name}`"
-                :data-tint="utilizationTint(row.cpu)"
-              >
-                <OProgressBar
-                  v-if="row.cpu != null"
-                  size="xs"
-                  class="min-w-0 flex-1"
-                  :value="barValue(row.cpu)"
-                  :variant="tintVariant(row.cpu)"
-                  :data-test="`hosts-bar-cpu-${row.host_name}`"
-                />
-                <span class="shrink-0 tabular-nums" :class="tintClass(row.cpu)">{{
-                  pct(row.cpu)
-                }}</span>
-              </div>
-            </template>
-            <template #cell-memory="{ row }">
-              <div
-                class="flex w-full min-w-0 flex-col items-end"
-                :data-test="`hosts-cell-memory-${row.host_name}`"
-                :data-tint="utilizationTint(row.memoryPct)"
-              >
-                <div class="flex w-full min-w-0 items-center justify-end gap-2">
-                  <OProgressBar
-                    v-if="row.memoryPct != null"
+      <div class="min-h-0 flex-1">
+        <OTable
+          :data="pagedRows"
+          :columns="columns"
+          :loading="loading"
+          :loading-reset-key="orgId"
+          row-key="rowKey"
+          sorting="server"
+          :sort-clearable="false"
+          :sort-by="sortColumnId"
+          :sort-order="activeSort.desc ? 'desc' : 'asc'"
+          pagination="server"
+          :page-size="pageSize"
+          v-model:current-page="page"
+          :total-count="filteredRows.length"
+          :show-global-filter="false"
+          :frame="false"
+          sticky-header
+          table-id="infra-hosts"
+          persist-columns
+          enable-column-resize
+          @sort-change="onSortChange"
+          @update:page-size="list.setPageSize"
+          @row-click="openRow"
+        >
+          <template #toolbar>
+            <HostsToolbar
+              v-model:name="nameFilter"
+              v-model:status="statusFilter"
+              v-model:kind="kindFilter"
+              v-model:os="osFilter"
+              :facets="facets"
+              :loaded="!!loadedRange"
+              :hide-status="banners.liveness"
+              :filtered="filtered"
+              :filter-count="filterCount"
+              :matches="filteredRows.length"
+              @clear="list.clearFilters"
+            />
+          </template>
+          <template #empty>
+            <OEmptyState
+              v-if="filtered && fleetSize"
+              size="block"
+              filtered
+              :title="t('infra.hosts.noMatchTitle')"
+              :description="t('infra.hosts.noMatchDescription')"
+              data-test="hosts-empty-match"
+              @action="list.clearFilters"
+            />
+            <OEmptyState
+              v-else
+              size="block"
+              :title="t('infra.hosts.noHostsTitle')"
+              :description="t('infra.hosts.noHostsDescription')"
+              hide-action
+              data-test="hosts-empty-range"
+            />
+          </template>
+          <template #cell-host="{ row }">
+            <div
+              class="flex min-w-0 flex-col items-start max-md:py-1"
+              :data-test="`hosts-cell-host-${row.host_name}`"
+            >
+              <!-- The badge wraps and, on a phone, the name too: cut names make hosts look alike. -->
+              <div class="flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                <div class="max-w-full min-w-0">
+                  <OButton
+                    variant="cell"
                     size="xs"
-                    class="min-w-0 flex-1"
-                    :value="barValue(row.memoryPct)"
-                    :variant="tintVariant(row.memoryPct)"
-                    :data-test="`hosts-bar-memory-${row.host_name}`"
-                  />
-                  <span class="shrink-0 tabular-nums" :class="tintClass(row.memoryPct)">{{
-                    pct(row.memoryPct)
-                  }}</span>
+                    :data-test="`hosts-row-${row.host_name}`"
+                    @click="openRow(row)"
+                  >
+                    <span
+                      class="text-button-ghost-primary-text font-medium max-md:wrap-anywhere md:truncate"
+                      >{{ raw(row.display_name) }}</span
+                    >
+                  </OButton>
                 </div>
-                <OText
-                  v-if="memoryAbsolute(row)"
-                  variant="meta"
-                  class="text-2xs tabular-nums"
-                  :data-test="`hosts-memory-absolute-${row.host_name}`"
-                  >{{ memoryAbsolute(row) }}</OText
-                >
-              </div>
-            </template>
-            <template #cell-disk="{ row }">
-              <div
-                class="flex w-full min-w-0 items-center justify-end gap-2"
-                :data-test="`hosts-cell-disk-${row.host_name}`"
-                :data-tint="utilizationTint(row.disk)"
-              >
-                <OProgressBar
-                  v-if="row.disk != null"
+                <OTag
+                  variant="default-outline"
                   size="xs"
-                  class="min-w-0 flex-1"
-                  :value="barValue(row.disk)"
-                  :variant="tintVariant(row.disk)"
-                  :data-test="`hosts-bar-disk-${row.host_name}`"
-                />
-                <span class="shrink-0 tabular-nums" :class="tintClass(row.disk)">{{
-                  pct(row.disk)
-                }}</span>
-              </div>
-            </template>
-            <template #cell-load="{ row }">
-              <div
-                class="flex w-full items-baseline justify-end gap-1"
-                :data-test="`hosts-cell-load-${row.host_name}`"
-              >
-                <span class="tabular-nums">{{ num(row.load) }}</span>
-                <OText
-                  v-if="loadPerCore(row)"
-                  variant="meta"
-                  class="text-2xs tabular-nums"
-                  :data-test="`hosts-load-per-core-${row.host_name}`"
-                  >{{ loadPerCore(row) }}</OText
+                  class="shrink-0"
+                  :data-test="`hosts-kind-${row.host_name}`"
+                  >{{ t(hostKindLabel(row.kind)) }}</OTag
                 >
               </div>
-            </template>
-            <template #cell-cores="{ row }">
-              <span class="tabular-nums" :data-test="`hosts-cell-cores-${row.host_name}`">{{
-                raw(row.cores != null ? String(row.cores) : "—")
-              }}</span>
-            </template>
-            <template #cell-lastSeen="{ row }">
-              <span>{{ raw(row.lastSeen ?? "—") }}</span>
-            </template>
-          </OTable>
-        </div>
+              <OText
+                v-if="podLine(row)"
+                variant="meta"
+                class="text-2xs max-w-full truncate"
+                :data-test="`hosts-pod-${row.host_name}`"
+                >{{ raw(podLine(row)) }}</OText
+              >
+              <HostStatusCell v-if="isMobile" :row="row" :end-us="endUs" :timezone="timezone" />
+            </div>
+          </template>
+          <template #cell-os="{ row }">
+            <span>{{ raw(row.os_type ?? "—") }}</span>
+          </template>
+          <template #cell-status="{ row }">
+            <HostStatusCell :row="row" :end-us="endUs" :timezone="timezone" />
+          </template>
+          <template #cell-cpu="{ row }">
+            <HostUsageCell
+              metric="cpu"
+              :host-name="row.host_name"
+              :value="row.cpu"
+              :absolute="coresInUse(row)"
+              :tip="dashTip(row, row.cpu)"
+            />
+          </template>
+          <template #cell-memory="{ row }">
+            <HostUsageCell
+              metric="memory"
+              :host-name="row.host_name"
+              :value="row.memoryPct"
+              :absolute="absolute(row.memoryUsedBytes, row.memoryTotalBytes)"
+              :tip="dashTip(row, row.memoryPct)"
+            />
+          </template>
+          <template #cell-disk="{ row }">
+            <HostUsageCell
+              metric="disk"
+              :host-name="row.host_name"
+              :value="row.disk"
+              :absolute="absolute(row.diskUsedBytes, row.diskTotalBytes)"
+              :tip="diskTip(row)"
+            />
+          </template>
+          <template #cell-load="{ row }">
+            <HostLoadCell
+              :row="row"
+              :trend="trends.get(row.rowKey) ?? null"
+              :trend-state="trendState"
+              :load-failed="loadFailed"
+              :end-us="endUs"
+              :timezone="timezone"
+            />
+          </template>
+        </OTable>
       </div>
     </div>
 
     <HostDetailDrawer
       v-if="drawerHost"
-      :host-name="drawerHost"
-      :display-name="drawerDisplayName"
-      :status="drawerStatus"
-      :os-type="drawerOs"
-      :last-seen-us="drawerLastSeenUs"
+      :host-name="drawerPod"
+      :display-name="drawerLink.row?.display_name ?? drawerHost"
+      :status="drawerLink.pod?.status ?? 'UNKNOWN'"
+      :os-type="drawerLink.row?.os_type"
+      :last-seen-us="drawerLink.pod?.lastSeenUs"
+      :kind="drawerLink.row?.kind"
+      :cluster="drawerLink.row?.cluster"
+      :end-us="endUs"
+      :state="drawerLink.state"
+      :notice="drawerLink.notice"
+      :newer-pod="drawerLink.newerPod"
+      :missing-pod="drawerLink.missingPod"
+      :shared-pod="drawerLink.sharedPod"
+      :pod-start-us="drawerLink.pod?.startUs"
+      :listed-from-us="loadedRange?.start"
       :range="{ from: range.start, to: range.end }"
       @close="closeDrawer"
     />

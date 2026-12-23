@@ -355,6 +355,26 @@ pub struct EffectMeasure {
     /// The same quantity per day, from the start of the day a week before the change until now.
     pub daily: CountQuery,
     pub stored: StoredFigures,
+    /// Only for an `aggregation` rule.
+    pub drops: Option<DropsView>,
+}
+
+/// How to count the points the Collector of a merge rule dropped; no count is not a count of 0.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum DropsView {
+    /// No Collector sent this telemetry to the org.
+    NotSent,
+    /// The streams the caller cannot read.
+    NotReadable { streams: Vec<String> },
+    Query {
+        /// The merge processors each Collector runs, per start of the Collector.
+        processors: CountQuery,
+        /// The points it counted, per start and error; absent until some Collector counted one.
+        points: Option<CountQuery>,
+        /// The rule's own processor in the first search.
+        processor: String,
+    },
 }
 
 pub struct EffectQueries {

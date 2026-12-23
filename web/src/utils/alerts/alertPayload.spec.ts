@@ -57,6 +57,21 @@ describe("alertPayload", () => {
       ...overrides,
     });
 
+    it.each([
+      ["true", false, false],
+      ["false", true, false],
+      // Editing an alert saved with creates_incident on: real-time saves it off, scheduled keeps it.
+      ["true", false, true],
+      ["false", true, true],
+    ])(
+      "is_real_time=%s sends creates_incident=%s from a ticked form (editing: %s)",
+      (isRealTime, expected, beingUpdated) => {
+        const form = { ...createBaseFormData(), is_real_time: isRealTime, creates_incident: true };
+        const payload = getAlertPayload(form as any, createBaseContext({ beingUpdated }) as any);
+        expect(payload.creates_incident).toBe(expected);
+      },
+    );
+
     it.each([0, 0.5, 4])(
       "normalizes rule Multi only with positive pending (%s minutes)",
       (pending) => {

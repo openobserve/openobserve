@@ -2624,6 +2624,9 @@ fn service_route_table() -> Router {
             .route("/{org_id}/security/intel/sweep", post(security::intel::sweep))
             .route("/{org_id}/security/intel/sightings", post(security::intel::sightings))
             .route("/{org_id}/security/intel/validate", post(security::intel::validate))
+            // Indicator writes run on an ingester, under a per-list lock, from the stored rows
+            .route("/{org_id}/security/intel/lists/{table}/indicators", post(security::intel_lists::add_indicators))
+            .route("/{org_id}/security/intel/lists/{table}/indicators/remove", post(security::intel_lists::remove_indicators))
             // Investigation reads (Security GET); every search runs with the caller's own permissions
             .route("/{org_id}/security/entities", post(security::investigate::list_entities))
             .route("/{org_id}/security/entities/graph", post(security::investigate::get_entity_graph))
@@ -2642,6 +2645,7 @@ fn service_route_table() -> Router {
             .route("/{org_id}/security/sources/{stream_name}/include", post(security::sources::set_inclusion))
             .route("/{org_id}/security/sources/{stream_name}/source_type", post(security::sources::set_source_type))
             .route("/{org_id}/security/sources/{stream_name}/schema", get(security::sources::get_source_schema))
+            .route("/{org_id}/security/sources/{stream_name}/columns", post(security::sources::add_columns))
             // Sigma catalog, compiler and ATT&CK coverage: reads, compile is POST only for the body
             .route("/{org_id}/security/sigma/catalog", get(security::sigma::get_catalog))
             .route("/{org_id}/security/sigma/compile", post(security::sigma::compile))

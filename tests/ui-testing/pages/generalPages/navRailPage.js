@@ -4,7 +4,6 @@ import { expect, test } from '@playwright/test';
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const { getAuthHeaders } = require('../../playwright-tests/utils/cloud-auth.js');
 
-const FRAME_MS = 16;
 // Minimum-jerk profile: the bell-shaped velocity of a real aimed hand movement.
 const ease = (t) => 10 * t ** 3 - 15 * t ** 4 + 6 * t ** 5;
 // The rail mask fades the last 3rem of an overflowing edge (railReveal.ts RAIL_FADE_REM).
@@ -291,56 +290,70 @@ export class NavRailPage {
     await expect(this.flyout(groupKey)).toBeVisible();
   }
 
-  // Straight travel at ~60 Hz with a human velocity profile (or constant speed); onStep samples each frame.
-  async glide(start, end, durationMs, onStep, profile = 'ease') {
-    const steps = Math.max(2, Math.round(durationMs / FRAME_MS));
-    for (let i = 1; i <= steps; i++) {
-      const k = profile === 'linear' ? i / steps : ease(i / steps);
+  // Position follows wall time, so a slow round trip skips ahead instead of stalling the pointer.
+  async glide(start, end, durationMs, profile = 'ease') {
+    const t0 = Date.now();
+    for (;;) {
+      const t = Math.min(1, (Date.now() - t0) / durationMs);
+      const k = profile === 'linear' ? t : ease(t);
       await this.page.mouse.move(start.x + (end.x - start.x) * k, start.y + (end.y - start.y) * k);
-      await this.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
-      if (onStep) await onStep(i, steps);
+      if (t >= 1) return;
     }
   }
 
-  // Glide while sampling open flyouts; a scan whose own pacing stalled is redone, and the caller asserts on the last one.
+  // Glide while recording every flyout shown; a scan whose own pacing stalled is redone, and the caller asserts on the last one.
   async scan(start, end, durationMs, { profile = 'ease', redo } = {}) {
     let result;
     for (let attempt = 1; attempt <= SCAN_ATTEMPTS; attempt++) {
       if (attempt > 1 && redo) await redo();
-      const seen = new Set();
-      await this.startMoveClock();
-      await this.glide(
-        start,
-        end,
-        durationMs,
-        async () => {
-          for (const k of await this.openFlyoutKeys()) seen.add(k);
-        },
-        profile,
-      );
-      result = { seen: [...seen], maxGapMs: await this.maxMoveGap(), attempt };
+      await this.startScanRecorder();
+      await this.glide(start, end, durationMs, profile);
+      result = { ...(await this.stopScanRecorder()), attempt };
       if (result.maxGapMs <= STALL_MS) return result;
       testLogger.info('Nav rail scan stalled, redoing it', { attempt, of: SCAN_ATTEMPTS, maxGapMs: result.maxGapMs });
     }
     return result;
   }
 
-  // Page-side clock, so a stall in the runner, CDP or the renderer all show up as the gap the app saw.
-  async startMoveClock() {
+  // Page-side, so runner/CDP stalls show up as the gap the app saw and a flyout shown between two moves is still caught.
+  async startScanRecorder() {
     await this.page.evaluate(() => {
-      window.__navRailMoves = [];
-      if (window.__navRailMoveClock) return;
-      window.__navRailMoveClock = () => window.__navRailMoves.push(performance.now());
-      document.addEventListener('pointermove', window.__navRailMoveClock, true);
+      const sel = "[data-test^='nav-group-flyout-']";
+      const rec = { moves: [], seen: new Set() };
+      const note = (el) => {
+        const k = el.getAttribute('data-test').replace('nav-group-flyout-', '');
+        if (!k.endsWith('-trial-note')) rec.seen.add(k);
+      };
+      const collect = (node) => {
+        if (node.nodeType !== Node.ELEMENT_NODE) return;
+        if (node.matches(sel)) note(node);
+        node.querySelectorAll(sel).forEach(note);
+      };
+      rec.record = (records) => {
+        for (const m of records) {
+          if (m.type === 'attributes') collect(m.target);
+          else m.addedNodes.forEach(collect);
+        }
+      };
+      collect(document.documentElement);
+      rec.observer = new MutationObserver(rec.record);
+      rec.observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-test'] });
+      rec.onMove = () => rec.moves.push(performance.now());
+      document.addEventListener('pointermove', rec.onMove, true);
+      window.__navRailScan = rec;
     });
   }
 
-  async maxMoveGap() {
+  async stopScanRecorder() {
     return this.page.evaluate(() => {
-      const t = window.__navRailMoves || [];
+      const rec = window.__navRailScan;
+      rec.record(rec.observer.takeRecords());
+      rec.observer.disconnect();
+      document.removeEventListener('pointermove', rec.onMove, true);
+      window.__navRailScan = null;
       let max = 0;
-      for (let i = 1; i < t.length; i++) max = Math.max(max, t[i] - t[i - 1]);
-      return Math.round(max);
+      for (let i = 1; i < rec.moves.length; i++) max = Math.max(max, rec.moves[i] - rec.moves[i - 1]);
+      return { seen: [...rec.seen], maxGapMs: Math.round(max) };
     });
   }
 

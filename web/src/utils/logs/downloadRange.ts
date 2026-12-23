@@ -13,35 +13,14 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-export function sqlLimitOf(parsedSql: any): number | null {
-  // A trailing ";" makes the parser return an array; only the outermost LIMIT, on the last node of a set operation, bounds the result.
-  let node = Array.isArray(parsedSql) ? parsedSql[parsedSql.length - 1] : parsedSql;
-  while (node?._next) node = node._next;
-  const values = node?.limit?.value ?? [];
-  // A lone value after "offset" is the OFFSET of a query with no LIMIT.
-  if (node?.limit?.seperator === "offset" && values.length < 2) return null;
-  const limit = Number(values[0]?.value);
-  return Number.isFinite(limit) ? limit : null;
-}
-
-export function downloadRangeWindow(
-  initialNumber: number,
-  range: number,
-  sqlLimit: number | null,
-): { from: number; size: number } {
-  // The server applies the SQL LIMIT and ignores from/size, so the range is trimmed client-side.
-  if (sqlLimit !== null) return { from: 0, size: sqlLimit };
-  return { from: initialNumber === 0 ? 0 : initialNumber - 1, size: range };
-}
-
+/** The server answers with `from` 0 when the SQL's own LIMIT or OFFSET made it ignore the request's. */
 export function applyDownloadRange<T>(
   hits: T[],
-  initialNumber: number,
+  from: number,
   range: number,
-  sqlLimit: number | null,
+  servedFrom: number,
 ): T[] {
-  if (sqlLimit === null) return hits;
-  const start = Math.max(initialNumber - 1, 0);
+  const start = servedFrom === from ? 0 : from;
   return hits.slice(start, start + range);
 }
 

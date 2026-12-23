@@ -15,11 +15,22 @@
 
 import { describe, expect, it, vi } from "vitest";
 import {
+  convertServiceGraphToNetwork,
   INFRA_ARROW_SIZE,
   INFRA_EDGE_WIDTH,
   STILL_EDGE_CAP,
 } from "@/utils/traces/convertTraceData";
-import { createHoverScheduler, dedupeHoverEdges, hoverLinks } from "./useGraphEdgeHover";
+import {
+  createHoverScheduler,
+  dedupeHoverEdges,
+  drawnLineStyles,
+  hoverLinks,
+  hoverPath,
+  hoverTreeEdges,
+  hoverTreeNodes,
+  treeBackEdges,
+} from "./useGraphEdgeHover";
+import { TREE_EDGE, type TreeEdgeDatum } from "@/utils/traces/treeEdgeSeries";
 
 const edges = [
   { from: "a", to: "b", total_requests: 5 },
@@ -115,11 +126,12 @@ describe("hoverLinks", () => {
       { from: "w1", to: "p", total_requests: 0, edge_kind: "member" },
     ];
 
-    const bend = (edge: { edge_kind?: string }) => (edge.edge_kind === "flow" ? 0.3 : 0.2);
+    const bends = new Map([
+      ["w1|||w2", { curveness: 0.3 }],
+      ["w1|||p", { curveness: 0.2 }],
+    ]);
     for (const hovered of [null, "w1", "w2", "a"]) {
-      const [call, flow, member] = hoverLinks(mixed, hovered, undefined, bend) as Array<
-        Record<string, any>
-      >;
+      const [call, flow, member] = hoverLinks(mixed, hovered, bends) as Array<Record<string, any>>;
       expect(flow.lineStyle).toMatchObject({
         width: INFRA_EDGE_WIDTH,
         type: "dashed",
@@ -136,8 +148,158 @@ describe("hoverLinks", () => {
     }
   });
 
+  it("carries each drawn link's colour, width and bend through a hover and back", () => {
+    const calls = [
+      { from: "r", to: "a", total_requests: 5 },
+      { from: "a", to: "b", total_requests: 3 },
+      { from: "b", to: "a", total_requests: 3 },
+      { from: "r", to: "c", total_requests: 2 },
+      { from: "b", to: "c", total_requests: 2 },
+    ];
+    const nodes = ["r", "a", "b", "c"].map((id) => ({ id, label: id }));
+    const { links } = convertServiceGraphToNetwork(
+      { nodes, edges: calls },
+      "layered",
+      undefined,
+      true,
+    ).options.series[0] as any;
+    const styles = drawnLineStyles(links);
+
+    expect(hoverLinks(calls, null, styles).map((l) => l.lineStyle)).toEqual(
+      links.map((l: any) => l.lineStyle),
+    );
+    hoverLinks(calls, "a", styles).forEach((l, i) => {
+      const { color, width, curveness } = links[i].lineStyle;
+      expect(l.lineStyle).toMatchObject({ color, width, curveness });
+    });
+  });
+
+  it("dashes Tree View's own calls of a hovered node, shows the rest of its path still, and restores them", () => {
+    const calls = [
+      { from: "r", to: "a", total_requests: 5 },
+      { from: "a", to: "b", total_requests: 3 },
+      { from: "b", to: "a", total_requests: 3 },
+      { from: "w", to: "r", total_requests: 1 },
+      { from: "r", to: "s", total_requests: 1 },
+      // Bypasses the hovered node: b calls back up to it, but sits downstream of it.
+      { from: "w", to: "b", total_requests: 1 },
+    ];
+    const nodes = ["r", "a", "b", "w", "s"].map((id) => ({ id, label: id }));
+    const tree = { orientation: "horizontal" as const };
+    const [graph, { data: drawn }] = convertServiceGraphToNetwork(
+      { nodes, edges: calls },
+      "layered",
+      undefined,
+      true,
+      undefined,
+      1200,
+      700,
+      false,
+      {},
+      1200,
+      tree,
+    ).options.series as any[];
+    const look = (data: TreeEdgeDatum[]) =>
+      data.map(({ value }) => [value[TREE_EDGE.DASHED], value[TREE_EDGE.OPACITY]]);
+    const path = hoverPath(calls, "a", treeBackEdges(drawn));
+
+    const hovered = hoverTreeEdges(drawn, "a", path);
+    expect(hovered.map(({ value }) => value.slice(0, 8))).toEqual(
+      drawn.map(({ value }: TreeEdgeDatum) => value.slice(0, 8)),
+    );
+    expect(look(hovered)).toEqual([
+      [1, 1],
+      [1, 1],
+      [1, 1],
+      [0, 1],
+      [0, 0.15],
+      [0, 0.15],
+    ]);
+    // Graph View's hover reaches only the hovered node's own calls.
+    expect(look(hoverTreeEdges(drawn, "a")).slice(3)).toEqual([
+      [0, 0.15],
+      [0, 0.15],
+      [0, 0.15],
+    ]);
+    const faded = hoverTreeNodes(graph.data, path).filter((n: any) => n.itemStyle.opacity < 1);
+    expect(faded.map((n: any) => n.id)).toEqual(["s"]);
+    expect(hoverTreeEdges(drawn, null)).toEqual(drawn);
+    expect(hoverTreeNodes(graph.data, null)).toEqual(graph.data);
+  });
+
+  it.each([
+    [
+      "a diamond, both branches",
+      [
+        ["a", "b"],
+        ["a", "c"],
+        ["b", "d"],
+        ["c", "d"],
+      ],
+      "d",
+      "abcd",
+      4,
+    ],
+    [
+      "a cycle",
+      [
+        ["x", "y"],
+        ["y", "z"],
+        ["z", "x"],
+      ],
+      "y",
+      "xyz",
+      3,
+    ],
+    [
+      "a sibling",
+      [
+        ["p", "q"],
+        ["p", "r"],
+        [null, "p"],
+      ],
+      "q",
+      "pq",
+      1,
+    ],
+    // r→a→h with a back call a→r: it lights only for a node it touches.
+    [
+      "a back call it does not touch",
+      [
+        ["r", "a"],
+        ["a", "h"],
+        ["a", "r"],
+      ],
+      "h",
+      "ahr",
+      2,
+    ],
+    [
+      "a back call it touches",
+      [
+        ["r", "a"],
+        ["a", "h"],
+        ["a", "r"],
+      ],
+      "a",
+      "ahr",
+      3,
+    ],
+  ] as const)(
+    "walks a hovered node's whole path through %s",
+    (_name, pairs, hovered, on, count) => {
+      const path = hoverPath(
+        pairs.map(([from, to]) => ({ from, to })),
+        hovered,
+        new Set(["a|||r"]),
+      );
+      expect([...path.nodes].sort().join("")).toBe(on);
+      expect(path.edges.size).toBe(count);
+    },
+  );
+
   it("keeps each edge's own opacity at rest, and fades or lifts it the same on hover", () => {
-    const quiet = (edge: { to: string }) => (edge.to === "c" ? 0.25 : 0.6);
+    const quiet = new Map([["b|||c", { opacity: 0.25 }]]);
     const atRest = hoverLinks(dedupeHoverEdges(edges), null, quiet);
     expect(atRest.map((l) => l.lineStyle.opacity)).toEqual([0.6, 0.6, 0.25]);
     const hovered = hoverLinks(dedupeHoverEdges(edges), "a", quiet);

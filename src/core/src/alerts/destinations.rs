@@ -234,13 +234,7 @@ async fn stored_locked<C: sea_orm::ConnectionTrait>(
     destination: &Destination,
 ) -> Result<Option<Destination>, DestinationError> {
     let (org_id, name) = (&destination.org_id, &destination.name);
-    if infra::table::destinations::get_for_update_on(txn, org_id, name)
-        .await?
-        .is_none()
-    {
-        return Ok(None);
-    }
-    Ok(infra::table::destinations::get_on(txn, org_id, name).await?)
+    Ok(infra::table::destinations::get_for_update_on(txn, org_id, name).await?)
 }
 
 /// Whether an `If-Match` tag names the stored revision; `*` names any, and an empty tag none,
@@ -253,6 +247,19 @@ fn revision_matches(expected: &str, stored: &str) -> bool {
 fn etag_value(header: &str) -> &str {
     let tag = header.trim();
     tag.strip_prefix("W/").unwrap_or(tag).trim_matches('"')
+}
+
+/// A ref the URL slot refuses is named before the URL guard, which would only see bad text.
+fn check_url_refs(url: &str) -> Result<(), DestinationError> {
+    use config::meta::secret_refs::{UrlRefError, mentions_secrets, parse_url_template};
+    if !mentions_secrets(url) {
+        return Ok(());
+    }
+    match parse_url_template(url) {
+        Err(UrlRefError::RefTypo) => Err(DestinationError::SecretRef("ref_typo")),
+        Err(UrlRefError::RefNotAllowed) => Err(DestinationError::SecretRef("ref_not_allowed")),
+        Ok(_) | Err(UrlRefError::Invalid) => Ok(()),
+    }
 }
 
 pub async fn save(
@@ -335,6 +342,7 @@ pub async fn save_in(
                 if config::meta::secret_refs::has_encoded_ref(&endpoint.url) {
                     return Err(DestinationError::SecretRef("ref_typo"));
                 }
+                check_url_refs(&endpoint.url)?;
                 // Validate the URL (incl. DNS) before saving, so a fire never reaches an
                 // internal service through a destination saved with a malicious URL.
                 if let Err(e) =
@@ -362,6 +370,7 @@ pub async fn save_in(
             if config::meta::secret_refs::has_encoded_ref(&endpoint.url) {
                 return Err(DestinationError::SecretRef("ref_typo"));
             }
+            check_url_refs(&endpoint.url)?;
             if let Err(e) =
                 common::utils::ssrf_guard::SsrfGuard::validate_destination_url_with_config_async(
                     &endpoint.url,
@@ -1704,7 +1713,35 @@ mod tests {
         }
     }
 
-    /// An empty If-Match is refused with 412, while an absent header and `*` still save.
+    #[tokio::test]
+    async fn a_ref_in_the_scheme_or_host_is_refused_by_name_before_the_url_guard() {
+        for url in [
+            "{{secrets.X}}://h/",
+            "https://{{secrets.X}}/hook",
+            "https://h/hook?{{secrets.X}}=1",
+        ] {
+            let err = save("", http_destination("o", "d", url), true)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, DestinationError::SecretRef("ref_not_allowed")),
+                "{url}: {err:?}"
+            );
+        }
+        let typo = save(
+            "",
+            http_destination("o", "d", "https://h/{{secrets.}}"),
+            true,
+        )
+        .await;
+        assert!(
+            matches!(typo, Err(DestinationError::SecretRef("ref_typo"))),
+            "{typo:?}"
+        );
+        assert!(check_url_refs("https://h/hook/{{secrets.X}}?k={{secrets.Y}}").is_ok());
+        assert!(check_url_refs("not a url").is_ok());
+    }
+
     #[test]
     fn an_empty_if_match_is_stale_and_an_absent_one_saves() {
         crate::ssrf_test_support::isolated(
@@ -1786,7 +1823,6 @@ mod tests {
         }
     }
 
-    /// B8.12: a token-less Jira save keeps the token of the row it locks, not a stale cached read.
     #[test]
     fn a_jira_save_without_a_token_keeps_the_token_of_the_locked_row() {
         crate::ssrf_test_support::isolated(

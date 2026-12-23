@@ -41,6 +41,9 @@ const PRODUCT: Record<BackendProvider, string> = {
 };
 const VENDOR: Record<BackendProvider, string> = { aws: "AWS", gcp: "Google", azure: "Azure" };
 
+// The product name is not translated, the same way the provider names above are not.
+export const STORED_IN_OPENOBSERVE: I18nText = raw("OpenObserve");
+
 export const providerShort = (p: BackendProvider): I18nText => raw(SHORT[p] ?? p);
 export const providerProduct = (p: BackendProvider): I18nText => raw(PRODUCT[p] ?? p);
 export const providerVendor = (p: BackendProvider): I18nText => raw(VENDOR[p] ?? p);
@@ -95,15 +98,15 @@ export const backendConfiguration = (t: TranslateFn, b: SecretBackend): I18nText
   return raw("—");
 };
 
-/** `Local`, `{provider} · {backend}`, or `Cloud secret` when the backend list is not readable. */
+/** `OpenObserve`, `{provider} · {backend}`, or `External vault` when the backend list is not readable. */
 export const sourceLabel = (
   t: TranslateFn,
   s: SecretItem,
   backends: SecretBackend[] | null,
 ): I18nText => {
-  if (s.source === "local") return t("secrets.sourceLocal");
+  if (s.source === "local") return STORED_IN_OPENOBSERVE;
   const b = backends?.find((x) => x.id === s.backend_id);
-  if (!b) return t("secrets.sourceCloud");
+  if (!b) return t("secrets.sourceExternal");
   return t("secrets.sourceCell", { provider: providerShort(b.provider), backend: raw(b.name) });
 };
 

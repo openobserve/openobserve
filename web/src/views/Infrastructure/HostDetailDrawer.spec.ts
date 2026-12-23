@@ -393,6 +393,111 @@ describe("HostDetailDrawer", () => {
     });
   });
 
+  describe("facts and notes above the charts", () => {
+    const HOUR_US = 60 * 60 * 1_000_000;
+    const note = (name: string) => wrapper.find(`[data-test="host-drawer-${name}"]`);
+
+    it("shows last seen from the range end, the pod and the cluster", async () => {
+      wrapper = await mountDrawer({
+        kind: "kubernetes",
+        cluster: "east",
+        endUs: RANGE.to,
+        lastSeenUs: RANGE.to - 2 * HOUR_US,
+      });
+      expect(note("last-seen").text()).toContain("2h ago (2023-11-14 20:28:20 UTC)");
+      expect(note("pod").text()).toContain("web-01");
+      expect(note("cluster").text()).toContain("east");
+    });
+
+    it("leaves out what a host does not have", async () => {
+      wrapper = await mountDrawer({ kind: "other", cluster: null, lastSeenUs: null });
+      for (const name of ["last-seen", "pod", "cluster", "newer-pod", "missing-pod", "pod-start"])
+        expect(note(name).exists(), name).toBe(false);
+    });
+
+    it("names the newer pod, or the pod it could not chart", async () => {
+      wrapper = await mountDrawer({ newerPod: "pod-new" });
+      expect(note("newer-pod").text()).toContain("pod-new");
+      // The machine may be silent by now, so nothing may say the newer pod reports today.
+      expect(note("newer-pod").text()).not.toMatch(/\bnow\b/);
+      await wrapper.setProps({ newerPod: null, missingPod: "pod-gone" });
+      expect(note("missing-pod").text()).toContain("pod-gone");
+    });
+
+    it("says where a restarted pod's charts start, only inside the charted window", async () => {
+      const podStartUs = RANGE.from + 60_000_000;
+      wrapper = await mountDrawer({ podStartUs, listedFromUs: RANGE.from });
+      expect(note("pod-start").text()).toContain("2023-11-14 22:14:20 UTC");
+      const picker = wrapper.findComponent({ name: "DateTime" });
+      const pick = async (startTime: number) => {
+        pickerWindow.startTime = startTime;
+        picker.vm.$emit("on:date-change", { startTime, endTime: RANGE.to });
+        await flushPromises();
+      };
+      await pick(podStartUs + 1);
+      expect(note("pod-start").exists()).toBe(false);
+      // Before the list's own range the pod may have earlier samples nobody looked for.
+      await pick(RANGE.from - HOUR_US);
+      expect(note("pod-start").exists()).toBe(false);
+    });
+
+    it("names no pod start when the page's range begins before the loaded list's", async () => {
+      const podStartUs = RANGE.to - 60_000_000;
+      const listedFromUs = RANGE.from + 5 * 60_000_000;
+      wrapper = await mountDrawer({ podStartUs, listedFromUs });
+      expect(note("pod-start").exists()).toBe(false);
+      await wrapper.setProps({ listedFromUs: RANGE.from });
+      expect(note("pod-start").exists()).toBe(true);
+    });
+
+    it("says a host was not found, without the time picker that could not help", async () => {
+      wrapper = await mountDrawer({ state: "missing" });
+      expect(note("not-found").text()).toContain("24 hours before");
+      expect(note("not-found").text()).toContain("Close this panel");
+      expect(wrapper.find('[data-test="drawer-datetime-stub"]').exists()).toBe(false);
+      expect(wrapper.find(".render-stub").exists()).toBe(false);
+      expect(getStreamsMock).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["unlisted", "isn't in the list for this time range"],
+      ["unchecked", "Couldn't check"],
+      ["pod-unchecked", "Couldn't check whether the collector pod in the link"],
+    ])("charts an %s host and says so", async (notice, text) => {
+      wrapper = await mountDrawer({ notice, status: "UNKNOWN" });
+      expect(note(notice).text()).toContain(text);
+      expect(wrapper.find(".render-stub").exists()).toBe(true);
+      expect(wrapper.find('[data-test="drawer-datetime-stub"]').exists()).toBe(true);
+    });
+
+    it("promises nothing of a refresh, nor doubts the host, when only the pod is unchecked", async () => {
+      wrapper = await mountDrawer({ notice: "pod-unchecked", status: "UNKNOWN" });
+      expect(note("pod-unchecked").text()).not.toMatch(/refresh|this host is in the list/i);
+      expect(note("unchecked").exists()).toBe(false);
+    });
+
+    it("says when the charts may hold another machine's data", async () => {
+      wrapper = await mountDrawer({ sharedPod: true });
+      expect(note("shared-pod").text()).toContain("another machine");
+    });
+
+    it("waits for the lookup, then charts the pod it found", async () => {
+      wrapper = await mountDrawer({ state: "looking", hostName: "pod-gone" });
+      expect(note("looking").exists()).toBe(true);
+      await wrapper.setProps({ state: "ready", hostName: "pod-new" });
+      await flushPromises();
+      expect(wrapper.find(".render-stub").exists()).toBe(true);
+      for (const q of allDashboardQueries()) expect(q).toContain('host_name="pod-new"');
+    });
+
+    it("charts a host whose lookup resolves to the very pod in the link", async () => {
+      wrapper = await mountDrawer({ state: "looking" });
+      await wrapper.setProps({ state: "ready" });
+      await flushPromises();
+      expect(wrapper.find(".render-stub").exists()).toBe(true);
+    });
+  });
+
   // ── pass-4 finding 17 — the no-new-spinner guarantee ───────────────────────
 
   describe("synchronous open", () => {
@@ -674,6 +779,19 @@ describe("HostDetailDrawer", () => {
     it("renders no os chip when os_type is absent", async () => {
       wrapper = await mountDrawer({ osType: null });
       expect(wrapper.find('[data-test="host-drawer-os-chip"]').exists()).toBe(false);
+    });
+
+    it.each([
+      ["kubernetes", "Kubernetes node"],
+      ["other", "Other host"],
+    ])("names a %s host the way the Host column does", async (kind, label) => {
+      wrapper = await mountDrawer({ kind });
+      expect(wrapper.find('[data-test="host-drawer-kind-chip"]').text()).toBe(label);
+    });
+
+    it("renders no kind chip for a host that is not in the list", async () => {
+      wrapper = await mountDrawer({ kind: undefined });
+      expect(wrapper.find('[data-test="host-drawer-kind-chip"]').exists()).toBe(false);
     });
   });
 

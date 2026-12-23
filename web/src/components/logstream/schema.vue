@@ -972,6 +972,11 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    initialTab: {
+      type: String,
+      validator: (v: string) => ["schemaSettings", "configuration", "redButton"].includes(v),
+      default: undefined,
+    },
   },
   components: {
     OSeparator,
@@ -1000,7 +1005,7 @@ export default defineComponent({
     OCardSection,
     OForm,
   },
-  setup({ modelValue }: { modelValue: Record<string, unknown> }) {
+  setup({ modelValue, initialTab }: { modelValue: Record<string, unknown>; initialTab?: string }) {
     type PatternAssociation = {
       field: string;
       pattern_name: string;
@@ -1037,6 +1042,7 @@ export default defineComponent({
     const sdrAccess = computed(() =>
       checkFeatureAccess("regexPatterns", buildFeatureGateContext(store.state.zoConfig)),
     );
+    const sdrSupported = modelValue.stream_type === "logs" || modelValue.stream_type === "traces";
     const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
     // Timezone used for the stream-stats time range: the user's selected
     // timezone, falling back to the browser's zone (never a hardcoded "UTC").
@@ -1101,7 +1107,8 @@ export default defineComponent({
     );
     const route = useRoute();
     const activeMainTab = ref(
-      route?.query.dialog_tab === "configuration" ? "configuration" : "schemaSettings",
+      initialTab ??
+        (route?.query.dialog_tab === "configuration" ? "configuration" : "schemaSettings"),
     );
     let previousSchemaVersion: any = null;
     const approxPartition = ref(false);
@@ -2038,7 +2045,7 @@ export default defineComponent({
         size: 220,
         meta: { align: "left" },
       },
-      ...(sdrAccess.value.visible
+      ...(sdrAccess.value.visible && sdrSupported
         ? [
             {
               id: "patterns",

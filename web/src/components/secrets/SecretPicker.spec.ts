@@ -124,6 +124,23 @@ describe("SecretPicker", () => {
     expect(q("p-new")).toBeNull();
   });
 
+  it("shows New secret only once the list has answered", async () => {
+    let answer: (v: unknown) => void = () => {};
+    api.list.mockReturnValue(new Promise((resolve) => (answer = resolve)) as never);
+    const wrapper = mount(SecretPicker, {
+      props: { dataTest: "p", destinationUrl: "https://ops:@hooks.example.com/v1" },
+      global: { plugins: [i18n, store, withQueryClient(createTestQueryClient())] },
+      attachTo: document.body,
+    });
+    mounted.push(wrapper);
+    (wrapper.vm as unknown as { open: boolean }).open = true;
+    await flushPromises();
+    expect(q("p-new")).toBeNull();
+    answer({ data: { secrets: [] } });
+    await flushPromises();
+    expect(q("p-new")).not.toBeNull();
+  });
+
   it("creates a secret under an upper-cased name, then picks it", async () => {
     api.create.mockResolvedValue({ data: {} } as never);
     const wrapper = await open({ suggestedName: "ops_webhook_url" });

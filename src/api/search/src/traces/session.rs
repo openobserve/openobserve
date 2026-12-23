@@ -1487,32 +1487,19 @@ fn build_latest_session_page_sql(
 ) -> String {
     let session_id_col = validated.columns.session_id;
     let filter = normalize_latest_session_filter(filter, stream_name, session_id_col);
-    // Separate per-trace flags: SDKs put `user.id` on the agent span, messages on its chat child.
-    let conditions: Vec<String> = std::iter::once(filter)
+    // Separate checks: SDKs put `user.id` on the agent span, messages on its chat child.
+    let checks: Vec<String> = std::iter::once(filter)
         .filter(|filter| !filter.is_empty())
         .chain(search.predicates(validated))
+        .map(|condition| format!("max(CASE WHEN {condition} THEN 1 ELSE 0 END) = 1"))
         .collect();
-    let match_columns: String = conditions
-        .iter()
-        .enumerate()
-        .map(|(index, predicate)| {
-            format!(", max(CASE WHEN {predicate} THEN 1 ELSE 0 END) as session_match_{index}")
-        })
-        .collect();
-    let membership_filter = if conditions.is_empty() {
+    let membership_filter = if checks.is_empty() {
         String::new()
     } else {
-        let checks: Vec<String> = (0..conditions.len())
-            .map(|index| format!("max(session_match_{index}) = 1"))
-            .collect();
         format!(" HAVING {}", checks.join(" AND "))
     };
     let direction = sort.order.sql();
-    let (trace_sort, session_sort) = latest_session_sort_expressions(sort.field, validated);
-    let trace_sort_projection = trace_sort
-        .map(|expression| format!(", {expression} as trace_sort_value"))
-        .unwrap_or_default();
-    let (sort_projection, order_by) = match session_sort {
+    let (sort_projection, order_by) = match latest_session_sort_expression(sort.field, validated) {
         None => (
             String::new(),
             format!("session_last_activity {direction}, session_id {direction}"),
@@ -1526,15 +1513,12 @@ fn build_latest_session_page_sql(
         ),
     };
     let stream_ident = traces::session::quote_identifier(stream_name);
-    // Grouping all traces then dropping sessionless ones beats a `trace_id IN (SELECT ...)`.
     format!(
-        "SELECT session_id, max(trace_last_activity) as session_last_activity{sort_projection} \
-         FROM (SELECT max({session_id_col}) as session_id, trace_id, \
-         max(end_time) as trace_last_activity{trace_sort_projection}{match_columns} \
+        "SELECT {session_id_col} as session_id, \
+         max(end_time) as session_last_activity{sort_projection} \
          FROM {stream_ident} \
-         GROUP BY trace_id) \
-         WHERE session_id IS NOT NULL AND session_id != '' \
-         GROUP BY session_id{membership_filter} \
+         WHERE {session_id_col} IS NOT NULL AND {session_id_col} != '' \
+         GROUP BY {session_id_col}{membership_filter} \
          ORDER BY {order_by}"
     )
 }
@@ -1557,41 +1541,32 @@ fn latest_session_usage_sort_column(
     }
 }
 
-fn latest_session_sort_expressions(
+/// The session-level value a sort ranks by; `None` ranks by last activity alone.
+fn latest_session_sort_expression(
     field: LatestSessionSortField,
     validated: &super::schema_compat::ValidatedLlmSchema,
-) -> (Option<String>, Option<String>) {
+) -> Option<String> {
     if let Some(column) = latest_session_usage_sort_column(field, validated) {
-        // Usage rule holds per trace; a session's usage is the sum of its traces.
+        // One rule over the session's spans; the summary sums the rule per trace instead.
         let usage = usage_rule(column, validated.has_operation_name);
-        return (
-            Some(format!("COALESCE({usage}, 0)")),
-            Some("sum(trace_sort_value)".to_string()),
-        );
+        return Some(format!("COALESCE({usage}, 0)"));
     }
     match field {
-        LatestSessionSortField::EndTime => (None, None),
-        LatestSessionSortField::UserId => (
-            Some(format!("min(NULLIF({}, ''))", validated.columns.user_id)),
-            Some("min(trace_sort_value)".to_string()),
-        ),
-        LatestSessionSortField::TraceCount => (None, Some("count(trace_id)".to_string())),
-        LatestSessionSortField::Duration => (
-            Some("min(start_time)".to_string()),
-            Some(
-                "CASE WHEN max(trace_last_activity) > min(trace_sort_value) \
-                 THEN max(trace_last_activity) - min(trace_sort_value) ELSE 0 END"
-                    .to_string(),
-            ),
+        LatestSessionSortField::EndTime => None,
+        LatestSessionSortField::UserId => {
+            Some(format!("min(NULLIF({}, ''))", validated.columns.user_id))
+        }
+        LatestSessionSortField::TraceCount => Some("count(DISTINCT trace_id)".to_string()),
+        LatestSessionSortField::Duration => Some(
+            "CASE WHEN max(end_time) > min(start_time) \
+             THEN max(end_time) - min(start_time) ELSE 0 END"
+                .to_string(),
         ),
         // Only a stream without a total-tokens column lands here.
-        LatestSessionSortField::TotalTokens | LatestSessionSortField::Cost => {
-            (None, Some("0".to_string()))
+        LatestSessionSortField::TotalTokens | LatestSessionSortField::Cost => Some("0".to_string()),
+        LatestSessionSortField::Status => {
+            Some("max(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END)".to_string())
         }
-        LatestSessionSortField::Status => (
-            Some("max(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END)".to_string()),
-            Some("max(trace_sort_value)".to_string()),
-        ),
     }
 }
 
@@ -1724,8 +1699,8 @@ fn build_latest_sessions_sql(
         (String::new(), String::new())
     };
 
-    // Grouping every trace beats a membership semi-join, as in the page query.
-    // Each inner row is one trace, so count(*) is the trace count.
+    // The session filter sits in the scan, so only the page's sessions are grouped.
+    // Each inner row is one session and trace, so count(*) is the trace count.
     format!(
         "SELECT session_id, {session_agent_name_expr}\
          min(start_time) as start_time, \
@@ -1738,7 +1713,7 @@ fn build_latest_sessions_sql(
          sum(error_count) as error_count, \
          array_distinct(flatten(array_agg(user_ids))) as user_ids, \
          {session_first_message_expr} \
-         FROM (SELECT max({session_id_col}) as session_id, trace_id, {agent_name_expr}\
+         FROM (SELECT {session_id_col} as session_id, trace_id, {agent_name_expr}\
          min(start_time) as start_time, \
          max(end_time) as end_time, \
          {input_tokens_expr} as gen_ai_usage_input_tokens, \
@@ -1758,8 +1733,8 @@ fn build_latest_sessions_sql(
              FILTER (WHERE {user_id_col} IS NOT NULL AND {user_id_col} != '') as user_ids, \
          {first_message_expr} \
          FROM {stream_ident} \
-         GROUP BY trace_id) \
-         WHERE session_id IN ({session_ids_sql}) \
+         WHERE {session_id_col} IN ({session_ids_sql}) \
+         GROUP BY {session_id_col}, trace_id) \
          GROUP BY session_id"
     )
 }
@@ -2267,14 +2242,19 @@ mod tests {
 
         // The legacy membership subquery filter is unwrapped to its predicate.
         assert!(!page_sql.contains("IN (SELECT gen_ai_conversation_id"));
-        assert!(page_sql.contains("max(trace_last_activity) as session_last_activity"));
-        assert!(page_sql.contains("gen_ai_agent_id = 'agent-123'"));
-        assert!(page_sql.contains("HAVING max(session_match_0) = 1"));
+        assert!(page_sql.contains("max(end_time) as session_last_activity"));
+        assert!(page_sql.contains(
+            "HAVING max(CASE WHEN gen_ai_conversation_id IS NOT NULL \
+             AND gen_ai_conversation_id <> '' AND gen_ai_agent_id = 'agent-123' \
+             THEN 1 ELSE 0 END) = 1"
+        ));
         assert!(page_sql.contains("ORDER BY session_last_activity DESC, session_id DESC"));
         assert!(!page_sql.contains("min(start_time) as session_start_time"));
         assert!(sql.contains("count(*) as trace_count"));
-        assert!(sql.contains("GROUP BY session_id"));
-        assert!(sql.contains("WHERE session_id IN ('session-1','session''2') GROUP BY session_id"));
+        assert!(sql.ends_with(
+            "FROM \"bench_traces\" WHERE gen_ai_conversation_id IN ('session-1','session''2') \
+             GROUP BY gen_ai_conversation_id, trace_id) GROUP BY session_id"
+        ));
         assert!(sql.contains("sum(gen_ai_usage_input_tokens) as gen_ai_usage_input_tokens"));
         assert!(sql.contains("sum(gen_ai_usage_total_tokens) as gen_ai_usage_total_tokens"));
         assert!(sql.contains("array_agg(DISTINCT user_id)"));
@@ -2295,9 +2275,10 @@ mod tests {
             &validated,
         );
 
-        assert!(
-            sql.contains(") WHERE session_id IS NOT NULL AND session_id != '' GROUP BY session_id")
-        );
+        assert!(sql.contains(
+            "FROM \"bench_traces\" WHERE gen_ai_conversation_id IS NOT NULL \
+             AND gen_ai_conversation_id != '' GROUP BY gen_ai_conversation_id ORDER BY"
+        ));
         assert!(!sql.contains("HAVING"));
         assert!(sql.contains("ORDER BY session_last_activity DESC, session_id DESC"));
     }
@@ -2382,42 +2363,32 @@ mod tests {
     fn session_page_sql_orders_by_each_summary_value_before_pagination() {
         let mut validated = super::super::schema_compat::ValidatedLlmSchema::fallback(true);
         validated.has_total_tokens = true;
-        // (field, per-trace value over all the trace's spans, session rollup)
         let cases = [
-            (
-                LatestSessionSortField::UserId,
-                Some("min(NULLIF(user_id, '')) as trace_sort_value"),
-                "min(trace_sort_value) as session_sort_value",
-            ),
+            (LatestSessionSortField::UserId, "min(NULLIF(user_id, ''))"),
             (
                 LatestSessionSortField::TraceCount,
-                None,
-                "count(trace_id) as session_sort_value",
+                "count(DISTINCT trace_id)",
             ),
             (
                 LatestSessionSortField::Duration,
-                Some("min(start_time) as trace_sort_value"),
-                "THEN max(trace_last_activity) - min(trace_sort_value) ELSE 0 END \
-                 as session_sort_value",
+                "CASE WHEN max(end_time) > min(start_time) \
+                 THEN max(end_time) - min(start_time) ELSE 0 END",
             ),
             (
                 LatestSessionSortField::TotalTokens,
-                Some("COALESCE(sum(gen_ai_usage_total_tokens), 0) as trace_sort_value"),
-                "sum(trace_sort_value) as session_sort_value",
+                "COALESCE(sum(gen_ai_usage_total_tokens), 0)",
             ),
             (
                 LatestSessionSortField::Cost,
-                Some("COALESCE(sum(gen_ai_usage_cost), 0) as trace_sort_value"),
-                "sum(trace_sort_value) as session_sort_value",
+                "COALESCE(sum(gen_ai_usage_cost), 0)",
             ),
             (
                 LatestSessionSortField::Status,
-                Some("max(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) as trace_sort_value"),
-                "max(trace_sort_value) as session_sort_value",
+                "max(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END)",
             ),
         ];
 
-        for (field, trace_value, session_value) in cases {
+        for (field, value) in cases {
             let sql = build_latest_session_page_sql(
                 "bench_traces",
                 "",
@@ -2425,17 +2396,23 @@ mod tests {
                 &sort(field, LatestSessionSortOrder::Asc),
                 &validated,
             );
-            let (per_session, per_trace, tail) = split_per_trace(&sql);
-            assert!(per_session.ends_with(session_value), "{field:?}: {sql}");
-            match trace_value {
-                Some(value) => assert!(per_trace.contains(value), "{field:?}: {sql}"),
-                None => assert!(!per_trace.contains("trace_sort_value"), "{field:?}: {sql}"),
-            }
+            let (head, tail) = sql
+                .split_once(" FROM \"bench_traces\" ")
+                .unwrap_or_else(|| panic!("{field:?}: {sql}"));
+            assert_eq!(
+                head,
+                format!(
+                    "SELECT gen_ai_conversation_id as session_id, \
+                     max(end_time) as session_last_activity, {value} as session_sort_value"
+                ),
+                "{field:?}"
+            );
             assert_eq!(
                 tail,
-                "WHERE session_id IS NOT NULL AND session_id != '' \
-                 GROUP BY session_id ORDER BY session_sort_value ASC NULLS LAST, \
-                 session_last_activity DESC, session_id DESC"
+                "WHERE gen_ai_conversation_id IS NOT NULL AND gen_ai_conversation_id != '' \
+                 GROUP BY gen_ai_conversation_id ORDER BY session_sort_value ASC NULLS LAST, \
+                 session_last_activity DESC, session_id DESC",
+                "{field:?}"
             );
         }
     }
@@ -2445,7 +2422,7 @@ mod tests {
         let mut legacy = super::super::schema_compat::ValidatedLlmSchema::fallback(false);
         legacy.has_total_tokens = true;
         assert_eq!(
-            latest_session_sort_expressions(LatestSessionSortField::UserId, &legacy).0,
+            latest_session_sort_expression(LatestSessionSortField::UserId, &legacy),
             Some("min(NULLIF(llm_user_id, ''))".to_string())
         );
         assert_eq!(
@@ -2475,14 +2452,15 @@ mod tests {
         assert!(page.contains(", 0 as session_sort_value"), "{page}");
     }
 
+    // Splits the summary SQL into the session rollup, the per-trace select and the scan's WHERE.
     fn split_per_trace(sql: &str) -> (&str, &str, &str) {
         let (per_session, rest) = sql
             .split_once(" FROM (SELECT ")
             .unwrap_or_else(|| panic!("no per-trace subquery: {sql}"));
-        let (per_trace, tail) = rest
-            .split_once(" GROUP BY trace_id) ")
-            .unwrap_or_else(|| panic!("no per-trace grouping: {sql}"));
-        (per_session, per_trace, tail)
+        let scan = rest
+            .rfind(" WHERE ")
+            .unwrap_or_else(|| panic!("no scan filter: {sql}"));
+        (per_session, &rest[..scan], &rest[scan + 1..])
     }
 
     #[test]
@@ -2494,8 +2472,12 @@ mod tests {
         let sql = build_latest_sessions_sql("bench_traces", &["sA".to_string()], &validated);
         let (per_session, per_trace, tail) = split_per_trace(&sql);
 
-        assert!(per_trace.starts_with("max(gen_ai_conversation_id) as session_id, trace_id, "));
-        assert_eq!(tail, "WHERE session_id IN ('sA') GROUP BY session_id");
+        assert!(per_trace.starts_with("gen_ai_conversation_id as session_id, trace_id, "));
+        assert_eq!(
+            tail,
+            "WHERE gen_ai_conversation_id IN ('sA') \
+             GROUP BY gen_ai_conversation_id, trace_id) GROUP BY session_id"
+        );
         assert!(
             !per_session.contains("gen_ai_operation_name"),
             "{per_session}"
@@ -2568,15 +2550,21 @@ mod tests {
     }
 
     #[test]
-    fn session_usage_sort_ranks_by_per_trace_usage_and_keeps_membership() {
-        // The Tokens/Cost sort must rank by the same per-trace sum the list shows.
+    fn session_usage_sort_ranks_by_session_usage_and_keeps_membership() {
+        // The Tokens/Cost sort applies the usage rule once over the session's spans.
         let filter = "gen_ai_agent_id = 'agent-1'";
+        let keyword = "(str_match_ignore_case(user_id, 'refund') OR \
+                       (str_match_ignore_case(gen_ai_input_messages, 'refund') OR \
+                       str_match_ignore_case(gen_ai_output_messages, 'refund')))";
         let mut validated = gen_ai_with_messages();
         validated.has_total_tokens = true;
         validated.has_operation_name = true;
-        for field in [
-            LatestSessionSortField::TotalTokens,
-            LatestSessionSortField::Cost,
+        for (field, column) in [
+            (
+                LatestSessionSortField::TotalTokens,
+                "gen_ai_usage_total_tokens",
+            ),
+            (LatestSessionSortField::Cost, "gen_ai_usage_cost"),
         ] {
             let sql = build_latest_session_page_sql(
                 "bench_traces",
@@ -2585,38 +2573,39 @@ mod tests {
                 &sort(field, LatestSessionSortOrder::Desc),
                 &validated,
             );
-            let (per_session, per_trace, tail) = split_per_trace(&sql);
-            assert_eq!(
-                per_session,
-                "SELECT session_id, max(trace_last_activity) as session_last_activity, \
-                 sum(trace_sort_value) as session_sort_value"
+            let usage = usage_rule(column, true);
+            assert!(
+                usage.contains("gen_ai_operation_name = 'invoke_agent'"),
+                "{usage}"
             );
-            assert!(per_trace.contains(
-                "sum(CASE WHEN gen_ai_operation_name = 'invoke_agent' THEN gen_ai_usage"
-            ));
-            assert!(per_trace.ends_with(" FROM \"bench_traces\""), "{sql}");
-            assert!(per_trace.contains(&format!(
-                "max(CASE WHEN {filter} THEN 1 ELSE 0 END) as session_match_0"
-            )));
-            assert!(per_trace.contains("as session_match_1"));
             assert_eq!(
-                tail,
-                "WHERE session_id IS NOT NULL AND session_id != '' \
-                 GROUP BY session_id HAVING max(session_match_0) = 1 AND max(session_match_1) = 1 \
-                 ORDER BY session_sort_value DESC NULLS LAST, \
-                 session_last_activity DESC, session_id DESC"
+                sql,
+                format!(
+                    "SELECT gen_ai_conversation_id as session_id, \
+                     max(end_time) as session_last_activity, \
+                     COALESCE({usage}, 0) as session_sort_value \
+                     FROM \"bench_traces\" \
+                     WHERE gen_ai_conversation_id IS NOT NULL AND gen_ai_conversation_id != '' \
+                     GROUP BY gen_ai_conversation_id \
+                     HAVING max(CASE WHEN {filter} THEN 1 ELSE 0 END) = 1 \
+                     AND max(CASE WHEN {keyword} THEN 1 ELSE 0 END) = 1 \
+                     ORDER BY session_sort_value DESC NULLS LAST, \
+                     session_last_activity DESC, session_id DESC"
+                )
             );
         }
     }
 
     #[test]
-    fn session_list_reads_every_span_of_the_sessions_traces() {
-        // Session id is often on the agent span only; chat children carry usage and messages.
-        let mut validated = gen_ai_with_messages();
-        validated.has_total_tokens = true;
-        validated.has_operation_name = true;
-        let any_session = "WHERE session_id IS NOT NULL AND session_id != '' GROUP BY session_id";
-        let page_sorts = [
+    fn session_list_filters_by_session_id_before_grouping() {
+        let mut gen_ai = gen_ai_with_messages();
+        gen_ai.has_total_tokens = true;
+        gen_ai.has_operation_name = true;
+        let mut legacy = super::super::schema_compat::ValidatedLlmSchema::fallback(false);
+        legacy.has_input_messages = true;
+        legacy.has_output_messages = true;
+        legacy.has_total_tokens = true;
+        let fields = [
             LatestSessionSortField::EndTime,
             LatestSessionSortField::UserId,
             LatestSessionSortField::TraceCount,
@@ -2626,46 +2615,50 @@ mod tests {
             LatestSessionSortField::Status,
         ];
         let searches = [
-            LatestSessionSearch::default(),
-            LatestSessionSearch {
-                keyword: Some("kiwiword".to_string()),
-                user_id: Some("qa-user".to_string()),
-            },
+            ("", LatestSessionSearch::default()),
+            (
+                "gen_ai_agent_id = 'agent-1'",
+                LatestSessionSearch {
+                    keyword: Some("kiwiword".to_string()),
+                    user_id: Some("qa-user".to_string()),
+                },
+            ),
         ];
-        let mut queries = vec![(
-            build_latest_sessions_sql("bench_traces", &["s1".to_string()], &validated),
-            "WHERE session_id IN ('s1') GROUP BY session_id",
-        )];
-        for field in page_sorts {
-            for search in &searches {
-                queries.push((
-                    build_latest_session_page_sql(
+
+        for validated in [&gen_ai, &legacy] {
+            let sid = validated.columns.session_id;
+            for field in fields {
+                for (filter, search) in &searches {
+                    let sql = build_latest_session_page_sql(
                         "bench_traces",
-                        "gen_ai_agent_id = 'agent-1'",
+                        filter,
                         search,
                         &sort(field, LatestSessionSortOrder::Desc),
-                        &validated,
-                    ),
-                    any_session,
-                ));
+                        validated,
+                    );
+                    assert!(!sql.contains("FROM (SELECT"), "{sql}");
+                    assert!(!sql.contains("GROUP BY trace_id"), "{sql}");
+                    let (_, after_from) = sql
+                        .split_once("FROM \"bench_traces\" ")
+                        .unwrap_or_else(|| panic!("{sql}"));
+                    let (scan_filter, _) = after_from
+                        .split_once(" GROUP BY ")
+                        .unwrap_or_else(|| panic!("{sql}"));
+                    assert_eq!(
+                        scan_filter,
+                        format!("WHERE {sid} IS NOT NULL AND {sid} != ''"),
+                        "{sql}"
+                    );
+                }
             }
-        }
-
-        for (sql, sessions) in queries {
-            let (_, per_trace, tail) = split_per_trace(&sql);
+            let summary = build_latest_sessions_sql("bench_traces", &["s1".to_string()], validated);
             assert!(
-                per_trace.starts_with("max(gen_ai_conversation_id) as session_id, trace_id, "),
-                "{sql}"
+                summary.ends_with(&format!(
+                    "FROM \"bench_traces\" WHERE {sid} IN ('s1') \
+                     GROUP BY {sid}, trace_id) GROUP BY session_id"
+                )),
+                "{summary}"
             );
-            assert!(per_trace.ends_with(" FROM \"bench_traces\""), "{sql}");
-            assert!(tail.starts_with(sessions), "{sql}");
-            assert!(!tail.contains("gen_ai_conversation_id"), "{sql}");
-            // Per-trace flags let the keyword and the user sit on different spans.
-            if sql.contains("kiwiword") {
-                assert!(per_trace.contains("as session_match_1"), "{sql}");
-                assert!(per_trace.contains("as session_match_2"), "{sql}");
-                assert!(tail.contains("HAVING max(session_match_0) = 1"), "{sql}");
-            }
         }
     }
 
@@ -2731,9 +2724,13 @@ mod tests {
         );
         let sessions = build_latest_sessions_sql("s", &["s1".to_string()], &validated);
         assert!(
-            sessions.contains("FROM \"s\" GROUP BY trace_id)"),
+            sessions.contains(
+                "FROM \"s\" WHERE gen_ai_conversation_id IN ('s1') \
+                 GROUP BY gen_ai_conversation_id, trace_id)"
+            ),
             "{sessions}"
         );
+        let mut pages = Vec::new();
         for field in [
             LatestSessionSortField::TotalTokens,
             LatestSessionSortField::Cost,
@@ -2745,9 +2742,10 @@ mod tests {
                 &sort(field, LatestSessionSortOrder::Desc),
                 &validated,
             );
-            assert!(sql.contains("FROM \"s\" GROUP BY trace_id)"), "{sql}");
+            assert!(!sql.contains("GROUP BY trace_id"), "{sql}");
+            pages.push(sql);
         }
-        for sql in [&details, &sessions] {
+        for sql in [&details, &sessions].into_iter().chain(&pages) {
             assert!(!sql.contains(" JOIN "), "{sql}");
         }
     }
@@ -2809,7 +2807,7 @@ mod tests {
                 &sort(field, LatestSessionSortOrder::Desc),
                 &validated,
             );
-            let expected = format!("COALESCE({}, 0) as trace_sort_value", llm_sum(column));
+            let expected = format!("COALESCE({}, 0) as session_sort_value", llm_sum(column));
             assert!(page.contains(&expected), "{page}");
         }
     }
@@ -2838,9 +2836,9 @@ mod tests {
             assert!(!sql.contains("gen_ai_operation_name"), "{sql}");
         }
         assert!(sessions.contains("sum(gen_ai_usage_input_tokens) as gen_ai_usage_input_tokens"));
-        assert!(sessions.contains("WHERE session_id IN ('session-1')"));
+        assert!(sessions.contains("WHERE gen_ai_conversation_id IN ('session-1')"));
         assert!(details.contains("sum(gen_ai_usage_cost) as gen_ai_usage_cost_details"));
-        assert!(page.contains("COALESCE(sum(gen_ai_usage_cost), 0) as trace_sort_value"));
+        assert!(page.contains("COALESCE(sum(gen_ai_usage_cost), 0) as session_sort_value"));
     }
 
     // ── List search (`keyword`) ─────────────────────────────────────────────
@@ -2870,12 +2868,12 @@ mod tests {
         );
 
         assert!(sql.contains(
-            "max(CASE WHEN (str_match_ignore_case(user_id, 'refund') OR \
+            "GROUP BY gen_ai_conversation_id HAVING \
+             max(CASE WHEN (str_match_ignore_case(user_id, 'refund') OR \
              (str_match_ignore_case(gen_ai_input_messages, 'refund') OR \
-             str_match_ignore_case(gen_ai_output_messages, 'refund'))) THEN 1 ELSE 0 END) \
-             as session_match_0"
+             str_match_ignore_case(gen_ai_output_messages, 'refund'))) THEN 1 ELSE 0 END) = 1 \
+             ORDER BY"
         ));
-        assert!(sql.contains("GROUP BY session_id HAVING max(session_match_0) = 1 ORDER BY"));
         assert_eq!(sql.matches("HAVING").count(), 1);
         assert!(sql.contains("ORDER BY session_last_activity DESC, session_id DESC"));
     }
@@ -2893,14 +2891,13 @@ mod tests {
         );
 
         assert!(sql.contains(
-            "max(CASE WHEN gen_ai_agent_id = 'agent-1' OR gen_ai_agent_id = 'agent-2' \
-             THEN 1 ELSE 0 END) as session_match_0, \
-             max(CASE WHEN (str_match_ignore_case(user_id, 'refund') OR \
+            "HAVING max(CASE WHEN gen_ai_agent_id = 'agent-1' OR gen_ai_agent_id = 'agent-2' \
+             THEN 1 ELSE 0 END) = 1 \
+             AND max(CASE WHEN (str_match_ignore_case(user_id, 'refund') OR \
              (str_match_ignore_case(gen_ai_input_messages, 'refund') OR \
-             str_match_ignore_case(gen_ai_output_messages, 'refund'))) THEN 1 ELSE 0 END) \
-             as session_match_1"
+             str_match_ignore_case(gen_ai_output_messages, 'refund'))) THEN 1 ELSE 0 END) = 1 \
+             ORDER BY"
         ));
-        assert!(sql.contains("HAVING max(session_match_0) = 1 AND max(session_match_1) = 1"));
         assert_eq!(sql.matches("HAVING").count(), 1);
     }
 
@@ -2918,8 +2915,10 @@ mod tests {
         assert!(!sql.contains("IN (SELECT gen_ai_conversation_id"));
         assert!(sql.contains("gen_ai_agent_id = 'agent-123'"));
         assert!(sql.contains(
-            "THEN 1 ELSE 0 END) as session_match_0, \
-             max(CASE WHEN (str_match_ignore_case(user_id, 'luis') OR"
+            "HAVING max(CASE WHEN gen_ai_conversation_id IS NOT NULL \
+             AND gen_ai_conversation_id <> '' AND gen_ai_agent_id = 'agent-123' \
+             THEN 1 ELSE 0 END) = 1 \
+             AND max(CASE WHEN (str_match_ignore_case(user_id, 'luis') OR"
         ));
     }
 
@@ -2941,7 +2940,8 @@ mod tests {
             "(str_match_ignore_case(llm_input, 'refund') OR \
              str_match_ignore_case(llm_output, 'refund'))"
         ));
-        assert!(sql.contains("max(llm_session_id) as session_id"));
+        assert!(sql.contains("SELECT llm_session_id as session_id, "));
+        assert!(sql.contains("GROUP BY llm_session_id HAVING"));
     }
 
     #[test]
@@ -2986,8 +2986,8 @@ mod tests {
             &user_only,
         );
         assert!(user_sql.contains(
-            "max(CASE WHEN (str_match_ignore_case(user_id, 'refund')) \
-             THEN 1 ELSE 0 END) as session_match_0"
+            "HAVING max(CASE WHEN (str_match_ignore_case(user_id, 'refund')) \
+             THEN 1 ELSE 0 END) = 1"
         ));
         assert!(!user_sql.contains("gen_ai_input_messages"));
         assert!(!user_sql.contains("gen_ai_output_messages"));
@@ -3008,11 +3008,10 @@ mod tests {
             &gen_ai_with_messages(),
         );
         assert!(sql.contains(
-            "max(CASE WHEN gen_ai_agent_id = 'agent-1' OR gen_ai_agent_id = 'agent-2' \
-             THEN 1 ELSE 0 END) as session_match_0, \
-             max(CASE WHEN user_id = 'o''brien' THEN 1 ELSE 0 END) as session_match_1"
+            "HAVING max(CASE WHEN gen_ai_agent_id = 'agent-1' OR gen_ai_agent_id = 'agent-2' \
+             THEN 1 ELSE 0 END) = 1 \
+             AND max(CASE WHEN user_id = 'o''brien' THEN 1 ELSE 0 END) = 1 ORDER BY"
         ));
-        assert!(sql.contains("HAVING max(session_match_0) = 1 AND max(session_match_1) = 1"));
         assert!(!sql.contains("str_match_ignore_case"));
 
         let both = LatestSessionSearch {
@@ -3028,9 +3027,8 @@ mod tests {
         );
         // User and messages may sit on different spans, so each is its own session-level condition.
         assert!(sql.contains(
-            "OR str_match_ignore_case(gen_ai_output_messages, 'refund'))) THEN 1 ELSE 0 END) \
-             as session_match_0, \
-             max(CASE WHEN user_id = 'qa-u1' THEN 1 ELSE 0 END) as session_match_1"
+            "OR str_match_ignore_case(gen_ai_output_messages, 'refund'))) THEN 1 ELSE 0 END) = 1 \
+             AND max(CASE WHEN user_id = 'qa-u1' THEN 1 ELSE 0 END) = 1 ORDER BY"
         ));
         assert!(!sql.contains("AND user_id = 'qa-u1'"));
     }
@@ -3099,7 +3097,7 @@ mod tests {
         let sql =
             build_latest_sessions_sql("legacy_traces", &["session-1".to_string()], &validated);
 
-        assert!(sql.contains("max(llm_session_id) as session_id"));
+        assert!(sql.contains("SELECT llm_session_id as session_id, trace_id, "));
         assert!(sql.contains("sum(llm_usage_tokens_input) as gen_ai_usage_input_tokens"));
         assert!(sql.contains("sum(llm_usage_cost_total) as gen_ai_usage_cost"));
         assert!(sql.contains("0 as gen_ai_usage_total_tokens"));

@@ -1124,6 +1124,10 @@
       "notifyFailingHint": "Ta reguła została wyzwolona, ale ostatniego powiadomienia nie udało się dostarczyć. Sprawdź jej miejsca docelowe w Historii.",
       "correlationWindow": "Ustalany przez przedział czasu korelacji",
       "createForbidden": "Utworzenie detekcji wymaga uprawnienia Security",
+      "columnsForbidden": "Dodanie kolumn odczytywanych przez tę regułę wymaga uprawnienia autora Security do źródła Security, które możesz odczytać",
+      "columnsFailed": "Nie udało się dodać kolumn odczytywanych przez tę regułę",
+      "columnsRefused": "Nie udało się dodać kolumn odczytywanych przez tę regułę: {reason}",
+      "unseenNotSource": "{stream} nie jest źródłem Security, więc nie można dodać kolumn odczytywanych przez tę regułę ({fields}). Najpierw dodaj strumień do źródeł Security.",
       "preview": {
         "run": "Podgląd na historii",
         "hint": "Uruchamia regułę w wybranym zakresie tak jak harmonogram i pokazuje, co by się wyzwoliło",
@@ -1771,12 +1775,10 @@
       "remove": {
         "action": "Usuń",
         "title": "Usuń wskaźnik",
-        "message": "Usunąć {indicator} z {table}? Lista zostanie odczytana i zapisana ponownie bez niego, a każdy inny wiersz pozostanie w postaci zapisanej. Operacja nie jest atomowa: wskaźniki dodane do {table} przez kogokolwiek innego w czasie jej wykonywania zostaną utracone.",
+        "message": "Usunąć {indicator} z {table}? Serwer usuwa każdy wiersz, który go zawiera, i zachowuje wszystkie pozostałe wiersze i kolumny. Edycje tabeli {table} są wykonywane pojedynczo, a nieudane usunięcie przywraca listę.",
         "confirm": "Usuń",
         "done": "Usunięto {indicator} | Usunięto {n} wierszy zawierających {indicator}",
         "failed": "Nie udało się usunąć wskaźnika",
-        "tooLarge": "{table} ma {n} wierszy, więcej niż ta strona może odczytać, więc nie można bezpiecznie zapisać jej ponownie. Edytuj ją na stronie Tabele wzbogacania.",
-        "unverified": "Nie można w pełni odczytać tabeli {table}, więc nie można jej bezpiecznie nadpisać. Spróbuj ponownie lub edytuj ją na stronie Tabele wzbogacania.",
         "feedHint": "Ta lista jest odświeżana z kanału; usuń wskaźnik w źródle kanału.",
         "feedUnknown": "Nie można sprawdzić, czy ta lista jest zasilana z adresu URL. Odśwież stronę, aby usunąć wskaźniki.",
         "notFound": "{indicator} nie znajduje się już w {table}; być może został już usunięty."
@@ -1829,7 +1831,6 @@
         "allPresent": "Wszystkie wskaźniki znajdują się już w {table}",
         "addedSkippedDupes": "Dodano {n} wskaźnik do {table}; {dupes} już tam było | Dodano {n} wskaźników do {table}; {dupes} już tam było",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} nie ma kolumny indicator, ioc ani value, więc nie można do niej dodać wskaźników. Wybierz inną listę.",
         "replaceTitle": "Zastąp listę",
         "replaceMessage": "Import z wyłączonym dołączaniem zastępuje {table} w całości: wszystkie istniejące wiersze, ich kolumny i ustawienia zostaną usunięte, a pozostaną tylko wskaźniki z tego pliku.",
         "replaceConfirm": "Zastąp",
