@@ -3922,7 +3922,7 @@ export class AlertsPage {
     /**
      * Record every search endpoint the query-editor dialog calls from now on.
      *
-     * The dialog picks `_search` or `_search_multi` off `multiTimeRange`, so
+     * The dialog picks `_search_stream` or `_search_multi_stream` off `multiTimeRange`, so
      * which one it hit is the contract — a result-shape assertion cannot tell
      * the two apart once the response has been rendered.
      */

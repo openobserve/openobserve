@@ -1633,11 +1633,6 @@ mod tests {
             ),
             (
                 include_str!("multi_streams.rs"),
-                "pub async fn search_multi(",
-                "prepare_multi(",
-            ),
-            (
-                include_str!("multi_streams.rs"),
                 "pub async fn search_multi_stream(",
                 "prepare_multi(",
             ),
@@ -1850,7 +1845,7 @@ mod tests {
     #[cfg(feature = "enterprise")]
     mod query_fn_access {
         use axum::{Json, body::to_bytes, extract::Path};
-        use config::meta::search::{MultiStreamRequest, Request};
+        use config::meta::search::Request;
         use openobserve_core::authz::fake_checker;
         use transform::enrichment::{ENRICHMENT_TABLES, StreamTable};
 
@@ -2062,16 +2057,6 @@ mod tests {
             ] {
                 let shape = format!("{query_fn} per_query_response={per_query_response}");
                 let body = multi_body(&query_fn, per_query_response);
-                let req: MultiStreamRequest = serde_json::from_value(body.clone()).unwrap();
-                let resp = multi_streams::search_multi(
-                    Path(ORG.to_string()),
-                    Query(HashMap::new()),
-                    user(&email),
-                    HeaderMap::new(),
-                    Json(req),
-                )
-                .await;
-                assert_refused(resp, &format!("_search_multi {shape}")).await;
                 let resp = multi_streams::search_multi_stream(
                     Path(ORG.to_string()),
                     Query(HashMap::new()),
