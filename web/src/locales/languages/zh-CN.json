@@ -42282,6 +42282,33 @@
       "explainMerge": {
         "in_effect": "已合并的标签不再到达。",
         "not_in_effect": "已合并的标签仍在到达。请检查更改是否已到达 Collector，以及每个发送端是否都经过它。"
+      },
+      "drops": {
+        "title": "Collector 丢弃的数据点",
+        "card": "丢弃的数据点",
+        "counted": "{dropped} / {total}",
+        "since": "由 Collector 自 {time} 起统计。",
+        "notMeasured": "未测量",
+        "notMeasuredNote": "这并不等同于没有丢弃。",
+        "none": "Collector 报告没有丢弃的数据点。",
+        "lost": "Collector 丢失了计数。合并序列中被丢弃的一个数据点代表该序列的一整个窗口，其中所有发送方都被计入。",
+        "reason": {
+          "late": "有 {count} 个到达过晚：其序列中较新的窗口已经写入。 | 有 {count} 个到达过晚：其序列中较新的窗口已经写入。",
+          "olderStart": "有 {count} 个开始时间早于合并后的计数器：某个发送方的上一次读数早于计数器的第一个窗口。 | 有 {count} 个开始时间早于合并后的计数器：某个发送方的上一次读数早于计数器的第一个窗口。",
+          "other": "有 {count} 个出现错误 {error}。"
+        },
+        "scope": "该计数涵盖 Collector 的每个 deltatocumulative 处理器：本次标签合并，以及您自行添加的任何处理器。它不会说明是哪一个丢弃了数据点。 | 该计数涵盖 Collector 的每个 deltatocumulative 处理器：{count} 次标签合并，以及您自行添加的任何处理器。它不会说明是哪一个丢弃了数据点。",
+        "restarts": "Collector 曾重启或加载新配置一次，时间为 {time}。合并后的计数器重新从 0 开始，rate 和 increase 会将其视为计数器重置。 | Collector 曾重启或加载新配置 {count} 次，最后一次时间为 {time}。每次合并后的计数器都会重新从 0 开始，rate 和 increase 会将其视为计数器重置。",
+        "seen": "最近报告：{time}。",
+        "noPoints": "运行此合并的 Collector 会向此组织报告，但尚未统计到任何合并后的数据点。",
+        "collectors": "有 {count} 个 Collector 同时运行了此合并。每个 Collector 都会将总数的各自部分写入同一序列，因此合并后的计数器是错误的。请让所有发送方都通过单个 Collector 路由。",
+        "cutShort": "计数被提前中断，因此无法确定丢弃的数据点。请稍后再次打开。",
+        "failed": "计数失败：{error}",
+        "notReadable": "您需要拥有 {streams} 的读取权限，才能查看 Collector 丢弃了什么。",
+        "notSent": {
+          "fleet": "自更改以来，没有任何运行此合并的 Collector 向此组织报告其自身的指标。Fleet 采集器每分钟报告一次。",
+          "collector_manual": "没有任何运行此合并的 Collector 向此组织报告其自身的指标，因此无法查看丢弃的数据点。请将以下内容添加到 Collector 的配置中："
+        }
       }
     },
     "fleet": {

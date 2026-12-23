@@ -42282,6 +42282,33 @@
       "explainMerge": {
         "in_effect": "Las etiquetas fusionadas han dejado de llegar.",
         "not_in_effect": "Las etiquetas fusionadas siguen llegando. Compruebe que el cambio llegó al Collector y que todos los emisores pasan por él."
+      },
+      "drops": {
+        "title": "Puntos descartados por el Collector",
+        "card": "Puntos descartados",
+        "counted": "{dropped} de {total}",
+        "since": "Contados por el Collector desde {time}.",
+        "notMeasured": "No medido",
+        "notMeasuredNote": "Esto no equivale a que no haya descartes.",
+        "none": "El Collector no informa de puntos descartados.",
+        "lost": "El Collector perdió recuentos. Un punto descartado de una serie fusionada es una ventana completa de esta, con todos los emisores contabilizados en ella.",
+        "reason": {
+          "late": "{count} llegó demasiado tarde: ya se había escrito una ventana más reciente de su serie. | {count} llegaron demasiado tarde: ya se había escrito una ventana más reciente de sus series.",
+          "olderStart": "{count} comenzó antes del contador fusionado: la lectura anterior de un emisor era más antigua que la primera ventana del contador. | {count} comenzaron antes del contador fusionado: la lectura anterior de un emisor era más antigua que la primera ventana del contador.",
+          "other": "{count} con el error {error}."
+        },
+        "scope": "El recuento abarca todos los procesadores deltatocumulative del Collector: esta fusión de etiquetas y las que haya añadido usted. No indica cuál descartó un punto. | El recuento abarca todos los procesadores deltatocumulative del Collector: {count} fusiones de etiquetas y las que haya añadido usted. No indica cuál descartó un punto.",
+        "restarts": "El Collector se reinició o cargó una nueva configuración una vez, en {time}. El contador fusionado volvió a empezar desde 0, lo que rate e increase tratan como un restablecimiento del contador. | El Collector se reinició o cargó una nueva configuración {count} veces, la última en {time}. Cada vez, el contador fusionado volvió a empezar desde 0, lo que rate e increase tratan como un restablecimiento del contador.",
+        "seen": "Último informe: {time}.",
+        "noPoints": "El Collector que ejecuta esta fusión informa a esta organización, pero aún no ha contabilizado ningún punto fusionado.",
+        "collectors": "{count} Collectors ejecutaron esta fusión al mismo tiempo. Cada uno escribe su propia parte del total en la misma serie, por lo que el contador fusionado es incorrecto. Enrute todos los emisores a través de un solo Collector.",
+        "cutShort": "El recuento se interrumpió, por lo que no se pueden determinar los puntos descartados. Vuelva a abrirlo más tarde.",
+        "failed": "El recuento falló: {error}",
+        "notReadable": "Necesita acceso de lectura a {streams} para ver lo que descartó el Collector.",
+        "notSent": {
+          "fleet": "Ningún Collector que ejecute esta fusión ha informado de sus propias métricas a esta organización desde el cambio. Los colectores de Fleet informan cada minuto.",
+          "collector_manual": "Ningún Collector que ejecute esta fusión ha informado de sus propias métricas a esta organización, por lo que no se pueden ver los puntos descartados. Añada esto a la configuración del Collector:"
+        }
       }
     },
     "fleet": {

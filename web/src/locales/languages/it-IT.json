@@ -42282,6 +42282,33 @@
       "explainMerge": {
         "in_effect": "Le etichette unite hanno smesso di arrivare.",
         "not_in_effect": "Le etichette unite arrivano ancora. Verifica che la modifica abbia raggiunto il Collector e che ogni mittente passi da esso."
+      },
+      "drops": {
+        "title": "Punti scartati dal Collector",
+        "card": "Punti scartati",
+        "counted": "{dropped} di {total}",
+        "since": "Contati dal Collector da {time}.",
+        "notMeasured": "Non misurato",
+        "notMeasuredNote": "Questo non equivale all'assenza di scarti.",
+        "none": "Il Collector non segnala punti scartati.",
+        "lost": "Il Collector ha perso dei conteggi. Un punto scartato di una serie unificata corrisponde a un'intera finestra della serie, con tutti i mittenti conteggiati al suo interno.",
+        "reason": {
+          "late": "{count} è arrivato troppo tardi: una finestra più recente della sua serie era già stata scritta. | {count} sono arrivati troppo tardi: una finestra più recente della loro serie era già stata scritta.",
+          "olderStart": "{count} è iniziato prima del contatore unificato: la lettura precedente di un mittente era più vecchia della prima finestra del contatore. | {count} sono iniziati prima del contatore unificato: la lettura precedente di un mittente era più vecchia della prima finestra del contatore.",
+          "other": "{count} con l'errore {error}."
+        },
+        "scope": "Il conteggio copre ogni processore deltatocumulative del Collector: questa unione di etichette e qualsiasi altra tu abbia aggiunto. Non indica quale abbia scartato un punto. | Il conteggio copre ogni processore deltatocumulative del Collector: {count} unioni di etichette e qualsiasi altra tu abbia aggiunto. Non indica quale abbia scartato un punto.",
+        "restarts": "Il Collector si è riavviato o ha caricato una nuova configurazione una volta, alle {time}. Il contatore unificato è ripartito da 0, che rate e increase trattano come un reset del contatore. | Il Collector si è riavviato o ha caricato una nuova configurazione {count} volte, l'ultima alle {time}. Ogni volta il contatore unificato è ripartito da 0, che rate e increase trattano come un reset del contatore.",
+        "seen": "Ultimo report: {time}.",
+        "noPoints": "Il Collector che esegue questa unione invia report a questa organizzazione, ma non ha ancora conteggiato alcun punto unificato.",
+        "collectors": "{count} Collector hanno eseguito questa unione contemporaneamente. Ciascuno scrive la propria parte del totale nella stessa serie, quindi il contatore unificato è errato. Instrada tutti i mittenti attraverso un solo Collector.",
+        "cutShort": "Il conteggio è stato interrotto, quindi non è possibile stabilire i punti scartati. Riaprilo più tardi.",
+        "failed": "Conteggio non riuscito: {error}",
+        "notReadable": "Serve l'accesso in lettura a {streams} per vedere cosa ha scartato il Collector.",
+        "notSent": {
+          "fleet": "Nessun Collector che esegue questa unione ha inviato le proprie metriche a questa organizzazione dopo la modifica. I collector della flotta inviano report ogni minuto.",
+          "collector_manual": "Nessun Collector che esegue questa unione ha inviato le proprie metriche a questa organizzazione, quindi non è possibile vedere i punti scartati. Aggiungi questo alla configurazione del Collector:"
+        }
       }
     },
     "fleet": {

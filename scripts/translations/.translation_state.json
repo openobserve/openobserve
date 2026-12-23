@@ -42436,6 +42436,33 @@
         "rows": "7c0531e28387971d",
         "stream": "6f3bcf47c4e5a2bd"
       },
+      "drops": {
+        "card": "8cb766c5c9177dce",
+        "collectors": "78e0babd81fcc9df",
+        "counted": "b2ad9235d21c9309",
+        "cutShort": "996d7dd109b62bdb",
+        "failed": "5d4758357c2b0692",
+        "lost": "8c3491b1646142f8",
+        "noPoints": "1b778149a318c628",
+        "none": "dc6cff539842e390",
+        "notMeasured": "040f7884d3b5f35e",
+        "notMeasuredNote": "923442c51107b6db",
+        "notReadable": "c28afa8473f1f3d8",
+        "notSent": {
+          "collector_manual": "e6fd6140b6674869",
+          "fleet": "808c82a2c5bb53e6"
+        },
+        "reason": {
+          "late": "335c49dab40ea4ec",
+          "olderStart": "1e3e05e1c892aa6c",
+          "other": "dc2d827036ea24f5"
+        },
+        "restarts": "f93f15117f735156",
+        "scope": "454fe07c0eb0c50d",
+        "seen": "a60f8385544c3871",
+        "since": "bcad5403fc01acd2",
+        "title": "1dc8bfadf5545c9f"
+      },
       "explain": {
         "in_effect": "7a664c995887acf4",
         "incomplete": "5e5bfb5fe26e8796",

@@ -42282,6 +42282,33 @@
       "explainMerge": {
         "in_effect": "Die zusammengeführten Labels kommen nicht mehr an.",
         "not_in_effect": "Die zusammengeführten Labels kommen weiterhin an. Prüfen Sie, ob die Änderung den Collector erreicht hat und ob jeder Sender über ihn läuft."
+      },
+      "drops": {
+        "title": "Vom Collector verworfene Punkte",
+        "card": "Verworfene Punkte",
+        "counted": "{dropped} von {total}",
+        "since": "Vom Collector gezählt seit {time}.",
+        "notMeasured": "Nicht gemessen",
+        "notMeasuredNote": "Das bedeutet nicht, dass nichts verworfen wurde.",
+        "none": "Der Collector meldet keine verworfenen Punkte.",
+        "lost": "Der Collector hat Zählungen verloren. Ein verworfener Punkt einer zusammengeführten Serie ist ein ganzes Fenster dieser Serie, in dem jeder Sender mitgezählt wird.",
+        "reason": {
+          "late": "{count} kam zu spät: Ein neueres Fenster seiner Serie wurde bereits geschrieben. | {count} kamen zu spät: Ein neueres Fenster ihrer Serie wurde bereits geschrieben.",
+          "olderStart": "{count} begann vor dem zusammengeführten Zähler: Der vorherige Messwert eines Senders war älter als das erste Fenster des Zählers. | {count} begannen vor dem zusammengeführten Zähler: Der vorherige Messwert eines Senders war älter als das erste Fenster des Zählers.",
+          "other": "{count} mit dem Fehler {error}."
+        },
+        "scope": "Die Zählung umfasst jeden deltatocumulative-Prozessor des Collectors: diese Label-Zusammenführung und alle, die Sie selbst hinzugefügt haben. Sie sagt nicht, welcher einen Punkt verworfen hat. | Die Zählung umfasst jeden deltatocumulative-Prozessor des Collectors: {count} Label-Zusammenführungen und alle, die Sie selbst hinzugefügt haben. Sie sagt nicht, welcher einen Punkt verworfen hat.",
+        "restarts": "The Collector restarted or loaded a new configuration once, at {time}. The merged counter started again from 0, which rate and increase treat as a counter reset. | The Collector restarted or loaded a new configuration {count} times, last at {time}. Each time the merged counter started again from 0, which rate and increase treat as a counter reset.",
+        "seen": "Letzte Meldung: {time}.",
+        "noPoints": "Der Collector, der diese Zusammenführung ausführt, meldet an diese Organisation, hat aber noch keinen zusammengeführten Punkt gezählt.",
+        "collectors": "{count} Collectors haben diese Zusammenführung gleichzeitig ausgeführt. Jeder schreibt seinen eigenen Teil der Gesamtsumme in dieselbe Serie, daher ist der zusammengeführte Zähler falsch. Leiten Sie jeden Sender durch einen einzigen Collector.",
+        "cutShort": "Die Zählung wurde abgebrochen, daher lassen sich verworfene Punkte nicht ermitteln. Öffnen Sie sie später erneut.",
+        "failed": "Die Zählung ist fehlgeschlagen: {error}",
+        "notReadable": "Sie benötigen Lesezugriff auf {streams}, um zu sehen, was der Collector verworfen hat.",
+        "notSent": {
+          "fleet": "Kein Collector, der diese Zusammenführung ausführt, hat seit der Änderung seine eigenen Metriken an diese Organisation gemeldet. Fleet-Collectors melden jede Minute.",
+          "collector_manual": "Kein Collector, der diese Zusammenführung ausführt, hat seine eigenen Metriken an diese Organisation gemeldet, daher sind verworfene Punkte nicht sichtbar. Fügen Sie dies zur Konfiguration des Collectors hinzu:"
+        }
       }
     },
     "fleet": {

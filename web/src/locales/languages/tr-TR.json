@@ -42282,6 +42282,33 @@
       "explainMerge": {
         "in_effect": "Birleştirilen etiketler artık gelmiyor.",
         "not_in_effect": "Birleştirilen etiketler hâlâ geliyor. Değişikliğin Collector'a ulaştığını ve her göndericinin ondan geçtiğini kontrol edin."
+      },
+      "drops": {
+        "title": "Collector'ın düşürdüğü noktalar",
+        "card": "Düşürülen noktalar",
+        "counted": "{total} içinden {dropped}",
+        "since": "Collector tarafından {time} tarihinden beri sayıldı.",
+        "notMeasured": "Ölçülmedi",
+        "notMeasuredNote": "Bu, düşme olmadığı anlamına gelmez.",
+        "none": "Collector, düşürülmüş nokta bildirmiyor.",
+        "lost": "Collector sayımları kaybetti. Birleştirilmiş bir serinin düşürülen noktası, onun bütün bir penceresidir; içindeki her gönderen sayılır.",
+        "reason": {
+          "late": "{count} çok geç geldi: serisinin daha yeni bir penceresi zaten yazılmıştı. | {count} çok geç geldi: serisinin daha yeni bir penceresi zaten yazılmıştı.",
+          "olderStart": "{count} birleştirilmiş sayaçtan önce başladı: bir gönderenin önceki okuması sayacın ilk penceresinden daha eskiydi. | {count} birleştirilmiş sayaçtan önce başladı: bir gönderenin önceki okuması sayacın ilk penceresinden daha eskiydi.",
+          "other": "{count}, {error} hatasıyla."
+        },
+        "scope": "Sayım, Collector'ın tüm deltatocumulative işlemcilerini kapsar: bu etiket birleştirmesi ve kendiniz eklediğiniz diğerleri. Hangi birinin bir nokta düşürdüğünü söylemez. | Sayım, Collector'ın tüm deltatocumulative işlemcilerini kapsar: {count} etiket birleştirmesi ve kendiniz eklediğiniz diğerleri. Hangi birinin bir nokta düşürdüğünü söylemez.",
+        "restarts": "Collector bir kez yeniden başladı veya yeni bir yapılandırma yükledi, {time} tarihinde. Birleştirilmiş sayaç 0'dan yeniden başladı; rate ve increase bunu sayaç sıfırlaması olarak ele alır. | Collector {count} kez yeniden başladı veya yeni bir yapılandırma yükledi, sonuncusu {time} tarihinde. Her seferinde birleştirilmiş sayaç 0'dan yeniden başladı; rate ve increase bunu sayaç sıfırlaması olarak ele alır.",
+        "seen": "Son rapor: {time}.",
+        "noPoints": "Bu birleştirmeyi çalıştıran Collector bu kuruluşa raporluyor, ancak henüz birleştirilmiş bir nokta saymadı.",
+        "collectors": "{count} Collector bu birleştirmeyi aynı anda çalıştırdı. Her biri toplamın kendi bölümünü aynı seriye yazıyor, bu nedenle birleştirilmiş sayaç hatalı. Her göndereni tek bir Collector üzerinden yönlendirin.",
+        "cutShort": "Sayım yarıda kesildi, bu yüzden düşürülen noktalar belirlenemiyor. Daha sonra tekrar açın.",
+        "failed": "Sayım başarısız oldu: {error}",
+        "notReadable": "Collector'ın neyi düşürdüğünü görmek için {streams} üzerinde okuma erişimine ihtiyacınız var.",
+        "notSent": {
+          "fleet": "Bu birleştirmeyi çalıştıran hiçbir Collector, değişiklikten bu yana kendi metriklerini bu kuruluşa bildirmedi. Filo Collector'ları her dakika raporlar.",
+          "collector_manual": "Bu birleştirmeyi çalıştıran hiçbir Collector kendi metriklerini bu kuruluşa bildirmedi, bu nedenle düşürülen noktalar görülemiyor. Bunu Collector'ın yapılandırmasına ekleyin:"
+        }
       }
     },
     "fleet": {
