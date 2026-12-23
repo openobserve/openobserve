@@ -272,6 +272,8 @@ enum MobileAuditEvent {
     Refused(&'static str),
     Refreshed,
     SignedOut,
+    /// What endpoint 12 ended in, as [`acknowledge_event`] names it.
+    Acknowledge(&'static str),
 }
 
 #[cfg(any(feature = "enterprise", test))]
@@ -286,6 +288,7 @@ impl MobileAuditEvent {
             Self::Refused(_) => "refused",
             Self::Refreshed => "refreshed",
             Self::SignedOut => "signed_out",
+            Self::Acknowledge(outcome) => outcome,
         }
     }
 
@@ -299,7 +302,8 @@ impl MobileAuditEvent {
             | Self::PickedUp
             | Self::SignedIn
             | Self::Refreshed
-            | Self::SignedOut => None,
+            | Self::SignedOut
+            | Self::Acknowledge(_) => None,
         }
     }
 
@@ -311,6 +315,7 @@ impl MobileAuditEvent {
             Self::SignedIn | Self::Refused(_) => ("POST", "v1/mobile/login"),
             Self::Refreshed => ("POST", "v1/mobile/token"),
             Self::SignedOut => ("DELETE", "v1/mobile/session"),
+            Self::Acknowledge(_) => ("POST", "v1/mobile/acknowledge"),
         }
     }
 }
@@ -322,10 +327,13 @@ struct AppRouteAudit {
     event: MobileAuditEvent,
     user_email: String,
     org_id: String,
-    code_id: Option<String>,
+    /// The pairing code (endpoint 3) or the page (endpoint 12) acted on.
+    target: Option<String>,
     install_id: String,
     /// Name, platform and app version, which only endpoints 3 and 4 carry.
     device: Option<(String, i16, String)>,
+    /// The device registration, which only endpoint 12 names.
+    registration_id: Option<String>,
     /// The session acted on; `None` before one exists.
     session_id: Option<String>,
 }
@@ -343,13 +351,14 @@ impl AppRouteAudit {
             event,
             user_email: row.user_email.clone(),
             org_id: row.org_id.clone(),
-            code_id: Some(row.id.clone()),
+            target: Some(row.id.clone()),
             install_id: req.install_id.clone(),
             device: Some((
                 req.device_name.clone(),
                 req.platform,
                 req.app_version.clone(),
             )),
+            registration_id: None,
             session_id,
         }
     }
@@ -360,13 +369,14 @@ impl AppRouteAudit {
             event,
             user_email: req.email.clone(),
             org_id: String::new(),
-            code_id: None,
+            target: None,
             install_id: req.install_id.clone(),
             device: Some((
                 req.device_name.clone(),
                 req.platform,
                 req.app_version.clone(),
             )),
+            registration_id: None,
             session_id,
         }
     }
@@ -377,10 +387,26 @@ impl AppRouteAudit {
             event,
             user_email: session.user_email.clone(),
             org_id: String::new(),
-            code_id: None,
+            target: None,
             install_id: session.install_id.clone(),
             device: None,
+            registration_id: None,
             session_id: Some(session.id.clone()),
+        }
+    }
+
+    /// Endpoint 12's record of `outcome` on the page `ask` names. [pure][no-fail]
+    fn acknowledge(
+        outcome: &'static str,
+        session: &MobileSession,
+        ask: &PhoneAckRequest,
+        org_id: String,
+    ) -> Self {
+        Self {
+            org_id,
+            target: Some(ask.response_id.clone()),
+            registration_id: Some(ask.registration_id.clone()),
+            ..Self::session(MobileAuditEvent::Acknowledge(outcome), session)
         }
     }
 
@@ -395,8 +421,21 @@ impl AppRouteAudit {
             body["platform"] = (*platform).into();
             body["app_version"] = app_version.as_str().into();
         }
+        if let Some(registration_id) = &self.registration_id {
+            body["registration_id"] = registration_id.as_str().into();
+        }
         body.to_string()
     }
+}
+
+/// How an admitted endpoint 12 call ended: the phone's answer, and what the audit record names.
+#[cfg(any(feature = "enterprise", test))]
+struct PhoneAckDone {
+    /// Empty when this phone was not sent the page.
+    org_id: String,
+    /// `None` leaves no record.
+    event: Option<&'static str>,
+    response: Response,
 }
 
 /// The caller's address and agent, as `audit_middleware` records them.
@@ -605,7 +644,7 @@ pub async fn receipts(req: Request) -> Response {
 pub async fn acknowledge(req: Request) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        acknowledge_call(req).await
+        acknowledge_call(req, &audit_app_route).await
     }
     #[cfg(not(feature = "enterprise"))]
     {
@@ -902,13 +941,14 @@ async fn test_claims(test_id: &str, now: i64) -> Option<TestClaims> {
 
 /// Endpoint 12: admit, then [`phone_acknowledge`] over the store and the page route's calls.
 #[cfg(feature = "enterprise")]
-async fn acknowledge_call(req: Request) -> Response {
+async fn acknowledge_call(req: Request, write: &impl AsyncFn(AuditMessage)) -> Response {
     use config::meta::alerts::ack::AckSource;
     use openobserve_core::alerts::ack::{Act, Problem, Verb};
 
     use crate::request::oncall::{acknowledge_page, page_problem_for};
 
     let now = config::utils::time::now_micros();
+    let call = AppCall::new(req.extensions().get::<RealIp>().copied(), req.headers());
     let (parts, body) = req.into_parts();
     let admitted = admit_phone_call(
         &parts,
@@ -932,7 +972,24 @@ async fn acknowledge_call(req: Request) -> Response {
                 .await
                 .map(drop)
         };
-    phone_acknowledge(&session, &ask, standing, rule, read, acknowledge).await
+    let done = phone_acknowledge(&session, &ask, standing, rule, read, acknowledge).await;
+    record_acknowledge(&session, &ask, done, &call, write).await
+}
+
+/// Writes the call's audit record, if it leaves one, and hands back the phone's answer. [no-fail]
+#[cfg(feature = "enterprise")]
+async fn record_acknowledge(
+    session: &MobileSession,
+    ask: &PhoneAckRequest,
+    done: PhoneAckDone,
+    call: &AppCall,
+    write: &impl AsyncFn(AuditMessage),
+) -> Response {
+    let named = done
+        .event
+        .map(|event| AppRouteAudit::acknowledge(event, session, ask, done.org_id));
+    record(named, call, done.response.status(), write).await;
+    done.response
 }
 
 /// Still a member, not blocked, and allowed to act on pages, as the web route checks; `Err` is
@@ -1410,7 +1467,7 @@ async fn phone_acknowledge<S, G, R, A>(
         openobserve_core::alerts::ack::Verb,
         config::meta::alerts::ack::AckSource,
     ) -> A,
-) -> Response
+) -> PhoneAckDone
 where
     S: Future<Output = Result<Option<PhoneRefusal>, Response>>,
     G: Future<Output = Result<Option<openobserve_core::alerts::ack::Problem>, Response>>,
@@ -1421,36 +1478,56 @@ where
     use openobserve_core::alerts::ack::Verb;
 
     let device = match pushed_device(session, &ask.registration_id, &ask.response_id).await {
-        Ok(Some(device)) => device,
-        Ok(None) => return refused(PhoneRefusal::NOT_PUSHED),
-        Err(e) => return internal_error("acknowledge", &e),
+        Ok(Some(device)) => Ok(device),
+        Ok(None) => Err(refused(PhoneRefusal::NOT_PUSHED)),
+        Err(e) => Err(internal_error("acknowledge", &e)),
     };
-    let org = device.org_id;
-    match standing(org.clone()).await {
-        Ok(None) => {}
-        Ok(Some(refusal)) => return refused(refusal),
-        Err(resp) => return resp,
+    let org_id = device
+        .as_ref()
+        .map_or_else(|_| String::new(), |d| d.org_id.clone());
+    let mut tried = false;
+    let answer: Result<PhoneAckAnswer, Response> = async {
+        let org = device?.org_id;
+        if let Some(refusal) = standing(org.clone()).await? {
+            return Err(refused(refusal));
+        }
+        let problem = rule(org.clone()).await?;
+        let before = read(org.clone()).await?;
+        if let Some(answer) = ack_answer(&before, &session.user_email).answer() {
+            return Ok(answer);
+        }
+        // Set first: it saves group by group, so a failed one may still have changed the page.
+        tried = true;
+        acknowledge(org.clone(), problem, Verb::Acknowledge, AckSource::Mobile).await?;
+        let after = read(org).await?;
+        Ok(ack_answer(&after, &session.user_email).answer_after_ack())
     }
-    let problem = match rule(org.clone()).await {
-        Ok(problem) => problem,
-        Err(resp) => return resp,
-    };
-    let before = match read(org.clone()).await {
-        Ok(page) => page,
-        Err(resp) => return resp,
-    };
-    if let Some(answer) = ack_answer(&before, &session.user_email).answer() {
-        return Json(answer).into_response();
+    .await;
+    PhoneAckDone {
+        org_id,
+        event: acknowledge_event(&answer, tried),
+        response: answer.map_or_else(|resp| resp, |answer| Json(answer).into_response()),
     }
-    let acked = acknowledge(org.clone(), problem, Verb::Acknowledge, AckSource::Mobile).await;
-    if let Err(resp) = acked {
-        return resp;
+}
+
+/// Endpoint 12's audited outcome; one that was `tried` always has one. [pure][no-fail]
+#[cfg(any(feature = "enterprise", test))]
+fn acknowledge_event(
+    answer: &Result<PhoneAckAnswer, Response>,
+    tried: bool,
+) -> Option<&'static str> {
+    use openobserve_core::authz::unavailable::AUTHZ_HEADER;
+
+    match answer {
+        Ok(answer) => Some(answer.result),
+        Err(resp)
+            if resp.status() == StatusCode::FORBIDDEN
+                || resp.headers().contains_key(AUTHZ_HEADER) =>
+        {
+            Some("acknowledge_refused")
+        }
+        Err(_) => tried.then_some("acknowledge_unconfirmed"),
     }
-    let after = match read(org).await {
-        Ok(page) => page,
-        Err(resp) => return resp,
-    };
-    Json(ack_answer(&after, &session.user_email).answer_after_ack()).into_response()
 }
 
 /// Endpoint 11's answer for each decision. [pure]
@@ -1549,7 +1626,7 @@ fn app_route_audit(
             install_id: named.install_id.clone(),
         }),
         fleet_id: None,
-        target: named.code_id.clone(),
+        target: named.target.clone(),
         v2: Default::default(),
     }
 }
@@ -2750,12 +2827,16 @@ pub(crate) mod tests {
     }
 
     /// One record of each app route event, as endpoints 3-6 build them.
-    fn every_event() -> [AppRouteAudit; 7] {
+    fn every_event() -> [AppRouteAudit; 9] {
         use MobileAuditEvent::*;
         let pair = request("pc-secret", "i_1", "k1");
         let row = audit_row("acme", "ana@o2.ai");
         let login = audit_login("ana@o2.ai");
         let session = audit_session("ana@o2.ai");
+        let ask = PhoneAckRequest {
+            registration_id: "r_1".into(),
+            response_id: "p_1".into(),
+        };
         [
             AppRouteAudit::pair(Claimed, &row, &pair, None),
             AppRouteAudit::pair(Burned, &row, &pair, None),
@@ -2764,6 +2845,8 @@ pub(crate) mod tests {
             AppRouteAudit::login(Refused("invalid_credentials"), &login, None),
             AppRouteAudit::session(Refreshed, &session),
             AppRouteAudit::session(SignedOut, &session),
+            AppRouteAudit::acknowledge("still_paging", &session, &ask, "acme".into()),
+            AppRouteAudit::acknowledge("acknowledge_refused", &session, &ask, String::new()),
         ]
     }
 
@@ -2775,6 +2858,7 @@ pub(crate) mod tests {
                 "platform": 2, "app_version": "1.0.0"})
         };
         let bare = |event: &str| serde_json::json!({"event": event, "install_id": "i_1"});
+        let page = |event: &str| serde_json::json!({"event": event, "install_id": "i_1", "registration_id": "r_1"});
         let want = [
             device("claimed"),
             device("burned"),
@@ -2783,6 +2867,8 @@ pub(crate) mod tests {
             device("refused"),
             bare("refreshed"),
             bare("signed_out"),
+            page("still_paging"),
+            page("acknowledge_refused"),
         ];
         for (named, want) in every_event().iter().zip(want) {
             let got: serde_json::Value = serde_json::from_str(&named.body()).unwrap();
@@ -2801,7 +2887,7 @@ pub(crate) mod tests {
         let org = format!("t_mobile_audit_pair_{}", now());
         let owner = format!("ana_{org}@o2.ai");
         let named = |named: Option<AppRouteAudit>| {
-            named.map(|n| (n.event, n.code_id, n.user_email, n.org_id, n.install_id))
+            named.map(|n| (n.event, n.target, n.user_email, n.org_id, n.install_id))
         };
         let code = fresh_code(&org, &owner).await;
         let pc = code.pairing_code.as_str();
@@ -2848,7 +2934,7 @@ pub(crate) mod tests {
         pair_named(pc, "i_1", "k1", 42).await;
         let (_, burned) = pair_named(pc, "i_2", "k2", 11).await;
         assert_eq!(
-            burned.map(|n| (n.event, n.code_id, n.install_id)),
+            burned.map(|n| (n.event, n.target, n.install_id)),
             Some((MobileAuditEvent::Burned, Some(code.code_id), "i_2".into()))
         );
         let dead = pair_named(pc, "i_1", "k1", 42).await;
@@ -2885,6 +2971,18 @@ pub(crate) mod tests {
             (
                 ("DELETE", "v1/mobile/session", "", None),
                 StatusCode::NO_CONTENT,
+                Some("s_1"),
+                None,
+            ),
+            (
+                ("POST", "v1/mobile/acknowledge", "acme", Some("p_1")),
+                StatusCode::OK,
+                Some("s_1"),
+                None,
+            ),
+            (
+                ("POST", "v1/mobile/acknowledge", "", Some("p_1")),
+                StatusCode::FORBIDDEN,
                 Some("s_1"),
                 None,
             ),
@@ -2946,7 +3044,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// A5-R5: a 401 on 5 or 6 writes nothing; a refused login, by proof or password, writes one.
+    /// A5-R5, A13-R1: a 401 on 5, 6 or 12 writes nothing; a refused login, by proof or password,
+    /// writes one.
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn test_a_401_on_token_or_sign_out_writes_nothing_and_a_refused_login_one() {
@@ -2977,6 +3076,11 @@ pub(crate) mod tests {
             let res = refresh_call(None, token, &write).await;
             assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
         }
+        let ack = post("/api/v1/mobile/acknowledge", "{}".into());
+        assert_eq!(
+            acknowledge_call(ack, &write).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
         assert!(rows.borrow().is_empty(), "no verified caller, no record");
 
         let body = r#"{"email":"ana@o2.ai","password":"pw-secret","device_public_key":"k1",
@@ -3087,6 +3191,33 @@ pub(crate) mod tests {
                 ("v1/mobile/session", id, "i_1"),
             ]
         );
+    }
+
+    /// A13-R1, R4: an acknowledge that names an event writes one record; the answer is unchanged.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_an_acknowledge_records_once_and_keeps_its_answer() {
+        let rows = RefCell::new(Vec::new());
+        let write = async |m: AuditMessage| rows.borrow_mut().push(m);
+        let call = AppCall::new(None, &HeaderMap::new());
+        let session = audit_session("ana@o2.ai");
+        let ask = PhoneAckRequest {
+            registration_id: "r_1".into(),
+            response_id: "p_1".into(),
+        };
+        for event in [None, Some("acknowledged")] {
+            let done = PhoneAckDone {
+                org_id: "acme".into(),
+                event,
+                response: StatusCode::ACCEPTED.into_response(),
+            };
+            let resp = record_acknowledge(&session, &ask, done, &call, &write).await;
+            assert_eq!(resp.status(), StatusCode::ACCEPTED);
+        }
+        let rows = rows.borrow();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].org_id, "acme");
+        assert_eq!(rows[0].response_meta.http_response_code, 202);
     }
 
     /// Merge gate: while push is off, pair and login answer 403 `push_off` before reading the body.
@@ -3825,6 +3956,8 @@ pub(crate) mod tests {
             route_refuses: bool,
             reads: Vec<Option<&'a str>>,
             closed: bool,
+            ack_fails: bool,
+            event: Option<&'a str>,
             want: (StatusCode, &'a str, Option<&'a str>),
             steps: &'a [&'a str],
         }
@@ -3859,6 +3992,8 @@ pub(crate) mod tests {
             route_refuses: false,
             reads: vec![],
             closed: false,
+            ack_fails: false,
+            event: Some("acknowledge_refused"),
             want: (StatusCode::OK, "", None),
             steps: &[],
         };
@@ -3895,6 +4030,7 @@ pub(crate) mod tests {
             },
             Case {
                 name: "held by another",
+                event: Some("already_acknowledged"),
                 reads: vec![Some("bo@o2.ai")],
                 want: (StatusCode::OK, "already_acknowledged", Some("bo@o2.ai")),
                 steps: read_once,
@@ -3902,6 +4038,7 @@ pub(crate) mod tests {
             },
             Case {
                 name: "held by the caller",
+                event: Some("acknowledged"),
                 reads: vec![Some(&me)],
                 want: (StatusCode::OK, "acknowledged", Some(&me)),
                 steps: read_once,
@@ -3909,6 +4046,7 @@ pub(crate) mod tests {
             },
             Case {
                 name: "closed",
+                event: Some("resolved"),
                 reads: vec![None],
                 closed: true,
                 want: (StatusCode::OK, "resolved", None),
@@ -3917,6 +4055,7 @@ pub(crate) mod tests {
             },
             Case {
                 name: "unheld",
+                event: Some("acknowledged"),
                 reads: vec![None, Some(&me)],
                 want: (StatusCode::OK, "acknowledged", Some(&me)),
                 steps: acked,
@@ -3924,6 +4063,7 @@ pub(crate) mod tests {
             },
             Case {
                 name: "still paging for other groups",
+                event: Some("still_paging"),
                 reads: vec![None, None],
                 want: (StatusCode::OK, "still_paging", None),
                 steps: acked,
@@ -3931,8 +4071,33 @@ pub(crate) mod tests {
             },
             Case {
                 name: "race lost",
+                event: Some("already_acknowledged"),
                 reads: vec![None, Some("bo@o2.ai")],
                 want: (StatusCode::OK, "already_acknowledged", Some("bo@o2.ai")),
+                steps: acked,
+                ..plain()
+            },
+            Case {
+                name: "page gone before the acknowledge",
+                event: None,
+                want: (StatusCode::INTERNAL_SERVER_ERROR, "internal_error", None),
+                steps: read_once,
+                ..plain()
+            },
+            Case {
+                name: "acknowledge fails, perhaps partway",
+                reads: vec![None],
+                ack_fails: true,
+                event: Some("acknowledge_unconfirmed"),
+                want: (StatusCode::INTERNAL_SERVER_ERROR, "internal_error", None),
+                steps: &["standing", "rule", "read", "ack"],
+                ..plain()
+            },
+            Case {
+                name: "page unreadable after the acknowledge",
+                reads: vec![None],
+                event: Some("acknowledge_unconfirmed"),
+                want: (StatusCode::INTERNAL_SERVER_ERROR, "internal_error", None),
                 steps: acked,
                 ..plain()
             },
@@ -3964,13 +4129,22 @@ pub(crate) mod tests {
             };
             let read = |o: String| {
                 step("read", &o);
-                let holder = reads.borrow_mut().remove(0);
-                std::future::ready(Ok(page_held(holder, c.closed)))
+                let mut left = reads.borrow_mut();
+                let page = if left.is_empty() {
+                    Err(internal_error("read", &"down"))
+                } else {
+                    Ok(page_held(left.remove(0), c.closed))
+                };
+                std::future::ready(page)
             };
             let acknowledge = |o: String, _: Option<Problem>, verb: Verb, source: AckSource| {
                 step("ack", &o);
                 assert_eq!((verb, source), (Verb::Acknowledge, AckSource::Mobile));
-                std::future::ready(Ok(()))
+                std::future::ready(if c.ack_fails {
+                    Err(internal_error("ack", &"down"))
+                } else {
+                    Ok(())
+                })
             };
             let response_id = if c.pushed {
                 page.clone()
@@ -3981,13 +4155,21 @@ pub(crate) mod tests {
                 registration_id: d.id.clone(),
                 response_id,
             };
-            let resp = phone_acknowledge(&session, &ask, standing, rule, read, acknowledge).await;
-            let (status, body) = answer_of(resp).await;
+            let done = phone_acknowledge(&session, &ask, standing, rule, read, acknowledge).await;
+            let want_org = if c.pushed { org.as_str() } else { "" };
+            assert_eq!(
+                (done.event, done.org_id.as_str()),
+                (c.event, want_org),
+                "{}",
+                c.name
+            );
+            let (status, body) = answer_of(done.response).await;
             let body: serde_json::Value = serde_json::from_str(&body).unwrap();
             let named = body["result"]
                 .as_str()
                 .or(body["code"].as_str())
-                .or(body["error_code"].as_str());
+                .or(body["error_code"].as_str())
+                .or(body["error"].as_str());
             let (want_status, want_named, want_holder) = c.want;
             assert_eq!(
                 (status, named),
