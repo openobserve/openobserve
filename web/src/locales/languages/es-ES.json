@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count} política de escalado | {count} políticas de escalado",
     "countOncallTeamChannel": "{count} canal de equipo | {count} canales de equipo",
     "countAnomalyDetection": "{count} detector de anomalías | {count} detectores de anomalías",
-    "countIncidentIntegration": "{count} integración de incidentes | {count} integraciones de incidentes",
+    "countIncidentIntegration": "{count} fuente de alertas | {count} fuentes de alertas",
     "sectionOtherConsumers": "También usado por",
     "countDowntime": "{count} periodo de mantenimiento | {count} periodos de mantenimiento"
   },
@@ -34266,6 +34266,8 @@
       "saveFailed": "No se pudo guardar el destino.",
       "switched": "{name} ahora publica mediante la aplicación {product}",
       "switchedBack": "{name} vuelve a publicar mediante su webhook",
+      "switchBackTitle": "¿Volver al webhook?",
+      "switchBackMessage": "{name} vuelve a su webhook guardado. Sus mensajes pierden los botones Confirmar, Silenciar e Investigar.",
       "switchFailed": "No se pudo cambiar {name}: {reason}",
       "switchedAll": "{count} destino cambiado | {count} destinos cambiados",
       "switchThisDetail": "Cámbialo a la aplicación {product} para tener los botones Confirmar, Silenciar e Investigar. Su nombre, plantilla y alertas no cambian; Revertir restaura el webhook."

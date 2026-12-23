@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count} 个升级策略 | {count} 个升级策略",
     "countOncallTeamChannel": "{count} 个团队频道 | {count} 个团队频道",
     "countAnomalyDetection": "{count} 个异常检测器 | {count} 个异常检测器",
-    "countIncidentIntegration": "{count} 个事件集成 | {count} 个事件集成",
+    "countIncidentIntegration": "{count} 个告警源 | {count} 个告警源",
     "sectionOtherConsumers": "还被以下使用",
     "countDowntime": "{count} 个停机 | {count} 个停机"
   },
@@ -34266,6 +34266,8 @@
       "saveFailed": "无法保存该目标。",
       "switched": "{name} 现在通过 {product} 应用发布",
       "switchedBack": "{name} 已恢复通过其 Webhook 发布",
+      "switchBackTitle": "切换回 Webhook？",
+      "switchBackMessage": "{name} 将恢复使用其已保存的 Webhook。其消息将失去“确认”、“静默”和“调查”按钮。",
       "switchFailed": "无法切换 {name}：{reason}",
       "switchedAll": "{count} 个目标已切换 | {count} 个目标已切换",
       "switchThisDetail": "将其切换到 {product} 应用以获得确认、静音和调查按钮。其名称、模板和告警保持不变；切换回去即可恢复 Webhook。"

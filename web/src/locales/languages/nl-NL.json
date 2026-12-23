@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count} escalatiebeleid | {count} escalatiebeleidsregels",
     "countOncallTeamChannel": "{count} teamkanaal | {count} teamkanalen",
     "countAnomalyDetection": "{count} anomaliedetector | {count} anomaliedetectoren",
-    "countIncidentIntegration": "{count} incidentintegratie | {count} incidentintegraties",
+    "countIncidentIntegration": "{count} alarmbron | {count} alarmbronnen",
     "sectionOtherConsumers": "Ook gebruikt door",
     "countDowntime": "{count} onderhoudsperiode | {count} onderhoudsperiodes"
   },
@@ -34266,6 +34266,8 @@
       "saveFailed": "De bestemming kon niet worden opgeslagen.",
       "switched": "{name} plaatst nu berichten via de {product}-app",
       "switchedBack": "{name} plaatst weer berichten via de eigen webhook",
+      "switchBackTitle": "Terugschakelen naar webhook?",
+      "switchBackMessage": "{name} keert terug naar zijn opgeslagen webhook. De berichten verliezen de knoppen Bevestigen, Dempen en Onderzoeken.",
       "switchFailed": "Kon {name} niet overschakelen: {reason}",
       "switchedAll": "{count} bestemming overgeschakeld | {count} bestemmingen overgeschakeld",
       "switchThisDetail": "Schakel deze over naar de {product}-app voor de knoppen Bevestigen, Dempen en Onderzoeken. De naam, het sjabloon en de alarmen blijven hetzelfde; Terugschakelen herstelt de webhook."

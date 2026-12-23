@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count} 件のエスカレーションポリシー | {count} 件のエスカレーションポリシー",
     "countOncallTeamChannel": "{count} 件のチームチャネル | {count} 件のチームチャネル",
     "countAnomalyDetection": "{count} 件の異常検知器 | {count} 件の異常検知器",
-    "countIncidentIntegration": "{count} 件のインシデント連携 | {count} 件のインシデント連携",
+    "countIncidentIntegration": "{count} アラートソース | {count} アラートソース",
     "sectionOtherConsumers": "その他の使用元",
     "countDowntime": "{count} 件のダウンタイム | {count} 件のダウンタイム"
   },
@@ -34266,6 +34266,8 @@
       "saveFailed": "宛先を保存できませんでした。",
       "switched": "{name} は {product} アプリ経由で投稿するようになりました",
       "switchedBack": "{name} は再び Webhook 経由で投稿します",
+      "switchBackTitle": "Webhook に戻しますか？",
+      "switchBackMessage": "{name} は保存済みの Webhook に戻ります。そのメッセージには、確認、ミュート、調査のボタンが表示されなくなります。",
       "switchFailed": "{name} を切り替えられませんでした: {reason}",
       "switchedAll": "{count} 件の宛先を切り替えました | {count} 件の宛先を切り替えました",
       "switchThisDetail": "確認、ミュート、調査のボタンを使うため、{product} アプリに切り替えます。名前、テンプレート、アラートはそのままです。元に戻すと Webhook が復元されます。"

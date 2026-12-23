@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count} polityka eskalacji | polityki eskalacji: {count}",
     "countOncallTeamChannel": "{count} kanał zespołu | kanały zespołu: {count}",
     "countAnomalyDetection": "{count} detektor anomalii | detektory anomalii: {count}",
-    "countIncidentIntegration": "{count} integracja incydentów | integracje incydentów: {count}",
+    "countIncidentIntegration": "{count} źródło alertu | {count} źródeł alertu",
     "sectionOtherConsumers": "Używane również przez",
     "countDowntime": "{count} okno serwisowe | okna serwisowe: {count}"
   },
@@ -34266,6 +34266,8 @@
       "saveFailed": "Nie udało się zapisać miejsca docelowego.",
       "switched": "{name} publikuje teraz przez aplikację {product}",
       "switchedBack": "{name} znów publikuje przez swój webhook",
+      "switchBackTitle": "Przełączyć z powrotem na webhook?",
+      "switchBackMessage": "{name} wraca do zapisanego webhooka. Jego wiadomości tracą przyciski Potwierdź, Wycisz i Zbadaj.",
       "switchFailed": "Nie udało się przełączyć {name}: {reason}",
       "switchedAll": "Liczba przełączonych miejsc docelowych: {count} | Liczba przełączonych miejsc docelowych: {count}",
       "switchThisDetail": "Przełącz je na aplikację {product}, aby uzyskać przyciski Potwierdź, Wycisz i Zbadaj. Jego nazwa, szablon i alerty pozostają bez zmian; Przełącz z powrotem przywraca webhook."

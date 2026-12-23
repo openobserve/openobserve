@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count}개의 에스컬레이션 정책 | {count}개의 에스컬레이션 정책",
     "countOncallTeamChannel": "{count}개의 팀 채널 | {count}개의 팀 채널",
     "countAnomalyDetection": "{count}개의 이상 탐지기 | {count}개의 이상 탐지기",
-    "countIncidentIntegration": "{count}개의 인시던트 통합 | {count}개의 인시던트 통합",
+    "countIncidentIntegration": "{count} 알림 소스 | {count} 알림 소스",
     "sectionOtherConsumers": "다음에서도 사용",
     "countDowntime": "{count}개의 다운타임 | {count}개의 다운타임"
   },
@@ -34266,6 +34266,8 @@
       "saveFailed": "대상을 저장할 수 없습니다.",
       "switched": "{name}이(가) 이제 {product} 앱을 통해 게시됩니다",
       "switchedBack": "{name}이(가) 다시 웹훅을 통해 게시됩니다",
+      "switchBackTitle": "웹훅으로 되돌리시겠습니까?",
+      "switchBackMessage": "{name}이(가) 저장된 웹훅으로 되돌아갑니다. 해당 메시지에서 확인, 음소거, 조사 버튼이 사라집니다.",
       "switchFailed": "{name} 전환 실패: {reason}",
       "switchedAll": "{count}개 대상 전환됨 | {count}개 대상 전환됨",
       "switchThisDetail": "{product} 앱으로 전환하면 확인, 음소거 및 조사 버튼을 사용할 수 있습니다. 이름, 템플릿 및 알림은 그대로 유지되며, 되돌리기를 선택하면 웹훅이 복원됩니다."

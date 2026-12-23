@@ -447,7 +447,7 @@ export default defineComponent({
       fetching: false,
       forbidden: false as ForbiddenState,
       lastUpdatedAt: null as number | null,
-      filterQuery: "",
+      filterQuery: String(this.$route?.query.search ?? ""),
       showAddDrawer: false,
       editTargetIntegration: undefined as AlertSourceIntegration | undefined,
       integrations: [] as AlertSourceIntegration[],

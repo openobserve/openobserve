@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count} Eskalationsrichtlinie | {count} Eskalationsrichtlinien",
     "countOncallTeamChannel": "{count} Team-Kanal | {count} Team-Kanäle",
     "countAnomalyDetection": "{count} Anomalie-Detektor | {count} Anomalie-Detektoren",
-    "countIncidentIntegration": "{count} Vorfall-Integration | {count} Vorfall-Integrationen",
+    "countIncidentIntegration": "{count} Alarmquelle | {count} Alarmquellen",
     "sectionOtherConsumers": "Wird auch verwendet von",
     "countDowntime": "{count} Wartungsfenster | {count} Wartungsfenster"
   },
@@ -34266,6 +34266,8 @@
       "saveFailed": "Das Ziel konnte nicht gespeichert werden.",
       "switched": "{name} postet jetzt über die {product}-App",
       "switchedBack": "{name} postet wieder über seinen Webhook",
+      "switchBackTitle": "Zurück zum Webhook wechseln?",
+      "switchBackMessage": "{name} wechselt zurück zu seinem gespeicherten Webhook. Seine Nachrichten verlieren die Schaltflächen „Bestätigen“, „Stummschalten“ und „Untersuchen“.",
       "switchFailed": "{name} konnte nicht gewechselt werden: {reason}",
       "switchedAll": "{count} Ziel gewechselt | {count} Ziele gewechselt",
       "switchThisDetail": "Wechseln Sie es zur {product}-App, um Schaltflächen zum Bestätigen, Stummschalten und Untersuchen zu erhalten. Name, Vorlage und Alarme bleiben gleich; Zurückwechseln stellt den Webhook wieder her."

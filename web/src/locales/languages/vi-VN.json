@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count} chính sách leo thang | {count} chính sách leo thang",
     "countOncallTeamChannel": "{count} kênh nhóm | {count} kênh nhóm",
     "countAnomalyDetection": "{count} bộ phát hiện bất thường | {count} bộ phát hiện bất thường",
-    "countIncidentIntegration": "{count} tích hợp sự cố | {count} tích hợp sự cố",
+    "countIncidentIntegration": "{count} nguồn cảnh báo | {count} nguồn cảnh báo",
     "sectionOtherConsumers": "Cũng được sử dụng bởi",
     "countDowntime": "{count} thời gian bảo trì | {count} thời gian bảo trì"
   },
@@ -34266,6 +34266,8 @@
       "saveFailed": "Không thể lưu đích.",
       "switched": "{name} hiện đăng qua ứng dụng {product}",
       "switchedBack": "{name} lại đăng qua webhook của nó",
+      "switchBackTitle": "Chuyển lại sang webhook?",
+      "switchBackMessage": "{name} quay trở lại webhook đã lưu của nó. Các tin nhắn của nó sẽ mất nút Xác nhận, Tắt thông báo và Điều tra.",
       "switchFailed": "Không thể chuyển {name}: {reason}",
       "switchedAll": "{count} đích đã được chuyển | {count} đích đã được chuyển",
       "switchThisDetail": "Chuyển đích này sang ứng dụng {product} để có nút Tiếp nhận, Tạm tắt và Điều tra. Tên, mẫu và cảnh báo của đích không thay đổi; Chuyển lại sẽ khôi phục webhook."

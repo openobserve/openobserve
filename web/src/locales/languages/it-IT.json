@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count} policy di escalation | {count} policy di escalation",
     "countOncallTeamChannel": "{count} canale del team | {count} canali del team",
     "countAnomalyDetection": "{count} rilevatore di anomalie | {count} rilevatori di anomalie",
-    "countIncidentIntegration": "{count} integrazione di incidenti | {count} integrazioni di incidenti",
+    "countIncidentIntegration": "{count} sorgente di avviso | {count} sorgenti di avviso",
     "sectionOtherConsumers": "Utilizzato anche da",
     "countDowntime": "{count} downtime | {count} downtime"
   },
@@ -34266,6 +34266,8 @@
       "saveFailed": "Impossibile salvare la destinazione.",
       "switched": "{name} ora pubblica tramite l'app {product}",
       "switchedBack": "{name} pubblica di nuovo tramite il suo webhook",
+      "switchBackTitle": "Tornare al webhook?",
+      "switchBackMessage": "{name} torna al webhook salvato. I suoi messaggi perdono i pulsanti Prendi in carico, Silenzia e Indaga.",
       "switchFailed": "Impossibile cambiare {name}: {reason}",
       "switchedAll": "{count} destinazione cambiata | {count} destinazioni cambiate",
       "switchThisDetail": "Passala all'app {product} per i pulsanti Prendi in carico, Silenzia e Indaga. Il nome, il template e gli avvisi restano invariati; Torna indietro ripristina il webhook."
