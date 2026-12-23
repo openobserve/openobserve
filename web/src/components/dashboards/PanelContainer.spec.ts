@@ -2305,6 +2305,21 @@ describe("PanelContainer", () => {
       expect(wrapper.vm.hoverRevealClass).toContain("@max-[28rem]/panelbar:hidden");
     });
 
+    it("shows a heatmap's cut and duplicate rows as their own chips", async () => {
+      wrapper = mountWithChips();
+      const renderer = wrapper.findComponent({ name: "PanelSchemaRenderer" });
+      renderer.vm.$emit("heatmap-notice-update", { limits: ["cut"], duplicateRows: 2 });
+      await flushPromises();
+      expect(wrapper.find('[data-test="panel-notice-chip-heatmap-limit"]').text()).toBe(
+        "Display limited",
+      );
+      expect(wrapper.find('[data-test="panel-notice-chip-duplicate-rows"]').text()).toBe(
+        "Duplicate rows",
+      );
+      expect(wrapper.find('[data-test="panel-notice-chip-series-cap"]').exists()).toBe(false);
+      expect(wrapper.vm.hoverRevealClass).toContain("@max-[28rem]/panelbar:hidden");
+    });
+
     it("opens the Query Inspector when a chip is clicked", async () => {
       wrapper = mountWithChips();
       wrapper.vm.metaDataValue({ queries: [{ query: "SELECT 1", variables: [] }] });
