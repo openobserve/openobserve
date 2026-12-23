@@ -165,6 +165,14 @@ export default class DashboardPanel {
     await this.downloadCsv.click();
   }
 
+  /** Downloads the panel's data as "csv" or "json" from its menu; resolves to the saved file's path. */
+  async downloadPanelFile(panelName, kind) {
+    const download = this.page.waitForEvent("download", { timeout: 90000 });
+    if (kind === "csv") await this.downloadCsvPanel(panelName);
+    else await this.downloadJsonPanel(panelName);
+    return (await download).path();
+  }
+
   //move to another tab
   async movePanelToAnotherTab() {
     await this.editArrow.click();

@@ -23,8 +23,12 @@ import AdvisorFleetPicker from "./AdvisorFleetPicker.vue";
 import AdvisorMergeConfig from "./AdvisorMergeConfig.vue";
 import type { MergeStep } from "./useRuleSave";
 
-const { previewRule } = vi.hoisted(() => ({ previewRule: vi.fn() }));
+const { previewRule, copyToClipboard } = vi.hoisted(() => ({
+  previewRule: vi.fn(),
+  copyToClipboard: vi.fn(),
+}));
 
+vi.mock("@/utils/clipboard", () => ({ copyToClipboard }));
 vi.mock("@/composables/query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/composables/query")>()),
   useOrgId: () => ref("acme"),
@@ -63,7 +67,7 @@ async function mountConfig() {
     props: { stream: "requests_total", labels: ["pod"], step: { state: "checking" } },
     global: {
       plugins: [i18n, [VueQueryPlugin, { queryClient }]],
-      stubs: { OBanner: slot, OButton: { template: "<button><slot /></button>" } },
+      stubs: { OBanner: slot, OText: slot, OButton: { template: "<button><slot /></button>" } },
     },
   });
   await flushPromises();
@@ -81,12 +85,32 @@ describe("AdvisorMergeConfig", () => {
   it("offers the rule by hand, and as a Fleet draft once a diff was read", async () => {
     previewRule.mockResolvedValue(preview());
     const { wrapper, lastWrite } = await mountConfig();
-    expect(wrapper.findComponent(OCodeBlock).props("code")).toBe("processors: {}");
     expect(lastWrite()).toMatchObject({ id: "r1", target, path: "collector_manual" });
     const fleet = { choice: { config_id: "c", pipeline: "metrics" }, token: { latest_version: 1 } };
     wrapper.getComponent(AdvisorFleetPicker).vm.$emit("update:ready", fleet);
     await flushPromises();
     expect(lastWrite()).toMatchObject({ path: "fleet", fleet });
+    wrapper.unmount();
+  });
+
+  it("copies the YAML while it is closed, and shows it when it is opened", async () => {
+    previewRule.mockResolvedValue(preview());
+    const { wrapper } = await mountConfig();
+    expect(wrapper.findComponent(OCodeBlock).exists()).toBe(false);
+    await wrapper.find(at("yaml-copy")).trigger("click");
+    expect(copyToClipboard).toHaveBeenCalledWith("processors: {}", expect.anything());
+    await wrapper.find(at("yaml-toggle")).trigger("click");
+    expect(wrapper.findComponent(OCodeBlock).props("code")).toBe("processors: {}");
+    wrapper.unmount();
+  });
+
+  it("keeps the server's condition in view and says how often counts are added up", async () => {
+    previewRule.mockResolvedValue(preview());
+    const { wrapper } = await mountConfig();
+    expect(wrapper.find(at("note")).text()).toBe("note");
+    expect(wrapper.text()).toContain("every 30 seconds");
+    expect(wrapper.find(at("steps")).text()).toContain("Replace each <your …>");
+    expect(wrapper.find(at("steps")).text()).toContain('Click "I\'ve applied it".');
     wrapper.unmount();
   });
 
@@ -159,7 +183,7 @@ describe("AdvisorMergeConfig", () => {
     previewRule.mockResolvedValue(preview());
     await wrapper.find(at("retry")).trigger("click");
     await flushPromises();
-    expect(wrapper.findComponent(OCodeBlock).props("code")).toBe("processors: {}");
+    expect(wrapper.find(at("yaml-copy")).exists()).toBe(true);
     wrapper.unmount();
   });
 });
