@@ -34264,6 +34264,8 @@
       "saveFailed": "Não foi possível guardar o destino.",
       "switched": "{name} publica agora através da aplicação {product}",
       "switchedBack": "{name} volta a publicar através do seu webhook",
+      "switchBackTitle": "Voltar ao webhook?",
+      "switchBackMessage": "{name} regressa ao seu webhook guardado. As suas mensagens perdem os botões Confirmar, Silenciar e Investigar.",
       "switchFailed": "Não foi possível mudar {name}: {reason}",
       "switchedAll": "{count} destino mudado | {count} destinos mudados",
       "switchThisDetail": "Mude-o para a aplicação {product} para obter os botões Assumir, Silenciar e Investigar. O nome, o modelo e os alertas mantêm-se iguais; Reverter restaura o webhook."
