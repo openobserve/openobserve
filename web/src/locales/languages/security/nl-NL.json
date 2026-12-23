@@ -1124,6 +1124,10 @@
       "notifyFailingHint": "Deze regel is afgegaan, maar de laatste melding kon niet worden bezorgd. Controleer de bestemmingen in Geschiedenis.",
       "correlationWindow": "Bepaald door de tijdspanne van de correlatie",
       "createForbidden": "Voor het maken van een detectie is de Security-machtiging nodig",
+      "columnsForbidden": "Voor het toevoegen van de kolommen die deze regel leest is de Security-auteursmachtiging nodig, op een Security-bron die je kunt lezen",
+      "columnsFailed": "Kan de kolommen die deze regel leest niet toevoegen",
+      "columnsRefused": "Kan de kolommen die deze regel leest niet toevoegen: {reason}",
+      "unseenNotSource": "{stream} is geen Security-bron, dus de kolommen die deze regel leest ({fields}) kunnen niet worden toegevoegd. Neem de stream eerst op in de Security-bronnen.",
       "preview": {
         "run": "Voorvertoning op historie",
         "hint": "Voert de regel uit over het gekozen bereik zoals de planner dat doet en toont wat zou zijn afgegaan",
@@ -1771,12 +1775,10 @@
       "remove": {
         "action": "Verwijderen",
         "title": "Indicator verwijderen",
-        "message": "Verwijder {indicator} uit {table}? De lijst wordt gelezen en zonder deze indicator teruggeschreven, waarbij elke andere rij blijft zoals opgeslagen. Dit is niet atomair: indicatoren die iemand anders tijdens deze bewerking aan {table} toevoegt, gaan verloren.",
+        "message": "{indicator} verwijderen uit {table}? De server verwijdert elke rij die het bevat en behoudt elke andere rij en kolom. Bewerkingen op {table} worden één voor één uitgevoerd en bij een mislukte verwijdering wordt de lijst teruggezet.",
         "confirm": "Verwijderen",
         "done": "Verwijderd: {indicator} | {n} rijen met {indicator} verwijderd",
         "failed": "Kan de indicator niet verwijderen",
-        "tooLarge": "{table} heeft {n} rijen, meer dan deze pagina kan lezen, dus de lijst kan niet veilig opnieuw worden geschreven. Bewerk deze op de pagina Verrijkingstabellen.",
-        "unverified": "{table} kon niet volledig worden gelezen, dus kan het niet veilig worden herschreven. Probeer het opnieuw of bewerk het op de pagina Enrichment Tables.",
         "feedHint": "Deze lijst wordt vernieuwd vanuit een feed; verwijder de indicator bij de feed.",
         "feedUnknown": "Kon niet controleren of deze lijst van een URL wordt gevoed. Laad de pagina opnieuw om indicatoren te verwijderen.",
         "notFound": "{indicator} staat niet meer in {table}; mogelijk is deze al verwijderd."
@@ -1829,7 +1831,6 @@
         "allPresent": "Elke indicator staat al in {table}",
         "addedSkippedDupes": "Toegevoegd: {n} indicator aan {table}; {dupes} al aanwezig | Toegevoegd: {n} indicatoren aan {table}; {dupes} al aanwezig",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} heeft geen indicator-, ioc- of waardekolom, dus er kunnen geen indicatoren aan worden toegevoegd. Kies een andere lijst.",
         "replaceTitle": "De lijst vervangen",
         "replaceMessage": "Importeren zonder toevoegen vervangt {table} volledig: alle bestaande rijen, hun kolommen en instellingen worden verwijderd en alleen de indicatoren uit dit bestand blijven behouden.",
         "replaceConfirm": "Vervangen",
