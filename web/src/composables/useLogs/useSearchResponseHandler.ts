@@ -390,11 +390,7 @@ export const useSearchResponseHandler = () => {
     response: WebSocketSearchResponse,
   ) => {
     const counted = sumRows(response.content.results.hits);
-    const isStreamingAggs =
-      response.content?.streaming_aggs || searchObj.data.queryResults.streaming_aggs;
-    const previous = isStreamingAggs ? 0 : (searchObj.data.queryResults.rowCount?.value ?? 0);
-
-    setRowCount(previous + counted);
+    setRowCount((searchObj.data.queryResults.rowCount?.value ?? 0) + counted);
     searchObj.data.histogram.chartParams.title = getHistogramTitle();
     searchObj.data.histogram.chartParams.titleParts = getHistogramTitleParts();
   };
@@ -405,7 +401,9 @@ export const useSearchResponseHandler = () => {
   ) => {
     removeTraceId(response.content.trace_id ?? "");
 
-    searchObj.data.queryResults.streaming_aggs = response?.content?.streaming_aggs;
+    // Under streaming_aggs each partition counts every row so far. The flag stays out of
+    // queryResults, where a page's rows would read it and replace each other.
+    if (response.content?.streaming_aggs) delete searchObj.data.queryResults.rowCount;
 
     searchObj.data.queryResults.scan_size += response.content.results.scan_size;
     searchObj.data.queryResults.took += response.content.results.took;
