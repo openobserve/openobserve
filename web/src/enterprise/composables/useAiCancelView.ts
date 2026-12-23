@@ -19,6 +19,7 @@ import {
   onBeforeUnmount,
   provide,
   ref,
+  shallowRef,
   watch,
   type InjectionKey,
   type Ref,
@@ -33,8 +34,11 @@ interface AiCancelViewContext {
   refresh: () => void;
   onRefresh: () => void;
   onCancel: () => void;
+  /** Names what the page stands on now; Cancel keeps data only while it names the data shown. */
+  viewKey: () => string;
   addViewKey: (key: () => unknown) => () => void;
-  addCancelHandler: (handler: () => void) => () => void;
+  /** For a page whose results carry their own view: whether the main one fits what the page names now. */
+  keepWhile: (fits: () => boolean) => void;
 }
 
 const AI_CANCEL_VIEW: InjectionKey<AiCancelViewContext> = Symbol("aiCancelView");
@@ -47,21 +51,19 @@ export function provideAiCancelView(source: {
   refresh: () => void;
 }) {
   const keys = new Set<() => unknown>();
-  const cancelHandlers = new Set<() => void>();
   const viewKey = () => JSON.stringify([source.viewKey?.(), ...[...keys].map((key) => key())]);
 
-  const cancelled = ref(false);
+  // Cancel ended the last load.
+  const stopped = ref(false);
+  const isKept = ref(false);
+  const ownRule = shallowRef<(() => boolean) | null>(null);
+  const cancelled = computed(() => stopped.value && !(ownRule.value?.() ?? isKept.value));
   const cancelCount = ref(0);
   let shownView: string | null = null;
-  let cancelPending = false;
 
   watch(source.isLoading, (loading, wasLoading) => {
-    if (loading) {
-      cancelled.value = false;
-      cancelPending = false;
-      return;
-    }
-    if (wasLoading && !cancelPending) shownView = viewKey();
+    if (loading) stopped.value = false;
+    else if (wasLoading && !stopped.value) shownView = viewKey();
   });
 
   // An idle page shows its current view, even one restored from a cache without a load.
@@ -70,10 +72,9 @@ export function provideAiCancelView(source: {
   }
 
   function onCancel() {
-    cancelPending = true;
-    cancelled.value = shownView !== viewKey();
+    stopped.value = true;
+    isKept.value = shownView === viewKey();
     cancelCount.value++;
-    cancelHandlers.forEach((handler) => handler());
   }
 
   const refresh = () => {
@@ -87,14 +88,12 @@ export function provideAiCancelView(source: {
     refresh,
     onRefresh,
     onCancel,
+    viewKey,
     addViewKey: (key) => {
       keys.add(key);
       return () => keys.delete(key);
     },
-    addCancelHandler: (handler) => {
-      cancelHandlers.add(handler);
-      return () => cancelHandlers.delete(handler);
-    },
+    keepWhile: (fits) => (ownRule.value = fits),
   });
 
   return { cancelled, cancelCount, refresh };
@@ -105,13 +104,6 @@ export function useAiViewKey(key: () => unknown) {
   const ctx = inject(AI_CANCEL_VIEW, null);
   if (!ctx) return;
   onBeforeUnmount(ctx.addViewKey(key));
-}
-
-/** Runs a descendant's own cancel with the page's, for panels that load on their own. */
-export function useAiOnCancel(handler: () => void) {
-  const ctx = inject(AI_CANCEL_VIEW, null);
-  if (!ctx) return;
-  onBeforeUnmount(ctx.addCancelHandler(handler));
 }
 
 export function useAiCancelViewState() {

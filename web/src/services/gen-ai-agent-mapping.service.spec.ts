@@ -166,6 +166,53 @@ describe("listVersionsForCompare", () => {
     expect(versions).toEqual(["1.4.0", "1.5.0"]);
   });
 
+  it("asks again after a running request when afresh, instead of taking its answer", async () => {
+    const row = (version: string) => ({
+      data: {
+        agents: [
+          { name: "a", source_stream: "s", source_stream_type: "traces", env: "prod", version },
+        ],
+      },
+    });
+    const old = Promise.withResolvers<ReturnType<typeof row>>();
+    getMock.mockReturnValueOnce(old.promise).mockResolvedValueOnce(row("2"));
+    const calls = getMock.mock.calls.length;
+    const list = (afresh: boolean) =>
+      genAiAgentMappingService.listVersionsForCompare(
+        "org-afresh",
+        "a",
+        null,
+        nowMicros,
+        undefined,
+        afresh,
+      );
+    const running = list(false);
+    const [first, second] = [list(true), list(true)];
+    old.resolve(row("1"));
+    expect((await running)[0].version).toBe("1");
+    expect((await first)[0].version).toBe("2");
+    expect((await second)[0].version).toBe("2");
+    expect(getMock.mock.calls.length - calls).toBe(2);
+  });
+
+  it("does not ask again when aborted while it waits for a running request", async () => {
+    const old = Promise.withResolvers<{ data: { agents: never[] } }>();
+    getMock.mockReturnValueOnce(old.promise);
+    const calls = getMock.mock.calls.length;
+    const list = (afresh: boolean, signal?: AbortSignal) =>
+      genAiAgentMappingService.listVersionsForCompare(
+        ...(["org-aborted", "a", null, nowMicros, undefined, afresh, signal] as const),
+      );
+    const running = list(false);
+    const load = new AbortController();
+    const waiting = list(true, load.signal);
+    load.abort();
+    old.resolve({ data: { agents: [] } });
+    await running;
+    await expect(waiting).rejects.toThrow();
+    expect(getMock.mock.calls.length - calls).toBe(1);
+  });
+
   it("filters by agentName", async () => {
     getMock.mockResolvedValueOnce({
       data: {

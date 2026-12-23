@@ -373,6 +373,34 @@ describe("useLLMStreamQuery — executeQuery: incomplete answers", () => {
   });
 });
 
+describe("useLLMStreamQuery — executeQuery: onIncomplete", () => {
+  const run = (events: unknown[], end: unknown) => {
+    const onIncomplete = vi.fn();
+    const rows = useLLMStreamQuery().executeQuery("SELECT *", 1, 2, "traces", { onIncomplete });
+    const callbacks = mockFetchQueryDataWithHttpStream.mock.calls.at(-1)![1];
+    for (const e of events) callbacks.data(null, e);
+    callbacks.complete(null, end);
+    return { rows, onIncomplete };
+  };
+  const hits = { type: "search_response_hits", content: { results: { hits: [{ a: 1 }] } } };
+  const clamped = {
+    type: "search_response_metadata",
+    content: { results: { is_partial: true, function_error: ["clamped to 24h"], hits: [] } },
+  };
+
+  it("resolves a partial answer's rows and reports each server reason once", async () => {
+    const { rows, onIncomplete } = run([clamped, hits, clamped], { partial: false });
+    await expect(rows).resolves.toEqual([{ a: 1 }]);
+    expect(onIncomplete).toHaveBeenCalledTimes(1);
+    expect(onIncomplete).toHaveBeenCalledWith(["clamped to 24h"]);
+  });
+
+  it("reports a body cut before its end marker, and stays silent on a complete answer", async () => {
+    expect(run([hits], { partial: true }).onIncomplete).toHaveBeenCalledWith([]);
+    expect(run([hits], { partial: false }).onIncomplete).not.toHaveBeenCalled();
+  });
+});
+
 describe("useLLMStreamQuery — cancelAll", () => {
   // cancelAll fires `cancelStreamQueryBasedOnRequestId` for every
   // currently-active trace ID; an idle composable cancels nothing.

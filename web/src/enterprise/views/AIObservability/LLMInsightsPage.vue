@@ -50,6 +50,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :stream-name="streamName"
       :start-time="timeRange.startTime"
       :end-time="timeRange.endTime"
+      :refresh-key="pageRefreshKey"
+      :relative-window="dateState.valueType === 'relative'"
       class="min-h-0 flex-1"
     />
   </AiPageShell>
@@ -62,6 +64,7 @@ import AiPageShell from "@/enterprise/components/AIObservability/AiPageShell.vue
 import LLMInsightsDashboard from "@/plugins/traces/LLMInsightsDashboard.vue";
 import { useAiDateController } from "@/enterprise/composables/useAiDateController";
 import { useChildRefresh } from "@/enterprise/composables/useChildRefresh";
+import { clearInsightsCaches } from "@/plugins/traces/llmInsightsCache";
 
 defineOptions({ name: "AILLMInsightsPage" });
 
@@ -78,6 +81,7 @@ const {
 } = useAiDateController();
 
 const streamName = ref("");
+const pageRefreshKey = ref(0);
 const dashboardRef = ref<InstanceType<typeof LLMInsightsDashboard> | null>(null);
 
 // Compare mode makes windows per-version (sinceRollout/manual align), so the
@@ -109,6 +113,9 @@ const {
   // the shifted bounds into the URL (keeping the `period` form) so a share-link
   // captured right after refresh points at the same data the user just saw.
   onBeforeRefresh: () => {
+    // Clear caches before shifting timeRange so child watchers never hit stale entries during nextTick.
+    clearInsightsCaches();
+    pageRefreshKey.value++;
     if (dateState.value.valueType === "relative") {
       applyRelative(dateState.value.relativeTimePeriod ?? DEFAULT_RELATIVE);
       writeToUrl();
@@ -124,9 +131,13 @@ const {
 
 async function onDateChange(value: any) {
   // Only a user's own date pick forces and re-decides an auto mode; DateTime's replay on mount must not bypass the caches.
+  const userPicked = value?.userChangedValue === true;
+  if (userPicked) {
+    clearInsightsCaches();
+    pageRefreshKey.value++;
+  }
   onDateStateChange(value);
   await nextTick();
-  const userPicked = value?.userChangedValue === true;
   dashboardRef.value?.refresh?.(
     timeRange.value.startTime,
     timeRange.value.endTime,

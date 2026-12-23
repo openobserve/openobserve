@@ -119,7 +119,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :applied="searchQuery"
           :start-time="startTime"
           :end-time="endTime"
-          :error="searchError || (hasActiveFilters && error ? error : undefined)"
+          :error="searchError || (hasActiveFilters && kpiError ? kpiError : undefined)"
           :rejected="rejectedSearch"
           @apply="applySearch"
         />
@@ -207,7 +207,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :loading="versionCompare.loadingA.value || versionCompare.loadingB.value"
       class="flex-1 overflow-y-auto pb-3"
       data-test="llm-insights-compare-view"
-      @exit="exitCompareMode"
+      @exit="leaveCompareMode"
       @run="onCompareRun"
     />
 
@@ -231,13 +231,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <!-- A failed request, even a filter on first load, is a different signal from "no data yet". -->
       <OEmptyState
-        v-else-if="error && (hasLoadedOnce || hasActiveFilters)"
+        v-else-if="showsError"
         size="hero"
         illustration="broken-panel"
         variant="error"
         data-test="llm-insights-empty-error"
         :title="t('traces.lLMInsightsDashboard.failedToLoad')"
-        :description="raw(error || '')"
+        :description="raw(kpiError || '')"
         :actions="[{ id: 'retry', icon: 'refresh', titleKey: 'traces.lLMInsightsDashboard.retry' }]"
         @action="loadInsights()"
       />
@@ -341,7 +341,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
           </div>
         </KpiCardRow>
-        <div class="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+        <div v-if="hasEligibleStream" class="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
           <div
             v-for="panel in LLM_INSIGHTS_PANELS"
             :key="panel.id"
@@ -372,124 +372,135 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :samples-loading="dataHealthSamplesLoading"
           @rerun="loadDataHealth(true)"
           @load-samples="fetchSamples"
-          @view-trace="onViewTrace"
+          @view-trace="onHealthTrace"
         />
         <!-- A new agent version against the previous one. Enterprise only. -->
         <ReleaseWatchCard
           v-if="
-            genAiAgentMappingAccess.allowed && filterMode === 'agent' && releaseVariants.length > 1
+            hasEligibleStream &&
+            genAiAgentMappingAccess.allowed &&
+            filterMode === 'agent' &&
+            releaseVariants.length > 1
           "
           :variants="releaseVariants"
           :stream="effectiveStream"
+          :refresh-key="effectiveRefreshKey"
           class="mt-2.5"
           @open-compare="(p) => enterCompareMode({ a: p.prev.version!, b: p.next.version! })"
         />
-        <!-- KPI strip: keep a skeleton until the first KPI result lands so the
-           cards never flash zeros. The panels below render regardless, so
+        <!-- KPI strip: keep a skeleton until a KPI result of what the page names lands,
+           so the cards never flash zeros or another view. The panels below render regardless, so
            their queries fire in parallel with the KPI fetch. -->
-        <LLMInsightsSkeleton v-if="kpiLoading || !hasLoadedOnce" kpi-only class="mb-2.5" />
+        <LLMInsightsSkeleton v-if="kpiState === 'loading'" kpi-only class="mb-2.5" />
         <!-- KPI Cards Row -->
-        <KpiCardRow v-else :columns="5" class="mt-2.5 mb-2.5">
-          <div
-            v-for="card in kpiCards"
-            :key="card.id"
-            :data-test="`llm-insights-kpi-${card.id}`"
-            class="bg-card-glass-bg rounded-default border-border-default hover:border-border-strong hover:bg-surface-subtle relative flex min-w-0 cursor-pointer flex-col gap-1 border px-3.5 py-2.5 transition-colors max-lg:shrink-0 max-lg:basis-auto max-lg:gap-0.5 max-lg:px-2 max-lg:py-1.5"
-            @click="openKpiTraces(card)"
-          >
-            <!-- Stretched behind the content so the note stays a sibling control; its click bubbles to the tile. -->
-            <button
-              type="button"
-              class="rounded-default focus-visible:outline-focus-ring-accent absolute inset-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid"
-              :aria-labelledby="`llm-kpi-${card.id}-label llm-kpi-${card.id}-value`"
-              :data-test="`llm-insights-kpi-${card.id}-open`"
-            />
-            <!-- P95 rides its own (slower) query — skeleton the WHOLE card while
+        <template v-else>
+          <div v-if="kpiPartialReasons" class="mt-2.5 flex justify-end">
+            <LLMPartialChip :reasons="kpiPartialReasons" />
+          </div>
+          <KpiCardRow :columns="5" class="mt-2.5 mb-2.5">
+            <div
+              v-for="card in kpiCards"
+              :key="card.id"
+              :data-test="`llm-insights-kpi-${card.id}`"
+              class="bg-card-glass-bg rounded-default border-border-default hover:border-border-strong hover:bg-surface-subtle relative flex min-w-0 cursor-pointer flex-col gap-1 border px-3.5 py-2.5 transition-colors max-lg:shrink-0 max-lg:basis-auto max-lg:gap-0.5 max-lg:px-2 max-lg:py-1.5"
+              @click="openKpiTraces(card)"
+            >
+              <!-- Stretched behind the content so the note stays a sibling control; its click bubbles to the tile. -->
+              <button
+                type="button"
+                class="rounded-default focus-visible:outline-focus-ring-accent absolute inset-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid"
+                :aria-labelledby="`llm-kpi-${card.id}-label llm-kpi-${card.id}-value`"
+                :data-test="`llm-insights-kpi-${card.id}-open`"
+              />
+              <!-- P95 rides its own (slower) query — skeleton the WHOLE card while
                it loads, matching the initial strip skeleton tile (see
                LLMInsightsSkeleton). Its sparkline comes from the histogram, but
                showing a chart before the number reads as ready, so we hold both. -->
-            <template v-if="card.loading">
-              <span :id="`llm-kpi-${card.id}-label`" class="sr-only">{{ card.label }}</span>
-              <div class="relative mb-1 flex items-center justify-between gap-2">
-                <OSkeleton type="text" class="h-3 w-[60%]" />
-                <OSkeleton type="text" class="h-6 w-6 shrink-0" />
-              </div>
-              <OSkeleton type="text" class="relative h-6 w-[55%]" />
-            </template>
-            <template v-else>
-              <!-- The label stays visible at every width; a compact tile
+              <template v-if="card.loading">
+                <span :id="`llm-kpi-${card.id}-label`" class="sr-only">{{ card.label }}</span>
+                <div class="relative mb-1 flex items-center justify-between gap-2">
+                  <OSkeleton type="text" class="h-3 w-[60%]" />
+                  <OSkeleton type="text" class="h-6 w-6 shrink-0" />
+                </div>
+                <OSkeleton type="text" class="relative h-6 w-[55%]" />
+              </template>
+              <template v-else>
+                <!-- The label stays visible at every width; a compact tile
                  without it is a bare number. -->
-              <div class="relative flex flex-col gap-1 max-lg:gap-0.5">
-                <div
-                  :id="`llm-kpi-${card.id}-label`"
-                  class="mb-1 flex items-center justify-between gap-2 max-lg:mb-0"
-                >
-                  <OTooltip :content="card.tooltip" :disabled="!card.tooltip">
-                    <OTruncatedText
-                      as="div"
-                      class="text-2xs text-text-secondary leading-normal font-semibold"
+                <div class="relative flex flex-col gap-1 max-lg:gap-0.5">
+                  <div
+                    :id="`llm-kpi-${card.id}-label`"
+                    class="mb-1 flex items-center justify-between gap-2 max-lg:mb-0"
+                  >
+                    <OTooltip :content="card.tooltip" :disabled="!card.tooltip">
+                      <OTruncatedText
+                        as="div"
+                        class="text-2xs text-text-secondary leading-normal font-semibold"
+                      >
+                        {{ card.label }}
+                      </OTruncatedText>
+                    </OTooltip>
+                    <span
+                      class="rounded-default bg-surface-subtle text-text-secondary inline-flex h-6 w-6 shrink-0 items-center justify-center"
                     >
-                      {{ card.label }}
-                    </OTruncatedText>
-                  </OTooltip>
-                  <span
-                    class="rounded-default bg-surface-subtle text-text-secondary inline-flex h-6 w-6 shrink-0 items-center justify-center"
+                      <OIcon :name="card.icon" size="sm" />
+                    </span>
+                  </div>
+                  <div
+                    :id="`llm-kpi-${card.id}-value`"
+                    class="flex items-baseline gap-[0.2rem]"
+                    data-test="llm-insights-kpi-value"
                   >
-                    <OIcon :name="card.icon" size="sm" />
-                  </span>
-                </div>
-                <div
-                  :id="`llm-kpi-${card.id}-value`"
-                  class="flex items-baseline gap-[0.2rem]"
-                  data-test="llm-insights-kpi-value"
-                >
-                  <span
-                    v-if="card.prefix"
-                    class="text-text-secondary text-lg leading-none font-bold max-lg:text-base"
-                    >{{ card.prefix }}</span
+                    <span
+                      v-if="card.prefix"
+                      class="text-text-secondary text-lg leading-none font-bold max-lg:text-base"
+                      >{{ card.prefix }}</span
+                    >
+                    <span
+                      class="text-text-secondary text-2xl leading-none font-bold max-lg:text-lg"
+                    >
+                      {{ card.value }}
+                    </span>
+                    <span v-if="card.unit" class="text-compact text-text-secondary font-semibold">
+                      {{ card.unit }}
+                    </span>
+                  </div>
+                  <OButton
+                    v-if="card.note && card.onNote"
+                    variant="link"
+                    class="text-2xs self-start text-start"
+                    :data-test="card.noteTestId"
+                    @click.stop="card.onNote"
                   >
-                  <span class="text-text-secondary text-2xl leading-none font-bold max-lg:text-lg">
-                    {{ card.value }}
-                  </span>
-                  <span v-if="card.unit" class="text-compact text-text-secondary font-semibold">
-                    {{ card.unit }}
-                  </span>
-                </div>
-                <OButton
-                  v-if="card.note && card.onNote"
-                  variant="link"
-                  class="text-2xs self-start text-start"
-                  :data-test="card.noteTestId"
-                  @click.stop="card.onNote"
-                >
+                    <span
+                      :class="
+                        card.noteTone === 'warning'
+                          ? 'text-status-warning-text'
+                          : 'text-text-secondary'
+                      "
+                      >{{ card.note }}</span
+                    >
+                    <OTooltip v-if="card.noteTooltip" :content="card.noteTooltip" />
+                  </OButton>
                   <span
-                    :class="
-                      card.noteTone === 'warning'
-                        ? 'text-status-warning-text'
-                        : 'text-text-secondary'
-                    "
+                    v-else-if="card.note"
+                    class="text-2xs text-text-secondary"
+                    :data-test="card.noteTestId"
                     >{{ card.note }}</span
                   >
-                  <OTooltip v-if="card.noteTooltip" :content="card.noteTooltip" />
-                </OButton>
-                <span
-                  v-else-if="card.note"
-                  class="text-2xs text-text-secondary"
-                  :data-test="card.noteTestId"
-                  >{{ card.note }}</span
-                >
-              </div>
-              <div class="relative mt-auto h-8 max-lg:hidden">
-                <KpiSparkline
-                  v-if="card.sparkData && card.sparkData.length > 1"
-                  :data="card.sparkData"
-                  :color="card.sparkColor"
-                  :height="32"
-                />
-              </div>
-            </template>
-          </div>
-        </KpiCardRow>
+                </div>
+                <div class="relative mt-auto h-8 max-lg:hidden">
+                  <KpiSparkline
+                    v-if="card.sparkData && card.sparkData.length > 1"
+                    :data="card.sparkData"
+                    :color="card.sparkColor"
+                    :height="32"
+                  />
+                </div>
+              </template>
+            </div>
+          </KpiCardRow>
+        </template>
 
         <!-- Trend panels (config-driven). The key carries the panel-cache id
            (stream + agent + window), so changing tab / agent / time range
@@ -499,7 +510,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            re-querying. Same selection + window → instant cache hit; a new one →
            a clean miss that fetches. -->
         <!-- One column below xl: at 1024 px a half-width panel leaves its table too narrow. -->
-        <div class="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+        <div v-if="hasEligibleStream" class="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
           <div
             v-for="panel in LLM_INSIGHTS_PANELS"
             :key="`${panel.id}::${panelCacheDashboardId}`"
@@ -513,10 +524,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <LLMTopErrorsTable
               v-if="panel.type === 'error-table'"
               :panel="panel"
-              :stream-name="effectiveStream"
-              :start-time="startTime"
-              :end-time="endTime"
-              :agent-filter="scopeClause"
+              :view="view"
               @drill="onDrill"
               @empty="(e: boolean) => (emptyTables[panel.id] = e)"
             />
@@ -524,20 +532,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <LLMFailingToolsTable
               v-else-if="panel.type === 'tool-table'"
               :panel="panel"
-              :stream-name="effectiveStream"
-              :start-time="startTime"
-              :end-time="endTime"
-              :agent-filter="scopeClause"
+              :view="view"
               @drill="onDrill"
               @empty="(e: boolean) => (emptyTables[panel.id] = e)"
             />
             <LLMSchemaPanel
               v-else
               :panel="panel"
-              :streamName="effectiveStream"
-              :startTime="startTime"
-              :endTime="endTime"
-              :agent-filter="scopeClause"
+              :view="view"
               :dashboard-id="panelCacheDashboardId"
               :folder-id="PANEL_CACHE_FOLDER"
               :alert-agent="effectiveAgent?.name ?? null"
@@ -548,10 +550,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <!-- Below the trends: it breaks the cost trend down. -->
         <LLMCostAttribution
-          :stream="effectiveStream"
-          :scope="scopeClause"
-          :start-time="startTime"
-          :end-time="endTime"
+          v-if="hasEligibleStream"
+          :view="view"
           class="mt-2.5"
           @filter="openAttributionTraces"
         />
@@ -567,12 +567,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- The traces behind a clicked chart point or tile. -->
     <LLMTraceListDrawer
       v-model:open="traceListOpen"
-      :stream="effectiveStream"
-      :scope="scopeClause"
+      :stream="traceListView?.stream ?? effectiveStream"
+      :scope="traceListView?.scope ?? ''"
       :selection="traceListSelection"
       :title="traceListTitle"
       :subtitle="traceListSubtitle"
-      @view-trace="onViewTrace"
+      @view-trace="(id: string) => traceListView && openTrace(id, traceListView)"
       @filter="onFilterToModel"
       @open-in-traces="openTraceListInTraces"
     />
@@ -583,7 +583,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { ref, computed, nextTick, onMounted, onUnmounted, watch } from "vue";
+import { ref, computed, nextTick, onMounted, onUnmounted, shallowRef, watch } from "vue";
 import type { AcceptableValue } from "reka-ui";
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
@@ -640,7 +640,17 @@ import {
   LLM_SPAN_FILTER,
   autoHistogramBucketMicros,
 } from "./config/llmInsightsPanels";
-import { kpiCache, selectionKey } from "./llmInsightsCache";
+import {
+  clearInsightsCaches,
+  kpiCache,
+  releaseVersionsCache,
+  selectionKey,
+} from "./llmInsightsCache";
+import { dropFolderPanelCache } from "@/composables/dashboard/usePanelCache";
+import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
+import { quantizeRange, queryClient } from "@/composables/query/queryClient";
+import { genAiAgentKeys } from "@/services/gen-ai-agent-mapping.querykeys";
+import { RETENTION_MS } from "./versionCompare/constants";
 import {
   largeStreamThreshold,
   useLargeStreamGate,
@@ -676,9 +686,11 @@ import {
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import AiScopeBar from "@/enterprise/components/AIObservability/AiScopeBar.vue";
 import AiCancelGate from "@/enterprise/components/AIObservability/AiCancelGate.vue";
-import { useAiViewKey } from "@/enterprise/composables/useAiCancelView";
+import { useAiCancelViewState } from "@/enterprise/composables/useAiCancelView";
+import { provideInsightsLoad, sameView, type InsightsView } from "./composables/useInsightsLoad";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import LLMPartialChip from "./LLMPartialChip.vue";
 import VersionCompareView from "@/enterprise/components/AIObservability/VersionCompareView.vue";
 import { useVersionCompare } from "./composables/useVersionCompare";
 import analytics from "@/services/product_analytics";
@@ -702,9 +714,26 @@ interface Props {
   streamName: string;
   startTime: number; // microseconds
   endTime: number; // microseconds
+  refreshKey?: number;
+  /** The window is a relative one ("last hour"), which moves with every load; false for picked dates. */
+  relativeWindow?: boolean;
 }
 
 const props = defineProps<Props>();
+const localRefreshGen = ref(0);
+let lastPageRefreshKey = props.refreshKey ?? 0;
+const effectiveRefreshKey = computed(() => (props.refreshKey ?? 0) + localRefreshGen.value);
+let disposed = false;
+// True while the latest loadInsights runs, from the stream list and agents through P95.
+const loadInFlight = ref(false);
+const pageLoad = provideInsightsLoad(
+  () => [
+    store.state.selectedOrganization?.identifier ?? "",
+    effectiveStream.value,
+    scopeClause.value,
+  ],
+  () => loadInFlight.value,
+);
 
 const {
   kpi,
@@ -712,19 +741,33 @@ const {
   loading: kpiLoading,
   p95Loading,
   p95Unavailable,
+  partialReasons: kpiPartialReasons,
+  view: kpiView,
+  lastRunAt,
   error,
   fetchAll,
   restore,
   cancelAll,
-  hasLoadedOnce,
+  clear: clearNumbers,
   availableStreams,
   streamsLoaded,
 } = useLLMInsights();
+const cancelView = useAiCancelViewState();
+const kpiFits = computed(() => pageLoad.fits(kpiView.value));
+// The body and its stamp stand on the KPIs; each panel under them checks what it holds itself.
+cancelView?.keepWhile(() => kpiFits.value);
+/** What the strip draws. Only this decides it: from the last result, what the page names and what still loads. */
+const kpiState = computed(() => {
+  if (kpiLoading.value || kpiPending.value || !kpiFits.value) return "loading";
+  return error.value ? "failed" : "ok";
+});
+const kpiError = computed(() => (kpiState.value === "failed" ? error.value : null));
 
 // AI data health also feeds the Total Cost tile's unpriced note.
 const {
   health: dataHealth,
   checkedWindow: dataHealthWindow,
+  checkedStream: dataHealthStream,
   loading: dataHealthLoading,
   error: dataHealthError,
   samples: dataHealthSamples,
@@ -733,7 +776,7 @@ const {
   fetchSamples,
   reset: resetDataHealth,
   cancel: cancelDataHealth,
-} = useLLMDataHealth();
+} = useLLMDataHealth(pageLoad.fits);
 const unpriced = computed(() => unpricedSummary(dataHealth.value));
 // The server lists the top 20 unpriced models; the tile and chart notes say so when there are more.
 const unpricedModelNames = computed(() => {
@@ -750,21 +793,25 @@ const unpricedModelNames = computed(() => {
 });
 function loadDataHealth(refresh = false, start = props.startTime, end = props.endTime) {
   const agent = effectiveAgent.value;
-  fetchHealth(store.state.selectedOrganization?.identifier ?? "", {
-    stream_name: effectiveStream.value,
-    start_time: start,
-    end_time: end,
-    ...agentHealthScope(agent),
-    env: agent?.env === ALL_AGENTS_VALUE ? undefined : agent?.env,
-    version: agent?.version,
-    refresh,
-  });
+  fetchHealth(
+    store.state.selectedOrganization?.identifier ?? "",
+    {
+      stream_name: effectiveStream.value,
+      start_time: start,
+      end_time: end,
+      ...agentHealthScope(agent),
+      env: agent?.env === ALL_AGENTS_VALUE ? undefined : agent?.env,
+      version: agent?.version,
+      refresh,
+    },
+    { viewKey: pageLoad.viewKey(), isRelative: props.relativeWindow },
+  );
 }
 // The tile's unpriced note comes from the health check, so open the window it counted.
 function openUnpricedTab() {
   router.push(
     pricingGapsRoute(
-      effectiveStream.value,
+      dataHealthStream.value || effectiveStream.value,
       store.state.selectedOrganization?.identifier ?? "",
       dataHealthWindow.value,
     ),
@@ -789,8 +836,7 @@ const agentsLoaded = ref(false);
 // `loading`, so without this the page would show stale stream data during that
 // gap. We show the full skeleton instead so the switch feels immediate.
 const switching = ref(false);
-// True while the latest loadInsights runs, from the stream list and agents through P95.
-const loadInFlight = ref(false);
+const kpiPending = ref(false);
 
 // Filter mode: "stream" = view a whole stream; "agent" = view a single agent,
 // whose source stream + trace filter both come from the agents API.
@@ -855,6 +901,7 @@ const pendingScope = ref<{ env: string; name: string; version: string; stream?: 
 // builder). Injected refs are the SAME instances the page owns.
 const {
   loadAgents: loadAgentList,
+  dropAgentsLoad,
   agentsError,
   agentsLoadFailed,
   agentEmpty,
@@ -891,9 +938,64 @@ const pinnedEnv = computed(() => (selectedEnv.value === ALL_AGENTS_VALUE ? "" : 
 // Read over the wide window: the previous version usually has no spans in a short window right after a rollout.
 const releaseVersionList = ref<GenAiAgentListItem[]>([]);
 let releaseVersionSeq = 0;
+let releaseVersionKey = "";
+let lastReleaseRefreshKey = effectiveRefreshKey.value;
+let versionsGeneration = releaseVersionsCache.getGeneration();
+const inFlightReleaseVersions = new Map<string, Promise<GenAiAgentListItem[]>>();
+
+function releaseVersionsScopeKey(
+  orgId: string,
+  agentName: string,
+  env: string | null,
+  pageStart: number,
+  nowMicros: number,
+): string {
+  const effectiveStart = Math.min(nowMicros - RETENTION_MS * 1000, pageStart || Infinity);
+  const { start, end } = quantizeRange(effectiveStart, nowMicros, MEDIUM_STALE_TIME);
+  return JSON.stringify([orgId, agentName, env ?? "", start, end]);
+}
+
+async function fetchReleaseVersions(
+  orgId: string,
+  agentName: string,
+  env: string | null,
+  pageStart: number,
+  bypassCache = false,
+): Promise<{ key: string; list: GenAiAgentListItem[] }> {
+  const nowMicros = Date.now() * 1000;
+  const key = releaseVersionsScopeKey(orgId, agentName, env, pageStart, nowMicros);
+  if (!bypassCache) {
+    if (key === releaseVersionKey && releaseVersionList.value.length > 0) {
+      return { key, list: releaseVersionList.value };
+    }
+    const cached = releaseVersionsCache.get(key);
+    if (cached !== undefined) return { key, list: cached };
+    const inflight = inFlightReleaseVersions.get(key);
+    if (inflight) return { key, list: await inflight };
+  }
+  const cacheGen = releaseVersionsCache.getGeneration();
+  // Until an answer asked for since the last clear lands, the shared query may still hold or fetch an older one.
+  const afresh = bypassCache || cacheGen !== versionsGeneration;
+  const request = genAiAgentMappingService
+    .listVersionsForCompare(orgId, agentName, env, nowMicros, pageStart, afresh, pageLoad.signal())
+    .then((list) => {
+      versionsGeneration = Math.max(versionsGeneration, cacheGen);
+      releaseVersionsCache.set(key, list, cacheGen);
+      return list;
+    })
+    .finally(() => {
+      if (inFlightReleaseVersions.get(key) === request) inFlightReleaseVersions.delete(key);
+    });
+  inFlightReleaseVersions.set(key, request);
+  return { key, list: await request };
+}
 
 async function loadReleaseVersions() {
   const mine = ++releaseVersionSeq;
+  const load = pageLoad.signal();
+  const isLate = () => load.aborted || mine !== releaseVersionSeq;
+  const forced = effectiveRefreshKey.value !== lastReleaseRefreshKey;
+  lastReleaseRefreshKey = effectiveRefreshKey.value;
   const orgId = store.state.selectedOrganization?.identifier;
   if (
     !genAiAgentMappingAccess.allowed ||
@@ -902,20 +1004,37 @@ async function loadReleaseVersions() {
     !selectedAgentName.value
   ) {
     releaseVersionList.value = [];
+    releaseVersionKey = "";
     return;
   }
-  const list = await genAiAgentMappingService
-    .listVersionsForCompare(
-      orgId,
-      selectedAgentName.value,
-      selectedEnv.value === "__unset__" || selectedEnv.value === ALL_AGENTS_VALUE
-        ? null
-        : selectedEnv.value || null,
-      Date.now() * 1000,
-      props.startTime,
-    )
-    .catch(() => []);
-  if (mine === releaseVersionSeq) releaseVersionList.value = list;
+  const env =
+    selectedEnv.value === "__unset__" || selectedEnv.value === ALL_AGENTS_VALUE
+      ? null
+      : selectedEnv.value || null;
+  if (forced) {
+    releaseVersionKey = "";
+    inFlightReleaseVersions.clear();
+    await queryClient.invalidateQueries({
+      queryKey: genAiAgentKeys.all(orgId),
+      refetchType: "none",
+    });
+    if (isLate()) return;
+  }
+  const res = await fetchReleaseVersions(
+    orgId,
+    selectedAgentName.value,
+    env,
+    props.startTime,
+    forced,
+  ).catch(() => null);
+  if (isLate()) return;
+  if (res !== null) {
+    releaseVersionKey = res.key;
+    releaseVersionList.value = res.list;
+  } else {
+    releaseVersionList.value = [];
+    releaseVersionKey = "";
+  }
 }
 
 watch(
@@ -925,8 +1044,9 @@ watch(
     selectedEnv,
     effectiveStream,
     () => store.state.selectedOrganization?.identifier,
-    // A refresh or a new window may follow a rollout.
+    () => props.startTime,
     () => props.endTime,
+    effectiveRefreshKey,
   ],
   loadReleaseVersions,
   { immediate: true },
@@ -965,13 +1085,43 @@ const filterClause = computed(() =>
 const scopeClause = computed(() =>
   [agentFilterClause.value, filterClause.value].filter(Boolean).join(" AND "),
 );
-useAiViewKey(() => [effectiveStream.value, scopeClause.value]);
+
+function viewOf(startTime: number, endTime: number): InsightsView {
+  const org = store.state.selectedOrganization?.identifier ?? "";
+  const stream = effectiveStream.value;
+  const scope = scopeClause.value;
+  return {
+    key: pageLoad.viewKey(),
+    cacheKey: selectionKey(org, stream, scope, startTime, endTime, props.relativeWindow),
+    stream,
+    scope,
+    startTime,
+    endTime,
+    refreshKey: effectiveRefreshKey.value,
+  };
+}
+// What the panels are asked for. What they show carries the view it was asked for itself.
+let viewLoad = pageLoad.signal();
+const view = computed<InsightsView>((prev) => {
+  // Nothing asks between a Cancel and the next load, and the window may change shortly before that load begins.
+  if (prev && pageLoad.isStopped()) return prev;
+  const next = viewOf(props.startTime, props.endTime);
+  // After a Cancel the same view is a new one, so a panel whose query it stopped asks again.
+  const isSameLoad = viewLoad === pageLoad.signal();
+  viewLoad = pageLoad.signal();
+  return isSameLoad ? sameView(next, prev) : next;
+});
 
 const scopeBarRef = ref<{ openAgentPicker: () => void } | null>(null);
 const searchBarRef = ref<{ focus: () => void } | null>(null);
 const streamStats = ref<Record<string, StreamSizeStats>>({});
 // Streams flagged as LLM-only never need the notice: every span there is one the page reads.
 const llmOnlyStreams = ref<string[]>([]);
+// Streams the user marked as not LLM. An agent's stream missing from the list is newer than it, not excluded.
+const excludedStreams = ref<string[]>([]);
+const hasEligibleStream = computed(
+  () => !!effectiveStream.value && !excludedStreams.value.includes(effectiveStream.value),
+);
 // "Pick an agent" holds the page in Agent mode until the user chooses one in the picker.
 const awaitingAgentPick = ref(false);
 // The window the last load ran over, so the notice and the hold judge the same range.
@@ -1059,11 +1209,12 @@ async function filterProblem(stream: string, query: string): Promise<string> {
 
 async function applySearch(query: string) {
   const mine = ++searchSeq;
+  const load = pageLoad.signal();
   searchError.value = "";
   rejectedSearch.value = "";
   if (query === searchQuery.value) return;
   const problem = query ? await filterProblem(effectiveStream.value, query) : "";
-  if (mine !== searchSeq) return;
+  if (load.aborted || mine !== searchSeq) return;
   if (problem) {
     searchError.value = problem;
     return;
@@ -1072,15 +1223,18 @@ async function applySearch(query: string) {
   loadInsights();
 }
 
-watch(error, async (e) => {
+/** A failed load may owe its error to the applied filter; then the filter goes back to the bar with the reason. */
+async function checkFailedFilter() {
   const query = searchQuery.value;
-  if (!e || !query || compareMode.value) return;
+  if (!query || compareMode.value) return;
+  const load = pageLoad.signal();
   const mine = ++searchSeq;
   const overlay = ++overlaySeq;
   checkingFilter.value = true;
   try {
     const problem = await filterProblem(effectiveStream.value, query);
-    if (!problem || mine !== searchSeq || query !== searchQuery.value) return;
+    if (load.aborted || overlay !== overlaySeq || !problem) return;
+    if (mine !== searchSeq || query !== searchQuery.value) return;
     searchQuery.value = "";
     searchError.value = problem;
     rejectedSearch.value = query;
@@ -1089,11 +1243,11 @@ watch(error, async (e) => {
     // A newer check owns the flag until it settles.
     if (overlay === overlaySeq) checkingFilter.value = false;
   }
-});
+}
 
 // Opens the matching traces in place so the dashboard's own filter stays as the user set it.
-function openAttributionTraces(dim: FilterDim, value: string) {
-  openTraceList({ seriesSql: FILTER_COLUMNS[dim], seriesValue: value }, raw(value));
+function openAttributionTraces(dim: FilterDim, value: string, of: InsightsView) {
+  openTraceList({ seriesSql: FILTER_COLUMNS[dim], seriesValue: value }, raw(value), of);
 }
 
 function setFilter(dim: FilterDim, value: string) {
@@ -1180,6 +1334,13 @@ function exitCompareMode() {
   lastComparePairKey.value = null;
 }
 
+/** Back to the page, which loads what it names now unless it already shows that. */
+function leaveCompareMode() {
+  exitCompareMode();
+  if (cancelView?.cancelled.value || loadInFlight.value) return;
+  if (!kpiFits.value || pageLoad.isStopped()) void loadInsights();
+}
+
 async function onCompareRun(payload: {
   a: GenAiAgentListItem;
   b: GenAiAgentListItem;
@@ -1252,25 +1413,6 @@ watch(
   },
 );
 
-// --- Panel result cache (the dashboards IndexedDB cache) --------------------
-// PanelSchemaRenderer restores a panel's data from IndexedDB on mount and skips
-// the query when the cache key matches — the same mechanism the Dashboards page
-// uses to survive panel remounts. It's keyed `folderId:dashboardId:panelId` and
-// is a no-op unless all three are non-empty (usePanelCache), so we mint a
-// stable, scoped identity for our panels:
-//   folder      → one constant bucket for this whole page.
-//   dashboardId → org + stream + agent + time window, so a different selection
-//                 or a new window is a clean miss (fresh fetch) while the same
-//                 one is a hit. Built from the agent NAME, never the SQL filter,
-//                 so no query text leaks into ids/URLs.
-//   panelId     → the schema's `llm-<panel.id>` (set in buildLLMPanelSchema).
-//
-// This SAME id is the canonical "which selection are we looking at" key for the
-// whole page: it's the panel dashboardId, the KPI cache key, AND the error
-// table's cache key (passed down as a prop) — so all three caches agree on one
-// identity instead of each deriving its own. `agentKey` is the agent variant, or
-// a placeholder when there's no agent (`_stream` on the Stream tab, `_none` on
-// the Agent tab before one resolves) — handled here, in one place.
 const PANEL_CACHE_FOLDER = "ai-llm-insights";
 // Env/version are part of the key: each variant filters to different data, so sharing a name must not share a cache slot.
 function selectionAgentKey(): string {
@@ -1289,6 +1431,7 @@ const panelCacheDashboardId = computed(() => {
     agentKey,
     props.startTime,
     props.endTime,
+    props.relativeWindow,
   );
 });
 // PanelSchemaRenderer (via its annotation composable) calls getDashboard() on
@@ -1304,18 +1447,54 @@ const panelCacheDashboardId = computed(() => {
 // Agent tab, whose id settles through several intermediate values during the
 // async agent lookup (each of which would otherwise remount a panel and fire
 // its own getDashboard).
-function ensurePanelCacheStub(id: string) {
+const MAX_DASHBOARD_STUBS = 60;
+const seededDashboardStubs = new Set<string>();
+
+function clearDashboardStubs() {
   const all = store.state.organizationData?.allDashboardData;
-  if (all && id && !all[id]) {
-    all[id] = {
-      title: "",
-      dashboardId: id,
-      tabs: [],
-      variables: { list: [] },
-      version: 5,
-    };
+  if (all) {
+    for (const id of seededDashboardStubs) delete all[id];
   }
+  seededDashboardStubs.clear();
 }
+
+function ensurePanelCacheStub(id: string) {
+  if (disposed) return;
+  const all = store.state.organizationData?.allDashboardData;
+  if (!all || !id) return;
+  if (all[id]) {
+    if (seededDashboardStubs.has(id)) {
+      seededDashboardStubs.delete(id);
+      seededDashboardStubs.add(id);
+    }
+    return;
+  }
+  if (seededDashboardStubs.size >= MAX_DASHBOARD_STUBS) {
+    for (const candidate of seededDashboardStubs) {
+      if (candidate === panelCacheDashboardId.value) continue;
+      seededDashboardStubs.delete(candidate);
+      delete all[candidate];
+      break;
+    }
+  }
+  all[id] = {
+    title: "",
+    dashboardId: id,
+    tabs: [],
+    variables: { list: [] },
+    version: 5,
+  };
+  seededDashboardStubs.add(id);
+}
+watch(
+  () => store.state.selectedOrganization?.identifier,
+  () => {
+    pageLoad.end();
+    releaseVersionKey = "";
+    clearDashboardStubs();
+  },
+  { flush: "sync" },
+);
 watch(panelCacheDashboardId, (id) => ensurePanelCacheStub(id), {
   immediate: true,
   flush: "sync",
@@ -1358,15 +1537,18 @@ const alertPackOpen = ref(false);
 // --- Click-through -----------------------------------------------------------
 const traceListOpen = ref(false);
 const traceListSelection = ref<TraceListSelection | null>(null);
+// The view of the result the list was opened from.
+const traceListView = shallowRef<InsightsView | null>(null);
 const traceListTitle = ref<I18nText>(raw(""));
 const traceListSubtitle = ref<I18nText | undefined>(undefined);
 
-function openTraceList(sel: Partial<TraceListSelection>, title: I18nText) {
+function openTraceList(sel: Partial<TraceListSelection>, title: I18nText, of: InsightsView) {
   const selection: TraceListSelection = {
-    startTime: props.startTime,
-    endTime: props.endTime,
+    startTime: of.startTime,
+    endTime: of.endTime,
     ...sel,
   };
+  traceListView.value = of;
   traceListSelection.value = selection;
   traceListTitle.value = title;
   const tz = store.state.timezone || "UTC";
@@ -1381,11 +1563,10 @@ function openTraceList(sel: Partial<TraceListSelection>, title: I18nText) {
 function onDrill(d: LLMPanelDrill) {
   const drill = d.panel.drill;
   if (!drill) return;
-  const start = d.atMicros ?? props.startTime;
+  const { startTime, endTime } = d.view;
+  const start = d.atMicros ?? startTime;
   const end =
-    d.atMicros !== null
-      ? d.atMicros + autoHistogramBucketMicros(props.startTime, props.endTime)
-      : props.endTime;
+    d.atMicros !== null ? d.atMicros + autoHistogramBucketMicros(startTime, endTime) : endTime;
   // The series past the top N fold into "others": no one value selects them.
   if (d.panel.query.topSeries?.others && d.series === "others") return;
   // Usage with no model (agent span only) lists those traces, not a model.
@@ -1395,13 +1576,13 @@ function onDrill(d: LLMPanelDrill) {
   // The title names the series; the only empty one is the Top errors row with no message.
   const series = d.series || t("aiObservability.panels.topErrors.noMessage");
   const bySeries = !!drill.seriesSql && !agentOnly;
-  const bucket = { from: Math.max(start, props.startTime), to: Math.min(end, props.endTime) };
+  const bucket = { from: Math.max(start, startTime), to: Math.min(end, endTime) };
   // Traces binned by their first span are judged over the whole window, as the chart counted them.
   const byStart = !!drill.byTraceStart && d.atMicros !== null;
   openTraceList(
     {
-      startTime: byStart ? props.startTime : bucket.from,
-      endTime: byStart ? props.endTime : bucket.to,
+      startTime: byStart ? startTime : bucket.from,
+      endTime: byStart ? endTime : bucket.to,
       ...(byStart ? { startedFrom: bucket.from, startedTo: bucket.to } : {}),
       seriesSql: bySeries ? drill.seriesSql : undefined,
       seriesValue: bySeries ? (d.series ?? undefined) : undefined,
@@ -1410,6 +1591,7 @@ function onDrill(d: LLMPanelDrill) {
       llmSpans: drill.llmSpans,
     },
     t("llmInsightsDrill.title", { panel: t(d.panel.titleKey), series }),
+    d.view,
   );
 }
 
@@ -1420,13 +1602,14 @@ function onFilterToModel(model: string) {
 
 function openTraceListInTraces() {
   const sel = traceListSelection.value;
-  if (!sel) return;
+  const of = traceListView.value;
+  if (!sel || !of) return;
   const series =
     sel.seriesSql && sel.seriesValue !== undefined
       ? `${sel.seriesSql} = ${sqlLiteral(sel.seriesValue)}`
       : "";
   const where = [
-    scopeClause.value,
+    of.scope,
     series,
     // A span filter cannot say "no errored span in the trace", so an OK bar opens its errored traces too.
     sel.errored ? "span_status = 'ERROR'" : "",
@@ -1440,7 +1623,7 @@ function openTraceListInTraces() {
   const href = router.resolve({
     name: "traces",
     query: {
-      stream: effectiveStream.value,
+      stream: of.stream,
       from: String(sel.startedFrom ?? sel.startTime),
       to: String(sel.startedTo ?? sel.endTime),
       query: b64EncodeUnicode(where),
@@ -1451,15 +1634,23 @@ function openTraceListInTraces() {
   window.open(href, "_blank");
 }
 
-function onViewTrace(traceId: string) {
+function openTrace(
+  traceId: string,
+  { stream, startTime, endTime }: Pick<InsightsView, "stream" | "startTime" | "endTime">,
+) {
   if (!traceId) return;
-  drawerTrace.value = {
-    traceId,
-    stream: effectiveStream.value,
-    startTime: props.startTime,
-    endTime: props.endTime,
-  };
+  drawerTrace.value = { traceId, stream, startTime, endTime };
   traceDrawerOpen.value = true;
+}
+
+function onHealthTrace(traceId: string) {
+  const window = dataHealthWindow.value;
+  if (!window) return;
+  openTrace(traceId, {
+    stream: dataHealthStream.value,
+    startTime: window.start,
+    endTime: window.end,
+  });
 }
 
 // Load the trace-stream list at most once per mount. Both the initial mount
@@ -1475,8 +1666,12 @@ async function loadTraceStreams() {
   streamsLoaded.value = false;
   try {
     const res: any = await getStreams("traces", false, false);
+    if (disposed) return;
     const list = res?.list || [];
     const llmStreams = list.filter((stream: any) => stream?.settings?.is_llm_stream !== false);
+    excludedStreams.value = list
+      .filter((stream: any) => stream?.settings?.is_llm_stream === false)
+      .map((stream: any) => stream.name);
     streamStats.value = Object.fromEntries(
       llmStreams.map((stream: any) => [stream.name, stream.stats ?? {}]),
     );
@@ -1492,34 +1687,17 @@ async function loadTraceStreams() {
       );
     }
   } catch (e) {
+    if (disposed) return;
     console.error("Error loading trace streams:", e);
     availableStreams.value = [];
     activeStream.value = "";
   } finally {
-    streamsLoaded.value = true;
+    if (!disposed) streamsLoaded.value = true;
   }
 }
 
-// Agents for the window, through useAgentScope's single loader (one request
-// per window bucket; `force` only on a user refresh). Then seed the panel-cache
-// stub for every selection at this window — the Stream tab plus each agent — so
-// a cold tab/agent switch that mounts the panels before the per-id sync watcher
-// fires still finds getDashboard a store lookup.
 async function loadAgents(start: number, end: number, force: boolean) {
   await loadAgentList(start, end, force);
-  const orgId = store.state.selectedOrganization?.identifier ?? "";
-  ensurePanelCacheStub(selectionKey(orgId, activeStream.value, "_stream", start, end));
-  for (const a of agents.value) {
-    ensurePanelCacheStub(
-      selectionKey(
-        orgId,
-        a.source_stream,
-        `${a.name}::${a.env ?? ""}::${a.version ?? ""}`,
-        start,
-        end,
-      ),
-    );
-  }
 }
 
 const hasData = computed(() => kpi.value.requestCount > 0);
@@ -1528,10 +1706,12 @@ const hasData = computed(() => kpi.value.requestCount > 0);
 // chosen stream lacks LLM instrumentation. Detect that specific case so we
 // can show a friendly empty state instead of the generic error fallback.
 const streamHasNoLLMFields = computed(() => {
-  if (!error.value) return false;
-  const msg = String(error.value);
+  const msg = kpiError.value ?? "";
   return /No field named\s+gen_ai_/i.test(msg);
 });
+
+// A failure says so, on a first load too; only a stream without LLM fields reads as "no data".
+const showsError = computed(() => !!kpiError.value && !streamHasNoLLMFields.value);
 
 // Drives the consolidated OEmptyState branch in the template. True for any
 // shape of "no LLM data right now": no LLM streams in the org, the active
@@ -1539,18 +1719,23 @@ const streamHasNoLLMFields = computed(() => {
 // came back empty. The dashboard's KPI tiles + trend panels render only
 // when this is false — so we never show "0" tiles next to empty charts.
 //
-// The "empty KPI" clause is gated on `!loading`: a refresh resets the KPI to
-// EMPTY_KPI before the new result lands, so without this guard the empty state
-// would flash mid-refresh (hasData briefly false while a fetch is in flight).
+// The "empty KPI" clause reads `kpiState`, so a load that still runs, failed or
+// was cancelled never reads as "no data".
 const isEmpty = computed<boolean>(
   () =>
     streamsLoaded.value &&
     (availableStreams.value.length === 0 ||
       streamHasNoLLMFields.value ||
+      (scopeReady.value &&
+        !agentEmpty.value &&
+        !awaitingAgentPick.value &&
+        largeStreamBytes.value === null &&
+        !hasEligibleStream.value) ||
       (largeStreamBytes.value === null &&
-        hasLoadedOnce.value &&
+        kpiState.value === "ok" &&
         !hasData.value &&
-        !kpiLoading.value &&
+        // A partial zero does not prove the window is empty.
+        !kpiPartialReasons.value &&
         !hasActiveFilters.value)),
 );
 // No LLM data at all here: the filter bar has nothing to narrow.
@@ -1651,7 +1836,8 @@ function tableSpansRow(id: string): boolean {
 
 // A tile lists the traces behind its number; the error tile lists only the failed ones.
 function openKpiTraces(card: KpiCard) {
-  openTraceList(card.id === "errors" ? { errored: true } : {}, card.label);
+  if (!kpiView.value) return;
+  openTraceList(card.id === "errors" ? { errored: true } : {}, card.label, kpiView.value);
 }
 
 const kpiCards = computed<KpiCard[]>(() => {
@@ -1768,31 +1954,28 @@ const kpiCards = computed<KpiCard[]>(() => {
   ];
 });
 
-// The KPI strip is dashboard-owned (fetched by useLLMInsights), so it can't ride
-// the chart panels' IndexedDB cache. `kpiCache` (shared module singleton — see
-// llmInsightsCache.ts) is its in-memory equivalent, keyed by the same
-// stream+agent+window scope and restored on a tab toggle / same-window revisit.
-function kpiCacheKey(start: number, end: number): string {
-  const agentKey = selectionAgentKey();
-  return selectionKey(
-    store.state.selectedOrganization?.identifier ?? "",
-    effectiveStream.value,
-    agentKey,
-    start,
-    end,
-  );
-}
-
-// Identity of the agent loadInsights last resolved and loaded for, and whether
-// a loadInsights is between loading the agents and settling the selection. The
+// Identity of the agent loadInsights last resolved and loaded for, and the load
+// that is between loading the agents and settling the selection. The
 // selected-agent watcher below skips both, so the selection loadInsights itself
 // seeds (the cascade's first-agent default, then the URL / remembered agent)
 // doesn't start a second load that remounts the panels and cancels their
 // queries.
 let loadedAgentKey = "";
-let resolvingScope = 0;
+let resolvingLoad = -1;
 // A load whose awaits resolve after a newer load began must not fetch, or its stale numbers win the tiles.
 let loadSeq = 0;
+
+/** A load with nothing to ask for: the one it replaces must not land, nor its failure cover this one's notice. */
+function endWithoutQueries() {
+  clearNumbers();
+  resetDataHealth();
+}
+
+/** Stops the totals and the health check of the load before; what was shown stays. */
+function endNumbers() {
+  cancelAll();
+  cancelDataHealth();
+}
 
 // Single fetch entry point. Always pulls from the current props (which the
 // parent keeps in sync via `recomputeInsightsTimeRange`). Stream selector
@@ -1806,34 +1989,65 @@ async function loadInsights(
   opts?: { force?: boolean; windowPicked?: boolean },
 ) {
   const mine = ++loadSeq;
+  const load = pageLoad.signal();
+  const isLate = () => load.aborted || mine !== loadSeq;
   loadInFlight.value = true;
+  // The load before may be the failed one that a check still runs for; this one has its own answer to the filter.
+  overlaySeq++;
+  checkingFilter.value = false;
+  // Before the waits below: an answer for the view left behind would replace what still fits.
+  endNumbers();
   try {
     const force = opts?.force ?? false;
     const start = startTime ?? props.startTime;
     const end = endTime ?? props.endTime;
     if (!start || !end) return;
+    if (force) {
+      const pageKey = props.refreshKey ?? 0;
+      if (pageKey !== lastPageRefreshKey) {
+        lastPageRefreshKey = pageKey;
+      } else {
+        clearInsightsCaches();
+        localRefreshGen.value++;
+      }
+      releaseVersionKey = "";
+      inFlightReleaseVersions.clear();
+      const orgId = store.state.selectedOrganization?.identifier;
+      if (orgId) {
+        // The charts keep their answers there, and one that mounts after this refresh must not restore an older one.
+        void dropFolderPanelCache(orgId, PANEL_CACHE_FOLDER);
+        await queryClient.invalidateQueries({
+          queryKey: genAiAgentKeys.all(orgId),
+          refetchType: "none",
+        });
+        if (isLate()) return;
+      }
+    }
     insightsWindow.value = { start, end };
-    // Stream-mode reads `effectiveStream` from `activeStream`, which is only set
-    // once the stream list loads — so make sure that's done before we fetch,
-    // regardless of whether this call raced ahead of the mount's stream load.
-    await ensureStreamsLoaded();
-    if (mine !== loadSeq) return;
-
-    // The agents list decides the mode (when the user didn't choose one), fills
-    // the Agent picker and the stream's agent count, and drives the
-    // "No agent identity found" banner — one request per window.
-    resolvingScope++;
+    // Start streams and agents in parallel; gen_ai/agents only needs org and time bounds.
+    resolvingLoad = mine;
     try {
-      if (genAiAgentMappingAccess.allowed && availableStreams.value.length > 0) {
-        const agentsLoad = loadAgents(start, end, force);
-        // Explicit Stream queries need no agent identity. Counts and the
-        // instrumentation banner can settle after the panels start loading.
-        if (!modeExplicit.value || filterMode.value === "agent") await agentsLoad;
+      const streamsLoad = ensureStreamsLoaded();
+      const agentsLoad =
+        genAiAgentMappingAccess.allowed &&
+        (!streamsLoaded.value || availableStreams.value.length > 0)
+          ? loadAgents(start, end, force)
+          : null;
+      await streamsLoad;
+      if (isLate()) return;
+      if (availableStreams.value.length === 0) {
+        scopeReady.value = true;
+        syncFilterUrl();
+        endWithoutQueries();
+        return;
+      }
+      if (agentsLoad && (!modeExplicit.value || filterMode.value === "agent")) {
+        await agentsLoad;
       }
     } finally {
-      resolvingScope--;
+      if (resolvingLoad === mine) resolvingLoad = -1;
     }
-    if (mine !== loadSeq) return;
+    if (isLate()) return;
     if ((!modeSettled || opts?.windowPicked) && !modeExplicit.value) {
       filterMode.value = resolveScopeMode(null, agents.value.length, agentsError.value);
     }
@@ -1870,36 +2084,38 @@ async function loadInsights(
 
     // Stream comes from the agent (Agent tab) or the picker (Stream tab).
     const stream = effectiveStream.value;
-    if (!stream) {
-      resetDataHealth();
+    if (!hasEligibleStream.value) {
+      endWithoutQueries();
       return;
     }
     // A large non-agent scan waits for "Pick an agent" or "Run anyway"; nothing queries meanwhile.
     if (largeStreamHold(start, end) !== null) {
-      cancelAll();
-      resetDataHealth();
+      endWithoutQueries();
       return;
     }
-    // Data health runs alongside (server-cached ~1 min; a manual refresh re-runs it).
     loadDataHealth(force, start, end);
 
-    // Per-selection KPI retention: restore the summary numbers for this exact
-    // stream+agent+window instead of refetching on a tab toggle. `force`
-    // (manual refresh) skips the cache.
-    const ck = kpiCacheKey(start, end);
-    if (!force && kpiCache.has(ck)) {
-      const snap = kpiCache.get(ck)!;
+    const asked = viewOf(start, end);
+    const snap = !force ? kpiCache.get(asked.cacheKey) : undefined;
+    if (snap !== undefined) {
       // Also supersedes an in-flight load for the previous selection, which would otherwise land on these tiles.
-      restore(snap);
-      lastRunAt.value = snap.lastRunAt;
+      restore({
+        ...snap,
+        view: { ...asked, startTime: snap.view.startTime, endTime: snap.view.endTime },
+      });
       return;
     }
 
+    const kpiGen = kpiCache.getGeneration();
+    // Drop the full-page switch skeleton before awaiting schema/KPIs so panels fetch in parallel.
+    kpiPending.value = true;
+    switching.value = false;
     const schema = await getStream(stream, "traces", true).catch(() => null);
-    if (mine !== loadSeq) return;
+    if (isLate()) return;
     const costStatusTracked = (schema?.schema ?? []).some(
       (f: { name: string }) => f.name === "gen_ai_usage_cost_status",
     );
+    kpiPending.value = false;
     const result = await fetchAll(
       stream,
       start,
@@ -1907,17 +2123,19 @@ async function loadInsights(
       effectiveAgent.value,
       filterClause.value,
       costStatusTracked,
+      { view: asked },
     );
+    if (isLate()) return;
+    if (error.value) void checkFailedFilter();
     // Snapshot this call's result so returning to this selection skips the network.
-    // A failed P95 is not cached, so a return to this selection asks for it again.
-    if (result && !p95Unavailable.value) {
-      kpiCache.set(ck, { ...result, lastRunAt: lastRunAt.value });
+    // A failed P95 or a partial answer is not cached, so a return to this selection asks for it again.
+    if (result && !result.p95Unavailable && !result.partialReasons) {
+      kpiCache.set(asked.cacheKey, { ...result, view: asked }, kpiGen);
     }
   } finally {
-    // The switch is resolved (data ready, or we bailed early) — drop the switch
-    // skeleton. Any in-flight KPI/panel fetch keeps its own skeleton from here.
-    if (mine === loadSeq) {
+    if (!isLate()) {
       switching.value = false;
+      kpiPending.value = false;
       loadInFlight.value = false;
     }
   }
@@ -1956,7 +2174,8 @@ watch(
     if (
       filterMode.value !== "agent" ||
       !scopeReady.value ||
-      resolvingScope > 0 ||
+      // Only the current load settles the selection; a pick made while an older one still waits needs its own load.
+      resolvingLoad === loadSeq ||
       key === loadedAgentKey
     ) {
       return;
@@ -1976,43 +2195,31 @@ async function refresh(startTime?: number, endTime?: number, force = true, windo
   await loadInsights(startTime, endTime, { force, windowPicked });
 }
 
-// "Last refreshed" timestamp for the whole-page refresh indicator. Stamped when
-// the KPI fetch settles (loading true→false), mirroring how the Logs page keys
-// its single last-refresh off `searchObj.loading`. Exposed to the page header,
-// which renders it via ORefreshButton.
-const lastRunAt = ref<number | null>(null);
-// Sync: a cache restore ends a load and then sets the snapshot's time, which a deferred stamp would overwrite.
-watch(
-  kpiLoading,
-  (isLoading, wasLoading) => {
-    if (wasLoading && !isLoading) lastRunAt.value = Date.now();
-  },
-  { flush: "sync" },
-);
 // The header's Cancel/Refresh: the whole load and a compare run, not just the KPI summary.
 const loading = computed(
   () => loadInFlight.value || versionCompare.loadingA.value || versionCompare.loadingB.value,
 );
 
-// The header's Cancel. The data health check and the agents list have no abort:
-// they run to the end, and the load they belonged to goes no further.
-function cancel() {
-  // A load still waiting on the stream list or the agents must not go on to fetch.
-  loadSeq++;
+// Cancel, another organization and leaving the page all end its load; nothing still on its way may land.
+pageLoad.onEnd(() => {
+  resolvingLoad = -1;
+  // The next load asks for itself: a request of this one may stop before it answers.
+  inFlightReleaseVersions.clear();
+  // The agents request is shared, so it runs on and only its result is dropped.
+  dropAgentsLoad();
   loadInFlight.value = false;
   switching.value = false;
-  // cancelAll ends `kpiLoading`, which the watcher above stamps as a run; a cancelled load is not one.
-  const stamped = lastRunAt.value;
-  cancelAll();
-  lastRunAt.value = stamped;
-  cancelDataHealth();
+  kpiPending.value = false;
+  endNumbers();
+  // The cost tile reads the health check, so it must be of the window the totals are of.
+  if (dataHealthWindow.value?.end !== kpiView.value?.endTime) resetDataHealth();
   versionCompare.cancel();
-  // A cancelled filter check never settles, so its result is dropped here.
-  searchSeq++;
-  overlaySeq++;
+  // A stopped filter check never settles, so its overlay ends here.
   checkingFilter.value = false;
   filterCheck.cancelAll();
-}
+});
+// The header's Cancel.
+const cancel = pageLoad.end;
 
 defineExpose({
   refresh,
@@ -2025,7 +2232,7 @@ defineExpose({
   // auto-exit-on-identity-change behavior (agent, env, stream) is assertable.
   compareMode,
   comparePair,
-  exitCompareMode,
+  exitCompareMode: leaveCompareMode,
   selectedAgentName,
   selectedEnv,
   selectedVersion,
@@ -2045,8 +2252,7 @@ onMounted(() => {
 // keeps streaming results to a component that's no longer there and
 // the user pays for work they don't see.
 onUnmounted(() => {
-  cancelAll();
-  versionCompare.cancel();
-  filterCheck.cancelAll();
+  disposed = true;
+  clearDashboardStubs();
 });
 </script>

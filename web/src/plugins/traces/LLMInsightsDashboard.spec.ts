@@ -28,9 +28,13 @@
 // ---------------------------------------------------------------------------
 
 // Like the real composable: resolves to this call's snapshot (the KPI cache stores it).
-const mockFetchAll = vi.fn(async () => ({ kpi: {}, sparklines: {} }));
+const fetchKpis = async (...args: unknown[]) => {
+  landKpis((args[6] as { view: InsightsView }).view);
+  return { kpi: {}, sparklines: {}, p95Unavailable: mockP95Unavailable.value };
+};
+const mockFetchAll = vi.fn(fetchKpis);
 const mockCancelAll = vi.fn();
-const mockRestore = vi.fn();
+const mockRestore = vi.fn((snap: { view: InsightsView }) => landKpis(snap.view));
 const mockGetStreams = vi.fn().mockResolvedValue({
   list: [
     { name: "default", settings: { is_llm_stream: true } },
@@ -72,7 +76,12 @@ const mockLoading = ref(false);
 const mockP95Loading = ref(false);
 const mockP95Unavailable = ref(false);
 const mockError = ref<string | null>(null);
-const mockHasLoadedOnce = ref(false);
+const mockLastRunAt = ref<number | null>(null);
+const mockKpiView = ref<InsightsView | null>(null);
+/** The KPIs of `asked` land; a window a test gave them stays. */
+function landKpis(asked: InsightsView) {
+  mockKpiView.value = { ...asked, ...mockKpiView.value, key: asked.key };
+}
 const mockAvailableStreams = ref<string[]>([]);
 const mockStreamsLoaded = ref(false);
 const mockHealth = ref<DataHealthResponse | null>(null);
@@ -92,13 +101,20 @@ vi.mock("./composables/useLLMInsights", () => ({
     loading: mockLoading,
     p95Loading: mockP95Loading,
     p95Unavailable: mockP95Unavailable,
+    partialReasons: ref(null),
+    view: mockKpiView,
     error: mockError,
-    hasLoadedOnce: mockHasLoadedOnce,
+    lastRunAt: mockLastRunAt,
     availableStreams: mockAvailableStreams,
     streamsLoaded: mockStreamsLoaded,
     fetchAll: mockFetchAll,
     restore: mockRestore,
     cancelAll: mockCancelAll,
+    clear: () => {
+      mockCancelAll();
+      mockKpiView.value = null;
+      mockError.value = null;
+    },
   }),
 }));
 
@@ -106,6 +122,7 @@ vi.mock("./composables/useLLMDataHealth", () => ({
   useLLMDataHealth: () => ({
     health: mockHealth,
     checkedWindow: ref(null),
+    checkedStream: ref("default"),
     loading: ref(false),
     error: ref(false),
     samples: ref(null),
@@ -199,7 +216,8 @@ import { b64DecodeUnicode } from "@/utils/zincutils";
 // The KPI cache is a module singleton (survives remounts in the app); clear it
 // between tests so a warmed entry from one mount doesn't suppress the fetch in
 // the next.
-import { kpiCache } from "./llmInsightsCache";
+import { clearInsightsCaches } from "./llmInsightsCache";
+import type { InsightsView } from "./composables/useInsightsLoad";
 import { ALL_AGENTS_VALUE } from "./llmAgentFilter";
 import { queryClient } from "@/composables/query/queryClient";
 import { rememberScope, storedScope } from "@/enterprise/composables/useAgentScope";
@@ -210,6 +228,17 @@ let panelMounts: string[] = [];
 
 // Earlier tests' dashboards would otherwise stay mounted and react to the shared mock refs.
 enableAutoUnmount(afterEach);
+
+/** What a clicked result was asked for: another stream and window than the page's own. */
+const SHOWN: InsightsView = {
+  key: "shown",
+  cacheKey: "shown",
+  stream: "shown-stream",
+  scope: "tenant_id = 'globex'",
+  startTime: 1_600_000_000_000_000,
+  endTime: 1_600_001_000_000_000,
+  refreshKey: 0,
+};
 
 /** Mount the dashboard with default props that satisfy the loadInsights guard. */
 let cancelView: ReturnType<typeof useAiCancelViewState> = null;
@@ -256,10 +285,10 @@ function mountDashboard(
           template: '<div data-test="llm-insights-search" />',
         },
         LLMTopErrorsTable: {
-          props: ["streamName"],
+          props: ["view"],
           template: '<div data-test="llm-top-errors" />',
-          mounted(this: { streamName: string }) {
-            panelMounts.push(this.streamName);
+          mounted(this: { view: InsightsView }) {
+            panelMounts.push(this.view.stream);
           },
         },
         KpiSparkline: { template: '<div data-test="kpi-sparkline" />' },
@@ -287,7 +316,7 @@ function mountDashboard(
 beforeEach(() => {
   // Fresh mock state for every test.
   vi.clearAllMocks();
-  kpiCache.clear();
+  clearInsightsCaches();
   queryClient.clear();
   mockP95Unavailable.value = false;
   mockPanelQuery.mockImplementation(async () => []);
@@ -299,7 +328,8 @@ beforeEach(() => {
   mockListVersionsForCompare.mockResolvedValue([]);
   mockStoreState.selectedOrganization = { identifier: "test-org" };
   mockKpi.value = {
-    requestCount: 0,
+    // A window with no LLM call at all reads as "no data".
+    requestCount: 1,
     traceCount: 0,
     errorCount: 0,
     totalTokens: 0,
@@ -316,7 +346,8 @@ beforeEach(() => {
   mockLoading.value = false;
   mockP95Loading.value = false;
   mockError.value = null;
-  mockHasLoadedOnce.value = false;
+  mockKpiView.value = null;
+  mockLastRunAt.value = null;
   mockAvailableStreams.value = [];
   mockStreamsLoaded.value = false;
   mockHealth.value = null;
@@ -383,7 +414,15 @@ describe("LLMInsightsDashboard — loadInsights guards", () => {
     mockFetchAll.mockClear();
     await (wrapper.vm as any).loadInsights(123, 456);
     // 4th arg is the selected agent (null = All Agents).
-    expect(mockFetchAll).toHaveBeenCalledWith("default", 123, 456, null, "", false);
+    expect(mockFetchAll).toHaveBeenCalledWith(
+      "default",
+      123,
+      456,
+      null,
+      "",
+      false,
+      expect.anything(),
+    );
   });
 
   // Default path — no args means use props. `force` bypasses the in-memory KPI
@@ -401,6 +440,7 @@ describe("LLMInsightsDashboard — loadInsights guards", () => {
       null,
       "",
       false,
+      expect.anything(),
     );
   });
 
@@ -468,7 +508,15 @@ describe("LLMInsightsDashboard — refresh (parent entry point)", () => {
     await flushPromises();
     mockFetchAll.mockClear();
     await (wrapper.vm as any).refresh(999, 1999);
-    expect(mockFetchAll).toHaveBeenCalledWith("default", 999, 1999, null, "", false);
+    expect(mockFetchAll).toHaveBeenCalledWith(
+      "default",
+      999,
+      1999,
+      null,
+      "",
+      false,
+      expect.anything(),
+    );
   });
 
   // No args → behaves like a normal loadInsights (falls back to props).
@@ -484,6 +532,7 @@ describe("LLMInsightsDashboard — refresh (parent entry point)", () => {
       null,
       "",
       false,
+      expect.anything(),
     );
   });
 });
@@ -495,6 +544,12 @@ describe("LLMInsightsDashboard — refresh (parent entry point)", () => {
 describe("LLMInsightsDashboard — onStreamChange", () => {
   // Stream-selector change → fetch with the new stream + current props.
   it("fetches with the new active stream", async () => {
+    mockGetStreams.mockResolvedValue({
+      list: [
+        { name: "default", settings: { is_llm_stream: true } },
+        { name: "other", settings: { is_llm_stream: true } },
+      ],
+    });
     const wrapper = mountDashboard();
     await flushPromises();
     mockFetchAll.mockClear();
@@ -508,6 +563,7 @@ describe("LLMInsightsDashboard — onStreamChange", () => {
       null,
       "",
       false,
+      expect.anything(),
     );
   });
 
@@ -711,7 +767,8 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
   async function mountMidLoad(summaryOut: boolean) {
     // A cancelled load resolves to null, which the default mock's return type leaves out.
     const kpiFetch = Promise.withResolvers<null>();
-    mockFetchAll.mockImplementationOnce(() => {
+    mockFetchAll.mockImplementationOnce((...args) => {
+      if (!summaryOut) landKpis((args[6] as { view: InsightsView }).view);
       mockLoading.value = summaryOut;
       mockP95Loading.value = true;
       return kpiFetch.promise as never;
@@ -752,9 +809,8 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
     expect(wrapper.find('[data-test="llm-top-errors"]').exists()).toBe(true);
   });
 
-  it("shows the cancelled state when only P95 was still out, stopping the panels' queries so none fills in", async () => {
+  it("keeps the KPIs that landed when only P95 was still out, and stops the panels' queries so none fills in", async () => {
     mockKpi.value = { ...mockKpi.value, requestCount: 10, traceCount: 5 };
-    mockHasLoadedOnce.value = true;
     const toolsQuery = Promise.withResolvers<unknown[]>();
     mockPanelQuery.mockImplementation(() => toolsQuery.promise);
     const { wrapper, cancel } = await mountMidLoad(false);
@@ -764,17 +820,17 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
     await cancel();
 
     expect(mockPanelCancelAll).toHaveBeenCalled();
-    expect(wrapper.find('[data-test="llm-insights-cancelled"]').exists()).toBe(true);
     toolsQuery.resolve([{ tool: "search", calls: 4, failures: 2 }]);
     await flushPromises();
-    expect(wrapper.find('[data-test="llm-insights-cancelled"]').exists()).toBe(true);
-    expect(wrapper.find('[data-test="llm-failing-tools"]').exists()).toBe(false);
-    expect(wrapper.find('[data-test="llm-insights-kpi-value"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="llm-insights-cancelled"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="llm-insights-kpi-value"]').exists()).toBe(true);
+    const tools = wrapper.find('[data-test="llm-failing-tools"]').text();
+    expect(tools).toContain("emptyState.searchCancelled.title");
+    expect(tools).not.toContain("search ");
   });
 
   it("shows the cancelled state, not the previous window's totals, on leaving a compare whose main load was cancelled", async () => {
     mockKpi.value = { ...mockKpi.value, requestCount: 10, traceCount: 5 };
-    mockHasLoadedOnce.value = true;
     const { wrapper, vm } = mountInView();
     await headerRefresh(vm);
     await flushPromises();
@@ -827,7 +883,7 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
     expect(mockFetchAll).not.toHaveBeenCalled();
   });
 
-  it("reads as loading through P95 and a compare run after the summary lands, stamping the run when the summary settles", async () => {
+  it("reads as loading through P95 and a compare run after the summary lands", async () => {
     const kpiFetch = Promise.withResolvers<null>();
     mockFetchAll.mockImplementationOnce(() => {
       mockLoading.value = true;
@@ -841,15 +897,12 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
     expect(vm.loading).toBe(true);
 
     mockLoading.value = false;
-    const stamp = vm.lastRunAt;
-    expect(stamp).not.toBeNull();
     expect(vm.loading).toBe(true);
 
     mockP95Loading.value = false;
     kpiFetch.resolve(null);
     await pending;
     expect(vm.loading).toBe(false);
-    expect(vm.lastRunAt).toBe(stamp);
 
     vm.compareMode = true;
     mockCompareLoadingA.value = true;
@@ -879,33 +932,55 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
     expect(wrapper.find('[data-test="llm-insights-cancelled"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="llm-insights-skeleton"]').exists()).toBe(false);
   });
+
+  it("keeps the agents list and the pick when the cancelled window's agents land late", async () => {
+    config.isEnterprise = "true";
+    mockRouteQuery.type = "agent";
+    const omp = agentAt("omp", "default", "production", "1");
+    const pi = agentAt("pi", "default", "production", "1");
+    mockListAgents.mockResolvedValue({ agents: [omp, pi] });
+    const { wrapper, vm } = mountInView();
+    const page = wrapper.findComponent(LLMInsightsDashboard).vm as any;
+    await vm.refresh();
+    page.selectedAgentName = "pi";
+    await flushPromises();
+
+    const late = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+    mockListAgents.mockReturnValue(late.promise);
+    const pending = page.refresh(1_700_002_000_000_000, 1_700_003_000_000_000);
+    await flushPromises();
+    headerCancel(vm);
+    late.resolve({ agents: [omp] });
+    await pending;
+    await flushPromises();
+    expect(page.agents).toEqual([omp, pi]);
+    expect(page.selectedAgentName).toBe("pi");
+
+    // The dropped request does not block the next load, which takes its answer.
+    await page.refresh(1_700_002_000_000_000, 1_700_003_000_000_000);
+    await flushPromises();
+    expect(page.agents).toEqual([omp]);
+    expect(page.selectedAgentName).toBe("omp");
+  });
 });
 
-describe("LLMInsightsDashboard — onViewTrace", () => {
-  it("opens the trace drawer with the current window, without leaving the page", async () => {
+describe("LLMInsightsDashboard — opening a trace", () => {
+  it("opens the trace over the window its list was asked for, without leaving the page", async () => {
     const wrapper = mountDashboard();
     await flushPromises();
     mockRouterPush.mockClear();
     const state = (wrapper.vm as any).$.setupState;
-    state.onViewTrace("trace-123");
+    state.openTrace("", SHOWN);
+    expect(state.traceDrawerOpen).toBe(false);
+    state.openTrace("trace-123", SHOWN);
     expect(mockRouterPush).not.toHaveBeenCalled();
     expect(state.traceDrawerOpen).toBe(true);
     expect(state.drawerTrace).toEqual({
       traceId: "trace-123",
-      stream: "default",
-      startTime: 1_700_000_000_000_000,
-      endTime: 1_700_001_000_000_000,
+      stream: "shown-stream",
+      startTime: SHOWN.startTime,
+      endTime: SHOWN.endTime,
     });
-  });
-
-  // Empty / missing trace_id is a no-op — defensive against the
-  // "view-link" column receiving a row without a trace_id field.
-  it("does nothing when traceId is empty", async () => {
-    const wrapper = mountDashboard();
-    await flushPromises();
-    mockRouterPush.mockClear();
-    (wrapper.vm as any).onViewTrace("");
-    expect(mockRouterPush).not.toHaveBeenCalled();
   });
 });
 
@@ -999,6 +1074,12 @@ describe("LLMInsightsDashboard — scope resolution", () => {
   beforeEach(() => {
     config.isEnterprise = "true";
     delete mockRouteQuery.type;
+    mockGetStreams.mockResolvedValue({
+      list: ["default", "s1", "s_hash", "s_staging", "s_prod"].map((name) => ({
+        name,
+        settings: { is_llm_stream: true },
+      })),
+    });
   });
 
   afterEach(() => {
@@ -1018,6 +1099,7 @@ describe("LLMInsightsDashboard — scope resolution", () => {
       null,
       "",
       false,
+      expect.anything(),
     );
     expect(wrapper.find("[data-test='llm-insights-no-agent-identity']").exists()).toBe(true);
     // The default mode stays out of the URL.
@@ -1081,6 +1163,7 @@ describe("LLMInsightsDashboard — scope resolution", () => {
       expect.objectContaining({ name: "omp" }),
       "",
       false,
+      expect.anything(),
     );
   });
 
@@ -1286,6 +1369,7 @@ describe("LLMInsightsDashboard — scope resolution", () => {
       null,
       "",
       false,
+      expect.anything(),
     ]);
   });
 
@@ -1326,11 +1410,154 @@ describe("LLMInsightsDashboard — scope resolution", () => {
       "production",
       expect.any(Number),
       1_700_000_000_000_000,
+      false,
+      expect.any(AbortSignal),
     );
     const card = wrapper.find("[data-test='release-watch']");
     expect(card.exists()).toBe(true);
     // One entry per version, at its rollout (earliest first_seen).
     expect(card.attributes("data-versions")).toBe("2@200,1@100");
+  });
+
+  it("does not mount panels or query KPIs when the selected agent stream is excluded", async () => {
+    mockRouteQuery.type = "agent";
+    mockGetStreams.mockResolvedValue({
+      list: [
+        { name: "default", settings: { is_llm_stream: true } },
+        { name: "excluded", settings: { is_llm_stream: false } },
+      ],
+    });
+    mockListAgents.mockResolvedValue({ agents: [agentAt("omp", "excluded", "production", "1")] });
+
+    const wrapper = await mountAndEnter();
+
+    expect(mockFetchAll).not.toHaveBeenCalled();
+    expect(panelMounts).toEqual([]);
+    expect(wrapper.find("[data-test='llm-insights-empty']").exists()).toBe(true);
+  });
+});
+
+describe("LLMInsightsDashboard — forced refresh", () => {
+  const agent = (name: string, stream = "default") =>
+    ({ name, env: "prod", version: "1", source_stream: stream }) as unknown as GenAiAgentListItem;
+  const edition = config.isEnterprise;
+
+  beforeEach(() => {
+    config.isEnterprise = "true";
+  });
+  afterEach(() => {
+    config.isEnterprise = edition;
+    mockFetchAll.mockImplementation(fetchKpis);
+  });
+
+  it("keeps the picked agent when a second refresh supersedes one still loading the agents", async () => {
+    delete mockRouteQuery.type;
+    mockListAgents.mockResolvedValue({ agents: [agent("first"), agent("picked")] });
+    const wrapper = mountDashboard();
+    await flushPromises();
+    await (wrapper.vm as any).refresh(undefined, undefined, false);
+    await flushPromises();
+    (wrapper.vm as any).selectedAgentName = "picked";
+    await flushPromises();
+
+    const slow = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+    mockListAgents.mockReturnValueOnce(slow.promise);
+    const older = (wrapper.vm as any).refresh(1_700_002_000_000_000, 1_700_003_000_000_000);
+    await flushPromises();
+    const newer = (wrapper.vm as any).refresh(1_700_004_000_000_000, 1_700_005_000_000_000);
+    await flushPromises();
+    slow.resolve({ agents: [agent("first")] });
+    await Promise.all([older, newer]);
+    await flushPromises();
+
+    expect((wrapper.vm as any).selectedAgentName).toBe("picked");
+    expect((mockFetchAll.mock.calls.at(-1) as unknown[])[1]).toBe(1_700_004_000_000_000);
+    expect((mockFetchAll.mock.calls.at(-1) as any[])[3]).toMatchObject({ name: "picked" });
+  });
+
+  it("loads a pick made while an older window's agents are still out", async () => {
+    delete mockRouteQuery.type;
+    mockListAgents.mockResolvedValue({ agents: [agent("first"), agent("picked")] });
+    const wrapper = mountDashboard();
+    await flushPromises();
+    const vm = wrapper.vm as any;
+    await vm.refresh(undefined, undefined, false);
+    await flushPromises();
+
+    const slow = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+    mockListAgents.mockReturnValueOnce(slow.promise);
+    const older = vm.refresh(1_700_002_000_000_000, 1_700_003_000_000_000, false);
+    await flushPromises();
+    await vm.refresh(1_700_004_000_000_000, 1_700_005_000_000_000, false);
+    await flushPromises();
+    mockFetchAll.mockClear();
+
+    vm.selectedAgentName = "picked";
+    await flushPromises();
+    expect(mockFetchAll).toHaveBeenCalledTimes(1);
+    expect((mockFetchAll.mock.calls[0] as any[])[3]).toMatchObject({ name: "picked" });
+
+    slow.resolve({ agents: [agent("first")] });
+    await older;
+    await flushPromises();
+    expect(vm.selectedAgentName).toBe("picked");
+    expect(mockFetchAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads an agent whose stream appeared after the page opened", async () => {
+    delete mockRouteQuery.type;
+    mockListAgents.mockResolvedValue({ agents: [agent("a", "default")] });
+    const wrapper = mountDashboard();
+    await flushPromises();
+    await (wrapper.vm as any).refresh(undefined, undefined, false);
+    await flushPromises();
+
+    mockListAgents.mockResolvedValue({ agents: [agent("b", "late")] });
+    mockFetchAll.mockClear();
+    await (wrapper.vm as any).refresh();
+    await flushPromises();
+
+    expect((mockFetchAll.mock.calls.at(-1) as unknown[])?.[0]).toBe("late");
+    expect(wrapper.find('[data-test="llm-insights-empty"]').exists()).toBe(false);
+  });
+
+  it("loads only the newest window when the stream, window and org change mid-load", async () => {
+    mockGetStreams.mockResolvedValue({
+      list: ["default", "other"].map((name) => ({ name, settings: { is_llm_stream: true } })),
+    });
+    const wrapper = mountDashboard();
+    await flushPromises();
+    const landings: Array<() => void> = [];
+    mockFetchAll.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          const n = landings.length;
+          landings.push(() => resolve({ kpi: { n }, sparklines: {} } as any));
+        }),
+    );
+    void (wrapper.vm as any).refresh(1_700_002_000_000_000, 1_700_003_000_000_000, false);
+    await flushPromises();
+    (wrapper.vm as any).activeStream = "other";
+    await flushPromises();
+    void (wrapper.vm as any).refresh(1_700_004_000_000_000, 1_700_005_000_000_000, false);
+    await flushPromises();
+    mockStoreState.selectedOrganization = { identifier: "org-b" };
+    void (wrapper.vm as any).refresh(1_700_004_000_000_000, 1_700_005_000_000_000, false);
+    await flushPromises();
+    // The oldest lands last.
+    for (const land of [...landings].reverse()) land();
+    await flushPromises();
+    mockFetchAll.mockClear();
+
+    await (wrapper.vm as any).refresh(1_700_004_000_000_000, 1_700_005_000_000_000, false);
+    expect(mockFetchAll).not.toHaveBeenCalled();
+    expect(mockRestore).toHaveBeenLastCalledWith(expect.objectContaining({ kpi: { n: 2 } }));
+
+    // Neither superseded load left an entry behind.
+    mockStoreState.selectedOrganization = { identifier: "test-org" };
+    void (wrapper.vm as any).refresh(1_700_004_000_000_000, 1_700_005_000_000_000, false);
+    await flushPromises();
+    expect(mockFetchAll).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1349,6 +1576,7 @@ describe("LLMInsightsDashboard — search filter", () => {
       null,
       `trace_id IN (SELECT trace_id FROM "default" WHERE (gen_ai_response_model = 'm'))`,
       false,
+      expect.anything(),
     );
     expect((mockRouterReplace.mock.calls.at(-1) as any[])[0].query.q).toBe(
       "gen_ai_response_model = 'm'",
@@ -1373,6 +1601,17 @@ describe("LLMInsightsDashboard — search filter", () => {
   };
   const searchState = (w: ReturnType<typeof mountDashboard>) =>
     (w.vm as unknown as { $: { setupState: SearchState } }).$.setupState;
+  /** Loads the page once more with the strip's queries failing; `check` answers the filter check that follows. */
+  const failLoad = (w: ReturnType<typeof mountDashboard>, check: () => Promise<unknown[]>) => {
+    mockPanelQuery.mockImplementation((async (sql: string) =>
+      sql.endsWith("LIMIT 1") ? check() : []) as never);
+    mockFetchAll.mockImplementationOnce((async () => {
+      mockError.value = "query failed";
+      return null;
+    }) as never);
+    void (w.vm as unknown as { refresh: () => Promise<void> }).refresh();
+    return flushPromises();
+  };
   const refusal = { response: { status: 400, data: { message: "unknown field 'gen_ai'" } } };
 
   it("keeps a filter the stream refuses off the page and tells the bar why", async () => {
@@ -1402,14 +1641,12 @@ describe("LLMInsightsDashboard — search filter", () => {
     const wrapper = mountDashboard();
     await flushPromises();
     mockFetchAll.mockClear();
-    mockPanelQuery.mockRejectedValueOnce(refusal);
-    mockError.value = "query failed";
-    await flushPromises();
+    await failLoad(wrapper, () => Promise.reject(refusal));
     const state = searchState(wrapper);
     expect(state.searchQuery).toBe("");
     expect(state.rejectedSearch).toBe("gen_ai.x = 1");
     expect(state.searchError).toBe("unknown field 'gen_ai'");
-    expect(mockFetchAll).toHaveBeenCalled();
+    expect(mockFetchAll).toHaveBeenCalledTimes(2);
   });
 
   it.each([429, 403, 408])("keeps the link's filter when its check gets a %i", async (status) => {
@@ -1417,14 +1654,14 @@ describe("LLMInsightsDashboard — search filter", () => {
     const wrapper = mountDashboard();
     await flushPromises();
     mockFetchAll.mockClear();
-    mockPanelQuery.mockRejectedValueOnce({ response: { status, data: { message: "busy" } } });
-    mockError.value = "query failed";
-    await flushPromises();
+    await failLoad(wrapper, () =>
+      Promise.reject({ response: { status, data: { message: "busy" } } }),
+    );
     const state = searchState(wrapper);
     expect(state.searchQuery).toBe("model = 'm'");
     expect(state.rejectedSearch).toBe("");
     expect(state.searchError).toBe("");
-    expect(mockFetchAll).not.toHaveBeenCalled();
+    expect(mockFetchAll).toHaveBeenCalledTimes(1);
   });
 
   type CheckState = SearchState & { checkingFilter: boolean };
@@ -1436,13 +1673,11 @@ describe("LLMInsightsDashboard — search filter", () => {
     const wrapper = mountDashboard();
     await flushPromises();
     const check = Promise.withResolvers<unknown[]>();
-    mockPanelQuery.mockImplementationOnce(() => check.promise);
     mockPanelCancelAll.mockClear();
-    mockError.value = "query failed";
-    await flushPromises();
+    await failLoad(wrapper, () => check.promise);
     const state = checkState(wrapper);
-    expect((mockPanelQuery.mock.calls.at(-1) as unknown[])[0]).toContain(
-      "WHERE (gen_ai.x = 1) LIMIT 1",
+    expect(mockPanelQuery.mock.calls.map(([sql]: unknown[]) => sql)).toContainEqual(
+      expect.stringContaining("WHERE (gen_ai.x = 1) LIMIT 1"),
     );
     expect(state.checkingFilter).toBe(true);
 
@@ -1462,12 +1697,8 @@ describe("LLMInsightsDashboard — search filter", () => {
     await flushPromises();
     const first = Promise.withResolvers<unknown[]>();
     const second = Promise.withResolvers<unknown[]>();
-    mockPanelQuery.mockImplementationOnce(() => first.promise);
-    mockPanelQuery.mockImplementationOnce(() => second.promise);
-    mockError.value = "query failed";
-    await flushPromises();
-    mockError.value = "query failed again";
-    await flushPromises();
+    await failLoad(wrapper, () => first.promise);
+    await failLoad(wrapper, () => second.promise);
     const state = checkState(wrapper);
 
     first.resolve([]);
@@ -1478,6 +1709,43 @@ describe("LLMInsightsDashboard — search filter", () => {
     expect(state.checkingFilter).toBe(false);
   });
 
+  it("a new load ends the check of a failed one, which then takes no filter off the page", async () => {
+    mockRouteQuery.q = "gen_ai.x = 1";
+    const wrapper = mountDashboard();
+    await flushPromises();
+    const check = Promise.withResolvers<unknown[]>();
+    await failLoad(wrapper, () => check.promise);
+    const state = checkState(wrapper);
+    expect(state.checkingFilter).toBe(true);
+
+    mockError.value = null;
+    void (wrapper.vm as unknown as { refresh: () => Promise<void> }).refresh();
+    await flushPromises();
+    expect(state.checkingFilter).toBe(false);
+    mockFetchAll.mockClear();
+    check.reject(refusal);
+    await flushPromises();
+    expect(state.searchQuery).toBe("gen_ai.x = 1");
+    expect(state.rejectedSearch).toBe("");
+    expect(mockFetchAll).not.toHaveBeenCalled();
+  });
+
+  it("still applies the filter the user picked when the page is refreshed during its check", async () => {
+    const wrapper = mountDashboard();
+    await flushPromises();
+    const check = Promise.withResolvers<unknown[]>();
+    mockPanelQuery.mockImplementationOnce(() => check.promise);
+    const state = searchState(wrapper);
+    const applied = state.applySearch("model = 'm'");
+    await (wrapper.vm as unknown as { refresh: () => Promise<void> }).refresh();
+    mockFetchAll.mockClear();
+    check.resolve([]);
+    await applied;
+    await flushPromises();
+    expect(state.searchQuery).toBe("model = 'm'");
+    expect(mockFetchAll).toHaveBeenCalledTimes(1);
+  });
+
   it("stops a running filter check when the page goes away", async () => {
     const wrapper = mountDashboard();
     await flushPromises();
@@ -1486,26 +1754,26 @@ describe("LLMInsightsDashboard — search filter", () => {
     expect(mockPanelCancelAll).toHaveBeenCalled();
   });
 
-  // The drawer lists traces under the page search; Traces must search the same.
-  it("carries the page search into Open in Traces", async () => {
-    mockRouteQuery.q = "tenant_id = 'globex'";
+  it("carries the scope and window its list was asked for into Open in Traces", async () => {
     const open = vi.spyOn(window, "open").mockReturnValue(null);
     const wrapper = mountDashboard();
     await flushPromises();
     const state = (wrapper.vm as any).$.setupState;
-    state.traceListSelection = {
-      startTime: 1,
-      endTime: 2,
-      seriesSql: "gen_ai_tool_name",
-      seriesValue: "web_search",
-      errored: true,
-    };
+    state.openTraceList(
+      { seriesSql: "gen_ai_tool_name", seriesValue: "web_search", errored: true },
+      "Failing tools",
+      SHOWN,
+    );
     state.openTraceListInTraces();
 
-    const query = (mockRouterResolve.mock.calls.at(-1) as any[])[0].query.query;
-    expect(b64DecodeUnicode(query)).toBe(
-      `trace_id IN (SELECT trace_id FROM "default" WHERE (tenant_id = 'globex')) AND ` +
-        `gen_ai_tool_name = 'web_search' AND span_status = 'ERROR'`,
+    const { query } = (mockRouterResolve.mock.calls.at(-1) as any[])[0];
+    expect(query).toMatchObject({
+      stream: "shown-stream",
+      from: String(SHOWN.startTime),
+      to: String(SHOWN.endTime),
+    });
+    expect(b64DecodeUnicode(query.query)).toBe(
+      "tenant_id = 'globex' AND gen_ai_tool_name = 'web_search' AND span_status = 'ERROR'",
     );
     expect(open).toHaveBeenCalledWith("/traces", "_blank");
     open.mockRestore();
@@ -1518,7 +1786,7 @@ describe("LLMInsightsDashboard — search filter", () => {
     await flushPromises();
     const state = (wrapper.vm as any).$.setupState;
     const opened = (selection: Record<string, unknown>) => {
-      state.traceListSelection = { startTime: 1, endTime: 2, ...selection };
+      state.openTraceList(selection, "Panel", { ...SHOWN, scope: "" });
       state.openTraceListInTraces();
       return b64DecodeUnicode((mockRouterResolve.mock.calls.at(-1) as any[])[0].query.query);
     };
@@ -1551,11 +1819,16 @@ describe("LLMInsightsDashboard — traces chart drill", () => {
       }
     ).$.setupState;
     const panel = LLM_INSIGHTS_PANELS.find((p) => p.id === "traces-over-time");
-    const at = 1_700_000_500_000_000;
-    state.onDrill({ panel, series: "aiObservability.panels.tracesOverTime.errored", atMicros: at });
+    const at = 1_600_000_500_000_000;
+    state.onDrill({
+      panel,
+      series: "aiObservability.panels.tracesOverTime.errored",
+      atMicros: at,
+      view: SHOWN,
+    });
     expect(state.traceListSelection).toMatchObject({
-      startTime: 1_700_000_000_000_000,
-      endTime: 1_700_001_000_000_000,
+      startTime: SHOWN.startTime,
+      endTime: SHOWN.endTime,
       startedFrom: at,
       errored: true,
       llmSpans: true,
@@ -1574,7 +1847,7 @@ describe("LLMInsightsDashboard — traces chart drill", () => {
     ).$.setupState;
     const drill = (id: string) => {
       const panel = LLM_INSIGHTS_PANELS.find((p) => p.id === id);
-      state.onDrill({ panel, series: "timeout", atMicros: null });
+      state.onDrill({ panel, series: "timeout", atMicros: null, view: SHOWN });
       return state.traceListSelection;
     };
     expect(drill("top-errors")).toMatchObject({ seriesValue: "timeout", llmSpans: true });
@@ -1614,7 +1887,7 @@ describe("LLMInsightsDashboard — Total Cost tile", () => {
         : healthLoaded
           ? { checked_at: 1, checks: [] }
           : null;
-    mockHasLoadedOnce.value = true;
+    mockKpiView.value = SHOWN;
     const wrapper = mountDashboard();
     await (wrapper.vm as any).refresh(undefined, undefined, false);
     await flushPromises();
@@ -1764,7 +2037,6 @@ describe("LLMInsightsDashboard — Total Cost tile", () => {
         },
       ],
     };
-    mockHasLoadedOnce.value = true;
     const wrapper = mountDashboard();
     // Exposed by the component for tests; the cast names only the method used here.
     const vm = wrapper.vm as unknown as { refresh: (...args: unknown[]) => Promise<void> };
@@ -1814,6 +2086,18 @@ describe("LLMInsightsDashboard — large stream notice", () => {
     expect(mockFetchAll).not.toHaveBeenCalled();
   });
 
+  it("shows the notice, not the failure of the selection before it", async () => {
+    mockGetStreams.mockResolvedValue({ list: [bigStream(300 * 1024)] });
+    mockError.value = "query failed";
+    const wrapper = mountDashboard({ streamName: "big" });
+    await flushPromises();
+    await (wrapper.vm as any).refresh(START, END, false);
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="llm-insights-empty-error"]').exists()).toBe(false);
+    expect(wrapper.findAll('[data-test="llm-insights-not-run"]').length).toBeGreaterThan(0);
+  });
+
   it("runs the page and remembers the choice after Run anyway", async () => {
     mockGetStreams.mockResolvedValue({ list: [bigStream(300 * 1024)] });
     const wrapper = mountDashboard({ streamName: "big" });
@@ -1824,7 +2108,15 @@ describe("LLMInsightsDashboard — large stream notice", () => {
     await wrapper.find('[data-test="llm-insights-large-stream-run"]').trigger("click");
     await flushPromises();
 
-    expect(mockFetchAll).toHaveBeenCalledWith("big", START, END, null, "", false);
+    expect(mockFetchAll).toHaveBeenCalledWith(
+      "big",
+      START,
+      END,
+      null,
+      "",
+      false,
+      expect.anything(),
+    );
     expect(wrapper.find('[data-test="llm-insights-large-stream-notice"]').exists()).toBe(false);
     expect(sessionStorage.getItem("llmInsights_runAnyway:test-org:big")).toBe("1");
   });
@@ -1922,7 +2214,6 @@ describe("LLMInsightsDashboard — failed load", () => {
     ).refresh(1_700_000_000_000_000, 1_700_001_000_000_000, false);
     await flushPromises();
     mockError.value = "boom";
-    mockHasLoadedOnce.value = true;
     await flushPromises();
 
     const retry = wrapper.find(
@@ -1931,10 +2222,38 @@ describe("LLMInsightsDashboard — failed load", () => {
     expect(retry.exists()).toBe(true);
     expect(retry.classes()).not.toContain("o-button");
     // A failed load leaves nothing cached for its view, so Retry reads again.
-    kpiCache.clear();
+    clearInsightsCaches();
     mockFetchAll.mockClear();
     await retry.trigger("click");
     await flushPromises();
     expect(mockFetchAll).toHaveBeenCalled();
+  });
+
+  it("shows Retry on an initial non-schema error while keeping the empty state for missing gen_ai fields", async () => {
+    const wrapper = mountDashboard();
+    await flushPromises();
+    await (
+      wrapper.vm as unknown as {
+        refresh: (from: number, to: number, force: boolean) => Promise<void>;
+      }
+    ).refresh(1_700_000_000_000_000, 1_700_001_000_000_000, false);
+    await flushPromises();
+
+    mockError.value = "Incomplete stream search";
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="llm-insights-empty-error"]').exists()).toBe(true);
+    expect(
+      wrapper
+        .find('[data-test="llm-insights-empty-error"] [data-test="o2-empty-state-action-retry"]')
+        .exists(),
+    ).toBe(true);
+    expect(wrapper.find('[data-test="llm-insights-empty"]').exists()).toBe(false);
+
+    mockError.value = "Schema error: No field named gen_ai_operation_name";
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="llm-insights-empty-error"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="llm-insights-empty"]').exists()).toBe(true);
   });
 });

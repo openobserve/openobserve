@@ -39,8 +39,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          needs an explicit full size to fill the box — without it the echarts
          canvas collapses to a sliver. -->
     <div class="llm-schema-panel__body relative h-55 w-full">
+      <div
+        v-if="isStopped"
+        class="flex h-full items-center justify-center"
+        data-test="llm-panel-cancelled"
+      >
+        <OEmptyState
+          size="inline"
+          icon="bar-chart"
+          :title="t('emptyState.searchCancelled.title')"
+          :backdrop="false"
+        />
+      </div>
       <PanelSchemaRenderer
-        v-if="chartData"
+        v-else-if="chartData"
         class="llm-schema-panel__renderer h-full w-full"
         :panelSchema="chartData"
         :selectedTimeObj="selectedTimeObj"
@@ -50,8 +62,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         searchType="dashboards"
         :allowAnnotationsAPI="false"
         :allowDrilldown="false"
-        :class="panel.drill ? 'cursor-pointer' : ''"
         @chart-click="onChartClick"
+        :class="[
+          panel.drill ? 'cursor-pointer' : '',
+          { invisible: shownView && !page.fits(shownView) },
+        ]"
+        @last-triggered-at-update="askedView = view"
+        @metadata-update="onRead"
+        @loading-state-change="onLoading"
+        @is-partial-data-update="onPartial"
+        @load-ended-without-fetch="onRestored"
         :width="6"
         :height="6"
       />
@@ -60,26 +80,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { computed } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import PanelSchemaRenderer from "@/components/dashboards/PanelSchemaRenderer.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import LLMPanelCard from "./LLMPanelCard.vue";
 import { type LLMPanelDef, renderPanelSql } from "./config/llmInsightsPanels";
 import { buildLLMPanelSchema } from "./llmPanelSchema";
 import { getUTCTimestampFromZonedTimestamp } from "@/utils/dashboard/dateTimeUtils";
 import CreateAlertAction from "@/components/alerts/CreateAlertAction.vue";
 import { buildAiPrefill } from "@/utils/alerts/prefill/fromAi";
+import { useInsightsLoad, type InsightsView } from "./composables/useInsightsLoad";
 import type { LLMPanelDrill } from "./llmInsightsDrill";
 
 interface Props {
   panel: LLMPanelDef;
-  streamName: string;
-  // epoch microseconds (same units LLMTrendPanel receives)
-  startTime: number;
-  endTime: number;
-  // Bare agent predicate (no leading AND); "" = All Agents.
-  agentFilter?: string;
+  /** What the page asks this panel for. */
+  view: InsightsView;
   // Panel-cache identity, forwarded to PanelSchemaRenderer. The dashboards
   // engine restores a panel's result from its IndexedDB cache on mount (keyed
   // `folderId:dashboardId:panelId`) and skips the query when it hits — but the
@@ -96,20 +114,67 @@ const props = defineProps<Props>();
 const emit = defineEmits<{ (e: "drill", drill: LLMPanelDrill): void }>();
 
 const buildAlert = () =>
-  buildAiPrefill({ kind: props.panel.alert!, stream: props.streamName, agent: props.alertAgent });
+  buildAiPrefill({ kind: props.panel.alert!, stream: props.view.stream, agent: props.alertAgent });
 const store = useStore();
+
+const page = useInsightsLoad();
+let askedView = props.view;
+// The view of the chart on screen.
+const shownView = shallowRef<InsightsView | null>(null);
+
+/** The renderer replaces its chart, and names the range of the new one: a cached chart keeps its own. */
+function onRead(chart: { queries?: { startTime: number; endTime: number }[] } | null) {
+  const { startTime, endTime } = chart?.queries?.[0] ?? askedView;
+  shownView.value = { ...askedView, startTime, endTime };
+  // A run that replaces another starts with `loading` still set, so its first sign is the metadata it clears.
+  if (answer === "asked") answer = "reading";
+}
+
+let answer: "asked" | "reading" | "landed" = "asked";
+// The rows are not all of the answer: the run still reads, or its stream ended early.
+let isCutShort = false;
+/** Only a run that started since `view` was asked for can answer it, not the end of the one before. */
+function onLoading(isLoading: boolean) {
+  if (isLoading) answer = "reading";
+  else if (answer === "reading") answer = "landed";
+}
+function onPartial(isPartial: boolean) {
+  isCutShort = isPartial;
+}
+function onRestored(isShown: boolean) {
+  if (isShown) answer = "landed";
+}
+
+// Unmounts the renderer, which stops its search or its wait to become visible. Set from the start for a chart
+// that mounts after a Cancel, whose search the header could not stop.
+const isStopped = ref(page.isStopped());
+watch(
+  () => props.view,
+  () => {
+    answer = "asked";
+    isStopped.value = false;
+  },
+);
+page.onEnd(() => {
+  if (answer === "landed" && !isCutShort) return;
+  isStopped.value = true;
+  isCutShort = false;
+});
 
 // Chart times are shifted into the viewer's timezone.
 function onChartClick(params: any) {
-  if (!props.panel.drill || !params) return;
-  if (props.panel.type === "horizontal-bar") {
-    emit("drill", { panel: props.panel, series: String(params.name ?? ""), atMicros: null });
+  const { panel } = props;
+  const view = shownView.value;
+  if (!panel.drill || !params || !view) return;
+  if (panel.type === "horizontal-bar") {
+    emit("drill", { panel, series: String(params.name ?? ""), atMicros: null, view });
     return;
   }
   const x = Array.isArray(params.value) ? params.value[0] : params.name;
   const ms = typeof x === "number" ? x : Date.parse(String(x));
   emit("drill", {
-    panel: props.panel,
+    panel,
+    view,
     series: params.seriesName ?? null,
     atMicros: Number.isFinite(ms)
       ? getUTCTimestampFromZonedTimestamp(ms, store.state.timezone || "UTC")
@@ -134,11 +199,11 @@ const sql = computed(() => {
     "histogram($1)",
   );
   let rendered = renderPanelSql(autoBucketSql, {
-    stream: props.streamName,
-    startTime: props.startTime,
-    endTime: props.endTime,
+    stream: props.view.stream,
+    startTime: props.view.startTime,
+    endTime: props.view.endTime,
     interval: "",
-    agentFilter: props.agentFilter,
+    agentFilter: props.view.scope,
     unattributedLabel: t("llmAttribution.unattributed"),
   });
 
@@ -152,11 +217,11 @@ const sql = computed(() => {
 });
 
 const chartData = computed(() =>
-  props.streamName
+  props.view.stream
     ? buildLLMPanelSchema({
         panel: props.panel,
         sql: sql.value,
-        stream: props.streamName,
+        stream: props.view.stream,
         t,
       })
     : null,
@@ -168,8 +233,12 @@ const chartData = computed(() =>
 // expects. Do NOT divide by 1000: that yields a correct-looking Date whose
 // getTime() is in ms, which the backend then misreads as µs (→ a 1970 window
 // → empty results). Matches how PreviewAlert / dashboards build selectedTimeObj.
-const selectedTimeObj = computed(() => ({
-  start_time: new Date(props.startTime),
-  end_time: new Date(props.endTime),
-}));
+const selectedTimeObj = computed(() => {
+  const { startTime, endTime, refreshKey } = props.view;
+  return {
+    start_time: new Date(startTime),
+    end_time: new Date(endTime),
+    ...(refreshKey ? { refreshKey } : {}),
+  };
+});
 </script>

@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { ref } from "vue";
+import { computed, getCurrentScope, onScopeDispose, ref, shallowRef } from "vue";
 import { isAxiosError } from "axios";
 import {
   getDataHealth,
@@ -21,9 +21,34 @@ import {
   type DataHealthParams,
   type DataHealthResponse,
 } from "@/services/gen-ai-data-health.service";
+import { bucketRange, createSelectionCache } from "../llmInsightsCache";
+import { isCancelledRequest } from "./useLLMStreamQuery";
 import type { TimeWindow } from "../llmDataTrust.utils";
 
 export type DataHealthSamples = Partial<Record<DataHealthCheckId, string[]>>;
+
+interface CachedDataHealth {
+  data: DataHealthResponse;
+  checkedWindow: TimeWindow;
+  params: DataHealthParams;
+}
+
+const dataHealthCache = createSelectionCache<CachedDataHealth>();
+
+function cacheKey(orgId: string, p: DataHealthParams, isRelative: boolean): string {
+  const { start, end } = bucketRange(p.start_time, p.end_time, isRelative);
+  return JSON.stringify([
+    orgId,
+    p.stream_name,
+    p.agent || "",
+    p.agent_id || "",
+    p.env || "",
+    p.version || "",
+    isRelative,
+    start,
+    end,
+  ]);
+}
 
 /** What a response describes: org, scope and window, but not `refresh`. */
 function scopeKey(orgId: string, p: DataHealthParams): string {
@@ -44,130 +69,172 @@ function samplesOf(res: DataHealthResponse): DataHealthSamples {
   return Object.fromEntries(res.checks.map((c) => [c.id, c.samples ?? []]));
 }
 
-/** Samples cost a query per failing check, so they load on demand unless a load sets `include_samples`. */
-export function useLLMDataHealth() {
-  const health = ref<DataHealthResponse | null>(null);
-  /** The window `health` was checked over, so links can open the same window. */
-  const checkedWindow = ref<TimeWindow | null>(null);
-  const loading = ref(false);
-  const error = ref(false);
-  /** The last load failed with 404: the server predates the data health endpoint. */
-  const unsupported = ref(false);
-  /** Samples per check for the last fetched scope + window; null until requested. */
-  const samples = ref<DataHealthSamples | null>(null);
-  const samplesLoading = ref(false);
-  let seq = 0;
-  let samplesSeq = 0;
-  type Scope = { orgId: string; params: DataHealthParams };
-  let last: Scope | null = null;
-  let lastKey = "";
-  // What showed before the load in flight; Cancel puts it back so samples match the restored check.
-  let shown: {
-    health: DataHealthResponse | null;
-    checkedWindow: TimeWindow | null;
+/**
+ * Samples cost a query per failing check, so they load on demand unless a load sets `include_samples`.
+ * `fits` says whether a check asked for a view of the page may show on it now.
+ */
+export function useLLMDataHealth(fits: (view: { key: string }) => boolean = () => true) {
+  interface ShownHealth {
+    /** `scopeKey` of the request it answers. */
     key: string;
-    last: Scope | null;
+    /** The page's view it was asked for. */
+    viewKey: string;
+    orgId: string;
+    params: DataHealthParams;
+    /** null when the check failed. */
+    data: DataHealthResponse | null;
+    window: TimeWindow;
+    unsupported: boolean;
+    /** Per check; null until requested. */
     samples: DataHealthSamples | null;
-  } = { health: null, checkedWindow: null, key: "", last: null, samples: null };
+  }
+  // The last check that answered. It shows only while it is the one wanted, and stays for a Cancel until then.
+  const last = shallowRef<ShownHealth | null>(null);
+  const wanted = shallowRef({ key: "", viewKey: "" });
+  const shown = computed(() => {
+    const held = last.value;
+    return held && held.key === wanted.value.key && fits({ key: held.viewKey }) ? held : null;
+  });
+  const loading = ref(false);
+  const samplesRunning = ref(false);
+  /** Samples per check for the shown check; null until requested. */
+  const samples = computed(() => shown.value?.samples ?? null);
+  // Another check's samples can only be asked for once it answers.
+  const samplesLoading = computed(() => samplesRunning.value || (loading.value && !shown.value));
+  const health = computed(() => shown.value?.data ?? null);
+  /** The window `health` was checked over, so links can open the same window. */
+  const checkedWindow = computed(() => (health.value ? shown.value!.window : null));
+  /** The stream `health` was checked on, for the same links. */
+  const checkedStream = computed(() => (health.value ? shown.value!.params.stream_name : ""));
+  const error = computed(() => !loading.value && !!shown.value && !shown.value.data);
+  /** The last load failed with 404: the server predates the data health endpoint. */
+  const unsupported = computed(() => error.value && shown.value!.unsupported);
+  let healthController: AbortController | null = null;
+  let samplesController: AbortController | null = null;
 
-  function clearSamples() {
-    samplesSeq++;
-    samples.value = null;
-    samplesLoading.value = false;
+  function stopSamples() {
+    samplesController?.abort();
+    samplesController = null;
+    samplesRunning.value = false;
   }
 
-  async function fetchHealth(orgId: string, params: DataHealthParams): Promise<void> {
+  function show(next: ShownHealth | null) {
+    healthController?.abort();
+    healthController = null;
+    loading.value = false;
+    stopSamples();
+    last.value = next;
+    wanted.value = { key: next?.key ?? "", viewKey: next?.viewKey ?? "" };
+  }
+
+  async function fetchHealth(
+    orgId: string,
+    params: DataHealthParams,
+    { viewKey = "", isRelative = false } = {},
+  ): Promise<void> {
     if (!orgId || !params.stream_name || !params.start_time || !params.end_time) {
       reset();
       return;
     }
+    const { refresh, include_samples: withSamples = false } = params;
     const key = scopeKey(orgId, params);
-    if (!loading.value)
-      shown = {
-        health: health.value,
-        checkedWindow: checkedWindow.value,
-        key: lastKey,
-        last,
-        samples: samples.value,
-      };
-    if (key !== lastKey) {
-      // Another scope's answer must not show while this one loads.
-      health.value = null;
-      checkedWindow.value = null;
-      lastKey = key;
+    const ck = cacheKey(orgId, params, isRelative);
+    const isWanted = key === wanted.value.key;
+    wanted.value = { key, viewKey };
+    // A page filter does not narrow the check, so the one shown or running answers the new view too.
+    if (!refresh && !withSamples && isWanted) {
+      if (loading.value) return;
+      if (last.value?.data) {
+        last.value = { ...last.value, viewKey };
+        return;
+      }
     }
-    const mine = ++seq;
-    const withSamples = !!params.include_samples;
-    last = { orgId, params: { ...params, include_samples: false } };
-    clearSamples();
+    const cached = !refresh && !withSamples ? dataHealthCache.get(ck) : undefined;
+    if (cached !== undefined) {
+      show({
+        key,
+        viewKey,
+        orgId,
+        params: cached.params,
+        data: cached.data,
+        window: cached.checkedWindow,
+        unsupported: false,
+        samples: null,
+      });
+      return;
+    }
+    const cacheGen = dataHealthCache.getGeneration();
+    healthController?.abort();
+    stopSamples();
+    const controller = new AbortController();
+    healthController = controller;
+    const baseParams: DataHealthParams = { ...params, include_samples: false };
+    const window: TimeWindow = { start: params.start_time, end: params.end_time };
     loading.value = true;
-    error.value = false;
-    unsupported.value = false;
+    const answered = (data: DataHealthResponse | null, isUnsupported = false) =>
+      show({
+        key,
+        viewKey: wanted.value.viewKey,
+        orgId,
+        params: baseParams,
+        data,
+        window,
+        unsupported: isUnsupported,
+        samples: data && withSamples ? samplesOf(data) : null,
+      });
     try {
-      const res = await getDataHealth(orgId, { ...last.params, include_samples: withSamples });
-      if (mine !== seq) return;
-      health.value = res.data;
-      checkedWindow.value = { start: params.start_time, end: params.end_time };
-      if (withSamples) samples.value = samplesOf(res.data);
+      const { data } = await getDataHealth(
+        orgId,
+        { ...baseParams, include_samples: withSamples },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      dataHealthCache.set(ck, { data, checkedWindow: window, params: baseParams }, cacheGen);
+      answered(data);
     } catch (e) {
-      if (mine !== seq) return;
+      if (controller.signal.aborted || isCancelledRequest(e)) return;
       console.error("LLM data health fetch error:", e);
-      health.value = null;
-      checkedWindow.value = null;
-      error.value = true;
-      unsupported.value = isAxiosError(e) && e.response?.status === 404;
-    } finally {
-      if (mine === seq) loading.value = false;
+      answered(null, isAxiosError(e) && e.response?.status === 404);
     }
   }
 
-  /** The check has no abort, so a cancelled one runs on and its answer is dropped; the last check stays shown. */
+  /** Stops the running check; the last one is the one wanted again. */
   function cancel() {
-    if (!loading.value) return;
-    seq++;
-    loading.value = false;
-    health.value = shown.health;
-    checkedWindow.value = shown.checkedWindow;
-    lastKey = shown.key;
-    last = shown.last;
-    clearSamples();
-    samples.value = shown.samples;
+    stopSamples();
+    if (loading.value) show(last.value);
   }
 
-  /** Sample trace ids for the last scope + window; a no-op once loaded or loading. */
+  /** Sample trace ids for the shown check; a no-op once loaded or loading. */
   async function fetchSamples(): Promise<void> {
-    if (!last || samples.value !== null || samplesLoading.value) return;
-    const { orgId, params } = last;
-    const mine = ++samplesSeq;
-    samplesLoading.value = true;
+    const check = shown.value;
+    if (!check || samples.value !== null || samplesLoading.value) return;
+    const controller = new AbortController();
+    samplesController = controller;
+    samplesRunning.value = true;
+    let loaded: DataHealthSamples = {};
     try {
-      const res = await getDataHealth(orgId, { ...params, include_samples: true });
-      if (mine !== samplesSeq) return;
-      samples.value = samplesOf(res.data);
+      const res = await getDataHealth(
+        check.orgId,
+        { ...check.params, include_samples: true },
+        controller.signal,
+      );
+      loaded = samplesOf(res.data);
     } catch (e) {
-      if (mine !== samplesSeq) return;
-      console.error("LLM data health samples fetch error:", e);
-      samples.value = {};
-    } finally {
-      if (mine === samplesSeq) samplesLoading.value = false;
+      if (!controller.signal.aborted) console.error("LLM data health samples fetch error:", e);
     }
+    if (controller.signal.aborted) return;
+    stopSamples();
+    last.value = { ...check, viewKey: last.value!.viewKey, samples: loaded };
   }
 
-  function reset() {
-    seq++;
-    last = null;
-    lastKey = "";
-    clearSamples();
-    health.value = null;
-    checkedWindow.value = null;
-    loading.value = false;
-    error.value = false;
-    unsupported.value = false;
-  }
+  const reset = () => show(null);
+
+  if (getCurrentScope()) onScopeDispose(reset);
 
   return {
     health,
     checkedWindow,
+    checkedStream,
     loading,
     error,
     unsupported,

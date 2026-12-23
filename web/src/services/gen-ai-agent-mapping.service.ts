@@ -11,6 +11,9 @@ import http from "./http";
 import analytics from "./product_analytics";
 import type { HarnessPatternRule, HarnessStripped } from "@/plugins/traces/harnessText";
 import { RETENTION_MS } from "@/plugins/traces/versionCompare/constants";
+import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
+import { quantizeRange, queryClient } from "@/composables/query/queryClient";
+import { genAiAgentKeys } from "./gen-ai-agent-mapping.querykeys";
 
 /** One arm (A or B) of a version-compare request — mirrors the backend
  * `CompareArm` struct (`src/core/src/traces/agent_signals/api.rs`). Times are
@@ -264,15 +267,30 @@ const genAiAgentMappingService = {
     return responses.flatMap((r) => r.data.results);
   },
   // Reaches back to the page start so every version the Version dropdown lists is offered as a compare slot.
+  // `afresh` waits out a running request (fetchQuery joins one even when invalidated), then asks unless aborted.
   listVersionsForCompare: async (
     orgIdentifier: string,
     agentName: string,
     env: string | null,
     nowMicros: number,
     pageStartMicros?: number,
+    afresh = false,
+    signal?: AbortSignal,
   ): Promise<GenAiAgentListItem[]> => {
     const start = Math.min(nowMicros - RETENTION_MS * 1000, pageStartMicros ?? Infinity);
-    const response = await genAiAgentMappingService.listAgents(orgIdentifier, start, nowMicros);
+    const { start: qStart, end: qEnd } = quantizeRange(start, nowMicros, MEDIUM_STALE_TIME);
+    const options = {
+      queryKey: genAiAgentKeys.agents(orgIdentifier, qStart, qEnd),
+      queryFn: () => genAiAgentMappingService.listAgents(orgIdentifier, start, nowMicros),
+      staleTime: MEDIUM_STALE_TIME,
+    };
+    if (afresh) {
+      const scope = { queryKey: options.queryKey, exact: true };
+      if (queryClient.isFetching(scope)) await queryClient.fetchQuery(options).catch(() => null);
+      signal?.throwIfAborted();
+      await queryClient.invalidateQueries({ ...scope, refetchType: "none" });
+    }
+    const response = await queryClient.fetchQuery(options);
     return response.agents.filter(
       (agent) =>
         agent.name === agentName &&

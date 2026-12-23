@@ -14,61 +14,114 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 /** Module singleton: panels remount on every tab toggle, so a per-setup `Map` would never hit. */
-import { quantizeRange } from "@/composables/query/queryClient";
-import type { LLMKPI, LLMSparklineSeries } from "./composables/useLLMInsights";
+import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
+import { onQueryPurge, quantizeRange } from "@/composables/query/queryClient";
+import type { ShownInsights } from "./composables/useLLMInsights";
+import type { InsightsView } from "./composables/useInsightsLoad";
+import type { AttributionAnswer } from "./llmAttribution";
+import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
 
 const MAX_ENTRIES = 60;
+const cacheClearers = new Set<() => void>();
 
-/** One KPI-strip result, snapshotted for a single selection+window. */
-export interface KpiSnapshot {
-  kpi: LLMKPI;
-  sparklines: LLMSparklineSeries;
-  lastRunAt: number | null;
+export function clearInsightsCaches(): void {
+  for (const clear of cacheClearers) clear();
 }
 
-/**
- * The shared cache key: `org :: stream :: agent :: start-end`. `agent` is the current
- * agent's NAME, or a placeholder when there isn't one — `_stream` on the Stream
- * tab, `_none` on the Agent tab before an agent resolves. The dashboard builds
- * this once (`panelCacheDashboardId`) and reuses it as the panel cache id, the
- * KPI cache key, and the table's `cacheKey` prop, so every cache agrees on one
- * identity per selection. (The KPI strip also calls this directly with the same
- * name/placeholder.)
- */
+/** One KPI-strip result with the view it was asked for. */
+export interface KpiSnapshot extends ShownInsights {
+  view: InsightsView;
+}
+
+const BUCKET_MS = 60_000;
+
+/** A relative window moves with every visit, so it rounds to the minute; a picked one names its exact data. */
+export function bucketRange(
+  start: number,
+  end: number,
+  isRelative: boolean,
+): { start: number; end: number } {
+  if (!isRelative) return { start, end };
+  const isMicros = String(Math.trunc(end)).length > 14;
+  const bucket = isMicros ? BUCKET_MS * 1000 : BUCKET_MS;
+  const span = end - start;
+  // Keep exact bounds for sub-minute windows so disjoint short ranges never share a cached entry.
+  return span > 0 && span < bucket ? { start, end } : quantizeRange(start, end);
+}
+
 export function selectionKey(
   org: string,
   stream: string,
   agent: string,
   start: number,
   end: number,
+  isRelative: boolean,
 ): string {
-  // Relative windows re-anchor to `now` on every mount; keying on the raw
-  // anchors meant no visit could ever hit the caches. Only the key buckets —
-  // the queries still run with the caller's exact timestamps.
-  const { start: s, end: e } = quantizeRange(start, end);
-  // The caches outlive an org switch, so orgs with same-named streams must never share an entry.
-  return `${org}::${stream}::${agent}::${s}-${e}`;
+  const { start: s, end: e } = bucketRange(start, end, isRelative);
+  // A picked window on whole minutes must not meet the relative one that rounds to them.
+  return `${org}::${stream}::${agent}::${isRelative ? "~" : ""}${s}-${e}`;
 }
 
-export function createSelectionCache<T>() {
-  const map = new Map<string, T>();
+/** A panel's answer with the window it was asked for, which a return within the same minute may differ from. */
+export interface CachedAnswer<A> {
+  answer: A;
+  startTime: number;
+  endTime: number;
+}
+
+export type SelectionCache<T> = ReturnType<typeof createSelectionCache<T>>;
+
+export function createSelectionCache<T>(ttlMs = MEDIUM_STALE_TIME) {
+  const map = new Map<string, { value: T; expiresAt: number }>();
+  let generation = 0;
+  const clear = (): void => {
+    generation++;
+    map.clear();
+  };
+  cacheClearers.add(clear);
+  // Drop entries on org switch and logout so no prior session's data survives.
+  onQueryPurge(clear);
+
+  const read = (key: string, touch = true): T | undefined => {
+    const entry = map.get(key);
+    if (!entry) return undefined;
+    if (Date.now() >= entry.expiresAt) {
+      map.delete(key);
+      return undefined;
+    }
+    if (touch) {
+      // Re-insert on read to maintain LRU eviction order.
+      map.delete(key);
+      map.set(key, entry);
+    }
+    return entry.value;
+  };
+
   return {
-    has: (key: string): boolean => map.has(key),
-    get: (key: string): T | undefined => map.get(key),
-    set: (key: string, value: T): void => {
-      // Bounded FIFO: drop the oldest entry when full (Map preserves insertion
-      // order, so the first key is the oldest).
-      if (!map.has(key) && map.size >= MAX_ENTRIES) {
-        const oldest = map.keys().next().value;
-        if (oldest !== undefined) map.delete(oldest);
+    has: (key: string): boolean => read(key, false) !== undefined,
+    get: (key: string): T | undefined => read(key, true),
+    getGeneration: (): number => generation,
+    set: (key: string, value: T, expectedGeneration?: number): void => {
+      if (expectedGeneration !== undefined && expectedGeneration !== generation) return;
+      const now = Date.now();
+      if (map.has(key)) {
+        map.delete(key);
+      } else if (map.size >= MAX_ENTRIES) {
+        for (const [k, entry] of map) {
+          if (now >= entry.expiresAt) map.delete(k);
+        }
+        if (map.size >= MAX_ENTRIES) {
+          const oldest = map.keys().next().value;
+          if (oldest !== undefined) map.delete(oldest);
+        }
       }
-      map.set(key, value);
+      map.set(key, { value, expiresAt: now + ttlMs });
     },
-    // Empty the cache. The singletons survive for the page's lifetime in the
-    // app; this is mainly for test isolation between mounts.
-    clear: (): void => map.clear(),
+    clear,
   };
 }
 
-/** KPI summary numbers per selection+window (dashboard-owned fetch). */
 export const kpiCache = createSelectionCache<KpiSnapshot>();
+export const panelTableCache = createSelectionCache<CachedAnswer<any[]>>();
+export const costAttributionCache = createSelectionCache<CachedAnswer<AttributionAnswer>>();
+export const releaseVersionsCache = createSelectionCache<GenAiAgentListItem[]>();
