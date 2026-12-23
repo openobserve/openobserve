@@ -42,7 +42,7 @@ pub(crate) struct SearchUsage {
     /// Partitions that read files, whose cached ratios the row averages.
     read_files: usize,
     cached_ratio: usize,
-    /// Each such partition's cached ratio times the bytes it scanned.
+    /// Each such partition's cached ratio times the whole MB it scanned.
     cached_ratio_by_size: u128,
 }
 
