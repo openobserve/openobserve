@@ -958,6 +958,19 @@ describe("buildTraceGroup", () => {
     },
   );
 
+  it("shares one decode of a long quoted prompt between classification and the messages", () => {
+    const text = JSON.stringify("hi\n" + "x".repeat(34_000));
+    const spans = [
+      makeSpan({ span_id: "t", gen_ai_operation_name: "chat", gen_ai_input_messages: text }),
+    ];
+    const parse = vi.spyOn(JSON, "parse");
+    expect(buildTraceGroup(spans)?.turns).toHaveLength(1);
+    expect(buildTurnDetail("trace", spans).userMessage?.content).toMatch(/^hi\nx/);
+    buildTraceGroup(spans);
+    expect(parse.mock.calls.filter(([payload]) => payload === text)).toHaveLength(1);
+    parse.mockRestore();
+  });
+
   // LLM turns are sorted by start_time, regardless of array order.
   it("sorts llm turns by start_time", () => {
     const spans = [
