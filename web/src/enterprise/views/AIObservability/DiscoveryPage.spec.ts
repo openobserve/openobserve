@@ -895,6 +895,31 @@ describe("DiscoveryPage add to queue", () => {
       expect(state.selectedIds).toEqual(["picked"]);
     });
 
+    it("selects nothing in the new scope when the add ends before that scope has loaded", async () => {
+      const item = searchResult().items[0];
+      const page = (scope: string) => ({
+        ...searchResult(),
+        items: [{ ...item, scope, targetId: "abc" }],
+      });
+      mockSearch.mockResolvedValueOnce(page("trace"));
+      const finish = slowAdd();
+      const wrapper = await mountPage();
+      const state = (wrapper.vm as any).$.setupState;
+      state.selectedIds = ["abc"];
+      const pending = state.addToQueue({ id: "q1", name: "Safety" }, [state.items[0]]);
+
+      mockSearch.mockReturnValueOnce(new Promise(() => {}));
+      state.onScopeChange("session");
+      expect(state.selectedIds).toEqual([]);
+      mockSearch.mockResolvedValueOnce(page("session"));
+      finish();
+      await pending;
+
+      expect(mockSearch).toHaveBeenCalledTimes(3);
+      expect(state.items[0].scope).toBe("session");
+      expect(state.selectedIds).toEqual([]);
+    });
+
     it("keeps an object of another scope that has the ID of the added one", async () => {
       const item = searchResult().items[0];
       mockSearch.mockImplementation(async (_org: string, { scope }: { scope: string }) => ({

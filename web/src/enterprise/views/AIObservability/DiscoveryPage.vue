@@ -808,6 +808,8 @@ function reload() {
 
 function onScopeChange(value: unknown) {
   scope.value = value as DiscoveryScope;
+  // An ID picked in the old scope can name another object in the new one.
+  selectedIds.value = [];
   try {
     localStorage.setItem(LS_DISCOVERY_SCOPE_KEY, scope.value);
   } catch {
@@ -1057,7 +1059,7 @@ async function addToQueue(queue: LlmQueue, rows: LlmDiscoveryItem[]) {
     const failed = new Set(result.errors.map(({ index }) => index));
     const done = new Set(rows.flatMap((row, i) => (failed.has(i) ? [] : row.targetId)));
     // The user may have picked other rows meanwhile, so only the finished ones are dropped.
-    // Another scope lists other objects, and one of them can have the same ID.
+    // A scope change cleared the selection, so what is selected now was picked in the new scope.
     await fetchItems(() =>
       selectedIds.value.filter((id) => scope.value !== addedScope || !done.has(id)),
     );
