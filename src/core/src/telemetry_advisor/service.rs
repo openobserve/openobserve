@@ -24,9 +24,10 @@ use config::{
     meta::{
         stream::StreamType,
         telemetry_advisor::{
-            FACTS_STREAM, FINDINGS_STREAM, RETENTION_DAYS, RUN_BUDGET_SECS, RefRole,
+            FACTS_STREAM, FINDINGS_STREAM, LogPattern, RETENTION_DAYS, RUN_BUDGET_SECS, RefRole,
             SAMPLED_STREAM_TYPES, is_product_owned_stream,
         },
+        telemetry_advisor_rules::{is_mergeable_label, pattern_target, validate_target},
     },
     utils::time::{day_micros, hour_micros, now_micros, second_micros},
 };
@@ -39,7 +40,9 @@ use infra::{
         entity::advisor_ignores::Model as Ignore,
     },
 };
-use o2_enterprise::enterprise::telemetry_advisor::{RunContext, analyse_stream, last_sample_at};
+use o2_enterprise::enterprise::telemetry_advisor::{
+    AdvisorPort, RunContext, analyse_stream, last_sample_at, sample_window,
+};
 use serde_json::Value;
 
 use super::{
@@ -52,6 +55,8 @@ use super::{
         validate_ignore, value_fields, visible_objects,
     },
     read_rows,
+    rule_service::condition_sql,
+    rules::{PatternView, PatternsView, pattern_count_query, pattern_filter, total_query},
 };
 use crate::authz::list::{AuthzUnavailable, SITE_TELEMETRY_ADVISOR, Scope, StreamSet};
 
@@ -268,12 +273,18 @@ pub async fn stream_fields(
         }
         None => FieldFlags::default(),
     };
+    let mut page = field_views(&fields, &kinds, &refs, sample.as_ref(), &flags, params);
+    if stream_type == StreamType::Metrics {
+        for field in &mut page.items {
+            field.mergeable = is_mergeable_label(&field.name);
+        }
+    }
     Ok(FieldsView {
         sampled: sample.is_some(),
         sample: sample.as_ref().map(|s| s.sample.clone()),
         window_days,
         judged_at: run.map(|run| run.finished_at),
-        fields: field_views(&fields, &kinds, &refs, sample.as_ref(), &flags, params),
+        fields: page,
     })
 }
 
@@ -289,6 +300,56 @@ pub async fn value_fields_of(
         sampled: sample.is_some(),
         fields: sample.as_ref().map(value_fields).unwrap_or_default(),
         sample: sample.map(|s| s.sample),
+    })
+}
+
+/// The latest sample's patterns that have an exact condition, this sample's first.
+pub async fn stream_patterns(
+    org: &str,
+    user: &str,
+    stream_type: StreamType,
+    stream: &str,
+) -> Result<PatternsView, ReadError> {
+    if stream_type != StreamType::Logs {
+        return Err(ReadError::Invalid(format!(
+            "patterns are mined from log streams, not {stream_type}"
+        )));
+    }
+    require_readable(org, user, stream_type, stream).await?;
+    let Some(sample) = latest_sample(org, stream_type, stream).await? else {
+        return Ok(PatternsView::default());
+    };
+    let ts = sample.sample.measured_at;
+    let sql = format!(
+        "SELECT * FROM \"{FACTS_STREAM}\" WHERE kind = 'log_pattern'{} AND _timestamp = {ts}",
+        stream_filter(stream_type, stream)
+    );
+    let rows = read_rows(org, FACTS_STREAM, sql, &["kind", "pattern_key"], ts, ts + 1).await?;
+    let mut patterns: Vec<LogPattern> = rows
+        .into_iter()
+        .filter_map(|row| serde_json::from_value(row).ok())
+        .collect();
+    patterns.sort_by(|a, b| {
+        (b.last_seen, b.pattern_share)
+            .partial_cmp(&(a.last_seen, a.pattern_share))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let schema = infra::schema::get_cache(org, stream, stream_type)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let schema = schema.schema().as_ref().clone();
+    let settings = infra::schema::get_settings(org, stream, stream_type).await;
+    let full_text = infra::schema::get_stream_setting_fts_fields(&settings);
+    let now = now_micros();
+    let mut views = Vec::with_capacity(patterns.len());
+    for pattern in patterns {
+        views.extend(pattern_view(org, stream, pattern, &schema, &full_text, now).await?);
+    }
+    Ok(PatternsView {
+        sampled: true,
+        sample: Some(sample.sample),
+        total: Some(total_query(stream, now)),
+        patterns: views,
     })
 }
 
@@ -326,6 +387,21 @@ pub async fn analyse(
             "this stream was sampled less than an hour ago (at {at}); analyse again an hour after that"
         )));
     }
+    let (start, end) = sample_window(now);
+    if port
+        .files(org, stream_type, stream, start, end)
+        .await?
+        .is_empty()
+    {
+        return Err(ReadError::Invalid(
+            "this stream has no file in the 7 whole days before today, so there is nothing to sample yet"
+                .to_string(),
+        ));
+    }
+    let settings = infra::schema::get_settings(org, stream, stream_type)
+        .await
+        .map(|settings| (*settings).clone())
+        .unwrap_or_default();
     let Some(running) = Analysing::start((org.to_string(), stream_type, stream.to_string())) else {
         return Err(ReadError::Conflict(
             "this stream is being analysed now".to_string(),
@@ -340,7 +416,7 @@ pub async fn analyse(
     tokio::spawn(async move {
         let (org, stream_type, stream) = &running.0;
         let stream_key = (*stream_type, stream.clone());
-        match analyse_stream(org, &context, stream_key, &port).await {
+        match analyse_stream(org, &context, stream_key, &settings, &port).await {
             Ok(result) if result.sample.files_sampled == 0 => log::info!(
                 "[telemetry_advisor] org={org} analyse of {stream_type}/{stream}: no files in the last 7 days"
             ),
@@ -418,18 +494,18 @@ pub async fn delete_ignore(org: &str, user: &str, id: &str) -> Result<(), ReadEr
     Ok(())
 }
 
-async fn ignores(org: &str) -> Result<Vec<Ignore>, ReadError> {
+pub(super) async fn ignores(org: &str) -> Result<Vec<Ignore>, ReadError> {
     Ok(advisor_ignores::list(get_orm_client_ro().await, org).await?)
 }
 
-async fn window_days(org: &str) -> Result<i32, ReadError> {
+pub(super) async fn window_days(org: &str) -> Result<i32, ReadError> {
     Ok(advisor_configs::get(get_orm_client_ro().await, org)
         .await?
         .map_or(DEFAULT_WINDOW_DAYS, |c| c.window_days))
 }
 
 /// The first day of the window, as the run computes it: whole days up to an hour ago.
-fn window_start(window_days: i32, now: i64) -> i64 {
+pub(super) fn window_start(window_days: i32, now: i64) -> i64 {
     let day = day_micros(1);
     let target = now - hour_micros(1);
     let today = target - target.rem_euclid(day);
@@ -437,7 +513,7 @@ fn window_start(window_days: i32, now: i64) -> i64 {
 }
 
 /// The stream's latest sample, however old; its rows share its `_timestamp`.
-async fn latest_sample(
+pub(super) async fn latest_sample(
     org: &str,
     stream_type: StreamType,
     stream: &str,
@@ -502,7 +578,7 @@ async fn streams_sampled(org: &str) -> Result<BTreeMap<String, u64>, ReadError> 
         .collect())
 }
 
-async fn last_run(org: &str) -> Result<Option<LastRun>, ReadError> {
+pub(super) async fn last_run(org: &str) -> Result<Option<LastRun>, ReadError> {
     let now = now_micros();
     let sql = format!(
         "SELECT * FROM \"{FACTS_STREAM}\" WHERE kind = 'run_summary' ORDER BY _timestamp DESC LIMIT 1"
@@ -515,7 +591,7 @@ async fn last_run(org: &str) -> Result<Option<LastRun>, ReadError> {
         .and_then(|row| serde_json::from_value(row).ok()))
 }
 
-async fn run_rows(
+pub(super) async fn run_rows(
     org: &str,
     run: &LastRun,
     stream: &'static str,
@@ -539,7 +615,7 @@ async fn run_rows(
 }
 
 /// Each day's latest chunk rows of one stream over the window.
-async fn stream_refs(
+pub(super) async fn stream_refs(
     org: &str,
     stream_type: StreamType,
     stream: &str,
@@ -592,7 +668,7 @@ async fn stream_refs(
         .collect())
 }
 
-async fn require_readable(
+pub(super) async fn require_readable(
     org: &str,
     user: &str,
     stream_type: StreamType,
@@ -609,7 +685,7 @@ async fn require_readable(
 }
 
 /// One list call for every stream the response may show.
-async fn readable(
+pub(super) async fn readable(
     org: &str,
     user: &str,
     streams: StreamSet,
@@ -626,10 +702,42 @@ async fn readable(
     .await
 }
 
-/// A metric's series hash, sample value and exemplars are not labels.
+async fn pattern_view(
+    org: &str,
+    stream: &str,
+    pattern: LogPattern,
+    schema: &arrow_schema::Schema,
+    full_text: &[String],
+    now: i64,
+) -> Result<Option<PatternView>, ReadError> {
+    let target = pattern_target(stream, &pattern.field, &pattern.condition_regex);
+    let valid = (pattern.exact && schema.field_with_name(&pattern.field).is_ok())
+        .then(|| validate_target(org, &target).ok())
+        .flatten();
+    let Some(valid) = valid else {
+        return Ok(None);
+    };
+    let condition = condition_sql(&valid, schema).await?.unwrap_or_default();
+    // match_all reads only full-text fields, so words of another field would drop its rows.
+    let words: Vec<&str> = if full_text.contains(&pattern.field) {
+        pattern.condition_words.split_whitespace().collect()
+    } else {
+        Vec::new()
+    };
+    let filter = pattern_filter(&words, &condition);
+    Ok(Some(PatternView {
+        count: pattern_count_query(stream, &filter, now),
+        logs_filter: filter,
+        target: valid.target,
+        pattern,
+    }))
+}
+
+/// A metric's name and the columns ingestion keeps out of the series hash are not labels to act on.
 fn is_internal_column(stream_type: StreamType, name: &str) -> bool {
-    use config::meta::promql::{EXEMPLARS_LABEL, HASH_LABEL, VALUE_LABEL};
-    stream_type == StreamType::Metrics && [HASH_LABEL, VALUE_LABEL, EXEMPLARS_LABEL].contains(&name)
+    use config::meta::promql::{NAME_LABEL, is_metrics_hash_excluded_label};
+    stream_type == StreamType::Metrics
+        && (name == NAME_LABEL || is_metrics_hash_excluded_label(name))
 }
 
 fn stream_set(rows: &[Value]) -> StreamSet {
@@ -643,7 +751,7 @@ fn stream_set(rows: &[Value]) -> StreamSet {
         .collect()
 }
 
-fn stream_filter(stream_type: StreamType, stream: &str) -> String {
+pub(super) fn stream_filter(stream_type: StreamType, stream: &str) -> String {
     format!(
         " AND stream_type = '{}' AND stream_name = '{}'",
         stream_type.as_str(),
@@ -651,7 +759,7 @@ fn stream_filter(stream_type: StreamType, stream: &str) -> String {
     )
 }
 
-fn quote(value: &str) -> String {
+pub(super) fn quote(value: &str) -> String {
     value.replace('\'', "''")
 }
 
@@ -673,12 +781,11 @@ mod tests {
     }
 
     #[test]
-    fn only_a_metric_drops_its_internal_columns() {
-        for name in ["__hash__", "value", "exemplars"] {
+    fn only_a_metric_drops_its_name_and_internal_columns() {
+        for name in ["__name__", "__hash__", "value", "exemplars", "start_time"] {
             assert!(is_internal_column(StreamType::Metrics, name), "{name}");
             assert!(!is_internal_column(StreamType::Logs, name), "{name}");
         }
-        assert!(!is_internal_column(StreamType::Metrics, "__name__"));
         assert!(!is_internal_column(StreamType::Metrics, "host"));
     }
 }

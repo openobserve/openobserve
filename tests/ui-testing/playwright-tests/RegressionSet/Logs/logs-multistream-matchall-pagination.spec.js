@@ -45,6 +45,11 @@ test.describe("Multi-stream match_all pagination", () => {
     testLogger.info('Multi-stream match_all setup completed');
   });
 
+  test.afterAll(async ({ request }) => {
+    if (!streamsReady) return;
+    await pm.ingestionPage.deleteJoinUnionStreams([streamA, streamB], request);
+  });
+
   test("should report the combined total of both streams for a match_all query", {
     tag: ['@multiStreamPagination', '@regressionBugs', '@P0', '@logs']
   }, async () => {

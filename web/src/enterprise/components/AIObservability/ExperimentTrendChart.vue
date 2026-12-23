@@ -96,7 +96,9 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
+import { timestampToTimezoneDate } from "@/utils/timezone";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import type { LlmExperiment } from "@/services/llm-experiments.service";
 import { scoreColumnLabel } from "@/enterprise/views/AIObservability/experimentDiscovery";
@@ -119,6 +121,7 @@ const props = defineProps<{
 }>();
 
 const { t } = useI18nTyped();
+const store = useStore();
 
 // Width follows the element's so CSS stretches nothing and text stays legible.
 const DEFAULT_W = 640;
@@ -210,17 +213,10 @@ function format(value: number) {
 // Re-runs minutes apart share a day, so the axis then shows the time too.
 function dateLabel(ms: number) {
   const points = trend.value!.points;
-  const sameDay =
-    new Date(points[0].createdAt).toDateString() ===
-    new Date(points[points.length - 1].createdAt).toDateString();
-  return raw(
-    new Date(ms).toLocaleString(
-      undefined,
-      sameDay
-        ? { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }
-        : { day: "numeric", month: "short" },
-    ),
-  );
+  const zone = store.state.timezone || "UTC";
+  const day = (at: number) => timestampToTimezoneDate(at, zone, "yyyy-MM-dd");
+  const sameDay = day(points[0].createdAt) === day(points[points.length - 1].createdAt);
+  return raw(timestampToTimezoneDate(ms, zone, sameDay ? "d MMM, HH:mm" : "d MMM"));
 }
 
 const noiseLabel = computed(() => {

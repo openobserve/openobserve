@@ -237,7 +237,7 @@ jobs:
           # them to `gh pr create` makes a single bad value abort the whole
           # command, leaving the already-pushed branch behind with no PR at all.
           gh pr edit "$PR_URL" \
-            --add-assignee "bjp232004" \
+            --add-assignee "bhargav-o2" \
             --add-label "dependencies" \
             --add-label "auto-generated" \
             || echo "::warning::Could not apply assignee/labels to $PR_URL"

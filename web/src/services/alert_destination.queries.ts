@@ -17,7 +17,7 @@ import { mutationOptions, queryOptions } from "@tanstack/vue-query";
 import destination from "./alert_destination";
 import { destinationKeys } from "./alert_destination.querykeys";
 import type { DestinationModule } from "./alert_destination.querykeys";
-import { NORMAL_STALE_TIME } from "@/composables/query/cachePolicy";
+import { LIVE_STALE_TIME, NORMAL_STALE_TIME } from "@/composables/query/cachePolicy";
 
 /**
  * Read by the alert form, pipelines and IAM. Memory-only: destination payloads
@@ -53,11 +53,28 @@ export const destinationsQuery = (
     staleTime: NORMAL_STALE_TIME,
   });
 
+/**
+ * One destination with its ETag, which the server sends only to callers that may PUT it.
+ * Holds unredacted credentials, so it is never kept once unused.
+ */
+export const destinationRevisionQuery = (org: string, name: string) =>
+  queryOptions({
+    queryKey: destinationKeys.revision(org, name),
+    queryFn: () => destination.getWithRevision(org, name),
+    staleTime: LIVE_STALE_TIME,
+    gcTime: 0,
+  });
+
 // ── Writes ──────────────────────────────────────────────────────────────────
 
 export const saveDestinationMutation = (org: string, isUpdate: () => boolean) =>
   mutationOptions({
-    mutationFn: (vars: { destination_name: string; data: any; module?: DestinationModule }) =>
+    mutationFn: (vars: {
+      destination_name: string;
+      data: any;
+      module?: DestinationModule;
+      revision?: string;
+    }) =>
       isUpdate()
         ? destination.update({ org_identifier: org, ...vars })
         : destination.create({ org_identifier: org, ...vars }),

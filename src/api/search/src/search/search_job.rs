@@ -494,18 +494,16 @@ pub async fn get_job_result(
 
         if let Some(msg) = model.error_message {
             MetaHttpResponse::internal_error(format!("job_id: {job_id} error: {msg}",))
-        } else if model.result_path.is_none() || model.cluster.is_none() {
-            MetaHttpResponse::not_found(format!(
-                "[Job_Id: {job_id}] don't have result_path or cluster"
-            ))
-        } else {
-            let path = model.result_path.unwrap();
-            let cluster = model.cluster.unwrap();
+        } else if let (Some(path), Some(cluster)) = (model.result_path, model.cluster) {
             let response = get_result(&path, &cluster, from, size).await;
             if let Err(e) = response {
                 return MetaHttpResponse::internal_error(e);
             }
             Json(response.unwrap()).into_response()
+        } else {
+            MetaHttpResponse::not_found(format!(
+                "[Job_Id: {job_id}] don't have result_path or cluster"
+            ))
         }
     }
 
@@ -674,7 +672,7 @@ async fn cancel_job_inner(org_id: &str, job_id: &str, user_id: &str) -> Response
     let job = job.unwrap();
 
     // check permissions
-    if let Some(res) = check_permissions(&job, org_id, user_id).await {
+    if let Some(res) = check_manage_permissions(&job, org_id, user_id).await {
         return res;
     }
     if let Some(res) = check_job_owner(&job, org_id, user_id).await {
@@ -760,6 +758,40 @@ async fn check_permissions(job: &JobModel, org_id: &str, user_id: &str) -> Optio
     None
 }
 
+// Stopping or deleting one's own job reads no data, so the stream grant applies without the
+// Security gate.
+#[cfg(feature = "enterprise")]
+async fn check_manage_permissions(job: &JobModel, org_id: &str, user_id: &str) -> Option<Response> {
+    let stream_type = StreamType::from(job.stream_type.as_str());
+    let (streams, query_fn) = match json::from_str::<Request>(&job.payload) {
+        Ok(req) => match crate::search::resolve_typed_stream_names(&req.query.sql, stream_type) {
+            Ok(streams) => (streams, req.query.query_fn),
+            Err(e) => return Some(map_error_to_http_response(&e, Some(job.trace_id.clone()))),
+        },
+        Err(_) => {
+            let names: Vec<String> = json::from_str(&job.stream_names).unwrap();
+            (
+                names.into_iter().map(|name| (name, stream_type)).collect(),
+                None,
+            )
+        }
+    };
+    for (stream, stream_type) in &streams {
+        if let Some(res) = openobserve_core::authz::check_stream_grant(
+            stream,
+            org_id,
+            user_id,
+            stream_type,
+            StreamPermissionResourceType::Search,
+        )
+        .await
+        {
+            return Some(res);
+        }
+    }
+    crate::search::check_query_fn_permissions(org_id, user_id, query_fn.as_deref().as_slice()).await
+}
+
 // A job stores what its submitter could read, so its results may hold raw protected values.
 #[cfg(feature = "enterprise")]
 async fn check_unredacted_access(job: &JobModel, org_id: &str, user_id: &str) -> Option<Response> {
@@ -769,13 +801,22 @@ async fn check_unredacted_access(job: &JobModel, org_id: &str, user_id: &str) ->
     let stream_type = StreamType::from(job.stream_type.as_str());
     let allowed = match json::from_str::<Request>(&job.payload) {
         Ok(req) => {
-            search_service::raw_streams::may_read_unredacted(
+            match search_service::raw_streams::try_may_read_unredacted(
                 org_id,
                 stream_type,
                 &req.query.sql,
                 user_id,
             )
             .await
+            {
+                Ok(allowed) => allowed,
+                Err(e) => {
+                    return Some(openobserve_core::authz::unavailable::unavailable_response(
+                        openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                        e.into(),
+                    ));
+                }
+            }
         }
         Err(_) => false,
     };
@@ -806,7 +847,7 @@ async fn check_job_owner(job: &JobModel, org_id: &str, user_id: &str) -> Option<
 fn job_stream_names(sql: &str, trace_id: &str) -> Result<Vec<String>, Response> {
     let stream_names = resolve_stream_names(sql)
         .map_err(|e| map_error_to_http_response(&e.into(), Some(trace_id.to_string())))?;
-    match search::sql::protected_stream_refusal(stream_names.iter().map(String::as_str), None) {
+    match search::sql::check_streams(stream_names.iter().map(String::as_str), None) {
         Some(code) => Err(map_error_to_http_response(
             &infra::errors::Error::ErrorCode(code),
             Some(trace_id.to_string()),

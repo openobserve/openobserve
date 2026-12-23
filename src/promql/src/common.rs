@@ -326,6 +326,18 @@ mod tests {
 
     #[test]
     fn test_kahan_sum_increment_comprehensive() {
+        // Test full Kahan summation
+        fn kahan_sum(values: &[f64]) -> f64 {
+            let mut sum = 0.0;
+            let mut c = 0.0;
+            for &value in values {
+                let (new_sum, new_c) = kahan_sum_increment(value, sum, c);
+                sum = new_sum;
+                c = new_c;
+            }
+            sum + c
+        }
+
         // Test basic increment
         let (sum, c) = kahan_sum_increment(1.0, 0.0, 0.0);
         assert_eq!(sum, 1.0);
@@ -346,18 +358,6 @@ mod tests {
         assert!(sum >= 1.0);
         // The compensation term should capture precision loss
         assert!(c != 0.0 || sum > 1.0);
-
-        // Test full Kahan summation
-        fn kahan_sum(values: &[f64]) -> f64 {
-            let mut sum = 0.0;
-            let mut c = 0.0;
-            for &value in values {
-                let (new_sum, new_c) = kahan_sum_increment(value, sum, c);
-                sum = new_sum;
-                c = new_c;
-            }
-            sum + c
-        }
 
         let values = vec![1.0, 2.0, 3.0, 4.0];
         assert_eq!(kahan_sum(&values), 10.0);

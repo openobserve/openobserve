@@ -23,15 +23,12 @@ use datafusion::{catalog::SchemaProvider, datasource::TableProvider, error::Resu
 
 #[derive(Debug)]
 pub struct StreamTypeProvider {
-    #[allow(dead_code)]
-    name: String,
     tables: RwLock<HashMap<String, Arc<dyn TableProvider>>>,
 }
 
 impl StreamTypeProvider {
-    pub async fn create(name: &str) -> Result<Arc<Self>> {
+    pub async fn create() -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
-            name: name.to_string(),
             tables: RwLock::new(HashMap::new()),
         }))
     }
@@ -125,19 +122,19 @@ mod tests {
 
     #[tokio::test]
     async fn test_table_names_empty() {
-        let provider = StreamTypeProvider::create("logs").await.unwrap();
+        let provider = StreamTypeProvider::create().await.unwrap();
         assert!(provider.table_names().is_empty());
     }
 
     #[tokio::test]
     async fn test_table_exist_false_when_not_registered() {
-        let provider = StreamTypeProvider::create("logs").await.unwrap();
+        let provider = StreamTypeProvider::create().await.unwrap();
         assert!(!provider.table_exist("default"));
     }
 
     #[tokio::test]
     async fn test_register_then_exist() {
-        let provider = StreamTypeProvider::create("logs").await.unwrap();
+        let provider = StreamTypeProvider::create().await.unwrap();
         provider
             .register_table("default".to_string(), DummyTable::new())
             .unwrap();
@@ -146,7 +143,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_table_names_after_register() {
-        let provider = StreamTypeProvider::create("logs").await.unwrap();
+        let provider = StreamTypeProvider::create().await.unwrap();
         provider
             .register_table("stream_a".to_string(), DummyTable::new())
             .unwrap();

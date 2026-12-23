@@ -78,6 +78,8 @@ export interface CredentialField {
   validator?: (value: string) => CredentialValidatorResult;
   /** Explicitly opts a non-secret value into `credential_*` metadata. */
   persistInMetadata?: boolean;
+  /** Fallback for scalar fields when no value is stored. */
+  defaultValue?: string;
 }
 
 /**

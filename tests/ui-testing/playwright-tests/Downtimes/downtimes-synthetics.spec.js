@@ -66,6 +66,7 @@ test.describe('Downtimes on synthetics checks', { tag: ['@downtimes', '@enterpri
     const page = await context.newPage();
     await dt.cleanupDowntimes(page, { prefix: `${fx.workerPrefix(PREFIX, testInfo)}_` });
     await dt.deleteDestinationsByPrefix(page, `${fx.workerPrefix(PREFIX, testInfo)}_`);
+    await dt.deleteStreamsByPrefix(page, `${fx.workerPrefix(PREFIX, testInfo)}_`);
     await context.close();
   });
 

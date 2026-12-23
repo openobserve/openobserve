@@ -40,6 +40,7 @@ pub mod condition_ops;
 pub mod content_spec;
 pub mod dispatch;
 pub mod grouping;
+pub mod incident_links;
 pub mod incidents;
 pub mod lease;
 pub mod level;
@@ -1085,7 +1086,7 @@ impl From<&str> for QueryType {
 pub struct Condition {
     pub column: String,
     pub operator: Operator,
-    #[schema(value_type = Object)]
+    #[schema(value_type = Value)]
     pub value: Value,
     /// Legacy flag: honoured only by the V2 in-memory evaluators, never by the extended operators.
     #[serde(default)]
@@ -1459,6 +1460,7 @@ fn micros_after(start_micros: i64, secs: i64, tolerance: i64) -> Option<i64> {
 #[cfg(test)]
 mod test {
     use chrono::{DateTime, FixedOffset, TimeZone};
+    use chrono_tz::America::Los_Angeles;
 
     use super::*;
 
@@ -2009,7 +2011,6 @@ mod test {
     fn test_get_next_trigger_time_with_dst_winter_and_summer() {
         // Test DST-aware scheduling using specific start_from timestamps
         // This verifies that alerts scheduled during winter vs summer use correct offsets
-
         use chrono::TimeZone;
 
         // Winter date: January 15, 2025, 10:00 AM UTC (PST period)
@@ -2048,7 +2049,6 @@ mod test {
         assert!(summer_result.is_ok(), "Summer scheduling should succeed");
 
         // Verify both schedule at 9:00 AM local time
-        use chrono_tz::America::Los_Angeles;
 
         let winter_timestamp = winter_result.unwrap();
         let winter_dt = DateTime::from_timestamp_micros(winter_timestamp).unwrap();
@@ -2083,7 +2083,6 @@ mod test {
         // In 2025, for America/Los_Angeles:
         // - DST starts: March 9, 2025 at 2:00 AM (becomes 3:00 AM)
         // - DST ends: November 2, 2025 at 2:00 AM (becomes 1:00 AM)
-
         use chrono::TimeZone;
 
         let condition = TriggerCondition {
@@ -2121,7 +2120,6 @@ mod test {
         );
 
         // Both should schedule at 2:00 PM local time
-        use chrono_tz::America::Los_Angeles;
 
         let before_dt = DateTime::from_timestamp_micros(result_before.unwrap())
             .unwrap()
@@ -2179,7 +2177,6 @@ mod test {
         let dt = DateTime::from_timestamp_micros(timestamp).unwrap();
 
         // The alert should be scheduled for 9 AM in Los Angeles time
-        use chrono_tz::America::Los_Angeles;
         let dt_la = dt.with_timezone(&Los_Angeles);
         assert_eq!(dt_la.hour(), 9, "Alert should fire at 9 AM LA time");
         assert_eq!(dt_la.minute(), 0);
@@ -2230,7 +2227,6 @@ mod test {
     #[test]
     fn test_cron_next_run_across_dst_change_keeps_local_time() {
         use chrono::TimeZone;
-        use chrono_tz::America::Los_Angeles;
 
         let condition = TriggerCondition {
             frequency_type: FrequencyType::Cron,

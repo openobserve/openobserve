@@ -53,6 +53,16 @@ describe("TracesRedSqlPanel", () => {
     });
   });
 
+  it("shows the chart title in the user's language", () => {
+    i18n.global.setLocaleMessage("de", { traces: { redCharts: { rate: "Durchsatz" } } });
+    (i18n.global.locale as unknown as { value: string }).value = "de";
+    try {
+      expect(mountPanel([]).find(".truncate").text()).toBe("Durchsatz");
+    } finally {
+      (i18n.global.locale as unknown as { value: string }).value = "en-us";
+    }
+  });
+
   it("never mounts the renderer without rows, so it cannot run the panel's placeholder query", () => {
     const wrapper = mountPanel([]);
     expect(wrapper.findComponent({ name: "PanelSchemaRenderer" }).exists()).toBe(false);

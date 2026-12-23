@@ -22,6 +22,7 @@ use std::{
     ops::Range,
 };
 
+use axum::http::Method;
 use config::meta::ratelimit::FALLBACK_MODULE;
 use openobserve_mcp::tools::{McpExtension, enabled_tool_names};
 use regex::Regex;
@@ -29,7 +30,10 @@ use serde_json::Value;
 use utoipa::OpenApi;
 
 use super::openapi::ApiDoc;
-use crate::router::ratelimit::skip_list::SKIP_ROUTES;
+use crate::router::ratelimit::{
+    path_to_regex,
+    skip_list::{SKIP_ROUTES, is_skipped},
+};
 
 const ROUTER_SOURCE: &str = include_str!("../mod.rs");
 const EXCLUDED_ROUTES: &str = include_str!("excluded_routes.txt");
@@ -61,10 +65,6 @@ const ROUTER_ROOT: &str = "local_routes";
 /// Only serves UI redirects, computed from `base_uri` at startup.
 const UNSCANNED_ROUTERS: &[&str] = &["create_app_router"];
 
-/// Runtime `if` conditions in the router that are fixed per edition, with the cfg each reduces to.
-const EDITION_GATES: &[(&str, &str)] =
-    &[("http_trigger::hooks_enabled()", r#"not(feature = "cloud")"#)];
-
 /// What a handler really answers on success: edition, method, path, status, content type, shape.
 const SUCCESS_CONTRACTS: &[ContractRow] = &[
     ("ent", "POST", "/api/license", "201", JSON, "string"),
@@ -93,22 +93,6 @@ const SUCCESS_CONTRACTS: &[ContractRow] = &[
         "none",
     ),
     ("ent", "POST", "/api/license/refresh", "200", JSON, "object"),
-    (
-        "all",
-        "GET",
-        "/api/{org_id}/synthetics/{id}/artifact",
-        "200",
-        "image/png",
-        "binary",
-    ),
-    (
-        "all",
-        "GET",
-        "/api/{org_id}/synthetics/{id}/artifact",
-        "200",
-        "application/zip",
-        "binary",
-    ),
     (
         "ent",
         "PUT",
@@ -145,14 +129,6 @@ const SUCCESS_CONTRACTS: &[ContractRow] = &[
         "all",
         "GET",
         "/api/{org_id}/org_cleanup_tasks/{target_org_id}",
-        "200",
-        JSON,
-        "array",
-    ),
-    (
-        "ent",
-        "GET",
-        "/api/{org_id}/ratelimit/api_modules",
         "200",
         JSON,
         "array",
@@ -302,94 +278,6 @@ const SUCCESS_CONTRACTS: &[ContractRow] = &[
         "object",
     ),
     ("ent", "PUT", "/api/{org_id}/storage", "201", JSON, "object"),
-    (
-        "cloud",
-        "GET",
-        "/api/{org_id}/billing_group/invites",
-        "200",
-        JSON,
-        "array",
-    ),
-    (
-        "cloud",
-        "GET",
-        "/api/{org_id}/billing_group/members",
-        "200",
-        JSON,
-        "array",
-    ),
-    (
-        "cloud",
-        "POST",
-        "/api/{org_id}/azure-marketplace/link-subscription",
-        "201",
-        JSON,
-        "object",
-    ),
-    (
-        "cloud",
-        "GET",
-        "/api/{org_id}/billings/checkout_session_detail",
-        "302",
-        "text/html",
-        "string",
-    ),
-    (
-        "cloud",
-        "POST",
-        "/api/{org_id}/invites",
-        "200",
-        JSON,
-        "object",
-    ),
-    (
-        "cloud",
-        "GET",
-        "/api/{org_id}/billings/unsubscribe",
-        "200",
-        "text/plain",
-        "string",
-    ),
-    (
-        "cloud",
-        "GET",
-        "/api/{org_id}/invites",
-        "200",
-        JSON,
-        "array",
-    ),
-    (
-        "cloud",
-        "DELETE",
-        "/api/{org_id}/invites/{token}",
-        "200",
-        JSON,
-        "string",
-    ),
-    (
-        "cloud",
-        "POST",
-        "/api/{org_id}/external_contract",
-        "200",
-        JSON,
-        "object",
-    ),
-    (
-        "cloud",
-        "PUT",
-        "/api/{org_id}/enable_org_storage",
-        "200",
-        JSON,
-        "object",
-    ),
-    (
-        "cloud",
-        "PUT",
-        "/api/{org_id}/extend_trial_period",
-        "200",
-        "text/plain",
-        "string",
-    ),
 ];
 
 /// Multipart uploads (edition, path) and the part each handler cannot work without.
@@ -400,7 +288,6 @@ const MULTIPART_UPLOADS: &[(&str, &str, &str)] = &[
         "/api/{org_id}/datasets/{dataset_id}/items/import",
         "file",
     ),
-    ("ent", "/api/{org_id}/settings/logo", "file"),
 ];
 
 /// Query parameters (edition, method, path, name, required) the handler reads; an MCP tool
@@ -421,50 +308,10 @@ const QUERY_PARAMS: &[(&str, &str, &str, &str, bool)] = &[
         "trace_id",
         true,
     ),
-    (
-        "cloud",
-        "GET",
-        "/api/{org_id}/billings/checkout_session_detail",
-        "session_id",
-        true,
-    ),
-    (
-        "cloud",
-        "GET",
-        "/api/{org_id}/billings/checkout_session_detail",
-        "status",
-        true,
-    ),
-    (
-        "cloud",
-        "GET",
-        "/api/{org_id}/billings/checkout_session_detail",
-        "plan",
-        true,
-    ),
-    (
-        "cloud",
-        "GET",
-        "/api/{org_id}/billings/hosted_subscription_url",
-        "plan",
-        true,
-    ),
 ];
 
 /// Handlers that take no body, so a documented one would only mislead a generated client.
 const BODYLESS_ROUTES: &[(&str, &str, &str)] = &[
-    (
-        "cloud",
-        "POST",
-        "/api/{org_id}/billing_group/invites/{token}/accept",
-    ),
-    (
-        "cloud",
-        "DELETE",
-        "/api/{org_id}/billing_group/invites/{token}/reject",
-    ),
-    ("cloud", "GET", "/api/{org_id}/billing_group/members"),
-    ("cloud", "GET", "/api/{org_id}/billing_group/membership"),
     (
         "all",
         "POST",
@@ -481,28 +328,6 @@ const BODYLESS_ROUTES: &[(&str, &str, &str)] = &[
         "/api/{org_id}/dashboards/{dashboard_id}/public_links/{link_id}/resume",
     ),
     ("all", "POST", "/api/{org_id}/status_pages/{id}/rotate_slug"),
-    (
-        "all",
-        "POST",
-        "/api/{org_id}/org_cleanup_tasks/{target_org_id}/retry",
-    ),
-    ("all", "DELETE", "/api/{org_id}/synthetics/locations/{id}"),
-];
-
-/// Stubs that answer 403 in every build outside cloud, so they document no success response.
-const ALWAYS_FORBIDDEN: &[(&str, &str, &str)] = &[
-    ("noncloud", "GET", "/api/invites"),
-    ("noncloud", "DELETE", "/api/invites/{token}"),
-    ("oss", "POST", "/api/{org_id}/settings/logo"),
-    ("oss", "DELETE", "/api/{org_id}/settings/logo"),
-    ("oss", "POST", "/api/{org_id}/settings/logo/text"),
-    ("oss", "DELETE", "/api/{org_id}/settings/logo/text"),
-    ("oss", "GET", "/api/{org_id}/starter_packs/catalog"),
-    (
-        "oss",
-        "POST",
-        "/api/{org_id}/ai/chats/{session_id}/handoff_summary",
-    ),
 ];
 
 /// `Option<Json<T>>` bodies and their schema: leaving the body out works, a JSON `null` is a 422.
@@ -512,70 +337,6 @@ const OPTIONAL_BODIES: &[(&str, &str, &str, &str)] =
 /// Body fields clients rely on: edition, method, path, request or status, fields, required fields.
 const BODY_FIELDS: &[BodyFieldsRow] = &[
     (
-        "cloud",
-        "GET",
-        "/api/{org_id}/billings/data_usage/{usage_date}",
-        "200",
-        &["price_details"],
-        &["price_details"],
-    ),
-    (
-        "all",
-        "POST",
-        "/api/{org_id}/synthetics/{id}/artifacts/presign",
-        "request",
-        &["keys"],
-        &["keys"],
-    ),
-    (
-        "all",
-        "POST",
-        "/api/{org_id}/synthetics/{id}/artifacts/presign",
-        "200",
-        &["expires_in", "mode", "urls"],
-        &["expires_in", "mode", "urls"],
-    ),
-    (
-        "all",
-        "POST",
-        "/api/{org_id}/synthetics/agent-tokens",
-        "request",
-        &["name"],
-        &["name"],
-    ),
-    (
-        "all",
-        "POST",
-        "/api/{org_id}/synthetics/agent-tokens/rotate",
-        "request",
-        &["name"],
-        &[],
-    ),
-    (
-        "all",
-        "PATCH",
-        "/api/{org_id}/synthetics/agent-tokens/{name}",
-        "request",
-        &["enabled"],
-        &["enabled"],
-    ),
-    (
-        "all",
-        "PUT",
-        "/api/{org_id}/synthetics/locations/{id}",
-        "request",
-        &["enabled", "label"],
-        &["label"],
-    ),
-    (
-        "ent",
-        "POST",
-        "/api/{org_id}/traces/agent_signals/compare",
-        "request",
-        &["a", "b"],
-        &["a", "b"],
-    ),
-    (
         "all",
         "POST",
         "/gcp/{org_id}/{stream_name}/_sub",
@@ -584,14 +345,6 @@ const BODY_FIELDS: &[BodyFieldsRow] = &[
         &["message", "subscription"],
     ),
     ("ent", "POST", "/api/license", "request", &["key"], &["key"]),
-    (
-        "ent",
-        "POST",
-        "/config/token",
-        "request",
-        &["token", "token_type"],
-        &["token", "token_type"],
-    ),
     (
         "all",
         "DELETE",
@@ -607,14 +360,6 @@ const BODY_FIELDS: &[BodyFieldsRow] = &[
         "request",
         &["env", "service", "stacktrace", "version"],
         &["stacktrace"],
-    ),
-    (
-        "cloud",
-        "POST",
-        "/api/{org_id}/invites",
-        "request",
-        &["invites", "role"],
-        &["role"],
     ),
 ];
 
@@ -822,26 +567,6 @@ fn cfg_spans(body: &str) -> Vec<(Range<usize>, String)> {
         };
         let stop = block.map_or_else(|| statement_end(body, next), |open| close_of(body, open));
         spans.push((next..stop, predicate));
-    }
-    spans.extend(edition_gate_spans(body));
-    spans
-}
-
-/// The block each `EDITION_GATES` condition guards, under the cfg it reduces to.
-fn edition_gate_spans(body: &str) -> Vec<(Range<usize>, String)> {
-    let mut spans = Vec::new();
-    for (gate, predicate) in EDITION_GATES {
-        for (at, _) in body.match_indices(gate) {
-            let condition_end = at + gate.len();
-            let Some(brace) = body[condition_end..].find('{') else {
-                continue;
-            };
-            let open = condition_end + brace;
-            if body[condition_end..open].contains(';') {
-                continue;
-            }
-            spans.push((open..close_of(body, open), (*predicate).to_string()));
-        }
     }
     spans
 }
@@ -1483,25 +1208,6 @@ mod tests {}
     assert_eq!(parse_router(source), expected);
 }
 
-#[cfg(feature = "enterprise")]
-#[test]
-fn workflow_hook_routes_are_active_only_outside_cloud() {
-    let states: Vec<bool> = parsed_routes()
-        .into_iter()
-        .filter(|route| {
-            route.path.contains("/http_trigger") || route.path.contains("/workflows/hooks/")
-        })
-        .map(|route| route.active)
-        .collect();
-    assert_eq!(states.len(), 9, "{states:?}");
-    assert!(
-        states
-            .iter()
-            .all(|active| *active == cfg!(not(feature = "cloud"))),
-        "{states:?}"
-    );
-}
-
 #[test]
 #[should_panic(expected = "orphan_routes has routes but is never mounted")]
 fn an_unmounted_router_function_fails() {
@@ -1589,19 +1295,12 @@ fn published_operations_keep_their_contract() {
             .push(route);
     }
     let exempt = reasoned_entries(RATELIMIT_EXEMPT);
-    let forbidden: BTreeSet<String> = ALWAYS_FORBIDDEN
-        .iter()
-        .filter(|(edition, ..)| edition_applies(edition))
-        .map(|(_, method, path)| format!("{method} {path}"))
-        .collect();
     let mut found = BTreeSet::new();
     for published in published_ops(&spec) {
         let route = format!("{} {}", published.method, published.path);
         let is_exempt = exempt.contains(route.as_str());
         for rule in broken_rules(&published, &declared, &routes, is_exempt) {
-            if !(rule == "response" && forbidden.contains(&route)) {
-                found.insert(format!("{rule} {route}"));
-            }
+            found.insert(format!("{rule} {route}"));
         }
     }
     let (_, baseline) = split_baseline();
@@ -1699,6 +1398,40 @@ fn no_published_operation_claims_the_fallback_module() {
     );
 }
 
+/// The limiter takes the first published path that matches, so a captured route would be counted
+/// under that path's module instead of the fallback.
+#[test]
+fn no_excluded_route_is_captured_by_a_published_path() {
+    let spec = published_spec();
+    let published: Vec<(String, String, Regex)> = published_ops(&spec)
+        .into_iter()
+        .map(|op| {
+            let pattern = path_to_regex(&op.path);
+            (op.method, op.path, pattern)
+        })
+        .collect();
+    let param = Regex::new(r"\{[^}]+\}").unwrap();
+    let mut captured = Vec::new();
+    for entry in reasoned_entries(EXCLUDED_ROUTES) {
+        let (method, path) = entry.split_once(' ').unwrap();
+        let request = param.replace_all(path, "x");
+        for (op_method, op_path, pattern) in &published {
+            let same_method = method == "ANY" || method == op_method;
+            if !same_method || !pattern.is_match(&request) {
+                continue;
+            }
+            let op_method = Method::from_bytes(op_method.as_bytes()).unwrap();
+            if !is_skipped(&op_method, &request) {
+                captured.push(format!("{entry} -> {op_method} {op_path}"));
+            }
+        }
+    }
+    assert!(
+        captured.is_empty(),
+        "publish these routes or rename them apart from the capturing path: {captured:#?}"
+    );
+}
+
 #[test]
 fn success_responses_match_their_handlers() {
     let spec = published_spec();
@@ -1735,7 +1468,7 @@ fn success_responses_match_their_handlers() {
             media["schema"]
         );
     }
-    let floor = build_floor(18, 32, 43);
+    let floor = build_floor(16, 29, 29);
     assert!(
         checked >= floor,
         "only {checked} of {floor} contract rows checked"
@@ -1762,7 +1495,7 @@ fn multipart_uploads_name_their_parts() {
         );
     }
     assert!(
-        checked >= build_floor(1, 3, 3),
+        checked >= build_floor(1, 2, 2),
         "only {checked} uploads checked"
     );
 }
@@ -1790,7 +1523,7 @@ fn query_params_the_handlers_read_are_declared() {
         );
     }
     assert!(
-        checked >= build_floor(2, 3, 7),
+        checked >= build_floor(2, 3, 3),
         "only {checked} params checked"
     );
 }
@@ -1888,31 +1621,8 @@ fn bodyless_handlers_document_no_body() {
         }
     }
     assert!(
-        checked >= build_floor(6, 6, 10),
+        checked >= build_floor(4, 4, 4),
         "only {checked} routes checked"
-    );
-}
-
-#[test]
-fn unsupported_stubs_document_their_403() {
-    let spec = published_spec();
-    let ops = published_ops(&spec);
-    let mut checked = 0;
-    for (edition, method, path) in ALWAYS_FORBIDDEN {
-        let Some(op) = row_op(&ops, edition, method, path) else {
-            continue;
-        };
-        checked += 1;
-        let responses = op["responses"].as_object().unwrap();
-        assert!(responses.contains_key("403"), "{method} {path}: no 403");
-        assert!(
-            !responses.keys().any(|status| status.starts_with('2')),
-            "{method} {path}: the stub never succeeds"
-        );
-    }
-    assert!(
-        checked >= build_floor(6, 2, 0),
-        "only {checked} stubs checked"
     );
 }
 
@@ -1957,24 +1667,10 @@ fn bodies_name_the_fields_their_handlers_use() {
         let needed = sorted_names(needed.map(|name| name.as_str().unwrap().to_string()));
         assert_eq!(needed, *required, "{method} {path} {side}: {schema}");
     }
-    let floor = build_floor(9, 12, 14);
+    let floor = build_floor(3, 4, 4);
     assert!(
         checked >= floor,
         "only {checked} of {floor} body rows checked"
-    );
-}
-
-#[cfg(feature = "cloud")]
-#[test]
-fn usage_details_are_null_without_stripe_billing() {
-    let spec = published_spec();
-    let ops = published_ops(&spec);
-    let path = "/api/{org_id}/billings/data_usage/{usage_date}";
-    let op = find_op(&ops, "GET", path).unwrap();
-    let schema = &op["responses"]["200"]["content"][JSON]["schema"];
-    assert!(
-        is_nullable(&schema["properties"]["price_details"]),
-        "{schema}"
     );
 }
 
@@ -1987,22 +1683,6 @@ fn fits_form(form: &Value, body: &Value) -> bool {
         .filter_map(Value::as_str)
         .all(|name| keys.contains_key(name))
         && (!closed || keys.keys().all(|name| form["properties"][name].is_object()))
-}
-
-#[cfg(feature = "cloud")]
-#[test]
-fn billing_redirects_publish_location_and_the_html_fallback() {
-    let spec = published_spec();
-    let ops = published_ops(&spec);
-    for path in [
-        "/api/{org_id}/billings/hosted_subscription_url",
-        "/api/{org_id}/billings/checkout_session_detail",
-    ] {
-        let redirect = &find_op(&ops, "GET", path).unwrap()["responses"]["302"];
-        assert!(redirect["headers"]["Location"].is_object(), "{redirect}");
-        let html = &redirect["content"]["text/html"]["schema"];
-        assert_eq!(resolved(&spec, html)["type"], "string", "{redirect}");
-    }
 }
 
 #[test]
@@ -2171,24 +1851,6 @@ fn org_storage_data_can_be_null() {
 
 #[cfg(feature = "enterprise")]
 #[test]
-fn token_exchange_answer_names_the_dex_fields() {
-    let spec = published_spec();
-    let ops = published_ops(&spec);
-    let op = find_op(&ops, "POST", "/config/token").unwrap();
-    let schema = resolved(&spec, &op["responses"]["200"]["content"][JSON]["schema"]);
-    let sent = serde_json::to_value(o2_dex::meta::auth::TokenExchangeResponse {
-        access_token: "a".to_string(),
-        token_type: "b".to_string(),
-        expires_in: 1,
-        issued_token_type: "c".to_string(),
-    })
-    .unwrap();
-    let names = |value: &Value| sorted_names(value.as_object().unwrap().keys().cloned());
-    assert_eq!(names(&schema["properties"]), names(&sent), "{schema}");
-}
-
-#[cfg(feature = "enterprise")]
-#[test]
 fn cancel_queries_takes_and_returns_a_list() {
     let spec = published_spec();
     let ops = published_ops(&spec);
@@ -2257,11 +1919,7 @@ fn agent_reads_memory_through_mcp_and_never_writes_it() {
         .iter()
         .filter(|op| op.path.contains("/ai/") && op.path.split('/').any(|s| s == "memory"))
         .collect();
-    assert!(
-        memory.len() >= 20,
-        "only {} memory operations",
-        memory.len()
-    );
+    assert!(memory.len() >= 3, "only {} memory operations", memory.len());
     let in_mcp: BTreeSet<&str> = memory
         .iter()
         .filter_map(|op| op.op["operationId"].as_str())

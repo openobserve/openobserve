@@ -16,6 +16,7 @@
 import { generateTraceContext } from "@/utils/zincutils";
 import { patchLargeNumbersInJson } from "@/utils/nsFieldsPatch";
 import http from "./http";
+import { ownTraceparentConfig } from "./ownTraceparent";
 import { hasQueryManager } from "@/utils/queryManager";
 import analytics from "./product_analytics";
 import type {
@@ -45,6 +46,7 @@ const search = {
       validate,
       signal,
       security_scope,
+      cancel_by_traceparent,
     }: {
       org_identifier: string;
       query: any;
@@ -72,10 +74,13 @@ const search = {
        * unaffected.
        */
       signal?: AbortSignal;
+      /** The caller cancels this search on the server by its own `traceparent`. */
+      cancel_by_traceparent?: boolean;
     },
     search_type: string = "ui",
     useCache?: boolean,
   ) => {
+    const ownTrace = cancel_by_traceparent ? ownTraceparentConfig(traceparent) : {};
     if (!traceparent) traceparent = generateTraceContext()?.traceparent;
     const use_cache: boolean =
       useCache ?? ((window as any).use_cache !== undefined ? (window as any).use_cache : true);
@@ -108,7 +113,7 @@ const search = {
         },
       ],
     };
-    const axiosConfig = signal ? { ...baseAxiosConfig, signal } : baseAxiosConfig;
+    const axiosConfig = { ...baseAxiosConfig, ...ownTrace, ...(signal ? { signal } : {}) };
     if (typeof query.query.sql != "string") {
       url = `/api/${org_identifier}/_search_multi?type=${page_type}&search_type=${search_type}&use_cache=${use_cache}`;
       if (dashboard_id) url += `&dashboard_id=${dashboard_id}`;
@@ -181,7 +186,6 @@ const search = {
     stream_type,
     regions,
     clusters,
-    is_multistream,
     traceparent,
     body,
     signal,
@@ -195,18 +199,11 @@ const search = {
     stream_type: string;
     regions: string;
     clusters: string;
-    is_multistream: boolean;
     traceparent: string;
     body: any;
     signal?: AbortSignal;
   }) => {
-    // let url = `/api/${org_identifier}/${index}/_around?key=${key}&size=${size}&sql=${query_context}&type=${stream_type}`;
-    let url: string = "";
-    if (is_multistream) {
-      url = `/api/${org_identifier}/${index}/_around_multi?key=${key}&size=${size}&sql=${query_context}&type=${stream_type}`;
-    } else {
-      url = `/api/${org_identifier}/${index}/_around?key=${key}&size=${size}&sql=${query_context}&type=${stream_type}`;
-    }
+    let url = `/api/${org_identifier}/${index}/_around?key=${key}&size=${size}&sql=${query_context}&type=${stream_type}`;
     if (query_fn.trim() != "") {
       url = url + `&query_fn=${query_fn}`;
     }
@@ -219,8 +216,6 @@ const search = {
       url = url + `&clusters=${clusters}`;
     }
     const client = http({ headers: { traceparent } });
-    // `_around_multi` is GET-only and reads everything from the URL.
-    if (is_multistream) return signal ? client.get(url, { signal }) : client.get(url);
     return signal ? client.post(url, body, { signal }) : client.post(url, body);
   },
   metrics_query_range: ({

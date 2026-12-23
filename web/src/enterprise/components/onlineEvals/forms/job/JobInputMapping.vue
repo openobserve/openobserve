@@ -5,6 +5,18 @@
         <span class="text-compact text-input-label-text leading-tight font-medium">{{
           t("onlineEvals.job.inputMapping.title")
         }}</span>
+        <span
+          tabindex="0"
+          role="img"
+          class="text-text-secondary inline-flex items-center"
+          :aria-label="t(`onlineEvals.job.inputMapping.hint.${targetScope}`)"
+        >
+          <OIcon name="info-outline" size="sm" />
+          <OTooltip
+            :content="t(`onlineEvals.job.inputMapping.hint.${targetScope}`)"
+            max-width="20rem"
+          />
+        </span>
         <OButton
           v-if="systemProvidedVariables.length"
           data-test="job-input-mapping-system-variables-learn-more"
@@ -18,9 +30,6 @@
           <span>{{ t("onlineEvals.job.inputMapping.systemProvided.about") }}</span>
         </OButton>
       </div>
-      <span class="text-input-help-text text-xs leading-none">{{
-        t(`onlineEvals.job.inputMapping.hint.${targetScope}`)
-      }}</span>
     </div>
     <!-- Overlay only — deliberately not wrapped in a layout element, so it
          doesn't claim a row (and a gap) in this flex column. -->
@@ -57,11 +66,9 @@
             wrap
           >
             <template #cell-variable="{ row }">
-              <code
-                class="rounded-default bg-surface-subtle w-fit max-w-full px-1.5 py-0.5"
-                :data-test="`job-input-mapping-system-variable-${row.name}`"
-                >{{ row.name }}</code
-              >
+              <OCode truncate :data-test="`job-input-mapping-system-variable-${row.name}`">{{
+                row.name
+              }}</OCode>
             </template>
 
             <template #cell-source="{ row }">
@@ -78,21 +85,19 @@
         </div>
       </ODrawer>
     </template>
-    <div
+    <OEmptyState
       v-if="selectedScorers.length === 0"
-      class="border-dialog-header-border rounded-default text-text-secondary border border-dashed px-3 py-2.5 text-center text-xs"
-    >
-      {{ t("onlineEvals.job.inputMapping.selectScorers") }}
-    </div>
+      size="slim"
+      hide-action
+      :title="t('onlineEvals.job.inputMapping.selectScorers')"
+    />
     <template v-else>
       <article
         v-for="scorer in selectedScorers"
         :key="entityId(scorer)"
-        class="border-dialog-header-border rounded-default bg-card-bg overflow-hidden border"
+        class="border-border-default flex flex-col gap-2 not-first:border-t not-first:pt-3"
       >
-        <div
-          class="border-dialog-header-border flex items-center justify-between gap-3 border-b px-3 py-2.5"
-        >
+        <div class="flex items-center justify-between gap-3">
           <div class="flex min-w-0 flex-col gap-px">
             <OTruncatedText as="strong" class="text-compact text-text-heading font-semibold">{{
               scorer.name
@@ -119,13 +124,25 @@
             targetScope === 'trace' &&
             mappingUsesSystemProvidedSpans(inputMappings[entityId(scorer)])
           "
-          class="border-dialog-header-border flex flex-col gap-1 border-b px-3 py-2"
+          class="flex flex-col gap-1"
           :data-test="`job-input-mapping-span-selector-${entityId(scorer)}`"
         >
           <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span class="text-2xs text-text-secondary font-semibold">
               {{ t("onlineEvals.job.spanSelector.editorTitle") }}
               <span aria-hidden="true">*</span>
+            </span>
+            <span
+              tabindex="0"
+              role="img"
+              class="text-text-secondary inline-flex items-center"
+              :aria-label="t('onlineEvals.job.spanSelector.bindingHelp')"
+            >
+              <OIcon name="info-outline" size="sm" />
+              <OTooltip
+                :content="t('onlineEvals.job.spanSelector.bindingHelp')"
+                max-width="20rem"
+              />
             </span>
             <SpanSelectorBinding
               :scorer-id="entityId(scorer)"
@@ -136,12 +153,9 @@
               @update:binding="updateSpanSelectorBinding(entityId(scorer), $event)"
             />
           </div>
-          <span class="text-2xs text-text-secondary leading-[1.4]">
-            {{ t("onlineEvals.job.spanSelector.bindingHelp") }}
-          </span>
         </div>
 
-        <div v-if="variablesFor(scorer).length" class="grid gap-1.5 px-3 py-2.5">
+        <div v-if="variablesFor(scorer).length" class="grid gap-1.5">
           <div
             v-for="variable in variablesFor(scorer)"
             :key="`${entityId(scorer)}-${variable}`"
@@ -171,19 +185,20 @@
                 size="icon-chip"
                 icon-left="content-copy"
                 :aria-label="t('common.copy')"
-                :title="t('common.copy')"
                 :data-test="`job-input-mapping-copy-${entityId(scorer)}-${variable}`"
                 @click="copyMapping(entityId(scorer), variable)"
-              />
+              >
+                <OTooltip :content="t('common.copy')" />
+              </OButton>
             </div>
           </div>
         </div>
-        <div
+        <OEmptyState
           v-else
-          class="border-dialog-header-border rounded-default text-text-secondary border border-dashed px-3 py-2.5 text-center text-xs"
-        >
-          {{ t("onlineEvals.job.inputMapping.noVariables") }}
-        </div>
+          size="slim"
+          hide-action
+          :title="t('onlineEvals.job.inputMapping.noVariables')"
+        />
       </article>
     </template>
   </div>
@@ -191,9 +206,13 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
+import OCode from "@/lib/core/Code/OCode.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import type { SelectOption } from "@/lib/forms/Select/OSelect.types";

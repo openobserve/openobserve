@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { holdsOnlyRefs } from "@/components/secrets/secretRefs";
 import { urlCarriesCredential } from "@/utils/drafts/urlCredentials";
 
 export interface RedactedDraft<T> {
@@ -118,7 +119,7 @@ const walk = (
   if (Array.isArray(node)) {
     node.forEach((child, index) => {
       const childSegments = [...segments, String(index)];
-      if (inSecret && typeof child === "string" && child !== "") {
+      if (inSecret && typeof child === "string" && child !== "" && !holdsOnlyRefs(child)) {
         node[index] = "";
         paths.push(pointer(childSegments));
       } else walk(child, childSegments, paths, inSecret, rules);
@@ -132,6 +133,7 @@ const walk = (
     const blank =
       typeof value === "string" &&
       value !== "" &&
+      !holdsOnlyRefs(value) &&
       !exempt &&
       (keyIsSecret || (pairIsSecret && key === "value") || (inSecret && !IDENTITY_FIELDS.has(key)));
     if (blank) blankAt(node, key, segments, paths);
@@ -204,7 +206,7 @@ export const redactDraftSecrets = <T>(
   return { data: copy, paths };
 };
 
-/** Blanks every entry's `value` in the lists at `pointers` (in place) and reports where, for lists whose values are secrets whatever their names. */
+/** Blanks every entry's `value` in the lists at `pointers` (in place) and reports where, for lists whose values are secrets whatever their names; a ref-only value holds no secret and is kept. */
 export const blankSecretLists = (data: unknown, pointers: string[]): string[] => {
   const paths: string[] = [];
   for (const listPointer of pointers) {
@@ -213,6 +215,7 @@ export const blankSecretLists = (data: unknown, pointers: string[]): string[] =>
     if (!Array.isArray(list)) continue;
     list.forEach((entry, index) => {
       if (!isRecord(entry) || typeof entry.value !== "string" || entry.value === "") return;
+      if (holdsOnlyRefs(entry.value)) return;
       entry.value = "";
       paths.push(`${listPointer}/${index}/value`);
     });

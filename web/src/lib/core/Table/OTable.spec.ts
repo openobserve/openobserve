@@ -575,6 +575,64 @@ describe("OTable", () => {
       );
     });
 
+    describe("a left-pinned column beside the expand column", () => {
+      const mountPinned = (extra: Record<string, unknown> = {}) =>
+        mount(OTable, {
+          props: {
+            data: makeRows(2),
+            columns: makeColumns().map((col) =>
+              col.id === "id" ? { ...col, pinned: "left" } : col,
+            ),
+            expansion: "multiple",
+            ...extra,
+          },
+        });
+      const styleOf = (w: ReturnType<typeof mountPinned>, test: string) =>
+        w.find(`[data-test="${test}"]`).attributes("style") ?? "";
+
+      it("pins the expand column and starts the pinned column after it", () => {
+        wrapper = mountPinned();
+        expect(wrapper.find('[data-test="o2-table-th-expand"]').classes()).toEqual(
+          expect.arrayContaining(["sticky", "left-0"]),
+        );
+        expect(wrapper.find('[data-test="o2-table-expand-cell"]').classes()).toContain(
+          "bg-table-cell-bg",
+        );
+        expect(styleOf(wrapper, "o2-table-expand-cell")).toContain("position: sticky");
+        expect(styleOf(wrapper, "o2-table-th-id")).toContain("left: 24px");
+        expect(styleOf(wrapper, "o2-table-cell-id")).toContain("left: 24px");
+      });
+
+      it("keeps the expand cell sticky inline on a row with a status color", () => {
+        wrapper = mountPinned({ getRowStatusColor: () => "#ff0000" });
+        const style = styleOf(wrapper, "o2-table-expand-cell");
+        expect(style).toContain("position: sticky");
+        expect(style).toContain("left: 0px");
+      });
+
+      it("repeats the keyboard-focus background on the expand cell of a clickable row", () => {
+        wrapper = mountPinned({ onRowClick: vi.fn() });
+        expect(wrapper.find('[data-test="o2-table-expand-cell"]').classes()).toContain(
+          "group-focus-visible/row:bg-table-row-hover-bg",
+        );
+        wrapper.unmount();
+        wrapper = mountPinned();
+        expect(wrapper.find('[data-test="o2-table-expand-cell"]').classes()).not.toContain(
+          "group-focus-visible/row:bg-table-row-hover-bg",
+        );
+      });
+
+      it("leaves the expand column scrolling when nothing is pinned or nothing expands", () => {
+        wrapper = mount(OTable, {
+          props: { data: makeRows(2), columns: makeColumns(), expansion: "multiple" },
+        });
+        expect(styleOf(wrapper, "o2-table-expand-cell")).not.toContain("sticky");
+        wrapper.unmount();
+        wrapper = mountPinned({ expansion: "none" });
+        expect(styleOf(wrapper, "o2-table-cell-id")).toContain("left: 0px");
+      });
+    });
+
     it("should pull the pinned column back to the front when a drop displaces it", async () => {
       wrapper = mount(OTable, {
         props: {
@@ -2028,9 +2086,12 @@ describe("OTable", () => {
           props: { data: makeRows(3), columns: makeColumns() },
           slots: { "cell-hover-actions": `<span class="hover-act">A</span>` },
         });
+        vi.useFakeTimers();
         await wrapper
           .find('[data-test="o2-table-cell-id"]')
           .trigger("mouseenter", { clientX, clientY: 999 });
+        vi.advanceTimersByTime(150);
+        vi.useRealTimers();
         await nextTick();
         await nextTick();
         await nextTick();

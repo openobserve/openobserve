@@ -37,7 +37,7 @@ import WorkloadsOverview from "./WorkloadsOverview.vue";
 import K8sDetailsDrawer from "./K8sDetailsDrawer.vue";
 import K8sCommandPalette from "./K8sCommandPalette.vue";
 import K8sDock from "./K8sDock.vue";
-import { metricsRoute, pickTracesStream, tracesRoute } from "./k8sNavigation";
+import { eventsLogsRoute, metricsRoute, pickTracesStream, tracesRoute } from "./k8sNavigation";
 import useStreams from "@/composables/useStreams";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useLicenseLocks } from "@/composables/useFeatureLock";
@@ -57,7 +57,13 @@ import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { buildPaletteItems, mergePaletteItems, type PaletteItem } from "./k8sPalette";
 import { usePaletteIndex } from "./usePaletteIndex";
 import { useKubernetesInventory, type K8sTime } from "./useKubernetesInventory";
-import { KIND_INFO, MAP_ANCHOR, groupsPodsByNode, type View } from "./kubernetesQueries";
+import {
+  EVENTS_STREAM,
+  KIND_INFO,
+  MAP_ANCHOR,
+  groupsPodsByNode,
+  type View,
+} from "./kubernetesQueries";
 import {
   INVENTORY_KEY,
   findRow,
@@ -260,6 +266,45 @@ const unscopedChip = computed(() =>
     : undefined,
 );
 
+// The default stream is the expected source, so only another one is worth naming.
+const eventsSource = computed(() => {
+  const stream = k8s.eventsStream.value;
+  if (state.value.view !== "events" || !stream || stream === EVENTS_STREAM) return null;
+  return stream;
+});
+
+const eventsSourceLabel = computed(() =>
+  eventsSource.value
+    ? t("infra.k8s2.eventsSource", { stream: raw(eventsSource.value) })
+    : undefined,
+);
+
+const eventsSourceTip = computed(() => {
+  const cluster = k8s.effectiveCluster.value;
+  return eventsSource.value && cluster
+    ? t("infra.k8s2.eventsSourceTip", { cluster: raw(cluster), stream: raw(eventsSource.value) })
+    : undefined;
+});
+
+// The Logs link pre-fills a cluster filter, which a stream without k8s_cluster cannot take.
+const eventsEmpty = computed(() => (k8s.eventsScoped.value ? k8s.eventsEmpty.value : null));
+
+const openEventsInLogs = () => {
+  const empty = eventsEmpty.value;
+  if (!empty) return;
+  const { href } = router.resolve(
+    eventsLogsRoute({
+      orgId: orgId.value,
+      start: range.value.start,
+      end: range.value.end,
+      stream: empty.stream,
+      cluster: empty.cluster,
+    }),
+  );
+  window.open(href, "_blank", "noopener");
+  analytics.track("infra_k8s_events_stream_opened_in_logs");
+};
+
 const mapAnchor = computed(() =>
   k8s.has(MAP_ANCHOR[state.value.entity]) ? null : MAP_ANCHOR[state.value.entity],
 );
@@ -267,7 +312,13 @@ const mapAnchor = computed(() =>
 const mapObjects = computed<MapObjects>(() => {
   const name = `O:${state.value.entity === "nodes" ? "node" : "pod"}`;
   if (!k8s.hasEvents.value) return { state: "skipped", reason: "noStream" };
-  if (!k8s.eventsScoped.value) return { state: "skipped", reason: "unscoped" };
+  if (!k8s.eventsScoped.value) {
+    return {
+      state: "skipped",
+      reason: "unscoped",
+      stream: k8s.eventsStream.value!,
+    };
+  }
   if (mapAnchor.value) return { state: "skipped", reason: "anchor" };
   if (!k8s.loading.value && !k8s.effectiveCluster.value) {
     return { state: "skipped", reason: "noCluster" };
@@ -675,10 +726,16 @@ k8s.loadStreams();
             :anchor-missing="k8s.anchorMissing(state.view)"
             :capped="state.view === 'events' && k8s.eventsCapped.value"
             :chip="unscopedChip"
+            :source="eventsSourceLabel"
+            :source-tip="eventsSourceTip"
+            :has-events="k8s.hasEvents.value"
+            :events-empty="eventsEmpty"
             :last-updated-at="k8s.lastUpdatedAt.value"
             @open="onOpen"
             @update="onUpdate"
             @refresh="onRefresh"
+            @open-logs="openEventsInLogs"
+            @setup-guide="onAddCluster"
             @action="onAction"
           />
         </div>
@@ -752,6 +809,7 @@ k8s.loadStreams();
       :has-events="k8s.hasEvents.value"
       :events-failed="k8s.detailEventsFailed.value"
       :events-scoped="k8s.eventsScoped.value"
+      :events-stream="k8s.eventsStream.value"
       :events="k8s.detailEvents.value"
       :range="range"
       :refresh-nonce="k8s.refreshNonce.value"

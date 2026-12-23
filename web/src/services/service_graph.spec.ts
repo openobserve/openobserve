@@ -54,6 +54,29 @@ describe("service_graph service", () => {
       );
     });
 
+    it("sends the incident params only when asked, in the contract's names", async () => {
+      mockHttpInstance.get.mockResolvedValue({ data: {} });
+
+      await serviceGraphService.getCurrentTopology("test-org", {
+        incidents: true,
+        aroundIncidents: true,
+        around: ["payments", "checkout"],
+      });
+      await serviceGraphService.getCurrentTopology("test-org", {
+        incidents: false,
+        aroundIncidents: false,
+        around: [],
+      });
+
+      const [first, second] = mockHttpInstance.get.mock.calls;
+      expect(first[1].params).toEqual({
+        incidents: "true",
+        around_incidents: "true",
+        around: "payments,checkout",
+      });
+      expect(second[1].params).toEqual({});
+    });
+
     it("should include stream_name param when streamName is provided and not 'all'", async () => {
       mockHttpInstance.get.mockResolvedValue({ data: {} });
 
@@ -91,6 +114,22 @@ describe("service_graph service", () => {
         "/api/test-org/traces/service_graph/topology/current",
         { params: { start_time: 1700000000 } },
       );
+    });
+
+    it("should send subject only when an incident is named", async () => {
+      mockHttpInstance.get.mockResolvedValue({ data: {} });
+
+      await serviceGraphService.getCurrentTopology("test-org", {
+        incidents: true,
+        subject: "inc-1",
+      });
+      expect(mockHttpInstance.get).toHaveBeenLastCalledWith(
+        "/api/test-org/traces/service_graph/topology/current",
+        { params: { incidents: "true", subject: "inc-1" } },
+      );
+
+      await serviceGraphService.getCurrentTopology("test-org", { incidents: true });
+      expect(mockHttpInstance.get.mock.calls.at(-1)![1].params).not.toHaveProperty("subject");
     });
 
     it("should include end_time param when endTime is provided", async () => {

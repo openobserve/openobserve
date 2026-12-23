@@ -40,18 +40,23 @@ pub enum MemoryConsumer {
     BloomFooterCache,
     MetricsResultCache,
     IndexResultCache,
-    StreamingAggsCache,
     MemoryQueue,
     SelfReporting,
     #[cfg(feature = "enterprise")]
     McpClientMetadataCache,
     #[cfg(feature = "enterprise")]
     TelemetryAdvisorSample,
+    #[cfg(feature = "enterprise")]
+    AutoObserveListener,
+    #[cfg(feature = "enterprise")]
+    ServiceVersionsDetect,
+    #[cfg(feature = "enterprise")]
+    AutoObserveLearning,
 }
 
 impl MemoryConsumer {
     /// In declaration order, so `consumer as usize` indexes it.
-    pub const ALL: [MemoryConsumer; 13 + 2 * cfg!(feature = "enterprise") as usize] = [
+    pub const ALL: [MemoryConsumer; 12 + 5 * cfg!(feature = "enterprise") as usize] = [
         MemoryConsumer::MemTable,
         MemoryConsumer::DataFusionPool,
         MemoryConsumer::FileMemoryCache,
@@ -62,13 +67,18 @@ impl MemoryConsumer {
         MemoryConsumer::BloomFooterCache,
         MemoryConsumer::MetricsResultCache,
         MemoryConsumer::IndexResultCache,
-        MemoryConsumer::StreamingAggsCache,
         MemoryConsumer::MemoryQueue,
         MemoryConsumer::SelfReporting,
         #[cfg(feature = "enterprise")]
         MemoryConsumer::McpClientMetadataCache,
         #[cfg(feature = "enterprise")]
         MemoryConsumer::TelemetryAdvisorSample,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::AutoObserveListener,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::ServiceVersionsDetect,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::AutoObserveLearning,
     ];
 
     pub fn spec(self) -> ConsumerSpec {
@@ -145,11 +155,6 @@ impl MemoryConsumer {
                 ratio_env: "ZO_MEMORY_RATIO_INDEX_RESULT_CACHE",
                 ..spec
             },
-            MemoryConsumer::StreamingAggsCache => ConsumerSpec {
-                name: "streaming_aggs_cache",
-                ratio_env: "ZO_MEMORY_RATIO_STREAMING_AGGS_CACHE",
-                ..spec
-            },
             MemoryConsumer::MemoryQueue => ConsumerSpec {
                 name: "memory_queue",
                 enabled_on: EnabledOn::MemoryQueueSwitch,
@@ -177,6 +182,27 @@ impl MemoryConsumer {
                 name: "telemetry_advisor_sample",
                 enabled_on: EnabledOn::TelemetryAdvisorSwitch,
                 ratio_env: "ZO_MEMORY_RATIO_TELEMETRY_ADVISOR_SAMPLE",
+                ..spec
+            },
+            #[cfg(feature = "enterprise")]
+            MemoryConsumer::AutoObserveListener => ConsumerSpec {
+                name: "autoobserve_listener",
+                enabled_on: EnabledOn::AutoObserveListener,
+                ratio_env: "ZO_MEMORY_RATIO_AUTOOBSERVE_LISTENER",
+                ..spec
+            },
+            #[cfg(feature = "enterprise")]
+            MemoryConsumer::ServiceVersionsDetect => ConsumerSpec {
+                name: "service_versions_detect",
+                enabled_on: EnabledOn::ServiceVersionsScheduler,
+                ratio_env: "ZO_MEMORY_RATIO_SERVICE_VERSIONS_DETECT",
+                ..spec
+            },
+            #[cfg(feature = "enterprise")]
+            MemoryConsumer::AutoObserveLearning => ConsumerSpec {
+                name: "autoobserve_learning",
+                enabled_on: EnabledOn::AutoObserveEngine,
+                ratio_env: "ZO_MEMORY_RATIO_AUTOOBSERVE_LEARNING",
                 ..spec
             },
         }
@@ -236,6 +262,16 @@ pub enum EnabledOn {
     /// `O2_TELEMETRY_ADVISOR_ENABLED`, on the scheduler and querier nodes that sample.
     #[cfg(feature = "enterprise")]
     TelemetryAdvisorSwitch,
+    /// `O2_AUTOOBSERVE_ENABLED` at `shadow` or `on`, on the scheduler nodes that hold partitions.
+    #[cfg(feature = "enterprise")]
+    AutoObserveListener,
+    /// `ZO_SERVICE_VERSIONS_ENABLED`, on the scheduler nodes that run deploy detection.
+    #[cfg(feature = "enterprise")]
+    ServiceVersionsScheduler,
+    /// `O2_AUTOOBSERVE_ENABLED` running the engine, on ingesters: the router sends the coverage
+    /// route and MCP tool calls, which run it, only to them.
+    #[cfg(feature = "enterprise")]
+    AutoObserveEngine,
 }
 
 impl EnabledOn {
@@ -256,6 +292,12 @@ impl EnabledOn {
             EnabledOn::TelemetryAdvisorSwitch => {
                 switches.telemetry_advisor && (roles.querier || roles.scheduler)
             }
+            #[cfg(feature = "enterprise")]
+            EnabledOn::AutoObserveListener => switches.autoobserve_listener && roles.scheduler,
+            #[cfg(feature = "enterprise")]
+            EnabledOn::ServiceVersionsScheduler => switches.service_versions && roles.scheduler,
+            #[cfg(feature = "enterprise")]
+            EnabledOn::AutoObserveEngine => switches.autoobserve_engine && roles.ingester,
         }
     }
 }
@@ -266,6 +308,11 @@ pub struct Switches {
     pub file_cache: bool,
     pub memory_queue: bool,
     pub telemetry_advisor: bool,
+    /// The AutoObserve listener runs on this node; only an enterprise consumer reads it.
+    pub autoobserve_listener: bool,
+    pub service_versions: bool,
+    /// The AutoObserve engine runs in this deployment; only an enterprise consumer reads it.
+    pub autoobserve_engine: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -810,9 +857,9 @@ mod tests {
         let budget = 16 * GB as u128 * 80 / 100;
         let share = |ratio: u128, sum: u128| (budget * ratio / sum) as usize;
         let querier = allocate(&inputs("querier", 16 * GB)).unwrap();
-        assert_eq!(quota(&querier, DataFusionPool), share(80, 103 + SR + MCP));
-        assert_eq!(quota(&querier, LabelCache), share(5, 103 + SR + MCP));
-        assert_eq!(quota(&querier, BloomFooterCache), share(1, 103 + SR + MCP));
+        assert_eq!(quota(&querier, DataFusionPool), share(80, 102 + SR + MCP));
+        assert_eq!(quota(&querier, LabelCache), share(5, 102 + SR + MCP));
+        assert_eq!(quota(&querier, BloomFooterCache), share(1, 102 + SR + MCP));
         assert_eq!(quota(&querier, MemTable), 0);
 
         let ingester = allocate(&inputs("ingester", 16 * GB)).unwrap();
@@ -833,6 +880,9 @@ mod tests {
                     file_cache: switch,
                     memory_queue: switch,
                     telemetry_advisor: switch,
+                    autoobserve_listener: switch,
+                    service_versions: switch,
+                    autoobserve_engine: switch,
                 };
                 let allocation = allocate(&case).unwrap();
                 let total: usize = allocation
@@ -870,7 +920,6 @@ mod tests {
             LabelCache,
             BloomFooterCache,
             MetricsResultCache,
-            StreamingAggsCache,
         ];
         let mut all = vec![MemTable];
         all.extend(&querier);
@@ -896,6 +945,83 @@ mod tests {
         for (node_role, expected) in cases {
             let allocation = allocate(&inputs(node_role, 16 * GB)).unwrap();
             assert_eq!(enabled(&allocation), expected, "{node_role}");
+            #[cfg(feature = "enterprise")]
+            {
+                let mut versions = inputs(node_role, 16 * GB);
+                versions.switches.service_versions = true;
+                let mut expected = expected;
+                if NodeRoles::parse(node_role).scheduler {
+                    expected.push(ServiceVersionsDetect);
+                }
+                assert_eq!(
+                    enabled(&allocate(&versions).unwrap()),
+                    expected,
+                    "{node_role}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_autoobserve_takes_its_shares_only_where_it_runs() {
+        const LISTENER: u32 = 2;
+        const LEARNING: u32 = 1;
+        for (node_role, switch, listener, learning) in [
+            ("all", "", false, false),
+            ("all", "false", false, false),
+            ("all", "true", false, true),
+            ("all", "yes", false, true),
+            ("all", "junk", false, false),
+            ("all", "shadow", true, true),
+            ("all", " On ", true, true),
+            ("alertmanager", "SHADOW", true, false),
+            ("ingester", "on", false, true),
+            ("ingester,querier", "true", false, true),
+            ("querier", "on", false, false),
+            ("compactor", "shadow", false, false),
+            ("router", "on", false, false),
+        ] {
+            let row = format!("{node_role} {switch:?}");
+            // The advisor's share is on in both splits, so AutoObserve's come beside it.
+            let mut main = inputs(node_role, 16 * GB);
+            main.switches.telemetry_advisor = true;
+            let main = allocate(&main).unwrap();
+            let mut case = inputs(node_role, 16 * GB);
+            case.switches.telemetry_advisor = true;
+            case.switches.autoobserve_listener = settings::autoobserve_listener_runs(switch);
+            case.switches.autoobserve_engine = settings::autoobserve_engine_runs(switch);
+            let split = allocate(&case).unwrap();
+            // An OSS build has neither consumer, so every row keeps main's split.
+            if !(cfg!(feature = "enterprise") && (listener || learning)) {
+                assert_eq!(split.items, main.items, "{row}");
+                continue;
+            }
+            let ours = [
+                ("autoobserve_listener", listener, LISTENER),
+                ("autoobserve_learning", learning, LEARNING),
+            ];
+            let sum: u128 = enabled(&main)
+                .iter()
+                .map(|c| main.item(*c).unwrap().ratio as u128)
+                .chain(ours.iter().filter(|o| o.1).map(|o| o.2 as u128))
+                .sum();
+            for item in split.items.iter().filter(|i| i.enabled) {
+                let share = split.budget() as u128 * item.ratio as u128 / sum;
+                assert_eq!(
+                    item.quota,
+                    (share / item.pools as u128) as usize,
+                    "{row} {:?}",
+                    item.consumer
+                );
+            }
+            for (name, runs, ratio) in ours {
+                let item = split.items.iter().find(|i| i.consumer.name() == name);
+                assert_eq!(
+                    item.map(|i| (i.enabled, i.ratio)),
+                    Some((runs, ratio)),
+                    "{row} {name}"
+                );
+            }
         }
     }
 
@@ -970,7 +1096,7 @@ mod tests {
         assert_eq!((label.ratio, label.source), (17, RatioSource::RatioEnv));
         assert_eq!(
             quota(&set, LabelCache),
-            (set.budget() as u128 * 17 / (115 + SR + MCP)) as usize
+            (set.budget() as u128 * 17 / (114 + SR + MCP)) as usize
         );
 
         let off = allocate(&with(base, LabelCache, "0", 0)).unwrap();
@@ -978,7 +1104,7 @@ mod tests {
         assert_eq!(quota(&off, LabelCache), 0);
         assert_eq!(
             quota(&off, DataFusionPool),
-            (off.budget() as u128 * 80 / (98 + SR + MCP)) as usize
+            (off.budget() as u128 * 80 / (97 + SR + MCP)) as usize
         );
     }
 
@@ -1150,13 +1276,18 @@ mod tests {
             (BloomFooterCache, 0, 0, Scope::Process, false, ""),
             (MetricsResultCache, 0, 0, Scope::Process, false, ""),
             (IndexResultCache, 0, 0, Scope::Process, false, ""),
-            (StreamingAggsCache, 0, 0, Scope::Process, false, ""),
             (MemoryQueue, 0, 0, Scope::Process, false, ""),
             (SelfReporting, 0, 0, Scope::Process, true, ""),
             #[cfg(feature = "enterprise")]
             (McpClientMetadataCache, 0, 0, Scope::Process, false, ""),
             #[cfg(feature = "enterprise")]
             (TelemetryAdvisorSample, 0, 0, Scope::Process, false, ""),
+            #[cfg(feature = "enterprise")]
+            (AutoObserveListener, 0, 0, Scope::Process, false, ""),
+            #[cfg(feature = "enterprise")]
+            (ServiceVersionsDetect, 0, 0, Scope::Process, false, ""),
+            #[cfg(feature = "enterprise")]
+            (AutoObserveLearning, 0, 0, Scope::Process, false, ""),
         ];
         assert_eq!(cases.len(), MemoryConsumer::ALL.len());
         for ((consumer, on_querier, on_ingester, scope, required, legacy_env), listed) in

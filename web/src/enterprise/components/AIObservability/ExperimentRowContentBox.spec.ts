@@ -11,11 +11,11 @@ const stubs = {
     stubs: {
       OTag: { props: ["label"], template: "<span>{{ label }}</span>" },
       OButton: {
-        props: ["iconLeft", "title"],
+        props: ["iconLeft"],
         emits: ["click"],
-        template:
-          '<button :title="title" :data-icon="iconLeft" @click="$emit(\'click\')"><slot /></button>',
+        template: '<button :data-icon="iconLeft" @click="$emit(\'click\')"><slot /></button>',
       },
+      OTooltip: { props: ["content"], template: '<i :data-tip="content" />' },
       LLMContentRenderer: { props: ["content"], template: "<div>{{ content }}</div>" },
     },
   },
@@ -51,16 +51,16 @@ describe("ExperimentRowContentBox", () => {
 
   it("shows Enter Fullscreen until the parent reports this box IS the fullscreen element", () => {
     const collapsed = mountBox({ fullscreen: false });
-    expect(collapsed.get('[data-test="box-fullscreen"]').attributes("title")).toBe(
-      "Enter Fullscreen",
+    expect(collapsed.get('[data-test="box-fullscreen"] [data-tip]').attributes("data-tip")).toBe(
+      "Enter fullscreen",
     );
     expect(collapsed.get('[data-test="box-fullscreen"]').attributes("data-icon")).toBe(
       "fullscreen",
     );
 
     const expanded = mountBox({ fullscreen: true });
-    expect(expanded.get('[data-test="box-fullscreen"]').attributes("title")).toBe(
-      "Exit Fullscreen",
+    expect(expanded.get('[data-test="box-fullscreen"] [data-tip]').attributes("data-tip")).toBe(
+      "Exit fullscreen",
     );
     expect(expanded.get('[data-test="box-fullscreen"]').attributes("data-icon")).toBe(
       "fullscreen-exit",

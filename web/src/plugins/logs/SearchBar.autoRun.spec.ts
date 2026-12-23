@@ -536,6 +536,23 @@ describe("SearchBar — auto-run wiring (item 2)", () => {
       expect(wrapper!.vm.showRunQueryPending).toBe(true);
     });
 
+    it("re-runs when quick mode is toggled with Auto Run on, and only marks stale with it off", async () => {
+      const { searchObj, logs } = await setup({ liveMode: false });
+      markExecuted();
+      vi.useFakeTimers();
+      wrapper!.vm.handleQuickMode();
+      await vi.advanceTimersByTimeAsync(350);
+      expect(logs).not.toHaveBeenCalled();
+      expect(wrapper!.vm.autoRun.engine.isResultsStale()).toBe(true);
+
+      markExecuted();
+      searchObj.meta.liveMode = true;
+      wrapper!.vm.handleQuickMode();
+      await vi.advanceTimersByTimeAsync(350);
+      expect(logs).toHaveBeenCalledTimes(1);
+      expect(logs.mock.calls[0][0]).toMatchObject({ reason: "filter" });
+    });
+
     it("runs a relative time change with Auto Run on, and not with it off (D1)", async () => {
       const { logs } = await setup({ liveMode: false });
       vi.useFakeTimers();

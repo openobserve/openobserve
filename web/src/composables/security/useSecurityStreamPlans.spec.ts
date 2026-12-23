@@ -104,6 +104,17 @@ describe("runSql", () => {
     expect(res.functionError).toBe("f");
   });
 
+  it("reports a stream cut off before the server's completion marker as partial", async () => {
+    stream.mockImplementation((_req: unknown, handlers: any) => {
+      handlers.data({}, meta({ total: 1 }));
+      handlers.data({}, hits([{ a: 1 }]));
+      handlers.complete({}, { type: "end", traceId: "t", partial: true });
+    });
+    const res = await runSql("org", "SELECT 1", 1, 2);
+    expect(res.hits).toEqual([{ a: 1 }]);
+    expect(res.partial).toBe(true);
+  });
+
   it("falls back to hits carried on metadata alone", async () => {
     stream.mockImplementation(replay([meta({ hits: [{ cached: true }] })]));
     expect((await runSql("org", "SELECT 1", 1, 2)).hits).toEqual([{ cached: true }]);

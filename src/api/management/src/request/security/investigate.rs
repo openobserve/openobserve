@@ -42,11 +42,13 @@ use o2_enterprise::enterprise::security::investigate::{
     validate_plans,
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{
+    auth::UserEmail,
+    authz::unavailable::{authz_unavailable_response, search_unavailable},
+};
 use search_service as SearchService;
 use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
@@ -59,7 +61,7 @@ const CONCURRENCY: usize = 4;
 const MAX_HUNT_PAGE: i64 = 500;
 
 /// A window and the stream plans to read it with.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntitiesRequest {
     /// Microseconds.
@@ -72,7 +74,7 @@ pub struct EntitiesRequest {
 }
 
 /// The entities of one kind.
-#[derive(Debug, Clone, Default, Serialize, ToSchema)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntityKindResult {
     pub rows: Vec<ScoredEntity>,
@@ -83,7 +85,7 @@ pub struct EntityKindResult {
 }
 
 /// How one stream's queries went.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamRunStatus {
     pub stream: String,
@@ -94,7 +96,7 @@ pub struct StreamRunStatus {
     pub window: RunWindow,
 }
 
-#[derive(Debug, Clone, Default, Serialize, ToSchema)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntitiesResponse {
     pub user: EntityKindResult,
@@ -103,7 +105,7 @@ pub struct EntitiesResponse {
     pub streams: Vec<StreamRunStatus>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, ToSchema)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntityGraphResponse {
     #[serde(flatten)]
@@ -113,7 +115,7 @@ pub struct EntityGraphResponse {
 }
 
 /// One entity's activity and counterparts.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntityDetailRequest {
     pub start_time: i64,
@@ -130,16 +132,15 @@ pub struct EntityDetailRequest {
 }
 
 /// Events in one histogram bucket.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
 pub struct TimelineBucket {
     /// The histogram key as the engine returned it.
-    #[schema(value_type = Object)]
     pub key: Value,
     pub ok: f64,
     pub failed: f64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, ToSchema)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntityDetailResponse {
     pub timeline: Vec<TimelineBucket>,
@@ -150,7 +151,7 @@ pub struct EntityDetailResponse {
 }
 
 /// The current window, the baseline before it, and the plans to read them with.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UebaRequest {
     #[serde(flatten)]
@@ -161,7 +162,7 @@ pub struct UebaRequest {
 }
 
 /// One page of a hunt over every planned source.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EventSearchRequest {
     pub start_time: i64,
@@ -179,13 +180,13 @@ pub struct EventSearchRequest {
     pub count: bool,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SourceCount {
     pub stream: String,
     pub n: f64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, ToSchema)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EventSearchResponse {
     pub rows: Vec<HuntRow>,
@@ -212,28 +213,6 @@ fn default_true() -> bool {
     true
 }
 
-/// ListSecurityEntities
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/entities",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "ListSecurityEntities",
-    summary = "Users, IPs and hosts across the Security sources",
-    description = "Counts every user, source IP and host in the planned streams over the window, folds each identity's spellings into one row, and flags failures, spread and public addresses; searches run with the caller's own permissions",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = EntitiesRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = EntitiesResponse),
-        (status = 400, description = "Bad Request", content_type = "application/json"),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn list_entities(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -248,28 +227,6 @@ pub async fn list_entities(
     MetaHttpResponse::json(response)
 }
 
-/// GetSecurityEntityGraph
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/entities/graph",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "GetSecurityEntityGraph",
-    summary = "Risk graph of the Security entities",
-    description = "Links users, IPs and hosts that appear in the same stored events or are named by the same SIEM case, and scores each from the cases naming it, its failed events and a capped share of its neighbours' detections",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = EntitiesRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = EntityGraphResponse),
-        (status = 400, description = "Bad Request", content_type = "application/json"),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn get_entity_graph(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -312,28 +269,6 @@ pub async fn get_entity_graph(
     })
 }
 
-/// GetSecurityEntityDetail
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/entities/detail",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "GetSecurityEntityDetail",
-    summary = "One Security entity's activity and counterparts",
-    description = "Events over time, split into ok and failed, and the top related users, IPs and hosts of one entity across every spelling of it",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = EntityDetailRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = EntityDetailResponse),
-        (status = 400, description = "Bad Request", content_type = "application/json"),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn get_entity_detail(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -349,28 +284,6 @@ pub async fn get_entity_detail(
     MetaHttpResponse::json(entity_detail(&org_id, &user_id, &req).await)
 }
 
-/// ScoreSecurityUsers
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/ueba",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "ScoreSecurityUsers",
-    summary = "Per-user behaviour scores against each user's own baseline",
-    description = "Scores every user active in the current window against their own baseline window: volume, new IPs, failure jumps, unusual hours and first sightings, with peer outliers while a baseline builds and the signals withheld when the data behind them is incomplete",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = UebaRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = UebaReport),
-        (status = 400, description = "Bad Request", content_type = "application/json"),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn score_users(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -397,28 +310,6 @@ pub async fn score_users(
     MetaHttpResponse::json(ueba(&org_id, &user_id, &req).await)
 }
 
-/// SearchSecurityEvents
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/events/search",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "SearchSecurityEvents",
-    summary = "Hunt for a user, IP or host across every Security source",
-    description = "Projects each planned source onto common columns, matches a user however each source spells them, and pages and sorts the union on the server, with match counts per source",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = EventSearchRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = EventSearchResponse),
-        (status = 400, description = "Bad Request", content_type = "application/json"),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn search_events(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -435,7 +326,7 @@ pub async fn search_events(
     }
     match hunt(&org_id, &user_id, &req).await {
         Ok(response) => MetaHttpResponse::json(response),
-        Err(e) => MetaHttpResponse::bad_request(e),
+        Err(e) => hunt_error_response(&e),
     }
 }
 
@@ -448,11 +339,10 @@ async fn guard(
     end_time: i64,
     plans: &[StreamPlan],
 ) -> Result<(), Response> {
-    if !super::security_allowed(org_id, user_id, "GET").await {
-        return Err(MetaHttpResponse::forbidden(
-            "Security investigation needs the Security permission",
-        ));
-    }
+    openobserve_core::authz::unavailable::require_permission(
+        super::try_security_allowed(org_id, user_id, "GET").await,
+        "Security investigation needs the Security permission",
+    )?;
     if let Err(e) = SearchService::gate::check_org_search_allowed(org_id) {
         return Err(MetaHttpResponse::too_many_requests(e.to_string()));
     }
@@ -491,20 +381,25 @@ async fn run_sql(
     (start_time, end_time): (i64, i64),
     from: i64,
     size: i64,
-) -> Result<Answer, String> {
+) -> Result<Answer, infra::errors::Error> {
     let req = SearchRequest::new(sql, start_time, end_time)
         .with_from(from)
         .with_size(size);
     let trace_id = config::ider::generate_trace_id();
     let input =
         SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
-    search_service::search(input)
-        .await
-        .map(|res| Answer {
-            partial: res.is_partial || !res.function_error.is_empty(),
-            hits: res.hits,
-        })
-        .map_err(|e| e.to_string())
+    search_service::search(input).await.map(|res| Answer {
+        partial: res.is_partial || !res.function_error.is_empty(),
+        hits: res.hits,
+    })
+}
+
+/// 503 for a permission-service outage, which is retryable; 400 for any other search error.
+fn hunt_error_response(err: &infra::errors::Error) -> Response {
+    match search_unavailable(err) {
+        Some(outage) => authz_unavailable_response(outage),
+        None => MetaHttpResponse::bad_request(err),
+    }
 }
 
 /// Runs `(tag, sql, window)` jobs a few at a time, keeping each answer with its tag.
@@ -512,7 +407,7 @@ async fn run_all<T>(
     org_id: &str,
     user_id: &str,
     jobs: Vec<(T, String, (i64, i64))>,
-) -> Vec<(T, Result<Answer, String>)> {
+) -> Vec<(T, Result<Answer, infra::errors::Error>)> {
     stream::iter(jobs)
         .map(|(tag, sql, window)| async move {
             (tag, run_sql(org_id, user_id, sql, window, 0, -1).await)
@@ -807,7 +702,7 @@ async fn hunt(
     org_id: &str,
     user_id: &str,
     req: &EventSearchRequest,
-) -> Result<EventSearchResponse, String> {
+) -> Result<EventSearchResponse, infra::errors::Error> {
     let Some(sql) = hunt_sql(&req.plans, &req.query, &req.sort) else {
         return Ok(EventSearchResponse::default());
     };
@@ -848,6 +743,7 @@ async fn hunt(
                         response.per_source.push(SourceCount { stream, n });
                     }
                 }
+                Err(e) if search_unavailable(&e).is_some() => return Err(e),
                 Err(_) => response.uncounted.push(stream),
             }
         }
@@ -890,6 +786,21 @@ mod tests {
         assert!(validate_detail(&req("1 hour", vec!["dave".into()])).is_ok());
         assert!(validate_detail(&req("1 hour", vec![])).is_err());
         assert!(validate_detail(&req("1;drop", vec!["dave".into()])).is_err());
+    }
+
+    #[test]
+    fn test_hunt_answers_503_on_a_permission_outage_and_400_otherwise() {
+        use infra::errors::{Error, ErrorCodes};
+        let outage = Error::ErrorCode(ErrorCodes::AuthzUnavailable("server:502".into()));
+        assert_eq!(
+            hunt_error_response(&outage).status(),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+        let other = Error::Message("bad sql".into());
+        assert_eq!(
+            hunt_error_response(&other).status(),
+            axum::http::StatusCode::BAD_REQUEST
+        );
     }
 
     #[tokio::test]

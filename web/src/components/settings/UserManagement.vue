@@ -48,7 +48,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @pagination-change="onPageChange"
         >
           <template #toolbar>
-            <div class="w-96 shrink-0 max-md:w-40">
+            <div v-if="!orgsForbidden" class="w-96 shrink-0 max-md:w-40">
               <OSelect
                 v-model="orgFilter"
                 :options="orgOptions"
@@ -237,6 +237,7 @@ const loadError = computed(() => {
   return responseOf(error)?.data?.message || error.message || t("common.error");
 });
 const orgsLoading = orgs.isPending;
+const orgsForbidden = computed(() => !!forbiddenState(orgs.error.value));
 const orgOptions = computed(() =>
   (orgs.data.value ?? []).map((org) => ({
     // Most orgs share the name "default", so the label carries the id for the trigger and the search.

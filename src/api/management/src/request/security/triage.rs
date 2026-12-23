@@ -24,9 +24,11 @@ use config::meta::alerts::incidents::{CaseVerdict, Incident, IncidentEvent, Inci
 use infra::table::{alert_incidents::CaseSearch, entity::alert_incidents};
 use o2_enterprise::enterprise::security::{audit, cases, tuning::MAX_TRIAGE_SUPPRESSION_MINUTES};
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{
+    auth::UserEmail,
+    autoresolve::incident::{self, RESPONSE_FAILED, RESPONSE_NEEDS_APPROVAL},
+};
 use serde::{Deserialize, Serialize};
-use utoipa::{IntoParams, ToSchema};
 
 use super::guard_siem_case;
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
@@ -41,7 +43,7 @@ const UNASSIGNED: &str = "none";
 /// Why a bulk close left a case open.
 const HIGH_PRIORITY: &str = "high_priority";
 
-#[derive(Debug, Default, Deserialize, IntoParams, ToSchema)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct CaseSearchQuery {
     /// Comma-separated: `open`, `acknowledged`, `resolved`.
@@ -60,10 +62,12 @@ pub struct CaseSearchQuery {
     pub offset: Option<usize>,
     /// Also return every matching id, up to the bulk cap.
     pub select_all: Option<bool>,
+    /// `needs_approval`: only cases whose AutoResolve run waits for a decision.
+    pub response: Option<String>,
 }
 
 /// One entity a case is about.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CaseEntity {
     /// `host`, `user` or `ip`.
     pub kind: String,
@@ -71,7 +75,7 @@ pub struct CaseEntity {
 }
 
 /// A case as the queue lists it: the incident plus the entities it is about.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct CaseSearchItem {
     #[serde(flatten)]
     pub incident: Incident,
@@ -83,9 +87,12 @@ pub struct CaseSearchItem {
     pub entities: Vec<CaseEntity>,
     /// Distinct detections that fired into the case.
     pub detections: usize,
+    /// The case's AutoResolve response: `failed` when its newest run failed, else `needs_approval`
+    /// or `running` while a run is live, else null.
+    pub response: Option<&'static str>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct CaseSearchResponse {
     pub incidents: Vec<CaseSearchItem>,
     pub total: usize,
@@ -98,7 +105,7 @@ pub struct CaseSearchResponse {
 }
 
 /// One detection the case filter can pick, with how many matching cases it fired into.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DetectionFacet {
     pub alert_id: String,
     pub alert_name: String,
@@ -107,7 +114,7 @@ pub struct DetectionFacet {
     pub count: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BulkAction {
     Close,
@@ -116,7 +123,7 @@ pub enum BulkAction {
     Status,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct BulkRequest {
     pub ids: Vec<String>,
     pub action: BulkAction,
@@ -140,14 +147,14 @@ pub struct BulkRequest {
     pub suppress_minutes: Option<u32>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct BulkFailure {
     pub id: String,
     pub error: String,
 }
 
 /// A P1 or P2 case a close left open because the request did not include high priorities.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct BulkSkip {
     pub id: String,
     pub priority: String,
@@ -156,7 +163,7 @@ pub struct BulkSkip {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BulkOutcome {
     Updated,
@@ -165,7 +172,7 @@ pub enum BulkOutcome {
 }
 
 /// One case's outcome, in request order.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct BulkResult {
     pub id: String,
     pub outcome: BulkOutcome,
@@ -174,7 +181,7 @@ pub struct BulkResult {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Default, Serialize, ToSchema)]
+#[derive(Debug, Default, Serialize)]
 pub struct BulkResponse {
     pub updated: Vec<String>,
     pub failed: Vec<BulkFailure>,
@@ -221,12 +228,20 @@ impl BulkResponse {
     }
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct MergeRequest {
     pub target_id: String,
     pub source_ids: Vec<String>,
     #[serde(default)]
     pub reason: Option<String>,
+}
+
+/// A person a case can be assigned to.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct CaseAssignee {
+    pub email: String,
+    pub first_name: String,
+    pub last_name: String,
 }
 
 /// One bulk change, checked once before it runs on every case.
@@ -237,26 +252,6 @@ enum Change {
     Status(String),
 }
 
-/// SearchSecurityCases
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/cases/search",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "SearchSecurityCases",
-    summary = "Search security cases across every page",
-    description = "Filters the org's security cases by status, priority, detection, entity, assignee and free text, most recent activity first. With `select_all` it also returns every matching id, up to 1000, for a bulk action.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name"), CaseSearchQuery),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = CaseSearchResponse),
-        (status = 403, description = "Needs the Security read grant", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn search_cases(
     Path(org_id): Path<String>,
     Query(query): Query<CaseSearchQuery>,
@@ -265,6 +260,15 @@ pub async fn search_cases(
     if let Err(resp) = guard_siem_case(&org_id, &user_email.user_id, "GET", true).await {
         return resp;
     }
+    let wanted = match non_empty(query.response.as_deref()).as_deref() {
+        Some(RESPONSE_NEEDS_APPROVAL) => Some(RESPONSE_NEEDS_APPROVAL),
+        Some(_) => return MetaHttpResponse::bad_request("response can only be needs_approval"),
+        None => None,
+    };
+    let responses = match incident::case_responses(&org_id).await {
+        Ok(responses) => responses,
+        Err(e) => return MetaHttpResponse::internal_error(e),
+    };
     let search = CaseSearch {
         statuses: list_param(query.status.as_deref()),
         severities: list_param(query.priority.as_deref())
@@ -313,6 +317,7 @@ pub async fn search_cases(
                 .map(|c| c.groups.into_iter().map(|g| g.alert_name).collect())
                 .unwrap_or_default();
             case_matches(row, text.as_deref(), entity.as_deref(), &names)
+                && wanted.is_none_or(|w| responses.get(&row.id) == Some(&w))
         })
         .collect();
     let facet_rows = if search.alert_ids.is_empty() {
@@ -358,9 +363,23 @@ pub async fn search_cases(
         .skip(query.offset.unwrap_or_default())
         .take(limit)
         .collect();
+    let listed: Vec<(String, i64)> = page.iter().map(|c| (c.id.clone(), c.created_at)).collect();
+    let failed = match incident::failed_responses(&org_id, &listed).await {
+        Ok(failed) => failed,
+        Err(e) => return MetaHttpResponse::internal_error(e),
+    };
     match openobserve_core::alerts::incidents::incidents_with_counts(page).await {
         Ok(incidents) => MetaHttpResponse::json(CaseSearchResponse {
-            incidents: incidents.into_iter().map(search_item).collect(),
+            incidents: incidents
+                .into_iter()
+                .map(|i| {
+                    let response = match failed.contains(&i.id) {
+                        true => Some(RESPONSE_FAILED),
+                        false => responses.get(&i.id).copied(),
+                    };
+                    search_item(i, response)
+                })
+                .collect(),
             total,
             capped: scan_capped || (ids.is_some() && total > MAX_BULK_CASES),
             ids,
@@ -370,28 +389,6 @@ pub async fn search_cases(
     }
 }
 
-/// BulkUpdateSecurityCases
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/cases/bulk",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "BulkUpdateSecurityCases",
-    summary = "Close, assign, re-prioritise or change the status of many security cases",
-    description = "Applies one change to up to 1000 security cases and reports each case's outcome. Closing needs a verdict and a reason, and leaves P1 and P2 cases open (in `skipped`) unless `include_high` is set. A benign close with `suppress_minutes` also suppresses similar firings for up to 7 days. Needs the Security triage grant.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = BulkRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Per-case outcome", content_type = "application/json", body = BulkResponse),
-        (status = 400, description = "Invalid change", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security triage grant", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn bulk_update(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -454,29 +451,6 @@ pub async fn bulk_update(
     MetaHttpResponse::json(out)
 }
 
-/// MergeSecurityCases
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/cases/merge",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "MergeSecurityCases",
-    summary = "Merge security cases into one",
-    description = "Moves every firing of the source cases into the open target case, raises the target to the most urgent priority among them, and closes the sources as duplicates. Needs the Security triage grant.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = MergeRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "The merged case", content_type = "application/json", body = Incident),
-        (status = 400, description = "Invalid cases", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security triage grant", content_type = "application/json", body = ()),
-        (status = 404, description = "Case not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn merge_cases(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -526,12 +500,15 @@ pub async fn merge_cases(
     }
     let target_severity = severity.map(|s| s.to_string());
     audit::mark();
-    // Firings, closes and the severity raise commit together; the timeline and acks follow.
-    let closed = match infra::table::alert_incidents::merge_cases(
+    // Firings, entities, closes and the severity raise commit together; the timeline and acks
+    // follow.
+    let mut unlisted = 0;
+    let closed = match infra::table::alert_incidents::merge_cases_absorbing(
         &org_id,
         &target_id,
         &sources,
         target_severity.as_deref(),
+        |into, from| unlisted += cases::absorb_entities(into, from).dropped,
     )
     .await
     {
@@ -564,14 +541,10 @@ pub async fn merge_cases(
         .await;
     }
     openobserve_core::alerts::incidents::retitle_merged_case(&org_id, &target_id).await;
-    let merged: Vec<String> = cases_in.iter().map(|c| c.id.clone()).collect();
     if let Err(e) = openobserve_core::incidents::append_event(
         &org_id,
         &target_id,
-        IncidentEvent::comment(
-            &user_id,
-            format!("Merged cases {} into this case", merged.join(", ")),
-        ),
+        IncidentEvent::comment(&user_id, merge_note(&cases_in, reason, unlisted)),
     )
     .await
     {
@@ -584,8 +557,38 @@ pub async fn merge_cases(
     {
         Ok(Some(case)) => MetaHttpResponse::json(case.incident),
         Ok(None) => MetaHttpResponse::not_found("Incident not found"),
-        Err(e) => MetaHttpResponse::internal_error(e),
+        Err(e) => match openobserve_core::authz::unavailable::list_unavailable(&e) {
+            Some(outage) => openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                outage,
+            ),
+            None => MetaHttpResponse::internal_error(e),
+        },
     }
+}
+
+/// The org's people a case can be assigned to, for those who may triage Security cases; the
+/// users API shows a Security role only the caller.
+pub async fn list_assignees(
+    Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if let Err(resp) = guard_siem_case(&org_id, &user_email.user_id, "PUT", true).await {
+        return resp;
+    }
+    let prefix = format!("{org_id}/");
+    let emails: Vec<String> = common::infra::config::ORG_USERS
+        .iter()
+        .filter(|u| u.key().starts_with(&prefix))
+        .map(|u| u.value().email.clone())
+        .collect();
+    let mut users = Vec::with_capacity(emails.len());
+    for email in emails {
+        if let Some(user) = openobserve_core::users::get_user(Some(&org_id), &email).await {
+            users.push(user);
+        }
+    }
+    MetaHttpResponse::json(assignees(users))
 }
 
 /// Closes a security case with a verdict on its timeline, ending any acknowledgement.
@@ -702,6 +705,46 @@ async fn suppress_similar(
         .map_err(|_| "Closed, but similar firings could not be suppressed".to_string())
 }
 
+/// People only, once each and by email: service accounts never own a case.
+fn assignees(users: Vec<config::meta::user::User>) -> Vec<CaseAssignee> {
+    let mut out: Vec<CaseAssignee> = users
+        .into_iter()
+        .filter(|u| !u.role.is_service_account())
+        .filter(|u| !openobserve_core::organization::is_system_service_account(&u.email))
+        .map(|u| CaseAssignee {
+            email: u.email,
+            first_name: u.first_name,
+            last_name: u.last_name,
+        })
+        .collect();
+    out.sort_by(|a, b| a.email.cmp(&b.email));
+    out.dedup_by(|a, b| a.email == b.email);
+    out
+}
+
+/// The kept case's timeline note: merged cases by title and id, unlisted entities, then the reason.
+fn merge_note(merged: &[alert_incidents::Model], reason: &str, unlisted: usize) -> String {
+    let named: Vec<String> = merged
+        .iter()
+        .map(|c| match c.title.as_deref().map(str::trim) {
+            Some(title) if !title.is_empty() => format!("\"{title}\" ({})", c.id),
+            _ => c.id.clone(),
+        })
+        .collect();
+    let mut note = format!("Merged cases {} into this case", named.join(", "));
+    if unlisted > 0 {
+        note.push_str(&format!(
+            ". {unlisted} of their entities are not listed here: a case lists at most {}",
+            cases::MAX_LISTED_ENTITIES
+        ));
+    }
+    if reason.is_empty() {
+        note
+    } else {
+        format!("{note}. Reason: {reason}")
+    }
+}
+
 /// Whether a close leaves this case open: P1 and P2 close only when the request says so.
 fn held_back(change: &Change, case: &alert_incidents::Model, include_high: bool) -> bool {
     matches!(change, Change::Close(..))
@@ -793,7 +836,7 @@ fn count_facets(
 }
 
 /// A listed case with its entities and detection count.
-fn search_item(incident: Incident) -> CaseSearchItem {
+fn search_item(incident: Incident, response: Option<&'static str>) -> CaseSearchItem {
     let entities: Vec<CaseEntity> = cases::case_entities(&incident.group_values)
         .into_iter()
         .map(|(kind, value)| CaseEntity {
@@ -812,6 +855,7 @@ fn search_item(incident: Incident) -> CaseSearchItem {
         entities,
         detections,
         incident,
+        response,
     }
 }
 
@@ -935,6 +979,75 @@ mod tests {
             historical: false,
             last_detection_at: None,
         }
+    }
+
+    #[test]
+    fn test_assignees_are_the_orgs_people_once_each() {
+        use config::meta::user::{User, UserRole};
+        let user = |email: &str, role: UserRole| User {
+            email: email.to_string(),
+            first_name: "First".to_string(),
+            last_name: String::new(),
+            password: "secret".to_string(),
+            salt: String::new(),
+            token: "token".to_string(),
+            rum_token: None,
+            role,
+            org: "default".to_string(),
+            is_external: false,
+            password_ext: None,
+        };
+        let got = assignees(vec![
+            user("soc.analyst@example.com", UserRole::User),
+            user("bot@example.com", UserRole::ServiceAccount),
+            user("incident.responder@example.com", UserRole::User),
+            user("security.admin@example.com", UserRole::Admin),
+            user("soc.analyst@example.com", UserRole::User),
+        ]);
+        let emails: Vec<&str> = got.iter().map(|a| a.email.as_str()).collect();
+        assert_eq!(
+            emails,
+            [
+                "incident.responder@example.com",
+                "security.admin@example.com",
+                "soc.analyst@example.com"
+            ]
+        );
+        assert_eq!(got[0].first_name, "First");
+        let wire = serde_json::to_value(&got[0]).unwrap();
+        assert_eq!(
+            wire.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["email", "first_name", "last_name"],
+            "no role, token or password leaves the endpoint"
+        );
+    }
+
+    #[test]
+    fn test_a_merge_note_names_the_merged_cases_and_the_reason() {
+        let helpdesk = alert_incidents::Model {
+            id: "3Nb5g1".to_string(),
+            ..case("helpdesk$ added to admins", serde_json::json!({}), None)
+        };
+        let untitled = alert_incidents::Model {
+            id: "3Nb5hk".to_string(),
+            title: Some(" ".to_string()),
+            ..case("", serde_json::json!({}), None)
+        };
+        let merged = [helpdesk, untitled];
+        assert_eq!(
+            merge_note(&merged, "same intrusion on WIN-HR-02", 0),
+            "Merged cases \"helpdesk$ added to admins\" (3Nb5g1), 3Nb5hk into this case. \
+             Reason: same intrusion on WIN-HR-02"
+        );
+        assert_eq!(
+            merge_note(&merged[..1], "", 0),
+            "Merged cases \"helpdesk$ added to admins\" (3Nb5g1) into this case"
+        );
+        assert_eq!(
+            merge_note(&merged[..1], "one chain", 2),
+            "Merged cases \"helpdesk$ added to admins\" (3Nb5g1) into this case. \
+             2 of their entities are not listed here: a case lists at most 25. Reason: one chain"
+        );
     }
 
     #[test]
@@ -1129,7 +1242,7 @@ mod tests {
             serde_json::json!({"security_ip": "10.20.13.155", "security_detection": "sigma:k"}),
             None,
         );
-        let item = search_item(listed(&model));
+        let item = search_item(listed(&model), None);
         assert_eq!(item.entity.as_deref(), Some("10.20.13.155"));
         assert_eq!(item.entity_kind.as_deref(), Some("ip"));
         assert_eq!(item.entities.len(), 1);
@@ -1147,7 +1260,7 @@ mod tests {
         );
         let model = case("Beaconing", rolled, None);
         assert!(case_matches(&model, None, Some("win-eng"), &[]));
-        let item = search_item(listed(&model));
+        let item = search_item(listed(&model), None);
         assert_eq!(item.entity, None);
         assert_eq!(
             item.entities,

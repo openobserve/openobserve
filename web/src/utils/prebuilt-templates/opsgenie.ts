@@ -28,7 +28,7 @@ export const opsgenieTemplate = {
       description:
         "Alert Details:\n\nStream: {stream_name}\nType: {stream_type}\nCount: {alert_count}\nThreshold: {alert_operator} {alert_threshold}\nTime: {alert_time}",
       tags: ["openobserve", "{stream_type}", "{stream_name}"],
-      priority: "P3",
+      priority: "{credential_priority}",
       entity: "{stream_name}",
       source: "OpenObserve",
       details: {
@@ -84,6 +84,7 @@ export const opsgenieConfig: PrebuiltConfig = {
       type: "select",
       required: false,
       persistInMetadata: true,
+      defaultValue: "P3",
       // Getters, not resolved strings: this config object is module scope, so a
       // plain call would freeze the copy at the boot locale.
       options: [

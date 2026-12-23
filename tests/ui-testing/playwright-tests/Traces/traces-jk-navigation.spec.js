@@ -22,6 +22,7 @@ const {
 const { getAuthHeaders, getOrgIdentifier } = require("../utils/cloud-auth.js");
 const PageManager = require("../../pages/page-manager.js");
 const { ingestBase } = require('../utils/ingest-url.js');
+const { deleteTraceStream } = require("../../pages/tracesPages/tracesFixtures.js");
 
 const ORG = getOrgIdentifier() || "default";
 const STREAM = `e2e_jk_traces_${Math.random().toString(36).slice(2, 7)}`;
@@ -123,7 +124,7 @@ async function spanCount(request) {
     },
   );
   if (!response.ok()) return -1;
-  return (await response.json()).total;
+  return Number((await response.json()).hits?.[0]?.zo_sql_num ?? 0);
 }
 
 async function openList(page) {
@@ -208,6 +209,10 @@ test.describe("Traces J/K navigation (item 4a)", () => {
     await expect
       .poll(() => spanCount(request), { timeout: 120000 })
       .toBe(LIST_TRACES + 5);
+  });
+
+  test.afterAll(async ({ request }) => {
+    await deleteTraceStream(request, STREAM);
   });
 
   test(

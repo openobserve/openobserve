@@ -28,10 +28,9 @@ use o2_enterprise::enterprise::{
     security::audit::{SecurityAuditEvent, audit_count_sql, audit_sql, event},
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{auth::UserEmail, authz::unavailable::require_permission};
 use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
@@ -54,7 +53,7 @@ pub struct SecurityAuditQuery {
     pub include_reads: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SecurityAuditResponse {
     /// False when the deployment does not record an audit trail.
     pub audit_enabled: bool,
@@ -65,44 +64,16 @@ pub struct SecurityAuditResponse {
     pub total: usize,
 }
 
-/// ListSecurityAudit
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/audit",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "ListSecurityAudit",
-    summary = "Changes to the org's Security configuration",
-    description = "Who changed SIEM detections, Security source streams and cases, and when, read from the audit trail so the org's own SOC can review it; newest first",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("start_time" = Option<i64>, Query, description = "Start time in Unix timestamp microseconds (default: the audit trail's retention)"),
-        ("end_time" = Option<i64>, Query, description = "End time in Unix timestamp microseconds (default: now)"),
-        ("from" = Option<i64>, Query, description = "Offset of the first event"),
-        ("size" = Option<i64>, Query, description = "Events per page (default 100, at most 500)"),
-        ("include_reads" = Option<bool>, Query, description = "Also list Security requests that only read (default false)"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = SecurityAuditResponse),
-        (status = 400, description = "Bad Request", content_type = "application/json"),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-        (status = 500, description = "Internal Server Error", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn list_security_audit(
     Path(org_id): Path<String>,
     Query(query): Query<SecurityAuditQuery>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !super::security_allowed(&org_id, &user_email.user_id, "GET").await {
-        return MetaHttpResponse::forbidden("Security audit needs the Security permission");
+    if let Err(res) = require_permission(
+        super::try_security_allowed(&org_id, &user_email.user_id, "GET").await,
+        "Security audit needs the Security permission",
+    ) {
+        return res;
     }
     let (start_time, end_time, from, size) = match page(&query) {
         Ok(page) => page,

@@ -210,6 +210,9 @@ export function createTreeVisualizationEngine() {
           ]
         : convertToEChartsFormat(treeData);
 
+    // A lone node sits at the start of the depth axis, so it alone is moved to the middle.
+    const lone = treeData.length === 1 && !treeData[0].children?.length;
+
     // Generate ECharts options with consistent configuration
     const chartOptions = {
       backgroundColor: "transparent",
@@ -223,9 +226,9 @@ export function createTreeVisualizationEngine() {
           layout: "orthogonal",
           orient: layoutType === "vertical" ? "TB" : "LR",
           // Consistent spacing configuration from ServiceGraph
-          left: layoutType === "vertical" ? "2%" : "3%",
+          left: layoutType === "vertical" ? "2%" : lone ? "50%" : "3%",
           right: layoutType === "vertical" ? "2%" : "20%",
-          top: layoutType === "vertical" ? "8%" : "2%",
+          top: layoutType === "vertical" ? (lone ? "50%" : "8%") : "2%",
           bottom: layoutType === "vertical" ? "8%" : "2%",
           initialTreeDepth: -1,
           symbolSize: symbolSize,
@@ -269,7 +272,6 @@ export function createTreeVisualizationEngine() {
 
   /**
    * Get health-based color using the same thresholds as ServiceGraph
-   * Reuses exact color logic from convertServiceGraphToTree
    */
   const getHealthColor = (errorRate: number, isDarkMode: boolean): string => {
     const colors = {
@@ -511,7 +513,5 @@ export const createLegacyTreeOptions = (
   _layoutType: string = "horizontal",
   _isDarkMode: boolean = true,
 ) => {
-  throw new Error(
-    "Legacy tree options not yet implemented - use convertServiceGraphToTree for now",
-  );
+  throw new Error("Legacy tree options are not implemented");
 };

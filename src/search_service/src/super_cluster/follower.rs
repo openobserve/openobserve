@@ -13,17 +13,14 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use config::{
     cluster::LOCAL_NODE,
-    datafusion::request::{FlightSearchRequest, Request},
-    meta::{
-        cluster::{IntoArcVec, RoleGroup},
-        search::{ScanStats, SearchEventType},
-        sql::TableReferenceExt,
-        stream::StreamType,
-    },
+    meta::{cluster::IntoArcVec, search::ScanStats, sql::TableReferenceExt, stream::StreamType},
 };
 use datafusion::{
     common::{TableReference, tree_node::TreeNode},
@@ -41,6 +38,7 @@ use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use crate::{
     QueryTracker,
+    admission::Admission,
     cluster::flight::{get_online_querier_nodes, partition_file_list},
     datafusion::{
         distributed::{
@@ -52,10 +50,10 @@ use crate::{
         },
         exec::{DataFusionContextBuilder, register_udf},
         physical_optimizer::remote_scan::wrap_partial_reduce_for_aggregate,
-        physical_plan::empty_exec::NewEmptyExecVisitor,
+        physical_plan::{aggregate_topk_exec::AggregateTopkExec, empty_exec::NewEmptyExecVisitor},
+        request::{FlightSearchRequest, PartitionRequest},
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    work_group::DeferredLock,
 };
 
 /// in cluster search function only single stream take part in
@@ -69,16 +67,11 @@ use crate::{
 pub async fn search(
     query_tracker: &QueryTracker,
     flight_request: &FlightSearchRequest,
-) -> Result<(
-    SessionContext,
-    Arc<dyn ExecutionPlan>,
-    DeferredLock,
-    ScanStats,
-)> {
-    let mut took_watch = config::utils::took_watcher::TookWatcher::new();
+) -> Result<(SessionContext, Arc<dyn ExecutionPlan>, Admission, ScanStats)> {
+    let start = Instant::now();
 
     let cfg = config::get_config();
-    let mut req: Request = (*flight_request).clone().into();
+    let mut req: PartitionRequest = (*flight_request).clone().into();
     let trace_id = query_tracker.trace_id().to_string();
 
     // create datafusion context, just used for decode plan, the params can use default
@@ -127,7 +120,7 @@ pub async fn search(
     let file_id_list_vec = file_id_list.iter().collect::<Vec<_>>();
     let file_id_list_num = file_id_list_vec.len();
 
-    let file_id_list_took = took_watch.record_split("get_file_list").as_millis() as usize;
+    let file_id_list_took = start.elapsed().as_millis() as usize;
     log::info!(
         "{}",
         search_inspector_fields(
@@ -155,11 +148,7 @@ pub async fn search(
 
     // get nodes
     let get_node_start = std::time::Instant::now();
-    let role_group = req
-        .search_event_type
-        .as_ref()
-        .map(|v| v.parse::<SearchEventType>().ok().map(RoleGroup::from))
-        .unwrap_or(Some(RoleGroup::Interactive));
+    let role_group = req.role_group();
     let mut nodes =
         get_online_querier_nodes(&trace_id, &req.org_id, &stream_key, role_group).await?;
 
@@ -205,25 +194,10 @@ pub async fn search(
         )
     );
 
-    // check work group
-    let _lock = crate::work_group::acquire_work_group_lock(
-        query_tracker,
-        &req,
-        &mut took_watch,
-        "super_cluster_follower",
-        &nodes,
-        &file_id_list_vec,
-    )
-    .await?;
-
-    let took_wait = _lock.took_wait;
-    let work_group_str = _lock.work_group_str.clone();
-
-    // add work_group
-    req.add_work_group(Some(work_group_str.clone()));
-    log::info!(
-        "[trace_id {trace_id}] flight->follower_leader: add work_group: {work_group_str}, took: {took_wait} ms"
-    );
+    // wait in the work group queue
+    let deadline = start + Duration::from_secs(req.timeout as u64);
+    let admission =
+        Admission::follower(query_tracker, &mut req, deadline, &nodes, &file_id_list_vec).await?;
 
     // partition file list
     let partition_file_lists = partition_file_list(file_id_list, &nodes, role_group).await?;
@@ -278,26 +252,21 @@ pub async fn search(
     );
     remote_scan_node.set_is_super_cluster(false);
 
-    physical_plan = add_region_remote_scan_partial_reduce(
-        cfg.search.feature_partial_reduce_enabled,
-        physical_plan,
-        remote_scan_node,
-    )?;
+    physical_plan = add_region_remote_scan_partial_reduce(physical_plan, remote_scan_node)?;
 
     log::info!("[trace_id {trace_id}] flight->follower_leader: generate physical plan finish");
 
     // we only want to get the scan stats from the remote scan exec
     let scan_stats = ScanStats {
         file_list_took: file_id_list_took as i64,
-        wait_in_queue: took_wait as i64,
+        wait_in_queue: admission.waited as i64,
         ..Default::default()
     };
 
-    Ok((ctx, physical_plan, _lock, scan_stats))
+    Ok((ctx, physical_plan, admission, scan_stats))
 }
 
 fn add_region_remote_scan_partial_reduce(
-    partial_reduce_enabled: bool,
     physical_plan: Arc<dyn ExecutionPlan>,
     remote_scan_node: RemoteScanNode,
 ) -> Result<Arc<dyn ExecutionPlan>> {
@@ -315,15 +284,17 @@ fn add_region_remote_scan_partial_reduce(
     let remote_scan_exec: Arc<dyn ExecutionPlan> =
         Arc::new(RemoteScanExec::new(physical_plan, remote_scan_node)?);
 
-    let Some(agg) = source_plan.downcast_ref::<AggregateExec>() else {
+    // Each node's top-k sits above its PartialReduce; merge the region below that.
+    let agg_plan = if source_plan.is::<AggregateTopkExec>() {
+        Arc::clone(source_plan.children()[0])
+    } else {
+        source_plan
+    };
+    let Some(agg) = agg_plan.downcast_ref::<AggregateExec>() else {
         return Ok(remote_scan_exec);
     };
 
-    Ok(wrap_partial_reduce_for_aggregate(
-        partial_reduce_enabled,
-        agg,
-        remote_scan_exec,
-    )?)
+    Ok(wrap_partial_reduce_for_aggregate(agg, remote_scan_exec)?)
 }
 
 #[tracing::instrument(
@@ -357,7 +328,10 @@ pub async fn get_file_id_lists(
 mod tests {
     use std::sync::Arc;
 
-    use arrow::datatypes::{DataType, Field, Schema};
+    use arrow::{
+        compute::SortOptions,
+        datatypes::{DataType, Field, Schema},
+    };
     use datafusion::{
         error::DataFusionError,
         physical_plan::{
@@ -391,8 +365,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_region_remote_scan_wraps_partial_aggregate() -> datafusion::common::Result<()> {
+    fn partial_aggregate() -> datafusion::common::Result<AggregateExec> {
         let schema = Arc::new(Schema::new(vec![Field::new("a", DataType::Int64, false)]));
         let group_by = PhysicalGroupBy::new(
             vec![(col("a", &schema)?, "a".to_string())],
@@ -400,21 +373,25 @@ mod tests {
             vec![vec![false]],
             false,
         );
-        let partial_agg = AggregateExec::try_new(
+        AggregateExec::try_new(
             AggregateMode::Partial,
             group_by,
             vec![],
             vec![],
             Arc::new(EmptyExec::new(Arc::clone(&schema)).with_partitions(2)),
             Arc::clone(&schema),
-        )?;
-        let physical_plan: Arc<dyn ExecutionPlan> = Arc::new(partial_agg);
+        )
+    }
+
+    fn assert_region_partial_reduce(
+        physical_plan: Arc<dyn ExecutionPlan>,
+    ) -> datafusion::common::Result<()> {
         let remote_scan_node = RemoteScanNode {
             nodes: vec![Arc::new(TestNode)],
             ..Default::default()
         };
 
-        let result = add_region_remote_scan_partial_reduce(true, physical_plan, remote_scan_node)
+        let result = add_region_remote_scan_partial_reduce(physical_plan, remote_scan_node)
             .map_err(|e| DataFusionError::Internal(e.to_string()))?;
         let result_agg = result
             .downcast_ref::<AggregateExec>()
@@ -426,5 +403,20 @@ mod tests {
             .expect("GROUP BY region reduce should hash-partition remote output");
         assert_eq!(repartition.children()[0].name(), "RemoteScanExec");
         Ok(())
+    }
+
+    #[test]
+    fn test_region_remote_scan_wraps_partial_aggregate() -> datafusion::common::Result<()> {
+        assert_region_partial_reduce(Arc::new(partial_aggregate()?))
+    }
+
+    #[test]
+    fn test_region_remote_scan_wraps_partial_reduce_under_topk() -> datafusion::common::Result<()> {
+        let partial: Arc<dyn ExecutionPlan> = Arc::new(partial_aggregate()?);
+        let agg = partial.downcast_ref::<AggregateExec>().unwrap();
+        let node_reduce = wrap_partial_reduce_for_aggregate(agg, Arc::clone(&partial))?;
+        let topk = AggregateTopkExec::try_new(node_reduce, "a", SortOptions::default().desc(), 10)?;
+
+        assert_region_partial_reduce(Arc::new(topk))
     }
 }

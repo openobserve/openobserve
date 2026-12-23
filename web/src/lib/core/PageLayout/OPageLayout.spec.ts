@@ -58,7 +58,7 @@ describe("OPageLayout entrance", () => {
     const wrapper = mount(
       defineComponent({
         setup() {
-          provideFeatureLock(ref("workflows"));
+          provideFeatureLock(ref("synthetics"));
           return () => h(OPageLayout, { title: "Page" }, { default: () => h("div") });
         },
       }),
@@ -111,5 +111,28 @@ describe("OPageLayout heading levels", () => {
     });
     expect(wrapper.findAll("h1").map((el) => el.text())).toEqual(["Outer"]);
     expect(wrapper.findAll("h2").map((el) => el.text())).toContain("Inner");
+  });
+});
+
+describe("OPageLayout fixed-width sidebar body", () => {
+  it("lays the main section out as a bounded flex column so its content can scroll", () => {
+    const wrapper = mount(OPageLayout, {
+      props: { title: "Page", resizable: false },
+      slots: { sidebar: "<nav />", default: '<div data-test="page-body-content" />' },
+      global: { plugins: [i18n] },
+    });
+    const section = wrapper.find("section");
+
+    expect(section.exists()).toBe(true);
+    expect(section.classes()).toEqual(
+      expect.arrayContaining([
+        "flex",
+        "flex-col",
+        "h-full",
+        "min-w-0",
+        "flex-1",
+        "overflow-hidden",
+      ]),
+    );
   });
 });

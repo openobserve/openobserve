@@ -29,12 +29,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <AlertDestinationsField
       :destinations="notify.destinations"
-      :workflows="[]"
       :destination-options="destinationOptions"
       :label="t('alerts.downtimes.notify.destinations')"
       :required="false"
       tooltip=""
-      :supports-workflows="false"
       data-test="downtime-notify-destinations"
       @update:destinations="pickDestinations"
       @refresh="refreshDestinations"

@@ -53,12 +53,12 @@ use openobserve_core::{
         admission::{normalize_uuid, resolve_owner},
         projection, record_v2,
     },
+    authz::unavailable::AuthzUnavailable,
     users::is_org_admin,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use tokio::sync::{Semaphore, SemaphorePermit};
-use utoipa::ToSchema;
 
 use super::{
     chats::{
@@ -70,7 +70,6 @@ use super::{
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
     request::public_rate_limit::{Counters, client_ip},
-    service::auth::check_permissions,
 };
 
 const NOT_FOUND: &str = "Shared chat not found";
@@ -116,7 +115,7 @@ static PENDING_READS: LazyLock<ReadCounter> =
 static READ_FLUSHER: Once = Once::new();
 
 /// A share as its owner sees it.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct ShareView {
     pub id: String,
     /// Bearer secret of the link; absent on other creators' rows of the org-wide listing.
@@ -172,12 +171,12 @@ impl ShareView {
     }
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct ShareListResponse {
     pub shares: Vec<ShareView>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateShareRequest {
     /// `snapshot` or `live`.
@@ -192,13 +191,12 @@ pub struct CreateShareRequest {
     pub hide_attachments: Option<bool>,
 }
 
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateShareRequest {
     pub mode: Option<String>,
     /// A number sets a new expiry from now; `null` removes the expiry.
     #[serde(default, deserialize_with = "present")]
-    #[schema(value_type = Option<i64>)]
     pub expires_in_secs: Option<Option<i64>>,
     /// Moves a snapshot share to the chat's latest committed history.
     #[serde(default)]
@@ -222,7 +220,7 @@ pub struct SharedChatParams {
     pub known_version: Option<String>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct SharedChat {
     pub title: String,
     pub mode: String,
@@ -248,7 +246,6 @@ pub struct SharedChat {
     pub org_identifier: String,
     /// `{call_id: {reason, stream}}` of steps hidden from this reader; redacted links name none.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<Object>)]
     pub hidden: Option<serde_json::Map<String, Value>>,
     /// The oldest turns were left out to keep the response within the server's size cap.
     pub truncated: bool,
@@ -257,17 +254,15 @@ pub struct SharedChat {
         skip_serializing_if = "Option::is_none",
         serialize_with = "shared_turns_ser"
     )]
-    #[schema(value_type = Option<Vec<Object>>)]
     pub turns: Option<Arc<Vec<Value>>>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct ForkResponse {
     pub session_id: String,
     pub title: String,
     /// `{owner_name, title, as_of, turns}`: the shared turns as this reader saw them, kept with
     /// the fork.
-    #[schema(value_type = Object)]
     pub seed: Value,
 }
 
@@ -567,33 +562,6 @@ impl ReadCounter {
     }
 }
 
-/// CreateAiChatShare
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/chats/{session_id}/shares",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "CreateAiChatShare",
-    summary = "Share an AI conversation",
-    description = "Creates a share link for the caller's conversation: a snapshot of its \
-                   history as of now, or a live view of it, for org members or (when public \
-                   chat links are enabled) anyone holding the link. Tool inputs and outputs \
-                   are part of the share unless `redact_tools` is set, which is the default \
-                   for public links. Public links must expire.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("session_id" = String, Path, description = "Chat session ID"),
-    ),
-    request_body(content = inline(CreateShareRequest), content_type = "application/json"),
-    responses(
-        (status = 201, description = "The new share", body = inline(ShareView)),
-        (status = 400, description = "Invalid request or nothing to share", body = Object),
-        (status = 404, description = "Unknown conversation", body = Object),
-        (status = 415, description = "The body is not JSON", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn create(
     Path((org_id, session_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
@@ -673,25 +641,6 @@ pub async fn create(
     }
 }
 
-/// ListAiChatShares
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai/chats/{session_id}/shares",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "ListAiChatShares",
-    summary = "List the active shares of an AI conversation",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("session_id" = String, Path, description = "Chat session ID"),
-    ),
-    responses(
-        (status = 200, description = "Active shares", body = inline(ShareListResponse)),
-        (status = 404, description = "Unknown conversation", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn list_for_chat(
     Path((org_id, session_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
@@ -724,27 +673,6 @@ pub async fn list_for_chat(
     }
 }
 
-/// ListMyAiChatShares
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai/shares",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "ListMyAiChatShares",
-    summary = "List the caller's active AI conversation shares",
-    description = "The caller's active shares across their conversations; with `all=true`, \
-                   every active share in the organization, for organization admins only.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("all" = Option<bool>, Query, description = "List every active share in the org (admins)"),
-    ),
-    responses(
-        (status = 200, description = "Active shares", body = inline(ShareListResponse)),
-        (status = 403, description = "`all=true` from a non-admin", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn list_mine(
     Path(org_id): Path<String>,
     Query(params): Query<ListSharesParams>,
@@ -786,30 +714,6 @@ pub async fn list_mine(
     }
 }
 
-/// UpdateAiChatShare
-#[utoipa::path(
-    patch,
-    path = "/{org_id}/ai/shares/{share_id}",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "UpdateAiChatShare",
-    summary = "Change an AI conversation share",
-    description = "Changes the mode, expiry or tool redaction of one of the caller's shares, \
-                   or moves a snapshot share to the conversation's latest history.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("share_id" = String, Path, description = "Share ID"),
-    ),
-    request_body(content = inline(UpdateShareRequest), content_type = "application/json"),
-    responses(
-        (status = 200, description = "The updated share", body = inline(ShareView)),
-        (status = 400, description = "Invalid request", body = Object),
-        (status = 404, description = "Unknown share", body = Object),
-        (status = 415, description = "The body is not JSON", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn update(
     Path((org_id, share_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
@@ -870,27 +774,6 @@ pub async fn update(
     }
 }
 
-/// RevokeAiChatShare
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/ai/shares/{share_id}",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "RevokeAiChatShare",
-    summary = "Revoke an AI conversation share",
-    description = "Revokes a share at once for every reader. Allowed to its creator and to \
-                   organization admins.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("share_id" = String, Path, description = "Share ID"),
-    ),
-    responses(
-        (status = 200, description = "Revoked", body = Object),
-        (status = 404, description = "Unknown share", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "delete"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn revoke(
     Path((org_id, share_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
@@ -927,32 +810,6 @@ pub async fn revoke(
     }
 }
 
-/// GetSharedAiChat
-#[utoipa::path(
-    get,
-    path = "/{org_id}/ai/shared/{token}",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "GetSharedAiChat",
-    summary = "Read a shared AI conversation",
-    description = "The conversation behind a share link, cut at the share's sequence. With \
-                   `known_seq` and `known_version` equal to the current `seq` and \
-                   `state_version` the body says `not_modified` and carries no turns.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("token" = String, Path, description = "Share token"),
-        ("known_seq" = Option<i64>, Query, description = "Sequence of the caller's cached copy"),
-        ("known_version" = Option<String>, Query, description = "`state_version` of the cached copy"),
-    ),
-    responses(
-        (status = 200, description = "The shared conversation", body = inline(SharedChat)),
-        (status = 404, description = "Unknown, revoked or expired share", body = Object),
-        (status = 429, description = "Too many shared reads in flight; retry", body = Object),
-        (status = 503, description = "History temporarily unreadable", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "get"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn get_shared(
     Path((org_id, token)): Path<(String, String)>,
     Query(params): Query<SharedChatParams>,
@@ -979,30 +836,6 @@ pub async fn get_shared(
     read_shared(served, &params, reader, VISIBILITY_ORG).await
 }
 
-/// ForkSharedAiChat
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/shared/{token}/fork",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "ForkSharedAiChat",
-    summary = "Continue a shared AI conversation as your own",
-    description = "Creates a new conversation owned by the caller. Nothing is copied now: its \
-                   first turn carries the shared transcript as context. Send `{}` as JSON.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("token" = String, Path, description = "Share token"),
-    ),
-    request_body(content = Object, description = "Send {}: the handler requires a JSON content type and ignores the body", content_type = "application/json"),
-    responses(
-        (status = 201, description = "The new conversation", body = inline(ForkResponse)),
-        (status = 403, description = "Not allowed to start conversations", body = Object),
-        (status = 404, description = "Unknown, revoked or expired share", body = Object),
-        (status = 415, description = "The body is not JSON", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})), ("x-o2-mcp" = json!({"enabled": false})))
-)]
 pub async fn fork(
     Path((org_id, token)): Path<(String, String)>,
     in_req: axum::extract::Request,
@@ -1013,7 +846,7 @@ pub async fn fork(
             Err(resp) => return resp,
         };
     // The route grants reading the share; continuing it is a chat of the caller's own.
-    if !check_permissions(
+    match openobserve_core::auth::try_check_permissions(
         &org_id,
         &org_id,
         &user_email,
@@ -1026,7 +859,14 @@ pub async fn fork(
     )
     .await
     {
-        return error::permission_denied("Unauthorized Access");
+        Ok(true) => {}
+        Ok(false) => return error::permission_denied("Unauthorized Access"),
+        Err(err) => {
+            return openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                err,
+            );
+        }
     }
     let owner = match resolve_owner(&user_email).await {
         Ok(owner) => owner,
@@ -1281,15 +1121,15 @@ async fn hidden_steps(
     turns: &[Value],
     viewer: Option<&str>,
     redact_tools: bool,
-) -> serde_json::Map<String, Value> {
+) -> Result<serde_json::Map<String, Value>, AuthzUnavailable> {
     // A public reader has no identity: only the owner's un-redacted choice shows steps.
     let check = |place: Option<(String, String)>| async move {
         match (viewer, place) {
             (Some(viewer), Some((stream_type, stream))) => {
                 can_read_stream(org_id, viewer, &stream_type, &stream).await
             }
-            (Some(_), None) => false,
-            (None, _) => !redact_tools,
+            (Some(_), None) => Ok(false),
+            (None, _) => Ok(!redact_tools),
         }
     };
     hidden_steps_with(turns, viewer.is_some() && !redact_tools, check).await
@@ -1300,10 +1140,10 @@ async fn hidden_steps_with<F, Fut>(
     turns: &[Value],
     named: bool,
     mut can_read: F,
-) -> serde_json::Map<String, Value>
+) -> Result<serde_json::Map<String, Value>, AuthzUnavailable>
 where
     F: FnMut(Option<(String, String)>) -> Fut,
-    Fut: std::future::Future<Output = bool>,
+    Fut: std::future::Future<Output = Result<bool, AuthzUnavailable>>,
 {
     let mut readable: HashMap<Option<(String, String)>, bool> = HashMap::new();
     let mut hidden = serde_json::Map::new();
@@ -1311,7 +1151,7 @@ where
         let can = match readable.get(&place) {
             Some(can) => *can,
             None => {
-                let can = readable.len() < MAX_STREAM_CHECKS && can_read(place.clone()).await;
+                let can = readable.len() < MAX_STREAM_CHECKS && can_read(place.clone()).await?;
                 readable.insert(place.clone(), can);
                 can
             }
@@ -1324,12 +1164,17 @@ where
             );
         }
     }
-    hidden
+    Ok(hidden)
 }
 
 /// The same search permission a query on the stream is checked against.
-async fn can_read_stream(org_id: &str, user_email: &str, stream_type: &str, stream: &str) -> bool {
-    openobserve_core::authz::check_stream_permissions(
+async fn can_read_stream(
+    org_id: &str,
+    user_email: &str,
+    stream_type: &str,
+    stream: &str,
+) -> Result<bool, AuthzUnavailable> {
+    openobserve_core::authz::try_check_stream_permissions(
         stream,
         org_id,
         user_email,
@@ -1337,7 +1182,6 @@ async fn can_read_stream(org_id: &str, user_email: &str, stream_type: &str, stre
         openobserve_core::authz::StreamPermissionResourceType::Search,
     )
     .await
-    .is_none()
 }
 
 /// Messages of the turns a chat carries from elsewhere: a fork's or an import's stored seed.
@@ -1577,7 +1421,14 @@ async fn shared_turns(
     {
         serde_json::Map::new()
     } else {
-        hidden_steps(&chat.org_id, &turns, reader.viewer, share.redact_tools).await
+        hidden_steps(&chat.org_id, &turns, reader.viewer, share.redact_tools)
+            .await
+            .map_err(|err| {
+                openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_STREAM_CHECK,
+                    err,
+                )
+            })?
     };
     let view = projection::ReaderView {
         hidden: Some(&hidden),
@@ -3045,7 +2896,9 @@ mod tests {
             {"type": "tool_result", "tool": "UserList", "call_id": "c3", "success": true,
              "response": {"columns": ["email"], "items": [{"email": "cfo@example.com"}], "total": 1}},
         ]})];
-        let hidden = hidden_steps_with(&turns, true, |_| async { false }).await;
+        let hidden = hidden_steps_with(&turns, true, |_| async { Ok(false) })
+            .await
+            .unwrap();
         let view = projection::ReaderView {
             hidden: Some(&hidden),
             hide_attachments: false,
@@ -3089,7 +2942,7 @@ mod tests {
             {"type": "tool_call", "tool": "SearchSQL", "call_id": "c2", "context": {"stream_name": "payments"}},
             {"type": "tool_call", "tool": "StreamList", "call_id": "c3", "context": {}},
         ]})];
-        let hidden = hidden_steps("org", &turns, None, true).await;
+        let hidden = hidden_steps("org", &turns, None, true).await.unwrap();
         assert_eq!(
             Value::Object(hidden),
             json!({
@@ -3097,7 +2950,12 @@ mod tests {
                 "c2": {"reason": "stream_forbidden", "stream": ""},
             })
         );
-        assert!(hidden_steps("org", &turns, None, false).await.is_empty());
+        assert!(
+            hidden_steps("org", &turns, None, false)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -3112,9 +2970,9 @@ mod tests {
         let checked = std::cell::RefCell::new(Vec::new());
         let can_read = |place: Option<(String, String)>| {
             checked.borrow_mut().push(place.clone());
-            async move { place.is_some_and(|(_, stream)| stream == "default") }
+            async move { Ok(place.is_some_and(|(_, stream)| stream == "default")) }
         };
-        let hidden = hidden_steps_with(&turns, true, can_read).await;
+        let hidden = hidden_steps_with(&turns, true, can_read).await.unwrap();
         assert_eq!(
             Value::Object(hidden),
             json!({
@@ -3124,7 +2982,9 @@ mod tests {
         );
         assert_eq!(checked.borrow().len(), 3, "one check per distinct stream");
         // A redacted link names no stream, not even to a signed-in reader.
-        let hidden = hidden_steps_with(&turns, false, |_| async { false }).await;
+        let hidden = hidden_steps_with(&turns, false, |_| async { Ok(false) })
+            .await
+            .unwrap();
         assert_eq!(hidden.len(), 4);
         assert!(hidden.values().all(|h| h["stream"] == ""));
         let many: Vec<Value> = (0..MAX_STREAM_CHECKS + 2)
@@ -3133,9 +2993,10 @@ mod tests {
         let calls = std::cell::Cell::new(0);
         let hidden = hidden_steps_with(&[json!({"frames": many})], true, |_| {
             calls.set(calls.get() + 1);
-            async { true }
+            async { Ok(true) }
         })
-        .await;
+        .await
+        .unwrap();
         assert_eq!(calls.get(), MAX_STREAM_CHECKS);
         assert_eq!(hidden.len(), 2);
     }
@@ -3148,9 +3009,9 @@ mod tests {
             {"type": "tool_call", "tool": "SearchSQL", "call_id": "no", "context": {"stream_name": "payments"}},
         ]})];
         let can_read = |place: Option<(String, String)>| async move {
-            place.is_some_and(|(_, stream)| stream == "default")
+            Ok(place.is_some_and(|(_, stream)| stream == "default"))
         };
-        let hidden = hidden_steps_with(&turns, true, can_read).await;
+        let hidden = hidden_steps_with(&turns, true, can_read).await.unwrap();
         assert_eq!(
             Value::Object(hidden),
             json!({

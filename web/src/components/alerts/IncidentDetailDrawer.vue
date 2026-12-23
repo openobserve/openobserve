@@ -201,6 +201,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #actions>
         <template v-if="incidentDetails">
           <OButton
+            v-if="autoResolveShown"
+            variant="outline"
+            size="sm"
+            icon-left="build"
+            data-test="incident-autoresolve-triage"
+            @click="triageWithAutoResolve"
+          >
+            {{
+              autoResolveLiveRunId
+                ? t("autoresolve.incident.viewRun")
+                : t("autoresolve.incident.triage")
+            }}
+          </OButton>
+          <OButton
             v-if="incidentDetails.status === 'open'"
             variant="primary"
             size="sm"
@@ -333,9 +347,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :refusal="rcaRefusal"
               :analyze-credit-cost="aiCreditCosts?.incident ?? null"
               :reanalyze-credit-cost="aiCreditCosts?.incident_reanalysis ?? null"
-              :firings="triggers"
-              :alerts-now="rcaAlertsNow"
-              :incident-events="rcaIncidentEvents"
+              :firings="analysisCase ? (analysisCase.triggers ?? []) : triggers"
+              :alerts-now="analysisCaseId ? null : rcaAlertsNow"
+              :incident-events="analysisCaseId ? null : rcaIncidentEvents"
+              :from-case="rcaFromCase"
+              :linked-cases="rcaLinkedCases"
+              :autoresolve-compose="autoResolveCompose"
               @trigger-rca="triggerRca"
               @cancel-rca="cancelRca"
               @view-run="viewRcaRun"
@@ -345,6 +362,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @open-report="activeTab = 'report'"
               @open-analysis="activeTab = 'incidentAnalysis'"
               @retry-report="retryRcaReport"
+              @retry-case="retryAnalysisSource"
             />
 
             <!-- Tab Content Area -->
@@ -360,6 +378,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 class="flex flex-1 flex-col gap-3 overflow-y-auto"
                 data-test="incident-overview"
               >
+                <IncidentLinksStrip
+                  :incident="incidentDetails"
+                  :links="incidentDetails.links ?? []"
+                />
                 <div class="flex shrink-0 gap-3 max-lg:flex-col">
                   <IncidentOverviewTimeline
                     class="min-w-0 lg:flex-2"
@@ -606,17 +628,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                     </li>
                                   </ul>
                                 </OPopover>
-                                <OTooltip :content="tracesLockedReason" :disabled="!tracesLocked">
-                                  <OButton
-                                    variant="ghost-primary"
-                                    size="xs"
-                                    :icon-left="tracesLocked ? 'lock' : undefined"
-                                    :aria-disabled="tracesLocked || undefined"
-                                    data-test="incident-overview-service-graph"
-                                    @click="openServiceGraph"
-                                    >{{ t("alerts.incidents.overview.serviceGraph") }}</OButton
-                                  >
-                                </OTooltip>
+                                <OButton
+                                  v-if="mapBuilt"
+                                  variant="ghost-primary"
+                                  size="xs"
+                                  data-test="incident-overview-service-graph"
+                                  @click="openServiceGraph"
+                                  >{{ t("alerts.incidents.overview.serviceGraph") }}</OButton
+                                >
                               </span>
                             </dd>
                           </template>
@@ -666,7 +685,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :format-span="spanOf"
               />
               <div v-if="activeTab === 'serviceGraph'" class="absolute inset-0 flex flex-col">
-                <IncidentUnfoldGraph :incident="incidentDetails" />
+                <IncidentServiceMapTab :key="incidentDetails.id" :incident="incidentDetails" />
               </div>
 
               <!-- Alert Triggers Tab Content -->
@@ -1283,6 +1302,7 @@ import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import {
   defineComponent,
+  nextTick,
   ref,
   watch,
   computed,
@@ -1343,7 +1363,9 @@ import TelemetryCorrelationDashboard from "@/plugins/correlation/TelemetryCorrel
 import ServiceNameLabel from "@/components/shared/ServiceNameLabel.vue";
 import CorrelatedLogsTable from "@/plugins/correlation/CorrelatedLogsTable.vue";
 import AiFactoryImpactCard from "@/components/aiFactory/AiFactoryImpactCard.vue";
-import IncidentUnfoldGraph from "./IncidentUnfoldGraph.vue";
+import IncidentServiceMapTab from "./incidentMap/IncidentServiceMapTab.vue";
+import IncidentLinksStrip from "./incidentMap/IncidentLinksStrip.vue";
+import { useMapIncidentNav } from "./incidentMap/useMapIncidentNav";
 import IncidentRCAAnalysis from "./IncidentRCAAnalysis.vue";
 import IncidentTimeline from "./IncidentTimeline.vue";
 import IncidentOverviewAlerts from "./IncidentOverviewAlerts.vue";
@@ -1400,6 +1422,9 @@ import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import { useIncidentRca } from "@/composables/useIncidentRca";
+import type { RcaFromCase } from "./rca/rcaLight";
+import { analysisSource } from "@/utils/security/caseGrouping";
+import { autoresolveIncidentQuery } from "@/services/autoresolve.queries";
 import type { RcaAskPayload } from "@/utils/incidents/rcaAskAttachment";
 import BillingService, { type AiCreditCounts } from "@/services/billings";
 import config from "@/aws-exports";
@@ -1425,7 +1450,7 @@ const TAB_TEST_IDS: Record<IncidentTab, string> = {
   report: "incident-report-tab",
   overview: "incident-overview-tab",
   activity: "incident-activity-tab",
-  serviceGraph: "incident-alert-graph-tab",
+  serviceGraph: "incident-service-map-tab",
   alertTriggers: "incident-alert-triggers-tab",
   logs: "incident-logs-tab",
   metrics: "incident-metrics-tab",
@@ -1474,7 +1499,8 @@ export default defineComponent({
     TelemetryCorrelationDashboard,
     ServiceNameLabel,
     CorrelatedLogsTable,
-    IncidentUnfoldGraph,
+    IncidentServiceMapTab,
+    IncidentLinksStrip,
     IncidentAlertTriggersTable,
     IncidentFindingDetails,
     IssueLogsLink,
@@ -1696,7 +1722,7 @@ export default defineComponent({
       report: t("alerts.incidents.reportTab"),
       overview: t("alerts.insights.tabs.overview"),
       activity: t("alerts.incidents.activityTab"),
-      serviceGraph: t("alerts.incidents.alertGraph"),
+      serviceGraph: t("alerts.incidents.map.serviceMapTab"),
       alertTriggers: t("alerts.incidents.alertTriggers"),
       logs: t("common.logs"),
       metrics: t("search.metrics"),
@@ -1850,14 +1876,19 @@ export default defineComponent({
     });
 
     // Metrics and Traces stay empty for a finding, so only incidents with alerts show them.
-    const shownTabs = computed<IncidentTab[]>(() =>
-      isFinding.value
-        ? tabOrder.value.filter(
+    const { openMap, mapBuilt } = useMapIncidentNav();
+    const { locked: tracesLocked } = useLicenseLock("traces");
+    const shownTabs = computed<IncidentTab[]>(() => {
+      const tabs = mapBuilt
+        ? tabOrder.value
+        : tabOrder.value.filter((tab) => tab !== "serviceGraph");
+      return isFinding.value
+        ? tabs.filter(
             (tab) =>
               tab !== "metrics" && tab !== "traces" && (tab !== "logs" || !!findingLogsRoute.value),
           )
-        : tabOrder.value,
-    );
+        : tabs;
+    });
     watch(shownTabs, (tabs) => {
       if (!tabs.includes(activeTab.value as IncidentTab)) activeTab.value = tabs[0];
     });
@@ -1877,7 +1908,6 @@ export default defineComponent({
     );
     const shownServices = computed(() => services.value.slice(0, SHOWN_SERVICES));
     const moreServices = computed(() => services.value.slice(SHOWN_SERVICES));
-    const { locked: tracesLocked, lockedReason: tracesLockedReason } = useLicenseLock("traces");
     // The catalog keys a Kubernetes place as "k8s:<cluster>/<namespace>"; without both it picks the service's own.
     const serviceWhere = computed(() => {
       const values = incidentDetails.value?.group_values ?? {};
@@ -1920,8 +1950,8 @@ export default defineComponent({
     };
     const openServiceGraph = () => {
       const [first] = services.value;
-      if (tracesLocked.value || !first) return;
-      void router.push(serviceRoute(first.key, "service-graph"));
+      if (!first) return;
+      void openMap(incidentDetails.value ?? undefined);
     };
     // The service dimension is the Services affected row, so it is not listed twice.
     const overviewDimensions = computed(() =>
@@ -1956,6 +1986,78 @@ export default defineComponent({
     const correlationChipGroups = computed<Record<string, string>>(() => {
       const resp = correlationData.value?.correlationData;
       return resp ? chipDimensionGroups(resp, semanticGroups.value) : {};
+    });
+
+    // An incident a case's escalation opened has no alerts of its own, so its analysis is the case's.
+    const analysisSourceState = computed(() =>
+      analysisSource(
+        incidentEvents.data.value,
+        incidentEvents.isError.value,
+        !!incidentDetails.value?.linked_ids?.length,
+      ),
+    );
+    const analysisCaseId = computed(() => {
+      const source = analysisSourceState.value;
+      return typeof source === "object" ? source.caseId : null;
+    });
+    const analysisCase = ref<IncidentWithAlerts | null>(null);
+    const analysisCaseFailed = ref(false);
+    const loadAnalysisCase = async () => {
+      const org = incidentOrgId.value;
+      const id = analysisCaseId.value;
+      analysisCase.value = null;
+      analysisCaseFailed.value = false;
+      if (!id) return;
+      try {
+        const response = await incidentsService.get(org, id);
+        if (analysisCaseId.value === id) analysisCase.value = response.data;
+      } catch (error) {
+        console.error("Failed to load the case of an escalated incident:", error);
+        if (analysisCaseId.value === id) analysisCaseFailed.value = true;
+      }
+    };
+    watch(analysisCaseId, () => void loadAnalysisCase(), { immediate: true });
+    const retryAnalysisSource = () =>
+      analysisSourceState.value === "failed"
+        ? void incidentEvents.refetch()
+        : void loadAnalysisCase();
+    // An empty id means the opening case is not known yet, so no analysis shows.
+    const rcaFromCase = computed<RcaFromCase | null>(() => {
+      const source = analysisSourceState.value;
+      if (source === "own") return null;
+      if (source === "loading" || source === "failed")
+        return { id: "", title: null, state: source };
+      const id = source.caseId;
+      if (analysisCaseFailed.value) return { id, title: null, state: "failed" };
+      const record = analysisCase.value;
+      return record
+        ? { id, title: record.title || null, state: "ready" }
+        : { id, title: null, state: "loading" };
+    });
+    // Cases linked into this incident, named from the response read the AutoResolve panel already makes.
+    const autoresolveResponse = useQuery(() =>
+      Object.assign(
+        autoresolveIncidentQuery(incidentOrgId.value, incidentDetails.value?.id ?? ""),
+        {
+          enabled:
+            config.isEnterprise == "true" &&
+            store.state.zoConfig?.autoresolve_enabled === true &&
+            !!incidentOrgId.value &&
+            !!incidentDetails.value?.id,
+        },
+      ),
+    );
+    const rcaLinkedCases = computed<RcaFromCase[]>(() =>
+      (autoresolveResponse.data.value?.linked_cases ?? []).map((c) => ({
+        id: c.incident_id,
+        title: c.title || null,
+        state: "ready",
+      })),
+    );
+    const analysisRecord = computed(() => {
+      const source = analysisSourceState.value;
+      if (source === "own") return incidentDetails.value;
+      return typeof source === "object" ? analysisCase.value : null;
     });
 
     // Run state, history and report text come from the detail's `rca`; while the
@@ -1994,12 +2096,44 @@ export default defineComponent({
       resume: resumeRca,
     } = useIncidentRca(
       incidentOrgId,
-      incidentDetails,
+      analysisRecord,
       computed(() => activeTab.value === "incidentAnalysis" || activeTab.value === "report"),
     );
 
     // J5: this routed page hands Ask to MainLayout; a new chat with the analysis attached.
     const askAboutRca = (payload: RcaAskPayload) => emit("sendToAiChat", payload);
+
+    // No answer means AutoResolve is off or refused the person, and then nothing of it is drawn.
+    const autoResolveShown = computed(() => !!autoresolveResponse.data.value);
+    const autoResolveLiveRunId = computed(() => {
+      const run = autoresolveResponse.data.value?.run;
+      return run?.live ? run.run_id : null;
+    });
+    const autoResolveCompose = ref(0);
+    const autoResolveComposeAsked = ref(false);
+    // The section mounts with the loaded incident's Analysis tab, so a request waits for both.
+    watch(
+      () => autoResolveComposeAsked.value && !loading.value && !!incidentDetails.value,
+      async (ready) => {
+        if (!ready) return;
+        autoResolveComposeAsked.value = false;
+        activeTab.value = "incidentAnalysis";
+        await nextTick();
+        autoResolveCompose.value++;
+      },
+    );
+    const triageWithAutoResolve = () => {
+      const runId = autoResolveLiveRunId.value;
+      if (!runId) {
+        autoResolveComposeAsked.value = true;
+        return;
+      }
+      void router.push({
+        name: "autoresolveRun",
+        params: { id: runId },
+        query: { org_identifier: incidentOrgId.value },
+      });
+    };
 
     // A run that starts or ends adds an AI event to the Activity timeline.
     watch([() => rcaSummary.value?.run_id, () => rcaSummary.value?.state], () => {
@@ -2395,13 +2529,13 @@ export default defineComponent({
           if (incidentIdFromUrl.trim().length > 0) {
             // `?tab=<tab>` opens the page on that tab (`incidentAnalysis` from the list's AI analysis cell).
             // The key is consumed once: dropping it keeps a later reload on the tab the user chose.
-            const { tab, ...restQuery } = router.currentRoute.value.query;
+            const { tab, autoresolve, ...restQuery } = router.currentRoute.value.query;
             // The page is reused across incidents, so another incident opens on the first tab.
             if (previousId && previousId !== incidentIdFromUrl) activeTab.value = tabOrder.value[0];
-            if (tab !== undefined) {
-              if (isIncidentTab(tab)) {
-                activeTab.value = tab;
-              }
+            if (isIncidentTab(tab)) activeTab.value = tab;
+            // `?autoresolve=new` asks for the AutoResolve new-run box; it is consumed once, like `tab`.
+            if (autoresolve === "new") autoResolveComposeAsked.value = true;
+            if (tab !== undefined || autoresolve !== undefined) {
               void router.replace({ query: restQuery });
             }
             loadDetails(incidentIdFromUrl);
@@ -2917,8 +3051,8 @@ export default defineComponent({
       shownServices,
       moreServices,
       tracesLocked,
-      tracesLockedReason,
       serviceRoute,
+      mapBuilt,
       openServiceGraph,
       overviewDimensions,
       alertListRows,
@@ -2947,6 +3081,11 @@ export default defineComponent({
       isSelectedComposite,
       incidentOrgId,
       rcaSummary,
+      analysisCase,
+      analysisCaseId,
+      rcaFromCase,
+      rcaLinkedCases,
+      retryAnalysisSource,
       rcaStale,
       rcaError,
       rcaReportRun,
@@ -2978,6 +3117,10 @@ export default defineComponent({
       cancelRca,
       resumeRca,
       askAboutRca,
+      autoResolveShown,
+      autoResolveLiveRunId,
+      autoResolveCompose,
+      triageWithAutoResolve,
       isDarkMode,
       activeTab,
       tabOrder,

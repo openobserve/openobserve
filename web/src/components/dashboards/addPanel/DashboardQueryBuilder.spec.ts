@@ -119,6 +119,7 @@ const mockUseDashboardPanelData = {
   unsupportedAxes: { value: { x: false, y: false, z: false, breakdown: false } },
   isPivotMode: { value: false },
   cleanupDraggingFields: vi.fn(),
+  getCustomQueryColumnError: vi.fn((_field?: any) => ""),
   selectedStreamFieldsBasedOnUserDefinedSchema: {
     value: [
       { name: "field1", type: "text" },
@@ -797,6 +798,60 @@ describe("DashboardQueryBuilder", () => {
 
       expect(wrapper.vm.xAxisHint).toContain("Add");
       expect(wrapper.vm.yAxisHint).toContain("Add");
+    });
+  });
+
+  describe("a custom query field whose column is not in the query result", () => {
+    const MISSING = "'x_axis_1' is not a column in the query result.";
+    const customField = (alias: string) => ({
+      type: "build",
+      alias,
+      column: alias,
+      label: alias,
+      functionName: null,
+      args: [{ type: "field", value: { field: alias } }],
+      isDerived: false,
+      havingConditions: [],
+    });
+
+    beforeEach(() => {
+      mockUseDashboardPanelData.getCustomQueryColumnError.mockImplementation((field: any) =>
+        field?.alias === "x_axis_1" ? MISSING : "",
+      );
+      wrapper = createWrapper({
+        "data.type": "table",
+        "data.queries.0.customQuery": true,
+        "data.queries.0.fields.x": [customField("x_axis_1")],
+        "data.queries.0.fields.y": [customField("edits")],
+        "data.queries.0.fields.z": [],
+        "data.queries.0.fields.breakdown": [],
+      });
+    });
+
+    afterEach(() => {
+      mockUseDashboardPanelData.getCustomQueryColumnError.mockImplementation(() => "");
+    });
+
+    const chipGroup = (dataTest: string) =>
+      wrapper.find(`[data-test="${dataTest}"]`).element.closest(".axis-field") as HTMLElement;
+
+    it("gives only that chip the error border", () => {
+      expect(chipGroup("dashboard-x-item-x_axis_1").className).toContain(
+        "!border-input-border-error",
+      );
+      expect(chipGroup("dashboard-y-item-edits").className).not.toContain(
+        "!border-input-border-error",
+      );
+    });
+
+    it("explains the error in a tooltip on that chip only", () => {
+      const errorTooltips = (dataTest: string) =>
+        wrapper
+          .find(`[data-test="${dataTest}"]`)
+          .findAllComponents({ name: "OTooltip" })
+          .filter((tooltip: any) => tooltip.props("content") === MISSING);
+      expect(errorTooltips("dashboard-x-item-x_axis_1")).toHaveLength(1);
+      expect(errorTooltips("dashboard-y-item-edits")).toHaveLength(0);
     });
   });
 

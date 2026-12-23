@@ -54,7 +54,7 @@ export type FilterArity = "none" | "one" | "many";
 export interface FilterField {
   name: string;
   type: FilterFieldType;
-  /** Display name when it differs from `name` (a workflow's dotted path for a flattened column). */
+  /** Display name when it differs from `name` (a dotted path for a flattened column). */
   label?: string;
   /** Opaque page data a codec writes back for this field, e.g. a dashboard column's stream alias. */
   payload?: unknown;

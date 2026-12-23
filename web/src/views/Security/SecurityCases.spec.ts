@@ -724,84 +724,106 @@ describe("SecurityCases", () => {
       await settle();
       expect(w.findComponent({ name: "SecurityRecordDrawer" }).exists()).toBe(false);
       expect(router.currentRoute.value.query.case).toBeUndefined();
-      // Holds the next navigation, so a page write is still pending when the URL changes from outside.
-      const holdNext = () => {
-        let release!: () => void;
-        const held = new Promise<void>((resolve) => (release = resolve));
-        let first = true;
-        const remove = router.beforeEach(() => (first ? ((first = false), held) : true));
-        return () => (release(), remove());
-      };
-      const drawer = () => w.findComponent({ name: "SecurityRecordDrawer" });
-      vi.useFakeTimers({ shouldAdvanceTime: true });
-      onTestFinished(() => {
-        vi.useRealTimers();
-      });
-      const pastDebounce = () => vi.advanceTimersByTimeAsync(350);
-      let done = holdNext();
-      await w.find('[data-test="security-cases-search"] input').setValue("svc");
-      await pastDebounce();
-      await router.push({ query: { org_identifier: "default", case: "inc-carol-mfa" } });
-      await settle();
-      done();
-      await settle();
-      expect(drawer().exists()).toBe(true);
-      const searchBox = () =>
-        (w.find('[data-test="security-cases-search"] input').element as HTMLInputElement).value;
-      await pastDebounce();
-      await settle();
-      expect(router.currentRoute.value.query).toEqual({
-        org_identifier: "default",
-        case: "inc-carol-mfa",
-        q: "svc",
-      });
-      expect(searchBox()).toBe("svc");
-      done = holdNext();
-      drawer().vm.$emit("close");
-      await flushPromises();
-      const rows = w.findAll('[data-test="security-cases-table"] tbody tr');
-      await rows.find((r) => r.text().includes(incident().title))!.trigger("click");
-      await settle();
-      expect(router.currentRoute.value.query.case).toBe("inc-svc-deploy");
-      await router.push({ query: { org_identifier: "default", q: "svc" } });
-      await settle();
-      done();
-      await settle();
-      expect(drawer().exists()).toBe(false);
-      expect(router.currentRoute.value.query.case).toBeUndefined();
-      const row = (title: string) =>
-        w
-          .findAll('[data-test="security-cases-table"] tbody tr')
-          .find((r) => r.text().includes(title))!;
-      await router.push({ query: { org_identifier: "default", q: "svc", case: "inc-carol-mfa" } });
-      await settle();
-      const listCalls = () =>
-        vi.mocked(securityCases.searchCases).mock.calls.filter(([, p]) => p.limit !== 1).length;
-      const before = listCalls();
-      done = holdNext();
-      await row(incident().title).trigger("click");
-      await router.push({
-        query: { org_identifier: "default", q: "x", priority: "P1", case: "inc-carol-mfa" },
-      });
-      await settle();
-      done();
-      await settle();
-      expect(router.currentRoute.value.query).toMatchObject({
-        case: "inc-carol-mfa",
-        q: "x",
-        priority: "P1",
-      });
-      expect(searchBox()).toBe("x");
-      await pastDebounce();
-      expect(listCalls()).toBe(before + 1);
-      expect(vi.mocked(securityCases.searchCases).mock.lastCall?.[1]).toMatchObject({
-        q: "x",
-        priority: ["P1"],
-      });
-      expect(row(okta.title).classes()).toContain("!bg-table-row-selected-bg");
-      expect(row(incident().title).classes()).not.toContain("!bg-table-row-selected-bg");
     },
   );
+
+  it("lets an outside URL win over a held page write, keeping typed search across a case link", async () => {
+    const w = await mountView("/security/cases?org_identifier=default");
+    // Holds and records the next navigation, so a page write is pending while the URL changes from outside.
+    const holdNext = () => {
+      let release!: () => void;
+      let enter!: (query: unknown) => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const entered = new Promise<unknown>((resolve) => (enter = resolve));
+      let first = true;
+      const remove = router.beforeEach((to) =>
+        first ? ((first = false), enter(to.query), held) : true,
+      );
+      return { entered, done: () => (release(), remove()) };
+    };
+    const drawer = () => w.findComponent({ name: "SecurityRecordDrawer" });
+    // Time moves only when the test advances it; on the wall clock, CI load stretches every wait
+    // and can fire the debounce mid-step.
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const pastDebounce = () => vi.advanceTimersByTimeAsync(350);
+    const settleFake = async () => {
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(60);
+      await flushPromises();
+    };
+    let hold = holdNext();
+    await w.find('[data-test="security-cases-search"] input').setValue("svc");
+    await pastDebounce();
+    expect(await hold.entered).toEqual({ org_identifier: "default", q: "svc" });
+    await router.push({ query: { org_identifier: "default", case: "inc-carol-mfa" } });
+    await settleFake();
+    hold.done();
+    await settleFake();
+    expect(drawer().exists()).toBe(true);
+    const searchBox = () =>
+      (w.find('[data-test="security-cases-search"] input').element as HTMLInputElement).value;
+    await pastDebounce();
+    await settleFake();
+    expect(router.currentRoute.value.query).toEqual({
+      org_identifier: "default",
+      case: "inc-carol-mfa",
+      q: "svc",
+    });
+    expect(searchBox()).toBe("svc");
+    hold = holdNext();
+    drawer().vm.$emit("close");
+    await flushPromises();
+    expect(await hold.entered).toEqual({ org_identifier: "default", q: "svc" });
+    const rows = w.findAll('[data-test="security-cases-table"] tbody tr');
+    await rows.find((r) => r.text().includes(incident().title))!.trigger("click");
+    await settleFake();
+    expect(router.currentRoute.value.query.case).toBe("inc-svc-deploy");
+    await router.push({ query: { org_identifier: "default", q: "svc" } });
+    await settleFake();
+    hold.done();
+    await settleFake();
+    expect(drawer().exists()).toBe(false);
+    expect(router.currentRoute.value.query.case).toBeUndefined();
+    const row = (title: string) =>
+      w
+        .findAll('[data-test="security-cases-table"] tbody tr')
+        .find((r) => r.text().includes(title))!;
+    await router.push({ query: { org_identifier: "default", q: "svc", case: "inc-carol-mfa" } });
+    await settleFake();
+    const listCalls = () =>
+      vi.mocked(securityCases.searchCases).mock.calls.filter(([, p]) => p.limit !== 1).length;
+    const before = listCalls();
+    hold = holdNext();
+    await row(incident().title).trigger("click");
+    expect(await hold.entered).toEqual({
+      org_identifier: "default",
+      q: "svc",
+      case: "inc-svc-deploy",
+    });
+    await router.push({
+      query: { org_identifier: "default", q: "x", priority: "P1", case: "inc-carol-mfa" },
+    });
+    await settleFake();
+    hold.done();
+    await settleFake();
+    expect(router.currentRoute.value.query).toMatchObject({
+      case: "inc-carol-mfa",
+      q: "x",
+      priority: "P1",
+    });
+    expect(searchBox()).toBe("x");
+    await pastDebounce();
+    expect(listCalls()).toBe(before + 1);
+    expect(vi.mocked(securityCases.searchCases).mock.lastCall?.[1]).toMatchObject({
+      q: "x",
+      priority: ["P1"],
+    });
+    expect(row(okta.title).classes()).toContain("!bg-table-row-selected-bg");
+    expect(row(incident().title).classes()).not.toContain("!bg-table-row-selected-bg");
+  });
 
   it.each([
     { newer: "ok", older: "fail" },
@@ -860,11 +882,11 @@ describe("SecurityCases", () => {
     expect(w.findComponent({ name: "SecurityCaseSettingsDialog" }).props("readOnly")).toBe(true);
   });
   it("searches every page on the server with the filters and keeps them in the URL", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await mountView("/security/cases?priority=P1,P2&assignee=none&detection=alert-stop-logging");
+    // Time moves only when the test advances it; on the wall clock, CI load stretches every wait
+    // and can fire the debounce mid-step.
+    vi.useFakeTimers();
     try {
-      const w = await mountView(
-        "/security/cases?priority=P1,P2&assignee=none&detection=alert-stop-logging",
-      );
       expect(securityCases.searchCases).toHaveBeenCalledWith("default", {
         status: ["open", "acknowledged"],
         priority: ["P1", "P2"],
@@ -873,7 +895,6 @@ describe("SecurityCases", () => {
         limit: 50,
         offset: 0,
       });
-      const firstTag = router.options.history.state.casesWrite;
       const box = (name: string) => wrapper!.find(`[data-test="security-cases-${name}"] input`);
       const listCalls = () =>
         vi.mocked(securityCases.searchCases).mock.calls.filter(([, p]) => p.limit !== 1);
@@ -927,18 +948,31 @@ describe("SecurityCases", () => {
       await flushPromises();
       expect((box("search").element as HTMLInputElement).value).toBe("abc");
       expect(router.currentRoute.value.query).toMatchObject({ q: "abc", case: "inc-carol-mfa" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("takes a URL carrying an earlier mount's write tag as written from outside", async () => {
+    const w = await mountView("/security/cases?q=svc");
+    const firstTag = router.options.history.state.casesWrite;
+    // Without a tag the replay below reads as outside anyway, and the test would prove nothing.
+    expect(firstTag).toBeTruthy();
+    vi.useFakeTimers();
+    try {
       // A second app keeps the router started, as the real app does while the page remounts.
       wrapper = mount(SecurityCases, { global: { provide: { store }, plugins: [store, router] } });
       w.unmount();
       await flushPromises();
-      await box("search").setValue("zz");
+      const box = wrapper.find('[data-test="security-cases-search"] input');
+      await box.setValue("zz");
       await router.replace({
         query: { ...router.currentRoute.value.query, q: "ext" },
         state: { casesWrite: firstTag },
       });
       await vi.advanceTimersByTimeAsync(400);
       await flushPromises();
-      expect((box("search").element as HTMLInputElement).value).toBe("ext");
+      expect((box.element as HTMLInputElement).value).toBe("ext");
       expect(router.currentRoute.value.query.q).toBe("ext");
     } finally {
       vi.useRealTimers();
@@ -1228,6 +1262,65 @@ describe("SecurityCases", () => {
     expect(vi.mocked(securityCases.searchCases).mock.calls.length).toBeGreaterThan(listCalls);
   });
 
+  it("reads selected cases no page showed before ranking the kept case", async () => {
+    vi.mocked(securityCases.searchCases).mockImplementation((async (_org: string, params: any) =>
+      okResponse(
+        params.select_all && params.priority
+          ? { incidents: [], total: 0, ids: [], capped: false }
+          : params.select_all
+            ? {
+                incidents: [],
+                total: 3,
+                ids: ["inc-svc-deploy", "inc-carol-mfa", "inc-off-page"],
+                capped: false,
+              }
+            : { incidents: [incident(), okta], total: 3, capped: false },
+      )) as never);
+    vi.mocked(incidentsService.get).mockImplementation(((_org: string, id: string) =>
+      Promise.resolve(
+        okResponse(
+          id === "inc-off-page"
+            ? { ...caseDetail(), id, severity: "P3", status: "open", title: "Off page" }
+            : caseDetail(),
+        ),
+      )) as never);
+    const w = await mountView();
+    selectPage(w);
+    await settle();
+    await w.find('[data-test="security-cases-selection-page-action"]').trigger("click");
+    await settle();
+    await w.find('[data-test="security-cases-bulk-merge"]').trigger("click");
+    await settle();
+    expect(incidentsService.get).toHaveBeenCalledWith("default", "inc-off-page");
+    const cases = w.findComponent({ name: "SecurityCaseMergeDialog" }).props("cases") as any[];
+    expect(cases.find((c) => c.id === "inc-off-page")).toMatchObject({
+      priority: "P3",
+      status: "open",
+      title: "Off page",
+    });
+  });
+
+  it("reads no case for a merge over the limit", async () => {
+    vi.mocked(securityCases.searchCases).mockImplementation((async (_org: string, params: any) =>
+      okResponse(
+        params.select_all && params.priority
+          ? { incidents: [], total: 0, ids: [], capped: false }
+          : params.select_all
+            ? { incidents: [], total: 150, ids: ids(150), capped: false }
+            : { incidents: [incident(), okta], total: 150, capped: false },
+      )) as never);
+    const w = await mountView();
+    selectPage(w);
+    await settle();
+    await w.find('[data-test="security-cases-selection-page-action"]').trigger("click");
+    await settle();
+    vi.mocked(incidentsService.get).mockClear();
+    await w.findComponent({ name: "SecurityCaseBulkBar" }).vm.$emit("merge");
+    await settle();
+    expect(incidentsService.get).not.toHaveBeenCalled();
+    expect(w.findComponent({ name: "SecurityCaseMergeDialog" }).exists()).toBe(false);
+  });
+
   it("offers no row selection to a reader without triage", async () => {
     readOnly();
     const w = await mountView();
@@ -1392,6 +1485,32 @@ describe("SecurityCases", () => {
     expect(items.map((i) => i.props("variant"))).toEqual(["destructive", "warning", "destructive"]);
   });
 
+  it("scopes firing evidence to the case's events, not to an attached firing's own time", async () => {
+    vi.mocked(securitySigma.evidence).mockResolvedValue(
+      okResponse({ stream: "s", correlation: false, stored: false, groups: [] }) as never,
+    );
+    const spanOf = async (detail: Record<string, unknown>) => {
+      vi.mocked(incidentsService.get).mockResolvedValue(okResponse(detail) as never);
+      const w = await mountView("/security/cases?case=inc-svc-deploy");
+      w.findComponent({ name: "SecurityRecordDrawer" }).vm.$emit("update:tab", "alerts");
+      await settle();
+      const span = w.findComponent({ name: "SecurityCaseFiringEvidence" }).props("caseSpan");
+      wrapper?.unmount();
+      wrapper = null;
+      return span;
+    };
+    const scheduled = caseDetail([STOP_LOGGING]);
+    expect(await spanOf(scheduled)).toEqual([scheduled.first_alert_at, scheduled.last_alert_at]);
+    const fired = nowMicros() - HOUR_US;
+    const attached = {
+      ...scheduled,
+      first_alert_at: fired,
+      last_alert_at: fired,
+      triggers: [{ ...STOP_LOGGING, alert_fired_at: fired }],
+    };
+    expect(await spanOf(attached)).toBeUndefined();
+  });
+
   it("shows each security firing's evidence rows in the drawer's Alerts tab", async () => {
     vi.mocked(securitySigma.evidence).mockResolvedValue(
       okResponse({
@@ -1429,6 +1548,63 @@ describe("SecurityCases", () => {
         .find((s) => s.attributes("data-test") === "security-cases-drawer-assignee")
         ?.props("modelValue"),
     ).toBeNull();
+  });
+
+  it("offers every Security assignee in the drawer's owner picker, by name", async () => {
+    vi.mocked(securityCases.listAssignees).mockResolvedValue(
+      okResponse([
+        { email: "incident.responder@example.com", first_name: "Ira", last_name: "Responder" },
+        { email: "soc.analyst@example.com", first_name: "", last_name: "" },
+      ]) as never,
+    );
+    const w = await mountView("/security/cases?case=inc-svc-deploy");
+    expect(securityCases.listAssignees).toHaveBeenCalledWith("default");
+    const options = w
+      .findAllComponents({ name: "OSelect" })
+      .find((s) => s.attributes("data-test") === "security-cases-drawer-assignee")
+      ?.props("options") as Array<{ label: string; value: string | null }>;
+    expect(options.map((o) => o.value)).toEqual([
+      null,
+      "incident.responder@example.com",
+      "soc.analyst@example.com",
+    ]);
+    expect(options[1].label).toBe("Ira Responder");
+  });
+
+  it("lists the org's people only to a triager; a reader filters on the loaded cases' owners", async () => {
+    const w = await mountView();
+    expect(securityCases.listAssignees).toHaveBeenCalledWith("default");
+    w.unmount();
+    vi.mocked(securityCases.listAssignees).mockClear();
+    readOnly();
+    vi.mocked(securityCases.searchCases).mockImplementation(
+      listWithTotals([incident({ assigned_to: "dave@acme.io" }), okta]) as never,
+    );
+    const reader = await mountView();
+    expect(securityCases.listAssignees).not.toHaveBeenCalled();
+    const filter = reader
+      .findAllComponents({ name: "OSelect" })
+      .find((s) => s.attributes("data-test") === "security-cases-filter-assignee");
+    const values = (filter?.props("options") as any[]).map((o) => o.value);
+    expect(values).toEqual(["none", "dave@acme.io"]);
+  });
+
+  it("tells namesakes apart by email in the bulk assign menu", async () => {
+    vi.mocked(securityCases.listAssignees).mockResolvedValue(
+      okResponse([
+        { email: "a@acme.io", first_name: "Sam", last_name: "Lee" },
+        { email: "b@acme.io", first_name: "Sam", last_name: "Lee" },
+      ]) as never,
+    );
+    const w = await mountView();
+    selectPage(w);
+    await settle();
+    const menu = w.findComponent({ name: "SecurityCaseBulkBar" }).props("assignees") as any[];
+    expect(menu.map((m) => [String(m.label), m.value])).toEqual([
+      ["Unassigned", ""],
+      ["Sam Lee (a@acme.io)", "a@acme.io"],
+      ["Sam Lee (b@acme.io)", "b@acme.io"],
+    ]);
   });
 
   describe("round 6", () => {

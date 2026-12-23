@@ -46,6 +46,10 @@ use hashbrown::HashMap;
 use http::HeaderMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
+#[cfg(feature = "enterprise")]
+use openobserve_core::authz::unavailable::{
+    AuthzUnavailable, SITE_PERMISSION_CHECK, SITE_STREAM_CHECK, unavailable_response,
+};
 use search::{
     datafusion::logical_plan::projections::get_result_schema,
     sql::visitor::pickup_where::pickup_where,
@@ -139,6 +143,7 @@ pub mod utils;
             "scan_size": 28943
         })),
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
+        (status = 403, description = "A stream is unreadable to the caller, or is a Security source and the caller lacks the Security read permission", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -146,7 +151,7 @@ pub mod utils;
         ("x-o2-mcp" = json!({
             "enabled": true,
             "readOnlyHint": true,
-            "description": "Search data with SQL, you can use `match_all('foo')` to search with full text search, also you can use `str_match(field, 'bar')` to search in a specific field; start_time, end_time can't be zero, need to be a valid micro timestamp. Note: in summary mode only took/hits/total/from/size/columns/scan_size/function_error are returned; rows are never capped, so `size` is what controls how many you get. Tip: set agent_options.output_format='csv' to receive tabular hits as a compact csv block (~40% fewer tokens than json); 'md_table' for small result sets. Note: MCP defaults agent_options.mode to 'partition', so the server scans time partitions one by one, stops early once enough rows are collected, and accumulates reusable aggregation cache per partition — no need to set mode or split the time range into a loop.",
+            "description": "Search data with SQL, you can use `match_all('foo')` to search with full text search, also you can use `str_match(field, 'bar')` to search in a specific field; start_time, end_time can't be zero, need to be a valid micro timestamp. Note: in summary mode only took/hits/total/from/size/columns/scan_size/function_error are returned; rows are never capped, so `size` is what controls how many you get. Tip: set agent_options.output_format='csv' to receive tabular hits as a compact csv block (~40% fewer tokens than json); 'md_table' for small result sets. Note: agent_options.mode defaults to 'partition', so the server scans time partitions one by one, stops early once enough rows are collected, and accumulates reusable aggregation cache per partition — no need to set mode or split the time range into a loop; mode 'default' searches the whole range at once.",
             "category": "search",
             "pinned": true
         }))
@@ -172,7 +177,9 @@ pub async fn search(
     let use_partition_mode = req
         .agent_options
         .as_ref()
-        .is_some_and(|o| o.mode == AgentSearchMode::Partition);
+        .map(|o| o.mode)
+        .unwrap_or_default()
+        == AgentSearchMode::Partition;
     let output_format = req.agent_options.as_ref().map(|o| o.output_format);
 
     let resource = |_: Option<SearchEventType>| StreamPermissionResourceType::Search;
@@ -406,6 +413,7 @@ pub async fn around_v2(
             ]
         })),
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
+        (status = 403, description = "A stream is unreadable to the caller, or is a Security source and the caller lacks the Security read permission", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -627,6 +635,18 @@ pub(crate) async fn prepare_values(
 ) -> Result<(Vec<(SearchInput, String)>, usize), Refusal> {
     if let Some(refusal) = protected_values_refusal(&values_req.stream_name, &ctx.trace_id) {
         return Err(refusal);
+    }
+
+    // Ahead of the schema's filter check, whose errors would reveal which fields exist.
+    #[cfg(feature = "enterprise")]
+    if let Some(res) = openobserve_core::authz::check_security_gate(
+        &ctx.org_id,
+        &ctx.user_id,
+        &[(values_req.stream_name.as_str(), ctx.stream_type)],
+    )
+    .await
+    {
+        return Err(Refusal::refused(res, "Unauthorized Access"));
     }
 
     // The URL's `use_cache` wins over the body's; `clear_cache` comes from the body.
@@ -902,6 +922,14 @@ pub(crate) fn query_fn_layers(query_fn: &str) -> Vec<String> {
     layers
 }
 
+/// A permission response that reports an OpenFGA outage, which is not audited as a refusal.
+#[cfg(any(feature = "enterprise", test))]
+pub(crate) fn is_authz_outage(res: &Response) -> bool {
+    res.headers()
+        .get("x-o2-authz")
+        .is_some_and(|value| value == "unavailable")
+}
+
 /// Refuses `query_fns` when any of their layers reads an enrichment table the caller may not read.
 #[cfg(feature = "enterprise")]
 pub(crate) async fn check_query_fn_permissions(
@@ -932,7 +960,7 @@ pub(crate) async fn can_clear_cache(
     user_id: &str,
     stream_type: StreamType,
     stream_names: &[String],
-) -> bool {
+) -> Result<bool, AuthzUnavailable> {
     use o2_openfga::meta::mapping::{RESULT_LOGS_CACHE_KEY, is_cache_rbac_enabled};
 
     let (permission_type, method) = if stream_type == StreamType::Logs && is_cache_rbac_enabled() {
@@ -941,7 +969,7 @@ pub(crate) async fn can_clear_cache(
         (stream_type.as_str(), "PUT")
     };
     for stream_name in stream_names {
-        if !openobserve_core::auth::check_permissions(
+        if !openobserve_core::auth::try_check_permissions(
             stream_name,
             org_id,
             user_id,
@@ -952,12 +980,12 @@ pub(crate) async fn can_clear_cache(
             false,
             true,
         )
-        .await
+        .await?
         {
-            return false;
+            return Ok(false);
         }
     }
-    true
+    Ok(true)
 }
 
 /// Answered before any permission, so no handler streams, queues or swallows the refusal.
@@ -966,7 +994,7 @@ fn calibration_refusal(
     trace_id: &str,
 ) -> Option<context::Refusal> {
     let names = streams.iter().map(|(stream, _)| stream.as_str());
-    match search::sql::protected_stream_refusal(names, None) {
+    match search::sql::check_streams(names, None) {
         // The chat stream keeps answering "not found" from the search itself.
         Some(code @ infra::errors::ErrorCodes::SearchStreamProtected(_)) => Some(
             context::Refusal::error(infra::errors::Error::ErrorCode(code), trace_id),
@@ -977,7 +1005,7 @@ fn calibration_refusal(
 
 /// Refused before the schema drops unknown fields, so the answer never tells which fields exist.
 fn protected_values_refusal(stream_name: &str, trace_id: &str) -> Option<context::Refusal> {
-    search::sql::protected_stream_refusal([stream_name], None)
+    search::sql::check_streams([stream_name], None)
         .map(|code| context::Refusal::error(infra::errors::Error::ErrorCode(code), trace_id))
 }
 
@@ -1001,22 +1029,24 @@ pub(crate) async fn security_scope_admits(
     stream_type: StreamType,
     permission_resource_type: StreamPermissionResourceType,
     query: &HashMap<String, String>,
-) -> bool {
+) -> Result<bool, Response> {
     if !crate::common::utils::http::get_security_scope_from_request(query)
         || !openobserve_core::security::security_licensed()
     {
-        return false;
+        return Ok(false);
     }
     let Ok(streams) = resolve_typed_stream_names(sql, stream_type) else {
-        return false;
+        return Ok(false);
     };
     for (stream, stream_type) in streams {
         if stream_type == StreamType::Logs
-            && openobserve_core::security::security_source_readable(org_id, user_id, &stream).await
+            && openobserve_core::security::try_security_source_readable(org_id, user_id, &stream)
+                .await
+                .map_err(|outage| unavailable_response(SITE_PERMISSION_CHECK, outage))?
         {
             continue;
         }
-        if check_stream_permissions(
+        match openobserve_core::authz::try_check_stream_permissions(
             &stream,
             org_id,
             user_id,
@@ -1024,12 +1054,13 @@ pub(crate) async fn security_scope_admits(
             permission_resource_type,
         )
         .await
-        .is_some()
         {
-            return false;
+            Ok(true) => {}
+            Ok(false) => return Ok(false),
+            Err(outage) => return Err(unavailable_response(SITE_STREAM_CHECK, outage)),
         }
     }
-    true
+    Ok(true)
 }
 
 #[utoipa::path(
@@ -1741,11 +1772,6 @@ mod tests {
                 "pub async fn extract_patterns(",
             ),
             (
-                "multi_streams.rs",
-                include_str!("multi_streams.rs"),
-                "pub async fn around_multi(",
-            ),
-            (
                 "context.rs",
                 include_str!("context.rs"),
                 "#[cfg(feature = \"enterprise\")]\npub(crate) async fn authorize(",
@@ -1829,7 +1855,7 @@ mod tests {
         use transform::enrichment::{ENRICHMENT_TABLES, StreamTable};
 
         use super::*;
-        use crate::search::{multi_streams, search_stream, search_stream::values_stream};
+        use crate::search::{multi_streams, search_stream};
 
         const ORG: &str = "qf2_org";
         // 58 bytes, so its base64 ends in padding and the handler adds no trailing ` .`
@@ -2078,6 +2104,21 @@ mod tests {
             call.contains("stream_resource_type"),
             "an Insights search must not fall back to the Search permission"
         );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_security_scope_answers_an_authz_outage_instead_of_refusing() {
+        let text = include_str!("mod.rs");
+        let start = text
+            .find("pub(crate) async fn security_scope_admits(")
+            .expect("security_scope_admits");
+        let body = &text[start..];
+        let body = &body[..body.find("\n}\n").expect("fn end")];
+        assert!(body.contains("try_check_stream_permissions("));
+        assert!(body.contains("try_security_source_readable("));
+        assert!(body.contains("Err(outage) => return Err(unavailable_response("));
+        assert!(!body.contains(".is_some()"));
     }
 
     /// Where the fn at `signature` ends: a method closes at its own indent, not the file's.

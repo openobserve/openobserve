@@ -29,7 +29,7 @@ use sqlparser::ast::{BinaryOperator, Expr};
 use tokio::sync::Mutex;
 
 use super::datafusion::distributed::remote_scan::remote_scan_exec::RemoteScanExec;
-use crate::{CAPPED_RESULTS_MSG, sql::Sql};
+use crate::CAPPED_RESULTS_MSG;
 
 type Cleanup = Pin<Box<dyn Future<Output = ()> + Send>>;
 
@@ -181,33 +181,8 @@ pub fn trim_quotes(s: &str) -> String {
         .to_string()
 }
 
-pub fn is_value(e: &Expr) -> bool {
-    matches!(e, Expr::Value(_))
-}
-
 pub fn is_field(e: &Expr) -> bool {
     matches!(e, Expr::Identifier(_) | Expr::CompoundIdentifier(_))
-}
-
-pub fn check_query_default_limit_exceeded(num_rows: usize, partial_err: &mut String, sql: &Sql) {
-    if is_default_query_limit_exceeded(num_rows, sql) {
-        let capped_err = CAPPED_RESULTS_MSG.to_string();
-        if !partial_err.is_empty() {
-            partial_err.push('\n');
-            partial_err.push_str(&capped_err);
-        } else {
-            *partial_err = capped_err;
-        }
-    }
-}
-
-pub fn is_default_query_limit_exceeded(num_rows: usize, sql: &Sql) -> bool {
-    let default_query_limit = config::get_config().limit.query_default_limit as usize;
-    if sql.limit > config::QUERY_WITH_NO_LIMIT && sql.limit <= 0 {
-        num_rows > default_query_limit
-    } else {
-        false
-    }
 }
 
 pub fn is_permissable_function_error(function_error: &[String]) -> bool {
@@ -344,17 +319,6 @@ mod tests {
         for (input, expected) in inp_exp_arr {
             assert_eq!(trim_quotes(input), expected);
         }
-    }
-
-    #[test]
-    fn test_is_value() {
-        // Test value expression
-        let value_expr = Expr::Value(Value::Number("123".to_string(), false).into());
-        assert!(is_value(&value_expr));
-
-        // Test non-value expression
-        let ident_expr = Expr::Identifier(Ident::new("field".to_string()));
-        assert!(!is_value(&ident_expr));
     }
 
     #[test]

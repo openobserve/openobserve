@@ -18,6 +18,7 @@ import { orgKey } from "@/composables/query/keys";
 import { LIVE_STALE_TIME, MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
 import securityCases, {
   type BulkCaseUpdate,
+  type CaseAssignee,
   type CaseMerge,
   type CaseRef,
   type CaseSearchFilters,
@@ -32,15 +33,20 @@ import securityCases, {
 } from "./securityCases";
 import incidents, { type Incident } from "./incidents";
 import { incidentKeys } from "./incidents.querykeys";
+import { userKeys } from "./users.querykeys";
 
 export const securityCaseKeys = {
   all: (org: string) => orgKey(org, "security", "cases"),
   byAlert: (org: string, alertIds: string[]) =>
     orgKey(org, "security", "cases", "by_alert", [...alertIds].sort().join(",")),
   settings: (org: string) => orgKey(org, "security", "cases", "settings"),
+  /** Under the org's users, so adding or changing a member refreshes it too. */
+  assignees: (org: string) => [...userKeys.usersAll(org), "security_assignees"] as const,
   open: (org: string) => orgKey(org, "security", "cases", "open"),
   search: (org: string, params: CaseSearchParams) =>
     orgKey(org, "security", "cases", "search", params),
+  /** Every case search: the list, its tile counts and the response filter. */
+  searches: (org: string) => orgKey(org, "security", "cases", "search"),
   matchIds: (org: string, filters: CaseSearchFilters) =>
     orgKey(org, "security", "cases", "match_ids", filters),
   suppressions: (org: string) => orgKey(org, "security", "suppressions"),
@@ -109,6 +115,14 @@ export const caseSettingsQuery = (org: string) =>
   queryOptions({
     queryKey: securityCaseKeys.settings(org),
     queryFn: async (): Promise<CaseSettings> => (await securityCases.getSettings(org)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+/** Everyone a case can go to; the org users list shows a Security role only themselves. */
+export const caseAssigneesQuery = (org: string) =>
+  queryOptions({
+    queryKey: securityCaseKeys.assignees(org),
+    queryFn: async (): Promise<CaseAssignee[]> => (await securityCases.listAssignees(org)).data,
     staleTime: MEDIUM_STALE_TIME,
   });
 

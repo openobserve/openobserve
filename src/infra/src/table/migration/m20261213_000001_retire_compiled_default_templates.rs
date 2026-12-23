@@ -23,10 +23,11 @@ pub struct Migration;
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        let db = manager.get_connection();
         use crate::table::templates::{
             MIGRATION_SEEDS, record_pending_renames, rename_reserved_collisions,
         };
+
+        let db = manager.get_connection();
         // A user row named prebuilt_default moves aside before the retired rows take the name.
         // The seeds still live in the default org until the `_meta` move migration.
         let renames =

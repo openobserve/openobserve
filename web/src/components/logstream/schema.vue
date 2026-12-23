@@ -29,7 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          subtitle (structured ODrawer header). -->
     <template #header-right>
       <div
-        v-if="indexData.name"
+        v-if="indexData.name && statsLoaded"
         class="rounded-default bg-surface-panel border-border-default flex items-center gap-1.5 border px-2 py-1 max-md:hidden"
       >
         <img
@@ -38,15 +38,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="h-3.5 w-3.5 opacity-70"
         />
         <div class="flex items-center gap-1.5">
-          <span
-            class="text-3xs rounded-default text-text-secondary bg-surface-subtle px-1.5 py-0.5 font-medium"
+          <template v-if="hasStats">
+            <span
+              class="text-3xs rounded-default text-text-secondary bg-surface-subtle px-1.5 py-0.5 font-medium"
+            >
+              {{ displayTimezone }}
+            </span>
+            <div class="text-text-body text-xs font-semibold">
+              {{ indexData.stats.doc_time_min }}
+              <span class="text-base leading-none">→</span>
+              {{ indexData.stats.doc_time_max }}
+            </div>
+          </template>
+          <div
+            v-else
+            class="text-text-secondary text-xs font-semibold"
+            data-test="schema-stats-pending"
           >
-            {{ displayTimezone }}
-          </span>
-          <div class="text-text-body text-xs font-semibold">
-            {{ indexData.stats.doc_time_min }}
-            <span class="text-base leading-none">→</span>
-            {{ indexData.stats.doc_time_max }}
+            {{ t("logStream.noStatsYet") }}
           </div>
         </div>
       </div>
@@ -85,7 +94,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </div>
                   </div>
                   <div class="tile-value text-text-body flex items-end justify-start text-lg">
-                    {{ parseInt(indexData.stats.doc_num).toLocaleString("en-US") }}
+                    {{
+                      hasStats ? parseInt(indexData.stats.doc_num).toLocaleString("en-US") : noValue
+                    }}
                   </div>
                 </div>
               </div>
@@ -107,7 +118,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </div>
                   </div>
                   <div class="tile-value text-text-body flex items-end justify-start text-lg">
-                    {{ formatSizeFromMB(indexData.stats.storage_size) }}
+                    {{ hasStats ? formatSizeFromMB(indexData.stats.storage_size) : noValue }}
                   </div>
                 </div>
               </div>
@@ -129,7 +140,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </div>
                   </div>
                   <div class="tile-value text-text-body flex items-end justify-start text-lg">
-                    {{ formatSizeFromMB(indexData.stats.compressed_size) }}
+                    {{ hasStats ? formatSizeFromMB(indexData.stats.compressed_size) : noValue }}
                   </div>
                 </div>
               </div>
@@ -151,7 +162,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </div>
                   </div>
                   <div class="tile-value text-text-body flex items-end justify-start text-lg">
-                    {{ formatSizeFromMB(indexData.stats.index_size) }}
+                    {{ hasStats ? formatSizeFromMB(indexData.stats.index_size) : noValue }}
                   </div>
                 </div>
               </div>
@@ -551,6 +562,31 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         </div>
 
                         <div
+                          v-if="showIndexAllValuesToggle"
+                          class="text-compact flex items-center justify-between px-3 py-2.5"
+                        >
+                          <span class="flex items-center gap-2">
+                            {{ t("logStream.indexAllValues") }}
+                            <span class="flex items-center">
+                              <OIcon
+                                name="info"
+                                size="sm"
+                                class="text-text-secondary cursor-pointer"
+                              />
+                              <OTooltip
+                                side="right"
+                                :content="t('logStream.indexAllValuesTooltip')"
+                              />
+                            </span>
+                          </span>
+                          <OSwitch
+                            data-test="log-stream-index-all-values-toggle-btn"
+                            v-model="indexAllValues"
+                            @update:model-value="formDirtyFlag = true"
+                          />
+                        </div>
+
+                        <div
                           v-if="showDynamicPartitionSettings"
                           class="text-compact flex items-center justify-between px-3 py-2.5"
                         >
@@ -936,6 +972,11 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    initialTab: {
+      type: String,
+      validator: (v: string) => ["schemaSettings", "configuration", "redButton"].includes(v),
+      default: undefined,
+    },
   },
   components: {
     OSeparator,
@@ -964,7 +1005,7 @@ export default defineComponent({
     OCardSection,
     OForm,
   },
-  setup({ modelValue }: { modelValue: Record<string, unknown> }) {
+  setup({ modelValue, initialTab }: { modelValue: Record<string, unknown>; initialTab?: string }) {
     type PatternAssociation = {
       field: string;
       pattern_name: string;
@@ -1001,6 +1042,7 @@ export default defineComponent({
     const sdrAccess = computed(() =>
       checkFeatureAccess("regexPatterns", buildFeatureGateContext(store.state.zoConfig)),
     );
+    const sdrSupported = modelValue.stream_type === "logs" || modelValue.stream_type === "traces";
     const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
     // Timezone used for the stream-stats time range: the user's selected
     // timezone, falling back to the browser's zone (never a hardcoded "UTC").
@@ -1008,11 +1050,18 @@ export default defineComponent({
       () => store.state.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone,
     );
     const indexData: any = ref(defaultValue());
+    // Stats come from a background job, so a just-created stream reports 0 for every figure.
+    // The header opens before the stream loads; until then, saying "no stats" would be wrong.
+    const statsLoaded = computed(() => indexData.value.stats?.original_doc_time_max !== undefined);
+    const hasStats = computed(() => Number(indexData.value.stats?.original_doc_time_max ?? 0) > 0);
+    const noValue = raw("—");
     const updateSettingsForm: any = ref(null);
     const isCloud = config.isCloud;
     // Empty means the stream inherits; a default must never be saved as the stream's own value.
     const dataRetentionDays = ref<number | "">("");
     const storeOriginalData = ref(false);
+    const indexAllValues = ref(false);
+    const savedIndexAllValues = ref(false);
     const enableDistinctFields = ref(false);
     const maxQueryRange = ref(0);
     const flattenLevel = ref<number | undefined>(undefined);
@@ -1058,7 +1107,8 @@ export default defineComponent({
     );
     const route = useRoute();
     const activeMainTab = ref(
-      route?.query.dialog_tab === "configuration" ? "configuration" : "schemaSettings",
+      initialTab ??
+        (route?.query.dialog_tab === "configuration" ? "configuration" : "schemaSettings"),
     );
     let previousSchemaVersion: any = null;
     const approxPartition = ref(false);
@@ -1299,6 +1349,9 @@ export default defineComponent({
     const showStoreOriginalDataToggle = computed(() => {
       return modelValue.stream_type === "logs";
     });
+
+    // only the logs ingest path builds the _all_values column
+    const showIndexAllValuesToggle = computed(() => modelValue.stream_type === "logs");
     //here we added a watcher to
     //1. if user defined schema is enabled then we need to show the schema fields tab and also need to make sure that it would be the active tab
     //2. if user defined schema is disabled then we need to show the all fields tab and also need to make sure that it would be the active tab
@@ -1504,6 +1557,8 @@ export default defineComponent({
       maxQueryRange.value = streamResponse.settings.max_query_range || 0;
       flattenLevel.value = streamResponse.settings.flatten_level || undefined;
       storeOriginalData.value = streamResponse.settings.store_original_data || false;
+      savedIndexAllValues.value = streamResponse.settings.index_all_values || false;
+      indexAllValues.value = savedIndexAllValues.value;
       enableDistinctFields.value = streamResponse.settings.enable_distinct_fields || false;
       approxPartition.value = streamResponse.settings.approx_partition || false;
       const partitionLevelSettings = streamResponse.settings.partition_time_level;
@@ -1598,6 +1653,7 @@ export default defineComponent({
         max_query_range?: number;
         data_retention?: number;
         store_original_data?: boolean;
+        index_all_values?: boolean;
         enable_distinct_fields?: boolean;
         approx_partition?: boolean;
         dynamic_partition?: boolean;
@@ -1634,6 +1690,9 @@ export default defineComponent({
       }
 
       settings["store_original_data"] = storeOriginalData.value;
+      if (showIndexAllValuesToggle.value && indexAllValues.value !== savedIndexAllValues.value) {
+        settings["index_all_values"] = indexAllValues.value;
+      }
       settings["enable_distinct_fields"] = enableDistinctFields.value;
       settings["approx_partition"] = approxPartition.value;
       if (showDynamicPartitionSettings.value) {
@@ -1986,7 +2045,7 @@ export default defineComponent({
         size: 220,
         meta: { align: "left" },
       },
-      ...(sdrAccess.value.visible
+      ...(sdrAccess.value.visible && sdrSupported
         ? [
             {
               id: "patterns",
@@ -2588,6 +2647,9 @@ export default defineComponent({
       raw,
       store,
       displayTimezone,
+      statsLoaded,
+      hasStats,
+      noValue,
       config,
       dateChangeValue,
       isCloud,
@@ -2603,6 +2665,8 @@ export default defineComponent({
       inheritedRetention,
       serverInheritedRetention,
       storeOriginalData,
+      indexAllValues,
+      showIndexAllValuesToggle,
       enableDistinctFields,
       approxPartition,
       dynamicPartition,

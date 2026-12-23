@@ -35,6 +35,12 @@ export const ENTITY_KINDS = [
   "agent",
   "tool",
   "model",
+  "host",
+  "managed_db",
+  "pod",
+  "workload",
+  "k8s_node",
+  "net_device",
 ] as const;
 
 export type EntityKind = (typeof ENTITY_KINDS)[number];
@@ -48,6 +54,9 @@ export interface ServiceGraphNode {
   errors?: number | null;
   requests?: number | null;
   value?: number | null;
+  no_traffic?: boolean;
+  /** An infrastructure entity: it has no calls, so it is in no health tier. */
+  entity?: unknown;
 }
 
 export interface ServiceGraphEdge {
@@ -68,13 +77,13 @@ export interface ServiceGraphFilterOptions {
 export const nodeHealthTier = (node: ServiceGraphNode): ServiceHealthStatus =>
   serviceHealthFromErrorRate(serviceNodeErrorRate(node));
 
-/** Real nodes per health tier; boundary group nodes stand for many and are skipped. */
+/** Real nodes per health tier; skips boundary groups, which stand for many, and no-traffic nodes. */
 export function countNodesByHealth(
   nodes: readonly ServiceGraphNode[],
 ): Record<ServiceHealthStatus, number> {
   const counts = { healthy: 0, degraded: 0, warning: 0, critical: 0 };
   for (const node of nodes) {
-    if (node.is_group) continue;
+    if (node.is_group || node.no_traffic || node.entity) continue;
     counts[nodeHealthTier(node)]++;
   }
   return counts;
@@ -93,6 +102,12 @@ export function countNodesByKind(
     agent: 0,
     tool: 0,
     model: 0,
+    host: 0,
+    managed_db: 0,
+    pod: 0,
+    workload: 0,
+    k8s_node: 0,
+    net_device: 0,
     total: 0,
   };
   for (const node of nodes) {
@@ -102,6 +117,13 @@ export function countNodesByKind(
     counts.total++;
   }
   return counts;
+}
+
+/** Ids of the nodes a search matches by label; an empty search matches none. */
+export function searchMatches(nodes: readonly ServiceGraphNode[], search: string): Set<string> {
+  const needle = search.trim().toLowerCase();
+  if (!needle) return new Set();
+  return new Set(nodes.filter((n) => n.label.toLowerCase().includes(needle)).map((n) => n.id));
 }
 
 /**
@@ -116,12 +138,14 @@ export function filterServiceGraph<N extends ServiceGraphNode, E extends Service
   const tierSet = new Set(tiers);
   if (!needle && tierSet.size === 0) return { nodes: [...graph.nodes], edges: [...graph.edges] };
 
-  const bySearch = needle
-    ? new Set(graph.nodes.filter((n) => n.label.toLowerCase().includes(needle)).map((n) => n.id))
-    : null;
+  const bySearch = needle ? searchMatches(graph.nodes, needle) : null;
   const byHealth = tierSet.size
     ? new Set(
-        graph.nodes.filter((n) => !n.is_group && tierSet.has(nodeHealthTier(n))).map((n) => n.id),
+        graph.nodes
+          .filter(
+            (n) => !n.is_group && !n.no_traffic && !n.entity && tierSet.has(nodeHealthTier(n)),
+          )
+          .map((n) => n.id),
       )
     : null;
   const passes = (ids: Set<string> | null, e: E) =>
@@ -131,6 +155,9 @@ export function filterServiceGraph<N extends ServiceGraphNode, E extends Service
   const keep = new Set<string | null>(edges.flatMap((e) => [e.from, e.to]));
   if (byHealth) {
     for (const id of byHealth) if (!bySearch || bySearch.has(id)) keep.add(id);
+  } else if (bySearch) {
+    // An entity may be the only thing the response drew, with no edge to keep it.
+    for (const n of graph.nodes) if (n.entity && bySearch.has(n.id)) keep.add(n.id);
   }
   return { nodes: graph.nodes.filter((n) => keep.has(n.id)), edges };
 }

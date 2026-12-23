@@ -7,11 +7,13 @@ const fs = require('fs');
 const { request } = require('@playwright/test');
 const {
   urls, api, uniq, simpleAlert, multiAlert, createAlert, findAlertId, listAlerts, listAlertsInFolder,
-  getAlertGroups, ingest, isFiringOutcome,
+  getAlertGroups, ingest, deleteStream, isFiringOutcome,
 } = require('./alerts-api-helpers.js');
 
 const MICROS = 1_000_000;
 const PASSWORD = 'Complexpass#123';
+// Every createFiring* call ingests into a fresh stream; left behind they push shared-org streams out of the stream picker's drawn rows.
+const createdStreams = [];
 
 function fastSingleAlert(name, stream) {
   const a = simpleAlert(name);
@@ -30,6 +32,7 @@ function fastMultiAlert(name, stream) {
 async function createFiringSingle(page, prefix, created, patch = {}) {
   const stream = uniq(`${prefix}_s`);
   const name = uniq(prefix);
+  createdStreams.push(stream);
   await ingest(page, stream, [{ i: 1 }, { i: 2 }, { i: 3 }]);
   const r = await createAlert(page, Object.assign(fastSingleAlert(name, stream), patch));
   if (r.status() !== 200) throw new Error(`create ${name}: ${r.status()} ${await r.text()}`);
@@ -41,6 +44,7 @@ async function createFiringSingle(page, prefix, created, patch = {}) {
 async function createFiringMulti(page, prefix, created, cities = ['bangalore', 'mumbai']) {
   const stream = uniq(`${prefix}_s`);
   const name = uniq(prefix);
+  createdStreams.push(stream);
   const feed = (only = cities) => ingest(page, stream, only.map((city) => ({ city, latency: 900 })));
   await feed();
   const r = await createAlert(page, fastMultiAlert(name, stream));
@@ -180,6 +184,17 @@ async function endMutes(page, names) {
   }
 }
 
+/** Deletes every stream the createFiring* helpers made in this worker; call it after the alerts that read them are gone. */
+async function deleteCreatedStreams(page) {
+  for (const stream of createdStreams.splice(0)) {
+    const r = await deleteStream(page, stream).catch((e) => {
+      testLogger.warn('alert ack/mute cleanup: stream delete failed', { stream, reason: String(e?.message ?? e).split('\n')[0] });
+      return null;
+    });
+    if (r && !r.ok()) testLogger.warn('alert ack/mute cleanup: stream delete refused', { stream, status: r.status() });
+  }
+}
+
 const nowMicros = () => Date.now() * MICROS / 1000;
 
 // Switches theme in place so an open menu or dialog survives the second shot.
@@ -206,5 +221,5 @@ async function shoot(page, name) {
 module.exports = {
   MICROS, fastSingleAlert, fastMultiAlert, createFiringSingle, createFiringMulti,
   listItem, waitFiring, waitGroupsFiring, acks, downtime, history, incidentsEnabled, pollUntil,
-  createUser, deleteUser, ackAs, endMutes, nowMicros, shoot,
+  createUser, deleteUser, ackAs, endMutes, deleteCreatedStreams, nowMicros, shoot,
 };

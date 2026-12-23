@@ -19,6 +19,7 @@ use ::db::{
 };
 use common::meta::authz::Authz;
 use config::meta::{
+    audit::ChangeAction,
     pipeline::{
         Pipeline, PipelineKind,
         components::{DerivedStream, NodeData, PipelineSource},
@@ -251,27 +252,29 @@ async fn write_trigger(
     Ok(())
 }
 
-/// A trigger write can fail after the pipeline write, and a retry of the same body lands here.
-async fn repair_missing_trigger(pipeline: &mut Pipeline) -> Result<(), PipelineError> {
+/// A trigger write can fail after the pipeline write, and a retry of the same body lands here;
+/// returns whether it wrote the missing trigger.
+async fn repair_missing_trigger(pipeline: &mut Pipeline) -> Result<bool, PipelineError> {
     let (Some(source), Some(key)) = (
         pipeline.get_derived_stream(),
         pipeline.scheduler_module_key(),
     ) else {
-        return Ok(());
+        return Ok(false);
     };
     if !pipeline.enabled
         || scheduler::exists(&source.org_id, TriggerModule::DerivedStream, &key).await
     {
-        return Ok(());
+        return Ok(false);
     }
     // A row under an older key may be running, and it moves to the current key by itself.
     let suffix = format!("/{}", pipeline.id);
     let rows = scheduler::list_by_org(&source.org_id, Some(TriggerModule::DerivedStream)).await?;
     if rows.iter().any(|row| row.module_key.ends_with(&suffix)) {
-        return Ok(());
+        return Ok(false);
     }
     let validated_source = validated_scheduled_source(pipeline).await?;
-    write_trigger(None, pipeline, validated_source).await
+    write_trigger(None, pipeline, validated_source).await?;
+    Ok(true)
 }
 
 async fn run_check(
@@ -324,8 +327,23 @@ pub async fn save_pipeline(pipeline: Pipeline) -> Result<(), PipelineError> {
 /// [`save_pipeline`], running `check` after every check of its own and before any write.
 #[tracing::instrument(skip(pipeline, check))]
 pub async fn save_pipeline_checked(
+    pipeline: Pipeline,
+    check: Option<&dyn WriteCheck<Pipeline>>,
+) -> Result<(), PipelineError> {
+    save_pipeline_with(pipeline, check, false).await
+}
+
+/// A new user pipeline only: one whose id exists, or appears meanwhile, fails as modified.
+#[tracing::instrument(skip(pipeline))]
+pub async fn create_user_pipeline(mut pipeline: Pipeline) -> Result<(), PipelineError> {
+    pipeline.kind = PipelineKind::User;
+    save_pipeline_with(pipeline, None, true).await
+}
+
+async fn save_pipeline_with(
     mut pipeline: Pipeline,
     check: Option<&dyn WriteCheck<Pipeline>>,
+    create_only: bool,
 ) -> Result<(), PipelineError> {
     // check if id is missing
     if pipeline.id.is_empty() {
@@ -376,7 +394,15 @@ pub async fn save_pipeline_checked(
         .map_err(trigger_write_error)?;
     }
 
-    if let Err(e) = pipeline::set(&pipeline).await {
+    if create_only && stored.is_some() {
+        return Err(PipelineError::Modified(pipeline.id));
+    }
+    let written = if create_only {
+        pipeline::create(&pipeline).await
+    } else {
+        pipeline::set(&pipeline).await
+    };
+    if let Err(e) = written {
         log::error!("Failed to save pipeline: {e}");
         return Err(e);
     }
@@ -413,8 +439,9 @@ fn source_taken_by_other(pipeline: &Pipeline, same_source: &[Pipeline]) -> bool 
             .any(|other| other.id != pipeline.id && other.is_user())
 }
 
+/// Saves the pipeline, and the change it made: None when it stored the same pipeline.
 #[tracing::instrument(skip(pipeline))]
-pub async fn update_pipeline(pipeline: Pipeline) -> Result<(), PipelineError> {
+pub async fn update_pipeline(pipeline: Pipeline) -> Result<Option<ChangeAction>, PipelineError> {
     update_pipeline_checked(pipeline, None).await
 }
 
@@ -423,7 +450,7 @@ pub async fn update_pipeline(pipeline: Pipeline) -> Result<(), PipelineError> {
 pub async fn update_pipeline_checked(
     mut pipeline: Pipeline,
     check: Option<&dyn WriteCheck<Pipeline>>,
-) -> Result<(), PipelineError> {
+) -> Result<Option<ChangeAction>, PipelineError> {
     default_node_orgs(&mut pipeline);
 
     let Ok(mut existing_pipeline) = pipeline::get_by_id(&pipeline.id).await else {
@@ -435,7 +462,9 @@ pub async fn update_pipeline_checked(
     // A retry after a failed trigger write carries the version from before its first attempt.
     let client_version = std::mem::replace(&mut pipeline.version, existing_pipeline.version);
     if existing_pipeline == pipeline {
-        return repair_missing_trigger(&mut pipeline).await;
+        // A repair completes a save whose first attempt failed after the pipeline write.
+        let repaired = repair_missing_trigger(&mut pipeline).await?;
+        return Ok(repaired.then_some(ChangeAction::Update));
     }
 
     // check version
@@ -478,13 +507,18 @@ pub async fn update_pipeline_checked(
     // update the pipeline version
     pipeline.version += 1;
 
-    pipeline::update(&pipeline, prev_source_stream).await?;
+    pipeline::update_checked(&pipeline, prev_source_stream, existing_pipeline.version).await?;
 
-    write_trigger(Some(&existing_pipeline), &pipeline, validated_source).await
+    write_trigger(Some(&existing_pipeline), &pipeline, validated_source).await?;
+    let change = ChangeAction::edit(existing_pipeline.enabled, pipeline.enabled);
+    Ok(Some(change))
 }
 
 #[tracing::instrument(skip(pipeline))]
-pub async fn update_user_pipeline(org_id: &str, pipeline: Pipeline) -> Result<(), PipelineError> {
+pub async fn update_user_pipeline(
+    org_id: &str,
+    pipeline: Pipeline,
+) -> Result<Option<ChangeAction>, PipelineError> {
     update_user_pipeline_checked(org_id, pipeline, None).await
 }
 
@@ -494,7 +528,7 @@ pub async fn update_user_pipeline_checked(
     org_id: &str,
     mut pipeline: Pipeline,
     check: Option<&dyn WriteCheck<Pipeline>>,
-) -> Result<(), PipelineError> {
+) -> Result<Option<ChangeAction>, PipelineError> {
     get_user_pipeline(org_id, &pipeline.id).await?;
     pipeline.kind = PipelineKind::User;
     update_pipeline_checked(pipeline, check).await
@@ -576,16 +610,18 @@ pub async fn list_streams_with_pipeline(org: &str) -> Result<ListStreamParams, P
     Ok(ListStreamParams { list })
 }
 
+/// Enables or disables the pipeline; returns whether it was in the other state.
 #[tracing::instrument]
 pub async fn enable_pipeline(
     org_id: &str,
     pipeline_id: &str,
     enable: bool,
     starts_from_now: bool,
-) -> Result<(), PipelineError> {
+) -> Result<bool, PipelineError> {
     let Ok(mut pipeline) = pipeline::get_by_id(pipeline_id).await else {
         return Err(PipelineError::NotFound(pipeline_id.to_string()));
     };
+    let flipped = pipeline.enabled != enable;
     if enable {
         refuse_cross_org_node(&pipeline)?;
         #[cfg(not(feature = "enterprise"))]
@@ -622,8 +658,11 @@ pub async fn enable_pipeline(
         }
     }
 
-    pipeline::update(&pipeline, None).await?;
-    Ok(())
+    // A toggle is an edit too: a writer holding the version read before it must not undo it.
+    let expected = pipeline.version;
+    pipeline.version += 1;
+    pipeline::update_checked(&pipeline, None, expected).await?;
+    Ok(flipped)
 }
 
 #[tracing::instrument]
@@ -632,7 +671,7 @@ pub async fn enable_user_pipeline(
     pipeline_id: &str,
     enable: bool,
     starts_from_now: bool,
-) -> Result<(), PipelineError> {
+) -> Result<bool, PipelineError> {
     get_user_pipeline(org_id, pipeline_id).await?;
     enable_pipeline(org_id, pipeline_id, enable, starts_from_now).await
 }
@@ -834,7 +873,7 @@ mod tests {
         let updated =
             update_user_pipeline_checked("write_check_org", invalid, Some(&Unreached)).await;
         assert!(
-            !matches!(updated, Ok(()) | Err(PipelineError::Refused(_))),
+            !matches!(updated, Ok(_) | Err(PipelineError::Refused(_))),
             "{updated:?}"
         );
     }
@@ -1001,6 +1040,133 @@ mod tests {
             matches!(other, Err(PipelineError::StreamInUse)),
             "{other:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn concurrent_creates_on_one_stream_leave_one_pipeline() {
+        use super::{PipelineError, create_user_pipeline, save_user_pipeline};
+
+        if !meta_store().await {
+            return;
+        }
+        let org = "race_org";
+        let (advisor, editor) = tokio::join!(
+            create_user_pipeline(realtime_pipeline("race_advisor_pl", org)),
+            save_user_pipeline(realtime_pipeline("race_editor_pl", org)),
+        );
+        let stored = super::db::list_by_org(org).await.unwrap();
+        for pipeline in &stored {
+            super::delete_pipeline(&pipeline.id).await.unwrap();
+        }
+        let outcomes = [&advisor, &editor];
+        assert_eq!(
+            outcomes.iter().filter(|r| r.is_ok()).count(),
+            1,
+            "{outcomes:?}"
+        );
+        assert!(
+            outcomes
+                .iter()
+                .any(|r| matches!(r, Err(PipelineError::StreamInUse))),
+            "{outcomes:?}"
+        );
+        assert_eq!(stored.len(), 1, "{stored:?}");
+    }
+
+    #[tokio::test]
+    async fn a_write_that_passed_the_in_use_check_fails_as_stream_in_use() {
+        use super::PipelineError;
+
+        if !meta_store().await {
+            return;
+        }
+        let org = "late_writer_org";
+        let first = realtime_pipeline("late_first_pl", org);
+        super::db::create(&first).await.unwrap();
+        let second = realtime_pipeline("late_second_pl", org);
+        let created = super::db::create(&second).await;
+        let set = super::db::set(&second).await;
+
+        let mut paused = realtime_pipeline("late_paused_pl", org);
+        paused.enabled = false;
+        super::db::create(&paused).await.unwrap();
+        let enabled = super::enable_pipeline(org, &paused.id, true, false)
+            .await
+            .map(|_| ());
+        for id in [&first.id, &paused.id] {
+            super::delete_pipeline(id).await.unwrap();
+        }
+        for result in [created, set, enabled] {
+            assert!(
+                matches!(result, Err(PipelineError::StreamInUse)),
+                "{result:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_save_of_the_same_pipeline_changes_nothing_and_one_that_disables_it_is_a_pause() {
+        use config::meta::audit::ChangeAction::{Pause, Update};
+
+        if !meta_store().await {
+            return;
+        }
+        let org = "resave_org";
+        let mut stored = realtime_pipeline("resave_pl", org);
+        stored.enabled = true;
+        super::db::set(&stored).await.unwrap();
+        let mut changes = Vec::new();
+        for enabled in [true, false, false, true] {
+            let mut body = super::db::get_by_id(&stored.id).await.unwrap();
+            body.enabled = enabled;
+            changes.push(
+                super::update_pipeline(body)
+                    .await
+                    .map_err(|e| e.to_string()),
+            );
+        }
+        let mut flipped = Vec::new();
+        for enable in [true, false] {
+            let toggle = super::enable_pipeline(org, &stored.id, enable, false).await;
+            flipped.push(toggle.map_err(|e| e.to_string()));
+        }
+        super::delete_pipeline(&stored.id).await.unwrap();
+        assert_eq!(
+            changes,
+            [Ok(None), Ok(Some(Pause)), Ok(None), Ok(Some(Update))]
+        );
+        assert_eq!(
+            flipped,
+            [Ok(false), Ok(true)],
+            "a pipeline already enabled is not toggled"
+        );
+    }
+
+    #[tokio::test]
+    async fn scheduled_and_evaluation_pipelines_still_share_a_source() {
+        if !meta_store().await {
+            return;
+        }
+        let org = "shared_source_org";
+        let mut stored = Vec::new();
+        for id in ["shared_sched_a", "shared_sched_b"] {
+            let mut pipeline = scheduled_pipeline(id, org, org, org);
+            pipeline.validate().unwrap();
+            stored.push(pipeline);
+        }
+        for id in ["shared_eval_a", "shared_eval_b"] {
+            let mut pipeline = realtime_pipeline(id, org);
+            pipeline.kind = PipelineKind::Evaluation;
+            stored.push(pipeline);
+        }
+        stored.push(realtime_pipeline("shared_user_pl", org));
+        let written: Vec<_> = futures::future::join_all(stored.iter().map(super::db::create)).await;
+        for pipeline in &stored {
+            super::delete_pipeline(&pipeline.id).await.ok();
+        }
+        for (pipeline, result) in stored.iter().zip(written) {
+            assert!(result.is_ok(), "{}: {result:?}", pipeline.id);
+        }
     }
 
     #[tokio::test]

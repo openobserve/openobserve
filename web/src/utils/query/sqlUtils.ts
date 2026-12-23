@@ -1,4 +1,5 @@
-import { splitQuotedString, escapeSingleQuotes } from "@/utils/zincutils";
+import { splitQuotedString } from "@/utils/zincutils";
+import { escapeSqlLiteral, sqlLiteralTerms } from "@/utils/queryUtils";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 
 const EXPLAIN_HEAD = /^EXPLAIN\s+(?:ANALYZE|VERBOSE|FORMAT|SELECT|WITH)\b/i;
@@ -192,11 +193,29 @@ const formatValue = (value: any): string | null => {
   if (value?.length > 1 && value.startsWith("'") && value.endsWith("'")) {
     tempValue = value.substring(1, value.length - 1);
   }
-  // escape any single quotes in the value
-  tempValue = escapeSingleQuotes(tempValue);
+  tempValue = escapeSqlLiteral(String(tempValue));
   // add double quotes around the value
   tempValue = `'${tempValue}'`;
   return tempValue;
+};
+
+const chr92Node = (): SqlAstNode => ({
+  type: "function",
+  name: { name: [{ type: "default", value: "chr" }] },
+  args: { type: "expr_list", value: [{ type: "number", value: 92 }] },
+});
+
+// The parser rejects `LIKE 'a' || 'b'`, so a pattern written in pieces goes in parentheses, as sqlStringExpr writes it.
+const likePatternNode = (pattern: string): SqlAstNode => {
+  const terms = sqlLiteralTerms(pattern);
+  if (terms.length < 2) return { type: "string", value: escapeSqlLiteral(pattern) };
+  const nodes = terms.map((term) =>
+    term === "chr(92)" ? chr92Node() : { type: "string", value: term.slice(1, -1) },
+  );
+  return {
+    ...nodes.reduce((left, right) => ({ type: "binary_expr", operator: "||", left, right })),
+    parentheses: true,
+  };
 };
 
 export const addLabelToSQlQuery = async (
@@ -220,6 +239,7 @@ export const addLabelToSQlQuery = async (
   } else if (operator === "re_not_match") {
     condition = `re_not_match(${label}, ${formatValue(value)})`;
   } else {
+    let pattern: SqlAstNode | undefined;
     switch (operator) {
       // case "Contains":
       //   operator = "LIKE";
@@ -227,15 +247,15 @@ export const addLabelToSQlQuery = async (
       //   break;
       case "Not Contains":
         operator = "NOT LIKE";
-        value = "%" + escapeSingleQuotes(value) + "%";
+        pattern = likePatternNode(`%${value}%`);
         break;
       case "Starts With":
         operator = "LIKE";
-        value = escapeSingleQuotes(value) + "%";
+        pattern = likePatternNode(`${value}%`);
         break;
       case "Ends With":
         operator = "LIKE";
-        value = "%" + escapeSingleQuotes(value);
+        pattern = likePatternNode(`%${value}`);
         break;
       case "Is Null":
         operator = "IS NULL";
@@ -248,7 +268,7 @@ export const addLabelToSQlQuery = async (
         // add brackets if not present in "IN" conditions
         value = (Array.isArray(value) ? value : splitQuotedString(value)).map((it: string) => ({
           type: "single_quote_string",
-          value: escapeSingleQuotes(it),
+          value: it == null ? it : escapeSqlLiteral(String(it)),
         }));
         break;
       case "NOT IN":
@@ -256,7 +276,7 @@ export const addLabelToSQlQuery = async (
         // add brackets if not present in "NOT IN" conditions
         value = (Array.isArray(value) ? value : splitQuotedString(value)).map((it: string) => ({
           type: "single_quote_string",
-          value: escapeSingleQuotes(it),
+          value: it == null ? it : escapeSqlLiteral(String(it)),
         }));
         break;
       case "=":
@@ -271,8 +291,7 @@ export const addLabelToSQlQuery = async (
           value && value.length > 1 && value.startsWith("'") && value.endsWith("'")
             ? value.substring(1, value.length - 1)
             : value;
-        // escape single quotes by doubling them
-        value = escapeSingleQuotes(value);
+        value = value == null ? value : escapeSqlLiteral(String(value));
         break;
     }
 
@@ -299,7 +318,7 @@ export const addLabelToSQlQuery = async (
               table: null,
               column: label,
             },
-            right: {
+            right: pattern ?? {
               type: operator === "IN" || operator === "NOT IN" ? "expr_list" : "string",
               value: value,
             },
@@ -412,6 +431,55 @@ function reconstructCaseExpression(caseExpr: any, sqlParser: any): string {
   } catch (e) {
     return "";
   }
+}
+
+interface GroupByKey {
+  type?: string;
+  value?: unknown;
+  column?: string | { expr?: { value?: unknown } };
+}
+
+interface SelectedField {
+  column: string;
+  alias: string;
+  aggregationFunction: string | null;
+}
+
+const TIME_BUCKET_FUNCTIONS = new Set([
+  "histogram",
+  "date_bin",
+  "date_bin_gapfill",
+  "date_trunc",
+  "time_bucket",
+]);
+
+/** Whether a SELECT column is the timestamp or a time bucket of it, which groups by time rather than by an entity. */
+export const isTimeField = (field: SelectedField, timestampColumn: string): boolean =>
+  field.aggregationFunction === null
+    ? field.column === timestampColumn
+    : TIME_BUCKET_FUNCTIONS.has(field.aggregationFunction);
+
+/** The SELECT names of a parsed query's GROUP BY keys, in GROUP BY order; keys no SELECT column carries are dropped. */
+export function extractGroupByAliases(
+  parsedAst: { groupby?: GroupByKey[] | { columns?: GroupByKey[] | null } | null } | null,
+  fields: SelectedField[],
+): string[] {
+  const groupBy = parsedAst?.groupby;
+  const keys = (Array.isArray(groupBy) ? groupBy : groupBy?.columns) ?? [];
+  const aliases: string[] = [];
+  keys.forEach((key) => {
+    let field: SelectedField | undefined;
+    if (key?.type === "number" && typeof key.value === "number") {
+      field = fields[key.value - 1];
+    } else if (key?.type === "column_ref") {
+      const name = typeof key.column === "string" ? key.column : key.column?.expr?.value;
+      field =
+        fields.find((it) => it.alias === name) ??
+        fields.find((it) => it.column === name && it.aggregationFunction === null);
+    }
+    if (field?.alias && !aliases.includes(field.alias)) aliases.push(field.alias);
+  });
+  return aliases;
 }
 
 // Function to extract field names, aliases, aggregation functions, and stream aliases

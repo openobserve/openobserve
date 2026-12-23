@@ -13,6 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+/** A search that ended partial or with a function or query error, raised where a caller asked for every row. */
+export class IncompleteSearchError extends Error {}
+
 /** True only for a search response that holds every row: not partial, no function or query error, and a hits array. */
 export function isCompleteSearch(data: unknown): boolean {
   if (!data || typeof data !== "object") return false;

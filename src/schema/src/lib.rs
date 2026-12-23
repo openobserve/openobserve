@@ -62,6 +62,10 @@ pub use watcher::{
     set_organization_provisioner, set_stream_delete_hook,
 };
 
+tokio::task_local! {
+    static REPLACING_CONTENT: ();
+}
+
 const SCHEMA_CONFORMANCE_FAILED: &str = "schema_conformance_failed";
 const STREAM_NAME_TOO_LONG: &str = "stream_name_too_long";
 /// Shared by both ingestion-window discard messages and the test for them.
@@ -182,7 +186,8 @@ pub async fn save_stream_settings(
     mut settings: StreamSettings,
 ) -> std::result::Result<SavedStreamSettings, StreamSettingsError> {
     validate_stream_settings(org_id, stream_name, stream_type, &mut settings)?;
-    let schema = infra::schema::get(org_id, stream_name, stream_type)
+    // The cache lags a merge made just before this save, which would drop the new field from UDS.
+    let schema = infra::schema::get_from_db(org_id, stream_name, stream_type)
         .await
         .map_err(|_| StreamSettingsError::NotFound("stream not found".to_string()))?;
     let saved =
@@ -201,7 +206,7 @@ pub async fn save_stream_settings(
 /// the unconditional cache insert in `handle_diff_schema`, the read and the insert are not atomic:
 /// a write or delete that commits in between, and that the watcher has already applied, can be
 /// overwritten here until the stream's next write. Other nodes catch up only through the watcher.
-async fn refresh_local_stream_cache(org_id: &str, stream_name: &str, stream_type: StreamType) {
+pub async fn refresh_local_stream_cache(org_id: &str, stream_name: &str, stream_type: StreamType) {
     let schema = match infra::schema::get_from_db(org_id, stream_name, stream_type).await {
         Ok(schema) => schema,
         Err(e) => {
@@ -216,7 +221,7 @@ async fn refresh_local_stream_cache(org_id: &str, stream_name: &str, stream_type
     }
     let cache_key = format!("{org_id}/{stream_type}/{stream_name}");
     let settings = unwrap_stream_settings(&schema).unwrap_or_default();
-    if (settings.store_original_data || settings.index_original_data)
+    if settings.store_original_data
         && let dashmap::Entry::Vacant(entry) = STREAM_RECORD_ID_GENERATOR.entry(cache_key.clone())
     {
         entry.insert(SnowflakeIdGenerator::new(
@@ -286,15 +291,6 @@ fn validate_stream_settings(
         settings.data_retention = 0;
     }
 
-    if settings.index_original_data {
-        settings.store_original_data = true;
-    }
-    if settings.index_original_data && settings.index_all_values {
-        return Err(StreamSettingsError::BadRequest(
-            "index_original_data & index_all_values cannot be true at the same time".to_string(),
-        ));
-    }
-
     Ok(())
 }
 
@@ -354,32 +350,7 @@ async fn persist_stream_settings(
         .map(|partition| partition.field.clone())
         .collect::<HashSet<_>>();
 
-    let strict_reserved = [TIMESTAMP_COL_NAME, cfg.common.column_all.as_str()];
-    let no_search_reserved = [ALL_VALUES_COL_NAME, ORIGINAL_DATA_COL_NAME];
-    for &reserved in strict_reserved.iter().chain(no_search_reserved.iter()) {
-        if index_set.contains(reserved) {
-            return Err(StreamSettingsError::BadRequest(format!(
-                "field [{reserved}] is reserved and cannot be used for secondary index"
-            )));
-        }
-        if bloom_set.contains(reserved) {
-            return Err(StreamSettingsError::BadRequest(format!(
-                "field [{reserved}] is reserved and cannot be used for bloom filter"
-            )));
-        }
-        if pk_set.contains(reserved) {
-            return Err(StreamSettingsError::BadRequest(format!(
-                "field [{reserved}] is reserved and cannot be used as partition key"
-            )));
-        }
-    }
-    for &reserved in &strict_reserved {
-        if fts_set.contains(reserved) {
-            return Err(StreamSettingsError::BadRequest(format!(
-                "field [{reserved}] is reserved and cannot be used for full text search"
-            )));
-        }
-    }
+    refuse_reserved_fields(&settings)?;
 
     if let Some(name) = fts_set.intersection(&index_set).next() {
         return Err(StreamSettingsError::BadRequest(format!(
@@ -616,16 +587,45 @@ fn normalize_stream_settings(settings: &mut StreamSettings) {
     }
 
     if !settings.index_fields_updated_at.is_empty() {
-        let indexed = settings
-            .full_text_search_keys
-            .iter()
-            .chain(settings.index_fields.iter())
-            .cloned()
+        let indexed = get_stream_setting_fts_fields(&Some(&*settings))
+            .into_iter()
+            .chain(settings.index_fields.iter().cloned())
             .collect::<HashSet<_>>();
         settings
             .index_fields_updated_at
             .retain(|field, _| indexed.contains(field));
     }
+}
+
+fn refuse_reserved_fields(
+    settings: &StreamSettings,
+) -> std::result::Result<(), StreamSettingsError> {
+    let cfg = get_config();
+    let reserved_fields = [
+        TIMESTAMP_COL_NAME,
+        cfg.common.column_all.as_str(),
+        ALL_VALUES_COL_NAME,
+        ORIGINAL_DATA_COL_NAME,
+    ];
+    for reserved in reserved_fields {
+        let lists = |fields: &[String]| fields.iter().any(|field| field == reserved);
+        let usage = if lists(&settings.index_fields) {
+            "be used for secondary index"
+        } else if lists(&settings.bloom_filter_fields) {
+            "be used for bloom filter"
+        } else if settings.partition_keys.iter().any(|p| p.field == reserved) {
+            "be used as partition key"
+        } else if lists(&settings.full_text_search_keys) {
+            // `_all_values` is searched through `index_all_values` alone, and `_original` never is.
+            "be used for full text search"
+        } else {
+            continue;
+        };
+        return Err(StreamSettingsError::BadRequest(format!(
+            "field [{reserved}] is reserved and cannot {usage}"
+        )));
+    }
+    Ok(())
 }
 
 fn dedup_preserve_order(values: &mut Vec<String>) {
@@ -646,6 +646,10 @@ fn record_schema_change(
     use config::meta::audit::{ChangeAction, ObjectType};
     use infra::schema::MergeChange;
 
+    // A replace re-creates the schema it deleted to drop the old rows; the stream did not change.
+    if REPLACING_CONTENT.try_with(|_| ()).is_ok() {
+        return;
+    }
     let (action, reason) = match change {
         MergeChange::Unchanged => return,
         MergeChange::Created => (ChangeAction::Create, "created by ingestion".to_string()),
@@ -704,6 +708,11 @@ fn schema_change_reason(before: Option<&Schema>, delta: &[Field]) -> Option<Stri
     Some(format!("{} type changes ({named}{more})", retyped.len()))
 }
 
+/// Runs `fut` as an upload replacing a stream's existing content, which records no change row.
+pub async fn replacing_content<F: std::future::Future>(fut: F) -> F::Output {
+    REPLACING_CONTENT.scope((), fut).await
+}
+
 pub async fn check_for_schema(
     org_id: &str,
     stream_name: &str,
@@ -741,7 +750,6 @@ pub async fn check_for_schema(
         inferred_schema.fields.len(),
     )?;
 
-    let mut need_insert_new_latest = false;
     let is_new = schema.schema().fields().is_empty();
     if !is_new {
         let (is_schema_changed, field_datatype_delta) =
@@ -749,23 +757,20 @@ pub async fn check_for_schema(
         if !is_schema_changed {
             // check defined_schema_fields
             let stream_setting = unwrap_stream_settings(schema.schema());
-            let (defined_schema_fields, need_original, index_original_data, index_all_values) =
-                match stream_setting {
-                    Some(s) => (
-                        s.defined_schema_fields,
-                        s.store_original_data,
-                        s.index_original_data,
-                        s.index_all_values,
-                    ),
-                    None => (Vec::new(), false, false, false),
-                };
+            let (defined_schema_fields, need_original, index_all_values) = match stream_setting {
+                Some(s) => (
+                    s.defined_schema_fields,
+                    s.store_original_data,
+                    s.index_all_values,
+                ),
+                None => (Vec::new(), false, false),
+            };
             if !defined_schema_fields.is_empty() {
                 let schema = generate_schema_for_defined_schema_fields(
                     stream_type,
                     schema,
                     &defined_schema_fields,
                     need_original,
-                    index_original_data,
                     index_all_values,
                 );
                 stream_schema_map.insert(stream_name.to_string(), schema);
@@ -777,16 +782,6 @@ pub async fn check_for_schema(
                 },
                 Some(inferred_schema),
             ));
-        }
-        if !field_datatype_delta.is_empty() {
-            // check if the min_ts < current_version_created_at
-            let schema_metadata = schema.schema().metadata();
-            if let Some(start_dt) = schema_metadata.get("start_dt") {
-                let created_at = start_dt.parse().unwrap_or_default();
-                if record_ts <= created_at {
-                    need_insert_new_latest = true;
-                }
-            }
         }
     }
 
@@ -806,21 +801,6 @@ pub async fn check_for_schema(
         is_schema_changed: false,
         types_delta: None,
     });
-
-    // if need_insert_new_latest, create a new version with start_dt = now
-    if need_insert_new_latest {
-        _ = handle_diff_schema(
-            org_id,
-            stream_name,
-            stream_type,
-            is_new,
-            &inferred_schema,
-            now_micros(),
-            stream_schema_map,
-            is_derived,
-        )
-        .await?;
-    }
 
     Ok((ret, Some(inferred_schema)))
 }
@@ -975,9 +955,8 @@ pub async fn handle_diff_schema(
     infra::schema::insert_latest(&mut w, cache_key.clone(), final_schema.clone());
     drop(w);
     let need_original = stream_setting.store_original_data;
-    let index_original_data = stream_setting.index_original_data;
     let index_all_values = stream_setting.index_all_values;
-    if (need_original || index_original_data)
+    if need_original
         && let dashmap::Entry::Vacant(entry) = STREAM_RECORD_ID_GENERATOR.entry(cache_key.clone())
     {
         entry.insert(SnowflakeIdGenerator::new(
@@ -992,7 +971,6 @@ pub async fn handle_diff_schema(
         &final_schema,
         &defined_schema_fields,
         need_original,
-        index_original_data,
         index_all_values,
     );
     stream_schema_map.insert(stream_name.to_string(), final_schema);
@@ -1008,6 +986,42 @@ pub async fn handle_diff_schema(
     }))
 }
 
+/// [db::schema::merge] for a stream's first schema; records the stream if this call created it.
+pub async fn merge_new_stream_schema(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    schema: &Schema,
+    min_ts: Option<i64>,
+) -> Result<bool> {
+    let merged =
+        db::schema::merge_with_change(org_id, stream_name, stream_type, schema, min_ts).await?;
+    let created = matches!(merged, Some((_, _, infra::schema::MergeChange::Created)));
+    #[cfg(feature = "enterprise")]
+    if created {
+        use infra::schema::MergeChange::Created;
+        record_schema_change(org_id, stream_type, stream_name, Created, &[], None);
+    }
+    Ok(created)
+}
+
+/// [db::schema::update_setting]; records the stream if this call created it.
+pub async fn update_stream_metadata(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    metadata: HashMap<String, String>,
+) -> Result<bool> {
+    let created =
+        db::schema::update_setting_with_change(org_id, stream_name, stream_type, metadata).await?;
+    #[cfg(feature = "enterprise")]
+    if created {
+        use infra::schema::MergeChange::Created;
+        record_schema_change(org_id, stream_type, stream_name, Created, &[], None);
+    }
+    Ok(created)
+}
+
 // Generate filtered schema for UDS (User Defined Schema)
 // if defined_schema_fields is not empty, and schema fields greater than defined_schema_fields + 10,
 // then we will use defined_schema_fields
@@ -1016,7 +1030,6 @@ pub fn generate_schema_for_defined_schema_fields(
     schema: &SchemaCache,
     fields: &[String],
     need_original: bool,
-    index_original_data: bool,
     index_all_values: bool,
 ) -> SchemaCache {
     if fields.is_empty() || schema.fields_map().len() < fields.len() + 10 {
@@ -1032,7 +1045,7 @@ pub fn generate_schema_for_defined_schema_fields(
         fields.insert(O2_INGEST_TS_COL_NAME.to_string());
     }
     fields.insert(cfg.common.column_all.to_string());
-    if need_original || index_original_data {
+    if need_original {
         fields.insert(ID_COL_NAME.to_string());
         fields.insert(ORIGINAL_DATA_COL_NAME.to_string());
     }
@@ -1232,6 +1245,25 @@ mod tests {
         assert!(validate("default", 1).is_ok());
     }
 
+    #[test]
+    fn test_reserved_fields_are_refused_as_full_text_search_keys() {
+        for reserved in [
+            ORIGINAL_DATA_COL_NAME,
+            ALL_VALUES_COL_NAME,
+            TIMESTAMP_COL_NAME,
+        ] {
+            let settings = StreamSettings {
+                full_text_search_keys: vec![reserved.to_string()],
+                ..Default::default()
+            };
+            let refused = refuse_reserved_fields(&settings);
+            assert!(
+                matches!(refused, Err(StreamSettingsError::BadRequest(ref m)) if m.contains("full text search")),
+                "{reserved}: {refused:?}"
+            );
+        }
+    }
+
     use super::*;
 
     /// The predicate that lets a caller keep reporting success for the rest of a
@@ -1264,6 +1296,33 @@ mod tests {
             assert!(err.to_string().ends_with("Data discarded."), "{err}");
         }
         assert!(check_stream_key_len("org", StreamType::Logs, "s").is_ok());
+    }
+
+    #[test]
+    fn all_values_is_a_derived_fts_field() {
+        let mut settings = StreamSettings {
+            full_text_search_keys: vec!["custom".into()],
+            index_all_values: true,
+            index_fields_updated_at: [(ALL_VALUES_COL_NAME.into(), 100)].into_iter().collect(),
+            ..Default::default()
+        };
+        normalize_stream_settings(&mut settings);
+        assert_eq!(settings.full_text_search_keys, ["custom"]);
+        assert_eq!(
+            settings.index_fields_updated_at.get(ALL_VALUES_COL_NAME),
+            Some(&100)
+        );
+        assert!(refuse_reserved_fields(&settings).is_ok());
+
+        let mut illegal = settings.clone();
+        illegal
+            .full_text_search_keys
+            .push(ALL_VALUES_COL_NAME.into());
+        assert!(refuse_reserved_fields(&illegal).is_err());
+
+        settings.index_all_values = false;
+        normalize_stream_settings(&mut settings);
+        assert!(settings.index_fields_updated_at.is_empty());
     }
 
     #[test]
@@ -1422,7 +1481,6 @@ mod tests {
             &schema,
             &defined_fields,
             true,
-            false,
             true,
         );
         let names: Vec<_> = result
@@ -1477,7 +1535,6 @@ mod tests {
                 &defined_fields,
                 false,
                 false,
-                false,
             )
             .schema()
             .fields()
@@ -1526,7 +1583,6 @@ mod tests {
             &defined_fields,
             false,
             false,
-            false,
         );
         assert!(
             non_llm_result
@@ -1539,7 +1595,6 @@ mod tests {
             StreamType::Traces,
             &schema_for(true),
             &defined_fields,
-            false,
             false,
             false,
         );
@@ -1768,6 +1823,47 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_stream_created_outside_the_schema_check_is_recorded_once() {
+        infra::db::create_table().await.unwrap();
+        let org = format!("created_once_{}", config::utils::time::now_micros());
+        let schema = Schema::new(vec![Field::new("value", DataType::Float64, true)]);
+        let metadata = || HashMap::from([("prom_metadata".to_string(), "{}".to_string())]);
+        #[cfg(feature = "enterprise")]
+        let capture = audit::capture_changes();
+        // JSON metrics and profiles merge a first schema; OTLP and remote write set metadata first.
+        for (name, stream_type, by_metadata) in [
+            ("json", StreamType::Metrics, false),
+            ("profiles", StreamType::Profiles, false),
+            ("otlp_and_prom", StreamType::Metrics, true),
+        ] {
+            for first in [true, false] {
+                let created = if by_metadata {
+                    update_stream_metadata(&org, name, stream_type, metadata()).await
+                } else {
+                    merge_new_stream_schema(&org, name, stream_type, &schema, Some(1)).await
+                };
+                assert_eq!(created.unwrap(), first, "{name} first={first}");
+                #[cfg(feature = "enterprise")]
+                {
+                    let got: Vec<_> = capture
+                        .take()
+                        .into_iter()
+                        .map(|row| (row.user_email, row.v2.action, row.v2.object_id))
+                        .collect();
+                    let want = first.then(|| {
+                        (
+                            "job:ingestion".to_string(),
+                            Some(config::meta::audit::ChangeAction::Create),
+                            Some(format!("{stream_type}/{name}")),
+                        )
+                    });
+                    assert_eq!(got, Vec::from_iter(want), "{name} first={first}");
+                }
+            }
+        }
+    }
+
     /// The loser of a create race must adopt the winner's schema, not keep its empty one.
     #[tokio::test]
     async fn test_check_for_schema_adopts_schema_another_writer_created() {
@@ -1858,6 +1954,49 @@ mod tests {
                 .unwrap()
                 .enable_distinct_fields
         );
+    }
+
+    /// A field merged just before the save is not in this node's cache until the watcher runs.
+    #[tokio::test]
+    async fn test_save_stream_settings_keeps_uds_field_merged_before_the_save() {
+        let (org_id, stream_type) = ("uds_merge_org", StreamType::Logs);
+        let stream_name = format!("uds_merge_{}", now_micros());
+        let fields = |names: &[&str]| {
+            Schema::new(
+                names
+                    .iter()
+                    .map(|name| Field::new(*name, DataType::Utf8, true))
+                    .collect::<Vec<_>>(),
+            )
+        };
+
+        infra::db::create_table().await.unwrap();
+        infra::schema::merge(
+            org_id,
+            &stream_name,
+            stream_type,
+            &fields(&["a", "b"]),
+            None,
+        )
+        .await
+        .unwrap();
+        infra::schema::get_cache(org_id, &stream_name, stream_type)
+            .await
+            .unwrap();
+        infra::schema::merge(org_id, &stream_name, stream_type, &fields(&["c"]), None)
+            .await
+            .unwrap();
+
+        let settings = StreamSettings {
+            defined_schema_fields: vec!["a".to_string(), "b".to_string(), "c".to_string()],
+            ..Default::default()
+        };
+        let saved = save_stream_settings(org_id, &stream_name, stream_type, settings)
+            .await
+            .unwrap();
+
+        let uds = &saved.settings.defined_schema_fields;
+        assert!(uds.iter().any(|field| field == "c"), "{uds:?}");
     }
 
     #[test]

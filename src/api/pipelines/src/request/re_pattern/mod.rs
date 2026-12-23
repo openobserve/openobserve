@@ -362,7 +362,7 @@ pub async fn delete_bulk(
     Json(req): Json<BulkDeleteRequest>,
 ) -> Response {
     use o2_enterprise::enterprise::re_patterns::get_pattern_manager;
-    use openobserve_core::auth::check_permissions;
+    use openobserve_core::{auth::try_check_permissions, authz::unavailable::require_permission};
 
     let user_id = user_email.user_id;
     let mgr = match get_pattern_manager().await {
@@ -379,7 +379,7 @@ pub async fn delete_bulk(
     let mut err = None;
 
     for id in &req.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             id,
             &org_id,
             &user_id,
@@ -390,9 +390,9 @@ pub async fn delete_bulk(
             false,
             true,
         )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        .await;
+        if let Err(res) = require_permission(answer, "Unauthorized Access") {
+            return res;
         }
 
         match mgr.get_pattern_org(id) {
@@ -427,11 +427,7 @@ pub async fn delete_bulk(
         }
     }
     if !unsuccessful.is_empty() {
-        return MetaHttpResponse::json(BulkDeleteResponse {
-            successful,
-            unsuccessful,
-            err,
-        });
+        return bulk_delete_response(&org_id, successful, unsuccessful, err);
     }
 
     for id in req.ids {
@@ -448,14 +444,7 @@ pub async fn delete_bulk(
         }
     }
 
-    let deleted = successful.iter().map(|id| (ObjectType::RegexPattern, id));
-    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
-        BulkDeleteResponse {
-            successful,
-            unsuccessful,
-            err,
-        },
-    ))
+    bulk_delete_response(&org_id, successful, unsuccessful, err)
 }
 
 /// update the pattern for given id
@@ -648,11 +637,41 @@ pub async fn get_built_in_patterns(
     MetaHttpResponse::json(response)
 }
 
+/// Every bulk delete answer: one change row per deleted pattern, none on the request row itself.
+fn bulk_delete_response(
+    org_id: &str,
+    successful: Vec<String>,
+    unsuccessful: Vec<String>,
+    err: Option<String>,
+) -> Response {
+    let deleted = successful.iter().map(|id| (ObjectType::RegexPattern, id));
+    bulk_change(org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
+}
+
 #[cfg(test)]
 mod tests {
+    use config::meta::audit::AuditChange;
     use infra::table::re_pattern::PatternEntry;
 
     use super::*;
+
+    #[test]
+    fn a_bulk_delete_that_deleted_nothing_leaves_its_request_row_without_an_action() {
+        let refused = bulk_delete_response(
+            "o1",
+            vec![],
+            vec!["ghost".to_string()],
+            Some("pattern with id ghost not found in current org".to_string()),
+        );
+        let mark = refused.extensions().get::<AuditChange>();
+        assert!(mark.is_some_and(|mark| mark.unchanged && mark.action.is_none()));
+    }
 
     fn make_entry() -> PatternEntry {
         PatternEntry {

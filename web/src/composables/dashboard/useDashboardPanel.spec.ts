@@ -13,11 +13,13 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it, beforeEach, vi } from "vitest";
+import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { nextTick } from "vue";
 import useDashboardPanelData from "./useDashboardPanel";
+import { gt } from "@/types/i18n";
 
 const addXAxisItemMock = vi.fn();
+const addBreakDownAxisItemMock = vi.fn();
 const resetAggregationFunctionMock = vi.fn();
 const getStreamMock = vi.fn();
 const getPromSeriesMock = vi.fn();
@@ -67,7 +69,7 @@ vi.mock("@/composables/dashboard/usePanelFields", () => ({
     addXAxisItem: (...args: any[]) => addXAxisItemMock(...args),
     addYAxisItem: vi.fn(),
     addZAxisItem: vi.fn(),
-    addBreakDownAxisItem: vi.fn(),
+    addBreakDownAxisItem: (...args: unknown[]) => addBreakDownAxisItemMock(...args),
     addLatitude: vi.fn(),
     addLongitude: vi.fn(),
     addWeight: vi.fn(),
@@ -338,6 +340,158 @@ describe("useDashboardPanel", () => {
       const fields = switchToCustom("bar", summaryColumns);
       expect(fields.y.map((f: any) => f.alias)).toEqual(["y_axis_1_min"]);
       expect(fields.z).toEqual([]);
+    });
+  });
+
+  describe("flagging fields a rewritten custom query no longer returns", () => {
+    const setup = (key: string) => {
+      const panel = useDashboardPanelData(`dashboard-panel-test-stale-columns-${key}`, gt);
+      const data = panel.dashboardPanelData;
+      data.data.type = "table";
+      data.data.queryType = "sql";
+      data.layout.currentQueryIndex = 0;
+      data.data.queries[0].customQuery = true;
+      data.data.queries[0].fields.x = [{ alias: "x_axis_1", column: "x_axis_1" }];
+      data.data.queries[0].fields.y = [{ alias: "y_axis_1", column: "y_axis_1" }];
+      data.meta.stream.customQueryFields = [
+        { name: "x_axis_1", type: "" },
+        { name: "y_axis_1", type: "" },
+      ];
+      return { panel, data };
+    };
+    const setColumns = (data: any, names: string[]) => {
+      data.meta.stream.customQueryFields = names.map((name) => ({ name, type: "" }));
+    };
+
+    it("explains why a field whose column is gone is invalid", () => {
+      const { panel, data } = setup("pasted");
+      const x = data.data.queries[0].fields.x[0];
+      expect(panel.getCustomQueryColumnError(x)).toBe("");
+
+      setColumns(data, ["family", "edits", "net_bytes"]);
+      expect(panel.getCustomQueryColumnError(x)).toBe(
+        "'x_axis_1' is not a column in the query result. Remove it or pick a column from Query Fields.",
+      );
+    });
+
+    it("clears once the field is replaced, or the query returns the column again", () => {
+      const { panel, data } = setup("cleared");
+      setColumns(data, ["family", "edits"]);
+      expect(panel.getCustomQueryColumnError({ alias: "family", column: "family" })).toBe("");
+
+      const y = data.data.queries[0].fields.y[0];
+      expect(panel.getCustomQueryColumnError(y)).not.toBe("");
+      setColumns(data, ["family", "y_axis_1"]);
+      expect(panel.getCustomQueryColumnError(y)).toBe("");
+    });
+
+    it("still remaps a single renamed column, which then is not flagged", () => {
+      const { panel, data } = setup("rename");
+      const old = JSON.parse(JSON.stringify(data.meta.stream.customQueryFields));
+      setColumns(data, ["x_axis_1", "edits"]);
+      panel.updateXYFieldsOnCustomQueryChange(old);
+      const y = data.data.queries[0].fields.y[0];
+      expect(y.alias).toBe("edits");
+      expect(panel.getCustomQueryColumnError(y)).toBe("");
+    });
+
+    it("does not flag builder-mode fields, or when the columns are unknown", () => {
+      const { panel, data } = setup("builder");
+      const x = data.data.queries[0].fields.x[0];
+      setColumns(data, ["family"]);
+      data.data.queries[0].customQuery = false;
+      expect(panel.getCustomQueryColumnError(x)).toBe("");
+
+      data.data.queries[0].customQuery = true;
+      setColumns(data, []);
+      expect(panel.getCustomQueryColumnError(x)).toBe("");
+    });
+
+    it("looks up single-field slots (maps, geo map, sankey) by key", () => {
+      const { panel, data } = setup("slot");
+      data.data.queries[0].fields.source = { alias: "src", column: "src" };
+      setColumns(data, ["src", "dst"]);
+      expect(panel.getCustomQueryFieldErrorByKey("source")).toBe("");
+      expect(panel.getCustomQueryFieldErrorByKey("target")).toBe("");
+
+      setColumns(data, ["from_node", "dst"]);
+      expect(panel.getCustomQueryFieldErrorByKey("source")).toBe(
+        "'src' is not a column in the query result. Remove it or pick a column from Query Fields.",
+      );
+    });
+  });
+
+  describe("typing a custom host map query", () => {
+    type AxisRow = { alias: string; column: string };
+    const typeQuery = async (
+      key: string,
+      query: string,
+      x: AxisRow[] = [],
+      breakdown: AxisRow[] = [],
+    ) => {
+      const panel = useDashboardPanelData(`dashboard-panel-test-hostmap-${key}`);
+      const data = panel.dashboardPanelData;
+      addXAxisItemMock.mockImplementation(({ name }) =>
+        data.data.queries[0].fields.x.push({ alias: name, column: name }),
+      );
+      addBreakDownAxisItemMock.mockImplementation(({ name }) =>
+        data.data.queries[0].fields.breakdown.push({ alias: name, column: name }),
+      );
+      data.data.type = "hostmap";
+      data.data.queryType = "sql";
+      data.layout.currentQueryIndex = 0;
+      data.data.queries[0].customQuery = true;
+      data.data.queries[0].fields.x = x;
+      data.data.queries[0].fields.y = [{ alias: "y_axis_1", column: "y_axis_1" }];
+      data.data.queries[0].fields.breakdown = breakdown;
+      await nextTick();
+      data.data.queries[0].query = query;
+      await vi.waitFor(() => expect(data.meta.parsedQuery).toBeTruthy());
+    };
+    const names = (mock: ReturnType<typeof vi.fn>) => mock.mock.calls.map(([row]) => row.name);
+
+    afterEach(() => {
+      addXAxisItemMock.mockReset();
+      addBreakDownAxisItemMock.mockReset();
+    });
+
+    it("maps the first GROUP BY column to Entity and the next two to Group by", async () => {
+      await typeQuery(
+        "fill",
+        'SELECT pod AS "x_axis_1", max(value) AS "y_axis_1", ns AS "breakdown_1", node AS "breakdown_2", zone AS "breakdown_3" FROM "s" GROUP BY x_axis_1, breakdown_1, breakdown_2, breakdown_3',
+      );
+      expect(names(addXAxisItemMock)).toEqual(["x_axis_1"]);
+      expect(names(addBreakDownAxisItemMock)).toEqual(["breakdown_1", "breakdown_2"]);
+    });
+
+    it("never makes a time bucket or the timestamp the Entity", async () => {
+      await typeQuery(
+        "time",
+        'SELECT histogram(_ts) AS x_axis_1, _ts, host, rack, max(cpu) AS v FROM "s" GROUP BY x_axis_1, _ts, host, rack',
+      );
+      expect(names(addXAxisItemMock)).toEqual(["host"]);
+      expect(names(addBreakDownAxisItemMock)).toEqual(["rack"]);
+    });
+
+    it("leaves an Entity the user already picked", async () => {
+      await typeQuery(
+        "kept",
+        'SELECT pod AS "x_axis_1", max(value) AS "y_axis_1", ns AS "breakdown_1" FROM "s" GROUP BY x_axis_1, breakdown_1',
+        [{ alias: "breakdown_1", column: "breakdown_1" }],
+      );
+      expect(addXAxisItemMock).not.toHaveBeenCalled();
+      expect(addBreakDownAxisItemMock).not.toHaveBeenCalled();
+    });
+
+    it("keeps the user's Group by when only the Entity is missing", async () => {
+      await typeQuery(
+        "groups-kept",
+        'SELECT pod AS "x_axis_1", max(value) AS "y_axis_1", ns AS "breakdown_1" FROM "s" GROUP BY x_axis_1, breakdown_1',
+        [],
+        [{ alias: "breakdown_1", column: "breakdown_1" }],
+      );
+      expect(names(addXAxisItemMock)).toEqual(["x_axis_1"]);
+      expect(addBreakDownAxisItemMock).not.toHaveBeenCalled();
     });
   });
 

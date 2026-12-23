@@ -38,7 +38,8 @@
 - `.env` in the project root overrides process env; check it before running the server.
 - Before finishing a task: run `cargo fmt --all` and make the CI clippy command
   pass: `cargo clippy --workspace --all-targets -- -W clippy::too_many_lines
-  -W clippy::cognitive_complexity -W clippy::excessive_nesting -D warnings`.
+  -W clippy::cognitive_complexity -W clippy::excessive_nesting
+  -W clippy::items_after_statements -D warnings`.
 - At the end of every task, after verification, run `cargo clean` in the task's
   Rust workspace to remove compilation artifacts. Do not interrupt active builds
   or clean a shared target directory still used by another task.
@@ -139,6 +140,12 @@ Applies to every NEW table and column (SQLite and PostgreSQL alike):
   `memory_budget().quota(..)`. Reject it in review otherwise.
 - Never size memory from `cfg.limit.mem_total` or `sysinfo::get_memory_limit`.
   clippy `disallowed-methods` blocks `get_memory_limit`; review blocks `mem_total` readers.
+
+## Generated SQL
+
+- Use `approx_distinct(x)`, not `count(DISTINCT x)`, which keeps a hash set per group
+  and can OOM a high-cardinality `GROUP BY` (#17803). Use `count(*)` when rows are
+  already distinct; keep `count(DISTINCT)` only where an exact number is required.
 
 ## Feature-owned internal streams
 

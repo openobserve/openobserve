@@ -4,7 +4,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Closing a case records why: the verdict feeds detection tuning, the reason the next analyst. -->
 <script setup lang="ts">
 import { computed, watch } from "vue";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import OFormTextarea from "@/lib/forms/Input/OFormTextarea.vue";
@@ -53,6 +53,8 @@ const props = defineProps<{
   results?: CloseResultRow[] | null;
   /** Cases being closed that name no host, user or address, so nothing similar can be suppressed. */
   noEntity?: number;
+  /** What closing does to the case's live AutoResolve run; null without one. */
+  responseNote?: I18nText | null;
 }>();
 const emit = defineEmits<{ "update:open": [open: boolean] }>();
 
@@ -255,6 +257,14 @@ function onPrimary() {
         required
         data-test="security-case-close-reason"
       />
+      <OBanner
+        v-if="responseNote"
+        variant="warning"
+        icon="warning-amber"
+        dense
+        data-test="security-case-close-response"
+        >{{ responseNote }}</OBanner
+      >
       <OBanner
         v-if="verdict === 'benign' && cannotSuppress"
         variant="info"

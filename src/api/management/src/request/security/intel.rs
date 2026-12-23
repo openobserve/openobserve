@@ -21,7 +21,7 @@ use config::meta::{
 use futures::{StreamExt, stream};
 use o2_enterprise::enterprise::security::{
     intel::{
-        self, ValidateRequest, ValidateResponse,
+        self, ValidateRequest,
         plan::{
             MAX_SIGHTING_SERIES, MAX_SWEEP_INDICATORS, MAX_SWEEP_STREAMS, SWEEP_CONCURRENCY,
             SightingSeries, SightingsRequest, SightingsResponse, SweepRequest, SweepResponse,
@@ -35,10 +35,13 @@ use o2_enterprise::enterprise::security::{
     streams::is_security_source,
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{
+    auth::UserEmail,
+    authz::unavailable::{SITE_STREAM_CHECK, require_permission, unavailable_response},
+};
 use search_service::input::SearchInput;
 
-use super::security_allowed;
+use super::try_security_allowed;
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
     request::alerts::history::validate_history_range,
@@ -48,40 +51,17 @@ const READ_REFUSED: &str = "Threat intel needs the Security permission";
 
 const MAX_SWEEP_RANGE_MICROS: i64 = 30 * 24 * 3600 * 1_000_000;
 
-/// SweepSecurityIntel
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/intel/sweep",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "SweepSecurityIntel",
-    summary = "Sweep Security sources for threat-intel indicators",
-    description = "Searches the given Security source streams for the indicators, with the caller's own search permissions, and returns sightings per indicator plus how many indicators were fully checked",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    request_body(content = inline(SweepRequest), description = "Indicators, Security source streams and time window", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(SweepResponse)),
-        (status = 400, description = "Bad Request", content_type = "application/json"),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn sweep(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
     Json(req): Json<SweepRequest>,
 ) -> Response {
     let user_id = user_email.user_id;
-    if !security_allowed(&org_id, &user_id, "GET").await {
-        return MetaHttpResponse::forbidden(READ_REFUSED);
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_id, "GET").await,
+        READ_REFUSED,
+    ) {
+        return res;
     }
     if let Err(msg) = validate_sweep_range(req.start_time, req.end_time) {
         return MetaHttpResponse::bad_request(msg);
@@ -97,9 +77,11 @@ pub async fn sweep(
     let mut unread_streams = vec![];
     let mut fields_of = vec![];
     for target in &req.streams {
-        let Some((searchable, source_type)) =
-            security_source_access(&org_id, &user_id, &target.name).await
-        else {
+        let access = match security_source_access(&org_id, &user_id, &target.name).await {
+            Ok(access) => access,
+            Err(res) => return res,
+        };
+        let Some((searchable, source_type)) = access else {
             continue;
         };
         match infra::schema::get(&org_id, &target.name, StreamType::Logs).await {
@@ -185,40 +167,17 @@ pub async fn sweep(
     })
 }
 
-/// SecurityIntelSightings
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/intel/sightings",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "SecurityIntelSightings",
-    summary = "One indicator's sightings over time",
-    description = "Histogram of an indicator's sightings per Security source stream and column, counted the way the sweep matched them",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    request_body(content = inline(SightingsRequest), description = "Indicator, sightings and time window", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(SightingsResponse)),
-        (status = 400, description = "Bad Request", content_type = "application/json"),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn sightings(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
     Json(req): Json<SightingsRequest>,
 ) -> Response {
     let user_id = user_email.user_id;
-    if !security_allowed(&org_id, &user_id, "GET").await {
-        return MetaHttpResponse::forbidden(READ_REFUSED);
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_id, "GET").await,
+        READ_REFUSED,
+    ) {
+        return res;
     }
     if let Err(msg) = validate_sweep_range(req.start_time, req.end_time) {
         return MetaHttpResponse::bad_request(msg);
@@ -236,7 +195,10 @@ pub async fn sightings(
     }
     let mut series = Vec::with_capacity(req.sightings.len());
     for target in &req.sightings {
-        let access = security_source_access(&org_id, &user_id, &target.stream).await;
+        let access = match security_source_access(&org_id, &user_id, &target.stream).await {
+            Ok(access) => access,
+            Err(res) => return res,
+        };
         let answer = if access.is_some_and(|(searchable, _)| searchable) {
             let sql = sightings_sql(
                 &target.stream,
@@ -261,38 +223,16 @@ pub async fn sightings(
     MetaHttpResponse::json(SightingsResponse { series })
 }
 
-/// ValidateSecurityIntel
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/intel/validate",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "ValidateSecurityIntel",
-    summary = "Check a pasted or imported indicator list",
-    description = "Detects each indicator's type, canonicalises it, names the values that are not indicators, counts duplicates and reports the room left under the list cap",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    request_body(content = inline(ValidateRequest), description = "Pasted text and/or cells to classify", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(ValidateResponse)),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn validate(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
     Json(req): Json<ValidateRequest>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "GET").await {
-        return MetaHttpResponse::forbidden(READ_REFUSED);
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "GET").await,
+        READ_REFUSED,
+    ) {
+        return res;
     }
     MetaHttpResponse::json(intel::validate(&req))
 }
@@ -304,13 +244,11 @@ pub async fn guard_intel_list(
     table: &str,
     method: &str,
 ) -> Result<(), Response> {
-    if openobserve_core::security::intel_list_write_allowed(org_id, user_id, table, method).await {
-        Ok(())
-    } else {
-        Err(MetaHttpResponse::forbidden(
-            openobserve_core::security::INTEL_LIST_REFUSED,
-        ))
-    }
+    require_permission(
+        openobserve_core::security::try_intel_list_write_allowed(org_id, user_id, table, method)
+            .await,
+        openobserve_core::security::INTEL_LIST_REFUSED,
+    )
 }
 
 fn validate_sweep_range(start_time: i64, end_time: i64) -> Result<(), &'static str> {
@@ -326,16 +264,19 @@ async fn security_source_access(
     org_id: &str,
     user_id: &str,
     stream: &str,
-) -> Option<(bool, String)> {
+) -> Result<Option<(bool, String)>, Response> {
     let settings = infra::schema::get_settings(org_id, stream, StreamType::Logs).await;
-    let security = settings.and_then(|s| s.security.clone())?;
+    let Some(security) = settings.and_then(|s| s.security.clone()) else {
+        return Ok(None);
+    };
     if !is_security_source(Some(&security)) {
-        return None;
+        return Ok(None);
     }
     let readable = super::unreadable_streams(org_id, user_id, [stream])
         .await
+        .map_err(|err| unavailable_response(SITE_STREAM_CHECK, err))?
         .is_empty();
-    Some((readable, security.source_type))
+    Ok(Some((readable, security.source_type)))
 }
 
 async fn run_search(
@@ -393,11 +334,20 @@ mod tests {
     async fn test_intel_lists_are_checked_against_the_security_grant() {
         let stranger = format!("{}@example.com", config::ider::ksuid());
         for (table, method) in [("ioc_feed", "POST"), ("threat_intel_x", "DELETE")] {
-            let allowed = security_allowed("org", &stranger, method).await;
+            let allowed = super::super::try_security_allowed("org", &stranger, method).await;
             let res = guard_intel_list("org", &stranger, table, method).await;
-            assert_eq!(res.is_ok(), allowed, "{table} {method}");
-            if let Err(refused) = res {
-                assert_eq!(refused.status(), axum::http::StatusCode::FORBIDDEN);
+            match allowed {
+                Ok(allowed) => {
+                    assert_eq!(res.is_ok(), allowed, "{table} {method}");
+                    if let Err(refused) = res {
+                        assert_eq!(refused.status(), axum::http::StatusCode::FORBIDDEN);
+                    }
+                }
+                Err(_) => assert_eq!(
+                    res.err().map(|outage| outage.status()),
+                    Some(axum::http::StatusCode::SERVICE_UNAVAILABLE),
+                    "{table} {method}"
+                ),
             }
         }
     }

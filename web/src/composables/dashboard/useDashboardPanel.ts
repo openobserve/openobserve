@@ -14,15 +14,25 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { reactive, computed, watch, onBeforeMount } from "vue";
-import type { TranslateFn } from "@/types/i18n";
+import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import { useStore } from "vuex";
 import useNotifications from "../useNotifications";
 import { b64EncodeUnicode, isStreamingEnabled } from "@/utils/zincutils";
-import { extractFields, getStreamNameFromQuery } from "@/utils/query/sqlUtils";
+import {
+  extractFields,
+  extractGroupByAliases,
+  getStreamNameFromQuery,
+  isTimeField,
+} from "@/utils/query/sqlUtils";
+import { HOSTMAP_MAX_GROUP_LEVELS } from "@/utils/dashboard/convertHostmapData";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 import { validatePanel } from "@/utils/dashboard/panelValidation";
 import { CUSTOM_QUERY_CHART_TYPES } from "@/utils/dashboard/constants";
 import { collapseBoxplotSummaryColumns } from "@/utils/dashboard/boxplotStats";
+import {
+  getCustomQueryColumnNames,
+  isCustomQueryColumnMissing,
+} from "@/utils/dashboard/customQueryColumns";
 import useStreams from "../useStreams";
 import useValuesWebSocket from "./useValuesWebSocket";
 import queryService from "@/services/search";
@@ -800,6 +810,35 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
     }
   };
 
+  // A custom host map query names its entity and groups only in GROUP BY, and without them the map has no cells.
+  const fillHostmapGroupingFromQuery = (
+    queryFields: Parameters<typeof extractGroupByAliases>[1],
+  ) => {
+    const query = dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex];
+    if (
+      dashboardPanelData.data.type !== "hostmap" ||
+      !query?.customQuery ||
+      query.fields?.x?.length
+    ) {
+      return;
+    }
+    const timestampColumn = store.state.zoConfig.timestamp_column ?? "_timestamp";
+    const skipped = new Set([
+      ...(query.fields?.y ?? []).map((it: { alias?: string }) => it?.alias),
+      ...queryFields
+        .filter((field) => isTimeField(field, timestampColumn))
+        .map((field) => field.alias),
+    ]);
+    const [entity, ...groups] = extractGroupByAliases(
+      dashboardPanelData.meta.parsedQuery,
+      queryFields,
+    ).filter((name) => !skipped.has(name));
+    if (!entity) return;
+    addXAxisItem({ name: entity });
+    if (query.fields.breakdown?.length) return;
+    groups.slice(0, HOSTMAP_MAX_GROUP_LEVELS).forEach((name) => addBreakDownAxisItem({ name }));
+  };
+
   // this updates the fields when you switch from the auto to custom
   const updateXYFieldsOnCustomQueryChange = (oldCustomQueryFields: any) => {
     // Create a copy of the old custom query fields array
@@ -1082,6 +1121,28 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
     );
   };
 
+  /** Columns the current custom SQL query returns; empty when unknown (not parsed yet, or `SELECT *`). */
+  const currentCustomQueryColumnNames = computed((): string[] => {
+    const query = dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex];
+    if (dashboardPanelData.data.queryType !== "sql" || !query?.customQuery) return [];
+    return getCustomQueryColumnNames(
+      dashboardPanelData.meta.stream.customQueryFields,
+      dashboardPanelData.data.type,
+    );
+  });
+
+  /** Why a mapped field of the current query is invalid in custom SQL mode, or "" when its column exists. */
+  const getCustomQueryColumnError = (field: any): I18nText =>
+    isCustomQueryColumnMissing(field, currentCustomQueryColumnNames.value)
+      ? t("dashboard.utils.customQueryColumnMissing", { column: field.alias })
+      : raw("");
+
+  /** Same as getCustomQueryColumnError, for the single-field slot `key` (e.g. "latitude", "source"). */
+  const getCustomQueryFieldErrorByKey = (key: string): I18nText =>
+    getCustomQueryColumnError(
+      dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex]?.fields?.[key],
+    );
+
   const validateQuery = (query: any, variables: any) => {
     // Helper to test one replacement (string or number)
     const testReplacement = (q: any, varName: any, replacement: any) => {
@@ -1239,6 +1300,7 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
 
         // update the existing x and y axis fields
         updateXYFieldsOnCustomQueryChange(oldCustomQueryFields);
+        if (Array.isArray(fields)) fillHostmapGroupingFromQuery(fields);
       } else if (!shouldSkipCustomQueryFields) {
         dashboardPanelData.meta.errors.queryErrors.push(t("dashboard.invalidColumns"));
       }
@@ -1662,6 +1724,8 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
     cleanupDraggingFields,
     getDefaultQueries,
     validatePanel: validatePanelWrapper,
+    getCustomQueryColumnError,
+    getCustomQueryFieldErrorByKey,
     makeAutoSQLQuery,
     regenerateOtherBuilderQueries,
     currentXLabel,

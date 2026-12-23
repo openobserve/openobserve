@@ -18,16 +18,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div class="flex items-end gap-2">
     <!-- select new folder -->
     <OSelect
-      v-model="selectedFolder"
+      :model-value="loading ? undefined : selectedFolder"
       :label="t('dashboard.selectFolderLabel')"
       :labelPosition="labelPosition"
       :options="folderOptions"
       data-test="index-dropdown-stream_type"
       labelKey="label"
-      :disabled="disabled"
+      :loading="loading"
+      :disabled="disabled || loading"
       class="flex-1"
+      @update:model-value="pickFolder"
     >
-      <template v-if="selectedFolder" #icon-left>
+      <template v-if="selectedFolder && !loading" #icon-left>
         <FolderIcon :token="selectedFolderIcon" class="text-select-text" />
       </template>
     </OSelect>
@@ -38,7 +40,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       variant="outline"
       size="icon-xs-sq"
       class="h-8! w-8!"
-      :disabled="disabled"
+      :disabled="disabled || loading"
       @mousedown.prevent
       @click="
         () => {
@@ -96,6 +98,11 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    // The folder list is still loading, so no folder is shown or picked yet.
+    loading: {
+      type: Boolean,
+      default: false,
+    },
   },
   setup(props, { emit }) {
     const store: any = useStore();
@@ -133,6 +140,10 @@ export default defineComponent({
     const selectedFolder = ref<string>(getInitialFolderValue());
     const { t } = useI18nTyped();
 
+    const pickFolder = (folderId: unknown) => {
+      if (typeof folderId === "string") selectedFolder.value = folderId;
+    };
+
     const updateFolderList = async (newFolder: any) => {
       showAddFolderDialog.value = false;
       if (newFolder && newFolder.data) {
@@ -157,6 +168,14 @@ export default defineComponent({
       },
     );
 
+    // A parent passing back the folder just emitted keeps it, even before the list holds it.
+    watch(
+      () => props.activeFolderId,
+      (folderId) => {
+        if (folderId !== selectedFolder.value) selectedFolder.value = getInitialFolderValue();
+      },
+    );
+
     watch(
       () => selectedFolder.value,
       (folderId) => {
@@ -177,6 +196,7 @@ export default defineComponent({
       t,
       store,
       selectedFolder,
+      pickFolder,
       updateFolderList,
       showAddFolderDialog,
       addFolderRef,

@@ -37,6 +37,7 @@ import {
   OTableStaleKey,
   ROW_RAIL_TONE_CLASS,
   ROW_TONE_CLASS,
+  TABLE_EXPAND_COL_SIZE,
   type OTableProps,
   type OTableEmits,
   type OTableSlots,
@@ -127,6 +128,7 @@ const props = withDefaults(defineProps<OTableProps<TData>>(), {
   totalCountExact: true,
   showHeader: true,
   fillHeight: true,
+  emptyFloor: true,
 });
 
 const emit = defineEmits<OTableEmits<TData>>();
@@ -435,6 +437,8 @@ const hoveredCellKey = ref<string | null>(null);
 const activeCellKey = computed(() => (staleDimmed.value ? null : hoveredCellKey.value));
 let cellActionTimer: ReturnType<typeof setTimeout> | null = null;
 function setActiveCell(key: string | null): void {
+  // Scroll events repeat the clear; restarting its timer would keep the bar up for the whole scroll.
+  if (key === null && cellActionTimer) return;
   if (cellActionTimer) {
     clearTimeout(cellActionTimer);
     cellActionTimer = null;
@@ -1209,6 +1213,14 @@ const hasBoundedFill = computed(() =>
 );
 
 provide("o2TableBoundedFill", hasBoundedFill);
+
+// The expand column scrolls with the table unless it is pinned too, so left-pinned columns start after it.
+const leftPinGutter = computed(() =>
+  expansion.isEnabled.value && props.columns.some((c) => c.pinned === "left")
+    ? TABLE_EXPAND_COL_SIZE
+    : 0,
+);
+provide("o2TableLeftGutter", leftPinGutter);
 
 // Suppress the horizontal scrollbar for fill tables that aren't intentionally
 // scrolling (sub-pixel rounding otherwise shows a 1-2px scrollbar). Keep it for
@@ -2191,7 +2203,11 @@ defineExpose({
         </OTableEmpty>
 
         <!-- ── Empty State ───────────────────────────────────── -->
-        <OTableEmpty v-else-if="showEmpty" :message="props.emptyMessage" :floor="!props.fillHeight">
+        <OTableEmpty
+          v-else-if="showEmpty"
+          :message="props.emptyMessage"
+          :floor="!props.fillHeight && props.emptyFloor"
+        >
           <template v-if="slots.empty" #default>
             <slot name="empty" />
           </template>

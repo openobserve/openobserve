@@ -19,12 +19,18 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use config::{meta::user::UserRole, utils::rand::generate_random_string};
+use config::{
+    meta::{
+        audit::{ChangeAction, ObjectType},
+        user::UserRole,
+    },
+    utils::rand::generate_random_string,
+};
 use hashbrown::HashMap;
-use openobserve_api_common::extractors::Headers;
+use openobserve_api_common::{extractors::Headers, request::bulk_change};
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::check_permissions;
+use openobserve_core::{auth::try_check_permissions, authz::unavailable::require_permission};
 
 use crate::{
     common::meta::{
@@ -110,7 +116,7 @@ pub async fn list(Path(org_id): Path<String>, Headers(user_email): Headers<UserE
                 _user_list_from_rbac = user_list;
             }
             Err(e) => {
-                return common::meta::http::HttpResponse::forbidden(e.to_string());
+                return openobserve_core::authz::unavailable::list_error_response(&e);
             }
         }
         // Get List of allowed objects ends
@@ -430,20 +436,22 @@ pub async fn delete_bulk(
 
     #[cfg(feature = "enterprise")]
     for email in &req.ids {
-        if !check_permissions(
-            email,
-            &org_id,
-            &initiator_id,
-            "service_accounts",
-            "DELETE",
-            None,
-            false,
-            false,
-            true,
-        )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        if let Err(res) = require_permission(
+            try_check_permissions(
+                email,
+                &org_id,
+                &initiator_id,
+                "service_accounts",
+                "DELETE",
+                None,
+                false,
+                false,
+                true,
+            )
+            .await,
+            "Unauthorized Access",
+        ) {
+            return res;
         }
     }
 
@@ -505,11 +513,14 @@ pub async fn delete_bulk(
         }
     }
 
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = successful.iter().map(|id| (ObjectType::ServiceAccount, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 /// Decides whether the update target is an editable service account. [pure]

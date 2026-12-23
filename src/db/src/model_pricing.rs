@@ -45,6 +45,9 @@ const WATCHER_PREFIX: &str = "/model_pricing/";
 /// significantly due to Unicode digit/case-folding tables.
 pub const REGEX_SIZE_LIMIT: usize = 256 * 1024; // 256 KB
 
+/// Claude Code appends this to a model id to select the 1M-token context window.
+const LONG_CONTEXT_SUFFIX: &str = "[1m]";
+
 /// One shared source for every org without its own entries, so `Arc::ptr_eq` keeps its merge a hit.
 static NO_ORG_ENTRIES: LazyLock<Arc<Vec<CachedModelPricing>>> = LazyLock::new(Arc::default);
 
@@ -70,6 +73,21 @@ struct MergedEntry {
     meta_source: Option<Arc<Vec<CachedModelPricing>>>,
     built_in_source: Option<Arc<Vec<CachedModelPricing>>>,
     merged: Arc<Vec<CachedModelPricing>>,
+}
+
+/// A pricing definition selected for a model name, with how its pattern matched.
+#[derive(Clone, Debug)]
+pub struct DefinitionMatch {
+    pub definition: ModelPricingDefinition,
+    pub match_kind: MatchKind,
+}
+
+/// Result of a cost calculation, including the selected tier name for logging.
+pub struct CostResult {
+    pub cost: HashMap<String, f64>,
+    pub tier_name: String,
+    pub tier_index: Option<usize>,
+    pub prices: HashMap<String, f64>,
 }
 
 // ── Cache helpers ─────────────────────────────────────────────────────────────
@@ -243,13 +261,6 @@ fn source_priority(source: &PricingSource) -> u8 {
     }
 }
 
-/// A pricing definition selected for a model name, with how its pattern matched.
-#[derive(Clone, Debug)]
-pub struct DefinitionMatch {
-    pub definition: ModelPricingDefinition,
-    pub match_kind: MatchKind,
-}
-
 /// Sync lookup: find the best matching pricing definition from pre-loaded entries.
 ///
 /// When `span_ts_micros` is Some, only definitions where `valid_from <= span_ts` are
@@ -268,46 +279,19 @@ pub fn find_pricing_sync_at(
     model_name: &str,
     span_ts_micros: Option<i64>,
 ) -> Option<DefinitionMatch> {
-    // Rank: higher is better. Source priority is inverted (lower number = higher precedence),
-    // and a missing valid_from means "valid for all time" — treated as i64::MIN so that an
-    // entry with an explicit valid_from is preferred when available.
-    let rank = |entry: &CachedModelPricing, kind: MatchKind| {
-        (
-            std::cmp::Reverse(source_priority(&entry.definition.source)),
-            kind,
-            entry.definition.valid_from.unwrap_or(i64::MIN),
-        )
-    };
-    let mut best: Option<(&CachedModelPricing, MatchKind)> = None;
-
-    for entry in entries {
-        // If valid_from is set, it must be <= span timestamp
-        if let (Some(span_ts), Some(valid_from)) = (span_ts_micros, entry.definition.valid_from)
-            && valid_from > span_ts
-        {
-            continue;
-        }
-        let Some(kind) = MatchKind::of(&entry.compiled_regex, model_name) else {
-            continue;
-        };
-        // Strictly better only, so ties keep the earlier entry.
-        if best.is_none_or(|(b, b_kind)| rank(entry, kind) > rank(b, b_kind)) {
-            best = Some((entry, kind));
-        }
+    let mut best = best_entry(entries, model_name, span_ts_micros, None);
+    // The suffix is not part of the model id, so the id alone may match exactly; a
+    // definition that already covers the full name is kept.
+    if let Some(model_id) = model_name.strip_suffix(LONG_CONTEXT_SUFFIX)
+        && !matches!(best, Some((_, MatchKind::Exact)))
+    {
+        best = best_entry(entries, model_id, span_ts_micros, best);
     }
 
     best.map(|(entry, match_kind)| DefinitionMatch {
         definition: entry.definition.clone(),
         match_kind,
     })
-}
-
-/// Result of a cost calculation, including the selected tier name for logging.
-pub struct CostResult {
-    pub cost: HashMap<String, f64>,
-    pub tier_name: String,
-    pub tier_index: Option<usize>,
-    pub prices: HashMap<String, f64>,
 }
 
 /// Calculate cost using a model pricing definition.
@@ -562,6 +546,42 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), anyhow::Error> {
     // The empty model id marks an org deletion, which watchers evict without a reload.
     infra::coordinator::emit_delete(&format!("{WATCHER_PREFIX}{org_id}/")).await?;
     Ok(())
+}
+
+/// The entry ranking highest for `model_name`; `best` stays unless an entry outranks it.
+fn best_entry<'a>(
+    entries: &'a [CachedModelPricing],
+    model_name: &str,
+    span_ts_micros: Option<i64>,
+    mut best: Option<(&'a CachedModelPricing, MatchKind)>,
+) -> Option<(&'a CachedModelPricing, MatchKind)> {
+    // Rank: higher is better. Source priority is inverted (lower number = higher precedence),
+    // and a missing valid_from means "valid for all time" — treated as i64::MIN so that an
+    // entry with an explicit valid_from is preferred when available.
+    let rank = |entry: &CachedModelPricing, kind: MatchKind| {
+        (
+            std::cmp::Reverse(source_priority(&entry.definition.source)),
+            kind,
+            entry.definition.valid_from.unwrap_or(i64::MIN),
+        )
+    };
+
+    for entry in entries {
+        // If valid_from is set, it must be <= span timestamp
+        if let (Some(span_ts), Some(valid_from)) = (span_ts_micros, entry.definition.valid_from)
+            && valid_from > span_ts
+        {
+            continue;
+        }
+        let Some(kind) = MatchKind::of(&entry.compiled_regex, model_name) else {
+            continue;
+        };
+        // Strictly better only, so ties keep the earlier entry.
+        if best.is_none_or(|(b, b_kind)| rank(entry, kind) > rank(b, b_kind)) {
+            best = Some((entry, kind));
+        }
+    }
+    best
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -1715,6 +1735,52 @@ mod tests {
         assert_eq!(
             best(&[opus5], "claude-opus-5-5"),
             ("Claude Opus 5".to_string(), MatchKind::Approximate)
+        );
+    }
+
+    #[test]
+    fn test_long_context_suffix_matches_the_model_id_exactly() {
+        // The seed list's patterns for the two models.
+        let entries = vec![
+            pattern_entry(
+                "Claude Opus 5",
+                r"(?i)claude-opus-5(?:$|[@:\[]|-v\d|-\d{8}|-latest)",
+                PricingSource::BuiltIn,
+            ),
+            pattern_entry(
+                "Claude Opus 5.5",
+                "(?i)claude-opus-5-5",
+                PricingSource::BuiltIn,
+            ),
+        ];
+        assert_eq!(
+            best(&entries, "claude-opus-5-5[1m]"),
+            ("Claude Opus 5.5".to_string(), MatchKind::Exact)
+        );
+        assert_eq!(
+            best(&entries, "claude-opus-5[1m]"),
+            ("Claude Opus 5".to_string(), MatchKind::Exact)
+        );
+    }
+
+    #[test]
+    fn test_long_context_suffix_keeps_a_definition_written_for_it() {
+        let entries = vec![
+            pattern_entry("standard", "^claude-sonnet-4-5$", PricingSource::Org),
+            pattern_entry(
+                "long context",
+                r"^claude-sonnet-4-5\[1m\]$",
+                PricingSource::Org,
+            ),
+        ];
+        assert_eq!(
+            best(&entries, "claude-sonnet-4-5[1m]"),
+            ("long context".to_string(), MatchKind::Exact)
+        );
+        // An org price anchored to the model id also prices its long-context name.
+        assert_eq!(
+            best(&entries[..1], "claude-sonnet-4-5[1m]"),
+            ("standard".to_string(), MatchKind::Exact)
         );
     }
 

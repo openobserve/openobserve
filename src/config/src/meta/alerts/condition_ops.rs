@@ -87,14 +87,18 @@ pub fn evaluate_extended(
             }
         }
         Operator::ReMatch | Operator::ReNotMatch => {
-            let (Value::String(field), Some(pattern)) = (field_value, condition_value.as_str())
-            else {
+            let negated = matches!(operator, Operator::ReNotMatch);
+            let Some(pattern) = condition_value.as_str() else {
                 return Some(false);
             };
-            let Some(matched) = regex_is_match(pattern, case_insensitive, field) else {
+            // A text column stores a number as its text, so the pattern reads that text.
+            let Some(field) = scalar_text(field_value) else {
                 return Some(false);
             };
-            matched == matches!(operator, Operator::ReMatch)
+            let Some(matched) = regex_is_match(pattern, case_insensitive, &field) else {
+                return Some(false);
+            };
+            matched != negated
         }
         _ => return None,
     };
@@ -220,6 +224,7 @@ fn value_in_list(
         }
         Value::Bool(field) => items.iter().any(|v| match v {
             Value::Bool(b) => b == field,
+            Value::String(s) if case_insensitive => eq_ci(s, if *field { "true" } else { "false" }),
             Value::String(s) => s.parse::<bool>().ok() == Some(*field),
             _ => false,
         }),
@@ -229,7 +234,7 @@ fn value_in_list(
 }
 
 /// Text of a scalar, borrowed for strings and numbers (stored as text under arbitrary_precision).
-fn scalar_text(value: &Value) -> Option<Cow<'_, str>> {
+pub fn scalar_text(value: &Value) -> Option<Cow<'_, str>> {
     match value {
         Value::String(s) => Some(Cow::Borrowed(s.as_str())),
         Value::Number(n) => Some(Cow::Borrowed(n.as_str())),
@@ -321,6 +326,22 @@ mod tests {
     }
 
     #[test]
+    fn test_in_and_not_in_fold_a_raw_boolean_like_sql_lower() {
+        for (field, upper, lower) in [(true, "TRUE", "true"), (false, "FALSE", "false")] {
+            assert!(eval(Operator::In, json!(field), json!([upper]), true));
+            assert!(eval(Operator::In, json!(field), json!([lower]), true));
+            assert!(!eval(Operator::NotIn, json!(field), json!([upper]), true));
+            assert!(!eval(Operator::NotIn, json!(field), json!([lower]), true));
+            assert!(!eval(Operator::In, json!(field), json!([upper]), false));
+            assert!(eval(Operator::In, json!(field), json!([lower]), false));
+            assert!(eval(Operator::NotIn, json!(field), json!([upper]), false));
+            assert!(!eval(Operator::NotIn, json!(field), json!([lower]), false));
+        }
+        assert!(!eval(Operator::In, json!(true), json!(["FALSE"]), true));
+        assert!(eval(Operator::NotIn, json!(true), json!(["FALSE"]), true));
+    }
+
+    #[test]
     fn test_in_and_not_in_are_false_on_uncomparable_fields() {
         for field in [json!(null), json!([1]), json!({"a": 1})] {
             assert!(!eval(Operator::In, field.clone(), json!([1]), false));
@@ -395,6 +416,16 @@ mod tests {
             json!("^GET"),
             true
         ));
+    }
+
+    #[test]
+    fn test_regex_reads_a_number_as_text_and_skips_lists() {
+        assert!(eval(Operator::ReMatch, json!(200), json!("^2"), false));
+        assert!(eval(Operator::ReNotMatch, json!(200), json!("^x"), false));
+        for field in [json!(null), json!([1]), json!({"a": 1})] {
+            assert!(!eval(Operator::ReMatch, field.clone(), json!("1"), false));
+            assert!(!eval(Operator::ReNotMatch, field, json!("1"), false));
+        }
     }
 
     #[test]

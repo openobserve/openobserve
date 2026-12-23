@@ -147,7 +147,6 @@ const savedAlert = {
   tz_offset: 0,
   owner: "root@example.com",
   last_edited_by: "root@example.com",
-  workflows: ["wf-1"],
   pending_period_sec: 60,
   keep_firing_for: 0,
   recovery_destinations: [],
@@ -182,10 +181,8 @@ const stubs = {
   CompareWithPast: true,
   Advanced: true,
   PreviewAlert: true,
-  AlertSummary: true,
   AnomalyDetectionConfig: true,
   AnomalyAlerting: true,
-  AnomalySummary: true,
   AnomalyDataPreview: true,
   JsonEditor: true,
   InlineSelectFolderDropdown: true,
@@ -311,8 +308,10 @@ describe("AddAlert calibration handoff", () => {
     expect(vm().formData.keep_firing_for).toBe(300);
     expect(vm().formData.trigger_condition.silence).toBe(45);
     expect(vm().formData.destinations).toEqual(["ops-pager"]);
-    expect(vm().formData.workflows).toEqual(["wf-1"]);
     expect(vm().alertDraft.hasUnsavedChanges()).toBe(true);
+    expect(vm().unsavedChanges.map((c: { path: string }) => c.path)).toContain(
+      "trigger_condition.silence",
+    );
     expect(banner()?.getAttribute("data-severity")).toBe("info");
     expect(bannerText()).toContain("Hold for 1 minute → 2 minutes");
     expect(bannerText()).toContain("Cooldown period 10 minutes → 45 minutes");
@@ -341,15 +340,16 @@ describe("AddAlert calibration handoff", () => {
     expect((input.element as HTMLInputElement).value).toBe("2");
   });
 
-  it("a stored draft is never overwritten", async () => {
-    const seedDraft = async () => {
-      await mountEditor(savedAlert, "");
-      await editSilence(99);
-      window.dispatchEvent(new Event("pagehide"));
-      wrapper!.unmount();
-      writeAlertEditHandoff(handoff());
-    };
+  // One stored draft per test: three editor mounts each, so no test nears the time limit.
+  const seedDraft = async () => {
+    await mountEditor(savedAlert, "");
+    await editSilence(99);
+    window.dispatchEvent(new Event("pagehide"));
+    wrapper!.unmount();
+    writeAlertEditHandoff(handoff());
+  };
 
+  it("a stored draft is never overwritten: Continue keeps the draft", async () => {
     await seedDraft();
     await mountEditor();
     clickRestore("editor-draft-continue");
@@ -358,9 +358,9 @@ describe("AddAlert calibration handoff", () => {
     expect(vm().formData.pending_period_sec).toBe(1);
     expect(banner()?.getAttribute("data-severity")).toBe("warning");
     expect(bannerText()).toContain("this alert has unsaved changes");
-    wrapper!.unmount();
-    localStorage.clear();
+  });
 
+  it("a stored draft is never overwritten: Escape keeps the saved alert", async () => {
     await seedDraft();
     await mountEditor();
     pressEscape();
@@ -368,9 +368,9 @@ describe("AddAlert calibration handoff", () => {
     expect(vm().formData.trigger_condition.silence).toBe(10);
     expect(vm().formData.pending_period_sec).toBe(1);
     expect(bannerText()).toContain("this alert has unsaved changes");
-    wrapper!.unmount();
-    localStorage.clear();
+  });
 
+  it("a stored draft is never overwritten: discarding it applies the handoff", async () => {
     await seedDraft();
     await mountEditor();
     clickRestore("o-dialog-secondary-btn");
@@ -540,6 +540,13 @@ describe("AddAlert calibration handoff", () => {
     expect(vm().alertDraft.hasUnsavedChanges()).toBe(false);
     expect(banner()?.getAttribute("data-severity")).toBe("info");
     expect(bannerText()).toBe("Opened from an Alert calibration finding.");
+  });
+
+  it("a review handoff leaves the Advanced tab a restored draft opened, so its field shows", async () => {
+    await mountEditor();
+    vm().formTab = "advanced";
+    vm().focusManager.focusField("pending_period");
+    expect(vm().formTab).toBe("condition");
   });
 
   it("Save after a handoff is the ordinary save", async () => {

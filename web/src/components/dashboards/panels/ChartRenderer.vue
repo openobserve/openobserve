@@ -397,8 +397,9 @@ export default defineComponent({
     };
 
     const legendSelectChangedFn = (params: any) => {
+      const showsAll = Object.values(params.selected).every((value: any) => value === false);
       // check if all series are selected (all will be false)
-      if (Object.values(params.selected).every((value: any) => value === false)) {
+      if (showsAll) {
         // set all series to true
         Object.keys(params.selected).forEach((name: any) => {
           params.selected[name] = true;
@@ -412,14 +413,18 @@ export default defineComponent({
         });
       }
 
+      const series = props.data?.options?.series ?? [];
       // A series left out of the legend has no entry to toggle, so it follows the series it overlays.
-      for (const series of props.data?.options?.series ?? []) {
-        if (series?._legendFollows !== undefined) {
-          params.selected[series.name] = params.selected[series._legendFollows] !== false;
+      for (const entry of series) {
+        if (entry?._legendFollows !== undefined) {
+          params.selected[entry.name] = params.selected[entry._legendFollows] !== false;
+        } else if (entry?._hiddenFromLegend) {
+          // ECharts leaves it out of the selection map, so without this it stays drawn beside an isolated series.
+          params.selected[entry.name] = showsAll;
         }
-        // A series an override hides from the chart shows only while it is the one clicked.
-        if (series?._hiddenFromChart && params.name !== series.name) {
-          params.selected[series.name] = false;
+        // A series an override hides from the chart shows only while it is the one isolated.
+        if (entry?._hiddenFromChart && (showsAll || params.name !== entry.name)) {
+          params.selected[entry.name] = false;
         }
       }
 
@@ -432,8 +437,10 @@ export default defineComponent({
         // set selected array
         legendOption.selected = params.selected;
 
-        // set options with selected object
-        chart?.setOption({ legend: [legendOption] }, { lazyUpdate: true });
+        // A series hidden since the first render has marker data ECharts never built; a lazy update
+        // lets the click's own highlight blur it and throw, which leaves the chart deaf to clicks.
+        const lazyUpdate = !series.some((entry: any) => entry?._hiddenFromChart);
+        chart?.setOption({ legend: [legendOption] }, { lazyUpdate });
       }
     };
 
@@ -581,6 +588,9 @@ export default defineComponent({
       });
     };
 
+    // A bar gauge draws each row at its 0-1 fill against a row axis, so an alert reads the row's own value.
+    const isBarGauge = () => props.data?.chartType === "bar-gauge";
+
     // Handle ECharts contextmenu event when clicking on data points
     const handleContextMenu = (params: any) => {
       if (isLineStrokeEvent(params)) {
@@ -619,7 +629,9 @@ export default defineComponent({
       let dataPointValue = null;
 
       // For bar and line charts, get the value from the data
-      if (params.value !== undefined && params.value !== null) {
+      if (isBarGauge()) {
+        dataPointValue = params.data?.rawValue;
+      } else if (params.value !== undefined && params.value !== null) {
         // For array format [x, y], take y value
         if (Array.isArray(params.value)) {
           dataPointValue = params.value[1] !== undefined ? params.value[1] : params.value[0];
@@ -749,9 +761,71 @@ export default defineComponent({
       );
     };
 
+    const cursorPixel = (event: MouseEvent): PixelPoint | null => {
+      const rect = chartRef.value?.getBoundingClientRect();
+      return rect ? [event.clientX - rect.left, event.clientY - rect.top] : null;
+    };
+
+    // A dial is its disc plus its title line, which may run past the disc up to the title's width.
+    // Both are placed as ECharts' GaugeView places them.
+    const dialContains = (dial: any, [x, y]: PixelPoint): boolean => {
+      const width = chart.getWidth();
+      const height = chart.getHeight();
+      const length = (value: string | number, whole: number) =>
+        echarts.number.parsePercent(value, whole);
+      const radius = length(dial.get("radius"), Math.min(width, height) / 2);
+      const dx = x - length(dial.get("center")[0], width);
+      const dy = y - length(dial.get("center")[1], height);
+      const title = dial.getData().getItemModel(0).getModel("title");
+      const [titleX, titleY] = title.get("offsetCenter");
+      const onTitle =
+        Math.abs(dx - length(titleX, radius)) <= Number(title.get("width")) / 2 &&
+        Math.abs(dy - length(titleY, radius)) <= Number(title.get("fontSize")) / 2;
+      return Math.hypot(dx, dy) <= radius || onTitle;
+    };
+
+    // A silent gauge only overlays a dial, with the same disc and title line.
+    const dialAt = (pixel: PixelPoint) =>
+      chart
+        .getModel()
+        .getSeriesByType("gauge")
+        .find((dial: any) => !dial.get("silent") && dialContains(dial, pixel));
+
+    // A dial's value and title are silent text, so a right-click inside the dial stands in for one on its arc.
+    const openDialPointMenu = (event: MouseEvent): boolean => {
+      const pixel = cursorPixel(event);
+      const drawing: HTMLElement | undefined = chart?.getZr().painter.getViewportRoot();
+      // The tooltip can be entered and sits over the dial; a right-click there is for copying its text.
+      const dial = pixel && drawing?.contains(event.target as Node) ? dialAt(pixel) : null;
+      if (!pixel || !dial) return false;
+      handleContextMenu({
+        ...dial.getDataParams(0),
+        event: { event, offsetX: pixel[0], offsetY: pixel[1] },
+        type: "contextmenu",
+      });
+      return true;
+    };
+
+    const openBarGaugeRowAlert = (event: MouseEvent, option: any) => {
+      const pixel = cursorPixel(event);
+      const point = pixel ? chart?.convertFromPixel({ gridIndex: 0 }, pixel) : null;
+      const row = Array.isArray(point)
+        ? point[option?.yAxis?.[0]?.type === "category" ? 1 : 0]
+        : -1;
+      const value = (option?.series ?? [])
+        .map((series: any) => series?.data?.[row]?.rawValue)
+        .find((rawValue: unknown) => rawValue !== undefined);
+      // No row under the cursor has no threshold to offer, so the browser keeps its own menu.
+      if (typeof value !== "number") return;
+      event.preventDefault();
+      event.stopPropagation();
+      emit("domcontextmenu", { x: event.clientX, y: event.clientY, value });
+    };
+
     // Handle native DOM contextmenu event for alert creation
     // This handles right-clicks anywhere on the chart (including empty space)
     const handleNativeContextMenu = async (event: MouseEvent) => {
+      if (props.contextMenuPoints && openDialPointMenu(event)) return;
       // Empty space opens only the alert menu; without it the browser keeps its own menu.
       if (!props.contextMenuAlert) return;
       // Get chart type from the first series
@@ -760,6 +834,10 @@ export default defineComponent({
       const chartType = option?.series?.[0]?.type;
 
       if (!chartType || !CONTEXT_MENU_SERIES_TYPES.includes(chartType)) {
+        return;
+      }
+      if (isBarGauge()) {
+        openBarGaugeRowAlert(event, option);
         return;
       }
 

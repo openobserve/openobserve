@@ -199,7 +199,7 @@ describe("ONavbar", () => {
         "logstreams,pipelines,functionList,enrichmentTables,telemetryAdvisor,fleet",
       );
       // The children `requires` removed still reach the group.
-      expect(data.attributes("data-filtered")).toBe("workflows,ingestion");
+      expect(data.attributes("data-filtered")).toBe("ingestion");
     });
 
     it("collapses Alerts into Reliability and leaves Reports a separate link", () => {
@@ -222,7 +222,7 @@ describe("ONavbar", () => {
         "alertList,alertDestinations,alertTemplates,alertLibrary,autoInvestigate,autoresolve,alertCalibration,onCallResponses,onCallTeams,onCallRouting,onCallMine",
       );
       expect(reliability.attributes("data-filtered")).toBe(
-        "alertSources,sloList,incidentList,downtimes",
+        "alertSources,sloList,incidentList,incidentMap,downtimes",
       );
       expect(wrapper.find('[data-test="menu-link-reports-item"]').exists()).toBe(true);
     });

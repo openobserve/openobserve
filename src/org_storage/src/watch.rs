@@ -46,20 +46,10 @@ pub async fn watch() -> Result<(), anyhow::Error> {
                     continue;
                 };
                 let org_id = entry.org_id.clone();
-                let provider = match crate::get_provider(&org_id, entry.provider_type, &entry.data)
-                    .await
-                {
-                    Ok(provider) => provider,
-                    Err(err) => {
-                        log::error!(
-                            "[org_storage] error getting provider for org {org_id} which was synced via events, skipping update : {err}"
-                        );
-                        continue;
-                    }
-                };
-                log::info!("[org_storage]: received provider info via nats org {org_id}");
-                infra::storage::add_account(&org_id, provider).await;
-                crate::db::update_cached_entry(entry).await;
+                let installed = crate::install_announced(entry).await;
+                log::info!(
+                    "[org_storage]: received provider info via nats org {org_id}, installed: {installed}"
+                );
             }
             Event::Delete(ev) => {
                 let Some(org_id) = ev.key.strip_prefix(OSP_PREFIX).filter(|id| !id.is_empty())

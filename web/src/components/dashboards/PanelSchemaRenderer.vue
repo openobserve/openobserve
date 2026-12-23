@@ -459,6 +459,7 @@ import {
   inject,
   nextTick,
   defineAsyncComponent,
+  h,
   provide,
   onMounted,
   onUnmounted,
@@ -469,15 +470,16 @@ import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import { chartColor } from "@/utils/chartTheme";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { gt, raw, useI18nTyped } from "@/types/i18n";
 import { usePanelTitle } from "@/composables/dashboard/usePanelTitle";
 import { usePanelDataLoader } from "@/composables/dashboard/usePanelDataLoader";
 import { convertPanelData } from "@/utils/dashboard/convertPanelData";
+import { isTrellisActive } from "@/utils/dashboard/chartTypeGroups";
 import {
   CustomChartSkippedError,
   panelRefreshEpoch,
   type CustomChartContext,
-} from "@/utils/dashboard/convertCustomChartData";
+} from "@/utils/dashboard/customChartRun";
 import type { CustomChartRun } from "@/utils/dashboard/customChartSandbox";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import { getDataValue } from "@/utils/dashboard/aliasUtils";
@@ -485,7 +487,7 @@ import { showsMissingValue } from "@/utils/dashboard/tableConfigUtils";
 import useDashboardPanelData from "@/composables/dashboard/useDashboardPanel";
 import { useRoute, useRouter } from "vue-router";
 import useNotifications from "@/composables/useNotifications";
-import { validateSQLPanelFields } from "@/utils/dashboard/panelValidation";
+import { panelAxisLabels, validateSQLPanelFields } from "@/utils/dashboard/panelValidation";
 import { useAnnotationsData } from "@/composables/dashboard/useAnnotationsData";
 import { usePanelAnnotationSources } from "@/composables/dashboard/usePanelAnnotationSources";
 import QueryAnnotationTooltip from "./QueryAnnotationTooltip.vue";
@@ -549,6 +551,7 @@ import type { TreemapNotice } from "@/utils/dashboard/convertTreemapData";
 import type { FunnelNotice } from "@/utils/dashboard/convertFunnelData";
 import type { FlameGraphNotice } from "@/utils/dashboard/convertFlameGraphPanelData";
 import type { BoxplotNotice } from "@/utils/dashboard/convertBoxplotData";
+import type { HostmapNotice } from "@/utils/dashboard/convertHostmapData";
 
 interface CustomChartVariable {
   name: string;
@@ -595,10 +598,20 @@ const LogsPanelRenderer = defineAsyncComponent(() => import("./panels/LogsPanelR
 const AddAnnotation = defineAsyncComponent(() => {
   return import("./addPanel/AddAnnotation.vue");
 });
-// Statically imported by several route-level components, so it cannot be
-// code-split into its own chunk — import it statically to avoid the mixed
-// dynamic/static import build warning.
-import CustomChartSandboxRenderer from "./panels/CustomChartSandboxRenderer.vue";
+// A failed chunk shows the load error; no Retry, since a browser repeats the failure until the page reloads.
+const loadCustomChartSandbox = () => import("./panels/CustomChartSandboxRenderer.vue");
+const CustomChartSandboxRenderer = defineAsyncComponent({
+  loader: loadCustomChartSandbox,
+  loadingComponent: PanelChartPlaceholder,
+  delay: 0,
+  errorComponent: () =>
+    h(OEmptyState, {
+      size: "block",
+      preset: "load-error",
+      description: gt("emptyState.loadError.reloadPage"),
+      hideAction: true,
+    }),
+});
 
 const AlertContextMenu = defineAsyncComponent(() => {
   return import("./AlertContextMenu.vue");
@@ -828,6 +841,7 @@ export default defineComponent({
     "funnel-notice-update",
     "flame-graph-notice-update",
     "boxplot-notice-update",
+    "hostmap-notice-update",
     "panel-diagnostics-update",
     "sparkline-warning-update",
     "is-partial-data-update",
@@ -906,6 +920,7 @@ export default defineComponent({
     const funnelNotice = ref<FunnelNotice | null>(null);
     const flameGraphNotice = ref<FlameGraphNotice | null>(null);
     const boxplotNotice = ref<BoxplotNotice | null>(null);
+    const hostmapNotice = ref<HostmapNotice | null>(null);
 
     const chartPanelStyle = ref({
       height: "100%",
@@ -1038,6 +1053,8 @@ export default defineComponent({
       exemplarsOverride,
       injectedExemplars,
     } = toRefs(props);
+    // Download the sandbox with the query, not after it, so a report is less likely to show the placeholder.
+    if (panelSchema.value?.type === "custom_chart") loadCustomChartSandbox().catch(() => {});
 
     const textPanelVariablesData = computed(() =>
       withTimeRangeVariables(
@@ -1612,21 +1629,9 @@ export default defineComponent({
         return errors;
       }
 
-      const currentXLabel =
-        panelSchema?.value?.type == "table"
-          ? t("panel.firstColumn")
-          : panelSchema?.value?.type == "h-bar"
-            ? t("panel.yAxisShort")
-            : t("panel.xAxisShort");
+      const labels = panelAxisLabels(t, panelSchema?.value?.type);
 
-      const currentYLabel =
-        panelSchema?.value?.type == "table"
-          ? t("panel.otherColumn")
-          : panelSchema?.value?.type == "h-bar"
-            ? t("panel.xAxisShort")
-            : t("panel.yAxisShort");
-
-      validateSQLPanelFields(t, panelSchema.value, 0, currentXLabel, currentYLabel, errors, true);
+      validateSQLPanelFields(t, panelSchema.value, 0, labels.x, labels.y, errors, true);
 
       return errors;
     });
@@ -1876,6 +1881,7 @@ export default defineComponent({
           funnelNotice.value = panelData.value?.extras?.funnelNotice ?? null;
           flameGraphNotice.value = panelData.value?.extras?.flameGraphNotice ?? null;
           boxplotNotice.value = panelData.value?.extras?.boxplotNotice ?? null;
+          hostmapNotice.value = panelData.value?.extras?.hostmapNotice ?? null;
 
           // A new run reports its own outcome; with no run left there is nothing to report it.
           if (!showsCustomChartError.value || !customChartRun.value) {
@@ -1896,6 +1902,7 @@ export default defineComponent({
           funnelNotice.value = null;
           flameGraphNotice.value = null;
           boxplotNotice.value = null;
+          hostmapNotice.value = null;
           errorDetail.value = {
             message: error?.message,
             code: error?.code || "",
@@ -1908,6 +1915,7 @@ export default defineComponent({
         funnelNotice.value = null;
         flameGraphNotice.value = null;
         boxplotNotice.value = null;
+        hostmapNotice.value = null;
         // if no data is available, then show the default data
         // if there is an error config in the panel schema, then show the default data on error
         // if no default data on error is set, then show the custom error message
@@ -2327,6 +2335,13 @@ export default defineComponent({
       boxplotNoticeWithCap,
       (value) => {
         emit("boxplot-notice-update", value);
+      },
+      { immediate: true },
+    );
+    watch(
+      hostmapNotice,
+      (value) => {
+        emit("hostmap-notice-update", value);
       },
       { immediate: true },
     );
@@ -2867,20 +2882,11 @@ export default defineComponent({
       t,
     });
 
-    // Trellis only applies when EVERY query has a breakdown field (each
-    // breakdown value becomes a subplot). Mirrors the converter's isTrellis.
-    const allQueriesHaveBreakdown = computed(
-      () =>
-        (panelSchema.value?.queries?.length ?? 0) > 0 &&
-        panelSchema.value.queries.every((q: any) => (q?.fields?.breakdown?.length ?? 0) > 0),
-    );
+    // The converter draws from the shown queries, so the frame must judge the trellis from them too.
+    const trellisDrawn = computed(() => isTrellisActive(filteredPanelSchema.value));
 
     const chartPanelHeight = computed(() => {
-      if (
-        allQueriesHaveBreakdown.value &&
-        panelSchema.value.config?.trellis?.layout &&
-        !loading.value
-      ) {
+      if (trellisDrawn.value && !loading.value) {
         return chartPanelStyle.value.height;
       }
 
@@ -2888,11 +2894,7 @@ export default defineComponent({
     });
 
     const chartPanelClass = computed(() => {
-      if (
-        allQueriesHaveBreakdown.value &&
-        panelSchema.value.config?.trellis?.layout &&
-        !loading.value
-      ) {
+      if (trellisDrawn.value && !loading.value) {
         return "overflow-auto";
       }
 

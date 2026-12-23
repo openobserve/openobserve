@@ -72,8 +72,13 @@ export default class LogsVisualise {
     });
   }
 
-  // Visualize tab's root element. Rendered under v-show (Index.vue), so it is
-  // always attached but only *visible* when the Visualize tab is actually active.
+  // Clicks Visualize for a query the page refuses: the tab stays on Logs, so there is no panel editor to wait for.
+  async clickVisualiseTab() {
+    await selectLogsViewMode(this.page, "visualize");
+  }
+
+  // Visualize tab's root element. It mounts when Visualize first opens and stays mounted under v-show,
+  // so it is only *visible* while the Visualize tab is active.
   getPanelEditorContainer() {
     return this.page.locator('[data-test="panel-editor-container"]');
   }
@@ -549,10 +554,12 @@ export default class LogsVisualise {
   async waitForChartContent(page, timeout = 5000) {
     return page
       .waitForFunction(
-        () =>
-          document.querySelector(
+        () => {
+          const el = document.querySelector(
             '[data-test="chart-renderer"], [data-test="dashboard-panel-table"]'
-          )?.offsetParent !== null,
+          );
+          return !!el && el.offsetParent !== null;
+        },
         {},
         { timeout }
       )
@@ -820,12 +827,13 @@ export default class LogsVisualise {
   }
 
   async openPanelQueryInspector(panelName) {
+    // Gate on the saved panel first: right after the save toast the outgoing Logs chart-renderer can satisfy the render check, then unmount.
+    const dropdown = this.getPanelDropdown(panelName);
+    await dropdown.waitFor({ state: "visible", timeout: 20000 });
+
     // The Query Inspector item is v-if-gated on the panel's metaData, populated only after its query executes, so wait for the panel to render before opening the menu.
     await this.verifyChartRenders(this.page);
     await this.waitForPanelToLoadData();
-
-    const dropdown = this.getPanelDropdown(panelName);
-    await dropdown.waitFor({ state: "visible", timeout: 20000 });
 
     const inspectorBtn = this.page.locator('[data-test="dashboard-query-inspector-panel"]');
     // Opening the menu before the item mounts leaves it absent for that open, so re-open until it appears.

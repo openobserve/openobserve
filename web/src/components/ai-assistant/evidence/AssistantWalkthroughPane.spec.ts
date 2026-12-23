@@ -488,11 +488,8 @@ describe("AssistantWalkthroughPane", () => {
     const { wrapper } = mountPane(blocks);
     await open(wrapper, "c3");
     const fields = wrapper.get('[data-test="assistant-walkthrough-fields-c3"]');
-    expect(fields.findAll("dt").map((dt) => dt.text())).toEqual([
-      "Name",
-      "Stream Name",
-      "x_custom",
-    ]);
+    // "Stream" is en-US alerts.streamName, renamed from "Stream Name" in 48e220f385.
+    expect(fields.findAll("dt").map((dt) => dt.text())).toEqual(["Name", "Stream", "x_custom"]);
     const link = wrapper.get('[data-test="assistant-walkthrough-open-c3"]');
     expect(link.text()).toBe("Open alert");
     expect(link.attributes("href")).toContain("/alerts/a1");

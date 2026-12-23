@@ -10,6 +10,7 @@ const {
   waitForSearchable,
   deleteStreamOrFail,
   deleteSavedViewOrFail,
+  readConfig,
 } = require("../../utils/auto-run-helpers.js");
 const { pinAutoQuery } = require("../../utils/dashboard-auto-run-fixtures.js");
 const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
@@ -37,8 +38,7 @@ const ROWS = Array.from({ length: ROW_COUNT }, (_, i) => ({
 const OLDEST_US = ROWS[ROWS.length - 1]._timestamp;
 
 test.describe("Logs views, navigation and error messages (#17052)", () => {
-  // Tests run fully parallel and beforeAll runs once per worker, so each worker seeds its own stream.
-  // Each test creates the saved views it reads under unique names; afterAll deletes this worker's.
+  // Tests run fully parallel, and a worker runs beforeAll/afterAll once per test group it gets, not once in all.
   const createdViews = [];
   let RUN;
   let STREAM;
@@ -55,7 +55,7 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
 
   test.afterAll(async ({ request }) => {
     const errors = [];
-    for (const id of createdViews)
+    for (const id of createdViews.splice(0))
       await deleteSavedViewOrFail(request, ORG, id).catch((e) =>
         errors.push(e.message),
       );
@@ -121,6 +121,8 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
       await expect
         .poll(() => pm.logsPage.logsUrlTimeParams(), { timeout: 30000 })
         .toEqual({ period: null, from: String(from), to: String(to) });
+      // Rows stream in newest-first partitions; Share turns on only once the whole run is in.
+      await pm.logsPage.expectShareLinkButtonEnabled();
       expect(await pm.logsPage.getResultHitsCount()).toBe(inWindow);
 
       await page.reload();
@@ -130,6 +132,7 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
         from: String(from),
         to: String(to),
       });
+      await pm.logsPage.expectShareLinkButtonEnabled();
       expect(await pm.logsPage.getResultHitsCount()).toBe(inWindow);
     },
   );
@@ -297,7 +300,9 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
     "#17052 P3: Timechart Add To Dashboard is enabled once the chart loads, with no manual Run",
     { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
     async ({ page }) => {
-      // The Timechart tab holding this button needs ZO_TIMECHART_ENABLED, which both regression workflows set.
+      // The Timechart tab needs ZO_TIMECHART_ENABLED, read from the org config because the bootstrap /config omits it.
+      const config = await readConfig(page.request, ORG);
+      test.skip(!config.timechart_enabled, "timechart_enabled is false on this server");
       await pinAutoQuery(page, false);
       await pm.logsPage.openLogsWithParams(STREAM, {
         period: "6h",

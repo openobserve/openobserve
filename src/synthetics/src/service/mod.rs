@@ -89,10 +89,24 @@ pub(crate) async fn remove_ownership(_org: &str, _obj: &str, _parent: &str, _par
 pub(crate) async fn remove_object_grants(_org: &str, _object: &str) {}
 
 #[cfg(not(feature = "enterprise"))]
-pub(crate) async fn set_parent_relation(_id: &str, _ty: &str, _parent: &str, _parent_ty: &str) {}
+pub(crate) async fn set_parent_relation(
+    _org: &str,
+    _id: &str,
+    _ty: &str,
+    _parent: &str,
+    _parent_ty: &str,
+) {
+}
 
 #[cfg(not(feature = "enterprise"))]
-pub(crate) async fn remove_parent_relation(_id: &str, _ty: &str, _parent: &str, _parent_ty: &str) {}
+pub(crate) async fn remove_parent_relation(
+    _org: &str,
+    _id: &str,
+    _ty: &str,
+    _parent: &str,
+    _parent_ty: &str,
+) {
+}
 
 pub mod checks;
 pub mod composition;
@@ -176,6 +190,8 @@ mod tests {
     /// added to any of the other four through unguarded.
     #[test]
     fn every_broadcast_is_gated_on_super_cluster_being_enabled() {
+        const NON_PUBLISH_READS: usize = 2;
+
         let any = any_publish_prefix();
         // Assembled at runtime, or this line would count as a guard itself.
         let guard = ["super_cluster", "enabled"].join(".");
@@ -204,7 +220,6 @@ mod tests {
              table layer"
         );
         // `location_entry` and `super_cluster_enabled` read the flag without publishing
-        const NON_PUBLISH_READS: usize = 2;
         assert_eq!(
             guards,
             publishes + NON_PUBLISH_READS,

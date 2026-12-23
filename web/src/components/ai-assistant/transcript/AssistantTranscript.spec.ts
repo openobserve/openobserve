@@ -860,6 +860,38 @@ describe("AssistantTranscript", () => {
     );
   });
 
+  it("ends the log in a band under Jump to latest that takes the clicks, so nothing hidden there is live (#18031)", async () => {
+    const session = liveSession([prompt("q", "t1"), reply("a")]);
+    const { wrapper } = mountLive(session);
+    const band = () => log(wrapper).find('[data-test="assistant-transcript-jump-band"]');
+    const pad = "scroll-pb-[calc(var(--o-composer-h,0rem)+4.75rem)]";
+    expect(band().exists()).toBe(false);
+    session.ui.follow = false;
+    await flushPromises();
+    // In the log, so a wheel over it scrolls; stacked over the turns with no height of its own, so it moves no line.
+    expect(band().classes()).toEqual(
+      expect.arrayContaining(["sticky", "z-40", "h-0", "-bottom-3"]),
+    );
+    expect(band().classes()).not.toContain("pointer-events-none");
+    // It reaches past the 2.75 rem button's top, and a control tabbed to under it scrolls clear of it.
+    expect(band().get("div").classes()).toContain("h-19");
+    expect(log(wrapper).classes()).toContain(pad);
+    expect(
+      log(wrapper)
+        .classes()
+        .some((name) => name.startsWith("mask-")),
+    ).toBe(false);
+    expect(wrapper.get('[data-test="assistant-transcript-jump-row"]').classes()).toEqual(
+      expect.arrayContaining(["bottom-[calc(var(--o-composer-h,0rem)+0.75rem)]", "justify-center"]),
+    );
+    await wrapper.setProps({ density: "roomy" });
+    expect(band().classes()).toContain("-bottom-4");
+    session.ui.follow = true;
+    await flushPromises();
+    expect(band().exists()).toBe(false);
+    expect(log(wrapper).classes()).not.toContain(pad);
+  });
+
   it("gives each answer the anchor its share link lands on", async () => {
     const { wrapper } = mountLive(liveSession([prompt("q", "t1"), reply("a")]));
     expect(wrapper.get('[data-test="assistant-answer-t1"]').attributes("id")).toBe("answer-t1");

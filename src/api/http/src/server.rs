@@ -145,12 +145,7 @@ fn otel_layer() -> OtelAxumLayer {
 }
 
 fn otel_span_filter(path: &str) -> bool {
-    otel_span_wanted(path, config::meta::logger::otel_middleware_enabled(path))
-}
-
-/// The span records the raw path and query, and a hook URL may hold a pasted credential.
-fn otel_span_wanted(path: &str, enabled: bool) -> bool {
-    enabled && !path.contains("/workflows/hooks/")
+    config::meta::logger::otel_middleware_enabled(path)
 }
 
 /// Resolves when the process is told to stop. The OS signals are listened to once, however many
@@ -234,9 +229,6 @@ async fn wait_for_signal() {
 
 async fn go_offline() {
     shutdown_started().await;
-    // Before going offline: a peer takes the hook worker lock once this node leaves the node list.
-    #[cfg(feature = "enterprise")]
-    crate::service::workflows::http_trigger::worker::drain_on_shutdown().await;
     if let Err(e) = common::infra::cluster::set_offline().await {
         log::error!("set offline failed: {e}");
     }
@@ -291,20 +283,6 @@ mod tests {
             .unwrap();
         app.oneshot(request).await.unwrap();
         *warnings.lock().unwrap()
-    }
-
-    #[test]
-    fn hook_routes_never_get_a_request_span() {
-        assert!(!otel_span_wanted(
-            "/api/v2/acme/workflows/hooks/o2wh_abc",
-            true
-        ));
-        assert!(!otel_span_wanted(
-            "/base/api/v2/acme/workflows/hooks/t1/runs/r1",
-            true
-        ));
-        assert!(otel_span_wanted("/api/acme/_search", true));
-        assert!(!otel_span_wanted("/api/acme/_search", false));
     }
 
     #[tokio::test]

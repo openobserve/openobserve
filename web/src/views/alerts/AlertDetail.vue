@@ -131,6 +131,25 @@
         <!-- Icons only on a phone, so the header's actions stay on one row. -->
         <span class="max-sm:hidden">{{ t("alerts.runbook") }}</span>
       </OButton>
+      <OTooltip
+        v-if="!unavailable && autoResolve.shown"
+        :content="triageBlocked"
+        :disabled="!triageBlocked"
+      >
+        <span class="inline-flex">
+          <OButton
+            variant="outline"
+            size="sm-action"
+            icon-left="build"
+            :disabled="!!triageBlocked"
+            :aria-label="t('alerts.autoresolve.triage')"
+            data-test="alerts-alertdetail-autoresolve-triage"
+            @click="autoResolve.open(autoResolveRow, 'triage')"
+          >
+            <span class="max-sm:hidden">{{ t("alerts.autoresolve.triage") }}</span>
+          </OButton>
+        </span>
+      </OTooltip>
       <AlertHeaderActions
         v-if="showHeaderActions"
         :alert-id="alertId"
@@ -463,6 +482,11 @@
       :submit="anomalyMuteActions.extendUntil"
       @settled="onAckMuteChanged"
     />
+    <AlertAutoResolveDrawer
+      v-if="autoResolve.drawer"
+      v-bind="autoResolve.drawer"
+      @update:open="autoResolve.setOpen"
+    />
   </OPageLayout>
 </template>
 
@@ -486,6 +510,11 @@ import AlertGroupChart from "@/components/alerts/AlertGroupChart.vue";
 import AlertGroupHistory from "@/components/alerts/AlertGroupHistory.vue";
 import AlertGroupsTable from "@/components/alerts/AlertGroupsTable.vue";
 import AlertHeaderActions from "@/components/alerts/AlertHeaderActions.vue";
+import AlertAutoResolveDrawer from "@/components/alerts/AlertAutoResolveDrawer.vue";
+import {
+  useAlertListAutoResolve,
+  type AlertListAutoResolveRow,
+} from "@/components/alerts/useAlertListAutoResolve";
 import AckChip from "@/components/alerts/AckChip.vue";
 import MutedChip from "@/components/alerts/downtimes/MutedChip.vue";
 import LeaseChip from "@/components/alerts/LeaseChip.vue";
@@ -689,6 +718,20 @@ const isSloAlertView = computed(() => isSloAlert(alert.value));
 const editAnomalyLocked = computed(
   () => anomalyLocked.value && (isAnomalyAlert.value || isSloAlertView.value),
 );
+// The alert list's gate and lock, so Triage shows and locks here as the list's wrench does.
+const autoResolve = useAlertListAutoResolve(() => editAnomalyLocked.value, anomalyLockedReason);
+const autoResolveRow = computed<AlertListAutoResolveRow>(() => ({
+  alert_id: alertId.value,
+  name: alert.value?.name || alertId.value,
+  // The list marks every alert that is not scheduled through this one field.
+  is_real_time:
+    alert.value?.is_real_time === true || isCompositeAlert.value || isAnomalyAlert.value,
+  folder_name: { id: folderId.value },
+}));
+const triageBlocked = computed<I18nText | undefined>(() => {
+  const { lockedReason, unsupported } = autoResolve.action(autoResolveRow.value);
+  return lockedReason ?? (unsupported ? t("alerts.autoresolve.scheduledOnly") : undefined);
+});
 const sloId = computed(() => sloIdOf(alert.value));
 // The alert GET carries `slo_condition` but not the SLO's NAME, which is the
 // one thing a human recognises. One extra fetch; failure degrades to the id.

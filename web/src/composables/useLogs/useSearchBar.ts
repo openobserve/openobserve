@@ -36,7 +36,7 @@ import useNotifications from "@/composables/useNotifications";
 import useSearchWebSocket from "@/composables/useSearchWebSocket";
 import useSearchStream from "@/composables/useLogs/useSearchStream";
 import useStreamFields from "@/composables/useLogs/useStreamFields";
-import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
+import { armSelectList } from "@/utils/query/quickModeFieldList";
 import { isCrossLinkingEnabledForStream } from "@/utils/crossLinking";
 import { raw } from "@/types/i18n";
 import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
@@ -336,13 +336,8 @@ export const useSearchBar = (t: TranslateFn) => {
       // flashes before the new fields land.
       searchObj.meta.searchApplied = false;
 
-      // Build UNION query once
       const streams = searchObj.data.stream.selectedStream;
-      const unionquery = streams
-        .map((stream: string) => `SELECT [FIELD_LIST] FROM "${stream}"`)
-        .join(" UNION ALL BY NAME ");
-
-      const query = searchObj.meta.sqlMode ? queryStr || unionquery : "";
+      const sqlMode = searchObj.meta.sqlMode;
 
       // Fetch all stream data in parallel
       const streamDataPromises = streams.map((stream: string) =>
@@ -390,15 +385,19 @@ export const useSearchBar = (t: TranslateFn) => {
           streamFieldNames.has(fieldName),
         );
 
-      // Replace field list in query
-      const fieldList =
-        searchObj.meta.quickMode && searchObj.data.stream.interestingFieldList.length > 0
-          ? searchObj.data.stream.interestingFieldList
-              .map((field: string) => quoteSqlIdentifierIfNeeded(field))
-              .join(",")
-          : "*";
-
-      const finalQuery = query.replace(/\[FIELD_LIST\]/g, fieldList);
+      const quickFields = searchObj.meta.quickMode
+        ? searchObj.data.stream.interestingFieldList
+        : [];
+      // An arm that names a field its stream lacks fails the whole UNION, so each arm gets its own list.
+      const unionQuery = streams
+        .map((stream: string, i: number) => {
+          const own = new Set<string>(
+            (streamDataResults[i]?.schema ?? []).map((field: { name: string }) => field.name),
+          );
+          return `SELECT ${armSelectList(quickFields, own)} FROM "${stream}"`;
+        })
+        .join(" UNION ALL BY NAME ");
+      const finalQuery = sqlMode ? queryStr || unionQuery : "";
 
       // Update query related states
       searchObj.data.editorValue = finalQuery;

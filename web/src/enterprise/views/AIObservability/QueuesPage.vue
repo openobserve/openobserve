@@ -23,7 +23,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <OPageLayout
     data-test="ai-queues-page"
     :title="t('aiObservability.nav.queues')"
-    :subtitle="t('aiObservability.subtitle.queues')"
     icon="fact-check"
     bleed
     :scroll="false"
@@ -55,13 +54,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @row-click="openDetail"
       >
         <template #toolbar-trailing>
-          <ORefreshButton
-            layout="inline"
-            variant="outline"
+          <AiRefreshControls
+            shortcut-id="aiQueuesRefresh"
+            data-test="ai-queues"
+            :is-loading="fetching"
             :last-run-at="lastUpdatedAt"
-            :loading="fetching"
-            data-test="ai-queues-refresh-btn"
-            @click="refreshQueues"
+            :cancellable="false"
+            @refresh="refreshQueues"
           />
         </template>
 
@@ -153,7 +152,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
 
         <template #cell-actions="{ row }">
-          <div class="flex justify-end">
+          <div class="flex items-center justify-end gap-1">
+            <OButton
+              variant="ghost"
+              size="icon-sm"
+              icon-left="edit"
+              :data-test="`ai-queues-edit-${row.id}`"
+              @click.stop="openEdit(row)"
+            >
+              <OTooltip side="bottom" :content="t('common.edit')" />
+            </OButton>
+            <OButton
+              variant="ghost-destructive"
+              size="icon-sm"
+              icon-left="delete"
+              :data-test="`ai-queues-delete-${row.id}`"
+              @click.stop="removeQueue(row)"
+            >
+              <OTooltip side="bottom" :content="t('common.delete')" />
+            </OButton>
             <OTag
               v-if="isCleared(row)"
               variant="success-soft"
@@ -164,13 +181,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OTag>
             <OButton
               v-else
-              variant="outline"
-              size="sm-toolbar"
+              variant="ghost"
+              size="icon-sm"
               icon-left="play-arrow"
+              :aria-label="t('aiObservability.queues.review')"
               data-test="ai-queues-review-btn"
               @click.stop="startReviewing(row)"
             >
-              {{ t("aiObservability.queues.review") }}
+              <OTooltip side="bottom" :content="t('aiObservability.queues.review')" />
             </OButton>
           </div>
         </template>
@@ -181,7 +199,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-model:open="createOpen"
       side="right"
       size="lg"
-      :title="t('aiObservability.queues.create.title')"
+      :title="
+        editingQueue
+          ? t('aiObservability.queues.editTitle')
+          : t('aiObservability.queues.create.title')
+      "
       form-id="new-queue-form"
       :primary-button-label="t('common.save')"
       :secondary-button-label="t('common.cancel')"
@@ -208,36 +230,38 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
           <!-- Score Configs (required) — bind one or more, pin each to a version -->
           <div class="flex flex-col gap-2">
-            <span class="inline-flex items-center gap-1">
-              <span
-                class="o-input-label text-compact text-input-label-text leading-tight font-medium"
-              >
-                {{ t("aiObservability.queues.create.scoreConfigsLabel")
-                }}<span aria-hidden="true"> *</span>
-              </span>
-              <OIcon name="info-outline" size="sm" class="text-text-secondary">
+            <OSelect
+              :model-value="addConfigModel"
+              :options="availableConfigOptions"
+              label-key="label"
+              value-key="value"
+              multiple
+              :label="t('aiObservability.queues.create.scoreConfigsLabel')"
+              required
+              :placeholder="scoreConfigPlaceholder"
+              :disabled="!availableConfigs.length"
+              :error-message="scoreConfigsError ? raw(scoreConfigsError) : undefined"
+              class="w-full"
+              data-test="ai-queues-create-add-config"
+              @update:model-value="onAddConfig"
+            >
+              <template #tooltip>
                 <OTooltip
                   :content="t('aiObservability.queues.create.scoreConfigsHint')"
                   max-width="20rem"
                 />
-              </OIcon>
-            </span>
-
+              </template>
+            </OSelect>
             <div
-              v-if="!formValues.scoreConfigs.length"
-              class="border-border-default rounded-default text-text-secondary flex items-center justify-center border border-dashed px-3 py-6 text-center text-xs"
-              data-test="ai-queues-create-configs-empty"
+              v-if="formValues.scoreConfigs.length"
+              class="divide-border-default flex flex-col divide-y"
             >
-              {{ t("aiObservability.queues.create.scoreConfigsEmpty") }}
-            </div>
-            <div v-else class="flex flex-col gap-2">
               <div
                 v-for="(cfg, i) in formValues.scoreConfigs"
                 :key="cfg.scoreConfigId"
-                class="border-status-info-text rounded-default bg-status-info-bg text-text-body flex items-center gap-2.5 border px-3 py-2 text-xs"
+                class="text-text-body flex items-center gap-2.5 py-2 text-xs"
                 :data-test="`ai-queues-create-config-${cfg.scoreConfigId}`"
               >
-                <span class="bg-status-info-text h-2 w-2 shrink-0 rounded-full" />
                 <OTruncatedText as="strong" class="flex-1 font-mono">{{ cfg.name }}</OTruncatedText>
                 <OTag type="evalDataType" :value="cfg.dataType" class="shrink-0" />
                 <OIcon name="keep-outline" size="sm" class="text-text-secondary shrink-0">
@@ -264,80 +288,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 />
               </div>
             </div>
-
-            <OSelect
-              v-if="availableConfigs.length"
-              :model-value="addConfigModel"
-              :options="availableConfigOptions"
-              label-key="label"
-              value-key="value"
-              multiple
-              :placeholder="t('aiObservability.queues.create.addScoreConfig')"
-              class="w-full"
-              data-test="ai-queues-create-add-config"
-              @update:model-value="onAddConfig"
-            />
-            <span
-              v-else-if="optionsLoading"
-              class="text-text-secondary text-2xs"
-              data-test="ai-queues-create-configs-loading"
-            >
-              {{ t("aiObservability.queues.create.loadingScoreConfigs") }}
-            </span>
-            <span
-              v-else-if="!configOptions.length"
-              class="text-text-secondary text-2xs"
-              data-test="ai-queues-create-no-configs"
-            >
-              {{ t("aiObservability.queues.create.noScoreConfigs") }}
-            </span>
-            <span
-              v-else
-              class="text-text-secondary text-2xs"
-              data-test="ai-queues-create-all-configs-added"
-            >
-              {{ t("aiObservability.queues.create.allScoreConfigsAdded") }}
-            </span>
-
-            <span
-              v-if="scoreConfigsError"
-              class="text-status-error-text text-2xs"
-              data-test="ai-queues-create-configs-error"
-            >
-              {{ scoreConfigsError }}
-            </span>
           </div>
 
           <!-- Target dataset (optional) -->
-          <div class="flex flex-col gap-1.5">
-            <span class="inline-flex items-center gap-1">
-              <span
-                class="o-input-label text-compact text-input-label-text leading-tight font-medium"
-              >
-                {{ t("aiObservability.queues.create.targetDatasetLabel") }}
-              </span>
-              <span class="text-text-secondary text-2xs font-normal">{{
-                t("common.optional")
-              }}</span>
-              <OIcon name="info-outline" size="sm" class="text-text-secondary">
-                <OTooltip
-                  :content="t('aiObservability.queues.create.targetDatasetHint')"
-                  max-width="20rem"
-                />
-              </OIcon>
-            </span>
-            <OSelect
-              :model-value="formValues.targetDatasetId"
-              :options="datasetOptions"
-              label-key="label"
-              value-key="value"
-              :placeholder="t('aiObservability.queues.create.targetDatasetNone')"
-              clearable
-              class="w-full"
-              data-test="ai-queues-create-target-dataset"
-              @update:model-value="setTargetDataset"
-            />
-          </div>
+          <OSelect
+            :model-value="formValues.targetDatasetId"
+            :options="datasetOptions"
+            label-key="label"
+            value-key="value"
+            :label="t('aiObservability.queues.create.targetDatasetLabel')"
+            :placeholder="t('aiObservability.queues.create.targetDatasetNone')"
+            clearable
+            class="w-full"
+            data-test="ai-queues-create-target-dataset"
+            @update:model-value="setTargetDataset"
+          >
+            <template #tooltip>
+              <OTooltip
+                :content="t('aiObservability.queues.create.targetDatasetHint')"
+                max-width="20rem"
+              />
+            </template>
+          </OSelect>
         </div>
       </OForm>
     </ODrawer>
@@ -345,6 +317,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
+import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { isInputFocused } from "@/utils/keyboardShortcuts";
+import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefreshControls.vue";
 import { useQuery } from "@tanstack/vue-query";
 import { llmQueuesQuery } from "@/services/llm-queues.service.queries";
 import { computed, onMounted, ref } from "vue";
@@ -362,7 +337,6 @@ import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OProgressBar from "@/lib/data/ProgressBar/OProgressBar.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
@@ -372,6 +346,7 @@ import OFormTextarea from "@/lib/forms/Input/OFormTextarea.vue";
 import { COL, type OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { forbiddenState } from "@/utils/featureGate";
+import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import { useNumberedRows } from "@/enterprise/components/onlineEvals/composables/useNumberedRows";
 import llmQueuesService, {
   type LlmQueue,
@@ -390,6 +365,7 @@ const { t } = useI18nTyped();
 const DASH = raw("—");
 const store = useStore();
 const router = useRouter();
+const { confirm } = useConfirmDialog();
 
 const orgId = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
 const orgQuery = computed(() => ({ org_identifier: orgId.value }));
@@ -502,7 +478,7 @@ const columns = computed<OTableColumnDef[]>(() => [
     accessorKey: "actions",
     sortable: false,
     isAction: true,
-    size: 130,
+    size: 176,
     meta: { align: "right" },
   },
 ]);
@@ -520,6 +496,15 @@ const columns = computed<OTableColumnDef[]>(() => [
 // Named handler: binding refresh straight to @click puts the MouseEvent in
 // `force`.
 const refreshQueues = () => refresh(true);
+
+useShortcuts([
+  {
+    id: "aiQueuesRefresh",
+    handler: () => {
+      if (!isInputFocused()) refreshQueues();
+    },
+  },
+]);
 
 async function refresh(force = true) {
   if (!orgId.value) return;
@@ -561,6 +546,8 @@ function startReviewing(row: LlmQueue) {
 // bespoke controls (score-config bindings and target dataset) bridge
 // into the one form via `form.setFieldValue` and read back through `formValues`.
 const createOpen = ref(false);
+// The row being edited; null while the drawer creates a queue.
+const editingQueue = ref<LlmQueue | null>(null);
 const configOptions = ref<LlmScoreConfigOption[]>([]);
 const datasetOptions = ref<{ label: I18nText; value: string }[]>([]);
 // The Score Config catalog is DRAWER-only and costs 1 + N requests (the catalog,
@@ -643,6 +630,13 @@ function onAddConfig(v: unknown) {
   addConfigModel.value = [];
 }
 
+const scoreConfigPlaceholder = computed(() => {
+  if (availableConfigs.value.length) return t("aiObservability.queues.create.addScoreConfig");
+  if (optionsLoading.value) return t("aiObservability.queues.create.loadingScoreConfigs");
+  if (!configOptions.value.length) return t("aiObservability.queues.create.noScoreConfigs");
+  return t("aiObservability.queues.create.allScoreConfigsAdded");
+});
+
 function configForId(id: string): LlmScoreConfigOption | undefined {
   return configOptions.value.find((o) => o.id === id);
 }
@@ -690,8 +684,27 @@ function setConfigVersion(index: number, version: number) {
 
 // Open immediately, load the catalogs behind it — the name/description fields
 // are usable while the Score Config and Dataset pickers fill in.
+// Explicit blank values: openEdit's reset(values) replaces the form's stored defaults.
 async function openCreate() {
-  form.reset();
+  editingQueue.value = null;
+  form.reset(emptyForm());
+  createOpen.value = true;
+  await ensureCreateOptions();
+}
+
+async function openEdit(row: LlmQueue) {
+  editingQueue.value = row;
+  form.reset({
+    name: row.name,
+    description: row.description ?? "",
+    scoreConfigs: row.scoreConfigs.map((c) => ({
+      scoreConfigId: c.scoreConfigId,
+      name: c.name,
+      dataType: c.dataType,
+      version: c.version,
+    })),
+    targetDatasetId: row.targetDatasetId ?? "",
+  });
   createOpen.value = true;
   await ensureCreateOptions();
 }
@@ -699,21 +712,52 @@ async function openCreate() {
 // Runs only after the Zod schema passes (name required; ≥1 Score Config).
 async function save(values: QueueForm) {
   if (!orgId.value) return;
+  const editing = editingQueue.value;
+  const payload = {
+    name: values.name.trim(),
+    description: values.description.trim() || null,
+    targetDatasetId: values.targetDatasetId || null,
+    scoreConfigs: values.scoreConfigs.map((c) => ({
+      scoreConfigId: c.scoreConfigId,
+      version: c.version,
+    })),
+  };
   try {
-    await llmQueuesService.create(orgId.value, {
-      name: values.name.trim(),
-      description: values.description.trim() || null,
-      targetDatasetId: values.targetDatasetId || null,
-      scoreConfigs: values.scoreConfigs.map((c) => ({
-        scoreConfigId: c.scoreConfigId,
-        version: c.version,
-      })),
-    });
-    toast({ variant: "success", message: t("aiObservability.queues.create.success") });
+    if (editing) {
+      await llmQueuesService.update(orgId.value, editing.id, payload, editing.scoreConfigs);
+      toast({ variant: "success", message: t("aiObservability.queues.editSuccess") });
+    } else {
+      await llmQueuesService.create(orgId.value, payload);
+      toast({ variant: "success", message: t("aiObservability.queues.create.success") });
+    }
     createOpen.value = false;
     await refresh();
   } catch {
-    toast({ variant: "error", message: t("aiObservability.queues.create.error") });
+    toast({
+      variant: "error",
+      message: editing
+        ? t("aiObservability.queues.editError")
+        : t("aiObservability.queues.create.error"),
+    });
+  }
+}
+
+async function removeQueue(row: LlmQueue) {
+  const ok = await confirm({
+    title: t("aiObservability.queues.deleteTitle"),
+    messageKeypath: "aiObservability.queues.deleteMessage",
+    messageName: row.name,
+    confirmLabel: t("common.delete"),
+    cancelLabel: t("common.cancel"),
+    confirmVariant: "destructive",
+  });
+  if (!ok) return;
+  try {
+    await llmQueuesService.remove(orgId.value, row.id);
+    toast({ variant: "success", message: t("aiObservability.queues.deleteSuccess") });
+    await refresh();
+  } catch {
+    toast({ variant: "error", message: t("aiObservability.queues.deleteError") });
   }
 }
 

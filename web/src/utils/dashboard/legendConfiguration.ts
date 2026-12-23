@@ -16,6 +16,7 @@
 import { calculateWidthText } from "./chartDimensionUtils";
 import { createSeriesOverrideLookup } from "./seriesOverrides";
 import { escapeHtml } from "@/utils/html";
+import { isTrellisActive } from "./chartTypeGroups";
 
 // Constants for better maintainability
 const LEGEND_CONSTANTS = {
@@ -100,9 +101,7 @@ export const getChartDimensions = (chartPanelRef: any) => ({
  * Utility function to check if legends should be shown
  */
 const shouldShowLegends = (panelSchema: any): boolean =>
-  Boolean(panelSchema.config?.show_legends) &&
-  (panelSchema.config?.trellis?.layout === null ||
-    panelSchema.config?.trellis?.layout === undefined);
+  Boolean(panelSchema.config?.show_legends) && !isTrellisActive(panelSchema);
 
 /**
  * Converts the legend position string to the format expected by ECharts.
@@ -1759,12 +1758,7 @@ export const applyLegendConfiguration = (
   hoveredSeriesState: any,
   options: any,
 ) => {
-  // If trellis is enabled (layout is not null), disable all legend configurations
-  if (
-    panelSchema.config?.trellis?.layout !== null &&
-    panelSchema.config?.trellis?.layout !== undefined
-  ) {
-    // Set legend to not show when trellis is enabled
+  if (isTrellisActive(panelSchema)) {
     options.legend = { show: false };
     return;
   }

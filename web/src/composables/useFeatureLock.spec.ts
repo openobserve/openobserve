@@ -74,10 +74,10 @@ describe("useFeatureLock", () => {
   });
 
   it("locks descendants while the provider names a feature, and follows it", async () => {
-    const feature = ref<string | null>("workflows");
+    const feature = ref<string | null>("synthetics");
     const { lock, disabled } = mountWithLock(feature);
     expect(lock().locked.value).toBe(true);
-    expect(lock().feature.value).toBe("workflows");
+    expect(lock().feature.value).toBe("synthetics");
     expect(disabled()).toBe(true);
     expect(isPageLocked()).toBe(true);
 
@@ -97,33 +97,33 @@ describe("useFeatureLock", () => {
   });
 
   it("ignores every denial while the page is locked, and warns once it is free", () => {
-    const feature = ref<string | null>("workflows");
+    const feature = ref<string | null>("synthetics");
     mountWithLock(feature);
-    addLicenseDeniedError(["workflows"]);
+    addLicenseDeniedError(["synthetics"]);
     addLicenseDeniedError(["alerts"]);
     addLicenseDeniedError([]);
     expect(toastRecords).toHaveLength(0);
 
     feature.value = null;
-    addLicenseDeniedError(["workflows"]);
+    addLicenseDeniedError(["synthetics"]);
     expect(toastRecords.map((r) => r.variant)).toEqual(["warning"]);
 
     // One notice per distinct feature set per page.
-    addLicenseDeniedError(["workflows"]);
+    addLicenseDeniedError(["synthetics"]);
     expect(toastRecords).toHaveLength(1);
   });
 
   it("drops error toasts just after a denial, then only those repeating its message", () => {
     // Fake time far in the past, so the marked denial cannot reach later tests run on real time.
     vi.useFakeTimers({ now: 0 });
-    markLicenseDenial({ response: { data: { message: "Workflows is not licensed" } } });
+    markLicenseDenial({ response: { data: { message: "Synthetics is not licensed" } } });
     toast({ variant: "error", message: "Request failed with status code 403" as never });
     toast({ variant: "success", message: "Saved" as never });
     toast({ variant: "info", message: "Heads up" as never });
     expect(toastRecords.map((r) => r.message)).toEqual(["Saved", "Heads up"]);
 
     vi.advanceTimersByTime(2000);
-    toast({ variant: "error", message: "Workflows is not licensed" as never });
+    toast({ variant: "error", message: "Synthetics is not licensed" as never });
     toast({ variant: "error", message: "Something else failed" as never });
     expect(toastRecords.map((r) => r.message)).toEqual([
       "Saved",
@@ -134,7 +134,7 @@ describe("useFeatureLock", () => {
   });
 
   it("shows an error toast on a locked page when no denial preceded it", () => {
-    mountWithLock(ref("workflows"));
+    mountWithLock(ref("synthetics"));
     toast({ variant: "error", message: "A new version is available, refresh" as never });
     expect(toastRecords.map((r) => r.message)).toEqual(["A new version is available, refresh"]);
   });
@@ -171,14 +171,14 @@ describe("FeatureLockBoundary", () => {
 
   it("swallows clicks on controls that are not O2 primitives while locked", async () => {
     let clicks = 0;
-    const boundary = mountBoundary("workflows", () => clicks++);
+    const boundary = mountBoundary("synthetics", () => clicks++);
     expect(boundary.classes()).toContain("feature-locked-content");
     await boundary.get('[data-test="raw"]').trigger("click");
     expect(clicks).toBe(0);
   });
 
   it("blocks drops but lets pointerdown, right-click and read-only keys through", () => {
-    const boundary = mountBoundary("workflows", () => {});
+    const boundary = mountBoundary("synthetics", () => {});
     const raw = boundary.get('[data-test="raw"]').element;
     const fire = (event: Event) => {
       raw.dispatchEvent(event);

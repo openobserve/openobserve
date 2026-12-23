@@ -72,6 +72,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :title-overflow="titleOverflow"
           :overflow-first="overflowFirst"
           :title-min-width="titleMinWidth"
+          :trail-min-width="trailMinWidth"
           :heading-tag="ownHeadingTag"
         >
           <template v-if="!!slots.title" #title><slot name="title" /></template>
@@ -175,7 +176,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <slot name="sidebar" />
       </aside>
-      <OContent as="section" :bleed="bleed" :y="padY" class="h-full min-w-0 flex-1 overflow-hidden">
+      <OContent
+        as="section"
+        :bleed="bleed"
+        :y="padY"
+        class="flex h-full min-w-0 flex-1 flex-col overflow-hidden"
+      >
         <OPageLockedBody :replace="showsOwnBody"><slot /></OPageLockedBody>
       </OContent>
     </div>
@@ -254,8 +260,10 @@ const props = withDefaults(
     titleOverflow?: "truncate" | "visible";
     /** Forwarded to OPageHeader: desktop renders #actions-overflow before #actions. */
     overflowFirst?: boolean;
-    /** Forwarded to OPageHeader: the title keeps a 10rem floor at every width. */
-    titleMinWidth?: boolean;
+    /** Forwarded to OPageHeader: the title keeps a 10rem floor at every width, or its whole text with "content". */
+    titleMinWidth?: boolean | "content";
+    /** Forwarded to OPageHeader: in a wrapping row the title and its trail keep 24rem. */
+    trailMinWidth?: boolean;
     // Body
     bleed?: boolean;
     padY?: boolean;
@@ -264,6 +272,8 @@ const props = withDefaults(
     scroll?: boolean;
     // Sidebar
     sidebarWidth?: number;
+    /** The sidebar is the module's section navigation: on phones the page title opens it. */
+    sidebarNav?: boolean;
     resizable?: boolean;
     splitterLimits?: [number, number];
     // Reading-column mode
@@ -277,10 +287,12 @@ const props = withDefaults(
     tabsBelow: false,
     overflowFirst: false,
     titleMinWidth: false,
+    trailMinWidth: false,
     bleed: false,
     padY: false,
     scroll: false,
     sidebarWidth: RAIL_WIDTH,
+    sidebarNav: false,
     resizable: false,
     splitterLimits: () => [0, 400] as [number, number],
     constrained: false,
@@ -325,6 +337,8 @@ if (slots.sidebar) {
   provide(PAGE_LAYOUT_SIDEBAR_KEY, {
     owner: sidebarTriggerOwner,
     open: () => (mobileSidebarOpen.value = true),
+    nav: props.sidebarNav,
+    parent: inject(PAGE_LAYOUT_SIDEBAR_KEY, null),
   });
 }
 

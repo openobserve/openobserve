@@ -33,7 +33,9 @@ const OSelect = {
     "</div>",
 };
 
-const stubs = { OSelect };
+const OTooltip = { props: ["content"], template: '<span class="tip">{{ content }}</span>' };
+
+const stubs = { OSelect, OTooltip };
 
 const UNSET = "__unset__";
 
@@ -72,13 +74,12 @@ describe("VersionCompareBar", () => {
 
   it("shows the 'pick two different versions' hint when A === B", () => {
     const wrapper = mountBar({ a: "1.0.0", b: "1.0.0" });
-    expect(wrapper.find('[data-test="version-compare-bar-same-hint"]').exists()).toBe(true);
-    expect(wrapper.text()).toContain("Pick two different versions to compare");
+    expect(wrapper.find(".tip").text()).toContain("Pick two different versions to compare");
   });
 
   it("does not show the hint when A and B differ", () => {
     const wrapper = mountBar({ a: "1.0.0", b: "1.5.0" });
-    expect(wrapper.find('[data-test="version-compare-bar-same-hint"]').exists()).toBe(false);
+    expect(wrapper.find(".tip").exists()).toBe(false);
   });
 
   it("emits update:a / update:b when a version is picked", async () => {

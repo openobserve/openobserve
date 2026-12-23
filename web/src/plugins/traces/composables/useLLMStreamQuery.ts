@@ -18,7 +18,10 @@ import { gt } from "@/types/i18n";
 import useHttpStreaming from "@/composables/useStreamingSearch";
 import searchService from "@/services/search";
 import { useStore } from "vuex";
+import config from "@/aws-exports";
 import { createStreamingHits, mergeHits } from "@/utils/traces/streamingHits";
+import { IncompleteSearchError, searchFailed } from "@/utils/searchComplete";
+import type { StreamEnd } from "@/composables/useStreamingSearch";
 
 interface StreamErrorBody {
   message?: string;
@@ -49,47 +52,58 @@ export function streamQueryError(
   });
 }
 
-/**
- * Minimal SQL query runner against the traces stream search endpoint.
- * Used by LLM Insights panels and composables — accumulates hits across
- * streamed pages and resolves once the request completes.
- *
- * Returns:
- *   - `executeQuery(sql, startTime, endTime)` → `Promise<any[]>` of all
- *     hits collected from the streamed response. Rejects with an `Error`
- *     enriched with `.status`, `.code`, `.raw` if the server signals
- *     failure.
- *   - `cancelAll()` → cancels every in-flight query started by this
- *     composable instance (by their generated trace IDs).
- *
- * Uses the org's `sql_base64_enabled` config to decide whether to send
- * SQL as base64 or plain text — matches the convention used elsewhere
- * in the codebase.
- *
- * @example
- *   const { executeQuery, cancelAll } = useLLMStreamQuery();
- *   const rows = await executeQuery(
- *     `SELECT count(*) FROM "default"`,
- *     1700000000000000,
- *     1700001000000000,
- *   );
- *   // ... later, on unmount:
- *   cancelAll();
- */
-export function useLLMStreamQuery() {
+/** Stops queries on the server by trace id; only enterprise builds run the query manager, as in Logs. */
+export function cancelQueriesOnServer(orgId: string, traceIds: string[]) {
+  if (traceIds.length === 0 || config.isEnterprise !== "true") return;
+  searchService.delete_running_queries(orgId, traceIds).catch(() => {});
+}
+
+/** True for the rejection of a request this module's `cancelAll` (or a caller's signal) aborted. */
+export function isCancelledRequest(error: unknown): boolean {
+  const name = (error as { name?: unknown } | null)?.name;
+  return name === "CanceledError" || name === "AbortError";
+}
+
+/** SQL over the streaming search for the AI pages; `cancelAll` stops every query this instance started, in the query manager too with `cancelOnServer`. */
+export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
   const store = useStore();
   const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
 
   const activeTraceIds = new Set<string>();
+  const activeRequests = new Map<string, { controller: AbortController; onServer: boolean }>();
 
   function cancelAll() {
+    const orgId = store.state.selectedOrganization.identifier;
+    const traceIds = [...activeTraceIds];
     activeTraceIds.forEach((id) => {
-      cancelStreamQueryBasedOnRequestId({
-        trace_id: id,
-        org_id: store.state.selectedOrganization.identifier,
-      });
+      cancelStreamQueryBasedOnRequestId({ trace_id: id, org_id: orgId });
     });
     activeTraceIds.clear();
+    activeRequests.forEach(({ controller, onServer }, id) => {
+      controller.abort();
+      if (onServer) traceIds.push(id);
+    });
+    activeRequests.clear();
+    if (opts.cancelOnServer) cancelQueriesOnServer(orgId, traceIds);
+  }
+
+  /** Runs a one-shot request under `cancelAll`; `onServer` marks requests the query manager knows by their traceparent. */
+  async function runCancellable<T>(
+    request: (ctx: { signal: AbortSignal; traceparent: string }) => Promise<T>,
+    { onServer = false, signal }: { onServer?: boolean; signal?: AbortSignal } = {},
+  ): Promise<T> {
+    const { traceId, traceparent } = generateTraceContext();
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    if (signal?.aborted) abort();
+    signal?.addEventListener("abort", abort, { once: true });
+    activeRequests.set(traceId, { controller, onServer });
+    try {
+      return await request({ signal: controller.signal, traceparent });
+    } finally {
+      activeRequests.delete(traceId);
+      signal?.removeEventListener("abort", abort);
+    }
   }
 
   function querySize(sql: string): number {
@@ -111,22 +125,30 @@ export function useLLMStreamQuery() {
     startTime: number,
     endTime: number,
     pageType: "traces" | "logs" | "metrics" = "traces",
+    signal?: AbortSignal,
   ): Promise<any[]> {
     const useBase64 = store.state.zoConfig?.sql_base64_enabled;
-    const response = await searchService.search({
-      org_identifier: store.state.selectedOrganization.identifier,
-      query: {
-        query: {
-          sql: useBase64 ? b64EncodeUnicode(sql) : sql,
-          start_time: startTime,
-          end_time: endTime,
-          from: 0,
-          size: querySize(sql),
-        },
-        ...(useBase64 ? { encoding: "base64" } : {}),
-      },
-      page_type: pageType,
-    });
+    const response = await runCancellable(
+      (ctx) =>
+        searchService.search({
+          org_identifier: store.state.selectedOrganization.identifier,
+          query: {
+            query: {
+              sql: useBase64 ? b64EncodeUnicode(sql) : sql,
+              start_time: startTime,
+              end_time: endTime,
+              from: 0,
+              size: querySize(sql),
+            },
+            ...(useBase64 ? { encoding: "base64" } : {}),
+          },
+          page_type: pageType,
+          traceparent: ctx.traceparent,
+          cancel_by_traceparent: true,
+          signal: ctx.signal,
+        }),
+      { onServer: true, signal },
+    );
 
     return response?.data?.hits ?? response?.data?.results?.hits ?? [];
   }
@@ -139,15 +161,16 @@ export function useLLMStreamQuery() {
      * backwards compatibility with LLM Insights; pass `"logs"` for log streams
      * (e.g. `_llm_scores`), `"metrics"` for metric streams, etc. */
     pageType: "traces" | "logs" | "metrics" = "traces",
-    /** `replaceStreamingAggs`: every batch with rows of a streaming aggregate is the running answer, so it replaces. */
-    options: { replaceStreamingAggs?: boolean } = {},
+    /** `rejectIncomplete`: a partial or errored answer rejects with `IncompleteSearchError` instead of resolving. */
+    opts: { rejectIncomplete?: boolean } = {},
   ): Promise<any[]> {
     return new Promise((resolve, reject) => {
       const traceId = generateTraceContext().traceId;
       activeTraceIds.add(traceId);
+      let incomplete = false;
       let accumulated: any[] = [];
       const metadataHits: any[] = [];
-      const step = options.replaceStreamingAggs ? createStreamingHits() : null;
+      const step = createStreamingHits();
 
       // SQL's own LIMIT becomes `size` so the backend doesn't scan more rows than needed.
       const size = querySize(sql);
@@ -182,11 +205,11 @@ export function useLLMStreamQuery() {
             // Metadata hits are kept separately as a fallback for responses
             // that never emit a hits event.
             const hits: any[] = response.content?.results?.hits || [];
-            const merge = step?.(response);
+            if (searchFailed(response.content?.results)) incomplete = true;
+            const merge = step(response);
             if (hits.length === 0) return;
             if (response.type === "search_response_hits") {
-              if (merge) accumulated = mergeHits(accumulated, hits, merge);
-              else accumulated.push(...hits);
+              accumulated = mergeHits(accumulated, hits, merge);
             } else {
               metadataHits.push(...hits);
             }
@@ -195,8 +218,12 @@ export function useLLMStreamQuery() {
             activeTraceIds.delete(traceId);
             reject(streamQueryError(response));
           },
-          complete: () => {
+          complete: (_payload: any, end?: StreamEnd) => {
             activeTraceIds.delete(traceId);
+            if (opts.rejectIncomplete && (incomplete || end?.partial === true)) {
+              reject(new IncompleteSearchError("Incomplete stream search"));
+              return;
+            }
             resolve(accumulated.length > 0 ? accumulated : metadataHits);
           },
           reset: () => {},
@@ -205,5 +232,5 @@ export function useLLMStreamQuery() {
     });
   }
 
-  return { executeQuery, executeQueryOnce, cancelAll };
+  return { executeQuery, executeQueryOnce, runCancellable, cancelAll };
 }

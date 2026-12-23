@@ -84,6 +84,7 @@ import router from "@/test/unit/helpers/router";
 import { createStore } from "vuex";
 
 import TraceTree from "@/plugins/traces/TraceTree.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import config from "@/aws-exports";
 
 const mockStore = createStore({
@@ -329,10 +330,9 @@ describe("TraceTree", () => {
   });
 
   it("should size the name row from the column, not from its own text", () => {
-    // Without w-full the row is content-sized and the service name's cap would
-    // bound it against its own text, truncating names that had room to spare.
+    // A content-sized row would bound the service name's cap against its own text, truncating names that had room.
     const nameRow = wrapper.find(".span-name-section-content");
-    expect(nameRow.classes()).toEqual(expect.arrayContaining(["w-full", "min-w-0"]));
+    expect(nameRow.classes()).toEqual(expect.arrayContaining(["flex-1", "min-w-0"]));
   });
 
   it("should render error icon for error spans", () => {
@@ -1276,6 +1276,76 @@ describe("TraceTree", () => {
     it("isLLMTrace should return false for a regular span", () => {
       expect(wrapper.vm.isLLMTrace(mockSpans[0])).toBe(false);
     });
+
+    it("paints span tokens in the secondary text colour, not the error colour", () => {
+      const tokens = wrapper.find('[data-test="trace-tree-span-tokens-llm-span-001"]');
+      expect(tokens.text()).toBe(wrapper.vm.formatTokens(1500));
+      expect(tokens.element.closest('[class*="text-status-error-text"]')).toBeNull();
+      expect(tokens.element.closest(".text-text-secondary")).not.toBeNull();
+    });
+  });
+
+  describe("LLM metrics on the single-line row", () => {
+    const llmRow = {
+      spanId: "llm-span-002",
+      operationName: "chat claude",
+      serviceName: "llm-service",
+      resolvedIdentity: "llm-service",
+      spanStatus: "UNSET",
+      spanKind: "Client",
+      parentId: null,
+      hasChildSpans: false,
+      genAiUsage: { input: 39300, output: 953, total: 40253 },
+      genAiCost: { total: 0.0059 },
+      style: { color: "#ab63fa", backgroundColor: "#ab63fa33", top: "0px", left: "0px" },
+      depth: 0,
+      index: 0,
+    };
+    const cell = (kind: string) =>
+      wrapper.find(`[data-test="trace-tree-span-${kind}-llm-span-002"]`);
+    const tips = () =>
+      wrapper
+        .findAllComponents(OTooltip)
+        .map((c: { props: (k: string) => unknown }) => c.props("content"));
+
+    it("names each value with main's icon, a cached label and a tooltip of its full meaning", async () => {
+      await wrapper.setProps({
+        spans: [llmRow],
+        leftWidth: 460,
+        cacheUses: { "llm-span-002": { state: "hit", readTokens: 39000, writeTokens: 0 } },
+      });
+      await flushPromises();
+      const icons = wrapper
+        .findAllComponents({ name: "OIcon" })
+        .map((c: { props: (k: string) => unknown }) => c.props("name"));
+      expect(icons).toEqual(expect.arrayContaining(["functions", "attach-money", "cached"]));
+      expect(cell("tokens").text()).toBe("40.3K");
+      expect(cell("cost").text()).toBe("0.0059");
+      expect(cell("cache").text()).toBe("39.0K cached");
+      expect(tips()).toEqual(
+        expect.arrayContaining([
+          "Input 39.3K + output 953 tokens",
+          "Cost $0.0059",
+          "39.0K input tokens read from cache",
+        ]),
+      );
+    });
+
+    it("drops cached, then cost, then tokens as the label column narrows", async () => {
+      await wrapper.setProps({
+        spans: [llmRow],
+        cacheUses: { "llm-span-002": { state: "hit", readTokens: 39000, writeTokens: 0 } },
+      });
+      const shown = async (leftWidth: number) => {
+        await wrapper.setProps({ leftWidth });
+        await flushPromises();
+        return ["tokens", "cost", "cache"].filter((k) => cell(k).exists());
+      };
+      expect(await shown(460)).toEqual(["tokens", "cost", "cache"]);
+      expect(await shown(400)).toEqual(["tokens", "cost"]);
+      expect(await shown(300)).toEqual(["tokens"]);
+      expect(await shown(200)).toEqual([]);
+    });
   });
 
   describe("getChildCount helper", () => {
@@ -1488,7 +1558,7 @@ describe("TraceTree", () => {
         '[data-test="trace-tree-span-badge-collapse-btn-d9603ec7f76eb499"]',
       );
       expect(badge.exists()).toBe(true);
-      expect(badge.attributes("title")).toContain("expand");
+      expect(badge.findComponent({ name: "OTooltip" }).props("content")).toContain("expand");
     });
 
     it("should show 'collapse' title when span is currently expanded (collapseMapping=false)", async () => {
@@ -1501,7 +1571,7 @@ describe("TraceTree", () => {
         '[data-test="trace-tree-span-badge-collapse-btn-d9603ec7f76eb499"]',
       );
       expect(badge.exists()).toBe(true);
-      expect(badge.attributes("title")).toContain("collapse");
+      expect(badge.findComponent({ name: "OTooltip" }).props("content")).toContain("collapse");
     });
   });
 
@@ -1822,7 +1892,7 @@ describe("TraceTree span event count badge", () => {
   it("titles a single event in the singular", () => {
     const wrapper = mountWithEvents([{ name: "a", _timestamp: 1752490492900000000 }]);
 
-    expect(badges(wrapper)[0].attributes("title")).toBe("1 event");
+    expect(badges(wrapper)[0].findComponent({ name: "OTooltip" }).props("content")).toBe("1 event");
   });
 
   it("titles multiple events in the plural", () => {
@@ -1831,6 +1901,8 @@ describe("TraceTree span event count badge", () => {
       { name: "b", _timestamp: 1752490492950000000 },
     ]);
 
-    expect(badges(wrapper)[0].attributes("title")).toBe("2 events");
+    expect(badges(wrapper)[0].findComponent({ name: "OTooltip" }).props("content")).toBe(
+      "2 events",
+    );
   });
 });

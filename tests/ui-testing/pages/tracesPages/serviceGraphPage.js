@@ -230,12 +230,13 @@ export class ServiceGraphPage {
 
   // ===== TOPOLOGY API =====
 
-  async getTopologyViaAPI() {
+  async getTopologyViaAPI(params) {
     const orgId = process.env['ORGNAME'] || 'default';
     const baseUrl = process.env['INGESTION_URL'] || process.env['ZO_BASE_URL'];
     const response = await this.page.request.get(
       `${baseUrl}/api/${orgId}/traces/service_graph/topology/current`,
       {
+        params,
         headers: {
           Authorization: 'Basic ' + Buffer.from(
             `${process.env['ZO_ROOT_USER_EMAIL']}:${process.env['ZO_ROOT_USER_PASSWORD']}`
@@ -252,6 +253,21 @@ export class ServiceGraphPage {
     return { status: response.status(), data };
   }
 
+  /** Polls the topology API until every named node is present. */
+  async waitForTopologyNodes(names, { timeout = 480000, interval = 15000 } = {}) {
+    await expect
+      .poll(
+        async () => {
+          const result = await this.getTopologyViaAPI();
+          const data = result.data?.nodes ? result.data : result.data?.data;
+          const present = new Set((data?.nodes || []).map((n) => n.id || n.label));
+          return names.every((n) => present.has(n));
+        },
+        { timeout, intervals: [interval], message: `service graph nodes ${names.join(', ')}` }
+      )
+      .toBe(true);
+  }
+
   async getNodeCount() {
     const result = await this.getTopologyViaAPI();
     return result.data?.nodes?.length || result.data?.data?.nodes?.length || 0;
@@ -262,8 +278,8 @@ export class ServiceGraphPage {
     return result.data?.edges?.length || result.data?.data?.edges?.length || 0;
   }
 
-  async findNodeByLabel(label) {
-    const result = await this.getTopologyViaAPI();
+  async findNodeByLabel(label, params) {
+    const result = await this.getTopologyViaAPI(params);
     const nodes = result.data?.nodes || result.data?.data?.nodes || [];
     return nodes.find(n => n.label === label || n.id === label);
   }
@@ -299,12 +315,23 @@ export class ServiceGraphPage {
    */
   async _callHandleNodeClick(clickParams) {
     return await this.page.evaluate((params) => {
-      // Fast path: reuse cached component instance if still valid
-      const cached = window.__sgTestHelper;
-      if (cached?.setupState?.handleNodeClick && cached.setupState.graphData) {
-        cached.setupState.handleNodeClick(params);
+      // Both views take a node click only with the API node, as ECharts sends it.
+      function click(inst) {
+        let p = params;
+        if (params.nodeName) {
+          const node = inst.setupState.graphData?.nodes?.find(
+            (n) => n.label === params.nodeName || n.id === params.nodeName,
+          );
+          if (!node) return { error: `node-not-found:${params.nodeName}` };
+          p = { componentType: 'series', dataType: 'node', data: node };
+        }
+        inst.setupState.handleNodeClick(p);
         return { success: true };
       }
+
+      // Fast path: reuse cached component instance if still valid
+      const cached = window.__sgTestHelper;
+      if (cached?.setupState?.handleNodeClick && cached.setupState.graphData) return click(cached);
 
       // Slow path: walk the vnode tree to find the ServiceGraph component
       function findServiceGraph(vnode, depth) {
@@ -332,8 +359,7 @@ export class ServiceGraphPage {
       if (!inst) return { error: 'service-graph-component-not-found' };
 
       window.__sgTestHelper = inst; // cache for subsequent calls
-      inst.setupState.handleNodeClick(params);
-      return { success: true };
+      return click(inst);
     }, clickParams);
   }
 
@@ -341,10 +367,7 @@ export class ServiceGraphPage {
    * Click a node in the service graph by name to open the side panel.
    */
   async clickNodeByName(nodeName) {
-    const result = await this._callHandleNodeClick({
-      componentType: 'series',
-      data: { name: nodeName },
-    });
+    const result = await this._callHandleNodeClick({ nodeName });
 
     if (result?.error) {
       throw new Error(`clickNodeByName("${nodeName}") failed: ${result.error}`);
@@ -623,6 +646,18 @@ export class ServiceGraphPage {
     await this.page.waitForTimeout(300);
     const selector = type === 'logs' ? this.sidePanelViewRelatedLogsBtn : this.sidePanelViewRelatedTracesBtn;
     await this.page.locator(selector).click();
+  }
+
+  async openViewRelatedMenu() {
+    await this.page.locator(this.sidePanelViewRelatedBtn).click();
+  }
+
+  getViewRelatedLogsItem() {
+    return this.page.locator(this.sidePanelViewRelatedLogsBtn);
+  }
+
+  getViewRelatedTracesItem() {
+    return this.page.locator(this.sidePanelViewRelatedTracesBtn);
   }
 
   /** The traces page keeps its filter base64-encoded in ?query=, with '.' standing in for '=' padding. */

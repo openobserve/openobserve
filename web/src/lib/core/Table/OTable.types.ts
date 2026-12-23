@@ -140,6 +140,8 @@ export const TABLE_CELL_CLIP_ATTR = "data-o2-cell-clip";
  * style), the same edge line the first data column and toolbar search bar use.
  */
 export const TABLE_CHECKBOX_COL_SIZE = 44;
+/** Width (px) of the expand-chevron column, the left gutter a left-pinned column must clear. */
+export const TABLE_EXPAND_COL_SIZE = 24;
 /**
  * Fixed width (px) of the row-index ("#") column. Fits a 4-digit number at
  * text-xs after the `--spacing-table-edge` left inset (14px) + right padding.
@@ -162,6 +164,8 @@ export const COL = {
   createdAt: 200,
   updatedAt: 200,
   dateAbsolute: 160,
+  // LLM_EVENT_TIME_FORMAT ("MMM d, HH:mm"): its widest value, "May 20, 00:00", plus the cell insets.
+  eventTime: 120,
   duration: 120,
   frequency: 130,
   type: 180,
@@ -261,17 +265,30 @@ export interface OTableRowActionMark {
   dataTest?: string;
 }
 
+/** One choice inside a row action that offers several. */
+export interface OTableRowActionItem {
+  id: string;
+  label: I18nText;
+  description?: I18nText;
+  /** `true`, or the reason shown under the item. */
+  disabled?: boolean | I18nText;
+  onSelect: () => void;
+}
+
 export interface OTableRowAction<TData = any> {
   /** "edit" and "delete" are placed first and last; any other id is the item's own action. */
   id: string;
   label: OTableRowValue<I18nText, TData>;
   icon: OTableRowValue<IconName, TData>;
-  onSelect: (row: TData) => void;
+  /** Required unless `items` is set; unused then, each item has its own. */
+  onSelect?: (row: TData) => void;
   visible?: (row: TData) => boolean;
+  /** Choices of this action; it shows only when at least one is returned. One runs directly, more open a menu. */
+  items?: (row: TData) => OTableRowActionItem[];
   /** `true`, or the reason shown in the tooltip. */
   disabled?: (row: TData) => boolean | I18nText;
   /** Keeps this action inline when more than three exist. At most two are honoured. */
-  inline?: boolean;
+  inline?: boolean | ((row: TData) => boolean);
   /** Colour of the button. `id: "delete"` is destructive without it. */
   tone?: OTableRowValue<OTableRowActionTone | undefined, TData>;
   /** Row shortcut this action answers (`data-row-action`), also from inside the menu. Defaults to `id`. */
@@ -574,6 +591,8 @@ export interface OTableProps<TData = any> {
   forbiddenResource?: string;
   /** Text shown when data is empty and not loading */
   emptyMessage?: I18nText;
+  /** Content-sized tables keep a 300px empty-state floor unless false; a one-line empty slot sets false. */
+  emptyFloor?: boolean;
   dense?: boolean;
   /** Short rows (`--table-row-height-compact`) with no cell padding, for small list dialogs; overrides `dense`. */
   compact?: boolean;

@@ -71,6 +71,8 @@ use crate::request::security;
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = crate::common::meta::stream::Stream),
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
+        (status = 403, description = "The stream is a Security source and the caller lacks the Security read permission", content_type = "application/json", body = ()),
+        (status = 503, description = "The stream's Security setting is unreadable or the permission service is unavailable", content_type = "application/json", body = ()),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Streams", "operation": "get"})),
@@ -79,6 +81,7 @@ use crate::request::security;
 )]
 pub async fn schema(
     Path((org_id, stream_name)): Path<(String, String)>,
+    Headers(_user_email): Headers<UserEmail>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
     let mut stream_name = stream_name;
@@ -103,6 +106,21 @@ pub async fn schema(
         )
             .into_response();
     };
+    // Gated on the settings of the schema returned, which may be newer than the settings cache.
+    #[cfg(feature = "enterprise")]
+    if stream_type == StreamType::Logs
+        && let Some(denied) = openobserve_core::authz::check_security_gate_on_settings(
+            &org_id,
+            &_user_email.user_id,
+            &[(
+                stream_name.as_str(),
+                openobserve_core::security::HeldSetting::of(&schema.settings),
+            )],
+        )
+        .await
+    {
+        return denied;
+    }
     schema.inherited_retention_days =
         db::organization::stream_retention_days(&org_id, stream_type, &stream_name, 0)
             .await
@@ -548,7 +566,7 @@ pub async fn delete(
     tag = "Streams",
     operation_id = "StreamList",
     summary = "List organization streams",
-    description = "Retrieves a paginated list of streams within the organization, with optional filtering by type and keyword. Supports sorting by various metrics. Streams written by OpenObserve itself carry `is_internal: true`; the field is omitted for user streams.",
+    description = "Retrieves a paginated list of streams within the organization, with optional filtering by type and keyword. Supports sorting by various metrics. Streams written by OpenObserve itself carry `is_internal: true`; the field is omitted for user streams. Security source streams are hidden from users without the Security read permission.",
     security(
         ("Authorization"= [])
     ),
@@ -618,7 +636,7 @@ pub async fn list(
                     _stream_list_from_rbac = stream_list;
                 }
                 Err(e) => {
-                    return common::meta::http::HttpResponse::forbidden(e.to_string());
+                    return openobserve_core::authz::unavailable::list_error_response(&e);
                 }
             }
         }
@@ -639,6 +657,20 @@ pub async fn list(
     // API, so it is not offered in the streams UI/API either.
     indices
         .retain(|s| !config::meta::self_reporting::ai_chat::is_protected_ai_chat_stream(&s.name));
+
+    #[cfg(feature = "enterprise")]
+    openobserve_core::security::hide_gated_sources(
+        &org_id,
+        &_user_email.user_id,
+        &mut indices,
+        |s| {
+            (s.stream_type == StreamType::Logs).then_some((
+                s.name.as_str(),
+                openobserve_core::security::HeldSetting::of(&s.settings),
+            ))
+        },
+    )
+    .await;
 
     // filter by keyword
     if let Some(keyword) = query
@@ -702,8 +734,12 @@ pub async fn list(
         let role = openobserve_core::users::get_user(Some(org_id), user_id)
             .await
             .map(|user| user.role.to_string());
-        let granted = granted_ids_by_type(&indices, |stream_type| {
-            list_readable_stream_ids(org_id, user_id, role.as_deref(), stream_type)
+        let role = role.as_deref();
+        let granted = granted_ids_by_type(&indices, |stream_type| async move {
+            use openobserve_core::authz::unavailable as authz;
+            list_readable_stream_ids(org_id, user_id, role, stream_type)
+                .await
+                .map_err(|err| authz::unavailable(authz::SITE_LIST_OBJECTS, err))
         })
         .await;
         hide_unreadable_schemas(&mut indices, |s| is_readable(&granted, org_id, s));
@@ -743,11 +779,10 @@ pub(crate) async fn prepare_security_setting(
     use o2_enterprise::enterprise::security::streams::admits_security_read;
 
     // Source administration is the author grant, kept apart from the analyst's PUT triage.
-    if !security::security_allowed(org_id, user_id, "POST").await {
-        return Err(MetaHttpResponse::forbidden(
-            "Changing a security source needs the Security permission",
-        ));
-    }
+    openobserve_core::authz::unavailable::require_permission(
+        security::try_security_allowed(org_id, user_id, "POST").await,
+        "Changing a security source needs the Security permission",
+    )?;
     // Opening a stream to Security readers is only for someone who reads it already.
     if stream_type == StreamType::Logs
         && admits_security_read(security.as_ref())
@@ -805,6 +840,7 @@ pub(crate) async fn audit_security_change(
         _timestamp: config::utils::time::now_micros(),
         protocol: auditor::Protocol::Http,
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: None,
         response_meta: auditor::ResponseMeta {
@@ -836,22 +872,26 @@ fn hide_unreadable_schemas(
     }
 }
 
-/// Granted object ids per stream type, looked up once per type present in `streams`.
+/// Granted ids per stream type, one lookup each; after a failed lookup, no later type is granted.
 #[cfg(any(feature = "enterprise", test))]
-async fn granted_ids_by_type<F, Fut>(
+async fn granted_ids_by_type<F, Fut, E>(
     streams: &[meta::stream::Stream],
     list_granted: F,
 ) -> HashMap<StreamType, Vec<String>>
 where
     F: Fn(StreamType) -> Fut,
-    Fut: std::future::Future<Output = Vec<String>>,
+    Fut: std::future::Future<Output = Result<Vec<String>, E>>,
 {
     let mut granted = HashMap::new();
     for stream in streams {
-        if !granted.contains_key(&stream.stream_type) {
-            let ids = list_granted(stream.stream_type).await;
-            granted.insert(stream.stream_type, ids);
+        if granted.contains_key(&stream.stream_type) {
+            continue;
         }
+        // Hiding is the fail-closed answer; stopping spares the list a timeout per type.
+        let Ok(ids) = list_granted(stream.stream_type).await else {
+            break;
+        };
+        granted.insert(stream.stream_type, ids);
     }
     granted
 }
@@ -871,18 +911,18 @@ fn is_readable(
     ids.iter().any(|id| *id == all || *id == own)
 }
 
-/// An unknown user or a failed lookup grants nothing, as the per-stream check denies both.
+/// An unknown user or a refused lookup grants nothing, as the per-stream check denies both.
 #[cfg(feature = "enterprise")]
 async fn list_readable_stream_ids(
     org_id: &str,
     user_id: &str,
     role: Option<&str>,
     stream_type: StreamType,
-) -> Vec<String> {
+) -> Result<Vec<String>, openobserve_core::authz::unavailable::AuthzUnavailable> {
     use o2_openfga::meta::mapping::OFGA_MODELS;
 
     let Some(role) = role else {
-        return vec![];
+        return Ok(vec![]);
     };
     let object_type = OFGA_MODELS
         .get(stream_type.as_str())
@@ -890,13 +930,16 @@ async fn list_readable_stream_ids(
     match o2_openfga::authorizer::authz::list_objects(user_id, "GET", object_type, org_id, role)
         .await
     {
-        Ok(objects) => objects
+        Ok(objects) => Ok(objects
             .into_iter()
             .filter_map(|object| object.split_once(':').map(|(_, id)| id.to_string()))
-            .collect(),
+            .collect()),
         Err(e) => {
+            if let Some(outage) = openobserve_core::authz::unavailable::list_unavailable(&e) {
+                return Err(outage);
+            }
             log::warn!("stream list: listing {object_type} grants for {user_id} failed: {e}");
-            vec![]
+            Ok(vec![])
         }
     }
 }
@@ -1486,7 +1529,7 @@ mod tests {
                 StreamType::Metrics => vec!["s1".into(), "s4".into(), "http.requests".into()],
                 _ => vec!["_all_org2".into(), "s2x".into()],
             };
-            async move { ids }
+            async move { Ok::<_, ()>(ids) }
         })
         .await;
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), types.len());
@@ -1504,6 +1547,33 @@ mod tests {
                 stream.name
             );
         }
+    }
+
+    #[tokio::test]
+    async fn an_outage_stops_the_grant_lookups_and_hides_every_schema_left() {
+        let streams = vec![
+            typed_stream("a", StreamType::Logs),
+            typed_stream("b", StreamType::Metrics),
+            typed_stream("c", StreamType::Traces),
+            typed_stream("d", StreamType::Metrics),
+        ];
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let granted = granted_ids_by_type(&streams, |stream_type| {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async move {
+                match stream_type {
+                    StreamType::Logs => Ok(vec!["_all_org1".to_string()]),
+                    _ => Err("outage"),
+                }
+            }
+        })
+        .await;
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+        let readable: Vec<_> = streams
+            .iter()
+            .map(|s| is_readable(&granted, "org1", s))
+            .collect();
+        assert_eq!(readable, [true, false, false, false]);
     }
 
     #[test]

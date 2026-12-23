@@ -22,9 +22,12 @@
 //!
 //! Idempotency: Checks for existing incidents before creation to prevent duplicates.
 
-use infra::{errors::Result, table::alert_incidents};
+use infra::{
+    errors::Result,
+    table::{alert_incident_links, alert_incidents},
+};
 use o2_enterprise::enterprise::super_cluster::queue::{
-    IncidentMessage, IncidentUnmuteMessage, Message,
+    IncidentLinkMessage, IncidentMessage, IncidentUnmuteMessage, Message,
 };
 
 pub(crate) async fn process(msg: Message) -> Result<()> {
@@ -40,6 +43,16 @@ pub(crate) async fn process_membership(msg: Message) -> Result<()> {
         infra::errors::Error::Message(format!("[INCIDENTS] Failed to deserialize membership: {e}"))
     })?;
     o2_enterprise::enterprise::alerts::incident_membership::apply_replicated(msg).await
+}
+
+/// Applies the link only when newer than the stored row, so a redelivered or late message
+/// changes nothing; neither incident need exist yet.
+pub(crate) async fn process_link(msg: Message) -> Result<()> {
+    let IncidentLinkMessage { link } = msg.try_into().map_err(|e| {
+        infra::errors::Error::Message(format!("[INCIDENTS] Failed to deserialize link: {e}"))
+    })?;
+    alert_incident_links::apply_newer(link).await?;
+    Ok(())
 }
 
 pub(crate) async fn process_unmute(msg: Message) -> Result<()> {
@@ -122,6 +135,7 @@ pub(crate) async fn process_msg(msg: IncidentMessage) -> Result<()> {
             correlation_reason,
             labels,
             severity,
+            row_labels,
         } => {
             log::debug!(
                 "[SUPER_CLUSTER:incidents] Add alert to org_id={org_id} incident id={incident_id} alert={alert_id}",
@@ -133,6 +147,7 @@ pub(crate) async fn process_msg(msg: IncidentMessage) -> Result<()> {
                 correlation_reason: &correlation_reason,
                 labels: labels.as_deref(),
                 severity: severity.as_deref(),
+                row_labels: row_labels.as_deref(),
             };
             let at = alert_fired_at;
             let linked =
@@ -175,9 +190,10 @@ pub(crate) async fn process_msg(msg: IncidentMessage) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use infra::table::entity::{
-        alert_incident_alerts, alert_incidents as incident_rows, alert_pair_verdicts, alert_states,
-        incident_events,
+        alert_incident_alerts, alert_incident_links as link_rows, alert_incidents as incident_rows,
+        alert_pair_verdicts, alert_states, incident_events,
     };
+    use o2_enterprise::enterprise::super_cluster::queue::MessageType;
     use sea_orm::{ConnectionTrait, Schema};
 
     use super::*;
@@ -200,6 +216,7 @@ mod tests {
                     schema.create_table_from_entity(alert_incident_alerts::Entity),
                     schema.create_table_from_entity(incident_events::Entity),
                     schema.create_table_from_entity(alert_pair_verdicts::Entity),
+                    schema.create_table_from_entity(link_rows::Entity),
                     schema.create_table_from_entity(alert_states::Entity),
                 ] {
                     conn.execute(backend.build(table.if_not_exists()))
@@ -381,6 +398,7 @@ mod tests {
                 correlation_reason: "t".to_string(),
                 labels: None,
                 severity: Some("P3".to_string()),
+                row_labels: None,
             })
             .await;
             let recovery = process_msg(IncidentMessage::ResolveAlert {
@@ -443,5 +461,140 @@ mod tests {
             vec![(ONSET, Some(RECOVERED)), (LATER, Some(RECOVERED))],
             "without an onset every open firing of the alert resolves, as before"
         );
+    }
+
+    fn link_message(org: &str, direction: &str, updated_at: i64) -> Message {
+        let link = link_rows::Model {
+            org_id: org.to_string(),
+            incident_a: "inc-a".to_string(),
+            incident_b: "inc-b".to_string(),
+            direction: direction.to_string(),
+            path: "[]".to_string(),
+            created_at: 1,
+            updated_at,
+        };
+        let payload = config::utils::json::to_vec(&IncidentLinkMessage { link }).unwrap();
+        Message::new(
+            format!("/incidents/{org}/inc-a"),
+            Some(payload.into()),
+            None,
+            true,
+            MessageType::IncidentLink,
+        )
+    }
+
+    #[tokio::test]
+    async fn resolving_an_incident_keeps_its_links_and_deleting_it_removes_them() {
+        meta_store().await;
+        let org = format!("lifecycle_{}", config::ider::ksuid());
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let made =
+                alert_incidents::create(&org, "P2", serde_json::json!({}), "Primary", ONSET, None);
+            ids.push(made.await.unwrap().id);
+        }
+        let (kept, doomed) = (&ids[0], &ids[1]);
+        let (a, b) = alert_incident_links::pair_key(kept, doomed);
+        let held = |direction: &str| link_rows::Model {
+            org_id: org.clone(),
+            incident_a: a.clone(),
+            incident_b: b.clone(),
+            direction: direction.to_string(),
+            path: "[]".to_string(),
+            created_at: 1,
+            updated_at: 2,
+        };
+        alert_incident_links::apply_newer(held("none"))
+            .await
+            .unwrap();
+
+        alert_incidents::update_status(&org, doomed, "resolved")
+            .await
+            .unwrap();
+        let after_resolve = alert_incident_links::of_incident(&org, kept).await.unwrap();
+        assert_eq!(
+            after_resolve.len(),
+            1,
+            "a resolved incident keeps its links"
+        );
+
+        assert!(
+            alert_incidents::discard_unlinked(&org, doomed)
+                .await
+                .unwrap()
+        );
+        assert!(
+            alert_incident_links::of_incident(&org, kept)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_redelivered_or_out_of_order_link_changes_nothing_and_needs_no_incident() {
+        meta_store().await;
+        let org = format!("links_{}", config::ider::ksuid());
+        // delivered newest first, then the older one and a redelivery of the newest
+        for (direction, at) in [("a_to_b", 30), ("none", 10), ("a_to_b", 30)] {
+            process_link(link_message(&org, direction, at))
+                .await
+                .unwrap();
+        }
+        let held = held_link(&org, "inc-b", "inc-a").await;
+        let held = held.expect("the link landed without either incident");
+        assert_eq!((held.direction.as_str(), held.updated_at), ("a_to_b", 30));
+
+        process_link(link_message(&org, "withdrawn", 40))
+            .await
+            .unwrap();
+        let held = held_link(&org, "inc-a", "inc-b").await;
+        assert_eq!(held.unwrap().direction, "withdrawn");
+    }
+
+    async fn held_link(org: &str, x: &str, y: &str) -> Option<link_rows::Model> {
+        let (a, b) = alert_incident_links::pair_key(x, y);
+        alert_incident_links::of_incident(org, &a)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.incident_b == b)
+    }
+
+    #[tokio::test]
+    async fn a_replicated_firing_keeps_its_row_labels_and_one_without_them_stores_none() {
+        meta_store().await;
+        let incident = alert_incidents::create(
+            "demo-org",
+            "P2",
+            serde_json::json!({}),
+            "AlertId",
+            ONSET,
+            None,
+        )
+        .await
+        .unwrap();
+        let rows = r#"{"sets":[{"chassis_id":"c2"}],"cut":true}"#;
+        let add = |alert_fired_at: i64, row_labels: Option<&str>| IncidentMessage::AddAlert {
+            org_id: "demo-org".to_string(),
+            incident_id: incident.id.clone(),
+            alert_id: "switch-down".to_string(),
+            alert_name: "switch down".to_string(),
+            alert_fired_at,
+            correlation_reason: "alert_id".to_string(),
+            labels: Some(r#"{"chassis_id":"c1"}"#.to_string()),
+            severity: None,
+            row_labels: row_labels.map(str::to_string),
+        };
+        process_msg(add(ONSET, Some(rows))).await.unwrap();
+        process_msg(add(LATER, None)).await.unwrap();
+        let mut stored: Vec<_> = alert_incidents::get_incident_alerts_rw(&incident.id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|link| (link.alert_fired_at, link.row_labels))
+            .collect();
+        stored.sort();
+        assert_eq!(stored, [(ONSET, Some(rows.to_string())), (LATER, None)]);
     }
 }

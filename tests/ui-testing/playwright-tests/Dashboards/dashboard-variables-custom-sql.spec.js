@@ -398,17 +398,16 @@ test.describe("Query Values variables - Custom SQL", { tag: ["@dashboards", "@da
 
   test("the public link form lists a custom variable's values for the link's time range", async ({ page }) => {
     const pm = new PageManager(page);
+    test.skip(!(await pm.apiCleanup.publicDashboardsEnabled()), "public dashboards are off on this server (public_dashboards_enabled=false, e.g. ZO_DISK_CACHE_ENABLED=false)");
     const qv = pm.dashboardQueryVariable;
     const id = await createDashboard([customSql(`SELECT DISTINCT service_name FROM "${S}"`)]);
     await qv.openDashboard(fx.dashboardUrl(id));
     await expect(qv.shownValue("svc")).toHaveText(/\S/, { timeout: 45000 });
 
     await pm.dashboardShareExport.openPublicLinksPanel();
-    // A dashboard without links opens straight on the new-link form.
+    // The panel shows the link list, New button included, until the links load; with none it then switches to the form.
     const form = page.locator('[data-test="dashboards-public-links-panel-form"]');
-    const newLink = page.locator('[data-test="dashboards-public-links-panel-new-btn"]');
-    await expect(form.or(newLink)).toBeVisible({ timeout: 15000 });
-    if (await newLink.isVisible()) await newLink.click();
+    await expect(form).toBeVisible({ timeout: 15000 });
     const formSvc = form.locator('[data-test="variable-selector-svc-inner-trigger"]');
     await expect(async () => {
       await formSvc.click();

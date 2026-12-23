@@ -9,6 +9,7 @@ import useNotifications from "@/composables/useNotifications";
 import usePromqlSuggestions from "@/composables/usePromqlSuggestions";
 import { applyPromqlSeed, metricsStreamsOf } from "@/utils/dashboard/promqlSeed";
 import { pickDashboardPanelStream } from "@/utils/streamPersist";
+import { clearJoinClauseFields, dropJoinAliasFields } from "@/utils/dashboard/joinFieldRefs";
 import { isAutoSeededQuery } from "@/utils/metrics/metricPanelSeed";
 import { buildTypeFilterBuckets } from "@/utils/metrics/metricFamily";
 import { BADGE_LABEL_KEYS, getBadgeStyle } from "@/utils/metrics/metricPalette";
@@ -42,6 +43,8 @@ export function useDashboardStreamPicker(options: DashboardStreamPickerOptions) 
 
   const currentQuery = () => panel.data.queries?.[panel.layout.currentQueryIndex];
   const currentFields = () => currentQuery()?.fields;
+  // Join clauses name the panel's own stream with no alias, so another stream would leave fields it may lack.
+  const forgetOwnStreamClauseFields = () => clearJoinClauseFields(currentQuery()?.joins, "");
 
   const streamType = computed<string>(() => currentFields()?.stream_type ?? "");
   const currentStream = computed<string>(() => currentFields()?.stream ?? "");
@@ -152,6 +155,7 @@ export function useDashboardStreamPicker(options: DashboardStreamPickerOptions) 
       if (!results.length || panel.meta.stream.streamResultsType !== fields.stream_type) return;
       if (results.some((stream) => stream.name === fields.stream)) return;
       fields.stream = defaultStreamFor(fields.stream_type) ?? "";
+      forgetOwnStreamClauseFields();
     },
   );
 
@@ -227,15 +231,26 @@ export function useDashboardStreamPicker(options: DashboardStreamPickerOptions) 
 
   const selectStreams = (names: string[]) => {
     const fields = currentFields();
-    if (fields) fields.stream = names[0] ?? "";
+    const stream = names[0] ?? "";
+    if (!fields || fields.stream === stream) return;
+    fields.stream = stream;
+    forgetOwnStreamClauseFields();
   };
 
   // The old stream belongs to the old type, so it is cleared before its schema is fetched under the new one.
   const changeStreamType = (type: string) => {
     const fields = currentFields();
     if (!fields) return;
+    const query = currentQuery();
+    const joins = query?.joins ?? [];
+    // A join saved without its own type reads the panel's, so the new type moves it to another stream.
+    const following = type === fields.stream_type ? [] : joins.filter((join) => !join.streamType);
+    for (const join of following) {
+      if (join.streamAlias) dropJoinAliasFields(query, join.streamAlias);
+    }
     fields.stream = "";
     fields.stream_type = type;
+    forgetOwnStreamClauseFields();
   };
 
   return {

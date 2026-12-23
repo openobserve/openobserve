@@ -36,40 +36,11 @@ use openobserve_core::autoresolve::{
     plan::{PlanError, accept_outcome, accept_plan},
 };
 
-use super::{autoresolve_error, disabled, failed, parse_internal_body, refusal, status_of};
+use super::{autoresolve_error, db_failed, disabled, parse_internal_body, refusal, status_of};
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 const REFUSED_MESSAGE: &str = "This route needs the run's token and the internal secret.";
 
-/// AutoResolvePostPlan
-#[utoipa::path(
-    post,
-    path = "/v2/{org_id}/autoresolve/runs/{run_id}/plan",
-    context_path = "/api",
-    tag = "AutoResolve",
-    operation_id = "AutoResolvePostPlan",
-    summary = "Submit a run's plan",
-    description = "Internal: o2-ai posts the plan the model submitted. Needs the run's token and `x-o2-internal-secret`. A refusal answers one sentence in `message` that the model can act on.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("run_id" = String, Path, description = "Run id"),
-    ),
-    request_body(content = PlanInput, description = "The plan, up to four options", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Accepted: the fingerprint and option ids", content_type = "application/json", body = openobserve_core::autoresolve::plan::PlanAccepted),
-        (status = 400, description = "The body is not a plan", content_type = "application/json", body = Object),
-        (status = 403, description = "Not the run's token, or no internal secret", content_type = "application/json", body = Object),
-        (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
-        (status = 409, description = "The run is not waiting for a plan", content_type = "application/json", body = Object),
-        (status = 422, description = "The plan was refused", content_type = "application/json", body = Object),
-        (status = 500, description = "Internal error", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "AutoResolve", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn post_plan(
     Path((org_id, run_id)): Path<(String, String)>,
     headers: HeaderMap,
@@ -89,35 +60,6 @@ pub async fn post_plan(
     }
 }
 
-/// AutoResolvePostOutcome
-#[utoipa::path(
-    post,
-    path = "/v2/{org_id}/autoresolve/runs/{run_id}/outcome",
-    context_path = "/api",
-    tag = "AutoResolve",
-    operation_id = "AutoResolvePostOutcome",
-    summary = "Report a run's outcome",
-    description = "Internal: o2-ai posts the verdict the model reported after the steps ran. Needs the run's token and `x-o2-internal-secret`.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("run_id" = String, Path, description = "Run id"),
-    ),
-    request_body(content = OutcomeInput, description = "The verdict and its explanation", content_type = "application/json"),
-    responses(
-        (status = 204, description = "Recorded"),
-        (status = 400, description = "The body is not an outcome", content_type = "application/json", body = Object),
-        (status = 403, description = "Not the run's token, or no internal secret", content_type = "application/json", body = Object),
-        (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
-        (status = 409, description = "The run is not waiting for an outcome", content_type = "application/json", body = Object),
-        (status = 422, description = "The outcome was refused", content_type = "application/json", body = Object),
-        (status = 500, description = "Internal error", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "AutoResolve", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn post_outcome(
     Path((org_id, run_id)): Path<(String, String)>,
     headers: HeaderMap,
@@ -137,33 +79,6 @@ pub async fn post_outcome(
     }
 }
 
-/// AutoResolveConsumeStep
-#[utoipa::path(
-    post,
-    path = "/v2/{org_id}/autoresolve/runs/{run_id}/consume",
-    context_path = "/api",
-    tag = "AutoResolve",
-    operation_id = "AutoResolveConsumeStep",
-    summary = "Ask whether a tool call may run",
-    description = "Internal: o2-ai asks before forwarding a tool call of an execute turn. `decision` is `run` (with the approved arguments and the write headers), `refuse` or `hold`. Needs the run's token and `x-o2-internal-secret`.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("run_id" = String, Path, description = "Run id"),
-    ),
-    request_body(content = ConsumeRequest, description = "The tool call the model made", content_type = "application/json"),
-    responses(
-        (status = 200, description = "The decision", content_type = "application/json", body = config::meta::autoresolve::ConsumeResponse),
-        (status = 400, description = "The body is not a tool call", content_type = "application/json", body = Object),
-        (status = 403, description = "Not the run's token, or no internal secret", content_type = "application/json", body = Object),
-        (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
-        (status = 500, description = "Internal error", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "AutoResolve", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn consume_step(
     Path((org_id, run_id)): Path<(String, String)>,
     headers: HeaderMap,
@@ -183,35 +98,6 @@ pub async fn consume_step(
     }
 }
 
-/// AutoResolvePostStepResult
-#[utoipa::path(
-    post,
-    path = "/v2/{org_id}/autoresolve/runs/{run_id}/steps/{step_id}/result",
-    context_path = "/api",
-    tag = "AutoResolve",
-    operation_id = "AutoResolvePostStepResult",
-    summary = "Record a step's result",
-    description = "Internal: o2-ai posts what the connection answered to a step that `consume` allowed. Needs the run's token and `x-o2-internal-secret`.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("run_id" = String, Path, description = "Run id"),
-        ("step_id" = String, Path, description = "Step id from the `run` decision"),
-    ),
-    request_body(content = StepResultInput, description = "The result, the error, or that no answer came back", content_type = "application/json"),
-    responses(
-        (status = 204, description = "Recorded"),
-        (status = 400, description = "The body is not a step result", content_type = "application/json", body = Object),
-        (status = 403, description = "Not the run's token, or no internal secret", content_type = "application/json", body = Object),
-        (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
-        (status = 409, description = "The step is not running", content_type = "application/json", body = Object),
-        (status = 500, description = "Internal error", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "AutoResolve", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn post_step_result(
     Path((org_id, run_id, step_id)): Path<(String, String, String)>,
     headers: HeaderMap,
@@ -269,7 +155,7 @@ fn refused(headers: &HeaderMap, caller: Option<&DelegatedCaller>, run: &str) -> 
 
 fn plan_error(e: PlanError) -> Response {
     match e {
-        PlanError::Db(e) => failed("plan or outcome intake", e),
+        PlanError::Db(e) => db_failed("plan or outcome intake", &e),
         e => refusal(status_of(e.status()), e),
     }
 }

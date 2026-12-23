@@ -30,7 +30,10 @@ vi.mock("@/services/autoobserveFolders", () => ({
 }));
 vi.mock("@/services/stream", () => ({ default: { schema: api.schema } }));
 vi.mock("@/services/alerts", () => ({ default: { listByFolderId: api.alerts } }));
-vi.mock("../targets/baseline", () => ({ measureBaseline: vi.fn(async () => null) }));
+vi.mock("../targets/baseline", () => ({
+  measureBaseline: vi.fn(async () => null),
+  hasFieldValues: vi.fn(async () => true),
+}));
 
 const { closeBulkReview, isTickable, loadReviewContext, openBulkReview, useBulkReview } =
   await import("./useBulkReview");

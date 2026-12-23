@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import alertsService from "@/services/alerts";
 import {
   editVersionOf,
@@ -43,7 +44,6 @@ const contextWith = (editVersion: { value: string | null }) => ({
   props: { isUpdated: true },
   emit: vi.fn(),
   router: { currentRoute: { value: { query: { folder: "default" } } } },
-  isAggregationEnabled: { value: false },
   activeFolderId: { value: "default" },
   handleAlertError: vi.fn(),
   editVersion,
@@ -83,6 +83,191 @@ describe("the JSON editor save keeps the edit version", () => {
     expect(context.handleAlertError).toHaveBeenCalledWith(conflict);
     expect(context.emit).not.toHaveBeenCalled();
     expect(editVersion.value).toBe('"6"');
+  });
+});
+
+describe("the JSON editor save sends conditions the server accepts", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (alertsService.update_by_alert_id as any).mockResolvedValue({ data: {}, headers: {} });
+  });
+
+  const emptyGroup = { filterType: "group", logicalOperator: "AND", conditions: [], groupId: "g1" };
+
+  it.each(["sql", "promql"])("sends an empty list for a %s alert, not {}", async (type) => {
+    const json = editedJson();
+    json.query_condition = { type, conditions: emptyGroup as any, vrl_function: "" };
+
+    await prepareAndSaveAlert(json, contextWith({ value: null }));
+
+    const [, payload] = (alertsService.update_by_alert_id as any).mock.calls[0];
+    expect(payload.query_condition.conditions).toEqual([]);
+  });
+
+  it("keeps a filter alert's conditions as a version 2 tree", async () => {
+    const json = editedJson();
+    json.query_condition = { type: "custom", conditions: emptyGroup as any, vrl_function: "" };
+
+    await prepareAndSaveAlert(json, contextWith({ value: null }));
+
+    const [, payload] = (alertsService.update_by_alert_id as any).mock.calls[0];
+    expect(payload.query_condition.conditions).toMatchObject({ version: 2 });
+  });
+});
+
+describe("the JSON editor save keeps the aggregation the JSON holds", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (alertsService.update_by_alert_id as any).mockResolvedValue({ data: {}, headers: {} });
+  });
+
+  const count = {
+    function: "count",
+    group_by: [],
+    having: { column: "n", operator: ">", value: 5 },
+  };
+  const perRow = { ...count, multi_alert: true };
+
+  it.each([
+    ["a Builder alert's", "custom", count, count],
+    ["one alert per row in SQL", "sql", perRow, perRow],
+    ["none for a Builder alert without one", "custom", undefined, null],
+    ["none for SQL that counts rows", "sql", count, null],
+    ["none for PromQL", "promql", perRow, null],
+  ])("sends %s", async (_what, type, aggregation, sent) => {
+    const json: any = editedJson();
+    json.query_condition = { type, conditions: [], vrl_function: "", aggregation };
+
+    await prepareAndSaveAlert(json, contextWith({ value: null }));
+
+    const [, payload] = (alertsService.update_by_alert_id as any).mock.calls[0];
+    expect(payload.query_condition.aggregation).toEqual(sent);
+  });
+});
+
+it("sends the variables of the JSON editor as the server's map", async () => {
+  vi.clearAllMocks();
+  const rows = [
+    { key: "team", value: "sre", id: "1" },
+    { key: " ", value: "x", id: "2" },
+  ];
+  for (const context_attributes of [rows, { team: "sre" }] as any[])
+    await prepareAndSaveAlert(
+      { ...editedJson(), context_attributes },
+      contextWith({ value: null }),
+    );
+  const sent = (alertsService.update_by_alert_id as any).mock.calls;
+  expect(sent.map(([, payload]: any) => payload.context_attributes)).toEqual([
+    { team: "sre" },
+    { team: "sre" },
+  ]);
+});
+
+describe("the JSON editor save writes the AutoResolves picked in Destinations", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const PLAN = {
+    unlinks: [],
+    links: ["ar-1"],
+    displaced: [],
+    createsIncident: false,
+    unlinked: [],
+  };
+  const picks = (reaching: string[]) => ({
+    reaching,
+    prepare: vi.fn(async () => PLAN),
+    apply: vi.fn(async () => {}),
+    abort: vi.fn(),
+  });
+  const noDestination = () => ({ ...editedJson(), destinations: [] });
+  const lastToast = () => (toast as any).mock.calls.at(-1)[0].message;
+  const saving = { createsIncident: false, isRealTime: false };
+
+  it("fixes the plan before the edited alert saves and writes it after, by its id", async () => {
+    (alertsService.update_by_alert_id as any).mockResolvedValue({ data: {}, headers: {} });
+    const autoResolvePicks = picks(["ar-1"]);
+
+    await prepareAndSaveAlert(noDestination(), {
+      ...contextWith({ value: null }),
+      autoResolvePicks,
+    });
+
+    const order = (fn: any) => fn.mock.invocationCallOrder[0];
+    expect(autoResolvePicks.prepare).toHaveBeenCalledWith("alert-1", "org", saving);
+    expect(order(autoResolvePicks.prepare)).toBeLessThan(order(alertsService.update_by_alert_id));
+    expect(autoResolvePicks.apply).toHaveBeenCalledWith("alert-1", "org", PLAN);
+    expect(lastToast()).toBe("toastMessages.alerts.alertUpdatedSuccessfully");
+  });
+
+  it("applies them to a new alert by the id the server gave it", async () => {
+    (alertsService.create_by_alert_id as any).mockResolvedValue({ data: { id: "new-1" } });
+    const autoResolvePicks = picks(["ar-1"]);
+    const context = { ...contextWith({ value: null }), props: { isUpdated: false } };
+
+    await prepareAndSaveAlert(noDestination(), { ...context, autoResolvePicks });
+
+    expect(autoResolvePicks.prepare).toHaveBeenCalledWith("", "org", saving);
+    expect(autoResolvePicks.apply).toHaveBeenCalledWith("new-1", "org", PLAN);
+    expect(lastToast()).toBe("toastMessages.alerts.alertSavedSuccessfully");
+  });
+
+  it("writes no plan when the server refuses the alert", async () => {
+    (alertsService.update_by_alert_id as any).mockRejectedValue(new Error("refused"));
+    const autoResolvePicks = picks(["ar-1"]);
+
+    await prepareAndSaveAlert(editedJson(), { ...contextWith({ value: null }), autoResolvePicks });
+
+    expect(autoResolvePicks.apply).not.toHaveBeenCalled();
+    expect(autoResolvePicks.abort).toHaveBeenCalled();
+  });
+
+  it("plans for the alert the JSON holds: an incident alert, or a real-time one", async () => {
+    (alertsService.update_by_alert_id as any).mockResolvedValue({ data: {}, headers: {} });
+    const autoResolvePicks = picks(["ar-1"]);
+
+    await prepareAndSaveAlert(
+      { ...editedJson(), creates_incident: true, is_real_time: "true" },
+      { ...contextWith({ value: null }), autoResolvePicks },
+    );
+
+    expect(autoResolvePicks.prepare).toHaveBeenCalledWith("alert-1", "org", {
+      createsIncident: true,
+      isRealTime: true,
+    });
+  });
+
+  it("still says an alert with no destination and no pick notifies nobody", async () => {
+    (alertsService.update_by_alert_id as any).mockResolvedValue({ data: {}, headers: {} });
+
+    await prepareAndSaveAlert(noDestination(), {
+      ...contextWith({ value: null }),
+      autoResolvePicks: picks([]),
+    });
+
+    expect(lastToast()).toBe("alerts.messages.alertUpdatedNoDestination");
+  });
+
+  it("says an alert whose only AutoResolve link is paused notifies nobody", async () => {
+    (alertsService.update_by_alert_id as any).mockResolvedValue({ data: {}, headers: {} });
+    const paused = { ...picks([]), selected: ["ar-paused"] };
+
+    await prepareAndSaveAlert(noDestination(), {
+      ...contextWith({ value: null }),
+      autoResolvePicks: paused,
+    });
+
+    expect(lastToast()).toBe("alerts.messages.alertUpdatedNoDestination");
+  });
+
+  it("does not count the picks of an alert the JSON makes real-time as a target", async () => {
+    (alertsService.update_by_alert_id as any).mockResolvedValue({ data: {}, headers: {} });
+
+    await prepareAndSaveAlert(
+      { ...noDestination(), is_real_time: "true" },
+      { ...contextWith({ value: null }), autoResolvePicks: picks(["ar-1"]) },
+    );
+
+    expect(lastToast()).toBe("alerts.messages.alertUpdatedNoDestination");
   });
 });
 

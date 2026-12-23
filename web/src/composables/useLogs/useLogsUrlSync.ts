@@ -18,6 +18,7 @@ import { useRouter } from "vue-router";
 import { searchState } from "@/composables/useLogs/searchState";
 import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
 import { logsUtils } from "@/composables/useLogs/logsUtils";
+import { logsPageCount } from "@/utils/logs/pageCount";
 import { onHitsComplete } from "@/composables/useLogs/logsRowNav";
 import { activePermalink, initGenerationId } from "@/composables/useLogs/useLogPermalink";
 import {
@@ -30,6 +31,7 @@ import {
 
 export interface LogsUrlSyncOptions {
   panelData?: (surface: "visualize" | "build") => unknown;
+  goToPage?: (page: number) => boolean;
 }
 
 export function useLogsUrlSync(options: LogsUrlSyncOptions = {}) {
@@ -60,6 +62,13 @@ export function useLogsUrlSync(options: LogsUrlSyncOptions = {}) {
     sharedPage.value = null;
     const executed = searchObj.meta.executed as { complete?: boolean } | null | undefined;
     if (!executed?.complete || searchObj.data.queryResults?.is_partial === true) return;
+    const lastPage = logsPageCount(
+      searchObj.communicationMethod,
+      searchObj.meta.jobId,
+      searchObj.data.queryResults,
+    );
+    const inRange = lastPage === undefined || page <= lastPage;
+    if (inRange && options.goToPage?.(page)) return;
     sharedPageNotice.value = { page, lastPage: null };
   });
 

@@ -4,7 +4,7 @@ const https = require('https');
 const { expect } = require('@playwright/test')
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const fetch = require('node-fetch');
-const { getAuthHeaders, getOrgIdentifier } = require('../../playwright-tests/utils/cloud-auth.js');
+const { getAuthHeaders, getOrgIdentifier, sessionFetch } = require('../../playwright-tests/utils/cloud-auth.js');
 const { gotoWithAlpha1Reauth } = require('../../playwright-tests/utils/reauth-alpha1.js');
 import { openNavFlyoutChild } from '../commonActions.js';
 import { ingestBase } from '../../playwright-tests/utils/ingest-url.js';
@@ -1762,6 +1762,11 @@ export class PipelinesPage {
         await this.page.waitForTimeout(1000);
     }
 
+    async expectConditionNodeShows(text) {
+        await expect(this.pipelineNodeDefaultConditionNode).toBeVisible({ timeout: 15000 });
+        await expect(this.pipelineNodeDefaultConditionNode).toContainText(text);
+    }
+
     async reconnectSourceToDestination() {
         await this.pipelineNodeInputOutputHandle.hover({ force: true });
         await this.page.mouse.down();
@@ -1957,9 +1962,10 @@ export class PipelinesPage {
      * @param {string} sourceStream - Source stream name
      * @param {string} destStream - Destination stream name
      * @param {object} conditions - Condition configuration object
+     * @param {string} conditionIoType - io_type stored on the condition node
      * @returns {Promise<object>} API response
      */
-    async createPipeline(pipelineName, sourceStream, destStream, conditions) {
+    async createPipeline(pipelineName, sourceStream, destStream, conditions, conditionIoType = "intermediate") {
         const orgId = process.env["ORGNAME"];
         const basicAuthCredentials = Buffer.from(
             `${process.env["ZO_ROOT_USER_EMAIL"]}:${process.env["ZO_ROOT_USER_PASSWORD"]}`
@@ -2010,7 +2016,7 @@ export class PipelinesPage {
                         version: 2,
                         conditions: cleanedConditions
                     },
-                    io_type: "intermediate"
+                    io_type: conditionIoType
                 },
                 {
                     id: outputNodeId,
@@ -2340,7 +2346,7 @@ export class PipelinesPage {
         const url = `${baseUrl}/api/${orgId}/streams?type=${streamType}`;
         const deadline = Date.now() + timeoutMs;
         for (;;) {
-            const listed = await fetchWithRetry(url, { method: 'GET', headers: getAuthHeaders() })
+            const listed = await sessionFetch(url, { headers: getAuthHeaders() })
                 .then((res) => (res.ok ? res.json() : { list: [] }))
                 .then((body) => (body.list || []).some((stream) => stream.name === streamName))
                 .catch(() => false);
@@ -4372,9 +4378,13 @@ export class PipelinesPage {
         return this.page.locator('[data-test="pipeline-history-details-dialog"]');
     }
 
+    get historyTableRows() {
+        return this.page.locator('[data-test="pipeline-history-table"] tbody:not([data-test="o2-table-skeleton-body"]):not([data-test-stale]) tr');
+    }
+
     /** History rows of one pipeline; rows carry no per-row test id, so they are matched by name. */
     historyRowsFor(pipelineName) {
-        return this.page.locator('[data-test="pipeline-history-table"] tbody tr').filter({ hasText: pipelineName });
+        return this.historyTableRows.filter({ hasText: pipelineName });
     }
 
     historyRowWithStatus(pipelineName, status) {
@@ -4394,7 +4404,15 @@ export class PipelinesPage {
         const select = this.page.locator('[data-test="pipeline-history-search-select"]');
         await select.click();
         await this.page.keyboard.type(pipelineName);
+        const filteredHistory = this.page.waitForResponse((r) => {
+            const url = new URL(r.url());
+            return url.pathname.endsWith('/pipelines/history') && url.searchParams.has('pipeline_id') && r.request().method() === 'GET';
+        }, { timeout: 20000 });
         await this.page.getByRole('option', { name: pipelineName, exact: true }).click();
+        expect((await filteredHistory).ok()).toBe(true);
+        // The table keeps the old rows until the fetch settles; matching earlier would click a row that then moves.
+        await expect(this.page.locator('[data-test="pipeline-history-table"] [data-test="o2-table"]')).toHaveAttribute('data-test-loading', 'false', { timeout: 15000 });
+        await expect(this.historyTableRows.filter({ hasNotText: pipelineName })).toHaveCount(0, { timeout: 15000 });
     }
 
     // ========== Pipeline JSON editor ==========
@@ -4483,7 +4501,9 @@ export class PipelinesPage {
     }
 
     async selectListRow(pipelineName) {
-        await this.pipelineListRow(pipelineName).locator('[data-test="o2-table-select-cell"]').getByRole('checkbox').click();
+        const checkbox = this.pipelineListRow(pipelineName).locator('[data-test="o2-table-select-cell"]').getByRole('checkbox');
+        await checkbox.click();
+        await expect(checkbox).toBeChecked();
     }
 
     /** @param {'pause'|'resume'|'delete'} action - delete is confirmed in its dialog */

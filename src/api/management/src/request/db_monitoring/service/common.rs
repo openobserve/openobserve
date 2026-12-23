@@ -27,6 +27,13 @@ use openobserve_core::authz::{
         objects_in_mode,
     },
 };
+#[cfg(feature = "enterprise")]
+pub(crate) use openobserve_core::db_monitoring::views::{
+    build_earliest_canonical_sql, queryable_columns,
+};
+pub(crate) use openobserve_core::db_monitoring::views::{
+    escape_ident, escape_sq, present_dbm_columns,
+};
 use openobserve_core::http::map_error_to_http_response;
 use search_service::input::{CacheMode, RangeLimit, SearchInput};
 
@@ -83,7 +90,7 @@ pub(super) const fn stream_read_decision(module_grant: bool, stream_grant: bool)
 /// a caller-supplied `stream` parameter, so without this check any org member
 /// could read any trace or logs stream in the org through DBM.
 ///
-/// Delegates to [`openobserve_core::auth::check_permissions`], which resolves the caller's
+/// Delegates to [`openobserve_core::auth::try_check_permissions`], which resolves the caller's
 /// role from the DB, maps the stream type through `OFGA_MODELS`, and returns
 /// `true` for root users.
 ///
@@ -104,14 +111,14 @@ pub(super) async fn can_read_stream(
     user_id: &str,
     stream_name: &str,
     stream_type: StreamType,
-) -> bool {
+) -> Result<bool, HttpResponse> {
     #[cfg(feature = "enterprise")]
     {
         // With OFGA off there is no authorization model to consult, so the
         // org-level posture stands: the deployment has expressed no per-stream
         // policy for this check to enforce.
         if !get_openfga_config().enabled {
-            return true;
+            return Ok(true);
         }
 
         // The module grant first. `db_monitoring` is an org-level resource with
@@ -133,22 +140,24 @@ pub(super) async fn can_read_stream(
         // dead". It projects only `_timestamp` and the kind column and reduces
         // them to counts, so no field value reaches the wire, and
         // `validate_server_stream` pins `?stream=` to the DBM streams first.
-        if module_grant(org_id, user_id).await {
-            return stream_read_decision(true, false);
+        let outage = |e| authz_unavailable_response(e);
+        if module_grant(org_id, user_id).await.map_err(outage)? {
+            return Ok(stream_read_decision(true, false));
         }
 
         let wanted = vec![stream_name.to_string()];
-        return stream_read_decision(
+        return Ok(stream_read_decision(
             false,
             !stream_grants(org_id, user_id, wanted, stream_type)
                 .await
+                .map_err(outage)?
                 .is_empty(),
-        );
+        ));
     }
     #[cfg(not(feature = "enterprise"))]
     {
         let _ = (org_id, user_id, stream_name, stream_type);
-        true
+        Ok(true)
     }
 }
 
@@ -219,18 +228,6 @@ const MERGE_ADDITIVE: [&str; 7] = [
 ];
 
 const PERCENTILE_COLS: [&str; 3] = ["p50_ns", "p95_ns", "p99_ns"];
-
-// ─── Escaping (injection safety — every user input passes through these) ─────
-
-/// Escape a value for inclusion in a single-quoted SQL string literal.
-pub(crate) fn escape_sq(s: &str) -> String {
-    s.replace('\'', "''")
-}
-
-/// Escape a stream name for inclusion in a double-quoted SQL identifier.
-pub(crate) fn escape_ident(s: &str) -> String {
-    s.replace('"', "\"\"")
-}
 
 // ─── Scope filters ───────────────────────────────────────────────────────────
 
@@ -988,7 +985,8 @@ pub(super) async fn involved_streams(
     rollup_rows: &[&[Value]],
 ) -> Result<Option<Vec<String>>, HttpResponse> {
     if let Some(s) = stream_param {
-        return if can_read_stream(org_id, user_id, s, required_stream_for(DbmVantage::Client)).await
+        return if can_read_stream(org_id, user_id, s, required_stream_for(DbmVantage::Client))
+            .await?
         {
             Ok(Some(vec![s.clone()]))
         } else {
@@ -1037,29 +1035,30 @@ pub(super) async fn involved_streams(
 }
 
 /// The `streams` a stream grant lets the user read, by the same Check a search of them uses.
+/// An OpenFGA outage is `Err`, never a narrower list.
 #[cfg(feature = "enterprise")]
 async fn stream_grants(
     org_id: &str,
     user_id: &str,
     streams: Vec<String>,
     stream_type: StreamType,
-) -> Vec<String> {
+) -> Result<Vec<String>, AuthzUnavailable> {
     let wanted = streams.iter().map(|s| (stream_type, s.clone())).collect();
     let Some(readable) =
-        openobserve_core::authz::readable_org_streams(user_id, org_id, wanted).await
+        openobserve_core::authz::try_readable_org_streams(user_id, org_id, wanted).await?
     else {
-        return streams;
+        return Ok(streams);
     };
-    streams
+    Ok(streams
         .into_iter()
         .filter(|s| readable.contains(&(stream_type, s.clone())))
-        .collect()
+        .collect())
 }
 
 /// `db_monitoring:_all_{org}`, the module toggle of the role editor.
 #[cfg(feature = "enterprise")]
-async fn module_grant(org_id: &str, user_id: &str) -> bool {
-    check_permissions(
+async fn module_grant(org_id: &str, user_id: &str) -> Result<bool, AuthzUnavailable> {
+    try_check_permissions(
         org_id,
         org_id,
         user_id,
@@ -1379,48 +1378,6 @@ pub(super) fn dbm_event_preds(
     out
 }
 
-/// Which canonical DBM columns this stream actually has.
-///
-/// `ALL_DBM_FIELDS` is what the ingest side may WRITE, not what any given
-/// stream contains: a deployment running only the filelog recipes never emits
-/// the blocking-only columns, so they are absent from its schema. Naming an
-/// absent column in a projection fails the whole query with a schema error
-/// (not a null column), so the projection is intersected with this.
-///
-/// An unreadable schema is an ERROR, never an empty set.
-///
-/// This returned `.unwrap_or_default()` and that was a false-verdict generator:
-/// an `Err` from `infra::schema::get` (a DB/etcd blip) became the same empty
-/// `HashSet` as "this stream genuinely has no DBM columns", and both callers then
-/// stated a confident, wrong conclusion from it.
-///
-///  - Blocking degrades to the `_timestamp`-only projection while the `o2_dbm_kind = 'blocking'`
-///    filter still matches rows, so `BlockingSample::from_record` — which requires both pids —
-///    drops EVERY row, `hits` is empty, the probe runs and the page reports `not_collecting: true`.
-///    That is the operator being told their collector is broken because a schema read blipped, i.e.
-///    exactly the false alarm the design note above [`LIVENESS_PROBE_MICROS`] says must never be
-///    raised.
-///  - Deadlocks has no such guard, so it emits N events with `engine: None`, zero participants and
-///    no victim. `hits` is non-empty, so the probe is SKIPPED and the tab renders content-free rows
-///    with no diagnostic at all.
-///
-/// A stream that does not exist is not this case — `infra::schema::get` answers
-/// `Ok` with an empty schema for it (`schema/mod.rs:167`), which is the honest
-/// empty set and still yields the degraded projection. So propagating the `Err`
-/// costs the not-yet-shipped-recipe deployment nothing and buys "we could not
-/// read the schema" (a 500) in place of an invented verdict.
-pub(super) async fn present_dbm_columns(
-    org_id: &str,
-    stream_name: &str,
-) -> Result<HashSet<String>, anyhow::Error> {
-    let schema = infra::schema::get(org_id, stream_name, StreamType::Logs).await?;
-    Ok(server_vantage::ALL_DBM_FIELDS
-        .into_iter()
-        .filter(|f| schema.field_with_name(f).is_ok())
-        .map(str::to_string)
-        .collect())
-}
-
 // ─── A1 · the RAW presence gate ──────────────────────────────────────────────
 //
 // The A1 read-time fallback projects RAW vendor columns beside the canonical
@@ -1434,50 +1391,6 @@ pub(super) async fn present_dbm_columns(
 // So the raw side needs its own gate. It needs one MORE thing than the canonical
 // side does, and that is the reason this is a separate function rather than a
 // second call to `present_dbm_columns` with a different array.
-
-/// Which of `candidates` this stream can actually be QUERIED for.
-///
-/// Two independent 400s are being avoided here, and a check that catches only
-/// the first still ships a broken page:
-///
-/// 1. **Absent from the schema.** `unknown field 'x'` — the failure [`present_dbm_columns`]
-///    documents.
-/// 2. **Present in the schema but truncated out of an enabled User-Defined Schema.** *"Field exists
-///    in the stream but not in its User-Defined Schema (UDS)"*
-///    (`src/api/search/src/search/utils.rs`). Past `ZO_SCHEMA_MAX_FIELDS_TO_ENABLE_UDS` (default
-///    1000) fields, UDS auto-enables and truncates which fields stay queryable — while
-///    `infra::schema::get` keeps returning the FULL merged schema. A gate that consults only the
-///    stored schema therefore passes and then 400s at query time.
-///
-/// Variant 2 is not hypothetical for this design: the DBM stream is a shared
-/// logs stream carrying ordinary log lines (195-283 columns measured on real
-/// deployments), so crossing 1000 is realistic, and the raw vendor columns —
-/// old, and neither FTS nor index fields — are exactly the low-priority names
-/// the auto-enable truncates.
-///
-/// **An empty `uds_fields` means UDS is DISABLED, not "everything truncated".**
-/// The two are the same empty vector on the wire, and conflating them would
-/// degrade every deployment that never enabled UDS — almost all of them — to a
-/// `_timestamp`-only projection that silently shows zero deadlocks. Same
-/// false-verdict shape `present_dbm_columns` refuses for a failed schema read.
-///
-/// Pure, and takes the schema and UDS list rather than reading them, so both
-/// halves are testable without a meta store — the reason
-/// `test_present_dbm_columns_reports_errors_instead_of_empty` had to be
-/// `#[ignore]`d.
-#[cfg(feature = "enterprise")]
-pub(super) fn queryable_columns(
-    candidates: &[&str],
-    schema: &arrow_schema::Schema,
-    uds_fields: &[String],
-) -> HashSet<String> {
-    candidates
-        .iter()
-        .filter(|f| schema.field_with_name(f).is_ok())
-        .filter(|f| uds_fields.is_empty() || uds_fields.iter().any(|u| u == **f))
-        .map(|f| f.to_string())
-        .collect()
-}
 
 /// A string column, or JSON null when absent/empty.
 pub(super) fn str_or_null(row: &Value, key: &str) -> Value {
@@ -1576,28 +1489,6 @@ impl BoundaryProbe {
     pub(super) fn fallback_needed(&self, _start_time: i64) -> bool {
         self.has_raw_row
     }
-}
-
-/// SQL for the EARLIEST canonical row of one kind inside the window.
-///
-/// Ordered ASCENDING — deliberately the mirror of [`build_last_seen_sql`], which
-/// is DESC because it wants the latest. Getting this backwards returns the
-/// newest canonical row, which is inside the window by construction, so it would
-/// answer "yes, covered" for every window that has ever seen a canonical row and
-/// silently disable the fallback on the deployments that need it.
-///
-/// Bounded to the REQUESTED window rather than `MIN(_timestamp)` over all
-/// history: the unbounded form is a full scan and would cost more than the
-/// widening it saves. `LIMIT 1` over the same range the main read is about to
-/// scan is the cheapest question that answers the boundary.
-#[cfg(feature = "enterprise")]
-pub(crate) fn build_earliest_canonical_sql(stream_name: &str, kind: &str) -> String {
-    format!(
-        "SELECT _timestamp FROM \"{}\"\nWHERE {} = '{}'\nORDER BY _timestamp ASC\nLIMIT 1",
-        escape_ident(stream_name),
-        server_vantage::O2_DBM_KIND,
-        escape_sq(kind),
-    )
 }
 
 /// Everything the builder may project, gated on what the stream actually has.
@@ -2138,14 +2029,17 @@ pub(crate) struct DbmServerPrologue {
 /// [`present_dbm_columns`] on why a flattened schema error lies): it only
 /// declines to share, never absorbs.
 pub(super) async fn server_prologue(org_id: &str, user_id: &str) -> Option<DbmServerPrologue> {
-    if !can_read_stream(
-        org_id,
-        user_id,
-        DBM_SERVER_STREAM,
-        required_stream_for(DbmVantage::Server),
-    )
-    .await
-    {
+    // An outage declines to share too; each slice's own gate then answers the 503.
+    if !matches!(
+        can_read_stream(
+            org_id,
+            user_id,
+            DBM_SERVER_STREAM,
+            required_stream_for(DbmVantage::Server),
+        )
+        .await,
+        Ok(true)
+    ) {
         return None;
     }
     match present_dbm_columns(org_id, DBM_SERVER_STREAM).await {
@@ -2341,7 +2235,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn off_keeps_stream_denials_on_check_errors() {
+        async fn off_keeps_stream_denials_and_answers_check_errors_as_an_outage() {
             for failed in [false, true] {
                 let fake = FakeStreamChecker::default();
                 let user = "dbm-off";
@@ -2350,12 +2244,11 @@ mod tests {
                 if failed {
                     fake.fail_stream_read_once(user, "allowed");
                 }
-                let actual = within_budget(4, readable(&fake, user, streams()))
-                    .await
-                    .unwrap();
-                assert_eq!(actual.is_empty(), failed);
-                if !failed {
-                    assert_eq!(actual, vec!["allowed"]);
+                let actual = within_budget(4, readable(&fake, user, streams())).await;
+                if failed {
+                    assert_eq!(actual, Err(UnavailableReason::Timeout.into()));
+                } else {
+                    assert_eq!(actual, Ok(vec!["allowed".to_string()]));
                 }
                 let calls = fake.calls(user);
                 assert_eq!(calls.org_wide_checks, 1);
@@ -2831,7 +2724,7 @@ mod tests {
             .expect("module_grant must exist");
         let end = src[at..].find("\n}\n").map(|o| at + o).expect("fn end");
         let args = &src[at..end];
-        assert!(args.contains("check_permissions("));
+        assert!(args.contains("try_check_permissions("));
         assert!(
             args.contains("\"db_monitoring\""),
             "module_grant must ask OFGA about the `db_monitoring` module \
@@ -2863,9 +2756,13 @@ mod tests {
             },
         );
         let all: Vec<String> = ["s0", "s1", "s2"].map(str::to_string).to_vec();
-        let got = stream_grants(&org, &single, all.clone(), StreamType::Traces).await;
+        let got = stream_grants(&org, &single, all.clone(), StreamType::Traces)
+            .await
+            .unwrap();
         assert_eq!(got, vec!["s1".to_string()]);
-        let one = stream_grants(&org, &single, vec!["s1".into()], StreamType::Traces).await;
+        let one = stream_grants(&org, &single, vec!["s1".into()], StreamType::Traces)
+            .await
+            .unwrap();
         assert_eq!(one, vec!["s1".to_string()]);
         let calls = checker.calls(&single);
         assert_eq!(calls.streams, 4);
@@ -2878,15 +2775,32 @@ mod tests {
         let wide = format!("wide_{}", config::ider::ksuid());
         checker.grant_read_all(&wide, &org, StreamType::Traces);
         assert_eq!(
-            stream_grants(&org, &wide, all.clone(), StreamType::Traces).await,
+            stream_grants(&org, &wide, all.clone(), StreamType::Traces)
+                .await
+                .unwrap(),
             all
         );
-        let one = stream_grants(&org, &wide, vec!["s2".into()], StreamType::Traces).await;
+        let one = stream_grants(&org, &wide, vec!["s2".into()], StreamType::Traces)
+            .await
+            .unwrap();
         assert_eq!(
             one,
             vec!["s2".to_string()],
             "a type-wide grant opens a lone stream"
         );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn stream_grants_answers_an_outage_instead_of_an_empty_list() {
+        use openobserve_core::authz::fake_checker;
+
+        let checker = fake_checker();
+        let org = format!("dbm_{}", config::ider::ksuid());
+        let user = format!("down_{}", config::ider::ksuid());
+        checker.fail_stream_read_once(&user, "s1");
+        let got = stream_grants(&org, &user, vec!["s1".into()], StreamType::Traces).await;
+        assert!(got.is_err(), "{got:?}");
     }
 
     /// On OSS there is no OFGA to consult, so `can_read_stream` must pass
@@ -2902,17 +2816,23 @@ mod tests {
     #[tokio::test]
     async fn can_read_stream_is_permissive_on_oss() {
         assert!(
-            can_read_stream(
-                "org",
-                "someone@example.com",
-                "any_stream",
-                StreamType::Traces
-            )
-            .await,
+            matches!(
+                can_read_stream(
+                    "org",
+                    "someone@example.com",
+                    "any_stream",
+                    StreamType::Traces
+                )
+                .await,
+                Ok(true)
+            ),
             "OSS builds must not deny DBM reads"
         );
         assert!(
-            can_read_stream("org", "", "any_stream", StreamType::Logs).await,
+            matches!(
+                can_read_stream("org", "", "any_stream", StreamType::Logs).await,
+                Ok(true)
+            ),
             "even an empty user resolves permissively on OSS"
         );
     }

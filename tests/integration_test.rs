@@ -58,7 +58,23 @@ mod tests {
         },
     };
     use enrichment_data::enrichment::storage::{Values, local};
-    use infra::schema::{STREAM_SCHEMAS, STREAM_SCHEMAS_LATEST};
+    use infra::{
+        schema::{STREAM_SCHEMAS, STREAM_SCHEMAS_LATEST},
+        table::entity::{
+            ai_chat_sessions, gen_ai_agents, llm_annotation_queue_bindings,
+            llm_annotation_queue_items, llm_annotation_queues, llm_dataset_items, llm_datasets,
+            llm_experiment_slot_retries, llm_experiments, llm_idempotency_records,
+            llm_playground_snapshots, llm_secrets, oncall_delivery_reads, oncall_overrides,
+            oncall_ownership_rules, oncall_policies, oncall_response_events,
+            oncall_response_reports, oncall_responses, oncall_routing_config, oncall_schedules,
+            oncall_team_members, oncall_unavailability, oncall_unrouted_signals,
+            oncall_user_contacts, org_ai_toolsets,
+            organizations::{Column, Entity},
+            providers, score_configs, scorers, status_page_component_checks,
+            status_page_components, status_page_notice_components, status_page_notice_updates,
+            status_page_notices,
+        },
+    };
     use ingestion_common::IngestionResponse;
     use openobserve::migration;
     use openobserve_api_grpc::handler::grpc::{
@@ -88,6 +104,7 @@ mod tests {
     };
     use prost::Message;
     use proto::{cluster_rpc::search_server::SearchServer, prometheus_rpc};
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
     use search_service::SEARCH_SERVER;
     use serde_json::json;
     use tonic::codec::CompressionEncoding;
@@ -118,7 +135,6 @@ mod tests {
         check_id: String,
         integration_id: String,
         anomaly_id: String,
-        workflow_id: String,
         probe_token: String,
         agent_id: String,
         location_id: String,
@@ -1196,26 +1212,24 @@ mod tests {
             .unwrap();
     }
 
-    async fn seed_coverage_rows(org: &str) -> CoverageRows {
+    async fn seed_coverage_rows(org: &str, team: String) -> CoverageRows {
         let check_id = seed_synthetic_with_children(org).await;
         seed_status_page_rows(org, &check_id).await;
         let integration_id = seed_incident_rows(org).await;
         let (probe_token, agent_id, location_id) = seed_synthetics_registry_rows(org).await;
-        let workflow_id = seed_workflow_rows(org).await;
         let anomaly_id = seed_anomaly_rows(org).await;
         let artifact = format!("synthetics/{org}/{check_id}/run1/screenshot.png");
         infra::storage::put("", &artifact, Bytes::from_static(b"png"))
             .await
             .unwrap();
         let pricing_model = seed_llm_rows(org).await;
-        let (team_id, response_id, policy_id) = seed_oncall_rows(org).await;
+        let (team_id, response_id, policy_id) = seed_oncall_rows(org, team).await;
         seed_ai_chat_rows(org).await;
         let dek = infra::table::cipher::get_dek(org).await.unwrap();
         CoverageRows {
             check_id,
             integration_id,
             anomaly_id,
-            workflow_id,
             probe_token,
             agent_id,
             location_id,
@@ -1242,11 +1256,6 @@ mod tests {
     }
 
     async fn seed_llm_rows(org: &str) -> String {
-        use infra::table::entity::{
-            llm_annotation_queue_bindings, llm_annotation_queue_items, llm_annotation_queues,
-            llm_dataset_items, llm_datasets, llm_experiment_slot_retries, llm_experiments,
-            llm_idempotency_records, llm_playground_snapshots, score_configs,
-        };
         use sea_orm::Set;
 
         let now = Utc::now().timestamp_micros();
@@ -1412,9 +1421,6 @@ mod tests {
     }
 
     async fn seed_ai_rows(org: &str, now: i64) {
-        use infra::table::entity::{
-            gen_ai_agents, llm_secrets, org_ai_toolsets, providers, scorers,
-        };
         use sea_orm::Set;
 
         let id = config::ider::generate;
@@ -1611,29 +1617,20 @@ mod tests {
         row.try_get("", "n").unwrap()
     }
 
-    async fn seed_oncall_rows(org: &str) -> (String, String, String) {
-        use infra::table::entity::{
-            oncall_delivery_reads, oncall_overrides, oncall_ownership_rules, oncall_policies,
-            oncall_response_events, oncall_response_reports, oncall_responses,
-            oncall_routing_config, oncall_schedules, oncall_team_members, oncall_teams,
-            oncall_unavailability, oncall_unrouted_signals, oncall_user_contacts,
-        };
+    /// The org's on-call team, made through the create path, which drops a cached "no team".
+    async fn seed_oncall_team(org: &str) -> String {
+        let name = format!("orgdel {org}");
+        let team = infra::table::oncall_teams::create(org, &name, "UTC", None).await;
+        team.unwrap().id
+    }
+
+    async fn seed_oncall_rows(org: &str, team: String) -> (String, String, String) {
         use sea_orm::Set;
 
         let now = Utc::now().timestamp_micros();
         let id = config::ider::generate;
         let who = || "oncall@example.com".to_string();
-        let (team, response, policy) = (id(), id(), id());
-        insert_active(oncall_teams::ActiveModel {
-            id: Set(team.clone()),
-            org_id: Set(org.to_string()),
-            name: Set(format!("orgdel {team}")),
-            timezone: Set("UTC".to_string()),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
-        })
-        .await;
+        let (response, policy) = (id(), id());
         insert_active(oncall_team_members::ActiveModel {
             id: Set(id()),
             team_id: Set(team.clone()),
@@ -1767,11 +1764,6 @@ mod tests {
     }
 
     async fn seed_status_page_rows(org: &str, check_id: &str) {
-        use infra::table::entity::{
-            status_page_component_checks, status_page_components, status_page_notice_components,
-            status_page_notice_updates, status_page_notices,
-        };
-
         let slug = insert_public_status_page(org).await;
         let page = infra::table::status_pages::get_page_by_slug_any(&slug)
             .await
@@ -1919,6 +1911,7 @@ mod tests {
             created_by: "root@example.com".to_string(),
             created_at: now,
             updated_at: now,
+            location_id: None,
         };
         synthetics_probe_tokens::add(&token).await.unwrap();
         let conn = infra::db::get_orm_client_rw().await;
@@ -1970,75 +1963,6 @@ mod tests {
         .await
         .unwrap();
         (token.token, agent_id, location_id)
-    }
-
-    async fn seed_workflow_rows(org: &str) -> String {
-        use config::meta::folder::{Folder, FolderType};
-        use infra::table::workflows;
-
-        let folder = Folder {
-            folder_id: "default".to_string(),
-            name: "default".to_string(),
-            ..Default::default()
-        };
-        let (folder_pk, ..) =
-            infra::table::folders::get_or_create(org, folder, FolderType::Workflows)
-                .await
-                .unwrap();
-        let now = Utc::now().timestamp_micros();
-        let workflow = |id: &str| workflows::Workflow {
-            id: id.to_string(),
-            org_id: org.to_string(),
-            folder_id: folder_pk.to_string(),
-            created_at: now,
-            updated_at: now,
-            created_by: "root@example.com".to_string(),
-            enabled: false,
-            name: format!("orgdel {id}"),
-            description: String::new(),
-            nodes: vec![],
-            edges: vec![],
-        };
-        let id = config::ider::generate();
-        workflows::save_workflow(workflow(&id)).await.unwrap();
-        workflows::save_draft(workflow(&config::ider::generate()))
-            .await
-            .unwrap();
-        let run_id = config::ider::generate();
-        workflows::save_workflow_errors(workflows::WorkflowRunErrors {
-            id: 0,
-            cluster: "local".to_string(),
-            org_id: org.to_string(),
-            workflow_id: id.clone(),
-            run_id: run_id.clone(),
-            ran_at: now,
-            data: vec![],
-            input_data: None,
-        })
-        .await
-        .unwrap();
-        workflows::save_workflow_run_data(workflows::WorkflowRunData {
-            id: 0,
-            org_id: org.to_string(),
-            workflow_id: id.clone(),
-            run_id,
-            triggered_at: now,
-            data: "{}".to_string(),
-        })
-        .await
-        .unwrap();
-        workflows::add_workflow_association(workflows::WorkflowAssociation {
-            id: 0,
-            org_id: org.to_string(),
-            entity_id: "orgdel-alert".to_string(),
-            entity_type: "alert".to_string(),
-            workflow_id: id.clone(),
-            trigger_type: "manual".to_string(),
-            created_at: now,
-        })
-        .await
-        .unwrap();
-        id
     }
 
     async fn seed_anomaly_rows(org: &str) -> String {
@@ -2111,11 +2035,6 @@ mod tests {
             "synthetics_environments",
             "synthetics_locations",
             "synthetics_agents",
-            "workflows",
-            "workflow_drafts",
-            "workflow_associations",
-            "workflow_errors",
-            "workflow_run_data",
             "anomaly_detection_config",
             "llm_annotation_queue_bindings",
             "llm_annotation_queue_items",
@@ -2195,8 +2114,6 @@ mod tests {
         for (table, n) in coverage_counts(org, rows).await {
             assert_eq!(n > 0, present, "{table} holds {n} rows of {org}");
         }
-        let workflow = infra::table::workflows::get_by_org_wid(org, &rows.workflow_id).await;
-        assert_eq!(workflow.unwrap().is_some(), present, "{}", rows.workflow_id);
         assert_eq!(
             object_exists(&rows.artifact).await,
             present,
@@ -2229,11 +2146,6 @@ mod tests {
         assert!(location.unwrap().is_some());
         let agent = synthetics_agents::get_cached(&rows.agent_id).await;
         assert!(agent.unwrap().is_some());
-        #[cfg(feature = "enterprise")]
-        {
-            let workflow = db::workflows::get_workflow(org, &rows.workflow_id).await;
-            assert!(workflow.unwrap().is_some());
-        }
         warm_llm_and_oncall_caches(org, rows).await;
     }
 
@@ -2317,11 +2229,6 @@ mod tests {
             agent.unwrap().is_none(),
             "AGENT_CACHE kept {org} ({since:?})"
         );
-        #[cfg(feature = "enterprise")]
-        {
-            let workflow = db::workflows::get_workflow(org, &rows.workflow_id).await;
-            assert!(workflow.unwrap().is_none(), "workflows CACHE kept {org}");
-        }
         assert_llm_and_oncall_caches_evicted(org, rows, since).await;
     }
 
@@ -2391,7 +2298,7 @@ mod tests {
         use infra::table::{
             anomaly_detection, external_alerts, folders, incident_integrations, status_pages,
             synthetics_agents, synthetics_checks, synthetics_environments, synthetics_locations,
-            synthetics_probe_tokens, synthetics_variables, workflows,
+            synthetics_probe_tokens, synthetics_variables,
         };
 
         let conn = infra::db::get_orm_client_rw().await;
@@ -2411,9 +2318,6 @@ mod tests {
         infra::storage::del_org_prefix_strict(org, &format!("synthetics/{org}/"))
             .await
             .unwrap();
-        workflows::delete_children_by_org(org).await.unwrap();
-        workflows::delete_drafts_by_org(org).await.unwrap();
-        workflows::delete_by_org(org).await.unwrap();
         anomaly_detection::models::delete_by_org(conn, org)
             .await
             .unwrap();
@@ -2977,25 +2881,6 @@ mod tests {
         assert_kv_and_cache_rows(org, false).await;
     }
 
-    /// A cached workflow whose row is gone, as after a crash between row delete and eviction.
-    #[cfg(feature = "enterprise")]
-    async fn strand_cached_workflow(org: &str, like: &str) -> String {
-        let mut workflow = infra::table::workflows::get_by_org_wid(org, like)
-            .await
-            .unwrap()
-            .unwrap();
-        workflow.id = config::ider::generate();
-        infra::table::workflows::save_workflow(workflow.clone())
-            .await
-            .unwrap();
-        let cached = db::workflows::get_workflow(org, &workflow.id).await;
-        assert!(cached.unwrap().is_some());
-        infra::table::workflows::delete_workflow(&workflow.id)
-            .await
-            .unwrap();
-        workflow.id
-    }
-
     async fn drive_cleanup_until_step_done(org: &str, step: &str, max_rounds: usize) {
         let cleanup: Arc<dyn openobserve_core::org_cleanup::StreamDataCleanup> =
             Arc::new(openobserve_jobs::job::CompactionStreamDataCleanup);
@@ -3220,6 +3105,11 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND, "a page of a missing org");
+        // The webhook route is enterprise only, so its org guard is called directly.
+        assert!(
+            inactive_org_response(&org).await.is_none(),
+            "an active org's webhook token is accepted"
+        );
 
         db::org_status::broadcast_deleting(&org).await.unwrap();
         let (status, _) = make_request(
@@ -3244,7 +3134,6 @@ mod tests {
             StatusCode::NOT_FOUND,
             "a page cached while its org was active"
         );
-        // The webhook route is enterprise only, so its org guard is called directly.
         let refuses = |r: Option<axum::response::Response>| r.map(|r| r.status());
         assert_eq!(
             refuses(inactive_org_response(&org).await),
@@ -3256,11 +3145,8 @@ mod tests {
             Some(StatusCode::FORBIDDEN),
             "webhook token of a missing org"
         );
+        // Clean-up only: the local coordinator can reorder these events, so nothing reads them.
         db::org_status::set_active(&org).await.unwrap();
-        assert!(
-            inactive_org_response(&org).await.is_none(),
-            "an active org's webhook token is accepted"
-        );
 
         // A probe token whose org row is gone must stop authorizing probe calls (D-11).
         let token =
@@ -3365,6 +3251,8 @@ mod tests {
         // POST /api/organizations generates ids, so the org is created by ingestion instead.
         let org = format!("orgdel{}", run_suffix());
         ingest_one(&app, &headers, &org).await;
+        // Before any alert work, which can cache "org has no team" from a read the insert outruns.
+        let team = seed_oncall_team(&org).await;
 
         // An alert outside the default folder exercises D-05 and the folders FK.
         let (status, body) = make_request(
@@ -3429,8 +3317,9 @@ mod tests {
         let orphan_path = format!("{}{orphan}", get_config().common.data_stream_dir);
         assert!(std::path::Path::new(&orphan_path).exists());
         let kept = format!("orgkeep{}", run_suffix());
-        let gone_rows = seed_coverage_rows(&org).await;
-        let kept_rows = seed_coverage_rows(&kept).await;
+        let kept_team = seed_oncall_team(&kept).await;
+        let gone_rows = seed_coverage_rows(&org, team).await;
+        let kept_rows = seed_coverage_rows(&kept, kept_team).await;
         assert_coverage(&org, &gone_rows, true).await;
         let dashboard_id = seed_raw_routed_rows(&app, &headers, &org).await;
         let shared_templates = seed_shared_templates(&org, &kept).await;
@@ -3439,14 +3328,6 @@ mod tests {
         seed_kv_and_cache_rows(&kept).await;
         assert_kv_and_cache_rows(&org, true).await;
         assert_kv_caches(&org, true).await;
-        #[cfg(feature = "enterprise")]
-        let stranded = strand_cached_workflow(&org, &gone_rows.workflow_id).await;
-        #[cfg(feature = "enterprise")]
-        let mut org_evictions = infra::coordinator::get_coordinator()
-            .await
-            .watch(&format!("/workflows/org/{org}"))
-            .await
-            .unwrap();
         warm_coverage_caches(&org, &gone_rows).await;
         let warmed = std::time::Instant::now();
         let snapshots = seed_service_graph_snapshots(&org, &kept);
@@ -3501,23 +3382,6 @@ mod tests {
             "{files_dir} survived the deletion"
         );
         assert_coverage_caches_evicted(&org, &gone_rows, warmed).await;
-        #[cfg(feature = "enterprise")]
-        {
-            let cached = db::workflows::get_workflow(&org, &stranded).await;
-            assert!(
-                cached.unwrap().is_none(),
-                "the stranded workflow stayed cached"
-            );
-            let event = tokio::time::timeout(
-                tokio::time::Duration::from_secs(5),
-                Arc::get_mut(&mut org_evictions).unwrap().recv(),
-            )
-            .await;
-            assert!(
-                matches!(event, Ok(Some(infra::db::Event::Delete(_)))),
-                "no org-scoped workflow eviction reached the watchers: {event:?}"
-            );
-        }
         assert_coverage(&org, &gone_rows, false).await;
         assert_coverage(&kept, &kept_rows, true).await;
         drop_coverage_rows(&kept, &kept_rows).await;
@@ -3649,11 +3513,6 @@ mod tests {
         // Only the chat the retention sweep still re-purges outlives step 300, until this sweep.
         assert_eq!(count_org_rows("ai_chat_sessions", org).await, 1);
 
-        use infra::table::entity::{
-            ai_chat_sessions,
-            organizations::{Column, Entity},
-        };
-        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
         // The chat first, so a concurrent sweep never sees the aged tombstone with a fresh purge.
         ai_chat_sessions::Entity::update_many()
             .col_expr(
@@ -3769,8 +3628,6 @@ mod tests {
             "precondition: the tombstone row is cached"
         );
         // Delete the row behind the cache's back, as another node's sweep does.
-        use infra::table::entity::organizations::{Column, Entity};
-        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
         Entity::delete_many()
             .filter(Column::Identifier.eq(org))
             .exec(infra::db::get_orm_client_rw().await)
@@ -4028,7 +3885,10 @@ mod tests {
         for writer in writers {
             assert!(writer.await.unwrap());
         }
-        let stored = db::organization::get_org_setting(&org).await.unwrap();
+        // Each writer caches its own copy after its commit, unordered, so read the store.
+        let stored = db::organization::read_org_setting_primary(&org)
+            .await
+            .unwrap();
         assert_eq!(
             stored.cross_links.len(),
             16,
@@ -4328,7 +4188,6 @@ mod tests {
 
     async fn e2e_drain_stalled_row_is_marked_failed() {
         use infra::table::entity::org_cleanup_tasks::{Column, Entity};
-        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
 
         let org = format!("t5stall{}", run_suffix());
         add_tasks(&org, &[("drain_deleted_files", 250)]).await;
@@ -8600,9 +8459,12 @@ mod tests {
             config::meta::stream::StreamType::EnrichmentTables,
             table_name
         );
-        let stream_schemas = STREAM_SCHEMAS.read().await;
-        assert!(stream_schemas.contains_key(&schema_key));
-        drop(stream_schemas);
+        // Only the schema watcher fills the versions cache, from the stored schema's event.
+        let key = &schema_key;
+        eventually("the schema versions cache", || async move {
+            STREAM_SCHEMAS.read().await.contains_key(key)
+        })
+        .await;
 
         // Verify latest schema cache was updated
         let stream_schemas_latest = STREAM_SCHEMAS_LATEST.read().await;

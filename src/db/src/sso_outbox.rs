@@ -678,6 +678,8 @@ mod tests {
         atomic::{AtomicBool, AtomicUsize, Ordering},
     };
 
+    use infra::table::org_domain_ownership::{self as ownership, OwnershipState, Stamp};
+
     use super::*;
 
     // How many re-puts of an outbox entry fail before they succeed again.
@@ -855,9 +857,9 @@ mod tests {
             };
             queue.down.store(!lose_lease, Ordering::SeqCst);
             let replica = Replica::Put(key.clone(), link(Some(3)));
-            // Another key's lock stands in for the expired lease on this one.
+            // A domain lock stands in for the lost lease; a key lock may share this key's stripe.
             let lease = format!("{key}-lease");
-            let lease = [LockKey::Key(&lease)];
+            let lease = [LockKey::Domain(&lease)];
             let writer = crate::sso_lock::serialized(
                 &lease,
                 replicate(&key, write, replica.clone(), queue.emit()),
@@ -891,7 +893,6 @@ mod tests {
 
         // A domain-owner writer paused between its stamp and its row holds the domain's
         // lock, so the sweep sends the new row at its stamp; one that died sends the stored row.
-        use infra::table::org_domain_ownership::{self as ownership, OwnershipState, Stamp};
         let (org, domain) = ("o1", format!("outbox{run}.io"));
         let owner_key = format!("{OWNERSHIP_PREFIX}{org}/{domain}");
         // The id column is a 27-character KSUID, which Postgres enforces and SQLite does not.

@@ -41,7 +41,9 @@ impl Error {
     pub fn to_unavailable_status(&self) -> Option<tonic::Status> {
         let code = match self {
             Error::ResourceError(reason) => ErrorCodes::ServiceUnavailable(reason.clone()),
-            Error::ErrorCode(code @ ErrorCodes::ServiceUnavailable(_)) => code.clone(),
+            Error::ErrorCode(
+                code @ (ErrorCodes::ServiceUnavailable(_) | ErrorCodes::AuthzUnavailable(_)),
+            ) => code.clone(),
             _ => return None,
         };
         Some(tonic::Status::unavailable(code.to_json()))
@@ -55,7 +57,9 @@ impl ErrorCodes {
             return None;
         }
         match ErrorCodes::from_json(status.message()) {
-            Ok(code @ ErrorCodes::ServiceUnavailable(_)) => Some(code),
+            Ok(code @ (ErrorCodes::ServiceUnavailable(_) | ErrorCodes::AuthzUnavailable(_))) => {
+                Some(code)
+            }
             _ => None,
         }
     }
@@ -84,9 +88,13 @@ impl From<DataFusionError> for Error {
                 .collect::<Vec<_>>()
                 .join(", ");
             return Error::ErrorCode(ErrorCodes::SearchFieldNotFound(if valid.is_empty() {
-                format!("No field named {}.", field.name)
+                format!("No field named {}.", field.flat_name())
             } else {
-                format!("No field named {}. Valid fields are {}.", field.name, valid)
+                format!(
+                    "No field named {}. Valid fields are {}.",
+                    field.flat_name(),
+                    valid
+                )
             }));
         }
 
@@ -114,7 +122,7 @@ impl From<DataFusionError> for Error {
 
 #[cfg(test)]
 mod tests {
-    use datafusion::error::DataFusionError;
+    use datafusion::{common::Column, error::DataFusionError};
 
     use super::*;
 
@@ -127,6 +135,26 @@ mod tests {
             err,
             Error::ErrorCode(ErrorCodes::SearchFieldNotFound(_))
         ));
+    }
+
+    #[test]
+    fn test_from_datafusion_schema_error_keeps_the_qualifier() {
+        let inner = |valid_fields| {
+            let schema_err = SchemaError::FieldNotFound {
+                field: Box::new(Column::new(Some("a"), "servce_name")),
+                valid_fields,
+            };
+            let df_err = DataFusionError::SchemaError(Box::new(schema_err), Box::new(None));
+            match Error::from(df_err) {
+                Error::ErrorCode(ErrorCodes::SearchFieldNotFound(inner)) => inner,
+                other => panic!("unexpected error: {other}"),
+            }
+        };
+        assert_eq!(inner(vec![]), "No field named a.servce_name.");
+        assert_eq!(
+            inner(vec![Column::new(Some("a"), "service_name")]),
+            "No field named a.servce_name. Valid fields are a.service_name."
+        );
     }
 
     #[test]
@@ -203,6 +231,19 @@ mod tests {
             relayed.to_unavailable_status().unwrap().message(),
             ErrorCodes::ServiceUnavailable("full".to_string()).to_json()
         );
+    }
+
+    #[test]
+    fn test_an_authz_outage_crosses_grpc_as_itself() {
+        let outage = ErrorCodes::AuthzUnavailable("timeout".to_string());
+        let status = Error::ErrorCode(outage.clone())
+            .to_unavailable_status()
+            .unwrap();
+        assert_eq!(status.code(), tonic::Code::Unavailable);
+        assert!(matches!(
+            ErrorCodes::from_unavailable_status(&status),
+            Some(ErrorCodes::AuthzUnavailable(reason)) if reason == "timeout"
+        ));
     }
 
     #[test]

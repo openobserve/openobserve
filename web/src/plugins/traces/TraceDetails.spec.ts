@@ -20,6 +20,7 @@ import { getManager } from "@/lib/vue-shortcut-manager";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
+import appStore from "@/stores";
 import config from "@/aws-exports";
 import router from "@/test/unit/helpers/router";
 import { http, HttpResponse } from "msw";
@@ -27,6 +28,8 @@ import tracesMockData from "@/test/unit/mockData/traces";
 import SpanBlock from "@/plugins/traces/SpanBlock.vue";
 import searchService from "@/services/search";
 import { b64DecodeUnicode } from "@/utils/zincutils";
+import { getServiceColorHex } from "@/utils/traces/traceColors";
+import { invalidateChartTheme } from "@/utils/chartTheme";
 
 const node = document.createElement("div");
 node.setAttribute("id", "app");
@@ -413,10 +416,69 @@ describe("TraceDetails", () => {
       }
     });
 
+    it("hides the match counter until a search query is typed", async () => {
+      wrapper.vm.activeTab = "waterfall";
+      wrapper.vm.searchQuery = "";
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-test="trace-details-search-results"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="trace-details-search-next-btn"]').exists()).toBe(false);
+    });
+
+    describe("Enter in the search field", () => {
+      const pressEnter = (init: KeyboardEventInit = {}) =>
+        wrapper
+          .get('[data-test="trace-details-search-input"] input')
+          .trigger("keydown", { key: "Enter", ...init });
+
+      const treeMethods = () => mountOptions.global.stubs["trace-tree"].methods;
+
+      const showMatches = async (count: number, tab = "waterfall") => {
+        wrapper.vm.activeTab = tab;
+        wrapper.vm.searchResults = count;
+        await flushPromises();
+      };
+
+      it("moves to the next match once", async () => {
+        await showMatches(5);
+        await pressEnter();
+        expect(treeMethods().nextMatch).toHaveBeenCalledTimes(1);
+        expect(treeMethods().prevMatch).not.toHaveBeenCalled();
+      });
+
+      it("moves to the previous match once with Shift", async () => {
+        await showMatches(5);
+        await pressEnter({ shiftKey: true });
+        expect(treeMethods().prevMatch).toHaveBeenCalledTimes(1);
+        expect(treeMethods().nextMatch).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["there are no matches", 0, {}],
+        ["the key is held down", 5, { repeat: true }],
+        ["an IME composition is being confirmed", 5, { isComposing: true }],
+        ["the key event belongs to an IME", 5, { keyCode: 229 }],
+      ])("does not move when %s", async (_case, count, init) => {
+        await showMatches(count);
+        await pressEnter(init);
+        await pressEnter({ ...init, shiftKey: true });
+        expect(treeMethods().nextMatch).not.toHaveBeenCalled();
+        expect(treeMethods().prevMatch).not.toHaveBeenCalled();
+      });
+
+      it("stays silent on a tab without the span tree", async () => {
+        await showMatches(5, "dag");
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        await pressEnter();
+        await pressEnter({ shiftKey: true });
+        expect(warn).not.toHaveBeenCalled();
+      });
+    });
+
     it("should show search navigation buttons when there are results", async () => {
       // Search is a waterfall-view affordance — it is hidden on the flame-graph,
       // map and thread tabs.
       wrapper.vm.activeTab = "waterfall";
+      wrapper.vm.searchQuery = "checkout";
       wrapper.vm.searchResults = 5;
       wrapper.vm.currentIndex = 2;
       await wrapper.vm.$nextTick();
@@ -838,6 +900,31 @@ describe("TraceDetails", () => {
       await flushPromises();
     }
 
+    it("gives each service the color of the trace list, and follows a theme change", async () => {
+      await mountSpans([
+        span("root", "", 0, 12, { service_name: "frontend" }),
+        span("pay", "root", 1, 2, { service_name: "payment" }),
+        span("cart", "root", 2, 3, { service_name: "cart" }),
+      ]);
+      const shown = () =>
+        wrapper.vm.spanPositionList.map((s: any) => [s.serviceName, s.style.color]);
+      const expected = () =>
+        ["frontend", "payment", "cart"].map((name) => [name, getServiceColorHex(name)]);
+      const light = expected();
+      expect(shown()).toEqual(light);
+
+      const root = document.documentElement.style;
+      const slots = Array.from({ length: 16 }, (_, i) => `--color-trace-span-${i + 1}`);
+      slots.forEach((slot, i) => root.setProperty(slot, `#0000${(i + 16).toString(16)}`));
+      invalidateChartTheme();
+      window.dispatchEvent(new CustomEvent("themeColorChanged"));
+      expect(expected()).not.toEqual(light);
+      expect(shown()).toEqual(expected());
+
+      slots.forEach((slot) => root.removeProperty(slot));
+      invalidateChartTheme();
+    });
+
     it("names where a slow tool call's time went above the waterfall", async () => {
       await mountSpans(supportBot);
       expect(wrapper.find('[data-test="trace-details-time-headline"]').text()).toBe(
@@ -853,10 +940,11 @@ describe("TraceDetails", () => {
       expect(wrapper.find('[data-test="trace-details-tree"]').exists()).toBe(true);
     });
 
-    it("shows Annotate and Dataset only where the edition offers them", async () => {
+    it("shows Annotate and Dataset only where the edition and the eval engine offer them", async () => {
       const ANNOTATE = '[data-test="trace-details-annotate-trace-btn"]';
       const DATASET = '[data-test="trace-details-dataset-trace-btn"]';
       const previous = config.isEnterprise;
+      const previousEvals = store.state.zoConfig.online_evals_enabled;
       const mountStandalone = async () => {
         wrapper.unmount();
         wrapper = mount(TraceDetails, {
@@ -877,6 +965,11 @@ describe("TraceDetails", () => {
 
         config.isEnterprise = "true";
         await mountStandalone();
+        expect(wrapper.find(ANNOTATE).exists()).toBe(false);
+        expect(wrapper.find(DATASET).exists()).toBe(false);
+
+        store.state.zoConfig.online_evals_enabled = true;
+        await mountStandalone();
         await vi.waitFor(async () => {
           await flushPromises();
           expect(wrapper.find(ANNOTATE).exists()).toBe(true);
@@ -884,6 +977,7 @@ describe("TraceDetails", () => {
         expect(wrapper.find(DATASET).exists()).toBe(true);
       } finally {
         config.isEnterprise = previous;
+        store.state.zoConfig.online_evals_enabled = previousEvals;
       }
     });
 
@@ -1088,7 +1182,7 @@ describe("TraceDetails", () => {
       await mountMap();
       await graphBtn().trigger("click");
       await flushPromises();
-      expect(series()).toMatchObject({ top: 55, bottom: 79, left: 64, right: 175 });
+      expect(series()).toMatchObject({ top: 15, bottom: 39, left: 64, right: 135 });
     });
 
     it("caps the graph label insets in a narrow chart", async () => {
@@ -1103,7 +1197,7 @@ describe("TraceDetails", () => {
       Object.defineProperty(el, "clientWidth", { configurable: true, value: 200 });
       wrapper.vm.traceGraphSearch = " ";
       await flushPromises();
-      expect(series()).toMatchObject({ left: 55, right: 55 });
+      expect(series()).toMatchObject({ left: 50, right: 50 });
     });
 
     it("zooms both views from the chart's live level and fit recreates the chart", async () => {
@@ -1295,14 +1389,82 @@ describe("TraceDetails", () => {
         await flushPromises();
 
         const idEl = standalone.find('[data-test="trace-details-trace-id"]');
+        expect(idEl.findComponent({ name: "OTooltip" }).props("content")).toBe(
+          "route-trace-id-xyz",
+        );
         expect(idEl.text()).toBe("route-trace-id-xyz");
         standalone.unmount();
+      });
+
+      describe("header layout by trace kind", () => {
+        const sessionId = "session-0123456789abcdef";
+        const datasetSize = (w: ReturnType<typeof mount>) =>
+          w.findComponent('[data-test="trace-details-dataset-trace-btn"]').props("size");
+        let savedEnterprise: string;
+        let savedEvals: unknown;
+        let savedSpans: unknown[];
+
+        beforeEach(() => {
+          savedEnterprise = config.isEnterprise;
+          savedEvals = store.state.zoConfig.online_evals_enabled;
+          config.isEnterprise = "true";
+          store.state.zoConfig.online_evals_enabled = true;
+        });
+
+        afterEach(() => {
+          config.isEnterprise = savedEnterprise;
+          store.state.zoConfig.online_evals_enabled = savedEvals;
+        });
+
+        async function mountStandalone(extra: Record<string, unknown>) {
+          const standalone = mount(TraceDetails, mountOptions);
+          await flushPromises();
+          const details = standalone.vm.searchObj.data.traceDetails;
+          savedSpans = details.spanList;
+          details.spanList = savedSpans.map((span: Record<string, unknown>) => ({
+            ...span,
+            session_id: sessionId,
+            ...extra,
+          }));
+          await flushPromises();
+          return standalone;
+        }
+
+        it("keeps a plain trace's full ids, unwrapped header and icon-only actions on a wide screen", async () => {
+          const standalone = await mountStandalone({});
+          const traceId = standalone.vm.effectiveTraceId;
+          expect(standalone.find('[data-test="trace-details-trace-id"]').text()).toBe(traceId);
+          expect(standalone.find('[data-test="trace-details-session-id"]').text()).toBe(sessionId);
+          expect(standalone.find('[data-test="trace-details-view-session"]').exists()).toBe(false);
+          expect(standalone.findComponent(OPageHeader).props("wrapBelowXl")).toBe(false);
+          expect(datasetSize(standalone)).toBe("icon-xs");
+          standalone.vm.searchObj.data.traceDetails.spanList = savedSpans;
+          standalone.unmount();
+        });
+
+        it("shortens an LLM trace's ids and lets its header wrap below xl", async () => {
+          const standalone = await mountStandalone({ gen_ai_operation_name: "chat" });
+          const traceId = standalone.vm.effectiveTraceId;
+          const idEl = standalone.find('[data-test="trace-details-trace-id"]');
+          expect(idEl.text()).toBe(traceId.slice(0, 8));
+          expect(idEl.findComponent({ name: "OTooltip" }).props("content")).toBe(traceId);
+          const session = standalone.find('[data-test="trace-details-view-session"]');
+          expect(session.text()).toBe(sessionId.slice(0, 8));
+          expect(standalone.find('[data-test="trace-details-session-id"]').exists()).toBe(false);
+          expect(standalone.findComponent(OPageHeader).props("wrapBelowXl")).toBe(true);
+          expect(datasetSize(standalone)).toBe("sm-toolbar");
+          standalone.vm.searchObj.data.traceDetails.spanList = savedSpans;
+          standalone.unmount();
+        });
       });
     });
 
     it("embedded with no span given, a trace opens with its span panel closed; a span click opens it", async () => {
       // A selection left in the shared traces state (e.g. by the Traces page) must not carry over.
-      const [first] = tracesMockData.tracesDetails.traceSpans.hits as any[];
+      const [first] = tracesMockData.tracesDetails.traceSpans.hits as {
+        trace_id: string;
+        span_id: string;
+      }[];
       const mountEmbedded = () =>
         mount(TraceDetails, {
           attachTo: "#app",
@@ -1336,8 +1498,48 @@ describe("TraceDetails", () => {
       local.unmount();
     });
 
+    it("a selected span hides the waterfall's timeline so its panel takes the rest of the width; closing it brings the timeline back", async () => {
+      const [first] = tracesMockData.tracesDetails.traceSpans.hits as {
+        trace_id: string;
+        span_id: string;
+      }[];
+      const view = mount(TraceDetails, {
+        attachTo: "#app",
+        props: {
+          mode: "embedded",
+          traceIdProp: first.trace_id,
+          streamNameProp: "default",
+          spanListProp: tracesMockData.tracesDetails.traceSpans.hits,
+          startTimeProp: 1752490492843,
+          endTimeProp: 1752490493164,
+        },
+        global: { plugins: [i18n, router], provide: { store }, stubs: { ODrawer: ODrawerStub } },
+      });
+      await flushPromises();
+      const tree = () => view.findComponent({ name: "TraceTree" });
+      const header = () => view.findComponent({ name: "TraceNavbar" });
+      expect(tree().props("isSidebarOpen")).toBe(false);
+      expect(header().props("isSidebarOpen")).toBe(false);
+
+      view.vm.updateSelectedSpan(first.span_id);
+      await flushPromises();
+      expect(tree().props("isSidebarOpen")).toBe(true);
+      expect(header().props("isSidebarOpen")).toBe(true);
+      expect(tree().props("leftWidth")).toBe(view.vm.leftWidth);
+      expect(header().props("splitterWidth")).toBe(view.vm.leftWidth);
+
+      view.vm.closeSidebar();
+      await flushPromises();
+      expect(tree().props("isSidebarOpen")).toBe(false);
+      expect(header().props("isSidebarOpen")).toBe(false);
+      view.unmount();
+    });
+
     it("a single-span trace gets one full-width bar from its own trace window", async () => {
-      const [first] = tracesMockData.tracesDetails.traceSpans.hits as any[];
+      const [first] = tracesMockData.tracesDetails.traceSpans.hits as {
+        trace_id: string;
+        span_id: string;
+      }[];
       const single = { ...first, reference_parent_span_id: "", reference_parent_trace_id: "" };
       const local = mount(TraceDetails, {
         attachTo: "#app",
@@ -1499,12 +1701,12 @@ describe("TraceDetails", () => {
         expect(closeBtn.exists()).toBe(false);
       });
 
-      it("should make trace ID clickable in embedded mode", async () => {
+      it("should link the trace ID to its full view in a new tab in embedded mode", async () => {
         await embeddedWrapper.vm.$nextTick();
         const traceId = embeddedWrapper.find('[data-test="trace-details-trace-id"]');
-        if (traceId.exists()) {
-          expect(traceId.classes()).toContain("cursor-pointer");
-        }
+        expect(traceId.element.tagName).toBe("A");
+        expect(traceId.attributes("href")).toBe(embeddedWrapper.vm.fullViewHref());
+        expect(traceId.attributes("target")).toBe("_blank");
       });
 
       it("should show open_in_new icon next to trace ID in embedded mode", () => {
@@ -2942,6 +3144,48 @@ describe("TraceDetails", () => {
       localWrapper.unmount();
     });
 
+    const setHistoryBack = (back: string | null) =>
+      router.options.history.replace(router.options.history.location, { back });
+
+    it("returns to the Traces search entry, SQL and all, when the trace is not found", async () => {
+      vi.spyOn(searchService, "get_trace_details").mockResolvedValue({ data: { hits: [] } } as any);
+      const search = router.resolve({
+        name: "traces",
+        query: { stream: "shop_traces", sql_mode: "true", query: "c2VsZWN0" },
+      }).fullPath;
+      setHistoryBack(search);
+      const backSpy = vi.spyOn(router, "back").mockImplementation(() => {});
+      const pushSpy = vi.spyOn(router, "push");
+      try {
+        const localWrapper = mountWithSpanQuery(undefined);
+        await flushPromises();
+        expect(mockShowErrorNotification).toHaveBeenCalled();
+        expect(backSpy).toHaveBeenCalledTimes(1);
+        expect(pushSpy).not.toHaveBeenCalledWith(expect.objectContaining({ name: "traces" }));
+        localWrapper.unmount();
+      } finally {
+        setHistoryBack(null);
+      }
+    });
+
+    it("goes to the Traces search when the trace is not found and the last page was not it", async () => {
+      vi.spyOn(searchService, "get_trace_details").mockResolvedValue({ data: { hits: [] } } as any);
+      setHistoryBack("/logs");
+      const backSpy = vi.spyOn(router, "back").mockImplementation(() => {});
+      const pushSpy = vi.spyOn(router, "push").mockResolvedValue(undefined as any);
+      try {
+        const localWrapper = mountWithSpanQuery(undefined);
+        await flushPromises();
+        expect(backSpy).not.toHaveBeenCalled();
+        const pushed: any = pushSpy.mock.calls.find((c: any) => c[0]?.name === "traces")?.[0];
+        expect(pushed.query).toMatchObject({ stream: "test-stream", org_identifier: "default" });
+        expect(pushed.query.trace_id).toBeUndefined();
+        localWrapper.unmount();
+      } finally {
+        setHistoryBack(null);
+      }
+    });
+
     it("skips the details call while traces is locked and makes it while licensed", async () => {
       let detailCalls = 0;
       globalThis.server.use(
@@ -3476,6 +3720,19 @@ describe("TraceDetails", () => {
       expect(pushedQueryText()).toBe(
         "duration > 100 and service_name = 'frontend-app' and operation_name = 'create order'",
       );
+    });
+
+    it("quotes a field name that is an SQL word or not a plain name", () => {
+      const keywords = appStore.state.zoConfig.sql_reserved_keywords;
+      appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: ["ORDER"] };
+      try {
+        wrapper.vm.addFilterFromSidebar({ field: "order", value: "o2", operator: "=" });
+        expect(wrapper.vm.localEditorValue).toBe(`"order" = 'o2'`);
+        apply("9abc", "x");
+        expect(pushedQueryText()).toBe(`"order" = 'o2' and "9abc" = 'x'`);
+      } finally {
+        appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: keywords };
+      }
     });
 
     it("carries a pending sidebar filter into the query instead of dropping it", () => {

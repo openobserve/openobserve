@@ -14,8 +14,15 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { escapeRegExp } from "lodash-es";
+import { gt } from "@/types/i18n";
 import { CUSTOM_VALUE, SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
-import { escapeSingleQuotes, splitQuotedString } from "@/utils/zincutils";
+import { splitQuotedString } from "@/utils/zincutils";
+import {
+  escapeSqlLiteral,
+  escapeSqlLiteralList,
+  sqlStringExpr,
+  type SqlLiteralSides,
+} from "@/utils/queryUtils";
 import {
   promqlEscape,
   promqlStringContextAt,
@@ -28,8 +35,10 @@ import type {
 import type { SqlLabel, SqlLabelGroup } from "@/utils/query/sqlUtils";
 import {
   normalizeVariableSyntax,
+  replaceSqlVariablePlaceholders,
   replaceVariablePlaceholders,
   type VariableFormat,
+  type VariablePlaceholder,
 } from "./variablesUtils";
 
 export type QueryVariableLanguage = "sql" | "promql";
@@ -123,6 +132,19 @@ export type PromVariableQuery =
 export interface PromSeriesResult {
   metric?: Record<string, string>;
   value?: [number | string, string];
+}
+
+interface QueryVariableErrorFields {
+  content?: { error_detail?: unknown; message?: unknown };
+  response?: { data?: { error_detail?: unknown; error?: unknown; message?: unknown } };
+  error_detail?: unknown;
+  error?: unknown;
+  message?: unknown;
+}
+
+/** A Prometheus HTTP API answer as axios returns it. */
+export interface PromApiResponse {
+  data?: { status?: string; data?: unknown };
 }
 
 const LABEL_NAME_REGEX = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
@@ -256,7 +278,7 @@ const sqlString = (value: unknown): string => {
   const text = String(value ?? "");
   const unquoted =
     text.length > 1 && text.startsWith("'") && text.endsWith("'") ? text.slice(1, -1) : text;
-  return `'${escapeSingleQuotes(unquoted)}'`;
+  return `'${escapeSqlLiteral(unquoted)}'`;
 };
 
 const SQL_FILTER_FUNCTIONS: Record<string, string> = {
@@ -279,11 +301,11 @@ const sqlCondition = (filter: VariableFilterRow): string => {
     return `${SQL_FILTER_FUNCTIONS[operator]}(${column}, ${sqlString(value)})`;
   switch (operator) {
     case "Not Contains":
-      return `${column} NOT LIKE ${sqlString(`%${value}%`)}`;
+      return `${column} NOT LIKE ${sqlStringExpr(`%${value}%`)}`;
     case "Starts With":
-      return `${column} LIKE ${sqlString(`${value}%`)}`;
+      return `${column} LIKE ${sqlStringExpr(`${value}%`)}`;
     case "Ends With":
-      return `${column} LIKE ${sqlString(`%${value}`)}`;
+      return `${column} LIKE ${sqlStringExpr(`%${value}`)}`;
     case "Is Null":
       return `${column} IS NULL`;
     case "Is Not Null":
@@ -503,8 +525,9 @@ const formatSqlValues = (
   isArray: boolean,
   quoted: boolean,
   format: VariableFormat | undefined,
+  sides: SqlLiteralSides,
 ): string => {
-  const escaped = values.map((value) => escapeSingleQuotes(value));
+  const escaped = values.map((value) => escapeSqlLiteral(value));
   switch (format) {
     case "csv":
       return values.join(",");
@@ -515,9 +538,11 @@ const formatSqlValues = (
     case "singlequote":
       return escaped.map((value) => `'${value}'`).join(",");
     default:
-      if (!isArray) return escaped[0];
+      if (!isArray) return escapeSqlLiteral(values[0], sides);
       // '$name' already supplies the outer quotes: '$name' -> 'a', 'b'
-      return quoted ? escaped.join("', '") : escaped.map((value) => `'${value}'`).join(", ");
+      return quoted
+        ? escapeSqlLiteralList(values, sides)
+        : escaped.map((value) => `'${value}'`).join(", ");
   }
 };
 
@@ -570,7 +595,7 @@ export const substituteQueryVariables = (
   }
 
   const text = normalizeVariableSyntax(query);
-  return replaceVariablePlaceholders(text, byName.keys(), ({ name, format, quoted, offset }) => {
+  const resolve = ({ name, format, quoted, offset, sides }: VariablePlaceholder) => {
     const variable = byName.get(name);
     if (!variable || variable.isVariablePartialLoaded === false) return undefined;
     const resolved = resolveQueryVariableValue(variable);
@@ -582,8 +607,11 @@ export const substituteQueryVariables = (
     if (!values.length) return undefined;
     return language === "promql"
       ? formatPromValues(values, format, variable, promqlStringContextAt(text, offset))
-      : formatSqlValues(values, isArray, quoted, format);
-  });
+      : formatSqlValues(values, isArray, quoted, format, sides);
+  };
+  return language === "promql"
+    ? replaceVariablePlaceholders(text, byName.keys(), resolve)
+    : replaceSqlVariablePlaceholders(text, byName.keys(), resolve);
 };
 
 const toOptionText = (value: unknown): string | null => {
@@ -739,4 +767,32 @@ export const formatPromSeries = (series: PromSeriesResult): string => {
   const [timestamp, value] = series?.value ?? [];
   const timestampMs = Math.round(Number(timestamp) * 1000);
   return `${name}{${labelText}} ${value ?? ""} ${Number.isFinite(timestampMs) ? timestampMs : ""}`.trim();
+};
+
+/** Pulls the readable message out of a stream error, a server error body or an axios error. */
+export const getQueryVariableErrorMessage = (thrown: unknown): string => {
+  const error = thrown as QueryVariableErrorFields | null | undefined;
+  const candidates = [
+    error?.content?.error_detail,
+    error?.content?.message,
+    error?.response?.data?.error_detail,
+    error?.response?.data?.error,
+    error?.response?.data?.message,
+    error?.error_detail,
+    error?.error,
+    error?.message,
+  ];
+  const message = candidates.find(
+    (value): value is string => typeof value === "string" && value.trim() !== "",
+  );
+  return message ?? gt("dashboard.queryVariable.unknownError");
+};
+
+/** The values of a Prometheus API answer; a non-success status throws its message. */
+export const promValues = (response: PromApiResponse): unknown[] => {
+  const body = response?.data;
+  if (body?.status && body.status !== "success") {
+    throw new Error(getQueryVariableErrorMessage(body));
+  }
+  return Array.isArray(body?.data) ? body.data : [];
 };

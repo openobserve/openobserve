@@ -217,7 +217,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :size="toolbarToggleIconOnly ? 'sm' : 'md'"
               @click.stop="setSqlMode(!searchObj.meta.sqlMode)"
             />
-            <OIcon name="code" :size="toolbarToggleIconOnly ? 'xs' : 'sm'" class="shrink-0" />
+            <SqlIcon class="size-4 shrink-0" />
             <OTooltip :content="t('search.sqlModeLabel')" />
           </OButton>
 
@@ -342,7 +342,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <span
                   class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
                 >
-                  <OIcon name="code" size="sm" />
+                  <SqlIcon class="size-4" />
                 </span>
               </template>
               {{ t("search.sqlModeLabel") }}
@@ -538,12 +538,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </SavedViewsSubmenu>
 
           <!-- SYNTAX GUIDE -->
-          <div class="flex w-full items-center pe-2">
+          <div
+            class="rounded-default hover:bg-dropdown-item-hover-bg has-[[data-state=open]]:bg-dropdown-item-hover-bg has-[[data-cy=syntax-guide-button]:focus-visible]:bg-dropdown-item-hover-bg has-[[data-cy=syntax-guide-button]:focus-visible]:ring-focus-ring-accent flex w-full items-center pe-3 transition-colors duration-(--duration-control) ease-(--ease-control) ring-inset has-[[data-cy=syntax-guide-button]:focus-visible]:ring-2"
+            data-test="logs-search-bar-menu-syntax-guide-row"
+          >
             <SyntaxGuide
               :sqlmode="searchObj.meta.sqlMode"
               :menuItem="true"
               ref="syntaxGuideRef"
-              class="min-w-0"
               data-test="logs-search-bar-syntax-guide-btn"
             />
             <OButton
@@ -630,7 +632,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <OIcon name="history" size="sm" />
                 </span>
               </template>
-              {{ t("search.usageCostHistory") }}
+              {{ t("search.searchHistory") }}
             </ODropdownItem>
           </ODropdownGroup>
 
@@ -804,50 +806,51 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </CreateAlertAction>
           </ODropdownGroup>
 
-          <ODropdownSeparator />
-
-          <ODropdownGroup
+          <template
             v-if="
               config.isEnterprise == 'true' &&
               config.isCloud == 'false' &&
               store.state.zoConfig.search_inspector_enabled
             "
-            :label="t('search.menuGroupInspect')"
           >
-            <ODropdownItem data-test="search-inspect-btn" @select="openSearchInspectDialog">
-              <template #icon-left>
-                <span
-                  class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
-                >
-                  <OIcon name="troubleshoot" size="sm" />
-                </span>
-              </template>
-              <span data-test="search-inspect-label">{{ t("search.searchInspect") }}</span>
-            </ODropdownItem>
-          </ODropdownGroup>
+            <ODropdownSeparator />
+            <ODropdownGroup :label="t('search.menuGroupInspect')">
+              <ODropdownItem data-test="search-inspect-btn" @select="openSearchInspectDialog">
+                <template #icon-left>
+                  <span
+                    class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
+                  >
+                    <OIcon name="troubleshoot" size="sm" />
+                  </span>
+                </template>
+                <span data-test="search-inspect-label">{{ t("search.searchInspect") }}</span>
+              </ODropdownItem>
+            </ODropdownGroup>
+          </template>
 
-          <ODropdownSeparator />
-
-          <ODropdownGroup v-if="searchObj.meta.sqlMode" :label="t('search.menuGroupExplain')">
-            <ODropdownItem
-              data-test="logs-search-bar-explain-query-menu-btn"
-              :disabled="
-                !searchObj.data.query ||
-                searchObj.data.query.trim() === '' ||
-                isExplainQuery(searchObj.data.query)
-              "
-              @select="openExplainDialog"
-            >
-              <template #icon-left>
-                <span
-                  class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
-                >
-                  <OIcon name="lightbulb" size="sm" />
-                </span>
-              </template>
-              {{ t("search.explainQuery") }}
-            </ODropdownItem>
-          </ODropdownGroup>
+          <template v-if="searchObj.meta.sqlMode">
+            <ODropdownSeparator />
+            <ODropdownGroup :label="t('search.menuGroupExplain')">
+              <ODropdownItem
+                data-test="logs-search-bar-explain-query-menu-btn"
+                :disabled="
+                  !searchObj.data.query ||
+                  searchObj.data.query.trim() === '' ||
+                  isExplainQuery(searchObj.data.query)
+                "
+                @select="openExplainDialog"
+              >
+                <template #icon-left>
+                  <span
+                    class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
+                  >
+                    <OIcon name="lightbulb" size="sm" />
+                  </span>
+                </template>
+                {{ t("search.explainQuery") }}
+              </ODropdownItem>
+            </ODropdownGroup>
+          </template>
         </ODropdown>
         <ShareButton
           v-if="!shouldMoveShareToMenu"
@@ -992,7 +995,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :title="t('search.cancel')"
                   variant="ghost"
                   size="sm-toolbar"
-                  class="bg-cancel-query-bg! text-button-primary-foreground! rounded-s-default! min-w-[5.875rem] rounded-e-none! [transition:box-shadow_0.3s_ease,opacity_0.2s_ease]"
+                  class="bg-cancel-query-bg! text-cancel-query-foreground! rounded-s-default! min-w-[5.875rem] rounded-e-none! [transition:box-shadow_0.3s_ease,opacity_0.2s_ease]"
                   @click="cancelVisualizeQueries"
                   >{{ t("search.cancel") }}</OButton
                 >
@@ -1028,7 +1031,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       data-test="logs-search-bar-refresh-cache-dropdown-trigger"
                       :class="[
                         config.isEnterprise == 'true' && visualizeSearchRequestTraceIds.length
-                          ? 'bg-cancel-query-bg! text-button-primary-foreground!'
+                          ? 'bg-cancel-query-bg! text-cancel-query-foreground!'
                           : visualizeRunPending
                             ? 'border-s-0'
                             : [
@@ -1063,7 +1066,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   variant="ghost"
                   :title="t('search.cancel')"
                   size="sm-toolbar"
-                  class="bg-cancel-query-bg! text-button-primary-foreground! rounded-s-default! min-w-[5.875rem] rounded-e-none! [transition:box-shadow_0.3s_ease,opacity_0.2s_ease]"
+                  class="bg-cancel-query-bg! text-cancel-query-foreground! rounded-s-default! min-w-[5.875rem] rounded-e-none! [transition:box-shadow_0.3s_ease,opacity_0.2s_ease]"
                   @click="cancelVisualizeQueries"
                   >{{ t("search.cancel") }}</OButton
                 >
@@ -1100,7 +1103,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       data-test="logs-search-bar-refresh-cache-dropdown-trigger"
                       :class="[
                         config.isEnterprise == 'true' && visualizeSearchRequestTraceIds.length
-                          ? 'bg-cancel-query-bg! text-button-primary-foreground!'
+                          ? 'bg-cancel-query-bg! text-cancel-query-foreground!'
                           : visualizeRunPending
                             ? 'border-s-0'
                             : [
@@ -1137,7 +1140,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 variant="ghost"
                 :title="t('search.cancel')"
                 size="sm-toolbar"
-                class="bg-cancel-query-bg! text-button-primary-foreground! rounded-default min-w-[5.875rem] [transition:box-shadow_0.3s_ease,opacity_0.2s_ease]"
+                class="bg-cancel-query-bg! text-cancel-query-foreground! rounded-default min-w-[5.875rem] [transition:box-shadow_0.3s_ease,opacity_0.2s_ease]"
                 @click="autoRun.engine.cancelGeneration(null, { cause: 'user' })"
                 >{{ t("search.cancel") }}</OButton
               >
@@ -1148,7 +1151,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 variant="primary"
                 :title="t('search.cancel')"
                 size="sm-toolbar"
-                class="bg-cancel-query-bg! text-button-primary-foreground! rounded-s-default! min-w-[5.875rem] rounded-e-none! [transition:box-shadow_0.3s_ease,opacity_0.2s_ease]"
+                class="bg-cancel-query-bg! text-cancel-query-foreground! rounded-s-default! min-w-[5.875rem] rounded-e-none! [transition:box-shadow_0.3s_ease,opacity_0.2s_ease]"
                 @click="cancelRun"
                 >{{ t("search.cancel") }}</OButton
               >
@@ -1212,7 +1215,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     data-test="logs-search-bar-refresh-cache-dropdown-trigger"
                     :class="[
                       isRunQueryCancelShown
-                        ? 'bg-cancel-query-bg! text-button-primary-foreground!'
+                        ? 'bg-cancel-query-bg! text-cancel-query-foreground!'
                         : !showRunQueryPending && !noStreamsInOrg
                           ? [
                               runButtonTone,
@@ -1802,7 +1805,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-model="confirmOverwrite"
     />
     <!-- Query Plan Dialog -->
-    <QueryPlanDialog v-model="showExplainDialog" :searchObj="searchObj" />
+    <!-- Mounts closed on first Explain, then opens: its open watcher sends the plan request. -->
+    <QueryPlanDialog
+      v-if="queryPlanMounted"
+      ref="queryPlanDialogRef"
+      :model-value="showExplainDialog && !!queryPlanDialogRef"
+      :searchObj="searchObj"
+      @update:model-value="showExplainDialog = $event"
+    />
   </div>
 </template>
 
@@ -1894,8 +1904,6 @@ import { toFilterFields } from "@/utils/query/filterBar";
 import { getConsumableRelativeTime } from "@/utils/date";
 import useSqlSuggestions from "@/composables/useSuggestions";
 import { pageValuesSetting, pageValuesWindow } from "@/composables/fieldValueStore";
-import { json2csv } from "json-2-csv";
-import QueryPlanDialog from "@/components/QueryPlanDialog.vue";
 import {
   mergeDeep,
   b64DecodeUnicode,
@@ -1923,12 +1931,7 @@ import histogram_svg from "../../assets/images/common/histogram_image.svg";
 import { allSelectionFieldsHaveAlias } from "@/utils/query/visualizationUtils";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { isExplainQuery } from "@/utils/query/sqlUtils";
-import {
-  applyDownloadRange,
-  downloadRangeWindow,
-  partialDownloadReason,
-  sqlLimitOf,
-} from "@/utils/logs/downloadRange";
+import { applyDownloadRange, partialDownloadReason } from "@/utils/logs/downloadRange";
 import { isSchemaBackedField } from "@/utils/logs/interestingFields";
 import {
   appendConjunct,
@@ -1972,6 +1975,7 @@ import { buildSavedViewPayload } from "@/utils/logs/savedViewPayload";
 import { useSearchStream } from "@/composables/useLogs/useSearchStream";
 import useStreamFields from "@/composables/useLogs/useStreamFields";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import SqlIcon from "@/components/icons/SqlIcon.vue";
 import OButtonGroup from "@/lib/core/Button/OButtonGroup.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
@@ -2023,9 +2027,18 @@ const defaultValue: any = () => {
   };
 };
 
+// One request for the dialog chunk, shared by the async component and the Explain handler that watches it fail.
+let queryPlanChunk: Promise<typeof import("@/components/QueryPlanDialog.vue")> | null = null;
+const loadQueryPlanDialog = () =>
+  (queryPlanChunk ??= import("@/components/QueryPlanDialog.vue").catch((error) => {
+    queryPlanChunk = null;
+    throw error;
+  }));
+
 export default defineComponent({
   name: "ComponentSearchSearchBar",
   components: {
+    SqlIcon,
     AssistantSpark,
     OPageHeaderStatus,
     CreateAlertAction,
@@ -2048,7 +2061,7 @@ export default defineComponent({
     ConfirmDialog,
     FunctionSelector,
     UnifiedQueryEditor,
-    QueryPlanDialog,
+    QueryPlanDialog: defineAsyncComponent(loadQueryPlanDialog),
     OIcon,
     OToggleGroup,
     OToggleGroupItem,
@@ -2129,14 +2142,9 @@ export default defineComponent({
         return;
       }
       const downloadQuery = this.searchObj.data.customDownloadQueryObj.query;
-      const plainSql =
-        this.searchObj.data.customDownloadQueryObj.encoding === "base64"
-          ? b64DecodeUnicode(downloadQuery.sql)
-          : downloadQuery.sql;
-      const sqlLimit = sqlLimitOf(this.fnParsedSQL(plainSql));
-      const rangeWindow = downloadRangeWindow(initNumber, this.downloadCustomRange, sqlLimit);
-      downloadQuery.from = rangeWindow.from;
-      downloadQuery.size = rangeWindow.size;
+      const from = Math.max(initNumber - 1, 0);
+      downloadQuery.from = from;
+      downloadQuery.size = this.downloadCustomRange;
       searchService
         .search(
           {
@@ -2150,9 +2158,9 @@ export default defineComponent({
           this.customDownloadDialog = false;
           const hits = applyDownloadRange(
             res.data.hits,
-            initNumber,
+            from,
             this.downloadCustomRange,
-            sqlLimit,
+            res.data.from,
           );
           const partialReason = partialDownloadReason(res.data);
           const partialMessage =
@@ -2678,6 +2686,9 @@ export default defineComponent({
       savedViewSelectedName: "",
     }));
     const showExplainDialog = ref(false);
+    const queryPlanMounted = ref(false);
+    const queryPlanDialogRef = ref(null);
+    onBeforeUnmount(() => (queryPlanMounted.value = false));
     const confirmDelete = ref(false);
     const confirmOverwrite = ref(false);
     const overwriteViewId = ref("");
@@ -3518,6 +3529,8 @@ export default defineComponent({
 
         if (format === "csv") {
           filename += ".csv";
+          // The CSV library loads on the first CSV download; a failed load lands in the catch below.
+          const { json2csv } = await import("json-2-csv");
           dataobj = "\uFEFF" + (await json2csv(data, options));
         } else {
           filename += ".json";
@@ -4763,6 +4776,8 @@ export default defineComponent({
     const handleQuickMode = () => {
       searchObj.meta.quickMode = !searchObj.meta.quickMode;
       emit("handleQuickModeChange");
+      // The shown rows were fetched with the other field list, so they stay stale until a run.
+      autoRun.request("filter");
     };
 
     const toggleLiveMode = () => {
@@ -5441,7 +5456,21 @@ export default defineComponent({
     // [START] explain query functionality
     const openExplainDialog = () => {
       if (searchObj.data.query && searchObj.data.query.trim() !== "") {
+        queryPlanMounted.value = true;
         showExplainDialog.value = true;
+        // A failed chunk closes the dialog state and refocuses the menu once Vue has reported it; the next Explain retries.
+        loadQueryPlanDialog().catch(() =>
+          setTimeout(() => {
+            // A second click, or leaving the page, already dealt with this failure.
+            if (!queryPlanMounted.value) return;
+            showExplainDialog.value = false;
+            queryPlanMounted.value = false;
+            showErrorNotification(t("emptyState.loadError.reloadPage"));
+            document
+              .querySelector<HTMLElement>('[data-test="logs-search-bar-more-options-btn"]')
+              ?.focus();
+          }),
+        );
       }
     };
     // Refocusing the menu trigger opens its tooltip over the dialog, eating the first click.
@@ -5720,6 +5749,8 @@ export default defineComponent({
       buildStreamQuery,
       updateEditorWidth,
       showExplainDialog,
+      queryPlanMounted,
+      queryPlanDialogRef,
       isExplainQuery,
       openExplainDialog,
       keepFocusInExplainDialog,
@@ -5803,7 +5834,7 @@ export default defineComponent({
             }
 
             // Replace an existing condition for this field, or append if none.
-            // Append mode (SearchResult include/exclude) skips the replace so values AND together.
+            // Append mode (a row's Include / Exclude the field's picks cannot take) skips the replace.
             const appendOnlySQL = this.searchObj.data.stream.addToFilterMode === "append";
             const fieldNameSQL = appendOnlySQL ? null : getFieldFromExpression(filter);
             const replaced = fieldNameSQL

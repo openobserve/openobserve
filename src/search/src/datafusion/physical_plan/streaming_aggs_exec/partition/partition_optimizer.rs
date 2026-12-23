@@ -13,646 +13,308 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::meta::{
-    search::{CardinalityLevel, Interval, generate_aggregation_search_interval},
-    sql::OrderBy,
-};
+use config::meta::{search::Interval, sql::OrderBy};
 
-use super::discovery::{CacheDiscoveryResult, CacheEntry, TimeRange};
+use super::discovery::CacheEntry;
+use crate::datafusion::physical_plan::streaming_aggs_exec::state::{SliceSource, WindowFile};
 
-/// Strategy for handling query partitions based on cache availability
-#[derive(Debug, Clone)]
-pub enum StreamingAggsPartitionStrategy {
-    /// All data is available in cache - no query execution needed
-    FullyCached { cache_files: Vec<CacheEntry> },
-    /// Mix of cached and uncached data
-    Hybrid {
-        cached_partitions: Vec<CachedPartition>,
-        uncached_partitions: Vec<UncachedPartition>,
-    },
-    /// No cache available - execute query normally
-    NoCacheAvailable { partitions: Vec<UncachedPartition> },
-}
-
-impl StreamingAggsPartitionStrategy {
-    /// Strategy Name
-    pub fn strategy_name(&self) -> &str {
-        match self {
-            StreamingAggsPartitionStrategy::FullyCached { .. } => "FullyCached",
-            StreamingAggsPartitionStrategy::Hybrid { .. } => "Hybrid",
-            StreamingAggsPartitionStrategy::NoCacheAvailable { .. } => "NoCacheAvailable",
-        }
-    }
-
-    /// Returns true if this strategy requires query execution
-    pub fn requires_execution(&self) -> bool {
-        match self {
-            StreamingAggsPartitionStrategy::FullyCached { .. } => false,
-            StreamingAggsPartitionStrategy::Hybrid { .. }
-            | StreamingAggsPartitionStrategy::NoCacheAvailable { .. } => true,
-        }
-    }
-
-    /// Heap bytes held by the strategy, excluding the enum itself.
-    pub fn heap_size(&self) -> usize {
-        match self {
-            StreamingAggsPartitionStrategy::FullyCached { cache_files } => {
-                cache_entries_heap_size(cache_files)
-            }
-            StreamingAggsPartitionStrategy::Hybrid {
-                cached_partitions,
-                uncached_partitions,
-            } => {
-                cached_partitions.capacity() * size_of::<CachedPartition>()
-                    + cached_partitions
-                        .iter()
-                        .map(|p| cache_entries_heap_size(&p.cache_files))
-                        .sum::<usize>()
-                    + uncached_partitions.capacity() * size_of::<UncachedPartition>()
-            }
-            StreamingAggsPartitionStrategy::NoCacheAvailable { partitions } => {
-                partitions.capacity() * size_of::<UncachedPartition>()
-            }
-        }
-    }
-
-    /// Returns the number of partitions that need to be executed
-    pub fn execution_partition_count(&self) -> usize {
-        match self {
-            StreamingAggsPartitionStrategy::FullyCached { .. } => 0,
-            StreamingAggsPartitionStrategy::Hybrid {
-                uncached_partitions,
-                ..
-            } => uncached_partitions.len(),
-            StreamingAggsPartitionStrategy::NoCacheAvailable { partitions } => partitions.len(),
-        }
-    }
-
-    /// Converts the partition strategy into time range partitions [start, end]
-    /// This is the format expected by the rest of the search system
-    ///
-    /// # Arguments
-    /// * `order_by` - The sort order (Asc or Desc) for partitions
-    ///
-    /// # Returns
-    /// Vector of [start_time, end_time] pairs in the requested order
-    pub fn to_time_partitions(&self, order_by: OrderBy) -> Vec<[i64; 2]> {
-        let mut partitions = Vec::new();
-
-        match self {
-            StreamingAggsPartitionStrategy::FullyCached { cache_files } => {
-                // For fully cached queries, return a SINGLE partition covering the entire range
-                // This avoids unnecessary iteration over individual cache files
-                if !cache_files.is_empty() {
-                    let min_start = cache_files.iter().map(|f| f.start_time).min().unwrap();
-                    let max_end = cache_files.iter().map(|f| f.end_time).max().unwrap();
-                    partitions.push([min_start, max_end]);
+/// The slices of `[start, end]` in `order_by` order with where each gets its window state.
+/// `entries` are sorted and disjoint; a run slice is persistent only as a whole, settled interval.
+pub fn plan_slices(
+    entries: Vec<CacheEntry>,
+    [start, end]: [i64; 2],
+    interval: Interval,
+    order_by: OrderBy,
+    settled_before: i64,
+) -> Vec<([i64; 2], SliceSource)> {
+    let interval_micros = interval.get_interval_microseconds();
+    let gaps = uncached_ranges(&entries, start, end);
+    let runs = gaps
+        .iter()
+        .flat_map(|&[gap_start, gap_end]| split_range(gap_start, gap_end, interval_micros))
+        .map(|range| {
+            let whole = range[1] - range[0] == interval_micros;
+            let window = if whole && range[1] < settled_before {
+                WindowFile::Persistent {
+                    read_by_later_slices: true,
                 }
-            }
-            StreamingAggsPartitionStrategy::Hybrid {
-                cached_partitions,
-                uncached_partitions,
-            } => {
-                // Add cached partitions
-                for cached in cached_partitions {
-                    partitions.push([cached.start_time, cached.end_time]);
-                }
+            } else {
+                WindowFile::QueryLocal
+            };
+            (range, SliceSource::Run(window))
+        });
 
-                // Add uncached partitions
-                for uncached in uncached_partitions {
-                    partitions.push([uncached.start_time, uncached.end_time]);
-                }
-
-                // Sort by start time to ensure chronological order
-                partitions.sort_by_key(|p| p[0]);
-            }
-            StreamingAggsPartitionStrategy::NoCacheAvailable { partitions: p } => {
-                for partition in p {
-                    partitions.push([partition.start_time, partition.end_time]);
-                }
-            }
-        }
-
-        // Apply ordering
-        if order_by == OrderBy::Desc {
-            partitions.reverse();
-        }
-
-        partitions
+    let mut slices = cached_slices(entries, gaps.is_empty());
+    slices.extend(runs);
+    slices.sort_by_key(|(range, _)| range[0]);
+    if order_by == OrderBy::Desc {
+        slices.reverse();
     }
-}
 
-/// Represents a partition that is fully covered by cache
-#[derive(Debug, Clone)]
-pub struct CachedPartition {
-    pub cache_files: Vec<CacheEntry>,
-    pub start_time: i64,
-    pub end_time: i64,
-    pub interval: Interval,
-}
-
-impl CachedPartition {
-    pub fn new(
-        cache_files: Vec<CacheEntry>,
-        start_time: i64,
-        end_time: i64,
-        interval: Interval,
-    ) -> Self {
-        Self {
-            cache_files,
-            start_time,
-            end_time,
-            interval,
-        }
+    // No later slice reads the last slice's window.
+    match slices.last_mut() {
+        Some((_, SliceSource::Run(window @ WindowFile::QueryLocal))) => *window = WindowFile::Skip,
+        Some((
+            _,
+            SliceSource::Run(WindowFile::Persistent {
+                read_by_later_slices,
+            }),
+        )) => *read_by_later_slices = false,
+        _ => {}
     }
+    slices
 }
 
-/// Represents a partition that needs to be executed (not in cache)
-#[derive(Debug, Clone)]
-pub struct UncachedPartition {
-    pub start_time: i64,
-    pub end_time: i64,
-}
-
-impl UncachedPartition {
-    pub fn new(start_time: i64, end_time: i64) -> Self {
-        Self {
-            start_time,
-            end_time,
-        }
-    }
-}
-
-/// Generates optimal partition strategy based on cache discovery results
-///
-/// # Arguments
-/// * `discovery_result` - Result from cache discovery
-/// * `query_start` - Query start time in microseconds
-/// * `query_end` - Query end time in microseconds
-/// * `cardinality_level` - Cardinality level for determining cache intervals
-///
-/// # Returns
-/// * `PartitionStrategy` - Optimal strategy for executing the query
-pub fn generate_optimal_partitions(
-    discovery_result: CacheDiscoveryResult,
-    query_start: i64,
-    query_end: i64,
-    cardinality_level: CardinalityLevel,
-) -> StreamingAggsPartitionStrategy {
-    // Case 1: Fully cached - no execution needed
-    if discovery_result.is_fully_cached() {
-        return StreamingAggsPartitionStrategy::FullyCached {
-            cache_files: discovery_result.cached_ranges,
+/// Groups adjacent files of one interval into a slice; a fully cached query reads all in one.
+fn cached_slices(entries: Vec<CacheEntry>, fully_cached: bool) -> Vec<([i64; 2], SliceSource)> {
+    let mut groups: Vec<Vec<CacheEntry>> = Vec::new();
+    for entry in entries {
+        let joins = |group: &Vec<CacheEntry>| {
+            group.last().is_some_and(|last| {
+                fully_cached
+                    || (last.interval == entry.interval && entry.start_time <= last.end_time)
+            })
         };
-    }
-
-    // Calculate the target interval for the entire query based on query duration
-    let query_target_interval =
-        generate_aggregation_search_interval(query_start, query_end, cardinality_level);
-
-    // Case 2: No cache available - use standard ladder logic
-    if discovery_result.has_no_cache() {
-        let partitions =
-            generate_uncached_partitions_from_range(query_start, query_end, query_target_interval);
-        return StreamingAggsPartitionStrategy::NoCacheAvailable { partitions };
-    }
-
-    // Case 3: Hybrid - mix of cached and uncached
-    let cached_partitions = group_cache_entries_into_partitions(discovery_result.cached_ranges);
-    let uncached_partitions =
-        generate_uncached_partitions(discovery_result.uncached_ranges, query_target_interval);
-
-    StreamingAggsPartitionStrategy::Hybrid {
-        cached_partitions,
-        uncached_partitions,
-    }
-}
-
-/// Discovery supplies sorted, disjoint ranges so grouping preserves non-overlapping partitions.
-fn group_cache_entries_into_partitions(cache_entries: Vec<CacheEntry>) -> Vec<CachedPartition> {
-    if cache_entries.is_empty() {
-        return vec![];
-    }
-
-    let mut partitions = Vec::new();
-    let mut current_group: Vec<CacheEntry> = vec![];
-    let mut current_interval = cache_entries[0].interval;
-
-    for entry in cache_entries {
-        // If the interval changes or there's a gap, create a new partition
-        if entry.interval != current_interval
-            || (!current_group.is_empty()
-                && entry.start_time > current_group.last().unwrap().end_time)
-        {
-            if !current_group.is_empty() {
-                let start_time = current_group.first().unwrap().start_time;
-                let end_time = current_group.last().unwrap().end_time;
-                partitions.push(CachedPartition::new(
-                    current_group,
-                    start_time,
-                    end_time,
-                    current_interval,
-                ));
-            }
-            current_group = vec![entry.clone()];
-            current_interval = entry.interval;
-        } else {
-            current_group.push(entry);
+        match groups.last_mut() {
+            Some(group) if joins(group) => group.push(entry),
+            _ => groups.push(vec![entry]),
         }
     }
 
-    // Don't forget the last group
-    if !current_group.is_empty() {
-        let start_time = current_group.first().unwrap().start_time;
-        let end_time = current_group.last().unwrap().end_time;
-        partitions.push(CachedPartition::new(
-            current_group,
-            start_time,
-            end_time,
-            current_interval,
-        ));
-    }
-
-    partitions
+    groups
+        .into_iter()
+        .map(|group| {
+            let range = [group[0].start_time, group[group.len() - 1].end_time];
+            let files = group.into_iter().map(|entry| entry.file_path).collect();
+            (range, SliceSource::Cached(files))
+        })
+        .collect()
 }
 
-/// Generates uncached partitions from time ranges using the query's target interval
-fn generate_uncached_partitions(
-    uncached_ranges: Vec<TimeRange>,
-    target_interval: Interval,
-) -> Vec<UncachedPartition> {
-    let mut partitions = Vec::new();
-
-    for range in uncached_ranges {
-        let range_partitions = generate_uncached_partitions_from_range(
-            range.start_time,
-            range.end_time,
-            target_interval,
-        );
-        partitions.extend(range_partitions);
+/// The parts of `[start, end]` no cache file covers.
+fn uncached_ranges(entries: &[CacheEntry], start: i64, end: i64) -> Vec<[i64; 2]> {
+    let mut ranges = Vec::new();
+    let mut cursor = start;
+    for entry in entries {
+        if cursor < entry.start_time {
+            ranges.push([cursor, entry.start_time.min(end)]);
+        }
+        cursor = cursor.max(entry.end_time);
+        if cursor >= end {
+            break;
+        }
     }
-
-    partitions
+    if cursor < end {
+        ranges.push([cursor, end]);
+    }
+    ranges
 }
 
-/// Generates uncached partitions for a single time range using the specified target interval
-fn generate_uncached_partitions_from_range(
-    start_time: i64,
-    end_time: i64,
-    target_interval: Interval,
-) -> Vec<UncachedPartition> {
-    // Use the query's target interval (already calculated based on total query duration)
-    // This ensures all uncached partitions use the same interval regardless of gap size
-
-    // If interval is Zero, we don't cache (e.g., for Huge cardinality)
-    if target_interval == Interval::Zero {
-        return vec![UncachedPartition::new(start_time, end_time)];
+/// Cuts `[start, end]` at every interval boundary, so all but the edge slices are whole.
+fn split_range(start: i64, end: i64, interval_micros: i64) -> Vec<[i64; 2]> {
+    let mut ranges = Vec::new();
+    let mut cursor = start;
+    while cursor < end {
+        let next = (cursor - cursor.rem_euclid(interval_micros) + interval_micros).min(end);
+        ranges.push([cursor, next]);
+        cursor = next;
     }
-
-    let interval_micros = target_interval.get_interval_microseconds();
-    let mut partitions = Vec::new();
-
-    // Align start time to UTC boundary
-    let aligned_start = align_time_to_interval(start_time, interval_micros, true);
-
-    // If query starts before the first aligned boundary, create a non-aligned partition
-    if start_time < aligned_start {
-        partitions.push(UncachedPartition::new(
-            start_time,
-            aligned_start.min(end_time),
-        ));
-    }
-
-    // Generate UTC-aligned partitions
-    let mut current_time = aligned_start;
-    while current_time < end_time {
-        let partition_end = (current_time + interval_micros).min(end_time);
-
-        partitions.push(UncachedPartition::new(current_time, partition_end));
-
-        current_time = partition_end;
-    }
-
-    partitions
-}
-
-/// Aligns a timestamp to the nearest interval boundary
-///
-/// # Arguments
-/// * `timestamp` - Timestamp in microseconds (assumed to be within reasonable bounds: year
-///   1970-2200)
-/// * `interval_micros` - Interval duration in microseconds (max: 2 days = 172,800,000,000)
-/// * `round_up` - If true, rounds up to next boundary; if false, rounds down
-///
-/// # Safety
-/// This function uses unchecked arithmetic. Integer overflow is not possible with realistic
-/// timestamp values (years 1970-2200) and supported intervals (5min to 2 days). The maximum
-/// result is bounded by `timestamp + interval_micros`, which is well within i64::MAX for
-/// any reasonable query timestamp.
-fn align_time_to_interval(timestamp: i64, interval_micros: i64, round_up: bool) -> i64 {
-    let remainder = timestamp % interval_micros;
-    if remainder == 0 {
-        timestamp
-    } else if round_up {
-        timestamp + (interval_micros - remainder)
-    } else {
-        timestamp - remainder
-    }
-}
-
-fn cache_entries_heap_size(entries: &Vec<CacheEntry>) -> usize {
-    entries.capacity() * size_of::<CacheEntry>()
-        + entries
-            .iter()
-            .map(|e| e.file_path.capacity())
-            .sum::<usize>()
+    ranges
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_partition_strategy_fully_cached() {
-        let cache_files = vec![CacheEntry {
-            file_path: "test.arrow".to_string(),
-            start_time: 0,
-            end_time: 1000,
-            interval: Interval::OneHour,
-        }];
-
-        let strategy = StreamingAggsPartitionStrategy::FullyCached {
-            cache_files: cache_files.clone(),
-        };
-
-        assert!(!strategy.requires_execution());
-        assert_eq!(strategy.execution_partition_count(), 0);
-    }
-
-    #[test]
-    fn test_partition_strategy_no_cache() {
-        let partitions = vec![UncachedPartition::new(0, 1000)];
-
-        let strategy = StreamingAggsPartitionStrategy::NoCacheAvailable {
-            partitions: partitions.clone(),
-        };
-
-        assert!(strategy.requires_execution());
-        assert_eq!(strategy.execution_partition_count(), 1);
-    }
-
-    #[test]
-    fn test_partition_strategy_hybrid() {
-        let cached = vec![CachedPartition::new(vec![], 0, 500, Interval::OneHour)];
-        let uncached = vec![UncachedPartition::new(500, 1000)];
-
-        let strategy = StreamingAggsPartitionStrategy::Hybrid {
-            cached_partitions: cached.clone(),
-            uncached_partitions: uncached.clone(),
-        };
-
-        assert!(strategy.requires_execution());
-        assert_eq!(strategy.execution_partition_count(), 1);
-    }
-
-    #[test]
-    fn test_align_time_to_interval() {
-        let one_hour_micros = 3_600_000_000i64;
-
-        // Already aligned
-        assert_eq!(align_time_to_interval(0, one_hour_micros, true), 0);
-        assert_eq!(align_time_to_interval(0, one_hour_micros, false), 0);
-        assert_eq!(
-            align_time_to_interval(one_hour_micros, one_hour_micros, true),
-            one_hour_micros
-        );
-
-        // Not aligned - round up
-        assert_eq!(
-            align_time_to_interval(100, one_hour_micros, true),
-            one_hour_micros
-        );
-        assert_eq!(
-            align_time_to_interval(one_hour_micros + 100, one_hour_micros, true),
-            one_hour_micros * 2
-        );
-
-        // Not aligned - round down
-        assert_eq!(align_time_to_interval(100, one_hour_micros, false), 0);
-        assert_eq!(
-            align_time_to_interval(one_hour_micros + 100, one_hour_micros, false),
-            one_hour_micros
-        );
-    }
-
-    #[test]
-    fn test_generate_uncached_partitions_from_range_zero_interval() {
-        // For Zero interval, we don't partition
-        let partitions = generate_uncached_partitions_from_range(0, 10000, Interval::Zero);
-
-        assert_eq!(partitions.len(), 1);
-        assert_eq!(partitions[0].start_time, 0);
-        assert_eq!(partitions[0].end_time, 10000);
-    }
-
-    #[test]
-    fn test_generate_uncached_partitions_from_range_aligned() {
-        let five_min_micros = 300_000_000i64;
-
-        // Query range that's perfectly aligned: 0 to 15 minutes (3 x 5-minute intervals)
-        let partitions =
-            generate_uncached_partitions_from_range(0, five_min_micros * 3, Interval::FiveMinutes);
-
-        assert_eq!(partitions.len(), 3);
-
-        for (i, partition) in partitions.iter().enumerate() {
-            assert_eq!(partition.start_time, five_min_micros * i as i64);
-            assert_eq!(partition.end_time, five_min_micros * (i as i64 + 1));
+    fn entry(start_time: i64, end_time: i64, interval: Interval) -> CacheEntry {
+        CacheEntry {
+            file_path: format!("{start_time}_{end_time}.arrow"),
+            start_time,
+            end_time,
+            interval,
         }
     }
 
+    fn hour_entry(start_time: i64, end_time: i64) -> CacheEntry {
+        entry(start_time, end_time, Interval::OneHour)
+    }
+
+    fn files(names: &[&str]) -> SliceSource {
+        SliceSource::Cached(names.iter().map(|name| name.to_string()).collect())
+    }
+
+    fn persistent(read_by_later_slices: bool) -> SliceSource {
+        SliceSource::Run(WindowFile::Persistent {
+            read_by_later_slices,
+        })
+    }
+
     #[test]
-    fn test_generate_uncached_partitions_two_day_interval() {
+    fn test_split_range_cuts_at_interval_boundaries() {
+        let five_min = Interval::FiveMinutes.get_interval_microseconds();
+        assert_eq!(
+            split_range(0, five_min * 3, five_min),
+            vec![
+                [0, five_min],
+                [five_min, five_min * 2],
+                [five_min * 2, five_min * 3]
+            ]
+        );
+
+        let (start, end) = (100_000, five_min * 2 + 100_000);
+        assert_eq!(
+            split_range(start, end, five_min),
+            vec![
+                [start, five_min],
+                [five_min, five_min * 2],
+                [five_min * 2, end]
+            ]
+        );
+        assert!(split_range(five_min, five_min, five_min).is_empty());
+    }
+
+    #[test]
+    fn test_split_range_two_day_interval() {
         let two_days = Interval::TwoDays.get_interval_microseconds();
         let start = 1_700_000_123_000_000;
         let end = start + 100 * 86_400_000_000;
-        let partitions = generate_uncached_partitions_from_range(start, end, Interval::TwoDays);
+        let ranges = split_range(start, end, two_days);
 
-        assert_eq!(partitions.first().unwrap().start_time, start);
-        assert_eq!(partitions.last().unwrap().end_time, end);
-        for pair in partitions.windows(2) {
-            assert_eq!(pair[0].end_time, pair[1].start_time);
+        assert_eq!(ranges.first().unwrap()[0], start);
+        assert_eq!(ranges.last().unwrap()[1], end);
+        for pair in ranges.windows(2) {
+            assert_eq!(pair[0][1], pair[1][0]);
         }
-        let inner = &partitions[1..partitions.len() - 1];
+        let inner = &ranges[1..ranges.len() - 1];
         assert_eq!(inner.len(), 49);
-        for p in inner {
-            assert_eq!(p.start_time % two_days, 0);
-            assert_eq!(p.end_time - p.start_time, two_days);
-        }
-        assert!(partitions[0].end_time - partitions[0].start_time < two_days);
+        assert!(
+            inner
+                .iter()
+                .all(|[s, e]| s % two_days == 0 && e - s == two_days)
+        );
+        assert!(ranges[0][1] - ranges[0][0] < two_days);
     }
 
     #[test]
-    fn test_generate_uncached_partitions_from_range_unaligned() {
-        let five_min_micros = 300_000_000i64;
-
-        // Query range that starts at a non-aligned time
-        let start = 100_000; // 100ms offset
-        let end = five_min_micros * 2 + 100_000; // 10min + 100ms
-
-        let partitions = generate_uncached_partitions_from_range(start, end, Interval::FiveMinutes);
-
-        // Should create: [100ms -> 5min], [5min -> 10min], [10min -> 10min+100ms]
-        assert_eq!(partitions.len(), 3);
-
-        // First partition: non-aligned start
-        assert_eq!(partitions[0].start_time, start);
-        assert_eq!(partitions[0].end_time, five_min_micros);
-
-        // Middle partition: fully aligned
-        assert_eq!(partitions[1].start_time, five_min_micros);
-        assert_eq!(partitions[1].end_time, five_min_micros * 2);
-
-        // Last partition: non-aligned end
-        assert_eq!(partitions[2].start_time, five_min_micros * 2);
-        assert_eq!(partitions[2].end_time, end);
+    fn test_uncached_ranges() {
+        assert_eq!(uncached_ranges(&[], 0, 10000), vec![[0, 10000]]);
+        let contiguous = [hour_entry(0, 5000), hour_entry(5000, 10000)];
+        assert!(uncached_ranges(&contiguous, 0, 10000).is_empty());
+        let gapped = [hour_entry(1000, 2000), hour_entry(5000, 7000)];
+        assert_eq!(
+            uncached_ranges(&gapped, 0, 10000),
+            vec![[0, 1000], [2000, 5000], [7000, 10000]]
+        );
     }
 
     #[test]
-    fn test_group_cache_entries_same_interval() {
-        let entries = vec![
-            CacheEntry {
-                file_path: "test1.arrow".to_string(),
-                start_time: 0,
-                end_time: 1000,
-                interval: Interval::OneHour,
-            },
-            CacheEntry {
-                file_path: "test2.arrow".to_string(),
-                start_time: 1000,
-                end_time: 2000,
-                interval: Interval::OneHour,
-            },
-        ];
-
-        let partitions = group_cache_entries_into_partitions(entries);
-
-        assert_eq!(partitions.len(), 1);
-        assert_eq!(partitions[0].start_time, 0);
-        assert_eq!(partitions[0].end_time, 2000);
-        assert_eq!(partitions[0].cache_files.len(), 2);
-        assert_eq!(partitions[0].interval, Interval::OneHour);
-    }
-
-    #[test]
-    fn test_group_cache_entries_different_intervals() {
-        let entries = vec![
-            CacheEntry {
-                file_path: "test1.arrow".to_string(),
-                start_time: 0,
-                end_time: 1000,
-                interval: Interval::OneHour,
-            },
-            CacheEntry {
-                file_path: "test2.arrow".to_string(),
-                start_time: 1000,
-                end_time: 2000,
-                interval: Interval::FiveMinutes,
-            },
-        ];
-
-        let partitions = group_cache_entries_into_partitions(entries);
-
-        assert_eq!(partitions.len(), 2);
-        assert_eq!(partitions[0].interval, Interval::OneHour);
-        assert_eq!(partitions[1].interval, Interval::FiveMinutes);
-    }
-
-    #[test]
-    fn test_group_cache_entries_with_gap() {
-        let entries = vec![
-            CacheEntry {
-                file_path: "test1.arrow".to_string(),
-                start_time: 0,
-                end_time: 1000,
-                interval: Interval::OneHour,
-            },
-            CacheEntry {
-                file_path: "test2.arrow".to_string(),
-                start_time: 2000, // Gap between 1000 and 2000
-                end_time: 3000,
-                interval: Interval::OneHour,
-            },
-        ];
-
-        let partitions = group_cache_entries_into_partitions(entries);
-
-        assert_eq!(partitions.len(), 2);
-        assert_eq!(partitions[0].cache_files.len(), 1);
-        assert_eq!(partitions[1].cache_files.len(), 1);
-    }
-
-    #[test]
-    fn test_generate_optimal_partitions_fully_cached() {
-        let discovery = CacheDiscoveryResult::new(
-            vec![CacheEntry {
-                file_path: "test.arrow".to_string(),
-                start_time: 0,
-                end_time: 10000,
-                interval: Interval::OneHour,
-            }],
-            vec![],
-            1.0,
+    fn test_cached_slices_split_at_gaps_and_interval_changes() {
+        let same = vec![hour_entry(0, 1000), hour_entry(1000, 2000)];
+        assert_eq!(
+            cached_slices(same, false),
+            vec![([0, 2000], files(&["0_1000.arrow", "1000_2000.arrow"]))]
         );
 
-        let strategy = generate_optimal_partitions(discovery, 0, 10000, CardinalityLevel::Low);
+        let mixed = vec![
+            hour_entry(0, 1000),
+            entry(1000, 2000, Interval::FiveMinutes),
+        ];
+        let ranges = |slices: Vec<([i64; 2], SliceSource)>| {
+            slices
+                .into_iter()
+                .map(|(range, _)| range)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ranges(cached_slices(mixed.clone(), false)),
+            vec![[0, 1000], [1000, 2000]]
+        );
+        assert_eq!(ranges(cached_slices(mixed, true)), vec![[0, 2000]]);
 
-        match strategy {
-            StreamingAggsPartitionStrategy::FullyCached { cache_files } => {
-                assert_eq!(cache_files.len(), 1);
-            }
-            _ => panic!("Expected FullyCached strategy"),
-        }
+        let gapped = vec![hour_entry(0, 1000), hour_entry(2000, 3000)];
+        assert_eq!(
+            ranges(cached_slices(gapped, false)),
+            vec![[0, 1000], [2000, 3000]]
+        );
     }
 
     #[test]
-    fn test_generate_optimal_partitions_no_cache() {
-        let discovery = CacheDiscoveryResult::new(vec![], vec![TimeRange::new(0, 10000)], 0.0);
-
-        let strategy = generate_optimal_partitions(discovery, 0, 10000, CardinalityLevel::Low);
-
-        match strategy {
-            StreamingAggsPartitionStrategy::NoCacheAvailable { partitions } => {
-                assert!(!partitions.is_empty());
-            }
-            _ => panic!("Expected NoCacheAvailable strategy"),
-        }
+    fn test_fully_cached_query_is_one_slice() {
+        let hour = Interval::OneHour.get_interval_microseconds();
+        let entries = vec![
+            hour_entry(0, hour),
+            entry(hour, hour * 2, Interval::ThirtyMinutes),
+        ];
+        assert_eq!(
+            plan_slices(
+                entries,
+                [0, hour * 2],
+                Interval::OneHour,
+                OrderBy::Asc,
+                i64::MAX
+            ),
+            vec![(
+                [0, hour * 2],
+                files(&[
+                    &format!("0_{hour}.arrow"),
+                    &format!("{hour}_{}.arrow", hour * 2)
+                ])
+            )]
+        );
     }
 
     #[test]
-    fn test_generate_optimal_partitions_hybrid() {
-        let discovery = CacheDiscoveryResult::new(
-            vec![CacheEntry {
-                file_path: "test.arrow".to_string(),
-                start_time: 0,
-                end_time: 5000,
-                interval: Interval::OneHour,
-            }],
-            vec![TimeRange::new(5000, 10000)],
-            0.5,
+    fn test_run_slices_keep_only_whole_settled_windows() {
+        let hour = Interval::OneHour.get_interval_microseconds();
+        assert_eq!(
+            plan_slices(
+                vec![],
+                [hour / 2, hour * 4],
+                Interval::OneHour,
+                OrderBy::Desc,
+                hour * 3 + 1
+            ),
+            vec![
+                (
+                    [hour * 3, hour * 4],
+                    SliceSource::Run(WindowFile::QueryLocal)
+                ),
+                ([hour * 2, hour * 3], persistent(true)),
+                ([hour, hour * 2], persistent(true)),
+                ([hour / 2, hour], SliceSource::Run(WindowFile::Skip)),
+            ]
         );
 
-        let strategy = generate_optimal_partitions(discovery, 0, 10000, CardinalityLevel::Low);
+        assert_eq!(
+            plan_slices(
+                vec![],
+                [hour, hour * 3],
+                Interval::OneHour,
+                OrderBy::Asc,
+                i64::MAX
+            ),
+            vec![
+                ([hour, hour * 2], persistent(true)),
+                ([hour * 2, hour * 3], persistent(false))
+            ]
+        );
+    }
 
-        match strategy {
-            StreamingAggsPartitionStrategy::Hybrid {
-                cached_partitions,
-                uncached_partitions,
-            } => {
-                assert_eq!(cached_partitions.len(), 1);
-                assert!(!uncached_partitions.is_empty());
-            }
-            _ => panic!("Expected Hybrid strategy"),
-        }
+    #[test]
+    fn test_hybrid_slices_in_desc_order() {
+        let hour = Interval::OneHour.get_interval_microseconds();
+        assert_eq!(
+            plan_slices(
+                vec![hour_entry(0, hour)],
+                [0, hour * 2],
+                Interval::OneHour,
+                OrderBy::Desc,
+                i64::MAX
+            ),
+            vec![
+                ([hour, hour * 2], persistent(true)),
+                ([0, hour], files(&[&format!("0_{hour}.arrow")])),
+            ]
+        );
     }
 }

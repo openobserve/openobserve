@@ -16,10 +16,10 @@
 use std::{borrow::Cow, collections::HashMap};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use utoipa::ToSchema;
 
-use super::{EvidenceLedger, Polarity, Strength, TimeWindow};
+use super::{CallCoverage, ClaimScope, EvidenceLedger, Polarity, Strength, TimeWindow};
 use crate::meta::{
     oncall::confidence::{
         CallLog, KEY_ARG_MAX_BYTES, SignalClass, ToolCallRecord, UnverifiedCitation, cut_bytes,
@@ -45,14 +45,6 @@ const OLD_VALUE_PREFIXES: [&str; 3] = ["previous_", "prev_", "old_"];
 /// Prefixes of a row field that holds the value after a change, besides the bare field name.
 const NEW_VALUE_PREFIXES: [&str; 2] = ["new_", "current_"];
 
-fn is_sql_tool(tool: &str) -> bool {
-    SQL_TOOLS.contains(&tool)
-}
-
-fn is_shell_tool(tool: &str) -> bool {
-    matches!(tool, "bash" | "shell") || tool.starts_with("cli_")
-}
-
 /// What the web app needs to open the same query.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct EvidenceTarget {
@@ -76,24 +68,83 @@ pub struct EvidenceTarget {
     pub command: Option<String>,
 }
 
-fn non_empty_str(v: Option<&Value>) -> Option<String> {
-    v.and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_string)
+/// One hypothesis' use of an evidence entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Citation {
+    pub hypothesis_id: String,
+    pub evidence_id: String,
+    pub polarity: Polarity,
+    pub strength: Strength,
+    /// The agent's reading of the result; never shown as the result.
+    pub observation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim_scope: Option<ClaimScope>,
 }
 
-/// An integer, or a string that holds one.
-fn as_i64(v: Option<&Value>) -> Option<i64> {
-    match v? {
-        Value::Number(n) => n.as_i64(),
-        Value::String(s) => s.trim().parse().ok(),
-        _ => None,
+/// One verified tool call that the ledger cites.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct EvidenceEntry {
+    /// 1-based, in the order of first citation.
+    pub number: u32,
+    /// The agent's evidence ids that map to this entry.
+    pub ids: Vec<String>,
+    pub call_id: String,
+    pub kind: String,
+    pub target: SignalClass,
+    /// The web app builds the link from it.
+    pub link: EvidenceTarget,
+    pub result_summary: String,
+    pub duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<CallCoverage>,
+    /// At least one citation is decisive and the call's signal counts toward the band. A context
+    /// call (incident details, topology, a code read) explains a mechanism but never decides one.
+    pub decisive: bool,
+    pub citations: Vec<Citation>,
+}
+
+/// The data timestamps found so far inside the queried range `start..=end`.
+struct ObservedTimes {
+    start: i64,
+    end: i64,
+    window: Option<TimeWindow>,
+}
+
+impl ObservedTimes {
+    fn add(&mut self, micros: Option<i64>) {
+        let Some(t) = micros.filter(|t| (self.start..=self.end).contains(t)) else {
+            return;
+        };
+        self.window = Some(match self.window {
+            Some(w) => TimeWindow {
+                start: w.start.min(t),
+                end: w.end.max(t),
+            },
+            None => TimeWindow { start: t, end: t },
+        });
+    }
+
+    fn walk(&mut self, value: &Value) {
+        match value {
+            Value::Array(items) => items.iter().for_each(|v| self.walk(v)),
+            Value::Object(map) => map.values().for_each(|v| self.walk(v)),
+            Value::Number(n) => self.add(n.as_f64().and_then(epoch_micros)),
+            Value::String(s) => self.add(text_micros(s)),
+            _ => {}
+        }
+    }
+
+    /// A `data` block of an unknown format, read cell by cell as a table's would be.
+    fn cells(&mut self, data: &str) {
+        for cell in data.split(['\n', '|', ',', '"']) {
+            self.add(text_micros(cell));
+        }
     }
 }
 
 /// A Prometheus time (RFC 3339 or epoch; a number's unit is read by magnitude, as PromQL does) in
 /// µs.
-fn prometheus_time_us(v: Option<&Value>) -> Option<i64> {
+pub(super) fn prometheus_time_us(v: Option<&Value>) -> Option<i64> {
     match v? {
         Value::Number(n) => n.as_f64().and_then(epoch_micros),
         Value::String(s) => {
@@ -107,6 +158,12 @@ fn prometheus_time_us(v: Option<&Value>) -> Option<i64> {
         }
         _ => None,
     }
+}
+
+pub(super) fn sql_query(input: &Value) -> Option<&Value> {
+    input
+        .pointer("/request_body/query")
+        .or_else(|| input.get("query"))
 }
 
 /// Stream, time range and query of one call, from its unwrapped input.
@@ -124,8 +181,18 @@ pub fn evidence_target(tool: &str, input: &Value) -> EvidenceTarget {
         command: None,
     };
     if is_sql_tool(tool) {
-        let query = input.pointer("/request_body/query");
-        target.sql = non_empty_str(query.and_then(|q| q.get("sql")));
+        let query = sql_query(input);
+        let encoded = input
+            .pointer("/request_body/encoding")
+            .or_else(|| input.get("encoding"))
+            .and_then(Value::as_str)
+            .is_some_and(|e| e.eq_ignore_ascii_case("base64"));
+        let sql = non_empty_str(query.and_then(|q| q.get("sql")));
+        target.sql = if encoded {
+            sql.and_then(|s| crate::utils::base64::decode_url(&s).ok())
+        } else {
+            sql
+        };
         target.streams = target
             .sql
             .as_deref()
@@ -158,7 +225,220 @@ pub fn evidence_target(tool: &str, input: &Value) -> EvidenceTarget {
     target
 }
 
-fn decode_output(output: &Value) -> Cow<'_, Value> {
+/// A shell or `cli_*` call's exit code: bash's `metadata.exit`, else a CLI result's `return_code`.
+pub fn exit_code(tool: &str, metadata: Option<&Value>, body: &Value) -> Option<i64> {
+    if !is_shell_tool(tool) {
+        return None;
+    }
+    metadata
+        .and_then(|m| m.get("exit"))
+        .or_else(|| body.get("return_code"))
+        .and_then(Value::as_i64)
+}
+
+pub fn summarize_result(tool: &str, output: &Value) -> (String, Option<u64>) {
+    if is_shell_tool(tool) {
+        return shell_summary(tool, output);
+    }
+    let body = decode_output(output);
+    let specific = if is_prometheus_tool(tool) {
+        prometheus_summary(&body)
+    } else if tool == GET_LATEST_TRACES {
+        traces_summary(&body)
+    } else if let Some(patterns) = patterns_summary(&body) {
+        Some(patterns)
+    } else if is_sql_tool(tool) {
+        sql_summary(&body)
+    } else {
+        None
+    };
+    specific.unwrap_or_else(|| {
+        let size = match body.as_ref() {
+            Value::String(s) => s.len(),
+            other => other.to_string().len(),
+        };
+        (format!("OK · {}", byte_size(size)), None)
+    })
+}
+
+/// The SQL result rows that record a change, as JSON lines cut to 4 KB; `None` when no row does.
+pub fn change_rows(tool: &str, output: &Value) -> Option<String> {
+    if !is_sql_tool(tool) {
+        return None;
+    }
+    change_lines(&decode_output(output))
+}
+
+/// A SQL result's rows from its `hits` or its CSV, markdown or ndjson `data`; `None` if unreadable.
+pub(super) fn sql_rows(output: &Value) -> Option<Vec<Map<String, Value>>> {
+    result_rows(&decode_output(output))
+}
+
+/// Span (µs) of the in-range data timestamps a successful result shows; `None` without a range or
+/// times.
+pub fn observed_window(tool: &str, output: &Value, target: &EvidenceTarget) -> Option<TimeWindow> {
+    let (Some(start), Some(end)) = (target.start_us, target.end_us) else {
+        return None;
+    };
+    let body = decode_output(output);
+    let mut seen = ObservedTimes {
+        start,
+        end,
+        window: None,
+    };
+    if is_prometheus_tool(tool) {
+        if let Some(result) = body.pointer("/data/result").or_else(|| body.get("result")) {
+            seen.walk(result);
+        }
+    } else if tool == GET_LATEST_TRACES || is_sql_tool(tool) {
+        if let Some(patterns) = body.get("patterns") {
+            seen.walk(patterns);
+        }
+        match result_rows(&body) {
+            Some(rows) => rows.iter().flat_map(Map::values).for_each(|v| seen.walk(v)),
+            None => {
+                if let Some(data) = body.get("data").and_then(Value::as_str) {
+                    seen.cells(data);
+                }
+            }
+        }
+    }
+    seen.window
+}
+
+/// The kind label of an entry, from the tool that ran (an `execute` call's one inner tool).
+pub fn evidence_kind(record: &ToolCallRecord) -> String {
+    let tool = record.class_tool();
+    if is_sql_tool(tool) {
+        return "SQL".to_string();
+    }
+    if is_prometheus_tool(tool) {
+        return "PromQL".to_string();
+    }
+    if tool == GET_LATEST_TRACES {
+        return "Traces".to_string();
+    }
+    if tool.starts_with("cli_") {
+        return "CLI".to_string();
+    }
+    if is_shell_tool(tool) {
+        if command_words(&record.key_arg).any(|w| w == "gh") {
+            return "GitHub".to_string();
+        }
+        if command_words(&record.key_arg).any(|w| w == "git") {
+            return "Git".to_string();
+        }
+    }
+    tool.to_string()
+}
+
+pub fn build_evidence(
+    ledger: Option<&EvidenceLedger>,
+    tool_log: &[ToolCallRecord],
+) -> (Vec<EvidenceEntry>, Vec<UnverifiedCitation>) {
+    struct Acc<'a> {
+        record: &'a ToolCallRecord,
+        first_cited_seq: i64,
+        ids: Vec<(i64, String)>,
+        citations: Vec<Citation>,
+    }
+
+    let calls = CallLog::new(tool_log);
+    let mut accs: Vec<Acc<'_>> = Vec::new();
+    let mut by_call: HashMap<&str, usize> = HashMap::new();
+    let mut unverified = Vec::new();
+    for h in ledger.map(|l| l.hypotheses.as_slice()).unwrap_or_default() {
+        for item in &h.evidence {
+            let record = match calls.verify(item) {
+                Ok(record) => record,
+                Err(reason) => {
+                    unverified.push(UnverifiedCitation::of(&h.id, item, reason));
+                    continue;
+                }
+            };
+            let i = *by_call.entry(record.call_id.as_str()).or_insert_with(|| {
+                accs.push(Acc {
+                    record,
+                    first_cited_seq: item.first_cited_seq,
+                    ids: Vec::new(),
+                    citations: Vec::new(),
+                });
+                accs.len() - 1
+            });
+            let acc = &mut accs[i];
+            acc.first_cited_seq = acc.first_cited_seq.min(item.first_cited_seq);
+            if !acc.ids.iter().any(|(_, id)| *id == item.id) {
+                acc.ids.push((item.first_cited_seq, item.id.clone()));
+            }
+            acc.citations.push(Citation {
+                hypothesis_id: h.id.clone(),
+                evidence_id: item.id.clone(),
+                polarity: item.polarity,
+                strength: item.strength,
+                observation: item.observation.clone(),
+                claim_scope: item.claim_scope.clone(),
+            });
+        }
+    }
+
+    accs.sort_by(|a, b| {
+        (a.first_cited_seq, a.record.started_at_us, &a.record.call_id).cmp(&(
+            b.first_cited_seq,
+            b.record.started_at_us,
+            &b.record.call_id,
+        ))
+    });
+    let entries = accs
+        .into_iter()
+        .zip(1u32..)
+        .map(|(mut acc, number)| {
+            acc.ids.sort_by_key(|(seq, _)| *seq);
+            EvidenceEntry {
+                number,
+                ids: acc.ids.into_iter().map(|(_, id)| id).collect(),
+                call_id: acc.record.call_id.clone(),
+                kind: evidence_kind(acc.record),
+                target: acc.record.signal,
+                link: acc.record.target.clone(),
+                result_summary: acc.record.result_summary.clone(),
+                duration_ms: acc.record.duration_ms,
+                coverage: acc.record.coverage.clone(),
+                decisive: acc.record.signal.counts()
+                    && acc
+                        .citations
+                        .iter()
+                        .any(|c| c.strength == Strength::Decisive),
+                citations: acc.citations,
+            }
+        })
+        .collect();
+    (entries, unverified)
+}
+
+fn is_sql_tool(tool: &str) -> bool {
+    SQL_TOOLS.contains(&tool)
+}
+
+fn is_shell_tool(tool: &str) -> bool {
+    matches!(tool, "bash" | "shell") || tool.starts_with("cli_")
+}
+
+fn non_empty_str(v: Option<&Value>) -> Option<String> {
+    v.and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+}
+
+/// An integer, or a string that holds one.
+fn as_i64(v: Option<&Value>) -> Option<i64> {
+    match v? {
+        Value::Number(n) => n.as_i64(),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+pub(super) fn decode_output(output: &Value) -> Cow<'_, Value> {
     match output {
         Value::String(s) => match serde_json::from_str::<Value>(s) {
             Ok(v @ (Value::Object(_) | Value::Array(_))) => Cow::Owned(v),
@@ -191,52 +471,173 @@ fn byte_size(bytes: usize) -> String {
     }
 }
 
-/// Rows of a markdown table: table lines minus the header row and the `|---|` separator.
-fn md_table_rows(data: &str) -> u64 {
+/// How a SQL result's text `data` is laid out, from its `format`, else guessed from the text.
+fn text_format<'a>(body: &'a Value, data: &str) -> Option<&'a str> {
+    match body.get("format").and_then(Value::as_str) {
+        Some("md_table" | "markdown" | "md") => Some("md_table"),
+        Some(format @ ("csv" | "ndjson")) => Some(format),
+        Some(_) => None,
+        None if data.trim_start().starts_with('|') => Some("md_table"),
+        None => Some("csv"),
+    }
+}
+
+/// A SQL result's rows: its `hits`, else its text `data` decoded; `None` for an unreadable format.
+fn result_rows(body: &Value) -> Option<Vec<Map<String, Value>>> {
+    let hits = body.get("hits").and_then(Value::as_array);
+    if let Some(hits) = hits.filter(|h| !h.is_empty()) {
+        return Some(hits.iter().filter_map(|h| h.as_object().cloned()).collect());
+    }
+    let Some(data) = body.get("data").and_then(Value::as_str) else {
+        return hits.map(|_| Vec::new());
+    };
+    if data.is_empty() {
+        return Some(Vec::new());
+    }
+    let columns: Vec<String> = body
+        .get("columns")
+        .and_then(Value::as_array)
+        .map(|c| {
+            c.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    // The renderer escapes newlines inside cells, so a literal LF always ends a record.
+    let rows = match text_format(body, data)? {
+        "md_table" => md_table_rows(data, &columns),
+        "ndjson" => data
+            .split('\n')
+            .filter_map(|line| serde_json::from_str::<Map<String, Value>>(line).ok())
+            .collect(),
+        _ => csv_table_rows(data, &columns),
+    };
+    Some(rows)
+}
+
+/// A headerless table is keyed by `columns`; a table with a header row reads it from that row.
+fn csv_table_rows(data: &str, columns: &[String]) -> Vec<Map<String, Value>> {
+    let mut lines = data.split('\n').peekable();
+    let names = |cells: Vec<(String, bool)>| cells.into_iter().map(|(c, _)| c).collect::<Vec<_>>();
+    let first = lines.peek().map(|line| names(csv_cells(line)));
+    let header = match first {
+        Some(first) if columns.is_empty() || first == columns => {
+            lines.next();
+            first
+        }
+        _ => columns.to_vec(),
+    };
+    lines
+        .map(|line| {
+            let cells = csv_cells(line)
+                .into_iter()
+                .map(|(cell, quoted)| (cell, !quoted));
+            row_of(&header, cells)
+        })
+        .collect()
+}
+
+/// One CSV record's cells with standard quoting; a quoted cell is text whatever it looks like.
+fn csv_cells(line: &str) -> Vec<(String, bool)> {
+    let mut cells = Vec::new();
+    let mut cell = String::new();
+    let (mut quoted, mut was_quoted) = (false, false);
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                cell.push('"');
+                chars.next();
+            }
+            '"' if quoted => quoted = false,
+            '"' if cell.is_empty() => (quoted, was_quoted) = (true, true),
+            ',' if !quoted => {
+                cells.push((std::mem::take(&mut cell), std::mem::take(&mut was_quoted)))
+            }
+            c => cell.push(c),
+        }
+    }
+    cells.push((cell, was_quoted));
+    cells
+}
+
+/// Table lines minus the one `|---|` separator under the header; a later dash row is data.
+fn md_table_rows(data: &str, columns: &[String]) -> Vec<Map<String, Value>> {
     let is_separator = |line: &str| {
         line.contains('-')
             && line
                 .chars()
                 .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
     };
-    let rows = data
-        .lines()
-        .map(str::trim)
-        .filter(|l| l.starts_with('|') && !is_separator(l))
-        .count() as u64;
-    rows.saturating_sub(1)
+    let mut lines = data
+        .split('\n')
+        .filter(|l| l.trim_start().starts_with('|'))
+        .peekable();
+    let first = lines.peek().map(|line| md_cells(line));
+    let header = match first {
+        Some(first) if columns.is_empty() || first == columns => {
+            lines.next();
+            lines.next_if(|line| is_separator(line.trim()));
+            first
+        }
+        _ => columns.to_vec(),
+    };
+    lines
+        .map(|line| row_of(&header, md_cells(line).into_iter().map(|c| (c, true))))
+        .collect()
 }
 
-/// Rows of a CSV text: non-empty lines minus the header.
-fn csv_rows(data: &str) -> u64 {
-    let lines = data.lines().filter(|l| !l.trim().is_empty()).count() as u64;
-    lines.saturating_sub(1)
+/// One markdown table line's cells: split on unescaped `|`, less the one space padding each side.
+fn md_cells(line: &str) -> Vec<String> {
+    let line = line.trim();
+    let line = line.strip_prefix('|').unwrap_or(line);
+    let line = line.strip_suffix('|').unwrap_or(line);
+    let mut cells = Vec::new();
+    let mut cell = String::new();
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek() == Some(&'|') => {
+                cell.push('|');
+                chars.next();
+            }
+            '|' => cells.push(std::mem::take(&mut cell)),
+            c => cell.push(c),
+        }
+    }
+    cells.push(cell);
+    cells
+        .into_iter()
+        .map(|c| {
+            let c = c.strip_prefix(' ').unwrap_or(&c);
+            c.strip_suffix(' ').unwrap_or(c).to_string()
+        })
+        .collect()
 }
 
-fn data_rows(body: &Value) -> Option<u64> {
-    let data = body
-        .get("data")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())?;
-    match body.get("format").and_then(Value::as_str) {
-        Some("md_table" | "markdown" | "md") => Some(md_table_rows(data)),
-        Some("csv") => Some(csv_rows(data)),
-        Some(_) => None,
-        None if data.trim_start().starts_with('|') => Some(md_table_rows(data)),
-        None => Some(csv_rows(data)),
+/// A row keyed by `header`; an empty cell is an absent field, as a null one is in `hits`.
+fn row_of(header: &[String], cells: impl Iterator<Item = (String, bool)>) -> Map<String, Value> {
+    header
+        .iter()
+        .zip(cells)
+        .filter(|(_, (cell, _))| !cell.is_empty())
+        .map(|(column, (cell, typed))| (column.clone(), typed_cell(cell, typed)))
+        .collect()
+}
+
+/// A number or boolean cell as that JSON value, so it reads as the same cell in `hits` would.
+fn typed_cell(cell: String, typed: bool) -> Value {
+    match serde_json::from_str::<Value>(&cell) {
+        Ok(v @ (Value::Number(_) | Value::Bool(_))) if typed => v,
+        _ => Value::String(cell),
     }
 }
 
 fn sql_summary(body: &Value) -> Option<(String, Option<u64>)> {
-    let hits = body.get("hits").and_then(Value::as_array);
-    let has_text_data = body
-        .get("data")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty());
-    let rows = match hits {
+    let rows = match body.get("hits").and_then(Value::as_array) {
         Some(h) if !h.is_empty() => h.len() as u64,
-        _ if has_text_data => data_rows(body)?,
-        _ => hits?.len() as u64,
+        _ => result_rows(body)?.len() as u64,
     };
     let mut summary = plural(rows, "row", "rows");
     if let Some(total) = body.get("total").and_then(Value::as_u64)
@@ -317,132 +718,6 @@ fn shell_summary(tool: &str, body: &Value) -> (String, Option<u64>) {
     )
 }
 
-/// A shell or `cli_*` call's exit code: bash's `metadata.exit`, else a CLI result's `return_code`.
-pub fn exit_code(tool: &str, metadata: Option<&Value>, body: &Value) -> Option<i64> {
-    if !is_shell_tool(tool) {
-        return None;
-    }
-    metadata
-        .and_then(|m| m.get("exit"))
-        .or_else(|| body.get("return_code"))
-        .and_then(Value::as_i64)
-}
-
-pub fn summarize_result(tool: &str, output: &Value) -> (String, Option<u64>) {
-    if is_shell_tool(tool) {
-        return shell_summary(tool, output);
-    }
-    let body = decode_output(output);
-    let specific = if is_prometheus_tool(tool) {
-        prometheus_summary(&body)
-    } else if tool == GET_LATEST_TRACES {
-        traces_summary(&body)
-    } else if let Some(patterns) = patterns_summary(&body) {
-        Some(patterns)
-    } else if is_sql_tool(tool) {
-        sql_summary(&body)
-    } else {
-        None
-    };
-    specific.unwrap_or_else(|| {
-        let size = match body.as_ref() {
-            Value::String(s) => s.len(),
-            other => other.to_string().len(),
-        };
-        (format!("OK · {}", byte_size(size)), None)
-    })
-}
-
-/// The SQL result rows that record a change, as JSON lines cut to 4 KB; `None` when no row does.
-pub fn change_rows(tool: &str, output: &Value) -> Option<String> {
-    if !is_sql_tool(tool) {
-        return None;
-    }
-    let body = decode_output(output);
-    let rows: Vec<String> = body
-        .get("hits")?
-        .as_array()?
-        .iter()
-        .filter(|row| row.as_object().is_some_and(is_change_record))
-        .map(Value::to_string)
-        .collect();
-    (!rows.is_empty()).then(|| cut_bytes(&rows.join("\n"), KEY_ARG_MAX_BYTES).to_string())
-}
-
-/// Span (µs) of the in-range data timestamps a successful result shows; `None` without a range or
-/// times.
-pub fn observed_window(tool: &str, output: &Value, target: &EvidenceTarget) -> Option<TimeWindow> {
-    let (Some(start), Some(end)) = (target.start_us, target.end_us) else {
-        return None;
-    };
-    let body = decode_output(output);
-    let mut seen = ObservedTimes {
-        start,
-        end,
-        window: None,
-    };
-    if is_prometheus_tool(tool) {
-        if let Some(result) = body.pointer("/data/result").or_else(|| body.get("result")) {
-            seen.walk(result);
-        }
-    } else if tool == GET_LATEST_TRACES || is_sql_tool(tool) {
-        for rows in ["hits", "patterns"].iter().filter_map(|k| body.get(*k)) {
-            seen.walk(rows);
-        }
-        if let Some(data) = body.get("data").and_then(Value::as_str) {
-            seen.text(data, body.get("format").and_then(Value::as_str));
-        }
-    }
-    seen.window
-}
-
-/// The data timestamps found so far inside the queried range `start..=end`.
-struct ObservedTimes {
-    start: i64,
-    end: i64,
-    window: Option<TimeWindow>,
-}
-
-impl ObservedTimes {
-    fn add(&mut self, micros: Option<i64>) {
-        let Some(t) = micros.filter(|t| (self.start..=self.end).contains(t)) else {
-            return;
-        };
-        self.window = Some(match self.window {
-            Some(w) => TimeWindow {
-                start: w.start.min(t),
-                end: w.end.max(t),
-            },
-            None => TimeWindow { start: t, end: t },
-        });
-    }
-
-    fn walk(&mut self, value: &Value) {
-        match value {
-            Value::Array(items) => items.iter().for_each(|v| self.walk(v)),
-            Value::Object(map) => map.values().for_each(|v| self.walk(v)),
-            Value::Number(n) => self.add(n.as_f64().and_then(epoch_micros)),
-            Value::String(s) => self.add(text_micros(s)),
-            _ => {}
-        }
-    }
-
-    /// A `data` block: NDJSON lines, or the cells of a CSV or markdown table.
-    fn text(&mut self, data: &str, format: Option<&str>) {
-        if format == Some("ndjson") {
-            for line in data.lines() {
-                if let Ok(row) = serde_json::from_str::<Value>(line) {
-                    self.walk(&row);
-                }
-            }
-            return;
-        }
-        for cell in data.split(['\n', '|', ',', '"']) {
-            self.add(text_micros(cell));
-        }
-    }
-}
-
 /// A positive epoch time in s, ms, µs or ns, told apart by magnitude, as microseconds.
 fn epoch_micros(n: f64) -> Option<i64> {
     if !n.is_finite() || n <= 0.0 {
@@ -477,16 +752,15 @@ fn text_micros(cell: &str) -> Option<i64> {
         .map(|t| t.timestamp_micros())
 }
 
-/// Text only, so a computed numeric delta such as `LAG(count) AS previous_count` is no change.
-fn change_text<'a>(row: &'a serde_json::Map<String, Value>, field: &str) -> Option<&'a str> {
-    row.get(field)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+/// Text only, so a computed numeric delta such as `LAG(count) AS previous_count` is no change;
+/// a markdown table drops cell types, so its number-looking text is no change either.
+fn change_text<'a>(row: &'a Map<String, Value>, field: &str) -> Option<&'a str> {
+    let text = row.get(field)?.as_str()?.trim();
+    (!text.is_empty()).then_some(text)
 }
 
 /// A row with a diff, or a field's old value next to a different new value.
-fn is_change_record(row: &serde_json::Map<String, Value>) -> bool {
+fn is_change_record(row: &Map<String, Value>) -> bool {
     if CHANGE_DIFF_FIELDS
         .iter()
         .any(|f| change_text(row, f).is_some())
@@ -509,149 +783,22 @@ fn is_change_record(row: &serde_json::Map<String, Value>) -> bool {
     })
 }
 
+/// The change rows of a result body as JSON lines cut to 4 KB.
+fn change_lines(body: &Value) -> Option<String> {
+    let rows = result_rows(body)?;
+    let lines: Vec<String> = rows
+        .into_iter()
+        .filter(is_change_record)
+        .map(|row| Value::Object(row).to_string())
+        .collect();
+    (!lines.is_empty()).then(|| cut_bytes(&lines.join("\n"), KEY_ARG_MAX_BYTES).to_string())
+}
+
 /// The first word of each command in a shell line.
 fn command_words(command: &str) -> impl Iterator<Item = &str> {
     command
         .split(['\n', ';', '|', '&'])
         .filter_map(|segment| segment.split_whitespace().next())
-}
-
-/// The kind label of an entry, from the tool that ran.
-pub fn evidence_kind(record: &ToolCallRecord) -> String {
-    let tool = record.tool.as_str();
-    if is_sql_tool(tool) {
-        return "SQL".to_string();
-    }
-    if is_prometheus_tool(tool) {
-        return "PromQL".to_string();
-    }
-    if tool == GET_LATEST_TRACES {
-        return "Traces".to_string();
-    }
-    if tool.starts_with("cli_") {
-        return "CLI".to_string();
-    }
-    if is_shell_tool(tool) {
-        if command_words(&record.key_arg).any(|w| w == "gh") {
-            return "GitHub".to_string();
-        }
-        if command_words(&record.key_arg).any(|w| w == "git") {
-            return "Git".to_string();
-        }
-    }
-    record.tool.clone()
-}
-
-/// One hypothesis' use of an evidence entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct Citation {
-    pub hypothesis_id: String,
-    pub evidence_id: String,
-    pub polarity: Polarity,
-    pub strength: Strength,
-    /// The agent's reading of the result; never shown as the result.
-    pub observation: String,
-}
-
-/// One verified tool call that the ledger cites.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct EvidenceEntry {
-    /// 1-based, in the order of first citation.
-    pub number: u32,
-    /// The agent's evidence ids that map to this entry.
-    pub ids: Vec<String>,
-    pub call_id: String,
-    pub kind: String,
-    pub target: SignalClass,
-    /// The web app builds the link from it.
-    pub link: EvidenceTarget,
-    pub result_summary: String,
-    pub duration_ms: u64,
-    /// At least one citation is decisive and the call's signal counts toward the band. A context
-    /// call (incident details, topology, a code read) explains a mechanism but never decides one.
-    pub decisive: bool,
-    pub citations: Vec<Citation>,
-}
-
-pub fn build_evidence(
-    ledger: Option<&EvidenceLedger>,
-    tool_log: &[ToolCallRecord],
-) -> (Vec<EvidenceEntry>, Vec<UnverifiedCitation>) {
-    struct Acc<'a> {
-        record: &'a ToolCallRecord,
-        first_cited_seq: i64,
-        ids: Vec<(i64, String)>,
-        citations: Vec<Citation>,
-    }
-
-    let calls = CallLog::new(tool_log);
-    let mut accs: Vec<Acc<'_>> = Vec::new();
-    let mut by_call: HashMap<&str, usize> = HashMap::new();
-    let mut unverified = Vec::new();
-    for h in ledger.map(|l| l.hypotheses.as_slice()).unwrap_or_default() {
-        for item in &h.evidence {
-            let record = match calls.verify(item) {
-                Ok(record) => record,
-                Err(reason) => {
-                    unverified.push(UnverifiedCitation::of(&h.id, item, reason));
-                    continue;
-                }
-            };
-            let i = *by_call.entry(record.call_id.as_str()).or_insert_with(|| {
-                accs.push(Acc {
-                    record,
-                    first_cited_seq: item.first_cited_seq,
-                    ids: Vec::new(),
-                    citations: Vec::new(),
-                });
-                accs.len() - 1
-            });
-            let acc = &mut accs[i];
-            acc.first_cited_seq = acc.first_cited_seq.min(item.first_cited_seq);
-            if !acc.ids.iter().any(|(_, id)| *id == item.id) {
-                acc.ids.push((item.first_cited_seq, item.id.clone()));
-            }
-            acc.citations.push(Citation {
-                hypothesis_id: h.id.clone(),
-                evidence_id: item.id.clone(),
-                polarity: item.polarity,
-                strength: item.strength,
-                observation: item.observation.clone(),
-            });
-        }
-    }
-
-    accs.sort_by(|a, b| {
-        (a.first_cited_seq, a.record.started_at_us, &a.record.call_id).cmp(&(
-            b.first_cited_seq,
-            b.record.started_at_us,
-            &b.record.call_id,
-        ))
-    });
-    let entries = accs
-        .into_iter()
-        .zip(1u32..)
-        .map(|(mut acc, number)| {
-            acc.ids.sort_by_key(|(seq, _)| *seq);
-            EvidenceEntry {
-                number,
-                ids: acc.ids.into_iter().map(|(_, id)| id).collect(),
-                call_id: acc.record.call_id.clone(),
-                kind: evidence_kind(acc.record),
-                target: acc.record.signal,
-                link: acc.record.target.clone(),
-                result_summary: acc.record.result_summary.clone(),
-                duration_ms: acc.record.duration_ms,
-                decisive: acc.record.signal.counts()
-                    && acc
-                        .citations
-                        .iter()
-                        .any(|c| c.strength == Strength::Decisive),
-                citations: acc.citations,
-            }
-        })
-        .collect();
-    (entries, unverified)
 }
 
 #[cfg(test)]
@@ -697,6 +844,7 @@ mod tests {
                     polarity: Polarity::Supports,
                     strength: Strength::Decisive,
                     observation: "e2 obs".into(),
+                    claim_scope: None,
                 },
                 Citation {
                     hypothesis_id: "h4".into(),
@@ -704,6 +852,7 @@ mod tests {
                     polarity: Polarity::RulesOut,
                     strength: Strength::Supporting,
                     observation: "e7 obs".into(),
+                    claim_scope: None,
                 },
             ]
         );
@@ -785,7 +934,7 @@ mod tests {
             (
                 rec("c", "PrometheusSeries", "up", json!({}), 1, true),
                 "PromQL",
-                SignalClass::Metrics,
+                SignalClass::Context,
             ),
             (
                 rec("c", "GetLatestTraces", "f", json!({}), 1, true),
@@ -844,6 +993,28 @@ mod tests {
         assert_eq!(
             serde_json::to_value(entries[0].target).unwrap(),
             json!("metrics")
+        );
+    }
+
+    #[test]
+    fn encoded_and_hoisted_sql_preserve_scope() {
+        let sql = "SELECT * FROM api WHERE service_name='checkout'";
+        let query =
+            json!({"sql":crate::utils::base64::encode_url(sql),"start_time":10,"end_time":20});
+        for input in [
+            json!({"query":query, "encoding":"BASE64"}),
+            json!({"request_body":{"query":query}, "encoding":"base64"}),
+            json!({"request_body":{"query":query, "encoding":"base64"}}),
+        ] {
+            let t = evidence_target(SQL, &input);
+            assert_eq!(t.sql.as_deref(), Some(sql));
+            assert_eq!(t.streams, ["api"]);
+            assert_eq!((t.start_us, t.end_us), (Some(10), Some(20)));
+        }
+        assert!(
+            evidence_target(SQL, &json!({"query":{"sql":"!"},"encoding":"base64"}))
+                .sql
+                .is_none()
         );
     }
 
@@ -1495,5 +1666,159 @@ mod tests {
             change_rows("GetLatestTraces", &output(json!([deploy]))),
             None
         );
+    }
+
+    /// The renderer's own output for `hits` in `format`, as o2-ai's tool part stores it.
+    fn rendered(hits: &[Value], format: crate::meta::search::OutputFormat) -> Value {
+        let mut res = crate::meta::search::Response {
+            hits: hits.to_vec(),
+            total: hits.len(),
+            took: 4,
+            ..Default::default()
+        };
+        crate::meta::agent_format::apply_output_format(&mut res, format);
+        Value::String(serde_json::to_string(&res).unwrap())
+    }
+
+    /// A change row reads the same from JSON hits as from the CSV, markdown and ndjson renderings.
+    #[test]
+    fn text_table_results_keep_change_rows_and_windows() {
+        use crate::meta::search::OutputFormat;
+
+        let (start, end) = (1_792_177_500_333_373_i64, 1_792_180_200_333_373_i64);
+        let target = evidence_target(
+            SQL,
+            &json!({"request_body": {"query": {"sql": "SELECT * FROM deploys",
+                "start_time": start, "end_time": end}}}),
+        );
+        let deploy = json!({"_timestamp": 1_792_178_590_943_220_i64, "service": "inventory-svc",
+            "version": "v3.8.1", "previous_version": "v3.8.0", "replicas": 3,
+            "change_summary": "Tune pool | \"fast\"\u{2028}path",
+            "config_diff": "DB_POOL_MAX_SIZE: 50 -> 5, idle: 10"});
+        let other = json!({"_timestamp": 1_792_179_308_166_386_i64, "service": "checkout",
+            "version": "v1", "previous_version": "v1", "replicas": 2, "change_summary": "noop"});
+        let hits = [deploy, other];
+        let json_out = rendered(&hits, OutputFormat::Json);
+        let expected_rows = change_rows(SQL, &json_out).unwrap();
+        assert!(expected_rows.contains("inventory-svc"), "{expected_rows}");
+        assert!(!expected_rows.contains("checkout"), "{expected_rows}");
+        let expected_window = observed_window(SQL, &json_out, &target);
+        assert_eq!(
+            expected_window,
+            Some(TimeWindow {
+                start: 1_792_178_590_943_220,
+                end: 1_792_179_308_166_386
+            })
+        );
+        for (format, name) in [
+            (OutputFormat::Csv, "csv"),
+            (OutputFormat::MdTable, "md_table"),
+        ] {
+            let out = rendered(&hits, format);
+            assert!(
+                out.as_str()
+                    .unwrap()
+                    .contains(&format!(r#""format":"{name}""#))
+            );
+            assert_eq!(
+                change_rows(SQL, &out).as_ref(),
+                Some(&expected_rows),
+                "{name}"
+            );
+            assert_eq!(
+                observed_window(SQL, &out, &target),
+                expected_window,
+                "{name}"
+            );
+            assert_eq!(summarize_result(SQL, &out).1, Some(2), "{name}");
+        }
+
+        // A wide, mostly empty result falls back to ndjson whatever format was asked for.
+        let mut sparse = hits.to_vec();
+        sparse.extend((0..24).map(|i| json!({format!("f{i}"): i})));
+        let out = rendered(&sparse, OutputFormat::Csv);
+        assert!(
+            out.as_str().unwrap().contains(r#""format":"ndjson""#),
+            "{out}"
+        );
+        assert_eq!(change_rows(SQL, &out).as_ref(), Some(&expected_rows));
+        assert_eq!(observed_window(SQL, &out, &target), expected_window);
+        assert_eq!(summarize_result(SQL, &out).1, Some(26));
+    }
+
+    /// A multi-line cell arrives as a literal `\n`; the row is still one row and still a change.
+    #[test]
+    fn an_escaped_newline_stays_inside_its_row() {
+        use crate::meta::search::OutputFormat;
+
+        let flag = json!({"flag": "checkout_v2", "old_value": "off\non", "new_value": "on"});
+        for format in [OutputFormat::Csv, OutputFormat::MdTable] {
+            let out = rendered(std::slice::from_ref(&flag), format);
+            let rows = change_rows(SQL, &out).unwrap();
+            assert!(rows.contains(r#""old_value":"off\\non""#), "{rows}");
+            assert_eq!(summarize_result(SQL, &out).1, Some(1), "{rows}");
+        }
+    }
+
+    /// A trailing empty record is a row, not a stray newline.
+    #[test]
+    fn a_trailing_empty_csv_record_is_a_row() {
+        use crate::meta::search::OutputFormat;
+
+        let hits = [json!({"v": "x"}), json!({"v": ""})];
+        let out = rendered(&hits, OutputFormat::Csv);
+        assert!(
+            out.as_str().unwrap().contains(r#""data":"v\nx\n""#),
+            "{out}"
+        );
+        assert_eq!(summarize_result(SQL, &out).1, Some(2));
+        let empty = rendered(&[], OutputFormat::Csv);
+        assert_eq!(summarize_result(SQL, &empty).1, Some(0));
+        assert_eq!(change_rows(SQL, &empty), None);
+    }
+
+    /// JSON text "10" -> "20" is a config change and CSV keeps it text by quoting; markdown drops
+    /// the type, so its number-looking cells fail closed.
+    #[test]
+    fn numeric_looking_text_stays_a_change_where_the_format_keeps_its_type() {
+        use crate::meta::search::OutputFormat;
+
+        let limit = json!({"service": "api", "old_limit": "10", "new_limit": "20"});
+        let delta = json!({"count": 463, "previous_count": 12});
+        for format in [OutputFormat::Json, OutputFormat::Csv] {
+            let out = rendered(std::slice::from_ref(&limit), format);
+            let rows = change_rows(SQL, &out).unwrap_or_else(|| panic!("{format:?}: {out}"));
+            assert!(rows.contains("api"), "{format:?}: {rows}");
+        }
+        let csv = rendered(std::slice::from_ref(&limit), OutputFormat::Csv);
+        assert!(csv.as_str().unwrap().contains(r#"\"10\""#), "{csv}");
+        for format in [OutputFormat::Json, OutputFormat::Csv, OutputFormat::MdTable] {
+            let out = rendered(std::slice::from_ref(&delta), format);
+            assert_eq!(change_rows(SQL, &out), None, "{format:?}: a numeric delta");
+        }
+    }
+
+    /// A headerless CSV is keyed by `columns`; a markdown row of dashes is data, not a separator.
+    #[test]
+    fn table_parsers_keep_every_record() {
+        use crate::meta::search::OutputFormat;
+
+        let headerless = json!({"format": "csv", "columns": ["old_mode", "mode"],
+            "data": "a,b\nc,d"});
+        assert_eq!(summarize_result(SQL, &headerless).1, Some(2));
+        assert!(
+            change_rows(SQL, &headerless)
+                .unwrap()
+                .contains(r#""old_mode":"a""#)
+        );
+        let with_header = json!({"format": "csv", "columns": ["old_mode", "mode"],
+            "data": "old_mode,mode\na,b"});
+        assert_eq!(summarize_result(SQL, &with_header).1, Some(1));
+
+        let hits = [json!({"v": "---"}), json!({"v": "-|-"}), json!({"v": "x"})];
+        let out = rendered(&hits, OutputFormat::MdTable);
+        assert_eq!(summarize_result(SQL, &out).1, Some(3), "{out}");
+        let csv = rendered(&hits, OutputFormat::Csv);
+        assert_eq!(summarize_result(SQL, &csv).1, Some(3), "{csv}");
     }
 }

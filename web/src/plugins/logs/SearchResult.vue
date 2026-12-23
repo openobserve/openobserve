@@ -80,8 +80,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 value="neutral"
                 class="tabular-nums"
                 data-test="logs-result-records-chip"
-                >{{ recordsChips.records }}</OTag
               >
+                {{ recordsChips.records }}
+                <OTooltip v-if="recordsChips.totalExact" :content="recordsChips.totalExact" />
+                <span v-if="recordsChips.totalExact" class="sr-only"
+                  >({{ recordsChips.totalExact }})</span
+                >
+              </OTag>
               <OTag
                 type="logsResultChip"
                 value="info"
@@ -110,8 +115,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 type="logsResultChip"
                 value="neutral"
                 data-test="logs-result-events-chip"
-                >{{ patternChips.events }} {{ t("logs.searchResult.events") }}</OTag
               >
+                {{ patternChips.events }} {{ t("logs.searchResult.events") }}
+                <OTooltip v-if="patternChips.eventsExact" :content="patternChips.eventsExact" />
+                <span v-if="patternChips.eventsExact" class="sr-only"
+                  >({{ patternChips.eventsExact }})</span
+                >
+              </OTag>
               <OTag type="logsResultChip" value="neutral" data-test="logs-result-patterns-chip"
                 >{{ patternChips.patterns }} {{ t("logs.searchResult.patterns") }}</OTag
               >
@@ -568,6 +578,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       : 'min-h-[calc(100%-6.25rem)]!',
                     showStaleRows ? 'pointer-events-none' : '',
                     rowsDimmed ? STALE_DIM : '',
+                    '[&_tr.bg-table-row-selected-bg>td]:bg-table-row-selected-bg',
+                    '[&_tr.bg-table-row-selected-bg:hover>td]:bg-table-row-hover-bg',
                   ]"
                   @update:columnSizes="handleColumnSizesUpdate"
                   @column-order-change="handleColumnOrderUpdate"
@@ -975,8 +987,7 @@ import { formatLargeNumber } from "@/utils/formatters";
 import { CUSTOM_THEME_NAME, THEME_STORAGE_KEYS } from "@/constants/themes";
 import useLogs from "../../composables/useLogs";
 import { BREAKDOWN_EMPTY_LABEL, BREAKDOWN_EMPTY_VALUE } from "@/utils/logs/constants";
-import { emptyValueFieldType, getEmptyBreakdownFilter } from "@/utils/logs/breakdownFilter";
-import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
+import { MISSING_VALUE_KEY } from "@/utils/query/fieldValueKeys";
 import { useSearchStream } from "@/composables/useLogs/useSearchStream";
 import usePatterns from "@/composables/useLogs/usePatterns";
 import { usePatternActions } from "@/plugins/logs/patterns/usePatternActions";
@@ -996,6 +1007,7 @@ import { useRouter } from "vue-router";
 import { useSearchAround } from "@/composables/useLogs/searchAround";
 import { usePagination } from "@/composables/useLogs/usePagination";
 import { logsUtils } from "@/composables/useLogs/logsUtils";
+import { addLogsCellFilter } from "@/components/common/fieldPanel/logs/logsValueFilters";
 import useStreamFields from "@/composables/useLogs/useStreamFields";
 import { searchState } from "@/composables/useLogs/searchState";
 import { resolveHistogramView, useSettledSummary } from "@/composables/useLogs/settledResults";
@@ -1412,6 +1424,7 @@ export default defineComponent({
           end: parts.end,
           total: parts.total,
         }),
+        totalExact: parts.totalExact ? raw(parts.totalExact) : null,
         time: t("search.tookChip", { took: parts.took }),
         // Label is already translated, the size is data — joined so the pair reads like the title.
         scan: parts.scanLabel != null ? raw(`${parts.scanLabel}: ${parts.scanSize}`) : null,
@@ -1435,6 +1448,8 @@ export default defineComponent({
 
       return {
         events: totalEventsStr,
+        eventsExact:
+          totalEvents !== null && totalEvents >= 1000 ? raw(totalEvents.toLocaleString()) : null,
         patterns: patternsFound,
         time: totalTimeMs,
       };
@@ -1446,7 +1461,7 @@ export default defineComponent({
     const { searchAroundData } = useSearchAround();
     const { refreshPagination } = useSearchStream(t);
     const { refreshPartitionPagination, refreshJobPagination } = usePagination();
-    const { updatedLocalLogFilterField } = logsUtils();
+    const { updatedLocalLogFilterField, fnParsedSQL } = logsUtils();
     const { extractFTSFields, filterHitsColumns, updateGridColumns } = useStreamFields();
 
     const { reorderSelectedFields, getFilterExpressionByFieldType, resolveDefaultColumns } =
@@ -1830,27 +1845,12 @@ export default defineComponent({
     const applyPinnedFilter = (rawValue: string, action: "include" | "exclude") => {
       const field = pinnedTooltip.value.field;
       if (!field) return;
-      if (rawValue === BREAKDOWN_EMPTY_VALUE) {
-        const quote = (f: string) =>
-          searchObj.meta.sqlMode === true ? quoteSqlIdentifierIfNeeded(f) : f;
-        const fieldType = emptyValueFieldType(
-          field,
-          searchObj.data.stream.selectedStreamFields.find(
-            (f: { name: string; dataType?: string }) => f.name === field,
-          )?.dataType,
-          searchObj.data.streamResults?.list ?? [],
-          searchObj.data.stream.selectedStream,
-        );
-        searchObj.data.stream.addToFilterMode = "append";
-        searchObj.data.stream.addToFilter = getEmptyBreakdownFilter(
-          field,
-          action,
-          quote,
-          fieldType,
-        );
-        return;
-      }
-      addSearchTerm(field, rawValue, action);
+      // The (empty) series counts null and "" rows together, as the field list's blank row does.
+      addSearchTerm(
+        field,
+        rawValue === BREAKDOWN_EMPTY_VALUE ? MISSING_VALUE_KEY : rawValue,
+        action,
+      );
     };
 
     onMounted(() => {
@@ -2701,13 +2701,15 @@ export default defineComponent({
       field_value: string | number | boolean | null,
       action: string,
     ) => {
-      const searchExpression = getFilterExpressionByFieldType(field, field_value, action);
-      // Clicks on log-row include/exclude should always append (AND) to the
-      // existing query, never replace an existing condition for the same field
-      // — unlike the field-sidebar checkboxes which represent the full set of
-      // selected values for that field.
-      searchObj.data.stream.addToFilterMode = "append";
-      searchObj.data.stream.addToFilter = searchExpression;
+      // A row's Include / Exclude joins the values the field list shows as picked for that field.
+      addLogsCellFilter(
+        searchObj,
+        fnParsedSQL,
+        getFilterExpressionByFieldType,
+        field,
+        field_value,
+        action === "exclude" ? "exclude" : "include",
+      );
     };
 
     const removeSearchTerm = (term: string) => {

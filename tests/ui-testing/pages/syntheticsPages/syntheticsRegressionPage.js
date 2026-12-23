@@ -583,9 +583,10 @@ export class SyntheticsRegressionPage {
   }
 
   // Cut means some box in the cell is narrower than the text it holds, whichever element does the clipping.
-  async expectRunLocationCut(rowIndex) {
+  async expectRunLocationCut(rowIndex, text) {
     const cell = this.runLocationCell(rowIndex);
-    await expect(cell).toBeVisible({ timeout: 30000 });
+    // Until the live runs load the table lists placeholder runs, so measure only once the row shows this location.
+    await expect(cell).toContainText(text, { timeout: 30000 });
     const cut = await cell.evaluate((td) => [td, ...td.querySelectorAll('*')].some((el) => el.scrollWidth > el.clientWidth + 1));
     expect(cut, 'the location text must be cut off in its column').toBe(true);
   }
@@ -645,7 +646,7 @@ export class SyntheticsRegressionPage {
     const popover = this.page.locator(this.locators.destinationsPopover);
     await card.locator(this.locators.destinationsTrigger).click();
     await popover.waitFor({ state: 'visible', timeout: 10000 });
-    await popover.locator(`${this.locators.destinationsOption}[data-test-value="dest:${name}"]`).click();
+    await popover.locator(`${this.locators.destinationsOption}[data-test-value="${name}"]`).click();
     await this.page.keyboard.press('Escape');
     await popover.waitFor({ state: 'hidden', timeout: 10000 });
     await expect(card.locator(this.locators.destinationsTrigger)).toHaveAttribute('data-test-selected-value', '');

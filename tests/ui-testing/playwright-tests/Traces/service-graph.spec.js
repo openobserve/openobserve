@@ -10,6 +10,7 @@ const PageManager = require('../../pages/page-manager.js');
 const {
   generateFullTopology,
   generateAllEdgeCases,
+  generateErrorFlow,
   ingestTraces,
   waitForServiceGraphData,
   countTopologyNodes,
@@ -61,6 +62,12 @@ test.describe("Service Graph testcases", { tag: '@enterprise' }, () => {
 
       // Ingest all traces
       await ingestTraces(page, allTraces, { delayMs: 50 });
+      // The random error stage leaves user-service with no failed GetProfile in most ingestions;
+      // this forced failure keeps its error rate at 25% or more, so it must be accepted.
+      const [forced] = (await ingestTraces(page, [generateErrorFlow({ errorStage: 1 })], { delayMs: 0 })).results;
+      if (forced.status !== 200 || forced.data?.partial_success?.rejected_spans > 0) {
+        throw new Error(`The forced user-service error trace was not accepted: ${JSON.stringify(forced)}`);
+      }
       testLogger.info('Trace ingestion complete');
 
       testLogger.info('Waiting for service graph daemon to process data...');
@@ -159,7 +166,7 @@ test.describe("Service Graph testcases", { tag: '@enterprise' }, () => {
     testLogger.info('Service graph chart container is visible');
 
     // Take a screenshot for visual verification
-    await pm.serviceGraphPage.takeGraphScreenshot('tree-view-default');
+    await pm.serviceGraphPage.takeGraphScreenshot('graph-view-default');
     testLogger.info('Screenshot captured');
   });
 
@@ -232,14 +239,17 @@ test.describe("Service Graph testcases", { tag: '@enterprise' }, () => {
   }, async ({ page }) => {
     testLogger.info('=== Verifying user-service health status ===');
 
-    // Step 1: API validation
-    const node = await pm.serviceGraphPage.findNodeByLabel('user-service');
-    expect(node).toBeTruthy();
+    // Step 1: API validation, on the rollup the UI reads: the default stream over the past 6 h.
+    let node;
+    await expect.poll(async () => {
+      const endTime = Date.now() * 1000;
+      node = await pm.serviceGraphPage.findNodeByLabel('user-service', { stream_name: 'default', start_time: endTime - 6 * 3600 * 1e6, end_time: endTime });
+      return node?.error_rate || 0;
+    }, { message: 'user-service error rate in the default stream', timeout: 60000, intervals: [5000] }).toBeGreaterThan(5);
     testLogger.info(`user-service node: ${JSON.stringify(node)}`);
 
-    const apiErrorRate = node.error_rate || 0;
+    const apiErrorRate = node.error_rate;
     testLogger.info(`user-service error_rate: ${apiErrorRate}`);
-    expect(apiErrorRate).toBeGreaterThan(5);
 
     // Step 2: UI validation — click node and check health badge
     await pm.serviceGraphPage.navigateToServiceGraphUrl();
@@ -313,27 +323,27 @@ test.describe("Service Graph testcases", { tag: '@enterprise' }, () => {
     await pm.serviceGraphPage.navigateToServiceGraphUrl();
     await pm.serviceGraphPage.expectServiceGraphPageVisible();
 
-    // Default should be Tree View
+    // Default should be Graph View
     const defaultView = await pm.serviceGraphPage.getActiveViewTab();
     testLogger.info(`Default view: ${defaultView}`);
-    expect(defaultView).toContain('Tree');
+    expect(defaultView).toContain('Graph');
 
-    // Switch to Graph View
-    await pm.serviceGraphPage.switchToGraphView();
-    const graphView = await pm.serviceGraphPage.getActiveViewTab();
-    testLogger.info(`After switch: ${graphView}`);
-    expect(graphView).toContain('Graph');
-
-    // Verify graph still renders
-    await pm.serviceGraphPage.expectServiceGraphPageVisible();
-    await pm.serviceGraphPage.takeGraphScreenshot('graph-view-force');
-    testLogger.info('Graph View rendered successfully');
-
-    // Switch back to Tree View
+    // Switch to Tree View
     await pm.serviceGraphPage.switchToTreeView();
     const treeView = await pm.serviceGraphPage.getActiveViewTab();
+    testLogger.info(`After switch: ${treeView}`);
     expect(treeView).toContain('Tree');
-    testLogger.info('Switched back to Tree View successfully');
+
+    // Verify tree still renders
+    await pm.serviceGraphPage.expectServiceGraphPageVisible();
+    await pm.serviceGraphPage.takeGraphScreenshot('tree-view-horizontal');
+    testLogger.info('Tree View rendered successfully');
+
+    // Switch back to Graph View
+    await pm.serviceGraphPage.switchToGraphView();
+    const graphView = await pm.serviceGraphPage.getActiveViewTab();
+    expect(graphView).toContain('Graph');
+    testLogger.info('Switched back to Graph View successfully');
   });
 
   test("P1: Show telemetry correlation from node panel via Metrics tab", {

@@ -335,11 +335,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OEmptyState
               size="hero"
               preset="no-pipelines"
-              :filtered="!!(filterQuery || stateFilters.length)"
+              :filtered="isEmptyFiltered"
               @action="
                 (id) =>
                   id === 'clear-filters'
-                    ? ((filterQuery = ''), (stateFilters = []))
+                    ? ((filterQuery = ''), (stateFilters = []), onTabChange('all'))
                     : id === 'import'
                       ? goToImportPipeline()
                       : goToCreatePipeline()
@@ -735,6 +735,12 @@ const confirmDialogMeta: any = ref({
   onConfirm: () => {},
 });
 const activeTab = ref(urlPipelineStates.length ? "all" : viewState.tab);
+// A type tab that hides every pipeline is a filter, not an empty org.
+const isEmptyFiltered = computed(
+  () =>
+    !!(filterQuery.value || stateFilters.value.length) ||
+    (activeTab.value !== "all" && pipelines.value.length > 0),
+);
 // Derived, not assigned: a copy written only by updateActiveTab() is empty on a cold mount.
 const filteredPipelines = computed<any[]>(() =>
   activeTab.value === "all"

@@ -7,12 +7,15 @@ const PageManager = require('../../pages/page-manager.js');
 const { seedAlertFixtures, deleteAlerts, getAlertGroups, isFiringOutcome } = require('../utils/alerts-api-helpers.js');
 const {
   createFiringSingle, createFiringMulti, waitFiring, waitGroupsFiring, listItem, acks, history,
-  pollUntil, createUser, deleteUser, ackAs, endMutes, downtime, incidentsEnabled, shoot,
+  pollUntil, createUser, deleteUser, ackAs, endMutes, deleteCreatedStreams, downtime, incidentsEnabled, shoot,
 } = require('../utils/alert-ack-mute-helpers.js');
+const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
+const { getUserEmail } = require('../utils/cloud-auth.js');
 
-const ROOT = process.env.ZO_ROOT_USER_EMAIL;
+const ROOT = getUserEmail();
 
-test.describe.configure({ mode: 'serial' });
+// Each test seeds its own alert and stream, so the scheduler waits overlap across workers.
+test.describe.configure({ mode: 'parallel' });
 
 test.describe('Alert acknowledge and mute — alert screens', { tag: ['@alerts', '@alerts-ack', '@P1'] }, () => {
   let pm;
@@ -32,11 +35,13 @@ test.describe('Alert acknowledge and mute — alert screens', { tag: ['@alerts',
   test.afterEach(async ({ page }) => {
     await endMutes(page, names);
     await deleteAlerts(page, created);
+    await deleteCreatedStreams(page);
     created.length = 0;
     names.length = 0;
   });
 
   test('detail: acknowledge, take over and unacknowledge a firing alert, and the history shows each step', async ({ page }) => {
+    test.skip(isCloudEnvironment(), 'Take over needs a second admin, and cloud refuses POST /users (members join by invite)');
     const alert = await createFiringSingle(page, 'ack_detail', created);
     names.push(alert.name);
     const other = await createUser(page, 'admin');
@@ -187,12 +192,24 @@ test.describe('Alert acknowledge and mute — alert screens', { tag: ['@alerts',
     expect(first).toMatchObject({ source: 'openobserve', version: 1 });
     await shoot(page, 'mk3-list-muted');
 
+    // End sends the version of the row the browser shows, so the browser must load the extended row
+    // and render it: ending mid-reload acts on the stale row, or the press lands while row actions are inert.
+    const extendedList = page.waitForResponse(async (res) => {
+      if (res.request().method() !== 'GET' || !/\/api\/v2\/[^/]+\/alerts$/.test(new URL(res.url()).pathname)) return false;
+      const row = ((await res.json().catch(() => null))?.list || []).find((a) => a.name === alert.name);
+      return (row?.active_downtime?.version ?? 0) > first.version;
+    }, { timeout: 15000 });
     await ack.rowExtend(alert.name, '30m');
-    await expect.poll(async () => (await listItem(page, alert.name)).active_downtime?.version, { timeout: 15000 }).toBeGreaterThan(first.version);
-    const extended = (await listItem(page, alert.name)).active_downtime;
+    const extended = (await (await extendedList).json()).list.find((a) => a.name === alert.name).active_downtime;
     expect(extended.ends_at - first.ends_at).toBeGreaterThanOrEqual(30 * 60 * 1e6 - 5e6);
+    // A 1 h mute's chip reads at most "1 h", so only the extended row renders "1 h N min".
+    await expect(ack.listMuted(alert.name)).toHaveText(/ends in 1 h \d+ min/, { timeout: 15000 });
 
+    const ended = page.waitForResponse((res) => res.request().method() === 'POST' && res.url().includes(`/mute/${extended.id}/cancel`), { timeout: 15000 });
     await ack.rowEndMute(alert.name);
+    const end = await ended;
+    expect(new URL(end.url()).searchParams.get('version'), 'End sends the extended version').toBe(String(extended.version));
+    expect(end.status(), 'End succeeds').toBe(200);
     await expect(ack.listMuted(alert.name)).toHaveCount(0, { timeout: 15000 });
     expect((await listItem(page, alert.name)).active_downtime ?? null).toBeNull();
   });

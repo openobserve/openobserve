@@ -48,7 +48,7 @@ pub enum FolderType {
     Alerts,
     Reports,
     Synthetics,
-    Workflows,
+    // 4 belonged to a retired folder type; reusing it would misread old rows.
     Prompts = 5,
     Downtimes = 6,
     Fleets = 7,

@@ -31,9 +31,9 @@ use o2_openfga::{
 use sea_orm::{ActiveValue::Set, DatabaseConnection, EntityTrait};
 use svix_ksuid::{Ksuid, KsuidLike as _};
 
-use crate::alerts::composite_graph_lock;
+use crate::alerts::{alert::folder_ownership, composite_graph_lock};
 #[cfg(feature = "enterprise")]
-use crate::auth::check_permissions;
+use crate::auth::try_check_permissions;
 
 /// Create/update payload for a composite alert — the internal form the API layer
 /// builds from a `CreateAlertRequestBody` / `UpdateAlertRequestBody`.
@@ -66,7 +66,6 @@ pub struct CompositeCreate {
     /// Silence window in **seconds** (API minutes × 60).
     pub silence_seconds: i64,
     pub creates_incident: bool,
-    pub workflows: Vec<String>,
     pub priority: Option<i32>,
     pub tags: Vec<String>,
     pub owner: Option<String>,
@@ -103,6 +102,9 @@ pub enum CompositeServiceError {
     WritesDisabled,
     #[error("permission denied")]
     PermissionDenied,
+    /// OpenFGA could not answer a permission check; a 503, never a refusal.
+    #[error("{0}")]
+    AuthzUnavailable(crate::authz::unavailable::AuthzUnavailable),
     #[error(transparent)]
     Database(#[from] sea_orm::DbErr),
     #[error(transparent)]
@@ -218,7 +220,7 @@ pub async fn check_move_composite(
         .ok_or(CompositeServiceError::NotFound)?;
     #[cfg(feature = "enterprise")]
     if get_openfga_config().enabled
-        && !check_permissions(
+        && !try_check_permissions(
             id,
             org,
             editor,
@@ -230,6 +232,7 @@ pub async fn check_move_composite(
             false,
         )
         .await
+        .map_err(CompositeServiceError::AuthzUnavailable)?
     {
         return Err(CompositeServiceError::PermissionDenied);
     }
@@ -254,6 +257,7 @@ pub async fn move_composite(
     #[cfg(feature = "enterprise")]
     if get_openfga_config().enabled {
         set_parent_relation(
+            org,
             id,
             &get_ofga_type("alerts"),
             folder_id,
@@ -261,6 +265,7 @@ pub async fn move_composite(
         )
         .await;
         remove_parent_relation(
+            org,
             id,
             &get_ofga_type("alerts"),
             _src_folder_id,
@@ -298,7 +303,6 @@ pub async fn clone_composite(
         enabled: false,
         silence_seconds: current.silence_seconds,
         creates_incident: current.creates_incident,
-        workflows: serde_json::from_value(current.workflows).unwrap_or_default(),
         priority: current.priority,
         tags: current
             .tags
@@ -369,11 +373,7 @@ async fn persist(
     set_ownership(
         &definition.org,
         "alerts",
-        Authz {
-            obj_id: definition.id.clone(),
-            parent_type: "alert_folders".to_owned(),
-            parent: definition.folder_id.clone(),
-        },
+        folder_ownership(&definition.id, &definition.folder_id),
     )
     .await;
 
@@ -441,7 +441,6 @@ async fn persist_under_lock(
         enabled: Set(request.enabled),
         silence_seconds: Set(request.silence_seconds),
         creates_incident: Set(request.creates_incident),
-        workflows: Set(serde_json::json!(request.workflows)),
         priority: Set(request.priority),
         tags: Set(Some(serde_json::json!(request.tags))),
         owner: Set(request.owner),
@@ -731,8 +730,12 @@ pub async fn delete_composite(org: &str, id: &str) -> Result<(), CompositeServic
             alert_composites::list_parents(db, org, alert_composites::ChildKind::Composite, id)
                 .await?;
         if parents.is_empty() {
+            let owner = match alert_composites::get_by_id(db, org, id).await? {
+                Some(found) => folder_ownership(id, &found.definition.folder_id),
+                None => Authz::new(id),
+            };
             db::alerts::alert_composites::delete(db, org, id).await?;
-            remove_ownership(org, "alerts", Authz::new(id)).await;
+            remove_ownership(org, "alerts", owner).await;
             Ok(())
         } else {
             Err(CompositeServiceError::ChildReferenced(parents))
@@ -823,7 +826,6 @@ mod tests {
             enabled: false,
             silence_seconds: 0,
             creates_incident: false,
-            workflows: vec![],
             priority: None,
             tags: vec![],
             owner: None,
@@ -1180,7 +1182,6 @@ mod tests {
                 name: "replicated".to_string(),
                 expression: "{a} && {b}".to_string(),
                 destinations: serde_json::json!([]),
-                workflows: serde_json::json!([]),
                 enabled,
                 updated_at: Some(updated_at),
                 ..Default::default()

@@ -16,7 +16,7 @@
 // utoipa builds every IncidentEventType variant's schema in one generated function.
 #![allow(clippy::large_unopt_stack_frames)]
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -40,6 +40,49 @@ const FIRING_LABEL_VALUE_MAX_BYTES: usize = 256;
 pub const MAX_RELATED_CASES: usize = 10;
 /// Shared entities a related case names; `shared_count` counts them all.
 pub const MAX_SHARED_ENTITIES: usize = 3;
+/// Other-row label sets one firing stores in `row_labels`; the rest are cut.
+pub const ROW_LABEL_SETS_MAX: usize = 200;
+/// Bytes of one firing's serialized `row_labels`; sets past it are cut.
+pub const ROW_LABELS_MAX_BYTES: usize = 32 * 1024;
+
+/// The anchor keys of a firing's other rows, as `alert_incident_alerts.row_labels` stores them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowLabels {
+    pub sets: Vec<BTreeMap<String, String>>,
+    /// Sets were left out at a cap.
+    pub cut: bool,
+}
+
+impl RowLabels {
+    /// `None` for a value that is not this shape, so one bad row never hides its incident.
+    pub fn parse(json: &str) -> Option<Self> {
+        serde_json::from_str(json).ok()
+    }
+}
+
+/// Where a firing's labels come from, resolved once per alert instead of once per row.
+pub enum LabelSource {
+    Series,
+    Columns(Vec<String>),
+    Nothing,
+}
+
+impl LabelSource {
+    pub fn labels(
+        &self,
+        row: &serde_json::Map<String, serde_json::Value>,
+    ) -> HashMap<String, String> {
+        match self {
+            Self::Series => super::dispatch::promql_series_labels(row)
+                .into_iter()
+                .collect(),
+            Self::Columns(columns) => super::dispatch::row_group_labels(row, columns)
+                .into_iter()
+                .collect(),
+            Self::Nothing => HashMap::new(),
+        }
+    }
+}
 
 /// Incident status lifecycle: Open → Acknowledged → Resolved
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
@@ -291,7 +334,10 @@ impl DimensionRelationship {
 pub struct IncidentTopology {
     /// Alert nodes - each unique (service, alert) pair
     pub nodes: Vec<AlertNode>,
-    /// Edges showing temporal and service dependency relationships
+    /// Deprecated: always serialized empty, kept because released nodes need the key to parse;
+    /// legacy edges are still accepted on read.
+    #[schema(deprecated)]
+    #[serde(default, serialize_with = "empty_edges")]
     pub edges: Vec<AlertEdge>,
     /// Related incident IDs (for cross-incident correlation)
     pub related_incident_ids: Vec<String>,
@@ -542,6 +588,10 @@ pub struct IncidentWithAlerts {
     /// Security case only: the latest case of a removed detection whose alerts now come here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub older_case: Option<OlderCase>,
+    /// Links to other incidents whose trace streams the viewer can read; omitted when the viewer
+    /// may not list incidents, or when their streams or the links cannot be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links: Option<Vec<super::incident_links::DetailLink>>,
 }
 
 /// Another open security case naming an entity the case read names.
@@ -1154,6 +1204,37 @@ pub enum IncidentEventType {
         announced: Option<Vec<String>>,
     },
 
+    /// An AutoResolve run planned a change for these entities and waits for approval.
+    #[serde(rename = "autoresolve_proposed")]
+    AutoResolveProposed {
+        run_id: String,
+        entities: Vec<JoinedEntity>,
+    },
+
+    /// A run's plan was approved or declined; `reason` is `standing_approval`, `case_closed`,
+    /// `lapsed` or `standing_stopped` when no person decided on this plan.
+    #[serde(rename = "autoresolve_decided")]
+    AutoResolveDecided {
+        run_id: String,
+        approved: bool,
+        by: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+
+    /// A run ended in `verdict`; `skipped` names the allowlist that kept its entities out of a run.
+    #[serde(rename = "autoresolve_ended")]
+    AutoResolveEnded {
+        run_id: String,
+        verdict: String,
+        entities: Vec<JoinedEntity>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        allowlist: Option<String>,
+        /// Whether a change step of the approved option started; unset for a run never approved.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        change_started: Option<bool>,
+    },
+
     /// Forward-compatibility catch-all for event types this binary does not know.
     ///
     /// During a rolling deploy an old node reads rows written by a newer node. Without
@@ -1215,6 +1296,9 @@ impl IncidentEventType {
         "EntitiesDigestClaimed",
         "EscalatedTo",
         "EscalatedFrom",
+        "autoresolve_proposed",
+        "autoresolve_decided",
+        "autoresolve_ended",
     ];
 
     /// True when `raw` carries a `type` tag this binary recognizes.
@@ -1226,6 +1310,24 @@ impl IncidentEventType {
         raw.get("type")
             .and_then(|t| t.as_str())
             .is_some_and(|tag| Self::KNOWN_TAGS.contains(&tag))
+    }
+
+    /// An analysis run's own activity; an unknown `ai_analysis*` tag counts, so history stays
+    /// hidden from an older node.
+    pub fn is_ai_analysis(&self) -> bool {
+        match self {
+            Self::AIAnalysisBegin
+            | Self::AIAnalysisComplete
+            | Self::AIAnalysisFailed { .. }
+            | Self::AIAnalysisCancelled { .. }
+            | Self::AiAnalysisSteered { .. }
+            | Self::AiAnalysisNeedsInput { .. } => true,
+            Self::Unknown(raw) => raw
+                .get("type")
+                .and_then(|t| t.as_str())
+                .is_some_and(|tag| tag.starts_with("ai_analysis")),
+            _ => false,
+        }
     }
 }
 
@@ -1381,6 +1483,42 @@ impl IncidentEvent {
         Self::now(IncidentEventType::EscalatedFrom {
             case_id: case_id.into(),
             announced: opened.then(Vec::new),
+        })
+    }
+
+    pub fn autoresolve_proposed(run_id: impl Into<String>, entities: Vec<JoinedEntity>) -> Self {
+        Self::now(IncidentEventType::AutoResolveProposed {
+            run_id: run_id.into(),
+            entities,
+        })
+    }
+
+    pub fn autoresolve_decided(
+        run_id: impl Into<String>,
+        approved: bool,
+        by: impl Into<String>,
+        reason: Option<&str>,
+    ) -> Self {
+        Self::now(IncidentEventType::AutoResolveDecided {
+            run_id: run_id.into(),
+            approved,
+            by: by.into(),
+            reason: reason.map(str::to_string),
+        })
+    }
+
+    pub fn autoresolve_ended(
+        run_id: impl Into<String>,
+        verdict: impl Into<String>,
+        entities: Vec<JoinedEntity>,
+        (allowlist, change_started): (Option<String>, Option<bool>),
+    ) -> Self {
+        Self::now(IncidentEventType::AutoResolveEnded {
+            run_id: run_id.into(),
+            verdict: verdict.into(),
+            entities,
+            allowlist,
+            change_started,
         })
     }
 
@@ -1680,6 +1818,30 @@ pub fn related_cases(
     (related, more)
 }
 
+pub fn affected_services(
+    group_values: &serde_json::Value,
+    topology: Option<&IncidentTopology>,
+) -> Vec<String> {
+    let grouped = group_values
+        .get("service")
+        .and_then(serde_json::Value::as_str);
+    let nodes = topology.into_iter().flat_map(|topology| &topology.nodes);
+    let mut services = Vec::new();
+    for service in grouped
+        .into_iter()
+        .chain(nodes.map(|node| node.service_name.as_str()))
+    {
+        if service.is_empty() || service == "unknown" || services.iter().any(|s| s == service) {
+            continue;
+        }
+        services.push(service.to_string());
+        if services.len() == 20 {
+            break;
+        }
+    }
+    services
+}
+
 /// Counts a firing into the trailing block of Alert events, or appends a new Alert event.
 pub fn push_alert_event(
     events: &mut Vec<IncidentEvent>,
@@ -1701,23 +1863,30 @@ pub fn push_alert_event(
 
 /// A firing's labels as stored on its membership row; `None` when it has none.
 pub fn firing_labels_json(labels: &HashMap<String, String>) -> Option<String> {
-    let mut kept: std::collections::BTreeMap<&str, &str> = labels
+    let kept = capped_labels(labels);
+    if kept.is_empty() {
+        return None;
+    }
+    serde_json::to_string(&kept).ok()
+}
+
+/// `labels` cut to the stored firing's bounds: values, keys and total size.
+pub fn capped_labels(labels: &HashMap<String, String>) -> BTreeMap<String, String> {
+    let mut kept: BTreeMap<&str, &str> = labels
         .iter()
         .map(|(k, v)| (k.as_str(), truncate_utf8(v, FIRING_LABEL_VALUE_MAX_BYTES)))
         .collect();
     while kept.len() > FIRING_LABELS_MAX_KEYS {
         kept.pop_last();
     }
-    loop {
-        if kept.is_empty() {
-            return None;
-        }
-        let json = serde_json::to_string(&kept).ok()?;
-        if json.len() <= FIRING_LABELS_MAX_BYTES {
-            return Some(json);
-        }
+    while !kept.is_empty()
+        && serde_json::to_string(&kept).is_ok_and(|json| json.len() > FIRING_LABELS_MAX_BYTES)
+    {
         kept.pop_last();
     }
+    kept.into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
 }
 
 /// A firing's group-by dimensions, SQL GROUP BY columns included: never its measured values or the
@@ -1726,26 +1895,24 @@ pub fn firing_labels(
     query: &super::QueryCondition,
     row: &serde_json::Map<String, serde_json::Value>,
 ) -> HashMap<String, String> {
+    firing_label_source(query).labels(row)
+}
+
+/// The label source of `query`, which parses its SQL at most once.
+pub fn firing_label_source(query: &super::QueryCondition) -> LabelSource {
     let group_by = query
         .aggregation
         .as_ref()
         .and_then(|a| a.group_by.as_deref())
         .filter(|g| !g.is_empty());
     match (&query.query_type, group_by) {
-        (super::QueryType::PromQL, _) => super::dispatch::promql_series_labels(row)
-            .into_iter()
-            .collect(),
-        (_, Some(group_by)) => super::dispatch::row_group_labels(row, group_by)
-            .into_iter()
-            .collect(),
+        (super::QueryType::PromQL, _) => LabelSource::Series,
+        (_, Some(group_by)) => LabelSource::Columns(group_by.to_vec()),
         (super::QueryType::SQL, None) => {
             let sql = query.sql.as_deref().unwrap_or_default();
-            let group_by = crate::utils::sql::group_by_columns(sql);
-            super::dispatch::row_group_labels(row, &group_by)
-                .into_iter()
-                .collect()
+            LabelSource::Columns(crate::utils::sql::group_by_columns(sql))
         }
-        _ => HashMap::new(),
+        _ => LabelSource::Nothing,
     }
 }
 
@@ -1760,6 +1927,11 @@ pub fn manual_reopen_awaits_firing(events: &[IncidentEvent]) -> bool {
         }
     }
     false
+}
+
+/// Legacy edges index nodes that may since have been rebuilt, so none are written back.
+fn empty_edges<S: serde::Serializer>(_: &[AlertEdge], serializer: S) -> Result<S::Ok, S::Error> {
+    serde::ser::SerializeSeq::end(serializer.serialize_seq(Some(0))?)
 }
 
 fn truncate_utf8(s: &str, max: usize) -> &str {
@@ -2085,6 +2257,12 @@ mod tests {
     }
 
     #[test]
+    fn row_labels_without_cut_do_not_parse() {
+        assert!(RowLabels::parse(r#"{"sets":[{"a":"b"}],"cut":false}"#).is_some());
+        assert!(RowLabels::parse(r#"{"sets":[{"a":"b"}]}"#).is_none());
+    }
+
+    #[test]
     fn firing_labels_are_sorted_and_capped_by_keys_and_bytes() {
         let many: HashMap<String, String> = (0..100)
             .map(|i| (format!("k{i:03}"), "v".to_string()))
@@ -2268,6 +2446,23 @@ mod tests {
                 case_id: "c".into(),
                 announced: None,
             },
+            IncidentEventType::AutoResolveProposed {
+                run_id: "r".into(),
+                entities: Vec::new(),
+            },
+            IncidentEventType::AutoResolveDecided {
+                run_id: "r".into(),
+                approved: true,
+                by: "b".into(),
+                reason: None,
+            },
+            IncidentEventType::AutoResolveEnded {
+                run_id: "r".into(),
+                verdict: "worked".into(),
+                entities: Vec::new(),
+                allowlist: None,
+                change_started: None,
+            },
         ];
 
         let mut actual: Vec<String> = variants
@@ -2327,6 +2522,26 @@ mod tests {
             IncidentEventType::AiAnalysisNeedsInput { .. }
         ));
         assert_eq!(serde_json::to_value(&back).unwrap(), v);
+    }
+
+    #[test]
+    fn only_analysis_events_and_unknown_analysis_tags_are_ai_analysis() {
+        let asked = IncidentEvent::ai_analysis_needs_input("r1", "q1", "need", "q?", 42);
+        assert!(asked.event_type.is_ai_analysis());
+        assert!(
+            IncidentEvent::ai_analysis_begin()
+                .event_type
+                .is_ai_analysis()
+        );
+        assert!(!IncidentEvent::created().event_type.is_ai_analysis());
+        let newer: IncidentEvent = serde_json::from_value(serde_json::json!(
+            {"timestamp": 1, "type": "ai_analysis_paused", "data": {"need": "secret"}}
+        ))
+        .unwrap();
+        assert!(newer.event_type.is_ai_analysis());
+        let other: IncidentEvent =
+            serde_json::from_value(serde_json::json!({"timestamp": 1, "type": "Pinned"})).unwrap();
+        assert!(!other.event_type.is_ai_analysis());
     }
 
     /// Known variants must still win over the untagged catch-all.
@@ -2604,20 +2819,13 @@ mod tests {
             display_name: None,
         };
 
-        let edge = AlertEdge {
-            from_node_index: 0,
-            to_node_index: 1,
-            edge_type: EdgeType::ServiceDependency,
-        };
-
         let topology = IncidentTopology {
             nodes: vec![node1, node2],
-            edges: vec![edge],
+            edges: vec![],
             related_incident_ids: vec!["incident-1".to_string()],
         };
 
         assert_eq!(topology.nodes.len(), 2);
-        assert_eq!(topology.edges.len(), 1);
         assert_eq!(topology.nodes[0].alert_id, "alert_cpu_high");
         assert_eq!(topology.nodes[1].service_name, "database");
         assert_eq!(topology.related_incident_ids.len(), 1);
@@ -3373,6 +3581,14 @@ mod tests {
     }
 
     #[test]
+    fn test_topology_reads_legacy_edges() {
+        let json = r#"{"nodes":[],"related_incident_ids":[],
+            "edges":[{"from_node_index":0,"to_node_index":1,"edge_type":"temporal"}]}"#;
+        let t: IncidentTopology = serde_json::from_str(json).unwrap();
+        assert_eq!(t.edges.len(), 1);
+    }
+
+    #[test]
     fn test_incident_event_factory_ai_analysis_begin() {
         let event = IncidentEvent::ai_analysis_begin();
         assert!(event.timestamp > 0);
@@ -3680,10 +3896,44 @@ mod tests {
                 related_cases,
                 related_more,
                 older_case: None,
+                links: None,
             };
             let json = serde_json::to_value(&detail).unwrap();
             let keys = ["related_cases", "related_more"].map(|k| json.get(k).is_some());
             assert_eq!(keys, [present; 2], "{json}");
+            assert!(
+                json.get("links").is_none(),
+                "links are omitted until filled"
+            );
         }
+    }
+
+    #[test]
+    fn affected_services_prefers_group_then_topology_and_caps_unique_services() {
+        let topology = IncidentTopology {
+            nodes: ["checkout".to_string(), "unknown".to_string(), String::new()]
+                .into_iter()
+                .chain((0..25).map(|n| format!("service-{n}")))
+                .map(|service_name| AlertNode {
+                    alert_id: String::new(),
+                    alert_name: String::new(),
+                    service_name,
+                    alert_count: 1,
+                    first_fired_at: 1,
+                    last_fired_at: 1,
+                    display_name: None,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let services =
+            affected_services(&serde_json::json!({"service": "checkout"}), Some(&topology));
+        assert_eq!(services.len(), 20);
+        assert_eq!(services[0], "checkout");
+        assert_eq!(services[1], "service-0");
+        assert_eq!(services[19], "service-18");
+        assert_eq!(services.iter().filter(|s| *s == "checkout").count(), 1);
+        assert!(!services.iter().any(|s| s == "unknown" || s.is_empty()));
+        assert!(affected_services(&serde_json::json!({"service": "unknown"}), None).is_empty());
     }
 }

@@ -24,7 +24,10 @@ import ExperimentForm from "./ExperimentForm.vue";
 import { MAX_TRIAL_COUNT } from "./ExperimentForm.schema";
 import llmExperimentsService from "@/services/llm-experiments.service";
 import llmDatasetsService, { type LlmDatasetItem } from "@/services/llm-datasets.service";
-import llmPromptsService from "@/services/llm-prompts.service";
+import llmPromptsService, {
+  type Prompt,
+  type ResolvedPrompt,
+} from "@/services/llm-prompts.service";
 import remoteTasksService from "@/services/remote-tasks.service";
 import onlineEvalsService from "@/services/online-evals.service";
 import i18n from "@/locales";
@@ -684,6 +687,35 @@ describe("ExperimentForm", () => {
     expect(wrapper.find('[data-test="ai-experiment-form-variable-context"]').exists()).toBe(true);
   });
 
+  it("opens on the prompt and version named in the URL, resolved to that version", async () => {
+    routeQuery.prompt = "prompt-1";
+    routeQuery.prompt_version = "3";
+    const prompt = {
+      entityId: "prompt-1",
+      name: "support-answer",
+      status: "active",
+      latestVersion: 4,
+    } as Prompt;
+    vi.mocked(llmPromptsService.list).mockResolvedValue([prompt]);
+    vi.mocked(llmPromptsService.resolve).mockResolvedValue({
+      prompt,
+      version: { version: 3, config: { model: "gpt-4o", params: { temperature: 0.2 } } },
+      label: null,
+    } as ResolvedPrompt);
+
+    wrapper = await createWrapper();
+    const values = oform(wrapper).form.state.values;
+
+    expect(llmPromptsService.resolve).toHaveBeenCalledWith("test-org", {
+      name: "support-answer",
+      version: 3,
+    });
+    expect(values.taskType).toBe("prompt_ref");
+    expect(values.promptId).toBe("prompt-1");
+    expect(values.promptVersion).toBe("3");
+    expect(values.model).toBe("gpt-4o");
+  });
+
   it("warns when the user prompt references expected_output", async () => {
     wrapper = await createWrapper();
     setField(wrapper, "userPrompt", "Compare to {{ expected_output }}");
@@ -754,7 +786,7 @@ describe("ExperimentForm — clone", () => {
     const wrapper = await createWrapper();
     const values = oform(wrapper).form.state.values;
 
-    expect(values.name).toBe("prompt v3 probe (Copy)");
+    expect(values.name).toBe("prompt v3 probe (copy)");
     expect(values.datasetId).toBe("ds-1");
     expect(values.sources).toEqual(["trace"]);
     expect(values.providerId).toBe("pe-1");

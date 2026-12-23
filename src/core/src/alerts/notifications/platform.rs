@@ -102,6 +102,10 @@ pub async fn send_resolve(
     endpoint: &Endpoint,
     episode_id: &str,
 ) -> Result<String> {
+    // The resolve URLs are derived from this one, so a ref in it could reach any of them.
+    if config::meta::secret_refs::mentions_secrets(&endpoint.url) {
+        anyhow::bail!("a {platform:?} URL takes no {{{{secrets.NAME}}}} reference");
+    }
     match platform {
         Platform::PagerDuty => {
             let body = json!({
@@ -252,6 +256,22 @@ mod tests {
     use config::meta::destinations::{DestinationType, Endpoint};
 
     use super::*;
+
+    #[tokio::test]
+    async fn a_platform_url_that_holds_a_ref_is_never_resolved_against() {
+        let endpoint = Endpoint {
+            url: "https://api.example.com/{{secrets.T}}".into(),
+            ..Default::default()
+        };
+        for platform in [
+            Platform::PagerDuty,
+            Platform::Opsgenie,
+            Platform::ServiceNow,
+        ] {
+            let err = send_resolve(platform, &endpoint, "ep-1").await.unwrap_err();
+            assert!(err.to_string().contains("takes no"), "{platform:?}: {err}");
+        }
+    }
 
     #[test]
     fn a_platform_that_never_answers_fails_at_the_notification_timeout() {

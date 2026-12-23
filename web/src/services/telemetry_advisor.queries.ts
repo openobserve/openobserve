@@ -18,9 +18,15 @@ import { MEDIUM_STALE_TIME, NORMAL_STALE_TIME } from "@/composables/query/cacheP
 import telemetryAdvisor, {
   type AdvisorStreamType,
   type FieldParams,
+  type FindingView,
   type FindingParams,
   type IgnoreBody,
+  type ApplyBody,
+  type FleetDiffBody,
+  type FleetTargetsParams,
+  type PreviewBody,
   type StreamParams,
+  type TrackBody,
   type UpdateAdvisorConfig,
 } from "./telemetry_advisor";
 import { telemetryAdvisorKeys } from "./telemetry_advisor.querykeys";
@@ -52,6 +58,28 @@ export const advisorFindingsQuery = (org: string, params: FindingParams) =>
   queryOptions({
     queryKey: telemetryAdvisorKeys.findings(org, { ...params }),
     queryFn: async ({ signal }) => (await telemetryAdvisor.findings(org, params, signal)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+const FINDINGS_PAGE = 500;
+export const MAX_FINDING_PAGES = 20;
+
+/** Every open finding, paged at the server's cap; a stream's findings are grouped client-side. */
+export const advisorAllFindingsQuery = (org: string) =>
+  queryOptions({
+    queryKey: telemetryAdvisorKeys.findings(org, { all: true }),
+    queryFn: async ({ signal }) => {
+      const items: FindingView[] = [];
+      let total = 0;
+      for (let page = 1; page <= MAX_FINDING_PAGES; page++) {
+        const params = { sort: "volume", order: "desc", page, page_size: FINDINGS_PAGE } as const;
+        const { data } = await telemetryAdvisor.findings(org, params, signal);
+        items.push(...data.items);
+        total = data.total;
+        if (!data.items.length || items.length >= total) break;
+      }
+      return { items, total };
+    },
     staleTime: MEDIUM_STALE_TIME,
   });
 
@@ -90,11 +118,93 @@ export const advisorValueFieldsQuery = (org: string, type: AdvisorStreamType, st
     staleTime: MEDIUM_STALE_TIME,
   });
 
+export const advisorPatternsQuery = (org: string, stream: string) =>
+  queryOptions({
+    queryKey: telemetryAdvisorKeys.patterns(org, stream),
+    queryFn: async ({ signal }) => (await telemetryAdvisor.patterns(org, stream, signal)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+export const advisorLabelMergeQuery = (org: string, stream: string, labels: string[]) =>
+  queryOptions({
+    queryKey: telemetryAdvisorKeys.labelMerge(org, stream, labels),
+    queryFn: async ({ signal }) =>
+      (await telemetryAdvisor.labelMerge(org, stream, labels, signal)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
 export const advisorIgnoresQuery = (org: string) =>
   queryOptions({
     queryKey: telemetryAdvisorKeys.ignores(org),
     queryFn: async ({ signal }) => (await telemetryAdvisor.ignores(org, signal)).data,
     staleTime: MEDIUM_STALE_TIME,
+  });
+
+export const advisorRulesQuery = (org: string) =>
+  queryOptions({
+    queryKey: telemetryAdvisorKeys.rules(org),
+    queryFn: async ({ signal }) => (await telemetryAdvisor.rules(org, signal)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+/** A preview writes nothing, so it is a read keyed by the rule it previews. */
+export const advisorRulePreviewQuery = (org: string, body: PreviewBody) =>
+  queryOptions({
+    queryKey: telemetryAdvisorKeys.rulePreview(org, { ...body }),
+    queryFn: async ({ signal }) => (await telemetryAdvisor.previewRule(org, body, signal)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+export const advisorFleetTargetsQuery = (org: string, params: FleetTargetsParams) =>
+  queryOptions({
+    queryKey: telemetryAdvisorKeys.fleetTargets(org, { ...params }),
+    queryFn: async ({ signal }) => (await telemetryAdvisor.fleetTargets(org, params, signal)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+/** A diff writes nothing, so it is a read keyed by the edit it shows. */
+export const advisorFleetDiffQuery = (org: string, body: FleetDiffBody) =>
+  queryOptions({
+    queryKey: telemetryAdvisorKeys.fleetDiff(org, { ...body }),
+    queryFn: async ({ signal }) => (await telemetryAdvisor.fleetDiff(org, body, signal)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+export const applyRuleMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (body: ApplyBody) => (await telemetryAdvisor.applyRule(org, body)).data,
+    meta: {
+      invalidates: [telemetryAdvisorKeys.rules(org)],
+      awaitInvalidation: true,
+      silentError: true,
+    },
+  });
+
+export const advisorRuleEffectQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: telemetryAdvisorKeys.ruleEffect(org, id),
+    queryFn: async ({ signal }) => (await telemetryAdvisor.ruleEffect(org, id, signal)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+export const trackRuleMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (body: TrackBody) => (await telemetryAdvisor.trackRule(org, body)).data,
+    meta: {
+      invalidates: [telemetryAdvisorKeys.rules(org)],
+      awaitInvalidation: true,
+      silentError: true,
+    },
+  });
+
+export const stopTrackingMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (id: string) => (await telemetryAdvisor.stopTracking(org, id)).data,
+    meta: {
+      invalidates: [telemetryAdvisorKeys.rules(org)],
+      awaitInvalidation: true,
+      silentError: true,
+    },
   });
 
 export const updateAdvisorConfigMutation = (org: string) =>

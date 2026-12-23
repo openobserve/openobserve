@@ -87,6 +87,7 @@ import slack from "@/services/slack";
 import { queryClient } from "@/composables/query/queryClient";
 import { installationView } from "@/test/unit/helpers/slack";
 import { clickIn } from "@/test/unit/helpers/draftDom";
+import { toast } from "@/lib/feedback/Toast/useToast";
 
 // ── stubs ────────────────────────────────────────────────────────────────────
 
@@ -173,7 +174,12 @@ function mountComponent({ realConfirm = false } = {}) {
         AddDestination: { template: '<div data-test="add-destination-stub" />' },
         ImportDestination: { template: '<div data-test="import-destination-stub" />' },
         NoData: { template: '<div data-test="no-data-stub" />' },
-        OEmptyState: { template: '<div data-test="o-empty-state-stub" />' },
+        OEmptyState: {
+          props: ["preset"],
+          emits: ["action"],
+          template:
+            '<div data-test="o-empty-state-stub" :data-preset="preset" @click="$emit(\'action\', \'retry\')" />',
+        },
         OBadge: { template: '<span data-test="o-badge-stub"><slot /></span>' },
         OIcon: { template: '<span data-test="o-icon-stub" />' },
         OButton: {
@@ -315,6 +321,24 @@ describe("AlertsDestinationList", () => {
       expect(wrapper.exists()).toBe(true);
     });
 
+    it.each([
+      ["a permission-service outage", 503, false],
+      ["a server error", 500, true],
+    ])(
+      "on %s shows its own error toast only when no outage toast covers it",
+      async (_, status, own) => {
+        (destinationService.list as any).mockRejectedValue({
+          response: { status, headers: {}, data: { error_code: "authz_unavailable" } },
+        });
+        vi.mocked(toast).mockClear();
+        wrapper = mountComponent();
+        await flushPromises();
+        const errors = vi.mocked(toast).mock.calls.filter(([o]: any[]) => o.variant === "error");
+        expect(errors).toHaveLength(own ? 1 : 0);
+        expect((wrapper.vm as any).loading).toBe(false);
+      },
+    );
+
     it("ignores 403 errors without showing error toast", async () => {
       (destinationService.list as any).mockRejectedValue({
         response: { status: 403 },
@@ -450,6 +474,30 @@ describe("AlertsDestinationList", () => {
         expect.objectContaining({ destination_name: dest.name }),
       );
     });
+
+    it.each(["single", "bulk"])(
+      "does not repeat the outage toast for a %s delete",
+      async (kind) => {
+        wrapper = mountComponent();
+        await flushPromises();
+        const vm = wrapper.vm as any;
+        const outage = { response: { status: 503, headers: { "x-o2-authz": "unavailable" } } };
+        vi.mocked(toast).mockClear();
+        if (kind === "single") {
+          vi.mocked(destinationService.delete).mockRejectedValueOnce(outage);
+          vm.confirmDelete.data = vm.destinations[0];
+          vm.deleteDestination();
+          await flushPromises();
+          expect(destinationService.delete).toHaveBeenCalled();
+        } else {
+          vi.mocked(destinationService.bulkDelete).mockRejectedValueOnce(outage);
+          vm.handleSelectedIdsUpdate(["destination-1"]);
+          await vm.bulkDeleteDestinations();
+          expect(destinationService.bulkDelete).toHaveBeenCalled();
+        }
+        expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
+      },
+    );
 
     it("drops the deleted row in place, without refetching the list", async () => {
       wrapper = mountComponent();
@@ -616,6 +664,31 @@ describe("AlertsDestinationList", () => {
   // ── empty state ────────────────────────────────────────────────────────────
 
   describe("empty state", () => {
+    it.each([
+      ["a permission-service outage", 503, { error_code: "authz_unavailable" }],
+      ["a server error", 500, {}],
+    ])(
+      "shows a load error with Retry, not the no-destinations state, when the first load fails with %s",
+      async (_, status, data) => {
+        queryClient.clear();
+        (destinationService.list as any).mockRejectedValueOnce({
+          response: { status, headers: {}, data },
+        });
+        wrapper = mountComponent();
+        await flushPromises();
+
+        const error = wrapper.find('[data-test="alert-destinations-load-error"]');
+        expect(error.exists()).toBe(true);
+        expect(error.attributes("data-preset")).toBe("load-error");
+        expect(wrapper.find('[data-preset="no-alert-destinations"]').exists()).toBe(false);
+
+        await error.trigger("click");
+        await flushPromises();
+        expect(wrapper.find('[data-test="alert-destinations-load-error"]').exists()).toBe(false);
+        expect((wrapper.vm as any).destinations).toHaveLength(3);
+      },
+    );
+
     it("renders NoData stub in empty slot when templates exist", async () => {
       (destinationService.list as any).mockResolvedValue({ data: [] });
       wrapper = mountComponent();
@@ -1126,9 +1199,33 @@ describe("AlertsDestinationList", () => {
       });
     });
 
+    it("does nothing when the switch-back confirmation is cancelled", async () => {
+      await text("destination-switch-back-switched-slack").trigger("click");
+      await flushPromises();
+      const dialogs = wrapper!.findAllComponents({ name: "ConfirmDialog" });
+      const switchDialog = dialogs.find(
+        (d) => d.props("messageKeypath") === "slackApp.destination.switchBackMessage",
+      )!;
+      switchDialog.vm.$emit("update:modelValue", false);
+      switchDialog.vm.$emit("update:cancel");
+      await flushPromises();
+      expect(switchDialog.props("modelValue")).toBe(false);
+      expect(destinationService.update).not.toHaveBeenCalled();
+    });
+
     it("switches back only a row that kept its webhook", async () => {
       expect(text("destination-switch-back-sre-prod-slack").exists()).toBe(false);
       await text("destination-switch-back-switched-slack").trigger("click");
+      await flushPromises();
+      expect(destinationService.update).not.toHaveBeenCalled();
+      const dialogs = wrapper!.findAllComponents({ name: "ConfirmDialog" });
+      const switchDialog = dialogs.find(
+        (d) => d.props("messageKeypath") === "slackApp.destination.switchBackMessage",
+      )!;
+      expect(switchDialog.props("modelValue")).toBe(true);
+      // ConfirmDialog closes itself before it emits update:ok.
+      switchDialog.vm.$emit("update:modelValue", false);
+      switchDialog.vm.$emit("update:ok");
       await flushPromises();
       const call = (destinationService.update as any).mock.calls[0][0];
       expect(call).toMatchObject({

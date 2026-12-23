@@ -28,8 +28,18 @@ const { mockSearch, mockCancelAll, mockCopy, sharedSearchObj } = vi.hoisted(() =
   mockCancelAll: vi.fn(),
   mockCopy: vi.fn(),
   sharedSearchObj: {
-    meta: { groupBy: "service_name" },
-    data: { stream: { addToFilter: "", addToFilterMode: "replace" } },
+    meta: { groupBy: "service_name", sqlMode: false },
+    data: {
+      editorValue: "",
+      stream: {
+        addToFilter: "",
+        addToFilterMode: "replace",
+        selectedStream: { value: "default" },
+        selectedStreamFields: [] as { name: string; dataType: string }[],
+        sqlFieldConditions: {} as Record<string, unknown>,
+        sqlFieldFilter: null as unknown,
+      },
+    },
   },
 }));
 
@@ -39,9 +49,11 @@ vi.mock("@/plugins/traces/composables/useLLMStreamQuery", () => ({
 
 vi.mock("@/utils/clipboard", () => ({ copyToClipboard: mockCopy }));
 
-vi.mock("@/composables/useTraces", () => ({
-  default: () => ({ searchObj: sharedSearchObj }),
-}));
+vi.mock("@/composables/useTraces", async () => {
+  const { Parser } = await import("@openobserve/node-sql-parser/build/datafusionsql");
+  const tracesParser = { value: new Parser() };
+  return { default: () => ({ searchObj: sharedSearchObj, tracesParser }) };
+});
 
 // Every live table shares `hoveredColumn`, so a leaked one renders CellActions on each later hover.
 enableAutoUnmount(afterEach);
@@ -138,6 +150,7 @@ describe("TracesGroupsTable", () => {
     sharedSearchObj.meta.groupBy = "service_name";
     sharedSearchObj.data.stream.addToFilter = "";
     sharedSearchObj.data.stream.addToFilterMode = "replace";
+    sharedSearchObj.data.editorValue = "";
     hoveredColumn.value = null;
   });
 
@@ -148,12 +161,7 @@ describe("TracesGroupsTable", () => {
   it("streams the groups query over the request's window, then the sparklines for the visible keys", async () => {
     respond([hit("cart", 200, 10), hit(null, 5, 0)], []);
     const wrapper = await mountTable();
-    expect(mockSearch.mock.calls[0].slice(1)).toEqual([
-      START,
-      START + HOUR_US,
-      "traces",
-      { replaceStreamingAggs: true },
-    ]);
+    expect(mockSearch.mock.calls[0].slice(1)).toEqual([START, START + HOUR_US]);
     expect(sqlOf(0)).toContain('GROUP BY "service_name" ORDER BY errors DESC, spans DESC LIMIT 50');
     expect(sqlOf(0)).toContain("WHERE duration > 10");
     expect(sqlOf(1)).toContain("histogram(_timestamp");
@@ -205,6 +213,28 @@ describe("TracesGroupsTable", () => {
     expect(wrapper.emitted("update:loading")!.at(-1)).toEqual([true]);
     wrapper.unmount();
     expect(wrapper.emitted("update:loading")!.at(-1)).toEqual([false]);
+  });
+
+  it("reports fetching only while the rows load, not during the distinct count", async () => {
+    const fifty = Array.from({ length: 50 }, (_, i) => hit(`svc-${i}`, 100 - i, 0));
+    let landRows: (hits: Record<string, unknown>[]) => void = () => {};
+    mockSearch.mockReturnValueOnce(new Promise((resolve) => (landRows = resolve)));
+    respond([]);
+    mockSearch.mockReturnValueOnce(new Promise(() => {}));
+    const wrapper = await mountTable();
+    expect(wrapper.emitted("update:fetching")!.at(-1)).toEqual([true]);
+    landRows(fifty);
+    await flushPromises();
+    expect(wrapper.emitted("update:loading")!.at(-1)).toEqual([true]);
+    expect(wrapper.emitted("update:fetching")!.at(-1)).toEqual([false]);
+  });
+
+  it("stops reporting fetching when it leaves while the rows load", async () => {
+    mockSearch.mockReturnValueOnce(new Promise(() => {}));
+    const wrapper = await mountTable();
+    expect(wrapper.emitted("update:fetching")!.at(-1)).toEqual([true]);
+    wrapper.unmount();
+    expect(wrapper.emitted("update:fetching")!.at(-1)).toEqual([false]);
   });
 
   it("shows no footer when the count is not above 50", async () => {
@@ -302,6 +332,22 @@ describe("TracesGroupsTable", () => {
     expect(wrapper.emitted("open-group")).toEqual([["span_kind = '2'"]]);
   });
 
+  it("shows a duration value like its percentiles", async () => {
+    respond([hit("52", 200, 10)], []);
+    const wrapper = await mountTable({ request: request({ key: "duration", textKey: false }) });
+    expect(wrapper.find('[data-test="traces-groups-value"]').text()).toBe("52.00us");
+  });
+
+  it("shows a start_time value as a date, and filters on the exact nanoseconds", async () => {
+    respond([hit("1797179849281479675", 200, 10)], []);
+    const wrapper = await mountTable({ request: request({ key: "start_time", textKey: false }) });
+    expect(wrapper.find('[data-test="traces-groups-value"]').text()).toBe(
+      "2026-12-13 16:37:29.281",
+    );
+    wrapper.findComponent(OTableStub).vm.$emit("row-click", { value: "1797179849281479675" });
+    expect(wrapper.emitted("open-group")).toEqual([["start_time = '1797179849281479675'"]]);
+  });
+
   it("colours Error % red from 5 % and mutes zero", async () => {
     respond([hit("a", 100, 5), hit("b", 100, 4), hit("c", 100, 0)], []);
     const wrapper = await mountTable();
@@ -388,7 +434,54 @@ describe("TracesGroupsTable", () => {
     const event = await keyboardMenuOn(wrapper, "o2-table-row-1");
     expect(event.defaultPrevented).toBe(false);
     await wrapper.find('[data-test="traces-groups-context-include-term"]').trigger("click");
-    expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name = 'checkout'");
+    expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name='checkout'");
+  });
+
+  const pressOn = async (wrapper: any, init: KeyboardEventInit, inside = false) => {
+    const tr = document.createElement("tr");
+    tr.setAttribute("data-test", "o2-table-row-1");
+    const button = tr.appendChild(document.createElement("button"));
+    wrapper.find(".contents").element.appendChild(tr);
+    const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    (inside ? button : tr).dispatchEvent(event);
+    await flushPromises();
+    return event;
+  };
+
+  const onPlatform = (platform: string) =>
+    vi.spyOn(window.navigator, "platform", "get").mockReturnValue(platform);
+
+  it("leaves the menu keys to the browser off macOS, where it sends its own contextmenu", async () => {
+    onPlatform("Win32");
+    respond([hit("cart", 200, 10), hit("checkout", 100, 0)], []);
+    const wrapper = await mountTable({ request: request({ textKey: true }) });
+    const event = await pressOn(wrapper, { key: "ContextMenu" });
+    expect(event.defaultPrevented).toBe(false);
+    expect(wrapper.find('[data-test="traces-groups-context-include-term"]').exists()).toBe(false);
+  });
+
+  it.each([
+    ["Shift+F10", { key: "F10", shiftKey: true }],
+    ["the ContextMenu key", { key: "ContextMenu" }],
+  ])("opens the menu for a focused row on %s", async (_name, init) => {
+    onPlatform("MacIntel");
+    respond([hit("cart", 200, 10), hit("checkout", 100, 0)], []);
+    const wrapper = await mountTable({ request: request({ textKey: true }) });
+    const event = await pressOn(wrapper, init);
+    expect(event.defaultPrevented).toBe(true);
+    await wrapper.find('[data-test="traces-groups-context-include-term"]').trigger("click");
+    expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name='checkout'");
+  });
+
+  it("opens no menu on a plain F10, or on Shift+F10 from a control inside the row", async () => {
+    onPlatform("MacIntel");
+    respond([hit("cart", 200, 10), hit("checkout", 100, 0)], []);
+    const wrapper = await mountTable({ request: request({ textKey: true }) });
+    const plain = await pressOn(wrapper, { key: "F10" });
+    const inside = await pressOn(wrapper, { key: "F10", shiftKey: true }, true);
+    expect(plain.defaultPrevented).toBe(false);
+    expect(inside.defaultPrevented).toBe(false);
+    expect(wrapper.find('[data-test="traces-groups-context-include-term"]').exists()).toBe(false);
   });
 
   it("opens no keyboard menu on a kept row while the groups reload", async () => {
@@ -412,36 +505,54 @@ describe("TracesGroupsTable", () => {
   it("right-click Include term filters and stays in Groups", async () => {
     const wrapper = await openMenu("cart");
     await wrapper.find('[data-test="traces-groups-context-include-term"]').trigger("click");
-    expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name = 'cart'");
+    expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name='cart'");
     expect(sharedSearchObj.meta.groupBy).toBe("service_name");
   });
 
-  it("writes Include and Exclude in append mode, so they add to the filter", async () => {
-    for (const term of ["include", "exclude"]) {
-      sharedSearchObj.data.stream.addToFilterMode = "replace";
-      const wrapper = await openMenu("cart");
-      await wrapper.find(`[data-test="traces-groups-context-${term}-term"]`).trigger("click");
-      expect(sharedSearchObj.data.stream.addToFilterMode).toBe("append");
-      wrapper.unmount();
-    }
+  // Applies the written term the way the search bar does, then clears it.
+  const pick = async (value: string | null, term: "include" | "exclude") => {
+    const wrapper = await openMenu(value);
+    await wrapper.find(`[data-test="traces-groups-context-${term}-term"]`).trigger("click");
+    const { addToFilter, addToFilterMode } = sharedSearchObj.data.stream;
+    sharedSearchObj.data.editorValue = applyFilterTerm(
+      addToFilter,
+      sharedSearchObj.data.editorValue,
+      addToFilterMode as "replace" | "append",
+    );
+    sharedSearchObj.data.stream.addToFilter = "";
+    wrapper.unmount();
+  };
+
+  it("a second Include on the grouped field merges into the field's one condition", async () => {
+    sharedSearchObj.data.editorValue = "duration > 10";
+    await pick("cart", "include");
+    await pick("checkout", "include");
+    expect(sharedSearchObj.data.editorValue).toBe(
+      "duration > 10 and (service_name='cart' or service_name='checkout')",
+    );
   });
 
   it("a second Exclude on the grouped field keeps the first", async () => {
-    let editor = "";
-    for (const value of ["batch-export", "mail-worker"]) {
-      const wrapper = await openMenu(value);
-      await wrapper.find('[data-test="traces-groups-context-exclude-term"]').trigger("click");
-      const { addToFilter, addToFilterMode } = sharedSearchObj.data.stream;
-      editor = applyFilterTerm(addToFilter, editor, addToFilterMode as "replace" | "append");
-      wrapper.unmount();
-    }
-    expect(editor).toBe("service_name != 'batch-export' and service_name != 'mail-worker'");
+    await pick("batch-export", "exclude");
+    await pick("mail-worker", "exclude");
+    expect(sharedSearchObj.data.editorValue).toBe(
+      "(service_name!='batch-export' and service_name!='mail-worker')",
+    );
+  });
+
+  it("Include of an excluded value moves it to the included values", async () => {
+    await pick("cart", "exclude");
+    await pick("mail-worker", "exclude");
+    await pick("cart", "include");
+    expect(sharedSearchObj.data.editorValue).toBe(
+      "(service_name='cart' and service_name!='mail-worker')",
+    );
   });
 
   it("right-click Exclude term filters the value out and stays in Groups", async () => {
     const wrapper = await openMenu("cart");
     await wrapper.find('[data-test="traces-groups-context-exclude-term"]').trigger("click");
-    expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name != 'cart'");
+    expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name!='cart'");
     expect(sharedSearchObj.meta.groupBy).toBe("service_name");
   });
 
@@ -495,17 +606,24 @@ describe("TracesGroupsTable", () => {
       await actions(wrapper)
         .find("[data-test='log-details-include-field-it\\'s']")
         .trigger("click");
-      expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name = 'it''s'");
+      expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name='it''s'");
       expect(wrapper.emitted("open-group")).toBeUndefined();
     });
 
-    it("Exclude on (no value) filters out both null and empty, as the context menu does", async () => {
+    it("Exclude on (no value) filters out the null value alone, as a Logs cell does", async () => {
       const wrapper = await hoverOn("value", null);
       await actions(wrapper).find('[data-test^="log-details-exclude-field-"]').trigger("click");
-      expect(sharedSearchObj.data.stream.addToFilter).toBe(
-        "(service_name IS NOT NULL AND service_name != '')",
-      );
+      expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name is not null");
       expect(wrapper.emitted("open-group")).toBeUndefined();
+    });
+
+    it.each([
+      ["duration", "52"],
+      ["start_time", "1797179849281479675"],
+    ])("Copy copies the exact %s, not its formatted text", async (key, value) => {
+      const wrapper = await hoverOn("value", value, key);
+      await actions(wrapper).find('[data-test="logs-cell-actions-copy-btn"]').trigger("click");
+      expect(mockCopy).toHaveBeenCalledWith(value, expect.any(Function));
     });
 
     it("Copy copies the shown value without opening traces", async () => {

@@ -21,25 +21,34 @@ use axum::{
     response::Response,
 };
 use common::meta::http::HttpResponse as MetaHttpResponse;
-use config::meta::telemetry_advisor::{RunResponse, UpdateAdvisorConfig};
-use infra::table::entity::{
-    advisor_configs::Model as AdvisorConfig, advisor_ignores::Model as AdvisorIgnore,
+use config::meta::{
+    telemetry_advisor::UpdateAdvisorConfig,
+    telemetry_advisor_rules::{ApplyRequest, FleetDiffRequest, PreviewRequest, TrackRequest},
 };
+use infra::table::entity::advisor_configs::Model as AdvisorConfig;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     auth::UserEmail,
-    telemetry_advisor::read::{
-        AnalyseView, FieldParams, FieldsView, FindingParams, FindingView, IgnoreRequest, Page,
-        StreamParams, StreamView, SummaryView, UsageView, ValueFieldsView,
+    telemetry_advisor::{
+        read::{FieldParams, FindingParams, IgnoreRequest, LabelMergeParams, StreamParams},
+        rules::FleetTargetsQuery,
     },
 };
 use serde::Serialize;
 #[cfg(feature = "enterprise")]
 use {
     axum::response::IntoResponse,
-    config::meta::{stream::StreamType, telemetry_advisor::ANALYSED_STREAM_TYPES},
+    config::meta::{
+        stream::StreamType,
+        telemetry_advisor::{ANALYSED_STREAM_TYPES, RunResponse},
+    },
     o2_enterprise::enterprise::telemetry_advisor::{self, TelemetryAdvisorError},
-    openobserve_core::telemetry_advisor::{read::ReadError, service},
+    openobserve_core::telemetry_advisor::{
+        label_merge,
+        read::ReadError,
+        rule_apply::{self, Rights},
+        rule_service, service,
+    },
 };
 
 #[cfg(feature = "enterprise")]
@@ -50,7 +59,7 @@ const DISABLED_MESSAGE: &str =
 const RESOURCE: &str = "telemetry_advisor";
 
 /// The config and what this caller may do with it, so the page offers only what will be allowed.
-#[derive(Serialize, utoipa::ToSchema)]
+#[derive(Serialize)]
 pub struct AdvisorConfigView {
     #[serde(flatten)]
     pub config: AdvisorConfig,
@@ -58,34 +67,13 @@ pub struct AdvisorConfigView {
     pub can_run: bool,
 }
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/advisor/config",
-    context_path = "/api",
-    tag = "Telemetry Advisor",
-    operation_id = "GetTelemetryAdvisorConfig",
-    summary = "Get the org's Telemetry Advisor settings",
-    description = "Returns whether the Advisor runs for the organization, how often, and how many days of query history it analyses. An organization that never saved settings gets the defaults: off, daily, 30 days. `can_edit` and `can_run` say whether the caller may save the settings and request a run, by the same checks those routes make.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = AdvisorConfigView),
-        (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
-        (status = 404, description = "Telemetry Advisor is disabled for this deployment", content_type = "application/json", body = Object),
-        (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "get"}))
-    )
-)]
 pub async fn get_advisor_config(
     Path(org_id): Path<String>,
     Headers(user): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        use crate::request::alert_grants::org_wide_allows;
+        use crate::request::alert_grants::try_org_wide_allows;
         if let Some(disabled) = deployment_disabled() {
             return disabled;
         }
@@ -94,10 +82,18 @@ pub async fn get_advisor_config(
             Err(error) => return error_response(&error),
         };
         // The PUT config and POST run routes check these grants on `telemetry_advisor:{org}`.
-        let (can_edit, can_run) = tokio::join!(
-            org_wide_allows(&org_id, &user.user_id, RESOURCE, "PUT"),
-            org_wide_allows(&org_id, &user.user_id, RESOURCE, "POST"),
-        );
+        let (can_edit, can_run) = match tokio::join!(
+            try_org_wide_allows(&org_id, &user.user_id, RESOURCE, "PUT"),
+            try_org_wide_allows(&org_id, &user.user_id, RESOURCE, "POST"),
+        ) {
+            (Ok(can_edit), Ok(can_run)) => (can_edit, can_run),
+            (Err(e), _) | (_, Err(e)) => {
+                return openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                    e,
+                );
+            }
+        };
         MetaHttpResponse::json(AdvisorConfigView {
             config,
             can_edit,
@@ -111,29 +107,6 @@ pub async fn get_advisor_config(
     }
 }
 
-#[utoipa::path(
-    put,
-    path = "/{org_id}/advisor/config",
-    context_path = "/api",
-    tag = "Telemetry Advisor",
-    operation_id = "UpdateTelemetryAdvisorConfig",
-    summary = "Update the org's Telemetry Advisor settings",
-    description = "Applies a partial update; an absent field keeps its stored value. Turning the Advisor on schedules a run at once; turning it off removes the schedule.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = UpdateAdvisorConfig, description = "Any of enabled, frequency_minutes and window_days", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = infra::table::entity::advisor_configs::Model),
-        (status = 400, description = "A frequency or window that is not offered, or an unknown field", content_type = "application/json", body = Object),
-        (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
-        (status = 404, description = "Telemetry Advisor is disabled for this deployment", content_type = "application/json", body = Object),
-        (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "update"}))
-    )
-)]
 pub async fn update_advisor_config(
     Path(org_id): Path<String>,
     Json(update): Json<UpdateAdvisorConfig>,
@@ -160,28 +133,6 @@ pub async fn update_advisor_config(
     }
 }
 
-#[utoipa::path(
-    post,
-    path = "/{org_id}/advisor/run",
-    context_path = "/api",
-    tag = "Telemetry Advisor",
-    operation_id = "RunTelemetryAdvisor",
-    summary = "Run the Telemetry Advisor now",
-    description = "Brings the organization's next run forward to now. A run that is already due or in progress answers the request instead of starting another one.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = RunResponse),
-        (status = 400, description = "The Advisor is off for this organization", content_type = "application/json", body = Object),
-        (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
-        (status = 404, description = "Telemetry Advisor is disabled for this deployment", content_type = "application/json", body = Object),
-        (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "create"}))
-    )
-)]
 pub async fn run_advisor(Path(org_id): Path<String>) -> Response {
     #[cfg(feature = "enterprise")]
     {
@@ -200,26 +151,6 @@ pub async fn run_advisor(Path(org_id): Path<String>) -> Response {
     }
 }
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/advisor/summary",
-    context_path = "/api",
-    tag = "Telemetry Advisor",
-    operation_id = "GetTelemetryAdvisorSummary",
-    summary = "Last Telemetry Advisor run and its open findings",
-    description = "Returns the last run (time, region, streams covered and failed, error), the analysis window and the query history read so far, and the open findings by kind on the streams the caller can read.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = SummaryView),
-        (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
-        (status = 404, description = "Telemetry Advisor is disabled for this deployment", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "get"}))
-    )
-)]
 pub async fn get_advisor_summary(
     Path(org_id): Path<String>,
     Headers(user): Headers<UserEmail>,
@@ -238,26 +169,6 @@ pub async fn get_advisor_summary(
     }
 }
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/advisor/findings",
-    context_path = "/api",
-    tag = "Telemetry Advisor",
-    operation_id = "ListTelemetryAdvisorFindings",
-    summary = "Judgments of the last Telemetry Advisor run",
-    description = "Lists the judgments of the last run on streams the caller can read, largest estimated volume first, each with its ignore if a user ignored it. `state` picks open (default), ignored or all.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name"), FindingParams),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Page<FindingView>),
-        (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
-        (status = 404, description = "Telemetry Advisor is disabled for this deployment", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "list"}))
-    )
-)]
 pub async fn list_advisor_findings(
     Path(org_id): Path<String>,
     Query(params): Query<FindingParams>,
@@ -277,26 +188,6 @@ pub async fn list_advisor_findings(
     }
 }
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/advisor/streams",
-    context_path = "/api",
-    tag = "Telemetry Advisor",
-    operation_id = "ListTelemetryAdvisorStreams",
-    summary = "Streams with their volume and use",
-    description = "Lists the streams of the last run the caller can read, by volume per day: rows, searches in the window, last searched day, saved objects reading them and open findings.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name"), StreamParams),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Page<StreamView>),
-        (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
-        (status = 404, description = "Telemetry Advisor is disabled for this deployment", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "list"}))
-    )
-)]
 pub async fn list_advisor_streams(
     Path(org_id): Path<String>,
     Query(params): Query<StreamParams>,
@@ -316,31 +207,6 @@ pub async fn list_advisor_streams(
     }
 }
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/advisor/streams/{stream_type}/{stream_name}/usage",
-    context_path = "/api",
-    tag = "Telemetry Advisor",
-    operation_id = "GetTelemetryAdvisorStreamUsage",
-    summary = "Searches per day and saved objects reading one stream",
-    description = "Searches per day over the analysis window, searches whose text could not be parsed, and the saved objects that read the stream. Objects the caller cannot open are counted, not named; kinds of object that are not checked are listed.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("stream_type" = String, Path, description = "logs, metrics or traces"),
-        ("stream_name" = String, Path, description = "Stream name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = UsageView),
-        (status = 400, description = "A stream type the Advisor does not analyse", content_type = "application/json", body = Object),
-        (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
-        (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "get"}))
-    )
-)]
 pub async fn get_advisor_stream_usage(
     Path((org_id, stream_type, stream_name)): Path<(String, String, String)>,
     Headers(user): Headers<UserEmail>,
@@ -364,32 +230,6 @@ pub async fn get_advisor_stream_usage(
     }
 }
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/advisor/streams/{stream_type}/{stream_name}/fields",
-    context_path = "/api",
-    tag = "Telemetry Advisor",
-    operation_id = "ListTelemetryAdvisorStreamFields",
-    summary = "Fields of one stream with how searches use them",
-    description = "Lists the stream's fields with their type, index settings and the searches in the window that filtered, grouped or selected on each. Once the stream is sampled, each field also has its estimated size and share of the sampled files, its empty ratio, average value size, distinct values in the sample and the patterns its values matched; `sample` says when and from how many files. `flag` keeps fields the last run judged unused or sensitive; `sort` is size, name or queries.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("stream_type" = String, Path, description = "logs, metrics or traces"),
-        ("stream_name" = String, Path, description = "Stream name"),
-        FieldParams,
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = FieldsView),
-        (status = 400, description = "A stream type the Advisor does not analyse", content_type = "application/json", body = Object),
-        (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
-        (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "list"}))
-    )
-)]
 pub async fn list_advisor_stream_fields(
     Path((org_id, stream_type, stream_name)): Path<(String, String, String)>,
     Query(params): Query<FieldParams>,
@@ -415,31 +255,6 @@ pub async fn list_advisor_stream_fields(
     }
 }
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/advisor/streams/{stream_type}/{stream_name}/value-fields",
-    context_path = "/api",
-    tag = "Telemetry Advisor",
-    operation_id = "ListTelemetryAdvisorValueFields",
-    summary = "Fields with few values in one stream's latest sample",
-    description = "Lists the fields with at most 50 distinct values and at most half of the rows empty in the stream's latest sample. The values themselves are not stored; an unsampled stream answers `sampled: false`.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("stream_type" = String, Path, description = "logs, metrics or traces"),
-        ("stream_name" = String, Path, description = "Stream name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = ValueFieldsView),
-        (status = 400, description = "A stream type the Advisor does not analyse", content_type = "application/json", body = Object),
-        (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
-        (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "list"}))
-    )
-)]
 pub async fn list_advisor_value_fields(
     Path((org_id, stream_type, stream_name)): Path<(String, String, String)>,
     Headers(user): Headers<UserEmail>,
@@ -463,32 +278,54 @@ pub async fn list_advisor_value_fields(
     }
 }
 
-#[utoipa::path(
-    post,
-    path = "/{org_id}/advisor/streams/{stream_type}/{stream_name}/analyse",
-    context_path = "/api",
-    tag = "Telemetry Advisor",
-    operation_id = "AnalyseTelemetryAdvisorStream",
-    summary = "Sample one stream now",
-    description = "Starts the same sample the scheduled run takes, for one logs or metrics stream: 28 files of the last 7 days, their footers and 1,000 rows of each. It computes no query history. Refused within an hour of the stream's last sample or while it is already running; it waits for one of the node's sampling slots. Needs read access to the stream, not update access.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("stream_type" = String, Path, description = "logs or metrics"),
-        ("stream_name" = String, Path, description = "Stream name"),
-    ),
-    responses(
-        (status = 202, description = "Started", content_type = "application/json", body = AnalyseView),
-        (status = 400, description = "A stream type that is not sampled, or the Advisor is off for this organization", content_type = "application/json", body = Object),
-        (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
-        (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
-        (status = 409, description = "Sampled less than an hour ago, or being sampled now", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "create"}))
-    )
-)]
+pub async fn list_advisor_log_patterns(
+    Path((org_id, stream_type, stream_name)): Path<(String, String, String)>,
+    Headers(user): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Some(disabled) = deployment_disabled() {
+            return disabled;
+        }
+        let stream_type = match analysed_type(&stream_type) {
+            Ok(stream_type) => stream_type,
+            Err(response) => return response,
+        };
+        let patterns = service::stream_patterns(&org_id, &user.user_id, stream_type, &stream_name);
+        read_response(patterns.await)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        drop((org_id, stream_type, stream_name, user));
+        not_enterprise()
+    }
+}
+
+pub async fn get_advisor_label_merge(
+    Path((org_id, stream_type, stream_name)): Path<(String, String, String)>,
+    Query(params): Query<LabelMergeParams>,
+    Headers(user): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Some(disabled) = deployment_disabled() {
+            return disabled;
+        }
+        if analysed_type(&stream_type).ok() != Some(StreamType::Metrics) {
+            return read_error(ReadError::Invalid(format!(
+                "labels are merged on metric streams, not {stream_type}"
+            )));
+        }
+        let view = label_merge::label_merge(&org_id, &user.user_id, &stream_name, &params);
+        read_response(view.await)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        drop((org_id, stream_type, stream_name, params, user));
+        not_enterprise()
+    }
+}
+
 pub async fn analyse_advisor_stream(
     Path((org_id, stream_type, stream_name)): Path<(String, String, String)>,
     Headers(user): Headers<UserEmail>,
@@ -514,26 +351,6 @@ pub async fn analyse_advisor_stream(
     }
 }
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/advisor/ignores",
-    context_path = "/api",
-    tag = "Telemetry Advisor",
-    operation_id = "ListTelemetryAdvisorIgnores",
-    summary = "Ignored judgments",
-    description = "Lists the judgments users ignored, on streams the caller can read, newest first.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Vec<AdvisorIgnore>),
-        (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
-        (status = 404, description = "Telemetry Advisor is disabled for this deployment", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "list"}))
-    )
-)]
 pub async fn list_advisor_ignores(
     Path(org_id): Path<String>,
     Headers(user): Headers<UserEmail>,
@@ -552,29 +369,6 @@ pub async fn list_advisor_ignores(
     }
 }
 
-#[utoipa::path(
-    post,
-    path = "/{org_id}/advisor/ignores",
-    context_path = "/api",
-    tag = "Telemetry Advisor",
-    operation_id = "IgnoreTelemetryAdvisorFinding",
-    summary = "Ignore a judgment",
-    description = "Takes a judgment off the lists and the counts until a user restores it; the facts stay. The caller must be able to read the stream. `field` names the field of an index_remove judgment and is empty otherwise.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = IgnoreRequest, description = "The judgment and an optional reason", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = AdvisorIgnore),
-        (status = 400, description = "Not a judgment the Advisor makes", content_type = "application/json", body = Object),
-        (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
-        (status = 404, description = "Disabled, or a stream the caller cannot read", content_type = "application/json", body = Object),
-        (status = 409, description = "The judgment is already ignored", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "create"}))
-    )
-)]
 pub async fn ignore_advisor_finding(
     Path(org_id): Path<String>,
     Headers(user): Headers<UserEmail>,
@@ -594,29 +388,6 @@ pub async fn ignore_advisor_finding(
     }
 }
 
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/advisor/ignores/{ignore_id}",
-    context_path = "/api",
-    tag = "Telemetry Advisor",
-    operation_id = "RestoreTelemetryAdvisorFinding",
-    summary = "Restore an ignored judgment",
-    description = "Removes the ignore, so the judgment returns to the lists on the next read. The caller must be able to read the stream.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("ignore_id" = String, Path, description = "Ignore id"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-        (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
-        (status = 404, description = "Disabled, no such ignore, or a stream the caller cannot read", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "delete"}))
-    )
-)]
 pub async fn restore_advisor_finding(
     Path((org_id, ignore_id)): Path<(String, String)>,
     Headers(user): Headers<UserEmail>,
@@ -636,6 +407,215 @@ pub async fn restore_advisor_finding(
         drop((org_id, ignore_id, user));
         not_enterprise()
     }
+}
+
+pub async fn preview_advisor_rule(
+    Path(org_id): Path<String>,
+    Headers(user): Headers<UserEmail>,
+    Json(request): Json<PreviewRequest>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Some(disabled) = deployment_disabled() {
+            return disabled;
+        }
+        read_response(rule_service::preview(&org_id, &user.user_id, request).await)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        drop((org_id, user, request));
+        not_enterprise()
+    }
+}
+
+pub async fn list_advisor_rules(
+    Path(org_id): Path<String>,
+    Headers(user): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Some(disabled) = deployment_disabled() {
+            return disabled;
+        }
+        read_response(rule_service::list_rules(&org_id, &user.user_id).await)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        drop((org_id, user));
+        not_enterprise()
+    }
+}
+
+pub async fn track_advisor_rule(
+    Path(org_id): Path<String>,
+    Headers(user): Headers<UserEmail>,
+    Json(request): Json<TrackRequest>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Some(disabled) = deployment_disabled() {
+            return disabled;
+        }
+        read_response(rule_service::track(&org_id, &user.user_id, request).await)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        drop((org_id, user, request));
+        not_enterprise()
+    }
+}
+
+pub async fn stop_tracking_advisor_rule(
+    Path((org_id, rule_id)): Path<(String, String)>,
+    Headers(user): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Some(disabled) = deployment_disabled() {
+            return disabled;
+        }
+        let rights = match rights(&org_id, &user.user_id).await {
+            Ok(rights) => rights,
+            Err(unavailable) => return unavailable,
+        };
+        read_response(rule_service::stop_tracking(&org_id, &user.user_id, &rule_id, rights).await)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        drop((org_id, rule_id, user));
+        not_enterprise()
+    }
+}
+
+pub async fn get_advisor_rule_effect(
+    Path((org_id, rule_id)): Path<(String, String)>,
+    Headers(user): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Some(disabled) = deployment_disabled() {
+            return disabled;
+        }
+        read_response(rule_service::effect(&org_id, &user.user_id, &rule_id).await)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        drop((org_id, rule_id, user));
+        not_enterprise()
+    }
+}
+
+pub async fn list_advisor_fleet_targets(
+    Path(org_id): Path<String>,
+    Query(query): Query<FleetTargetsQuery>,
+    Headers(user): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Some(disabled) = deployment_disabled() {
+            return disabled;
+        }
+        let rights = match rights(&org_id, &user.user_id).await {
+            Ok(rights) => rights,
+            Err(unavailable) => return unavailable,
+        };
+        read_response(rule_apply::fleet_targets(&org_id, &user.user_id, query, rights).await)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        drop((org_id, query, user));
+        not_enterprise()
+    }
+}
+
+pub async fn diff_advisor_fleet_edit(
+    Path(org_id): Path<String>,
+    Headers(user): Headers<UserEmail>,
+    Json(request): Json<FleetDiffRequest>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Some(disabled) = deployment_disabled() {
+            return disabled;
+        }
+        let rights = match rights(&org_id, &user.user_id).await {
+            Ok(rights) => rights,
+            Err(unavailable) => return unavailable,
+        };
+        read_response(rule_apply::fleet_diff(&org_id, &user.user_id, request, rights).await)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        drop((org_id, user, request));
+        not_enterprise()
+    }
+}
+
+pub async fn apply_advisor_rule(
+    Path(org_id): Path<String>,
+    Headers(user): Headers<UserEmail>,
+    Json(request): Json<ApplyRequest>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        if let Some(disabled) = deployment_disabled() {
+            return disabled;
+        }
+        let rights = match rights(&org_id, &user.user_id).await {
+            Ok(rights) => rights,
+            Err(unavailable) => return unavailable,
+        };
+        read_response(rule_apply::apply(&org_id, &user.user_id, request, rights).await)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        drop((org_id, user, request));
+        not_enterprise()
+    }
+}
+
+/// The grants on the features the Advisor writes to; it never writes past them.
+#[cfg(feature = "enterprise")]
+async fn rights(org_id: &str, user_id: &str) -> Result<Rights, Response> {
+    use crate::request::alert_grants::try_org_wide_allows;
+    let (
+        fleet_read,
+        fleet_write,
+        fleet_publish,
+        pipeline_create,
+        pipeline_update,
+        pipeline_delete,
+        function_create,
+        function_update,
+        function_delete,
+    ) = tokio::join!(
+        try_org_wide_allows(org_id, user_id, "fleet_configs", "GET"),
+        try_org_wide_allows(org_id, user_id, "fleet_configs", "PUT"),
+        try_org_wide_allows(org_id, user_id, "fleet_configs", "POST"),
+        try_org_wide_allows(org_id, user_id, "pipelines", "POST"),
+        try_org_wide_allows(org_id, user_id, "pipelines", "PUT"),
+        try_org_wide_allows(org_id, user_id, "pipelines", "DELETE"),
+        try_org_wide_allows(org_id, user_id, "functions", "POST"),
+        try_org_wide_allows(org_id, user_id, "functions", "PUT"),
+        try_org_wide_allows(org_id, user_id, "functions", "DELETE"),
+    );
+    let unavailable = |e| {
+        openobserve_core::authz::unavailable::unavailable_response(
+            openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+            e,
+        )
+    };
+    Ok(Rights {
+        fleet_read: fleet_read.map_err(unavailable)?,
+        fleet_write: fleet_write.map_err(unavailable)?,
+        fleet_publish: fleet_publish.map_err(unavailable)?,
+        pipeline_create: pipeline_create.map_err(unavailable)?,
+        pipeline_update: pipeline_update.map_err(unavailable)?,
+        pipeline_delete: pipeline_delete.map_err(unavailable)?,
+        function_create: function_create.map_err(unavailable)?,
+        function_update: function_update.map_err(unavailable)?,
+        function_delete: function_delete.map_err(unavailable)?,
+    })
 }
 
 #[cfg(feature = "enterprise")]
@@ -681,6 +661,7 @@ fn read_error(error: ReadError) -> Response {
         ReadError::Invalid(_) => 400,
         ReadError::NotFound(_) => 404,
         ReadError::Conflict(_) => 409,
+        ReadError::Forbidden(_) => 403,
         ReadError::Other(_) => 500,
     };
     if status >= 500 {
@@ -749,9 +730,25 @@ mod tests {
             get_advisor_stream_usage(stream(), user()).await,
             list_advisor_stream_fields(stream(), Query(FieldParams::default()), user()).await,
             list_advisor_value_fields(stream(), user()).await,
+            list_advisor_log_patterns(stream(), user()).await,
+            get_advisor_label_merge(stream(), Query(LabelMergeParams::default()), user()).await,
             analyse_advisor_stream(stream(), user()).await,
             list_advisor_ignores(org(), user()).await,
             restore_advisor_finding(Path(("acme".into(), "i1".into())), user()).await,
+            list_advisor_rules(org(), user()).await,
+            list_advisor_fleet_targets(
+                org(),
+                Query(FleetTargetsQuery {
+                    kind: config::meta::telemetry_advisor_rules::RuleKind::Rows,
+                    stream_type: config::meta::stream::StreamType::Logs,
+                    stream_name: "app".into(),
+                    id: "r1".into(),
+                }),
+                user(),
+            )
+            .await,
+            stop_tracking_advisor_rule(Path(("acme".into(), "r1".into())), user()).await,
+            get_advisor_rule_effect(Path(("acme".into(), "r1".into())), user()).await,
         ];
         for response in responses {
             assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);

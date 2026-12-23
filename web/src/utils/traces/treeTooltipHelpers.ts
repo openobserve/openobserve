@@ -22,8 +22,7 @@ import { gt, raw } from "@/types/i18n";
 
 /**
  * Emphasise a metric label. The markup lives here rather than in the message so
- * the translations stay plain text (same rationale as `chip()` in
- * `alerts/anomalySummaryGenerator.ts`).
+ * the translations stay plain text.
  */
 const bold = (value: string) => `<strong>${value}</strong>`;
 
@@ -43,64 +42,6 @@ export const formatLatency = (ns: number): string => {
   if (!ns) return raw("N/A");
   const ms = ns / 1e6;
   return ms >= 1000 ? (ms / 1000).toFixed(2) + "s" : ms.toFixed(2) + "ms";
-};
-
-/**
- * Calculate point-to-cubic-bezier distance using 20-sample approximation
- */
-export const pointToBezierDistance = (
-  px: number,
-  py: number,
-  shape: {
-    x1: number;
-    y1: number;
-    cpx1: number;
-    cpy1: number;
-    cpx2: number;
-    cpy2: number;
-    x2: number;
-    y2: number;
-  },
-): number => {
-  let min = Infinity;
-  const { x1, y1, cpx1, cpy1, cpx2, cpy2, x2, y2 } = shape;
-  let prevX = x1;
-  let prevY = y1;
-
-  // Samples bunch where the control points sit, so measure to the segments between them, not the points.
-  for (let i = 1; i <= 20; i++) {
-    const t = i / 20;
-    const u = 1 - t;
-    const bx = u * u * u * x1 + 3 * u * u * t * cpx1 + 3 * u * t * t * cpx2 + t * t * t * x2;
-    const by = u * u * u * y1 + 3 * u * u * t * cpy1 + 3 * u * t * t * cpy2 + t * t * t * y2;
-    const dx = bx - prevX;
-    const dy = by - prevY;
-    const lenSq = dx * dx + dy * dy;
-    const k =
-      lenSq > 0 ? Math.max(0, Math.min(1, ((px - prevX) * dx + (py - prevY) * dy) / lenSq)) : 0;
-    const d = Math.hypot(px - (prevX + k * dx), py - (prevY + k * dy));
-    if (d < min) min = d;
-    prevX = bx;
-    prevY = by;
-  }
-  return min;
-};
-
-/**
- * Generate node tooltip HTML content with direction-aware metrics
- */
-export const generateNodeTooltipContent = (
-  nodeName: string,
-  requests: number,
-  errors: number,
-  errorRate: number,
-): string => {
-  return `
-    <strong>${escapeHtml(nodeName)}</strong><br/>
-    ${gt("traces.graphTooltip.requests", { value: formatNumber(requests) })}<br/>
-    ${gt("traces.graphTooltip.errors", { value: formatNumber(errors) })}<br/>
-    ${gt("traces.graphTooltip.errorRate", { value: errorRate.toFixed(2) })}
-  `;
 };
 
 /**
@@ -147,11 +88,6 @@ export const findIncomingEdgeForNode = (
   // Fallback: find any edge to this node
   return edges.find((e: any) => e.to === nodeName) || null;
 };
-
-// ECharts still draws a curve from the invisible multi-root wrapper to each root,
-// at opacity 0; hovering one must not show an edge tooltip.
-export const isHiddenTreeEdge = (edge: { style?: { opacity?: number } }): boolean =>
-  edge.style?.opacity === 0;
 
 /**
  * Calculate total metrics from outgoing edges (for root nodes)

@@ -277,7 +277,6 @@ mod tests {
             enabled: true,
             silence_seconds: 0,
             creates_incident: false,
-            workflows: serde_json::json!([]),
             priority: None,
             tags: Some(serde_json::json!(tags)),
             owner: None,

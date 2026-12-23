@@ -13,12 +13,17 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+mod cache;
+pub mod grpc;
+
 use std::{
     cmp::{max, min},
     collections::BTreeSet,
     sync::Arc,
+    time::{Duration, Instant},
 };
 
+pub use cache::{get_cache_stats, remove_org_results};
 use config::{
     get_config,
     meta::{
@@ -28,7 +33,7 @@ use config::{
         self_reporting::usage::{RequestStats, UsageType},
         stream::StreamType,
     },
-    utils::{time::now_micros, took_watcher::TookWatcher},
+    utils::time::now_micros,
 };
 use futures::future::try_join_all;
 use hashbrown::HashMap;
@@ -47,25 +52,38 @@ use promql::{
 };
 use promql_parser::parser;
 use proto::cluster_rpc;
-use search_service::{LeaderInfo, SEARCH_SERVER};
-use tracing::{Instrument, info_span};
 #[cfg(feature = "enterprise")]
-use {
-    o2_enterprise::enterprise::common::config::get_config as get_o2_config,
-    o2_enterprise::enterprise::search::WorkGroup, search_service::QueryPhase,
-};
+use search_service::QueryPhase;
+use search_service::{LeaderInfo, SEARCH_SERVER, admission::Admission, work_group::QueuedSearch};
+use tracing::{Instrument, info_span};
 
 use crate::MetricsQueryRequest;
-
-mod cache;
-pub mod grpc;
-pub use cache::{get_cache_stats, remove_org_results};
 
 #[derive(Debug)]
 pub struct SearchResponse {
     pub value: Value,
     /// Non-empty when some nodes failed and the value may be incomplete.
     pub warnings: Vec<String>,
+}
+
+/// Which queriers run an internal search; a background one also skips the result cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallerKind {
+    Interactive,
+    Background,
+}
+
+impl CallerKind {
+    fn role_group(self) -> RoleGroup {
+        match self {
+            Self::Interactive => RoleGroup::Interactive,
+            Self::Background => RoleGroup::Background,
+        }
+    }
+
+    fn uses_result_cache(self, enabled: bool) -> bool {
+        enabled && self == Self::Interactive
+    }
 }
 
 pub async fn init() -> Result<()> {
@@ -78,7 +96,6 @@ pub async fn init() -> Result<()> {
     Ok(())
 }
 
-#[tracing::instrument(skip_all, fields(org_id = org_id))]
 pub async fn search(
     trace_id: &str,
     org_id: &str,
@@ -86,6 +103,24 @@ pub async fn search(
     user_email: &str,
     timeout: i64,
     is_super_cluster: bool,
+) -> Result<SearchResponse> {
+    search_with(
+        trace_id,
+        org_id,
+        req,
+        (user_email, timeout, is_super_cluster),
+        CallerKind::Interactive,
+    )
+    .await
+}
+
+#[tracing::instrument(name = "search", skip_all, fields(org_id = org_id))]
+pub async fn search_with(
+    trace_id: &str,
+    org_id: &str,
+    req: &MetricsQueryRequest,
+    (user_email, timeout, is_super_cluster): (&str, i64, bool),
+    kind: CallerKind,
 ) -> Result<SearchResponse> {
     let trace_id = search_service::cluster::leader_trace_id(trace_id);
     let trace_id = trace_id.as_str();
@@ -123,7 +158,7 @@ pub async fn search(
         stmt.query = query;
     }
 
-    let mut stop_watch = TookWatcher::new();
+    let deadline = Instant::now() + Duration::from_secs(timeout);
 
     // get querier nodes from cluster.
     // Use "metrics/" (stream-type sentinel) rather than a bare "metrics" string
@@ -134,7 +169,7 @@ pub async fn search(
         trace_id,
         &req.org_id,
         "metrics/",
-        Some(RoleGroup::Interactive),
+        Some(kind.role_group()),
     )
     .await?;
     let nodes: Vec<_> = nodes.into_iter().filter(|node| node.is_querier()).collect();
@@ -150,67 +185,17 @@ pub async fn search(
         nodes.len(),
     );
 
-    // Check work group (OSS uses dist_lock, Enterprise uses WorkGroup::Short)
-    #[cfg(not(feature = "enterprise"))]
-    let _lock = search_service::work_group::check_work_group(
+    let search = QueuedSearch {
         query_tracker,
-        &req.org_id,
-        timeout,
-        &mut stop_watch,
-        "metrics",
-    )
-    .await
-    .map_err(|e| Error::ErrorCode(ErrorCodes::ServerInternalError(e.to_string())))?;
-
-    // Enterprise: Always use Short workgroup for metrics queries
-    #[cfg(feature = "enterprise")]
-    let _lock = search_service::work_group::check_work_group(
-        query_tracker,
-        &req.org_id,
-        Some(user_email),
-        req.search_event_type.parse::<SearchEventType>().ok(),
-        timeout,
-        WorkGroup::Short,
-        &mut stop_watch,
-        "metrics",
-    )
-    .await
-    .map_err(|e| Error::ErrorCode(ErrorCodes::ServerInternalError(e.to_string())))?;
-
-    let mut _took_wait = _lock.took_wait;
-
-    // Node-level slot admission for PromQL (enterprise)
-    // Placed here alongside the work_group check so both admission stages are co-located.
-    // The guard is held for the duration of search_in_cluster via the select! below.
-    // PromQL always runs as "short". Nodes are cached so the extra call is cheap.
-    #[cfg(feature = "enterprise")]
-    let _node_slot_guard = {
-        let wg = &get_o2_config().work_group;
-        if wg.max_nodes_per_query > 0 {
-            let start_time = std::time::Instant::now();
-            let elapsed_ms = stop_watch.total_millis();
-            let remaining_ms = (timeout * 1000).saturating_sub(elapsed_ms);
-            let guard = Some(
-                o2_enterprise::enterprise::search::admission::acquire_node_slots(
-                    trace_id,
-                    &nodes,
-                    &WorkGroup::Short,
-                    remaining_ms,
-                )
-                .await
-                .map_err(|e| Error::ErrorCode(ErrorCodes::ServerInternalError(e.to_string())))?,
-            );
-            let took_wait = start_time.elapsed().as_millis() as usize;
-            _took_wait += took_wait;
-            log::info!(
-                "[trace_id {trace_id}] promql->search: wait in node slot queue took: {took_wait} ms"
-            );
-            guard
-        } else {
-            None
-        }
+        org_id: &req.org_id,
+        user_id: Some(user_email),
+        search_type: req.search_event_type.parse().ok(),
+        deadline,
+        caller: "metrics",
     };
-    log::info!("[trace_id {trace_id}] promql->search: total wait in queue took: {_took_wait} ms");
+    let _admission = Admission::promql(search, &nodes)
+        .await
+        .map_err(|e| Error::ErrorCode(ErrorCodes::ServerInternalError(e.to_string())))?;
 
     #[cfg(feature = "enterprise")]
     let Ok(abort_receiver) = query_tracker.abort_receiver(QueryPhase::Running) else {
@@ -225,7 +210,7 @@ pub async fn search(
     let trace_id_move = trace_id.to_string();
     let user_email_move = user_email.to_string();
     let query_task = DATAFUSION_RUNTIME.spawn(async move {
-        search_in_cluster(&trace_id_move, req, &user_email_move, &nodes).await
+        search_in_cluster(&trace_id_move, req, &user_email_move, &nodes, kind).await
     });
     tokio::pin!(query_task);
 
@@ -257,9 +242,6 @@ pub async fn search(
         }
     };
 
-    // release lock
-    drop(_lock);
-
     match task {
         Ok(Ok(ret)) => Ok(ret),
         Ok(Err(err)) => Err(err),
@@ -273,6 +255,7 @@ async fn search_in_cluster(
     req: cluster_rpc::MetricsQueryRequest,
     user_email: &str,
     nodes: &[Node],
+    kind: CallerKind,
 ) -> Result<SearchResponse> {
     let start_ins = std::time::Instant::now();
     let started_at = now_micros();
@@ -302,7 +285,9 @@ async fn search_in_cluster(
     // cache enabled if result cache is enabled and use_cache is true and start != end
     // the cache keys on the output range, but a pinned value follows the data at `T` (#14688)
     // the cache key ignores the query type, so exemplar results never share it with samples
-    let cacheable = cfg.common.result_cache_enabled && window.pinned.is_none() && !query_exemplars;
+    let cacheable = kind.uses_result_cache(cfg.common.result_cache_enabled)
+        && window.pinned.is_none()
+        && !query_exemplars;
     let use_cache = cacheable && req.use_cache && start != end;
     // adjust start and end time
     let (start, end) = adjust_start_end(start, end, step);
@@ -867,6 +852,15 @@ fn truncate_series<T>(series: &mut Vec<T>, max_limit: usize, warnings: &mut Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_background_search_skips_the_result_cache_and_runs_on_background_queriers() {
+        assert!(CallerKind::Interactive.uses_result_cache(true));
+        assert!(!CallerKind::Interactive.uses_result_cache(false));
+        assert!(!CallerKind::Background.uses_result_cache(true));
+        assert_eq!(CallerKind::Interactive.role_group(), RoleGroup::Interactive);
+        assert_eq!(CallerKind::Background.role_group(), RoleGroup::Background);
+    }
 
     #[test]
     fn test_is_root_subquery() {

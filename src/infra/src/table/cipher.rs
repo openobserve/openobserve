@@ -237,6 +237,11 @@ struct Rewrap {
 }
 
 pub async fn add(entry: CipherEntry) -> Result<(), errors::Error> {
+    add_on(get_orm_client_rw().await, entry).await
+}
+
+/// [`add`] on the caller's connection.
+pub async fn add_on<C: ConnectionTrait>(conn: &C, entry: CipherEntry) -> Result<(), errors::Error> {
     let encrypted = wrap(master_key()?, &entry.data)?;
     let record = ActiveModel {
         org: Set(entry.org),
@@ -248,8 +253,7 @@ pub async fn add(entry: CipherEntry) -> Result<(), errors::Error> {
         is_system: Set(entry.is_system),
     };
 
-    let client = get_orm_client_rw().await;
-    match Entity::insert(record).exec(client).await {
+    match Entity::insert(record).exec(conn).await {
         Ok(_) => {}
         Err(e) => match e.sql_err() {
             Some(SqlErr::UniqueConstraintViolation(_)) => {
@@ -266,8 +270,15 @@ pub async fn add(entry: CipherEntry) -> Result<(), errors::Error> {
 
 /// Updates a user key; a row with `is_system = true` is never matched, whatever the entry says.
 pub async fn update(entry: CipherEntry) -> Result<(), errors::Error> {
+    update_on(get_orm_client_rw().await, entry).await
+}
+
+/// [`update`] on the caller's connection.
+pub async fn update_on<C: ConnectionTrait>(
+    conn: &C,
+    entry: CipherEntry,
+) -> Result<(), errors::Error> {
     let encrypted = wrap(master_key()?, &entry.data)?;
-    let client = get_orm_client_rw().await;
     Entity::update_many()
         .col_expr(Column::CreatedBy, Expr::value(entry.created_by))
         .col_expr(Column::CreatedAt, Expr::value(entry.created_at))
@@ -276,10 +287,35 @@ pub async fn update(entry: CipherEntry) -> Result<(), errors::Error> {
         .filter(Column::Kind.eq(entry.kind.to_string()))
         .filter(Column::Name.eq(entry.name))
         .filter(Column::IsSystem.eq(false))
-        .exec(client)
+        .exec(conn)
         .await?;
 
     Ok(())
+}
+
+/// The org's user cipher keys named `name` (all of them when `None`), decrypted, on the
+/// caller's connection; `lock` holds the rows until its transaction ends.
+pub async fn user_keys_on<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    name: Option<&str>,
+    lock: bool,
+) -> Result<Vec<CipherEntry>, errors::Error> {
+    let mode = master_key()?;
+    let mut query = Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::Kind.eq(EntryKind::CipherKey.to_string()))
+        .filter(Column::IsSystem.eq(false));
+    if let Some(name) = name {
+        query = query.filter(Column::Name.eq(name));
+    }
+    if lock {
+        query = query.lock_exclusive();
+    }
+    let rows = query.into_model::<Model>().all(conn).await?;
+    rows.into_iter()
+        .map(|row| unwrap_entry(mode, row))
+        .collect()
 }
 
 /// Deletes a user key; the org DEK is a system row and only org teardown removes it.
@@ -569,8 +605,8 @@ fn cache_dek(org: &str, dek: &[u8]) {
     DEK_CACHE.insert(org.to_string(), Zeroizing::new(dek.to_vec()));
 }
 
-#[cfg(test)]
-pub(crate) fn forget_cached_dek(org: &str) {
+#[cfg(any(test, feature = "test-utils"))]
+pub fn forget_cached_dek(org: &str) {
     DEK_CACHE.remove(org);
 }
 
@@ -1105,13 +1141,14 @@ mod tests {
 
     #[test]
     fn b9_r8_r9_r10_plan_boot() {
+        type Expected = Result<(usize, String, usize), KeyProblem>;
+
         let k = aes(1);
         let good = row("o", "good", sealed(&k, "a"));
         let bad = row("o", "bad", sealed(&aes(2), "b"));
         let old1 = row("o", "old1", legacy("c"));
         let old2 = row("p", DEFAULT_DEK_NAME, legacy("d"));
         let junk = row("o", "junk", "not base64!".to_string());
-        type Expected = Result<(usize, String, usize), KeyProblem>;
         let cases: Vec<(&MasterKeyMode, Vec<Model>, Expected)> = vec![
             (
                 &MasterKeyMode::None,

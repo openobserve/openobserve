@@ -32,34 +32,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   layout.
 -->
 <template>
-  <div class="flex flex-col gap-2.5" data-test="version-compare-view">
-    <!-- Compare bar: just the two version pickers (what am I comparing). The
-         alignment toggle + manual date windows live with the chart below, since
-         they reshape the chart's x-axis, not the version selection. -->
+  <div class="flex flex-col" data-test="version-compare-view">
     <VersionCompareBar
       :versions="versionOptions"
       :a="selectedA"
       :b="selectedB"
+      :target="pickersTarget"
       @update:a="onSelectA"
       @update:b="onSelectB"
     />
-
-    <OContent class="flex flex-col gap-2.5">
-      <VersionCompareBanner
-        v-if="windows"
-        :overlap="windows.overlap"
-        :enough-sample="result?.enoughSample ?? true"
-        :n-a="result?.nA ?? 0"
-        :n-b="result?.nB ?? 0"
-        :delta-hours="deltaHours"
-      />
-
-      <!-- Comparison caption: two compact inline identity chips (version · window
-           · N traces) in one row, reading as a caption for the metrics below
-           rather than two oversized boxes. -->
+    <div class="px-page-edge">
       <div
         v-if="windows"
-        class="flex flex-wrap items-center gap-x-6 gap-y-1"
+        class="flex min-h-8.5 flex-wrap items-center gap-x-5 gap-y-1 pt-2.5"
         data-test="version-compare-arm-summary"
       >
         <VersionWindowCard
@@ -68,8 +53,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :version="armAMeta?.version ?? ''"
           :window="windows.a"
           :trace-count="result?.nA ?? 0"
-          :limited-by="windows.limitedBy"
-          :delta-hours="deltaHours"
         />
         <VersionWindowCard
           arm="b"
@@ -77,61 +60,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :version="armBMeta?.version ?? ''"
           :window="windows.b"
           :trace-count="result?.nB ?? 0"
-          :limited-by="windows.limitedBy"
-          :delta-hours="deltaHours"
         />
-      </div>
-
-      <!-- Delta strip waits on the raw-sample bootstrap (slowest queries); show a
-           card-shaped skeleton row while loading so it never looks frozen. -->
-      <div
-        v-if="loading && !result"
-        class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6"
-        data-test="version-compare-strip-skeleton"
-      >
-        <OSkeleton v-for="n in 6" :key="n" type="rect" class="rounded-surface h-20" />
-      </div>
-      <VersionDeltaStrip v-else-if="result" :result="result" />
-      <VersionErrorDiff
-        v-if="result"
-        :error-diff="props.errorDiff ?? null"
-        :version-a="armAMeta?.version ?? selectedA"
-        :version-b="armBMeta?.version ?? selectedB"
-      />
-      <span
-        v-if="sampledNote"
-        class="text-text-muted text-xs"
-        data-test="version-compare-sampled-note"
-      >
-        {{ sampledNote }}
-      </span>
-
-      <!-- Chart header: the Align toggle sits WITH the trend chart because that's
-           what it reshapes (the x-axis). Manual mode reveals the two per-arm date
-           pickers here too. Matches how o11y tools (Grafana/Sentry) place
-           the overlay/align control on the chart, separate from entity selection. -->
-      <div v-if="windows" class="flex flex-col gap-2" data-test="version-compare-chart-header">
-        <div class="flex flex-wrap items-center gap-3">
-          <OToggleGroup
-            :model-value="align"
-            type="single"
-            data-test="version-compare-bar-align"
-            :label="t('aiObservability.versionCompare.bar.align')"
-            @update:model-value="(v: unknown) => onAlignChange(v as AlignMode)"
-          >
-            <OToggleGroupItem value="sinceRollout" size="sm">
-              {{ t("aiObservability.versionCompare.bar.alignSinceRollout") }}
-            </OToggleGroupItem>
-            <OToggleGroupItem value="sameWallClock" size="sm">
-              {{ t("aiObservability.versionCompare.bar.alignSameWallClock") }}
-            </OToggleGroupItem>
-            <OToggleGroupItem value="manual" size="sm">
-              {{ t("aiObservability.versionCompare.bar.alignManual") }}
-            </OToggleGroupItem>
-          </OToggleGroup>
-
-          <!-- Manual: per-arm editable date windows. In aligned modes, a compact
-               "auto: 8m" caption per arm instead (so the row height is stable). -->
+        <VersionCompareBanner
+          :overlap="windows.overlap"
+          :enough-sample="result?.enoughSample ?? true"
+          :n-a="result?.nA ?? 0"
+          :n-b="result?.nB ?? 0"
+        />
+        <span
+          v-if="methodNote"
+          class="text-text-secondary inline-flex cursor-help"
+          data-test="version-compare-sampled-note"
+        >
+          <OIcon name="info" size="sm" />
+          <OTooltip :content="methodNote" />
+        </span>
+        <div class="flex-1" />
+        <div class="flex items-center gap-2" data-test="version-compare-chart-header">
           <template v-if="align === 'manual'">
             <DateTime
               auto-apply
@@ -152,53 +97,92 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @on:date-change="(v: unknown) => onManualDateChange('b', v)"
             />
           </template>
-          <span v-else class="text-text-muted text-xs" data-test="version-compare-auto-window">
-            <span class="text-accent">{{ armAMeta?.version ?? selectedA }}</span> {{ autoWindowA }}
-            <span class="text-text-muted mx-1">·</span>
-            <span class="text-series-b">{{ armBMeta?.version ?? selectedB }}</span>
-            {{ autoWindowB }}
-          </span>
+          <OToggleGroup
+            :model-value="align"
+            type="single"
+            data-test="version-compare-bar-align"
+            :label="t('aiObservability.versionCompare.bar.align')"
+            @update:model-value="(v: unknown) => onAlignChange(v as AlignMode)"
+          >
+            <OToggleGroupItem value="sinceRollout" size="sm">
+              {{ t("aiObservability.versionCompare.bar.alignSinceRollout") }}
+            </OToggleGroupItem>
+            <OToggleGroupItem value="sameWallClock" size="sm">
+              {{ t("aiObservability.versionCompare.bar.alignSameWallClock") }}
+            </OToggleGroupItem>
+            <OToggleGroupItem value="manual" size="sm">
+              {{ t("aiObservability.versionCompare.bar.alignManual") }}
+            </OToggleGroupItem>
+          </OToggleGroup>
         </div>
       </div>
-
-      <OSkeleton
-        v-if="loading && !windows"
-        type="rect"
-        class="rounded-surface h-55 w-full"
-        data-test="version-compare-chart-skeleton"
-      />
-      <!-- A line needs >=2 points per series. In sameWallClock mode a wide page
-           window can collapse a short-lived version into a single coarse
-           histogram bucket (one point → nothing to draw), so guide the user to
-           narrow the range instead of showing a blank grid. -->
-      <div
-        v-else-if="windows && !chartPlottable"
-        class="rounded-surface border-border-default bg-surface-panel flex h-55 items-center justify-center border px-4 text-center"
-        data-test="version-overlay-chart-lowres"
+      <KpiCardRow
+        v-if="loading && !result"
+        :columns="6"
+        class="mt-2.5 mb-2.5"
+        data-test="version-compare-strip-skeleton"
       >
-        <span class="text-text-muted text-xs">{{
-          t("aiObservability.overlayChart.lowResolution")
-        }}</span>
-      </div>
-      <VersionOverlayChart
-        v-else-if="windows"
-        :series-a="overlaySeriesA"
-        :series-b="overlaySeriesB"
-        :mode="overlayMode"
-        :x-unit="overlayXUnit.key"
+        <OSkeleton v-for="n in 6" :key="n" type="rect" class="rounded-default h-[5.5rem]" />
+      </KpiCardRow>
+      <VersionDeltaStrip v-else-if="result" :result="result" class="mt-2.5 mb-2.5" />
+      <VersionErrorDiff
+        v-if="result"
+        :error-diff="props.errorDiff ?? null"
         :version-a="armAMeta?.version ?? selectedA"
         :version-b="armBMeta?.version ?? selectedB"
-        class="h-55"
+        class="mb-2.5"
       />
-    </OContent>
+      <div class="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+        <LLMPanelCard
+          v-for="chart in charts"
+          :key="chart.key"
+          :title="chart.title"
+          :data-test="`version-compare-chart-${chart.key}`"
+        >
+          <div class="h-56 p-2">
+            <OSkeleton
+              v-if="loading && !windows"
+              type="rect"
+              class="rounded-default h-full w-full"
+              data-test="version-compare-chart-skeleton"
+            />
+            <!-- A line needs two points per series; a wide wall-clock window can fold a short version into one bucket. -->
+            <div
+              v-else-if="windows && !chart.plottable"
+              class="flex h-full items-center justify-center px-4 text-center"
+              data-test="version-overlay-chart-lowres"
+            >
+              <span class="text-text-muted text-xs">{{
+                t("aiObservability.overlayChart.lowResolution")
+              }}</span>
+            </div>
+            <VersionOverlayChart
+              v-else-if="windows"
+              :series-a="chart.a"
+              :series-b="chart.b"
+              :mode="overlayMode"
+              :x-unit="overlayXUnit.key"
+              :version-a="armAMeta?.version ?? selectedA"
+              :version-b="armBMeta?.version ?? selectedB"
+              :format-y="chart.format"
+              :whole-numbers="chart.key === 'traces'"
+              class="h-full"
+            />
+          </div>
+        </LLMPanelCard>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { debounce } from "lodash-es";
-import { raw, useI18nTyped } from "@/types/i18n";
-import OContent from "@/lib/core/Content/OContent.vue";
+import { raw, useI18nTyped, type I18nKey } from "@/types/i18n";
+import KpiCardRow from "@/components/common/KpiCardRow.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import LLMPanelCard from "@/plugins/traces/LLMPanelCard.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import DateTime from "@/components/DateTime.vue";
@@ -216,7 +200,7 @@ import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
 import type { AlignMode, CompareWindows } from "@/plugins/traces/versionCompare/windows";
 import type { CompareResult } from "@/plugins/traces/versionCompare/compareResult";
-import { formatDuration } from "@/plugins/traces/versionCompare/formatDuration";
+import { formatDuration, formatMicros } from "@/plugins/traces/versionCompare/formatDuration";
 import type { LLMSparklineSeries } from "@/plugins/traces/composables/useLLMInsights";
 import type { ErrorDiff } from "@/services/gen-ai-agent-mapping.service";
 
@@ -234,6 +218,8 @@ const props = defineProps<{
   sampledNote?: string | null;
   /** Either arm's queries are in flight — drives the results skeleton. */
   loading?: boolean;
+  /** Selector of the scope-row slot the version pickers render into. */
+  pickersTarget?: string;
   /** Versions to open on (e.g. Release watch's card), A = new, B = previous. */
   initialPair?: { a: string; b: string } | null;
 }>();
@@ -323,18 +309,6 @@ const armBMeta = computed<GenAiAgentListItem | null>(
   () => props.versionList.find((v) => v.version === selectedB.value) ?? null,
 );
 
-// Short "auto:" caption for a resolved window, shown under each version picker in
-// non-manual modes so the Manual date-picker slot reserves its space (no layout
-// shift) and the user sees which window is in effect without opening anything.
-function autoWindowLabel(win?: { start: number; end: number }): string {
-  if (!win) return "";
-  return t("aiObservability.versionCompare.bar.autoWindow", {
-    duration: formatDuration((win.end - win.start) / 3_600_000_000),
-  });
-}
-const autoWindowA = computed(() => autoWindowLabel(props.windows?.a));
-const autoWindowB = computed(() => autoWindowLabel(props.windows?.b));
-
 const deltaHours = computed(() =>
   props.windows ? Math.max(0, props.windows.deltaMicros / 3_600_000_000) : 0,
 );
@@ -383,19 +357,22 @@ const wallClockOrigin = computed<number | null>(() => {
 //     series begin at x=0 — an apples-to-apples early-life overlay).
 //   - wall-clock (origin set): x = elapsed since the SHARED origin, so a later
 //     window sits further right — the real timeline the user picked.
+type ChartMetric = "traces" | "errorRate" | "p95Micros" | "cost";
+
 function toOverlayPoints(
+  metric: ChartMetric,
   series: LLMSparklineSeries | null,
   win: { start: number; end: number } | undefined,
   unit: XUnit,
   origin: number | null,
 ): OverlayPoint[] {
   if (!series || !win) return [];
-  const values = series.cost;
+  const values = series[metric];
   if (!values.length) return [];
   const span = winHours(win) * unit.perHour;
   // Wall-clock: how far THIS window's start sits past the shared origin.
   const offset =
-    origin == null ? 0 : Math.max(0, (win.start - origin) / 3_600_000_000) * unit.perHour;
+    origin === null ? 0 : Math.max(0, (win.start - origin) / 3_600_000_000) * unit.perHour;
   return values.map((y, i) => ({
     // Round x to 2 decimals: the axis is a value type, so an unrounded value
     // renders as a full-precision float tick (e.g. "2.1920511627906976").
@@ -407,20 +384,55 @@ function toOverlayPoints(
   }));
 }
 
-const overlaySeriesA = computed(() =>
-  toOverlayPoints(props.sparklinesA, props.windows?.a, overlayXUnit.value, wallClockOrigin.value),
-);
-const overlaySeriesB = computed(() =>
-  toOverlayPoints(props.sparklinesB, props.windows?.b, overlayXUnit.value, wallClockOrigin.value),
+const CHARTS: { key: ChartMetric; titleKey: I18nKey; format: (v: number) => string }[] = [
+  {
+    key: "traces",
+    titleKey: "aiObservability.panels.tracesOverTime.title",
+    format: (v) => v.toLocaleString(undefined, { maximumFractionDigits: 1 }),
+  },
+  {
+    key: "errorRate",
+    titleKey: "aiObservability.versionCompare.charts.errorRate",
+    format: (v) => `${v.toLocaleString(undefined, { maximumFractionDigits: 1 })}%`,
+  },
+  { key: "p95Micros", titleKey: "aiObservability.versionCompare.charts.p95", format: formatMicros },
+  {
+    key: "cost",
+    titleKey: "aiObservability.versionCompare.charts.cost",
+    format: (v) => `$${v.toLocaleString(undefined, { maximumFractionDigits: 4 })}`,
+  },
+];
+
+const charts = computed(() =>
+  CHARTS.map((c) => {
+    const a = toOverlayPoints(
+      c.key,
+      props.sparklinesA,
+      props.windows?.a,
+      overlayXUnit.value,
+      wallClockOrigin.value,
+    );
+    const b = toOverlayPoints(
+      c.key,
+      props.sparklinesB,
+      props.windows?.b,
+      overlayXUnit.value,
+      wallClockOrigin.value,
+    );
+    return { ...c, title: t(c.titleKey), a, b, plottable: a.length >= 2 || b.length >= 2 };
+  }),
 );
 
-// A line chart needs >=2 points on at least one series to draw anything. When
-// both arms collapse to a single bucket (common in sameWallClock over a wide
-// page window), there's nothing to plot — render the low-resolution note
-// instead of a blank grid.
-const chartPlottable = computed(
-  () => overlaySeriesA.value.length >= 2 || overlaySeriesB.value.length >= 2,
-);
+// How the numbers were taken stays one hover away: the clamped window and the sampling cap.
+const methodNote = computed(() => {
+  const w = props.windows;
+  const clamp = w?.limitedBy
+    ? t("aiObservability.versionCompare.windowCard.clamp", {
+        duration: formatDuration(deltaHours.value),
+      })
+    : "";
+  return raw([clamp, props.sampledNote ?? ""].filter(Boolean).join(" "));
+});
 
 function requestRun(manual?: {
   a?: { start: number; end: number };

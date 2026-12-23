@@ -2,7 +2,7 @@
 SPDX-License-Identifier: AGPL-3.0-or-later -->
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onBeforeUnmount } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
@@ -13,7 +13,7 @@ import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OFormFile from "@/lib/forms/File/OFormFile.vue";
 import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import threatIntel, { RemoveRefused, type IntelTable } from "@/services/threat_intel";
+import threatIntel, { type IntelTable } from "@/services/threat_intel";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import securityIntel, {
   MAX_LIST_INDICATORS,
@@ -37,8 +37,10 @@ const props = defineProps<{
   tables: IntelTable[];
   /** `type:indicator` keys already in each list, for de-duplication. */
   existingKeys: Record<string, string[]>;
-  /** Stored columns per list; an append must use exactly these. */
-  tableColumns: Record<string, string[]>;
+  /** Lists whose stored rows or feed status the page could not confirm; nothing may be appended. */
+  unwritableTables: string[];
+  /** The page's list inventory is loaded; until then nothing about the target is known. */
+  ready: boolean;
 }>();
 const emit = defineEmits<{ "update:open": [open: boolean]; saved: [table: string] }>();
 
@@ -49,6 +51,10 @@ const { canAuthor } = useSecurityAccess();
 const shown = computed(() => props.open && canAuthor.value);
 const { confirm } = useConfirmDialog();
 const FORM_ID = "security-intel-import-form";
+let disposed = false;
+onBeforeUnmount(() => (disposed = true));
+/** The page closed or the org changed since `org` was pinned, so a write would land elsewhere. */
+const stale = (org: string) => disposed || store.state.selectedOrganization?.identifier !== org;
 
 const schema = makeIntelImportSchema(t, () => props.mode);
 const defaults = computed(() =>
@@ -58,13 +64,36 @@ const severityOptions = computed(() =>
   INTEL_SEVERITIES.map((s) => ({ label: t(`siem.severity.${s}`), value: s })),
 );
 
+/** Replacing drops every row, the schema and settings, so ask whenever the list exists on the server. */
+async function replaceConfirmed(org: string, table: string, known: boolean) {
+  if (!known && !(await threatIntel.tableExists(org, table))) return true;
+  return confirm({
+    title: t("siem.intel.form.replaceTitle"),
+    message: t("siem.intel.form.replaceMessage", { table }),
+    confirmLabel: t("siem.intel.form.replaceConfirm"),
+  });
+}
+
+function refuseUnready() {
+  if (props.ready) return false;
+  toast({ variant: "error", message: t("siem.intel.listsNotLoaded") });
+  return true;
+}
+
 async function onSubmit(value: IntelImportForm) {
-  if (!canAuthor.value) return;
-  const org = store.state.selectedOrganization.identifier;
+  const org: string = store.state.selectedOrganization?.identifier ?? "";
+  if (!canAuthor.value || !org || refuseUnready()) return;
   const table = intelTableName(value.list);
   const existing = props.tables.find((tb) => tb.name === table);
+  // An append needs the list's columns, current indicators and feed status, all confirmed.
+  if (value.append && props.unwritableTables.includes(table)) {
+    toast({ variant: "error", message: t("siem.intel.form.notVerified", { table }) });
+    return;
+  }
   try {
     if (props.mode === "url") {
+      if (!value.append && !(await replaceConfirmed(org, table, !!existing))) return;
+      if (stale(org) || refuseUnready()) return;
       // A file-fed list cannot become a feed (and vice versa) — the server refuses.
       await threatIntel.importUrl(org, table, value.url.trim(), value.append);
       toast({ variant: "success", message: t("siem.intel.form.feedQueued", { table }) });
@@ -129,40 +158,49 @@ async function onSubmit(value: IntelImportForm) {
         return;
       }
       parsed.indicators = fresh;
-      // Replacing drops every row, the schema and settings; say so first.
-      if (!value.append && existing) {
-        const ok = await confirm({
-          title: t("siem.intel.form.replaceTitle"),
-          message: t("siem.intel.form.replaceMessage", { table }),
-          confirmLabel: t("siem.intel.form.replaceConfirm"),
-        });
-        if (!ok) return;
+      if (!value.append && !(await replaceConfirmed(org, table, !!existing))) return;
+      if (stale(org) || refuseUnready()) return;
+      // A refresh while the file was checked can find the list no longer confirmed.
+      if (value.append && props.unwritableTables.includes(table)) {
+        toast({ variant: "error", message: t("siem.intel.form.notVerified", { table }) });
+        return;
       }
-      await threatIntel.upload(org, table, fresh, value.append, props.tableColumns[table] ?? []);
-      toast({
-        variant: parsed.invalid ? "warning" : "success",
-        message: parsed.invalid
-          ? t(
-              "siem.intel.form.importedSkipped",
-              { n: parsed.indicators.length, skipped: parsed.invalid, table },
-              parsed.invalid,
-            )
-          : t(
-              "siem.intel.form.added",
-              { n: parsed.indicators.length, table },
-              parsed.indicators.length,
-            ),
-      });
+      // An append reports what the server stored; it skips indicators added since the page loaded.
+      const { added, duplicates } = value.append
+        ? await threatIntel.addIndicators(org, table, fresh)
+        : await threatIntel
+            .replaceList(org, table, fresh)
+            .then(() => ({ added: fresh.length, duplicates: 0 }));
+      toast(
+        parsed.invalid
+          ? {
+              variant: "warning",
+              message: t(
+                "siem.intel.form.importedSkipped",
+                { n: added, skipped: parsed.invalid, table },
+                parsed.invalid,
+              ),
+            }
+          : !added
+            ? { variant: "info", message: t("siem.intel.form.allPresent", { table }) }
+            : {
+                variant: "success",
+                message: duplicates
+                  ? t(
+                      "siem.intel.form.addedSkippedDupes",
+                      { n: added, table, dupes: duplicates },
+                      added,
+                    )
+                  : t("siem.intel.form.added", { n: added, table }, added),
+              },
+      );
     }
     emit("saved", table);
     emit("update:open", false);
   } catch (e: any) {
     toast({
       variant: "error",
-      message:
-        e instanceof RemoveRefused
-          ? t("siem.intel.form.noIndicatorColumnIn", { table })
-          : (e?.response?.data?.message ?? e?.message ?? t("siem.intel.form.saveFailed")),
+      message: e?.response?.data?.message ?? e?.message ?? t("siem.intel.form.saveFailed"),
     });
   }
 }

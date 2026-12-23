@@ -175,7 +175,7 @@ async fn count_slices(
     let mut rows = Vec::with_capacity(ranges.len());
     for result in run_slices(ctx, label, reqs).await {
         match result {
-            Ok(res) if !res.is_partial => rows.push(res.total),
+            Ok(res) if !res.is_partial => rows.push(res.total_hits()),
             Ok(res) => {
                 log::warn!(
                     "[PATTERNS trace_id {}] Pattern extraction: slice count partial, using sample shares: {:?}",

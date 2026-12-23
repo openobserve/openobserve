@@ -34,6 +34,7 @@ const stream = {
     keyword: string = "",
     sort: string = "",
     asc: boolean = false,
+    requestConfig?: AxiosRequestConfig,
   ) => {
     let url = `/api/${segment(org_identifier)}/streams`;
 
@@ -56,7 +57,7 @@ const stream = {
     if (schema) {
       url += url.indexOf("?") > 0 ? "&fetchSchema=" + schema : "?fetchSchema=" + schema;
     }
-    return http().get(url);
+    return requestConfig ? http().get(url, requestConfig) : http().get(url);
   },
 
   schema: (
@@ -135,27 +136,6 @@ const stream = {
     return http({
       headers,
     }).get(url);
-  },
-
-  // Thia API is just used for service_name and operation_name fields
-  tracesFieldValues: ({
-    org_identifier,
-    stream_name,
-    fields,
-    size,
-    start_time,
-    end_time,
-    filter,
-    type,
-    keyword,
-  }: any) => {
-    const fieldsString = fields.join(",");
-    let url = `/api/${segment(org_identifier)}/${segment(stream_name)}/_values?fields=${fieldsString}&size=${size}&start_time=${start_time}&end_time=${end_time}`;
-    if (filter) url = url + `&filter=${filter}`;
-    if (type) url += "&type=" + type;
-    if (keyword) url += "&keyword=" + keyword;
-
-    return http().get(url);
   },
 
   labelValues: ({ org_identifier, stream_name, start_time, end_time, label }: any) => {

@@ -11,52 +11,16 @@
  *   3. The drawer closes when clicking the overlay.
  *
  * Modelled after: tests/ui-testing/playwright-tests/Alerts/alerts-advanced.spec.js
- * Navigation reuses the shared PageManager / AlertsPage page-object methods
- * (fillAlertName / selectStreamType / selectStreamByName / openAdvancedTab) so
- * selectors stay in one place and match the real wizard.
+ * Navigation goes through AlertsPage.openNewAlertOnAdvancedTab (starter menu, header name,
+ * stream, Advanced tab) so selectors stay in one place and match the real editor.
  */
 
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
-const logData = require('../../fixtures/log.json');
-const { getOrgIdentifier } = require('../utils/cloud-auth.js');
 
-const NETWORK_IDLE_TIMEOUT_MS = 30000;
 const TEST_STREAM = 'e2e_automate';
-
-/**
- * Open an OSelect dropdown by clicking its trigger until aria-expanded is true.
- * Used only for the in-drawer preview select (no page-object method covers it).
- */
-async function openOSelectDropdown(page, rootLocator, { retries = 5, settleMs = 400 } = {}) {
-    const trigger = rootLocator.locator('[data-test$="-trigger"]').first();
-    await trigger.waitFor({ state: 'visible', timeout: 5000 });
-    for (let i = 0; i < retries; i++) {
-        if ((await trigger.getAttribute('aria-expanded')) === 'true') return;
-        await trigger.click();
-        await page.waitForTimeout(settleMs);
-    }
-}
-
-/**
- * Navigate to the alert creation wizard and land on the Advanced tab, using the
- * shared AlertsPage page-object methods (single source of truth for selectors).
- * Minimal steps only — we do not create the alert.
- */
-async function navigateToAdvancedTab(page, pm) {
-    const alertsUrl = `${logData.alertUrl}?org_identifier=${getOrgIdentifier()}`;
-    await page.goto(alertsUrl);
-    await page.waitForLoadState('networkidle', { timeout: NETWORK_IDLE_TIMEOUT_MS }).catch(() => {});
-
-    const uniqueSuffix = Math.random().toString(36).substring(2, 8);
-    await pm.alertsPage.clickAddAlertButton();
-    await pm.alertsPage.fillAlertName('auto_helpdrawer_smoke_' + uniqueSuffix);
-    await pm.alertsPage.selectStreamType('logs');
-    await pm.alertsPage.selectStreamByName(TEST_STREAM);
-    await pm.alertsPage.openAdvancedTab();
-    testLogger.info('Navigated to Advanced tab');
-}
+const ALERT_NAME_PREFIX = 'auto_helpdrawer_smoke_';
 
 test.describe('Alerts — Additional Settings Help Drawer', {
     tag: ['@alerts-help-drawer', '@smoke', '@alerts', '@P1'],
@@ -75,7 +39,7 @@ test.describe('Alerts — Additional Settings Help Drawer', {
     test('clicking the "Learn more" link opens the help drawer and shows current-section content', {
         tag: ['@alerts-help-drawer', '@smoke', '@alerts'],
     }, async ({ page }) => {
-        await navigateToAdvancedTab(page, pm);
+        await pm.alertsPage.openNewAlertOnAdvancedTab(ALERT_NAME_PREFIX + Date.now(), TEST_STREAM);
 
         // The "Learn more" help trigger lives next to the Template Override field.
         // (data-test kept as advanced-template-info-btn for selector stability.)
@@ -99,7 +63,7 @@ test.describe('Alerts — Additional Settings Help Drawer', {
     test('selecting a template in the panel preview dropdown does not change the form Template Override select', {
         tag: ['@alerts-help-drawer', '@smoke', '@alerts'],
     }, async ({ page }) => {
-        await navigateToAdvancedTab(page, pm);
+        await pm.alertsPage.openNewAlertOnAdvancedTab(ALERT_NAME_PREFIX + Date.now(), TEST_STREAM);
 
         // Open drawer via the Template Override "Learn more" trigger
         const learnMore = pm.alertsPage.getHelpDrawerTemplateInfoBtn();
@@ -112,23 +76,12 @@ test.describe('Alerts — Additional Settings Help Drawer', {
         const beforeText = await formSelect.textContent();
         testLogger.info('Template Override value before panel interaction', { beforeText });
 
-        // Open the panel preview template select and pick first available option
-        const previewSelect = pm.alertsPage.getHelpPreviewTemplateSelect();
-        await previewSelect.waitFor({ state: 'visible', timeout: 5000 });
-        await openOSelectDropdown(page, previewSelect);
-
-        // If there are options, pick the first; if not, just close the dropdown
+        // The Add button needs at least one template, so the preview always offers one to pick.
+        await pm.alertsPage.openHelpPreviewTemplateSelect();
         const previewOption = pm.alertsPage.getHelpPreviewTemplateFirstOption();
-        const hasOption = await previewOption.isVisible({ timeout: 3000 }).catch(() => false);
-        if (hasOption) {
-            await previewOption.click();
-            testLogger.info('Selected first template in panel preview dropdown');
-        } else {
-            // No templates installed — press Escape to close dropdown
-            await page.keyboard.press('Escape');
-            testLogger.info('No preview options available; skipped selection (still validates isolation)');
-        }
-        await page.waitForTimeout(300);
+        await expect(previewOption).toBeVisible({ timeout: 5000 });
+        await previewOption.click();
+        testLogger.info('Selected first template in panel preview dropdown');
 
         // Assert: form select value must be unchanged — Apply is required to commit
         const afterText = await formSelect.textContent();
@@ -142,7 +95,7 @@ test.describe('Alerts — Additional Settings Help Drawer', {
     test('drawer closes when clicking the overlay', {
         tag: ['@alerts-help-drawer', '@smoke', '@alerts'],
     }, async ({ page }) => {
-        await navigateToAdvancedTab(page, pm);
+        await pm.alertsPage.openNewAlertOnAdvancedTab(ALERT_NAME_PREFIX + Date.now(), TEST_STREAM);
 
         // Open drawer via the Template Override "Learn more" trigger
         const learnMore = pm.alertsPage.getHelpDrawerTemplateInfoBtn();
@@ -168,7 +121,7 @@ test.describe('Alerts — Additional Settings Help Drawer', {
     test('Additional Variables help collapses the built-in variables list until expanded', {
         tag: ['@alerts-help-drawer', '@smoke', '@alerts'],
     }, async ({ page }) => {
-        await navigateToAdvancedTab(page, pm);
+        await pm.alertsPage.openNewAlertOnAdvancedTab(ALERT_NAME_PREFIX + Date.now(), TEST_STREAM);
 
         // Open the Additional Variables "Learn more" trigger
         const learnMore = pm.alertsPage.getHelpDrawerVariablesInfoBtn();

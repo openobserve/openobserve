@@ -167,7 +167,11 @@ import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import ColorSwatchPicker from "../ColorSwatchPicker.vue";
 import { chartColor } from "@/utils/chartTheme";
 import { getColorPalette } from "@/utils/dashboard/colorPalette";
-import { formatUnitValue, getUnitValue } from "@/utils/dashboard/convertDataIntoUnitValue";
+import {
+  clampDecimals,
+  formatUnitValue,
+  getUnitValue,
+} from "@/utils/dashboard/convertDataIntoUnitValue";
 
 type ThresholdMode = "absolute" | "percentage";
 type ThresholdShowAs = "color_line" | "color" | "line" | "color_band" | "dashed_line";
@@ -307,10 +311,7 @@ const baseCaption = computed(() =>
 const placeholder = computed(() => t("dashboard.thresholdPlaceholder", { example: raw("500") }));
 const errorText = (): I18nText =>
   isPercent.value ? t("dashboard.thresholdErrorPercent") : t("dashboard.thresholdErrorEnterNumber");
-const decimalsValue = computed(() => {
-  const n = Number(props.decimals);
-  return props.decimals === null || props.decimals === "" || !Number.isFinite(n) ? 2 : n;
-});
+const decimalsValue = computed(() => clampDecimals(props.decimals));
 
 let nextRowId = 0;
 const newRowId = () => ++nextRowId;

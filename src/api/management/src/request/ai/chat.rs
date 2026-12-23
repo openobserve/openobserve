@@ -50,7 +50,8 @@ use {
                 upstream_retry_after,
             },
             toolsets::push::{
-                load_agent_tools, load_turn_memory, report_unavailable, unregistered,
+                AgentTools, load_agent_skills, load_agent_tools, load_turn_memory,
+                report_unavailable, unregistered,
             },
         },
         common::{
@@ -59,6 +60,7 @@ use {
         },
     },
     openobserve_api_common::auth::delegation::DelegatedCaller,
+    openobserve_core::ai_chat::grants::turn_grants,
     std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -158,7 +160,7 @@ const MAX_TURN_CLIENT_ID_BYTES: usize = 128;
 
 /// The RCA agent's context contract (`RcaContext`, `is_reanalysis`); o2-ai routes on key presence.
 #[cfg(feature = "enterprise")]
-const RCA_CONTEXT_KEYS: [&str; 10] = [
+const RCA_CONTEXT_KEYS: [&str; 18] = [
     "subject_type",
     "subject_id",
     "incident_id",
@@ -169,6 +171,14 @@ const RCA_CONTEXT_KEYS: [&str; 10] = [
     "stream",
     "dimensions",
     "is_reanalysis",
+    "impact_start_at",
+    "first_alert_at_us",
+    "window_start_us",
+    "window_end_us",
+    "fired_at_us",
+    "affected_services",
+    "history_reads_allowed",
+    "capabilities",
 ];
 
 /// Client keys an RCA chat keeps: display fields, timezone, locale and the door; never RCA inputs.
@@ -681,6 +691,7 @@ impl TurnAudit {
                 trace_id: Some(self.trace_id.clone()),
             },
             delegated: self.delegated.clone(),
+            mobile: None,
             fleet_id: None,
             target: None,
             v2: Default::default(),
@@ -740,6 +751,9 @@ struct StreamTurn {
 #[cfg(feature = "enterprise")]
 struct TurnTools {
     mode: Option<ChatMode>,
+    org_id: String,
+    /// The chatting user, whose `ai_toolsets` and `ai_memory` grants in `org_id` bound the turn.
+    user_id: String,
     memory_owner: Option<String>,
     delegated: bool,
     persisted: bool,
@@ -747,13 +761,17 @@ struct TurnTools {
 
 #[cfg(feature = "enterprise")]
 impl TurnTools {
-    async fn load_into(self, org_id: &str, query: &mut QueryRequest) {
-        let mut tools = load_agent_tools(org_id).await;
+    async fn load_into(self, query: &mut QueryRequest) {
+        let org_id = self.org_id.as_str();
+        let grants = turn_grants(org_id, &self.user_id).await;
+        let mut tools =
+            load_turn_toolsets(org_id, self.mode, |id| grants.may_use(org_id, id)).await;
         tools.mcps = turn_tools(self.mode, tools.mcps);
         tools.unavailable = turn_tools(self.mode, tools.unavailable);
         let memory = load_turn_memory(
             org_id,
             self.memory_owner.as_deref(),
+            grants.shared_memory,
             self.delegated,
             self.persisted,
             &mut tools.mcps,
@@ -770,14 +788,13 @@ impl TurnTools {
     /// before reaching o2-ai.
     async fn load_stoppable(
         self,
-        org_id: &str,
         query: &mut QueryRequest,
         mut stop: o2_enterprise::enterprise::ai::chat::registry::CancelSignal,
     ) {
         tokio::select! {
             biased;
             _ = stop.cancelled() => {}
-            () = self.load_into(org_id, query) => {}
+            () = self.load_into(query) => {}
         }
     }
 }
@@ -941,18 +958,19 @@ async fn turn_agent_and_context(
     session_id: Option<&str>,
     context: serde_json::Value,
     (mode, agent): (Option<ChatMode>, Option<TurnAgent>),
-) -> (&'static str, serde_json::Value) {
+) -> Result<(&'static str, serde_json::Value), openobserve_core::authz::unavailable::AuthzUnavailable>
+{
     if let Some(agent) = agent {
         return named_agent_and_context(org_id, user_id, context, agent).await;
     }
     match mode {
         Some(ChatMode::GenerateQuery) => {
             let (_, context) = agent_for_mode(mode, context, None);
-            (GENERATE_QUERY_AGENT_TYPE, context)
+            Ok((GENERATE_QUERY_AGENT_TYPE, context))
         }
         Some(ChatMode::Chat) => {
-            let rca = incident_rca_context(org_id, user_id, &context).await;
-            agent_for_mode(mode, context, rca)
+            let rca = incident_rca_context(org_id, user_id, &context).await?;
+            Ok(agent_for_mode(mode, context, rca))
         }
         _ => session_agent_and_context(org_id, user_id, session_id, context).await,
     }
@@ -965,17 +983,18 @@ async fn named_agent_and_context(
     user_id: &str,
     context: serde_json::Value,
     agent: TurnAgent,
-) -> (&'static str, serde_json::Value) {
+) -> Result<(&'static str, serde_json::Value), openobserve_core::authz::unavailable::AuthzUnavailable>
+{
     let rca = match agent {
-        TurnAgent::Sre => incident_rca_context(org_id, user_id, &context).await,
+        TurnAgent::Sre => incident_rca_context(org_id, user_id, &context).await?,
         _ => None,
     };
     let (default_agent, context) = select_chat_agent(context, rca);
-    match agent {
+    Ok(match agent {
         TurnAgent::Sre => (SRE_CHAT_AGENT_TYPE, context),
         TurnAgent::GenerateQuery => (GENERATE_QUERY_AGENT_TYPE, context),
         TurnAgent::O2Ai | TurnAgent::Unsupported => (default_agent, context),
-    }
+    })
 }
 
 /// The agent a turn runs, given the incident context the caller cleared the RCA bar for.
@@ -1000,9 +1019,10 @@ async fn chat_agent_and_context(
     org_id: &str,
     user_id: &str,
     context: serde_json::Value,
-) -> (&'static str, serde_json::Value) {
-    let rca = incident_rca_context(org_id, user_id, &context).await;
-    select_chat_agent(context, rca)
+) -> Result<(&'static str, serde_json::Value), openobserve_core::authz::unavailable::AuthzUnavailable>
+{
+    let rca = incident_rca_context(org_id, user_id, &context).await?;
+    Ok(select_chat_agent(context, rca))
 }
 
 /// The incident's RCA context, only when the caller clears the RCA endpoint's own bar.
@@ -1011,12 +1031,14 @@ async fn incident_rca_context(
     org_id: &str,
     user_id: &str,
     context: &serde_json::Value,
-) -> Option<RcaContext> {
-    let incident_id = context.get("incident_id").and_then(|v| v.as_str())?;
-    if !can_run_incident_rca(org_id, user_id, incident_id).await {
-        return None;
+) -> Result<Option<RcaContext>, openobserve_core::authz::unavailable::AuthzUnavailable> {
+    let Some(incident_id) = context.get("incident_id").and_then(|v| v.as_str()) else {
+        return Ok(None);
+    };
+    if !try_can_run_incident_rca(org_id, user_id, incident_id).await? {
+        return Ok(None);
     }
-    Some(
+    Ok(Some(
         o2_enterprise::enterprise::alerts::rca_service::build_incident_context(
             org_id,
             incident_id,
@@ -1024,7 +1046,7 @@ async fn incident_rca_context(
             None,
         )
         .await,
-    )
+    ))
 }
 
 /// An existing chat keeps its stored agent, so an Ask chat reopened over an incident never becomes
@@ -1035,9 +1057,10 @@ async fn session_agent_and_context(
     user_id: &str,
     session_id: Option<&str>,
     context: serde_json::Value,
-) -> (&'static str, serde_json::Value) {
+) -> Result<(&'static str, serde_json::Value), openobserve_core::authz::unavailable::AuthzUnavailable>
+{
     if keeps_default_agent(stored_agent(org_id, session_id).await.as_deref()) {
-        return select_chat_agent(context, None);
+        return Ok(select_chat_agent(context, None));
     }
     chat_agent_and_context(org_id, user_id, context).await
 }
@@ -1061,28 +1084,32 @@ fn keeps_default_agent(stored_agent_type: Option<&str>) -> bool {
 }
 
 /// Matches the RCA endpoint: RCA enabled, incident in this org, its route read and the handler's
-/// own grant.
+/// own grant. An OpenFGA outage on any of its checks is `Err`.
 #[cfg(feature = "enterprise")]
-pub(crate) async fn can_run_incident_rca(org_id: &str, user_id: &str, incident_id: &str) -> bool {
+pub(crate) async fn try_can_run_incident_rca(
+    org_id: &str,
+    user_id: &str,
+    incident_id: &str,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
     let incidents = &get_o2_config().incidents;
     if !incidents.enabled || !incidents.rca_enabled {
-        return false;
+        return Ok(false);
     }
     match infra::table::alert_incidents::get(org_id, incident_id).await {
         Ok(Some(_)) => {}
-        Ok(None) => return false,
+        Ok(None) => return Ok(false),
         Err(e) => {
             log::error!("[org_id:{org_id}] failed to load incident for AI chat: {e}");
-            return false;
+            return Ok(false);
         }
     }
     let Some(route) = incident_rca_route(org_id, incident_id) else {
-        return false;
+        return Ok(false);
     };
     let Some((object_type, object_id)) = route.o2_type.split_once(':') else {
-        return false;
+        return Ok(false);
     };
-    let route_allowed = openobserve_core::auth::check_permissions(
+    let route_allowed = openobserve_core::auth::try_check_permissions(
         object_id,
         &route.org_id,
         user_id,
@@ -1093,18 +1120,22 @@ pub(crate) async fn can_run_incident_rca(org_id: &str, user_id: &str, incident_i
         route.use_self_context,
         route.use_self_parent,
     )
-    .await;
-    // The route only checks a read; the RCA handler's own rule decides who may start a run.
-    route_allowed
-        && crate::request::security::guard_case_or_incidents(
-            org_id,
-            user_id,
-            incident_id,
-            "PUT",
-            "POST",
-        )
-        .await
-        .is_ok()
+    .await?;
+    if !route_allowed {
+        return Ok(false);
+    }
+    // The RCA handler's own rule (`guard_case_or_incidents` PUT/POST); an outage stays `Err`.
+    use crate::request::security::{
+        incident_touches_siem, try_incidents_allowed, try_security_allowed,
+    };
+    if !incident_touches_siem(org_id, incident_id).await {
+        return try_incidents_allowed(org_id, user_id, "POST").await;
+    }
+    let allowed = try_security_allowed(org_id, user_id, "PUT").await?;
+    if allowed {
+        o2_enterprise::enterprise::security::audit::mark();
+    }
+    Ok(allowed)
 }
 
 #[cfg(feature = "enterprise")]
@@ -1131,6 +1162,10 @@ fn select_chat_agent(
         return (DEFAULT_AGENT_TYPE, context);
     };
     let mut rca_context = serde_json::to_value(rca).expect("RcaContext is plain data");
+    // A case's chat turn gets no earlier analysis, whatever the context builder filled in.
+    if rca_context.get("history_reads_allowed") == Some(&serde_json::Value::Bool(false)) {
+        openobserve_core::alerts::rca_capabilities::block_history(&mut rca_context);
+    }
     if let (Some(obj), Some(client)) = (rca_context.as_object_mut(), context.as_object()) {
         for key in RCA_CHAT_CLIENT_KEYS {
             if let Some(value) = client.get(key) {
@@ -1200,6 +1235,19 @@ fn turn_mode_problem(mode: Option<ChatMode>, ephemeral: bool) -> Option<&'static
 #[cfg(feature = "enterprise")]
 fn rca_mode_refused(mode: Option<ChatMode>) -> Option<&'static str> {
     (mode == Some(ChatMode::Rca)).then_some(RCA_MODE_REFUSED)
+}
+
+/// The query helper gets no MCP, so its turn reads no MCP secret.
+#[cfg(feature = "enterprise")]
+async fn load_turn_toolsets(
+    org_id: &str,
+    mode: Option<ChatMode>,
+    may_use: impl Fn(&str) -> bool,
+) -> AgentTools {
+    if mode == Some(ChatMode::GenerateQuery) {
+        return load_agent_skills(org_id, may_use).await;
+    }
+    load_agent_tools(org_id, may_use).await
 }
 
 /// The org's tools a turn may carry: the query helper gets no third-party MCP tools.
@@ -1346,13 +1394,13 @@ fn declines(body: &[u8]) -> bool {
         .is_ok_and(|body| body.get("approved") == Some(&Value::Bool(false)))
 }
 
-/// The body o2-ai gets: `org_id` is the authorized path org, `approved` true only for JSON `true`.
+/// The body o2-ai gets: `org_id` is the authorized path org. `approved` goes through only as the
+/// client sent it, so an answer or an extension never gains a decision; [`confirm_body_problem`]
+/// has already refused a non-boolean `approved` and a body that decides nothing.
 #[cfg(any(feature = "enterprise", test))]
 fn bind_confirm_body_to_org(body: &[u8], org_id: &str, caller: &str) -> Option<Value> {
     let mut value: serde_json::Value = serde_json::from_slice(body).ok()?;
     let object = value.as_object_mut()?;
-    let approved = object.get("approved") == Some(&Value::Bool(true));
-    object.insert("approved".to_string(), Value::Bool(approved));
     object.insert("org_id".to_string(), serde_json::Value::from(org_id));
     // o2-ai signs this email, which must equal the one the MCP check compares.
     object.remove("user_email");
@@ -1393,8 +1441,8 @@ fn confirm_id(body: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Why a `/confirm` body is malformed: ids, `scope`, `items`, `reply`, `answer` and `extend` are
-/// typed.
+/// Why a `/confirm` body is malformed: ids, `scope`, `items`, `reply`, `answer`, `extend` and
+/// `approved` are typed, and a body without `approved` must answer a question or extend a card.
 #[cfg(any(feature = "enterprise", test))]
 fn confirm_body_problem(body: &[u8]) -> Option<&'static str> {
     let Ok(Value::Object(body)) = serde_json::from_slice::<Value>(body) else {
@@ -1410,6 +1458,18 @@ fn confirm_body_problem(body: &[u8]) -> Option<&'static str> {
     }
     if !is("extend", Value::is_boolean) {
         return Some("extend must be a boolean");
+    }
+    if !is("approved", Value::is_boolean) {
+        return Some("approved must be true or false");
+    }
+    // A missing decision is refused, never read as a denial of the pending card.
+    let decides = body.contains_key("approved")
+        || body.contains_key("answer")
+        || body.get("extend") == Some(&Value::Bool(true));
+    if !decides {
+        return Some(
+            "Confirmation must set approved to true or false, answer a question, or extend",
+        );
     }
     if !is("scope", |v| {
         v.as_str().is_some_and(|s| CONFIRM_SCOPES.contains(&s))
@@ -1503,7 +1563,7 @@ fn confirm_refusal(status: u16, body: &str) -> Response {
             AiErrorCode::TurnExpired,
             "The confirmation has expired; nothing was changed",
         ),
-        400 | 422 => (
+        400 | 413 | 422 => (
             AiErrorCode::InvalidRequest,
             "Autobot refused the confirmation body",
         ),
@@ -2111,9 +2171,7 @@ async fn prepare_confirm(
     caller: &str,
     body: &[u8],
 ) -> Result<(Vec<u8>, Option<ai_approvals::Model>), Response> {
-    if let Some(problem) = confirm_body_problem(body) {
-        return Err(error::invalid_request(problem));
-    }
+    // `confirm_action` has already refused a body `confirm_body_problem` names.
     // o2-ai refuses a card recorded for another org, so it gets the authorized path org.
     let Some(mut forward) = bind_confirm_body_to_org(body, org_id, caller) else {
         return Err(error::invalid_request(
@@ -2821,44 +2879,30 @@ async fn relay_response(resp: reqwest::Response) -> Response {
     (status, axum::Json(json)).into_response()
 }
 
-/// Request headers matching the passthrough patterns (exact names or `prefix*`).
-fn extract_passthrough_headers(
-    headers: &axum::http::HeaderMap,
-    passthrough_config: &str,
-) -> std::collections::HashMap<String, String> {
-    let mut result = std::collections::HashMap::new();
-
-    // Parse the passthrough config into patterns
-    let patterns: Vec<&str> = passthrough_config
-        .split(',')
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .collect();
-
-    for (header_name, header_value) in headers.iter() {
-        let header_name_lower = header_name.as_str().to_lowercase();
-
-        for pattern in &patterns {
-            let pattern_lower = pattern.to_lowercase();
-            let matches = if pattern_lower.ends_with('*') {
-                // Prefix match (e.g., "x-forwarded-*" matches "x-forwarded-for")
-                let prefix = &pattern_lower[..pattern_lower.len() - 1];
-                header_name_lower.starts_with(prefix)
-            } else {
-                // Exact match
-                header_name_lower == pattern_lower
-            };
-
-            if matches {
-                if let Ok(value) = header_value.to_str() {
-                    result.insert(header_name_lower.clone(), value.to_string());
-                }
-                break;
-            }
+/// Adds `user_id` and the client headers `patterns` lets through; a key already set is kept.
+#[cfg(feature = "enterprise")]
+fn add_client_headers(
+    forward: &mut std::collections::HashMap<String, String>,
+    user_id: &str,
+    client: &axum::http::HeaderMap,
+    patterns: &str,
+) {
+    if !user_id.is_empty() {
+        forward.insert("user_id".to_string(), user_id.to_string());
+    }
+    for name in client.keys() {
+        if forward.contains_key(name.as_str()) || !Ai::passes_through(patterns, name.as_str()) {
+            continue;
+        }
+        let last = client
+            .get_all(name)
+            .iter()
+            .rev()
+            .find_map(|value| value.to_str().ok());
+        if let Some(value) = last {
+            forward.insert(name.as_str().to_string(), value.to_string());
         }
     }
-
-    result
 }
 
 /// The audit body of a Slack turn: the question stays in Slack, `slack_event` names the message.
@@ -3274,46 +3318,7 @@ pub async fn feedback(Path(org_id): Path<String>, in_req: axum::extract::Request
     }
 }
 
-/// ConfirmAction - Proxy confirmation response to o2-sre-agent
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/confirm/{session_id}",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "ConfirmAction",
-    summary = "Confirm or reject a destructive AI tool action",
-    description = "Forwards user confirmation or rejection to the o2-sre-agent service \
-                   for a pending destructive tool call.",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("session_id" = String, Path, description = "Chat session ID")
-    ),
-    request_body(
-        content = Object,
-        description = "Decision on a card: `{id, approved, scope?, items?, reply?}`, where `id` \
-                       is the card's id (or its `call_id`), `scope` is `once`, `chat` or \
-                       `always` (only for a grantable card), `items` approves a subset of a \
-                       batch and `reply` declines with text. `{id, extend: true}` asks for more \
-                       time instead (at most three times) and answers the new `expires_at`. \
-                       `{request_id, answer}` answers an `ask_user` question.",
-        example = json!({"id": "apr_3f9c2e81a0b4d5c6e7f8", "approved": true, "scope": "once"}),
-    ),
-    responses(
-        (status = StatusCode::OK, description = "Decision applied: `{id, status, items[], resolved}` \
-            with per-item results and the `confirmation_resolved` frame (plus the legacy fields)", body = Object),
-        (status = StatusCode::BAD_REQUEST, description = "Invalid session ID, malformed body, or AI agent not configured", body = Object),
-        (status = StatusCode::NOT_FOUND, description = "No such card, or it expired (`reason`: `approval_not_found` / `approval_expired`)", body = Object),
-        (status = StatusCode::CONFLICT, description = "Already decided (`reason` `approval_resolved` with `resolved_by`, `at`) or not the pending card (`approval_mismatch`)", body = Object),
-        (status = StatusCode::INTERNAL_SERVER_ERROR, description = "The decision did not reach Autobot", body = Object),
-        (status = StatusCode::GATEWAY_TIMEOUT, description = "Autobot did not answer in time; the decision may still apply", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
+/// Proxy confirmation response to o2-sre-agent.
 pub async fn confirm_action(
     Path((org_id, session_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
@@ -3344,6 +3349,11 @@ pub async fn confirm_action(
                 return agent_not_configured_error();
             }
         };
+
+        // A malformed body is refused before it can take the chat-wide decision claim.
+        if let Some(problem) = confirm_body_problem(&body_bytes) {
+            return error::invalid_request(problem);
+        }
 
         // Validated before this caller-supplied segment is interpolated into an outbound URL.
         if !is_valid_session_id(&session_id) {
@@ -3444,47 +3454,7 @@ pub async fn confirm_action(
     }
 }
 
-/// CancelChat - stop the turn running in a conversation
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/chats/{session_id}/cancel",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "CancelChat",
-    summary = "Stop the AI turn running in a conversation",
-    description = "Stops generation for a chat session. With server-side chat persistence \
-                   enabled the browser no longer holds the connection to the agent, so \
-                   disconnecting does not stop the turn — this does, on whichever node runs it, \
-                   and what was generated up to that point stays saved. The JSON body may name \
-                   the turn (`{\"turn_id\": \"…\"}`); a turn that is not the one running is not \
-                   stopped. The answer is `{cancelled, owner_reached, turn_id}`: `owner_reached` \
-                   is false when nothing runs, or when neither the agent nor the node running \
-                   the turn answered in time. Without chat persistence only the user who started \
-                   the answer may stop it (403 `permission_denied`): a node streaming turns of \
-                   the chat refuses unless one is the caller's, and a node streaming none sends \
-                   it to the agent as the caller. Such a Stop ends the whole chat, so the answer \
-                   adds `chat_wide: true` and `stopped_turns`, the caller's own turns of it.",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("session_id" = String, Path, description = "Chat session ID")
-    ),
-    request_body(content = Object, description = "Send {} or `{\"turn_id\": \"…\"}`; the handler requires a JSON content type", content_type = "application/json"),
-    responses(
-        (status = StatusCode::OK, description = "Cancellation forwarded", body = Object,
-            example = json!({"cancelled": true, "owner_reached": true, "turn_id": "0199e7b2-6f0c-7a3e-a1b2-c3d4e5f60718"})),
-        (status = StatusCode::BAD_REQUEST, description = "Invalid session ID or AI agent not configured", body = Object),
-        (status = StatusCode::FORBIDDEN, description = "The conversation belongs to another user", body = Object),
-        (status = StatusCode::NOT_FOUND, description = "Unknown conversation", body = Object),
-        (status = StatusCode::UNSUPPORTED_MEDIA_TYPE, description = "The body is not JSON (send {})", body = Object),
-        (status = StatusCode::INTERNAL_SERVER_ERROR, description = "Internal Server Error", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
+/// Stop the turn running in a conversation.
 pub async fn cancel(
     Path((org_id, session_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
@@ -3527,41 +3497,7 @@ pub async fn cancel(
     }
 }
 
-/// SteerChat - add a message to the turn running in a conversation
-#[utoipa::path(
-    post,
-    path = "/{org_id}/ai/chats/{session_id}/steer",
-    context_path = "/api",
-    tag = "AI",
-    operation_id = "SteerChat",
-    summary = "Add a message to the running AI turn",
-    description = "Posts the user's message into the turn running in the chat without restarting \
-                   it; the agent reads it at its next step. Only the chat's owner may steer, and \
-                   only the running turn named by `turn_id`. 409 `no_active_turn` when that turn \
-                   is not running (or is ending), `turn_finalizing` when it is wrapping up; 429 \
-                   `steer_limit` when the turn takes no more messages; 503 when the agent cannot \
-                   be reached.",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("session_id" = String, Path, description = "Chat session ID")
-    ),
-    request_body(content = SteerChatRequest, description = "The running turn and the message", content_type = "application/json"),
-    responses(
-        (status = StatusCode::OK, description = "The running turn holds the message", body = SteerChatResponse),
-        (status = StatusCode::BAD_REQUEST, description = "Invalid session, turn or text", body = Object),
-        (status = StatusCode::FORBIDDEN, description = "Another user's answer", body = Object),
-        (status = StatusCode::NOT_FOUND, description = "Unknown conversation", body = Object),
-        (status = StatusCode::CONFLICT, description = "No such turn is running", body = Object),
-        (status = StatusCode::TOO_MANY_REQUESTS, description = "Too many messages for this answer", body = Object),
-        (status = StatusCode::SERVICE_UNAVAILABLE, description = "The agent did not take the message", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
+/// Add a message to the turn running in a conversation.
 pub async fn steer(
     Path((org_id, session_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
@@ -3702,9 +3638,6 @@ async fn chat_turn(
             }
         };
 
-        let passthrough_config = ""; // TODO: Replace with config.ai.passthrough_headers once field is added
-        let passthrough_headers = extract_passthrough_headers(&parts.headers, passthrough_config);
-
         let last_user_message = prompt_body
             .messages
             .iter()
@@ -3729,14 +3662,23 @@ async fn chat_turn(
         let context = agent_context(&prompt_body.context, org_id_str, delegated);
 
         // An existing chat keeps its stored agent; resolve before context moves into QueryRequest.
-        let (agent_type, context) = turn_agent_and_context(
+        let (agent_type, context) = match turn_agent_and_context(
             org_id_str,
             user_id,
             session_header,
             context,
             (prompt_body.mode, prompt_body.agent),
         )
-        .await;
+        .await
+        {
+            Ok(picked) => picked,
+            Err(err) => {
+                return openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                    err,
+                );
+            }
+        };
 
         // Convert images to agent format
         let images = prompt_body.images.map(|imgs| {
@@ -3749,7 +3691,11 @@ async fn chat_turn(
                 .collect()
         });
 
-        let mut tools = load_agent_tools(org_id_str).await;
+        let grants = turn_grants(org_id_str, user_id).await;
+        let mut tools = load_turn_toolsets(org_id_str, prompt_body.mode, |id| {
+            grants.may_use(org_id_str, id)
+        })
+        .await;
         tools.mcps = turn_tools(prompt_body.mode, tools.mcps);
         tools.unavailable = turn_tools(prompt_body.mode, tools.unavailable);
         let given_toolsets = tools.mcps.iter().map(|m| m.name.clone()).collect();
@@ -3758,6 +3704,7 @@ async fn chat_turn(
         let memory = load_turn_memory(
             org_id_str,
             owner.as_deref(),
+            grants.shared_memory,
             delegated,
             false,
             &mut tools.mcps,
@@ -3833,10 +3780,12 @@ async fn chat_turn(
             forward_headers.insert("user-agent".to_string(), val.to_string());
         }
 
-        // Merged last and never overriding the headers set above.
-        for (key, value) in passthrough_headers {
-            forward_headers.entry(key).or_insert(value);
-        }
+        add_client_headers(
+            &mut forward_headers,
+            user_id,
+            &parts.headers,
+            &o2_cfg.ai.passthrough_headers,
+        );
 
         let headers_to_forward = if forward_headers.is_empty() {
             None
@@ -3984,16 +3933,13 @@ async fn stream_turn(
         forward_headers.insert("user-agent".to_string(), val.to_string());
     }
 
-    // Extract and merge passthrough headers from config
     #[cfg(feature = "enterprise")]
-    {
-        let passthrough_config = ""; // TODO: Replace with _config.ai.passthrough_headers once field is added
-        let passthrough_headers = extract_passthrough_headers(&parts.headers, passthrough_config);
-        // Never overrides a header already set (session id, traceparent).
-        for (key, value) in passthrough_headers {
-            forward_headers.entry(key).or_insert(value);
-        }
-    }
+    add_client_headers(
+        &mut forward_headers,
+        &user_id,
+        &parts.headers,
+        &get_o2_config().ai.passthrough_headers,
+    );
 
     // Log correlation context for debugging
     log::info!(
@@ -4152,7 +4098,7 @@ async fn stream_turn(
         let context = agent_context(&prompt_body.context, &org_id_str, delegated);
 
         // An existing chat keeps its stored agent; resolve before context moves into QueryRequest.
-        let (agent_type, context) = turn_agent_and_context(
+        let (agent_type, context) = match turn_agent_and_context(
             &org_id_str,
             &user_id,
             forward_headers
@@ -4161,7 +4107,22 @@ async fn stream_turn(
             context,
             (prompt_body.mode, prompt_body.agent),
         )
-        .await;
+        .await
+        {
+            Ok(picked) => picked,
+            Err(err) => {
+                audit
+                    .report(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        Some("Permission service unavailable"),
+                    )
+                    .await;
+                return openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                    err,
+                );
+            }
+        };
 
         // Convert images to agent format
         let images = prompt_body.images.map(|imgs| {
@@ -4178,6 +4139,8 @@ async fn stream_turn(
         let persisted = o2_enterprise::enterprise::ai::chat::is_enabled() && !prompt_body.ephemeral;
         let tools = TurnTools {
             mode: prompt_body.mode,
+            org_id: org_id_str.clone(),
+            user_id: user_id.clone(),
             memory_owner: memory_owner(&user_id, agent_type).await,
             delegated,
             persisted,
@@ -4370,7 +4333,7 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
         registration,
     } = admitted;
     tools
-        .load_stoppable(&org_id, &mut query_req, registration.signal())
+        .load_stoppable(&mut query_req, registration.signal())
         .await;
     audit.report(StatusCode::OK, None).await;
     let session_id = row.session_id.clone();
@@ -4616,9 +4579,9 @@ async fn direct_turn(turn: StreamTurn) -> Response {
     match &ephemeral_registration {
         Some(registration) => {
             let stop = registration.signal();
-            tools.load_stoppable(&org_id, &mut query, stop).await;
+            tools.load_stoppable(&mut query, stop).await;
         }
-        None => tools.load_into(&org_id, &mut query).await,
+        None => tools.load_into(&mut query).await,
     }
     // The upstream accepts before headers or usage go out, so startup errors keep statuses.
     let response = match client
@@ -5966,10 +5929,22 @@ mod tests {
         let value = bind_confirm_body_to_org(body, "acme", "").unwrap();
         assert_eq!(value["id"], "apr_9");
         assert!(value.get("approval_record").is_none() && value.get("policy").is_none());
-        assert!(confirm_body_problem(br#"{"call_id":3}"#).is_some());
-        assert!(confirm_body_problem(br#"{"request_id":3,"answer":"a"}"#).is_some());
-        assert!(confirm_body_problem(br#"{"request_id":"ask_1","answer":3}"#).is_some());
-        assert!(confirm_body_problem(br#"{"id":"apr_1","scope":"tool"}"#).is_some());
+        assert_eq!(
+            confirm_body_problem(br#"{"call_id":3,"approved":true}"#),
+            Some("id and reply must be strings")
+        );
+        assert_eq!(
+            confirm_body_problem(br#"{"request_id":3,"answer":"a"}"#),
+            Some("id and reply must be strings")
+        );
+        assert_eq!(
+            confirm_body_problem(br#"{"request_id":"ask_1","answer":3}"#),
+            Some("answer must be a string")
+        );
+        assert_eq!(
+            confirm_body_problem(br#"{"id":"apr_1","approved":true,"scope":"tool"}"#),
+            Some("scope must be once, chat or always")
+        );
     }
 
     #[test]
@@ -6087,16 +6062,67 @@ mod tests {
     }
 
     #[test]
-    fn a_malformed_confirm_body_is_refused_before_the_relay() {
-        for body in [
-            &br#"{"scope":"forever"}"#[..],
-            br#"{"items":"a1"}"#,
-            br#"{"items":[1]}"#,
-            br#"{"id":7}"#,
-            br#"{"extend":"yes"}"#,
-            b"[]",
+    fn a_confirm_without_an_explicit_decision_is_refused() {
+        let undecided =
+            "Confirmation must set approved to true or false, answer a question, or extend";
+        let not_bool = "approved must be true or false";
+        for (body, why) in [
+            (&br#"{}"#[..], undecided),
+            (br#"{"id":"apr_1"}"#, undecided),
+            (br#"{"id":"apr_1","extend":false}"#, undecided),
+            (br#"{"id":"apr_1","approved":"yes"}"#, not_bool),
+            (br#"{"approved":null}"#, not_bool),
+            (br#"{"approved":1}"#, not_bool),
+            (br#"{"approved":"true"}"#, not_bool),
         ] {
-            assert!(confirm_body_problem(body).is_some(), "{body:?}");
+            assert_eq!(confirm_body_problem(body), Some(why), "{body:?}");
+        }
+        for body in [
+            &br#"{"approved":true}"#[..],
+            br#"{"id":"apr_1","approved":false}"#,
+            br#"{"id":"apr_1","approved":false,"reply":"no"}"#,
+            br#"{"id":"ask_1","answer":"opt_2"}"#,
+            br#"{"id":"apr_1","extend":true}"#,
+            br#"{"id":"apr_1","extend":true,"by":"background"}"#,
+        ] {
+            assert_eq!(confirm_body_problem(body), None, "{body:?}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_confirm_body_is_refused_before_the_relay() {
+        for (body, why) in [
+            (
+                &br#"{"approved":true,"scope":"forever"}"#[..],
+                "scope must be once, chat or always",
+            ),
+            (
+                br#"{"approved":true,"items":"a1"}"#,
+                "items must be a list of target ids",
+            ),
+            (
+                br#"{"approved":true,"items":[1]}"#,
+                "items must be a list of target ids",
+            ),
+            (
+                br#"{"id":7,"approved":true}"#,
+                "id and reply must be strings",
+            ),
+            (
+                br#"{"id":"apr_1","extend":"yes","approved":true}"#,
+                "extend must be a boolean",
+            ),
+            (
+                br#"{"id":"apr_1","approved":true,"reply":3}"#,
+                "id and reply must be strings",
+            ),
+            (
+                br#"{"approval_id":7,"approved":true}"#,
+                "id and reply must be strings",
+            ),
+            (b"[]", "Confirmation body must be a JSON object"),
+        ] {
+            assert_eq!(confirm_body_problem(body), Some(why), "{body:?}");
         }
     }
 
@@ -6121,6 +6147,10 @@ mod tests {
             confirm_refusal(400, "not json").status(),
             StatusCode::BAD_REQUEST
         );
+        // A body o2-ai finds too large is the client's to fix, not a retryable delivery failure.
+        let too_large = confirm_refusal(413, "{}");
+        assert_eq!(too_large.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(body_of(too_large).await["code"], "invalid_request");
 
         let other_org = confirm_refusal(401, r#"{"detail":"Invalid credentials."}"#);
         assert_eq!(other_org.status(), StatusCode::NOT_FOUND);
@@ -6162,124 +6192,145 @@ mod tests {
         assert_eq!(body["pending_id"], "apr_2");
     }
 
-    #[test]
-    fn test_extract_passthrough_headers_exact_match() {
-        // Create a test request with headers
+    #[cfg(feature = "enterprise")]
+    const DEFAULT_PASSTHROUGH: &str =
+        "x-forwarded-for,x-forwarded-proto,x-forwarded-host,x-forwarded-port,user-agent";
+
+    #[cfg(feature = "enterprise")]
+    fn seeded(traceparent: &str) -> std::collections::HashMap<String, String> {
+        [
+            (
+                X_O2_ASSISTANT_SESSION_ID.as_str(),
+                "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            ),
+            ("traceparent", traceparent),
+            ("user-agent", "seeded-agent"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn client_headers(lines: &[(&str, &str)]) -> axum::http::HeaderMap {
         let mut headers = axum::http::HeaderMap::new();
-        headers.insert("user-agent", "Mozilla/5.0".parse().unwrap());
-        headers.insert("x-custom-header", "custom-value".parse().unwrap());
-        headers.insert("authorization", "Bearer secret".parse().unwrap());
+        for (name, value) in lines {
+            headers.append(
+                axum::http::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                value.parse().unwrap(),
+            );
+        }
+        headers
+    }
 
-        let config = "user-agent,x-custom-header";
-        let result = extract_passthrough_headers(&headers, config);
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_turn_forwards_user_id_and_the_configured_passthrough_headers() {
+        let mut forward = seeded("00-seed-01");
+        let client = client_headers(&[
+            ("X-Forwarded-For", "1.2.3.4"),
+            ("User-Agent", "foo"),
+            ("x-request-id", "abc"),
+        ]);
+        add_client_headers(&mut forward, "alice@acme.io", &client, DEFAULT_PASSTHROUGH);
 
-        assert_eq!(result.len(), 2);
-        assert_eq!(result.get("user-agent"), Some(&"Mozilla/5.0".to_string()));
-        assert_eq!(
-            result.get("x-custom-header"),
-            Some(&"custom-value".to_string())
+        assert_eq!(forward["user_id"], "alice@acme.io");
+        assert_eq!(forward["x-forwarded-for"], "1.2.3.4");
+        assert_eq!(forward["user-agent"], "seeded-agent");
+        assert!(!forward.contains_key("x-request-id"));
+        assert_eq!(forward["traceparent"], "00-seed-01");
+        assert_eq!(forward.len(), 5);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_client_cannot_supply_a_reserved_header_through_the_passthrough() {
+        let client = client_headers(&[
+            ("authorization", "Bearer evil"),
+            ("cookie", "sid=1"),
+            ("x-o2-internal-secret", "evil"),
+            ("x-o2-caller", "evil"),
+            ("x-o2-caller-secret", "evil"),
+            ("x-o2-assistant-session-id", "other-session"),
+            ("traceparent", "00-evil-01"),
+            ("content-type", "text/plain"),
+            ("host", "evil.example"),
+            ("user_id", "mallory@x"),
+            ("x-ok", "fine"),
+        ]);
+
+        let mut forward = seeded("00-seed-01");
+        let before = forward.clone();
+        add_client_headers(&mut forward, "alice@acme.io", &client, "*");
+        assert_eq!(forward["user_id"], "alice@acme.io");
+        assert_eq!(forward["x-ok"], "fine");
+        for (key, value) in &before {
+            assert_eq!(&forward[key], value, "{key}");
+        }
+        assert_eq!(forward.len(), before.len() + 2, "{forward:?}");
+
+        let mut forward = seeded("00-seed-01");
+        add_client_headers(&mut forward, "", &client, "*");
+        assert!(!forward.contains_key("user_id"));
+        assert_eq!(forward.len(), before.len() + 1, "{forward:?}");
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn chat_and_chat_stream_forward_the_same_user_id_and_passthrough_entries() {
+        let mut client = client_headers(&[
+            ("x-forwarded-for", "1.2.3.4"),
+            ("x-forwarded-proto", "https"),
+            ("x-forwarded-for", "5.6.7.8"),
+            ("user-agent", "foo"),
+            ("x-request-id", "abc"),
+        ]);
+        // A last line that is not visible ASCII leaves the readable one before it; alone, no key.
+        client.append(
+            "x-forwarded-host",
+            axum::http::HeaderValue::from_static("host-a"),
         );
-        // Authorization should not be included
-        assert!(!result.contains_key("authorization"));
-    }
-
-    #[test]
-    fn test_extract_passthrough_headers_wildcard_match() {
-        let mut headers = axum::http::HeaderMap::new();
-        headers.insert("x-forwarded-for", "192.168.1.1".parse().unwrap());
-        headers.insert("x-forwarded-proto", "https".parse().unwrap());
-        headers.insert("x-forwarded-host", "example.com".parse().unwrap());
-        headers.insert("x-other-header", "other".parse().unwrap());
-
-        let config = "x-forwarded-*";
-        let result = extract_passthrough_headers(&headers, config);
-
-        assert_eq!(result.len(), 3);
-        assert_eq!(
-            result.get("x-forwarded-for"),
-            Some(&"192.168.1.1".to_string())
+        client.append(
+            "x-forwarded-host",
+            axum::http::HeaderValue::from_bytes(&[0xff]).unwrap(),
         );
-        assert_eq!(result.get("x-forwarded-proto"), Some(&"https".to_string()));
-        assert_eq!(
-            result.get("x-forwarded-host"),
-            Some(&"example.com".to_string())
+        client.append(
+            "x-forwarded-port",
+            axum::http::HeaderValue::from_bytes(&[0xfe]).unwrap(),
         );
-        // X-Other-Header should not match
-        assert!(!result.contains_key("x-other-header"));
-    }
+        let list = "x-forwarded-*,user-agent";
+        let mut chat = seeded("00-caller-01");
+        let mut stream = seeded("00-span-01");
+        add_client_headers(&mut chat, "alice@acme.io", &client, list);
+        add_client_headers(&mut stream, "alice@acme.io", &client, list);
 
-    #[test]
-    fn test_extract_passthrough_headers_mixed_patterns() {
-        let mut headers = axum::http::HeaderMap::new();
-        headers.insert("user-agent", "curl/7.68.0".parse().unwrap());
-        headers.insert("x-forwarded-for", "10.0.0.1".parse().unwrap());
-        headers.insert("x-forwarded-proto", "http".parse().unwrap());
-        headers.insert("x-request-id", "abc-123".parse().unwrap());
-
-        let config = "x-forwarded-*,user-agent,x-request-id";
-        let result = extract_passthrough_headers(&headers, config);
-
-        assert_eq!(result.len(), 4);
-        assert!(result.contains_key("user-agent"));
-        assert!(result.contains_key("x-forwarded-for"));
-        assert!(result.contains_key("x-forwarded-proto"));
-        assert!(result.contains_key("x-request-id"));
-    }
-
-    #[test]
-    fn test_extract_passthrough_headers_empty_config() {
-        let mut headers = axum::http::HeaderMap::new();
-        headers.insert("user-agent", "test".parse().unwrap());
-
-        let config = "";
-        let result = extract_passthrough_headers(&headers, config);
-
-        assert!(result.is_empty());
-    }
-
-    #[test]
-    fn test_extract_passthrough_headers_case_insensitive() {
-        let mut headers = axum::http::HeaderMap::new();
-        headers.insert("USER-AGENT", "test-agent".parse().unwrap());
-        headers.insert("X-FORWARDED-FOR", "1.2.3.4".parse().unwrap());
-
-        let config = "User-Agent,x-forwarded-for";
-        let result = extract_passthrough_headers(&headers, config);
-
-        assert_eq!(result.len(), 2);
-        assert_eq!(result.get("user-agent"), Some(&"test-agent".to_string()));
-        assert_eq!(result.get("x-forwarded-for"), Some(&"1.2.3.4".to_string()));
-    }
-
-    #[test]
-    fn test_extract_passthrough_headers_whitespace_handling() {
-        let mut headers = axum::http::HeaderMap::new();
-        headers.insert("user-agent", "test".parse().unwrap());
-        headers.insert("x-custom", "value".parse().unwrap());
-
-        let config = " user-agent , x-custom , ";
-        let result = extract_passthrough_headers(&headers, config);
-
-        assert_eq!(result.len(), 2);
-        assert!(result.contains_key("user-agent"));
-        assert!(result.contains_key("x-custom"));
+        for key in [
+            "user_id",
+            "x-forwarded-for",
+            "x-forwarded-proto",
+            "user-agent",
+        ] {
+            assert_eq!(chat[key], stream[key], "{key}");
+        }
+        assert_eq!(chat["x-forwarded-for"], "5.6.7.8");
+        assert_eq!(chat["x-forwarded-host"], "host-a");
+        assert!(!chat.contains_key("x-forwarded-port"));
+        assert!(!stream.contains_key("x-forwarded-port"));
+        assert_eq!(chat["traceparent"], "00-caller-01");
+        assert_eq!(stream["traceparent"], "00-span-01");
+        assert_eq!(chat.len(), stream.len());
     }
 
     #[cfg(feature = "enterprise")]
     fn incident_rca_context() -> RcaContext {
-        RcaContext {
-            subject_type: config::meta::oncall::subject::SubjectType::Incident,
-            subject_id: "inc-1".to_string(),
-            incident_id: Some("inc-1".to_string()),
-            org_id: "org-a".to_string(),
-            previous_analysis: None,
-            severity: Some(config::meta::alerts::priority::AlertPriority::P2),
-            past_causes: vec!["disk full".to_string()],
-            alert_name: None,
-            stream: None,
-            dimensions: None,
-            evidence: None,
-        }
+        let mut context = RcaContext::new(
+            config::meta::oncall::subject::SubjectType::Incident,
+            "inc-1",
+            "org-a",
+        );
+        context.severity = Some(config::meta::alerts::priority::AlertPriority::P2);
+        context.past_causes = vec!["disk full".to_string()];
+        context
     }
 
     #[cfg(feature = "enterprise")]
@@ -6302,6 +6353,14 @@ mod tests {
         full.alert_name = Some("a".to_string());
         full.stream = Some("s".to_string());
         full.dimensions = Some(serde_json::json!({"k": "v"}));
+        full = full.with_window(14 * 3_600_000_000);
+        full.window_end_us = Some(15 * 3_600_000_000);
+        full.first_alert_at_us = Some(14 * 3_600_000_000);
+        full.fired_at_us = Some(14 * 3_600_000_000);
+        full.affected_services = vec!["checkout".into()];
+        full.history_reads_allowed = Some(false);
+        full.capabilities =
+            Some(openobserve_core::alerts::rca_capabilities::rca_capabilities("org-a"));
         let json = serde_json::to_value(full).unwrap();
         for key in json.as_object().unwrap().keys() {
             assert!(
@@ -6333,22 +6392,23 @@ mod tests {
         context["alert_name"] = serde_json::json!("forged");
         context["stream"] = serde_json::json!("forged");
         context["dimensions"] = serde_json::json!({"forged": true});
+        for key in [
+            "impact_start_at",
+            "window_start_us",
+            "window_end_us",
+            "first_alert_at_us",
+            "fired_at_us",
+            "affected_services",
+            "history_reads_allowed",
+            "capabilities",
+        ] {
+            context[key] = serde_json::json!("forged");
+        }
 
         let (agent, context) = select_chat_agent(context, None);
         assert_eq!(agent, DEFAULT_AGENT_TYPE);
         let obj = context.as_object().unwrap();
-        for key in [
-            "subject_type",
-            "subject_id",
-            "incident_id",
-            "previous_analysis",
-            "severity",
-            "past_causes",
-            "alert_name",
-            "stream",
-            "dimensions",
-            "is_reanalysis",
-        ] {
+        for key in RCA_CONTEXT_KEYS {
             assert!(!obj.contains_key(key), "{key} must be stripped: {context}");
         }
         assert_eq!(context["stream_name"], "default");
@@ -6395,6 +6455,20 @@ mod tests {
                 "client": {"container": "incident", "entry_kind": "door"},
             })
         );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_case_chat_turn_gets_no_earlier_analysis() {
+        let mut rca = incident_rca_context();
+        rca.previous_analysis = Some("earlier report".to_string());
+        rca.history_reads_allowed = Some(false);
+        let (agent, context) = select_chat_agent(serde_json::json!({}), Some(rca));
+        assert_eq!(agent, RCA_AGENT_TYPE);
+        assert_eq!(context["history_reads_allowed"], false);
+        for key in ["previous_analysis", "past_causes"] {
+            assert!(context.get(key).is_none(), "{key}: {context}");
+        }
     }
 
     /// A stand-in o2-ai answering every streamed turn with `status` and `body`, as FastAPI would.
@@ -6818,7 +6892,9 @@ mod tests {
             "incident_title": "Checkout errors",
         });
         let pick = async |session: Option<&str>, context: serde_json::Value| {
-            session_agent_and_context(&org, STICKY_ROOT, session, context).await
+            session_agent_and_context(&org, STICKY_ROOT, session, context)
+                .await
+                .unwrap()
         };
 
         for session in [ask_chat.clone(), ask_chat.to_uppercase()] {
@@ -6866,7 +6942,8 @@ mod tests {
                 context.clone(),
                 (Some(ChatMode::Chat), None),
             )
-            .await;
+            .await
+            .unwrap();
             assert_eq!(agent, SRE_CHAT_AGENT_TYPE, "{session:?}: {picked}");
             assert_eq!(picked["incident_id"], incident.as_str(), "{session:?}");
             assert_eq!(picked["incident_title"], "Checkout errors", "{session:?}");
@@ -6879,7 +6956,8 @@ mod tests {
             plain.clone(),
             (Some(ChatMode::Chat), None),
         )
-        .await;
+        .await
+        .unwrap();
         assert_eq!(agent, DEFAULT_AGENT_TYPE);
         assert_eq!(picked, plain);
     }
@@ -7099,6 +7177,20 @@ mod tests {
     }
 
     #[test]
+    fn confirm_action_refuses_a_malformed_body_before_it_claims_a_decision() {
+        let source = include_str!("chat.rs");
+        let production = &source[..source.find("#[cfg(test)]\nmod tests").unwrap()];
+        let start = production.find("pub async fn confirm_action(").unwrap();
+        let body = &production[start..start + production[start..].find("\n}\n").unwrap()];
+        let check = body
+            .find("if let Some(problem) = confirm_body_problem(&body_bytes) {")
+            .expect("confirm_action checks the body");
+        let claim = body.find("claim_decision(").unwrap();
+        let relay = body.find("prepare_confirm(").unwrap();
+        assert!(check < claim && check < relay);
+    }
+
+    #[test]
     fn only_an_explicit_decline_passes_for_an_org_that_is_off() {
         assert!(declines(br#"{"approved": false}"#));
         for body in [
@@ -7114,19 +7206,20 @@ mod tests {
     }
 
     #[test]
-    fn o2_ai_gets_approved_as_a_strict_bool() {
+    fn o2_ai_gets_approved_only_as_the_client_sent_it() {
         for (body, approved) in [
-            (&br#"{"approved": true}"#[..], true),
-            (br#"{"approved": 1}"#, false),
-            (br#"{"approved": "true"}"#, false),
-            (br#"{}"#, false),
+            (&br#"{"id":"apr_1","approved":true}"#[..], Some(true)),
+            (br#"{"id":"apr_1","approved":false}"#, Some(false)),
+            (br#"{"request_id":"ask_1","answer":"opt_2"}"#, None),
+            (br#"{"id":"apr_1","extend":true}"#, None),
         ] {
+            let shown = String::from_utf8_lossy(body);
             let value = bind_confirm_body_to_org(body, "acme", "").unwrap();
+            // An answer or extension carries no `approved` key at all, not even `null`.
             assert_eq!(
-                value["approved"],
-                approved,
-                "{}",
-                String::from_utf8_lossy(body)
+                value.get("approved"),
+                approved.map(Value::Bool).as_ref(),
+                "{shown}"
             );
         }
     }
@@ -7155,6 +7248,7 @@ mod tests {
             result: o2_enterprise::enterprise::ai::chat::TurnResult::Persisted,
             committed_seq: 0,
             error_message: None,
+            settled: true,
         });
         assert!(released.load(Ordering::SeqCst));
     }
@@ -7279,7 +7373,9 @@ mod tests {
         let context =
             serde_json::json!({"incident_id": "inc-1", "severity": "P1", "locale": "de-DE"});
         let query = (Some(ChatMode::GenerateQuery), None);
-        let (agent, context) = turn_agent_and_context("org", "user", None, context, query).await;
+        let (agent, context) = turn_agent_and_context("org", "user", None, context, query)
+            .await
+            .unwrap();
         assert_eq!(
             agent, GENERATE_QUERY_AGENT_TYPE,
             "stored under its own label"
@@ -7301,12 +7397,12 @@ mod tests {
             let picked = (Some(agent.mode()), Some(agent));
             turn_agent_and_context("org", "user", None, context.clone(), picked)
         };
-        let (agent, picked) = turn(TurnAgent::O2Ai).await;
+        let (agent, picked) = turn(TurnAgent::O2Ai).await.unwrap();
         assert_eq!(agent, DEFAULT_AGENT_TYPE);
         assert!(picked.get("severity").is_none());
-        assert_eq!(turn(TurnAgent::Sre).await.0, SRE_CHAT_AGENT_TYPE);
+        assert_eq!(turn(TurnAgent::Sre).await.unwrap().0, SRE_CHAT_AGENT_TYPE);
         assert_eq!(
-            turn(TurnAgent::GenerateQuery).await.0,
+            turn(TurnAgent::GenerateQuery).await.unwrap().0,
             GENERATE_QUERY_AGENT_TYPE
         );
     }

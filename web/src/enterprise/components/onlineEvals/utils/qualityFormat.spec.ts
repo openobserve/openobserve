@@ -8,7 +8,6 @@ import type {
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
 import { ALL_AGENTS_VALUE } from "@/plugins/traces/llmAgentFilter";
 import {
-  DEFAULT_QUALITY_RANGE,
   agentParamsFor,
   barShare,
   bucketLabel,
@@ -336,13 +335,6 @@ describe("agent params", () => {
 });
 
 describe("Quality range in the URL", () => {
-  it("defaults to Past 24 Hours", () => {
-    expect(DEFAULT_QUALITY_RANGE).toMatchObject({
-      valueType: "relative",
-      relativeTimePeriod: "24h",
-    });
-  });
-
   it("reads a relative period or an absolute from/to, and ignores anything else", () => {
     expect(qualityRangeFromQuery({ period: "7d" })).toEqual({
       valueType: "relative",
@@ -369,17 +361,26 @@ describe("Quality range in the URL", () => {
     expect(qualityRangeFromQuery({ from: "x", to: "y" })).toBeNull();
   });
 
-  it("writes period or from/to, and nothing for the default range", () => {
-    expect(qualityRangeQuery(DEFAULT_QUALITY_RANGE)).toEqual({
-      period: undefined,
+  it("writes period for every relative range, Past 24 hours included, or from/to", () => {
+    const relative = (period: string) => ({
+      valueType: "relative" as const,
+      startTime: null,
+      endTime: null,
+      relativeTimePeriod: period,
+    });
+    expect(qualityRangeQuery(relative("24h"))).toEqual({
+      period: "24h",
       from: undefined,
       to: undefined,
     });
-    expect(qualityRangeQuery({ ...DEFAULT_QUALITY_RANGE, relativeTimePeriod: "1h" })).toEqual({
+    expect(qualityRangeQuery(relative("1h"))).toEqual({
       period: "1h",
       from: undefined,
       to: undefined,
     });
+    expect(qualityRangeFromQuery({ period: qualityRangeQuery(relative("24h")).period })).toEqual(
+      relative("24h"),
+    );
     expect(
       qualityRangeQuery({
         valueType: "absolute",

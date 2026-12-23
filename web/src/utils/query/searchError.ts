@@ -56,7 +56,7 @@ export interface SearchError {
 
 const str = (value: any): string => (typeof value === "string" && value.trim() ? value.trim() : "");
 
-const truncate = (message: string): string =>
+export const truncate = (message: string): string =>
   message.length > MAX_MESSAGE_LENGTH ? `${message.slice(0, MAX_MESSAGE_LENGTH)} …` : message;
 
 /**
@@ -64,7 +64,7 @@ const truncate = (message: string): string =>
  * string is not one (already a plain message, or malformed JSON — in which case
  * the raw string is still better than nothing).
  */
-function unwrapErrorCode(text: string): Omit<SearchError, "traceId"> | null {
+export function unwrapErrorCode(text: string): Omit<SearchError, "traceId"> | null {
   const marker = text.indexOf(ERROR_CODE_MARKER);
   if (marker === -1) return null;
 
@@ -129,7 +129,8 @@ export function parseSearchError(
   const rawMessage = str(body.error) || str(body.message) || bodyText || str(error?.message);
   const unwrapped = unwrapErrorCode(rawMessage);
 
-  const httpStatus = error?.response?.status ?? error?.status;
+  // A streaming error carries the HTTP status inside its content.
+  const httpStatus = error?.response?.status ?? error?.status ?? body.status;
   const code =
     unwrapped?.code ??
     (typeof body.code === "number" ? body.code : undefined) ??

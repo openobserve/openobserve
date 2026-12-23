@@ -146,6 +146,15 @@ export class MetricsExplorerPage {
             .catch(() => {});
     }
 
+    /** Navigate to the explorer of a given org, for specs that work in an org of their own. */
+    async gotoExplorerInOrg(org, params = {}) {
+        const url = new URL(`${process.env.ZO_BASE_URL}/web/metrics`);
+        url.searchParams.set('org_identifier', org);
+        for (const [key, value] of Object.entries(params)) url.searchParams.set(key, String(value));
+        await this.page.goto(url.href);
+        await this.page.locator(this.explorerRoot).waitFor({ state: 'visible', timeout: 30000 });
+    }
+
     /** Navigate to a fully-formed URL (deep-link cases that must not be rebuilt). */
     async navigateToUrl(url) {
         await this.page.goto(url);
@@ -493,8 +502,14 @@ export class MetricsExplorerPage {
     /** Right-click a drawn chart, then "Alert when above"; the alert form opens on an Explorer prefill. */
     async createAlertAboveFromChart(chart) {
         // zrender stacks a hover canvas over the drawn one, so click their shared root instead.
-        await chart.locator('xpath=..').click({ button: 'right' });
-        await this.page.locator(this.alertContextMenuAbove).click();
+        const above = this.page.locator(this.alertContextMenuAbove);
+        // The canvas mounts before its data arrives, and a right-click on an empty chart opens nothing.
+        await expect(async () => {
+            // A menu that opened late would block the next right-click.
+            if (!(await above.isVisible())) await chart.locator('xpath=..').click({ button: 'right' });
+            await expect(above).toBeVisible({ timeout: 3000 });
+        }).toPass({ timeout: 45000 });
+        await above.click();
         await this.page.waitForURL(/alerts\/add.*prefill=explorer/, { timeout: 30000 });
     }
 
@@ -514,6 +529,18 @@ export class MetricsExplorerPage {
         await expect(this.page.locator(this.tooltipContent)).toContainText(tooltipText, {
             timeout: 10000,
         });
+    }
+
+    /** Opens the enabled drilldown and returns the body of the `_correlate` request the menu sends. */
+    async openDrilldownAndCaptureCorrelate() {
+        const button = this.page.locator(this.detailDrilldown);
+        await expect(button).toBeEnabled({ timeout: 30000 });
+        const request = this.page.waitForRequest(
+            (r) => r.method() === 'POST' && r.url().includes('/service_streams/_correlate'),
+            { timeout: 30000 },
+        );
+        await button.click();
+        return (await request).postDataJSON();
     }
 
     async expectAlertFormStream(metric) {

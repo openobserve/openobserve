@@ -134,26 +134,17 @@ pub async fn aggregate_many(
     timeout: i64,
     background: bool,
 ) -> anyhow::Result<Vec<Aggregate>> {
-    if selections.is_empty() {
-        return Ok(Vec::new());
-    }
-    let window = o2_enterprise::enterprise::common::config::get_config()
-        .service_signals
-        .window_secs as i64
-        * SECOND_MICRO_SECS;
-    let read = super::arms::read(org, selections, window, now_micros(), background);
-    tokio::time::timeout(std::time::Duration::from_secs(timeout.unsigned_abs()), read)
-        .await
-        .map_err(|_| anyhow::anyhow!("service signals read timed out after {timeout}s"))?
+    aggregate_many_at(org, selections, timeout, background, now_micros()).await
 }
 
-/// Background [`aggregate_many`] for selections of either locality.
+/// Background [`aggregate_many`] for selections of either locality, on the grids of `now`.
 pub async fn aggregate_grouped(
     org: &str,
     selections: &[Selection<'_>],
+    now: i64,
 ) -> anyhow::Result<Vec<Aggregate>> {
     let refs: Vec<_> = selections.iter().collect();
-    aggregate_many(org, &refs, BACKGROUND_TIMEOUT_SECS, true).await
+    aggregate_many_at(org, &refs, BACKGROUND_TIMEOUT_SECS, true, now).await
 }
 
 pub fn literal(value: &str) -> String {
@@ -1106,6 +1097,26 @@ pub fn representative_compare() -> Value {
         .expect("response object")
         .extend(sections);
     response
+}
+
+async fn aggregate_many_at(
+    org: &str,
+    selections: &[&Selection<'_>],
+    timeout: i64,
+    background: bool,
+    now: i64,
+) -> anyhow::Result<Vec<Aggregate>> {
+    if selections.is_empty() {
+        return Ok(Vec::new());
+    }
+    let window = o2_enterprise::enterprise::common::config::get_config()
+        .service_signals
+        .window_secs as i64
+        * SECOND_MICRO_SECS;
+    let read = super::arms::read(org, selections, window, now, background);
+    tokio::time::timeout(std::time::Duration::from_secs(timeout.unsigned_abs()), read)
+        .await
+        .map_err(|_| anyhow::anyhow!("service signals read timed out after {timeout}s"))?
 }
 
 fn compare_windows(
