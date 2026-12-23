@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
+import { convertMultiSQLData } from "./convertSQLData";
 import { convertPanelData } from "./convertPanelData";
 
 vi.mock("./convertPromQLData", () => ({
@@ -483,6 +484,31 @@ describe("convertPanelData", () => {
         ),
       ).rejects.toBe(skipped);
     });
+  });
+
+  it("takes the end symbols off faded annotation lines only", async () => {
+    const line = (opacity?: number) => ({ xAxis: 1, annotationDetails: { opacity } });
+    vi.mocked(convertMultiSQLData).mockResolvedValueOnce({
+      options: { series: [{ markLine: { data: [line(), line(0.2)] } }] },
+    } as never);
+    const result: any = await convertPanelData(
+      {
+        type: "line",
+        queryType: "sql",
+        queries: [{ query: "SELECT * FROM test", fields: mockQueryFields }],
+      },
+      mockData,
+      mockStore,
+      mockChartPanelRef,
+      mockHoveredSeriesState,
+      mockResultMetaData,
+      mockMetadata,
+      mockChartPanelStyle,
+      mockAnnotations,
+    );
+    const { data } = result.options.series[0].markLine;
+    expect(data[0]).toEqual(line());
+    expect(data[1].map((end: { symbolSize: number }) => end.symbolSize)).toEqual([0, 0]);
   });
 
   describe("Default Case", () => {

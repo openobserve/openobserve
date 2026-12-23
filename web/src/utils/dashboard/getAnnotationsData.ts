@@ -8,6 +8,7 @@ interface AnnotationMark {
   start_time?: number | null;
   end_time?: number | null;
   source?: QueryAnnotationMarker["source"];
+  opacity?: QueryAnnotationMarker["opacity"];
   deploy_marker?: Omit<MarkLineEntry, "type" | "annotationDetails">;
 }
 
@@ -22,8 +23,9 @@ interface MarkLineStyle {
   symbol: string[];
   symbolSize: number;
   label: { show: false };
-  lineStyle: { color: string; type: string; width: number };
+  lineStyle: { color: string; type: string; width: number; opacity?: number };
   itemStyle: { color: string };
+  emphasis?: { lineStyle: { opacity: number } };
 }
 
 /** A tiled hatch image when canvas is available, else a flat tinted/translucent fill. */
@@ -33,6 +35,7 @@ type MarkAreaFill =
 interface MarkAreaStyle {
   label: { show: false };
   itemStyle: MarkAreaFill & { borderColor: string; borderWidth: number };
+  emphasis?: { itemStyle: { opacity: number } };
 }
 
 interface MarkLineEntry extends Partial<Omit<MarkLineStyle, "label" | "symbol">> {
@@ -51,17 +54,19 @@ interface MarkAreaPoint {
   xAxis: Date;
   annotationDetails: AnnotationMark;
   itemStyle?: MarkAreaStyle["itemStyle"];
+  emphasis?: MarkAreaStyle["emphasis"];
 }
 
 type MarkAreaEntry = [MarkAreaPoint, MarkAreaPoint];
 
 // Query markers can number in the hundreds, so their titles live in the tooltip rather than on the line.
-const queryMarkLineStyle = (color: string): MarkLineStyle => ({
+const queryMarkLineStyle = (color: string, opacity?: number): MarkLineStyle => ({
   symbol: ["none", "circle"],
   symbolSize: 6,
   label: { show: false },
-  lineStyle: { color, type: "solid", width: 1.5 },
+  lineStyle: { color, type: "solid", width: 1.5, ...(opacity ? { opacity } : {}) },
   itemStyle: { color },
+  ...(opacity ? { emphasis: { lineStyle: { opacity: 1 } } } : {}),
 });
 
 const HATCH_TILE = 8;
@@ -122,10 +127,17 @@ const queryMarkAreaFill = (color: string): MarkAreaFill => {
   return HEX_RE.test(color) ? { color: `${color}38` } : { color, opacity: 0.22 };
 };
 
-const queryMarkAreaStyle = (color: string): MarkAreaStyle => ({
-  label: { show: false },
-  itemStyle: { ...queryMarkAreaFill(color), borderColor: color, borderWidth: 1 },
-});
+const queryMarkAreaStyle = (color: string, opacity?: number): MarkAreaStyle => {
+  const fill = queryMarkAreaFill(color);
+  const base = { ...fill, borderColor: color, borderWidth: 1 };
+  if (!opacity) return { label: { show: false }, itemStyle: base };
+  const full = "opacity" in fill && fill.opacity ? fill.opacity : 1;
+  return {
+    label: { show: false },
+    itemStyle: { ...base, opacity: full * opacity },
+    emphasis: { itemStyle: { opacity: full } },
+  };
+};
 
 export const getAnnotationsData = (
   annotations: { value?: AnnotationMark[] } | null | undefined,
@@ -145,7 +157,7 @@ export const getAnnotationsData = (
           label: { show: true, formatter: annotation.title, distance: 0.2 },
           xAxis: toZonedTime(new Date(annotation.start_time / 1000), timezone),
           annotationDetails: annotation,
-          ...(sourceColor ? queryMarkAreaStyle(sourceColor) : {}),
+          ...(sourceColor ? queryMarkAreaStyle(sourceColor, annotation.opacity) : {}),
         },
         {
           xAxis: toZonedTime(new Date(annotation.end_time / 1000), timezone),
@@ -162,7 +174,7 @@ export const getAnnotationsData = (
         xAxis: toZonedTime(new Date(annotation.start_time / 1000), timezone),
         label: { show: true, formatter: annotation.title, distance: 0.2 },
         annotationDetails: annotation,
-        ...(sourceColor ? queryMarkLineStyle(sourceColor) : {}),
+        ...(sourceColor ? queryMarkLineStyle(sourceColor, annotation.opacity) : {}),
       });
     }
   });
