@@ -31,7 +31,8 @@ vi.mock("@/composables/useStreamingSearch", () => ({
         const event = (type: string, results: unknown) => ({ type, content: { results } });
         send("data", { type: "event_progress", content: { percent: 0 } });
         for (const [type, results] of events ?? []) send("data", event(type, results));
-        if (!events) send("data", event("search_response_metadata", { ...rest, hits: [] }));
+        const metadata = { total: hits?.length ?? 0, ...rest, hits: [] };
+        if (!events) send("data", event("search_response_metadata", metadata));
         if (hits) {
           const half = Math.ceil(hits.length / 2);
           for (const part of [hits.slice(0, half), hits.slice(half)]) {
@@ -358,13 +359,42 @@ describe("useTraceScoreChips lookup", () => {
       header.load("trace", "a", START_US),
       step.load("trace", "a", START_US + 1.5),
     ]);
-    const later = reader();
-    await later.load("trace", "a", START_US + 60_000_000);
 
     expect(lookups()).toBe(1);
-    for (const { chips } of [header, step, later]) {
+    expect(mockSearch).toHaveBeenCalledTimes(2);
+    for (const { chips } of [header, step]) {
       expect(chips.value.map((c) => c.key)).toEqual(["a"]);
     }
+  });
+
+  it("shows a finished answer to a reader that joins it, and asks again for scores that landed since", async () => {
+    rowsByTrace.a = [];
+    const header = reader();
+    await header.load("trace", "a", START_US);
+    expect(header.chips.value).toEqual([]);
+
+    rowsByTrace.a = [score("landed")];
+    const again = Promise.withResolvers<void>();
+    const answerAtOnce = mockRows.getMockImplementation()!;
+    mockRows.mockImplementation(async (sql: string) => {
+      await again.promise;
+      return answerAtOnce(sql);
+    });
+    const step = reader();
+    const joined = step.load("trace", "a", START_US);
+    await vi.waitFor(() => expect(lookups()).toBe(2));
+    expect([header.loading.value, step.loading.value]).toEqual([false, false]);
+    const third = reader();
+    const shared = third.load("trace", "a", START_US);
+
+    again.resolve();
+    await Promise.all([joined, shared]);
+    expect(lookups()).toBe(2);
+    for (const { chips } of [header, step, third]) {
+      expect(chips.value.map((c) => c.key)).toEqual(["landed"]);
+    }
+    await step.load("trace", "a", START_US);
+    expect(lookups()).toBe(2);
   });
 
   it("reads again for a reader whose window starts earlier than the shared one", async () => {
@@ -388,7 +418,6 @@ describe("useTraceScoreChips lookup", () => {
     step.close();
     const reopenedStep = reader();
     await reopenedStep.load("trace", "a", START_US);
-    expect(lookups()).toBe(1);
 
     header.close();
     reopenedStep.close();
@@ -507,6 +536,28 @@ describe("useTraceScoreChips lookup", () => {
       },
     ],
     ["cut off", { hits: [score("ka")], end: { partial: true } }],
+    ["short by one row", { hits: [score("ka")], total: 2 }],
+    ["rowless", { hits: [], total: 2 }],
+    [
+      "malformed",
+      {
+        events: [
+          ["search_response_metadata", { total: 0 }],
+          ["search_response_hits", {}],
+        ],
+      },
+    ],
+    [
+      "short first part of a",
+      {
+        events: [
+          ["search_response_metadata", { total: 2 }],
+          ["search_response_hits", { hits: [score("ka")] }],
+          ["search_response_metadata", { total: 0 }],
+          ["search_response_hits", { hits: [score("ka")] }],
+        ],
+      },
+    ],
   ];
   it.each(incomplete)(
     "fails, with a working retry, on a %s answer to either step",
@@ -527,6 +578,24 @@ describe("useTraceScoreChips lookup", () => {
       expect(header.chips.value.map((c) => c.key)).toEqual(["a"]);
     },
   );
+
+  it("accepts an answer in several parts, each with the rows it announced", async () => {
+    mockSearch.mockResolvedValue({
+      events: [
+        ["search_response_metadata", { total: 3 }],
+        ["search_response_hits", { hits: [score("ka"), score("kb")] }],
+        ["search_response_hits", { hits: [score("kc")] }],
+        ["search_response_metadata", { total: 0 }],
+        ["search_response_hits", { hits: [] }],
+        ["search_response_metadata", { total: 1 }],
+        ["search_response_hits", { hits: [score("kd")] }],
+      ],
+    });
+    const header = reader();
+    await header.load("trace", "a", START_US);
+    expect(header.failed.value).toBe(false);
+    expect(header.chips.value.map((c) => c.key)).toEqual(["ka", "kb", "kc", "kd"]);
+  });
 
   it("asks the same organisation in both steps when the user switches between them", async () => {
     mockSearch.mockImplementationOnce(async () => {

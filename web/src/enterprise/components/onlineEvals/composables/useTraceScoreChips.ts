@@ -213,10 +213,11 @@ export function useTraceScoreChips() {
     // A failed refetch keeps the old configs, which may be deleted by now.
     return read.isError ? [] : read.data;
   });
+  // An answer stays on screen while it is read again, so only a reader without one is loading.
   const loading = computed(
     () =>
       !!result.value &&
-      (result.value.isFetching || configs.value === null || (!error.value && !answer.value)),
+      (configs.value === null || (!answer.value && (result.value.isFetching || !error.value))),
   );
   const failed = computed(
     () =>
@@ -293,6 +294,7 @@ export function useTraceScoreChips() {
       let rows: Record<string, unknown>[] = [];
       let answered = false;
       let awaitingRows = false;
+      let owedRows = 0;
       let incomplete = false;
       let cut = false;
       fetchQueryDataWithHttpStream(
@@ -312,11 +314,16 @@ export function useTraceScoreChips() {
         {
           data: (_request: unknown, response: any) => {
             const answer = response?.content?.results;
-            // The server sends rows after every metadata reply, an empty list when there are none.
+            // Every part announces its row count, then sends exactly those rows, an empty list when there are none.
             if (response?.type === "search_response_metadata") {
-              incomplete ||= awaitingRows;
+              incomplete ||= awaitingRows || owedRows !== 0;
               answered = awaitingRows = true;
-            } else if (response?.type === "search_response_hits") awaitingRows = false;
+              owedRows = Number(answer?.total);
+            } else if (response?.type === "search_response_hits") {
+              awaitingRows = false;
+              if (Array.isArray(answer?.hits)) owedRows -= answer.hits.length;
+              else incomplete = true;
+            }
             incomplete ||= searchFailed(answer);
             cut ||= rangeCut(answer);
             rows = mergeHits(rows, answer?.hits ?? [], nextStep(response));
@@ -324,7 +331,7 @@ export function useTraceScoreChips() {
           error: (_request: unknown, response: any) => reject(streamQueryError(response)),
           complete: (_request: unknown, end: StreamEnd) => {
             if (cut) reject(new QueryRangeError("Score search exceeds the maximum query range"));
-            else if (incomplete || awaitingRows || !answered || end.partial) {
+            else if (incomplete || awaitingRows || owedRows !== 0 || !answered || end.partial) {
               reject(new IncompleteSearchError("Incomplete score search"));
             } else resolve(rows);
           },
@@ -413,13 +420,16 @@ export function useTraceScoreChips() {
       fetchScores(scope, targetId, earliestStart(lookup, startTimeUs), orgId, signal),
     ) as unknown as ScoreLookup;
     windowStartUs.value = startTimeUs;
+    const before = held;
     const mineHeld = hold(lookup, orgId)!;
+    // Scores land while a trace is open, so a reader that joins a finished answer shows it and asks again.
+    const joined = mineHeld !== before;
     if (force) {
       // A search already on its way may predate the score that asked for this refresh.
       void queryClient.cancelQueries({ queryKey: lookup.queryKey, exact: true });
     }
     const { isStale, fetchStatus } = mineHeld.observer.getCurrentResult();
-    if (force || (isStale && fetchStatus === "idle")) void mineHeld.observer.refetch();
+    if (force || ((joined || isStale) && fetchStatus === "idle")) void mineHeld.observer.refetch();
     const configState = mineHeld.configs.getCurrentResult();
     if (configState.isStale && configState.fetchStatus === "idle") void mineHeld.configs.refetch();
     result.value = mineHeld.observer.getCurrentResult();

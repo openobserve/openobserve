@@ -118,6 +118,35 @@ describe("one trace open", () => {
     expect(header.text() + step.text()).not.toContain("Couldn't load scores");
   });
 
+  it("shows a score that landed after the header's empty answer once the step is opened", async () => {
+    const landed = mockRows.getMockImplementation()!;
+    mockRows.mockResolvedValue([]);
+    const header = mount(TraceScoreChips, {
+      props: { scope: "trace", targetId: "t1", startTimeUs: START_US, run: true },
+      slots: { empty: "Not scored" },
+      global: { stubs },
+    });
+    await vi.waitFor(() => expect(header.text()).toBe("Not scored"));
+    const onOpening = lookups();
+
+    const answer = Promise.withResolvers<void>();
+    mockRows.mockImplementation((sql: string) => answer.promise.then(() => landed(sql)));
+    const step = mount(StepJudgeScores, {
+      props: { traceId: "t1", spanId: "step-1", startTimeUs: START_US, showNotScored: true },
+      global: { stubs },
+    });
+    await vi.waitFor(() => expect(lookups()).toBe(onOpening + 1));
+    expect(header.text()).toBe("Not scored");
+    expect(step.find('[data-test="step-judge-scores-empty"]').exists()).toBe(true);
+
+    answer.resolve();
+    await vi.waitFor(() => {
+      for (const view of [header, step]) expect(view.text()).toContain("1.00");
+    });
+    expect(step.find('[data-test="step-judge-scores-empty"]').exists()).toBe(false);
+    expect([onOpening, lookups()]).toEqual([1, 2]);
+  });
+
   it("shows a failing score as neutral with a Retry in both once its config cannot be read, and as failing again after Retry", async () => {
     mockConfigs.mockResolvedValue([
       { id: "judge-t1", name: "Judge", healthyThreshold: { direction: "gte", value: 5 } },

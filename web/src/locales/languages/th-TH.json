@@ -1087,7 +1087,7 @@
     "id": "ID",
     "getStarted": "Get Started",
     "reset": "รีเซ็ต",
-    "retry": "Retry",
+    "retry": "ลองอีกครั้ง",
     "resources": "Resources",
     "enable": "Enable",
     "disable": "Disable",
@@ -21575,7 +21575,7 @@
       "reasonPlaceholder": "Why this score? (optional)",
       "save": "บันทึกคำกำกับ",
       "success": "Annotation saved with {count} score | Annotation saved with {count} scores",
-      "loadError": "Failed to load score configs",
+      "loadError": "โหลดการกำหนดค่าคะแนนไม่ได้",
       "error": "Failed to save the annotation"
     },
     "traceActions": {
