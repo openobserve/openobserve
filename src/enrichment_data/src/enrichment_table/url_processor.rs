@@ -1419,7 +1419,7 @@ impl FeedList {
             use o2_enterprise::enterprise::security::intel::lists::ListRows;
 
             let stored = if appending {
-                super::snapshot::read_complete_rows(org_id, stream_name).await?
+                super::snapshot::read_complete_rows(lock, org_id, stream_name).await?
             } else {
                 Vec::new()
             };

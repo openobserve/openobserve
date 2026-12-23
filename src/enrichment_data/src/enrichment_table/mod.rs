@@ -473,7 +473,7 @@ async fn save_list(
         use o2_enterprise::enterprise::security::intel::lists::plan_upload;
 
         let stored = if append_data {
-            match snapshot::read_complete_rows(org_id, _stream_name).await {
+            match snapshot::read_complete_rows(lock, org_id, _stream_name).await {
                 Ok(rows) => rows,
                 Err(e) => {
                     return Ok(MetaHttpResponse::service_unavailable(format!(

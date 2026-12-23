@@ -58,6 +58,7 @@ pub(crate) trait ListStore: Send + Sync + 'static {
     /// Every stored row with every column, or an error when the read cannot be confirmed whole.
     fn read(
         &self,
+        lock: &TableWriteLock,
         org_id: &str,
         table: &str,
     ) -> impl Future<Output = anyhow::Result<Vec<Row>>> + Send;
@@ -132,8 +133,13 @@ impl ListStore for StoredTables {
             .is_empty())
     }
 
-    async fn read(&self, org_id: &str, table: &str) -> anyhow::Result<Vec<Row>> {
-        enrichment_data::enrichment_table::snapshot::read_complete_rows(org_id, table).await
+    async fn read(
+        &self,
+        lock: &TableWriteLock,
+        org_id: &str,
+        table: &str,
+    ) -> anyhow::Result<Vec<Row>> {
+        enrichment_data::enrichment_table::snapshot::read_complete_rows(lock, org_id, table).await
     }
 
     async fn write(
@@ -297,7 +303,7 @@ async fn locked<S: ListStore>(store: &S, lock: &TableWriteLock, job: &Job) -> Re
         Err(e) => return MetaHttpResponse::internal_error(e),
     }
     let (columns, rows) = match stored {
-        Some(columns) => match store.read(org_id, table).await {
+        Some(columns) => match store.read(lock, org_id, table).await {
             Ok(rows) => (columns, rows),
             Err(e) => {
                 return MetaHttpResponse::service_unavailable(format!(
@@ -333,7 +339,7 @@ async fn locked<S: ListStore>(store: &S, lock: &TableWriteLock, job: &Job) -> Re
     let written = store.write(lock, org_id, table, planned_rows, append).await;
     // The rows stored are compared cell by cell, so a masked or dropped indicator is not success.
     let after = store
-        .read(org_id, table)
+        .read(lock, org_id, table)
         .await
         .map(|now| fingerprints(&now));
     match (written, after) {
@@ -379,7 +385,7 @@ async fn restore<S: ListStore>(
             res.status()
         ));
     }
-    match store.read(org_id, table).await {
+    match store.read(lock, org_id, table).await {
         Ok(now) if fingerprints(&now) == fingerprints(original) => {
             fail("the list was restored unchanged")
         }
@@ -505,7 +511,12 @@ mod tests {
             Ok(self.feeds.iter().any(|f| f == table))
         }
 
-        async fn read(&self, _org: &str, table: &str) -> anyhow::Result<Vec<Row>> {
+        async fn read(
+            &self,
+            _lock: &TableWriteLock,
+            _org: &str,
+            table: &str,
+        ) -> anyhow::Result<Vec<Row>> {
             if self.unreadable.load(Ordering::SeqCst) {
                 anyhow::bail!("read 2 rows of 3 stored");
             }

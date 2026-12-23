@@ -170,6 +170,17 @@ impl FenceHold {
         Ok(true)
     }
 
+    /// The table's stored batches as the hold sees them, so a rewrite is checked on the primary.
+    pub async fn records(
+        &self,
+        table_name: &str,
+    ) -> Result<Vec<EnrichmentTableRecord>, errors::Error> {
+        match &self.txn {
+            Some(txn) => records_in(txn, &self.org, table_name).await,
+            None => records_in(get_orm_client_rw().await, &self.org, table_name).await,
+        }
+    }
+
     pub async fn commit(self) -> Result<(), errors::Error> {
         if let Some(txn) = self.txn {
             txn.commit().await?;
@@ -246,14 +257,6 @@ pub async fn write_fenced(
     write_rows_in(&txn, org, table_name, replace, payload).await?;
     txn.commit().await?;
     Ok(true)
-}
-
-/// [`get_by_org_and_name`] from the primary, for a read a guarded write is checked against.
-pub async fn get_by_org_and_name_primary(
-    org: &str,
-    table_name: &str,
-) -> Result<Vec<EnrichmentTableRecord>, errors::Error> {
-    records_in(get_orm_client_rw().await, org, table_name).await
 }
 
 /// Get all enrichment table records for a specific organization and table name
