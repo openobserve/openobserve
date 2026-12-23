@@ -592,9 +592,10 @@ struct UpdatedData {
                    a new MCP toolset's may not be the first word of one of the AI assistant's own \
                    tools. The `data` field is encrypted at rest using per-org envelope encryption. \
                    An MCP toolset's `data` may limit what the agent calls: `allowed_tools`, \
-                   `blocked_tools` and `write_tools` (tool name globs, `*` = any characters); \
-                   an omitted key keeps the agent's default, so an omitted `allowed_tools` means \
-                   `[\"*\"]`; `blocked_tools` always wins. Its `auth` is `{\"type\": \"headers\"}` \
+                   `blocked_tools`, `write_tools` and `destructive_tools` (tool name globs, `*` = \
+                   any characters); an omitted key keeps the agent's default, so an omitted \
+                   `allowed_tools` means `[\"*\"]` and an omitted `destructive_tools` makes every \
+                   write tool destructive; `blocked_tools` always wins. Its `auth` is `{\"type\": \"headers\"}` \
                    (the default) or `{\"type\": \"oauth_client_credentials\", \"token_url\", \
                    \"client_id\", \"client_secret\", \"scope\"?, \"extra_params\"?, \
                    \"client_auth\": \"basic\" | \"body\"}`: O2 then sends the access token as \
@@ -970,8 +971,10 @@ pub async fn list_for_agent(
                    `auth.token_url` or `auth.client_id` does, and when a `headers` entry is added or removed next to a \
                    kept `***` (400 `invalid_request`, `error_code: destination_changed`, `fields`). \
                    `auth` is replaced whole when sent. A merge update that omits the MCP \
-                   limits (`allowed_tools`, `blocked_tools`, `write_tools`) keeps the stored ones; \
-                   send `null` to clear one. A `\"schema\": 2` replacement drops every limit it omits, so it must \
+                   limits (`allowed_tools`, `blocked_tools`, `write_tools`, `destructive_tools`) \
+                   keeps the stored ones; send `null` to clear one. Sending `write_tools` without \
+                   `destructive_tools` clears the stored `destructive_tools`, so every write tool \
+                   is destructive. A `\"schema\": 2` replacement drops every limit it omits, so it must \
                    resend any it wants to keep. A dropped `allowed_tools` means `[\"*\"]`, and \
                    `blocked_tools` still wins over it. \
                    Only available in enterprise deployments.",
