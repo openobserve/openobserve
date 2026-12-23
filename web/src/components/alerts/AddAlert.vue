@@ -48,7 +48,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="add-alert-header-title"
               @update:model-value="onHeaderNameInput"
               @commit="onHeaderNameCommit"
-              @cancel="alertAutoName.onCommit"
+              @cancel="settleHeaderName"
             />
           </template>
 
@@ -2711,12 +2711,18 @@ export default defineComponent({
       await alertForm.handleSave();
     };
     const onHeaderNameInput = (name: string) => {
-      alertForm.setTypedName(name);
+      alertForm.setF("name", name);
+      alertForm.nameTyped.value = true;
       alertAutoName.markManual();
+    };
+    // Escape restores the old name through the input handler, so only the auto-namer knows whose it is.
+    const settleHeaderName = (name: string) => {
+      alertAutoName.onCommit(name);
+      alertForm.nameTyped.value = !alertAutoName.isAuto.value;
     };
     // The header has no field of its own to leave, so committing it shows the name's error.
     const onHeaderNameCommit = () => {
-      alertAutoName.onCommit(alertForm.formData.value?.name ?? "");
+      settleHeaderName(alertForm.formData.value?.name ?? "");
       revealFieldErrors(alertForm.form, ["name"]);
       void showNameError();
     };
@@ -3361,6 +3367,7 @@ export default defineComponent({
       nameFieldError,
       onHeaderNameInput,
       onHeaderNameCommit,
+      settleHeaderName,
       anomalyLicenseLocked,
       activeFolderName,
       goBackToAlertsList,

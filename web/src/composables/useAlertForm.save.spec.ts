@@ -170,9 +170,9 @@ describe("useAlertForm in the alert page", () => {
     vi.clearAllMocks();
   });
 
-  const open = async (props: Record<string, unknown> = {}) => {
+  const open = async (props: Record<string, unknown> = {}, ownStubs = {}) => {
     wrapper = mount(AddAlert, {
-      global: { provide: { store }, plugins: [i18n], stubs },
+      global: { provide: { store }, plugins: [i18n], stubs: { ...stubs, ...ownStubs } },
       props: {
         modelValue: {},
         isUpdated: false,
@@ -245,8 +245,15 @@ describe("useAlertForm in the alert page", () => {
         ),
       );
       streamList.ready = new Promise<void>((resolve) => (release = resolve));
-      await open();
+      // The real header, so its name field sends what a keystroke, Enter and Escape really send.
+      await open({}, { OPageHeader: false });
       expect(wrapper.vm.isLoadingPrefill).toBe(true);
+    };
+    const NAME = '[data-test="add-alert-header-title';
+    const editName = async (...typed: string[]) => {
+      await wrapper.find(`${NAME}-trigger"]`).trigger("click");
+      for (const value of typed) await wrapper.find(`${NAME}-input"]`).setValue(value);
+      return wrapper.find(`${NAME}-input"]`);
     };
     const finish = async () => {
       release();
@@ -256,7 +263,7 @@ describe("useAlertForm in the alert page", () => {
 
     it("keeps a name the user typed while it loads", async () => {
       await openHeld();
-      wrapper.vm.onHeaderNameInput("typed_alert");
+      await editName("typed_alert");
       await finish();
       expect(wrapper.vm.formData).toMatchObject({
         name: "typed_alert",
@@ -274,6 +281,50 @@ describe("useAlertForm in the alert page", () => {
         stream_name: "app_logs",
         query_condition: { type: "sql", sql },
       });
+    });
+
+    it("keeps the destination, description and silence set while it loads", async () => {
+      await openHeld();
+      wrapper.vm.updateDestinations(["email"]);
+      wrapper.vm.updateDescription("Watch the panel");
+      wrapper.vm.setF("trigger_condition.silence", 45);
+      await finish();
+      expect(wrapper.vm.formData).toMatchObject({
+        name: "Alert_from_Unnamed_Panel",
+        destinations: ["email"],
+        description: "Watch the panel",
+        trigger_condition: { silence: 45 },
+        stream_type: "logs",
+        stream_name: "app_logs",
+        query_condition: { type: "sql", sql },
+      });
+    });
+
+    it.each([
+      ["typed then Escaped", ["typed_alert"], "Escape"],
+      ["typed then cleared", ["typed_alert", ""], "Enter"],
+    ])("takes the prefill's name when a name was %s", async (_, typed, key) => {
+      await openHeld();
+      const input = await editName(...typed);
+      await input.trigger("keydown", { key });
+      expect(wrapper.vm.formData.name).toBe("app_logs_alert");
+      await finish();
+      expect(wrapper.vm.formData.name).toBe("Alert_from_Unnamed_Panel");
+    });
+
+    it("takes the prefill's name when the cleared name is still being edited", async () => {
+      await openHeld();
+      await editName("typed_alert", "");
+      await finish();
+      expect(wrapper.vm.formData.name).toBe("Alert_from_Unnamed_Panel");
+    });
+
+    it("keeps a committed name when a later edit is Escaped", async () => {
+      await openHeld();
+      await (await editName("typed_alert")).trigger("blur");
+      await (await editName("typed_alert_2")).trigger("keydown", { key: "Escape" });
+      await finish();
+      expect(wrapper.vm.formData.name).toBe("typed_alert");
     });
   });
 

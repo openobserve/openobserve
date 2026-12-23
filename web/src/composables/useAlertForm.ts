@@ -762,12 +762,8 @@ export function useAlertForm(
   /** Write a single (possibly nested, dot/bracket-path) field into the ONE form. */
   const setF = (path: string, value: any): void => form.setFieldValue(path as any, value);
 
-  // Counts only names the user typed, so a prefill can tell them from the auto-namer's writes.
-  let typedNameCount = 0;
-  const setTypedName = (name: string): void => {
-    typedNameCount++;
-    setF("name", name);
-  };
+  // The page sets this for a name the user typed, so a prefill can tell it from the auto-namer's.
+  const nameTyped = ref(false);
 
   /** Reset the whole form (edit-prefill / post-save reset) to a complete alert
    *  object, re-seeding the form-only extras (logGroupBy / _meta). */
@@ -2261,21 +2257,11 @@ export function useAlertForm(
 
     isLoadingPrefill.value = true;
     try {
-      // Mutate a LOCAL working copy, then seed the ONE form with a single
-      // resetForm (Rule ③ — `formData` is a readonly read-view).
-      const data: any = cloneDeep(formData.value);
-      const typedBeforeWait = typedNameCount;
-
-      if (prefill.name) data.name = prefill.name;
-
-      data.stream_type = prefill.streamType || data.stream_type;
-      data.stream_name = prefill.streamName;
-
       if (prefill.streamName) {
         // Seed the form's stream fields first so updateStreams fetches the right
         // schema (it reads them off the form); resetForm below re-seeds anyway.
-        setF("stream_type", data.stream_type);
-        setF("stream_name", data.stream_name);
+        if (prefill.streamType) setF("stream_type", prefill.streamType);
+        setF("stream_name", prefill.streamName);
         // A stream this org has not ingested yet has no schema; the rest of the prefill still applies.
         await Promise.resolve(updateStreams(false)).catch(() => undefined);
       }
@@ -2295,14 +2281,16 @@ export function useAlertForm(
           parser,
         );
       }
+      // The form stays editable during the waits above, so it is copied only now to keep those edits.
+      const data: any = cloneDeep(form.state.values);
+      const typedName = nameTyped.value ? data.name : "";
       const seeded = seedFormFromPrefill(data, prefill, {
         sql,
         floorMinutes: Math.max(1, Math.ceil(minAutoRefreshInterval() / 60)),
       });
+      if (typedName?.trim()) data.name = typedName;
       if (seeded.aggregation) isAggregationEnabled.value = true;
       if (seeded.vrl) showVrlFunction.value = true;
-      // The header name stays editable while the schema loads, and a name typed then must survive the reset.
-      if (typedNameCount !== typedBeforeWait) data.name = form.state.values.name;
 
       // The form copied into `data` still carries the old hold display, which a reset keeps.
       const hold = pendingPeriodDisplay(data);
@@ -3663,7 +3651,7 @@ export function useAlertForm(
     form,
     visibleFieldMeta,
     setF,
-    setTypedName,
+    nameTyped,
     resetForm,
 
     // Methods
