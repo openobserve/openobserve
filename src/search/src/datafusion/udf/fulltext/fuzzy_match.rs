@@ -22,6 +22,7 @@ use config::tantivy::tokenizer::o2_collect_search_tokens;
 use datafusion::{
     arrow::{
         array::{ArrayRef, BooleanArray},
+        compute::cast,
         datatypes::DataType,
     },
     common::{
@@ -60,9 +61,12 @@ pub fn fuzzy_match_expr_impl() -> ScalarFunctionImplementation {
         }
         let args = ColumnarValue::values_to_arrays(args)?;
 
-        // 1. cast both arguments to be aligned with the signature
-        let haystack = as_string_array(&args[0])?;
-        let needle = as_string_array(&args[1])?;
+        // 1. cast both arguments to be aligned with the signature; a filter built after planning
+        // passes the column's own text type
+        let haystack = cast(&args[0], &DataType::Utf8)?;
+        let haystack = as_string_array(&haystack)?;
+        let needle = cast(&args[1], &DataType::Utf8)?;
+        let needle = as_string_array(&needle)?;
         let distance = as_int64_array(&args[2])?;
 
         // 2. perform the computation

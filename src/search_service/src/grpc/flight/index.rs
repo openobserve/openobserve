@@ -175,21 +175,30 @@ fn index_optimize_mode_for_stream(
 mod tests {
     use std::sync::Arc;
 
+    use arrow::{
+        array::{ArrayRef, AsArray, Int64Array, RecordBatch, StringArray, StringViewArray},
+        datatypes::Int64Type,
+    };
     use arrow_schema::{DataType, Field, Schema};
     use config::{ALL_VALUES_COL_NAME, meta::stream::StreamSettings, utils::time::BASE_TIME};
     use datafusion::{
         execution::{SessionStateBuilder, runtime_env::RuntimeEnvBuilder},
-        physical_plan::displayable,
+        physical_plan::{collect, displayable},
         prelude::SessionConfig,
     };
+    use hashbrown::HashMap;
 
-    use super::*;
+    use super::{super::plan::replace_table_scan, *};
     use crate::{
         datafusion::{
-            datasource::empty_table::NewEmptyTable,
+            datasource::{empty_table::NewEmptyTable, memtable::NewMemTable},
+            exec::register_builtin_udfs,
             optimizer::rewrite_histogram::RewriteHistogram,
+            request::FlightSearchRequest,
+            sort_order::FileSortOrder,
             udf::{fulltext::match_all::MATCH_ALL_UDF, time::histogram},
         },
+        grpc::QueryParams,
         index::Condition,
     };
 
@@ -357,6 +366,124 @@ mod tests {
         assert!(index.scan_condition().is_some());
         assert_eq!(index.mode, None);
         assert!(plan_text(&plan).contains("LIKE %timeout%"));
+    }
+
+    #[tokio::test]
+    async fn match_functions_find_their_rows_below_a_window() {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("_timestamp", DataType::Int64, false),
+            Field::new("service", DataType::Utf8, false),
+            Field::new("host", DataType::Utf8, false),
+            Field::new("message", DataType::Utf8View, true),
+        ]));
+        let start = BASE_TIME.timestamp_micros();
+        let time_range = (start, start + 100);
+        let texts = |values: [&str; 6]| Arc::new(StringArray::from_iter_values(values)) as ArrayRef;
+        let rows = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(Int64Array::from_iter_values(start..start + 6)),
+                texts(["api", "api", "db", "db", "web", "web"]),
+                texts(["h1", "h2", "h1", "h2", "h1", "h2"]),
+                Arc::new(StringViewArray::from(vec![
+                    Some("disk error"),
+                    Some("disk eror"),
+                    Some("errors on disk"),
+                    Some("all good"),
+                    Some("%error%"),
+                    None,
+                ])),
+            ],
+        )
+        .unwrap();
+        let settings = StreamSearchSettings {
+            index_fields: vec!["service".to_string()],
+            fts_fields: vec!["message".to_string()],
+            ..Default::default()
+        };
+        let ctx = SessionContext::new();
+        register_builtin_udfs(&ctx);
+        let empty = NewEmptyTable::new("default", schema.clone());
+        ctx.register_table("default", Arc::new(empty)).unwrap();
+
+        // the offsets of the rows each filter keeps
+        let cases: [(&str, &[i64]); 9] = [
+            ("fuzzy_match_all('error', 1)", &[0, 1, 2, 4]),
+            ("fuzzy_match_all('error', 0)", &[0, 4]),
+            ("fuzzy_match_all('error', 1) AND service = 'api'", &[0, 1]),
+            // the index has no host, so the whole filter runs on the rows
+            (
+                "fuzzy_match_all('error', 1) OR host = 'h2'",
+                &[0, 1, 2, 3, 4, 5],
+            ),
+            ("fuzzy_match_all('error', 1) AND host = 'h2'", &[1]),
+            ("match_all('error')", &[0, 2, 4]),
+            ("match_all('error') AND service = 'api'", &[0]),
+            ("str_match(service, 'b')", &[2, 3, 4, 5]),
+            ("str_match_ignore_case(service, 'API')", &[0, 1]),
+        ];
+        for (filter, expected) in cases {
+            for use_index in [true, false] {
+                let sql = format!(
+                    "SELECT _timestamp, row_number() OVER (\
+                       PARTITION BY service ORDER BY _timestamp DESC\
+                     ) AS rn FROM default WHERE {filter}"
+                );
+                let plan = ctx.sql(&sql).await.unwrap();
+                let plan = plan.create_physical_plan().await.unwrap();
+                let index_info = IndexInfo {
+                    use_index,
+                    ..Default::default()
+                };
+                let (plan, index) = apply_index_rules(
+                    plan,
+                    &ctx,
+                    &schema,
+                    StreamType::Logs,
+                    time_range,
+                    &settings,
+                    &index_info,
+                )
+                .unwrap();
+                let table = NewMemTable::try_new(
+                    schema.clone(),
+                    vec![vec![rows.clone()]],
+                    HashMap::new(),
+                    FileSortOrder::None,
+                    index.scan_condition(),
+                    time_range,
+                );
+                let query = QueryParams {
+                    trace_id: "test".to_string(),
+                    org_id: "default".to_string(),
+                    stream: "default".into(),
+                    stream_type: StreamType::Logs,
+                    stream_name: "default".to_string(),
+                    time_range,
+                    work_group: None,
+                };
+                let request = FlightSearchRequest {
+                    query_identifier: Default::default(),
+                    search_info: Default::default(),
+                    index_info,
+                    super_cluster_info: Default::default(),
+                    raw_streams: vec![],
+                };
+                let tables = vec![Arc::new(table.unwrap()) as _];
+                let redaction = &settings.redaction;
+                let plan = replace_table_scan(&query, &request, &ctx, plan, tables, redaction)
+                    .await
+                    .unwrap();
+                let batches = collect(plan, ctx.task_ctx()).await.unwrap();
+                let mut found: Vec<i64> = batches
+                    .iter()
+                    .flat_map(|batch| batch["_timestamp"].as_primitive::<Int64Type>().values())
+                    .map(|timestamp| timestamp - start)
+                    .collect();
+                found.sort_unstable();
+                assert_eq!(found, expected, "{filter}, index {use_index}");
+            }
+        }
     }
 
     #[tokio::test]
