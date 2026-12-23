@@ -462,7 +462,10 @@ export function messagesFromInput(raw: unknown): Message[] {
  * an array — promote the inner `content` into a single message.
  */
 export function messagesFromOutput(raw: unknown): Message[] {
-  const parsed = decodeAnyValue(raw);
+  return outputMessages(decodeAnyValue(raw));
+}
+
+function outputMessages(parsed: unknown): Message[] {
   if (parsed == null) return [];
 
   if (isRecord(parsed) && isRecord(parsed.content) && !("role" in parsed)) {
@@ -542,7 +545,10 @@ function toolCallFrom(value: UnknownRecord): ToolCallPart {
 
 /** The tool calls an LLM turn asked for, in order, one per id. */
 export function toolCallParts(raw: unknown): ToolCallPart[] {
-  const parsed = decodeAnyValue(raw);
+  return decodedToolCalls(decodeAnyValue(raw));
+}
+
+function decodedToolCalls(parsed: unknown): ToolCallPart[] {
   if (parsed == null) return [];
   const messages = resolveMessageArray(parsed);
   const out: ToolCallPart[] = [];
@@ -578,7 +584,8 @@ function withUnmatchedToolCalls(turnSpan: any, spans: any[]): any[] {
   const ids = new Set(spans.map((t) => String(t.gen_ai_tool_call_id ?? "")).filter(Boolean));
   // Spans without call ids cannot be matched to parts: trust the spans.
   if (spans.length && !ids.size) return spans;
-  const extra = toolCallParts(getOutputRaw(turnSpan))
+  const { toolCalls } = spanOutput(turnSpan, getOutputRaw(turnSpan));
+  const extra = toolCalls
     // A call without a name has nothing to show on a card.
     .filter((c) => c.name && !ids.has(c.id) && (c.id || !spans.length))
     .map((c, i) => ({
@@ -640,20 +647,28 @@ export interface TraceGroup {
   errorCount: number;
 }
 
-let spanInputs = new WeakMap<object, { raw: string; messages: Message[] }>();
-// The trace store can hold a span past an org switch, and its entry would live as long.
-onQueryPurge(() => {
-  spanInputs = new WeakMap();
-});
-
-function spanMessages(span: object, input: unknown): Message[] {
-  if (typeof input !== "string") return messagesFromInput(input);
-  const cached = spanInputs.get(span);
-  if (cached?.raw === input) return cached.messages;
-  const messages = messagesFromInput(input);
-  spanInputs.set(span, { raw: input, messages });
-  return messages;
+/** Keeps what `project` makes of a span's payload for as long as the span; only strings need decoding. */
+function perSpan<T>(project: (payload: unknown) => T) {
+  let cache = new WeakMap<object, { payload: string; value: T }>();
+  // The trace store can hold a span past an org switch, and its entry would live as long.
+  onQueryPurge(() => {
+    cache = new WeakMap();
+  });
+  return (span: object, payload: unknown): T => {
+    if (typeof payload !== "string") return project(payload);
+    const cached = cache.get(span);
+    if (cached?.payload === payload) return cached.value;
+    const value = project(payload);
+    cache.set(span, { payload, value });
+    return value;
+  };
 }
+
+const spanMessages = perSpan(messagesFromInput);
+const spanOutput = perSpan((payload) => {
+  const decoded = decodeAnyValue(payload);
+  return { messages: outputMessages(decoded), toolCalls: decodedToolCalls(decoded) };
+});
 
 /** Tools fall back to a time-window match when SDKs flatten the parent chain. */
 export function buildTraceGroup(spans: any[]): TraceGroup | null {
@@ -740,7 +755,7 @@ export function buildTraceGroup(spans: any[]): TraceGroup | null {
       toolCalls: withUnmatchedToolCalls(turnSpan, attached).sort(
         (a, b) => Number(a.start_time) - Number(b.start_time),
       ),
-      assistant: messagesFromOutput(getOutputRaw(turnSpan)),
+      assistant: spanOutput(turnSpan, getOutputRaw(turnSpan)).messages,
       followupUsers,
     };
   });
@@ -845,7 +860,7 @@ export function buildTurnDetail(traceId: string, spans: any[]): TurnDetail {
   // the earlier outputs are planning steps, the last one is the answer.
   let assistantMessage: TurnMessage | null = null;
   for (let s = chatSpans.length - 1; s >= 0; s--) {
-    const outputMsgs = messagesFromOutput(chatSpans[s].gen_ai_output_messages);
+    const outputMsgs = spanOutput(chatSpans[s], chatSpans[s].gen_ai_output_messages).messages;
     for (let i = outputMsgs.length - 1; i >= 0; i--) {
       if (outputMsgs[i].role === "assistant" && outputMsgs[i].content) {
         assistantMessage = { role: "assistant", content: raw(outputMsgs[i].content) };
