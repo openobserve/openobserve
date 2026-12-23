@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count} Eskalationsrichtlinie | {count} Eskalationsrichtlinien",
     "countOncallTeamChannel": "{count} Team-Kanal | {count} Team-Kanäle",
     "countAnomalyDetection": "{count} Anomalie-Detektor | {count} Anomalie-Detektoren",
-    "countIncidentIntegration": "{count} Vorfall-Integration | {count} Vorfall-Integrationen",
+    "countIncidentIntegration": "{count} Alarmquelle | {count} Alarmquellen",
     "sectionOtherConsumers": "Wird auch verwendet von",
     "countDowntime": "{count} Wartungsfenster | {count} Wartungsfenster"
   },

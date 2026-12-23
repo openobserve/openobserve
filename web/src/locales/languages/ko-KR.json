@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count}개의 에스컬레이션 정책 | {count}개의 에스컬레이션 정책",
     "countOncallTeamChannel": "{count}개의 팀 채널 | {count}개의 팀 채널",
     "countAnomalyDetection": "{count}개의 이상 탐지기 | {count}개의 이상 탐지기",
-    "countIncidentIntegration": "{count}개의 인시던트 통합 | {count}개의 인시던트 통합",
+    "countIncidentIntegration": "{count} 알림 소스 | {count} 알림 소스",
     "sectionOtherConsumers": "다음에서도 사용",
     "countDowntime": "{count}개의 다운타임 | {count}개의 다운타임"
   },

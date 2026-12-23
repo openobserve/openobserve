@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count} escalatiebeleid | {count} escalatiebeleidsregels",
     "countOncallTeamChannel": "{count} teamkanaal | {count} teamkanalen",
     "countAnomalyDetection": "{count} anomaliedetector | {count} anomaliedetectoren",
-    "countIncidentIntegration": "{count} incidentintegratie | {count} incidentintegraties",
+    "countIncidentIntegration": "{count} alarmbron | {count} alarmbronnen",
     "sectionOtherConsumers": "Ook gebruikt door",
     "countDowntime": "{count} onderhoudsperiode | {count} onderhoudsperiodes"
   },

@@ -16606,7 +16606,7 @@
     "countOncallPolicy": "{count} 個升級政策 | {count} 個升級政策",
     "countOncallTeamChannel": "{count} 個團隊頻道 | {count} 個團隊頻道",
     "countAnomalyDetection": "{count} 個異常偵測器 | {count} 個異常偵測器",
-    "countIncidentIntegration": "{count} 個事件整合 | {count} 個事件整合",
+    "countIncidentIntegration": "{count} 個警示來源 | {count} 個警示來源",
     "sectionOtherConsumers": "也用於",
     "countDowntime": "{count} 個停機 | {count} 個停機"
   },

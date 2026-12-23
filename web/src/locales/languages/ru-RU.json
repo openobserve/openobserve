@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count} политика эскалации | Политик эскалации: {count}",
     "countOncallTeamChannel": "{count} канал команды | Каналов команды: {count}",
     "countAnomalyDetection": "{count} детектор аномалий | Детекторов аномалий: {count}",
-    "countIncidentIntegration": "{count} интеграция с инцидентами | Интеграций с инцидентами: {count}",
+    "countIncidentIntegration": "{count} источник оповещений | {count} источников оповещений",
     "sectionOtherConsumers": "Также используется в",
     "countDowntime": "{count} окно обслуживания | Окон обслуживания: {count}"
   },

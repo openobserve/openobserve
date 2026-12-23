@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count} policy di escalation | {count} policy di escalation",
     "countOncallTeamChannel": "{count} canale del team | {count} canali del team",
     "countAnomalyDetection": "{count} rilevatore di anomalie | {count} rilevatori di anomalie",
-    "countIncidentIntegration": "{count} integrazione di incidenti | {count} integrazioni di incidenti",
+    "countIncidentIntegration": "{count} sorgente di avviso | {count} sorgenti di avviso",
     "sectionOtherConsumers": "Utilizzato anche da",
     "countDowntime": "{count} downtime | {count} downtime"
   },

@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count} سياسة تصعيد | سياسات التصعيد: {count}",
     "countOncallTeamChannel": "{count} قناة فريق | قنوات الفرق: {count}",
     "countAnomalyDetection": "{count} كاشف شذوذ | كواشف الشذوذ: {count}",
-    "countIncidentIntegration": "{count} تكامل حوادث | تكاملات الحوادث: {count}",
+    "countIncidentIntegration": "{count} مصدر تنبيه | {count} مصادر تنبيه",
     "sectionOtherConsumers": "يُستخدم أيضًا بواسطة",
     "countDowntime": "{count} فترة صيانة | فترات الصيانة: {count}"
   },

@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count} política de escalonamento | {count} políticas de escalonamento",
     "countOncallTeamChannel": "{count} canal de equipa | {count} canais de equipa",
     "countAnomalyDetection": "{count} detetor de anomalias | {count} detetores de anomalias",
-    "countIncidentIntegration": "{count} integração de incidentes | {count} integrações de incidentes",
+    "countIncidentIntegration": "{count} fonte de alerta | {count} fontes de alerta",
     "sectionOtherConsumers": "Também usado por",
     "countDowntime": "{count} janela de manutenção | {count} janelas de manutenção"
   },

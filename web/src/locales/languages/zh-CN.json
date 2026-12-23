@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count} 个升级策略 | {count} 个升级策略",
     "countOncallTeamChannel": "{count} 个团队频道 | {count} 个团队频道",
     "countAnomalyDetection": "{count} 个异常检测器 | {count} 个异常检测器",
-    "countIncidentIntegration": "{count} 个事件集成 | {count} 个事件集成",
+    "countIncidentIntegration": "{count} 个告警源 | {count} 个告警源",
     "sectionOtherConsumers": "还被以下使用",
     "countDowntime": "{count} 个停机 | {count} 个停机"
   },
