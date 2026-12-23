@@ -70,8 +70,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @last-triggered-at-update="askedView = view"
         @metadata-update="onRead"
         @loading-state-change="onLoading"
-        @is-partial-data-update="(isPartial: boolean) => (isCutShort = isPartial)"
-        @load-ended-without-fetch="(isShown: boolean) => isShown && (answer = 'landed')"
+        @is-partial-data-update="onPartial"
+        @load-ended-without-fetch="onRestored"
         :width="6"
         :height="6"
       />
@@ -137,6 +137,12 @@ let isCutShort = false;
 function onLoading(isLoading: boolean) {
   if (isLoading) answer = "reading";
   else if (answer === "reading") answer = "landed";
+}
+function onPartial(isPartial: boolean) {
+  isCutShort = isPartial;
+}
+function onRestored(isShown: boolean) {
+  if (isShown) answer = "landed";
 }
 
 // Unmounts the renderer, which stops its search or its wait to become visible. Set from the start for a chart
