@@ -81,7 +81,7 @@ export interface JiraTestIssueResponse {
 const destinationPath = (org: string, name: string) =>
   `/api/${encodeURIComponent(org)}/alerts/destinations/${encodeURIComponent(name)}`;
 
-// A saved destination's own route needs Update on it; the org route needs Create.
+// A saved destination's own route takes Update on it or Create; the org route takes only Create.
 const testPath = (org: string, savedName?: string) =>
   savedName
     ? destinationPath(org, savedName)

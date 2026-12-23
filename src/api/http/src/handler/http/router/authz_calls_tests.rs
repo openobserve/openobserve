@@ -394,6 +394,124 @@ async fn quota_discovery_without_rbac_admits_only_meta_admins() {
 }
 
 #[cfg(feature = "enterprise")]
+#[tokio::test]
+async fn testing_a_saved_destination_takes_update_or_create_but_its_jira_token_takes_update() {
+    use o2_openfga::{
+        authorizer::test_support::{Reply, mock_openfga},
+        config::{OFGA, OFGA_STORE_ID},
+    };
+
+    if std::env::var_os(OPENFGA_CHILD).is_none() {
+        run_openfga_child(
+            "testing_a_saved_destination_takes_update_or_create_but_its_jira_token_takes_update",
+            &[],
+        );
+        return;
+    }
+
+    meta_store().await;
+    let org = "destacme";
+    organizations::add(org, org, OrganizationType::Custom)
+        .await
+        .unwrap();
+    // Port 1 refuses, so an allowed Jira lookup fails without leaving this machine.
+    let jira_url = "http://127.0.0.1:1";
+    let saved = serde_json::from_value(json!({
+        "url": jira_url,
+        "method": "post",
+        "headers": {"Authorization": "Bearer saved"},
+        "destination_type": "jira",
+        "metadata": {"jira_deployment": "data_center"},
+    }))
+    .unwrap();
+    common::infra::config::DESTINATIONS.insert(
+        format!("{org}/ops"),
+        config::meta::destinations::Destination {
+            org_id: org.to_string(),
+            name: "ops".to_string(),
+            module: config::meta::destinations::Module::Alert {
+                template: None,
+                destination_type: config::meta::destinations::DestinationType::Http(saved),
+            },
+            ..Default::default()
+        },
+    );
+    let member = |name: &str| seed_named_user(name, org, UserRole::User);
+    let [updater, creator, reader] = ["updater", "creator", "reader"].map(member);
+    let grants = [
+        (updater.clone(), "PUT", "destination:ops"),
+        (updater.clone(), "PUT", "destination:gone"),
+        (creator.clone(), "POST", "destination:_all_destacme"),
+        (reader.clone(), "GET", "destination:_all_destacme"),
+        (reader.clone(), "LIST", "destination:_all_destacme"),
+        (reader.clone(), "PUT", "destination:other"),
+    ];
+    let mock = mock_openfga(move |path, body| {
+        if !path.ends_with("/check") {
+            return Reply::error(400, "validation_error");
+        }
+        let parsed: Value = serde_json::from_str(body).unwrap_or_default();
+        let tuple = &parsed["tuple_key"];
+        Reply::allowed(grants.iter().any(|(user, relation, object)| {
+            tuple["user"] == format!("user:{user}")
+                && tuple["relation"] == *relation
+                && tuple["object"] == *object
+        }))
+    })
+    .await;
+    OFGA.set(mock.conf.clone()).unwrap();
+    OFGA_STORE_ID.insert("store_id".to_string(), "destinations-test".to_string());
+
+    let app = create_app_router(|_| Router::new());
+    let post = async |user: &str, path: &str, body: Value| {
+        let credentials = BASE64_STANDARD.encode(format!("{user}:{PASSWORD}"));
+        let request = Request::post(format!("/api/{org}/alerts/destinations/{path}"))
+            .header(header::AUTHORIZATION, format!("Basic {credentials}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        app.clone().oneshot(request).await.unwrap().status()
+    };
+    let hook = json!({"url": jira_url, "method": "post"});
+    let lookup = |token: &str| {
+        json!({
+            "url": jira_url,
+            "deployment": "data_center",
+            "token": token,
+            "destination": "ops",
+            "action": "connect",
+        })
+    };
+    // A missing destination answers 404 only once the caller is allowed.
+    for (user, status) in [
+        (&updater, StatusCode::NOT_FOUND),
+        (&creator, StatusCode::NOT_FOUND),
+        (&reader, StatusCode::FORBIDDEN),
+    ] {
+        assert_eq!(post(user, "gone/test", hook.clone()).await, status);
+        assert_eq!(post(user, "gone/jira/setup", lookup("")).await, status);
+    }
+    for (user, token, refused) in [
+        (&updater, "", false),
+        (&creator, "typed", false),
+        (&creator, "", true),
+        (&reader, "typed", true),
+    ] {
+        let status = post(user, "ops/jira/setup", lookup(token)).await;
+        assert_ne!(status, StatusCode::NOT_FOUND, "{user}");
+        assert_ne!(status, StatusCode::UNPROCESSABLE_ENTITY, "{user}");
+        assert_eq!(
+            status == StatusCode::FORBIDDEN,
+            refused,
+            "{user} {token:?}: {status}"
+        );
+    }
+    // The org-wide route still takes Create alone.
+    let unsaved = post(&updater, "jira/setup", lookup("typed")).await;
+    assert_eq!(unsaved, StatusCode::FORBIDDEN);
+}
+
+#[cfg(feature = "enterprise")]
 fn run_openfga_child(test: &str, env: &[(&str, &str)]) {
     let dir = std::env::temp_dir().join(format!(
         "o2-authz-{test}-{}-{}",

@@ -34,6 +34,7 @@ use openobserve_core::{
         notifications::{TestSendError, jira, secret_headers, test_send as core_test_send},
     },
     auth::UserEmail,
+    authz::unavailable::{AuthzUnavailable, require_permission},
     http::{destination_error_response, secret_ref_response},
 };
 use serde::{Deserialize, Serialize};
@@ -140,7 +141,7 @@ pub async fn test_destination(
     operation_id = "TestNamedDestination",
     summary = "Test changes to a saved alert destination",
     description = "Tests the destination configuration in the body, as TestDestination does, for a caller who may \
-                   update the named destination but not create one. The body is tested as sent, not the saved copy; its `name` is ignored.",
+                   update the named destination or create destinations. The body is tested as sent, not the saved copy; its `name` is ignored.",
     security(
         ("Authorization"= [])
     ),
@@ -152,7 +153,7 @@ pub async fn test_destination(
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = inline(TestDestinationResponse)),
         (status = 400, description = "Error",   content_type = "application/json", body = ()),
-        (status = 403, description = "No update permission on the destination, or a `{{secrets.NAME}}` header ref the caller may not use (`secret_error`)", content_type = "application/json", body = ()),
+        (status = 403, description = "Neither update permission on the destination nor create permission, or a `{{secrets.NAME}}` header ref the caller may not use (`secret_error`)", content_type = "application/json", body = ()),
         (status = 404, description = "NotFound", content_type = "application/json", body = ()),
         (status = 502, description = "A header ref's provider could not be read (`secret_error`)", content_type = "application/json", body = ()),
     ),
@@ -163,15 +164,19 @@ pub async fn test_destination(
 )]
 pub async fn test_named_destination(
     Path((org_id, name)): Path<(String, String)>,
-    user_email: Headers<UserEmail>,
+    Headers(user_email): Headers<UserEmail>,
     Json(mut test_req): Json<TestDestinationRequest>,
 ) -> Response {
+    let allowed = can_test_destination(&org_id, &user_email.user_id, &name).await;
+    if let Err(refused) = require_permission(allowed, "Unauthorized Access") {
+        return refused;
+    }
     if let Err(e) = destinations::get(&org_id, &name).await {
         return destination_error_response(e);
     }
-    // Update was checked on the path's destination only, so a body naming another must not count.
+    // Only the path's destination was checked, so a body naming another must not count.
     test_req.name = Some(name);
-    test_destination(Path(org_id), user_email, Json(test_req)).await
+    test_destination(Path(org_id), Headers(user_email), Json(test_req)).await
 }
 
 async fn test_email_destination(org_id: &str, test_req: &TestDestinationRequest) -> Response {
@@ -482,8 +487,8 @@ pub async fn jira_setup(
     tag = "Alerts",
     operation_id = "NamedJiraDestinationSetup",
     summary = "Look up Jira data for a saved Jira destination",
-    description = "Answers the same lookups as JiraDestinationSetup for a caller who may update the named destination. \
-                   An empty token uses that destination's saved token; `destination` in the body is ignored.",
+    description = "Answers the same lookups as JiraDestinationSetup for a caller who may update the named destination or \
+                   create destinations. An empty token uses that destination's saved token, which needs update; `destination` in the body is ignored.",
     security(
         ("Authorization"= [])
     ),
@@ -505,13 +510,24 @@ pub async fn jira_setup(
 )]
 pub async fn named_jira_setup(
     Path((org_id, name)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
     Json(mut req): Json<jira::SetupRequest>,
 ) -> Response {
+    let user_id = &user_email.user_id;
+    let allowed = can_test_destination(&org_id, user_id, &name).await;
+    if let Err(refused) = require_permission(allowed, "Unauthorized Access") {
+        return refused;
+    }
     if let Err(e) = destinations::get(&org_id, &name).await {
         return destination_error_response(e);
     }
-    // The route authorised only the destination in the path, so no other saved token may be used.
+    // Only the path's destination was checked, so no other saved token may be used.
     req.destination = Some(name);
+    // Create alone may test with a typed token, but not post with the saved one.
+    let may_edit = async |name: &str| can_write_destination(&org_id, user_id, name).await;
+    if let Some(refused) = saved_token_refusal(&req, may_edit).await {
+        return refused;
+    }
     jira_setup_response(&org_id, req).await
 }
 
@@ -523,20 +539,12 @@ async fn jira_setup_response(org_id: &str, req: jira::SetupRequest) -> Response 
 }
 
 /// 403 when a saved token's destination fails `may_edit`, since the route only checks the org.
-#[cfg(any(feature = "enterprise", test))]
 async fn saved_token_refusal(
     req: &jira::SetupRequest,
-    may_edit: impl AsyncFnOnce(
-        &str,
-    )
-        -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable>,
+    may_edit: impl AsyncFnOnce(&str) -> Result<bool, AuthzUnavailable>,
 ) -> Option<Response> {
     let name = jira::saved_destination_name(req)?;
-    openobserve_core::authz::unavailable::require_permission(
-        may_edit(name).await,
-        "Unauthorized Access",
-    )
-    .err()
+    require_permission(may_edit(name).await, "Unauthorized Access").err()
 }
 
 /// CreateDestination
@@ -918,9 +926,7 @@ pub async fn delete_destination_bulk(
             true,
         )
         .await;
-        if let Err(res) =
-            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
-        {
+        if let Err(res) = require_permission(answer, "Unauthorized Access") {
             return res;
         }
     }
@@ -1073,9 +1079,7 @@ pub async fn test_send(
             true,
         )
         .await;
-        if let Err(res) =
-            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
-        {
+        if let Err(res) = require_permission(answer, "Unauthorized Access") {
             return res;
         }
     }
@@ -1172,7 +1176,7 @@ async fn can_write_destination(
     org_id: &str,
     user_id: &str,
     name: &str,
-) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
+) -> Result<bool, AuthzUnavailable> {
     #[cfg(feature = "enterprise")]
     {
         openobserve_core::auth::try_check_permissions(
@@ -1195,12 +1199,32 @@ async fn can_write_destination(
     }
 }
 
+/// Asked by the handlers, as the route table can hold only one permission per route.
+async fn can_test_destination(
+    org_id: &str,
+    user_id: &str,
+    name: &str,
+) -> Result<bool, AuthzUnavailable> {
+    either_allows(
+        can_write_destination(org_id, user_id, name),
+        allowed_on_every_destination(org_id, user_id, "POST"),
+    )
+    .await
+}
+
+async fn either_allows(
+    first: impl Future<Output = Result<bool, AuthzUnavailable>>,
+    second: impl Future<Output = Result<bool, AuthzUnavailable>>,
+) -> Result<bool, AuthzUnavailable> {
+    Ok(first.await? || second.await?)
+}
+
 /// Blanks the secrets of each destination the caller may not PUT, with one org-wide check first.
 async fn redact_unwritable(
     org_id: &str,
     user_id: &str,
     items: &mut [Destination],
-) -> Result<(), openobserve_core::authz::unavailable::AuthzUnavailable> {
+) -> Result<(), AuthzUnavailable> {
     let names: Vec<String> = items
         .iter()
         .filter(|d| d.has_secrets())
@@ -1208,7 +1232,7 @@ async fn redact_unwritable(
         .collect();
     let writable = openobserve_core::authz::unavailable::writable_ids(
         names,
-        can_write_every_destination(org_id, user_id),
+        allowed_on_every_destination(org_id, user_id, "PUT"),
         |name| async move { can_write_destination(org_id, user_id, &name).await },
     )
     .await?;
@@ -1224,11 +1248,12 @@ async fn redact_unwritable(
     Ok(())
 }
 
-/// One check for standard writers and `_all_` grants.
-async fn can_write_every_destination(
+/// One check for standard roles and `_all_` grants.
+async fn allowed_on_every_destination(
     org_id: &str,
     user_id: &str,
-) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
+    method: &str,
+) -> Result<bool, AuthzUnavailable> {
     #[cfg(feature = "enterprise")]
     {
         openobserve_core::auth::try_check_permissions(
@@ -1236,7 +1261,7 @@ async fn can_write_every_destination(
             org_id,
             user_id,
             "destinations",
-            "PUT",
+            method,
             None,
             true,
             false,
@@ -1246,7 +1271,7 @@ async fn can_write_every_destination(
     }
     #[cfg(not(feature = "enterprise"))]
     {
-        let _ = (org_id, user_id);
+        let _ = (org_id, user_id, method);
         Ok(true)
     }
 }
@@ -1257,11 +1282,15 @@ mod tests {
 
     use axum::{Json, extract::Path, http::StatusCode};
     use db::alerts::destinations::DestinationError;
-    use openobserve_core::http::destination_error_response;
+    use openobserve_core::{
+        authz::unavailable::{AuthzUnavailable, UnavailableReason},
+        http::destination_error_response,
+    };
 
     use super::{
-        Headers, TestDestinationRequest, UserEmail, jira, named_jira_setup, saved_token_refusal,
-        secret_headers, send_test_request, test_destination, test_named_destination,
+        Headers, TestDestinationRequest, UserEmail, either_allows, jira, named_jira_setup,
+        saved_token_refusal, secret_headers, send_test_request, test_destination,
+        test_named_destination,
     };
     use crate::{
         models::destinations::DestinationType,
@@ -1557,10 +1586,7 @@ mod tests {
                 "name": body_name,
             }))
             .unwrap();
-            let user = Headers(UserEmail {
-                user_id: "member@example.com".to_string(),
-            });
-            let tested = test_named_destination(named(&org, path), user, Json(req));
+            let tested = test_named_destination(named(&org, path), tester(), Json(req));
             let status = licensed(as_member(tested)).await.status();
             assert_eq!(status, expected, "path {path}, body {body_name:?}");
         }
@@ -1936,9 +1962,20 @@ mod tests {
     }
 
     fn tester() -> Headers<UserEmail> {
-        Headers(UserEmail {
-            user_id: "tester@example.com".to_string(),
-        })
+        let user_id = "tester@example.com".to_string();
+        common::infra::config::ORG_USERS.insert(
+            format!("{}/{user_id}", config::DEFAULT_ORG),
+            infra::table::org_users::OrgUserRecord {
+                role: config::meta::user::UserRole::Root,
+                token: String::new(),
+                rum_token: None,
+                org_id: config::DEFAULT_ORG.to_string(),
+                email: user_id.clone(),
+                created_at: 0,
+                allow_static_token: false,
+            },
+        );
+        Headers(UserEmail { user_id })
     }
 
     fn named(org: &str, name: &str) -> Path<(String, String)> {
@@ -1997,8 +2034,52 @@ mod tests {
         assert!(tested.extensions().get::<OutboundAudit>().is_none());
 
         let typed = jira_req("http://169.254.169.254", "typed", None);
-        let looked_up = named_jira_setup(named("this_org", "ops"), typed).await;
+        let looked_up = named_jira_setup(named("this_org", "ops"), tester(), typed).await;
         assert_eq!(looked_up.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn testing_a_saved_destination_needs_update_or_create_and_an_outage_is_not_a_no() {
+        let down = || Err(AuthzUnavailable::from(UnavailableReason::Timeout));
+        for (update, create, expected) in [
+            (Ok(true), Ok(false), Some(true)),
+            (Ok(false), Ok(true), Some(true)),
+            (Ok(true), down(), Some(true)),
+            (Ok(false), Ok(false), Some(false)),
+            (Ok(false), down(), None),
+            (down(), Ok(true), None),
+        ] {
+            let answer = either_allows(async { update }, async { create }).await;
+            assert_eq!(answer.ok(), expected, "{update:?} {create:?}");
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn the_named_test_routes_refuse_a_user_without_either_permission_before_any_lookup() {
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return;
+        }
+        infra::db_init().await.expect("meta store");
+        infra::table::migrate().await.expect("migrations");
+        cache_jira("closed_org", "ops", "https://jira.example.com", "t");
+        for name in ["ops", "missing"] {
+            let stranger = || {
+                Headers(UserEmail {
+                    user_id: "stranger@example.com".to_string(),
+                })
+            };
+            let req = serde_json::json!({"url": "http://169.254.169.254/x"});
+            let req = Json(serde_json::from_value(req).unwrap());
+            let tested = test_named_destination(named("closed_org", name), stranger(), req).await;
+            assert_eq!(tested.status(), StatusCode::FORBIDDEN, "{name}");
+            assert!(tested.extensions().get::<OutboundAudit>().is_none());
+
+            let typed = jira_req("http://169.254.169.254", "typed", None);
+            let looked_up = named_jira_setup(named("closed_org", name), stranger(), typed).await;
+            assert_eq!(looked_up.status(), StatusCode::FORBIDDEN, "{name}");
+        }
     }
 
     #[test]
@@ -2059,7 +2140,7 @@ mod tests {
                     ("typed", Some("b"), "Bearer typed"),
                 ] {
                     let req = jira_req(&url, token, body_destination);
-                    let resp = named_jira_setup(named("default", "a"), req).await;
+                    let resp = named_jira_setup(named("default", "a"), tester(), req).await;
                     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await;
                     let request = requests.try_recv().unwrap_or_else(|_| panic!("{body:?}"));
                     let authorization = request.lines().find_map(|line| {
@@ -2088,7 +2169,7 @@ mod tests {
         })
         .await;
         assert_eq!(denied.map(|r| r.status()), Some(StatusCode::FORBIDDEN));
-        let outage = openobserve_core::authz::unavailable::AuthzUnavailable {
+        let outage = AuthzUnavailable {
             reason: openobserve_core::authz::unavailable::UnavailableReason::Timeout,
         };
         let down = saved_token_refusal(&req(" "), async |_: &str| Err(outage)).await;

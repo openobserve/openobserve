@@ -40,6 +40,14 @@ const OWN_RESOURCES: &[(&[&str], ObjectType)] = &[
     (&["alerts", "{}", "clone"], ObjectType::Alert),
     (&["alerts", "slo-eligible"], ObjectType::Alert),
     (
+        &["alerts", "destinations", "{}", "test"],
+        ObjectType::Destination,
+    ),
+    (
+        &["alerts", "destinations", "{}", "jira", "setup"],
+        ObjectType::Destination,
+    ),
+    (
         &["anomaly_detection", "history"],
         ObjectType::AnomalyDetection,
     ),
@@ -246,6 +254,12 @@ mod tests {
                 "{o}/dashboards/{d2}/public_links",
                 "public_dashboard:d2",
                 "",
+            ),
+            ("{o}/alerts/destinations/{ops}/test", "", "destination ops"),
+            (
+                "{o}/alerts/destinations/{ops}/jira/setup",
+                "",
+                "destination ops",
             ),
             ("{o}/fleet/settings", "fleet_management:o!", ""),
             ("{o}/anomaly_detection", "afolder:f1", "anomaly_detection"),

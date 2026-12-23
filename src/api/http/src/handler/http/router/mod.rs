@@ -7618,11 +7618,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_destination_named_test_or_jira_never_shadows_the_literal_test_routes() {
+        const NAMED_TEST: &str = "/{org_id}/alerts/destinations/{destination_name}/test";
+        const NAMED_JIRA: &str = "/{org_id}/alerts/destinations/{destination_name}/jira/setup";
+
         let app = service_route_table().route_layer(middleware::from_fn(
             |request: Request<Body>, _next: Next| async move { matched_route(&request).unwrap() },
         ));
-        const NAMED_TEST: &str = "/{org_id}/alerts/destinations/{destination_name}/test";
-        const NAMED_JIRA: &str = "/{org_id}/alerts/destinations/{destination_name}/jira/setup";
         for (path, route) in [
             ("test", "/{org_id}/alerts/destinations/test"),
             ("jira/setup", "/{org_id}/alerts/destinations/jira/setup"),
