@@ -31,8 +31,9 @@ use config::{
         search::{MultiStreamRequest, Request as SearchRequest, ValuesRequest},
     },
     router::{
-        extract_path_without_query, is_fixed_querier_route, is_public_dashboard_slug,
-        is_querier_route, is_querier_route_by_body, public_dashboard_slug,
+        extract_path_without_query, is_exact_querier_route, is_fixed_querier_route,
+        is_public_dashboard_slug, is_querier_route, is_querier_route_by_body,
+        public_dashboard_slug,
     },
     utils::{json, rand::get_rand_element},
 };
@@ -125,18 +126,19 @@ async fn route(req: Request, path: String, public_slug: Option<String>) -> Respo
 
     // Resolve the candidate nodes (preferred node first, the rest are fail-over
     // targets used when the preferred node can't be reached).
-    let (full_path, nodes) = match resolve_candidates(&path, &cfg.common.base_uri).await {
-        Ok(v) => v,
-        Err(error) => {
-            log::error!(
-                "dispatch: {}, resolve target error: {}, took: {} ms",
-                mask_log_url(&path),
-                mask_log_url(&error),
-                start.elapsed().as_millis()
-            );
-            return no_nodes(&path, error);
-        }
-    };
+    let (full_path, nodes) =
+        match resolve_candidates(req.method(), &path, &cfg.common.base_uri).await {
+            Ok(v) => v,
+            Err(error) => {
+                log::error!(
+                    "dispatch: {}, resolve target error: {}, took: {} ms",
+                    mask_log_url(&path),
+                    mask_log_url(&error),
+                    start.elapsed().as_millis()
+                );
+                return no_nodes(&path, error);
+            }
+        };
 
     // Route based on request type
     if let Some(slug) = public_slug.filter(|_| req.method() == Method::GET) {
@@ -157,15 +159,12 @@ async fn route(req: Request, path: String, public_slug: Option<String>) -> Respo
 /// can serve it. The first node is the preferred pick (per the dispatch
 /// strategy); the remaining nodes are fail-over candidates the proxy retries on
 /// when the preferred node is unreachable (e.g. while it is being restarted).
-async fn resolve_candidates(path: &str, base_uri: &str) -> Result<(String, Vec<Node>), String> {
-    // Strip base URI if present
-    let api_path = if !base_uri.is_empty() {
-        path.strip_prefix(base_uri).unwrap_or(path)
-    } else {
-        path
-    };
-
-    let (node_type, nodes) = if is_querier_route(api_path) {
+async fn resolve_candidates(
+    method: &Method,
+    path: &str,
+    base_uri: &str,
+) -> Result<(String, Vec<Node>), String> {
+    let (node_type, nodes) = if goes_to_querier(method, path, base_uri) {
         (Role::Querier, get_querier_nodes(path).await)
     } else {
         (
@@ -181,6 +180,17 @@ async fn resolve_candidates(path: &str, base_uri: &str) -> Result<(String, Vec<N
 
     let nodes = order_nodes(nodes);
     Ok((format!("{}{}", base_uri, path), nodes))
+}
+
+fn goes_to_querier(method: &Method, path: &str, base_uri: &str) -> bool {
+    // Strip base URI if present
+    let api_path = if !base_uri.is_empty() {
+        path.strip_prefix(base_uri).unwrap_or(path)
+    } else {
+        path
+    };
+    // Mounting has already removed the base URI, so the exact match takes `path` itself.
+    is_querier_route(api_path) || is_exact_querier_route(method, path)
 }
 
 /// Orders the candidate nodes so the preferred node (per dispatch strategy) is
@@ -1069,7 +1079,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_resolve_candidates_with_base_uri() {
-        let result = resolve_candidates("/base/api/default/summary", "/base").await;
+        let result = resolve_candidates(&Method::GET, "/base/api/default/summary", "/base").await;
         match result {
             Ok((full_path, nodes)) => {
                 assert!(full_path.contains("/api/default/summary"));
@@ -1077,6 +1087,22 @@ mod tests {
             }
             Err(e) => {
                 assert!(e.contains("No online"));
+            }
+        }
+    }
+
+    #[test]
+    fn test_exact_querier_routes_work_under_any_base_uri() {
+        for base in ["", "/o2", "/a", "/api", "/api/acme", "/api/acme/traces"] {
+            for (method, route) in [
+                (Method::GET, "traces/agent_signals"),
+                (Method::POST, "traces/agent_signals/compare"),
+                (Method::GET, "traces/service_graph/edge/history"),
+                (Method::GET, "ai_factory/overview"),
+            ] {
+                let path = format!("/api/acme/{route}?stream=x/traces");
+                assert!(goes_to_querier(&method, &path, base), "{base:?} {path}");
+                assert!(!goes_to_querier(&Method::DELETE, &path, ""), "{path}");
             }
         }
     }

@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use axum::http::Method;
+
 /// usize indicates the number of parts to skip based on their actual paths.
 const QUERIER_ROUTES: [(&str, usize); 58] = [
     ("config", 0),               // /config (unauthenticated bootstrap)
@@ -81,6 +83,14 @@ const QUERIER_ROUTES: [(&str, usize); 58] = [
 ];
 /// Entries that match their whole remaining path, so `overview_x/...` stays unrouted.
 const EXACT_QUERIER_ROUTES: [&str; 2] = ["overview", "resources/_search"];
+/// Searches served as `/api/{org_id}/{route}`. The method is part of the match because other routes
+/// can have the same shape.
+const EXACT_QUERIER_REQUESTS: [(Method, &str); 4] = [
+    (Method::GET, "traces/agent_signals"),
+    (Method::POST, "traces/agent_signals/compare"),
+    (Method::GET, "traces/service_graph/edge/history"),
+    (Method::GET, "ai_factory/overview"),
+];
 const QUERIER_ROUTES_BY_BODY: [&str; 6] = [
     "/_search",
     "/_search_stream",
@@ -141,6 +151,28 @@ pub fn is_querier_route(path: &str) -> bool {
             false
         }
     })
+}
+
+/// Takes the path as mounted, without the base URI. A query string can hold slashes and end like
+/// any route, so it is dropped before the split.
+pub fn is_exact_querier_route(method: &Method, path: &str) -> bool {
+    let path = extract_path_without_query(path).trim_end_matches('/');
+    let Some((org_id, route)) = path
+        .strip_prefix("/api/")
+        .and_then(|rest| rest.split_once('/'))
+    else {
+        return false;
+    };
+    // a GET route also answers HEAD
+    let method = if *method == Method::HEAD {
+        &Method::GET
+    } else {
+        method
+    };
+    !org_id.is_empty()
+        && EXACT_QUERIER_REQUESTS
+            .iter()
+            .any(|(exact_method, exact)| exact_method == method && *exact == route)
 }
 
 #[inline]
@@ -471,6 +503,100 @@ mod tests {
         ] {
             assert!(!is_querier_route(path), "{path}");
             assert!(!is_fixed_querier_route(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn test_is_exact_querier_route() {
+        for (method, route) in EXACT_QUERIER_REQUESTS {
+            for tail in ["", "/", "?a=1", "/?a=1", "?a=x/traces", "?a=x/_json"] {
+                let path = format!("/api/org1/{route}{tail}");
+                assert!(is_exact_querier_route(&method, &path), "{path}");
+            }
+            for path in [
+                format!("/{route}"),
+                format!("/org1/{route}"),
+                format!("/api//{route}"),
+                format!("//api/org1/{route}"),
+                format!("/api/org1//{route}"),
+                format!("/api/org1/{}", route.replace('/', "//")),
+                format!("/api/org1/x/{route}"),
+                format!("/api/org1/{route}/x"),
+                format!("/api/org1/{route}_x"),
+                format!("/v2/user/{route}"),
+            ] {
+                assert!(!is_exact_querier_route(&method, &path), "{path}");
+            }
+        }
+        for path in ["", "/", "/api", "/api/org1", "/api/org1/traces"] {
+            assert!(!is_exact_querier_route(&Method::GET, path), "{path}");
+        }
+    }
+
+    #[test]
+    fn test_exact_querier_routes_need_their_registered_method() {
+        for (registered, route) in EXACT_QUERIER_REQUESTS {
+            let path = format!("/api/org1/{route}");
+            for method in [
+                Method::GET,
+                Method::HEAD,
+                Method::POST,
+                Method::PUT,
+                Method::PATCH,
+                Method::DELETE,
+                Method::OPTIONS,
+            ] {
+                let expected =
+                    method == registered || (method == Method::HEAD && registered == Method::GET);
+                assert_eq!(
+                    is_exact_querier_route(&method, &path),
+                    expected,
+                    "{method} {path}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_ingestion_never_matches_an_exact_querier_route() {
+        for path in [
+            "/services/collector",
+            "/services/collector/event",
+            "/api/org1/_bulk",
+            "/api/org1/_hec",
+            "/api/org1/s/_multi",
+            "/api/org1/s/_json",
+            "/api/org1/loki/api/v1/push",
+            "/api/org1/v1/logs",
+            "/api/org1/v1/metrics",
+            "/api/org1/v1/profiles",
+            "/api/org1/v1development/profiles",
+            "/api/org1/v1/traces",
+            "/api/org1/traces",
+            "/api/org1/otel/v1/traces",
+            "/api/org1/ingest/metrics/_json",
+            "/api/org1/prometheus/api/v1/write",
+            "/api/org1/v1/opamp",
+            "/api/v2/org1/incidents/events",
+            "/aws/org1/s/_kinesis_firehose",
+            "/gcp/org1/s/_sub",
+            "/rum/v1/org1/logs",
+            "/rum/v1/org1/replay",
+            "/rum/v1/org1/rum",
+            "/datadog/org1/api/v2/series",
+            "/datadog/org1/api/beta/sketches",
+            "/datadog/org1/api/v1/check_run",
+            "/datadog/org1/api/v0.2/traces",
+            "/datadog/org1/api/v2/logs",
+            "/datadog/org1/v1/input",
+        ] {
+            for (method, route) in EXACT_QUERIER_REQUESTS {
+                for query in ["", "?a=x/", "?a=/api/org1/", "?/api/org1/"] {
+                    let uri = format!("{path}{query}{}", if query.is_empty() { "" } else { route });
+                    assert!(!is_exact_querier_route(&method, &uri), "{method} {uri}");
+                    assert!(!is_exact_querier_route(&Method::POST, &uri), "{uri}");
+                }
+            }
         }
     }
 
