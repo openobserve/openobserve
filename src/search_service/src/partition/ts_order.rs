@@ -181,6 +181,7 @@ mod tests {
             histogram_offset: Some(0),
             sorted_by_time: true,
             raw_streams: Default::default(),
+            hidden_rows: Vec::new(),
         };
 
         let result = get_ts_col_order_by(&sql);
@@ -225,6 +226,7 @@ mod tests {
             histogram_offset: Some(0),
             sorted_by_time: true,
             raw_streams: Default::default(),
+            hidden_rows: Vec::new(),
         };
 
         let (ts_col, is_descending) = get_ts_col_order_by(&sql).unwrap();

@@ -28,7 +28,7 @@ use config::{
     utils::sql::quote_like_pattern,
 };
 use o2_enterprise::enterprise::security::sigma::{
-    self, ApplicableRule, CatalogRule,
+    self, ApplicableRule, CatalogRule, MitreCoverage,
     attack::{MatrixDetection, matrix_detection},
     catalog::{self, SourceLogsource},
     compile::{CompiledSigma, UnseenField},
@@ -267,6 +267,24 @@ pub async fn compile(
     }
 }
 
+#[utoipa::path(
+    get,
+    path = "/{org_id}/security/mitre/coverage",
+    context_path = "/api",
+    tag = "Security",
+    operation_id = "GetMitreCoverage",
+    summary = "ATT&CK coverage of the catalog and the org's detections",
+    description = "The ATT&CK Enterprise matrix with the shipped Sigma rules (correlations included) and the org's SIEM detections placed on it, and the coverage summary; firing counts are not included",
+    security(("Authorization" = [])),
+    params(("org_id" = String, Path, description = "Organization name")),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = MitreCoverage),
+        (status = 403, description = "Forbidden", content_type = "application/json"),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "category": "security", "description": "MITRE ATT&CK coverage: which tactics and techniques the shipped Sigma rules and the org's SIEM detections cover, with a summary"}))
+    ),
+)]
 pub async fn get_mitre_coverage(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,

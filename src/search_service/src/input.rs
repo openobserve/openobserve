@@ -86,6 +86,10 @@ impl SearchInput {
         self
     }
 
+    pub fn user_id(&self) -> Option<&str> {
+        self.user_id.as_deref()
+    }
+
     pub fn with_range_limit(mut self, range_limit: RangeLimit) -> Self {
         self.range_limit = range_limit;
         self

@@ -17,11 +17,11 @@
 
 use std::{future::Future, sync::Arc};
 
-use axum::{Json, extract::Path, response::Response};
+use axum::{Json, extract::Path, http::StatusCode, response::Response};
 use config::{meta::stream::StreamType, utils::schema::format_stream_name};
 use enrichment_data::enrichment_table::write_lock::TableWriteLock;
 use o2_enterprise::enterprise::security::intel::{
-    is_intel_list,
+    ListChange, is_intel_list,
     lists::{
         AddIndicatorsRequest, LIST_COLUMNS, ListWriteError, ListWriteResponse,
         RemoveIndicatorsRequest, Row, check_add, check_remove, data_columns, fingerprints,
@@ -29,9 +29,7 @@ use o2_enterprise::enterprise::security::intel::{
     },
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::{
-    auth::UserEmail, authz::unavailable::require_permission, security::INTEL_LIST_REFUSED,
-};
+use openobserve_core::{auth::UserEmail, authz::unavailable::require_permission};
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
@@ -71,10 +69,13 @@ pub(crate) trait ListStore: Send + Sync + 'static {
         rows: Vec<Row>,
         append: bool,
     ) -> impl Future<Output = Result<(), Response>> + Send;
-    /// False once the lock passed to another writer, so a destructive write must not start.
-    fn holds(&self, lock: &TableWriteLock) -> impl Future<Output = bool> + Send {
-        lock.is_held()
-    }
+    /// Publishes the cutoff over every stored row, for a write that stores nothing.
+    fn reconcile(
+        &self,
+        lock: &TableWriteLock,
+        org_id: &str,
+        table: &str,
+    ) -> impl Future<Output = Response> + Send;
 }
 
 /// The enrichment-table storage the upload endpoint writes through.
@@ -132,15 +133,7 @@ impl ListStore for StoredTables {
     }
 
     async fn read(&self, org_id: &str, table: &str) -> anyhow::Result<Vec<Row>> {
-        let values =
-            enrichment_data::enrichment_table::snapshot::read_complete(org_id, table).await?;
-        Ok(values
-            .into_iter()
-            .filter_map(|value| match value {
-                serde_json::Value::Object(row) => Some(row),
-                _ => None,
-            })
-            .collect())
+        enrichment_data::enrichment_table::snapshot::read_complete_rows(org_id, table).await
     }
 
     async fn write(
@@ -160,6 +153,10 @@ impl ListStore for StoredTables {
             Ok(res) => Err(res),
             Err(e) => Err(MetaHttpResponse::internal_error(e)),
         }
+    }
+
+    async fn reconcile(&self, lock: &TableWriteLock, org_id: &str, table: &str) -> Response {
+        enrichment_data::enrichment_table::reconcile_list(lock, org_id, table).await
     }
 }
 
@@ -182,7 +179,7 @@ pub async fn add_indicators(
     Headers(user_email): Headers<UserEmail>,
     Json(req): Json<AddIndicatorsRequest>,
 ) -> Response {
-    let table = match authorize(&org_id, &user_email.user_id, &table, "POST").await {
+    let table = match authorize(&org_id, &user_email.user_id, &table, ListChange::Edit).await {
         Ok(table) => table,
         Err(res) => return res,
     };
@@ -205,7 +202,14 @@ pub async fn remove_indicators(
     Headers(user_email): Headers<UserEmail>,
     Json(req): Json<RemoveIndicatorsRequest>,
 ) -> Response {
-    let table = match authorize(&org_id, &user_email.user_id, &table, "DELETE").await {
+    let table = match authorize(
+        &org_id,
+        &user_email.user_id,
+        &table,
+        ListChange::RemoveIndicators,
+    )
+    .await
+    {
         Ok(table) => table,
         Err(res) => return res,
     };
@@ -226,9 +230,9 @@ async fn authorize(
     org_id: &str,
     user_id: &str,
     table: &str,
-    security_method: &str,
+    change: ListChange,
 ) -> Result<String, Response> {
-    super::guard_security(org_id, user_id, security_method, true, INTEL_LIST_REFUSED).await?;
+    super::guard_security(org_id, user_id, change.method(), true, change.refusal()).await?;
     let table = format_stream_name(table.trim().to_string());
     if !is_intel_list(&table) {
         return Err(MetaHttpResponse::bad_request(format!(
@@ -311,14 +315,13 @@ async fn locked<S: ListStore>(store: &S, lock: &TableWriteLock, job: &Job) -> Re
         Ok(planned) => planned,
         Err(e) => return refusal(e),
     };
-    // Nothing to append is nothing to do; a removal always writes, even when it keeps no row.
+    // Nothing to append writes no row, but still shows rows an earlier write left hidden.
     if append && planned_rows.is_empty() {
+        let shown = store.reconcile(lock, org_id, table).await;
+        if !shown.status().is_success() {
+            return shown;
+        }
         return MetaHttpResponse::json::<ListWriteResponse>(res);
-    }
-    if !store.holds(lock).await {
-        return MetaHttpResponse::service_unavailable(format!(
-            "Threat-intel list {table} changed hands during the edit; nothing was written"
-        ));
     }
     let before = fingerprints(&rows);
     let mut expected = fingerprints(&planned_rows);
@@ -363,13 +366,14 @@ async fn restore<S: ListStore>(
     why: &str,
 ) -> Response {
     let fail = |outcome: &str| failed(org_id, table, why, outcome);
-    if !store.holds(lock).await {
-        return fail(
-            "another writer took the list, so it was not restored; check it and re-import",
-        );
-    }
     let rows = stored_rows(original, columns);
     if let Err(res) = store.write(lock, org_id, table, rows, false).await {
+        // The fence refuses a holder whose lock another writer took, whose rows must stay.
+        if res.status() == StatusCode::SERVICE_UNAVAILABLE {
+            return fail(
+                "another writer took the list, so it was not restored; check it and re-import",
+            );
+        }
         return fail(&format!(
             "restoring it also failed ({}); re-import the list",
             res.status()
@@ -412,7 +416,7 @@ mod tests {
         time::Duration,
     };
 
-    use axum::{body::to_bytes, http::StatusCode};
+    use axum::body::to_bytes;
     use o2_enterprise::enterprise::security::intel::{IndicatorType, ParsedIndicator};
     use serde_json::{Value, json};
 
@@ -436,9 +440,13 @@ mod tests {
         unreadable_after_write: AtomicBool,
         /// Writes store every indicator masked, as a redaction rule would.
         masking: AtomicBool,
+        /// Writes are refused as a stale fence refuses them.
         lock_lost: AtomicBool,
+        /// Another writer takes the lock once a write ran, as a takeover mid-edit would.
+        lost_after_write: AtomicBool,
         no_edit_right: AtomicBool,
         write_delay_ms: AtomicUsize,
+        reconciles: AtomicUsize,
     }
 
     impl Memory {
@@ -514,6 +522,11 @@ mod tests {
             mut rows: Vec<Row>,
             append: bool,
         ) -> Result<(), Response> {
+            if self.lock_lost.load(Ordering::SeqCst) {
+                return Err(MetaHttpResponse::service_unavailable(
+                    "write lock passed on",
+                ));
+            }
             self.writes.lock().unwrap().push(append);
             if self.unreadable_after_write.load(Ordering::SeqCst) {
                 self.unreadable.store(true, Ordering::SeqCst);
@@ -528,6 +541,9 @@ mod tests {
                 t.1.clear();
             }
             tokio::time::sleep(Duration::from_millis(delay)).await;
+            if self.lost_after_write.load(Ordering::SeqCst) {
+                self.lock_lost.store(true, Ordering::SeqCst);
+            }
             if Self::take(&self.failing) {
                 return Err(MetaHttpResponse::internal_error("storage down"));
             }
@@ -544,8 +560,9 @@ mod tests {
             Ok(())
         }
 
-        async fn holds(&self, lock: &TableWriteLock) -> bool {
-            !self.lock_lost.load(Ordering::SeqCst) && lock.is_held().await
+        async fn reconcile(&self, _lock: &TableWriteLock, _org: &str, _table: &str) -> Response {
+            self.reconciles.fetch_add(1, Ordering::SeqCst);
+            MetaHttpResponse::ok("shown")
         }
     }
 
@@ -614,6 +631,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_add_appends_new_rows_and_keeps_the_stored_ones() {
+        super::super::tests::meta_store().await;
         let store = list();
         let res = write_list(store.clone(), adding(&["9.9.9.9", "1.2.3.4"])).await;
         assert_eq!(res.status(), StatusCode::OK);
@@ -630,7 +648,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_an_add_of_only_held_indicators_still_shows_hidden_rows() {
+        super::super::tests::meta_store().await;
+        let store = list();
+        let res = write_list(store.clone(), adding(&["1.2.3.4"])).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(
+            store.writes.lock().unwrap().is_empty(),
+            "no row was written"
+        );
+        assert_eq!(store.reconciles.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
     async fn test_remove_rewrites_without_the_indicator_and_keeps_every_column() {
+        super::super::tests::meta_store().await;
         let store = list();
         let res = write_list(store.clone(), removing("5.6.7.8")).await;
         assert_eq!(res.status(), StatusCode::OK);
@@ -646,6 +678,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_removing_every_indicator_empties_the_stored_list() {
+        super::super::tests::meta_store().await;
         let store = list();
         let edit = RemoveIndicatorsRequest {
             indicators: ["1.2.3.4", "5.6.7.8"]
@@ -669,6 +702,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_concurrent_add_and_remove_keep_both_effects() {
+        super::super::tests::meta_store().await;
         let store = list();
         let (added, removed) = tokio::join!(
             write_list(store.clone(), adding(&["9.9.9.9"])),
@@ -688,6 +722,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_a_feed_or_missing_list_is_refused_without_a_write() {
+        super::super::tests::meta_store().await;
         let feed = Arc::new(Memory {
             feeds: vec!["ioc_list".into()],
             ..Arc::into_inner(list()).unwrap()
@@ -705,6 +740,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_add_creates_a_missing_list_with_the_intel_columns() {
+        super::super::tests::meta_store().await;
         let store = Arc::new(Memory::default());
         let edit = Edit::Add(add(&["9.9.9.9"]), "now".into());
         let res = write_list(store.clone(), job("ioc_new", edit)).await;
@@ -716,6 +752,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_an_unconfirmed_read_changes_nothing() {
+        super::super::tests::meta_store().await;
         let store = list();
         store.unreadable.store(true, Ordering::SeqCst);
         let res = write_list(store.clone(), removing("5.6.7.8")).await;
@@ -727,6 +764,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_an_existing_list_needs_its_edit_right_even_with_the_create_right() {
+        super::super::tests::meta_store().await;
         let store = list();
         store.no_edit_right.store(true, Ordering::SeqCst);
         let res = write_list(store.clone(), adding(&["9.9.9.9"])).await;
@@ -739,6 +777,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_a_failed_rewrite_puts_the_original_rows_back() {
+        super::super::tests::meta_store().await;
         let store = list();
         let before = store.rows("ioc_list");
         store.failing.store(1, Ordering::SeqCst);
@@ -754,6 +793,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_a_failed_restore_says_the_list_needs_re_importing() {
+        super::super::tests::meta_store().await;
         let store = list();
         store.failing.store(2, Ordering::SeqCst);
         let res = write_list(store, removing("5.6.7.8")).await;
@@ -763,6 +803,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_a_short_rewrite_is_caught_and_restored() {
+        super::super::tests::meta_store().await;
         let store = list();
         store.lossy.store(1, Ordering::SeqCst);
         let res = write_list(store.clone(), removing("5.6.7.8")).await;
@@ -775,6 +816,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_an_add_stored_differently_is_an_error_and_never_rewrites_the_list() {
+        super::super::tests::meta_store().await;
         for (masking, lossy) in [(true, 0), (false, 1)] {
             let store = list();
             store.masking.store(masking, Ordering::SeqCst);
@@ -792,6 +834,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_a_failed_append_that_cannot_be_checked_leaves_the_list_alone() {
+        super::super::tests::meta_store().await;
         let store = list();
         store.failing.store(1, Ordering::SeqCst);
         store.unreadable_after_write.store(true, Ordering::SeqCst);
@@ -803,6 +846,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_a_failed_append_that_changed_nothing_is_not_rewritten() {
+        super::super::tests::meta_store().await;
         let store = list();
         store.failing.store(1, Ordering::SeqCst);
         let res = write_list(store.clone(), adding(&["9.9.9.9"])).await;
@@ -813,6 +857,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_a_lost_lock_stops_the_write_before_it_starts() {
+        super::super::tests::meta_store().await;
         let store = list();
         store.lock_lost.store(true, Ordering::SeqCst);
         let res = write_list(store.clone(), removing("5.6.7.8")).await;
@@ -822,7 +867,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_a_failed_rewrite_is_not_restored_over_the_writer_that_took_the_lock() {
+        super::super::tests::meta_store().await;
+        let store = list();
+        store.failing.store(1, Ordering::SeqCst);
+        store.lost_after_write.store(true, Ordering::SeqCst);
+        let res = write_list(store.clone(), removing("5.6.7.8")).await;
+        assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(message(res).await.contains("another writer took the list"));
+        assert_eq!(*store.writes.lock().unwrap(), vec![false]);
+    }
+
+    #[tokio::test]
     async fn test_a_dropped_request_still_finishes_its_rewrite() {
+        super::super::tests::meta_store().await;
         let store = list();
         store.write_delay_ms.store(200, Ordering::SeqCst);
         let request = write_list(store.clone(), removing("5.6.7.8"));
@@ -831,12 +889,19 @@ mod tests {
                 .await
                 .is_err()
         );
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        // Other tests write the same list, so the detached job may wait its turn on the lock.
+        for _ in 0..100 {
+            if indicators(&store.rows("ioc_list")) == ["1.2.3.4"] {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
         assert_eq!(indicators(&store.rows("ioc_list")), ["1.2.3.4"]);
     }
 
     #[tokio::test]
     async fn test_invalid_and_unknown_indicators_write_nothing() {
+        super::super::tests::meta_store().await;
         let store = list();
         let res = write_list(store.clone(), adding(&["nope"])).await;
         assert_eq!(res.status(), StatusCode::BAD_REQUEST);
@@ -851,16 +916,28 @@ mod tests {
     async fn test_writes_need_the_security_grant_and_an_intel_list() {
         let user = format!("{}@example.com", config::ider::ksuid());
         super::super::tests::grant(&user, &["GET"]);
-        let res = authorize("org", &user, "ioc_list", "POST")
+        let res = authorize("org", &user, "ioc_list", ListChange::Edit)
             .await
             .unwrap_err();
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        assert!(
+            message(res)
+                .await
+                .starts_with("Editing a threat-intel list")
+        );
+        let res = authorize("org", &user, "ioc_list", ListChange::RemoveIndicators)
+            .await
+            .unwrap_err();
+        assert!(message(res).await.starts_with("Removing indicators"));
         super::super::tests::grant(&user, &["GET", "POST"]);
-        let res = authorize("org", &user, "ioc_list", "DELETE")
+        assert!(
+            authorize("org", &user, "ioc_list", ListChange::RemoveIndicators)
+                .await
+                .is_ok()
+        );
+        let res = authorize("org", &user, "geoip", ListChange::Edit)
             .await
             .unwrap_err();
-        assert_eq!(res.status(), StatusCode::FORBIDDEN);
-        let res = authorize("org", &user, "geoip", "POST").await.unwrap_err();
         assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     }
 }

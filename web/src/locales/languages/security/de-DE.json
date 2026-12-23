@@ -652,7 +652,17 @@
         "casesPerHour": "Fälle pro Stunde",
         "rangeFrom": "Geben Sie eine ganze Zahl von {min} bis {max} ein",
         "readOnly": "Nur Sicherheits-Administratoren können die Fall-Einstellungen ändern.",
-        "readOnlyOff": "Aus"
+        "readOnlyOff": "Aus",
+        "grouping": "Wie Alarme zu Fällen werden",
+        "groupingHint": "Gilt für Erkennungen mit der Einstellung Organisationsstandard; die eigene Fallgruppierung einer Erkennung hat Vorrang.",
+        "groupingEntity": "Pro Entität",
+        "groupingEntityHint": "Jeder Host, jeder Benutzer und jede Adresse erhält einen Fall, und jede Erkennung, die darauf auslöst, kommt hinzu.",
+        "groupingAutomatic": "Automatisch",
+        "groupingAutomaticHint": "Ein Fall pro Erkennung, bis eine zweite Erkennung auf eine Entität auslöst oder sie weiter auslöst; dann erhält die Entität einen eigenen Fall.",
+        "groupingDetection": "Gesamte Erkennung",
+        "groupingDetectionHint": "Alle Entitäten kommen in einen Fall und werden dort aufgelistet.",
+        "groupWindowHours": "Erkennungen zu einer Entität gruppieren innerhalb von",
+        "groupWindowHint": "Alarme zum selben Host, Benutzer oder zur selben Adresse innerhalb dieser Zeit teilen sich einen Fall. 0 öffnet einen Fall pro Erkennung."
       },
       "assignedTo": "Zugewiesen an {to}",
       "unassignedToast": "Zuweisung des Falls aufgehoben",
@@ -904,6 +914,15 @@
           "cancelled": "Abgebrochen"
         },
         "stepRunning": "läuft"
+      },
+      "metrics": {
+        "mtta": "MTTA",
+        "mttr": "MTTR",
+        "median": "Median",
+        "mttaHint": "Zeit von der Eröffnung eines Falls bis zur ersten Aktion einer Person: Bestätigung, Zuweisung, Kommentar oder Schließen. Median der letzten 7 Tage.",
+        "mttrHint": "Zeit von der Eröffnung eines Falls bis zu seinem Schließen. Median der letzten 7 Tage.",
+        "detail": "p90 {p90}, Mittelwert {mean}, über {n} Fall. | p90 {p90}, Mittelwert {mean}, über {n} Fälle.",
+        "excluded": "Rückwirkend erstellte, zusammengeführte und automatisch geschlossene Fälle sind nicht enthalten."
       }
     },
     "mitrePage": {
@@ -994,7 +1013,8 @@
         "schedule": "Zeitplan",
         "enabled": "Aktiviert",
         "fired24h": "Ausgelöst (24h)",
-        "lastRun": "Letzter Lauf"
+        "lastRun": "Letzter Lauf",
+        "fpRate": "Falsch-positiv-Rate"
       },
       "state": {
         "enabled": "Aktiviert",
@@ -1202,8 +1222,8 @@
       "caseGrouping": {
         "heading": "Fallgruppierung",
         "grouping": "Wie Alarme zu Fällen werden",
-        "default": "Automatisch",
-        "defaultHint": "Ein Fall für die Erkennung; eine Entität, die weiterhin auslöst, erhält einen eigenen Fall.",
+        "default": "Organisationsstandard",
+        "defaultHint": "Folgt den Falleinstellungen der Organisation.",
         "entity": "Pro Entität",
         "entityHint": "Jede Entität erhält einen eigenen Fall.",
         "detection": "Gesamte Erkennung",
@@ -1234,13 +1254,19 @@
         "readOnly": "Nur Autoren der Erkennung können die Fallgruppierung ändern.",
         "noRule": "Für diese Erkennung ist keine Regel gespeichert, daher kann ihre Fallgruppierung hier nicht bearbeitet werden.",
         "column": "Fallgruppierung",
-        "columnHint": "Automatisch: ein Fall für die Erkennung; eine Entität, die weiterhin auslöst, erhält einen eigenen Fall.",
+        "columnHint": "Organisationsstandard: folgt den Falleinstellungen der Organisation.",
         "summary": "{mode} · {span}",
         "spanShort": {
           "minutes": "{n} Minute | {n} Minuten",
           "hours": "{n} Stunde | {n} Stunden",
           "days": "{n} Tag | {n} Tage"
         }
+      },
+      "fpRate": {
+        "hint": "Falsch-positiv-Urteile unter allen Urteilen zu den in den letzten 30 Tagen geschlossenen Fällen dieser Erkennung. Angezeigt ab {min} geschlossenen Fällen.",
+        "detail": "{fp} von {total} geschlossenen Fällen waren in den letzten 30 Tagen falsch positiv",
+        "tooFew": "n zu klein",
+        "tooFewHint": "{n} geschlossener Fall mit Urteil in den letzten 30 Tagen; die Rate erscheint ab {min} | {n} geschlossene Fälle mit Urteil in den letzten 30 Tagen; die Rate erscheint ab {min}"
       }
     },
     "tuning": {
@@ -1337,7 +1363,7 @@
         "ready": "Bereit zur Installation",
         "installed": "Installiert",
         "applies": "Übereinstimmung mit Ihren Quellen",
-        "readyHint": "Regeln, die auf mindestens einem Ihrer Streams laufen und noch nicht installiert sind",
+        "readyHint": "Regeln, die auf mindestens einem Ihrer Streams laufen, auf dem sie noch nicht installiert sind",
         "appliesHint": "Regeln für eine Logquelle, die Sie haben, installiert oder nicht; umfasst jede installationsbereite Regel",
         "allRules": "Alle Regeln",
         "detected": "In Ihren Daten gefunden",
@@ -1366,6 +1392,7 @@
       "noMatchingData": "Keine passende Quelle",
       "installed": "Installiert",
       "readyToInstall": "Bereit zur Installation",
+      "readyOnMore": "Bereit zur Installation auf {n} weiteren Stream | Bereit zur Installation auf {n} weiteren Streams",
       "noRules": "Keine passenden Regeln",
       "noSources": "Keine passenden Quellen",
       "telemetryOnly": "Nur Telemetrie",
@@ -1413,7 +1440,7 @@
       "showAllRules": "Alle Regeln anzeigen",
       "installSelected": "Auswahl installieren",
       "selectRunnable": "Ausführbare auswählen",
-      "selectRunnableHint": "Alle angezeigten Regeln auswählen, die auf Ihren Daten laufen und noch nicht installiert sind",
+      "selectRunnableHint": "Alle angezeigten Regeln auswählen, die auf einem Ihrer Streams laufen, auf dem sie noch nicht installiert sind",
       "bulk": {
         "title": "{n} Regel installieren | {n} Regeln installieren",
         "subtitle": "Jede Regel wird auf dem Server für ihren Stream kompiliert und mit diesen Einstellungen als Erkennung gespeichert.",
@@ -1955,7 +1982,9 @@
         "changed": "Geändert",
         "deleted": "Gelöscht",
         "enabled": "Aktiviert",
-        "disabled": "Deaktiviert"
+        "disabled": "Deaktiviert",
+        "refused": "Abgelehnt ({code})",
+        "unchanged": "Keine Änderung"
       }
     },
     "access": {

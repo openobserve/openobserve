@@ -652,7 +652,17 @@
         "casesPerHour": "cas par heure",
         "rangeFrom": "Saisissez un nombre entier de {min} à {max}",
         "readOnly": "Seuls les administrateurs de sécurité peuvent modifier les paramètres des cas.",
-        "readOnlyOff": "Désactivé"
+        "readOnlyOff": "Désactivé",
+        "grouping": "Comment les alertes deviennent des cas",
+        "groupingHint": "S'applique aux détections laissées sur la valeur par défaut de l'organisation ; le regroupement de cas propre à une détection l'emporte.",
+        "groupingEntity": "Par entité",
+        "groupingEntityHint": "Chaque hôte, utilisateur ou adresse a un seul cas, et chaque détection qui se déclenche dessus le rejoint.",
+        "groupingAutomatic": "Automatique",
+        "groupingAutomaticHint": "Un cas par détection jusqu'à ce qu'une deuxième détection se déclenche sur une entité, ou qu'elle continue de se déclencher ; l'entité a alors son propre cas.",
+        "groupingDetection": "Toute la détection",
+        "groupingDetectionHint": "Toutes les entités sont regroupées dans un seul cas et y sont listées.",
+        "groupWindowHours": "Regrouper les détections sur une entité dans un délai de",
+        "groupWindowHint": "Les alertes sur le même hôte, utilisateur ou adresse aussi rapprochées partagent un cas. 0 ouvre un cas par détection."
       },
       "assignedTo": "Assigné à {to}",
       "unassignedToast": "Cas non assigné",
@@ -904,6 +914,15 @@
           "cancelled": "Annulé"
         },
         "stepRunning": "en cours d'exécution"
+      },
+      "metrics": {
+        "mtta": "MTTA",
+        "mttr": "MTTR",
+        "median": "médiane",
+        "mttaHint": "Délai entre l'ouverture d'un cas et la première action d'une personne : prise en charge, attribution, commentaire ou clôture. Médiane des 7 derniers jours.",
+        "mttrHint": "Délai entre l'ouverture d'un cas et sa clôture. Médiane des 7 derniers jours.",
+        "detail": "p90 {p90}, moyenne {mean}, sur {n} cas. | p90 {p90}, moyenne {mean}, sur {n} cas.",
+        "excluded": "Les cas rétroactifs, fusionnés et clôturés automatiquement sont exclus."
       }
     },
     "mitrePage": {
@@ -994,7 +1013,8 @@
         "schedule": "Planification",
         "enabled": "Activée",
         "fired24h": "Déclenchements (24 h)",
-        "lastRun": "Dernière exécution"
+        "lastRun": "Dernière exécution",
+        "fpRate": "Taux de faux positifs"
       },
       "state": {
         "enabled": "Activée",
@@ -1202,8 +1222,8 @@
       "caseGrouping": {
         "heading": "Regroupement des cas",
         "grouping": "Comment les alertes deviennent des cas",
-        "default": "Automatique",
-        "defaultHint": "Un seul cas pour la détection ; une entité dont les alertes continuent de se déclencher obtient son propre cas.",
+        "default": "Valeur par défaut de l'organisation",
+        "defaultHint": "Suit les paramètres de cas de l'organisation.",
         "entity": "Par entité",
         "entityHint": "Chaque entité obtient son propre cas.",
         "detection": "Toute la détection",
@@ -1234,13 +1254,19 @@
         "readOnly": "Seuls les auteurs de la détection peuvent modifier le regroupement des cas.",
         "noRule": "Cette détection n'a pas de règle enregistrée ; son regroupement des cas ne peut donc pas être modifié ici.",
         "column": "Regroupement des cas",
-        "columnHint": "Automatique : un cas pour la détection ; une entité dont les alertes continuent de se déclencher obtient son propre cas.",
+        "columnHint": "Valeur par défaut de l'organisation: suit les paramètres de cas de l'organisation.",
         "summary": "{mode} · {span}",
         "spanShort": {
           "minutes": "{n} minute | {n} minutes",
           "hours": "{n} heure | {n} heures",
           "days": "{n} jour | {n} jours"
         }
+      },
+      "fpRate": {
+        "hint": "Verdicts faux positif parmi tous les verdicts des cas de cette détection clôturés au cours des 30 derniers jours. Affiché à partir de {min} cas clôturés.",
+        "detail": "{fp} cas clôturés sur {total} étaient des faux positifs au cours des 30 derniers jours",
+        "tooFew": "n trop petit",
+        "tooFewHint": "{n} cas clôturé avec verdict au cours des 30 derniers jours ; le taux s'affiche à partir de {min} | {n} cas clôturés avec verdict au cours des 30 derniers jours ; le taux s'affiche à partir de {min}"
       }
     },
     "tuning": {
@@ -1337,7 +1363,7 @@
         "ready": "Prêt à installer",
         "installed": "Installé",
         "applies": "Correspond à vos sources",
-        "readyHint": "Règles qui s'exécutent sur au moins un de vos flux et ne sont pas encore installées",
+        "readyHint": "Règles qui s'exécutent sur au moins un de vos flux où elles ne sont pas encore installées",
         "appliesHint": "Règles pour une source de journaux que vous avez, installées ou non ; inclut toutes les règles prêtes à installer",
         "allRules": "Toutes les règles",
         "detected": "Trouvés dans vos données",
@@ -1366,6 +1392,7 @@
       "noMatchingData": "Aucune source correspondante",
       "installed": "Installé",
       "readyToInstall": "Prêt à installer",
+      "readyOnMore": "Prêt à installer sur {n} flux de plus | Prêt à installer sur {n} flux de plus",
       "noRules": "Aucune règle ne correspond",
       "noSources": "Aucune source ne correspond",
       "telemetryOnly": "Télémétrie uniquement",
@@ -1413,7 +1440,7 @@
       "showAllRules": "Afficher toutes les règles",
       "installSelected": "Installer la sélection",
       "selectRunnable": "Sélectionner les exécutables",
-      "selectRunnableHint": "Sélectionner toutes les règles affichées qui s’exécutent sur vos données et ne sont pas encore installées",
+      "selectRunnableHint": "Sélectionner toutes les règles affichées qui s’exécutent sur un de vos flux où elles ne sont pas encore installées",
       "bulk": {
         "title": "Installer {n} règle | Installer {n} règles",
         "subtitle": "Chaque règle est compilée pour son flux sur le serveur et enregistrée comme détection avec ces paramètres.",
@@ -1955,7 +1982,9 @@
         "changed": "Modifié",
         "deleted": "Supprimé",
         "enabled": "Activé",
-        "disabled": "Désactivé"
+        "disabled": "Désactivé",
+        "refused": "Refusé ({code})",
+        "unchanged": "Aucun changement"
       }
     },
     "access": {

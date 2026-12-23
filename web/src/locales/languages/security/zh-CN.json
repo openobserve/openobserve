@@ -652,7 +652,17 @@
         "casesPerHour": "案件/小时",
         "rangeFrom": "请输入 {min} 到 {max} 之间的整数",
         "readOnly": "只有安全管理员可以更改案件设置。",
-        "readOnlyOff": "关闭"
+        "readOnlyOff": "关闭",
+        "grouping": "告警如何成为案例",
+        "groupingHint": "适用于保留组织默认设置的检测；检测自身的案例分组优先。",
+        "groupingEntity": "按实体",
+        "groupingEntityHint": "每个主机、用户或地址只有一个案例，在其上触发的每个检测都会加入。",
+        "groupingAutomatic": "自动",
+        "groupingAutomaticHint": "每个检测一个案例，直到第二个检测在某个实体上触发，或该实体持续触发；之后该实体拥有自己的案例。",
+        "groupingDetection": "整个检测",
+        "groupingDetectionHint": "所有实体都归入一个案例，并在其中列出。",
+        "groupWindowHours": "在以下时间内对实体上的检测进行分组",
+        "groupWindowHint": "同一主机、用户或地址在此时间内的告警共享一个案例。0 表示每个检测开一个案例。"
       },
       "assignedTo": "已分配给 {to}",
       "unassignedToast": "案例已取消分配",
@@ -904,6 +914,15 @@
           "cancelled": "已取消"
         },
         "stepRunning": "运行中"
+      },
+      "metrics": {
+        "mtta": "MTTA",
+        "mttr": "MTTR",
+        "median": "中位数",
+        "mttaHint": "从案例创建到有人首次处理（确认、分配、评论或关闭）的时间。过去 7 天的中位数。",
+        "mttrHint": "从案例创建到关闭的时间。过去 7 天的中位数。",
+        "detail": "p90 {p90}，平均 {mean}，共 {n} 个案例。 | p90 {p90}，平均 {mean}，共 {n} 个案例。",
+        "excluded": "不包括回溯创建、已合并和自动关闭的案例。"
       }
     },
     "mitrePage": {
@@ -994,7 +1013,8 @@
         "schedule": "计划",
         "enabled": "已启用",
         "fired24h": "触发次数（24 小时）",
-        "lastRun": "上次运行"
+        "lastRun": "上次运行",
+        "fpRate": "误报率"
       },
       "state": {
         "enabled": "已启用",
@@ -1202,8 +1222,8 @@
       "caseGrouping": {
         "heading": "案例分组",
         "grouping": "告警如何成为案例",
-        "default": "自动",
-        "defaultHint": "每个检测对应一个案例；持续触发的实体会单独生成案例。",
+        "default": "组织默认",
+        "defaultHint": "遵循组织的案例设置。",
         "entity": "按实体",
         "entityHint": "每个实体单独生成一个案例。",
         "detection": "整个检测",
@@ -1234,13 +1254,19 @@
         "readOnly": "只有检测作者可以更改案例分组。",
         "noRule": "此检测没有已存储的规则，因此无法在此编辑其案例分组。",
         "column": "案例分组",
-        "columnHint": "自动：每个检测一个案例；持续触发的实体会单独生成案例。",
+        "columnHint": "组织默认: 遵循组织的案例设置。",
         "summary": "{mode} · {span}",
         "spanShort": {
           "minutes": "{n} 分钟 | {n} 分钟",
           "hours": "{n} 小时 | {n} 小时",
           "days": "{n} 天 | {n} 天"
         }
+      },
+      "fpRate": {
+        "hint": "过去 30 天内关闭的此检测案例的所有判定中误报判定的比例。关闭案例达到 {min} 个时显示。",
+        "detail": "过去 30 天内关闭的 {total} 个案例中有 {fp} 个为误报",
+        "tooFew": "样本过少",
+        "tooFewHint": "过去 30 天内有 {n} 个带判定的已关闭案例；达到 {min} 个时显示比例 | 过去 30 天内有 {n} 个带判定的已关闭案例；达到 {min} 个时显示比例"
       }
     },
     "tuning": {
@@ -1337,7 +1363,7 @@
         "ready": "可安装",
         "installed": "已安装",
         "applies": "匹配您的来源",
-        "readyHint": "至少可在您的一个数据流上运行且尚未安装的规则",
+        "readyHint": "至少可在您的一个数据流上运行、且尚未安装到该数据流的规则",
         "appliesHint": "适用于您已有日志源的规则，无论是否已安装；包含所有可安装的规则",
         "allRules": "所有规则",
         "detected": "在您的数据中发现",
@@ -1366,6 +1392,7 @@
       "noMatchingData": "无匹配的源",
       "installed": "已安装",
       "readyToInstall": "可安装",
+      "readyOnMore": "还可安装到 {n} 个数据流 | 还可安装到 {n} 个数据流",
       "noRules": "没有匹配的规则",
       "noSources": "没有匹配的源",
       "telemetryOnly": "仅限遥测",
@@ -1413,7 +1440,7 @@
       "showAllRules": "显示全部规则",
       "installSelected": "安装所选",
       "selectRunnable": "选择可运行项",
-      "selectRunnableHint": "选择当前显示的、可在您的数据上运行且尚未安装的所有规则",
+      "selectRunnableHint": "选择当前显示的、可在您的某个数据流上运行且尚未安装到该数据流的所有规则",
       "bulk": {
         "title": "安装 {n} 条规则 | 安装 {n} 条规则",
         "subtitle": "每条规则都会在服务器上针对其数据流编译，并按这些设置保存为检测规则。",
@@ -1955,7 +1982,9 @@
         "changed": "已更改",
         "deleted": "已删除",
         "enabled": "已开启",
-        "disabled": "已关闭"
+        "disabled": "已关闭",
+        "refused": "已拒绝 ({code})",
+        "unchanged": "无更改"
       }
     },
     "access": {

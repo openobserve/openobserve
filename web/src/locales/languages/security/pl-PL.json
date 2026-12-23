@@ -652,7 +652,17 @@
         "casesPerHour": "spraw na godzinę",
         "rangeFrom": "Wpisz liczbę całkowitą od {min} do {max}",
         "readOnly": "Tylko administratorzy bezpieczeństwa mogą zmieniać ustawienia spraw.",
-        "readOnlyOff": "Wyłączone"
+        "readOnlyOff": "Wyłączone",
+        "grouping": "Jak alerty stają się sprawami",
+        "groupingHint": "Dotyczy wykryć pozostawionych na ustawieniu domyślnym organizacji; pierwszeństwo ma własne grupowanie spraw wykrycia.",
+        "groupingEntity": "Na encję",
+        "groupingEntityHint": "Każdy host, użytkownik lub adres ma jedną sprawę, do której dołącza każde wykrycie, które go dotyczy.",
+        "groupingAutomatic": "Automatyczne",
+        "groupingAutomaticHint": "Jedna sprawa na wykrycie, dopóki drugie wykrycie nie zadziała na encji lub ta nie będzie się dalej wyzwalać; wtedy encja dostaje własną sprawę.",
+        "groupingDetection": "Cała detekcja",
+        "groupingDetectionHint": "Każda encja trafia do jednej sprawy i jest w niej wymieniona.",
+        "groupWindowHours": "Grupuj wykrycia dotyczące encji w ciągu",
+        "groupWindowHint": "Alerty dotyczące tego samego hosta, użytkownika lub adresu w tym czasie trafiają do jednej sprawy. 0 otwiera jedną sprawę na wykrycie."
       },
       "assignedTo": "Przypisano do: {to}",
       "unassignedToast": "Cofnięto przypisanie sprawy",
@@ -904,6 +914,15 @@
           "cancelled": "Anulowano"
         },
         "stepRunning": "w toku"
+      },
+      "metrics": {
+        "mtta": "MTTA",
+        "mttr": "MTTR",
+        "median": "mediana",
+        "mttaHint": "Czas od otwarcia przypadku do pierwszego działania osoby: potwierdzenia, przypisania, komentarza lub zamknięcia. Mediana z ostatnich 7 dni.",
+        "mttrHint": "Czas od otwarcia przypadku do jego zamknięcia. Mediana z ostatnich 7 dni.",
+        "detail": "p90 {p90}, średnia {mean}, z {n} przypadku. | p90 {p90}, średnia {mean}, z {n} przypadków.",
+        "excluded": "Przypadki utworzone wstecznie, scalone i zamknięte automatycznie są pominięte."
       }
     },
     "mitrePage": {
@@ -994,7 +1013,8 @@
         "schedule": "Harmonogram",
         "enabled": "Włączona",
         "fired24h": "Wyzwolone (24h)",
-        "lastRun": "Ostatnie uruchomienie"
+        "lastRun": "Ostatnie uruchomienie",
+        "fpRate": "Odsetek fałszywych alarmów"
       },
       "state": {
         "enabled": "Włączona",
@@ -1202,8 +1222,8 @@
       "caseGrouping": {
         "heading": "Grupowanie spraw",
         "grouping": "Jak alerty stają się sprawami",
-        "default": "Automatyczne",
-        "defaultHint": "Jedna sprawa dla detekcji; encja, która stale się wyzwala, otrzymuje własną sprawę.",
+        "default": "Domyślne organizacji",
+        "defaultHint": "Stosuje ustawienia spraw organizacji.",
         "entity": "Na encję",
         "entityHint": "Każda encja otrzymuje własną sprawę.",
         "detection": "Cała detekcja",
@@ -1234,13 +1254,19 @@
         "readOnly": "Tylko autorzy detekcji mogą zmieniać grupowanie spraw.",
         "noRule": "Ta detekcja nie ma zapisanej reguły, więc nie można tu edytować jej grupowania spraw.",
         "column": "Grupowanie spraw",
-        "columnHint": "Automatyczne: jedna sprawa dla detekcji; encja, która stale się wyzwala, otrzymuje własną sprawę.",
+        "columnHint": "Domyślne organizacji: stosuje ustawienia spraw organizacji.",
         "summary": "{mode} · {span}",
         "spanShort": {
           "minutes": "{n} minuta | {n} minut",
           "hours": "{n} godzina | {n} godzin",
           "days": "{n} dzień | {n} dni"
         }
+      },
+      "fpRate": {
+        "hint": "Werdykty fałszywego alarmu spośród wszystkich werdyktów przypadków tej detekcji zamkniętych w ostatnich 30 dniach. Widoczny od {min} zamkniętych przypadków.",
+        "detail": "{fp} z {total} zamkniętych przypadków było fałszywymi alarmami w ostatnich 30 dniach",
+        "tooFew": "za mała próba",
+        "tooFewHint": "{n} zamknięty przypadek z werdyktem w ostatnich 30 dniach; odsetek pojawia się od {min} | {n} zamkniętych przypadków z werdyktem w ostatnich 30 dniach; odsetek pojawia się od {min}"
       }
     },
     "tuning": {
@@ -1337,7 +1363,7 @@
         "ready": "Gotowe do instalacji",
         "installed": "Zainstalowane",
         "applies": "Pasują do Twoich źródeł",
-        "readyHint": "Reguły, które działają na co najmniej jednym z Twoich strumieni i nie są jeszcze zainstalowane",
+        "readyHint": "Reguły, które działają na co najmniej jednym z Twoich strumieni, na którym nie są jeszcze zainstalowane",
         "appliesHint": "Reguły dla posiadanego źródła logów, zainstalowane lub nie; obejmuje każdą regułę gotową do instalacji",
         "allRules": "Wszystkie reguły",
         "detected": "Znaleziono w Twoich danych",
@@ -1366,6 +1392,7 @@
       "noMatchingData": "Brak pasującego źródła",
       "installed": "Zainstalowane",
       "readyToInstall": "Gotowe do instalacji",
+      "readyOnMore": "Gotowe do instalacji na {n} kolejnym strumieniu | Gotowe do instalacji na {n} kolejnych strumieniach",
       "noRules": "Brak pasujących reguł",
       "noSources": "Brak pasujących źródeł",
       "telemetryOnly": "Tylko telemetria",
@@ -1413,7 +1440,7 @@
       "showAllRules": "Pokaż wszystkie reguły",
       "installSelected": "Zainstaluj wybrane",
       "selectRunnable": "Wybierz uruchamialne",
-      "selectRunnableHint": "Wybierz każdą widoczną regułę, która działa na Twoich danych i nie jest jeszcze zainstalowana",
+      "selectRunnableHint": "Wybierz każdą widoczną regułę, która działa na jednym z Twoich strumieni, na którym nie jest jeszcze zainstalowana",
       "bulk": {
         "title": "Zainstaluj {n} regułę | Zainstaluj {n} reguł",
         "subtitle": "Każda reguła jest kompilowana na serwerze dla swojego strumienia i zapisywana jako detekcja z tymi ustawieniami.",
@@ -1955,7 +1982,9 @@
         "changed": "Zmieniono",
         "deleted": "Usunięto",
         "enabled": "Włączono",
-        "disabled": "Wyłączono"
+        "disabled": "Wyłączono",
+        "refused": "Odrzucono ({code})",
+        "unchanged": "Bez zmian"
       }
     },
     "access": {

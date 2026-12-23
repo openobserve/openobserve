@@ -23,7 +23,7 @@ use std::{
 };
 
 use config::{
-    DEFAULT_ORG, RwHashMap,
+    DEFAULT_ORG, GEO_IP_ASN_ENRICHMENT_TABLE, GEO_IP_CITY_ENRICHMENT_TABLE, RwHashMap,
     meta::{
         function::{Transform, VRLCompilerConfig, VRLResultResolver, VRLRuntimeConfig},
         stream::StreamType,
@@ -48,7 +48,7 @@ use vrl::{
 pub mod enrichment;
 pub mod js;
 
-use enrichment::ENRICHMENT_TABLES;
+use enrichment::{ENRICHMENT_TABLES, SwappableTable};
 
 /// Metric label recorded when a transform fails to process a record.
 pub const TRANSFORM_FAILED: &str = "document_failed_transform";
@@ -57,11 +57,28 @@ pub const TRANSFORM_FAILED: &str = "document_failed_transform";
 pub static QUERY_FUNCTIONS: LazyLock<RwHashMap<String, Transform>> =
     LazyLock::new(Default::default);
 
+/// Always registered, empty until a database loads, so programs naming them compile without one.
+static MAXMIND_TABLES: LazyLock<[(&str, SwappableTable); 2]> = LazyLock::new(|| {
+    [
+        (GEO_IP_CITY_ENRICHMENT_TABLE, SwappableTable::default()),
+        (GEO_IP_ASN_ENRICHMENT_TABLE, SwappableTable::default()),
+    ]
+});
+
 /// Process-wide enrichment tables such as MaxMind databases.
 ///
 /// Organization-owned stream enrichment tables live in [`ENRICHMENT_TABLES`].
 static GLOBAL_ENRICHMENT_TABLES: LazyLock<RwHashMap<String, Box<dyn Table + Send + Sync>>> =
-    LazyLock::new(Default::default);
+    LazyLock::new(|| {
+        let tables = RwHashMap::default();
+        for (name, table) in MAXMIND_TABLES.iter() {
+            tables.insert(
+                name.to_string(),
+                Box::new(table.clone()) as Box<dyn Table + Send + Sync>,
+            );
+        }
+        tables
+    });
 
 /// VRL functions that reach the network, environment or host files; denied whatever the flags.
 const DENIED_VRL_FUNCTIONS: &[&str] = &[
@@ -206,15 +223,34 @@ impl VrlRunErrors {
     }
 }
 
+/// A MaxMind name fills its always-registered table, so programs compiled before still see the
+/// data.
 pub fn register_global_enrichment_table<T>(name: impl Into<String>, table: T)
 where
     T: Table + Send + Sync + 'static,
 {
-    GLOBAL_ENRICHMENT_TABLES.insert(name.into(), Box::new(table));
+    let name = name.into();
+    match maxmind_table(&name) {
+        Some(maxmind) => maxmind.set(Box::new(table)),
+        None => {
+            GLOBAL_ENRICHMENT_TABLES.insert(name, Box::new(table));
+        }
+    }
 }
 
+/// A MaxMind table is emptied, never removed.
 pub fn remove_global_enrichment_table(name: &str) {
-    GLOBAL_ENRICHMENT_TABLES.remove(name);
+    match maxmind_table(name) {
+        Some(maxmind) => maxmind.clear(),
+        None => {
+            GLOBAL_ENRICHMENT_TABLES.remove(name);
+        }
+    }
+}
+
+/// Whether a MaxMind database is loaded under `name`; `false` for other names.
+pub fn is_maxmind_table_loaded(name: &str) -> bool {
+    maxmind_table(name).is_some_and(SwappableTable::is_loaded)
 }
 
 pub async fn get_all_transform_keys(org_id: &str) -> Vec<String> {
@@ -240,7 +276,9 @@ pub fn get_enrichment_tables(org_id: &str) -> HashMap<String, Box<dyn Table + Se
         .collect();
 
     for table in GLOBAL_ENRICHMENT_TABLES.iter() {
-        tables.insert(table.key().clone(), table.value().clone());
+        if !shadows_org_table(table.key(), &tables) {
+            tables.insert(table.key().clone(), table.value().clone());
+        }
     }
 
     tables
@@ -283,6 +321,13 @@ pub fn compile_vrl_function(
     }
 }
 
+/// Puts a compiled program's enrichment tables in place; until then its lookups fail.
+pub fn finish_enrichment_load(compiled: &VRLRuntimeConfig) {
+    if let Some(registry) = compiled.config.get_custom::<TableRegistry>() {
+        registry.finish_load();
+    }
+}
+
 /// Resolves names as [`get_enrichment_tables`] does; process-wide tables are not org streams.
 pub fn enrichment_tables_read(
     source: &str,
@@ -298,8 +343,10 @@ pub fn enrichment_tables_read(
             })
             .collect();
     for table in GLOBAL_ENRICHMENT_TABLES.iter() {
-        let recorder = reads.recorder(None, table.key().clone());
-        recorders.insert(table.key().clone(), Box::new(recorder));
+        if !shadows_org_table(table.key(), &recorders) {
+            let recorder = reads.recorder(None, table.key().clone());
+            recorders.insert(table.key().clone(), Box::new(recorder));
+        }
     }
 
     let mut functions = vrl_stdlib_functions();
@@ -482,6 +529,18 @@ pub fn convert_from_vrl(value: &vrl::value::Value) -> json::Value {
     }
 }
 
+fn maxmind_table(name: &str) -> Option<&'static SwappableTable> {
+    MAXMIND_TABLES
+        .iter()
+        .find(|(table, _)| *table == name)
+        .map(|(_, table)| table)
+}
+
+/// An empty MaxMind placeholder must not hide an org table of the same name; a loaded one wins.
+fn shadows_org_table<T>(name: &str, org_tables: &HashMap<String, T>) -> bool {
+    org_tables.contains_key(name) && maxmind_table(name).is_some_and(|t| !t.is_loaded())
+}
+
 fn org_enrichment_tables(org_id: &str) -> HashMap<String, enrichment::StreamTable> {
     let mut tables = HashMap::new();
     for table in ENRICHMENT_TABLES.iter() {
@@ -635,6 +694,56 @@ mod tests {
         for key in keys {
             ENRICHMENT_TABLES.remove(&key);
         }
+    }
+
+    #[test]
+    fn unloaded_maxmind_placeholder_never_shadows_an_org_table() {
+        assert!(!is_maxmind_table_loaded(GEO_IP_CITY_ENRICHMENT_TABLE));
+        let key = format!("maxmind_shadow_org/enrichment_tables/{GEO_IP_CITY_ENRICHMENT_TABLE}");
+        let mut row = vrl::value::ObjectMap::new();
+        row.insert("ip".into(), "8.8.8.8".into());
+        row.insert("city_name".into(), "Customer".into());
+        ENRICHMENT_TABLES.insert(
+            key.clone(),
+            StreamTable {
+                org_id: "maxmind_shadow_org".to_string(),
+                stream_name: GEO_IP_CITY_ENRICHMENT_TABLE.to_string(),
+                data: Arc::new(vec![vrl::value::Value::Object(row)]),
+            },
+        );
+        let source = r#".city = get_enrichment_table_record!("maxmind_city", {"ip": .ip}).city_name
+."#;
+        let program = compile_vrl_function(source, "maxmind_shadow_org").unwrap();
+        finish_enrichment_load(&program);
+        let resolver = VRLResultResolver {
+            program: program.program,
+            fields: program.fields,
+        };
+        let (out, error) = apply_vrl_fn(
+            &mut init_vrl_runtime(),
+            &resolver,
+            json::json!({ "ip": "8.8.8.8" }),
+            "maxmind_shadow_org",
+            &["s".to_string()],
+        );
+        let reads = enrichment_tables_read(source, "maxmind_shadow_org").unwrap();
+        ENRICHMENT_TABLES.remove(&key);
+
+        assert_eq!(
+            (out["city"].clone(), error),
+            (json::json!("Customer"), None)
+        );
+        assert_eq!(
+            reads,
+            vec![(
+                "maxmind_shadow_org".to_string(),
+                GEO_IP_CITY_ENRICHMENT_TABLE.to_string()
+            )]
+        );
+        assert!(
+            get_enrichment_tables("maxmind_shadow_other")
+                .contains_key(GEO_IP_CITY_ENRICHMENT_TABLE)
+        );
     }
 
     #[test]
@@ -933,5 +1042,43 @@ mod tests {
             assert!(f.is_some(), "{code}");
             assert_eq!(failed() - before, counted, "{code}");
         }
+    }
+
+    #[test]
+    fn maxmind_tables_compile_empty_and_serve_a_later_load() {
+        assert!(!is_maxmind_table_loaded(GEO_IP_ASN_ENRICHMENT_TABLE));
+        let code = r#".asn = get_enrichment_table_record("maxmind_asn", {"ip": .ip}) ?? "none"
+."#;
+        let program = compile_vrl_function(code, "vrl_crate_test").unwrap();
+        finish_enrichment_load(&program);
+        let resolver = VRLResultResolver {
+            program: program.program,
+            fields: program.fields,
+        };
+        let mut runtime = init_vrl_runtime();
+        let streams = vec!["s".to_string()];
+        let mut asn = || {
+            let row = json::json!({ "ip": "8.8.8.8" });
+            apply_vrl_fn(&mut runtime, &resolver, row, "vrl_crate_test", &streams).0["asn"].clone()
+        };
+        assert_eq!(asn(), "none");
+
+        let mut row = vrl::value::ObjectMap::new();
+        row.insert("ip".into(), "8.8.8.8".into());
+        row.insert("autonomous_system_number".into(), 15169.into());
+        register_global_enrichment_table(
+            GEO_IP_ASN_ENRICHMENT_TABLE,
+            StreamTable {
+                org_id: DEFAULT_ORG.to_string(),
+                stream_name: GEO_IP_ASN_ENRICHMENT_TABLE.to_string(),
+                data: Arc::new(vec![vrl::value::Value::Object(row)]),
+            },
+        );
+        assert!(is_maxmind_table_loaded(GEO_IP_ASN_ENRICHMENT_TABLE));
+        assert_eq!(asn()["autonomous_system_number"], 15169);
+
+        remove_global_enrichment_table(GEO_IP_ASN_ENRICHMENT_TABLE);
+        assert_eq!(asn(), "none");
+        assert!(get_enrichment_tables("vrl_crate_test").contains_key(GEO_IP_ASN_ENRICHMENT_TABLE));
     }
 }

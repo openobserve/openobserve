@@ -31,13 +31,18 @@ pub async fn guard_stream_delete(
     let settings = infra::schema::get_settings(org_id, stream_name, stream_type).await;
     let source = settings.is_some_and(|s| is_security_source(s.security.as_ref()));
     if stream_type == StreamType::EnrichmentTables {
-        super::intel::guard_intel_list(org_id, user_id, stream_name, "DELETE").await?;
+        super::intel::guard_intel_list(
+            org_id,
+            user_id,
+            stream_name,
+            o2_enterprise::enterprise::security::intel::ListChange::Delete,
+        )
+        .await?;
     }
-    refuse_unless_admin(org_id, user_id, source).await?;
     if source {
         o2_enterprise::enterprise::security::audit::mark();
     }
-    Ok(())
+    refuse_unless_admin(org_id, user_id, source).await
 }
 
 /// Refuses weakening a Security source without Security DELETE; `Ok(true)` if it touches one.

@@ -652,7 +652,17 @@
         "casesPerHour": "cases per uur",
         "rangeFrom": "Voer een heel getal in van {min} tot {max}",
         "readOnly": "Alleen Security-beheerders kunnen case-instellingen wijzigen.",
-        "readOnlyOff": "Uit"
+        "readOnlyOff": "Uit",
+        "grouping": "Hoe alarmen cases worden",
+        "groupingHint": "Geldt voor detecties die op de organisatiestandaard staan; de eigen casegroepering van een detectie gaat voor.",
+        "groupingEntity": "Per entiteit",
+        "groupingEntityHint": "Elke host, gebruiker of elk adres krijgt één case, en elke detectie die erop afgaat, sluit aan.",
+        "groupingAutomatic": "Automatisch",
+        "groupingAutomaticHint": "Eén case per detectie totdat een tweede detectie op een entiteit afgaat, of deze blijft afgaan; dan krijgt de entiteit een eigen case.",
+        "groupingDetection": "Hele detectie",
+        "groupingDetectionHint": "Elke entiteit komt in één case en wordt daarin opgenomen.",
+        "groupWindowHours": "Detecties op een entiteit groeperen binnen",
+        "groupWindowHint": "Meldingen over dezelfde host, gebruiker of hetzelfde adres binnen deze tijd delen een case. 0 opent één case per detectie."
       },
       "assignedTo": "Toegewezen aan {to}",
       "unassignedToast": "Toewijzing van case ingetrokken",
@@ -904,6 +914,15 @@
           "cancelled": "Geannuleerd"
         },
         "stepRunning": "bezig"
+      },
+      "metrics": {
+        "mtta": "MTTA",
+        "mttr": "MTTR",
+        "median": "mediaan",
+        "mttaHint": "Tijd van het openen van een case tot de eerste actie van een persoon: een bevestiging, toewijzing, opmerking of sluiting. Mediaan over de laatste 7 dagen.",
+        "mttrHint": "Tijd van het openen van een case tot het sluiten ervan. Mediaan over de laatste 7 dagen.",
+        "detail": "p90 {p90}, gemiddelde {mean}, over {n} case. | p90 {p90}, gemiddelde {mean}, over {n} cases.",
+        "excluded": "Achteraf aangemaakte, samengevoegde en automatisch gesloten cases tellen niet mee."
       }
     },
     "mitrePage": {
@@ -994,7 +1013,8 @@
         "schedule": "Schema",
         "enabled": "Ingeschakeld",
         "fired24h": "Afgegaan (24u)",
-        "lastRun": "Laatste uitvoering"
+        "lastRun": "Laatste uitvoering",
+        "fpRate": "Fout-positiefpercentage"
       },
       "state": {
         "enabled": "Ingeschakeld",
@@ -1202,8 +1222,8 @@
       "caseGrouping": {
         "heading": "Casegroepering",
         "grouping": "Hoe alarmen cases worden",
-        "default": "Automatisch",
-        "defaultHint": "Eén case voor de detectie; een entiteit die blijft afgaan krijgt een eigen case.",
+        "default": "Organisatiestandaard",
+        "defaultHint": "Volgt de case-instellingen van de organisatie.",
         "entity": "Per entiteit",
         "entityHint": "Elke entiteit krijgt een eigen case.",
         "detection": "Hele detectie",
@@ -1234,13 +1254,19 @@
         "readOnly": "Alleen auteurs van detecties kunnen de casegroepering wijzigen.",
         "noRule": "Deze detectie heeft geen opgeslagen regel, dus de casegroepering kan hier niet worden bewerkt.",
         "column": "Casegroepering",
-        "columnHint": "Automatisch: één case voor de detectie; een entiteit die blijft afgaan krijgt een eigen case.",
+        "columnHint": "Organisatiestandaard: volgt de case-instellingen van de organisatie.",
         "summary": "{mode} · {span}",
         "spanShort": {
           "minutes": "{n} minuut | {n} minuten",
           "hours": "{n} uur | {n} uur",
           "days": "{n} dag | {n} dagen"
         }
+      },
+      "fpRate": {
+        "hint": "Fout-positieve oordelen van alle oordelen over de cases van deze detectie die in de laatste 30 dagen zijn gesloten. Getoond vanaf {min} gesloten cases.",
+        "detail": "{fp} van {total} gesloten cases waren fout-positief in de laatste 30 dagen",
+        "tooFew": "n te klein",
+        "tooFewHint": "{n} gesloten case met oordeel in de laatste 30 dagen; het percentage verschijnt vanaf {min} | {n} gesloten cases met oordeel in de laatste 30 dagen; het percentage verschijnt vanaf {min}"
       }
     },
     "tuning": {
@@ -1337,7 +1363,7 @@
         "ready": "Klaar om te installeren",
         "installed": "Geïnstalleerd",
         "applies": "Passen bij je bronnen",
-        "readyHint": "Regels die op ten minste één van je streams draaien en nog niet zijn geïnstalleerd",
+        "readyHint": "Regels die op ten minste één van je streams draaien waar ze nog niet zijn geïnstalleerd",
         "appliesHint": "Regels voor een logbron die je hebt, geïnstalleerd of niet; omvat elke regel die klaar is om te installeren",
         "allRules": "Alle regels",
         "detected": "Gevonden in je gegevens",
@@ -1366,6 +1392,7 @@
       "noMatchingData": "Geen overeenkomende bron",
       "installed": "Geïnstalleerd",
       "readyToInstall": "Klaar om te installeren",
+      "readyOnMore": "Klaar om te installeren op nog {n} stream | Klaar om te installeren op nog {n} streams",
       "noRules": "Geen overeenkomende regels",
       "noSources": "Geen overeenkomende bronnen",
       "telemetryOnly": "Alleen telemetrie",
@@ -1413,7 +1440,7 @@
       "showAllRules": "Alle regels tonen",
       "installSelected": "Selectie installeren",
       "selectRunnable": "Uitvoerbare selecteren",
-      "selectRunnableHint": "Selecteer elke getoonde regel die op je gegevens draait en nog niet is geïnstalleerd",
+      "selectRunnableHint": "Selecteer elke getoonde regel die op een van je streams draait waar hij nog niet is geïnstalleerd",
       "bulk": {
         "title": "{n} regel installeren | {n} regels installeren",
         "subtitle": "Elke regel wordt op de server voor zijn stream gecompileerd en met deze instellingen als detectie opgeslagen.",
@@ -1955,7 +1982,9 @@
         "changed": "Gewijzigd",
         "deleted": "Verwijderd",
         "enabled": "Ingeschakeld",
-        "disabled": "Uitgeschakeld"
+        "disabled": "Uitgeschakeld",
+        "refused": "Geweigerd ({code})",
+        "unchanged": "Geen wijziging"
       }
     },
     "access": {

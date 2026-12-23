@@ -23,13 +23,16 @@ export interface IntelTable {
   docs: number;
   createdAt: number | null;
   /** Latest feed-URL job status, when the table is fed from a URL. */
-  feed: { url: string; status: string; error: string | null } | null;
+  feed: { status: string; error: string | null } | null;
   /** Feed status could not be fetched, so the list may be a feed and must not be written. */
   feedUnknown: boolean;
 }
 
 /** Most rows read from one table. Past this the page says the list is partial. */
 export const INTEL_READ_LIMIT = 10_000;
+
+/** Rows one Security page read asks for; the server caps a page at this. */
+export const INTEL_PAGE_SIZE = 500;
 
 /** A list read past this is reported unread instead of holding the whole page on loading. */
 export const INTEL_READ_TIMEOUT_MS = 30_000;
@@ -41,50 +44,36 @@ export interface ReadTableOptions {
 
 const threatIntel = {
   async listTables(orgId: string, signal?: AbortSignal): Promise<IntelTable[]> {
-    const [streams, jobs] = await Promise.all([
-      within(
-        (s) =>
-          streamService.nameList(orgId, "enrichment_tables", false, -1, -1, "", "", false, {
-            signal: s,
-          }),
+    try {
+      const { data } = await within(
+        (s) => securityIntel.listLists(orgId, s),
         INTEL_READ_TIMEOUT_MS,
         signal,
-      ),
-      // Feed status is optional for reading, so a failed, stalled or malformed answer only marks it unknown.
-      within(
-        (s) => jsTransformService.get_all_enrichment_table_statuses(orgId, s),
-        INTEL_READ_TIMEOUT_MS,
-        signal,
-      ).then(
-        (res) => {
-          const data = res?.data;
-          return data && typeof data === "object" && !Array.isArray(data)
-            ? (data as Record<string, any[]>)
+      );
+      const found: unknown = data?.lists;
+      // An answer that is not a list of named lists is unread, not an org with no lists.
+      if (!Array.isArray(found) || found.some((list) => typeof list?.name !== "string")) {
+        throw new Error("The threat-intel list inventory was malformed");
+      }
+      return found.map((list) => {
+        const feed =
+          typeof list.feed?.status === "string"
+            ? { status: list.feed.status, error: list.feed.error ?? null }
             : null;
-        },
-        () => null,
-      ),
-    ]);
-    if (signal?.aborted) throw abortError();
-    return (streams.data?.list ?? [])
-      .filter((s: any) => isIntelTable(String(s.name)))
-      .map((s: any) => {
-        const tableJobs = Array.isArray(jobs?.[s.name]) ? jobs![s.name] : [];
-        const latest = [...tableJobs].sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0))[0];
         return {
-          name: String(s.name),
-          docs: Number(s.stats?.doc_num ?? 0),
-          createdAt: s.stats?.created_at ? Number(s.stats.created_at) : null,
-          feed: latest
-            ? {
-                url: String(latest.url ?? ""),
-                status: String(latest.status ?? ""),
-                error: latest.error_message ?? null,
-              }
-            : null,
-          feedUnknown: jobs === null,
+          name: list.name,
+          docs: Number(list.docs ?? 0),
+          createdAt: list.created_at ?? null,
+          feed,
+          // Only an explicit answer makes a list hand-kept; anything else may still be a feed.
+          feedUnknown: list.feed_unknown !== false || (list.feed !== null && feed === null),
         };
       });
+    } catch (e: any) {
+      // A server without the Security list route still serves the lists as enrichment tables.
+      if (e?.response?.status !== 404) throw e;
+    }
+    return listEnrichmentTables(orgId, signal);
   },
 
   /** Asks the server, not the page's inventory, which a failed or pending load leaves empty. */
@@ -169,7 +158,109 @@ const threatIntel = {
   },
 };
 
+/** The enrichment-table listing older servers answer with; it needs the enrichment-table read grant. */
+async function listEnrichmentTables(orgId: string, signal?: AbortSignal): Promise<IntelTable[]> {
+  const [streams, jobs] = await Promise.all([
+    within(
+      (s) =>
+        streamService.nameList(orgId, "enrichment_tables", false, -1, -1, "", "", false, {
+          signal: s,
+        }),
+      INTEL_READ_TIMEOUT_MS,
+      signal,
+    ),
+    // Feed status is optional for reading, so a failed, stalled or malformed answer only marks it unknown.
+    within(
+      (s) => jsTransformService.get_all_enrichment_table_statuses(orgId, s),
+      INTEL_READ_TIMEOUT_MS,
+      signal,
+    ).then(
+      (res) => {
+        const data = res?.data;
+        return data && typeof data === "object" && !Array.isArray(data)
+          ? (data as Record<string, any[]>)
+          : null;
+      },
+      () => null,
+    ),
+  ]);
+  if (signal?.aborted) throw abortError();
+  return (streams.data?.list ?? [])
+    .filter((s: any) => isIntelTable(String(s.name)))
+    .map((s: any) => {
+      const tableJobs = Array.isArray(jobs?.[s.name]) ? jobs![s.name] : [];
+      const latest = [...tableJobs].sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0))[0];
+      return {
+        name: String(s.name),
+        docs: Number(s.stats?.doc_num ?? 0),
+        createdAt: s.stats?.created_at ? Number(s.stats.created_at) : null,
+        feed: latest
+          ? { status: String(latest.status ?? ""), error: latest.error_message ?? null }
+          : null,
+        feedUnknown: jobs === null,
+      };
+    });
+}
+
 async function readTableWithin(
+  orgId: string,
+  table: string,
+  signal: AbortSignal,
+): Promise<IntelTableRead> {
+  let paged: { raw: Record<string, unknown>[]; total: number | null };
+  try {
+    paged = await readPages(orgId, table, signal);
+  } catch (e: any) {
+    // An older server has no GET on this path (404) or only its POST (405); any other answer is real.
+    if (![404, 405].includes(e?.response?.status)) throw e;
+    return readTableBySearch(orgId, table, signal);
+  }
+  return summarize(orgId, table, paged.raw, paged.total, paged.total !== null, signal);
+}
+
+/** Pages through the Security read route, which needs no enrichment-table grant, up to the read limit. */
+async function readPages(
+  orgId: string,
+  table: string,
+  signal: AbortSignal,
+): Promise<{ raw: Record<string, unknown>[]; total: number | null }> {
+  const raw: Record<string, unknown>[] = [];
+  let first: number | null = null;
+  let version: number | null = null;
+  for (;;) {
+    const limit = Math.min(INTEL_PAGE_SIZE, INTEL_READ_LIMIT - raw.length);
+    const { data } = await securityIntel.readIndicators(
+      orgId,
+      table,
+      { offset: raw.length, limit },
+      signal,
+    );
+    const total = data?.total;
+    // A page that is not a count, rows and a version is unread, so the list must not pass as verified.
+    if (
+      typeof total !== "number" ||
+      !Number.isInteger(total) ||
+      total < 0 ||
+      !Array.isArray(data?.rows) ||
+      typeof data?.version !== "number"
+    ) {
+      return { raw, total: null };
+    }
+    // Offsets only line up while the list holds still; a same-size replace changes only the version.
+    if (first !== null && (total !== first || data.version !== version)) {
+      return { raw, total: null };
+    }
+    first = total;
+    version = data.version;
+    raw.push(...data.rows);
+    // A list that shrank between pages stops short of its count, which marks the read incomplete.
+    if (!data.rows.length || raw.length >= Math.min(total, INTEL_READ_LIMIT)) break;
+  }
+  return { raw, total: first };
+}
+
+/** The read older servers answer, through search on the enrichment table itself. */
+async function readTableBySearch(
   orgId: string,
   table: string,
   signal: AbortSignal,
@@ -188,6 +279,20 @@ async function readTableWithin(
     run(`SELECT COUNT(*) AS zo_n FROM ${name}`, 1),
   ]);
   const raw: Record<string, unknown>[] = rows.hits;
+  const whole = !rows.partial && !count.partial && !rows.functionError && !count.functionError;
+  // COUNT(*) over an empty table can return no row; trust that only when both reads are whole.
+  const counted = !count.hits.length && !raw.length && whole ? 0 : count.hits[0]?.zo_n;
+  return summarize(orgId, table, raw, counted, whole, signal);
+}
+
+async function summarize(
+  orgId: string,
+  table: string,
+  raw: Record<string, unknown>[],
+  counted: unknown,
+  whole: boolean,
+  signal: AbortSignal,
+): Promise<IntelTableRead> {
   const classified = await classifyValues(
     orgId,
     raw.map((row) => (isBlankRow(row) ? "" : indicatorCell(row))),
@@ -206,9 +311,6 @@ async function readTableWithin(
     else skipped += 1;
   });
   const columns = rowColumns(raw);
-  const whole = !rows.partial && !count.partial && !rows.functionError && !count.functionError;
-  // COUNT(*) over an empty table can return no row; trust that only when both reads are whole.
-  const counted = !count.hits.length && !raw.length && whole ? 0 : count.hits[0]?.zo_n;
   const countKnown = typeof counted === "number" && Number.isInteger(counted) && counted >= 0;
   return {
     raw,

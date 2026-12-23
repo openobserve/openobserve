@@ -33,11 +33,12 @@ pub(crate) struct Upload {
 }
 
 /// Loads the table's schema into `stream_schema_map`; a non-append upload to a table with fields
-/// replaces it, so its rows and schema are deleted first.
+/// replaces it, so its schema is deleted first, and its database rows unless `fenced`.
 pub(crate) async fn begin_upload(
     org_id: &str,
     stream_name: &str,
     append_data: bool,
+    fenced: bool,
     stream_schema_map: &mut HashMap<String, SchemaCache>,
 ) -> Upload {
     let stream_schema = stream_schema_exists(
@@ -50,11 +51,13 @@ pub(crate) async fn begin_upload(
     let replacing = stream_schema.has_fields && !append_data;
     if replacing {
         let time_range = (BASE_TIME.timestamp_micros(), Utc::now().timestamp_micros());
+        // A fenced replace deletes its rows in the transaction that writes the new ones.
         super::delete_enrichment_table(
             org_id,
             stream_name,
             StreamType::EnrichmentTables,
             time_range,
+            !fenced,
         )
         .await;
         stream_schema_map.remove(stream_name);
@@ -96,7 +99,7 @@ mod tests {
         let mut row = json::Map::new();
         row.insert(field.to_string(), json::Value::String("x".to_string()));
         let mut map = HashMap::new();
-        let upload = begin_upload("org1", stream, append_data, &mut map).await;
+        let upload = begin_upload("org1", stream, append_data, false, &mut map).await;
         check_upload_schema(upload, "org1", stream, &mut map, vec![&row], 1)
             .await
             .unwrap();

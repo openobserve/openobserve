@@ -75,6 +75,7 @@ impl ResolvedSearch {
 
         resolve_input(input).await;
         sql.raw_streams = input.raw_streams.clone().unwrap_or_default();
+        crate::siem_rows::hide_rows(&input.org_id, input.user_id.as_deref(), &mut sql).await?;
 
         Ok(Self {
             sql: Arc::new(sql),

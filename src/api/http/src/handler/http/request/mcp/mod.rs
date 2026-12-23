@@ -861,7 +861,6 @@ pub async fn oauth_protected_resource_metadata_root() -> Response {
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
-    use utoipa::OpenApi;
 
     use super::*;
 
@@ -932,7 +931,7 @@ mod tests {
     fn init_tools() {
         static INIT: std::sync::Once = std::sync::Once::new();
         INIT.call_once(|| {
-            let api = crate::handler::http::router::openapi::ApiDoc::openapi();
+            let api = crate::handler::http::router::openapi::mcp_spec();
             openobserve_mcp::tools::init_mcp_tools(&api).unwrap();
         });
     }
@@ -1335,6 +1334,81 @@ mod tests {
     }
 
     /// One JSON-RPC request answered for `access`, as the parsed response body.
+    // The Security tools come from the MCP-only spec part, so only the registry shows them.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn the_security_tools_are_reads_a_read_only_member_finds() {
+        init_tools();
+        config::cache_stored_grpc_token("instance");
+        let security: Vec<_> = openobserve_mcp::tools::get_mcp_tools()
+            .into_iter()
+            .filter(|tool| tool.category.as_deref() == Some("security"))
+            .collect();
+        assert_eq!(security.len(), 14, "{security:?}");
+        for tool in &security {
+            assert_eq!(
+                tool.annotations,
+                Some(json!({"readOnlyHint": true, "destructiveHint": false})),
+                "{}",
+                tool.name
+            );
+            assert!(!tool.requires_confirmation && !tool.pinned, "{}", tool.name);
+        }
+        let timeline = openobserve_mcp::tools::get_mcp_tools()
+            .into_iter()
+            .find(|tool| tool.name == "GetIncidentEvents")
+            .expect("the case timeline is a tool");
+        assert_eq!(timeline.category.as_deref(), Some("alerts"));
+
+        let search = json!({"name": "tool_search", "arguments": {"query": "security entities", "limit": 20}});
+        let found = answer(ToolAccess::RoleReadOnly, "tools/call", search).await;
+        let text = found["result"]["content"][0]["text"].as_str().unwrap();
+        let found: Value = serde_json::from_str(text).unwrap();
+        let names: Vec<&str> = found["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        assert!(names.contains(&"ListSecurityEntities"), "{names:?}");
+    }
+
+    // An empty list must stay distinguishable from a disabled, unreadable or unknown source.
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn security_tools_keep_their_availability_fields() {
+        use openobserve_mcp::{response_filter::filter_response, types::DetailLevel};
+        init_tools();
+        let cases = [
+            (
+                "ListSecurityAudit",
+                json!({"audit_enabled": false, "start_time": 1, "end_time": 2, "events": [], "total": 0}),
+                "audit_enabled",
+            ),
+            (
+                "ListSecuritySources",
+                json!({"streams": [], "sources": [], "suggestions": [], "notices": [], "streams_readable": false}),
+                "streams_readable",
+            ),
+            (
+                "ListSecurityIntelLists",
+                json!({"lists": [{"name": "ioc", "docs": 3, "created_at": 1, "feed": null, "feed_unknown": true}]}),
+                "feed_unknown",
+            ),
+        ];
+        for (tool, body, field) in cases {
+            for detail in [DetailLevel::Summary, DetailLevel::Full] {
+                let filtered: Value =
+                    serde_json::from_str(&filter_response(tool, &body.to_string(), &detail))
+                        .unwrap();
+                assert!(
+                    filtered.to_string().contains(&format!("\"{field}\":")),
+                    "{tool} {detail} lost {field}: {filtered}"
+                );
+            }
+        }
+    }
+
     async fn answer(access: ToolAccess, method: &str, params: Value) -> Value {
         let request = MCPRequest {
             jsonrpc: "2.0".to_string(),

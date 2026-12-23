@@ -171,6 +171,19 @@ pub static AUTHZ_CHECK_BUDGET_EXCEEDED_TOTAL: Lazy<IntCounterVec> = Lazy::new(||
     .expect("Metric created")
 });
 
+pub static SECURITY_GATE_REPORT_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    IntCounterVec::new(
+        Opts::new(
+            "security_gate_report_total",
+            "Reads the Security data gate let through in report mode that enforce would refuse or filter.",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+        &["org", "kind"],
+    )
+    .expect("Metric created")
+});
+
 pub(super) fn register(registry: &prometheus::Registry) {
     registry
         .register(Box::new(AUTHZ_OPENFGA_CALLS_PER_REQUEST.clone()))
@@ -204,6 +217,9 @@ pub(super) fn register(registry: &prometheus::Registry) {
         .expect("Metric registered");
     registry
         .register(Box::new(AUTHZ_CHECK_BUDGET_EXCEEDED_TOTAL.clone()))
+        .expect("Metric registered");
+    registry
+        .register(Box::new(SECURITY_GATE_REPORT_TOTAL.clone()))
         .expect("Metric registered");
 }
 
@@ -250,6 +266,9 @@ mod tests {
         AUTHZ_CHECK_BUDGET_EXCEEDED_TOTAL
             .with_label_values(&["/api/{org_id}/service_streams"])
             .inc();
+        SECURITY_GATE_REPORT_TOTAL
+            .with_label_values(&["acme", "triggers"])
+            .inc();
 
         let mut buffer = vec![];
         TextEncoder::new()
@@ -268,6 +287,7 @@ mod tests {
             "zo_authz_list_shadow_compared_total{",
             "zo_authz_list_shadow_skipped_total{",
             "zo_authz_check_budget_exceeded_total{",
+            "zo_security_gate_report_total{",
         ] {
             assert!(text.contains(name), "{name} missing from:\n{text}");
         }

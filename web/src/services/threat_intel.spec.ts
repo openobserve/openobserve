@@ -8,6 +8,7 @@ import { runSql } from "@/composables/security/useSecurityStreamPlans";
 import securityIntel, { classifyValues } from "@/services/securityIntel";
 import streamService from "@/services/stream";
 import threatIntel, {
+  INTEL_PAGE_SIZE,
   INTEL_READ_LIMIT,
   INTEL_READ_TIMEOUT_MS,
   RemoveRefused,
@@ -25,7 +26,12 @@ vi.mock("@/services/stream", () => ({ default: { nameList: vi.fn() } }));
 vi.mock("@/composables/security/useSecurityStreamPlans", () => ({ runSql: vi.fn() }));
 // The server classifies intel values; every non-blank one here is an IP.
 vi.mock("@/services/securityIntel", () => ({
-  default: { addIndicators: vi.fn(), removeIndicators: vi.fn() },
+  default: {
+    addIndicators: vi.fn(),
+    removeIndicators: vi.fn(),
+    listLists: vi.fn(),
+    readIndicators: vi.fn(),
+  },
   classifyValues: vi.fn(async (_org: string, values: string[]) =>
     values.map((indicator) => (indicator ? { indicator, type: "ip" } : null)),
   ),
@@ -90,7 +96,127 @@ describe("threatIntel analytics", () => {
   });
 });
 
-describe("threatIntel.readTable", () => {
+const noPageRoute = () => lists.readIndicators.mockRejectedValue({ response: { status: 404 } });
+
+describe("threatIntel.readTable through the Security page route", () => {
+  const rows = (n: number, from = 0) =>
+    Array.from({ length: n }, (_, i) => ({
+      indicator: `10.0.${Math.floor((from + i) / 250)}.${(from + i) % 250}`,
+      type: "ip",
+    }));
+  const page = (total: number, n: number, from = 0, version = 7) => ({
+    data: { total, rows: rows(n, from), version },
+  });
+
+  it("pages through every row without the enrichment-table search", async () => {
+    lists.readIndicators
+      .mockResolvedValueOnce(page(INTEL_PAGE_SIZE + 2, INTEL_PAGE_SIZE))
+      .mockResolvedValueOnce(page(INTEL_PAGE_SIZE + 2, 2, INTEL_PAGE_SIZE));
+    const read = await threatIntel.readTable("org1", "ioc_list");
+    expect(read.rowCount).toBe(INTEL_PAGE_SIZE + 2);
+    expect(read.complete).toBe(true);
+    expect(read.indicators).toHaveLength(INTEL_PAGE_SIZE + 2);
+    expect(lists.readIndicators.mock.calls.map((c) => c[2])).toEqual([
+      { offset: 0, limit: INTEL_PAGE_SIZE },
+      { offset: INTEL_PAGE_SIZE, limit: INTEL_PAGE_SIZE },
+    ]);
+    expect(lists.readIndicators.mock.calls[0][3]).toBeInstanceOf(AbortSignal);
+    expect(runSql).not.toHaveBeenCalled();
+  });
+
+  it("calls a list that shrank between pages incomplete", async () => {
+    lists.readIndicators
+      .mockResolvedValueOnce(page(INTEL_PAGE_SIZE + 5, INTEL_PAGE_SIZE))
+      .mockResolvedValueOnce(page(INTEL_PAGE_SIZE + 5, 0));
+    const read = await threatIntel.readTable("org1", "ioc_list");
+    expect(read.complete).toBe(false);
+    expect(read.truncated).toBe(false);
+  });
+
+  it("stops at the read limit and calls a longer list truncated", async () => {
+    const pages = INTEL_READ_LIMIT / INTEL_PAGE_SIZE;
+    for (let i = 0; i < pages; i++) {
+      lists.readIndicators.mockResolvedValueOnce(
+        page(INTEL_READ_LIMIT + 1, INTEL_PAGE_SIZE, i * INTEL_PAGE_SIZE),
+      );
+    }
+    const read = await threatIntel.readTable("org1", "ioc_list");
+    expect(lists.readIndicators).toHaveBeenCalledTimes(pages);
+    expect(read.truncated).toBe(true);
+    expect(read.rowCount).toBe(INTEL_READ_LIMIT + 1);
+  });
+
+  it("passes a refusal through instead of searching the table", async () => {
+    lists.readIndicators.mockRejectedValue({ response: { status: 403 } });
+    await expect(threatIntel.readTable("org1", "ioc_list")).rejects.toMatchObject({
+      response: { status: 403 },
+    });
+    expect(runSql).not.toHaveBeenCalled();
+  });
+
+  it("does not call a list complete when its count changed between pages", async () => {
+    lists.readIndicators
+      .mockResolvedValueOnce(page(INTEL_PAGE_SIZE + 1, INTEL_PAGE_SIZE))
+      .mockResolvedValueOnce(page(INTEL_PAGE_SIZE, 0));
+    const read = await threatIntel.readTable("org1", "ioc_list");
+    expect(read.complete).toBe(false);
+  });
+
+  it("does not call a same-size list replaced between pages complete", async () => {
+    lists.readIndicators
+      .mockResolvedValueOnce(page(INTEL_PAGE_SIZE + 1, INTEL_PAGE_SIZE, 0, 7))
+      .mockResolvedValueOnce(page(INTEL_PAGE_SIZE + 1, 1, INTEL_PAGE_SIZE - 1, 8));
+    const read = await threatIntel.readTable("org1", "ioc_list");
+    expect(read.complete).toBe(false);
+  });
+
+  it.each([
+    {},
+    { total: 2 },
+    { rows: [] },
+    { total: -1, rows: [] },
+    { total: "1", rows: [] },
+    { total: 0, rows: [] },
+  ])("does not accept a malformed page %j as a read list", async (data) => {
+    lists.readIndicators.mockResolvedValueOnce({ data });
+    const read = await threatIntel.readTable("org1", "ioc_list");
+    expect(read.complete).toBe(false);
+  });
+
+  it.each([404, 405])("searches the table when an older server answers %i", async (status) => {
+    lists.readIndicators.mockRejectedValue({ response: { status } });
+    vi.mocked(runSql)
+      .mockResolvedValueOnce({ hits: [{ indicator: "1.2.3.4", type: "ip" }] } as never)
+      .mockResolvedValueOnce({ hits: [{ zo_n: 1 }] } as never);
+    const read = await threatIntel.readTable("org1", "ioc_list");
+    expect(read.complete).toBe(true);
+    expect(runSql).toHaveBeenCalledTimes(2);
+  });
+
+  it("passes any other failure through instead of searching the table", async () => {
+    lists.readIndicators.mockRejectedValue({ response: { status: 500 } });
+    await expect(threatIntel.readTable("org1", "ioc_list")).rejects.toMatchObject({
+      response: { status: 500 },
+    });
+    expect(runSql).not.toHaveBeenCalled();
+  });
+
+  it("searches the table on a server without the route", async () => {
+    noPageRoute();
+    vi.mocked(runSql)
+      .mockResolvedValueOnce({ hits: [{ indicator: "1.2.3.4", type: "ip" }] } as never)
+      .mockResolvedValueOnce({ hits: [{ zo_n: 1 }] } as never);
+    const read = await threatIntel.readTable("org1", "ioc_list");
+    expect(read.complete).toBe(true);
+    expect(runSql).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("threatIntel.readTable on a server without the Security page route", () => {
+  beforeEach(() => {
+    noPageRoute();
+  });
+
   /** A search that only ends when its signal aborts, as a stalled stream does. */
   const hangUntilAborted = (...args: Parameters<typeof runSql>) =>
     new Promise<never>((_resolve, reject) => {
@@ -174,7 +300,10 @@ describe("threatIntel.readTable", () => {
   });
 });
 
-describe("threatIntel.readTable completeness", () => {
+describe("threatIntel.readTable completeness on a server without the Security page route", () => {
+  beforeEach(() => {
+    noPageRoute();
+  });
   const row = { indicator: "1.2.3.4", type: "ip" };
   const other = { indicator: "5.6.7.8", type: "ip" };
   const answer = (rows: object, count: object) =>
@@ -273,6 +402,74 @@ describe("threatIntel list writes", () => {
 });
 
 describe("threatIntel.listTables", () => {
+  it("lists through the Security route, which needs no enrichment-table grant", async () => {
+    lists.listLists.mockResolvedValue({
+      data: {
+        lists: [
+          { name: "ioc_manual", docs: 3, created_at: 7, feed: null, feed_unknown: false },
+          {
+            name: "ioc_feed",
+            docs: 1,
+            created_at: null,
+            feed: { status: "failed", error: "boom" },
+            feed_unknown: false,
+          },
+        ],
+      },
+    });
+    await expect(threatIntel.listTables("org1")).resolves.toEqual([
+      { name: "ioc_manual", docs: 3, createdAt: 7, feed: null, feedUnknown: false },
+      {
+        name: "ioc_feed",
+        docs: 1,
+        createdAt: null,
+        feed: { status: "failed", error: "boom" },
+        feedUnknown: false,
+      },
+    ]);
+    expect(lists.listLists.mock.calls[0][0]).toBe("org1");
+    expect(streamService.nameList).not.toHaveBeenCalled();
+    expect(js.get_all_enrichment_table_statuses).not.toHaveBeenCalled();
+  });
+
+  it.each([{}, { lists: null }, { lists: [{ docs: 1 }] }, { lists: [{ name: 7 }] }])(
+    "refuses a malformed inventory %j instead of reading it as empty",
+    async (data) => {
+      lists.listLists.mockResolvedValue({ data });
+      await expect(threatIntel.listTables("org1")).rejects.toThrow();
+    },
+  );
+
+  it("reads a list whose feed state was not confirmed as possibly a feed", async () => {
+    lists.listLists.mockResolvedValue({ data: { lists: [{ name: "ioc_x", docs: 1 }] } });
+    const [table] = await threatIntel.listTables("org1");
+    expect(table.feedUnknown).toBe(true);
+    expect(table.feed).toBeNull();
+  });
+
+  it("passes a refusal through instead of falling back to the enrichment tables", async () => {
+    lists.listLists.mockRejectedValue({ response: { status: 403 } });
+    await expect(threatIntel.listTables("org1")).rejects.toMatchObject({
+      response: { status: 403 },
+    });
+    expect(streamService.nameList).not.toHaveBeenCalled();
+  });
+
+  it("stops waiting for the Security route when the caller aborts", async () => {
+    lists.listLists.mockReturnValue(new Promise(() => {}));
+    const ctrl = new AbortController();
+    const listed = threatIntel.listTables("org1", ctrl.signal);
+    ctrl.abort();
+    await expect(listed).rejects.toMatchObject({ name: "AbortError" });
+    expect(streamService.nameList).not.toHaveBeenCalled();
+  });
+});
+
+describe("threatIntel.listTables on a server without the Security list route", () => {
+  beforeEach(() => {
+    lists.listLists.mockRejectedValue({ response: { status: 404 } });
+  });
+
   it("lists the tables without feed status when the status request stalls", async () => {
     vi.useFakeTimers();
     try {
@@ -308,7 +505,8 @@ describe("threatIntel.listTables", () => {
     });
     const [manual, feed] = await threatIntel.listTables("org1");
     expect(manual).toMatchObject({ feed: null, feedUnknown: false });
-    expect(feed).toMatchObject({ feed: { url: "https://f.example/x.csv" }, feedUnknown: false });
+    expect(feed).toEqual(expect.objectContaining({ feed: { status: "completed", error: null } }));
+    expect(feed.feedUnknown).toBe(false);
   });
 
   it("gives up when the stream list stalls", async () => {
