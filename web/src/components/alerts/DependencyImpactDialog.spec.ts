@@ -428,6 +428,7 @@ describe("DependencyImpactDialog", () => {
 
     it.each([
       ["Platform", "/oncall/teams/team01/escalation", {}],
+      ["team01", "/oncall/teams/team01/escalation", {}],
       ["nightly", "/downtimes/dt1", { folder: "f1" }],
       ["ingest-pipe", "/pipeline/pipelines/edit", { id: "p1" }],
       ["combo", "/alerts/detail/ca1", { folder: "f3" }],

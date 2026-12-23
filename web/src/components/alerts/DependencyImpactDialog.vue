@@ -624,7 +624,11 @@ const loadTeamNames = async () => {
   }
 };
 // Refetched on every open: the dialog stays mounted while closed, so team renames would go stale.
-watch(() => [props.open, consumerSections.value], loadTeamNames, { immediate: true });
+watch(
+  () => props.open && consumerSections.value.some((s) => s.kind === "oncall_policy"),
+  loadTeamNames,
+  { immediate: true },
+);
 
 const requestDelete = (node: DepNode) => {
   confirm.value = { visible: true, node };
