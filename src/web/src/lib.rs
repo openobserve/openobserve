@@ -25,15 +25,59 @@
 //! meant every `config` edit paid the embed cost. Config values the UI routes
 //! need are passed in as arguments instead — see [`ui_routes`].
 
-use rust_embed_for_web::RustEmbed;
+use std::borrow::Cow;
+
+// Cargo reports the crate as unused in release builds without this.
+#[cfg(not(debug_assertions))]
+use rust_embed_for_web as _;
 
 mod ui;
 
 pub use ui::ui_routes;
 
-#[derive(RustEmbed)]
+/// One UI file as the server holds it.
+pub(crate) struct UiFile {
+    pub gzipped: bool,
+    pub data: Cow<'static, [u8]>,
+}
+
+// Read from disk at runtime, so a rebuilt web/dist shows without recompiling.
+#[cfg(debug_assertions)]
+#[derive(rust_embed_for_web::RustEmbed)]
 #[folder = "../../web/dist/"]
 #[allow_missing = true]
 #[gzip = false]
 #[br = false]
-pub struct WebAssets;
+struct WebAssets;
+
+#[cfg(not(debug_assertions))]
+struct Asset {
+    gzipped: bool,
+    data: &'static [u8],
+}
+
+// build.rs writes this table from the folder named in the attribute above.
+#[cfg(not(debug_assertions))]
+static ASSETS: &[(&str, Asset)] = include!(concat!(env!("OUT_DIR"), "/assets.rs"));
+
+#[cfg(debug_assertions)]
+pub(crate) fn asset(path: &str) -> Option<UiFile> {
+    use rust_embed_for_web::EmbedableFile;
+
+    WebAssets::get(path).map(|file| UiFile {
+        gzipped: false,
+        data: Cow::Owned(file.data().to_vec()),
+    })
+}
+
+#[cfg(not(debug_assertions))]
+pub(crate) fn asset(path: &str) -> Option<UiFile> {
+    let index = ASSETS
+        .binary_search_by(|(name, _)| (*name).cmp(path))
+        .ok()?;
+    let asset = &ASSETS[index].1;
+    Some(UiFile {
+        gzipped: asset.gzipped,
+        data: Cow::Borrowed(asset.data),
+    })
+}
