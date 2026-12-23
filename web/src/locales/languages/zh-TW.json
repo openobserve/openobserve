@@ -16606,7 +16606,7 @@
     "countOncallPolicy": "{count} 個升級政策 | {count} 個升級政策",
     "countOncallTeamChannel": "{count} 個團隊頻道 | {count} 個團隊頻道",
     "countAnomalyDetection": "{count} 個異常偵測器 | {count} 個異常偵測器",
-    "countIncidentIntegration": "{count} 個事件整合 | {count} 個事件整合",
+    "countIncidentIntegration": "{count} 個警示來源 | {count} 個警示來源",
     "sectionOtherConsumers": "也用於",
     "countDowntime": "{count} 個停機 | {count} 個停機"
   },
@@ -17380,6 +17380,7 @@
     "destinationsLoadError": "載入目標時發生錯誤"
   },
   "alert_destinations": {
+    "chooseTypeRequired": "選擇目標類型",
     "chooseTypeTitle": "選擇類型",
     "selectDestinationType": "選擇目標類型",
     "connectionStepTitle": "連線",
@@ -17826,6 +17827,7 @@
       "noMatchHint": "請嘗試移除標籤篩選器、清除前綴/後綴選項，或從「有資料」切換為「全部」。",
       "noMatchHintFavorites": "嘗試移除標籤篩選器，或從「有資料」切換至「全部」。",
       "noMatchYet": "尚未找到含有資料的指標",
+      "scanning": "正在檢查指標是否有資料…",
       "noMatchYetHint": "目前檢查的指標未傳回資料。顯示更多以繼續尋找。",
       "clearAllFilters": "清除所有篩選器",
       "emptyActions": {
@@ -34262,6 +34264,8 @@
       "saveFailed": "無法儲存此目標。",
       "switched": "{name} 現在會透過 {product} 應用程式張貼",
       "switchedBack": "{name} 已改回透過其 Webhook 張貼",
+      "switchBackTitle": "要切換回 Webhook 嗎？",
+      "switchBackMessage": "{name} 將切換回已儲存的 Webhook。其訊息將失去「確認」、「靜音」與「調查」按鈕。",
       "switchFailed": "無法切換 {name}：{reason}",
       "switchedAll": "已切換 {count} 個目標 | 已切換 {count} 個目標",
       "switchThisDetail": "將其切換到 {product} 應用程式，以使用「確認」、「靜音」與「調查」按鈕。其名稱、範本與警示維持不變；切換回來會還原 Webhook。"
@@ -42208,6 +42212,10 @@
         "nothingSaved": "尚未節省",
         "savedFrom": "根據前一週的資料，按串流的平均大小估算。",
         "savedLater": "規則生效後顯示。",
+        "savedNone": "沒有節省任何資料",
+        "savedNoneWhy": "送達的資料列數不比前一週少。",
+        "savedUnknown": "尚未測量",
+        "savedUnknownWhy": "尚未有顧問執行測量過這批資料的大小。",
         "others": "其他資料",
         "notApplicable": "不適用",
         "othersNote": {
@@ -42283,11 +42291,38 @@
       "explainMerge": {
         "in_effect": "已合併的標籤不再到達。",
         "not_in_effect": "已合併的標籤仍在到達。請檢查變更是否已到達 Collector，以及每個傳送端是否都經過它。"
+      },
+      "drops": {
+        "title": "Collector 丟棄的資料點",
+        "card": "丟棄的資料點",
+        "counted": "{dropped} / {total}",
+        "since": "由 Collector 自 {time} 起計數。",
+        "notMeasured": "未測量",
+        "notMeasuredNote": "這不等於沒有丟棄。",
+        "none": "Collector 回報沒有丟棄的資料點。",
+        "lost": "Collector 遺失了計數。合併序列中被丟棄的資料點代表該序列的整個時間視窗，且其中計入了每個傳送端。",
+        "reason": {
+          "late": "有 {count} 個太晚到達：其序列較新的時間視窗已寫入。 | 有 {count} 個太晚到達：其序列較新的時間視窗已寫入。",
+          "olderStart": "有 {count} 個的開始時間早於合併計數器：傳送端先前的讀數比計數器的第一個時間視窗更舊。 | 有 {count} 個的開始時間早於合併計數器：傳送端先前的讀數比計數器的第一個時間視窗更舊。",
+          "other": "{count} 個，錯誤為 {error}。"
+        },
+        "scope": "計數涵蓋 Collector 的每個 deltatocumulative 處理器：此標籤合併，以及您自行新增的任何處理器。計數不指出是哪一個丟棄了資料點。 | 計數涵蓋 Collector 的每個 deltatocumulative 處理器：{count} 個標籤合併，以及您自行新增的任何處理器。計數不指出是哪一個丟棄了資料點。",
+        "restarts": "Collector 曾於 {time} 重新啟動或載入新設定一次。合併計數器再次從 0 開始，rate 和 increase 會將其視為計數器重設。 | Collector 已重新啟動或載入新設定 {count} 次，最後一次在 {time}。每次合併計數器都再次從 0 開始，rate 和 increase 會將其視為計數器重設。",
+        "seen": "上次回報：{time}。",
+        "noPoints": "執行此合併的 Collector 會向此組織回報，但尚未計數任何合併後的資料點。",
+        "collectors": "有 {count} 個 Collector 同時執行此合併。每個 Collector 都會將總計中各自的部分寫入同一序列，因此合併計數器是錯的。請讓所有傳送端都經由同一個 Collector 路由。",
+        "cutShort": "計數被中斷，因此無法得知丟棄的資料點。請稍後再開啟。",
+        "failed": "計數失敗：{error}",
+        "notReadable": "您需要 {streams} 的讀取權限，才能查看 Collector 丟棄了什麼。",
+        "notSent": {
+          "fleet": "自變更以來，沒有任何執行此合併的 Collector 向此組織回報其自身的指標。Fleet 中的 Collector 每分鐘回報一次。",
+          "collector_manual": "沒有任何執行此合併的 Collector 向此組織回報其自身的指標，因此無法查看丟棄的資料點。請將以下內容新增至 Collector 的設定："
+        }
       }
     },
     "fleet": {
       "title": "Fleet",
-      "none": "沒有任何 Fleet 組態將這些資料傳送到 OpenObserve。",
+      "none": "沒有機群設定會將此資料傳送至 OpenObserve，因此請手動進行變更。",
       "pick": "選擇組態和管線",
       "option": "{config}：{pipeline}",
       "blocked": "{config}：{reason}",
@@ -42342,12 +42377,13 @@
       "state": "合併後",
       "merged": "已合併",
       "stays": "保留",
-      "changes": "將發生的變化（最近 {days} 天） | 將發生的變化（最近 {days} 天）",
+      "whatChanges": "會有哪些變更",
+      "changesPeriod": "依據過去一天的搜尋。 | 依據過去 {days} 天的搜尋。",
       "changesBoth": "{objects}和{searches}的結果會改變。",
       "changesOne": "{what}的結果會改變。",
       "savedObjects": "{count} 個已儲存物件 | {count} 個已儲存物件",
-      "changesNone": "已檢查的搜尋和已儲存物件都沒有讀取被合併的標籤。",
-      "noSearches": "沒有搜尋讀取過此指標。",
+      "changesLoses": "合併後，您無法再依 {labels} 篩選或分組新資料。已儲存的資料不會改變。",
+      "changesNone": "沒有任何已檢查的搜尋或已儲存的物件依賴 {labels}。",
       "searchesNaming": "{count} 個搜尋依 {labels} 進行篩選、分組或關聯。 | {count} 個搜尋依 {labels} 進行篩選、分組或關聯。",
       "searchesAllLabels": "{count} 個搜尋依賴所有標籤：它們依儲存原樣顯示每條序列、比較序列，或使用 {functions} 等函式而非 {sum} 來組合序列。 | {count} 個搜尋依賴所有標籤：它們依儲存原樣顯示每條序列、比較序列，或使用 {functions} 等函式而非 {sum} 來組合序列。",
       "searchesUnchanged": "{count} 個搜尋只依保留的標籤對序列加總，結果不會改變。 | {count} 個搜尋只依保留的標籤對序列加總，結果不會改變。",
@@ -42355,12 +42391,12 @@
       "namesLabels": "使用 {labels}",
       "keepsAllLabels": "依賴所有標籤",
       "hiddenObjects": "還有 {count} 個已儲存物件會變化；您沒有開啟它的權限。 | 還有 {count} 個已儲存物件會變化；您沒有開啟它們的權限。",
-      "unaffectedObjects": "其他已檢查的已儲存物件均未讀取此指標。 | 另有 {count} 個已儲存物件讀取此指標，且結果維持不變。 | 另有 {count} 個已儲存物件讀取此指標，且結果維持不變。",
+      "unaffectedObjects": "{count} 個其他已儲存物件會讀取此指標並保留其結果。 | {count} 個其他已儲存物件會讀取此指標並保留其結果。",
       "gaps": "此分析未能看到的內容",
       "gap": {
         "noRecentData": "未統計序列：最近 {minutes} 分鐘內該指標沒有樣本。 | 未統計序列：最近 {minutes} 分鐘內該指標沒有樣本。",
         "estimateStopped": "序列統計已停止：{reason}",
-        "historyDays": "已依標籤讀取 {expected} 天中 {days} 天的查詢歷程。",
+        "historyDays": "僅檢查了過去 {expected} 天中 {days} 天的搜尋。",
         "unparsedSearches": "此指標有 {count} 次搜尋無法解析。 | 此指標有 {count} 次搜尋無法解析。",
         "searchesNotRead": "超出每日讀取上限的 {count} 次搜尋未被讀取。 | 超出每日讀取上限的 {count} 次搜尋未被讀取。",
         "objectsUnknown": "有 {count} 個已儲存物件在無法讀取標籤的查詢中讀取此指標。 | 有 {count} 個已儲存物件在無法讀取標籤的查詢中讀取此指標。",
@@ -42369,10 +42405,19 @@
         "objectsNotChecked": "不會檢查以下類型的已儲存物件：{kinds}。",
         "labelLookups": "透過 Prometheus API 進行的標籤與序列查詢不會被記錄。"
       },
-      "config": "建議的 Collector 設定",
-      "configIntro": "它會在 Collector 上移除 {labels}，指標名稱保持不變。",
+      "config": "設定合併",
+      "configDoes": "收集器會移除 {labels}。它會將變得相同的序列加總，並每 {seconds} 秒為它們傳送一個總計。指標會保留其名稱，其他指標不會改變。",
+      "about": "關於此設定",
+      "aboutRange": "在 rate 與 increase 中使用至少 {seconds} 秒的範圍。",
+      "aboutReset": "當您套用此設定時以及收集器重新啟動時，合併後的計數器會從 0 開始。rate 與 increase 會處理這種情況。",
+      "aboutBaseline": "傳送者在第一個資料點之前已計入的內容不會納入。",
+      "aboutSpelling": "此 YAML 會比對以點或底線書寫的名稱，例如 {example}。如果傳送者以其他方式拼寫，請編輯這些樣式。",
+      "aboutLaterLabels": "在收集器之後新增的標籤（例如在管線中）不會被移除。",
+      "yaml": "收集器 YAML",
       "configExisting": "已有規則合併此指標的 {labels}。若要合併其他標籤，請先將該規則從「已套用」清單中移除。",
-      "configByHand": "將此設定加入 Collector，然後回來並點擊「我已套用」。",
+      "stepCopy": "將 YAML 複製到您的收集器設定中。將每個 {placeholder} 替換為您在該處使用的名稱。",
+      "stepRestart": "重新啟動收集器。",
+      "stepConfirm": "按一下「{button}」。接著「已套用」分頁會顯示合併是否有效以及節省了什麼。",
       "checking": "正在準備設定…"
     },
     "subtitle": "找出未使用、過大和敏感的遙測資料，並採取行動",

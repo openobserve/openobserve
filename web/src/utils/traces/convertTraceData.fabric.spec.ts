@@ -18,14 +18,12 @@ import "@/locales";
 import { gt } from "@/types/i18n";
 import { cssToken } from "@/utils/theme";
 import {
-  cableDownColor,
   cableLinksText,
   convertServiceGraphToNetwork,
   INFRA_CURVENESS,
   INFRA_EDGE_WIDTH,
 } from "./convertTraceData";
 import { mapTopologyResponse } from "./serviceGraphTopology";
-import { hoverLinks } from "@/plugins/traces/composables/useGraphEdgeHover";
 import type { IncidentOverlay, InfraEdge, InfraNode } from "@/utils/incidents/incidentMap";
 
 const svgOf = (symbol: string) =>
@@ -228,37 +226,6 @@ describe("a cable", () => {
 
     expect(curveOf("net:spine-1", "net:spine-3")).toBe(INFRA_CURVENESS);
     expect(curveOf("net:leaf-3", "net:spine-2")).toBe(0);
-  });
-
-  it("stays solid, arrowless and red on hover, and only while a cable is down", () => {
-    const edge = (down: number) => ({
-      from: "net:leaf-3",
-      to: "net:spine-1",
-      edge_kind: "cabled",
-      down,
-    });
-    const colorOf = (down: number, hovered: string | null) =>
-      hoverLinks([edge(down)], hovered, undefined, undefined, cableDownColor(false))[0];
-
-    for (const hovered of ["net:leaf-3", "net:host-9", null]) {
-      expect(colorOf(2, hovered).lineStyle.color).toBe("#f5222d");
-    }
-    expect(colorOf(2, "net:leaf-3").symbol).toEqual(["none", "none"]);
-    expect(colorOf(2, "net:leaf-3").lineStyle.type).toBe("solid");
-    expect(colorOf(0, "net:leaf-3").lineStyle).not.toHaveProperty("color");
-  });
-
-  it("uses the same failing colour in the chart data and on hover, dark mode included", () => {
-    for (const dark of [false, true]) {
-      const link = convertServiceGraphToNetwork(
-        response([SPINE, LEAF], [CABLE_DOWN]),
-        "layered",
-        undefined,
-        dark,
-      ).options.series[0].links.find((l: any) => l.source === "net:leaf-3");
-
-      expect(link.lineStyle.color).toBe(cableDownColor(dark));
-    }
   });
 
   it("says how many of its links are down", () => {

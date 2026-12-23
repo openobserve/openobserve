@@ -1750,44 +1750,24 @@ describe("useTraces", () => {
       vi.resetModules();
     });
 
-    it("should default serviceGraphVisualizationType to 'tree' when localStorage is empty", async () => {
-      localStorage.clear();
+    it.each([
+      [{}, "graph", "force"],
+      [{ serviceGraph_layoutType: "vertical" }, "graph", "force"],
+      [{ serviceGraph_visualizationType: "tree" }, "tree", "horizontal"],
+      [
+        { serviceGraph_visualizationType: "tree", serviceGraph_layoutType: "vertical" },
+        "tree",
+        "vertical",
+      ],
+    ])("starts from saved view %o as %s / %s", async (saved, viz, layout) => {
+      Object.entries(saved).forEach(([k, v]) => localStorage.setItem(k, v));
       vi.resetModules();
 
       const { default: freshUseTraces } = await import("./useTraces");
       const { searchObj } = freshUseTraces();
 
-      expect(searchObj.meta.serviceGraphVisualizationType).toBe("tree");
-    });
-
-    it("should read serviceGraphVisualizationType from localStorage when set", async () => {
-      localStorage.setItem("serviceGraph_visualizationType", "graph");
-      vi.resetModules();
-
-      const { default: freshUseTraces } = await import("./useTraces");
-      const { searchObj } = freshUseTraces();
-
-      expect(searchObj.meta.serviceGraphVisualizationType).toBe("graph");
-    });
-
-    it("should default serviceGraphLayoutType to 'horizontal' when localStorage is empty", async () => {
-      localStorage.clear();
-      vi.resetModules();
-
-      const { default: freshUseTraces } = await import("./useTraces");
-      const { searchObj } = freshUseTraces();
-
-      expect(searchObj.meta.serviceGraphLayoutType).toBe("horizontal");
-    });
-
-    it("should read serviceGraphLayoutType from localStorage when set", async () => {
-      localStorage.setItem("serviceGraph_layoutType", "vertical");
-      vi.resetModules();
-
-      const { default: freshUseTraces } = await import("./useTraces");
-      const { searchObj } = freshUseTraces();
-
-      expect(searchObj.meta.serviceGraphLayoutType).toBe("vertical");
+      expect(searchObj.meta.serviceGraphVisualizationType).toBe(viz);
+      expect(searchObj.meta.serviceGraphLayoutType).toBe(layout);
     });
   });
 

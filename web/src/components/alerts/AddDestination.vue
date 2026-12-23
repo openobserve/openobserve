@@ -68,8 +68,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OForm :form="form" id="add-destination-form" class="mt-2 mb-1 flex flex-col gap-2 px-3">
             <!-- Destination Type Selection for Alerts (only show in create mode, not edit) -->
             <div v-if="isAlerts && !destination" class="w-full pb-3">
-              <div class="mb-2 text-sm font-medium">
-                {{ t("alert_destinations.destination_type") }}
+              <div class="mb-2 text-sm font-medium" data-test="destination-type-label">
+                {{ t("alert_destinations.destination_type")
+                }}<span aria-hidden="true" class="select-none">*</span>
               </div>
               <PrebuiltDestinationSelector
                 :model-value="dtVal"
@@ -1103,12 +1104,12 @@ watch(
 // When no destination-type card is chosen yet, `destination_type` is empty so the
 // schema rejects on name/url — but those fields aren't mounted until a card is
 // picked, so the errors have nowhere to render and the click looks dead. Toast a
-// fill-required message to cover that no-type-selected state.
+// choose-a-type message to cover that no-type-selected state.
 const onSaveClick = () => {
   if (props.isAlerts && !props.destination && !dtVal.value) {
     toast({
       variant: "error",
-      message: t("common.fillRequiredFields"),
+      message: t("alert_destinations.chooseTypeRequired"),
       timeout: 1500,
     });
   }

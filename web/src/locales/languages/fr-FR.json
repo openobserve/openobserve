@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count} politique d'escalade | {count} politiques d'escalade",
     "countOncallTeamChannel": "{count} canal d'équipe | {count} canaux d'équipe",
     "countAnomalyDetection": "{count} détecteur d'anomalies | {count} détecteurs d'anomalies",
-    "countIncidentIntegration": "{count} intégration d'incident | {count} intégrations d'incident",
+    "countIncidentIntegration": "{count} source d'alerte | {count} sources d'alerte",
     "sectionOtherConsumers": "Aussi utilisé par",
     "countDowntime": "{count} période de maintenance | {count} périodes de maintenance"
   },
@@ -17385,6 +17385,7 @@
     "destinationsLoadError": "Erreur lors du chargement des destinations"
   },
   "alert_destinations": {
+    "chooseTypeRequired": "Choisissez un type de destination",
     "chooseTypeTitle": "Choisir le type",
     "selectDestinationType": "Type de destination",
     "connectionStepTitle": "Connexion",
@@ -17831,6 +17832,7 @@
       "noMatchHint": "Essayez de retirer un filtre de label, d'effacer les sélections de préfixe/suffixe ou de passer de « Avec données » à « Toutes ».",
       "noMatchHintFavorites": "Essayez de retirer un filtre de label ou de passer de « Avec données » à « Toutes ».",
       "noMatchYet": "Aucune métrique contenant des données trouvée pour l'instant",
+      "scanning": "Recherche de données dans les métriques…",
       "noMatchYetHint": "Les métriques vérifiées jusqu'ici n'ont renvoyé aucune donnée. Affichez-en davantage pour continuer la recherche.",
       "clearAllFilters": "Effacer tous les filtres",
       "emptyActions": {
@@ -34267,6 +34269,8 @@
       "saveFailed": "La destination n'a pas pu être enregistrée.",
       "switched": "{name} publie désormais via l'application {product}",
       "switchedBack": "{name} publie à nouveau via son webhook",
+      "switchBackTitle": "Revenir au webhook ?",
+      "switchBackMessage": "{name} revient à son webhook enregistré. Ses messages perdent les boutons Prendre en charge, Mettre en sourdine et Investiguer.",
       "switchFailed": "Impossible de basculer {name} : {reason}",
       "switchedAll": "{count} destination basculée | {count} destinations basculées",
       "switchThisDetail": "Basculez-la vers l'application {product} pour les boutons Acquitter, Mettre en sourdine et Investiguer. Son nom, son modèle et ses alertes restent identiques ; Revenir en arrière restaure le webhook."
@@ -42213,6 +42217,10 @@
         "nothingSaved": "Rien d'économisé pour l'instant",
         "savedFrom": "Estimé à partir de la semaine précédente, à la taille moyenne du flux.",
         "savedLater": "Affiché une fois la règle en vigueur.",
+        "savedNone": "Aucune économie enregistrée",
+        "savedNoneWhy": "Aucune ligne de moins n'arrive que la semaine précédente.",
+        "savedUnknown": "Pas encore mesuré",
+        "savedUnknownWhy": "Aucune exécution du Conseiller de télémétrie n'a mesuré la taille de ces données.",
         "others": "Autres données",
         "notApplicable": "Non applicable",
         "othersNote": {
@@ -42288,11 +42296,38 @@
       "explainMerge": {
         "in_effect": "Les libellés fusionnés ont cessé d'arriver.",
         "not_in_effect": "Les libellés fusionnés arrivent toujours. Vérifiez que la modification a atteint le Collector et que tous les émetteurs passent par lui."
+      },
+      "drops": {
+        "title": "Points perdus par le Collector",
+        "card": "Points perdus",
+        "counted": "{dropped} sur {total}",
+        "since": "Comptés par le Collector depuis {time}.",
+        "notMeasured": "Non mesuré",
+        "notMeasuredNote": "Cela ne signifie pas qu'aucun point n'a été perdu.",
+        "none": "Le Collector ne signale aucun point perdu.",
+        "lost": "Le Collector a perdu des comptages. Un point perdu d'une série fusionnée représente une fenêtre entière de cette série, où chaque émetteur est compté.",
+        "reason": {
+          "late": "{count} est arrivé trop tard : une fenêtre plus récente de sa série avait déjà été écrite. | {count} sont arrivés trop tard : une fenêtre plus récente de leur série avait déjà été écrite.",
+          "olderStart": "{count} a commencé avant le compteur fusionné : la lecture précédente d'un émetteur était antérieure à la première fenêtre du compteur. | {count} ont commencé avant le compteur fusionné : la lecture précédente d'un émetteur était antérieure à la première fenêtre du compteur.",
+          "other": "{count} avec l'erreur {error}."
+        },
+        "scope": "Le comptage couvre chaque processeur deltatocumulative du Collector : cette fusion d'étiquettes, et toutes celles que vous avez ajoutées vous-même. Il n'indique pas lequel a perdu un point. | Le comptage couvre chaque processeur deltatocumulative du Collector : {count} fusions d'étiquettes, et toutes celles que vous avez ajoutées vous-même. Il n'indique pas lequel a perdu un point.",
+        "restarts": "Le Collector a redémarré ou chargé une nouvelle configuration une fois, à {time}. Le compteur fusionné est reparti de 0, ce que rate et increase traitent comme une réinitialisation de compteur. | Le Collector a redémarré ou chargé une nouvelle configuration {count} fois, pour la dernière fois à {time}. À chaque fois, le compteur fusionné est reparti de 0, ce que rate et increase traitent comme une réinitialisation de compteur.",
+        "seen": "Dernier rapport : {time}.",
+        "noPoints": "Le Collector qui exécute cette fusion envoie ses rapports à cette organisation, mais n'a encore compté aucun point fusionné.",
+        "collectors": "{count} Collectors ont exécuté cette fusion en même temps. Chacun écrit sa propre part du total dans la même série, ce qui fausse le compteur fusionné. Faites passer chaque émetteur par un seul Collector.",
+        "cutShort": "Le comptage a été interrompu ; il est donc impossible de déterminer les points perdus. Rouvrez-le plus tard.",
+        "failed": "Le comptage a échoué : {error}",
+        "notReadable": "Vous avez besoin d'un accès en lecture à {streams} pour voir ce que le Collector a perdu.",
+        "notSent": {
+          "fleet": "Aucun Collector qui exécute cette fusion n'a signalé ses propres métriques à cette organisation depuis la modification. Les collecteurs Fleet signalent toutes les minutes.",
+          "collector_manual": "Aucun Collector qui exécute cette fusion n'a signalé ses propres métriques à cette organisation ; les points perdus ne peuvent donc pas être affichés. Ajoutez ceci à la configuration du Collector :"
+        }
       }
     },
     "fleet": {
       "title": "Fleet",
-      "none": "Aucune configuration Fleet n'envoie ces données à OpenObserve.",
+      "none": "Aucune configuration de flotte n'envoie ces données à OpenObserve, effectuez donc la modification manuellement.",
       "pick": "Choisissez une configuration et un pipeline",
       "option": "{config} : {pipeline}",
       "blocked": "{config} : {reason}",
@@ -42347,12 +42382,13 @@
       "state": "Après fusion",
       "merged": "Fusionné",
       "stays": "Conservé",
-      "changes": "Ce qui changerait (dernier {days} jour) | Ce qui changerait (derniers {days} jours)",
+      "whatChanges": "Ce qui changerait",
+      "changesPeriod": "D'après les recherches du dernier jour. | D'après les recherches des {days} derniers jours.",
       "changesBoth": "Résultats différents pour {objects} et {searches}.",
       "changesOne": "Résultats différents pour {what}.",
       "savedObjects": "{count} objet enregistré | {count} objets enregistrés",
-      "changesNone": "Aucune recherche ni aucun objet enregistré vérifié ne lit les étiquettes fusionnées.",
-      "noSearches": "Aucune recherche n'a lu cette métrique.",
+      "changesLoses": "Après la fusion, vous ne pouvez plus filtrer ni regrouper les nouvelles données par {labels}. Les données déjà stockées ne changent pas.",
+      "changesNone": "Aucune recherche vérifiée ni aucun objet enregistré ne dépend de {labels}.",
       "searchesNaming": "{count} recherche filtre, regroupe ou joint sur {labels}. | {count} recherches filtrent, regroupent ou joignent sur {labels}.",
       "searchesAllLabels": "{count} recherche dépend de toutes les étiquettes : elle affiche chaque série telle que stockée, compare des séries ou les combine avec des fonctions comme {functions} au lieu de {sum}. | {count} recherches dépendent de toutes les étiquettes : elles affichent chaque série telle que stockée, comparent des séries ou les combinent avec des fonctions comme {functions} au lieu de {sum}.",
       "searchesUnchanged": "{count} recherche ne fait que sommer des séries par des étiquettes conservées ; son résultat ne change pas. | {count} recherches ne font que sommer des séries par des étiquettes conservées ; leur résultat ne change pas.",
@@ -42360,12 +42396,12 @@
       "namesLabels": "Utilise {labels}",
       "keepsAllLabels": "Dépend de toutes les étiquettes",
       "hiddenObjects": "{count} autre objet enregistré changerait ; vous n'avez pas l'autorisation de l'ouvrir. | {count} autres objets enregistrés changeraient ; vous n'avez pas l'autorisation de les ouvrir.",
-      "unaffectedObjects": "Aucun autre objet enregistré vérifié ne lit cette métrique. | {count} autre objet enregistré lit cette métrique et conserve son résultat. | {count} autres objets enregistrés lisent cette métrique et conservent leur résultat.",
+      "unaffectedObjects": "{count} autre objet enregistré lit cette métrique et conserve son résultat. | {count} autres objets enregistrés lisent cette métrique et conservent leur résultat.",
       "gaps": "Ce que cette analyse n'a pas pu voir",
       "gap": {
         "noRecentData": "Séries non comptées : la métrique n’a reçu aucun échantillon au cours de la dernière {minutes} minute. | Séries non comptées : la métrique n’a reçu aucun échantillon au cours des {minutes} dernières minutes.",
         "estimateStopped": "Le comptage des séries s'est arrêté : {reason}",
-        "historyDays": "L'historique des requêtes a été lu pour les libellés sur {days} jours sur {expected}.",
+        "historyDays": "Les recherches de seulement {days} des {expected} derniers jours ont été vérifiées.",
         "unparsedSearches": "{count} recherche de cette métrique n'a pas pu être analysée. | {count} recherches de cette métrique n'ont pas pu être analysées.",
         "searchesNotRead": "{count} recherche au-delà de la limite de lecture quotidienne n'a pas été lue. | {count} recherches au-delà de la limite de lecture quotidienne n'ont pas été lues.",
         "objectsUnknown": "{count} objet enregistré lit cette métrique dans une requête dont les libellés n'ont pas pu être lus. | {count} objets enregistrés lisent cette métrique dans des requêtes dont les libellés n'ont pas pu être lus.",
@@ -42374,10 +42410,19 @@
         "objectsNotChecked": "Ces types d'objets enregistrés ne sont pas vérifiés : {kinds}.",
         "labelLookups": "Les recherches de libellés et de séries via la Prometheus API ne sont pas enregistrées."
       },
-      "config": "Configuration recommandée du Collector",
-      "configIntro": "Elle retire {labels} au niveau du Collector. La métrique garde son nom.",
+      "config": "Configurer la fusion",
+      "configDoes": "Le collecteur supprime {labels}. Il additionne les séries qui deviennent identiques et envoie un total unique pour celles-ci toutes les {seconds} secondes. La métrique conserve son nom et les autres métriques ne changent pas.",
+      "about": "À propos de cette configuration",
+      "aboutRange": "Utilisez une plage d'au moins {seconds} secondes dans rate et increase.",
+      "aboutReset": "Le compteur fusionné repart de 0 lorsque vous appliquez ceci et lorsque le collecteur redémarre. rate et increase gèrent cela.",
+      "aboutBaseline": "Ce qu'un émetteur avait compté avant son premier point n'est pas inclus.",
+      "aboutSpelling": "Le YAML correspond aux noms écrits avec des points ou des traits de soulignement, comme {example}. Si un émetteur les écrit autrement, modifiez les motifs.",
+      "aboutLaterLabels": "Une étiquette ajoutée après le collecteur, par exemple dans un pipeline, n'est pas supprimée.",
+      "yaml": "YAML du collecteur",
       "configExisting": "Une règle fusionne déjà {labels} de cette métrique. Pour fusionner d'autres étiquettes, retirez d'abord cette règle de la liste des règles appliquées.",
-      "configByHand": "Ajoutez ceci au Collector, puis revenez et cliquez sur Je l'ai appliquée.",
+      "stepCopy": "Copiez le YAML dans la configuration de votre collecteur. Remplacez chaque {placeholder} par les noms que vous utilisez dans cette configuration.",
+      "stepRestart": "Redémarrez le collecteur.",
+      "stepConfirm": "Cliquez sur \"{button}\". L'onglet Appliqué indique ensuite si la fusion fonctionne et ce qu'elle économise.",
       "checking": "Préparation de la configuration…"
     },
     "subtitle": "Trouvez la télémétrie inutilisée, surdimensionnée et sensible, et agissez dessus",

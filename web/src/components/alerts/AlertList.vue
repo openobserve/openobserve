@@ -175,9 +175,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :icon-right="tab.locked ? 'lock' : undefined"
                         :tooltip="tab.locked ? anomalyLockedReason : undefined"
                         :title="lgUp || tab.locked ? undefined : tab.label"
+                        :aria-label="tab.label"
                         :data-test="`alert-list-tab-${tab.value}`"
                       >
-                        <span class="@max-[52rem]/alert-toolbar:hidden">{{ tab.label }}</span>
+                        <span
+                          :class="
+                            tab.value === activeTab ? '' : '@max-[52rem]/alert-toolbar:hidden'
+                          "
+                          >{{ tab.label }}</span
+                        >
                       </OToggleGroupItem>
                     </template>
                   </OToggleGroup>

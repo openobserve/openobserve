@@ -56,6 +56,7 @@ export class ServicesCatalogPage {
     this.tableInner = page.locator('[data-test="services-catalog-table"] [data-test="o2-table"]');
     this.emptyState = page.locator('[data-test="services-catalog-empty"]');
     this.loading = page.locator('[data-test="services-catalog-loading"]');
+    this.errorState = page.locator('[data-test="services-catalog-error"]');
     this.allServiceLinks = page.locator(`[data-test^="${this.serviceLinkPrefix}"]`);
     this.firstServiceLink = page.locator(`[data-test^="${this.serviceLinkPrefix}"]`).first();
     // Inner service-name span — rendered by TraceServiceCell as
@@ -201,12 +202,12 @@ export class ServicesCatalogPage {
       .catch(() => {});
     // Wait for loading spinner to disappear
     await this.loading.waitFor({ state: 'hidden', timeout: 15000 }).catch(() => {});
-    // Wait for the data to be ready: either at least one row rendered, or the empty state.
-    // The table data-test renders even while loading with 0 rows — waiting on it alone races the data.
-    await Promise.race([
-      this.firstServiceLink.waitFor({ state: 'attached', timeout: 30000 }),
-      this.emptyState.waitFor({ state: 'visible', timeout: 30000 }),
-    ]).catch(() => {});
+    // The table renders with 0 rows while loading, so giving up here would make callers skip as "no data".
+    await expect(
+      this.firstServiceLink.or(this.emptyState).or(this.errorState).first(),
+      'Service Catalog must show services or its empty state',
+    ).toBeAttached({ timeout: 90000 });
+    await expect(this.errorState, 'Service Catalog failed to load').toHaveCount(0);
   }
 
   // =========================================================================

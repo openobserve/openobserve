@@ -150,6 +150,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                template (multi-lane) layout; on a destination it fills the width so
                it lines up with the full-width search bar above. -->
           <section
+            v-if="!alertLaneHidden"
             class="flex min-w-0 flex-1 flex-col"
             :class="isTemplateFocus ? 'max-w-96' : ''"
             data-test="dependency-impact-lane-alert"
@@ -249,14 +250,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </section>
         </div>
 
+        <div
+          v-if="noConsumerMatches"
+          class="text-text-muted px-2 py-6 text-center text-xs"
+          data-test="dependency-impact-no-matches"
+        >
+          {{ t("alert_dependencies.noMatches") }}
+        </div>
+
         <!-- Non-alert consumers, one section per kind — the blockers `delete`'s 409 names. -->
         <div
-          v-if="!isTemplateFocus && consumerSections.length"
+          v-if="!isTemplateFocus && visibleSections.length"
           class="border-border-default mt-3 space-y-3 border-t pt-3"
           data-test="dependency-impact-other-blockers"
         >
           <div
-            v-for="s in consumerSections"
+            v-for="s in visibleSections"
             :key="s.kind"
             :data-test="`dependency-impact-blocker-${s.kind}`"
           >
@@ -267,15 +276,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <div
               class="border-border-default bg-surface-panel rounded-surface space-y-1 border p-1.5"
             >
-              <div
+              <button
                 v-for="row in s.rows"
                 :key="row.id"
-                class="flex items-center gap-2 px-2 py-1.5"
+                type="button"
+                class="rounded-default hover:bg-interactive-hover-bg focus-visible:bg-interactive-hover-bg flex w-full cursor-pointer items-center gap-2 px-2 py-1.5 text-start"
                 :data-test="`dependency-impact-row-${row.name}`"
+                @click="openConsumer(s.kind, row)"
               >
                 <OIcon :name="depKindIcon(s.kind)" size="sm" class="text-text-secondary shrink-0" />
-                <OTruncatedText class="text-compact flex-1">{{ row.name }}</OTruncatedText>
-              </div>
+                <OTruncatedText class="text-compact flex-1">{{
+                  consumerName(s.kind, row)
+                }}</OTruncatedText>
+                <OIcon
+                  name="chevron-right"
+                  size="sm"
+                  class="text-text-muted shrink-0 rtl:rotate-180"
+                />
+              </button>
             </div>
           </div>
         </div>
@@ -315,7 +333,7 @@ import { queryClient } from "@/composables/query/queryClient";
 import { templateKeys } from "@/services/alert_templates.querykeys";
 import { computed, nextTick, ref, watch } from "vue";
 import { useStore } from "vuex";
-import { useRouter } from "vue-router";
+import { useRouter, type RouteLocationRaw } from "vue-router";
 import { useI18nTyped, raw, type I18nKey } from "@/types/i18n";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -325,12 +343,14 @@ import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
+import { downtimeLink } from "@/utils/downtimes/link";
 import ConfirmDialog from "../ConfirmDialog.vue";
 import DependencyEntityRow from "./DependencyEntityRow.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import destinationService from "@/services/alert_destination";
 import templateService from "@/services/alert_templates";
 import alertsService from "@/services/alerts";
+import oncallService from "@/services/oncall";
 import useDependencyGraph, {
   buildFocusChain,
   applyDependencyDeletion,
@@ -342,6 +362,7 @@ import useDependencyGraph, {
   depConsumerLabelKey,
 } from "@/composables/alerts/useDependencyGraph";
 import type {
+  DepConsumerKind,
   DepFocus,
   DepNode,
   DepNodeKind,
@@ -458,6 +479,16 @@ const nameMatches = (name: string) => {
 // Destination focus: the alerts using it, as a flat list.
 const flatAlerts = computed(() => chain.value.alerts.filter((a) => nameMatches(a.name)));
 
+const visibleSections = computed(() =>
+  consumerSections.value
+    .map((s) => ({ ...s, rows: s.rows.filter((r) => nameMatches(consumerName(s.kind, r))) }))
+    .filter((s) => s.rows.length),
+);
+// With alerts, their lane already says "no matches".
+const noConsumerMatches = computed(
+  () => !isTemplateFocus.value && !hasAlerts.value && !visibleSections.value.length,
+);
+
 // The ONE filtered set both the Destinations lane and the Alerts lane render, so
 // they never disagree: a destination is visible when its own name matches (then
 // all its alerts show) OR when any of its alerts match (then only those show).
@@ -483,6 +514,14 @@ const alertsEmpty = computed(() =>
   isTemplateFocus.value
     ? alertGroups.value.length === 0 && directAlerts.value.length === 0
     : flatAlerts.value.length === 0,
+);
+// A search that matches only consumer rows would otherwise print "No matches" right above them.
+const alertLaneHidden = computed(
+  () =>
+    !isTemplateFocus.value &&
+    !!search.value.trim() &&
+    alertsEmpty.value &&
+    visibleSections.value.length > 0,
 );
 
 // alert id → the destinations that deliver it (an alert can use several), for the
@@ -544,6 +583,81 @@ const openInNewTab = (n: DepNode) => {
   const href = router.resolve(route).href;
   window.open(href, "_blank", "noopener,noreferrer");
 };
+
+// Policy rows carry the team id as `name`; the other kinds already carry a display name.
+const teamNames = ref<Record<string, string>>({});
+const consumerName = (kind: DepConsumerKind, row: UsageRow) =>
+  kind === "oncall_policy" ? (teamNames.value[row.name] ?? row.name) : row.name;
+
+const consumerRoute = (kind: DepConsumerKind, row: UsageRow): RouteLocationRaw => {
+  const org_identifier = org();
+  switch (kind) {
+    case "oncall_policy":
+      return {
+        name: "onCallTeamDetail",
+        params: { teamId: row.name, tab: "escalation" },
+        query: { org_identifier },
+      };
+    case "oncall_team_channel":
+      return {
+        name: "onCallTeamDetail",
+        params: { teamId: row.id, tab: "escalation" },
+        query: { org_identifier },
+      };
+    case "pipeline":
+      return { name: "pipelineEditor", query: { org_identifier, id: row.id, name: row.name } };
+    case "downtime":
+      return downtimeLink({ id: row.id, folder_id: row.folder_id ?? undefined }, org_identifier);
+    case "composite_alert":
+      return {
+        name: "alertDetail",
+        params: { alert_id: row.id },
+        query: { org_identifier, ...(row.folder_id ? { folder: row.folder_id } : {}) },
+      };
+    case "synthetic_check":
+      return {
+        name: "synthetic-monitor-results",
+        params: { id: row.id },
+        query: { org_identifier, ...(row.folder_id ? { folder: row.folder_id } : {}) },
+      };
+    case "anomaly_detection":
+      return {
+        name: "editAnomalyDetection",
+        params: { anomaly_id: row.id },
+        query: { org_identifier, folder: row.folder_id || "default" },
+      };
+    case "incident_integration":
+      // Once it has senders, the default source is listed under their names, so "default" would hide it.
+      return {
+        name: "alertSources",
+        query: { org_identifier, ...(row.name === "default" ? {} : { search: row.name }) },
+      };
+  }
+};
+
+const openConsumer = (kind: DepConsumerKind, row: UsageRow) => {
+  const to = consumerRoute(kind, row);
+  window.open(router.resolve(to).href, "_blank", "noopener,noreferrer");
+};
+
+let teamNamesRequest = 0;
+const loadTeamNames = async () => {
+  if (!props.open || !consumerSections.value.some((s) => s.kind === "oncall_policy")) return;
+  const request = ++teamNamesRequest;
+  try {
+    const res = await oncallService.listTeams({ org_identifier: org() });
+    if (request !== teamNamesRequest) return;
+    teamNames.value = Object.fromEntries((res.data ?? []).map((tm) => [tm.id, tm.name]));
+  } catch {
+    // Falls back to the raw id.
+  }
+};
+// Refetched on every open: the dialog stays mounted while closed, so team renames would go stale.
+watch(
+  () => props.open && consumerSections.value.some((s) => s.kind === "oncall_policy"),
+  loadTeamNames,
+  { immediate: true },
+);
 
 const requestDelete = (node: DepNode) => {
   confirm.value = { visible: true, node };
