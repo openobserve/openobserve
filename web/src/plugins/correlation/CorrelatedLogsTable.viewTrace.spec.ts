@@ -150,6 +150,8 @@ describe("CorrelatedLogsTable — View Trace from an expanded row (issue #13708)
     };
 
     wrapper = createWrapper();
+    // The row preview is a separate chunk.
+    await vi.dynamicImportSettled();
     await flushPromises();
   });
 
@@ -198,6 +200,7 @@ describe("CorrelatedLogsTable — View Trace from an expanded row (issue #13708)
         },
       },
     });
+    await vi.dynamicImportSettled();
     await flushPromises();
     await hosted.find('[data-test="json-preview-view-trace"]').trigger("click");
     expect(mockRouterPush).not.toHaveBeenCalled();
