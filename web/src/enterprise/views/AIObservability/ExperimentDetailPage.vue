@@ -400,7 +400,7 @@ import OTag from "@/lib/core/Badge/OTag.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefreshControls.vue";
-import { useExperimentLivePoll } from "./experimentLivePoll";
+import { isLiveExperiment, useExperimentLivePoll } from "./experimentLivePoll";
 import ExperimentComparePickerDialog from "@/enterprise/components/AIObservability/ExperimentComparePickerDialog.vue";
 import KpiCard from "@/components/common/KpiCard.vue";
 import KpiCardRow from "@/components/common/KpiCardRow.vue";
@@ -1049,13 +1049,13 @@ const lastRunAt = ref<number | null>(null);
 let refreshRead: AbortController | null = null;
 let rowsRead: AbortController | null = null;
 
-async function refreshRows() {
+async function readRows(quiet: boolean) {
   if (!orgId.value || !experimentId.value) return;
   const mine = ++rowsRun;
   rowsRead?.abort();
   const controller = new AbortController();
   rowsRead = controller;
-  rowsLoading.value = true;
+  if (!quiet) rowsLoading.value = true;
   try {
     const rows = await withSupportedPages(controller.signal, fetchAllResultRows);
     if (mine === rowsRun) resultRows.value = rows;
@@ -1065,6 +1065,16 @@ async function refreshRows() {
     if (mine === rowsRun) rowsLoading.value = false;
   }
 }
+
+const refreshRows = () => readRows(false);
+
+/** Rows are read next to the run, so those of a run that ended meanwhile can be older than its end. */
+function rowsMayPredateEnd(next: ExperimentDetail, rows: ExperimentResultRow[], quiet: boolean) {
+  if (isLiveExperiment(next.experiment)) return false;
+  if (detail.value && isLiveExperiment(detail.value.experiment)) return true;
+  return !quiet && rows.some((row) => ["pending", "running", "scoring"].includes(row.status));
+}
+
 // `refresh` only re-reads this page; the list's run status comes from the mutations' scope drop.
 const cancelWrite = useMutation(() => cancelExperimentMutation(orgId.value));
 const retryWrite = useMutation(() => retryExperimentMutation(orgId.value));
@@ -1113,11 +1123,14 @@ async function refresh(quiet = false): Promise<"landed" | "skipped" | "failed" |
       ]),
     );
     if (mine !== refreshRun) return "skipped";
+    const readRowsAgain = rowsMayPredateEnd(nextDetail, rows, quiet);
     detail.value = nextDetail;
     // A sort or filter changed during a poll reads its own rows.
     if (rowsMine === rowsRun) resultRows.value = rows;
     lastRunAt.value = Date.now();
-    return "landed";
+    // Once only: a cancelled run keeps unfinished rows for good.
+    if (readRowsAgain) await readRows(quiet);
+    return mine === refreshRun ? "landed" : "skipped";
   } catch (error: any) {
     if (mine !== refreshRun) return "skipped";
     if (!quiet) showLoadError(error);

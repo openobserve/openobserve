@@ -20,10 +20,14 @@ const LIVE_STATUSES = new Set(["pending", "running", "scoring"]);
 const LIVE_POLL_MS = 5_000;
 const LIVE_POLL_MAX_MS = 60_000;
 
+export function isLiveExperiment(run: LlmExperiment): boolean {
+  return LIVE_STATUSES.has(run.status);
+}
+
 /** What the live runs have done so far; empty when none is live. */
 function liveProgress(rows: LlmExperiment[]): string {
   return rows
-    .filter((row) => LIVE_STATUSES.has(row.status))
+    .filter(isLiveExperiment)
     .map(
       (row) =>
         `${row.id}:${row.status}:${row.executionProgress?.completed ?? 0}:${row.scoringProgress?.completed ?? 0}`,

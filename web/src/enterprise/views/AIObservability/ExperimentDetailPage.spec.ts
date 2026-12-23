@@ -292,6 +292,136 @@ describe("ExperimentDetailPage", () => {
     wrapper.unmount();
   });
 
+  describe("rows of a run that has just ended", () => {
+    const rowsPage = (rows: Record<string, string>, hasMore = false) => ({
+      rows: Object.entries(rows).map(([rowId, status], rowIndex) => ({
+        rowIndex,
+        rowId,
+        logicalId: rowId,
+        input: "question",
+        expectedOutput: null,
+        trialCount: 1,
+        status,
+        output: null,
+        scoreSummaries: [],
+        p50LatencyMs: null,
+        errorMessage: null,
+        dispersion: null,
+      })),
+      pagination: { page: 1, pageSize: 1_000, totalRows: 2, hasMore },
+    });
+    const run = (status: string) => makeExperimentDetail(makeExperiment({ status: status as any }));
+    const state = (wrapper: any) => wrapper.vm.$.setupState;
+    const shown = (wrapper: any) =>
+      state(wrapper).resultRows.map((row: any) => `${row.rowId}:${row.status}`);
+
+    async function openRunning() {
+      vi.useFakeTimers();
+      get.mockResolvedValue(run("running"));
+      listRows.mockResolvedValue(rowsPage({ a: "scoring" }));
+      const wrapper = mount(ExperimentDetailPage);
+      await flushPromises();
+      expect(listRows).toHaveBeenCalledTimes(1);
+      return wrapper;
+    }
+
+    it("reads them once more, after the summary that says so", async () => {
+      const wrapper = await openRunning();
+      const summary = deferred<ExperimentDetail>();
+      get.mockReturnValueOnce(summary.promise);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(listRows).toHaveBeenCalledTimes(2);
+
+      const last = deferred<ReturnType<typeof rowsPage>>();
+      listRows.mockReturnValueOnce(last.promise);
+      summary.resolve(run("completed"));
+      await flushPromises();
+      expect(listRows).toHaveBeenCalledTimes(3);
+      expect(shown(wrapper)).toEqual(["a:scoring"]);
+      last.resolve(rowsPage({ a: "completed" }));
+      await flushPromises();
+      expect(shown(wrapper)).toEqual(["a:completed"]);
+
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(listRows).toHaveBeenCalledTimes(3);
+      expect(get).toHaveBeenCalledTimes(2);
+      wrapper.unmount();
+    });
+
+    it("replaces a row that the last poll repeated and one that it missed", async () => {
+      const wrapper = await openRunning();
+      get.mockResolvedValue(run("completed"));
+      // A score lands between the two pages and moves "b" to the page already read.
+      listRows
+        .mockResolvedValueOnce(rowsPage({ a: "completed" }, true))
+        .mockResolvedValueOnce(rowsPage({ a: "completed" }))
+        .mockResolvedValueOnce(rowsPage({ b: "completed" }, true))
+        .mockResolvedValueOnce(rowsPage({ a: "completed" }));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(shown(wrapper)).toEqual(["b:completed", "a:completed"]);
+      expect(listRows).toHaveBeenCalledTimes(5);
+      wrapper.unmount();
+    });
+
+    it("reads them in the sort the user chose during the poll", async () => {
+      const wrapper = await openRunning();
+      const summary = deferred<ExperimentDetail>();
+      get.mockReturnValueOnce(summary.promise);
+      await vi.advanceTimersByTimeAsync(5_000);
+      const sorted = deferred<ReturnType<typeof rowsPage>>();
+      listRows.mockReturnValueOnce(sorted.promise);
+      state(wrapper).sortByDispersion = true;
+      await flushPromises();
+      expect(listRows).toHaveBeenCalledTimes(3);
+
+      listRows.mockResolvedValue(rowsPage({ a: "completed" }));
+      summary.resolve(run("completed"));
+      await flushPromises();
+      expect(listRows).toHaveBeenCalledTimes(4);
+      expect(listRows.mock.calls[3][2]).toMatchObject({ sort: "dispersion_desc" });
+      sorted.resolve(rowsPage({ a: "scoring" }));
+      await flushPromises();
+      expect(shown(wrapper)).toEqual(["a:completed"]);
+      expect(state(wrapper).rowsLoading).toBe(false);
+      wrapper.unmount();
+    });
+
+    it("reads them once more on open when one looks unfinished, and never again", async () => {
+      vi.useFakeTimers();
+      get.mockResolvedValue(run("cancelled"));
+      listRows.mockResolvedValue(rowsPage({ a: "completed", b: "pending" }));
+      const wrapper = mount(ExperimentDetailPage);
+      await flushPromises();
+      expect(listRows).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(listRows).toHaveBeenCalledTimes(2);
+      expect(shown(wrapper)).toEqual(["a:completed", "b:pending"]);
+      wrapper.unmount();
+    });
+
+    it("reads them once on open when every row is finished", async () => {
+      get.mockResolvedValue(run("completed"));
+      listRows.mockResolvedValue(rowsPage({ a: "completed", b: "task_failed", c: "skipped" }));
+      const wrapper = mount(ExperimentDetailPage);
+      await flushPromises();
+      expect(listRows).toHaveBeenCalledTimes(1);
+      wrapper.unmount();
+    });
+
+    it("stops the extra read once the page is left", async () => {
+      const wrapper = await openRunning();
+      get.mockResolvedValue(run("completed"));
+      listRows
+        .mockResolvedValueOnce(rowsPage({ a: "scoring" }))
+        .mockReturnValueOnce(deferred<ReturnType<typeof rowsPage>>().promise);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(listRows).toHaveBeenCalledTimes(3);
+      expect((listRows.mock.calls[2][3] as AbortSignal).aborted).toBe(false);
+      wrapper.unmount();
+      expect((listRows.mock.calls[2][3] as AbortSignal).aborted).toBe(true);
+    });
+  });
+
   it("keeps the user's refresh when an older poll answers after it", async () => {
     vi.useFakeTimers();
     get.mockResolvedValue(makeExperimentDetail(makeExperiment({ status: "running" })));
