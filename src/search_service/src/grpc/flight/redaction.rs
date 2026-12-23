@@ -24,6 +24,8 @@ use config::meta::stream::StreamType;
 use infra::errors::Error;
 
 use crate::datafusion::physical_optimizer::sdr_redact::redacted_columns;
+#[cfg(feature = "enterprise")]
+use crate::datafusion::physical_optimizer::sdr_redact::search_protection;
 
 /// What the scanning node redacts for the one stream it reads.
 #[derive(Debug, Default)]
@@ -54,8 +56,7 @@ impl ScanRedaction {
         let manager = get_pattern_manager().await.map_err(|e| {
             Error::ResourceError(format!("search-time redaction is unavailable: {e}"))
         })?;
-        let Some(protection) = manager
-            .search_protection(org_id, stream_type, stream_name)
+        let Some(protection) = search_protection(manager, org_id, stream_type, stream_name)
             .map_err(|e| Error::ResourceError(e.to_string()))?
         else {
             return Ok(Self::default());
@@ -123,7 +124,7 @@ mod tests {
 
     const ORG: &str = "sdr_scan_raw";
 
-    fn protect_msg() {
+    fn protect_msg(stream_type: StreamType) {
         if PATTERN_MANAGER.get().is_none() {
             let _ = PATTERN_MANAGER.set(PatternManager::empty());
         }
@@ -140,7 +141,7 @@ mod tests {
         });
         mgr.update_associations(
             ORG,
-            StreamType::Logs,
+            stream_type,
             "app",
             vec![],
             vec![PatternAssociation {
@@ -156,7 +157,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_raw_stream_is_scanned_as_unprotected() {
-        protect_msg();
+        protect_msg(StreamType::Logs);
         let schema = Schema::new(vec![Field::new("msg", DataType::Utf8, true)]);
 
         let redacted = ScanRedaction::load(ORG, StreamType::Logs, "app", &schema, false)
@@ -171,5 +172,17 @@ mod tests {
         assert!(!raw.is_protected());
         assert!(raw.udfs().is_empty());
         assert!(raw.redacted_columns().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_association_on_a_metrics_stream_does_not_redact_its_scan() {
+        protect_msg(StreamType::Metrics);
+        let schema = Schema::new(vec![Field::new("msg", DataType::Utf8, true)]);
+
+        let metrics = ScanRedaction::load(ORG, StreamType::Metrics, "app", &schema, false)
+            .await
+            .unwrap();
+        assert!(!metrics.is_protected());
+        assert!(metrics.udfs().is_empty());
     }
 }

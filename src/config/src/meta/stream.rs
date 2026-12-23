@@ -179,6 +179,11 @@ impl StreamType {
         )
     }
 
+    /// Labels are a series' identity, so redacting them would merge different metrics series.
+    pub fn support_sdr(&self) -> bool {
+        *self != StreamType::Metrics
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             StreamType::Logs => "logs",

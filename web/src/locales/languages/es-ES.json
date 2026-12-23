@@ -5558,6 +5558,7 @@
     "addPattern": "Agregar patrón",
     "sdrNonStringFieldWarning": "Los patrones en tiempo de búsqueda solo se aplican a campos de texto, por lo que este no se aplica. Use un patrón en tiempo de ingesta.",
     "sdrPartitionKeyWarning": "Una clave de partición lleva su valor sin procesar en la ruta del archivo, por lo que su patrón en tiempo de búsqueda no se aplica. Elimine el patrón o la clave de partición.",
+    "sdrMetricsWarning": "Los patrones no tienen efecto en los flujos de métricas. Elimine este y descarte o aplique hash a las etiquetas sensibles antes de enviarlas.",
     "editStream": "Editar Stream",
     "createNewStream": "Crear nuevo Stream",
     "errorWhileDeletingStreams": "Error al eliminar streams.",

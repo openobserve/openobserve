@@ -5558,6 +5558,7 @@
     "addPattern": "Thêm mẫu",
     "sdrNonStringFieldWarning": "Mẫu khi tìm kiếm chỉ áp dụng cho trường chuỗi, nên mẫu này không được áp dụng. Hãy dùng mẫu khi nhập dữ liệu thay thế.",
     "sdrPartitionKeyWarning": "Khóa phân vùng chứa giá trị gốc trong đường dẫn tệp, nên mẫu khi tìm kiếm của nó không được áp dụng. Hãy xóa mẫu hoặc khóa phân vùng.",
+    "sdrMetricsWarning": "Mẫu không có tác dụng với luồng số liệu. Hãy xóa mẫu này, đồng thời loại bỏ hoặc băm các nhãn nhạy cảm trước khi gửi.",
     "editStream": "Chỉnh sửa Stream",
     "createNewStream": "Tạo Stream mới",
     "errorWhileDeletingStreams": "Lỗi khi xóa các stream.",

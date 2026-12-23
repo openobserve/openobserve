@@ -85,8 +85,8 @@
                 </ul>
               </OCollapsible>
             </div>
-            <OSeparator class="mt-2" />
-            <div class="pattern-list-wrapper">
+            <OSeparator v-if="!removeOnly" class="mt-2" />
+            <div v-if="!removeOnly" class="pattern-list-wrapper">
               <OCollapsible
                 v-model="allPatternsExpandedRef"
                 :label="t('regex_patterns.all_patterns_count', { count: resultTotal })"
@@ -194,7 +194,7 @@
                   <span class="individual-section-title text-text-secondary text-xs font-[500]">
                     {{ t("regex_patterns.when_value_matches") }}
                   </span>
-                  <ORadioGroup v-model="policy">
+                  <ORadioGroup v-model="policy" :disabled="removeOnly">
                     <div class="flex flex-col gap-1">
                       <div class="flex items-center gap-2">
                         <ORadio
@@ -246,6 +246,7 @@
                     <OCheckbox
                       size="sm"
                       v-model="apply_at"
+                      :disabled="removeOnly"
                       val="AtIngestion"
                       :label="t('regex_patterns.ingestion')"
                       data-test="associated-regex-patterns-ingestion-checkbox"
@@ -253,6 +254,7 @@
                     <OCheckbox
                       size="sm"
                       v-model="apply_at"
+                      :disabled="removeOnly"
                       val="AtSearch"
                       :label="t('regex_patterns.query')"
                       data-test="associated-regex-patterns-query-checkbox"
@@ -367,7 +369,7 @@
             </div>
 
             <!-- Add / Remove Pattern button — directly below Test Pattern card -->
-            <div>
+            <div v-if="!removeOnly || checkIfPatternIsApplied(userClickedPattern.pattern_id)">
               <OButton
                 variant="outline"
                 size="sm-action"
@@ -456,6 +458,11 @@ export default defineComponent({
     fieldName: {
       type: String,
       required: true,
+    },
+    /** Saved patterns can be removed, but none can be added or edited. */
+    removeOnly: {
+      type: Boolean,
+      default: false,
     },
   },
   emits: ["closeDialog", "addPattern", "removePattern", "updateSettings", "updateAppliedPattern"],

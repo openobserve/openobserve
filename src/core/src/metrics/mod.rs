@@ -737,18 +737,18 @@ mod tests {
 
     #[test]
     fn a_dropped_label_gives_a_record_the_hash_of_the_series_it_became() {
-        // A DropField redaction makes these one series; a stale hash would split them in two.
-        let mut redacted = json::Map::new();
-        redacted.insert("__name__".to_string(), json::json!("http_requests"));
-        redacted.insert("env".to_string(), json::json!("prod"));
-        redacted.insert(HASH_LABEL.to_string(), json::json!(12345_u64));
+        // A pipeline that drops a label makes these one series; a stale hash would split them.
+        let mut rewritten = json::Map::new();
+        rewritten.insert("__name__".to_string(), json::json!("http_requests"));
+        rewritten.insert("env".to_string(), json::json!("prod"));
+        rewritten.insert(HASH_LABEL.to_string(), json::json!(12345_u64));
 
         let mut never_had_the_label = json::Map::new();
         never_had_the_label.insert("__name__".to_string(), json::json!("http_requests"));
         never_had_the_label.insert("env".to_string(), json::json!("prod"));
 
         assert_eq!(
-            signature_without_labels(&redacted, METRICS_HASH_EXCLUDED_LABELS),
+            signature_without_labels(&rewritten, METRICS_HASH_EXCLUDED_LABELS),
             signature_without_labels(&never_had_the_label, METRICS_HASH_EXCLUDED_LABELS),
             "the stale hash must not contribute to the recomputed signature"
         );
@@ -819,6 +819,176 @@ mod tests {
                     .collect();
                 assert_eq!(got, want, "{path}");
             }
+        }
+    }
+
+    /// Ingests one sample per `user` value over `path`, with a nested label only OTLP can carry.
+    #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+    async fn ingest_users(path: &str, org_id: &str, name: &str, users: &[&str]) {
+        use prost::Message;
+        use proto::prometheus_rpc;
+
+        let user = ingestion_common::IngestUser::from_user_email("a@a.com");
+        let now = config::utils::time::now_micros();
+        match path {
+            "json" => {
+                let records: Vec<_> = users
+                    .iter()
+                    .map(|u| json::json!({"__name__": name, "user": u, "value": 1}))
+                    .collect();
+                let body = json::to_string(&records).unwrap();
+                let resp = super::json::ingest(org_id, None, body.into(), user).await;
+                assert_eq!(resp.unwrap().code, 200, "{path}");
+            }
+            "otlp" => {
+                let points: Vec<_> = users
+                    .iter()
+                    .map(|u| {
+                        let nested = json::json!({"kvlistValue": {"values": [
+                            {"key": "id", "value": {"stringValue": u}},
+                        ]}});
+                        json::json!({
+                            "timeUnixNano": (now * 1000).to_string(),
+                            "asDouble": 1.0,
+                            "attributes": [
+                                {"key": "user", "value": {"stringValue": u}},
+                                {"key": "nested", "value": nested},
+                            ],
+                        })
+                    })
+                    .collect();
+                let metric = json::json!({"name": name, "gauge": {"dataPoints": points}});
+                let body =
+                    json::json!({"resourceMetrics": [{"scopeMetrics": [{"metrics": [metric]}]}]});
+                let resp = super::otlp::otlp_json(org_id, body.to_string().into(), user).await;
+                assert!(resp.status().is_success(), "{path}: {}", resp.status());
+            }
+            _ => {
+                let label = |name: &str, value: &str| prometheus_rpc::Label {
+                    name: name.to_string(),
+                    value: value.to_string(),
+                };
+                let request = prometheus_rpc::WriteRequest {
+                    timeseries: users
+                        .iter()
+                        .map(|u| prometheus_rpc::TimeSeries {
+                            labels: vec![label("__name__", name), label("user", u)],
+                            samples: vec![prometheus_rpc::Sample {
+                                value: 1.0,
+                                timestamp: now / 1000,
+                            }],
+                            ..Default::default()
+                        })
+                        .collect(),
+                    metadata: vec![],
+                };
+                let body = snap::raw::Encoder::new()
+                    .compress_vec(&request.encode_to_vec())
+                    .unwrap();
+                let written = super::prom::remote_write(org_id, body.into(), user).await;
+                assert!(written.is_ok(), "{path}: {:?}", written.err());
+            }
+        }
+    }
+
+    /// The rows of a metrics stream still in the memtable.
+    #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+    async fn stored_rows(org_id: &str, name: &str) -> Vec<json::Map<String, json::Value>> {
+        let (_, batches) = ingester::read_from_memtable(
+            org_id,
+            config::meta::stream::StreamType::Metrics.as_str(),
+            name,
+            None,
+            &[],
+        )
+        .await
+        .unwrap();
+        batches
+            .into_iter()
+            .flat_map(|(_, entries)| entries)
+            .flat_map(|entry| {
+                config::utils::arrow::record_batches_to_json_rows(&[&entry.data]).unwrap()
+            })
+            .collect()
+    }
+
+    #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+    #[tokio::test]
+    async fn a_pattern_on_a_metrics_stream_never_changes_what_ingestion_stores() {
+        use config::meta::stream::{PatternAssociation, StreamType};
+        use o2_enterprise::enterprise::re_patterns::{PATTERN_MANAGER, PatternManager};
+
+        infra::db::create_table().await.unwrap();
+        let org_id = "test_org_id";
+        let run = config::utils::time::now_micros();
+        if PATTERN_MANAGER.get().is_none() {
+            let _ = PATTERN_MANAGER.set(PatternManager::empty());
+        }
+        let manager = PATTERN_MANAGER.get().unwrap();
+        manager.insert_pattern(infra::table::re_pattern::PatternEntry {
+            id: "metrics_secret".to_string(),
+            org: org_id.to_string(),
+            name: "metrics_secret".to_string(),
+            description: String::new(),
+            created_by: String::new(),
+            created_at: 0,
+            updated_at: 0,
+            pattern: r"SECRETVAL\d+".to_string(),
+        });
+        for path in ["json", "otlp", "prom"] {
+            let name = format!("raw_labels_{path}_{run}");
+            let association = PatternAssociation {
+                field: "user".to_string(),
+                pattern_id: "metrics_secret".to_string(),
+                policy: "Redact".to_string(),
+                apply_at: "Both".to_string(),
+                ..Default::default()
+            };
+            manager
+                .update_associations(
+                    org_id,
+                    StreamType::Metrics,
+                    &name,
+                    vec![],
+                    vec![association],
+                )
+                .unwrap();
+
+            // the second write finds the schema in place, which is when a stream goes columnar
+            for _ in 0..2 {
+                ingest_users(path, org_id, &name, &["SECRETVAL1", "SECRETVAL2"]).await;
+            }
+
+            let mut users: Vec<_> = stored_rows(org_id, &name)
+                .await
+                .iter()
+                .map(|row| row["user"].as_str().unwrap().to_string())
+                .collect();
+            users.sort();
+            assert_eq!(
+                users,
+                ["SECRETVAL1", "SECRETVAL1", "SECRETVAL2", "SECRETVAL2"],
+                "{path}"
+            );
+        }
+    }
+
+    #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+    #[tokio::test]
+    async fn an_otlp_series_hash_covers_the_labels_as_stored() {
+        infra::db::create_table().await.unwrap();
+        let org_id = "test_org_id";
+        let name = format!("stored_hash_{}", config::utils::time::now_micros());
+        ingest_users("otlp", org_id, &name, &["a", "b"]).await;
+
+        let rows = stored_rows(org_id, &name).await;
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert!(row.contains_key("nested_id"), "{row:?}");
+            assert_eq!(
+                row[HASH_LABEL],
+                json::json!(signature_without_labels(&row, METRICS_HASH_EXCLUDED_LABELS))
+            );
         }
     }
 }

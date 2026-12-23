@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { nextTick } from "vue";
-import { mount, VueWrapper } from "@vue/test-utils";
+import { flushPromises, mount, VueWrapper } from "@vue/test-utils";
 import AssociatedRegexPatterns, { PatternAssociation } from "./AssociatedRegexPatterns.vue";
 import regexPatternsService from "@/services/regex_pattern";
 
@@ -1065,6 +1065,32 @@ describe("AssociatedRegexPatterns.vue", () => {
       vm.checkIfPatternIsAppliedAndUpdate("pattern-1");
 
       expect(vm.isFormDirty).toBe(false);
+    });
+  });
+
+  describe("Remove-only mode", () => {
+    it("lists the applied patterns to remove and offers no way to add or edit one", async () => {
+      await flushPromises();
+      const disabledControls = () =>
+        wrapper
+          .findAll('[role="radio"], [role="checkbox"]')
+          .filter((el) => el.attributes("disabled") !== undefined).length;
+      expect(disabledControls()).toBe(0);
+
+      await wrapper.setProps({ removeOnly: true } as any);
+      const has = (name: string) =>
+        wrapper.find(`[data-test="associated-regex-patterns-${name}"]`).exists();
+
+      expect(has("applied-patterns-expansion-item")).toBe(true);
+      expect(has("all-patterns-expansion-item")).toBe(false);
+      // three policies and two detection times
+      expect(disabledControls()).toBe(5);
+
+      await wrapper
+        .find('[data-test="associated-regex-patterns-remove-pattern-btn"]')
+        .trigger("click");
+      expect(wrapper.emitted("removePattern")).toEqual([["pattern-1", "log_field"]]);
+      expect(has("add-pattern-btn")).toBe(false);
     });
   });
 
