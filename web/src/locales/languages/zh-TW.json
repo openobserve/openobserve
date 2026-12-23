@@ -42284,6 +42284,33 @@
       "explainMerge": {
         "in_effect": "已合併的標籤不再到達。",
         "not_in_effect": "已合併的標籤仍在到達。請檢查變更是否已到達 Collector，以及每個傳送端是否都經過它。"
+      },
+      "drops": {
+        "title": "Collector 丟棄的資料點",
+        "card": "丟棄的資料點",
+        "counted": "{dropped} / {total}",
+        "since": "由 Collector 自 {time} 起計數。",
+        "notMeasured": "未測量",
+        "notMeasuredNote": "這不等於沒有丟棄。",
+        "none": "Collector 回報沒有丟棄的資料點。",
+        "lost": "Collector 遺失了計數。合併序列中被丟棄的資料點代表該序列的整個時間視窗，且其中計入了每個傳送端。",
+        "reason": {
+          "late": "有 {count} 個太晚到達：其序列較新的時間視窗已寫入。 | 有 {count} 個太晚到達：其序列較新的時間視窗已寫入。",
+          "olderStart": "有 {count} 個的開始時間早於合併計數器：傳送端先前的讀數比計數器的第一個時間視窗更舊。 | 有 {count} 個的開始時間早於合併計數器：傳送端先前的讀數比計數器的第一個時間視窗更舊。",
+          "other": "{count} 個，錯誤為 {error}。"
+        },
+        "scope": "計數涵蓋 Collector 的每個 deltatocumulative 處理器：此標籤合併，以及您自行新增的任何處理器。計數不指出是哪一個丟棄了資料點。 | 計數涵蓋 Collector 的每個 deltatocumulative 處理器：{count} 個標籤合併，以及您自行新增的任何處理器。計數不指出是哪一個丟棄了資料點。",
+        "restarts": "Collector 曾於 {time} 重新啟動或載入新設定一次。合併計數器再次從 0 開始，rate 和 increase 會將其視為計數器重設。 | Collector 已重新啟動或載入新設定 {count} 次，最後一次在 {time}。每次合併計數器都再次從 0 開始，rate 和 increase 會將其視為計數器重設。",
+        "seen": "上次回報：{time}。",
+        "noPoints": "執行此合併的 Collector 會向此組織回報，但尚未計數任何合併後的資料點。",
+        "collectors": "有 {count} 個 Collector 同時執行此合併。每個 Collector 都會將總計中各自的部分寫入同一序列，因此合併計數器是錯的。請讓所有傳送端都經由同一個 Collector 路由。",
+        "cutShort": "計數被中斷，因此無法得知丟棄的資料點。請稍後再開啟。",
+        "failed": "計數失敗：{error}",
+        "notReadable": "您需要 {streams} 的讀取權限，才能查看 Collector 丟棄了什麼。",
+        "notSent": {
+          "fleet": "自變更以來，沒有任何執行此合併的 Collector 向此組織回報其自身的指標。Fleet 中的 Collector 每分鐘回報一次。",
+          "collector_manual": "沒有任何執行此合併的 Collector 向此組織回報其自身的指標，因此無法查看丟棄的資料點。請將以下內容新增至 Collector 的設定："
+        }
       }
     },
     "fleet": {

@@ -43,6 +43,24 @@ describe("securitySigma service", () => {
     expect(client.delete).toHaveBeenCalledWith("/api/acme/security/allowlists/scanners");
   });
 
+  it("adds a rule's unseen columns through the Security route, not stream settings", async () => {
+    await securitySigma.addColumns("acme", "win/sec", [
+      { name: "event_id", type: "Int64" },
+      { name: "process_name", type: "Utf8" },
+    ]);
+    expect(client.post).toHaveBeenCalledWith(
+      "/api/acme/security/sources/win%2Fsec/columns",
+      {
+        fields: [
+          { name: "event_id", type: "Int64" },
+          { name: "process_name", type: "Utf8" },
+        ],
+      },
+      { skipAccessToast: true },
+    );
+    expect(client.put).not.toHaveBeenCalled();
+  });
+
   it("keys a compile by its whole request, under the org", () => {
     const a = securitySigmaKeys.compile("acme", { rule_id: "r1", fields: ["a"] });
     const b = securitySigmaKeys.compile("acme", { rule_id: "r1", fields: ["b"] });

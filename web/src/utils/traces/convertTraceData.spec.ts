@@ -18,12 +18,15 @@ import {
   convertTraceData,
   convertTimelineData,
   convertTraceServiceMapData,
-  convertServiceGraphToTree,
   convertServiceGraphToNetwork,
+  computeForceLayout,
+  forceLabelBelow,
   getServiceIconDataUrl,
   iconSvgForType,
   NETWORK_EDGE_WIDTH,
 } from "./convertTraceData";
+import { buildSyntheticServiceGraph } from "./__fixtures__/syntheticServiceGraph";
+import { TREE_EDGE, TREE_LOOP_REACH, treeEdgeRenderer } from "./treeEdgeSeries";
 
 describe("convertTraceData", () => {
   describe("convertTraceData", () => {
@@ -305,353 +308,6 @@ describe("convertTraceData", () => {
     });
   });
 
-  describe("convertServiceGraphToTree", () => {
-    it("leaves room right of the leaves for the longest leaf label and the zoom controls", () => {
-      const graph = (leaf: string) => ({
-        nodes: [
-          { id: "root", label: "root" },
-          { id: "leaf", label: leaf },
-        ],
-        edges: [{ from: "root", to: "leaf", total_requests: 1 }],
-      });
-      const right = (leaf: string, layout = "horizontal") =>
-        convertServiceGraphToTree(graph(leaf), layout).options.series[0].right;
-
-      expect(Number(right("format_timestamp_for_display")) - Number(right("bash"))).toBeGreaterThan(
-        100,
-      );
-      expect(Number(right("x".repeat(500)))).toBeLessThan(400);
-      expect(right("bash", "vertical")).toBe("2%");
-    });
-
-    it("pulls a multi-root horizontal tree left so the hidden root's level falls off-canvas", () => {
-      const forest = {
-        nodes: ["a", "a1", "b", "b1"].map((id) => ({ id, label: id })),
-        edges: [
-          { from: "a", to: "a1", total_requests: 1 },
-          { from: "b", to: "b1", total_requests: 1 },
-        ],
-      };
-      const series = (layout: string, width: number) =>
-        convertServiceGraphToTree(forest, layout, true, 700, false, width).options.series[0];
-
-      expect(series("horizontal", 1200).left).toBeLessThan(0);
-      expect(series("horizontal", 800).left).not.toBe(series("horizontal", 1200).left);
-      expect(series("horizontal", 1200).bottom).toBe(48);
-      expect(series("vertical", 1200).left).toBe("2%");
-    });
-
-    it("keeps the default 3% left inset for a single-root tree", () => {
-      const single = {
-        nodes: ["a", "a1"].map((id) => ({ id, label: id })),
-        edges: [{ from: "a", to: "a1", total_requests: 1 }],
-      };
-      expect(convertServiceGraphToTree(single, "horizontal").options.series[0].left).toBe("3%");
-    });
-
-    it("roots the tree at the entry-edge node so children attach to the right parent (agent-graph regression)", () => {
-      // API shape: {from: null → orchestrator}, orchestrator → {Supervisor, Worker},
-      // Worker → {gpt-4o, run_query}. Bug: the null-from entry edge made
-      // orchestrator look parented, rootNodes came back empty, and gpt-4o was
-      // placed under the wrong parent (visible as a model hanging off the root).
-      const graphData = {
-        nodes: [
-          { id: "orchestrator", label: "orchestrator" },
-          { id: "Supervisor", label: "Supervisor", service_type: "agent" },
-          { id: "Worker", label: "Worker", service_type: "agent" },
-          { id: "gpt-4o", label: "gpt-4o", service_type: "model" },
-          { id: "run_query", label: "run_query", service_type: "tool" },
-        ],
-        edges: [
-          { from: null, to: "orchestrator", total_requests: 1 },
-          { from: "orchestrator", to: "Supervisor", total_requests: 1 },
-          { from: "orchestrator", to: "Worker", total_requests: 1 },
-          { from: "Worker", to: "gpt-4o", total_requests: 1 },
-          { from: "Worker", to: "run_query", total_requests: 1 },
-        ],
-      };
-      const result = convertServiceGraphToTree(graphData as any, "horizontal");
-      const roots = result.options.series[0].data;
-      // A single root (orchestrator), not a flat pile of orphaned nodes.
-      expect(roots).toHaveLength(1);
-      expect(roots[0].name).toBe("orchestrator");
-      // orchestrator's children are the two agents.
-      const l1 = (roots[0].children ?? []).map((c: any) => c.name).sort();
-      expect(l1).toEqual(["Supervisor", "Worker"]);
-      // gpt-4o is under Worker — NOT a sibling of the agents / under the root.
-      const worker = roots[0].children.find((c: any) => c.name === "Worker");
-      const workerKids = (worker.children ?? []).map((c: any) => c.name).sort();
-      expect(workerKids).toEqual(["gpt-4o", "run_query"]);
-    });
-
-    // Agent highlighting (indigo tint, larger symbol, radar-ping halo) is a
-    // treatment for the dedicated Agent Graph page ONLY. On the Service Graph
-    // tab the caller omits agentHighlight, and an agent must render as a plain
-    // node — no ping animation, no size bump.
-    it("does NOT highlight agents unless agentHighlight is set", () => {
-      const graphData = {
-        nodes: [
-          { id: "root", label: "root" },
-          { id: "planner", label: "planner", service_type: "agent" },
-        ],
-        edges: [
-          { from: null, to: "root", total_requests: 1 },
-          { from: "root", to: "planner", total_requests: 1 },
-        ],
-      };
-      const decode = (sym: string) =>
-        atob(sym.replace(/^image:\/\//, "").replace("data:image/svg+xml;base64,", ""));
-
-      // Service Graph mount (agentHighlight defaults false).
-      const plain = convertServiceGraphToTree(graphData as any, "horizontal");
-      const plainAgent = plain.options.series[0].data[0].children.find(
-        (c: any) => c.name === "planner",
-      );
-      const plainSvg = decode(plainAgent.symbol);
-      expect(plainSvg).not.toContain("<animate ");
-      expect(plainSvg).toContain('viewBox="0 0 56 56"'); // tight box = plain node
-
-      // Agent Graph mount (agentHighlight true).
-      const hl = convertServiceGraphToTree(graphData as any, "horizontal", true, 700, true);
-      const hlAgent = hl.options.series[0].data[0].children.find((c: any) => c.name === "planner");
-      const hlSvg = decode(hlAgent.symbol);
-      expect(hlSvg).toContain("<animate "); // ping rings present
-      expect(hlSvg).toContain('viewBox="0 0 104 104"'); // padded box
-      // Highlighted agent symbol is larger than the plain one.
-      expect(hlAgent.symbolSize).toBeGreaterThan(plainAgent.symbolSize);
-    });
-
-    it("should convert service graph to tree with horizontal layout", () => {
-      const graphData = {
-        nodes: [
-          { id: "service-a", label: "Service A" },
-          { id: "service-b", label: "Service B" },
-          { id: "service-c", label: "Service C" },
-        ],
-        edges: [
-          { source: "service-a", target: "service-b" },
-          { source: "service-a", target: "service-c" },
-        ],
-      };
-      const layoutType = "horizontal";
-
-      const result = convertServiceGraphToTree(graphData, layoutType);
-
-      expect(result).toHaveProperty("options");
-      expect(result.options.series).toHaveLength(1);
-      expect(result.options.series[0].type).toBe("tree");
-      expect(result.options.series[0].orient).toBe("LR"); // horizontal = LR
-    });
-
-    it("should convert service graph to tree with vertical layout", () => {
-      const graphData = {
-        nodes: [{ id: "service-a", label: "Service A" }],
-        edges: [],
-      };
-      const layoutType = "vertical";
-
-      const result = convertServiceGraphToTree(graphData, layoutType);
-
-      expect(result.options.series[0].orient).toBe("TB"); // vertical = TB
-    });
-
-    it("uses layout:'none' with adaptive computed positions", () => {
-      const graphData = {
-        nodes: [{ id: "service-a", label: "Service A" }],
-        edges: [],
-      };
-      const layoutType = "radial";
-
-      const result = convertServiceGraphToTree(graphData, layoutType);
-
-      // The tree now uses explicit computed positions (layout:'none') so labels
-      // never overlap — not ECharts' orthogonal auto-layout.
-      expect(result.options.series[0].layout).toBe("none");
-    });
-
-    it("should handle empty graph data", () => {
-      const graphData = {
-        nodes: [],
-        edges: [],
-      };
-      const layoutType = "horizontal";
-
-      const result = convertServiceGraphToTree(graphData, layoutType);
-
-      expect(result.options.series[0].data).toBeDefined();
-    });
-
-    it("should default to horizontal layout when no layoutType provided", () => {
-      const graphData = {
-        nodes: [{ id: "service-a", label: "Service A" }],
-        edges: [],
-      };
-
-      const result = convertServiceGraphToTree(graphData);
-
-      expect(result.options.series[0].orient).toBe("LR");
-    });
-
-    it.each([
-      [0.99, "#52c41a"],
-      [1, "#faad14"],
-      [5, "#faad14"],
-      [5.01, "#fa8c16"],
-      [10.01, "#f5222d"],
-    ])(
-      "borders a node at an error rate of %s with %s on the shared health scale",
-      (errorRate, color) => {
-        const graphData = {
-          nodes: [{ id: "svc", label: "svc", error_rate: errorRate }],
-          edges: [],
-        };
-        const [node] = convertServiceGraphToTree(graphData, "horizontal", false).options.series[0]
-          .data;
-        expect(node.itemStyle.borderColor).toBe(color);
-      },
-    );
-
-    it("auto-shrinks node symbol + label font when there are many leaf rows", () => {
-      // ECharts fits the whole tree into the panel, so many leaf rows get
-      // compressed until they'd overlap. The converter scales symbol + font down
-      // to the compressed pitch. Compare a small tree (full size) against a tall
-      // one (shrunk) at the SAME panel height.
-      const root = { id: "root", label: "root" };
-      const small = {
-        nodes: [root, { id: "c0", label: "c0" }, { id: "c1", label: "c1" }],
-        edges: [
-          { from: "root", to: "c0", total_requests: 1 },
-          { from: "root", to: "c1", total_requests: 1 },
-        ],
-      };
-      const tallNodes = [root];
-      const tallEdges: any[] = [];
-      for (let i = 0; i < 60; i++) {
-        tallNodes.push({ id: `c${i}`, label: `child-${i}` });
-        tallEdges.push({ from: "root", to: `c${i}`, total_requests: 1 });
-      }
-      const tall = { nodes: tallNodes, edges: tallEdges };
-
-      const PANEL_H = 700;
-      const smallRes = convertServiceGraphToTree(small, "horizontal", true, PANEL_H);
-      const tallRes = convertServiceGraphToTree(tall, "horizontal", true, PANEL_H);
-
-      const smallFont = smallRes.options.series[0].label.fontSize;
-      const smallSym = smallRes.options.series[0].symbolSize;
-      const tallFont = tallRes.options.series[0].label.fontSize;
-      const tallSym = tallRes.options.series[0].symbolSize;
-
-      // Small tree keeps the comfortable full size.
-      expect(smallFont).toBe(12);
-      expect(smallSym).toBe(30);
-      // Tall tree is shrunk so rows don't overlap — smaller than the small one,
-      // and never below the readable floor.
-      expect(tallSym).toBeLessThan(smallSym);
-      expect(tallSym).toBeGreaterThanOrEqual(8);
-      expect(tallFont).toBeGreaterThanOrEqual(7);
-      expect(tallFont).toBeLessThanOrEqual(12);
-    });
-
-    it("shows each node's own request count, as the graph view does, not its edge traffic", () => {
-      const graphData = {
-        nodes: [
-          { id: "A", label: "A", requests: 7, errors: 0 },
-          { id: "B", label: "B", requests: 42, errors: 0 },
-          { id: "C", label: "C", requests: 500, errors: 0 },
-        ],
-        edges: [
-          { from: null, to: "A", total_requests: 7 },
-          { from: "A", to: "B", total_requests: 30 },
-          { from: "B", to: "C", total_requests: 500 },
-        ],
-      };
-      const result = convertServiceGraphToTree(graphData as any, "horizontal");
-      const [a] = result.options.series[0].data;
-      const b = a.children[0];
-      expect(a.value).toBe(7);
-      expect(b.name).toBe("B");
-      expect(b.value).toBe(42);
-      expect(b.label.formatter({ name: "B" })).toContain("42");
-      expect(b.children[0].value).toBe(500);
-    });
-
-    it("falls back to edge traffic for a node without its own request count", () => {
-      const graphData = {
-        nodes: [
-          { id: "A", label: "A" },
-          { id: "B", label: "B" },
-        ],
-        edges: [{ from: "A", to: "B", total_requests: 30 }],
-      };
-      const [a] = convertServiceGraphToTree(graphData as any, "horizontal").options.series[0].data;
-      expect(a.value).toBe(30);
-      expect(a.children[0].value).toBe(30);
-    });
-
-    it("drops the 'N req' second label line at extreme density, keeps the name", () => {
-      // The two-line label (name + "N req") is the real overlap driver. At a
-      // roomy panel both lines show; at extreme density the second line is
-      // dropped so the name alone stays readable instead of colliding.
-      const root = { id: "root", label: "root" };
-      const nodes = [root];
-      const edges: any[] = [];
-      for (let i = 0; i < 80; i++) {
-        nodes.push({ id: `c${i}`, label: `child-${i}`, requests: 10 });
-        edges.push({ from: "root", to: `c${i}`, total_requests: 10 });
-      }
-      const graphData = { nodes, edges };
-
-      // Roomy panel → both lines fit → formatter includes "req".
-      const roomy = convertServiceGraphToTree(graphData, "horizontal", true, 4000);
-      // Cramped panel → second line dropped.
-      const cramped = convertServiceGraphToTree(graphData, "horizontal", true, 400);
-
-      // Find a leaf node's formatter output (params.name = its label).
-      const leafLabel = (res: any) => {
-        const root = res.options.series[0].data[0];
-        const leaf = root.children[0];
-        return leaf.label.formatter({ name: leaf.name });
-      };
-
-      expect(leafLabel(roomy)).toContain("req");
-      expect(leafLabel(cramped)).not.toContain("req");
-      // The name is always present.
-      expect(leafLabel(cramped)).toContain("{name|");
-    });
-
-    it("renders each shared node once (DAG → spanning tree, no duplication)", () => {
-      // Diamond: A→B, A→C, B→shared, C→shared. 'shared' must appear ONCE.
-      const graphData = {
-        nodes: [
-          { id: "a", label: "a" },
-          { id: "b", label: "b" },
-          { id: "c", label: "c" },
-          { id: "shared", label: "shared" },
-        ],
-        edges: [
-          { from: "a", to: "b", total_requests: 1 },
-          { from: "a", to: "c", total_requests: 1 },
-          { from: "b", to: "shared", total_requests: 1 },
-          { from: "c", to: "shared", total_requests: 1 },
-        ],
-      };
-
-      const result = convertServiceGraphToTree(graphData, "horizontal");
-
-      // Count how many times 'shared' appears anywhere in the tree data.
-      const countByName = (nodes: any[], name: string): number => {
-        let count = 0;
-        for (const n of nodes || []) {
-          if (n.name === name || n.id === name) count++;
-          if (n.children) count += countByName(n.children, name);
-        }
-        return count;
-      };
-      const roots = result.options.series[0].data;
-      expect(countByName(roots, "shared")).toBe(1);
-    });
-  });
-
   describe("convertServiceGraphToNetwork", () => {
     // Layered layout must preserve the agent hierarchy's DEPTH:
     // service(0) → agent(1) → model/tool(2). The old code pinned every node with
@@ -804,169 +460,6 @@ describe("convertTraceData", () => {
 
       expect(result.options.series[0].links).toBeDefined();
       expect(result.options.series[0].links.length).toBeGreaterThan(0);
-    });
-  });
-
-  // Additional service graph tests for new functionality
-  describe("convertServiceGraphToTree - edge cases", () => {
-    it("should handle single root node", () => {
-      const graphData = {
-        nodes: [
-          { id: "root", label: "root", requests: 100, errors: 0, error_rate: 0 },
-          { id: "child", label: "child", requests: 50, errors: 0, error_rate: 0 },
-        ],
-        edges: [{ from: "root", to: "child", total_requests: 50, failed_requests: 0 }],
-      };
-
-      const result = convertServiceGraphToTree(graphData, "horizontal");
-
-      expect(result.options).toBeDefined();
-      expect(result.options.series[0].type).toBe("tree");
-      expect(result.options.series[0].data).toHaveLength(1);
-    });
-
-    it("should handle multiple disconnected trees with virtual root", () => {
-      const graphData = {
-        nodes: [
-          { id: "root1", label: "root1", requests: 100, errors: 0, error_rate: 0 },
-          { id: "root2", label: "root2", requests: 50, errors: 0, error_rate: 0 },
-        ],
-        edges: [],
-      };
-
-      const result = convertServiceGraphToTree(graphData, "horizontal");
-
-      expect(result.options).toBeDefined();
-      expect(result.options.series[0].data).toHaveLength(1);
-      expect(result.options.series[0].data[0].name).toBe("Services");
-      expect(result.options.series[0].data[0].children).toHaveLength(2);
-    });
-
-    it("hides the edges from the virtual root to each top-level root, in every state", () => {
-      const graphData = {
-        nodes: [
-          { id: "root1", label: "root1", requests: 100, errors: 0, error_rate: 0 },
-          { id: "child", label: "child", requests: 50, errors: 0, error_rate: 0 },
-          { id: "root2", label: "root2", requests: 50, errors: 0, error_rate: 0 },
-        ],
-        edges: [{ from: "root1", to: "child", total_requests: 50, failed_requests: 0 }],
-      };
-
-      const result = convertServiceGraphToTree(graphData, "horizontal");
-      const roots = result.options.series[0].data[0].children;
-
-      expect(roots).toHaveLength(2);
-      for (const root of roots) {
-        expect(root.lineStyle.opacity).toBe(0);
-        expect(root.lineStyle.width).toBe(2);
-        expect(root.blur.lineStyle.opacity).toBe(0);
-      }
-      const child = roots.find((r: any) => r.name === "root1").children[0];
-      expect(child.lineStyle.opacity).toBeUndefined();
-      expect(child.blur).toBeUndefined();
-    });
-
-    it("keeps the edges of a single-root tree visible", () => {
-      const graphData = {
-        nodes: [
-          { id: "root", label: "root", requests: 100, errors: 0, error_rate: 0 },
-          { id: "child", label: "child", requests: 50, errors: 0, error_rate: 0 },
-        ],
-        edges: [{ from: "root", to: "child", total_requests: 50, failed_requests: 0 }],
-      };
-
-      const result = convertServiceGraphToTree(graphData, "horizontal");
-      const root = result.options.series[0].data[0];
-
-      expect(root.lineStyle.opacity).toBeUndefined();
-      expect(root.children[0].lineStyle.opacity).toBeUndefined();
-    });
-
-    it("should handle cycles by tracking visited nodes", () => {
-      const graphData = {
-        nodes: [
-          { id: "a", label: "a", requests: 100, errors: 0, error_rate: 0 },
-          { id: "b", label: "b", requests: 50, errors: 0, error_rate: 0 },
-        ],
-        edges: [
-          { from: "a", to: "b", total_requests: 50, failed_requests: 0 },
-          { from: "b", to: "a", total_requests: 50, failed_requests: 0 },
-        ],
-      };
-
-      const result = convertServiceGraphToTree(graphData, "horizontal");
-
-      expect(result.options).toBeDefined();
-      expect(result.options.series[0].type).toBe("tree");
-    });
-
-    it("should include unvisited nodes as separate trees", () => {
-      const graphData = {
-        nodes: [
-          { id: "root", label: "root", requests: 100, errors: 0, error_rate: 0 },
-          { id: "child", label: "child", requests: 50, errors: 0, error_rate: 0 },
-          { id: "isolated", label: "isolated", requests: 25, errors: 0, error_rate: 0 },
-        ],
-        edges: [{ from: "root", to: "child", total_requests: 50, failed_requests: 0 }],
-      };
-
-      const result = convertServiceGraphToTree(graphData, "horizontal");
-
-      expect(result.options).toBeDefined();
-      const data = result.options.series[0].data;
-      expect(data).toHaveLength(1);
-      expect(data[0].children).toHaveLength(2); // root tree + isolated node
-    });
-
-    it("should color nodes based on error rate", () => {
-      const graphData = {
-        nodes: [
-          { id: "healthy", label: "healthy", requests: 100, errors: 0, error_rate: 0 },
-          { id: "warning", label: "warning", requests: 100, errors: 2, error_rate: 2 },
-          { id: "critical", label: "critical", requests: 100, errors: 15, error_rate: 15 },
-        ],
-        edges: [],
-      };
-
-      const result = convertServiceGraphToTree(graphData, "horizontal");
-
-      expect(result.options).toBeDefined();
-      const data = result.options.series[0].data[0].children;
-
-      expect(data[0].itemStyle.color).toBe("#1a1f2e"); // Green for healthy
-      expect(data[1].itemStyle.color).toBe("#1a1f2e"); // Yellow for warning (>1%)
-      expect(data[2].itemStyle.color).toBe("#1a1f2e"); // Red for critical (>10%)
-    });
-
-    it("should handle vertical layout orientation", () => {
-      const graphData = {
-        nodes: [{ id: "node", label: "node", requests: 100, errors: 0, error_rate: 0 }],
-        edges: [],
-      };
-
-      const result = convertServiceGraphToTree(graphData, "vertical");
-
-      expect(result.options.series[0].orient).toBe("TB");
-    });
-
-    it("uses adaptive layout:none for any layout type", () => {
-      const graphData = {
-        nodes: [{ id: "node", label: "node", requests: 100, errors: 0, error_rate: 0 }],
-        edges: [],
-      };
-
-      const result = convertServiceGraphToTree(graphData, "radial");
-
-      // Adaptive computed layout (layout:'none'), not ECharts auto-layout.
-      expect(result.options.series[0].layout).toBe("none");
-    });
-
-    it("should handle empty data gracefully", () => {
-      const graphData = { nodes: [], edges: [] };
-
-      const result = convertServiceGraphToTree(graphData, "horizontal");
-
-      expect(result.options).toBeDefined();
     });
   });
 
@@ -1149,6 +642,66 @@ describe("iconSvgForType (authoritative kind icons)", () => {
   });
 });
 
+// A tree curve sampled along its cubic, then its arrowhead as drawn at the renderer's identity view.
+const curvePoints = (value: number[], withHead = true) => {
+  const at = (t: number) =>
+    [0, 1].map(
+      (k) =>
+        (1 - t) ** 3 * value[k] +
+        3 * (1 - t) ** 2 * t * value[2 + k] +
+        3 * (1 - t) * t ** 2 * value[4 + k] +
+        t ** 3 * value[6 + k],
+    );
+  const head = treeEdgeRenderer("#000")({ context: {} }, { value: (i: number) => value[i] })
+    .children[1];
+  const curve = Array.from({ length: 41 }, (_, i) => at(i / 40));
+  return withHead ? [...curve, ...(head?.shape.points ?? [])] : curve;
+};
+// How far a curve strays from the straight line between its ends.
+const bowDepth = (value: number[]) => {
+  const [x0, y0, , , , , x3, y3] = value;
+  const length = Math.hypot(x3 - x0, y3 - y0);
+  return (
+    Math.max(
+      ...curvePoints(value, false).map(([x, y]) =>
+        Math.abs((x - x0) * (y3 - y0) - (y - y0) * (x3 - x0)),
+      ),
+    ) / length
+  );
+};
+
+const isolated = (count: number) => ({
+  nodes: Array.from({ length: count }, (_, i) => ({ id: `s${i}`, label: `s${i}`, requests: 1 })),
+  edges: [] as { from: string; to: string; total_requests: number }[],
+});
+// A many-component graph: one star, a chain, a cluster with a two-way pair, pairs and lone nodes.
+const defaultLike = () => {
+  const graph = isolated(0);
+  const add = (id: string) => graph.nodes.push({ id, label: id, requests: 1 });
+  const link = (from: string, to: string) => graph.edges.push({ from, to, total_requests: 1 });
+  add("api-gateway");
+  ["search-api", "notifier", "merge-worker", "ingest-api", "warehouse", "contracts_svc"]
+    .concat(["pipeline", "sql-db", "queue", "object-store", "collector"])
+    .forEach((id) => (add(id), link("api-gateway", id)));
+  ["edge-proxy", "ci-runner", "probe-agent", "mesh-proxy"].forEach((id, i, all) => {
+    add(id);
+    if (i) link(all[i - 1], id);
+  });
+  ["auth-service", "billing-worker", "identity", "policy-store"].forEach(add);
+  link("auth-service", "identity");
+  link("identity", "auth-service");
+  link("auth-service", "policy-store");
+  link("billing-worker", "auth-service");
+  ["dns", "dns-autoscaler", "metrics-agent", "cert-issuer"]
+    .concat(["host-exporter", "node-scaler", "log-shipper", "telemetry-agent"])
+    .forEach(add);
+  [
+    ["web-frontend", "cdn-edge"],
+    ["mail-relay", "smtp"],
+    ["scheduler", "job-runner"],
+  ].forEach(([from, to]) => (add(from), add(to), link(from, to)));
+  return graph;
+};
 describe("convertServiceGraphToNetwork layered layout", () => {
   const graph = {
     nodes: [
@@ -1190,6 +743,514 @@ describe("convertServiceGraphToNetwork layered layout", () => {
     const opt: any = convertServiceGraphToNetwork(graph, "layered", undefined, true);
     expect(opt.options.series[0].edgeSymbol).toEqual(["none", "arrow"]);
   });
+
+  // Tree View through the converter's positional arguments; the second series holds its curves.
+  const drawTree = (
+    graph: { nodes: any[]; edges: any[] },
+    orientation: "horizontal" | "vertical",
+    [width, height, bottomInset] = [1200, 700, 0],
+    zoomControls?: { left: number; top: number },
+  ) =>
+    convertServiceGraphToNetwork(
+      graph,
+      "layered",
+      undefined,
+      false,
+      undefined,
+      width,
+      height,
+      false,
+      {},
+      width,
+      { orientation, bottomInset, zoomControls },
+    ).options.series as any[];
+  // Self calls, and a call back along its caller's row.
+  const loopedDefault = () => {
+    const graph = defaultLike();
+    graph.nodes.push({ id: "wal", label: "wal", requests: 1 });
+    [
+      ["ingest-api", "wal"],
+      ["wal", "ingest-api"],
+      ["search-api", "search-api"],
+      ["api-gateway", "api-gateway"],
+    ].forEach(([from, to]) => graph.edges.push({ from, to, total_requests: 1 }));
+    return graph;
+  };
+  const agentCalls = [
+    ["o2-ai", "autoresolve"],
+    ["o2-ai", "sre-agent"],
+    ["autoresolve", "deepseek"],
+    ["sre-agent", "deepseek"],
+    ["sre-agent", "sre-agent"],
+    ["deepseek", "autoresolve"],
+  ];
+  const agentTree = {
+    nodes: ["o2-ai", "autoresolve", "sre-agent", "deepseek"].map((id) => ({
+      id,
+      label: id,
+      requests: 255,
+    })),
+    edges: agentCalls.map(([from, to]) => ({ from, to, total_requests: 1 })),
+  };
+
+  it.each([
+    ["horizontal", "x"],
+    ["vertical", "y"],
+  ] as const)(
+    "draws each call of a %s tree once, arrowing only those against the ranks along %s",
+    (orientation, rankAxis) => {
+      const [series, { data: curves }] = drawTree(agentTree, orientation);
+      const rankOf = (id: string) => series.data.find((n: any) => n.id === id)[rankAxis];
+
+      expect(curves.map((c: any) => [c.source, c.target])).toEqual(agentCalls);
+      // With no incident to quieten them, the curves rest at full strength.
+      expect(curves.map((c: any) => c.value[TREE_EDGE.OPACITY])).toEqual(agentCalls.map(() => 1));
+      const arrowed = curves.map((c: any) => c.value[TREE_EDGE.TIP] > 0);
+      expect(arrowed).toEqual(agentCalls.map(([from, to]) => rankOf(to) <= rankOf(from)));
+      expect(arrowed.filter(Boolean)).toHaveLength(2);
+      // The back half of a two-way pair bows off the chord its forward half runs along.
+      const [there, back] = [2, 5].map((i) => curves[i].value);
+      expect(back.slice(2, 6)).not.toEqual([there[4], there[5], there[2], there[3]]);
+      curves.forEach(({ value }: any) =>
+        curvePoints(value).forEach(([x, y]) => {
+          expect(Math.min(x, y)).toBeGreaterThanOrEqual(-1e-9);
+          expect(x).toBeLessThanOrEqual(1200);
+          expect(y).toBeLessThanOrEqual(700);
+        }),
+      );
+    },
+  );
+
+  it.each(["horizontal", "vertical"] as const)(
+    "keeps every node and call of a %s tree, whatever its shape",
+    (orientation) => {
+      [loopedDefault(), buildSyntheticServiceGraph(20)].forEach((graph) => {
+        const [placed, { data }] = drawTree(graph, orientation);
+        expect(placed.data.map((n: any) => n.id).sort()).toEqual(
+          graph.nodes.map((n) => n.id).sort(),
+        );
+        // The synthetic graph's one call to a missing node is no call to draw.
+        const ids = new Set(graph.nodes.map((n) => n.id));
+        const calls = graph.edges.filter((e) => e.from && ids.has(e.from) && ids.has(e.to));
+        const pairs = new Set(calls.map((e) => `${e.from}>${e.to}`));
+        expect(data.map((c: any) => `${c.source}>${c.target}`).sort()).toEqual([...pairs].sort());
+        // A canvas too small for the tree still keeps its forward calls forward.
+        const [, { data: cramped }] = drawTree(graph, orientation, [24, 24, 0]);
+        const arrowed = (curves: any[]) => curves.map((c: any) => c.value[TREE_EDGE.TIP] > 0);
+        expect(arrowed(cramped)).toEqual(arrowed(data));
+      });
+    },
+  );
+
+  it.each([
+    ["horizontal", 1],
+    ["vertical", 0],
+  ] as const)(
+    "bows a %s tree's back calls between rows and loops its self calls across the ranks",
+    (orientation, across) => {
+      const [placed, { data }] = drawTree(loopedDefault(), orientation);
+      const at = (id: string) => {
+        const { x, y } = placed.data.find((n: any) => n.id === id);
+        return [x, y];
+      };
+      // Leaves take a slot each, so neighbouring leaves sit one pitch apart.
+      const callers = new Set(
+        data.filter((c: any) => !c.value[TREE_EDGE.TIP]).map((c: any) => c.source),
+      );
+      const leaves = placed.data.filter((n: any) => !callers.has(n.id));
+      const slots = [...new Set(leaves.map((n: any) => at(n.id)[across]))].sort(
+        (a: any, b: any) => a - b,
+      ) as number[];
+      const pitch = Math.min(...slots.slice(1).map((slot, i) => slot - slots[i]));
+      data
+        .filter(({ value }: any) => value[TREE_EDGE.TIP] > 0)
+        .forEach(({ source, target, value }: any) => {
+          if (source !== target) {
+            expect(bowDepth(value)).toBeLessThanOrEqual(pitch / 2 + 1e-9);
+            return;
+          }
+          // Above its node or left of it, away from the calls along the ranks, within half a pitch.
+          curvePoints(value).forEach((p) => {
+            const rise = at(source)[across] - p[across];
+            expect(rise).toBeGreaterThanOrEqual(-1e-9);
+            expect(rise).toBeLessThanOrEqual(pitch / 2 + 1e-9);
+          });
+        });
+      // The back call still parts visibly from its partner, which runs straight along the row.
+      expect(at("wal")[across]).toBe(at("ingest-api")[across]);
+      const back = data.find((c: any) => c.source === "wal" && c.target === "ingest-api");
+      // Every node keeps room for a self loop from each canvas edge.
+      placed.data.forEach(({ x, y, symbolSize }: any) => {
+        const pad = symbolSize / 2 + TREE_LOOP_REACH;
+        expect(Math.min(x, y, 1200 - x, 700 - y)).toBeGreaterThanOrEqual(pad);
+      });
+      expect(bowDepth(back.value)).toBeGreaterThan(pitch / 4);
+    },
+  );
+
+  it("bows the two directions of a pair to opposite sides", () => {
+    const pair = {
+      nodes: ["a", "b"].map((id) => ({ id, label: id })),
+      edges: [
+        { from: "a", to: "b", total_requests: 1 },
+        { from: "b", to: "a", total_requests: 1 },
+      ],
+    };
+    const series: any = convertServiceGraphToNetwork(pair, "layered").options.series[0];
+    const at = (id: string) => series.data.find((n: any) => n.id === id);
+    // ECharts' control point for a curved link, and the side of a→b it falls on.
+    const side = ({ source, target, lineStyle: { curveness: c } }: any) => {
+      const [p, q, a, b] = [at(source), at(target), at("a"), at("b")];
+      const ctrl = [(p.x + q.x) / 2 + (q.y - p.y) * c, (p.y + q.y) / 2 + (p.x - q.x) * c];
+      return Math.sign((b.x - a.x) * (ctrl[1] - a.y) - (b.y - a.y) * (ctrl[0] - a.x));
+    };
+    expect(series.links.map(side).sort()).toEqual([-1, 1]);
+  });
+
+  it("keeps an entry that calls itself in the first column", () => {
+    const xs = (selfCall: boolean) => {
+      const edges = [
+        { from: null, to: "a" },
+        { from: "a", to: "b" },
+        { from: "b", to: "c" },
+        ...(selfCall ? [{ from: "a", to: "a" }] : []),
+      ].map((e) => ({ ...e, total_requests: 1 }));
+      const graph = { nodes: ["a", "b", "c"].map((id) => ({ id, label: id })), edges };
+      const series: any = convertServiceGraphToNetwork(graph, "layered").options.series[0];
+      return ["a", "b", "c"].map((id) => series.data.find((n: any) => n.id === id).x);
+    };
+    expect(xs(true)).toEqual(xs(false));
+  });
+
+  describe("tree view over a rank-skipping call and a crossing", () => {
+    const drawn = (tree?: { orientation: "horizontal" }) =>
+      convertServiceGraphToNetwork(
+        {
+          nodes: ["a", "b", "x", "y", "z"].map((id) => ({ id, label: id })),
+          edges: [
+            { from: "a", to: "y", total_requests: 1 },
+            { from: "b", to: "x", total_requests: 1 },
+            { from: "x", to: "z", total_requests: 1 },
+            { from: "a", to: "z", total_requests: 1 },
+          ],
+        },
+        "layered",
+        undefined,
+        false,
+        undefined,
+        1200,
+        700,
+        false,
+        {},
+        1200,
+        tree,
+      ).options.series[0] as any;
+
+    it.each([
+      [undefined, ["x", "y"]],
+      [{ orientation: "horizontal" }, ["y", "x"]],
+    ] as const)("orders a rank under its parents only in tree view (%j)", (tree, order) => {
+      const height = (id: string) => drawn(tree).data.find((n: any) => n.id === id).y;
+      expect(height(order[0])).toBeLessThan(height(order[1]));
+    });
+  });
+
+  it.each([
+    [undefined, "redis"],
+    [{ orientation: "horizontal" }, "checkout"],
+  ] as const)("pins a shallow leaf to the last rank only outside tree view (%j)", (tree, peer) => {
+    const fanOut = {
+      nodes: [
+        { id: "frontend", label: "frontend" },
+        { id: "checkout", label: "checkout" },
+        { id: "redis", label: "redis", service_type: "database" },
+        { id: "postgres", label: "postgres", service_type: "database" },
+      ],
+      edges: [
+        { from: "frontend", to: "checkout", total_requests: 1 },
+        { from: "checkout", to: "redis", total_requests: 1 },
+        { from: "frontend", to: "postgres", total_requests: 1 },
+      ],
+    };
+    const series: any = convertServiceGraphToNetwork(
+      fanOut,
+      "layered",
+      undefined,
+      false,
+      undefined,
+      1200,
+      700,
+      false,
+      {},
+      1200,
+      tree,
+    ).options.series[0];
+    const x = (id: string) => series.data.find((n: any) => n.id === id).x;
+    expect(x("postgres")).toBe(x(peer));
+  });
+
+  // `roots` clients call one gateway, which calls `leaves` backends; the first client and the gateway call themselves.
+  const fanTree = (roots: number, leaves: number, skip: boolean) => {
+    const rootIds = Array.from({ length: roots }, (_, i) => `client-${i}`);
+    const leafIds = Array.from({ length: leaves }, (_, i) => `storage-backend-${i}`);
+    return {
+      leafIds,
+      nodes: [...rootIds, "gateway", ...leafIds].map((id) => ({ id, label: id, requests: 1 })),
+      edges: [
+        ...rootIds.map((from) => ({ from, to: "gateway", total_requests: 1 })),
+        ...leafIds.map((to) => ({ from: "gateway", to, total_requests: 1 })),
+        ...(skip ? [{ from: rootIds[0], to: leafIds[0], total_requests: 1 }] : []),
+        { from: rootIds[0], to: rootIds[0], total_requests: 1 },
+        { from: "gateway", to: "gateway", total_requests: 1 },
+      ],
+    };
+  };
+  // The legend covers the canvas bottom up to this height; the zoom controls sit at its bottom right.
+  const FAN_INSET = 60;
+  const FAN_ZOOM = { left: 1350, top: 700 };
+  const drawFan = (roots: number, leaves: number, skip: boolean) => {
+    const fan = fanTree(roots, leaves, skip);
+    const canvas = [1400, 800 + FAN_INSET, FAN_INSET];
+    const [series, curves] = drawTree(fan, "horizontal", canvas, FAN_ZOOM);
+    const lines = (n: any) => series.label.formatter({ data: n }).split("\n");
+    // A node and its side label, each line 0.6 em per character.
+    const box = (n: any) => {
+      const half = n.symbolSize / 2;
+      const [name, count = ""] = lines(n);
+      const estimate = Math.max(
+        name.length * n.label.fontSize,
+        count.replace(/[{}|]|requests/g, "").length * n.label.rich.requests.fontSize,
+      );
+      const width = Math.min(n.label.width, estimate * 0.6);
+      const rise = Math.max(half, ((n.label.fontSize + n.label.rich.requests.fontSize) * 1.35) / 2);
+      const right = n.x + half + n.label.distance + width;
+      return { left: n.x - half, right, top: n.y - rise, bottom: n.y + rise };
+    };
+    return { fan, series, curves: curves.data, boxes: series.data.map(box) };
+  };
+  const apart = (a: any, b: any) =>
+    a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+
+  it.each([
+    ["roots and leaves", 6, 8, false],
+    ["a call that skips the middle rank", 6, 8, true],
+    ["more rows than fit at full size", 16, 20, false],
+  ])("lays a horizontal tree out tidy, labelled on the right: %s", (_name, roots, leaves, skip) => {
+    const { fan, series, boxes } = drawFan(roots, leaves, skip);
+    const y = (id: string) => series.data.find((n: any) => n.id === id).y;
+    const ends = series.data.filter((n: any) => n.id !== "gateway");
+
+    expect(series.data.every((n: any) => n.label.position === "right")).toBe(true);
+    // The gateway hangs under one caller and sits midway along its leaves; the other callers stack.
+    const leafYs = fan.leafIds.map(y);
+    expect(y("gateway")).toBeCloseTo((Math.min(...leafYs) + Math.max(...leafYs)) / 2);
+    expect(new Set(ends.map((n: any) => n.y)).size).toBe(ends.length);
+    // However many rows, the tree fits above the legend, shrinking its nodes and labels.
+    expect(Math.max(...boxes.map((b: any) => b.bottom))).toBeLessThanOrEqual(800);
+    // A label with no node after it runs to the canvas edge, or to the zoom controls where its row reaches them.
+    const limit = (n: any, i: number) => (boxes[i].bottom > FAN_ZOOM.top ? FAN_ZOOM.left : 1400);
+    const leafRooms = series.data.flatMap((n: any, i: number) => {
+      if (n.id === "gateway" || n.id === "client-0") return [];
+      const room = limit(n, i) - (n.x + n.symbolSize / 2 + n.label.distance + n.label.width);
+      expect(room).toBeGreaterThanOrEqual(0);
+      expect(room).toBeLessThanOrEqual(10);
+      return [limit(n, i)];
+    });
+    expect(new Set(leafRooms)).toEqual(new Set([FAN_ZOOM.left, 1400]));
+    boxes.forEach((a: any, i: number) => {
+      expect(Math.min(a.left, a.top)).toBeGreaterThanOrEqual(0);
+      expect(a.right).toBeLessThanOrEqual(limit(series.data[i], i));
+      boxes.slice(i + 1).forEach((b: any) => expect(apart(a, b)).toBe(true));
+    });
+  });
+
+  it("loops a horizontal tree's self calls clear of every other node and label, its other calls flat", () => {
+    const { series, curves, boxes } = drawFan(16, 20, true);
+    const loops = curves.filter((c: any) => c.source === c.target);
+    expect(loops).toHaveLength(2);
+    loops.forEach(({ source, value }: any) => {
+      const [xs, ys] = [0, 1].map((k) => curvePoints(value).map((p) => p[k]));
+      const loop = {
+        left: Math.min(...xs),
+        right: Math.max(...xs),
+        top: Math.min(...ys),
+        bottom: Math.max(...ys),
+      };
+      series.data.forEach((n: any, i: number) => {
+        if (n.id !== source) expect(apart(loop, boxes[i]), n.id).toBe(true);
+      });
+    });
+    // A forward curve leaves and enters flat along the rank axis, turning at the ranks' midpoint.
+    const forward = curves.filter((c: any) => c.source !== c.target);
+    forward.forEach(({ value: [x0, y0, x1, y1, x2, y2, x3, y3, tip] }: any) => {
+      expect([x1, x2]).toEqual([(x0 + x3) / 2, (x0 + x3) / 2]);
+      expect([y1, y2]).toEqual([y0, y3]);
+      expect(tip).toBe(0);
+    });
+  });
+
+  it.each([4, 12])(
+    "keeps every two-line label of a %i-rank vertical tree clear of the next rank, on the canvas",
+    (ranks) => {
+      const ids = Array.from({ length: ranks }, (_, i) => `s${i}`);
+      const chain = {
+        nodes: ids.map((id) => ({ id, label: id, requests: 1 })),
+        edges: ids.slice(1).map((to, i) => ({ from: ids[i], to, total_requests: 1 })),
+      };
+      const [series] = drawTree(chain, "vertical");
+      const labelBottom = (n: any) =>
+        n.y +
+        n.symbolSize / 2 +
+        n.label.distance +
+        (n.label.fontSize + n.label.rich.requests.fontSize) * 1.35;
+
+      expect(series.data[0].y - series.data[0].symbolSize / 2).toBeGreaterThanOrEqual(0);
+      series.data.forEach((n: any, i: number) => {
+        const next = series.data[i + 1];
+        expect(series.label.formatter({ data: n }).split("\n")).toHaveLength(2);
+        if (next) expect(labelBottom(n)).toBeLessThanOrEqual(next.y - next.symbolSize / 2);
+      });
+      expect(labelBottom(series.data[ranks - 1])).toBeLessThanOrEqual(700);
+    },
+  );
+
+  // How a drawn name was cut from its full name.
+  const cutKind = (text: string, name: string) => {
+    if (text === name) return "whole";
+    const [head, middle, tail] = text.split("…");
+    if (tail !== undefined) return !head && !tail && name.includes(middle) ? "window" : "wrong";
+    if (!middle) return name.startsWith(head) ? "end" : "wrong";
+    return name.startsWith(head) && name.endsWith(middle) && head ? "middle" : "wrong";
+  };
+  const opus = ["claude-opus-5-5", "claude-opus-5-6", "mcp__ccd_turn__update_plan", "redis"];
+  const families = ["claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-4-5"];
+  it.each([
+    [
+      500,
+      opus,
+      {
+        "alertmanager-main": "whole",
+        mcp__ccd_turn__update_plan: "end",
+        "claude-opus-5-5": "middle",
+        "claude-opus-5-6": "middle",
+      },
+    ],
+    [250, opus, { "claude-opus-5-5": "middle", "claude-opus-5-6": "middle" }],
+    // Siblings sharing both ends keep the part between them that differs.
+    [280, families, Object.fromEntries(families.map((id) => [id, "window"]))],
+  ] as const)(
+    "gives a %ipx vertical tree's labels the free room on their rank and cuts them at the end unless alike",
+    (width, callees, kinds) => {
+      const graph = {
+        nodes: ["claude-code", ...callees, "alertmanager-main"].map((id) => ({ id, label: id })),
+        edges: callees.map((to) => ({ from: "claude-code", to, total_requests: 1 })),
+      };
+      const [series] = drawTree(graph, "vertical", [width, 700, 0]);
+      const text = (n: any) => series.label.formatter({ data: n }).split("\n")[0];
+      Object.entries(kinds).forEach(([id, kind]) => {
+        expect(cutKind(text(series.data.find((n: any) => n.id === id)), id), id).toBe(kind);
+      });
+      // No two names on a rank read the same.
+      const rows = Map.groupBy(series.data, (n: any) => n.y);
+      rows.forEach((row: any[]) => expect(new Set(row.map(text)).size).toBe(row.length));
+      // A label box, shifted in from an edge where it must, stays on the canvas and clear of its rank's others.
+      const span = (n: any) => {
+        const centre = n.x + (n.label.offset?.[0] ?? 0);
+        return [centre - n.label.width / 2, centre + n.label.width / 2];
+      };
+      const spans = series.data.map(span).sort((a: number[], b: number[]) => a[0] - b[0]);
+      spans.forEach(([lo, hi]: number[]) => {
+        expect(lo).toBeGreaterThanOrEqual(0);
+        expect(hi).toBeLessThanOrEqual(width);
+      });
+      series.data.forEach((a: any) =>
+        series.data.forEach((b: any) => {
+          if (a.x < b.x && a.y === b.y) expect(span(a)[1]).toBeLessThanOrEqual(span(b)[0]);
+        }),
+      );
+    },
+  );
+});
+
+describe("force layout spacing", () => {
+  const weaklyTied = () => {
+    const graph = isolated(12);
+    for (let i = 0; i < 6; i++) {
+      graph.nodes.push({ id: `db${i}`, label: `db${i}`, requests: 1 });
+      graph.edges.push({ from: "s0", to: `db${i}`, total_requests: 1 });
+    }
+    graph.edges.push({ from: "s1", to: "s2", total_requests: 1 });
+    return graph;
+  };
+
+  // A label is 0.6 em per character, beside its node or centred below it.
+  const labelBox = (node: any) => {
+    const half = node.symbolSize / 2;
+    const width = String(node.name).length * node.label.fontSize * 0.6;
+    const line = Math.round(node.label.fontSize * 1.35);
+    if (node.label.position === "right") {
+      const rise = Math.max(half, line / 2);
+      const right = node.x + half + node.label.distance + width;
+      return { left: node.x - half, right, top: node.y - rise, bottom: node.y + rise };
+    }
+    const side = Math.max(half, width / 2);
+    const bottom = node.y + half + node.label.distance + line;
+    return { left: node.x - side, right: node.x + side, top: node.y - half, bottom };
+  };
+
+  const meets = (a: any, b: any, gap = 0) =>
+    a.right + gap > b.left &&
+    b.right + gap > a.left &&
+    a.bottom + gap > b.top &&
+    b.bottom + gap > a.top;
+
+  // Unlinked nodes feel only repulsion, which drives them into the corners of the canvas, stacked.
+  it.each([
+    ["unlinked nodes stacked in the corners", isolated(30), 900, 600, "stacked"],
+    ["weakly tied nodes", weaklyTied(), 900, 600, null],
+    ["many small components", defaultLike(), 1500, 850, null],
+    ["a few crowded nodes", buildSyntheticServiceGraph(20), 1200, 700, "untouched"],
+  ])("keeps %s apart and inside the canvas", (_name, graph, width, height, check) => {
+    const data: any[] = convertServiceGraphToNetwork(
+      graph,
+      "force",
+      undefined,
+      true,
+      undefined,
+      width,
+      height,
+    ).options.series[0].data;
+    const boxes = data.map(labelBox);
+
+    boxes.forEach((a, i) => {
+      expect(data[i].x).toBeGreaterThanOrEqual(0);
+      expect(data[i].x).toBeLessThanOrEqual(width);
+      expect(data[i].y).toBeGreaterThanOrEqual(0);
+      expect(data[i].y).toBeLessThanOrEqual(height);
+      boxes.slice(i + 1).forEach((b, j) => {
+        expect(meets(a, b), `${data[i].name} / ${data[i + 1 + j].name}`).toBe(false);
+      });
+    });
+    // The simulation's own positions, before the overlap pass: the pass is the only difference.
+    const laidOut = computeForceLayout(data, graph.edges, width, height, false);
+    const before = data.map((n) => {
+      const { x, y } = laidOut.get(n.id)!;
+      const position = forceLabelBelow(x, y, width, height) ? "bottom" : "right";
+      return { ...n, x, y, label: { ...n.label, position } };
+    });
+    if (check === "stacked") {
+      expect(new Set(before.map((n) => `${n.x},${n.y}`)).size).toBeLessThan(before.length);
+    }
+    if (check === "untouched") {
+      // A node whose box, with the 6 gap the pass keeps, met no other box stays exactly put.
+      const near = before.map(labelBox);
+      const crowded = near.map((a, i) => near.some((b, j) => i !== j && meets(a, b, 6)));
+      expect(crowded).toContain(true);
+      before.forEach((n, i) => {
+        if (!crowded[i]) expect([data[i].x, data[i].y], n.name).toEqual([n.x, n.y]);
+      });
+    }
+  });
 });
 
 describe("inferred dependency nodes draw a dashed ring", () => {
@@ -1225,14 +1286,6 @@ describe("inferred dependency nodes draw a dashed ring", () => {
   const dashedIds = ["redis", "kafka", "grpc-backend", "stripe", "mystery"];
   const solidIds = ["frontend", "grouped-services", "planner", "run_query", "custom-llm"];
 
-  const flattenTree = (nodes: any[], out: Record<string, any> = {}) => {
-    for (const n of nodes) {
-      out[n.name] = n;
-      if (n.children) flattenTree(n.children, out);
-    }
-    return out;
-  };
-
   it.each([false, true])("network layout (agentHighlight=%s)", (agentHighlight) => {
     const opt: any = convertServiceGraphToNetwork(
       graph,
@@ -1248,13 +1301,6 @@ describe("inferred dependency nodes draw a dashed ring", () => {
     opt.options.series[0].data.forEach((n: any) => (byId[n.id] = n));
     for (const id of dashedIds) expect(decodeSymbol(byId[id].symbol), id).toContain(DASH);
     for (const id of solidIds) expect(decodeSymbol(byId[id].symbol), id).not.toContain(DASH);
-  });
-
-  it("tree layout", () => {
-    const opt: any = convertServiceGraphToTree(graph as any, "horizontal");
-    const byName = flattenTree(opt.options.series[0].data);
-    for (const id of dashedIds) expect(decodeSymbol(byName[id].symbol), id).toContain(DASH);
-    for (const id of solidIds) expect(decodeSymbol(byName[id].symbol), id).not.toContain(DASH);
   });
 
   it("keeps the traces-list icon solid even for an inferred type", () => {

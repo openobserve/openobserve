@@ -42289,6 +42289,33 @@
       "explainMerge": {
         "in_effect": "Các nhãn đã gộp không còn đến nữa.",
         "not_in_effect": "Các nhãn đã gộp vẫn đang đến. Hãy kiểm tra thay đổi đã đến Collector chưa và mọi bên gửi có đi qua Collector không."
+      },
+      "drops": {
+        "title": "Các điểm Collector đã loại bỏ",
+        "card": "Điểm bị loại bỏ",
+        "counted": "{dropped} trên {total}",
+        "since": "Được Collector đếm từ {time}.",
+        "notMeasured": "Chưa được đo",
+        "notMeasuredNote": "Điều này không giống với việc không có điểm bị loại bỏ.",
+        "none": "Collector báo cáo không có điểm nào bị loại bỏ.",
+        "lost": "Collector đã mất số đếm. Một điểm bị loại bỏ của chuỗi đã gộp là cả một cửa sổ của chuỗi đó, với mọi nguồn gửi đều được tính trong đó.",
+        "reason": {
+          "late": "{count} đến quá muộn: một cửa sổ mới hơn của chuỗi đó đã được ghi. | {count} đến quá muộn: một cửa sổ mới hơn của chuỗi của chúng đã được ghi.",
+          "olderStart": "{count} bắt đầu trước bộ đếm đã gộp: giá trị đọc trước đó của một nguồn gửi cũ hơn cửa sổ đầu tiên của bộ đếm. | {count} bắt đầu trước bộ đếm đã gộp: giá trị đọc trước đó của một nguồn gửi cũ hơn cửa sổ đầu tiên của bộ đếm.",
+          "other": "{count} với lỗi {error}."
+        },
+        "scope": "Số đếm bao gồm mọi bộ xử lý deltatocumulative của Collector: lần gộp nhãn này, và bất kỳ lần gộp nào bạn tự thêm. Nó không cho biết bộ xử lý nào đã loại bỏ một điểm. | Số đếm bao gồm mọi bộ xử lý deltatocumulative của Collector: {count} lần gộp nhãn, và bất kỳ lần gộp nào bạn tự thêm. Nó không cho biết bộ xử lý nào đã loại bỏ một điểm.",
+        "restarts": "Collector đã khởi động lại hoặc tải cấu hình mới một lần, vào lúc {time}. Bộ đếm đã gộp bắt đầu lại từ 0, mà rate và increase coi đó là một lần đặt lại bộ đếm. | Collector đã khởi động lại hoặc tải cấu hình mới {count} lần, lần cuối vào lúc {time}. Mỗi lần, bộ đếm đã gộp lại bắt đầu từ 0, mà rate và increase coi đó là một lần đặt lại bộ đếm.",
+        "seen": "Báo cáo gần nhất: {time}.",
+        "noPoints": "Collector chạy lần gộp này có báo cáo về tổ chức này, nhưng chưa đếm được điểm đã gộp nào.",
+        "collectors": "{count} Collector đã chạy lần gộp này cùng lúc. Mỗi cái ghi phần của riêng nó vào cùng một chuỗi, nên bộ đếm đã gộp bị sai. Hãy định tuyến mọi nguồn gửi qua một Collector duy nhất.",
+        "cutShort": "Việc đếm đã bị cắt ngang, nên không thể xác định các điểm bị loại bỏ. Hãy mở lại sau.",
+        "failed": "Việc đếm thất bại: {error}",
+        "notReadable": "Bạn cần quyền đọc đối với {streams} để xem những gì Collector đã loại bỏ.",
+        "notSent": {
+          "fleet": "Không có Collector nào chạy lần gộp này báo cáo chỉ số của chính nó về tổ chức này kể từ sau thay đổi. Các collector của Fleet báo cáo mỗi phút.",
+          "collector_manual": "Không có Collector nào chạy lần gộp này báo cáo chỉ số của chính nó về tổ chức này, nên không thể xem các điểm bị loại bỏ. Hãy thêm đoạn này vào cấu hình của Collector:"
+        }
       }
     },
     "fleet": {

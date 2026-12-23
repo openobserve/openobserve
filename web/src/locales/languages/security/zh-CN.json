@@ -1124,6 +1124,10 @@
       "notifyFailingHint": "此规则已触发，但其最近一次通知未能送达。请在“历史”中检查其通知目标。",
       "correlationWindow": "由关联规则的时间跨度决定",
       "createForbidden": "创建检测需要安全权限",
+      "columnsForbidden": "添加此规则读取的列需要对你可读取的安全数据源拥有安全作者权限",
+      "columnsFailed": "无法添加此规则读取的列",
+      "columnsRefused": "无法添加此规则读取的列：{reason}",
+      "unseenNotSource": "{stream} 不是安全数据源，因此无法添加此规则读取的列（{fields}）。请先将该流纳入安全数据源。",
       "preview": {
         "run": "在历史数据上预览",
         "hint": "按调度器的方式在选定的时间范围内运行该规则，并说明哪些会触发",
@@ -1771,12 +1775,10 @@
       "remove": {
         "action": "移除",
         "title": "移除指标",
-        "message": "要从 {table} 中移除 {indicator} 吗？系统会读取该列表并在写回时去掉该项，其余各行保持原样。此操作不是原子的：操作期间其他人添加到 {table} 的指标将会丢失。",
+        "message": "从 {table} 中移除 {indicator}？服务器会删除包含该项的所有行，并保留其他所有行和列。对 {table} 的编辑会逐个执行，如果移除失败，列表将恢复原状。",
         "confirm": "移除",
         "done": "已移除 {indicator} | 已移除包含 {indicator} 的 {n} 行",
         "failed": "无法移除该指标",
-        "tooLarge": "{table} 有 {n} 行，超出本页面可读取的数量，因此无法安全地重写。请在富化表页面中编辑。",
-        "unverified": "{table} 未能完整读取，因此无法安全重写。请重试，或在富化表页面中编辑。",
         "feedHint": "该列表由情报源刷新；请在情报源处移除该指标。",
         "feedUnknown": "无法检查此列表是否由 URL 提供。请重新加载页面以移除指标。",
         "notFound": "{indicator} 已不在 {table} 中；可能已被移除。"
@@ -1829,7 +1831,6 @@
         "allPresent": "所有指示器都已在 {table} 中",
         "addedSkippedDupes": "已向 {table} 添加 {n} 个指示器；{dupes} 个已存在 | 已向 {table} 添加 {n} 个指示器；{dupes} 个已存在",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} 没有 indicator、ioc 或 value 列，因此无法向其中添加指示器。请选择其他列表。",
         "replaceTitle": "替换列表",
         "replaceMessage": "关闭追加导入会完全替换 {table}：所有现有行、其列和设置都将被移除，仅保留此文件中的指示器。",
         "replaceConfirm": "替换",

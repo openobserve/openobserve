@@ -315,12 +315,23 @@ export class ServiceGraphPage {
    */
   async _callHandleNodeClick(clickParams) {
     return await this.page.evaluate((params) => {
-      // Fast path: reuse cached component instance if still valid
-      const cached = window.__sgTestHelper;
-      if (cached?.setupState?.handleNodeClick && cached.setupState.graphData) {
-        cached.setupState.handleNodeClick(params);
+      // Both views take a node click only with the API node, as ECharts sends it.
+      function click(inst) {
+        let p = params;
+        if (params.nodeName) {
+          const node = inst.setupState.graphData?.nodes?.find(
+            (n) => n.label === params.nodeName || n.id === params.nodeName,
+          );
+          if (!node) return { error: `node-not-found:${params.nodeName}` };
+          p = { componentType: 'series', dataType: 'node', data: node };
+        }
+        inst.setupState.handleNodeClick(p);
         return { success: true };
       }
+
+      // Fast path: reuse cached component instance if still valid
+      const cached = window.__sgTestHelper;
+      if (cached?.setupState?.handleNodeClick && cached.setupState.graphData) return click(cached);
 
       // Slow path: walk the vnode tree to find the ServiceGraph component
       function findServiceGraph(vnode, depth) {
@@ -348,8 +359,7 @@ export class ServiceGraphPage {
       if (!inst) return { error: 'service-graph-component-not-found' };
 
       window.__sgTestHelper = inst; // cache for subsequent calls
-      inst.setupState.handleNodeClick(params);
-      return { success: true };
+      return click(inst);
     }, clickParams);
   }
 
@@ -357,10 +367,7 @@ export class ServiceGraphPage {
    * Click a node in the service graph by name to open the side panel.
    */
   async clickNodeByName(nodeName) {
-    const result = await this._callHandleNodeClick({
-      componentType: 'series',
-      data: { name: nodeName },
-    });
+    const result = await this._callHandleNodeClick({ nodeName });
 
     if (result?.error) {
       throw new Error(`clickNodeByName("${nodeName}") failed: ${result.error}`);

@@ -42289,6 +42289,33 @@
       "explainMerge": {
         "in_effect": "Les libellés fusionnés ont cessé d'arriver.",
         "not_in_effect": "Les libellés fusionnés arrivent toujours. Vérifiez que la modification a atteint le Collector et que tous les émetteurs passent par lui."
+      },
+      "drops": {
+        "title": "Points perdus par le Collector",
+        "card": "Points perdus",
+        "counted": "{dropped} sur {total}",
+        "since": "Comptés par le Collector depuis {time}.",
+        "notMeasured": "Non mesuré",
+        "notMeasuredNote": "Cela ne signifie pas qu'aucun point n'a été perdu.",
+        "none": "Le Collector ne signale aucun point perdu.",
+        "lost": "Le Collector a perdu des comptages. Un point perdu d'une série fusionnée représente une fenêtre entière de cette série, où chaque émetteur est compté.",
+        "reason": {
+          "late": "{count} est arrivé trop tard : une fenêtre plus récente de sa série avait déjà été écrite. | {count} sont arrivés trop tard : une fenêtre plus récente de leur série avait déjà été écrite.",
+          "olderStart": "{count} a commencé avant le compteur fusionné : la lecture précédente d'un émetteur était antérieure à la première fenêtre du compteur. | {count} ont commencé avant le compteur fusionné : la lecture précédente d'un émetteur était antérieure à la première fenêtre du compteur.",
+          "other": "{count} avec l'erreur {error}."
+        },
+        "scope": "Le comptage couvre chaque processeur deltatocumulative du Collector : cette fusion d'étiquettes, et toutes celles que vous avez ajoutées vous-même. Il n'indique pas lequel a perdu un point. | Le comptage couvre chaque processeur deltatocumulative du Collector : {count} fusions d'étiquettes, et toutes celles que vous avez ajoutées vous-même. Il n'indique pas lequel a perdu un point.",
+        "restarts": "Le Collector a redémarré ou chargé une nouvelle configuration une fois, à {time}. Le compteur fusionné est reparti de 0, ce que rate et increase traitent comme une réinitialisation de compteur. | Le Collector a redémarré ou chargé une nouvelle configuration {count} fois, pour la dernière fois à {time}. À chaque fois, le compteur fusionné est reparti de 0, ce que rate et increase traitent comme une réinitialisation de compteur.",
+        "seen": "Dernier rapport : {time}.",
+        "noPoints": "Le Collector qui exécute cette fusion envoie ses rapports à cette organisation, mais n'a encore compté aucun point fusionné.",
+        "collectors": "{count} Collectors ont exécuté cette fusion en même temps. Chacun écrit sa propre part du total dans la même série, ce qui fausse le compteur fusionné. Faites passer chaque émetteur par un seul Collector.",
+        "cutShort": "Le comptage a été interrompu ; il est donc impossible de déterminer les points perdus. Rouvrez-le plus tard.",
+        "failed": "Le comptage a échoué : {error}",
+        "notReadable": "Vous avez besoin d'un accès en lecture à {streams} pour voir ce que le Collector a perdu.",
+        "notSent": {
+          "fleet": "Aucun Collector qui exécute cette fusion n'a signalé ses propres métriques à cette organisation depuis la modification. Les collecteurs Fleet signalent toutes les minutes.",
+          "collector_manual": "Aucun Collector qui exécute cette fusion n'a signalé ses propres métriques à cette organisation ; les points perdus ne peuvent donc pas être affichés. Ajoutez ceci à la configuration du Collector :"
+        }
       }
     },
     "fleet": {

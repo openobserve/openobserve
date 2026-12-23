@@ -42293,6 +42293,33 @@
       "explainMerge": {
         "in_effect": "The merged labels have stopped arriving.",
         "not_in_effect": "The merged labels still arrive. Check that the change reached the collector, and that every sender goes through it."
+      },
+      "drops": {
+        "title": "Points the Collector dropped",
+        "card": "Dropped points",
+        "counted": "{dropped} of {total}",
+        "since": "Counted by the Collector since {time}.",
+        "notMeasured": "Not measured",
+        "notMeasuredNote": "This is not the same as no drops.",
+        "none": "The Collector reports no dropped points.",
+        "lost": "The Collector lost counts. A dropped point of a merged series is a whole window of it, with every sender counted in it.",
+        "reason": {
+          "late": "{count} arrived too late: a newer window of its series was already written. | {count} arrived too late: a newer window of their series was already written.",
+          "olderStart": "{count} started before the merged counter: a sender's previous reading was older than the counter's first window. | {count} started before the merged counter: a sender's previous reading was older than the counter's first window.",
+          "other": "{count} with the error {error}."
+        },
+        "scope": "The count covers every deltatocumulative processor of the Collector: this label merge, and any you added yourself. It does not say which one dropped a point. | The count covers every deltatocumulative processor of the Collector: {count} label merges, and any you added yourself. It does not say which one dropped a point.",
+        "restarts": "The Collector restarted or loaded a new configuration once, at {time}. The merged counter started again from 0, which rate and increase treat as a counter reset. | The Collector restarted or loaded a new configuration {count} times, last at {time}. Each time the merged counter started again from 0, which rate and increase treat as a counter reset.",
+        "seen": "Last report: {time}.",
+        "noPoints": "The Collector that runs this merge reports to this organization, but has counted no merged point yet.",
+        "collectors": "{count} Collectors ran this merge at the same time. Each writes its own part of the total to the same series, so the merged counter is wrong. Route every sender through one Collector.",
+        "cutShort": "The count was cut short, so dropped points cannot be told. Open it again later.",
+        "failed": "The count failed: {error}",
+        "notReadable": "You need read access to {streams} to see what the Collector dropped.",
+        "notSent": {
+          "fleet": "No Collector that runs this merge has reported its own metrics to this organization since the change. Fleet collectors report every minute.",
+          "collector_manual": "No Collector that runs this merge has reported its own metrics to this organization, so dropped points cannot be seen. Add this to the Collector's configuration:"
+        }
       }
     },
     "fleet": {

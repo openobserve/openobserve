@@ -42289,6 +42289,33 @@
       "explainMerge": {
         "in_effect": "De samengevoegde labels komen niet meer binnen.",
         "not_in_effect": "De samengevoegde labels komen nog steeds binnen. Controleer of de wijziging de Collector heeft bereikt en of elke verzender er doorheen gaat."
+      },
+      "drops": {
+        "title": "Punten die de Collector heeft laten vallen",
+        "card": "Weggevallen punten",
+        "counted": "{dropped} van {total}",
+        "since": "Geteld door de Collector sinds {time}.",
+        "notMeasured": "Niet gemeten",
+        "notMeasuredNote": "Dit is niet hetzelfde als geen weggevallen punten.",
+        "none": "De Collector meldt geen weggevallen punten.",
+        "lost": "De Collector is tellingen kwijt. Een weggevallen punt van een samengevoegde reeks is een heel venster daarvan, met elke afzender daarin meegeteld.",
+        "reason": {
+          "late": "{count} kwam te laat binnen: een nieuwer venster van de reeks was al geschreven. | {count} kwamen te laat binnen: een nieuwer venster van hun reeks was al geschreven.",
+          "olderStart": "{count} begon vóór de samengevoegde teller: de vorige lezing van een afzender was ouder dan het eerste venster van de teller. | {count} begon vóór de samengevoegde teller: de vorige lezing van een afzender was ouder dan het eerste venster van de teller.",
+          "other": "{count} met de fout {error}."
+        },
+        "scope": "De telling omvat elke deltatocumulative-processor van de Collector: deze labelsamenvoeging, en alle die je zelf hebt toegevoegd. Ze zegt niet welke er een punt heeft laten vallen. | De telling omvat elke deltatocumulative-processor van de Collector: {count} labelsamenvoegingen, en alle die je zelf hebt toegevoegd. Ze zegt niet welke er een punt heeft laten vallen.",
+        "restarts": "The Collector restarted or loaded a new configuration once, at {time}. The merged counter started again from 0, which rate and increase treat as a counter reset. | The Collector restarted or loaded a new configuration {count} times, last at {time}. Each time the merged counter started again from 0, which rate and increase treat as a counter reset.",
+        "seen": "Laatste rapport: {time}.",
+        "noPoints": "De Collector die deze samenvoeging uitvoert, rapporteert aan deze organisatie, maar heeft nog geen samengevoegd punt geteld.",
+        "collectors": "{count} Collectors voerden deze samenvoeging tegelijkertijd uit. Elk schrijft zijn eigen deel van het totaal naar dezelfde reeks, dus de samengevoegde teller is onjuist. Leid elke afzender via één Collector.",
+        "cutShort": "De telling is afgebroken, dus weggevallen punten kunnen niet worden vastgesteld. Open het later opnieuw.",
+        "failed": "De telling is mislukt: {error}",
+        "notReadable": "Je hebt leestoegang tot {streams} nodig om te zien wat de Collector heeft laten vallen.",
+        "notSent": {
+          "fleet": "Geen enkele Collector die deze samenvoeging uitvoert, heeft sinds de wijziging zijn eigen metrieken aan deze organisatie gerapporteerd. Fleet-collectors rapporteren elke minuut.",
+          "collector_manual": "Geen enkele Collector die deze samenvoeging uitvoert, heeft zijn eigen metrieken aan deze organisatie gerapporteerd, dus weggevallen punten kunnen niet worden gezien. Voeg dit toe aan de configuratie van de Collector:"
+        }
       }
     },
     "fleet": {

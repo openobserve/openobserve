@@ -38,6 +38,10 @@ pub(crate) async fn process(msg: Message) -> Result<()> {
             log::debug!("[SUPER_CLUSTER:sync] Schema Merge: {}", msg.key);
             merge(msg).await?;
         }
+        MessageType::SchemaAddFields => {
+            log::debug!("[SUPER_CLUSTER:sync] Schema AddFields: {}", msg.key);
+            add_fields(msg).await?;
+        }
         MessageType::SchemaSetting => {
             log::debug!("[SUPER_CLUSTER:sync] Schema Setting: {}", msg.key);
             setting(msg).await?;
@@ -92,6 +96,28 @@ async fn merge(msg: Message) -> Result<()> {
             stream_name,
             msg.start_dt,
             e
+        );
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Adds the sender's fields only where this region lacks them, as the sending region did.
+async fn add_fields(msg: Message) -> Result<()> {
+    let (org_id, stream_type, stream_name) = parse_key(&msg.key)?;
+    let schema: Schema = json::from_slice(msg.value.as_ref().unwrap())?;
+    let fields = schema.fields().iter().map(|f| f.as_ref().clone()).collect();
+    if let Err(e) = infra::schema::add_missing_fields(
+        &org_id,
+        &stream_name,
+        stream_type,
+        fields,
+        |_| None::<()>,
+    )
+    .await
+    {
+        log::error!(
+            "[SUPER_CLUSTER:sync] Failed to add fields for stream: {org_id}/{stream_type}/{stream_name}, error: {e}"
         );
         return Err(e);
     }

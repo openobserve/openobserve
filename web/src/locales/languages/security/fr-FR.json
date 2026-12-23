@@ -1124,6 +1124,10 @@
       "notifyFailingHint": "Cette règle s'est déclenchée, mais sa dernière notification n'a pas pu être livrée. Vérifiez ses destinations dans l'historique.",
       "correlationWindow": "Défini par la durée de la corrélation",
       "createForbidden": "La création d'une détection nécessite l'autorisation Security",
+      "columnsForbidden": "L'ajout des colonnes lues par cette règle nécessite l'autorisation d'auteur Security, sur une source Security que vous pouvez lire",
+      "columnsFailed": "Impossible d'ajouter les colonnes lues par cette règle",
+      "columnsRefused": "Impossible d'ajouter les colonnes lues par cette règle : {reason}",
+      "unseenNotSource": "{stream} n'est pas une source Security, les colonnes lues par cette règle ({fields}) ne peuvent donc pas être ajoutées. Incluez d'abord le flux dans les sources Security.",
       "preview": {
         "run": "Aperçu sur l'historique",
         "hint": "Exécute la règle sur la plage choisie comme le fait le planificateur et indique ce qui se serait déclenché",
@@ -1771,12 +1775,10 @@
       "remove": {
         "action": "Supprimer",
         "title": "Supprimer l’indicateur",
-        "message": "Supprimer {indicator} de {table} ? La liste est lue puis réécrite sans cet indicateur, en conservant chaque autre ligne telle qu’elle est stockée. Cette opération n’est pas atomique : les indicateurs ajoutés à {table} par quiconque pendant son exécution seraient perdus.",
+        "message": "Retirer {indicator} de {table} ? Le serveur supprime chaque ligne qui le contient et conserve toutes les autres lignes et colonnes. Les modifications de {table} s'exécutent une à la fois, et un échec du retrait rétablit la liste.",
         "confirm": "Supprimer",
         "done": "Indicateur {indicator} supprimé | {n} lignes contenant {indicator} supprimées",
         "failed": "Impossible de supprimer l’indicateur",
-        "tooLarge": "{table} contient {n} lignes, soit plus que ce que cette page peut lire ; elle ne peut donc pas être réécrite en toute sécurité. Modifiez-la dans la page Tables d’enrichissement.",
-        "unverified": "{table} n'a pas pu être lue entièrement, elle ne peut donc pas être réécrite en toute sécurité. Réessayez ou modifiez-la sur la page Tables d'enrichissement.",
         "feedHint": "Cette liste est actualisée depuis un flux ; supprimez l’indicateur à la source du flux.",
         "feedUnknown": "Impossible de vérifier si cette liste est alimentée depuis une URL. Rechargez la page pour supprimer des indicateurs.",
         "notFound": "{indicator} n’est plus présent dans {table} ; il a peut-être déjà été supprimé."
@@ -1829,7 +1831,6 @@
         "allPresent": "Tous les indicateurs sont déjà dans {table}",
         "addedSkippedDupes": "{n} indicateur ajouté à {table} ; {dupes} déjà présent | {n} indicateurs ajoutés à {table} ; {dupes} déjà présents",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} n'a pas de colonne indicator, ioc ou value, il est donc impossible d'y ajouter des indicateurs. Choisissez une autre liste.",
         "replaceTitle": "Remplacer la liste",
         "replaceMessage": "Un import avec l'ajout désactivé remplace entièrement {table} : toutes les lignes existantes ainsi que ses colonnes et ses paramètres sont supprimés, et seuls les indicateurs de ce fichier restent.",
         "replaceConfirm": "Remplacer",
