@@ -54,9 +54,18 @@ describe("useLogsHighlighter ANSI rendering", () => {
     expect(el.querySelector(".text-log-ansi-red")?.textContent).toBe("boom");
   });
 
+  it("keeps every field and its search highlight when the body has no ANSI codes", async () => {
+    const el = await render(
+      { body: "hello", service_name: "payments" },
+      "str_match(service_name, 'payments')",
+    );
+    expect(el.textContent).toBe('{"body":"hello","service_name":"payments"}');
+    expect(el.querySelector(".log-highlighted")?.textContent).toBe("payments");
+  });
+
   it("keeps the JSON view unless the caller asks for log lines", async () => {
-    const el = await render({ body: "hello" }, "", false);
-    expect(el.textContent).toContain("body");
+    const el = await render({ body: "\u001b[32mhello" }, "", false);
+    expect(el.textContent).toBe('{"body":"hello"}');
   });
 
   it("highlights a search match inside a coloured segment", async () => {

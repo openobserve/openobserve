@@ -49,8 +49,9 @@ describe("parseAnsi", () => {
 });
 
 describe("logLineBody", () => {
-  it("returns only a non-empty string body", () => {
-    expect(logLineBody({ body: "x" })).toBe("x");
+  it("returns only a string body that contains ANSI codes", () => {
+    expect(logLineBody({ body: "\u001b[32mx" })).toBe("\u001b[32mx");
+    expect(logLineBody({ body: "x" })).toBeNull();
     expect(logLineBody({ body: "" })).toBeNull();
     expect(logLineBody({ body: 1 })).toBeNull();
     expect(logLineBody({})).toBeNull();

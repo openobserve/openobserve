@@ -82,8 +82,8 @@ export function stripAnsi(text: string): string {
   return text.includes(ESC) ? text.replace(CSI_RE, "") : text;
 }
 
-/** The text a whole-row cell shows in place of its JSON, when the row has one. */
+/** The body a whole-row cell shows in place of its JSON; null unless it carries ANSI codes. */
 export function logLineBody(row: unknown): string | null {
   const body = (row as Record<string, unknown> | null)?.body;
-  return typeof body === "string" && body !== "" ? body : null;
+  return typeof body === "string" && body.includes(ESC) ? body : null;
 }

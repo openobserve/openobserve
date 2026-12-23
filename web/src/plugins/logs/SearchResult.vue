@@ -3088,22 +3088,27 @@ export default defineComponent({
     const showLogCellActions = (column: any, row: any) =>
       column.meta?.closable ? row[column.id] != null : column.id === "source";
 
-    // The text of a cell that reads as a log line; null for every other cell.
+    // The text of a cell shown as an ANSI log line; null for every other cell.
     const logLineText = (columnId: string, row: any, value: unknown): string | null => {
       if (columnId === "source") return logLineBody(row);
-      if (typeof value !== "string") return null;
-      return columnId === "body" || value.includes(ESC) ? value : null;
+      return typeof value === "string" && value.includes(ESC) ? value : null;
     };
     const logLineClass = (columnId: string, row: any, value: unknown): string => {
       if (logLineText(columnId, row, value) === null) return "";
       return searchObj.meta.toggleSourceWrap ? "whitespace-pre-wrap" : "whitespace-pre";
     };
+    // The source cell stands for the whole record, so it copies the record and not its line.
     const logLineCopyText = (columnId: string, row: any, value: unknown): string | undefined => {
-      const line = logLineText(columnId, row, value);
+      const line = columnId === "source" ? null : logLineText(columnId, row, value);
       return line === null ? undefined : stripAnsi(line);
     };
-    const plainCellValue = (columnId: string, row: any, value: unknown): unknown =>
-      logLineCopyText(columnId, row, value) ?? value;
+    // whitespace-pre would break lines even with wrap off, making rows uneven in height.
+    const fitToRow = (text: string): string =>
+      searchObj.meta.toggleSourceWrap ? text : text.replace(/[\r\n]+/g, " ");
+    const plainCellValue = (columnId: string, row: any, value: unknown): unknown => {
+      const line = logLineText(columnId, row, value);
+      return line === null ? value : fitToRow(stripAnsi(line));
+    };
 
     // ── Right-click cell actions ──────────────────────────────────────────────
     // The cell the user last right-clicked, held as plain values (not the
@@ -3225,7 +3230,8 @@ export default defineComponent({
       if (showStaleRows.value) return null;
       const idx = logsRowIndex(row);
       if (idx < 0) return null;
-      return (processedResults.value as any)[`${columnId}_${idx}`] ?? null;
+      const html = (processedResults.value as any)[`${columnId}_${idx}`];
+      return html ? fitToRow(html) : null;
     };
 
     const reprocessLogsHighlight = (clearCache: boolean) => {
