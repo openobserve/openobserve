@@ -20,6 +20,9 @@
 // making provider mix readable at a glance. Falls back to the chip icon when the
 // model doesn't match a known vendor.
 
+// A 160px copy of the largest fetched logo, which at 512px would inline 217 KB into the JavaScript.
+import litellmLogo from "@/assets/images/traces/litellm-logo.webp?inline";
+
 // Vendor logos, inlined as base64 `data:` URIs (Vite `?inline`) rather than
 // hashed URLs. The graph embeds these inside an SVG <image> that ECharts
 // rasterizes to canvas — an EXTERNAL url there can render blank or taint the
@@ -27,11 +30,13 @@
 // variants are both captured so the graph can pick per theme.
 // Only the slugs MODEL_VENDOR_RULES can return: every other folder's logo would be dead base64.
 const logoModules = import.meta.glob(
-  "@/assets/ai-datasource-content/generated/{openai,anthropic,gemini,mistral,litellm,openrouter}/*.{svg,png,webp,jpg,jpeg}",
+  "@/assets/ai-datasource-content/generated/{openai,anthropic,gemini,mistral,openrouter}/*.{svg,png,webp,jpg,jpeg}",
   { query: "?inline", import: "default", eager: true },
 ) as Record<string, string>;
 
-const logosBySlug: Record<string, { light?: string; dark?: string }> = {};
+const logosBySlug: Record<string, { light?: string; dark?: string }> = {
+  litellm: { light: litellmLogo },
+};
 for (const [path, url] of Object.entries(logoModules)) {
   const m = path.match(/([^/]+)\/([^/]+)$/);
   if (!m) continue;

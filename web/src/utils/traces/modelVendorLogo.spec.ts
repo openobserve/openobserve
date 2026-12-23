@@ -87,9 +87,11 @@ describe("resolveModelVendorLogo", () => {
   ];
 
   // The logo files are fetched by the build and may be absent here, so this reads the source instead.
-  it("bundles the logo folder of every vendor rule, and no other", () => {
+  it("bundles the logo of every vendor rule, and no other", () => {
     const source = readFileSync(resolve(__dirname, "modelVendorLogo.ts"), "utf8");
-    const bundled = /generated\/\{([^}]+)\}/.exec(source)![1].split(",").sort();
+    const fetched = /generated\/\{([^}]+)\}/.exec(source)![1].split(",");
+    const committed = [...source.matchAll(/import \w+ from ".*\/([a-z]+)-logo\.\w+\?inline"/g)];
+    const bundled = [...fetched, ...committed.map((m) => m[1])].sort();
     const slugs = [...source.matchAll(/slug: "([a-z]+)"/g)].map((m) => m[1]);
     expect([...new Set(slugs)].sort()).toEqual(bundled);
     expect(oneModelPerRule.map(([, slug]) => slug).sort()).toEqual(bundled);
@@ -102,6 +104,17 @@ describe("resolveModelVendorLogo", () => {
       const logo = resolveModelVendorLogo(model, darkVariant);
       expect(logo.startsWith("data:image/")).toBe(true);
       expect(logo.length).toBeGreaterThan("data:image/".length);
+    }
+  });
+
+  // Inlined logos are part of the JavaScript of every page that draws a graph.
+  it.each(oneModelPerRule)("keeps the inlined logo for %s (%s) small", (model, slug) => {
+    const committed = slug === "litellm";
+    if (!committed && resolveModelVendorLogo("gpt-4o") === "") return; // assets not fetched here
+    for (const darkVariant of [false, true]) {
+      const logo = resolveModelVendorLogo(model, darkVariant);
+      expect(logo.startsWith("data:image/")).toBe(true);
+      expect(logo.length).toBeLessThan(16 * 1024);
     }
   });
 });
