@@ -111,7 +111,9 @@ test.describe('AI Toolsets OAuth Connect popup', { tag: '@enterprise' }, () => {
         expect(state.exchanges).toEqual([]);
     });
 
-    test('a rejected connection shows Reconnect required until Reconnect succeeds', {
+    // While a reconnect is needed the form says "Not connected" (never "Connected" next to the
+    // reconnect line) and offers Connect.
+    test('a rejected connection shows Reconnect required until connecting again succeeds', {
         tag: ['@ai-toolsets-oauth-connect', '@P2'],
     }, async ({ context }) => {
         const state = { connected: true, reconnectRequired: true, exchanges: [], disconnects: [] };
@@ -119,9 +121,9 @@ test.describe('AI Toolsets OAuth Connect popup', { tag: '@enterprise' }, () => {
         await pm.aiToolsetsOAuth.openToolset();
 
         await pm.aiToolsetsOAuth.expectReconnectRequired(RECONNECT_REQUIRED);
-        await pm.aiToolsetsOAuth.expectConnectedAs(pm.aiToolsetsOAuth.connectedAsText);
+        await pm.aiToolsetsOAuth.expectNotConnected();
 
-        await pm.aiToolsetsOAuth.clickReconnectAndWaitForPopup();
+        await pm.aiToolsetsOAuth.clickConnectAndWaitForPopup();
 
         await pm.aiToolsetsOAuth.expectNoReconnectRequired();
         await pm.aiToolsetsOAuth.expectConnectedAs(pm.aiToolsetsOAuth.connectedAsText);
