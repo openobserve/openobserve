@@ -958,6 +958,17 @@ describe("assistant formatters", () => {
       setLocale("de");
       expect(formatRelative(NOW - 3 * 60_000, NOW)).toBe("vor 3 Min.");
     });
+
+    it("picks the unit after rounding, so the edge of a unit reads as the next one", () => {
+      setLocale("en-us");
+      expect(formatRelative(NOW - 3_569_000, NOW)).toBe("59 min. ago");
+      expect(formatRelative(NOW - 3_599_000, NOW)).toBe("1 hr. ago");
+      expect(formatRelative(NOW + 3_599_000, NOW)).toBe("in 1 hr.");
+      expect(formatRelative(NOW - 23.4 * 3_600_000, NOW)).toBe("23 hr. ago");
+      expect(formatRelative(NOW - 23.6 * 3_600_000, NOW)).toBe("yesterday");
+      expect(formatRelative(NOW - 29.6 * 86_400_000, NOW)).toBe("last mo.");
+      expect(formatRelative(NOW - 360 * 86_400_000, NOW)).toBe("last yr.");
+    });
   });
 
   describe("formatElapsed", () => {
