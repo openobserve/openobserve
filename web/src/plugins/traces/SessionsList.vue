@@ -429,6 +429,7 @@ const {
   agentsLoaded,
   agentsError,
   agentsOrg,
+  agentsWindow,
   fetchPage,
   cancelAll,
 } = useSessions();
@@ -551,6 +552,7 @@ const sessionSortFieldMap: Record<string, SessionSortField> = {
 // module scoping is unchanged.
 const {
   loadAgents,
+  agentsLoadedFor,
   cancelAgents,
   agentsLoadFailed,
   noAgentIdentity,
@@ -571,6 +573,7 @@ const {
   activeStream,
   agents,
   agentsLoaded,
+  agentsWindow,
   agentsError,
   availableStreams,
   orgId: () => store.state.selectedOrganization?.identifier,
@@ -1012,18 +1015,18 @@ async function loadSessions(
     !loading.value &&
     loadedPageFits(orgId, range)
   ) {
+    const cachedStart = loadedStartTime.value ?? start;
+    const cachedEnd = loadedEndTime.value ?? end;
     if (
       filterMode.value === "stream" &&
       modeExplicit.value &&
       genAiAgentMappingAccess.allowed &&
-      !agentsLoaded.value
+      !agentsLoadedFor(cachedStart, cachedEnd)
     ) {
-      const cachedStart = loadedStartTime.value ?? start;
-      const cachedEnd = loadedEndTime.value ?? end;
       const gen = loadGen;
       void ensureStreamsLoaded().then(() => {
         if (gen !== loadGen || currentOrg() !== orgId) return;
-        if (availableStreams.value.length > 0 && !agentsLoaded.value) {
+        if (availableStreams.value.length > 0 && !agentsLoadedFor(cachedStart, cachedEnd)) {
           void loadAgents(cachedStart, cachedEnd, false);
         }
       });

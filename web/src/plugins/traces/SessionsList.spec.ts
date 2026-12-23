@@ -34,6 +34,7 @@ const mockAgents = ref<any[]>([]);
 const mockAgentsLoaded = ref(false);
 const mockAgentsError = ref<"forbidden" | "failed" | null>(null);
 const mockAgentsOrg = ref<string | null>(null);
+const mockAgentsWindow = ref("");
 const mockFetchPage = vi.fn();
 const mockCancelAll = vi.fn();
 const mockListAgents = vi.fn();
@@ -67,6 +68,7 @@ vi.mock("./composables/useSessions", () => ({
     agentsLoaded: mockAgentsLoaded,
     agentsError: mockAgentsError,
     agentsOrg: mockAgentsOrg,
+    agentsWindow: mockAgentsWindow,
     fetchPage: mockFetchPage,
     cancelAll: mockCancelAll,
   })),
@@ -295,6 +297,7 @@ beforeEach(() => {
   mockAgentsLoaded.value = false;
   mockAgentsError.value = null;
   mockAgentsOrg.value = null;
+  mockAgentsWindow.value = "";
   mockRouteQuery = {};
   mockOrgId = "test-org";
   mockTimezone = undefined;
@@ -1381,6 +1384,37 @@ describe("SessionsList — cancel and the back-navigation cache", () => {
     await wrapper.vm.refresh(3000, 4000, false);
     await flushPromises();
     expect(mockFetchPage).toHaveBeenCalledWith("test-stream", 3000, 4000, 0, 20, "");
+  });
+
+  it("reads the agents of the cached rows' window when the page was left before they landed", async () => {
+    const agent = (name: string) => ({
+      name,
+      source_stream: "test-stream",
+      source_stream_type: "traces",
+    });
+    const [startA, endA, startB, endB] = [60_000, 120_000, 600_000, 660_000];
+    const wrapper = await mountCached();
+    mockListAgents.mockResolvedValueOnce({ agents: [agent("window-a")] });
+    await wrapper.vm.refresh(startA, endA);
+    await flushPromises();
+    expect(mockAgents.value.map((a) => a.name)).toEqual(["window-a"]);
+
+    mockListAgents.mockReturnValueOnce(new Promise(() => {}));
+    await wrapper.vm.refresh(startB, endB);
+    mockLoadedStartTime.value = startB;
+    mockLoadedEndTime.value = endB;
+    mockLoadedRangeKey.value = `absolute:${startB}-${endB}`;
+    mountedWrappers.splice(mountedWrappers.indexOf(wrapper), 1);
+    wrapper.unmount();
+
+    queryClient.clear();
+    mockFetchPage.mockClear();
+    mockListAgents.mockResolvedValueOnce({ agents: [agent("window-b")] });
+    const returned = await mountComponent();
+    await returned.vm.refresh(startB, endB, false);
+    await flushPromises();
+    expect(mockFetchPage).not.toHaveBeenCalled();
+    expect(mockAgents.value.map((a) => a.name)).toEqual(["window-b"]);
   });
 
   it("requests no agents for a cached list that unmounts before its streams load", async () => {
