@@ -34137,6 +34137,15 @@
       "removed": "Hiçbir şey gönderilmiyor: Slack uygulaması {workspace} içinden kaldırıldı, bu yüzden bugünkü özet gönderilmedi. Seçimleriniz korunuyor. Devam etmek için uygulamayı Genel bölümünde yeniden yükleyin.",
       "removedWithCounts": "Hiçbir şey gönderilmiyor: Slack uygulaması {workspace} içinden kaldırıldı, bu yüzden bugünkü özet ({counts}) gönderilmedi. Seçimleriniz korunuyor. Devam etmek için uygulamayı Genel bölümünde yeniden yükleyin.",
       "goToReinstall": "Yeniden yüklemeye git",
+      "failing": {
+        "since": "{channel} kanalına yapılan gönderimler {when} tarihinden beri başarısız oluyor.",
+        "now": "{channel} kanalına yapılan gönderimler başarısız oluyor.",
+        "tokenRevoked": "Slack, uygulamanın {workspace} çalışma alanına erişimini iptal etti. Devam etmek için uygulamayı Genel bölümünden yeniden yükleyin.",
+        "appGone": "Bu kanalın kaydedildiği Slack uygulaması artık bağlı değil. Devam etmek için kanalı yeniden seçin.",
+        "notInChannel": "OpenObserve {channel} kanalında değil. Slack'te {channel} kanalında /invite {'@'}OpenObserve yazın veya başka bir kanal seçin.",
+        "channelGone": "Kanal arşivlendi veya silindi. Devam etmek için başka bir kanal seçin.",
+        "other": "OpenObserve oraya gönderi paylaşamadı. Başarısız olmaya devam ederse uygulamayı Genel bölümünden yeniden yükleyin."
+      },
       "digestTime": "Günlük özet saati",
       "digestHelp": "Günde bir kez, yalnızca açık bir şey olduğunda. Açık bir şey olmayan günlerde hiçbir şey gönderilmez. Saat, saat dilimini korur; yeni bir ayar tarayıcınızın saat diliminde başlar.",
       "digestHelpShort": "Günde bir kez, yalnızca açık bir şey olduğunda.",

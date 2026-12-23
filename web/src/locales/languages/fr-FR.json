@@ -34137,6 +34137,15 @@
       "removed": "Rien n'est publié : l'application Slack a été retirée de {workspace}, le récapitulatif d'aujourd'hui n'a donc pas été envoyé. Vos choix sont conservés. Réinstallez l'application dans Général pour reprendre.",
       "removedWithCounts": "Rien n'est publié : l'application Slack a été retirée de {workspace}, le récapitulatif d'aujourd'hui ({counts}) n'a donc pas été envoyé. Vos choix sont conservés. Réinstallez l'application dans Général pour reprendre.",
       "goToReinstall": "Aller à Réinstaller",
+      "failing": {
+        "since": "Les envois de messages dans {channel} échouent depuis {when}.",
+        "now": "Les envois de messages dans {channel} échouent.",
+        "tokenRevoked": "Slack a révoqué l'accès de l'application à {workspace}. Réinstallez l'application dans Général pour reprendre.",
+        "appGone": "L'application Slack avec laquelle ce canal a été enregistré n'est plus connectée. Sélectionnez à nouveau le canal pour reprendre.",
+        "notInChannel": "OpenObserve n'est pas dans {channel}. Dans Slack, saisissez /invite {'@'}OpenObserve dans {channel}, ou choisissez un autre canal.",
+        "channelGone": "Le canal a été archivé ou supprimé. Choisissez un autre canal pour reprendre.",
+        "other": "OpenObserve n'a pas pu y publier. Si cela continue d'échouer, réinstallez l'application dans Général."
+      },
       "digestTime": "Heure du récapitulatif quotidien",
       "digestHelp": "Une fois par jour, uniquement lorsqu'un élément est ouvert. Si rien n'est ouvert, rien n'est publié ce jour-là. L'heure conserve son fuseau horaire ; une nouvelle configuration utilise par défaut le fuseau horaire de votre navigateur.",
       "digestHelpShort": "Une fois par jour, uniquement lorsqu'un élément est ouvert.",

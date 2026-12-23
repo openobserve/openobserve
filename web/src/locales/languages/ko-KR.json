@@ -34137,6 +34137,15 @@
       "removed": "게시되는 내용이 없습니다: {workspace}에서 Slack 앱이 제거되어 오늘의 다이제스트가 전송되지 않았습니다. 선택한 설정은 유지됩니다. 재개하려면 General에서 앱을 다시 설치하세요.",
       "removedWithCounts": "게시되는 내용이 없습니다: {workspace}에서 Slack 앱이 제거되어 오늘의 다이제스트({counts})가 전송되지 않았습니다. 선택한 설정은 유지됩니다. 재개하려면 General에서 앱을 다시 설치하세요.",
       "goToReinstall": "재설치로 이동",
+      "failing": {
+        "since": "{channel}에 게시하는 작업이 {when}부터 실패하고 있습니다.",
+        "now": "{channel}에 게시하는 작업이 실패하고 있습니다.",
+        "tokenRevoked": "Slack이 {workspace}에 대한 앱의 액세스를 취소했습니다. 계속하려면 일반에서 앱을 다시 설치하세요.",
+        "appGone": "이 채널이 저장될 때 사용된 Slack 앱이 더 이상 연결되어 있지 않습니다. 계속하려면 채널을 다시 선택하세요.",
+        "notInChannel": "OpenObserve가 {channel}에 없습니다. Slack에서 {channel}에 /invite {'@'}OpenObserve를 입력하거나 다른 채널을 선택하세요.",
+        "channelGone": "채널이 보관되거나 삭제되었습니다. 계속하려면 다른 채널을 선택하세요.",
+        "other": "OpenObserve가 해당 채널에 게시하지 못했습니다. 계속 실패하면 일반에서 앱을 다시 설치하세요."
+      },
       "digestTime": "일일 다이제스트 시간",
       "digestHelp": "하루 한 번, 열려 있는 항목이 있을 때만 전송합니다. 열려 있는 항목이 없는 날에는 아무것도 게시하지 않습니다. 시간은 지정된 시간대를 유지하며, 새 설정은 브라우저의 시간대에서 시작합니다.",
       "digestHelpShort": "하루 한 번, 열려 있는 항목이 있을 때만 전송합니다.",
