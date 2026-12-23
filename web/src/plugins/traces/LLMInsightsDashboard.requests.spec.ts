@@ -291,6 +291,12 @@ describe("LLMInsightsDashboard — requests to the server", () => {
       switchAgent: await requestsOf(pick("beta")),
       returnToFirst: await requestsOf(pick("alpha")),
       refresh: await requestsOf(() => (page.vm as any).refresh()),
+      // As the page does it for a relative range: the window moves with the refresh key.
+      refreshRelative: await requestsOf(async () => {
+        const [startTime, endTime] = [WINDOW.startTime, WINDOW.endTime].map((t) => t + 60_000_000);
+        await page.setProps({ startTime, endTime, refreshKey: 1 });
+        await (page.vm as any).refresh(startTime, endTime);
+      }),
       search: await requestsOf(() => (page.vm as any).applySearch("span_status = 'ERROR'")),
     };
     expect(counts).toEqual({
@@ -299,6 +305,7 @@ describe("LLMInsightsDashboard — requests to the server", () => {
       switchAgent: { searches: 12, agents: 0, versions: 0, health: 1 },
       returnToFirst: { searches: 0, agents: 0, versions: 0, health: 0 },
       refresh: { searches: 12, agents: 1, versions: 1, health: 1 },
+      refreshRelative: { searches: 12, agents: 1, versions: 1, health: 1 },
       // One more search checks the filter's syntax first.
       search: { searches: 13, agents: 0, versions: 0, health: 0 },
     });
