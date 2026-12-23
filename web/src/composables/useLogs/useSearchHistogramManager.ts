@@ -68,11 +68,10 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
       resetHistogramWithError(errMsg, -1);
     }
 
-    if (!searchObj.data.queryResults?.hits?.length) {
+    // A VRL can drop every row of a page while later pages still have some.
+    if (!searchObj.data.queryResults?.hits?.length && !queryReq.query.query_fn) {
       return;
     }
-
-    const isFromZero = queryReq.query.from == 0 && searchObj.data.queryResults.hits?.length > 0;
 
     const _shouldShowHistogram = shouldShowHistogram(parsedSQL);
 
@@ -81,45 +80,42 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
 
     if (_shouldShowHistogram) {
       searchObj.meta.refreshHistogram = false;
-      if (searchObj.data.queryResults.hits?.length > 0) {
-        searchObjDebug["histogramStartTime"] = performance.now();
-        resetHistogramError();
+      searchObjDebug["histogramStartTime"] = performance.now();
+      resetHistogramError();
 
-        searchObj.loadingHistogram = true;
-        searchObj.loadingHistogramProgressPercentage = 0;
+      searchObj.loadingHistogram = true;
+      searchObj.loadingHistogramProgressPercentage = 0;
 
-        await generateHistogramSkeleton();
+      await generateHistogramSkeleton();
 
-        const payload = buildWebSocketPayload(
-          searchObj.data.histogramQuery,
-          false,
-          "histogram",
-          {},
-          meta?.clear_cache,
-        );
+      const payload = buildWebSocketPayload(
+        searchObj.data.histogramQuery,
+        false,
+        "histogram",
+        {},
+        meta?.clear_cache,
+      );
 
-        if (callbacks) {
-          payload.onData = callbacks.onData;
-          payload.onError = callbacks.onError;
-          payload.onComplete = callbacks.onComplete;
-        }
-
-        payload.queryReq.query.sql = searchObj.data.histogramQuery.query.sql.replace(
-          "[INTERVAL]",
-          searchObj.meta.resultGrid.chartInterval,
-        );
-
-        payload.meta = {
-          isHistogramOnly: searchObj.meta.histogramDirtyFlag,
-          is_ui_histogram: true,
-        };
-        if (generationId !== null && generationId !== undefined)
-          payload.generationId = generationId;
-
-        initializeSearchConnection(payload);
-
-        addTraceId(payload.traceId);
+      if (callbacks) {
+        payload.onData = callbacks.onData;
+        payload.onError = callbacks.onError;
+        payload.onComplete = callbacks.onComplete;
       }
+
+      payload.queryReq.query.sql = searchObj.data.histogramQuery.query.sql.replace(
+        "[INTERVAL]",
+        searchObj.meta.resultGrid.chartInterval,
+      );
+
+      payload.meta = {
+        isHistogramOnly: searchObj.meta.histogramDirtyFlag,
+        is_ui_histogram: true,
+      };
+      if (generationId !== null && generationId !== undefined) payload.generationId = generationId;
+
+      initializeSearchConnection(payload);
+
+      addTraceId(payload.traceId);
     } else if (searchObj.meta.sqlMode && isLimitQuery(parsedSQL)) {
       resetHistogramWithError(t("search.histogramUnavailableForQueries"), -1);
       searchObj.meta.histogramDirtyFlag = false;
@@ -129,7 +125,7 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
         isWithQuery(parsedSQL) ||
         !searchObj.data.queryResults.is_histogram_eligible)
     ) {
-      if (shouldGetPageCount(queryReq, parsedSQL) && isFromZero) {
+      if (shouldGetPageCount(queryReq, parsedSQL)) {
         // Set now, not in the deferred call, so the interim page total never reads as final.
         searchObj.loadingHistogram = true;
         setTimeout(async () => {
@@ -152,7 +148,7 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
       }
       searchObj.meta.histogramDirtyFlag = false;
     } else {
-      if (shouldGetPageCount(queryReq, parsedSQL) && isFromZero) {
+      if (shouldGetPageCount(queryReq, parsedSQL)) {
         searchObj.loadingHistogram = true;
         setTimeout(async () => {
           searchObjDebug["pagecountStartTime"] = performance.now();
@@ -180,11 +176,6 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
     },
     generationId?: number,
   ) => {
-    if (searchObj.data.queryResults.total > queryReq.query.from + queryReq.query.size) {
-      searchObj.loadingHistogram = false;
-      return;
-    }
-
     // The caller already set loadingHistogram, so a throw here must clear it or the status row stays busy.
     try {
       searchObj.data.countErrorMsg = "";
@@ -225,6 +216,7 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
   const shouldGetPageCount = (queryReq: any, parsedSQL: any): boolean => {
     // The count request would re-run an EXPLAIN ANALYZE scan.
     if (searchObj.meta.sqlMode && isExplainQuery(searchObj.data.query)) return false;
+    if (!searchObj.meta.resultGrid.showPagination) return false;
     return shouldShowHistogram(parsedSQL) || (searchObj.meta.sqlMode && isLimitQuery(parsedSQL))
       ? false
       : true;

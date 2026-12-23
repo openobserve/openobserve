@@ -177,7 +177,6 @@ export const useSearchStreamRefactored = (t: TranslateFn) => {
     refreshPagination: paginationManager.refreshPagination,
     updateResult: paginationManager.updateResult,
     chunkedAppend: paginationManager.chunkedAppend,
-    shouldGetPageCount: paginationManager.shouldGetPageCount,
 
     // Utility methods
     validateFilterForMultiStream: queryBuilder.validateFilterForMultiStream,

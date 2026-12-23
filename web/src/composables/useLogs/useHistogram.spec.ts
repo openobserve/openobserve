@@ -252,9 +252,9 @@ describe("useHistogram Composable", () => {
       });
     });
 
-    it("leaves the total open when the histogram failed and only the rows probe counted", () => {
+    it("leaves the total open when the histogram failed and only the rows are known", () => {
       mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
-      mockState.searchObj.data.queryResults.total = 101;
+      mockState.searchObj.data.queryResults.total = 0;
       mockState.searchObj.data.histogram.errorMsg = "Error# 500";
 
       expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({ end: 100, total: "100+" });
@@ -264,6 +264,7 @@ describe("useHistogram Composable", () => {
       mockState.searchObj.meta.resultGrid.rowsPerPage = 50;
       mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
       mockState.searchObj.data.queryResults.total = 100;
+      mockState.searchObj.data.queryResults.aggs = [{ zo_sql_num: 100 }];
       mockState.searchObj.data.histogram.errorMsg = "Histogram is not available for limit queries.";
       mockState.searchObj.data.histogram.errorCode = -1;
 
@@ -281,6 +282,7 @@ describe("useHistogram Composable", () => {
     it("carries the exact total beside the compact label once it is rounded", () => {
       mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
       mockState.searchObj.data.queryResults.total = 3000;
+      mockState.searchObj.data.queryResults.aggs = [{ zo_sql_num: 3000 }];
 
       expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({
         total: "3.0K",

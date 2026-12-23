@@ -29,7 +29,7 @@ const createMockState = () => ({
     meta: {
       sqlMode: false,
       refreshHistogram: false,
-      resultGrid: { chartInterval: "1m" },
+      resultGrid: { chartInterval: "1m", showPagination: true },
       histogramDirtyFlag: false,
     },
     loading: false,
@@ -198,6 +198,16 @@ describe("useSearchHistogramManager", () => {
 
       expect(buildWebSocketPayload).not.toHaveBeenCalled();
       expect(initializeSearchConnection).not.toHaveBeenCalled();
+      expect(mockState.searchObj.loadingHistogram).toBe(false);
+
+      // The VRL may have dropped the page, so the total is still needed.
+      buildWebSocketPayload.mockReturnValue({ queryReq: { query: {} }, traceId: "t" });
+      await histogramManager.processHistogramRequest(
+        { query: { ...queryReq.query, query_fn: "LmEgPSAx" } },
+        buildWebSocketPayload,
+        initializeSearchConnection,
+      );
+      expect(initializeSearchConnection).toHaveBeenCalledTimes(1);
     });
 
     it("should show the unavailable notice for any multi-stream search", async () => {
@@ -268,23 +278,23 @@ describe("useSearchHistogramManager", () => {
   });
 
   describe("page-count follow-up without a histogram", () => {
-    const runWithoutHistogram = (total: number) => {
+    const runWithoutHistogram = () => {
       mockHistogramFunctions.isHistogramEnabled.mockReturnValue(false);
-      mockState.searchObj.data.queryResults = { hits: [{ id: 1 }], total } as any;
+      mockState.searchObj.data.queryResults = { hits: [{ id: 1 }] } as any;
       const build = vi.fn(() => ({ traceId: "t-count", queryReq: { query: {} } }));
       const init = vi.fn();
-      histogramManager.processHistogramRequest({ query: { from: 0, size: 51 } }, build, init);
+      histogramManager.processHistogramRequest({ query: { from: 0, size: 50 } }, build, init);
       return { build, init };
     };
 
     it("marks the count as loading before the deferred request goes out", () => {
-      const { init } = runWithoutHistogram(51);
+      const { init } = runWithoutHistogram();
       expect(init).not.toHaveBeenCalled();
       expect(mockState.searchObj.loadingHistogram).toBe(true);
     });
 
     it("sends the deferred count request and keeps the count loading", async () => {
-      const { init } = runWithoutHistogram(51);
+      const { init } = runWithoutHistogram();
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(init).toHaveBeenCalledTimes(1);
       expect(mockState.searchObj.loadingHistogram).toBe(true);
@@ -293,42 +303,18 @@ describe("useSearchHistogramManager", () => {
     it("settles the count when building the deferred request throws", async () => {
       vi.spyOn(console, "error").mockImplementation(() => {});
       mockHistogramFunctions.isHistogramEnabled.mockReturnValue(false);
-      mockState.searchObj.data.queryResults = { hits: [{ id: 1 }], total: 51 } as any;
+      mockState.searchObj.data.queryResults = { hits: [{ id: 1 }] } as any;
       const build = vi.fn(() => {
         throw new Error("bad payload");
       });
-      histogramManager.processHistogramRequest({ query: { from: 0, size: 51 } }, build, vi.fn());
+      histogramManager.processHistogramRequest({ query: { from: 0, size: 50 } }, build, vi.fn());
       expect(mockState.searchObj.loadingHistogram).toBe(true);
       await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(mockState.searchObj.loadingHistogram).toBe(false);
-    });
-
-    it("settles the count when the hits already prove the total", async () => {
-      const { init } = runWithoutHistogram(500);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(init).not.toHaveBeenCalled();
       expect(mockState.searchObj.loadingHistogram).toBe(false);
     });
   });
 
   describe("getPageCountThroughSocket", () => {
-    it("should return early if total exceeds current page", async () => {
-      // Use mockState directly
-      mockState.searchObj.data.queryResults = { total: 500 };
-
-      const queryReq = { query: { from: 0, size: 100 } };
-      const buildWebSocketPayload = vi.fn();
-      const initializeSearchConnection = vi.fn();
-
-      await histogramManager.getPageCountThroughSocket(
-        queryReq,
-        buildWebSocketPayload,
-        initializeSearchConnection,
-      );
-
-      expect(buildWebSocketPayload).not.toHaveBeenCalled();
-    });
-
     it("should make page count request with correct modifications", async () => {
       // Use mockState directly
       mockState.searchObj.data.queryResults = { total: 50 };

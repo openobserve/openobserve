@@ -591,6 +591,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <!-- Empty slot opts out of OTable's default banner, which would shift the grid on every partition. -->
                   <template #loading-banner />
 
+                  <template v-if="emptyPage === 'dropped'" #empty>
+                    <OEmptyState
+                      illustration="logs"
+                      size="hero"
+                      :hide-action="true"
+                      :title="t('logs.vrlEmptyPage.title')"
+                      :description="t('logs.vrlEmptyPage.description')"
+                      data-test="logs-search-result-vrl-empty-page"
+                    />
+                  </template>
+
                   <!-- FTS-highlighted cell content; falls back to the plain value. -->
                   <template
                     v-for="col in tableColumns"
@@ -961,6 +972,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script lang="ts">
 import { logsPageCount } from "@/utils/logs/pageCount";
+import { emptyVrlPage } from "@/utils/logs/emptyVrlPage";
 import { announceInto } from "@/utils/announceInto";
 import {
   computed,
@@ -2782,7 +2794,10 @@ export default defineComponent({
 
     const hasResultRows = computed(() => (searchObj.data.queryResults?.hits?.length ?? 0) > 0);
     // First paint has nothing to show, so the skeleton is right; once rows exist we switch to `streaming` so partial results stay on screen.
-    const isResultsSkeleton = computed(() => searchObj.loading && !hasResultRows.value);
+    const emptyPage = computed(() => emptyVrlPage(searchObj));
+    const isResultsSkeleton = computed(
+      () => (searchObj.loading || emptyPage.value === "counting") && !hasResultRows.value,
+    );
     const isResultsStreaming = computed(() => searchObj.loading && hasResultRows.value);
     const { showLoader: showResultsLoader, scannedSize } = useResultsLoadingIndicator(
       searchObj,
@@ -3424,6 +3439,7 @@ export default defineComponent({
       noOfRecordsTitle,
       patternSummaryText,
       recordsChips,
+      emptyPage,
       patternChips,
       scrollPosition,
       rowsPerPageOptions,

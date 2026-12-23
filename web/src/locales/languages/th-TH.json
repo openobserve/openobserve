@@ -24014,6 +24014,10 @@
       "openHistory": "Open search history",
       "selectedRange": "the selected range"
     },
+    "vrlEmptyPage": {
+      "title": "ไม่มีแถวเหลืออยู่ในหน้านี้",
+      "description": "ฟังก์ชัน VRL ตัดแถวทั้งหมดในหน้านี้ออก หน้าอื่นอาจยังมีแถวอยู่"
+    },
     "chunkedContent": {
       "loadMore": "Load more ({loaded}KB / {total}KB)",
       "showingChunk": "Showing chunk {current} of {total}"

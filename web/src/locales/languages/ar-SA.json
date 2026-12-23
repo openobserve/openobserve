@@ -24016,6 +24016,10 @@
       "openHistory": "فتح سجل البحث",
       "selectedRange": "النطاق المختار"
     },
+    "vrlEmptyPage": {
+      "title": "لم تتبقَّ أي صفوف في هذه الصفحة",
+      "description": "أسقطت دالة VRL جميع الصفوف في هذه الصفحة. قد تحتوي الصفحات الأخرى على صفوف."
+    },
     "chunkedContent": {
       "loadMore": "تحميل المزيد ({loaded}KB / {total}KB)",
       "showingChunk": "عرض جزء {current} من {total}"

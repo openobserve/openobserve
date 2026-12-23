@@ -24016,6 +24016,10 @@
       "openHistory": "Apri la cronologia delle ricerche",
       "selectedRange": "la gamma selezionata"
     },
+    "vrlEmptyPage": {
+      "title": "Nessuna riga rimasta in questa pagina",
+      "description": "La funzione VRL ha scartato tutte le righe di questa pagina. Altre pagine potrebbero contenere ancora righe."
+    },
     "chunkedContent": {
       "loadMore": "Carica altro ({loaded}KB / {total}KB)",
       "showingChunk": "Mostra blocco {current} di {total}"

@@ -210,7 +210,6 @@ export const useSearchStream = (t: TranslateFn) => {
     refreshPagination: paginationManager.refreshPagination,
     updateResult: paginationManager.updateResult,
     chunkedAppend: paginationManager.chunkedAppend,
-    shouldGetPageCount: paginationManager.shouldGetPageCount,
 
     // Utility methods
     resolveFilterForStreams: queryBuilder.resolveFilterForStreams,

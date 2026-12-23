@@ -24016,6 +24016,10 @@
       "openHistory": "Abrir historial de búsqueda",
       "selectedRange": "el rango seleccionado"
     },
+    "vrlEmptyPage": {
+      "title": "No quedan filas en esta página",
+      "description": "La función VRL descartó todas las filas de esta página. Es posible que otras páginas aún tengan filas."
+    },
     "chunkedContent": {
       "loadMore": "Cargar más ({loaded}KB / {total}KB)",
       "showingChunk": "Mostrando fragmento {current} de {total}"

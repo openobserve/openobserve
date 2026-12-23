@@ -24011,6 +24011,10 @@
       "openHistory": "開啟搜尋歷史記錄",
       "selectedRange": "選定的範圍"
     },
+    "vrlEmptyPage": {
+      "title": "此頁沒有剩餘的資料列",
+      "description": "VRL 函式捨棄了此頁的所有資料列。其他頁面可能仍有資料。"
+    },
     "chunkedContent": {
       "loadMore": "載入更多（{loaded}KB / {total}KB）",
       "showingChunk": "顯示區塊 {current} / {total}"

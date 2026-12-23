@@ -83,33 +83,13 @@ export const useHistogram = () => {
       }
 
       let plusSign: string = "";
-      // Without the count's rows the total is only the page plus one, so more events may exist.
+      // With no count the total is only the rows on screen, so a full page means more events may exist.
       if (
-        endCount < totalCount &&
-        !searchObj.meta.showHistogram &&
-        !searchObj.data.queryResults.aggs?.length
-      ) {
-        plusSign = "+";
-      }
-
-      // Live ticks fetch only the newest page and no count, so a full page means more events exist.
-      if (
-        Number(searchObj.meta.refreshInterval ?? 0) > 0 &&
+        searchObj.meta.resultGrid.showPagination &&
+        searchObj.meta.jobId == "" &&
         !searchObj.data.queryResults.aggs?.length &&
         (searchObj.data.queryResults.hits?.length ?? 0) >= searchObj.meta.resultGrid.rowsPerPage
       ) {
-        plusSign = "+";
-      }
-
-      // A failed histogram leaves only the rows probe's page-plus-one total; code -1 means unavailable, not failed.
-      if (
-        searchObj.meta.showHistogram &&
-        searchObj.data.histogram?.errorMsg &&
-        searchObj.data.histogram?.errorCode !== -1 &&
-        !searchObj.data.queryResults.aggs?.length &&
-        endCount < totalCount
-      ) {
-        totalCount = endCount;
         plusSign = "+";
       }
 

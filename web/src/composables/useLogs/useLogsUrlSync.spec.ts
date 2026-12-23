@@ -314,7 +314,12 @@ describe("useLogsUrlSync (4c C7b URL timing)", () => {
       sharedPage.value = 3;
       noteGridQuery(token, 41);
       searchObj.meta.executed = { complete: true } as any;
+      searchObj.loadingHistogram = true;
       complete(41);
+      expect(goToPage).not.toHaveBeenCalled();
+
+      searchObj.loadingHistogram = false;
+      await flushPromises();
       expect(goToPage).toHaveBeenCalledWith(3);
       expect(sharedPageNotice.value).toBeNull();
       expect(sharedPage.value).toBeNull();

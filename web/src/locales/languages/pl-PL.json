@@ -24016,6 +24016,10 @@
       "openHistory": "Otwórz historię wyszukiwania",
       "selectedRange": "wybrany zakres"
     },
+    "vrlEmptyPage": {
+      "title": "Na tej stronie nie pozostały żadne wiersze",
+      "description": "Funkcja VRL odrzuciła wszystkie wiersze na tej stronie. Inne strony mogą nadal zawierać wiersze."
+    },
     "chunkedContent": {
       "loadMore": "Załaduj więcej ({loaded}KB / {total}KB)",
       "showingChunk": "Wyświetlanie fragmentu {current} z {total}"

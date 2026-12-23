@@ -369,7 +369,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         searchObj.data.queryResults.hasOwnProperty('hits') &&
                         searchObj.data.queryResults.hits.length == 0 &&
                         searchObj.loading === false &&
-                        searchObj.meta.searchApplied == true
+                        searchObj.meta.searchApplied == true &&
+                        !emptyVrlPage(searchObj)
                       "
                       class="flex h-full flex-col"
                       data-test="logs-search-no-events-found-text"
@@ -874,6 +875,7 @@ import {
   onUnmounted,
   onErrorCaptured,
 } from "vue";
+import { emptyVrlPage } from "@/utils/logs/emptyVrlPage";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -5336,6 +5338,7 @@ export default defineComponent({
       onPermalinkAddSearchTerm,
       runSearchAround,
       onSharedPageGo,
+      emptyVrlPage,
       refreshHistogramChart,
       onChangeInterval,
       onAutoIntervalTrigger,

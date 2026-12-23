@@ -24016,6 +24016,10 @@
       "openHistory": "検索履歴を開く",
       "selectedRange": "選択した範囲"
     },
+    "vrlEmptyPage": {
+      "title": "このページに表示できる行はありません",
+      "description": "VRL 関数によりこのページのすべての行が除外されました。他のページには行が残っている可能性があります。"
+    },
     "chunkedContent": {
       "loadMore": "さらに読み込む ({loaded}KB / {total}KB)",
       "showingChunk": "チャンク {current}/{total} を表示中"

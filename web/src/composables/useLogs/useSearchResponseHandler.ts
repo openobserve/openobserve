@@ -189,15 +189,6 @@ export const useSearchResponseHandler = () => {
       searchObj.data.queryResults.hits.push(...hits);
     }
 
-    if (searchObj.meta.refreshInterval == 0) {
-      updatePageCountTotal(
-        payload.queryReq,
-        response.content.results.hits.length,
-        searchObj.data.queryResults.hits.length,
-      );
-      trimPageCountExtraHit(payload.queryReq, searchObj.data.queryResults.hits.length);
-    }
-
     if (
       searchObj.data.queryResults.hits.length > 0 &&
       store.state.zoConfig.timestamp_column != "" &&
@@ -286,24 +277,6 @@ export const useSearchResponseHandler = () => {
         response.content.results.is_histogram_eligible;
     }
 
-    if (searchObj.meta.refreshInterval == 0) {
-      const parsedSQL = fnParsedSQL();
-      if (
-        countsPageFromHits(payload.queryReq, parsedSQL) &&
-        response.content.results.total === payload.queryReq.query.size
-      ) {
-        searchObj.data.queryResults.pageCountTotal =
-          payload.queryReq.query.size * searchObj.data.resultGrid.currentPage;
-      } else if (
-        countsPageFromHits(payload.queryReq, parsedSQL) &&
-        response.content.results.total != payload.queryReq.query.size
-      ) {
-        searchObj.data.queryResults.pageCountTotal =
-          payload.queryReq.query.size * Math.max(searchObj.data.resultGrid.currentPage - 1, 0) +
-          response.content.results.total;
-      }
-    }
-
     if (searchObj.data.queryResults) {
       searchObj.data.queryResults.time_offset = response.content?.time_offset;
     }
@@ -313,45 +286,6 @@ export const useSearchResponseHandler = () => {
     }
 
     if (isPagination) refreshPagination(true);
-  };
-
-  // Rows a VRL changed say nothing about the next page, so only the count query sets the total.
-  const countsPageFromHits = (queryReq: SearchRequestPayload, parsedSQL: any): boolean =>
-    !queryReq.query.query_fn && shouldGetPageCount(queryReq, parsedSQL);
-
-  const updatePageCountTotal = (
-    queryReq: SearchRequestPayload,
-    currentHits: number,
-    total: any,
-  ) => {
-    try {
-      const parsedSQL = fnParsedSQL();
-      if (countsPageFromHits(queryReq, parsedSQL) && total === queryReq.query.size) {
-        searchObj.data.queryResults.pageCountTotal =
-          searchObj.meta.resultGrid.rowsPerPage * searchObj.data.resultGrid.currentPage + 1;
-      } else if (countsPageFromHits(queryReq, parsedSQL) && total !== queryReq.query.size) {
-        searchObj.data.queryResults.pageCountTotal =
-          searchObj.meta.resultGrid.rowsPerPage *
-            Math.max(searchObj.data.resultGrid.currentPage - 1, 0) +
-          currentHits;
-      }
-    } catch (e: any) {
-      console.error("Error while updating page count total", e);
-    }
-  };
-
-  const trimPageCountExtraHit = (queryReq: SearchRequestPayload, total: any) => {
-    try {
-      const parsedSQL = fnParsedSQL();
-      if (countsPageFromHits(queryReq, parsedSQL) && total === queryReq.query.size) {
-        searchObj.data.queryResults.hits = searchObj.data.queryResults.hits.slice(
-          0,
-          searchObj.data.queryResults.hits.length - 1,
-        );
-      }
-    } catch (e: any) {
-      console.error("Error while trimming page count extra hit", e);
-    }
   };
 
   const handleHistogramStreamingHits = (
@@ -654,11 +588,6 @@ export const useSearchResponseHandler = () => {
     }
   };
 
-  const shouldGetPageCount = (queryReq: any, _parsedSQL: any): boolean => {
-    // Simplified version - implement full logic as needed
-    return !queryReq.query.sql?.includes("LIMIT") && !queryReq.query.sql?.includes("DISTINCT");
-  };
-
   // const refreshPagination = (regenerateFlag: boolean = false) => {
   //   // This would typically call a pagination composable
   //   // For now, it's a placeholder
@@ -678,8 +607,6 @@ export const useSearchResponseHandler = () => {
     handleSearchError,
     constructErrorMessage,
     setCancelSearchError,
-    updatePageCountTotal,
-    trimPageCountExtraHit,
   };
 };
 

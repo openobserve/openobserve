@@ -327,14 +327,14 @@ describe("transport binding (AC4.1, P2 records)", () => {
       signature: run().readSignature(),
     });
 
-  it("captures pendingExecution.req at the transport boundary, after the page-count extra row", () => {
+  it("captures pendingExecution.req at the transport boundary, asking for one page of rows", () => {
     const connection = useSearchConnection((key: string) => key as any);
     const generation = openGrid();
     const queryReq: any = { query: { sql: 'select * from "app"', from: 0, size: 50 } };
     connection.getDataThroughStream(queryReq, false, callbacks, generation.id);
 
     expect(sentPayloads).toHaveLength(1);
-    expect(sentPayloads[0].query.size).toBe(51);
+    expect(sentPayloads[0].query.size).toBe(50);
     expect(fakeSearchObj.value.meta.pendingExecution.req).toEqual(sentPayloads[0]);
     expect(fakeSearchObj.value.data.resultGrid.hitsSettled).toBe(false);
   });

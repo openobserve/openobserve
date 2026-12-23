@@ -24016,6 +24016,10 @@
       "openHistory": "Ouvrir l'historique des recherches",
       "selectedRange": "la plage sélectionnée"
     },
+    "vrlEmptyPage": {
+      "title": "Aucune ligne restante sur cette page",
+      "description": "La fonction VRL a supprimé toutes les lignes de cette page. D'autres pages peuvent encore contenir des lignes."
+    },
     "chunkedContent": {
       "loadMore": "Charger plus ({loaded} Ko / {total} Ko)",
       "showingChunk": "Affichage du bloc {current} sur {total}"
