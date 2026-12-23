@@ -36,7 +36,7 @@ export interface ValuesPlan {
   wholeStream?: boolean;
 }
 
-/** What a run asks of every field's values, read once so a field can be counted for an earlier run. */
+/** What a run asks of every field's values, read once so open fields can be compared with it when it lands. */
 export interface ValuesQuery {
   context: string;
   perStreamQueries: Record<string, string>;

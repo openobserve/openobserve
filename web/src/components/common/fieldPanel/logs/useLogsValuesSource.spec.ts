@@ -315,32 +315,35 @@ describe("useLogsValuesSource run tracking", () => {
       run();
     });
 
-    it("forgets the runs before it, so a field opened after switching back reads the editor", async () => {
+    it("forgets the runs before it, so none of them marks a field opened after switching back", async () => {
       editor = "b";
       const running = source.noteRun();
       await switchTo("s1,s2");
       await switchTo("s1");
-      source.markStaleFields(running);
       editor = "c";
       source.openField(field);
-      expect(sentSql()).toEqual(["c"]);
+      await settle();
+      source.markStaleFields(running);
+      expect(status()).toBeNull();
     });
 
     it("keeps a run that started with the new streams", async () => {
       const switched = switchTo("s2");
       editor = "b";
-      run();
+      const running = source.noteRun();
       await switched;
       editor = "c";
       source.openField(field);
-      expect(sentSql()).toEqual(["b"]);
+      await settle();
+      source.markStaleFields(running);
+      expect(status()).toBe("stale");
     });
 
-    it("keeps the last run when only the panel was hidden", () => {
+    it("reads the editor when a field is opened after the panel was hidden", () => {
       source.closeAll();
       editor = "b";
       source.openField(field);
-      expect(sentSql()).toEqual(["a"]);
+      expect(sentSql()).toEqual(["b"]);
     });
   });
 
@@ -428,16 +431,67 @@ describe("useLogsValuesSource run tracking", () => {
     });
   });
 
-  it("marks a refresh that lands after a run which had already started", async () => {
+  it.each([
+    ["leaves a refresh for the query of a run already started", "c", null],
+    ["marks a refresh for another query than a run already started", "d", "stale"],
+  ])("%s", async (_label, edited, expected) => {
     editor = "b";
     run();
     editor = "c";
     const id = source.noteRun();
+    editor = edited;
     source.refreshValues("method");
     await nextTick();
     source.markStaleFields(id);
     expect(status()).toBe("refreshing");
     await settle("POST");
+    expect(status()).toBe(expected);
+  });
+
+  describe("a refresh for an edit not yet run", () => {
+    const runByHand = () => source.markStaleFields(source.noteRun({ manual: true }));
+
+    beforeEach(async () => {
+      runByHand();
+      expect(status()).toBe("stale");
+      editor = "b";
+      expect(inFlight).toHaveLength(0);
+      source.refreshValues("method");
+      expect(sentSql()).toEqual(["b"]);
+      await settle("POST");
+    });
+
+    it("asks the edited query and stays unmarked, through later edits and ticks too", async () => {
+      expect(status()).toBeNull();
+      expect(values()).toEqual([{ key: "POST", count: 1 }]);
+      editor = "c";
+      tick();
+      await nextTick();
+      expect(status()).toBeNull();
+      expect(inFlight).toHaveLength(0);
+    });
+
+    it("is left alone by an auto run of that edit, and marked by one of another query", () => {
+      run();
+      expect(status()).toBeNull();
+      editor = "a";
+      run();
+      expect(status()).toBe("stale");
+    });
+
+    it("is marked by the user's own run of that edit", () => {
+      runByHand();
+      expect(status()).toBe("stale");
+    });
+  });
+
+  it("keeps nothing of a forgotten run, and still marks for a newer one", () => {
+    editor = "b";
+    const forgotten = source.noteRun({ manual: true });
+    source.forgetRun(forgotten);
+    source.markStaleFields(forgotten);
+    expect(status()).toBeNull();
+    run();
     expect(status()).toBe("stale");
   });
 
@@ -517,6 +571,31 @@ describe("useLogsValuesSource run tracking", () => {
       expect(status()).toBeNull();
     });
 
+    it.each([
+      ["leaves a field refreshed while it loads", "a", null],
+      ["marks a field refreshed for another query while it loads", "b", "stale"],
+    ])("%s", async (_label, edited, expected) => {
+      runByHand();
+      const id = source.noteRun({ manual: true });
+      editor = edited;
+      source.refreshValues("method");
+      await settle();
+      expect(status()).toBeNull();
+      source.markStaleFields(id);
+      expect(status()).toBe(expected);
+    });
+
+    it("stays stale when a run stops a refresh begun while another manual run loaded", async () => {
+      runByHand();
+      source.noteRun({ manual: true });
+      source.refreshValues("method");
+      await nextTick();
+      const id = source.noteRun();
+      expect(status()).toBe("stale");
+      source.markStaleFields(id);
+      expect(status()).toBe("stale");
+    });
+
     it("goes back to stale when the next run stops the refresh", async () => {
       runByHand();
       source.refreshValues("method");
@@ -567,9 +646,9 @@ describe("useLogsValuesSource run tracking", () => {
     run();
     expect(status()).toBe("stale");
     captureFails = false;
-    source.closeField("method");
-    source.openField(field);
-    expect(sentSql()).toEqual(["b"]);
+    source.refreshValues("method");
+    source.noteRun();
+    expect(status()).toBe("stale");
   });
 
   it("treats a recount that asks no stream as failed and keeps the old counts", async () => {
@@ -596,24 +675,25 @@ describe("useLogsValuesSource run tracking", () => {
     expect(inFlight[0].payload.queryReq.size).toBe(20);
   });
 
-  it("loads a field opened mid-run for the last successful run and marks it once that run lands", async () => {
+  it("loads a field opened mid-run for the edited query and marks it once that run lands", async () => {
     source.closeField("method");
     editor = "b";
     const id = source.noteRun();
     editor = "c";
     source.openField(field);
-    expect(sentSql()).toEqual(["a"]);
+    expect(sentSql()).toEqual(["c"]);
     await settle();
     source.markStaleFields(id);
     expect(status()).toBe("stale");
   });
 
-  it("lets a run noted and never settled change nothing a later open reads", async () => {
+  it("marks nothing for a run noted and never settled", async () => {
     editor = "b";
     source.noteRun();
     editor = "c";
+    expect(status()).toBeNull();
     reopen();
-    expect(sentSql()).toEqual(["a"]);
+    await settle();
     expect(status()).toBeNull();
   });
 
@@ -622,14 +702,13 @@ describe("useLogsValuesSource run tracking", () => {
     const patterns = source.noteRun();
     editor = "c";
     const grid = source.noteRun();
-    source.markStaleFields(patterns);
+    editor = "b";
     reopen();
-    expect(sentSql()).toEqual(["b"]);
     await settle();
+    source.markStaleFields(patterns);
+    expect(status()).toBeNull();
     source.markStaleFields(grid);
     expect(status()).toBe("stale");
-    reopen();
-    expect(sentSql()).toEqual(["c"]);
   });
 
   it("ignores a run that is older than the last one or already landed", async () => {
@@ -643,8 +722,6 @@ describe("useLogsValuesSource run tracking", () => {
     source.markStaleFields(older);
     source.markStaleFields(newer);
     expect(status()).toBeNull();
-    reopen();
-    expect(sentSql()).toEqual(["c"]);
   });
 
   it("marks a field after a run whose regions differ, but not for another order of them", async () => {

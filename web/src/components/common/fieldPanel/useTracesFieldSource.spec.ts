@@ -900,14 +900,14 @@ describe("useTracesFieldSource", () => {
       expect(statusOf("k8s_pod")).toBe("stale");
     });
 
-    it("keeps an edit that was never run from marking or moving the open fields", async () => {
+    it("reads a field opened after an unrun edit for that edit, and marks no open field", async () => {
       await openTwo();
       harness.searchObj.data.editorValue = "service_name = 'api'";
       harness.source.markStaleFields();
       expect(statusOf("zebra")).toBeNull();
-      harness.source.openField(fieldByName(harness.source, "service_name"));
-      expect(lastSql()).toBe(`SELECT * FROM "default"`);
-      expect(statusOf("service_name")).toBeNull();
+      harness.source.openField(fieldByName(harness.source, "span_status"));
+      expect(lastSql()).toBe(`SELECT * FROM "default" WHERE service_name = 'api'`);
+      expect(statusOf("span_status")).toBeNull();
     });
 
     it("leaves a field alone when only its own condition changed", async () => {
@@ -954,16 +954,16 @@ describe("useTracesFieldSource", () => {
       expect(statusOf("zebra")).toBe("stale");
     });
 
-    it("recounts only the clicked field, once, for the last run's query and range", async () => {
+    it("recounts only the clicked field, once, for the page's query and range, though not run", async () => {
       await openTwo();
       harness.searchObj.data.editorValue = "service_name = 'api'";
-      harness.searchObj.data.datetime = { startTime: 300, endTime: 400 };
       run(harness);
       harness.searchObj.data.editorValue = "service_name = 'not run'";
+      harness.searchObj.data.datetime = { startTime: 300, endTime: 400 };
       harness.source.refreshValues!("zebra");
       expect(valuesMock.fetchFieldValues).toHaveBeenCalledTimes(1);
       expect(lastRequest()).toMatchObject({ fields: ["zebra"], start_time: 300, end_time: 400 });
-      expect(lastSql()).toBe(`SELECT * FROM "default" WHERE service_name = 'api'`);
+      expect(lastSql()).toBe(`SELECT * FROM "default" WHERE service_name = 'not run'`);
       expect(statusOf("zebra")).toBe("refreshing");
       expect(statusOf("k8s_pod")).toBe("stale");
       await settle("zebra");
@@ -1126,7 +1126,7 @@ describe("useTracesFieldSource", () => {
         harness.source.noteRun({ manual: true });
         harness.source.markStaleFields();
         expect(statusOf("zebra")).toBeNull();
-        run(harness);
+        harness.source.noteRun();
         harness.source.landRun();
         harness.source.markStaleFields();
         expect(statusOf("zebra")).toBe("stale");
@@ -1144,6 +1144,61 @@ describe("useTracesFieldSource", () => {
         expect(statusOf("zebra")).toBe("stale");
         expect(statusOf("service_name")).toBeNull();
       });
+
+      it.each([
+        ["leaves a field refreshed while it loads", "", null],
+        ["marks a field refreshed for another query while it loads", "k8s_ns = '1'", "stale"],
+      ])("%s", async (_label, edited, expected) => {
+        await openTwo();
+        runByHand();
+        harness.source.noteRun({ manual: true });
+        harness.searchObj.data.editorValue = edited;
+        harness.source.refreshValues!("zebra");
+        await settle("zebra");
+        expect(statusOf("zebra")).toBeNull();
+        harness.source.landRun();
+        harness.source.markStaleFields();
+        expect(statusOf("zebra")).toBe(expected);
+      });
+
+      it.each(["zebra", "duration"])(
+        "refreshes %s for an edit not yet run, unmarked until a run of another query or by hand",
+        async (name) => {
+          await openTwo();
+          harness.source.openField(fieldByName(harness.source, name));
+          const settleField = async () => {
+            if (name !== "duration") return settle(name);
+            const state = { hasValues: true, errMsg: "" };
+            harness.source.onExpansionLoad!(name, { ...state, isLoading: true });
+            await flush();
+            harness.source.onExpansionLoad!(name, { ...state, isLoading: false });
+            await flush();
+          };
+          await settleField();
+          runByHand();
+          expect(statusOf(name)).toBe("stale");
+          harness.searchObj.data.editorValue = "service_name = 'web'";
+          harness.source.refreshValues!(name);
+          expect(harness.source.valuesRequest(fieldByName(harness.source, name)).whereClause).toBe(
+            "service_name = 'web'",
+          );
+          await settleField();
+          expect(statusOf(name)).toBeNull();
+          // Loading another page of rows settles like a run but asks no new query.
+          harness.source.markStaleFields();
+          expect(statusOf(name)).toBeNull();
+          run(harness);
+          expect(statusOf(name)).toBeNull();
+          harness.searchObj.data.editorValue = "service_name = 'api'";
+          run(harness);
+          expect(statusOf(name)).toBe("stale");
+          harness.source.refreshValues!(name);
+          await settleField();
+          expect(statusOf(name)).toBeNull();
+          runByHand();
+          expect(statusOf(name)).toBe("stale");
+        },
+      );
 
       it("goes back to stale when the next run stops the refresh", async () => {
         await openTwo();
@@ -1232,12 +1287,11 @@ describe("useTracesFieldSource", () => {
       });
     });
 
-    it("opens a closed field for the last run, with no mark", async () => {
+    it("opens a closed field for a Scope not yet run, with no mark", async () => {
       await openTwo();
       harness.searchObj.meta.searchMode = "spans";
       harness.searchObj.data.stream.hasParentColumn = true;
       harness.searchObj.meta.scope = "entrypoint";
-      run(harness);
       harness.source.closeField("zebra");
       harness.source.openField(fieldByName(harness.source, "zebra"));
       expect(lastSql()).toContain("CAST(span_kind AS VARCHAR) IN ('2','5')");
