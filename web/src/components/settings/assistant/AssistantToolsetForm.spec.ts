@@ -766,6 +766,40 @@ describe("AssistantToolsetForm", () => {
     expect(data).not.toHaveProperty("destructive_tools");
   });
 
+  it("re-saving a row saved without tool lists stores the writes the picker shows", async () => {
+    const { allowed_tools: _allowed, ...noLists } = OAUTH.data;
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: { ...OAUTH, data: noLists } } as never);
+    vi.mocked(aiToolsets.discover).mockResolvedValue({
+      data: {
+        tools: [
+          { name: "search_logs", read_only_hint: true },
+          { name: "create_issue", read_only_hint: false, destructive_hint: false },
+        ],
+      },
+    } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await editDescription(w);
+    await save(w);
+    const data = vi.mocked(aiToolsets.update).mock.calls[0][2].data!;
+    expect(data.allowed_tools).toEqual(["search_logs", "create_issue"]);
+    expect(data.write_tools).toEqual(["create_issue"]);
+    expect(data.destructive_tools).toEqual([]);
+  });
+
+  it("re-saving a read-only row saved without tool lists stores an empty write list", async () => {
+    const { allowed_tools: _allowed, ...noLists } = OAUTH.data;
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: { ...OAUTH, data: noLists } } as never);
+    vi.mocked(aiToolsets.discover).mockResolvedValue({
+      data: { tools: [{ name: "search_logs", read_only_hint: true }] },
+    } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await editDescription(w);
+    await save(w);
+    const data = vi.mocked(aiToolsets.update).mock.calls[0][2].data!;
+    expect(data.write_tools).toEqual([]);
+    expect(data.destructive_tools).toEqual([]);
+  });
+
   it("keeps the stored destructive tools when no current discovery lists the tools", async () => {
     vi.mocked(aiToolsets.get).mockResolvedValue({
       data: {

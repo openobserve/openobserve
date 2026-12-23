@@ -148,7 +148,8 @@ export function setToolState(
 
 /** Spells out what the picker shows once the tools are known, so a save stores exactly that. */
 export function prefillFromDiscovery(lists: ToolLists, tools: DiscoveredTool[]): ToolLists {
-  if (lists.allowed === null) return { ...lists, allowed: keysOf(tools) };
+  if (lists.allowed === null)
+    return prefillFromDiscovery({ ...lists, allowed: keysOf(tools) }, tools);
   // Today's tools can't stand for what a glob matches, so the agent's own rule stays.
   if (lists.write !== null || lists.allowed.some(isGlob)) return lists;
   return { ...lists, write: keysOf(tools.filter((t) => toolState(lists, t) === "write")) };
