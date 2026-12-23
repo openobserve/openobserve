@@ -86,7 +86,6 @@ impl TraceSearchContext {
     }
 
     /// Swaps each hit's partial aggregates for its trace's aggregates over every indexed span.
-    /// A partial index lookup or a cut summary marks the page partial.
     pub async fn summarize_traces(
         &self,
         plan: &TraceListPlan,
@@ -102,10 +101,8 @@ impl TraceSearchContext {
             return Ok((hits, false));
         }
         let lookup_started = std::time::Instant::now();
-        let time_index::ListRanges {
-            ranges: indexed,
-            mut is_partial,
-        } = self.index_ranges(&ids, range).await;
+        let indexed = self.index_ranges(&ids, range).await;
+        let mut is_partial = false;
         let lookup_took = lookup_started.elapsed();
         let scope = summary_scope(&ids, &indexed, range, plan.recompute_all());
         let summary_window = scope.as_ref().map(|(_, window)| *window);
@@ -119,7 +116,7 @@ impl TraceSearchContext {
                 let summary_started = std::time::Instant::now();
                 let response = self.search(&request).await?;
                 summary_took = summary_started.elapsed();
-                is_partial |= response.is_partial;
+                is_partial = response.is_partial;
                 merge_summaries(hits, response.hits)
             }
             None => hits,
@@ -155,9 +152,13 @@ impl TraceSearchContext {
     }
 
     // An unanswered lookup degrades to the aggregates already in hand, never to an error.
-    async fn index_ranges(&self, ids: &[String], range: (i64, i64)) -> time_index::ListRanges {
+    async fn index_ranges(
+        &self,
+        ids: &[String],
+        range: (i64, i64),
+    ) -> HashMap<String, TraceTimeRange> {
         if !get_config().common.trace_list_time_index_enabled {
-            return time_index::ListRanges::default();
+            return HashMap::new();
         }
         let around = TraceTimeRange {
             start_time: range.0,
@@ -173,7 +174,7 @@ impl TraceSearchContext {
         )
         .await
         {
-            Ok(ranges) => ranges,
+            Ok(ranges) => ranges.unwrap_or_default(),
             Err(error) => {
                 log::warn!(
                     "[trace_id {}] trace time index lookup failed for {}/{}: {error}",
@@ -181,10 +182,7 @@ impl TraceSearchContext {
                     self.org_id,
                     self.stream_name
                 );
-                time_index::ListRanges {
-                    ranges: HashMap::new(),
-                    is_partial: true,
-                }
+                HashMap::new()
             }
         }
     }

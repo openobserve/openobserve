@@ -107,24 +107,61 @@ impl CandidateMerge {
     }
 }
 
+struct TracePages<'a> {
+    sender: &'a mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
+    trace_id: &'a str,
+    range_error: &'a str,
+    any_partial: bool,
+    partial_reported: bool,
+}
+
+impl TracePages<'_> {
+    async fn send(
+        &mut self,
+        hits: Vec<json::Value>,
+        total: usize,
+        (start_time, end_time): (i64, i64),
+    ) -> bool {
+        let mut results = page_response(hits, total, self.trace_id, self.any_partial);
+        if !self.range_error.is_empty() {
+            results.function_error.push(self.range_error.to_owned());
+            self.range_error = "";
+        }
+        if self
+            .sender
+            .send(Ok(StreamResponses::SearchResponse {
+                results,
+                streaming_aggs: false,
+                streaming_id: None,
+                time_offset: TimeOffset {
+                    start_time,
+                    end_time,
+                },
+            }))
+            .await
+            .is_err()
+        {
+            return false;
+        }
+        self.partial_reported = self.any_partial;
+        true
+    }
+
+    async fn finish(mut self, range: (i64, i64), total: usize, hits: Option<Vec<json::Value>>) {
+        // Empty, duplicate or skipped rows can leave a partial read without a page to carry it.
+        if hits.is_some() || (self.any_partial && !self.partial_reported) {
+            self.send(hits.unwrap_or_default(), total, range).await;
+        }
+        let _ = self.sender.send(Ok(StreamResponses::Done)).await;
+    }
+}
+
 pub fn stream_response(ctx: TraceSearchContext, plan: TraceListPlan, span: Span) -> Response {
     let trace_id = ctx.trace_id.clone();
     let org_id = ctx.org_id.clone();
     let (tx, rx) = mpsc::channel::<Result<StreamResponses, infra::errors::Error>>(100);
-    let task = tokio::spawn(run(ctx, plan, tx).instrument(span));
-    let guard = SearchStreamGuard::new(org_id, trace_id.clone()).aborting(task.abort_handle());
-    axum::response::Response::builder()
-        .header("content-type", "text/event-stream")
-        .body(sse_body(rx, guard, trace_id))
-        .unwrap()
-}
-
-/// The SSE body; dropping it before a terminal event, as a disconnect does, aborts the search.
-fn sse_body(
-    rx: mpsc::Receiver<Result<StreamResponses, infra::errors::Error>>,
-    mut guard: SearchStreamGuard,
-    trace_id: String,
-) -> axum::body::Body {
+    tokio::spawn(run(ctx, plan, tx).instrument(span));
+    let mut guard = SearchStreamGuard::new(org_id, trace_id.clone());
     let stream = tokio_stream::wrappers::ReceiverStream::new(rx).flat_map(move |result| {
         let chunks_iter = match result {
             Ok(v) => {
@@ -154,7 +191,10 @@ fn sse_body(
         };
         futures::stream::iter(chunks_iter)
     });
-    axum::body::Body::from_stream(stream)
+    axum::response::Response::builder()
+        .header("content-type", "text/event-stream")
+        .body(axum::body::Body::from_stream(stream))
+        .unwrap()
 }
 
 async fn run(
@@ -170,7 +210,6 @@ async fn run(
     let (start_time, end_time) = plan.options.range;
     let from = plan.options.from;
     let size = plan.options.size;
-    let mut range_error = plan.options.range_error.as_str();
     if sender
         .send(Ok(StreamResponses::Progress { percent: 0 }))
         .await
@@ -261,9 +300,13 @@ async fn run(
     let mut hits_delivered: i64 = 0;
     let mut total_across_partitions: usize = 0;
     let mut seen_trace_ids: HashSet<String> = HashSet::new();
-    // Cumulative, so each page reports every partition searched so far.
-    let mut any_partial = false;
-    let mut partial_reported = false;
+    let mut pages = TracePages {
+        sender: &sender,
+        trace_id: &trace_id,
+        range_error: &plan.options.range_error,
+        any_partial: false,
+        partial_reported: false,
+    };
 
     for (idx, partition) in partitions_desc.iter().enumerate() {
         if sender.is_closed() {
@@ -301,7 +344,7 @@ async fn run(
             }
         };
 
-        any_partial |= agg_res.is_partial;
+        pages.any_partial |= agg_res.is_partial;
 
         // Empty partitions do not rule out matches later in a sparse trace stream.
         let deduped_hits: Vec<_> = agg_res
@@ -379,7 +422,7 @@ async fn run(
         else {
             return;
         };
-        any_partial |= batch.is_partial;
+        pages.any_partial |= batch.is_partial;
 
         let deliverable: Vec<serde_json::Value> = batch
             .into_sorted_items(plan.sort)
@@ -389,32 +432,14 @@ async fn run(
 
         hits_delivered += deliverable.len() as i64;
 
-        let mut results =
-            page_response(deliverable, total_across_partitions, &trace_id, any_partial);
-        if !range_error.is_empty() {
-            results.function_error.push(range_error.to_owned());
-            range_error = "";
-        }
-
-        let progress = ((idx + 1) * 100) / total_partitions;
-        if sender
-            .send(Ok(StreamResponses::SearchResponse {
-                results,
-                streaming_aggs: false,
-                streaming_id: None,
-                time_offset: TimeOffset {
-                    start_time: p_start,
-                    end_time: p_end,
-                },
-            }))
+        if !pages
+            .send(deliverable, total_across_partitions, (p_start, p_end))
             .await
-            .is_err()
         {
             return;
         }
 
-        partial_reported = any_partial;
-
+        let progress = ((idx + 1) * 100) / total_partitions;
         if sender
             .send(Ok(StreamResponses::Progress { percent: progress }))
             .await
@@ -449,7 +474,7 @@ async fn run(
         else {
             return;
         };
-        any_partial |= batch.is_partial;
+        pages.any_partial |= batch.is_partial;
 
         let deliverable: Vec<serde_json::Value> = batch
             .into_sorted_items(plan.sort)
@@ -460,51 +485,7 @@ async fn run(
         Some(deliverable)
     };
 
-    finish_stream(
-        &sender,
-        &trace_id,
-        plan.options.range,
-        total,
-        final_hits,
-        any_partial && !partial_reported,
-        range_error,
-    )
-    .await;
-}
-
-/// Empty, duplicate or skipped rows can leave a partial read without a page to carry it.
-async fn finish_stream(
-    sender: &mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
-    trace_id: &str,
-    (start_time, end_time): (i64, i64),
-    total: usize,
-    final_hits: Option<Vec<json::Value>>,
-    pending_partial: bool,
-    range_error: &str,
-) {
-    if final_hits.is_some() || pending_partial {
-        let mut results = page_response(
-            final_hits.unwrap_or_default(),
-            total,
-            trace_id,
-            pending_partial,
-        );
-        if !range_error.is_empty() {
-            results.function_error.push(range_error.to_owned());
-        }
-        let _ = sender
-            .send(Ok(StreamResponses::SearchResponse {
-                results,
-                streaming_aggs: false,
-                streaming_id: None,
-                time_offset: TimeOffset {
-                    start_time,
-                    end_time,
-                },
-            }))
-            .await;
-    }
-    let _ = sender.send(Ok(StreamResponses::Done)).await;
+    pages.finish(plan.options.range, total, final_hits).await;
 }
 
 async fn load_batch(
@@ -666,15 +647,14 @@ mod tests {
     async fn only_an_unreported_partial_read_needs_a_page_before_done() {
         for (total, pending) in [(0, true), (3, true), (0, false), (3, false)] {
             let (tx, mut rx) = mpsc::channel(3);
-            finish_stream(
-                &tx,
-                "trace",
-                (10, 20),
-                total,
-                None,
-                pending,
-                "range restricted",
-            )
+            TracePages {
+                sender: &tx,
+                trace_id: "trace",
+                range_error: "range restricted",
+                any_partial: pending,
+                partial_reported: false,
+            }
+            .finish((10, 20), total, None)
             .await;
             if pending {
                 let response = rx.try_recv().unwrap().unwrap();
@@ -696,6 +676,37 @@ mod tests {
                 assert_eq!(results.trace_id, "trace");
                 assert_eq!(results.function_error, ["range restricted"]);
                 assert_eq!((time_offset.start_time, time_offset.end_time), (10, 20));
+            }
+            assert!(matches!(rx.try_recv(), Ok(Ok(StreamResponses::Done))));
+            assert!(rx.try_recv().is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn partial_pages_are_sticky_and_only_flush_once() {
+        for first_partial in [false, true] {
+            let (tx, mut rx) = mpsc::channel(5);
+            let mut pages = TracePages {
+                sender: &tx,
+                trace_id: "trace",
+                range_error: "limited",
+                any_partial: first_partial,
+                partial_reported: false,
+            };
+            for id in ["a", "b"] {
+                assert!(pages.send(vec![row(id, 1)], 2, (10, 20)).await);
+            }
+            pages.any_partial |= true;
+            pages.finish((10, 20), 2, None).await;
+            for index in 0..if first_partial { 2 } else { 3 } {
+                let StreamResponses::SearchResponse { results, .. } =
+                    rx.try_recv().unwrap().unwrap()
+                else {
+                    panic!("expected page")
+                };
+                assert_eq!(results.is_partial, first_partial || index == 2);
+                assert_eq!(results.hits.is_empty(), index == 2);
+                assert_eq!(results.function_error.is_empty(), index != 0);
             }
             assert!(matches!(rx.try_recv(), Ok(Ok(StreamResponses::Done))));
             assert!(rx.try_recv().is_err());
@@ -826,35 +837,5 @@ mod tests {
             timestamp_pages(&hits, false, 2),
             [["t4", "t3"], ["t2", "t1"]]
         );
-    }
-
-    /// A client that leaves mid partition search aborts the search; one that saw `Done` does not.
-    #[tokio::test]
-    async fn a_disconnect_aborts_the_trace_search_task() {
-        for finished in [false, true] {
-            let (tx, rx) = mpsc::channel(4);
-            let task = tokio::spawn(async move {
-                if finished {
-                    let _ = tx.send(Ok(StreamResponses::Done)).await;
-                }
-                // a partition search still running, holding the sender
-                let _held = tx;
-                std::future::pending::<()>().await;
-            });
-            let guard = SearchStreamGuard::new("org".to_string(), "trace".to_string())
-                .aborting(task.abort_handle());
-            let body = sse_body(rx, guard, "trace".to_string());
-            let mut frames = body.into_data_stream();
-            if finished {
-                let first = frames.next().await.unwrap().unwrap();
-                assert!(String::from_utf8_lossy(&first).contains("[[DONE]]"));
-            } else {
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            }
-            drop(frames);
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            assert_eq!(task.is_finished(), !finished, "finished {finished}");
-            task.abort();
-        }
     }
 }

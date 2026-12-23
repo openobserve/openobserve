@@ -34,7 +34,7 @@ use axum::{
 use config::{
     RwHashMap, get_config,
     meta::{
-        search::{Request, Response as SearchResponse, SearchEventType},
+        search::{Request, SearchEventType},
         stream::StreamType,
         traces::session::{key_in_predicate, quote_identifier, quote_sql_string},
     },
@@ -339,39 +339,22 @@ enum WindowResult {
     TimedOut,
 }
 
-#[derive(Default)]
-pub(crate) struct ListRanges {
-    pub ranges: HashMap<String, TraceTimeRange>,
-    pub is_partial: bool,
-}
-
-#[derive(Default)]
 struct StripScan {
     outcomes: Vec<Option<ScanOutcome>>,
     windows: u64,
     timed_out: bool,
-    partial: bool,
-    failed: bool,
 }
 
 impl StripScan {
-    fn merge_into(self, keys: &[String], result: &mut ListRanges) {
-        result.is_partial |= self.partial || self.timed_out || self.failed;
-        let found = keys
-            .iter()
-            .zip(self.outcomes)
-            .filter_map(|(key, outcome)| match outcome {
-                Some(ScanOutcome::Found { range, partial }) => {
-                    result.is_partial |= partial;
-                    Some((key.clone(), range))
-                }
-                Some(ScanOutcome::Timeout) => {
-                    result.is_partial = true;
-                    None
-                }
-                Some(ScanOutcome::NotFound) | None => None,
-            });
-        collect_traces(&mut result.ranges, found);
+    fn found(self, keys: &[String]) -> Vec<(String, TraceTimeRange)> {
+        self.outcomes
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, outcome)| match outcome {
+                Some(ScanOutcome::Found { range, .. }) => Some((keys[index].clone(), range)),
+                _ => None,
+            })
+            .collect()
     }
 }
 
@@ -398,7 +381,7 @@ async fn search_index_window(
     start_time: i64,
     end_time: i64,
     deadline: Instant,
-) -> Result<Option<SearchResponse>> {
+) -> Result<Option<Vec<json::Value>>> {
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return Ok(None);
@@ -416,7 +399,7 @@ async fn search_index_window(
     );
     match tokio::time::timeout(remaining, search).await {
         Ok(response) => response
-            .map(Some)
+            .map(|response| Some(response.hits))
             .map_err(|e| Error::Message(format!("query trace time index: {e}"))),
         Err(_) => Ok(None),
     }
@@ -451,12 +434,11 @@ async fn query_window(
         quote_identifier(context.kind.column()),
         quote_sql_string(context.key),
     );
-    let Some(response) =
+    let Some(hits) =
         search_index_window(context.org_id, sql, start_time, end_time, context.deadline).await?
     else {
         return Ok(WindowResult::TimedOut);
     };
-    let hits = response.hits;
     let mut range: Option<TraceTimeRange> = None;
     let mut traces = Vec::with_capacity(hits.len());
     for hit in &hits {
@@ -472,12 +454,6 @@ async fn query_window(
     }
 }
 
-#[derive(Default)]
-struct BatchWindow {
-    rows: Vec<(usize, TraceTimeRange)>,
-    is_partial: bool,
-}
-
 /// One batch-scan window: all active keys in a single `IN` query, one row per
 /// key (sessions group by session_id — the batch path needs no per-trace map).
 /// None means the deadline expired first.
@@ -487,9 +463,9 @@ async fn query_batch_window(
     active: &[usize],
     start_time: i64,
     end_time: i64,
-) -> Result<Option<BatchWindow>> {
+) -> Result<Option<Vec<(usize, TraceTimeRange)>>> {
     if start_time >= end_time || active.is_empty() {
-        return Ok(Some(BatchWindow::default()));
+        return Ok(Some(Vec::new()));
     }
     let column = params.run.kind.column();
     let sql = ranges_sql(
@@ -497,7 +473,7 @@ async fn query_batch_window(
         column,
         active.iter().map(|&index| params.run.keys[index].as_str()),
     );
-    let Some(response) = search_index_window(
+    let Some(hits) = search_index_window(
         params.run.org_id,
         sql,
         start_time,
@@ -508,8 +484,8 @@ async fn query_batch_window(
     else {
         return Ok(None);
     };
-    let mut rows = Vec::with_capacity(response.hits.len());
-    for hit in &response.hits {
+    let mut rows = Vec::with_capacity(hits.len());
+    for hit in &hits {
         let Some((key, range)) = parse_hit_range(hit, column) else {
             continue;
         };
@@ -517,10 +493,7 @@ async fn query_batch_window(
             rows.push((index, range));
         }
     }
-    Ok(Some(BatchWindow {
-        rows,
-        is_partial: response.is_partial,
-    }))
+    Ok(Some(rows))
 }
 
 /// One row per key: the merged index range over every row in the searched window.
@@ -540,7 +513,7 @@ fn ranges_sql<'a>(
 
 fn collect_traces(
     collector: &mut HashMap<String, TraceTimeRange>,
-    traces: impl IntoIterator<Item = (String, TraceTimeRange)>,
+    traces: Vec<(String, TraceTimeRange)>,
 ) {
     for (trace_id, range) in traces {
         collector
@@ -702,17 +675,16 @@ pub async fn query_session(
     .await
 }
 
-/// Ranges of traces with rows within LIST_MARGIN of an edge of `around`; empty if the index is
-/// mute.
+/// Ranges of traces with rows within LIST_MARGIN of an edge of `around`; None if the index is mute.
 pub(crate) async fn lookup_trace_ranges(
     org_id: &str,
     stream_name: &str,
     trace_ids: &[String],
     around: TraceTimeRange,
     deadline: Instant,
-) -> Result<ListRanges> {
+) -> Result<Option<HashMap<String, TraceTimeRange>>> {
     if trace_ids.is_empty() {
-        return Ok(ListRanges::default());
+        return Ok(Some(HashMap::new()));
     }
     let started = std::time::Instant::now();
     let Some(padded) = resolve_scan_bounds(
@@ -724,11 +696,11 @@ pub(crate) async fn lookup_trace_ranges(
     )
     .await?
     else {
-        return Ok(ListRanges::default());
+        return Ok(None);
     };
     let strips = list_scan_bounds(padded, around);
     if strips.is_empty() {
-        return Ok(ListRanges::default());
+        return Ok(None);
     }
     let streams = [stream_name.to_string()];
     let mut run = LookupRun::new(
@@ -745,25 +717,37 @@ pub(crate) async fn lookup_trace_ranges(
         stream_index: 0,
     };
     let index_stream = get_trace_time_index_stream_name(stream_name);
-    let strip_count = strips.len();
+    let edges: Vec<_> = strips
+        .iter()
+        .map(|bounds| (bounds.scan_start, bounds.scan_end))
+        .collect();
     let scans = futures::future::join_all(
         strips
             .into_iter()
             .map(|bounds| scan_strip(&params, &index_stream, bounds)),
     )
     .await;
-    let mut result = ListRanges::default();
+    let mut ranges = HashMap::new();
     let mut windows = 0u64;
     let mut timed_out = false;
     let mut failed = false;
     // One strip failing must not throw away what the other one found.
-    for scan in scans {
-        windows += scan.windows;
-        timed_out |= scan.timed_out;
-        failed |= scan.failed;
-        scan.merge_into(trace_ids, &mut result);
+    for (scan, edges) in scans.into_iter().zip(&edges) {
+        match scan {
+            Ok(scan) => {
+                windows += scan.windows;
+                timed_out |= scan.timed_out;
+                collect_traces(&mut ranges, scan.found(trace_ids));
+            }
+            Err(error) => {
+                failed = true;
+                log::warn!(
+                    "[trace_time_index] lookup_ranges strip {edges:?} failed for {org_id}/{stream_name}: {error}"
+                );
+            }
+        }
     }
-    let status = match (failed, timed_out, result.ranges.is_empty()) {
+    let status = match (failed, timed_out, ranges.is_empty()) {
         (true, ..) => "error",
         (false, true, _) => "timeout",
         (false, false, false) => "hit",
@@ -775,11 +759,11 @@ pub(crate) async fn lookup_trace_ranges(
     log::debug!(
         "[trace_time_index] lookup_ranges org_id={org_id:?} stream={stream_name:?} keys={} found={} strips={} windows={windows} status={status} took={} ms",
         trace_ids.len(),
-        result.ranges.len(),
-        strip_count,
+        ranges.len(),
+        edges.len(),
         started.elapsed().as_millis(),
     );
-    Ok(result)
+    Ok(Some(ranges))
 }
 
 fn default_deadline() -> Instant {
@@ -1038,11 +1022,11 @@ async fn scan_stream_inner(params: &ScanParams<'_>) -> Result<Option<Vec<LookupO
         };
         windows += 1;
         let active = scanner.active_keys();
-        let Some(window) = query_batch_window(params, &index_stream, &active, start, end).await?
+        let Some(rows) = query_batch_window(params, &index_stream, &active, start, end).await?
         else {
             break;
         };
-        for key in scanner.ingest(window.rows) {
+        for key in scanner.ingest(rows) {
             run.resolved[key].store(true, Ordering::Relaxed);
         }
     }
@@ -1052,40 +1036,38 @@ async fn scan_stream_inner(params: &ScanParams<'_>) -> Result<Option<Vec<LookupO
 }
 
 /// One list strip: keys absent from its first window end NotFound, found keys grow by LIST_MARGIN.
-async fn scan_strip(params: &ScanParams<'_>, index_stream: &str, bounds: ScanBounds) -> StripScan {
+async fn scan_strip(
+    params: &ScanParams<'_>,
+    index_stream: &str,
+    bounds: ScanBounds,
+) -> Result<StripScan> {
     let deadline = params.run.deadline;
     let mut scanner =
         BatchScanner::with_margin(LIST_MARGIN, params.run.keys.len(), bounds, None, &[]);
-    let mut scan = StripScan::default();
-    while let Some((start, end)) = scanner.next_window() {
-        if Instant::now() >= deadline {
-            scan.timed_out = true;
+    let mut windows = 0u64;
+    let mut timed_out = false;
+    loop {
+        if deadline.saturating_duration_since(Instant::now()).is_zero() {
+            timed_out = true;
             break;
         }
-        scan.windows += 1;
+        let Some((start, end)) = scanner.next_window() else {
+            break;
+        };
+        windows += 1;
         let active = scanner.active_keys();
-        match query_batch_window(params, index_stream, &active, start, end).await {
-            Ok(Some(window)) => {
-                scan.partial |= window.is_partial;
-                scanner.ingest(window.rows);
-            }
-            Ok(None) => {
-                scan.timed_out = true;
-                break;
-            }
-            Err(error) => {
-                scan.failed = true;
-                log::warn!(
-                    "[trace_time_index] lookup_ranges window [{start},{end}] failed for {}/{}: {error}",
-                    params.run.org_id,
-                    params.stream_name()
-                );
-                break;
-            }
-        }
+        let Some(rows) = query_batch_window(params, index_stream, &active, start, end).await?
+        else {
+            timed_out = true;
+            break;
+        };
+        scanner.ingest(rows);
     }
-    scan.outcomes = scanner.finish();
-    scan
+    Ok(StripScan {
+        outcomes: scanner.finish(),
+        windows,
+        timed_out,
+    })
 }
 
 /// The stream's scan bounds, shared by the per-key and batch paths, or None
@@ -1712,61 +1694,6 @@ mod tests {
     }
 
     #[test]
-    fn list_keeps_useful_ranges_and_partial_status_across_strips() {
-        let keys = ["a".to_string()];
-        let range = TraceTimeRange {
-            start_time: 1,
-            end_time: 10,
-        };
-        let hit = ScanOutcome::Found {
-            range,
-            partial: false,
-        };
-        for (outcome, partial, timed_out, failed) in [
-            (hit, true, false, false),
-            (hit, false, true, false),
-            (hit, false, false, true),
-            (ScanOutcome::Timeout, false, false, false),
-            (
-                ScanOutcome::Found {
-                    range,
-                    partial: true,
-                },
-                false,
-                false,
-                false,
-            ),
-        ] {
-            let mut result = ListRanges::default();
-            StripScan {
-                outcomes: vec![Some(outcome)],
-                windows: 1,
-                timed_out,
-                partial,
-                failed,
-            }
-            .merge_into(&keys, &mut result);
-            if matches!(outcome, ScanOutcome::Found { .. }) {
-                assert_eq!(result.ranges.get("a"), Some(&range));
-            }
-            let clean = StripScan {
-                outcomes: vec![Some(hit)],
-                ..Default::default()
-            };
-            clean.merge_into(&keys, &mut result);
-            assert!(result.is_partial);
-        }
-        let mut miss = ListRanges::default();
-        StripScan {
-            outcomes: vec![Some(ScanOutcome::NotFound)],
-            ..Default::default()
-        }
-        .merge_into(&keys, &mut miss);
-        assert!(miss.ranges.is_empty());
-        assert!(!miss.is_partial);
-    }
-
-    #[test]
     fn edge_strips_see_a_crosser_only_through_a_row_within_the_margin() {
         let hour = LIST_MARGIN;
         let range = |start_time: i64, end_time: i64| TraceTimeRange {
@@ -1791,7 +1718,7 @@ mod tests {
             (1, 8 * hour, range(8 * hour, 30 * hour)),
             (1, 29 * hour, range(8 * hour, 30 * hour)),
         ];
-        let mut found = ListRanges::default();
+        let mut found = HashMap::new();
         for bounds in list_scan_bounds(padded, range(10 * hour, 50 * hour)) {
             let mut scanner = BatchScanner::with_margin(LIST_MARGIN, keys.len(), bounds, None, &[]);
             while let Some((start, end)) = scanner.next_window() {
@@ -1805,16 +1732,17 @@ mod tests {
             }
             let scan = StripScan {
                 outcomes: scanner.finish(),
-                ..Default::default()
+                windows: 0,
+                timed_out: false,
             };
-            scan.merge_into(&keys, &mut found);
+            collect_traces(&mut found, scan.found(&keys));
         }
         assert_eq!(
-            found.ranges.get("short"),
+            found.get("short"),
             Some(&range(9 * hour + hour / 2, 11 * hour))
         );
         // The long root crosses the start edge, but both of its rows lie outside the strips.
-        assert!(!found.ranges.contains_key("long"));
+        assert!(!found.contains_key("long"));
     }
 
     #[test]
