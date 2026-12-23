@@ -1775,7 +1775,7 @@
       "remove": {
         "action": "移除",
         "title": "移除指標",
-        "message": "要從 {table} 移除 {indicator} 嗎？伺服器會移除包含該指標的每一列，並保留其餘所有列與欄。對 {table} 的修改會逐一執行，移除失敗時清單會被還原。",
+        "message": "要從 {table} 移除 {indicator} 嗎？伺服器會移除含有該項目的每一列，並保留其他所有列與欄。對 {table} 的編輯會逐一執行，若移除失敗會還原清單。",
         "confirm": "移除",
         "done": "已移除 {indicator} | 已移除 {n} 列含 {indicator} 的資料",
         "failed": "無法移除該指標",

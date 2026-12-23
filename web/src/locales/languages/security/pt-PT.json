@@ -1775,7 +1775,7 @@
       "remove": {
         "action": "Remover",
         "title": "Remover indicador",
-        "message": "Remover {indicator} de {table}? O servidor remove todas as linhas que o contêm e mantém todas as outras linhas e colunas. As alterações a {table} são aplicadas uma de cada vez e uma remoção falhada repõe a lista.",
+        "message": "Remover {indicator} de {table}? O servidor remove todas as linhas que o contêm e mantém todas as outras linhas e colunas. As edições em {table} são executadas uma de cada vez e, se a remoção falhar, a lista é reposta.",
         "confirm": "Remover",
         "done": "Removido {indicator} | Removidas {n} linhas com {indicator}",
         "failed": "Não foi possível remover o indicador",

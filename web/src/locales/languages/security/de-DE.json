@@ -1775,7 +1775,7 @@
       "remove": {
         "action": "Entfernen",
         "title": "Indikator entfernen",
-        "message": "{indicator} aus {table} entfernen? Der Server entfernt jede Zeile mit diesem Indikator und behält alle anderen Zeilen und Spalten. Änderungen an {table} laufen nacheinander, und eine fehlgeschlagene Entfernung stellt die Liste wieder her.",
+        "message": "{indicator} aus {table} entfernen? Der Server entfernt jede Zeile, die ihn enthält, und behält alle anderen Zeilen und Spalten. Bearbeitungen an {table} laufen einzeln nacheinander ab, und eine fehlgeschlagene Entfernung stellt die Liste wieder her.",
         "confirm": "Entfernen",
         "done": "{indicator} entfernt | {n} Zeilen mit {indicator} entfernt",
         "failed": "Der Indikator konnte nicht entfernt werden",
