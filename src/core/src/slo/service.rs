@@ -1032,14 +1032,19 @@ pub async fn get_with_status(
     Ok(Some((slo, status)))
 }
 
-/// Every SLO in an org, each with its rollup measurement.
+/// Every SLO in an org, each with its rollup measurement; `within` keeps only those folders.
 pub async fn list_with_status(
     org: &str,
     folder: Option<&str>,
+    within: Option<&[String]>,
 ) -> Result<Vec<(Slo, Option<config::meta::slo::SloStatusView>)>, anyhow::Error> {
     let db = get_orm_client_ro().await;
     let mut out = Vec::new();
-    for slo in slos_table::list(db, org, folder).await? {
+    let mut slos = slos_table::list(db, org, folder).await?;
+    if let Some(folders) = within {
+        slos.retain(|slo| folders.contains(&slo.folder_id));
+    }
+    for slo in slos {
         let status = rollup_view(db, &slo).await?;
         out.push((slo, status));
     }
