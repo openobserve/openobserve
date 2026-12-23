@@ -572,9 +572,12 @@ function metricTile(key: "mtta" | "mttr", summary: DurationSummary | undefined):
     value: seconds(summary?.median_seconds),
     sub: t("siem.cases.metrics.median"),
     subIcon: "info-outline",
-    subTooltip: [t(`siem.cases.metrics.${key}Hint`), detail, t("siem.cases.metrics.excluded")]
-      .filter(Boolean)
-      .join(" "),
+    // Sentences already translated, joined for one tooltip.
+    subTooltip: raw(
+      [t(`siem.cases.metrics.${key}Hint`), detail, t("siem.cases.metrics.excluded")]
+        .filter(Boolean)
+        .join(" "),
+    ),
     icon: key === "mtta" ? "hourglass-empty" : "task-alt",
     tone: "neutral",
     selectable: false,
