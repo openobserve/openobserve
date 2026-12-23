@@ -106,24 +106,24 @@ jobs:
       - name: Package OpenObserve debug binary
         run: |
           strip target/debug/openobserve
-          tar -C target/debug -I 'zstd -T0' -cf openobserve-api-debug.tar.zst openobserve
+          tar -C target/debug -czf openobserve-api-debug.tar.gz openobserve
           df -h /
 
       - name: Upload OpenObserve debug binary
         uses: actions/upload-artifact@v4
         with:
           name: openobserve-api-debug-${{ github.sha }}
-          path: openobserve-api-debug.tar.zst
+          path: openobserve-api-debug.tar.gz
           if-no-files-found: error
           retention-days: 3
-          # The payload is already zstd-compressed; avoid a second compression pass.
+          # The payload is already gzip-compressed; avoid a second compression pass.
           compression-level: 0
 
   api_integration_tests:
     name: api_integration_tests
     needs: [check_changes, build_api_binary]
     if: needs.check_changes.outputs.has_changes == 'true'
-    runs-on: ubicloud-standard-4
+    runs-on: eks-openobserve-standard-8
     permissions:
       actions: read
       contents: read  # only need to checkout the repo
@@ -140,7 +140,7 @@ jobs:
       - name: Extract OpenObserve debug binary
         run: |
           mkdir -p target/debug
-          tar -I 'zstd -T0' -xf api-binary-artifact/openobserve-api-debug.tar.zst -C target/debug
+          tar -xzf api-binary-artifact/openobserve-api-debug.tar.gz -C target/debug
           chmod +x target/debug/openobserve
 
       - name: Setup Python
@@ -218,7 +218,7 @@ jobs:
     name: "api_query_agent / ${{ matrix.config.label }}"
     needs: [check_changes, build_api_binary]
     if: needs.check_changes.outputs.has_changes == 'true'
-    runs-on: ubicloud-standard-4
+    runs-on: eks-openobserve-standard-4
     # Run the full SQL regression suite with the single-node physical
     # optimizer both enabled (default) and disabled. The non-optimized
     # RemoteScanRewriter path triggers known upstream DataFusion bugs on
@@ -253,7 +253,7 @@ jobs:
       - name: Extract OpenObserve debug binary
         run: |
           mkdir -p target/debug
-          tar -I 'zstd -T0' -xf api-binary-artifact/openobserve-api-debug.tar.zst -C target/debug
+          tar -xzf api-binary-artifact/openobserve-api-debug.tar.gz -C target/debug
           chmod +x target/debug/openobserve
 
       - name: Setup Python
@@ -326,7 +326,7 @@ jobs:
     name: api_alerts_pending
     needs: [check_changes, build_api_binary]
     if: needs.check_changes.outputs.has_changes == 'true'
-    runs-on: ubicloud-standard-4
+    runs-on: eks-openobserve-standard-4
     permissions:
       actions: read
       contents: read  # only need to checkout the repo
@@ -342,7 +342,7 @@ jobs:
       - name: Extract OpenObserve debug binary
         run: |
           mkdir -p target/debug
-          tar -I 'zstd -T0' -xf api-binary-artifact/openobserve-api-debug.tar.zst -C target/debug
+          tar -xzf api-binary-artifact/openobserve-api-debug.tar.gz -C target/debug
           chmod +x target/debug/openobserve
 
       - uses: actions/setup-python@v7
@@ -411,7 +411,7 @@ jobs:
     name: api_fuzz_tests
     needs: [check_changes, build_api_binary]
     if: needs.check_changes.outputs.has_changes == 'true'
-    runs-on: ubicloud-standard-4
+    runs-on: eks-openobserve-standard-4
     continue-on-error: true
     permissions:
       actions: read
@@ -429,7 +429,7 @@ jobs:
       - name: Extract OpenObserve debug binary
         run: |
           mkdir -p target/debug
-          tar -I 'zstd -T0' -xf api-binary-artifact/openobserve-api-debug.tar.zst -C target/debug
+          tar -xzf api-binary-artifact/openobserve-api-debug.tar.gz -C target/debug
           chmod +x target/debug/openobserve
 
       - name: Setup Python
