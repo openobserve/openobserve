@@ -421,7 +421,6 @@ impl Engine {
             scan_stats,
             keep_filters,
             warnings,
-            redacted,
             ..
         } in ctxs
         {
@@ -445,7 +444,6 @@ impl Engine {
                         step,
                         lookback,
                         skip_labels,
-                        redacted,
                     ),
                 )
                 .await

@@ -53,9 +53,8 @@ use crate::{
     db_monitoring::server_vantage::O2_EVENT_NAME,
     ingestion::{
         PartitionMemo, TriggerAlertData, newly_enabled_uds_fields, repack_records,
-        resolve_batch_schema, schema_records_to_entries,
-        sdr_outputs::{OutputRedaction, alert_row, output_redaction},
-        spawn_realtime_triggers, write_entries, write_entries_synced,
+        resolve_batch_schema, schema_records_to_entries, spawn_realtime_triggers, write_entries,
+        write_entries_synced,
     },
 };
 
@@ -135,7 +134,6 @@ struct RequestAlerts {
     matched: Vec<bool>,
     triggers: TriggerAlertData,
     mute_split: Option<crate::ingestion::realtime_mute::RealtimeMuteSplit>,
-    redaction: OutputRedaction,
 }
 
 impl RequestAlerts {
@@ -150,14 +148,7 @@ impl RequestAlerts {
                 .take_alerts()
                 .map(columnar::ColumnarAlerts::into_request)
                 .unwrap_or_else(|| Self::new(org_id, Vec::new())),
-            None => {
-                let mut request = Self::new(org_id, stream_alerts(org_id, stream_name).await);
-                if !request.alerts.is_empty() {
-                    request.redaction =
-                        output_redaction(org_id, StreamType::Logs, stream_name).await;
-                }
-                request
-            }
+            None => Self::new(org_id, stream_alerts(org_id, stream_name).await),
         }
     }
 
@@ -183,13 +174,11 @@ impl RequestAlerts {
             keys,
             triggers: Vec::new(),
             mute_split,
-            redaction: OutputRedaction::Unprotected,
         }
     }
 
-    /// Evaluates one row-path record, as a redacted search returns it, against each alert still
-    /// evaluating.
-    async fn evaluate(&mut self, org_id: &str, stream_name: &str, record: &Map<String, Value>) {
+    /// Evaluates one row-path record against each alert still evaluating.
+    async fn evaluate(&mut self, record: &Map<String, Value>) {
         let evaluating = match &self.mute_split {
             Some(split) => split.full_alerts() < self.alerts.len(),
             None => self.triggers.len() < self.alerts.len(),
@@ -197,20 +186,11 @@ impl RequestAlerts {
         if !evaluating {
             return;
         }
-        let Some(row) = alert_row(
-            &self.redaction,
-            org_id,
-            StreamType::Logs,
-            stream_name,
-            record,
-        ) else {
-            return;
-        };
         for idx in 0..self.alerts.len() {
             if !self.is_done(idx)
-                && crate::alerts::realtime_matches(&self.alerts[idx].query_condition, &row)
+                && crate::alerts::realtime_matches(&self.alerts[idx].query_condition, record)
             {
-                self.push(idx, row.as_ref().clone()).await;
+                self.push(idx, record.clone()).await;
             }
         }
     }
@@ -820,9 +800,7 @@ async fn write_logs(
             }
         }
 
-        request_alerts
-            .evaluate(org_id, stream_name, &record_val)
-            .await;
+        request_alerts.evaluate(&record_val).await;
 
         let hour_buf =
             partition_memo.buffer(timestamp, &record_val, &schema_key, &mut write_buf, || {
@@ -1009,49 +987,6 @@ mod tests {
         assert!(acks_after_flush("_o2_ai_factory_rack"));
         assert!(acks_after_flush("_o2_ai_factory_workload_1h"));
         assert!(!acks_after_flush("default"));
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    async fn protected_stream_alerts_see_only_redacted_values() {
-        use config::meta::alerts::Operator;
-
-        use crate::ingestion::sdr_outputs::{protect_test_stream, test_realtime_alert};
-
-        protect_test_stream("sdr_logs", StreamType::Logs, "rows").await;
-        let probe = test_realtime_alert(
-            StreamType::Logs,
-            "rows",
-            "email",
-            Operator::Contains,
-            "@corp",
-        );
-        let level = test_realtime_alert(
-            StreamType::Logs,
-            "rows",
-            "level",
-            Operator::EqualTo,
-            "error",
-        );
-        let mut request = RequestAlerts::new("sdr_logs", vec![probe, level.clone()]);
-        request.redaction = output_redaction("sdr_logs", StreamType::Logs, "rows").await;
-        let record = json!({
-            "level": "error",
-            "email": "login alice@corp.com",
-            "secret": "SECRET7",
-            "_original": "{\"email\":\"alice@corp.com\"}",
-        });
-
-        request
-            .evaluate("sdr_logs", "rows", record.as_object().unwrap())
-            .await;
-
-        assert_eq!(request.triggers.len(), 1);
-        let (alert, rows, _) = &request.triggers[0];
-        assert_eq!(alert.name, level.name);
-        assert_eq!(rows[0]["email"], "login [REDACTED]");
-        assert!(!rows[0].contains_key("secret"));
-        assert!(!rows[0].contains_key(config::ORIGINAL_DATA_COL_NAME));
     }
 
     #[test]

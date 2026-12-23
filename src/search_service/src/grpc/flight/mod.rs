@@ -15,7 +15,7 @@
 
 mod index;
 mod plan;
-pub mod redaction;
+mod redaction;
 mod scan;
 
 use std::sync::Arc;

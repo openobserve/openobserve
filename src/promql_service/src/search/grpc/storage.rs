@@ -39,7 +39,7 @@ use infra::{
 use itertools::Itertools;
 use metrics_index::MetricsFileLayout;
 use promql::{ScanContext, ScanSource};
-use promql_parser::label::{Matcher, Matchers};
+use promql_parser::label::Matchers;
 use search::{
     datafusion::{
         exec::{metrics_session_context, register_metrics_table},
@@ -47,7 +47,7 @@ use search::{
     },
     file_cache::{cache_files, calc_target_partitions, inspect_file_cache},
 };
-use search_service::{file_match::match_source, grpc::flight::redaction::ScanRedaction};
+use search_service::file_match::match_source;
 
 #[derive(Debug)]
 pub(super) struct SourcePreference<'a> {
@@ -64,7 +64,6 @@ struct StorageScan<'a> {
     files: Vec<FileKey>,
     scan_stats: ScanStats,
     sort_order: FileSortOrder,
-    redaction: ScanRedaction,
 }
 
 impl StorageScan<'_> {
@@ -91,7 +90,6 @@ impl StorageScan<'_> {
             keep_filters: true,
             source: ScanSource::Blocks(Arc::new(MetricsBlockScan { files: self.files })),
             warnings: vec![],
-            redacted: false,
         })
     }
 
@@ -112,13 +110,12 @@ impl StorageScan<'_> {
         let target_partitions = self.report_cache(cache_type, hits, misses, cache_start);
         cache_metrics_index_files(trace_id, self.org_id, &self.files).await;
 
-        let index_matchers = index_matchers(matchers, &self.redaction.redacted_columns());
-        // keep_filters=false only when the pruner proved its selections exact over every matcher
+        // keep_filters=false only when the pruner proved its selections exact
         let keep_filters = match metrics_index::search(
             trace_id,
             &mut self.files,
             self.schema.as_ref(),
-            index_matchers.as_ref().unwrap_or(matchers),
+            matchers,
             target_partitions,
         )
         .await
@@ -134,7 +131,7 @@ impl StorageScan<'_> {
                 );
                 true
             }
-        } || index_matchers.is_some();
+        };
 
         if self.files.is_empty() {
             return Ok(None);
@@ -157,7 +154,6 @@ impl StorageScan<'_> {
             self.stream_name,
             self.files,
             self.sort_order,
-            self.redaction.is_protected().then(|| self.redaction.udfs()),
         )
         .await?;
         Ok(Some(ScanContext {
@@ -167,7 +163,6 @@ impl StorageScan<'_> {
             keep_filters,
             source,
             warnings: vec![],
-            redacted: self.redaction.is_protected(),
         }))
     }
 
@@ -266,10 +261,6 @@ pub(crate) async fn create_context(
         // stream not found
         return Ok(None);
     }
-    // PromQL resolves no unredacted-read grants, so every reader gets redacted values.
-    let redaction = ScanRedaction::load(org_id, stream_type, stream_name, &schema, false)
-        .await
-        .map_err(|err| DataFusionError::Execution(err.to_string()))?;
 
     // get partition time level
     let stream_settings = unwrap_stream_settings(&schema).unwrap_or_default();
@@ -289,14 +280,6 @@ pub(crate) async fn create_context(
         }
     }
 
-    // Partition values hold raw label values, so a redacted label never prunes the file list.
-    let redacted = redaction.redacted_columns();
-    let partition_filters: Vec<_> = filters
-        .iter()
-        .filter(|(field, _)| !redacted.contains(field))
-        .cloned()
-        .collect();
-
     // get file list
     let file_list_start = std::time::Instant::now();
     let files = get_file_list(
@@ -305,7 +288,7 @@ pub(crate) async fn create_context(
         stream_name,
         partition_time_level,
         time_range,
-        &partition_filters,
+        filters,
     )
     .await?;
     if files.is_empty() {
@@ -330,13 +313,7 @@ pub(crate) async fn create_context(
         file_list_start.elapsed().as_millis()
     );
 
-    let source = scan_source(
-        &schema,
-        &files,
-        &matchers,
-        &preference,
-        redaction.is_protected(),
-    );
+    let source = scan_source(&schema, &files, &matchers, &preference);
     // a materialized table reads its files unordered: declaring the order would regroup them
     let sort_order = match source {
         StorageScanSource::Table => FileSortOrder::None,
@@ -350,7 +327,6 @@ pub(crate) async fn create_context(
         files,
         scan_stats,
         sort_order,
-        redaction,
     };
     match source {
         StorageScanSource::Blocks => scan.blocks().await.map(Some),
@@ -359,14 +335,12 @@ pub(crate) async fn create_context(
     }
 }
 
-/// Picks the source the evaluator reads, before any file is cached or index-selected. A
-/// `protected` stream never reads blocks: the block reader cannot apply the redaction.
+/// Picks the source the evaluator reads, before any file is cached or index-selected.
 fn scan_source(
     schema: &Schema,
     files: &[FileKey],
     matchers: &Matchers,
     preference: &SourcePreference<'_>,
-    protected: bool,
 ) -> StorageScanSource {
     if !preference.streaming
         || !MetricsFileLayout::all_hash_ordered(files)
@@ -374,8 +348,7 @@ fn scan_source(
     {
         return StorageScanSource::Table;
     }
-    if !protected
-        && files.iter().all(block_parent_eligible)
+    if files.iter().all(block_parent_eligible)
         && block_output_labels_supported(schema, preference.output_labels)
         && block_matchers_supported(schema, matchers)
     {
@@ -420,27 +393,6 @@ fn block_matchers_supported(schema: &Schema, matchers: &Matchers) -> bool {
                     DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
                 )
         })
-}
-
-/// The matchers the metrics index may answer, `None` when that is all of them. The index reads
-/// raw values, so a matcher on a redacted label is dropped; dropping one only widens the selection.
-fn index_matchers(
-    matchers: &Matchers,
-    redacted: &std::collections::HashSet<String>,
-) -> Option<Matchers> {
-    let is_redacted = |matcher: &Matcher| redacted.contains(&matcher.name);
-    if !matchers.matchers.iter().any(is_redacted) {
-        return None;
-    }
-    Some(Matchers {
-        matchers: matchers
-            .matchers
-            .iter()
-            .filter(|matcher| !is_redacted(matcher))
-            .cloned()
-            .collect(),
-        or_matchers: matchers.or_matchers.clone(),
-    })
 }
 
 /// The series streams key on a `u64` hash; a stream without the column has nothing to key.
@@ -590,7 +542,7 @@ mod tests {
             streaming,
             output_labels: &output_labels,
         };
-        scan_source(&schema, files, &Matchers::empty(), &preference, false)
+        scan_source(&schema, files, &Matchers::empty(), &preference)
     }
 
     #[test]
@@ -647,7 +599,6 @@ mod tests {
                     ScanSource::Table => FileSortOrder::None,
                     _ => FileSortOrder::HashTimestampAsc,
                 },
-                redaction: ScanRedaction::default(),
             };
             assert!(scan.table(&Matchers::empty(), source).await?.is_none());
         }
@@ -690,34 +641,5 @@ mod tests {
             &schema,
             &HashSet::from(["is_monotonic".to_string()]),
         ));
-    }
-
-    #[test]
-    fn protected_stream_never_reads_blocks() {
-        let files = vec![file(100)];
-        let schema = Schema::new(vec![
-            Field::new(HASH_LABEL, DataType::UInt64, false),
-            Field::new("path", DataType::Utf8, true),
-        ]);
-        let output_labels = HashSet::new();
-        let preference = SourcePreference {
-            streaming: true,
-            output_labels: &output_labels,
-        };
-        let pick =
-            |protected| scan_source(&schema, &files, &Matchers::empty(), &preference, protected);
-        assert!(matches!(pick(false), StorageScanSource::Blocks));
-        assert!(matches!(pick(true), StorageScanSource::HashSorted));
-    }
-
-    #[test]
-    fn index_skips_matchers_on_redacted_labels() {
-        let redacted = std::collections::HashSet::from(["user_email".to_string()]);
-        let email = Matcher::new(MatchOp::Equal, "user_email", "alice@example.com");
-        let job = Matcher::new(MatchOp::Equal, "job", "api");
-        let both = Matchers::new(vec![email, job.clone()]);
-        let held = index_matchers(&both, &redacted).expect("the email matcher is held back");
-        assert_eq!(held.matchers, vec![job.clone()]);
-        assert!(index_matchers(&Matchers::new(vec![job]), &redacted).is_none());
     }
 }

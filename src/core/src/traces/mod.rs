@@ -79,10 +79,7 @@ use crate::{
     },
     ingestion::{
         PartitionMemo, TriggerAlertData, check_batch_schema, check_ingestion_allowed,
-        get_thread_id,
-        grpc::get_val,
-        sdr_outputs::{OutputRedaction, alert_row, output_redaction},
-        spawn_realtime_triggers, write_file,
+        get_thread_id, grpc::get_val, spawn_realtime_triggers, write_file,
     },
     logs::IngestJsonData,
     traces::{
@@ -2060,10 +2057,6 @@ async fn write_traces(
         log::error!("[TRACE_TIME_INDEX] failed to write index for {org_id}/{stream_name}: {e}");
     }
 
-    let redaction = match cur_stream_alerts {
-        Some(_) => output_redaction(org_id, StreamType::Traces, stream_name).await,
-        None => OutputRedaction::Unprotected,
-    };
     let mut data_buf: HashMap<String, SchemaRecords> = HashMap::new();
     let mut partition_memo = PartitionMemo::new(&partition_keys, partition_time_level);
 
@@ -2074,13 +2067,6 @@ async fn write_traces(
                 Some(split) => split.full_alerts() < alerts.len(),
                 None => triggers.len() < alerts.len(),
             }
-            && let Some(alert_input) = alert_row(
-                &redaction,
-                org_id,
-                StreamType::Traces,
-                stream_name,
-                &record_val,
-            )
         {
             for (alert, key) in alerts.iter().zip(&alert_keys) {
                 // check if alert already evaluated
@@ -2092,8 +2078,8 @@ async fn write_traces(
                     continue;
                 }
 
-                if crate::alerts::realtime_matches(&alert.query_condition, &alert_input) {
-                    let data = vec![alert_input.as_ref().clone()];
+                if crate::alerts::realtime_matches(&alert.query_condition, &record_val) {
+                    let data = vec![record_val.clone()];
                     match mute_split.as_mut() {
                         Some(split) => split.push(key, alert, data, None).await,
                         None => {

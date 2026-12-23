@@ -106,8 +106,6 @@ pub struct ScanContext {
     pub source: ScanSource,
     /// Errors from nodes that were skipped, so the data read may be incomplete.
     pub warnings: Vec<String>,
-    /// Labels went through search-time redaction, so the series label cache is not used.
-    pub redacted: bool,
 }
 
 impl ScanContext {
@@ -125,17 +123,11 @@ impl ScanContext {
             keep_filters,
             source: ScanSource::Table,
             warnings: vec![],
-            redacted: false,
         }
     }
 
     pub fn with_warnings(mut self, warnings: Vec<String>) -> Self {
         self.warnings = warnings;
-        self
-    }
-
-    pub fn with_redacted(mut self, redacted: bool) -> Self {
-        self.redacted = redacted;
         self
     }
 }

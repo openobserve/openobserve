@@ -75,7 +75,6 @@ pub mod grpc;
 pub mod ingestion_service;
 pub mod realtime_mute;
 pub mod rejections;
-pub mod sdr_outputs;
 
 /// How often a floor take may prune expired floors.
 const REALTIME_FLOOR_PRUNE_MICROS: i64 = 60_000_000;

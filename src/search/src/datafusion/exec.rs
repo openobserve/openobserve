@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{cmp::max, collections::HashMap, fmt, num::NonZero, str::FromStr, sync::Arc};
+use std::{cmp::max, fmt, num::NonZero, str::FromStr, sync::Arc};
 
 use arrow_schema::Field;
 use config::{
@@ -42,7 +42,7 @@ use datafusion::{
         runtime_env::{RuntimeEnv, RuntimeEnvBuilder},
         session_state::SessionStateBuilder,
     },
-    logical_expr::{AggregateUDF, ScalarUDF, WindowUDF},
+    logical_expr::{AggregateUDF, WindowUDF},
     optimizer::{AnalyzerRule, OptimizerRule},
     physical_expr_adapter::DefaultPhysicalExprAdapterFactory,
     physical_optimizer::PhysicalOptimizerRule,
@@ -60,7 +60,6 @@ use super::{
 use crate::{
     datafusion::{
         datasource::{listing_adapter::ListingTableAdapter, uniontable::NewUnionTable},
-        physical_optimizer::sdr_redact::RedactedTable,
         sort_order::FileSortOrder,
         storage::file_statistics_cache,
     },
@@ -372,8 +371,7 @@ pub async fn metrics_session_context(
         .await
 }
 
-/// Registers the metrics files as `table_name`, declaring `sort_order` on the table. `redaction`
-/// is `Some` for a protected stream, even with no string column, so raw-copy columns are nulled.
+/// Registers the metrics files as `table_name`, declaring `sort_order` on the table.
 pub async fn register_metrics_table(
     ctx: &SessionContext,
     session: &SearchSession,
@@ -381,19 +379,13 @@ pub async fn register_metrics_table(
     table_name: &str,
     files: Vec<FileKey>,
     sort_order: FileSortOrder,
-    redaction: Option<&HashMap<String, Arc<ScalarUDF>>>,
 ) -> Result<()> {
     let tables = TableBuilder::new()
         .sort_order(sort_order)
         .file_stat_cache(ctx.runtime_env().cache_manager.get_file_statistic_cache())
         .build(session.clone(), files, schema.clone())
         .await?;
-    let table: Arc<dyn TableProvider> = Arc::new(NewUnionTable::new(schema, tables));
-    let table: Arc<dyn TableProvider> = match redaction {
-        Some(redaction) => Arc::new(RedactedTable::new(table, redaction.clone())),
-        None => table,
-    };
-    ctx.register_table(table_name, table)?;
+    ctx.register_table(table_name, Arc::new(NewUnionTable::new(schema, tables)))?;
     Ok(())
 }
 
@@ -1087,7 +1079,6 @@ mod tests {
                 "test_table",
                 files,
                 FileSortOrder::None,
-                None,
             )
             .await?;
 
