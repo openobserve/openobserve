@@ -27,13 +27,20 @@ export interface ShownAnswer<V extends InsightsView, A> {
   partialReasons: string[] | null;
 }
 
-/** The answer of a panel that asks on its own: cached, superseded by the next load, settled by the page's Cancel. */
-export function useShownAnswer<V extends InsightsView, A>(cache: SelectionCache<CachedAnswer<A>>) {
+/**
+ * The answer of a panel that asks on its own: cached, superseded by the next load, settled by the page's Cancel.
+ * `isNamed`: whether a view is also the one the panel's own controls name.
+ */
+export function useShownAnswer<V extends InsightsView, A>(
+  cache: SelectionCache<CachedAnswer<A>>,
+  isNamed: (view: V) => boolean = () => true,
+) {
   const page = useInsightsLoad();
   const { executeQuery, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
   const last = shallowRef<ShownAnswer<V, A> | null>(null);
   // null: nothing is known of what the page names, which a panel must not report as "none".
-  const shown = computed(() => (page.fits(last.value?.view) ? last.value : null));
+  const held = computed(() => (page.fits(last.value?.view) ? last.value : null));
+  const shown = computed(() => (held.value && isNamed(held.value.view) ? held.value : null));
   const asking = ref(false);
   const loading = computed(() => asking.value || (page.isLoading() && !shown.value));
   let seq = 0;
@@ -91,5 +98,5 @@ export function useShownAnswer<V extends InsightsView, A>(cache: SelectionCache<
   page.onEnd(stop);
   onBeforeUnmount(stop);
 
-  return { shown, loading, load, viewKey: page.viewKey };
+  return { shown, held, loading, load, viewKey: page.viewKey };
 }

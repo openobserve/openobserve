@@ -231,6 +231,8 @@ describe("ReleaseWatchCard", () => {
       expect(card.has("release-watch-verdict")).toBe(false);
       expect(card.text("failureRate")).toContain("40.0%");
       expect(card.text("failureRate")).toMatch(/was — · —/);
+      // Both lists of messages arrived whole, and they alone tell what is new.
+      expect(card.has("release-watch-introduced")).toBe(true);
     });
 
     it("a failed new window keeps the card with unavailable values", async () => {

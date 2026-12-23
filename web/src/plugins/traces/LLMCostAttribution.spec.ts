@@ -191,13 +191,17 @@ describe("LLMCostAttribution dimension switch", () => {
 });
 
 describe("LLMCostAttribution row click", () => {
-  it("names the dimension and the view of the rows shown, not the ones still loading", async () => {
+  it("names the dimension and the view of the rows shown, and shows none of another dimension", async () => {
     respond([hit("gpt-4o", 6)]);
     const wrapper = await mountPanel();
     executeQuery.mockReturnValue(new Promise(() => {}));
-    wrapper.findComponent(OToggleGroup).vm.$emit("update:modelValue", "user");
     await wrapper.setProps({ view: viewOf({ startTime: 60_001, endTime: 60_002, refreshKey: 1 }) });
     const table = wrapper.findComponent({ name: "OTable" });
+    wrapper.findComponent(OToggleGroup).vm.$emit("update:modelValue", "user");
+    await flushPromises();
+    expect(table.props("data")).toEqual([]);
+    wrapper.findComponent(OToggleGroup).vm.$emit("update:modelValue", "model");
+    await flushPromises();
     table.vm.$emit("row-click", (table.props("data") as unknown[])[0]);
     expect(wrapper.emitted("filter")).toEqual([["model", "gpt-4o", { ...viewOf(), dim: "model" }]]);
   });

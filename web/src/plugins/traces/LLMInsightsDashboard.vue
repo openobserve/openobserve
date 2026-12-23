@@ -238,7 +238,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <!-- A failed request, even a filter on first load, is a different signal from "no data yet". -->
       <OEmptyState
-        v-else-if="kpiError && (hasLoadedOnce || hasActiveFilters)"
+        v-else-if="showsError"
         size="hero"
         illustration="broken-panel"
         variant="error"
@@ -398,7 +398,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- KPI strip: keep a skeleton until a KPI result of what the page names lands,
            so the cards never flash zeros or another view. The panels below render regardless, so
            their queries fire in parallel with the KPI fetch. -->
-        <LLMInsightsSkeleton v-if="kpiLoading || kpiPending || !kpiFits" kpi-only class="mb-2.5" />
+        <LLMInsightsSkeleton v-if="kpiState === 'loading'" kpi-only class="mb-2.5" />
         <!-- KPI Cards Row -->
         <template v-else>
           <div v-if="kpiPartialReasons" class="mt-2.5 flex justify-end">
@@ -745,11 +745,12 @@ const {
   p95Unavailable,
   partialReasons: kpiPartialReasons,
   view: kpiView,
+  lastRunAt,
   error,
   fetchAll,
   restore,
   cancelAll,
-  hasLoadedOnce,
+  clear: clearNumbers,
   availableStreams,
   streamsLoaded,
 } = useLLMInsights();
@@ -757,7 +758,12 @@ const cancelView = useAiCancelViewState();
 const kpiFits = computed(() => pageLoad.fits(kpiView.value));
 // The body and its stamp stand on the KPIs; each panel under them checks what it holds itself.
 cancelView?.keepWhile(() => kpiFits.value);
-const kpiError = computed(() => (kpiFits.value && !kpiPending.value ? error.value : null));
+/** What the strip draws. Only this decides it: from the last result, what the page names and what still loads. */
+const kpiState = computed(() => {
+  if (kpiLoading.value || kpiPending.value || !kpiFits.value) return "loading";
+  return error.value ? "failed" : "ok";
+});
+const kpiError = computed(() => (kpiState.value === "failed" ? error.value : null));
 
 // AI data health also feeds the Total Cost tile's unpriced note.
 const {
@@ -1320,7 +1326,7 @@ async function enterCompareMode(pair?: { a: string; b: string }) {
   ).catch(() => null);
   if (mine !== compareSeq || !compareMode.value) return;
   if (load.aborted) {
-    versionCompare.cancelled.value = true;
+    versionCompare.cancel(true);
     return;
   }
   compareVersionList.value = (res?.list ?? []).filter(
@@ -1331,14 +1337,11 @@ async function enterCompareMode(pair?: { a: string; b: string }) {
 function exitCompareMode() {
   // Stop the compare queries; a run still in flight would otherwise write into the next compare.
   compareSeq++;
-  versionCompare.cancel();
+  versionCompare.clear();
   compareMode.value = false;
   compareVersionList.value = [];
   compareInitialPair.value = null;
   comparePair.value = null;
-  versionCompare.windows.value = null;
-  versionCompare.result.value = null;
-  versionCompare.cancelled.value = false;
   // Force a fresh setPair() (and its intentional blank) on the next compare entry.
   lastComparePairKey.value = null;
 }
@@ -1349,11 +1352,11 @@ const pageWindow = () => ({
   picked: pageLoad.viewKey(),
 });
 
-/** Back to the page, which loads what it names now if a Cancel kept that from loading. */
+/** Back to the page, which loads what it names now unless it already shows that. */
 function leaveCompareMode() {
   exitCompareMode();
   if (cancelView?.cancelled.value || loadInFlight.value) return;
-  if (kpiView.value && !kpiFits.value) void loadInsights();
+  if (!kpiFits.value) void loadInsights();
 }
 
 async function onCompareRun(payload: {
@@ -1722,15 +1725,17 @@ const streamHasNoLLMFields = computed(() => {
   return /No field named\s+gen_ai_/i.test(msg);
 });
 
+// A failure says so, on a first load too; only a stream without LLM fields reads as "no data".
+const showsError = computed(() => !!kpiError.value && !streamHasNoLLMFields.value);
+
 // Drives the consolidated OEmptyState branch in the template. True for any
 // shape of "no LLM data right now": no LLM streams in the org, the active
 // stream has no gen_ai_* fields, or the load completed and the KPI rollup
 // came back empty. The dashboard's KPI tiles + trend panels render only
 // when this is false — so we never show "0" tiles next to empty charts.
 //
-// The "empty KPI" clause is gated on `!loading`: a refresh resets the KPI to
-// EMPTY_KPI before the new result lands, so without this guard the empty state
-// would flash mid-refresh (hasData briefly false while a fetch is in flight).
+// The "empty KPI" clause reads `kpiState`, so a load that still runs, failed or
+// was cancelled never reads as "no data".
 const isEmpty = computed<boolean>(
   () =>
     streamsLoaded.value &&
@@ -1742,13 +1747,10 @@ const isEmpty = computed<boolean>(
         largeStreamBytes.value === null &&
         !hasEligibleStream.value) ||
       (largeStreamBytes.value === null &&
-        hasLoadedOnce.value &&
-        kpiFits.value &&
+        kpiState.value === "ok" &&
         !hasData.value &&
         // A partial zero does not prove the window is empty.
         !kpiPartialReasons.value &&
-        !kpiLoading.value &&
-        !kpiPending.value &&
         !hasActiveFilters.value)),
 );
 // No LLM data at all here: the filter bar has nothing to narrow.
@@ -1980,17 +1982,13 @@ let loadSeq = 0;
 
 /** A load with nothing to ask for: the one it replaces must not land, nor its failure cover this one's notice. */
 function endWithoutQueries() {
-  cancelAll();
-  error.value = null;
+  clearNumbers();
   resetDataHealth();
 }
 
 /** Stops the totals and the health check of the load before; what was shown stays. */
 function endNumbers() {
-  // cancelAll ends `kpiLoading`, which its watcher stamps as a run; an ended load is not one.
-  const stamped = lastRunAt.value;
   cancelAll();
-  lastRunAt.value = stamped;
   cancelDataHealth();
 }
 
@@ -2116,7 +2114,6 @@ async function loadInsights(
         ...snap,
         view: { ...asked, startTime: snap.view.startTime, endTime: snap.view.endTime },
       });
-      lastRunAt.value = snap.lastRunAt;
       return;
     }
 
@@ -2143,13 +2140,8 @@ async function loadInsights(
     if (error.value) void checkFailedFilter();
     // Snapshot this call's result so returning to this selection skips the network.
     // A failed P95 or a partial answer is not cached, so a return to this selection asks for it again.
-    if (result && !p95Unavailable.value && !result.partialReasons) {
-      const { kpi, sparklines } = result;
-      kpiCache.set(
-        asked.cacheKey,
-        { kpi, sparklines, lastRunAt: lastRunAt.value, view: asked },
-        kpiGen,
-      );
+    if (result && !result.p95Unavailable && !result.partialReasons) {
+      kpiCache.set(asked.cacheKey, { ...result, view: asked }, kpiGen);
     }
   } finally {
     if (!isLate()) {
@@ -2214,19 +2206,6 @@ async function refresh(startTime?: number, endTime?: number, force = true, windo
   await loadInsights(startTime, endTime, { force, windowPicked });
 }
 
-// "Last refreshed" timestamp for the whole-page refresh indicator. Stamped when
-// the KPI fetch settles (loading true→false), mirroring how the Logs page keys
-// its single last-refresh off `searchObj.loading`. Exposed to the page header,
-// which renders it via ORefreshButton.
-const lastRunAt = ref<number | null>(null);
-// Sync: a cache restore ends a load and then sets the snapshot's time, which a deferred stamp would overwrite.
-watch(
-  kpiLoading,
-  (isLoading, wasLoading) => {
-    if (wasLoading && !isLoading) lastRunAt.value = Date.now();
-  },
-  { flush: "sync" },
-);
 // The header's Cancel/Refresh: the whole load and a compare run, not just the KPI summary.
 const loading = computed(() => loadInFlight.value || versionCompare.loading.value);
 

@@ -20,7 +20,7 @@
 // resolveCompareWindows, fires both fetchAll passes + both raw-sample pulls
 // concurrently, then assembles a CompareResult via buildCompareResult.
 
-import { ref, computed, type Ref } from "vue";
+import { ref, computed, shallowRef, type Ref } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import useHttpStreaming from "@/composables/useStreamingSearch";
@@ -31,7 +31,7 @@ import {
   type CompareAgentVersionsResponse,
   type ErrorDiff,
 } from "@/services/gen-ai-agent-mapping.service";
-import { useLLMInsights, type LLMSparklineSeries } from "./useLLMInsights";
+import { useLLMInsights, type LLMKPI, type LLMSparklineSeries } from "./useLLMInsights";
 import { cancelQueriesOnServer } from "./useLLMStreamQuery";
 import {
   resolveCompareWindows,
@@ -47,6 +47,26 @@ import {
 import { fetchRawSample, type RawSampleQueryRunner } from "../versionCompare/rawSample";
 import { buildAgentTraceFilter } from "../llmAgentFilter";
 import { SAMPLE_CAP } from "../versionCompare/constants";
+
+/** One version's side of a comparison. A failed one has no numbers and no series. */
+interface ComparedArm {
+  kpi: LLMKPI;
+  sparklines: LLMSparklineSeries;
+  error: string | null;
+}
+
+/** What one run compared, with the windows, series and notes that describe it: replaced as a whole. */
+interface Comparison {
+  /** What the run was asked for: versions, alignment and picked windows. */
+  key: string;
+  windows: CompareWindows | null;
+  /** null when it failed. */
+  result: CompareResult | null;
+  a: ComparedArm;
+  b: ComparedArm;
+  errorDiff: ErrorDiff | null;
+  note: string | null;
+}
 
 const UNSET_ERROR = "Cannot compare an UNSET (no version) slot";
 
@@ -105,43 +125,29 @@ export function useVersionCompare() {
   let runToken = 0;
   // True until the run's result lands, its raw samples included.
   const running = ref(false);
-  // What the last run asked for and what the result is of: Cancel keeps a result only of the same.
-  let askedKey = "";
-  let shownKey = "";
-  const cancelled = ref(false);
-  // What a run moves before its result lands; Cancel puts it back next to the result still shown.
-  let before: {
-    windows: CompareWindows | null;
-    sparklinesA: LLMSparklineSeries;
-    sparklinesB: LLMSparklineSeries;
-  } | null = null;
+  // The last comparison that ended by itself. It stays while the next one runs.
+  const last = shallowRef<Comparison | null>(null);
+  // What the newest run asks for, and whether Cancel ended it.
+  const asked = shallowRef<Pick<Comparison, "key" | "windows"> | null>(null);
+  const stopped = ref(false);
 
   const a = ref<GenAiAgentListItem | null>(null) as Ref<GenAiAgentListItem | null>;
   const b = ref<GenAiAgentListItem | null>(null) as Ref<GenAiAgentListItem | null>;
   const align = ref<AlignMode>("sinceRollout");
-  const windows = ref<CompareWindows | null>(null);
-  const result = ref<CompareResult | null>(null);
-  const sampledNote = ref<string | null>(null);
-  // Tri-state error diff (introduced/fixed/shared failure classes) — only
-  // present on the sketch-merge endpoint path. Null on the raw-sample
-  // fallback path (no error diff computed from raw traces) and reset on
-  // every setPair() so a stale diff never survives a version swap.
-  const errorDiff = ref<ErrorDiff | null>(null);
+  // A first run has nothing to show yet, but its windows and alignment can be read and changed.
+  const windows = computed(() => (last.value ?? asked.value)?.windows ?? null);
+  // Cancel keeps a comparison only of what was asked for last.
+  const cancelled = computed(
+    () => stopped.value && (!last.value || last.value.key !== asked.value?.key),
+  );
 
   const sameVariant = computed(() => isSameVariant(a.value, b.value));
 
   function setPair(variantA: GenAiAgentListItem, variantB: GenAiAgentListItem) {
     // The previous pair's queries must not run on or write into the new pair's arms.
-    cancel();
-    cancelled.value = false;
+    clear();
     a.value = variantA;
     b.value = variantB;
-    windows.value = null;
-    result.value = null;
-    shownKey = "";
-    errorDiff.value = null;
-    armA.error.value = null;
-    armB.error.value = null;
   }
 
   /** The same two versions as listed now, e.g. with a later `last_seen`; the result stays until the next run. */
@@ -230,8 +236,7 @@ export function useVersionCompare() {
     if (!a.value || !b.value) return;
 
     if (isUnset(a.value) || isUnset(b.value)) {
-      if (isUnset(a.value)) armA.error.value = UNSET_ERROR;
-      if (isUnset(b.value)) armB.error.value = UNSET_ERROR;
+      refuse(isUnset(a.value) && UNSET_ERROR, isUnset(b.value) && UNSET_ERROR);
       return;
     }
 
@@ -248,16 +253,11 @@ export function useVersionCompare() {
       vb.first_seen == null ||
       vb.last_seen == null
     ) {
-      // This run cannot start, and the one it replaces may no longer land.
-      cancel();
-      armA.error.value =
-        va.first_seen == null || va.last_seen == null
-          ? "Missing first/last seen"
-          : armA.error.value;
-      armB.error.value =
-        vb.first_seen == null || vb.last_seen == null
-          ? "Missing first/last seen"
-          : armB.error.value;
+      const unseen = "Missing first/last seen";
+      refuse(
+        (va.first_seen == null || va.last_seen == null) && unseen,
+        (vb.first_seen == null || vb.last_seen == null) && unseen,
+      );
       return;
     }
 
@@ -274,26 +274,21 @@ export function useVersionCompare() {
     if (manualWindows?.a) resolved.a = manualWindows.a;
     if (manualWindows?.b) resolved.b = manualWindows.b;
     running.value = true;
-    cancelled.value = false;
+    stopped.value = false;
     const versions = [va.env, va.version, vb.env, vb.version];
-    askedKey = JSON.stringify([versions, align.value, manualWindows, sharedWindow?.picked]);
-    before ??= {
-      windows: windows.value,
-      sparklinesA: armA.sparklines.value,
-      sparklinesB: armB.sparklines.value,
+    asked.value = {
+      key: JSON.stringify([versions, align.value, manualWindows, sharedWindow?.picked]),
+      // Keep the same object reference when the resolved windows are unchanged, so
+      // downstream consumers (arm cards, chart header, overlay-chart mode) don't
+      // re-render on a no-op align switch — only a genuine window change (e.g.
+      // toggling sameWallClock) reassigns and re-renders. Prevents the panel flicker.
+      windows: windowsEqual(windows.value, resolved) ? windows.value : resolved,
     };
-    // Keep the same object reference when the resolved windows are unchanged, so
-    // downstream consumers (arm cards, chart header, overlay-chart mode) don't
-    // re-render on a no-op align switch — only a genuine window change (e.g.
-    // toggling sameWallClock) reassigns and re-renders. Prevents the panel flicker.
-    if (!windowsEqual(windows.value, resolved)) {
-      windows.value = resolved;
-    }
 
     // sameWallClock: both arms query the SAME page window (when supplied) so
     // the comparison is a true wall-clock overlay, not each arm's disjoint
-    // natural lifetime. The resolver's `resolved` windows are still stored on
-    // `windows.value` for display (VersionWindowCard etc.); only the actual
+    // natural lifetime. The resolver's `resolved` windows are still what
+    // `windows` displays (VersionWindowCard etc.); only the actual
     // fetch/sample calls below are redirected to the shared window.
     const useShared = align.value === "sameWallClock" && !!sharedWindow;
     const queryA = useShared ? (sharedWindow as { start: number; end: number }) : resolved.a;
@@ -301,15 +296,16 @@ export function useVersionCompare() {
 
     const runner = makeRunner();
 
+    const errors: { errorA?: string; errorB?: string } = {};
     const fetchAPromise = armA
       .fetchAll(stream, queryA.start, queryA.end, va, "", false, { includeLatency: false })
       .catch((e: any) => {
-        armA.error.value = e?.message || t("traces.failedToFetchVersionA");
+        errors.errorA = e?.message || t("traces.failedToFetchVersionA");
       });
     const fetchBPromise = armB
       .fetchAll(stream, queryB.start, queryB.end, vb, "", false, { includeLatency: false })
       .catch((e: any) => {
-        armB.error.value = e?.message || t("traces.failedToFetchVersionB");
+        errors.errorB = e?.message || t("traces.failedToFetchVersionB");
       });
 
     // Default path: the sketch-merge compare endpoint for latency (p50/p95/
@@ -347,7 +343,7 @@ export function useVersionCompare() {
     if (!live()) return;
     // An arm's KPI fetch failed: the previous result belongs to another window, so clear it.
     if (!snapshotA || !snapshotB) {
-      settle(null);
+      settle(null, errors);
       return;
     }
 
@@ -357,7 +353,7 @@ export function useVersionCompare() {
       // No raw scan on this path — nothing to disclose as sample-capped.
       settle(
         buildCompareResultFromEndpoint(armA.kpi.value, armB.kpi.value, endpointResponse, resolved),
-        { errors: endpointResponse.error_diff },
+        { errorDiff: endpointResponse.error_diff },
       );
       return;
     }
@@ -370,17 +366,13 @@ export function useVersionCompare() {
 
     const sampleAPromise = fetchRawSample(stream, filterA, queryA.start, queryA.end, runner).catch(
       (e: any) => {
-        if (live()) {
-          armA.error.value = armA.error.value || e?.message || t("traces.failedToFetchSampleA");
-        }
+        errors.errorA = e?.message || t("traces.failedToFetchSampleA");
         return { durations: [], costs: [] };
       },
     );
     const sampleBPromise = fetchRawSample(stream, filterB, queryB.start, queryB.end, runner).catch(
       (e: any) => {
-        if (live()) {
-          armB.error.value = armB.error.value || e?.message || t("traces.failedToFetchSampleB");
-        }
+        errors.errorB = e?.message || t("traces.failedToFetchSampleB");
         return { durations: [], costs: [] };
       },
     );
@@ -394,25 +386,49 @@ export function useVersionCompare() {
     // SAMPLE_CAP randomly-sampled traces per arm, regardless of traceCount —
     // surface that so the numbers aren't mistaken for exhaustive.
     settle(buildCompareResult(armA.kpi.value, armB.kpi.value, samplesA, samplesB, resolved, 1), {
+      ...errors,
       note: t("aiObservability.versionCompare.sampledNote", { cap: SAMPLE_CAP }),
     });
   }
 
+  const armOf = (arm: typeof armA, error?: string | false): ComparedArm => ({
+    kpi: arm.kpi.value,
+    sparklines: arm.sparklines.value,
+    error: error || arm.error.value,
+  });
+
   /** Ends the run: its result and all that describes the result change together. */
   function settle(
-    landed: CompareResult | null,
-    about: { errors?: ErrorDiff | null; note?: string } = {},
+    result: CompareResult | null,
+    about: {
+      errorDiff?: ErrorDiff | null;
+      note?: string;
+      errorA?: string | false;
+      errorB?: string | false;
+    } = {},
   ) {
-    result.value = landed;
-    shownKey = askedKey;
-    errorDiff.value = about.errors ?? null;
-    sampledNote.value = about.note ?? null;
-    before = null;
+    last.value = {
+      ...(asked.value ?? { key: "", windows: null }),
+      result,
+      a: armOf(armA, about.errorA),
+      b: armOf(armB, about.errorB),
+      errorDiff: about.errorDiff ?? null,
+      note: about.note ?? null,
+    };
     running.value = false;
   }
 
-  // Both arms plus any in-flight raw-sample fetch outlive the component otherwise; the consumer must call this on unmount.
-  function cancel() {
+  /** A run that cannot start: the one it replaces may no longer land, and nothing compared is left. */
+  function refuse(errorA: string | false, errorB: string | false) {
+    clear();
+    settle(null, { errorA, errorB });
+  }
+
+  /**
+   * Both arms plus any in-flight raw-sample fetch outlive the component otherwise; the consumer must call this on unmount.
+   * `isAwaited`: a run was about to start.
+   */
+  function cancel(isAwaited = false) {
     runToken++;
     const settles = [...rawSampleSettle];
     rawSampleSettle.clear();
@@ -430,14 +446,18 @@ export function useVersionCompare() {
     );
     armA.cancelAll();
     armB.cancelAll();
-    if (before && result.value) {
-      windows.value = before.windows;
-      armA.sparklines.value = before.sparklinesA;
-      armB.sparklines.value = before.sparklinesB;
-    }
-    before = null;
-    if (running.value) cancelled.value = shownKey !== askedKey;
+    if (running.value || isAwaited) stopped.value = true;
     running.value = false;
+  }
+
+  /** Cancels and forgets the last comparison. */
+  function clear() {
+    cancel();
+    armA.clear();
+    armB.clear();
+    last.value = null;
+    asked.value = null;
+    stopped.value = false;
   }
 
   return {
@@ -446,23 +466,22 @@ export function useVersionCompare() {
     align,
     run,
     cancel,
-    kpiA: armA.kpi,
-    kpiB: armB.kpi,
-    // Sparklines from each arm's own useLLMInsights instance — additive
-    // exposure so consumers (VersionOverlayChart wiring) can rebase the
-    // per-arm bucket series onto elapsed-hours/wall-clock without a second
-    // fetch. Populated once `run()`'s fetchAll passes resolve.
-    sparklinesA: armA.sparklines,
-    sparklinesB: armB.sparklines,
+    clear,
+    kpiA: computed(() => last.value?.a.kpi ?? null),
+    kpiB: computed(() => last.value?.b.kpi ?? null),
+    // Consumers (VersionOverlayChart wiring) rebase the per-arm bucket series onto
+    // elapsed-hours/wall-clock without a second fetch; null until a run ends.
+    sparklinesA: computed(() => last.value?.a.sparklines ?? null),
+    sparklinesB: computed(() => last.value?.b.sparklines ?? null),
     loading: running,
     /** The last run was cancelled, and the result left is of other versions, alignment or windows. */
     cancelled,
-    errorA: armA.error,
-    errorB: armB.error,
+    errorA: computed(() => last.value?.a.error ?? null),
+    errorB: computed(() => last.value?.b.error ?? null),
     windows,
-    result,
-    sampledNote,
-    errorDiff,
+    result: computed(() => last.value?.result ?? null),
+    sampledNote: computed(() => last.value?.note ?? null),
+    errorDiff: computed(() => last.value?.errorDiff ?? null),
     sameVariant,
   };
 }

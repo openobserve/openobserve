@@ -30,12 +30,12 @@ vi.mock("./useLLMInsights", () => ({
       loading: ref(false),
       p95Loading: ref(false),
       error: ref(null),
-      hasLoadedOnce: ref(false),
       availableStreams: ref([]),
       streamsLoaded: ref(false),
       // Like the real composable: resolves to a snapshot, or null when failed or superseded.
       fetchAll: vi.fn(async () => ({ kpi: {}, sparklines: {} })),
       cancelAll: vi.fn(),
+      clear: vi.fn(),
     };
     mockInstances.push(instance);
     return instance;
@@ -358,7 +358,9 @@ describe("useVersionCompare — a cancelled run leaves what was shown", () => {
     void vc.run("traces_stream");
     mockInstances[0].sparklines.value = { ...shown.a, traces: [2] };
     await vi.waitFor(() => expect(mockFetchRawSample).toHaveBeenCalledTimes(4));
-    expect(vc.windows.value).not.toEqual(shown.windows);
+    // The run's own windows and series are not shown before its result is.
+    expect(vc.windows.value).toEqual(shown.windows);
+    expect(vc.sparklinesA.value).toEqual(shown.a);
     expect(vc.loading.value).toBe(true);
 
     vc.cancel();

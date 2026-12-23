@@ -126,7 +126,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, onUnmounted, ref, shallowRef, watch } from "vue";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -179,15 +179,26 @@ onUnmounted(stop);
 const timezone = computed(() => store.state.timezone || "UTC");
 
 const pair = computed(() => watchPair(props.variants));
-const measures = ref<{ prev: WindowMeasures | null; next: WindowMeasures | null } | null>(null);
-// The new version's session count is missing or a lower bound, so it cannot hide the card.
-const nextUncertain = ref(false);
-const metrics = ref<WatchMetric[]>([]);
-const introduced = ref<Array<{ cls: string; traces: number }>>([]);
-const partialReasons = ref<string[] | null>(null);
+/** One comparison with all that is said about it, replaced as a whole. */
+interface Watched {
+  /** `pairKey` of the versions it compares. */
+  pair: string;
+  measures: { prev: WindowMeasures | null; next: WindowMeasures | null };
+  metrics: WatchMetric[];
+  introduced: Array<{ cls: string; traces: number }>;
+  /** The new version's session count is missing or a lower bound, so it cannot hide the card. */
+  nextUncertain: boolean;
+  partialReasons: string[] | null;
+}
+const last = shallowRef<Watched | null>(null);
+// The same pair keeps its numbers until new ones land; another pair never shows them.
+const held = computed(() => (last.value?.pair === pairKey() ? last.value : null));
+const measures = computed(() => held.value?.measures ?? null);
+const metrics = computed(() => held.value?.metrics ?? []);
+const introduced = computed(() => held.value?.introduced ?? []);
+const partialReasons = computed(() => held.value?.partialReasons ?? null);
 const muted = ref(false);
 let seq = 0;
-let shownPair = "";
 let lastRefreshKey = props.refreshKey;
 
 const muteKey = () =>
@@ -201,7 +212,7 @@ const muteKey = () =>
 const regressions = computed(() => metrics.value.filter((m) => m.verdict === "regressed").length);
 const compared = computed(() => metrics.value.every((m) => m.verdict !== "unavailable"));
 const enoughSessions = computed(
-  () => nextUncertain.value || (measures.value?.next?.sessions ?? 0) >= WATCH_MIN_SESSIONS,
+  () => held.value?.nextUncertain || (measures.value?.next?.sessions ?? 0) >= WATCH_MIN_SESSIONS,
 );
 const shown = computed(() => !!pair.value && !!measures.value && enoughSessions.value);
 const visible = computed(() => shown.value && !muted.value);
@@ -255,9 +266,6 @@ async function load() {
   lastRefreshKey = props.refreshKey;
   const p = pair.value;
   const asked = pairKey();
-  // The same pair keeps its numbers until the new ones land.
-  if (asked !== shownPair) measures.value = null;
-  shownPair = asked;
   if (!p || !props.stream) return;
   try {
     muted.value = localStorage.getItem(muteKey()) === "1";
@@ -266,7 +274,7 @@ async function load() {
   }
   if (muted.value) {
     // Unmuting asks for what was not asked for meanwhile.
-    measures.value = null;
+    last.value = null;
     return;
   }
   const wp = windowOf(p.prev);
@@ -298,11 +306,7 @@ async function load() {
   ]);
   const cached = !forced ? releaseWatchCache.get(ck) : undefined;
   if (cached) {
-    measures.value = cached.measures;
-    metrics.value = cached.metrics;
-    introduced.value = cached.introduced;
-    nextUncertain.value = false;
-    partialReasons.value = null;
+    last.value = { ...cached, pair: asked, nextUncertain: false, partialReasons: null };
     return;
   }
   const cacheGen = releaseWatchCache.getGeneration();
@@ -365,11 +369,14 @@ async function load() {
       cacheGen,
     );
   }
-  measures.value = { prev: prevMeasures, next: newMeasures };
-  nextUncertain.value = !nextRow.whole;
-  metrics.value = nextMetrics;
-  introduced.value = nextIntroduced;
-  partialReasons.value = incomplete ? [...reasons] : null;
+  last.value = {
+    pair: asked,
+    measures: { prev: prevMeasures, next: newMeasures },
+    metrics: nextMetrics,
+    introduced: nextIntroduced,
+    nextUncertain: !nextRow.whole,
+    partialReasons: incomplete ? [...reasons] : null,
+  };
 }
 
 function pairKey() {

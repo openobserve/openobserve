@@ -84,20 +84,20 @@ export function useLLMDataHealth(fits: (view: { key: string }) => boolean = () =
     data: DataHealthResponse | null;
     window: TimeWindow;
     unsupported: boolean;
+    /** Per check; null until requested. */
+    samples: DataHealthSamples | null;
   }
   // The last check that answered. It shows only while it is the one wanted, and stays for a Cancel until then.
   const last = shallowRef<ShownHealth | null>(null);
-  const wantedKey = ref("");
-  let wantedView = "";
+  const wanted = shallowRef({ key: "", viewKey: "" });
   const shown = computed(() => {
     const held = last.value;
-    return held && held.key === wantedKey.value && fits({ key: held.viewKey }) ? held : null;
+    return held && held.key === wanted.value.key && fits({ key: held.viewKey }) ? held : null;
   });
   const loading = ref(false);
-  const lastSamples = ref<DataHealthSamples | null>(null);
   const samplesRunning = ref(false);
   /** Samples per check for the shown check; null until requested. */
-  const samples = computed(() => (shown.value ? lastSamples.value : null));
+  const samples = computed(() => shown.value?.samples ?? null);
   // Another check's samples can only be asked for once it answers.
   const samplesLoading = computed(() => samplesRunning.value || (loading.value && !shown.value));
   const health = computed(() => shown.value?.data ?? null);
@@ -117,14 +117,13 @@ export function useLLMDataHealth(fits: (view: { key: string }) => boolean = () =
     samplesRunning.value = false;
   }
 
-  function show(next: ShownHealth | null, nextSamples: DataHealthSamples | null = null) {
+  function show(next: ShownHealth | null) {
     healthController?.abort();
     healthController = null;
     loading.value = false;
     stopSamples();
     last.value = next;
-    lastSamples.value = nextSamples;
-    wantedKey.value = next?.key ?? "";
+    wanted.value = { key: next?.key ?? "", viewKey: next?.viewKey ?? "" };
   }
 
   async function fetchHealth(orgId: string, params: DataHealthParams, viewKey = ""): Promise<void> {
@@ -135,9 +134,10 @@ export function useLLMDataHealth(fits: (view: { key: string }) => boolean = () =
     const { refresh, include_samples: withSamples = false } = params;
     const key = scopeKey(orgId, params);
     const ck = cacheKey(orgId, params);
-    wantedView = viewKey;
+    const isWanted = key === wanted.value.key;
+    wanted.value = { key, viewKey };
     // A page filter does not narrow the check, so the one shown or running answers the new view too.
-    if (!refresh && !withSamples && key === wantedKey.value) {
+    if (!refresh && !withSamples && isWanted) {
       if (loading.value) return;
       if (last.value?.data) {
         last.value = { ...last.value, viewKey };
@@ -154,6 +154,7 @@ export function useLLMDataHealth(fits: (view: { key: string }) => boolean = () =
         data: cached.data,
         window: cached.checkedWindow,
         unsupported: false,
+        samples: null,
       });
       return;
     }
@@ -164,21 +165,18 @@ export function useLLMDataHealth(fits: (view: { key: string }) => boolean = () =
     healthController = controller;
     const baseParams: DataHealthParams = { ...params, include_samples: false };
     const window: TimeWindow = { start: params.start_time, end: params.end_time };
-    wantedKey.value = key;
     loading.value = true;
     const answered = (data: DataHealthResponse | null, isUnsupported = false) =>
-      show(
-        {
-          key,
-          viewKey: wantedView,
-          orgId,
-          params: baseParams,
-          data,
-          window,
-          unsupported: isUnsupported,
-        },
-        data && withSamples ? samplesOf(data) : null,
-      );
+      show({
+        key,
+        viewKey: wanted.value.viewKey,
+        orgId,
+        params: baseParams,
+        data,
+        window,
+        unsupported: isUnsupported,
+        samples: data && withSamples ? samplesOf(data) : null,
+      });
     try {
       const { data } = await getDataHealth(
         orgId,
@@ -198,7 +196,7 @@ export function useLLMDataHealth(fits: (view: { key: string }) => boolean = () =
   /** Stops the running check; the last one is the one wanted again. */
   function cancel() {
     stopSamples();
-    if (loading.value) show(last.value, lastSamples.value);
+    if (loading.value) show(last.value);
   }
 
   /** Sample trace ids for the shown check; a no-op once loaded or loading. */
@@ -221,7 +219,7 @@ export function useLLMDataHealth(fits: (view: { key: string }) => boolean = () =
     }
     if (controller.signal.aborted) return;
     stopSamples();
-    lastSamples.value = loaded;
+    last.value = { ...check, viewKey: last.value!.viewKey, samples: loaded };
   }
 
   const reset = () => show(null);

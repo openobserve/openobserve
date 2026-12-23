@@ -141,7 +141,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           <div class="h-56 p-2">
             <OSkeleton
-              v-if="loading && !windows"
+              v-if="loading && !sparklinesA"
               type="rect"
               class="rounded-default h-full w-full"
               data-test="version-compare-chart-skeleton"

@@ -16,7 +16,7 @@
 /** Module singleton: panels remount on every tab toggle, so a per-setup `Map` would never hit. */
 import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
 import { onQueryPurge, quantizeRange } from "@/composables/query/queryClient";
-import type { LLMKPI, LLMSparklineSeries } from "./composables/useLLMInsights";
+import type { ShownInsights } from "./composables/useLLMInsights";
 import type { InsightsView } from "./composables/useInsightsLoad";
 import type { AttributionAnswer } from "./llmAttribution";
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
@@ -29,10 +29,7 @@ export function clearInsightsCaches(): void {
 }
 
 /** One KPI-strip result with the view it was asked for. */
-export interface KpiSnapshot {
-  kpi: LLMKPI;
-  sparklines: LLMSparklineSeries;
-  lastRunAt: number | null;
+export interface KpiSnapshot extends ShownInsights {
   view: InsightsView;
 }
 

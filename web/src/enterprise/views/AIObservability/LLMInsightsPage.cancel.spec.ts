@@ -19,7 +19,7 @@
 // result on screen can be checked against its warning, the window its drill opens and what is picked.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h, nextTick, reactive, ref, toRef, watch } from "vue";
+import { nextTick, reactive } from "vue";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 
 /** What one request was sent for. `n` stands for it in the numbers and texts it answers with. */
@@ -53,7 +53,7 @@ const net = vi.hoisted(() => ({
   round: 0,
   hold: new Set<string>(),
   fail: "",
-  held: [] as Array<() => void>,
+  held: [] as Array<(() => void) & { kind: string }>,
   /** What each kind asked for, and got, in order. */
   sent: {} as Record<string, any[]>,
   landed: {} as Record<string, any[]>,
@@ -79,14 +79,14 @@ function viewOf(agent: string, filter: string, start: number, end: number): Aske
 function deliver(kind: string, asked: Asked, answer: () => void, fail: () => void) {
   net.requests.push(kind);
   (net.sent[kind] ??= []).push(asked);
-  const failed = net.fail === kind;
+  const failed = !!net.fail && [kind, asked.agent].includes(net.fail);
   const land = () => {
     if (!failed) (net.landed[kind] ??= []).push(asked);
     (failed ? fail : answer)();
   };
   // The check of a filter comes before the change it makes.
   const isHeld = net.hold.has(kind) || (net.hold.has("everything") && kind !== "filterCheck");
-  if (isHeld) net.held.push(land);
+  if (isHeld) net.held.push(Object.assign(land, { kind }));
   else queueMicrotask(land);
 }
 const NOBODY = { n: 0, agent: "", filter: "", start: 0, end: 0 };
@@ -113,6 +113,7 @@ vi.mock("@/composables/useStreamingSearch", () => ({
       const land = () => {
         const hit = {
           ...{ ts: "2026-10-12T09:50:00", request_count: n, trace_count: n, total_tokens: n },
+          ...{ model: "m", ok: n, errored: 0, p95: n },
           ...{
             llm_tokens: n,
             p95_duration: n * 1000,
@@ -181,7 +182,7 @@ vi.mock("@/services/http", () => ({
       const { round, seen } = net;
       return new Promise((resolve, reject) => {
         const asked = isHealth
-          ? viewOf(params!.agent, "", start, end)
+          ? viewOf(params!.agent ?? "", "", start, end)
           : { n: 0, agent: "", filter: "", start, end, round };
         const land = () => {
           const agents = ["alpha", "beta", "gamma"].flatMap((name) =>
@@ -232,7 +233,7 @@ vi.mock("vuex", async (importOriginal) => ({
 
 import config from "@/aws-exports";
 import { queryClient } from "@/composables/query/queryClient";
-import { usePanelDataLoader } from "@/composables/dashboard/usePanelDataLoader";
+import PanelSchemaRenderer from "@/components/dashboards/PanelSchemaRenderer.vue";
 import { DEFAULT_AI_DATE_STATE, useAiDateRange } from "@/enterprise/composables/useAiDateRange";
 import { clearInsightsCaches } from "@/plugins/traces/llmInsightsCache";
 import LLMCostAttribution from "@/plugins/traces/LLMCostAttribution.vue";
@@ -241,34 +242,6 @@ import LLMInsightsDashboard from "@/plugins/traces/LLMInsightsDashboard.vue";
 import LLMTopErrorsTable from "@/plugins/traces/LLMTopErrorsTable.vue";
 import ReleaseWatchCard from "@/enterprise/components/AIObservability/ReleaseWatchCard.vue";
 import LLMInsightsPage from "./LLMInsightsPage.vue";
-
-/** The panel renderer without its chart: it loads through the real loader. */
-const PanelSchemaRenderer = defineComponent({
-  name: "PanelSchemaRenderer",
-  props: ["panelSchema", "selectedTimeObj", "variablesData", "dashboardId", "folderId"],
-  emits: ["chart-click", "last-triggered-at-update", "metadata-update"],
-  setup(props, { emit, expose }) {
-    const el = ref(null);
-    const args = [
-      toRef(props, "panelSchema"),
-      toRef(props, "selectedTimeObj"),
-      ref({ isVariablesLoading: false, values: [] }),
-      el,
-      ref(false),
-      ref("dashboards"),
-      toRef(props, "dashboardId"),
-      toRef(props, "folderId"),
-      // reportId, runId, tabId, tabName, searchResponse
-      ...Array.from({ length: 5 }, () => ref(null)),
-      ...[ref(false), ref("Insights"), ref("Folder"), ref(false), ref(null), ref(false)],
-    ] as unknown as Parameters<typeof usePanelDataLoader>;
-    const { data, metadata, lastTriggeredAt } = usePanelDataLoader(...args);
-    watch(metadata, (of) => emit("metadata-update", of), { deep: true });
-    watch(lastTriggeredAt, (at) => emit("last-triggered-at-update", at));
-    expose({ data });
-    return () => h("div", { ref: el });
-  },
-});
 
 const NOW = Date.UTC(2026, 9, 12, 10);
 const HOUR = 3_600_000_000;
@@ -354,12 +327,25 @@ const TABLES = {
   failingTools: LLMFailingToolsTable,
   attribution: LLMCostAttribution,
 };
+/** The number in the chart that is drawn, not in the rows it was last given. */
+const inChart = (id: string) => () => {
+  const chart = page
+    .findAllComponents(PanelSchemaRenderer)
+    .find((c) => c.props("panelSchema").id === `llm-${id}`);
+  if (!chart || chart.classes("invisible")) return undefined;
+  const drawn = chart.findComponent({ name: "ChartRenderer" });
+  const series = drawn.exists() ? (drawn.props("data") as any)?.options?.series : undefined;
+  const values = (series ?? []).flatMap((of: any) => (of.data ?? []).map((at: any) => at?.[1]));
+  const n = values.find((value: unknown) => Number(value) > 0);
+  return n && { n: Number(n), open: () => chart.vm.$emit("chart-click", {}) };
+};
 const tile = (id: string) => page.find(`[data-test="llm-insights-kpi-${id}"]`);
 
 /** What each region of the page shows: the number of its answer, and the click that drills into it. */
 const REGIONS: Record<string, () => { n: number; open: () => unknown } | undefined> = {
   strip: () => {
-    if (!tile("traces").exists()) return undefined;
+    if (!tile("traces").exists() || page.find('[data-test="llm-insights-not-run"]').exists())
+      return undefined;
     const [n, tokens] = ["traces", "tokens"].map((id) => Number(/\d+/.exec(tile(id).text())?.[0]));
     expect(tokens).toBe(n);
     return { n, open: () => tile("traces").trigger("click") };
@@ -367,14 +353,7 @@ const REGIONS: Record<string, () => { n: number; open: () => unknown } | undefin
   topErrors: inTable(LLMTopErrorsTable, "message"),
   failingTools: inTable(LLMFailingToolsTable, "tool"),
   attribution: inTable(LLMCostAttribution, "value"),
-  chart: () => {
-    const chart = page
-      .findAllComponents(PanelSchemaRenderer)
-      .find((c) => c.props("panelSchema").id === "llm-traces-over-time");
-    if (chart?.classes("invisible")) return undefined;
-    const first = (chart?.vm as any)?.data?.[0]?.[0];
-    return first && { n: first.trace_count, open: () => chart!.vm.$emit("chart-click", {}) };
-  },
+  chart: inChart("traces-over-time"),
 };
 
 const RESTARTED = ["topErrors", "failingTools"];
@@ -436,6 +415,8 @@ const watched = () => {
 };
 /** At any time, loading or not: whatever a region shows was asked for what the page names now. */
 function checkFits() {
+  const cost = REGIONS.attribution()?.n;
+  if (cost) expect(["dimension", cost < 0]).toEqual(["dimension", dimension() === "tenant"]);
   for (const [region, read] of Object.entries(REGIONS)) {
     const n = read()?.n;
     if (n === undefined) continue;
@@ -447,7 +428,10 @@ function checkFits() {
     const panel = page.findComponent(table);
     const row = panel.exists() && panel.find('[data-test="o2-table-row-0"] td');
     if (!row || !row.exists()) continue;
-    const asked = answerOf(region, Number(row.text()));
+    const n = Number(row.text());
+    if (region === "attribution")
+      expect(["painted", n < 0]).toEqual(["painted", dimension() === "tenant"]);
+    const asked = answerOf(region, n);
     expect(["painted", region, asked, isPicked(asked)]).toEqual(["painted", region, asked, true]);
   }
   const { health } = page.findComponent({ name: "LLMDataHealthStrip" }).exists()
@@ -570,6 +554,15 @@ function compared() {
   );
 }
 const compareCancelled = () => page.find('[data-test="llm-insights-compare-cancelled"]').exists();
+/** At any time: the counts, the windows and the series of a comparison are those of one run. */
+function checkComparedFits() {
+  const { windows, result, sparklinesA, sparklinesB } = compared();
+  if (!result) return;
+  const starts = [result.nA, result.nB].map((n) => net.asked.find((a) => a.n === n)!.start);
+  expect([sparklinesA.traces, sparklinesB.traces]).toEqual([[result.nA], [result.nB]]);
+  // By wall clock both arms read the hour of the page, whatever their own windows are.
+  if (starts[0] !== starts[1]) expect([windows.a.start, windows.b.start]).toEqual(starts);
+}
 /** The comparison is of the versions and windows that were asked for last. */
 function checkCompared() {
   const { a, b } = compareView().findComponent({ name: "VersionCompareBar" }).props();
@@ -587,35 +580,92 @@ function checkCompared() {
   expect(compareCancelled()).toBe(false);
   expect(isLoading()).toBe(false);
 }
+async function leaveCompare() {
+  (page.findComponent(LLMInsightsDashboard).vm as any).exitCompareMode();
+  await settle();
+}
 async function enterCompare() {
   await page.find('[data-test="llm-insights-compare-entry"]').trigger("click");
   await settle();
 }
 
+const scopeBar = () => page.findComponent({ name: "AiScopeBar" });
+let agentBefore = "";
+const WALK = {
+  ...{ hold: () => void net.hold.add("everything"), land: () => release() },
+  ...{ filter: TRIPS.filter.B, agent: TRIPS.agent.B, hour: TRIPS.hour.B },
+  ...{ "no filter": TRIPS.filter.A, "first agent": TRIPS.agent.A, "first hour": TRIPS.hour.A },
+  ...{ refresh: () => (isLoading() ? undefined : refresh()), toggle: STEPS.toggle },
+  cancel: () => (isLoading() ? press() : undefined),
+  ...{ fail: () => void (net.fail = "strip"), heal: () => void (net.fail = "") },
+  // The whole stream, which is too large to ask for.
+  oversized: async () => {
+    state.zoConfig = { llm_insights_large_stream_bytes: 1 };
+    agentBefore = picked.agent;
+    picked.agent = "";
+    scopeBar().vm.$emit("filter-mode-change", "stream");
+    await settle();
+    if (!picked.filter)
+      expect(page.find('[data-test="llm-insights-large-stream-notice"]').exists()).toBe(true);
+  },
+  "back to agents": async () => {
+    picked.agent = agentBefore;
+    scopeBar().vm.$emit("filter-mode-change", "agent");
+    await settle();
+  },
+  ...{ compare: () => enterCompare(), leave: () => leaveCompare() },
+  // Only the answers of the cost panel that were asked for so far.
+  "land costs": async () => {
+    const isCost = ({ kind }: { kind: string }) => kind === "attribution";
+    const late = net.held.filter(isCost);
+    net.held = net.held.filter((answer) => !isCost(answer));
+    late.forEach((answer) => answer());
+    await settle();
+  },
+};
+type Step = keyof typeof WALK;
+const MIDDLES = ["", "fail", "oversized, back to agents", "compare, leave", "toggle"];
+const WALKS = [
+  ...[
+    ["filter", "no filter"],
+    ["agent", "first agent"],
+    ["hour", "first hour"],
+  ].flatMap(([away, back]) =>
+    MIDDLES.flatMap((middle) =>
+      ["land", `${back}, land`, `${back}, cancel, land`, "cancel, land"].map((end) =>
+        middle === "fail"
+          ? `fail, ${away}, hold, ${end}`
+          : ["hold", away, middle, end].filter(Boolean).join(", "),
+      ),
+    ),
+  ),
+  "fail, agent, heal, oversized, hold, back to agents, cancel, land",
+  "fail, hour, heal, oversized, hold, back to agents, cancel, land",
+  "fail, agent, heal, oversized, hold, back to agents, first agent, cancel, land",
+  "hold, filter, no filter, toggle, land",
+  "hold, filter, no filter, toggle, cancel, land",
+  "hold, toggle, refresh, toggle, land costs, land",
+  "hold, toggle, filter, toggle, land costs, land",
+  "hold, refresh, toggle, land costs, cancel, land",
+  "toggle, hold, filter, toggle, no filter, land",
+  "compare, hold, leave, refresh, cancel, compare, land, leave",
+];
+
+/** The regions with nothing to show say why: only a page that loads may show a placeholder. */
+function checkSettled() {
+  if (isLoading()) return;
+  expect(page.findAllComponents({ name: "LLMInsightsSkeleton" })).toHaveLength(0);
+  expect(page.findAll('[data-test="llm-panel-pending"]')).toHaveLength(0);
+}
+
 describe("LLMInsightsPage — Cancel", () => {
   const edition = config.isEnterprise;
-  beforeEach(async () => {
-    config.isEnterprise = "true";
-    vi.useFakeTimers();
-    vi.setSystemTime(NOW);
-    localStorage.clear();
-    queryClient.clear();
-    clearInsightsCaches();
-    useAiDateRange().state.value = { ...DEFAULT_AI_DATE_STATE, relativeTimePeriod: "1h" };
-    picked = { agent: "alpha", filter: "", hour: null };
-    Object.assign(net, { asked: [], requests: [], round: 0, held: [], sent: {}, landed: {} });
-    Object.assign(net, { fail: "", dims: [], sketches: true, seen: 0 });
-    state.zoConfig = {};
-    net.hold.clear();
-    global.IntersectionObserver = vi.fn(function (this: any, callback: any) {
-      this.observe = () => callback([{ isIntersecting: true }]);
-      this.disconnect = vi.fn();
-      this.unobserve = vi.fn();
-    }) as any;
+  async function open() {
     page = mount(LLMInsightsPage, {
       global: {
         stubs: {
-          PanelSchemaRenderer,
+          // The only part without a canvas in jsdom; it is handed the chart it would draw.
+          ChartRenderer: stub("ChartRenderer", ["data"]),
           OPageLayout: { template: "<div><slot name='actions' /><slot /></div>" },
           DateTime: stub("DateTime"),
           LLMInsightsSearchBar: stub("LLMInsightsSearchBar"),
@@ -637,6 +687,33 @@ describe("LLMInsightsPage — Cancel", () => {
       ...{ valueType: "relative", relativeTimePeriod: "1h", userChangedValue: false },
     });
     await settle();
+  }
+  /** Opens the page again as if for the first time. */
+  async function reopen() {
+    page.unmount();
+    clearInsightsCaches();
+    queryClient.clear();
+    await open();
+  }
+  beforeEach(async () => {
+    config.isEnterprise = "true";
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    localStorage.clear();
+    queryClient.clear();
+    clearInsightsCaches();
+    useAiDateRange().state.value = { ...DEFAULT_AI_DATE_STATE, relativeTimePeriod: "1h" };
+    picked = { agent: "alpha", filter: "", hour: null };
+    Object.assign(net, { asked: [], requests: [], round: 0, held: [], sent: {}, landed: {} });
+    Object.assign(net, { fail: "", dims: [], sketches: true, seen: 0 });
+    state.zoConfig = {};
+    net.hold.clear();
+    global.IntersectionObserver = vi.fn(function (this: any, callback: any) {
+      this.observe = () => callback([{ isIntersecting: true }]);
+      this.disconnect = vi.fn();
+      this.unobserve = vi.fn();
+    }) as any;
+    await open();
   });
   afterEach(() => {
     page.unmount();
@@ -865,6 +942,7 @@ describe("LLMInsightsPage — Cancel", () => {
         await refresh();
       }
       expect(isLoading()).toBe(true);
+      checkComparedFits();
       const isRunning = compareView().props("loading");
       const want = isRunning ? before : compared();
 
@@ -881,8 +959,7 @@ describe("LLMInsightsPage — Cancel", () => {
       await refresh();
       checkCompared();
       expect(net.sent.arms.at(-1).round).toBe(net.round);
-      (page.findComponent(LLMInsightsDashboard).vm as any).exitCompareMode();
-      await settle();
+      await leaveCompare();
       await checkNewest();
     },
   );
@@ -908,10 +985,82 @@ describe("LLMInsightsPage — Cancel", () => {
     // The comparison is of the new hour; the page behind it never loaded that one.
     await COMPARE_CHANGES["other versions"]();
     checkCompared();
-    (page.findComponent(LLMInsightsDashboard).vm as any).exitCompareMode();
-    await settle();
+    await leaveCompare();
     await checkNewest();
   });
+
+  it.each(WALKS)(
+    "shows only what the page names, and says why when that is nothing: %s",
+    async (steps) => {
+      for (const step of steps.split(", ") as Step[]) {
+        // A page that failed or was cancelled has no cost panel to turn.
+        if (step === "toggle" && !page.findComponent(LLMCostAttribution).exists()) continue;
+        if (step === "compare" && !page.find('[data-test="llm-insights-compare-entry"]').exists())
+          continue;
+        await WALK[step]();
+        if (compareView().exists()) checkComparedFits();
+        else checkFits();
+        checkSettled();
+      }
+      expect(isLoading()).toBe(false);
+      const costs = page.findComponent(LLMCostAttribution);
+      const isCancelled = steps.includes("cancel");
+      if (costs.exists() && !isCancelled) expect(REGIONS.attribution()).toBeDefined();
+
+      net.fail = "";
+      await refresh();
+      if (dimension() === "tenant") await toggle();
+      await checkNewest();
+    },
+  );
+
+  it("says so when its first load fails, instead of showing zeros", async () => {
+    net.fail = "strip";
+    await reopen();
+    expect(page.find('[data-test="llm-insights-empty-error"]').exists()).toBe(true);
+    expect(tile("traces").exists()).toBe(false);
+    net.fail = "";
+    await refresh();
+    await checkNewest();
+  });
+
+  it("loads the page on leaving a comparison made after its first load was cancelled", async () => {
+    ["strip", "health"].forEach((kind) => net.hold.add(kind));
+    await reopen();
+    await press();
+    await release();
+    await enterCompare();
+    checkCompared();
+    await leaveCompare();
+    await checkNewest();
+  });
+
+  it.each(["alpha2", "arms", "samples"])(
+    "clears what a comparison cannot tell when the %s answer fails, and compares again",
+    async (failing) => {
+      await enterCompare();
+      checkCompared();
+      net.sketches = false;
+      net.fail = failing;
+      await refresh();
+      const { result, sparklinesA, sparklinesB } = compared();
+      if (failing === "samples") checkComparedFits();
+      else {
+        expect(result).toBeNull();
+        const { a, b } = compareView().findComponent({ name: "VersionCompareBar" }).props();
+        for (const [version, series] of [
+          [a, sparklinesA],
+          [b, sparklinesB],
+        ])
+          if (failing === "arms" || failing === `alpha${version}`)
+            expect(series?.traces ?? []).toEqual([]);
+      }
+      net.fail = "";
+      await refresh();
+      checkCompared();
+      checkComparedFits();
+    },
+  );
 
   it("ends what is running when the next load has nothing to ask", async () => {
     [...Object.keys(KINDS), "health"].forEach((kind) => net.hold.add(kind));

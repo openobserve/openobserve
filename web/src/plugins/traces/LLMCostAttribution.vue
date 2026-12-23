@@ -72,7 +72,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :columns="columns"
         row-key="key"
         :loading="loading"
-        :loading-reset-key="viewKey()"
+        :loading-reset-key="`${viewKey()}${dim}`"
         :show-global-filter="false"
         :fill-height="false"
         pagination="none"
@@ -182,11 +182,11 @@ const org = () => store.state.selectedOrganization?.identifier ?? "";
 const { getStream } = useStreams(t);
 
 type AttributionView = InsightsView & { dim: FilterDim };
-const { shown, loading, load, viewKey } = useShownAnswer<AttributionView, AttributionAnswer>(
-  costAttributionCache,
-);
-
 const dim = ref<FilterDim>("model");
+const { shown, held, loading, load, viewKey } = useShownAnswer<AttributionView, AttributionAnswer>(
+  costAttributionCache,
+  (view) => view.dim === dim.value,
+);
 const shownView = computed(() => shown.value?.view ?? { ...props.view, dim: dim.value });
 const hits = computed(() => shown.value?.answer?.hits ?? []);
 const failed = computed(() => shown.value?.answer === null);
@@ -354,6 +354,6 @@ function pickDim(next: FilterDim) {
 watch(() => props.view, ask, { immediate: true });
 // After a Cancel the toggle names the rows that stay.
 useInsightsLoad().onEnd(() => {
-  if (shown.value) dim.value = shown.value.view.dim;
+  if (held.value) dim.value = held.value.view.dim;
 });
 </script>

@@ -36,10 +36,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :columns="columns"
         row-key="trace_id"
         :loading="loading"
+        :loading-reset-key="selection"
         :show-global-filter="false"
         :default-columns="false"
         pagination="none"
-        :empty-message="failed ? t('llmInsightsDrill.loadFailed') : t('llmInsightsDrill.empty')"
+        :empty-message="
+          shown?.failed ? t('llmInsightsDrill.loadFailed') : t('llmInsightsDrill.empty')
+        "
         data-test="llm-trace-list-table"
         @row-click="(row: any) => emit('view-trace', String(row.trace_id))"
       >
@@ -70,7 +73,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script lang="ts" setup>
 import { formatCost } from "@/utils/llmUtils";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useStore } from "vuex";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
@@ -114,9 +117,11 @@ const timezone = computed(() => store.state.timezone || "UTC");
 const rowTimeFormat = computed(() => traceRowTimeFormat(props.selection, timezone.value));
 const { executeQuery, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
 
-const rows = ref<any[]>([]);
+// The last answer with the selection it is for: another selection shows none of it.
+const last = shallowRef<{ of: TraceListSelection; rows: any[]; failed: boolean } | null>(null);
+const shown = computed(() => (last.value?.of === props.selection ? last.value : null));
+const rows = computed(() => shown.value?.rows ?? []);
 const loading = ref(false);
-const failed = ref(false);
 let seq = 0;
 
 const shownSubtitle = computed(() =>
@@ -180,19 +185,18 @@ async function load() {
     return;
   }
   loading.value = true;
-  failed.value = false;
   try {
     const hits = await traceRows(sel, mine);
     if (mine !== seq) return;
-    rows.value = hits.map((h) => ({
+    const answered = hits.map((h) => ({
       ...h,
       question: firstQuestion(h.input),
       status: traceStatus(h.error_spans),
     }));
+    last.value = { of: sel, rows: answered, failed: false };
   } catch (e) {
     if (mine !== seq) return;
-    rows.value = [];
-    failed.value = true;
+    last.value = { of: sel, rows: [], failed: true };
     console.error("[LLM trace list] fetch error", e);
   } finally {
     if (mine === seq) loading.value = false;
