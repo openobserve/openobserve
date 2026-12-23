@@ -61,7 +61,8 @@ impl ResolvedSearch {
         let all_streams = stream_names.join(",");
         let query_fn = input.req.query.query_fn.as_deref();
         let vrl = SearchVrl::new(query_fn, &input.org_id, stream_names);
-        let row_cap = resolve_page(input, &sql, vrl.as_ref());
+        fold_for_array_vrl(input, vrl.as_ref());
+        let row_cap = resolve_page(input, &sql);
 
         resolve_input(input).await;
         sql.raw_streams = input.raw_streams.clone().unwrap_or_default();
@@ -117,8 +118,15 @@ async fn resolve_sql(input: &mut SearchInput) -> Result<Sql, infra::errors::Erro
     Ok(sql)
 }
 
+/// Folds the partitions for an array VRL, which runs once, on the complete result.
+fn fold_for_array_vrl(input: &mut SearchInput, vrl: Option<&SearchVrl>) {
+    if input.mode == SearchMode::Partitions && vrl.is_some_and(SearchVrl::is_result_array) {
+        input.mode = SearchMode::FoldedPartitions;
+    }
+}
+
 /// Fills in the page the search returns, and returns its row cap.
-fn resolve_page(input: &mut SearchInput, sql: &Sql, vrl: Option<&SearchVrl>) -> Option<usize> {
+fn resolve_page(input: &mut SearchInput, sql: &Sql) -> Option<usize> {
     let req: &mut Request = &mut input.req;
 
     // The SQL's own LIMIT or OFFSET pages the result, so the request's page is ignored.
@@ -129,10 +137,7 @@ fn resolve_page(input: &mut SearchInput, sql: &Sql, vrl: Option<&SearchVrl>) -> 
 
     let default_limit = get_config().limit.query_default_limit;
     let whole_window = input.mode == SearchMode::WholeWindow;
-    // An array VRL holds every row until the search ends, so the default limit must cap them all.
-    let reports_cut = input.mode == SearchMode::FoldedPartitions
-        || sql.limit_clause.is_some()
-        || vrl.is_some_and(SearchVrl::is_result_array);
+    let reports_cut = input.mode == SearchMode::FoldedPartitions || sql.limit_clause.is_some();
     let (size, row_cap) = match req.query.size {
         n if n > 0 || n <= QUERY_WITH_NO_LIMIT => (n, None),
         // The leader applies the default limit to a whole window and reports the cut itself.
@@ -158,7 +163,7 @@ mod tests {
         },
     };
 
-    use super::{ChunkFinish, resolve_page, resolve_sql};
+    use super::{ChunkFinish, fold_for_array_vrl, resolve_page, resolve_sql};
     use crate::{
         input::{SearchInput, SearchMode},
         vrl::SearchVrl,
@@ -197,7 +202,7 @@ mod tests {
             let mut input = SearchInput::new("t", "resolve_test", StreamType::Logs, req);
             input.mode = mode;
             let sql = resolve_sql(&mut input).await.unwrap();
-            let row_cap = resolve_page(&mut input, &sql, None);
+            let row_cap = resolve_page(&mut input, &sql);
             (input.req.query.from, input.req.query.size, row_cap)
         };
 
@@ -225,7 +230,8 @@ mod tests {
             let mut input = SearchInput::new("t", "resolve_test", StreamType::Logs, req);
             input.mode = SearchMode::Partitions;
             let sql = resolve_sql(&mut input).await.unwrap();
-            let row_cap = resolve_page(&mut input, &sql, vrl.as_ref());
+            fold_for_array_vrl(&mut input, vrl.as_ref());
+            let row_cap = resolve_page(&mut input, &sql);
             assert_eq!((input.req.query.size, row_cap), expected);
         }
     }
