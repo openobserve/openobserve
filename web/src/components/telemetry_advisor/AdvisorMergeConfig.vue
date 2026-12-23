@@ -17,7 +17,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <section class="flex flex-col gap-3" data-test="telemetry-advisor-merge-config">
     <div class="flex items-center justify-between gap-2">
-      <AdvisorSectionTitle>{{ t("telemetryAdvisor.merge.config") }}</AdvisorSectionTitle>
+      <AdvisorSectionTitle>
+        {{ t("telemetryAdvisor.merge.config") }}
+        <template v-if="offered" #info>
+          <AdvisorAboutButton
+            inline
+            :label="t('telemetryAdvisor.merge.about')"
+            data-test="telemetry-advisor-merge-config-about"
+          >
+            <ul class="text-text-secondary flex list-disc flex-col gap-1 ps-4 text-sm">
+              <li>{{ t("telemetryAdvisor.merge.aboutSpelling", { example: spelled }) }}</li>
+              <li v-if="windowSecs">
+                {{ t("telemetryAdvisor.merge.aboutRange", { seconds: windowSecs * 2 }) }}
+              </li>
+              <li>{{ t("telemetryAdvisor.merge.aboutReset") }}</li>
+              <li>{{ t("telemetryAdvisor.merge.aboutBaseline") }}</li>
+              <li>{{ t("telemetryAdvisor.merge.aboutLaterLabels") }}</li>
+            </ul>
+          </AdvisorAboutButton>
+        </template>
+      </AdvisorSectionTitle>
       <OButton
         v-if="preview && !previewQuery.isError.value"
         variant="outline"
@@ -72,11 +91,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OBanner>
       <template v-else>
         <OText variant="body" as="p">{{
-          t("telemetryAdvisor.merge.configIntro", { labels: raw(labels.join(", ")) })
+          t("telemetryAdvisor.merge.configDoes", {
+            labels: raw(labels.join(", ")),
+            seconds: windowSecs,
+          })
         }}</OText>
-        <ul class="text-text-secondary flex list-disc flex-col gap-1 ps-5 text-sm">
-          <li v-for="note in preview.collector.notes" :key="note">{{ raw(note) }}</li>
-        </ul>
+        <OBanner
+          v-for="note in preview.collector.notes"
+          :key="note"
+          variant="warning"
+          dense
+          data-test="telemetry-advisor-merge-config-note"
+        >
+          {{ raw(note) }}
+        </OBanner>
         <AdvisorFleetPicker
           :key="previewQuery.dataUpdatedAt.value"
           v-model:ready="fleet"
@@ -85,17 +113,52 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :target="preview.target"
           :keys="{}"
         />
-        <OText variant="body" as="p">{{
-          fleet ? t("telemetryAdvisor.rule.otherSenders") : t("telemetryAdvisor.merge.configByHand")
+        <OText v-if="fleet" variant="body" as="p">{{
+          t("telemetryAdvisor.rule.otherSenders")
         }}</OText>
+        <ol
+          v-else
+          class="text-text-body flex list-decimal flex-col gap-1 ps-5 text-sm"
+          data-test="telemetry-advisor-merge-config-steps"
+        >
+          <li>{{ t("telemetryAdvisor.merge.stepCopy", { placeholder: PLACEHOLDER }) }}</li>
+          <li>{{ t("telemetryAdvisor.merge.stepRestart") }}</li>
+          <li>
+            {{
+              t("telemetryAdvisor.merge.stepConfirm", {
+                button: t("telemetryAdvisor.rule.applied"),
+              })
+            }}
+          </li>
+        </ol>
+        <div class="flex items-center justify-between gap-2">
+          <OButton
+            variant="ghost"
+            size="sm"
+            :icon-left="yamlOpen ? 'expand-more' : 'chevron-right'"
+            :aria-expanded="yamlOpen"
+            data-test="telemetry-advisor-merge-config-yaml-toggle"
+            @click="yamlOpen = !yamlOpen"
+          >
+            {{ t("telemetryAdvisor.merge.yaml") }}
+          </OButton>
+          <OButton
+            variant="outline"
+            size="sm"
+            icon-left="content-copy"
+            data-test="telemetry-advisor-merge-config-yaml-copy"
+            @click="copyToClipboard(yaml, t)"
+          >
+            {{ t("common.copy") }}
+          </OButton>
+        </div>
         <OCodeBlock
-          v-for="snippet in preview.collector.snippets"
-          :key="snippet.sender"
-          :code="snippet.yaml"
+          v-if="yamlOpen"
+          :code="yaml"
           lang="yaml"
           padded
           class="my-0!"
-          copyable
+          :toolbar="false"
           data-test="telemetry-advisor-merge-config-snippet"
         />
       </template>
@@ -113,11 +176,16 @@ import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped } from "@/types/i18n";
+import { copyToClipboard } from "@/utils/clipboard";
 import { serverMessage } from "@/services/telemetry_advisor";
 import { advisorRulePreviewQuery } from "@/services/telemetry_advisor.queries";
+import AdvisorAboutButton from "./AdvisorAboutButton.vue";
 import AdvisorFleetPicker from "./AdvisorFleetPicker.vue";
 import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
 import type { FleetReady, MergeStep } from "./useRuleSave";
+
+/** How the generated YAML marks what the user has to fill in. */
+const PLACEHOLDER = raw("<your …>");
 
 const props = defineProps<{ stream: string; labels: string[] }>();
 /** What the drawer's footer offers. */
@@ -127,6 +195,7 @@ const { t } = useI18nTyped();
 const orgId = useOrgId();
 const fleet = ref<FleetReady | null>(null);
 const fleetPending = ref(false);
+const yamlOpen = ref(false);
 
 const previewQuery = useQuery(() =>
   Object.assign(
@@ -142,6 +211,14 @@ const previewQuery = useQuery(() =>
   ),
 );
 const preview = computed(() => previewQuery.data.value ?? null);
+const windowSecs = computed(() => preview.value?.target.window_secs ?? 0);
+const yaml = computed(() => preview.value?.collector.snippets[0]?.yaml ?? "");
+/** The metric as OpenTelemetry would name it. */
+const spelled = computed(() => raw(props.stream.replaceAll("_", ".")));
+/** Whether there is a configuration to explain and copy. */
+const offered = computed(
+  () => !previewQuery.isError.value && !preview.value?.existing && yaml.value !== "",
+);
 // A failed refetch keeps the old answer, so its data alone does not say the preview is current.
 const settled = computed(
   () => previewQuery.isSuccess.value && !previewQuery.isFetching.value && !fleetPending.value,
