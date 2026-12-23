@@ -26,14 +26,18 @@ use config::{
 };
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
+use super::write_lock::TableWriteLock;
 use crate::enrichment::storage::Values;
 
 /// Every stored row, from the database batches and the table's files, with no search or stats;
 /// a batch or file that cannot be read whole fails the read, so no rewrite starts from part.
-pub async fn read_complete(org_id: &str, table: &str) -> anyhow::Result<Vec<json::Value>> {
+pub async fn read_complete(
+    lock: &TableWriteLock,
+    org_id: &str,
+    table: &str,
+) -> anyhow::Result<Vec<json::Value>> {
     let mut rows = file_rows(org_id, table).await?;
-    // A rewrite is checked against this read, so a lagging replica would let it pass the cap.
-    let mut records = infra::table::enrichment_tables::get_by_org_and_name_primary(org_id, table)
+    let mut records = batches(lock, org_id, table)
         .await
         .context("reading the table's database batches")?;
     records.sort_by_key(|record| record.created_at);
@@ -45,10 +49,11 @@ pub async fn read_complete(org_id: &str, table: &str) -> anyhow::Result<Vec<json
 
 /// [`read_complete`] as rows; a stored value that is not an object is not a row.
 pub async fn read_complete_rows(
+    lock: &TableWriteLock,
     org_id: &str,
     table: &str,
 ) -> anyhow::Result<Vec<json::Map<String, json::Value>>> {
-    Ok(read_complete(org_id, table)
+    Ok(read_complete(lock, org_id, table)
         .await?
         .into_iter()
         .filter_map(|value| match value {
@@ -56,6 +61,24 @@ pub async fn read_complete_rows(
             _ => None,
         })
         .collect())
+}
+
+/// The batches, read inside a fence hold for a guarded table so a lagging replica cannot mislead.
+async fn batches(
+    lock: &TableWriteLock,
+    org_id: &str,
+    table: &str,
+) -> anyhow::Result<Vec<infra::table::enrichment_tables::EnrichmentTableRecord>> {
+    let Some(fence) = lock.fence() else {
+        return Ok(infra::table::enrichment_tables::get_by_org_and_name(org_id, table).await?);
+    };
+    let hold = fence
+        .hold()
+        .await?
+        .ok_or_else(|| anyhow!("the table's write lock passed to another writer"))?;
+    let records = hold.records(table).await?;
+    hold.commit().await?;
+    Ok(records)
 }
 
 async fn file_rows(org_id: &str, table: &str) -> anyhow::Result<Vec<json::Value>> {
@@ -125,7 +148,10 @@ mod tests {
         infra::table::enrichment_tables::add("org", &table, batch("3.3.3.3"), 20)
             .await
             .unwrap();
-        let rows = read_complete("org", &table).await.unwrap();
+        let lock = TableWriteLock::acquire("org", &table).await.unwrap();
+        let rows = read_complete(&lock, "org", &table).await;
+        lock.release().await;
+        let rows = rows.unwrap();
         let ips: Vec<&str> = rows
             .iter()
             .filter_map(|r| r["indicator"].as_str())
