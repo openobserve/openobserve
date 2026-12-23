@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count} chính sách leo thang | {count} chính sách leo thang",
     "countOncallTeamChannel": "{count} kênh nhóm | {count} kênh nhóm",
     "countAnomalyDetection": "{count} bộ phát hiện bất thường | {count} bộ phát hiện bất thường",
-    "countIncidentIntegration": "{count} tích hợp sự cố | {count} tích hợp sự cố",
+    "countIncidentIntegration": "{count} nguồn cảnh báo | {count} nguồn cảnh báo",
     "sectionOtherConsumers": "Cũng được sử dụng bởi",
     "countDowntime": "{count} thời gian bảo trì | {count} thời gian bảo trì"
   },

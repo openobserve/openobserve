@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count} 件のエスカレーションポリシー | {count} 件のエスカレーションポリシー",
     "countOncallTeamChannel": "{count} 件のチームチャネル | {count} 件のチームチャネル",
     "countAnomalyDetection": "{count} 件の異常検知器 | {count} 件の異常検知器",
-    "countIncidentIntegration": "{count} 件のインシデント連携 | {count} 件のインシデント連携",
+    "countIncidentIntegration": "{count} アラートソース | {count} アラートソース",
     "sectionOtherConsumers": "その他の使用元",
     "countDowntime": "{count} 件のダウンタイム | {count} 件のダウンタイム"
   },

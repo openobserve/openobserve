@@ -16609,7 +16609,7 @@
     "countOncallPolicy": "{count} escalation policy | {count} escalation policies",
     "countOncallTeamChannel": "{count} team channel | {count} team channels",
     "countAnomalyDetection": "{count} anomaly detector | {count} anomaly detectors",
-    "countIncidentIntegration": "{count} incident integration | {count} incident integrations",
+    "countIncidentIntegration": "{count} แหล่งที่มาของการแจ้งเตือน | {count} แหล่งที่มาของการแจ้งเตือน",
     "sectionOtherConsumers": "Also used by",
     "countDowntime": "{count} downtime | {count} downtimes"
   },

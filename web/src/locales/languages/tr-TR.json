@@ -16611,7 +16611,7 @@
     "countOncallPolicy": "{count} eskalasyon politikası | {count} eskalasyon politikası",
     "countOncallTeamChannel": "{count} ekip kanalı | {count} ekip kanalı",
     "countAnomalyDetection": "{count} anomali dedektörü | {count} anomali dedektörü",
-    "countIncidentIntegration": "{count} vaka entegrasyonu | {count} vaka entegrasyonu",
+    "countIncidentIntegration": "{count} uyarı kaynağı | {count} uyarı kaynağı",
     "sectionOtherConsumers": "Ayrıca kullananlar",
     "countDowntime": "{count} bakım penceresi | {count} bakım penceresi"
   },
