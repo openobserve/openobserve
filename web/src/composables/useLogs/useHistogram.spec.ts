@@ -57,6 +57,7 @@ const createMockState = () => ({
       queryResults: {
         hits: [],
         aggs: [] as any[],
+        rowCount: undefined as any,
         total: 0,
         scan_size: 0,
         took: 0,
@@ -264,7 +265,7 @@ describe("useHistogram Composable", () => {
       mockState.searchObj.meta.resultGrid.rowsPerPage = 50;
       mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
       mockState.searchObj.data.queryResults.total = 100;
-      mockState.searchObj.data.queryResults.aggs = [{ zo_sql_num: 100 }];
+      mockState.searchObj.data.queryResults.rowCount = { value: 100, done: true };
       mockState.searchObj.data.histogram.errorMsg = "Histogram is not available for limit queries.";
       mockState.searchObj.data.histogram.errorCode = -1;
 
@@ -273,7 +274,7 @@ describe("useHistogram Composable", () => {
 
     it("keeps the histogram total exact when the histogram counted the events", () => {
       mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
-      mockState.searchObj.data.queryResults.aggs = [{ zo_sql_num: 7400000 }];
+      mockState.searchObj.data.queryResults.rowCount = { value: 7400000, done: true };
       mockState.searchObj.data.queryResults.total = 7400000;
 
       expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({ end: 100, total: "7.4M" });
@@ -282,7 +283,7 @@ describe("useHistogram Composable", () => {
     it("carries the exact total beside the compact label once it is rounded", () => {
       mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
       mockState.searchObj.data.queryResults.total = 3000;
-      mockState.searchObj.data.queryResults.aggs = [{ zo_sql_num: 3000 }];
+      mockState.searchObj.data.queryResults.rowCount = { value: 3000, done: true };
 
       expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({
         total: "3.0K",
@@ -301,7 +302,7 @@ describe("useHistogram Composable", () => {
         totalExact: "1,234,567+",
       });
 
-      mockState.searchObj.data.queryResults.aggs = [{ zo_sql_num: 1234567 }];
+      mockState.searchObj.data.queryResults.rowCount = { value: 1234567, done: true };
       expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({
         total: "1.2M",
         totalExact: "1,234,567",

@@ -2793,8 +2793,8 @@ export default defineComponent({
     });
 
     const hasResultRows = computed(() => (searchObj.data.queryResults?.hits?.length ?? 0) > 0);
-    // First paint has nothing to show, so the skeleton is right; once rows exist we switch to `streaming` so partial results stay on screen.
     const emptyPage = computed(() => emptyVrlPage(searchObj));
+    // First paint has nothing to show, so the skeleton is right; once rows exist we switch to `streaming` so partial results stay on screen.
     const isResultsSkeleton = computed(
       () => (searchObj.loading || emptyPage.value === "counting") && !hasResultRows.value,
     );

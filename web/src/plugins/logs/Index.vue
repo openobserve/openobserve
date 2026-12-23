@@ -5494,7 +5494,6 @@ export default defineComponent({
         this.searchObj.data.queryResults?.hits?.length > 0
       ) {
         this.searchObj.meta.resetPlotChart = true;
-        this.searchObj.data.queryResults.aggs = [];
       }
 
       let parsedSQL = null;
@@ -5502,9 +5501,6 @@ export default defineComponent({
       if (this.searchObj.meta.sqlMode) parsedSQL = this.fnParsedSQL();
 
       if (this.searchObj.meta?.showHistogram && !this.searchObj?.shouldIgnoreWatcher) {
-        // The page total is summed from aggs, so drop them only when a refetch replaces them.
-        if (this.searchObj.meta.histogramDirtyFlag) this.searchObj.data.queryResults.aggs = [];
-
         if (this.searchObj.meta.sqlMode && this.isLimitQuery(parsedSQL)) {
           this.resetHistogramWithError(this.t("search.histogramUnavailableForQueries"), -1);
           this.searchObj.meta.histogramDirtyFlag = false;

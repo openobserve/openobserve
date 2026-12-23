@@ -82,13 +82,15 @@ export const useHistogram = () => {
         endCount = 0;
       }
 
+      const { rowCount } = searchObj.data.queryResults;
       let plusSign: string = "";
-      // With no count the total is only the rows on screen, so a full page means more events may exist.
+      // Without a complete count, a full page or a partial count means more events may exist.
       if (
         searchObj.meta.resultGrid.showPagination &&
         searchObj.meta.jobId == "" &&
-        !searchObj.data.queryResults.aggs?.length &&
-        (searchObj.data.queryResults.hits?.length ?? 0) >= searchObj.meta.resultGrid.rowsPerPage
+        !rowCount?.done &&
+        (rowCount ||
+          (searchObj.data.queryResults.hits?.length ?? 0) >= searchObj.meta.resultGrid.rowsPerPage)
       ) {
         plusSign = "+";
       }

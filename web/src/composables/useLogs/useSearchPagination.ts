@@ -31,11 +31,12 @@ interface RecordObject {
 export const useSearchPagination = (t: TranslateFn) => {
   const { searchObj, notificationMsg } = searchState();
 
-  const getAggsTotal = () => {
-    return (searchObj.data.queryResults.aggs || []).reduce(
-      (acc: number, item: { zo_sql_num: number }) => acc + item.zo_sql_num,
-      0,
-    );
+  /** Records the rows counted so far; once a search's count is complete, it no longer changes. */
+  const setRowCount = (value: number, done: boolean = false) => {
+    const { queryResults } = searchObj.data;
+    if (!queryResults.rowCount?.done) queryResults.rowCount = { value, done };
+
+    refreshPagination();
   };
 
   const refreshPagination = (regenerateFlag: boolean = false) => {
@@ -46,12 +47,12 @@ export const useSearchPagination = (t: TranslateFn) => {
 
       if (searchObj.meta.jobId != "") searchObj.meta.resultGrid.rowsPerPage = 100;
 
-      const total = getAggsTotal();
+      const rowCount = searchObj.data.queryResults.rowCount;
 
-      searchObj.data.queryResults.total = total;
+      searchObj.data.queryResults.total = rowCount?.value ?? 0;
       searchObj.data.queryResults.pagination = [];
 
-      const totalPages = Math.ceil(total / rowsPerPage);
+      const totalPages = rowCount?.done ? Math.ceil(rowCount.value / rowsPerPage) : 0;
 
       for (let i = 0; i < totalPages; i++) {
         if (i + 1 > currentPage + 10) {
@@ -125,23 +126,6 @@ export const useSearchPagination = (t: TranslateFn) => {
       target.push.apply(target, source.slice(i, i + chunkSize));
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
-  };
-
-  const handlePageCountResponse = (queryReq: any, traceId: string, response: any) => {
-    if (searchObj.data.queryResults.aggs == null) {
-      searchObj.data.queryResults.aggs = [];
-    }
-
-    let regeneratePaginationFlag = false;
-    if (response.content.results.hits.length != searchObj.meta.resultGrid.rowsPerPage) {
-      regeneratePaginationFlag = true;
-    }
-
-    searchObj.data.queryResults.aggs.push(...response.content.results.hits);
-    searchObj.data.queryResults.scan_size += response.content.results.scan_size;
-    searchObj.data.queryResults.took += response.content.results.took;
-
-    refreshPagination(regeneratePaginationFlag);
   };
 
   const calculatePageInfo = () => {
@@ -253,11 +237,10 @@ export const useSearchPagination = (t: TranslateFn) => {
     refreshPagination,
     updateResult,
     chunkedAppend,
-    handlePageCountResponse,
     calculatePageInfo,
     resetPagination,
     getCurrentPageData,
-    getAggsTotal,
+    setRowCount,
     sortResponse,
   };
 };

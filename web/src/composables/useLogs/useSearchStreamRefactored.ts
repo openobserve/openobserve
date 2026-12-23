@@ -171,7 +171,6 @@ export const useSearchStreamRefactored = (t: TranslateFn) => {
     // Histogram management
     shouldShowHistogram: histogramHandler.shouldShowHistogram,
     processHistogramRequest: histogramHandler.processHistogramRequest,
-    isHistogramDataMissing: histogramHandler.isHistogramDataMissing,
 
     // Pagination
     refreshPagination: paginationManager.refreshPagination,

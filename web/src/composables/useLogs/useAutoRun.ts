@@ -757,7 +757,7 @@ export function createAutoRun(deps: AutoRunDeps) {
         input.op === "page" &&
         !previous.settled &&
         sameSignatureIgnoringSort(previous.signature, input.signature)
-          ? previous.traces.filter((t) => t.role === "histogram")
+          ? previous.traces.filter((t) => t.role === "histogram" || t.role === "pageCount")
           : [];
       gen.traces.push(...handOver);
       cancelGeneration(previous, { cause: "replace", keep: handOver.map((t) => t.traceId) });

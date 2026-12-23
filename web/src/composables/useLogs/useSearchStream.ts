@@ -132,7 +132,7 @@ export const useSearchStream = (t: TranslateFn) => {
    * Handle search completion
    * Orchestrates histogram processing if needed
    */
-  const handleSearchComplete = (payload: any) => {
+  const handleSearchComplete = (payload: any, end?: { partial?: boolean }) => {
     const autoRun = useLogsAutoRun();
     if (!autoRun.isPayloadCurrent(payload)) {
       autoRun.finishPayload(payload);
@@ -166,6 +166,9 @@ export const useSearchStream = (t: TranslateFn) => {
       notifyHitsComplete(payload);
     }
     if (payload.type === "histogram" || payload.type === "pageCount") {
+      // A stream cut off midway ends here too, with only part of the rows counted.
+      if (!end?.partial) responseProcessor.handleRowCountComplete();
+
       searchObj.loadingHistogram = false;
       searchObj.loadingHistogramProgressPercentage = 0;
     }
@@ -204,7 +207,6 @@ export const useSearchStream = (t: TranslateFn) => {
     // Histogram management
     shouldShowHistogram: histogramHandler.shouldShowHistogram,
     processHistogramRequest: histogramHandler.processHistogramRequest,
-    isHistogramDataMissing: histogramHandler.isHistogramDataMissing,
 
     // Pagination
     refreshPagination: paginationManager.refreshPagination,

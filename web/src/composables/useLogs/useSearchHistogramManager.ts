@@ -38,10 +38,8 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
     // The histogram endpoint rejects an EXPLAIN statement as "not a query".
     if (searchObj.meta.sqlMode && isExplainQuery(searchObj.data.query)) return false;
     return (
-      ((isHistogramDataMissing(searchObj) &&
-        isHistogramEnabled(searchObj) &&
-        (!searchObj.meta.sqlMode || isNonAggregatedSQLMode(searchObj, parsedSQL))) ||
-        (isHistogramEnabled(searchObj) && !searchObj.meta.sqlMode)) &&
+      isHistogramEnabled(searchObj) &&
+      (!searchObj.meta.sqlMode || isNonAggregatedSQLMode(searchObj, parsedSQL)) &&
       searchObj.data.stream.selectedStream.length === 1
     );
   };
@@ -69,13 +67,15 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
     }
 
     // A VRL can drop every row of a page while later pages still have some.
-    if (!searchObj.data.queryResults?.hits?.length && !queryReq.query.query_fn) {
+    const ranWithVrl = !!searchObj.data.customDownloadQueryObj?.query?.query_fn;
+    if (!searchObj.data.queryResults?.hits?.length && !ranWithVrl) {
       return;
     }
 
     const _shouldShowHistogram = shouldShowHistogram(parsedSQL);
 
     searchObj.data.queryResults.aggs = [];
+    if (!searchObj.data.queryResults.rowCount?.done) delete searchObj.data.queryResults.rowCount;
     searchObj.data.queryResults.histogram_interval = 0;
 
     if (_shouldShowHistogram) {
@@ -209,14 +209,11 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
     }
   };
 
-  const isHistogramDataMissing = (searchObj: any) => {
-    return !searchObj.data.queryResults?.aggs?.length;
-  };
-
   const shouldGetPageCount = (queryReq: any, parsedSQL: any): boolean => {
     // The count request would re-run an EXPLAIN ANALYZE scan.
     if (searchObj.meta.sqlMode && isExplainQuery(searchObj.data.query)) return false;
     if (!searchObj.meta.resultGrid.showPagination) return false;
+    if (searchObj.data.queryResults.rowCount?.done) return false;
     return shouldShowHistogram(parsedSQL) || (searchObj.meta.sqlMode && isLimitQuery(parsedSQL))
       ? false
       : true;
@@ -225,7 +222,6 @@ export const useSearchHistogramManager = (t: TranslateFn) => {
   return {
     shouldShowHistogram,
     processHistogramRequest,
-    isHistogramDataMissing,
     shouldGetPageCount,
     getPageCountThroughSocket,
   };

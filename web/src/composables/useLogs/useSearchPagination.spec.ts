@@ -57,41 +57,16 @@ describe("useSearchPagination", () => {
     pagination = useSearchPagination(gt);
   });
 
-  describe("getAggsTotal", () => {
-    it("should return 0 for empty aggs", () => {
-      mockState.searchObj.data.queryResults.aggs = [];
-
-      const total = pagination.getAggsTotal();
-      expect(total).toBe(0);
-    });
-
-    it("should sum zo_sql_num values from aggs", () => {
-      mockState.searchObj.data.queryResults.aggs = [
-        { zo_sql_key: "2024-01-01", zo_sql_num: 100 },
-        { zo_sql_key: "2024-01-02", zo_sql_num: 150 },
-        { zo_sql_key: "2024-01-03", zo_sql_num: 200 },
-      ];
-
-      const total = pagination.getAggsTotal();
-      expect(total).toBe(450);
-    });
-
-    it("should handle null aggs array", () => {
-      mockState.searchObj.data.queryResults.aggs = null as any;
-
-      const total = pagination.getAggsTotal();
-      expect(total).toBe(0);
-    });
-  });
-
   describe("refreshPagination", () => {
     it("should generate pagination for multiple pages", () => {
       // Use mockState directly
       mockState.searchObj.meta.resultGrid.rowsPerPage = 100;
       mockState.searchObj.data.resultGrid.currentPage = 1;
-      mockState.searchObj.data.queryResults.aggs = [{ zo_sql_key: "key1", zo_sql_num: 250 }];
+      pagination.setRowCount(250);
+      expect(mockState.searchObj.data.queryResults.pagination).toEqual([]);
 
-      pagination.refreshPagination();
+      pagination.setRowCount(250, true);
+      pagination.setRowCount(10);
 
       expect(mockState.searchObj.data.queryResults.total).toBe(250);
       expect(mockState.searchObj.data.queryResults.pagination.length).toBe(3);
@@ -109,9 +84,7 @@ describe("useSearchPagination", () => {
       // Use mockState directly
       mockState.searchObj.meta.resultGrid.rowsPerPage = 10;
       mockState.searchObj.data.resultGrid.currentPage = 5;
-      mockState.searchObj.data.queryResults.aggs = [{ zo_sql_key: "key1", zo_sql_num: 1000 }];
-
-      pagination.refreshPagination();
+      pagination.setRowCount(1000, true);
 
       // Should generate pages up to currentPage + 10 = 15
       expect(mockState.searchObj.data.queryResults.pagination.length).toBe(15);
@@ -276,78 +249,6 @@ describe("useSearchPagination", () => {
       expect(target.length).toBe(3);
       expect(target[0].id).toBe(0);
       expect(target[2].id).toBe(2);
-    });
-  });
-
-  describe("handlePageCountResponse", () => {
-    it("should process page count response", () => {
-      // Use mockState directly
-      mockState.searchObj.meta.resultGrid.rowsPerPage = 100;
-      mockState.searchObj.data.queryResults.aggs = [];
-
-      const queryReq = { query: {} };
-      const response = {
-        content: {
-          results: {
-            hits: Array.from({ length: 100 }, (_, i) => ({
-              zo_sql_key: `key-${i}`,
-              zo_sql_num: 10,
-            })),
-            scan_size: 5000,
-            took: 100,
-          },
-        },
-      };
-
-      pagination.handlePageCountResponse(queryReq, "trace-123", response);
-
-      expect(mockState.searchObj.data.queryResults.aggs.length).toBe(100);
-      expect(mockState.searchObj.data.queryResults.scan_size).toBe(5000);
-      expect(mockState.searchObj.data.queryResults.took).toBe(100);
-    });
-
-    it("should initialize aggs if null", () => {
-      // Use mockState directly
-      mockState.searchObj.data.queryResults.aggs = null as any;
-
-      const queryReq = { query: {} };
-      const response = {
-        content: {
-          results: {
-            hits: [],
-            scan_size: 0,
-            took: 0,
-          },
-        },
-      };
-
-      pagination.handlePageCountResponse(queryReq, "trace-123", response);
-
-      expect(Array.isArray(mockState.searchObj.data.queryResults.aggs)).toBe(true);
-    });
-
-    it("should set regenerate flag when hits length differs from rowsPerPage", () => {
-      // Use mockState directly
-      mockState.searchObj.meta.resultGrid.rowsPerPage = 100;
-      mockState.searchObj.data.queryResults.aggs = [];
-
-      const queryReq = { query: {} };
-      const response = {
-        content: {
-          results: {
-            hits: Array.from({ length: 75 }, (_, i) => ({
-              zo_sql_key: `key-${i}`,
-              zo_sql_num: 10,
-            })),
-            scan_size: 3750,
-            took: 80,
-          },
-        },
-      };
-
-      pagination.handlePageCountResponse(queryReq, "trace-123", response);
-
-      expect(mockState.searchObj.data.queryResults.aggs.length).toBe(75);
     });
   });
 

@@ -18,7 +18,7 @@ import analytics from "@/services/product_analytics";
 import { createSuggestTracker } from "@/utils/query/editorSuggestStats";
 import { useSearchStream } from "@/composables/useLogs/useSearchStream";
 
-const { searchObj, connection, query } = vi.hoisted(() => ({
+const { searchObj, connection, query, rowCountComplete } = vi.hoisted(() => ({
   searchObj: {
     loading: true,
     loadingProgressPercentage: 50,
@@ -34,6 +34,7 @@ const { searchObj, connection, query } = vi.hoisted(() => ({
     initializeSearchConnection: vi.fn(),
   },
   query: { req: { query: {} } as unknown },
+  rowCountComplete: vi.fn(),
 }));
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
@@ -48,16 +49,18 @@ vi.mock("@/composables/useLogs/useSearchQuery", () => ({
   default: () => ({ getQueryReq: () => query.req }),
 }));
 vi.mock("@/composables/useLogs/useSearchConnection", () => ({ default: () => connection }));
-vi.mock("@/composables/useLogs/useSearchResponseHandler", () => ({ default: () => ({}) }));
+vi.mock("@/composables/useLogs/useSearchResponseHandler", () => ({
+  default: () => ({ handleRowCountComplete: rowCountComplete }),
+}));
 vi.mock("@/composables/useLogs/useSearchHistogramManager", () => ({
   default: () => ({ processHistogramRequest: vi.fn() }),
 }));
 vi.mock("@/composables/useLogs/useSearchPagination", () => ({ default: () => ({}) }));
 
-const completeSearch = (payload: object) => {
+const completeSearch = (payload: object, end?: object) => {
   useSearchStream((key: string) => key).getDataThroughStream(false);
   const { onComplete } = connection.getDataThroughStream.mock.calls.at(-1)![2];
-  onComplete({ traceId: "t1", queryReq: {}, ...payload });
+  onComplete({ traceId: "t1", queryReq: {}, ...payload }, end);
 };
 
 describe("useSearchStream — logs_search_completed", () => {
@@ -154,6 +157,11 @@ describe("useSearchStream — page crossing signals (4a §3.2.2)", () => {
     completeSearch({ type: "pageCount", isPagination: true, traceId: "c" });
     completeSearch({ type: "search", isPagination: false, traceId: "s" });
     expect(searchObj.data.resultGrid.pageLoad).toBeNull();
+
+    // Only a stream that ran to its end has the whole count.
+    expect(rowCountComplete).toHaveBeenCalledTimes(2);
+    completeSearch({ type: "pageCount", traceId: "cut" }, { partial: true });
+    expect(rowCountComplete).toHaveBeenCalledTimes(2);
   });
 
   it("a pagination query that builds to null fails the pending crossing at once (AC2.12)", () => {

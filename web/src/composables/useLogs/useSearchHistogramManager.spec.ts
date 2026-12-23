@@ -25,6 +25,7 @@ const createMockState = () => ({
       stream: { selectedStream: ["stream1"] },
       queryResults: { hits: [], aggs: [], histogram_interval: 0 },
       histogramQuery: { query: { sql: "SELECT * FROM stream1" } },
+      customDownloadQueryObj: { query: {} as { query_fn?: string } },
     },
     meta: {
       sqlMode: false,
@@ -86,35 +87,6 @@ describe("useSearchHistogramManager", () => {
     mockHistogramFunctions.generateHistogramSkeleton.mockClear();
     mockHistogramFunctions.isHistogramEnabled.mockReturnValue(true);
     histogramManager = useSearchHistogramManager(gt);
-  });
-
-  describe("isHistogramDataMissing", () => {
-    it("should return true when aggs array is empty", () => {
-      const searchObj = {
-        data: {
-          queryResults: {
-            aggs: [],
-          },
-        },
-      };
-      expect(histogramManager.isHistogramDataMissing(searchObj)).toBe(true);
-    });
-
-    it("should return false when aggs array has data", () => {
-      const searchObj = {
-        data: {
-          queryResults: {
-            aggs: [{ zo_sql_key: "2024-01-01", zo_sql_num: 100 }],
-          },
-        },
-      };
-      expect(histogramManager.isHistogramDataMissing(searchObj)).toBe(false);
-    });
-
-    it("should return true when queryResults is undefined", () => {
-      const searchObj = { data: {} };
-      expect(histogramManager.isHistogramDataMissing(searchObj)).toBe(true);
-    });
   });
 
   describe("shouldShowHistogram", () => {
@@ -202,8 +174,9 @@ describe("useSearchHistogramManager", () => {
 
       // The VRL may have dropped the page, so the total is still needed.
       buildWebSocketPayload.mockReturnValue({ queryReq: { query: {} }, traceId: "t" });
+      mockState.searchObj.data.customDownloadQueryObj.query.query_fn = "LmEgPSAx";
       await histogramManager.processHistogramRequest(
-        { query: { ...queryReq.query, query_fn: "LmEgPSAx" } },
+        queryReq,
         buildWebSocketPayload,
         initializeSearchConnection,
       );
@@ -298,6 +271,16 @@ describe("useSearchHistogramManager", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(init).toHaveBeenCalledTimes(1);
       expect(mockState.searchObj.loadingHistogram).toBe(true);
+
+      // A search is counted once.
+      mockState.searchObj.data.queryResults = {
+        hits: [{ id: 1 }],
+        rowCount: { value: 1, done: true },
+      } as any;
+      histogramManager.processHistogramRequest({ query: {} } as any, vi.fn(), init);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(init).toHaveBeenCalledTimes(1);
+      expect(mockState.searchObj.data.queryResults).toHaveProperty("rowCount.done", true);
     });
 
     it("settles the count when building the deferred request throws", async () => {

@@ -71,7 +71,9 @@ export function useLogsUrlSync(options: LogsUrlSyncOptions = {}) {
       () => !!searchObj.loadingHistogram,
       () => {
         stopCountWait();
-        if (generationId === initGenerationId()) openSharedPage(page);
+        // Loading also ends when the count is cancelled, replaced or failed.
+        const counted = searchObj.data.queryResults?.rowCount?.done;
+        if (counted && generationId === initGenerationId()) openSharedPage(page);
       },
     );
   });
