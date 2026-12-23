@@ -253,6 +253,7 @@ function takeScroll(): number {
 // until the first answer, or for good when the new organization has nothing to read.
 onQueryPurge(() => {
   activePage?.abort();
+  leftAt = null;
   sessions.value = [];
   total.value = 0;
   hasMore.value = false;

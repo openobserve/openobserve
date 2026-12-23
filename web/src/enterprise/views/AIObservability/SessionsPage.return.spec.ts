@@ -73,8 +73,9 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-01-01T10:00:00Z") });
   localStorage.clear();
   queryClient.clear();
+  // The loaded rows outlive a page; a switch is what drops them.
+  purgeOrgQueries(`org-${orgs}`, `org-${orgs + 1}`);
   store.state = reactive({
-    // The loaded rows outlive a page, so every test has its own organization.
     selectedOrganization: { identifier: `org-${++orgs}` },
     timezone: "UTC",
     zoConfig: {},
@@ -96,6 +97,9 @@ afterEach(() => {
 });
 async function open(query = {}) {
   await router.push({ name: "aiSessions", query: { org_identifier: `org-${orgs}`, ...query } });
+  await mountPage();
+}
+async function mountPage() {
   wrapper = mount(
     { render: () => h(RouterView) },
     { global: { plugins: [i18n, router], stubs: { OTooltip: true } } },
@@ -204,9 +208,30 @@ it("reads page 1 again for an organization that was left and opened again", asyn
   expect(scroller().scrollTop).toBe(0);
 });
 
-it("keeps the filter of a link that is followed right after an organization switch", async () => {
+it.each([
+  ["before the URL leaves the last organization", true],
+  ["after the URL names the new organization", false],
+])("does not ask with the filter of the last organization when built %s", async (_name, early) => {
+  const filter = "service_name = 'api'";
+  await open({ filter });
+  expect(lastRequest()).toMatchObject({ filter });
+  const from = `org-${orgs}`;
+  switchOrg(from, `org-${++orgs}`);
+  const query = { org_identifier: `org-${orgs}` };
+  if (!early) await router.push({ name: "aiSessions", query });
+  await mountPage();
+  if (early) await router.push({ name: "aiSessions", query });
+  await settle();
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(lastRequest()).toMatchObject({ orgId: `org-${orgs}`, filter: "" });
+});
+
+it.each([
+  ["names it", {}],
+  ["names no organization", { org_identifier: undefined }],
+])("keeps the filter of a link that follows an organization switch and %s", async (_name, org) => {
   await open();
   switchOrg(`org-${orgs}`, `org-${++orgs}`);
-  await open({ filter: "service_name = 'api'" });
+  await open({ filter: "service_name = 'api'", ...org });
   expect(lastRequest()).toMatchObject({ filter: "service_name = 'api'" });
 });
