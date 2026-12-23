@@ -769,6 +769,70 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_rca_turn_of_the_sre_agent_gets_a_decision() {
+        use o2_enterprise::enterprise::ai::{chat::registry::TurnCaps, client::RCA_AGENT_TYPE};
+        use openobserve_core::{
+            ai_chat::admission::admit_turn, organization::get_sre_agent_credentials,
+        };
+
+        use super::super::memory::tests::{member_with_email, meta_store};
+        if !meta_store().await {
+            return;
+        }
+        let org = config::ider::ksuid().to_lowercase();
+        member_with_email(&org, "owner").await;
+        // The account and the turn are made as `start_rca_turn` makes them.
+        let (email, _) = get_sre_agent_credentials(&org).await.unwrap();
+        let session = sea_orm::prelude::Uuid::new_v4().to_string();
+        let caps = TurnCaps::from_config();
+        let turn = admit_turn(
+            &org,
+            Some(&session),
+            None,
+            &email,
+            RCA_AGENT_TYPE,
+            "why",
+            "trace",
+            caps,
+        )
+        .await
+        .unwrap();
+        for (name, lists) in [
+            (
+                "Declared",
+                json!({"write_tools": ["create_*"], "destructive_tools": []}),
+            ),
+            ("Bare", json!({})),
+        ] {
+            let mut data = lists;
+            data["url"] = json!("https://mcp.example.com");
+            let id = config::ider::ksuid();
+            let mut toolset = row(&id, name, "mcp", true, Some(data));
+            toolset.org = org.clone();
+            org_ai_toolsets::add(toolset).await.unwrap();
+        }
+        let mut headers = HeaderMap::new();
+        headers.append(INTERNAL_SECRET_HEADER, "s3cret".parse().unwrap());
+        for (tool, want) in [
+            ("declared_list_issues", "allow"),
+            ("declared_create_issue", "ask"),
+            ("bare_list_issues", "ask"),
+        ] {
+            let body = json!({"session_id": session, "turn_id": turn.turn_id, "tool": tool});
+            let caller = TurnCaller {
+                org_id: &org,
+                user_email: &email,
+                headers: &headers,
+            };
+            let resp = evaluate_from(caller, body.to_string().as_bytes(), "s3cret").await;
+            assert_eq!(resp.status(), StatusCode::OK, "{tool}");
+            let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await;
+            let reply: Value = serde_json::from_slice(&bytes.unwrap()).unwrap();
+            assert_eq!(reply["decision"], want, "{tool}: {reply}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_grant_dies_with_its_toolset_even_when_another_takes_its_name() {
         use super::super::{
             grants::record_from_confirm,
