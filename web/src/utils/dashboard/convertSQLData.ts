@@ -40,7 +40,7 @@ import { applySeriesOverrides } from "./seriesOverrides";
 import { applyChartStyleOptions } from "./seriesStyleOverrides";
 import {
   HEATMAP_MAX_CELLS,
-  addHeatmapWarning,
+  addHeatmapNotice,
   heatmapColorRange,
   heatmapColorScale,
 } from "./heatmapDefaults";
@@ -395,7 +395,7 @@ export const convertMultiSQLData = async (
   if (chartType === "heatmap" && options.length > 1) {
     if (!chartPanelRef?.value) return options[0];
     // Reserve space at the bottom for the visualMap colour scale and legend.
-    const VISUAL_MAP_HEIGHT = 80;
+    const VISUAL_MAP_HEIGHT = 94;
     const LEGEND_BOTTOM = 5;
     const VISUAL_MAP_BOTTOM = 38;
     const TITLE_HEIGHT_PX = 20;
@@ -459,7 +459,14 @@ export const convertMultiSQLData = async (
           periodAsStr,
         );
 
-        allSeries.push({ ...srcSeries, xAxisIndex: i, yAxisIndex: i, name: labeledName });
+        allSeries.push({
+          ...srcSeries,
+          xAxisIndex: i,
+          yAxisIndex: i,
+          name: labeledName,
+          _queryIndex: i,
+          _panelQueryIndex: panelQueryIndex,
+        });
 
         allTitles.push({
           text: labeledName,
@@ -484,10 +491,10 @@ export const convertMultiSQLData = async (
 
     // Each tile reports its own cell-limit and duplicate warnings; only options[0] reaches the panel.
     options.slice(1).forEach((opt: any) => {
-      const message = opt?.extras?.limitNumberOfSeriesWarningMessage;
-      if (message) {
+      const notice = opt?.extras?.heatmapNotice;
+      if (notice) {
         options[0].extras = options[0].extras ?? {};
-        addHeatmapWarning(options[0].extras, message);
+        addHeatmapNotice(options[0].extras, notice);
       }
     });
 
