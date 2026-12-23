@@ -20,6 +20,10 @@ vi.mock("@/services/slos", () => ({
   default: { list: vi.fn(), delete: vi.fn(), move: vi.fn(), setEnabled: vi.fn() },
 }));
 vi.mock("@/services/alerts", () => ({ default: { list_by_slo: vi.fn() } }));
+vi.mock("@/utils/commons", async (importOriginal) => ({
+  ...(await importOriginal<any>()),
+  getFoldersListByType: vi.fn().mockResolvedValue([]),
+}));
 
 import SloList from "@/views/slos/SloList.vue";
 import i18n from "@/locales";
@@ -53,7 +57,7 @@ describe("SloList search scope toggle", () => {
     vi.clearAllMocks();
   });
 
-  async function mountList() {
+  async function mountList({ realFolderList = false } = {}) {
     vi.mocked(sloService.list).mockResolvedValue({
       data: { list: [row("a", "default"), row("b", "other")] },
     } as any);
@@ -61,7 +65,10 @@ describe("SloList search scope toggle", () => {
       attachTo: node,
       global: {
         plugins: [i18n, store, router],
-        stubs: { FolderList: { template: "<div></div>" }, SelectFolderDropDown: true },
+        stubs: {
+          ...(realFolderList ? {} : { FolderList: { template: "<div></div>" } }),
+          SelectFolderDropDown: true,
+        },
       },
     });
     await flushPromises();
@@ -93,8 +100,23 @@ describe("SloList search scope toggle", () => {
     expect(columnIds()).not.toContain("crossFolder");
   });
 
-  it("returns to the folder scope on a click on the open folder", async () => {
+  it("sorts the Folder column by folder name", async () => {
     await mountList();
+    const folderCol = wrapper.vm.columns.find((c: any) => c.id === "folder");
+    expect(folderCol.accessorFn(row("a", "default"))).toBe(wrapper.vm.folderName("default"));
+  });
+
+  it("keeps All folders when the real FolderList announces its folder on mount", async () => {
+    await mountList();
+    wrapper.vm.searchAcrossFolders = true;
+    await flushPromises();
+    wrapper.unmount();
+    await mountList({ realFolderList: true });
+    expect(wrapper.vm.searchAcrossFolders).toBe(true);
+  });
+
+  it("returns to the folder scope on a click on the open folder", async () => {
+    await mountList({ realFolderList: true });
     await wrapper.find('[data-test="slos-slolist-search-all-folders"]').trigger("click");
     expect(wrapper.vm.searchAcrossFolders).toBe(true);
     wrapper.vm.onFolderChange(wrapper.vm.activeFolderId);

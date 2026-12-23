@@ -862,7 +862,7 @@ const columns = computed<OTableColumnDef<SloListItem>[]>(() => [
         {
           id: "crossFolder",
           header: t("slos.column.folder"),
-          accessor: (r: any) => r.folder_id,
+          accessorFn: (r: any) => folderName(r.folder_id),
           sortable: true,
           hideable: true,
           size: 140,
@@ -912,7 +912,7 @@ const columns = computed<OTableColumnDef<SloListItem>[]>(() => [
         {
           id: "folder",
           header: t("slos.column.folder"),
-          accessor: (r: any) => r.folder_id,
+          accessorFn: (r: any) => folderName(r.folder_id),
           sortable: true,
           hideable: true,
           size: 140,
@@ -1095,7 +1095,14 @@ async function load(orgId?: string | null, folderId?: string, force = false) {
   }
 }
 
+// FolderList emits the route's folder once on mount; only later emits are user clicks.
+let folderListSettled = false;
+
 function onFolderChange(folderId: string) {
+  if (!folderListSettled) {
+    folderListSettled = true;
+    if (folderId === activeFolderId.value) return;
+  }
   // A click on any folder, the open one included, returns the search to that folder.
   searchAcrossFolders.value = false;
   if (folderId === activeFolderId.value) return;
