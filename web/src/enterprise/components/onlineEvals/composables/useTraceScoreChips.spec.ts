@@ -27,11 +27,12 @@ vi.mock("@/composables/useStreamingSearch", () => ({
       const send = (handler: string, event: unknown) =>
         cancelled.has(request.traceId) || on[handler](request, event);
       try {
-        const { hits, end, ...rest } = await mockSearch(request);
+        const { hits, end, events, ...rest } = await mockSearch(request);
         const event = (type: string, results: unknown) => ({ type, content: { results } });
         send("data", { type: "event_progress", content: { percent: 0 } });
+        for (const [type, results] of events ?? []) send("data", event(type, results));
+        if (!events) send("data", event("search_response_metadata", { ...rest, hits: [] }));
         if (hits) {
-          send("data", event("search_response_metadata", { ...rest, hits: [] }));
           const half = Math.ceil(hits.length / 2);
           for (const part of [hits.slice(0, half), hits.slice(half)]) {
             send("data", event("search_response_hits", { hits: part }));
@@ -342,17 +343,12 @@ describe("useTraceScoreChips lookup", () => {
     expect(header.failed.value).toBe(false);
   });
 
-  it.each([
-    [0, -1],
-    [-1, 0],
-  ])("sends one lookup when the readers start %s and %s µs apart", async (first, second) => {
-    const traceStart = START_US + 500_000;
-    const readers = [first, second].map((offset) =>
-      reader().load("trace", "a", traceStart + offset),
-    );
-    await Promise.all(readers);
-    expect(lookups()).toBe(1);
-    expect(mockRows.mock.calls[0][1]).toBeLessThan(traceStart - 1);
+  it("reads from the trace's own start, so an earlier score in the same second stays out", async () => {
+    await reader().load("trace", "a", START_US + 850_000);
+    expect(mockRows.mock.calls.map(([, start]) => start)).toEqual([
+      START_US + 849_999,
+      START_US + 849_999,
+    ]);
   });
 
   it("answers the header and the step panel of one trace with one lookup", async () => {
@@ -498,7 +494,18 @@ describe("useTraceScoreChips lookup", () => {
     ["partial", { hits: [score("ka")], is_partial: true }],
     ["function error", { hits: [score("ka")], function_error: ["range clamped"] }],
     ["error", { hits: [score("ka")], error: "node lost" }],
-    ["empty", {}],
+    ["silent", { events: [] }],
+    ["metadata only", { total: 1 }],
+    [
+      "metadata without its rows",
+      {
+        events: [
+          ["search_response_metadata", { total: 1 }],
+          ["search_response_metadata", { total: 1 }],
+          ["search_response_hits", { hits: [score("ka")] }],
+        ],
+      },
+    ],
     ["cut off", { hits: [score("ka")], end: { partial: true } }],
   ];
   it.each(incomplete)(
@@ -602,13 +609,13 @@ describe("useTraceScoreChips lookup", () => {
 
   it("finds a score just before the first reader's start for a reader that starts there", async () => {
     mockSearch.mockImplementation(async ({ queryReq: { query } }) =>
-      complete(query.start_time < 1_100_000 ? [score("ka", { _timestamp: 1_100_000 })] : []),
+      complete(query.start_time <= 1_100_000 ? [score("ka", { _timestamp: 1_100_000 })] : []),
     );
     const step = reader();
-    await step.load("trace", "a", 3_500_000);
+    await step.load("trace", "a", 1_100_002);
     expect(shown(step)).toEqual([]);
     const header = reader();
-    await header.load("trace", "a", 1_000_000);
+    await header.load("trace", "a", 1_100_001);
     expect(shown(header)).toEqual([["ka", "1.00"]]);
     expect(shown(step)).toEqual([["ka", "1.00"]]);
   });
@@ -649,6 +656,26 @@ describe("useTraceScoreChips lookup", () => {
       await vi.advanceTimersByTimeAsync(5 * 60_000 + 1);
       await header.load("trace", "a", START_US, true);
       expect(failing(header)).toEqual([true]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows raw scorer ids, not the old thresholds, once the score configs cannot be read", async () => {
+    vi.useFakeTimers();
+    try {
+      mockListScoreConfigs
+        .mockResolvedValueOnce(config(0.7))
+        .mockRejectedValueOnce(new Error("503"));
+      mockSearch.mockResolvedValue(complete([score("ka", { scorer_id: "judge-1" })]));
+      const header = reader();
+      await header.load("trace", "a", START_US);
+      expect(header.chips.value).toMatchObject([{ label: "k", failing: false }]);
+      await vi.advanceTimersByTimeAsync(5 * 60_000 + 1);
+      await header.load("trace", "a", START_US, true);
+      expect(header.chips.value).toMatchObject([
+        { label: "judge-1", failing: null, threshold: "" },
+      ]);
     } finally {
       vi.useRealTimers();
     }
@@ -842,18 +869,27 @@ describe("useTraceScoreChips lookup", () => {
 
     it("fails only when both ways failed", async () => {
       const cut = { ...complete([score("ka")]), new_start_time: 1, new_end_time: 2 };
+      const missing = { code: 20002, message: "Search stream not found" };
+      const answer = (end: PromiseWithResolvers<unknown>, body: unknown) =>
+        body === missing ? end.reject(body) : end.resolve(body);
       for (const [keys, all, want] of [
-        [{}, complete([score("ka")]), [false, false]],
+        [{ total: 1 }, complete([score("ka")]), [false, false]],
         [complete([]), cut, [false, false]],
         [cut, cut, [true, true]],
-        [{}, {}, [true, false]],
-      ] as const) {
+        [cut, { total: 1 }, [true, true]],
+        [{ total: 1 }, cut, [true, true]],
+        [{ total: 1 }, { total: 1 }, [true, false]],
+        [missing, missing, [false, false]],
+        [missing, { total: 1 }, [true, false]],
+        [{ total: 1 }, missing, [true, false]],
+        [missing, cut, [true, true]],
+      ]) {
         queryClient.clear();
         mockSearch.mockClear();
         const { header, answers, loaded, sent } = open();
         await sent(["all", "keys"]);
-        answers.keys.resolve(keys);
-        answers.all.resolve(all);
+        answer(answers.keys, keys);
+        answer(answers.all, all);
         await loaded;
         expect([header.failed.value, header.rangeLimited.value]).toEqual(want);
         header.close();

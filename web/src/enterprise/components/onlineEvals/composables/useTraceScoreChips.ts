@@ -148,6 +148,12 @@ const rangeCut = (answer: any): boolean =>
   typeof (answer?.new_start_time ?? answer?.new_end_time) === "number" ||
   toMessages(answer?.function_error).some(isRangeClamp);
 
+/** What to report when both ways failed: a known range cut first, and a missing stream only when nothing else went wrong. */
+const decisiveError = (errors: Error[]): Error =>
+  errors.find((e) => e instanceof QueryRangeError) ??
+  errors.find((e) => !scoresStreamMissing(e)) ??
+  errors[0];
+
 type ScoreLookup = QueryObserverOptions<TargetScores>;
 
 /** One reader's subscription to the lookup and the score configs that every reader of the same target shares. */
@@ -201,9 +207,12 @@ export function useTraceScoreChips() {
     return data && data.startTimeUs <= windowStartUs.value ? data : null;
   });
   // Null until the first answer; a failed config lookup leaves the scores under their scorer ids.
-  const configs = computed(() =>
-    !configResult.value || configResult.value.isPending ? null : (configResult.value.data ?? []),
-  );
+  const configs = computed(() => {
+    const read = configResult.value;
+    if (!read || read.isPending) return null;
+    // A failed refetch keeps the old configs, which may be deleted by now.
+    return read.isError ? [] : read.data;
+  });
   const loading = computed(
     () =>
       !!result.value &&
@@ -277,6 +286,7 @@ export function useTraceScoreChips() {
       const nextStep = createStreamingHits();
       let rows: Record<string, unknown>[] = [];
       let answered = false;
+      let awaitingRows = false;
       let incomplete = false;
       let cut = false;
       fetchQueryDataWithHttpStream(
@@ -296,7 +306,11 @@ export function useTraceScoreChips() {
         {
           data: (_request: unknown, response: any) => {
             const answer = response?.content?.results;
-            answered ||= !!answer;
+            // The server sends rows after every metadata reply, an empty list when there are none.
+            if (response?.type === "search_response_metadata") {
+              incomplete ||= awaitingRows;
+              answered = awaitingRows = true;
+            } else if (response?.type === "search_response_hits") awaitingRows = false;
             incomplete ||= searchFailed(answer);
             cut ||= rangeCut(answer);
             rows = mergeHits(rows, answer?.hits ?? [], nextStep(response));
@@ -304,7 +318,7 @@ export function useTraceScoreChips() {
           error: (_request: unknown, response: any) => reject(streamQueryError(response)),
           complete: (_request: unknown, end: StreamEnd) => {
             if (cut) reject(new QueryRangeError("Score search exceeds the maximum query range"));
-            else if (incomplete || !answered || end.partial) {
+            else if (incomplete || awaitingRows || !answered || end.partial) {
               reject(new IncompleteSearchError("Incomplete score search"));
             } else resolve(rows);
           },
@@ -364,7 +378,7 @@ export function useTraceScoreChips() {
       // Either answer is whole on its own, so the first one shows and the lookup fails only when both did.
       const rows = await (rankedAll
         ? Promise.any([rankedListed(), rankedAll]).catch((e: AggregateError) => {
-            throw e.errors[0];
+            throw decisiveError(e.errors);
           })
         : rankedListed());
       return { startTimeUs: since, rows };
@@ -388,13 +402,11 @@ export function useTraceScoreChips() {
       return;
     }
 
-    // Two readers of one trace can start a microsecond apart; a whole second lets them share, and starting earlier loses nothing.
-    const since = Math.floor(startTimeUs / 1_000_000) * 1_000_000;
     // vue-query's `queryOptions()` result is a ref-friendly superset that `QueryObserver` does not accept as is.
-    const lookup = targetScoresQuery(orgId, scope, targetId, since, (signal) =>
-      fetchScores(scope, targetId, earliestStart(lookup, since), orgId, signal),
+    const lookup = targetScoresQuery(orgId, scope, targetId, startTimeUs, (signal) =>
+      fetchScores(scope, targetId, earliestStart(lookup, startTimeUs), orgId, signal),
     ) as unknown as ScoreLookup;
-    windowStartUs.value = since;
+    windowStartUs.value = startTimeUs;
     const mineHeld = hold(lookup, orgId)!;
     if (force) {
       // A search already on its way may predate the score that asked for this refresh.

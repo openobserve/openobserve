@@ -21,6 +21,8 @@ vi.mock("@/composables/useStreamingSearch", () => ({
     fetchQueryDataWithHttpStream: async (request: any, on: any) => {
       try {
         const results = { hits: await mockRows(request.queryReq.query.sql) };
+        const metadata = { total: results.hits.length, hits: [] };
+        on.data(request, { type: "search_response_metadata", content: { results: metadata } });
         on.data(request, { type: "search_response_hits", content: { results } });
         on.complete(request, { type: "end", partial: false });
       } catch (content) {
@@ -83,7 +85,7 @@ describe("one trace open", () => {
       global: { stubs },
     });
     const step = mount(StepJudgeScores, {
-      props: { traceId: "t1", spanId: "step-1", startTimeUs: START_US + 1 },
+      props: { traceId: "t1", spanId: "step-1", startTimeUs: START_US },
       global: { stubs },
     });
     return { header, step };

@@ -1577,6 +1577,34 @@ describe("TraceDetails", () => {
       local.unmount();
     });
 
+    it("gives the step panel the header's score start when a child starts before its root", async () => {
+      const [first] = tracesMockData.tracesDetails.traceSpans.hits as any[];
+      const root = { ...first, reference_parent_span_id: "", reference_parent_trace_id: "" };
+      const child = {
+        ...first,
+        span_id: "early-child",
+        reference_parent_span_id: root.span_id,
+        start_time: root.start_time - 5_000_000,
+      };
+      const local = mount(TraceDetails, {
+        attachTo: "#app",
+        props: {
+          mode: "embedded",
+          traceIdProp: root.trace_id,
+          streamNameProp: "default",
+          spanListProp: [root, child],
+          startTimeProp: 1752490492843,
+          endTimeProp: 1752490493164,
+        },
+        global: { plugins: [i18n, router], provide: { store }, stubs: { ODrawer: ODrawerStub } },
+      });
+      await flushPromises();
+      const { baseTracePosition: base, traceEvaluationRange } = local.vm as any;
+      expect(base.scoresStartUs).toBe(traceEvaluationRange.startTime);
+      expect(base.scoresStartUs).toBeLessThan(base.traceStartUs - 1);
+      local.unmount();
+    });
+
     describe("mode prop - embedded", () => {
       let embeddedWrapper: any;
 
