@@ -168,14 +168,14 @@ describe("useLLMDataHealth — scope changes", () => {
     const named = ref("view a");
     const h = useLLMDataHealth((view) => view.key === named.value);
     getDataHealth.mockResolvedValueOnce(response());
-    await h.fetchHealth("org", params, "view a");
+    await h.fetchHealth("org", params, { viewKey: "view a" });
     expect(h.health.value).not.toBeNull();
 
     named.value = "view b";
     expect(h.health.value).toBeNull();
     getDataHealth.mockReturnValue(new Promise(() => {}));
-    void h.fetchHealth("org", { ...params, agent: "b" }, "view b");
-    void h.fetchHealth("org", { ...params, agent: "b", refresh: true }, "view b");
+    void h.fetchHealth("org", { ...params, agent: "b" }, { viewKey: "view b" });
+    void h.fetchHealth("org", { ...params, agent: "b", refresh: true }, { viewKey: "view b" });
     h.cancel();
     expect(h.health.value).toBeNull();
     expect(h.checkedWindow.value).toBeNull();
@@ -189,12 +189,16 @@ describe("useLLMDataHealth — scope changes", () => {
   it("a page filter asks for no new check, and a Cancel under it keeps the one shown", async () => {
     const h = useLLMDataHealth();
     getDataHealth.mockResolvedValueOnce(response());
-    await h.fetchHealth("org", params, "no filter");
-    await h.fetchHealth("org", params, "filtered");
+    await h.fetchHealth("org", params, { viewKey: "no filter" });
+    await h.fetchHealth("org", params, { viewKey: "filtered" });
     expect(getDataHealth).toHaveBeenCalledTimes(1);
 
     getDataHealth.mockReturnValueOnce(new Promise(() => {}));
-    void h.fetchHealth("org", { ...params, end_time: 600_000, refresh: true }, "filtered");
+    void h.fetchHealth(
+      "org",
+      { ...params, end_time: 600_000, refresh: true },
+      { viewKey: "filtered" },
+    );
     h.cancel();
     expect(h.health.value?.checked_at).toBe(1);
     expect(h.checkedWindow.value).toEqual({ start: 1, end: 2 });
@@ -283,34 +287,43 @@ describe("useLLMDataHealth — scope changes", () => {
     expect(thirdSignal.aborted).toBe(true);
   });
 
-  it("serves cached health responses within the same bucket unless refresh is true", async () => {
+  it("asks again for a picked window that only rounds to the minutes of the last one", async () => {
     const h = useLLMDataHealth();
+    getDataHealth.mockResolvedValue(response());
+    await h.fetchHealth("org", { ...params, start_time: 60_000, end_time: 180_000 });
+    await h.fetchHealth("org", { ...params, start_time: 60_500, end_time: 180_500 });
+    expect(getDataHealth).toHaveBeenCalledTimes(2);
+    expect(h.checkedWindow.value).toEqual({ start: 60_500, end: 180_500 });
+  });
+
+  it("serves a relative window from the cache within the same minute unless refresh is true", async () => {
+    const h = useLLMDataHealth();
+    const relative = { isRelative: true };
     const wide = { ...params, start_time: 60_000, end_time: 180_000 };
     getDataHealth.mockResolvedValueOnce(response());
-    await h.fetchHealth("org", wide);
+    await h.fetchHealth("org", wide, relative);
     expect(getDataHealth).toHaveBeenCalledTimes(1);
 
-    await h.fetchHealth("org", { ...params, start_time: 60_500, end_time: 180_500 });
+    await h.fetchHealth("org", { ...params, start_time: 60_500, end_time: 180_500 }, relative);
     expect(getDataHealth).toHaveBeenCalledTimes(1);
     expect(h.checkedWindow.value).toEqual({ start: 60_000, end: 180_000 });
 
     getDataHealth.mockResolvedValueOnce({ data: { ...response().data, checked_at: 2 } });
-    await h.fetchHealth("org", { ...wide, refresh: true });
+    await h.fetchHealth("org", { ...wide, refresh: true }, relative);
     expect(getDataHealth).toHaveBeenCalledTimes(2);
     expect(h.health.value?.checked_at).toBe(2);
   });
 
-  it("uses exact keys for sub-minute windows, aborts samples on cancel when idle, and drops purged writes", async () => {
+  it("uses exact keys for relative windows under a minute, aborts samples on cancel when idle, and drops purged writes", async () => {
     const h = useLLMDataHealth();
     const base = 1_700_000_000_000_000;
     getDataHealth.mockResolvedValueOnce(response());
-    await h.fetchHealth("org", { ...params, start_time: base, end_time: base + 10_000_000 });
+    const relative = { isRelative: true };
+    const first = { ...params, start_time: base, end_time: base + 10_000_000 };
+    await h.fetchHealth("org", first, relative);
     getDataHealth.mockResolvedValueOnce({ data: { ...response().data, checked_at: 2 } });
-    await h.fetchHealth("org", {
-      ...params,
-      start_time: base + 20_000_000,
-      end_time: base + 30_000_000,
-    });
+    const second = { ...params, start_time: base + 20_000_000, end_time: base + 30_000_000 };
+    await h.fetchHealth("org", second, relative);
     expect(getDataHealth).toHaveBeenCalledTimes(2);
 
     getDataHealth.mockReturnValueOnce(new Promise(() => {}));

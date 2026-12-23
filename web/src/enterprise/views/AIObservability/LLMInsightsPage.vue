@@ -51,6 +51,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :start-time="timeRange.startTime"
       :end-time="timeRange.endTime"
       :refresh-key="pageRefreshKey"
+      :relative-window="dateState.valueType === 'relative'"
       class="min-h-0 flex-1"
     />
   </AiPageShell>

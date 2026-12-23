@@ -35,8 +35,8 @@ interface CachedDataHealth {
 
 const dataHealthCache = createSelectionCache<CachedDataHealth>();
 
-function cacheKey(orgId: string, p: DataHealthParams): string {
-  const { start, end } = bucketRange(p.start_time, p.end_time);
+function cacheKey(orgId: string, p: DataHealthParams, isRelative: boolean): string {
+  const { start, end } = bucketRange(p.start_time, p.end_time, isRelative);
   return JSON.stringify([
     orgId,
     p.stream_name,
@@ -44,6 +44,7 @@ function cacheKey(orgId: string, p: DataHealthParams): string {
     p.agent_id || "",
     p.env || "",
     p.version || "",
+    isRelative,
     start,
     end,
   ]);
@@ -126,14 +127,18 @@ export function useLLMDataHealth(fits: (view: { key: string }) => boolean = () =
     wanted.value = { key: next?.key ?? "", viewKey: next?.viewKey ?? "" };
   }
 
-  async function fetchHealth(orgId: string, params: DataHealthParams, viewKey = ""): Promise<void> {
+  async function fetchHealth(
+    orgId: string,
+    params: DataHealthParams,
+    { viewKey = "", isRelative = false } = {},
+  ): Promise<void> {
     if (!orgId || !params.stream_name || !params.start_time || !params.end_time) {
       reset();
       return;
     }
     const { refresh, include_samples: withSamples = false } = params;
     const key = scopeKey(orgId, params);
-    const ck = cacheKey(orgId, params);
+    const ck = cacheKey(orgId, params, isRelative);
     const isWanted = key === wanted.value.key;
     wanted.value = { key, viewKey };
     // A page filter does not narrow the check, so the one shown or running answers the new view too.

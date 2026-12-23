@@ -714,6 +714,8 @@ interface Props {
   startTime: number; // microseconds
   endTime: number; // microseconds
   refreshKey?: number;
+  /** The window is a relative one ("last hour"), which moves with every load; false for picked dates. */
+  relativeWindow?: boolean;
 }
 
 const props = defineProps<Props>();
@@ -799,7 +801,7 @@ function loadDataHealth(refresh = false, start = props.startTime, end = props.en
       version: agent?.version,
       refresh,
     },
-    pageLoad.viewKey(),
+    { viewKey: pageLoad.viewKey(), isRelative: props.relativeWindow },
   );
 }
 // The tile's unpriced note comes from the health check, so open the window it counted.
@@ -1089,7 +1091,7 @@ function viewOf(startTime: number, endTime: number): InsightsView {
   const scope = scopeClause.value;
   return {
     key: pageLoad.viewKey(),
-    cacheKey: selectionKey(org, stream, scope, startTime, endTime),
+    cacheKey: selectionKey(org, stream, scope, startTime, endTime, props.relativeWindow),
     stream,
     scope,
     startTime,
@@ -1420,6 +1422,7 @@ const panelCacheDashboardId = computed(() => {
     agentKey,
     props.startTime,
     props.endTime,
+    props.relativeWindow,
   );
 });
 // PanelSchemaRenderer (via its annotation composable) calls getDashboard() on

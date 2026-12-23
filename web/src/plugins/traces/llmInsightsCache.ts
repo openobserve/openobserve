@@ -35,7 +35,13 @@ export interface KpiSnapshot extends ShownInsights {
 
 const BUCKET_MS = 60_000;
 
-export function bucketRange(start: number, end: number): { start: number; end: number } {
+/** A relative window moves with every visit, so it rounds to the minute; a picked one names its exact data. */
+export function bucketRange(
+  start: number,
+  end: number,
+  isRelative: boolean,
+): { start: number; end: number } {
+  if (!isRelative) return { start, end };
   const isMicros = String(Math.trunc(end)).length > 14;
   const bucket = isMicros ? BUCKET_MS * 1000 : BUCKET_MS;
   const span = end - start;
@@ -49,9 +55,11 @@ export function selectionKey(
   agent: string,
   start: number,
   end: number,
+  isRelative: boolean,
 ): string {
-  const { start: s, end: e } = bucketRange(start, end);
-  return `${org}::${stream}::${agent}::${s}-${e}`;
+  const { start: s, end: e } = bucketRange(start, end, isRelative);
+  // A picked window on whole minutes must not meet the relative one that rounds to them.
+  return `${org}::${stream}::${agent}::${isRelative ? "~" : ""}${s}-${e}`;
 }
 
 /** A panel's answer with the window it was asked for, which a return within the same minute may differ from. */

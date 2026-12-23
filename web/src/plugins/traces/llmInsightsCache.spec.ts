@@ -19,38 +19,45 @@ import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
 import { clearInsightsCaches, selectionKey, createSelectionCache } from "./llmInsightsCache";
 
 describe("selectionKey", () => {
-  it("composes org + stream + agent + the quantized window into a stable string", () => {
-    // The window is bucketed to the minute before it enters the key.
-    expect(selectionKey("acme", "default", "_stream", 60_000, 120_000)).toBe(
-      "acme::default::_stream::60000-120000",
+  const S = 1_000_000;
+  const NOON = Date.UTC(2026, 9, 12, 12) * 1000;
+  const key = (start: number, end: number, isRelative: boolean) =>
+    selectionKey("acme", "s", "_stream", start, end, isRelative);
+
+  it("composes org + stream + agent + the window into a stable string", () => {
+    expect(selectionKey("acme", "default", "_stream", 60_500, 120_900, false)).toBe(
+      "acme::default::_stream::60500-120900",
     );
   });
 
   it("differs by selection and by window bucket", () => {
-    const a = selectionKey("acme", "s", "_stream", 60_000, 120_000);
-    const b = selectionKey("acme", "s", "o2-ai", 60_000, 120_000); // different agent
-    const c = selectionKey("acme", "s", "_stream", 60_000, 180_000); // different window bucket
+    const a = selectionKey("acme", "s", "_stream", 60_000, 120_000, true);
+    const b = selectionKey("acme", "s", "o2-ai", 60_000, 120_000, true); // different agent
+    const c = selectionKey("acme", "s", "_stream", 60_000, 180_000, true); // different window bucket
     expect(new Set([a, b, c]).size).toBe(3);
   });
 
-  it("buckets two nearly-identical windows onto one key", () => {
-    // The point of quantizing: a relative range re-anchors to `now` on every
-    // mount, and keying on the raw anchors meant no visit could ever hit.
-    expect(selectionKey("acme", "s", "_stream", 60_000, 120_100)).toBe(
-      selectionKey("acme", "s", "_stream", 60_500, 120_900),
-    );
+  it("keeps two picked windows apart although they round to the same minutes", () => {
+    // 12:00:01-12:01:01 and 12:00:59-12:01:59 have two seconds in common.
+    expect(key(NOON + S, NOON + 61 * S, false)).not.toBe(key(NOON + 59 * S, NOON + 119 * S, false));
   });
 
-  it("keeps exact bounds for sub-minute windows so disjoint short ranges do not collide", () => {
-    const base = 1_700_000_000_000_000;
-    const a = selectionKey("acme", "s", "_stream", base, base + 10_000_000);
-    const b = selectionKey("acme", "s", "_stream", base + 20_000_000, base + 30_000_000);
-    expect(a).not.toBe(b);
+  it("shares one key between two visits to a relative window within a minute", () => {
+    // It ends at "now" on every visit, so its raw bounds would never hit.
+    expect(key(NOON + S, NOON + 61 * S, true)).toBe(key(NOON + 59 * S, NOON + 119 * S, true));
+  });
+
+  it("keeps a picked window on whole minutes apart from the relative one that rounds to them", () => {
+    expect(key(NOON, NOON + 60 * S, false)).not.toBe(key(NOON + S, NOON + 61 * S, true));
+  });
+
+  it("keeps exact bounds for relative windows under a minute, so disjoint ones do not collide", () => {
+    expect(key(NOON, NOON + 10 * S, true)).not.toBe(key(NOON + 20 * S, NOON + 30 * S, true));
   });
 
   it("never shares a key between orgs for the same stream, agent and window", () => {
-    const orgA = selectionKey("org-a", "default", "_stream", 60_000, 120_000);
-    const orgB = selectionKey("org-b", "default", "_stream", 60_500, 120_900);
+    const orgA = selectionKey("org-a", "default", "_stream", 60_000, 120_000, true);
+    const orgB = selectionKey("org-b", "default", "_stream", 60_500, 120_900, true);
     expect(orgA).not.toBe(orgB);
 
     const cache = createSelectionCache<number>();

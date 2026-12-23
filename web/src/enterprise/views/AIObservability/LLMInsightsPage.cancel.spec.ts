@@ -941,6 +941,29 @@ describe("LLMInsightsPage — Cancel", () => {
     await checkNewest();
   });
 
+  it("shows each picked window its own data, although both round to the same minutes", async () => {
+    // As the picker replays a link: nothing is refreshed, so what is cached may serve.
+    const open = async (startTime: number) => {
+      page.findComponent({ name: "DateTime" }).vm.$emit("on:date-change", {
+        ...{ valueType: "absolute", startTime, endTime: startTime + 60_000_000 },
+        userChangedValue: false,
+      });
+      await settle();
+      return net.asked.findLast((asked: Asked) => asked.agent && asked.start === startTime);
+    };
+    const S = 1_000_000;
+    const start = NOW * 1000 - HOUR;
+    const checkOwn = async (asked: Asked) => {
+      HOURS.push({ startTime: asked.start, endTime: asked.end });
+      picked.hour = HOURS.length - 1;
+      await checkPage(everyRegion(() => asked));
+      await checkHealth(asked);
+      HOURS.pop();
+    };
+    // Only a whole answer is cached, and every other view answers in part.
+    for (const second of [1, 30, 59]) await checkOwn(await open(start + second * S));
+  });
+
   it("keeps the window of a cached answer for its drill", async () => {
     const [first] = net.asked;
     await CHANGES["another agent"]();
