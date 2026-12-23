@@ -1239,6 +1239,31 @@ describe("SessionDetails — session span derived counts", () => {
     expect(rail).not.toContain("traces.sessionDetail.rail.noTools");
   });
 
+  it("decodes a long output once for the turn card and its tool calls, also after a recompute", async () => {
+    const output = JSON.stringify([
+      {
+        role: "assistant",
+        content: "x".repeat(34_000),
+        tool_calls: [{ id: "c1", function: { name: "grep", arguments: "{}" } }],
+      },
+    ]);
+    mockFetchSessionSpans.mockResolvedValue([
+      makeSpan({ span_id: "llm-1", gen_ai_output_messages: output }),
+    ]);
+    const parse = vi.spyOn(JSON, "parse");
+    const wrapper = await mountComponent();
+    await expandTurn(wrapper);
+    const state = (wrapper.vm as any).$.setupState;
+    state.sessionSpans = [...state.sessionSpans];
+    await flushPromises();
+
+    expect(wrapper.find(turnBodySelector()).text()).toContain(
+      "1 traces.sessionDetail.stats.toolCalls",
+    );
+    expect(parse.mock.calls.filter(([text]) => text === output)).toHaveLength(1);
+    parse.mockRestore();
+  });
+
   it("does not double-count a payload tool call that has its own tool span", async () => {
     mockFetchSessionSpans.mockResolvedValue([
       makeSpan({
