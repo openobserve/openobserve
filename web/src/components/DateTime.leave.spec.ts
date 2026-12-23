@@ -157,10 +157,16 @@ it("opens from its shortcut, but not once its kept page went away", async () => 
   expect(vm.menuOpen).toBe(true);
   await toggle();
   expect(vm.menuOpen).toBe(false);
-  // The code of the panel's input loads first, and the page is left meanwhile.
-  openPrimaryTimeRangePicker();
-  shown.value = false;
-  await settle();
-  expect(vm.menuOpen).toBe(false);
-  expect(panel()).toBeNull();
+  // The code of the panel's input loads first, and the page is left meanwhile; the second time it is back by then.
+  for (const back of [false, true]) {
+    openPrimaryTimeRangePicker();
+    shown.value = false;
+    await nextTick();
+    shown.value = back;
+    await settle();
+    expect(vm.menuOpen).toBe(false);
+    expect(panel()).toBeNull();
+    shown.value = true;
+    await settle();
+  }
 });

@@ -2598,12 +2598,14 @@ export default defineComponent({
     watch(needsClock, syncClock, { immediate: true });
     // A picker in a view kept alive behind another route must not keep its clocks running.
     const viewActive = ref(true);
+    let visit = 0;
     onActivated(() => {
       viewActive.value = true;
       syncClock();
     });
     onDeactivated(() => {
       viewActive.value = false;
+      visit++;
       stopClock();
     });
     onBeforeUnmount(stopClock);
@@ -2819,8 +2821,9 @@ export default defineComponent({
     const shortcutEligible = computed(() => shortcutTarget.value && !inDialog.value);
 
     const openFromShortcut = async () => {
+      const pressedIn = visit;
       await loadRangeInput().catch(() => undefined);
-      if (menuOpen.value || props.disable || !viewActive.value) return;
+      if (menuOpen.value || props.disable || visit !== pressedIn) return;
       menuOpen.value = true;
       onMenuOpenChange(true);
     };
