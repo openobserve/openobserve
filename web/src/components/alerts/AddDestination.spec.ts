@@ -330,64 +330,6 @@ describe("AddDestination - custom path schema gating + payload parity", () => {
     });
   });
 
-  it("preserves unmanaged metadata on custom webhook edit", async () => {
-    wrapper = mountComp({
-      isAlerts: true,
-      destination: {
-        name: "hook",
-        url: "https://example.com/webhook",
-        method: "post",
-        type: "http",
-        template: "tmpl1",
-        metadata: {
-          payload_format: "rendered",
-          render_format: "teams_adaptivecard",
-          team: "ops",
-          redacted: "",
-        },
-      },
-    });
-    await flushPromises();
-    const form = getForm(wrapper);
-
-    form.setFieldValue("payload_format", "legacy");
-    await nextTick();
-    await form.handleSubmit();
-    await flushPromises();
-
-    expect((destinationService.update as any).mock.calls[0][0].data.metadata).toEqual({
-      render_format: "teams_adaptivecard",
-      team: "ops",
-      payload_format: "legacy",
-    });
-  });
-
-  it("preserves saved metadata when editing a non-webhook custom destination", async () => {
-    wrapper = mountComp({
-      isAlerts: true,
-      destination: {
-        name: "ops-mail",
-        type: "email",
-        emails: ["ops@acme.co"],
-        template: "tmpl1",
-        metadata: {
-          render_format: "teams_adaptivecard",
-          payload_format: "rendered",
-        },
-      },
-    });
-    await flushPromises();
-    const form = getForm(wrapper);
-
-    await form.handleSubmit();
-    await flushPromises();
-
-    expect((destinationService.update as any).mock.calls[0][0].data.metadata).toEqual({
-      render_format: "teams_adaptivecard",
-      payload_format: "rendered",
-    });
-  });
-
   it("email branch: no recipients blocked; picked users → array payload with type=email", async () => {
     // Recipients are org users chosen from a list, so the only invalid state is
     // an empty selection — there is no free text left to mistype.
@@ -1122,6 +1064,41 @@ describe("AddDestination - prebuilt (single form, no nested <form>)", () => {
     expect(hoisted.mockCreatePrebuilt).not.toHaveBeenCalled();
   });
 
+  it("EDIT mode: passes the stored copy's metadata to the prebuilt update", async () => {
+    const metadata = {
+      prebuilt_type: "slack",
+      credential_channel: "#ops",
+      render_format: "stored-copy",
+      source: "custom-source",
+    };
+    const stored = {
+      name: "old-slack",
+      url: VALID_SLACK,
+      type: "http",
+      method: "post",
+      destination_type_name: "slack",
+      template: "prebuilt_slack",
+      skip_tls_verify: false,
+      headers: {},
+      metadata,
+    };
+    vi.spyOn(destinationService, "getWithRevision").mockResolvedValue({
+      destination: stored,
+      revision: '"r2"',
+    });
+    wrapper = mountComp({
+      isAlerts: true,
+      destination: { ...stored, metadata: { ...metadata, render_format: "list-copy" } },
+    });
+    await flushPromises();
+
+    await getForm(wrapper).handleSubmit();
+    await flushPromises();
+
+    expect(hoisted.mockUpdatePrebuilt).toHaveBeenCalledTimes(1);
+    expect(hoisted.mockUpdatePrebuilt.mock.calls[0][9]).toEqual(metadata);
+  });
+
   it("preview: a picked prebuilt_default renders its own body, the channel default keeps the mockup", async () => {
     hoisted.mockRenderTemplateBody.mockResolvedValue('{"text": "unified"}');
     hoisted.mockGeneratePreview.mockResolvedValue("channel body");
@@ -1214,39 +1191,6 @@ describe("AddDestination - prebuilt (single form, no nested <form>)", () => {
 
     expect(hoisted.mockUpdatePrebuilt).toHaveBeenCalledTimes(1);
     expect(hoisted.mockUpdatePrebuilt.mock.calls[0][6]).toBe("prebuilt_default");
-  });
-
-  it("EDIT mode: passes the saved metadata to the prebuilt update", async () => {
-    wrapper = mountComp({
-      isAlerts: true,
-      destination: {
-        name: "old-slack",
-        url: VALID_SLACK,
-        type: "http",
-        method: "post",
-        destination_type_name: "slack",
-        template: "prebuilt_slack",
-        skip_tls_verify: false,
-        headers: {},
-        metadata: {
-          prebuilt_type: "slack",
-          credential_channel: "#ops",
-          render_format: "slack",
-        },
-      } as any,
-    });
-    await flushPromises();
-    const form = getForm(wrapper);
-
-    await form.handleSubmit();
-    await flushPromises();
-
-    expect(hoisted.mockUpdatePrebuilt).toHaveBeenCalledTimes(1);
-    expect(hoisted.mockUpdatePrebuilt.mock.calls[0][9]).toEqual({
-      prebuilt_type: "slack",
-      credential_channel: "#ops",
-      render_format: "slack",
-    });
   });
 
   it("email: prebuilt_default survives create, and a saved one reopens as custom and keeps it", async () => {

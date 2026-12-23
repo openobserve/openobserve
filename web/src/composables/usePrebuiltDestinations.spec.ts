@@ -976,14 +976,14 @@ describe("usePrebuiltDestinations", () => {
       expect(JSON.stringify(data.metadata)).not.toContain(secret);
     });
 
-    it("keeps saved metadata the form does not manage and drops stale form keys", async () => {
+    it("keeps saved keys the form does not own, including empty values", async () => {
       mockDestUpdate.mockResolvedValue({ data: {} });
       const { updateDestination } = usePrebuiltDestinations();
 
       await updateDestination(
         "msteams",
-        "teams-alerts",
-        "teams-alerts",
+        "teams",
+        "teams",
         { webhookUrl: "https://example.logic.azure.com/workflows/1/triggers/manual/paths/invoke" },
         {},
         false,
@@ -997,7 +997,7 @@ describe("usePrebuiltDestinations", () => {
           slack_channel_id: "C1",
           render_format: "teams_adaptivecard",
           payload_format: "rendered",
-          blank: "  ",
+          team: "",
         },
       );
 
@@ -1007,29 +1007,71 @@ describe("usePrebuiltDestinations", () => {
         prebuilt_type: "msteams",
         render_format: "teams_adaptivecard",
         payload_format: "rendered",
+        team: "",
       });
     });
 
-    it("accepts saved metadata as a JSON string", async () => {
+    it("keeps source and severity on non-PagerDuty destinations", async () => {
       mockDestUpdate.mockResolvedValue({ data: {} });
       const { updateDestination } = usePrebuiltDestinations();
 
       await updateDestination(
-        "msteams",
-        "teams-alerts",
-        "teams-alerts",
-        { webhookUrl: "https://example.logic.azure.com/workflows/1/triggers/manual/paths/invoke" },
+        "slack",
+        "slack",
+        "slack",
+        { webhookUrl: "https://hooks.slack.com/services/T000/B000/xxxx" },
         {},
         false,
         undefined,
         undefined,
         undefined,
-        JSON.stringify({ render_format: "teams_adaptivecard", redacted: "" }),
+        {
+          prebuilt_type: "slack",
+          source: "custom-source",
+          severity: "info",
+          routing_key: "custom-key",
+          render_format: "slack",
+        },
       );
 
       expect(mockDestUpdate.mock.calls[0][0].data.metadata).toEqual({
-        prebuilt_type: "msteams",
-        render_format: "teams_adaptivecard",
+        prebuilt_type: "slack",
+        source: "custom-source",
+        severity: "info",
+        routing_key: "custom-key",
+        render_format: "slack",
+      });
+    });
+
+    it("lets PagerDuty form fields replace saved source, severity and routing_key", async () => {
+      mockDestUpdate.mockResolvedValue({ data: {} });
+      const { updateDestination } = usePrebuiltDestinations();
+      const integrationKey = "n".repeat(32);
+
+      await updateDestination(
+        "pagerduty",
+        "pagerduty",
+        "pagerduty",
+        { integrationKey },
+        {},
+        false,
+        undefined,
+        undefined,
+        undefined,
+        JSON.stringify({
+          prebuilt_type: "pagerduty",
+          source: "old-source",
+          severity: "warning",
+          routing_key: "old-key",
+          render_format: "pagerduty",
+        }),
+      );
+
+      expect(mockDestUpdate.mock.calls[0][0].data.metadata).toEqual({
+        prebuilt_type: "pagerduty",
+        routing_key: integrationKey,
+        source: "openobserve",
+        render_format: "pagerduty",
       });
     });
   });

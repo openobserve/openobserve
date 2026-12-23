@@ -30,13 +30,11 @@ import {
   generateDestinationUrl,
   generateDestinationHeaders,
   generatePrebuiltMetadata,
-  PREBUILT_FORM_METADATA,
   templateChannelFor,
   getPopularPrebuiltTypes,
   getPrebuiltTypesByCategory,
 } from "@/utils/prebuilt-templates";
 import { jiraKeepsSavedToken, jiraSetupRequest } from "@/utils/prebuilt-templates/jira";
-import { mergeDestinationMetadata } from "@/utils/destinationMetadata";
 
 /**
  * System Templates Architecture:
@@ -135,6 +133,43 @@ const buildDestinationMetadata = (
   ...generatePrebuiltMetadata(type, credentials),
   ...slackSetupMetadata(type, setup),
 });
+
+// Keep in sync with buildDestinationMetadata: form-owned keys must drop stale saved values.
+const PREBUILT_FORM_METADATA = /^(prebuilt_type|setup_method|credential_.*|slack_.*|jira_.*)$/;
+// Generic PagerDuty keys are only form-owned for PagerDuty destinations.
+const PAGERDUTY_FORM_METADATA = /^(routing_key|severity|source)$/;
+
+const savedMetadataValues = (saved: DestinationPayload["metadata"]): Record<string, string> => {
+  let parsed: unknown = saved;
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed || "{}");
+    } catch {
+      return {};
+    }
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+  const metadata: Record<string, string> = {};
+  for (const [key, value] of Object.entries(parsed)) {
+    if (typeof value === "string") metadata[key] = value;
+  }
+  return metadata;
+};
+
+const mergeDestinationMetadata = (
+  type: string,
+  saved: DestinationPayload["metadata"],
+  formMetadata: Record<string, string>,
+): Record<string, string> => {
+  const metadata: Record<string, string> = {};
+  for (const [key, value] of Object.entries(savedMetadataValues(saved))) {
+    const owned =
+      PREBUILT_FORM_METADATA.test(key) ||
+      (type === "pagerduty" && PAGERDUTY_FORM_METADATA.test(key));
+    if (!owned) metadata[key] = value;
+  }
+  return { ...metadata, ...formMetadata };
+};
 
 export const requestErrorMessage = (error: unknown, fallback: I18nText): I18nText => {
   if (!error || typeof error !== "object") return fallback;
@@ -818,10 +853,10 @@ export function usePrebuiltDestinations() {
       const destinationHeaders = generateDestinationHeaders(type, credentials);
       const templateName = templateOverride?.trim() || config.templateName;
 
-      // PUT replaces metadata; carry over saved keys the form does not own.
+      // PUT replaces metadata; keep saved keys this form does not own.
       const metadata = mergeDestinationMetadata(
+        type,
         savedMetadata,
-        PREBUILT_FORM_METADATA,
         buildDestinationMetadata(type, credentials, setup),
       );
       let destinationData: any;

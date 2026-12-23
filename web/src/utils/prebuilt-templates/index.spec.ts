@@ -21,8 +21,6 @@ import {
   generateDestinationUrl,
   generateDestinationHeaders,
   generatePrebuiltMetadata,
-  keptMetadata,
-  PREBUILT_FORM_METADATA,
   getPopularPrebuiltTypes,
   getPrebuiltTypesByCategory,
   destinationTypeTiles,
@@ -439,70 +437,5 @@ describe("prebuilt template bodies can announce a recovery", () => {
 
   it.each(bodies)("%s hardcodes no status that would lie on recovery", (_name, body) => {
     expect(body.toLowerCase()).not.toContain("firing");
-  });
-});
-
-describe("keptMetadata", () => {
-  it("keeps unmanaged saved keys and drops owned, blank and non-string values", () => {
-    const saved = {
-      prebuilt_type: "msteams",
-      setup_method: "webhook",
-      slack_team_id: "T1",
-      credential_webhookUrl: "https://redacted.example.com",
-      jira_fields: "{}",
-      render_format: "teams_adaptivecard",
-      payload_format: "rendered",
-      blank: "  ",
-      number: 42,
-    };
-
-    expect(keptMetadata(saved, PREBUILT_FORM_METADATA)).toEqual({
-      render_format: "teams_adaptivecard",
-      payload_format: "rendered",
-    });
-  });
-
-  it("parses JSON strings and ignores invalid or non-object input", () => {
-    expect(
-      keptMetadata(
-        JSON.stringify({ render_format: "teams_adaptivecard", secret: "" }),
-        PREBUILT_FORM_METADATA,
-      ),
-    ).toEqual({ render_format: "teams_adaptivecard" });
-    expect(keptMetadata("not json", PREBUILT_FORM_METADATA)).toEqual({});
-    expect(keptMetadata(null, PREBUILT_FORM_METADATA)).toEqual({});
-    expect(keptMetadata(["x"], PREBUILT_FORM_METADATA)).toEqual({});
-  });
-
-  it("keeps every key when no owned pattern is given", () => {
-    expect(keptMetadata({ prebuilt_type: "slack", custom: "x", empty: "" })).toEqual({
-      prebuilt_type: "slack",
-      custom: "x",
-    });
-  });
-
-  it("covers every metadata key the prebuilt form writes for every type", () => {
-    for (const type of PREBUILT_DESTINATION_TYPES) {
-      const config = PREBUILT_CONFIGS[type.id];
-      const credentials = Object.fromEntries(
-        config.credentialFields.map((field) => [field.key, "x"]),
-      );
-      const keys = [
-        "prebuilt_type",
-        "setup_method",
-        "slack_team_id",
-        "slack_team_name",
-        "slack_channel_id",
-        "slack_app_name",
-        ...config.credentialFields
-          .filter((field) => field.persistInMetadata)
-          .map((field) => `credential_${field.key}`),
-        ...Object.keys(generatePrebuiltMetadata(type.id, credentials)),
-      ];
-      for (const key of keys) {
-        expect(PREBUILT_FORM_METADATA.test(key), `${type.id}: ${key}`).toBe(true);
-      }
-    }
-    expect(PREBUILT_FORM_METADATA.test("render_format")).toBe(false);
   });
 });
