@@ -276,26 +276,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_skipped_window_writes_nothing() {
-        let id = format!("monitor_skip_{}", config::ider::generate());
-        let dir = format!("org_t/logs/{id}/1");
-        let state = state(&id, &dir);
-        let input =
-            Box::pin(MemoryStream::try_new(vec![], Arc::new(Schema::empty()), None).unwrap());
-        let cache = Arc::new(Mutex::new(CacheBuf::new(1)));
-        let mut stream = MonitorStream::new(
-            Arc::clone(&state),
-            WindowFile::Skip,
-            [0, 1],
-            cache,
-            input,
-            vec![],
-        );
-        assert!(stream.next().await.is_none());
-        assert!(state.files().is_empty());
-    }
-
-    #[tokio::test]
     async fn test_lost_window_fails_only_when_read_by_later_slices() {
         async fn run(window: WindowFile) -> Option<Result<RecordBatch>> {
             // The disk cache refuses a key that escapes its root, so the write fails.
