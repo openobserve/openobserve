@@ -444,6 +444,19 @@ async function ingest(page, stream, rows) {
   return api(page, 'post', `${urls().ingest}/${stream}/_json`, rows);
 }
 
+/** Poll until the API host serves `stream`'s schema; alert creation answers 404 before it does. */
+async function waitForStreamSchema(page, stream, { type = 'logs', timeoutMs = 60000, pollMs = 1000 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const res = await api(page, 'get', `${urls().v1}/streams/${stream}/schema?type=${type}`);
+    if (res.ok()) return;
+    if (Date.now() >= deadline) {
+      throw new Error(`waitForStreamSchema: ${type} stream ${stream} schema absent after ${timeoutMs}ms: ${res.status()} ${await res.text()}`);
+    }
+    await page.waitForTimeout(pollMs);
+  }
+}
+
 /**
  * Delete a stream by name. `delete_all` stays false so a scheduled alert that
  * references the stream is left orphaned — which is exactly what the chart
@@ -518,6 +531,6 @@ module.exports = {
   createAlert, listAlerts, findAlertId, getAlert, deleteAlerts,
   seedAlertFixtures, seedAlertFixturesOnce,
   listAlertsInFolder, findAlertIdInFolder, deleteAlertInFolder, deleteAlertFolder,
-  createAlertFolder, ingest, deleteStream, getAlertGroups, getAlertTransitions,
+  createAlertFolder, ingest, waitForStreamSchema, deleteStream, getAlertGroups, getAlertTransitions,
   waitForAlertOutcome, waitForAlertLevel, isFiringOutcome,
 };
