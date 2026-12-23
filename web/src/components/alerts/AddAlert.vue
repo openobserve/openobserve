@@ -48,7 +48,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="add-alert-header-title"
               @update:model-value="onHeaderNameInput"
               @commit="onHeaderNameCommit"
-              @cancel="alertAutoName.onCommit"
+              @cancel="settleHeaderName"
             />
           </template>
 
@@ -248,7 +248,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </div>
 
-      <div :key="draftFormKey" class="flex min-h-0 flex-1 max-lg:flex-col max-lg:overflow-y-auto">
+      <!-- The prefill replaces the query and its settings, so only the header stays editable until it lands. -->
+      <div
+        :key="draftFormKey"
+        class="flex min-h-0 flex-1 max-lg:flex-col max-lg:overflow-y-auto"
+        :inert="isLoadingPrefill || undefined"
+        :aria-busy="isLoadingPrefill ? 'true' : undefined"
+        data-test="add-alert-form-body"
+      >
         <div
           class="flex min-h-0 min-w-0 shrink grow basis-5xl flex-col max-lg:flex-none lg:max-w-5xl"
         >
@@ -1199,7 +1206,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="add-alert-submit-btn"
           variant="primary"
           size="sm-action"
-          :loading="isSubmitting || saveAwaitsCheck || (isAnomalyMode && anomalySaving)"
+          :loading="
+            isSubmitting || saveAwaitsCheck || isLoadingPrefill || (isAnomalyMode && anomalySaving)
+          "
           :disabled="silentAutoObserveDraft"
           class="min-w-28"
           @click="saveAlert"
@@ -2705,6 +2714,7 @@ export default defineComponent({
 
     // Saving a nameless alert names it from what it watches instead of stopping on the name.
     const saveAlert = async () => {
+      if (alertForm.isLoadingPrefill.value) return;
       nameDue.value = true;
       await nextTick();
       if (!String(alertForm.form.state.values.name ?? "").trim()) alertAutoName.resetToAuto();
@@ -2712,11 +2722,23 @@ export default defineComponent({
     };
     const onHeaderNameInput = (name: string) => {
       alertForm.setF("name", name);
+      alertForm.nameTyped.value = true;
       alertAutoName.markManual();
+    };
+    // Escape restores the old name through the input handler, so only the auto-namer knows whose it is.
+    const settleHeaderName = (name: string) => {
+      alertAutoName.onCommit(name);
+      const prefillName = alertForm.heldPrefillName.value;
+      alertForm.heldPrefillName.value = "";
+      if (prefillName && alertAutoName.isAuto.value) {
+        alertForm.setF("name", prefillName);
+        alertAutoName.markManual();
+      }
+      alertForm.nameTyped.value = !alertAutoName.isAuto.value;
     };
     // The header has no field of its own to leave, so committing it shows the name's error.
     const onHeaderNameCommit = () => {
-      alertAutoName.onCommit(alertForm.formData.value?.name ?? "");
+      settleHeaderName(alertForm.formData.value?.name ?? "");
       revealFieldErrors(alertForm.form, ["name"]);
       void showNameError();
     };
@@ -3361,6 +3383,7 @@ export default defineComponent({
       nameFieldError,
       onHeaderNameInput,
       onHeaderNameCommit,
+      settleHeaderName,
       anomalyLicenseLocked,
       activeFolderName,
       goBackToAlertsList,
