@@ -1619,6 +1619,10 @@ WHERE org = $1 AND account = $2;"#;
         Ok(ret.unwrap_or_default())
     }
 
+    async fn org_node_storage_stats(&self, org_id: &str) -> Result<(i64, i64)> {
+        Self::node_storage_stats(&CLIENT_RO, org_id).await
+    }
+
     async fn list_stats_streams_by_org(&self, org_id: &str) -> Result<Vec<String>> {
         let client = CLIENT_RO.clone();
         let streams =
@@ -1727,6 +1731,14 @@ WHERE org = $1 AND account = $2;"#;
 }
 
 impl SqliteFileList {
+    async fn node_storage_stats(pool: &sqlx::SqlitePool, org_id: &str) -> Result<(i64, i64)> {
+        Ok(sqlx::query_as(super::NODE_STORAGE_STATS)
+            .bind(org_id)
+            .bind(crate::storage::org_account(org_id))
+            .fetch_one(pool)
+            .await?)
+    }
+
     async fn inner_add(
         &self,
         table: &str,
@@ -3160,6 +3172,38 @@ mod tests {
                 .is_err()
             );
         }
+    }
+
+    #[tokio::test]
+    async fn node_storage_stats_count_live_node_files_across_accounts() {
+        let pool = fresh_in_memory_pool().await;
+        sqlx::query("CREATE TABLE file_list (org TEXT, account TEXT, deleted BOOLEAN, original_size INTEGER, index_size INTEGER)")
+            .execute(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO file_list VALUES
+            ('acme', '', false, 10, 1),
+            ('acme', 'default', false, 20, 2),
+            ('acme', 'archive', false, 40, 4),
+            ('acme', 'acme:default', false, 80, 8),
+            ('acme', 'archive', true, 160, 16),
+            ('other', 'default', false, 320, 32)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        assert_eq!(
+            SqliteFileList::node_storage_stats(&pool, "acme")
+                .await
+                .unwrap(),
+            (70, 7)
+        );
+        assert_eq!(
+            SqliteFileList::node_storage_stats(&pool, "empty")
+                .await
+                .unwrap(),
+            (0, 0)
+        );
     }
 
     #[tokio::test]

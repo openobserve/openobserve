@@ -2012,24 +2012,16 @@ SUM(original_size)::BIGINT AS storage_size,
 SUM(index_size)::BIGINT AS index_size
 FROM file_list
 WHERE org = $1 AND account = $2;"#;
-        let pool = CLIENT_RO.clone();
-        DB_QUERY_NUMS
-            .with_label_values(&["stats_by_org_account", "file_list"])
-            .inc();
-        let start = std::time::Instant::now();
-        let ret: Option<(Option<i64>, Option<i64>)> = sqlx::query_as(sql)
-            .bind(org_id)
-            .bind(account)
-            .fetch_optional(&pool)
-            .await?;
-        let time = start.elapsed().as_secs_f64();
-        DB_QUERY_TIME
-            .with_label_values(&["stats_by_org_account", "file_list"])
-            .observe(time);
-        // in case there are no files ingested before settings up storage,
-        // we can get null, so need to handle that with option<>
-        let (storage, index) = ret.unwrap_or_default();
-        Ok((storage.unwrap_or_default(), index.unwrap_or_default()))
+        Self::account_stats(sql, org_id, account).await
+    }
+
+    async fn org_node_storage_stats(&self, org_id: &str) -> Result<(i64, i64)> {
+        Self::account_stats(
+            super::NODE_STORAGE_STATS,
+            org_id,
+            &crate::storage::org_account(org_id),
+        )
+        .await
     }
 
     async fn list_stats_streams_by_org(&self, org_id: &str) -> Result<Vec<String>> {
@@ -2162,6 +2154,27 @@ WHERE org = $1 AND account = $2;"#;
 }
 
 impl PostgresFileList {
+    async fn account_stats(sql: &str, org_id: &str, account: &str) -> Result<(i64, i64)> {
+        let pool = CLIENT_RO.clone();
+        DB_QUERY_NUMS
+            .with_label_values(&["stats_by_org_account", "file_list"])
+            .inc();
+        let start = std::time::Instant::now();
+        let ret: Option<(Option<i64>, Option<i64>)> = sqlx::query_as(sql)
+            .bind(org_id)
+            .bind(account)
+            .fetch_optional(&pool)
+            .await?;
+        let time = start.elapsed().as_secs_f64();
+        DB_QUERY_TIME
+            .with_label_values(&["stats_by_org_account", "file_list"])
+            .observe(time);
+        // in case there are no files ingested before settings up storage,
+        // we can get null, so need to handle that with option<>
+        let (storage, index) = ret.unwrap_or_default();
+        Ok((storage.unwrap_or_default(), index.unwrap_or_default()))
+    }
+
     async fn inner_add(
         &self,
         table: &str,
@@ -5855,6 +5868,10 @@ mod tests {
         assert_eq!(stats.index_size, 10000.0);
         assert_eq!(
             list.org_stats_by_account(&org, "account").await.unwrap(),
+            (100000, 10000)
+        );
+        assert_eq!(
+            list.org_node_storage_stats(&org).await.unwrap(),
             (100000, 10000)
         );
         list.set_stream_stats(&org, StreamType::Metrics, "test", &stats, false)
