@@ -179,6 +179,11 @@ impl StreamType {
         )
     }
 
+    /// Metrics labels identify a series, so redacting them would merge different series.
+    pub fn support_sdr(&self) -> bool {
+        matches!(*self, StreamType::Logs | StreamType::Traces)
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             StreamType::Logs => "logs",
@@ -2128,6 +2133,15 @@ mod tests {
         assert!(!StreamType::Metadata.support_uds());
         assert!(!StreamType::Index.support_uds());
         assert!(!StreamType::ServiceGraph.support_uds());
+    }
+
+    #[test]
+    fn only_logs_and_traces_support_sdr() {
+        let supported: Vec<_> = ALL_STREAM_TYPES
+            .into_iter()
+            .filter(StreamType::support_sdr)
+            .collect();
+        assert_eq!(supported, [StreamType::Logs, StreamType::Traces]);
     }
 
     #[test]

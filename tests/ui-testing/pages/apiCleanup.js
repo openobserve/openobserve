@@ -1171,6 +1171,16 @@ class APICleanup {
         return (await this.listPublicLinksStrict()).find((link) => link.id === linkId)?.status ?? null;
     }
 
+    // The server turns public dashboards off when ZO_DISK_CACHE_ENABLED=false, which hides every public-link control.
+    async publicDashboardsEnabled() {
+        const response = await this._fetch(`${this.baseUrl}/api/${this.org}/config`, {
+            method: 'GET',
+            headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
+        });
+        if (!response.ok) throw new Error(`publicDashboardsEnabled: HTTP ${response.status} — ${await response.text()}`);
+        return (await response.json()).public_dashboards_enabled !== false;
+    }
+
     /**
      * Fetch all functions in a specific organization
      * @param {string} org - The organization identifier (defaults to 'default')

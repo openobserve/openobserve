@@ -1042,6 +1042,7 @@ export default defineComponent({
     const sdrAccess = computed(() =>
       checkFeatureAccess("regexPatterns", buildFeatureGateContext(store.state.zoConfig)),
     );
+    const sdrSupported = modelValue.stream_type === "logs" || modelValue.stream_type === "traces";
     const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
     // Timezone used for the stream-stats time range: the user's selected
     // timezone, falling back to the browser's zone (never a hardcoded "UTC").
@@ -2044,7 +2045,7 @@ export default defineComponent({
         size: 220,
         meta: { align: "left" },
       },
-      ...(sdrAccess.value.visible
+      ...(sdrAccess.value.visible && sdrSupported
         ? [
             {
               id: "patterns",
