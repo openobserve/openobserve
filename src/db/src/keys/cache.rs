@@ -72,6 +72,7 @@ pub(super) fn install(name: String, built: Result<Key, CipherError>, login_ref: 
     }
 }
 
+/// Install a watched key or invalidate it if the stored definition is malformed.
 pub(super) async fn apply_put(org: &str, name: &str, item: &str) {
     let kname = format!("{org}:{name}");
     let cd: CipherData = match serde_json::from_str(item) {
@@ -88,7 +89,7 @@ pub(super) async fn apply_put(org: &str, name: &str, item: &str) {
 
 /// [`install`] for a watched put: an outage keeps the old build, and the rebuild retries the key,
 /// for at most 15 minutes.
-pub(super) fn install_changed(name: String, built: Result<Key, CipherError>, login_ref: bool) {
+fn install_changed(name: String, built: Result<Key, CipherError>, login_ref: bool) {
     changed(&name);
     if let Err(e) = &built
         && e.keeps_built_key(Duration::ZERO)
@@ -102,6 +103,7 @@ pub(super) fn install_changed(name: String, built: Result<Key, CipherError>, log
     install(name, built, login_ref);
 }
 
+/// Mark the key changed before eviction so an older rebuild cannot put it back.
 pub(super) fn forget(name: &str) {
     changed(name);
     LAST_GOOD.lock().unwrap().remove(name);
