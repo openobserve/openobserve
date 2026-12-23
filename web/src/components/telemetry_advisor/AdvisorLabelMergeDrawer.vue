@@ -117,9 +117,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </section>
 
       <section class="flex flex-col gap-2" data-test="telemetry-advisor-merge-searches">
-        <AdvisorSectionTitle>{{
-          t("telemetryAdvisor.merge.changes", { days: view.history_days }, view.history_days)
-        }}</AdvisorSectionTitle>
+        <AdvisorSectionTitle>{{ t("telemetryAdvisor.merge.whatChanges") }}</AdvisorSectionTitle>
+        <OText variant="body" as="p" data-test="telemetry-advisor-merge-loses">
+          {{ t("telemetryAdvisor.merge.changesLoses", { labels: mergedLabels }) }}
+        </OText>
         <OText variant="body" as="p" data-test="telemetry-advisor-merge-changes">
           {{ changesLine }}
         </OText>
@@ -137,7 +138,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OTag variant="default-soft">{{ kindLabel(row.object_kind) }}</OTag>
           </template>
         </OTable>
-        <ul class="text-text-secondary flex list-disc flex-col gap-1 ps-5 text-sm">
+        <ul
+          v-if="impactLines.length"
+          class="text-text-secondary flex list-disc flex-col gap-1 ps-5 text-sm"
+        >
           <li
             v-for="line in impactLines"
             :key="line.key"
@@ -146,6 +150,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ line.text }}
           </li>
         </ul>
+        <OText v-if="historyComplete" variant="meta" as="p">{{
+          t("telemetryAdvisor.merge.changesPeriod", { days: view.history_days }, view.history_days)
+        }}</OText>
       </section>
 
       <section class="flex flex-col gap-2" data-test="telemetry-advisor-merge-gaps">
@@ -384,6 +391,12 @@ const changedSearches = computed(
   () => (view.value?.searches.naming ?? 0) + (view.value?.searches.keeping_all_labels ?? 0),
 );
 
+const mergedLabels = computed(() => raw(props.labels.join(", ")));
+/** Otherwise the gaps say how many days were read. */
+const historyComplete = computed(
+  () => !!view.value && !view.value.gaps.some((gap) => gap.kind === "history_days"),
+);
+
 const changesLine = computed(() => {
   const v = view.value;
   if (!v) return raw("");
@@ -399,7 +412,7 @@ const changesLine = computed(() => {
   }
   if (objectCount) return t("telemetryAdvisor.merge.changesOne", { what: objects });
   if (changedSearches.value) return t("telemetryAdvisor.merge.changesOne", { what: searches });
-  return t("telemetryAdvisor.merge.changesNone");
+  return t("telemetryAdvisor.merge.changesNone", { labels: mergedLabels.value });
 });
 
 const columns = computed<OTableColumnDef<AffectedObject>[]>(() => [
@@ -426,13 +439,12 @@ const impactLines = computed(() => {
   if (!v) return [];
   const lines: { key: string; text: I18nText }[] = [];
   const { total, naming, keeping_all_labels: keeping } = v.searches;
-  if (!total) lines.push({ key: "none", text: t("telemetryAdvisor.merge.noSearches") });
   if (naming) {
     lines.push({
       key: "naming",
       text: t(
         "telemetryAdvisor.merge.searchesNaming",
-        { count: naming, labels: raw(v.labels.join(", ")) },
+        { count: naming, labels: mergedLabels.value },
         naming,
       ),
     });
@@ -464,14 +476,16 @@ const impactLines = computed(() => {
       ),
     });
   }
-  lines.push({
-    key: "unaffected",
-    text: t(
-      "telemetryAdvisor.merge.unaffectedObjects",
-      { count: v.unaffected_objects },
-      v.unaffected_objects,
-    ),
-  });
+  if (v.unaffected_objects) {
+    lines.push({
+      key: "unaffected",
+      text: t(
+        "telemetryAdvisor.merge.unaffectedObjects",
+        { count: v.unaffected_objects },
+        v.unaffected_objects,
+      ),
+    });
+  }
   return lines;
 });
 

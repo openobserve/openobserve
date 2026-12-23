@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <section class="flex flex-col gap-2" data-test="telemetry-advisor-fleet">
-    <OText variant="label" as="h4">{{ t("telemetryAdvisor.fleet.title") }}</OText>
+    <OText v-if="!none" variant="label" as="h4">{{ t("telemetryAdvisor.fleet.title") }}</OText>
     <OSkeleton v-if="targetsQuery.isPending.value" class="rounded-default h-10 w-full" />
     <OText
       v-else-if="targetsQuery.isError.value"
@@ -34,12 +34,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       {{ raw(targets.reason ?? "") }}
     </OText>
-    <OText
-      v-else-if="!offered.length && !closed.length"
-      variant="meta"
-      as="p"
-      data-test="telemetry-advisor-fleet-none"
-    >
+    <OText v-else-if="none" variant="meta" as="p" data-test="telemetry-advisor-fleet-none">
       {{ t("telemetryAdvisor.fleet.none") }}
     </OText>
     <template v-else>
@@ -186,6 +181,9 @@ const closed = computed(() =>
             }),
       );
   }),
+);
+const none = computed(
+  () => !!targets.value?.available && !offered.value.length && !closed.value.length,
 );
 
 const choice = computed<FleetChoice | null>(() => {

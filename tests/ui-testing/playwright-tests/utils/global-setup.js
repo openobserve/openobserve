@@ -192,7 +192,7 @@ async function performGlobalIngestion(page) {
     response = await ingestWithRetry(() => page.request.post(`${ingestBase(baseUrl)}/api/${orgId}/${streamName}/_json`, {
       headers: headers,
       data: logsdata
-    }), { label: 'global logs ingestion' });
+    }), { label: 'global logs ingestion', resendDropped: true });
   } catch (requestError) {
     testLogger.error('Data ingestion request failed', { error: requestError.message });
     throw new Error(`Data ingestion request failed: ${requestError.message}`);

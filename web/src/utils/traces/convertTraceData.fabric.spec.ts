@@ -18,14 +18,13 @@ import "@/locales";
 import { gt } from "@/types/i18n";
 import { cssToken } from "@/utils/theme";
 import {
-  cableDownColor,
   cableLinksText,
   convertServiceGraphToNetwork,
   INFRA_CURVENESS,
   INFRA_EDGE_WIDTH,
 } from "./convertTraceData";
 import { mapTopologyResponse } from "./serviceGraphTopology";
-import { hoverLinks } from "@/plugins/traces/composables/useGraphEdgeHover";
+import { drawnLineStyles, hoverLinks } from "@/plugins/traces/composables/useGraphEdgeHover";
 import type { IncidentOverlay, InfraEdge, InfraNode } from "@/utils/incidents/incidentMap";
 
 const svgOf = (symbol: string) =>
@@ -238,26 +237,34 @@ describe("a cable", () => {
       down,
     });
     const colorOf = (down: number, hovered: string | null) =>
-      hoverLinks([edge(down)], hovered, undefined, undefined, cableDownColor(false))[0];
+      hoverLinks(
+        [edge(down)],
+        hovered,
+        drawnLineStyles(draw([SPINE, LEAF], [CABLE({ down })]).links),
+      )[0];
 
     for (const hovered of ["net:leaf-3", "net:host-9", null]) {
       expect(colorOf(2, hovered).lineStyle.color).toBe("#f5222d");
     }
     expect(colorOf(2, "net:leaf-3").symbol).toEqual(["none", "none"]);
     expect(colorOf(2, "net:leaf-3").lineStyle.type).toBe("solid");
-    expect(colorOf(0, "net:leaf-3").lineStyle).not.toHaveProperty("color");
+    expect(colorOf(0, "net:leaf-3").lineStyle.color).not.toBe("#f5222d");
   });
 
   it("uses the same failing colour in the chart data and on hover, dark mode included", () => {
     for (const dark of [false, true]) {
-      const link = convertServiceGraphToNetwork(
+      const links = convertServiceGraphToNetwork(
         response([SPINE, LEAF], [CABLE_DOWN]),
         "layered",
         undefined,
         dark,
-      ).options.series[0].links.find((l: any) => l.source === "net:leaf-3");
+      ).options.series[0].links;
+      const drawn = links.find((l: any) => l.source === "net:leaf-3").lineStyle.color;
+      const hover = { from: "net:leaf-3", to: "net:spine-1", edge_kind: "cabled", down: 1 };
 
-      expect(link.lineStyle.color).toBe(cableDownColor(dark));
+      expect(hoverLinks([hover], "net:leaf-3", drawnLineStyles(links))[0].lineStyle.color).toBe(
+        drawn,
+      );
     }
   });
 

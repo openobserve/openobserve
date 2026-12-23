@@ -260,6 +260,8 @@ POST /api/{org_id}/security/entities | backend of the Security (SIEM) pages, not
 POST /api/{org_id}/security/entities/detail | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/entities/graph | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/events/search | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/intel/lists/{table}/indicators | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/intel/lists/{table}/indicators/remove | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/intel/sightings | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/intel/sweep | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/intel/validate | backend of the Security (SIEM) pages, not a public API
@@ -271,6 +273,7 @@ POST /api/{org_id}/security/sources/classify | backend of the Security (SIEM) pa
 POST /api/{org_id}/security/sources/match | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/sources/types | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/sources/{stream_name}/attach | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/sources/{stream_name}/columns | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/sources/{stream_name}/detach | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/sources/{stream_name}/include | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/sources/{stream_name}/schema | backend of the Security (SIEM) pages, not a public API

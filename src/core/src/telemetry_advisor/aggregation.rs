@@ -17,15 +17,15 @@
 
 use arrow_schema::Schema;
 use config::{
-    meta::{promql::HASH_LABEL, telemetry_advisor_rules::MERGE_WINDOW_SECS},
+    meta::{
+        promql::{HASH_LABEL, MetricType},
+        telemetry_advisor_rules::MERGE_WINDOW_SECS,
+    },
     utils::{sql::quote_identifier, time::now_micros},
 };
 use serde_json::Value;
 
-use super::{
-    label_merge::{AGGREGATABLE_TYPE, ESTIMATE_MINUTES},
-    read::ReadError,
-};
+use super::{label_merge::ESTIMATE_MINUTES, read::ReadError};
 
 /// Written on every OTLP point and on no other metric, so it also tells how a metric arrives.
 const TEMPORALITY_COLUMN: &str = "aggregation_temporality";
@@ -43,7 +43,7 @@ pub struct SenderFacts {
     pub other_points: i64,
     /// Series that change their start time on most points; the Collector takes each for a restart.
     pub restarting: i64,
-    /// The slowest series' average time between points; absent when none had enough of them.
+    /// The slowest series' median time between points; absent when none had enough of them.
     pub interval_micros: Option<i64>,
 }
 
@@ -53,13 +53,8 @@ pub async fn sender_interval(
     stream: &str,
     schema: &Schema,
 ) -> Result<Result<i64, String>, ReadError> {
-    let metric_type = crate::metrics::get_prom_metadata_from_schema(schema)
-        .map(|metadata| metadata.metric_type.to_string());
-    if metric_type.as_deref() != Some(AGGREGATABLE_TYPE) {
-        return Ok(Err(format!(
-            "Only cumulative counters can be merged; this metric's type is {}.",
-            metric_type.as_deref().unwrap_or("unknown")
-        )));
+    if let Some(refused) = refused_type(schema) {
+        return Ok(Err(refused));
     }
     if [TEMPORALITY_COLUMN, MONOTONIC_COLUMN, START_COLUMN]
         .iter()
@@ -75,9 +70,10 @@ pub async fn sender_interval(
 
 /// One row over the metric's series: how many, points of another kind, and the slowest interval.
 pub fn sender_sql(stream: &str) -> String {
+    // A median, not an average: one pause or short first gap would skew the window for good.
     let (hash, stream) = (quote_identifier(HASH_LABEL), quote_identifier(stream));
     format!(
-        "SELECT COUNT(*) AS series, SUM(other) AS other_points, SUM(CASE WHEN points >= {MIN_POINTS} AND starts * 2 > points THEN 1 ELSE 0 END) AS restarting, MAX(CASE WHEN points >= {MIN_POINTS} THEN (newest - oldest) / (points - 1) END) AS interval_micros FROM (SELECT {hash}, COUNT(*) AS points, approx_distinct({START_COLUMN}) AS starts, MIN(_timestamp) AS oldest, MAX(_timestamp) AS newest, SUM(CASE WHEN {TEMPORALITY_COLUMN} = '{CUMULATIVE}' AND {MONOTONIC_COLUMN} = 'true' THEN 0 ELSE 1 END) AS other FROM {stream} GROUP BY {hash}) AS by_series"
+        "SELECT COUNT(*) AS series, SUM(other) AS other_points, SUM(CASE WHEN points >= {MIN_POINTS} AND starts * 2 > points THEN 1 ELSE 0 END) AS restarting, MAX(CASE WHEN points >= {MIN_POINTS} THEN gap END) AS interval_micros FROM (SELECT {hash}, COUNT(*) AS points, approx_distinct({START_COLUMN}) AS starts, CAST(approx_median(gap) AS BIGINT) AS gap, SUM(CASE WHEN {TEMPORALITY_COLUMN} = '{CUMULATIVE}' AND {MONOTONIC_COLUMN} = 'true' THEN 0 ELSE 1 END) AS other FROM (SELECT {hash}, {START_COLUMN}, {TEMPORALITY_COLUMN}, {MONOTONIC_COLUMN}, _timestamp - lag(_timestamp) OVER (PARTITION BY {hash} ORDER BY _timestamp) AS gap FROM {stream}) AS by_point GROUP BY {hash}) AS by_series"
     )
 }
 
@@ -117,15 +113,102 @@ pub fn window_for(interval_secs: i64) -> i64 {
     (interval_secs * 2).clamp(*MERGE_WINDOW_SECS.start(), *MERGE_WINDOW_SECS.end())
 }
 
+/// Why the type stored with the metric rules a merge out.
+fn refused_type(schema: &Schema) -> Option<String> {
+    let metric_type = crate::metrics::get_prom_metadata_from_schema(schema)
+        .map_or(MetricType::Unknown, |metadata| metadata.metric_type);
+    match metric_type {
+        MetricType::Counter => None,
+        MetricType::Unknown | MetricType::Empty => Some(
+            "OpenObserve has no type recorded for this metric. Only cumulative counters can be merged."
+                .to_string(),
+        ),
+        other => Some(format!(
+            "Only cumulative counters can be merged; this metric's type is {other}."
+        )),
+    }
+}
+
 fn not_otlp() -> String {
     "Some of this metric's samples are not cumulative counters sent over OTLP, and the Collector can merge only those.".to_string()
 }
 
 #[cfg(test)]
 mod tests {
+    use std::{collections::HashMap, sync::Arc};
+
+    use arrow::{
+        array::{ArrayRef, Int64Array, StringArray, UInt64Array},
+        record_batch::RecordBatch,
+    };
+    use config::meta::promql::METADATA_LABEL;
+    use datafusion::{datasource::MemTable, prelude::SessionContext};
     use serde_json::json;
 
     use super::*;
+
+    /// The interval `sender_sql` measures for series whose points are at these seconds.
+    async fn measured(series: &[Vec<i64>]) -> Option<i64> {
+        let points: Vec<(u64, i64)> = (0u64..)
+            .zip(series)
+            .flat_map(|(hash, seconds)| seconds.iter().map(move |at| (hash, at * 1_000_000)))
+            .collect();
+        let text = |value: &str| Arc::new(StringArray::from(vec![value; points.len()])) as ArrayRef;
+        let hashes = UInt64Array::from_iter_values(points.iter().map(|point| point.0));
+        let times = Int64Array::from_iter_values(points.iter().map(|point| point.1));
+        let batch = RecordBatch::try_from_iter([
+            (HASH_LABEL, Arc::new(hashes) as ArrayRef),
+            ("_timestamp", Arc::new(times) as ArrayRef),
+            (START_COLUMN, text("1")),
+            (TEMPORALITY_COLUMN, text(CUMULATIVE)),
+            (MONOTONIC_COLUMN, text("true")),
+        ])
+        .unwrap();
+        let ctx = SessionContext::new();
+        let table = MemTable::try_new(batch.schema(), vec![vec![batch]]).unwrap();
+        ctx.register_table("m", Arc::new(table)).unwrap();
+        let rows = ctx.sql(&sender_sql("m")).await.unwrap();
+        let rows = rows.collect().await.unwrap();
+        let interval = rows[0].column_by_name("interval_micros").unwrap();
+        let interval = interval.as_any().downcast_ref::<Int64Array>().unwrap();
+        interval.iter().next().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_pause_or_a_short_first_gap_does_not_change_the_interval() {
+        let every = |step: usize| (0..600).step_by(step).collect::<Vec<i64>>();
+        let paused = every(10)
+            .into_iter()
+            .filter(|at| !(200..380).contains(at))
+            .collect();
+        let short_first = vec![0, 3, 13, 23, 33];
+        for (series, seconds) in [
+            (vec![every(10)], 10),
+            (vec![every(10), paused], 10),
+            (vec![short_first], 10),
+            (vec![every(10), every(30)], 30),
+            (vec![every(10), vec![0, 100]], 10),
+        ] {
+            assert_eq!(measured(&series).await, Some(seconds * 1_000_000));
+        }
+        assert_eq!(measured(&[vec![0, 10]]).await, None);
+    }
+
+    #[test]
+    fn only_a_metric_stored_as_a_counter_can_be_merged() {
+        let typed = |metric_type: &str| {
+            let metadata = format!(
+                r#"{{"metric_type":"{metric_type}","metric_family_name":"m","help":"","unit":""}}"#
+            );
+            Schema::empty().with_metadata(HashMap::from([(METADATA_LABEL.to_string(), metadata)]))
+        };
+        assert_eq!(refused_type(&typed("Counter")), None);
+        for untyped in [Schema::empty(), typed("Unknown"), typed("")] {
+            let refused = refused_type(&untyped).unwrap();
+            assert!(refused.contains("no type recorded"), "{refused}");
+        }
+        assert!(refused_type(&typed("Gauge")).unwrap().contains("is gauge"));
+    }
 
     #[test]
     fn the_interval_is_the_slowest_series_in_whole_seconds() {
@@ -186,7 +269,7 @@ mod tests {
     fn the_sender_sql_quotes_the_stream_and_reads_each_series_once() {
         let sql = sender_sql("a\"b");
         assert!(
-            sql.contains("FROM \"a\"\"b\" GROUP BY \"__hash__\""),
+            sql.contains("FROM \"a\"\"b\") AS by_point GROUP BY \"__hash__\""),
             "{sql}"
         );
         assert!(sql.contains("points >= 3"), "{sql}");
