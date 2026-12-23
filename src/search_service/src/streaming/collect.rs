@@ -30,41 +30,12 @@ use super::{
 };
 use crate::input::SearchInput;
 
-/// Which failed query fails a whole one-shot multi search; any other leaves it partial.
-/// A permission-service outage always fails it, so missing rows never pass as a partial answer.
-#[derive(Clone, Copy, Debug)]
-pub enum FailOn {
-    /// A cancelled query, which `_search_multi` answers with 429.
-    Cancel,
-    /// The first query, as the gRPC multi search that alerts call always failed.
-    FirstQuery,
-}
-
-impl FailOn {
-    fn fails(self, failure: &QueryError) -> bool {
-        if matches!(
-            failure.error,
-            Error::ErrorCode(ErrorCodes::AuthzUnavailable(_))
-        ) {
-            return true;
-        }
-        match self {
-            Self::Cancel => matches!(
-                failure.error,
-                Error::ErrorCode(ErrorCodes::SearchCancelQuery(_))
-            ),
-            Self::FirstQuery => failure.query_index == 0,
-        }
-    }
-}
-
 /// Runs every query over its whole window and folds them into one `Response`, whose hits keep
 /// one array per query with `per_query_response`.
 pub(crate) async fn collect_multi(
     inputs: Vec<SearchInput>,
     per_query_response: bool,
     post_vrl: Option<String>,
-    fail_on: FailOn,
 ) -> Result<Response, infra::errors::Error> {
     let Some(first) = inputs.first() else {
         return Ok(Response::default());
@@ -86,7 +57,7 @@ pub(crate) async fn collect_multi(
     let messages: Vec<String> = failures.iter().map(ToString::to_string).collect();
     failures.extend(held.into_iter().flatten());
     failures.sort_by_key(|f| f.query_index);
-    if let Some(i) = failures.iter().position(|f| fail_on.fails(f)) {
+    if let Some(i) = failures.iter().position(fails_request) {
         return Err(failures.swap_remove(i).error);
     }
 
@@ -103,6 +74,17 @@ pub(crate) async fn collect_multi(
     }
 
     Ok(multi)
+}
+
+/// Whether a failed query fails the whole multi search; any other leaves it partial. The first
+/// query always does, and so does a permission outage, so missing rows never pass as a partial
+/// answer.
+fn fails_request(failure: &QueryError) -> bool {
+    let outage = matches!(
+        failure.error,
+        Error::ErrorCode(ErrorCodes::AuthzUnavailable(_))
+    );
+    outage || failure.query_index == 0
 }
 
 /// Merges one chunk into `merged`: plain chunks append their rows in order, while a streaming aggs
@@ -364,22 +346,14 @@ mod tests {
     }
 
     #[test]
-    fn fail_on_picks_the_failure_that_fails_the_request() {
-        let cancelled = QueryError {
-            query_index: 1,
-            error: Error::ErrorCode(ErrorCodes::SearchCancelQuery("cancelled".to_string())),
-        };
-        let broke = QueryError {
-            query_index: 0,
-            error: Error::Message("broke".to_string()),
-        };
-        assert!(FailOn::Cancel.fails(&cancelled) && !FailOn::Cancel.fails(&broke));
-        assert!(FailOn::FirstQuery.fails(&broke) && !FailOn::FirstQuery.fails(&cancelled));
-        let outage = QueryError {
-            query_index: 1,
-            error: Error::ErrorCode(ErrorCodes::AuthzUnavailable("timeout".to_string())),
-        };
-        assert!(FailOn::Cancel.fails(&outage) && FailOn::FirstQuery.fails(&outage));
+    fn the_first_query_or_a_permission_outage_fails_the_request() {
+        let failure = |query_index, error| QueryError { query_index, error };
+        let broke = || Error::Message("broke".to_string());
+        assert!(fails_request(&failure(0, broke())));
+        assert!(!fails_request(&failure(1, broke())));
+
+        let outage = Error::ErrorCode(ErrorCodes::AuthzUnavailable("timeout".to_string()));
+        assert!(fails_request(&failure(1, outage)));
     }
 
     #[test]

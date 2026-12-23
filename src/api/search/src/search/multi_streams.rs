@@ -14,11 +14,10 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use axum::{
-    Json,
     body::Bytes,
     extract::{Path, Query},
     http::HeaderMap,
-    response::{IntoResponse, Response},
+    response::Response,
 };
 use config::{
     meta::search::{self, SearchEventType},
@@ -28,184 +27,22 @@ use futures::FutureExt;
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service::{
-    input::SearchInput,
-    streaming::{collect::FailOn, stream_multi_search},
-};
-use tracing::Instrument;
-use usage_reporting::http_report_metrics;
-use utoipa::openapi::{
-    RefOr,
-    schema::{AnyOfBuilder, ArrayBuilder, ObjectBuilder, Schema, SchemaType, Type},
-};
+use search_service::{input::SearchInput, streaming::stream_multi_search};
 
 use crate::{
     common::utils::http::client_search_type,
     search::{
         context::{self, Refusal, SearchCtx},
-        error_utils::map_error_to_http_response,
         search_stream::serve_stream_search,
         utils::StreamPermissionResourceType,
     },
 };
-
-/// Only documents `_search_multi`: with `per_query_response` each hit is one query's rows.
-struct MultiSearchResponse;
-
-impl utoipa::PartialSchema for MultiSearchResponse {
-    fn schema() -> RefOr<Schema> {
-        let mut schema = <search::Response as utoipa::PartialSchema>::schema();
-        if let RefOr::T(Schema::Object(response)) = &mut schema {
-            let row = || ObjectBuilder::new().schema_type(Type::Object);
-            // A ResultArray VRL may put non-object values inside a per-query group.
-            let any_value = ObjectBuilder::new().schema_type(SchemaType::AnyValue);
-            let hit = AnyOfBuilder::new()
-                .item(row())
-                .item(ArrayBuilder::new().items(any_value));
-            let hits = ArrayBuilder::new().items(hit).description(Some(
-                "Rows, or with `per_query_response` one array of values per query",
-            ));
-            response.properties.insert("hits".to_string(), hits.into());
-        }
-        schema
-    }
-}
-
-impl utoipa::ToSchema for MultiSearchResponse {
-    fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
-        <search::Response as utoipa::ToSchema>::schemas(schemas);
-    }
-}
 
 /// A multi search request that passed parsing and authorization, ready to run.
 struct MultiSearch {
     inputs: Vec<SearchInput>,
     /// A `#ResultArray#` VRL run over every query's rows once all of them finish.
     post_vrl: Option<String>,
-    per_query_response: bool,
-}
-
-#[utoipa::path(
-    post,
-    path = "/{org_id}/_search_multi",
-    context_path = "/api",
-    tag = "Search",
-    operation_id = "SearchSQLMultiStream",
-    summary = "Search across multiple streams",
-    description = "Executes SQL queries that can span across multiple data streams within the organization. This enables cross-stream analytics, joins, and aggregations to analyze data relationships and patterns across different log streams, metrics, or traces. The query engine automatically handles data from different streams and returns unified results.",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("validate" = Option<bool>, Query, description = "Validate query fields against stream schema and User-Defined Schema (UDS). When enabled, returns error if queried fields are not in schema or not allowed by UDS"),
-    ),
-    request_body(
-        content = inline(search::MultiStreamRequest),
-        description = "Search query",
-        content_type = "application/json",
-        example = json!({
-        "query": {
-            "sql": "select * from k8s ",
-            "start_time": 1675182660872049i64,
-            "end_time": 1675185660872049i64,
-            "from": 0,
-            "size": 10
-        }
-    })
-    ),
-    security(("Authorization" = [])),
-    responses(
-        (
-            status = 200,
-            description = "Success",
-            content_type = "application/json",
-            body = MultiSearchResponse,
-            example = json!({
-            "took": 155,
-            "hits": [
-                {
-                    "_p": "F",
-                    "_timestamp": 1674213225158000i64,
-                    "kubernetes": {
-                        "container_hash": "dkr.ecr.us-west-2.amazonaws.com/openobserve@sha256:3dbbb0dc1eab2d5a3b3e4a75fd87d194e8095c92d7b2b62e7cdbd07020f54589",
-                        "container_image": "dkr.ecr.us-west-2.amazonaws.com/openobserve:v0.0.3",
-                        "container_name": "openobserve",
-                        "docker_id": "eb0983bdb9ff9360d227e6a0b268fe3b24a0868c2c2d725a1516c11e88bf5789",
-                        "host": "ip.us-east-2.compute.internal",
-                        "namespace_name": "openobserve",
-                        "pod_id": "35a0421f-9203-4d73-9663-9ff0ce26d409",
-                        "pod_name": "openobserve-ingester-0"
-                    },
-                    "log": "[2023-01-20T11:13:45Z INFO  actix_web::middleware::logger] 10.2.80.192 \"POST /api/demo/_bulk HTTP/1.1\" 200 68",
-                    "stream": "stderr"
-                }
-            ],
-            "total": 27179431,
-            "from": 0,
-            "size": 1,
-            "scan_size": 28943
-        }),
-        ),
-        (
-            status = 400,
-            description = "Failure",
-            content_type = "application/json",
-            body = (),
-        ),
-        (
-            status = 500,
-            description = "Failure",
-            content_type = "application/json",
-            body = (),
-        )
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Search", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
-pub async fn search_multi(
-    Path(org_id): Path<String>,
-    Query(query): Query<HashMap<String, String>>,
-    Headers(user_email): Headers<UserEmail>,
-    headers: HeaderMap,
-    Json(multi_req): Json<search::MultiStreamRequest>,
-) -> Response {
-    let start = std::time::Instant::now();
-    let http_span = context::http_span!("/api/{org_id}/_search_multi", org_id = org_id.clone());
-    let ctx = SearchCtx::from_request(org_id, user_email, &headers, &http_span, query).await;
-    let mut ctx = match ctx {
-        Ok(ctx) => ctx,
-        Err(refusal) => return refusal.response,
-    };
-
-    let res = match prepare_multi(&mut ctx, multi_req).await {
-        Ok(multi) => {
-            let (inputs, per_query, post_vrl) =
-                (multi.inputs, multi.per_query_response, multi.post_vrl);
-            let search = search_service::search_multi(inputs, per_query, post_vrl, FailOn::Cancel);
-            match search.instrument(http_span).await {
-                Ok(res) => Json(res).into_response(),
-                Err(e) => {
-                    log::error!("[trace_id {}] search_multi error: {e:?}", ctx.trace_id);
-                    map_error_to_http_response(&e, Some(ctx.trace_id.clone()))
-                }
-            }
-        }
-        Err(refusal) => refusal.response,
-    };
-
-    // One request metric, refused or run.
-    let code = res.status();
-    let (org_id, stream_type) = (ctx.org_id.as_str(), ctx.stream_type);
-    http_report_metrics(
-        start,
-        org_id,
-        stream_type,
-        code.as_str(),
-        "_search_multi",
-        "",
-        "",
-    );
-    res
 }
 
 /// Parse simple multi-stream request format and convert to MultiStreamRequest
@@ -336,9 +173,7 @@ pub async fn search_multi_stream(
         Ok(multi_req) => prepare_multi(&mut ctx, multi_req).await,
         Err(e) => Err(Refusal::error(e, &ctx.trace_id)),
     };
-    let MultiSearch {
-        inputs, post_vrl, ..
-    } = match prepared {
+    let MultiSearch { inputs, post_vrl } = match prepared {
         Ok(v) => v,
         Err(refusal) => return ctx.refuse(refusal).await,
     };
@@ -398,11 +233,7 @@ async fn prepare_multi(
         inputs.push(input);
     }
 
-    Ok(MultiSearch {
-        inputs,
-        post_vrl,
-        per_query_response: multi_req.per_query_response,
-    })
+    Ok(MultiSearch { inputs, post_vrl })
 }
 
 #[cfg(test)]
@@ -569,25 +400,19 @@ mod tests {
     // The cloud build checks the org's trial period first, which can answer 403 before this guard.
     #[cfg(not(feature = "cloud"))]
     #[tokio::test]
-    async fn search_multi_refuses_an_empty_sql_list_instead_of_panicking() {
-        use axum::Json;
-        use config::utils::json;
-
-        use super::search_multi;
-
+    async fn search_multi_stream_refuses_a_request_without_queries() {
         for body in [
             r#"{"sql": [], "start_time": 1, "end_time": 2}"#,
             r#"{"start_time": 1, "end_time": 2}"#,
         ] {
-            let req: MultiStreamRequest = json::from_str(body).unwrap();
-            let resp = search_multi(
+            let resp = super::search_multi_stream(
                 Path("default".to_string()),
                 Query(HashMap::new()),
                 Headers(UserEmail {
                     user_id: "user@example.com".to_string(),
                 }),
                 HeaderMap::new(),
-                Json(req),
+                axum::body::Bytes::from(body),
             )
             .await;
             assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{body}");
@@ -616,27 +441,6 @@ mod tests {
             "per_query_response": per_query_response,
             "query_fn": query_fn.map(base64::encode_url),
         })
-    }
-
-    // The cloud build checks the org's trial period first, which can answer 403 before this guard.
-    #[cfg(not(feature = "cloud"))]
-    #[tokio::test]
-    async fn search_multi_refuses_a_digest_query_with_403_before_any_query_runs() {
-        use axum::Json;
-
-        let req: MultiStreamRequest =
-            serde_json::from_value(digest_multi_body(false, None)).unwrap();
-        let resp = super::search_multi(
-            Path("default".to_string()),
-            Query(HashMap::new()),
-            Headers(UserEmail {
-                user_id: "user@example.com".to_string(),
-            }),
-            HeaderMap::new(),
-            Json(req),
-        )
-        .await;
-        assert_protected(resp).await;
     }
 
     // Enterprise answers the same refusal from its audited stream-permission check.
