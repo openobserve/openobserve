@@ -931,22 +931,32 @@ describe("buildTraceGroup", () => {
     expect(g.totalCost).toBeCloseTo(0.001);
   });
 
-  it("decodes a span's messages once, and forgets them on a query purge", () => {
-    const input = JSON.stringify([{ role: "user", content: "org a's question" }]);
-    const spans = [
-      makeSpan({ span_id: "t", gen_ai_operation_name: "chat", gen_ai_input_messages: input }),
-    ];
-    const parse = vi.spyOn(JSON, "parse");
-    const decodes = () => parse.mock.calls.filter(([text]) => text === input).length;
-    buildTraceGroup(spans);
-    buildTraceGroup(spans);
-    expect(decodes()).toBe(1);
+  // Longer than the shared payload cache takes, so only the per-span cache can answer.
+  it.each(["input", "output"])(
+    "decodes a span's long %s once, and forgets it on a query purge",
+    (kind) => {
+      const text = JSON.stringify([{ role: "assistant", content: `answer ${"x".repeat(34_000)}` }]);
+      const spans = [
+        makeSpan({
+          span_id: "t",
+          gen_ai_operation_name: "chat",
+          gen_ai_input_messages: '[{"role":"user","content":"hi"}]',
+          [`gen_ai_${kind}_messages`]: text,
+        }),
+      ];
+      const parse = vi.spyOn(JSON, "parse");
+      const decodes = () => parse.mock.calls.filter(([payload]) => payload === text).length;
+      const first = buildTraceGroup(spans);
+      buildTurnDetail("trace", spans);
+      expect(buildTraceGroup(spans)).toEqual(first);
+      expect(decodes()).toBe(1);
 
-    purgeAllQueries();
-    buildTraceGroup(spans);
-    expect(decodes()).toBe(2);
-    parse.mockRestore();
-  });
+      purgeAllQueries();
+      buildTraceGroup(spans);
+      expect(decodes()).toBe(2);
+      parse.mockRestore();
+    },
+  );
 
   // LLM turns are sorted by start_time, regardless of array order.
   it("sorts llm turns by start_time", () => {
