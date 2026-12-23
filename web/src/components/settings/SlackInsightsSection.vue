@@ -48,6 +48,7 @@ import { makeInsightsSchema } from "./SlackSettings.schema";
 import {
   channelLabel,
   editSummary,
+  failingLine,
   lastDigestInLine,
   lastDigestLine,
   moveLine,
@@ -76,6 +77,8 @@ const DEFAULT_DIGEST_TIME = "09:00";
 // One page of open outages answers "how many need attention"; past it the line says "N+".
 const ATTENTION_CAP = 50;
 const SEARCH_DEBOUNCE_MS = 300;
+// Failures a different channel fixes; any other failure is the workspace's.
+const CHANNEL_ERRORS = new Set(["not_in_channel", "channel_gone"]);
 const FIELDS = [
   "installation_id",
   "channel_id",
@@ -97,10 +100,17 @@ const canEdit = computed(() => data.value?.can_edit !== false);
 const savedChannel = computed(() => data.value?.channel ?? null);
 const several = computed(() => props.installations.length > 1);
 
+const installationOf = (id: string) => props.installations.find((i) => i.id === id) ?? null;
+// The server refuses a channel on a gone installation, so the form offers it on a live one.
+const appGone = computed(
+  () => !!savedChannel.value && !installationOf(savedChannel.value.installation_id),
+);
+
 const defaults = computed<InsightsFormValues>(() => {
   const s = data.value;
   return {
-    installation_id: s?.channel?.installation_id ?? props.installations[0]?.id ?? "",
+    installation_id:
+      (appGone.value ? null : s?.channel?.installation_id) ?? props.installations[0]?.id ?? "",
     channel_id: s?.channel?.channel_id ?? null,
     digest_time: s?.digest_time || DEFAULT_DIGEST_TIME,
     digest_time_zone: s?.digest_time_zone || browserZone,
@@ -109,7 +119,6 @@ const defaults = computed<InsightsFormValues>(() => {
   };
 });
 
-const installationOf = (id: string) => props.installations.find((i) => i.id === id) ?? null;
 const savedInstallation = computed(
   () => installationOf(defaults.value.installation_id) ?? props.installations[0] ?? null,
 );
@@ -149,7 +158,9 @@ watch(
     }
   },
 );
-const dirty = computed(() => FIELDS.some((f) => values.value[f] !== defaults.value[f]));
+const dirty = computed(
+  () => appGone.value || FIELDS.some((f) => values.value[f] !== defaults.value[f]),
+);
 
 const pickerOpened = ref(false);
 const channelSearch = ref("");
@@ -194,7 +205,7 @@ watch(
 
 const isSaved = (channelId: string) =>
   savedChannel.value?.channel_id === channelId &&
-  savedChannel.value.installation_id === values.value.installation_id;
+  defaults.value.installation_id === values.value.installation_id;
 
 const channelName = (channelId: string): string =>
   seenChannels.value.get(channelId)?.name ??
@@ -277,6 +288,10 @@ const digestUrl = computed(() => {
 });
 const digestZone = computed(() => data.value?.digest_time_zone || browserZone);
 
+const reinstallAction = computed<LineAction>(() =>
+  savedInstallation.value?.managed ? null : "reinstall",
+);
+
 const line = computed<ChannelLine | null>(() => {
   const s = data.value;
   if (!s) return null;
@@ -285,7 +300,7 @@ const line = computed<ChannelLine | null>(() => {
     return {
       tone: "warning",
       texts: [removedLine(t, workspace, todayCounts.value)],
-      action: savedInstallation.value?.managed ? null : "reinstall",
+      action: reinstallAction.value,
     };
   }
   if (!s.channel) {
@@ -300,8 +315,24 @@ const line = computed<ChannelLine | null>(() => {
       action: readOnly.value ? null : "pick",
     };
   }
-  const digest = s.last_digest ?? null;
   const now = Date.now();
+  if (s.last_error || appGone.value) {
+    const error = s.last_error ?? "";
+    const fix = appGone.value || CHANNEL_ERRORS.has(error) ? "pick" : "reinstall";
+    const failing = {
+      error,
+      appGone: appGone.value,
+      channelName: s.channel.channel_name,
+      workspace: savedInstallation.value?.team_name ?? "",
+      sinceUs: s.failing_since ?? null,
+    };
+    return {
+      tone: "warning",
+      texts: failingLine(t, locale.value, failing, digestZone.value, now),
+      action: fix === "pick" ? (readOnly.value ? null : "pick") : reinstallAction.value,
+    };
+  }
+  const digest = s.last_digest ?? null;
   if (several.value) {
     const channelInstallation = s.channel.installation_id;
     const others = props.installations

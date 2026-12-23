@@ -34132,6 +34132,15 @@
       "removed": "Nothing posts: the Slack app was removed from {workspace}, so today's digest wasn't sent. Your choices are kept. Reinstall the app in General to resume.",
       "removedWithCounts": "Nothing posts: the Slack app was removed from {workspace}, so today's digest ({counts}) wasn't sent. Your choices are kept. Reinstall the app in General to resume.",
       "goToReinstall": "Go to Reinstall",
+      "failing": {
+        "since": "Posts to {channel} have been failing since {when}.",
+        "now": "Posts to {channel} are failing.",
+        "tokenRevoked": "Slack revoked the app's access to {workspace}. Reinstall the app in General to resume.",
+        "appGone": "The Slack app this channel was saved with is no longer connected. Pick the channel again to resume.",
+        "notInChannel": "OpenObserve isn't in {channel}. In Slack, type /invite {'@'}OpenObserve in {channel}, or pick another channel.",
+        "channelGone": "The channel was archived or deleted. Pick another channel to resume.",
+        "other": "OpenObserve couldn't post there. If it keeps failing, reinstall the app in General."
+      },
       "digestTime": "Daily digest time",
       "digestHelp": "Once a day, only when something is open. A day with nothing open posts nothing. The time keeps its time zone; a new setting starts in your browser's zone.",
       "digestHelpShort": "Once a day, only when something is open.",
