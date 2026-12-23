@@ -275,7 +275,6 @@ export default defineComponent({
     };
 
     return {
-      t,
       ChartsArray: chartsArray,
       promqlMode,
       dashboardPanelData,

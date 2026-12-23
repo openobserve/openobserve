@@ -1178,8 +1178,6 @@ export default defineComponent({
       sparklineWarning.value = message;
     };
 
-    const showText = ref(false);
-
     //check if dependent adhoc variable exists
     const dependentAdHocVariable = computed(() => {
       if (!metaData.value) {
@@ -1767,7 +1765,6 @@ export default defineComponent({
       failedAnnotationSourcesLabel,
       truncatedAnnotationSourcesLabel,
       curatedBadge,
-      curatedBadgeParams,
       curatedBadgeText,
       curatedBadgeTooltip,
       injectedNotice,
@@ -1801,7 +1798,6 @@ export default defineComponent({
       showViewPanel,
       dependentAdHocVariable,
       confirmDeletePanelDialog,
-      showText,
       PanleSchemaRendererRef,
       confirmMovePanelDialog,
       movePanelDialog,
@@ -1827,10 +1823,6 @@ export default defineComponent({
       raw,
       showLegendsDialog,
       currentPanelData,
-      outlinedRunningWithErrors: "running-with-errors",
-      outlinedReportProblem: "report-problem",
-      outlinedDashboardCustomize: "dashboard-customize",
-      outlinedFileDownload: "file-download",
       store,
       metaDataValue,
       handleResultMetadataUpdate,
@@ -1843,7 +1835,6 @@ export default defineComponent({
       panelDiagnostics,
       handlePanelDiagnosticsUpdate,
       seriesLimit,
-      noticeProps,
       handleSeriesLimitUpdate,
       handleRegionJoinUpdate,
       handleSankeyNoticeUpdate,
