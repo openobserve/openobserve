@@ -17,7 +17,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use config::{META_ORG_ID, meta::stream::StreamType};
+use config::{
+    META_ORG_ID,
+    meta::{pipeline::Pipeline, stream::StreamType},
+};
 use o2_enterprise::enterprise::{
     autoobserve::{
         context::{ChangeAsk, ChangeKind, ChangeRecord, Checked, Need, PROVIDER_TIMEOUT},
@@ -38,7 +41,7 @@ use crate::autoobserve::ports::SearchAdapter;
 /// Newest audited writes read per ask; a full page marks the answer partial.
 const ROWS: i64 = 200;
 const BODY_CHARS: usize = 2048;
-/// A cut body holds about 68 real pipeline ids, so more are short made-up ids; the cap keeps
+/// A cut body holds about 92 real pipeline ids, so more are short made-up ids; the cap keeps
 /// one bulk call from crowding the other changes out of the provider's records.
 const BULK_IDS: usize = 100;
 /// Past this many streams one prefix covers them all, so the statement stays short.
@@ -89,19 +92,19 @@ struct Audited {
 }
 
 impl Audited {
-    fn of(hit: &Value) -> Vec<Self> {
+    fn of(hit: &Value) -> (Vec<Self>, bool) {
         let text = |k: &str| hit[k].as_str().unwrap_or_default();
         let method = text("http_method");
         let Some(at) = hit["_timestamp"].as_i64() else {
-            return Vec::new();
+            return (Vec::new(), false);
         };
-        let changes = change_of(
+        let (changes, lost) = change_of(
             method,
             text("http_path"),
             text("http_query_params"),
             text("body"),
         );
-        changes
+        let audited = changes
             .into_iter()
             .map(|change| Self {
                 at,
@@ -110,7 +113,8 @@ impl Audited {
                 target: Some(text("target").to_string()).filter(|t| !t.is_empty()),
                 change,
             })
-            .collect()
+            .collect();
+        (audited, lost)
     }
 }
 
@@ -130,16 +134,17 @@ pub async fn read_with(
 }
 
 /// Maps an audited call, its path below `/api`, to the changes it made; reads and acks are none.
-pub fn change_of(method: &str, path: &str, query: &str, body: &str) -> Vec<Change> {
+/// The flag says a cut or capped bulk body named fewer pipelines than the call changed.
+pub fn change_of(method: &str, path: &str, query: &str, body: &str) -> (Vec<Change>, bool) {
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
     let method = method.to_ascii_uppercase();
     // One change per pipeline, so each is ranked against the streams it feeds.
     if let ("POST", [_, "pipelines", "bulk", "enable"]) = (method.as_str(), parts.as_slice()) {
-        let ids = body_ids(body);
+        let (ids, cut) = body_ids(body);
         let mut seen = BTreeSet::new();
-        let changes: Vec<Change> = ids
+        let unique: Vec<&String> = ids.iter().filter(|id| seen.insert(id.as_str())).collect();
+        let changes: Vec<Change> = unique
             .iter()
-            .filter(|id| seen.insert(id.as_str()))
             .take(BULK_IDS)
             .map(|id| Change {
                 kind: ChangeKind::PipelineChanged,
@@ -153,7 +158,7 @@ pub fn change_of(method: &str, path: &str, query: &str, body: &str) -> Vec<Chang
                 ids.len()
             );
         }
-        return changes;
+        return (changes, cut || unique.len() > BULK_IDS);
     }
     let (kind, object) = match (method.as_str(), parts.as_slice()) {
         (
@@ -215,9 +220,9 @@ pub fn change_of(method: &str, path: &str, query: &str, body: &str) -> Vec<Chang
                 stream: body_stream(body),
             },
         ),
-        _ => return Vec::new(),
+        _ => return (Vec::new(), false),
     };
-    vec![Change { kind, object }]
+    (vec![Change { kind, object }], false)
 }
 
 async fn changes(
@@ -248,15 +253,29 @@ async fn changes(
             PROVIDER_TIMEOUT,
         )
         .await?;
-    let audited: Vec<Audited> = page.hits.iter().flat_map(Audited::of).collect();
+    let mut lost = false;
+    let audited: Vec<Audited> = page
+        .hits
+        .iter()
+        .flat_map(|hit| {
+            let (audited, cut) = Audited::of(hit);
+            lost |= cut;
+            audited
+        })
+        .collect();
     let wants = |f: fn(&Object) -> bool| audited.iter().any(|a| f(&a.change.object));
-    let (names, fed, cut) = if wants(|o| matches!(o, Object::Pipeline { .. })) {
+    let (names, fed, dynamic, cut) = if wants(|o| matches!(o, Object::Pipeline { .. })) {
         let pipelines = lookups.pipelines(&ask.org).await?;
         let (fed, cut) = fed_pipelines(&pipelines, &streams);
+        let dynamic = pipelines
+            .iter()
+            .filter(|p| dynamic_destination(p))
+            .map(|p| p.id.clone())
+            .collect();
         let names = pipelines.into_iter().map(|p| (p.id, p.name)).collect();
-        (names, fed, cut)
+        (names, fed, dynamic, cut)
     } else {
-        (BTreeMap::new(), BTreeMap::new(), false)
+        (BTreeMap::new(), BTreeMap::new(), BTreeSet::new(), false)
     };
     let alerts = if wants(|o| matches!(o, Object::Alert { .. })) {
         lookups.alerts(&ask.org).await?
@@ -265,9 +284,9 @@ async fn changes(
     };
     let records = audited
         .into_iter()
-        .filter_map(|a| record(a, &streams, (&names, &fed), &alerts))
+        .filter_map(|a| record(a, &streams, (&names, &fed, &dynamic), &alerts))
         .collect();
-    let partial = cut || page.is_partial || page.hits.len() >= ROWS as usize;
+    let partial = cut || lost || page.is_partial || page.hits.len() >= ROWS as usize;
     let state = if partial {
         Checked::Partial
     } else {
@@ -307,12 +326,16 @@ fn audit_sql(org: &str, streams: &BTreeSet<EntityRef>, has_target: bool) -> Stri
     )
 }
 
-/// Keeps a change only when it touches an issue stream, or is org-wide like a token.
-/// `names` holds every pipeline's name by id, `fed` those that touch an issue stream.
+/// Keeps a change only when it touches an issue stream, or is org-wide like a token. `names` holds
+/// every pipeline's name by id, `fed` those that touch an issue stream, `dynamic` templated ones.
 fn record(
     a: Audited,
     streams: &BTreeSet<EntityRef>,
-    (names, fed): (&BTreeMap<String, String>, &BTreeMap<String, Fed>),
+    (names, fed, dynamic): (
+        &BTreeMap<String, String>,
+        &BTreeMap<String, Fed>,
+        &BTreeSet<String>,
+    ),
     alerts: &[AlertStream],
 ) -> Option<ChangeRecord> {
     let (subject, name, affects, open) = match a.change.object {
@@ -353,11 +376,12 @@ fn record(
                     let name = a.target.clone().unwrap_or_else(|| f.name.clone());
                     (subject, name, f.affects.clone(), open)
                 }
-                // A create, or a toggle of a pipeline not in `fed`, cannot have cut a stream off;
-                // a single toggle of one gone since is kept: unlike a bulk id, it surely existed.
+                // A create, or a toggle of a pipeline not in `fed` with no templated destination,
+                // cannot have cut a stream off; a single toggle of one gone since surely existed.
                 None if created
-                    || edit == PipelineEdit::BulkToggle
-                    || (edit == PipelineEdit::Toggle && names.contains_key(&id)) =>
+                    || (!dynamic.contains(&id)
+                        && (edit == PipelineEdit::BulkToggle
+                            || (edit == PipelineEdit::Toggle && names.contains_key(&id)))) =>
                 {
                     return None;
                 }
@@ -433,6 +457,16 @@ fn only_named(names: &BTreeMap<String, String>, name: &str) -> Option<String> {
     }
 }
 
+/// A `{field}` destination is resolved per record at run time, so it can write to any stream.
+fn dynamic_destination(p: &Pipeline) -> bool {
+    let nodes = p.get_node_map();
+    p.build_adjacency_list(&nodes).is_ok_and(|graph| {
+        p.get_all_destination_streams(&nodes, &graph)
+            .iter()
+            .any(|d| d.stream_name.contains('{'))
+    })
+}
+
 fn pipeline_id(id: &str, edit: PipelineEdit) -> Object {
     Object::Pipeline {
         id: Some(id.to_string()),
@@ -486,21 +520,22 @@ fn body_field(body: &str, key: &str) -> Option<String> {
     None
 }
 
-/// A cut body still names every id whose closing quote it kept.
-fn body_ids(body: &str) -> Vec<String> {
+/// A cut body still names every id whose closing quote it kept; the flag says it was cut.
+fn body_ids(body: &str) -> (Vec<String>, bool) {
     if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(body) {
         let ids = map.get("ids").and_then(Value::as_array);
-        return ids
+        let ids = ids
             .into_iter()
             .flatten()
             .filter_map(|id| id.as_str().map(str::to_string))
             .collect();
+        return (ids, false);
     }
     let Some((_, list)) = body
         .split_once("\"ids\"")
         .and_then(|(_, r)| r.split_once('['))
     else {
-        return Vec::new();
+        return (Vec::new(), true);
     };
     let pieces: Vec<&str> = list
         .split(']')
@@ -508,19 +543,17 @@ fn body_ids(body: &str) -> Vec<String> {
         .unwrap_or_default()
         .split('"')
         .collect();
-    (1..pieces.len().saturating_sub(1))
+    let ids = (1..pieces.len().saturating_sub(1))
         .step_by(2)
         .map(|i| pieces[i].to_string())
-        .collect()
+        .collect();
+    (ids, true)
 }
 
 #[cfg(test)]
 mod tests {
     use config::meta::{
-        pipeline::{
-            Pipeline,
-            components::{Node, NodeData, PipelineSource},
-        },
+        pipeline::components::{Edge, Node, NodeData, PipelineSource},
         stream::StreamParams,
     };
     use o2_enterprise::enterprise::{
@@ -564,6 +597,7 @@ mod tests {
         let (p1, p2) = (bulk("p1"), bulk("p2"));
         let ids: Vec<String> = (0..=BULK_IDS).map(|i| format!("p{i}")).collect();
         let many = serde_json::json!({ "ids": ids }).to_string();
+        let cut = r#"{"ids":["p1","p"#;
         let capped: Vec<Change> = ids[..BULK_IDS]
             .iter()
             .flat_map(|id| bulk(id.as_str()))
@@ -716,7 +750,7 @@ mod tests {
                 "POST",
                 "acme/pipelines/bulk/enable",
                 "value=false",
-                r#"{"ids":["p1","p"#,
+                cut,
                 p1.clone(),
             ),
             (
@@ -768,10 +802,11 @@ mod tests {
             ),
             ("GET", "acme/streams/app/schema", "", "", Vec::new()),
         ];
+        let lost = [cut, many.as_str()];
         for (method, path, query, body, want) in cases {
             assert_eq!(
                 change_of(method, path, query, body),
-                want,
+                (want, lost.contains(&body)),
                 "{method} {path}?{query}"
             );
         }
@@ -834,6 +869,14 @@ mod tests {
             audit_row(110, "DELETE", "acme/streams/app_old", "type=logs", ""),
             audit_row(115, "DELETE", "acme/streams/api", "type=logs", ""),
             audit_row(120, "PATCH", "acme/ingestion-tokens/ci", "", "{}"),
+            audit_row(126, "PUT", "acme/pipelines/p5/enable", "value=false", ""),
+            audit_row(
+                127,
+                "POST",
+                "acme/pipelines/bulk/enable",
+                "value=false",
+                r#"{"ids":["p5"]}"#,
+            ),
             audit_row(130, "PUT", "acme/pipelines", "", r#"{"pipeline_id":"p1"}"#),
             audit_row(
                 132,
@@ -883,7 +926,17 @@ mod tests {
         let mut all = rows;
         all.push(other_org);
         let written = fields(&all);
-        let search = MemSearch::new(vec![(AUDIT_STREAM, all)]);
+        let search = MemSearch::new(vec![(AUDIT_STREAM, all.clone())]);
+        let mut templated = pipeline("p5", "elsewhere");
+        let out = StreamParams::new("acme", "{ns}", StreamType::Logs);
+        templated.nodes.push(Node::new(
+            "out".into(),
+            NodeData::Stream(out),
+            0.0,
+            0.0,
+            "output".into(),
+        ));
+        templated.edges.push(Edge::new("in".into(), "out".into()));
         let mut lookups = FakeLookups {
             pipelines: vec![
                 pipeline("p1", "app"),
@@ -892,6 +945,7 @@ mod tests {
                     ..pipeline("p2", "app")
                 },
                 pipeline("p9", "elsewhere"),
+                templated,
             ],
             alerts: vec![AlertStream {
                 id: "a1".to_string(),
@@ -980,6 +1034,18 @@ mod tests {
                     vec![logs("app")]
                 ),
                 (
+                    127,
+                    ChangeKind::PipelineChanged,
+                    kinds::PIPELINE,
+                    Vec::new()
+                ),
+                (
+                    126,
+                    ChangeKind::PipelineChanged,
+                    kinds::PIPELINE,
+                    Vec::new()
+                ),
+                (
                     120,
                     ChangeKind::TokenChanged,
                     kinds::INGESTION_TOKEN,
@@ -1039,5 +1105,15 @@ mod tests {
         assert_eq!(at(139).subject.key_dims[dims::ENTITY_ID], "p2");
         assert!(at(137).open.is_none() && at(142).open.is_none());
         assert_eq!(*search.orgs.lock().unwrap(), [META_ORG_ID]);
+
+        all.push(audit_row(
+            128,
+            "POST",
+            "acme/pipelines/bulk/enable",
+            "value=true",
+            r#"{"ids":["p1","p"#,
+        ));
+        let cut = MemSearch::new(vec![(AUDIT_STREAM, all)]);
+        assert_eq!(read_with(&cut, &lookups, &ask).await.0, Checked::Partial);
     }
 }
