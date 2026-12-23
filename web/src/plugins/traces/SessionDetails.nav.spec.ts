@@ -21,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { reactive, ref } from "vue";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
+import config from "@/aws-exports";
 import i18n from "@/locales";
 import { purgeAllQueries } from "@/composables/query/queryClient";
 
@@ -62,6 +63,10 @@ vi.mock("@/composables/useStreamingSearch", () => ({
     },
     cancelStreamQueryBasedOnRequestId: vi.fn(),
   }),
+}));
+vi.mock("@/enterprise/components/AIObservability/TraceAnnotateMenu.vue", () => ({
+  __esModule: true,
+  default: { name: "TraceAnnotateMenu", template: "<button />" },
 }));
 vi.mock("./TurnPreviewCard.vue", () => ({
   default: { name: "TurnPreviewCard", template: "<span><slot /></span>" },
@@ -322,6 +327,22 @@ describe("the stepper", () => {
     purgeAllQueries();
     await settle();
     expect(find("session-nav-stepper").exists()).toBe(false);
+  });
+
+  it("stands between Annotate and Refresh in the header", async () => {
+    vi.spyOn(config, "isEnterprise", "get").mockReturnValue("true");
+    openedFrom(["a", "b"]);
+    await open("a");
+    await vi.waitFor(() => expect(find("session-detail-annotate-btn").exists()).toBe(true));
+    const names = wrapper
+      .findAll('[data-test="session-detail-header"] button')
+      .map((button) => button.attributes("data-test"));
+    expect(names.filter((name) => /annotate|nav|refresh/.test(name ?? ""))).toEqual([
+      "session-detail-annotate-btn",
+      "session-nav-prev",
+      "session-nav-next",
+      "session-detail-refresh-btn",
+    ]);
   });
 
   it("reads one session per step, and none ahead", async () => {
