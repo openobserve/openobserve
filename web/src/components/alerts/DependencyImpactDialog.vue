@@ -249,14 +249,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </section>
         </div>
 
+        <div
+          v-if="noConsumerMatches"
+          class="text-text-muted px-2 py-6 text-center text-xs"
+          data-test="dependency-impact-no-matches"
+        >
+          {{ t("alert_dependencies.noMatches") }}
+        </div>
+
         <!-- Non-alert consumers, one section per kind — the blockers `delete`'s 409 names. -->
         <div
-          v-if="!isTemplateFocus && consumerSections.length"
+          v-if="!isTemplateFocus && visibleSections.length"
           class="border-border-default mt-3 space-y-3 border-t pt-3"
           data-test="dependency-impact-other-blockers"
         >
           <div
-            v-for="s in consumerSections"
+            v-for="s in visibleSections"
             :key="s.kind"
             :data-test="`dependency-impact-blocker-${s.kind}`"
           >
@@ -267,17 +275,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <div
               class="border-border-default bg-surface-panel rounded-surface space-y-1 border p-1.5"
             >
-              <component
-                :is="consumerRoute(s.kind, row) ? 'button' : 'div'"
+              <button
                 v-for="row in s.rows"
                 :key="row.id"
-                :type="consumerRoute(s.kind, row) ? 'button' : undefined"
-                class="rounded-default flex w-full items-center gap-2 px-2 py-1.5 text-start"
-                :class="
-                  consumerRoute(s.kind, row)
-                    ? 'hover:bg-interactive-hover-bg focus-visible:bg-interactive-hover-bg cursor-pointer'
-                    : ''
-                "
+                type="button"
+                class="rounded-default hover:bg-interactive-hover-bg focus-visible:bg-interactive-hover-bg flex w-full cursor-pointer items-center gap-2 px-2 py-1.5 text-start"
                 :data-test="`dependency-impact-row-${row.name}`"
                 @click="openConsumer(s.kind, row)"
               >
@@ -286,12 +288,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   consumerName(s.kind, row)
                 }}</OTruncatedText>
                 <OIcon
-                  v-if="consumerRoute(s.kind, row)"
                   name="chevron-right"
                   size="sm"
                   class="text-text-muted shrink-0 rtl:rotate-180"
                 />
-              </component>
+              </button>
             </div>
           </div>
         </div>
@@ -477,6 +478,16 @@ const nameMatches = (name: string) => {
 // Destination focus: the alerts using it, as a flat list.
 const flatAlerts = computed(() => chain.value.alerts.filter((a) => nameMatches(a.name)));
 
+const visibleSections = computed(() =>
+  consumerSections.value
+    .map((s) => ({ ...s, rows: s.rows.filter((r) => nameMatches(consumerName(s.kind, r))) }))
+    .filter((s) => s.rows.length),
+);
+// With alerts, their lane already says "no matches".
+const noConsumerMatches = computed(
+  () => !isTemplateFocus.value && !hasAlerts.value && !visibleSections.value.length,
+);
+
 // The ONE filtered set both the Destinations lane and the Alerts lane render, so
 // they never disagree: a destination is visible when its own name matches (then
 // all its alerts show) OR when any of its alerts match (then only those show).
@@ -569,7 +580,7 @@ const teamNames = ref<Record<string, string>>({});
 const consumerName = (kind: DepConsumerKind, row: UsageRow) =>
   kind === "oncall_policy" ? (teamNames.value[row.name] ?? row.name) : row.name;
 
-const consumerRoute = (kind: DepConsumerKind, row: UsageRow): RouteLocationRaw | null => {
+const consumerRoute = (kind: DepConsumerKind, row: UsageRow): RouteLocationRaw => {
   const org_identifier = org();
   switch (kind) {
     case "oncall_policy":
@@ -600,14 +611,23 @@ const consumerRoute = (kind: DepConsumerKind, row: UsageRow): RouteLocationRaw |
         params: { id: row.id },
         query: { org_identifier, ...(row.folder_id ? { folder: row.folder_id } : {}) },
       };
-    default:
-      return null;
+    case "anomaly_detection":
+      return {
+        name: "editAnomalyDetection",
+        params: { anomaly_id: row.id },
+        query: { org_identifier, folder: row.folder_id || "default" },
+      };
+    case "incident_integration":
+      // The default source is listed under its sender names, so searching "default" would hide it.
+      return {
+        name: "alertSources",
+        query: { org_identifier, ...(row.name === "default" ? {} : { search: row.name }) },
+      };
   }
 };
 
 const openConsumer = (kind: DepConsumerKind, row: UsageRow) => {
   const to = consumerRoute(kind, row);
-  if (!to) return;
   window.open(router.resolve(to).href, "_blank", "noopener,noreferrer");
 };
 

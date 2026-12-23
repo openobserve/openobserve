@@ -57,6 +57,7 @@ const graph: DepGraph = buildGraph(
         { consumer: "incident_integration", id: "ii1", name: "pager-hook" },
         { consumer: "synthetic_check", id: "c9", name: "login-check", folder_id: "f2" },
         { consumer: "composite_alert", id: "ca1", name: "combo", folder_id: "f3" },
+        { consumer: "anomaly_detection", id: "an1", name: "spike", folder_id: "f4" },
       ],
     },
     { name: "idle", type: "http" },
@@ -433,6 +434,8 @@ describe("DependencyImpactDialog", () => {
       ["ingest-pipe", "/pipeline/pipelines/edit", { id: "p1" }],
       ["combo", "/alerts/detail/ca1", { folder: "f3" }],
       ["login-check", "/synthetics/c9/results", { folder: "f2" }],
+      ["spike", "/alerts/anomaly/edit/an1", { folder: "f4" }],
+      ["pager-hook", "/alert-sources", { search: "pager-hook" }],
     ])("%s row opens its page in a new tab and keeps the dialog", async (name, path, query) => {
       const open = vi.spyOn(window, "open").mockReturnValue(null);
       const w = mountDialog({
@@ -475,15 +478,35 @@ describe("DependencyImpactDialog", () => {
       ).toContain("Core");
     });
 
-    it("kinds without a page stay non-clickable", async () => {
-      const open = vi.spyOn(window, "open").mockReturnValue(null);
-      const w = mountDialog({ kind: "destination", name: "escal" });
+    const typeSearch = async (term: string) => {
+      const input = document.querySelector(
+        '[data-test="dependency-impact-search"] input',
+      ) as HTMLInputElement;
+      input.value = term;
+      input.dispatchEvent(new Event("input"));
+      await new Promise((r) => setTimeout(r, 400));
       await flushPromises();
-      const row = await click("pager-hook");
-      expect(row.tagName).toBe("DIV");
-      expect(open).not.toHaveBeenCalled();
-      expect(w.emitted("update:open")).toBeUndefined();
-      open.mockRestore();
+    };
+    const section = (kind: string) =>
+      document.querySelector(`[data-test="dependency-impact-blocker-${kind}"]`);
+
+    it("search hides non-matching consumer rows and empty sections", async () => {
+      mountDialog({ kind: "destination", name: "escal" });
+      await flushPromises();
+      await typeSearch("night");
+      expect(rowNames()).toEqual(["dependency-impact-row-nightly"]);
+      expect(section("synthetic_check")).toBeFalsy();
+      await typeSearch("zzz");
+      expect(rowNames()).toEqual([]);
+      expect(document.querySelector('[data-test="dependency-impact-no-matches"]')).toBeTruthy();
+    });
+
+    it("search matches a policy row by its team name", async () => {
+      mountDialog({ kind: "destination", name: "escal" });
+      await flushPromises();
+      await typeSearch("platf");
+      expect(section("oncall_policy")).toBeTruthy();
+      expect(section("downtime")).toBeFalsy();
     });
   });
 });
