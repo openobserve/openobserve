@@ -150,6 +150,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                template (multi-lane) layout; on a destination it fills the width so
                it lines up with the full-width search bar above. -->
           <section
+            v-if="!alertLaneHidden"
             class="flex min-w-0 flex-1 flex-col"
             :class="isTemplateFocus ? 'max-w-96' : ''"
             data-test="dependency-impact-lane-alert"
@@ -514,6 +515,14 @@ const alertsEmpty = computed(() =>
     ? alertGroups.value.length === 0 && directAlerts.value.length === 0
     : flatAlerts.value.length === 0,
 );
+// A search that matches only consumer rows would otherwise print "No matches" right above them.
+const alertLaneHidden = computed(
+  () =>
+    !isTemplateFocus.value &&
+    !!search.value.trim() &&
+    alertsEmpty.value &&
+    visibleSections.value.length > 0,
+);
 
 // alert id → the destinations that deliver it (an alert can use several), for the
 // reverse highlight: hovering an alert lights up its destination card(s).
@@ -618,7 +627,7 @@ const consumerRoute = (kind: DepConsumerKind, row: UsageRow): RouteLocationRaw =
         query: { org_identifier, folder: row.folder_id || "default" },
       };
     case "incident_integration":
-      // The default source is listed under its sender names, so searching "default" would hide it.
+      // Once it has senders, the default source is listed under their names, so "default" would hide it.
       return {
         name: "alertSources",
         query: { org_identifier, ...(row.name === "default" ? {} : { search: row.name }) },

@@ -484,7 +484,6 @@ describe("DependencyImpactDialog", () => {
       ) as HTMLInputElement;
       input.value = term;
       input.dispatchEvent(new Event("input"));
-      await new Promise((r) => setTimeout(r, 400));
       await flushPromises();
     };
     const section = (kind: string) =>
@@ -496,6 +495,8 @@ describe("DependencyImpactDialog", () => {
       await typeSearch("night");
       expect(rowNames()).toEqual(["dependency-impact-row-nightly"]);
       expect(section("synthetic_check")).toBeFalsy();
+      // No alert matches, but a consumer row does: the empty alerts lane is not shown above it.
+      expect(document.querySelector('[data-test="dependency-impact-lane-alert"]')).toBeFalsy();
       await typeSearch("zzz");
       expect(rowNames()).toEqual([]);
       expect(document.querySelector('[data-test="dependency-impact-no-matches"]')).toBeTruthy();
