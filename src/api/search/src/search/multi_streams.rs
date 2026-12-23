@@ -443,6 +443,25 @@ mod tests {
         })
     }
 
+    // The cloud build checks the org's trial period first, which can answer 403 before this guard.
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn prepare_multi_refuses_a_digest_query_with_403() {
+        let multi_req = serde_json::from_value(digest_multi_body(false, None)).unwrap();
+        let user = UserEmail {
+            user_id: "user@example.com".to_string(),
+        };
+        let (headers, span) = (HeaderMap::new(), tracing::Span::none());
+        let ctx =
+            super::SearchCtx::from_request("org".into(), user, &headers, &span, HashMap::new());
+        let mut ctx = ctx.await.unwrap_or_else(|_| panic!("context"));
+
+        let Err(refusal) = super::prepare_multi(&mut ctx, multi_req).await else {
+            panic!("a digest query must be refused");
+        };
+        assert_protected(refusal.response).await;
+    }
+
     // Enterprise answers the same refusal from its audited stream-permission check.
     #[cfg(not(any(feature = "cloud", feature = "enterprise")))]
     #[tokio::test]
