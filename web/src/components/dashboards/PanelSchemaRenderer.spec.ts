@@ -2900,13 +2900,14 @@ describe("PanelSchemaRenderer", () => {
     const loadRowsAfterMount = (
       metadataQueries: Record<string, unknown>[],
       panelDiagnostics = ref<any>(null),
+      seriesLimiting?: Record<string, unknown>,
     ) => {
       const data = ref<any[]>([]);
       vi.mocked(usePanelDataLoader).mockReturnValueOnce({
         data,
         loading: ref(false),
         errorDetail: ref({ message: "", code: "" }),
-        metadata: ref({ queries: metadataQueries }),
+        metadata: ref({ queries: metadataQueries, seriesLimiting }),
         resultMetaData: ref([]),
         annotations: ref([]),
         lastTriggeredAt: ref(null),
@@ -2972,6 +2973,27 @@ describe("PanelSchemaRenderer", () => {
       const schema: any = vi.mocked(convertPanelData).mock.calls.at(-1)?.[0];
       expect(schema.queries).toHaveLength(2);
       expect(schema.panelQueryIndexes).toEqual([0, 2]);
+    });
+
+    it("counts only the shown queries' histograms past a hidden PromQL query", async () => {
+      const result = { result: [{ metric: { le: "1" }, values: [[1, "2"]] }] };
+      const data = loadRowsAfterMount([{ panelQueryIndex: 0 }, { panelQueryIndex: 1 }], undefined, {
+        histogramsSeen: [0, 9],
+      });
+      const query = { ...defaultProps.panelSchema.queries[0], customQuery: true };
+      wrapper = createWrapper({
+        panelSchema: {
+          ...defaultProps.panelSchema,
+          type: "heatmap",
+          queryType: "promql",
+          queries: [{ ...query, config: { hide: true } }, query],
+        },
+      });
+      await flushPromises();
+      data.value = [result, result];
+      await flushPromises();
+      const metadata: any = vi.mocked(convertPanelData).mock.calls.at(-1)?.[6];
+      expect(metadata.seriesLimiting.histogramsSeen).toEqual([9]);
     });
 
     describe("a hidden SQL query beside a time-shifted one, drawn by the real converter", () => {
