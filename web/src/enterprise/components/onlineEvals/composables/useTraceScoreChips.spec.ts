@@ -535,8 +535,8 @@ describe("useTraceScoreChips lookup", () => {
 
   // Answers both steps from one ledger by their real bounds, `[start, end)`; each search takes `tookMs`.
   function serveLedger(ledger: Record<string, unknown>[], tookMs = 100) {
-    // Two days on, so only the two steps run.
-    let nowMs = START_US / 1000 + 2 * 86_400_000;
+    // Five days on, so only the two steps run.
+    let nowMs = START_US / 1000 + 5 * 86_400_000;
     vi.spyOn(Date, "now").mockImplementation(() => nowMs);
     const write = (key: string, value: number, version = 1) =>
       ledger.push(
@@ -775,8 +775,8 @@ describe("useTraceScoreChips lookup", () => {
     expect([header.failed.value, header.rangeLimited.value]).toEqual([true, false]);
   });
 
-  describe("of a trace from the last day", () => {
-    const DAY_US = 86_400_000_000;
+  describe("of a trace from the last four days", () => {
+    const RECENT_US = 4 * 86_400_000_000;
     const kindOf = ({ queryReq: { query } }: any) =>
       isKeysSql(query.sql)
         ? "keys"
@@ -785,7 +785,7 @@ describe("useTraceScoreChips lookup", () => {
           : "all";
     type Kind = "keys" | "listed" | "all";
     /** Each search waits for its answer, so a spec decides the order; `startUs` is a trace that is `ageUs` old. */
-    function open(ageUs = DAY_US) {
+    function open(ageUs = RECENT_US) {
       vi.spyOn(Date, "now").mockReturnValue(START_US / 1000);
       const answers = {} as Record<Kind, PromiseWithResolvers<unknown>>;
       const traceIds = {} as Record<Kind, string>;
@@ -808,7 +808,7 @@ describe("useTraceScoreChips lookup", () => {
       const [all] = requests().filter((request) => kindOf(request) === "all");
       expect(all.queryReq).toMatchObject({
         use_index: false,
-        query: { start_time: START_US - DAY_US - 1, end_time: START_US },
+        query: { start_time: START_US - RECENT_US - 1, end_time: START_US },
       });
 
       answers.keys.resolve(complete([score("ka")]));
@@ -873,7 +873,7 @@ describe("useTraceScoreChips lookup", () => {
     });
 
     it("asks for the key list first when the trace is older", async () => {
-      const { header, sent } = open(DAY_US + 1);
+      const { header, sent } = open(RECENT_US + 1);
       await sent(["keys"]);
       header.close();
     });

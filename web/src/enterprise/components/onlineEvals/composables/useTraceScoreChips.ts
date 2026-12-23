@@ -48,7 +48,7 @@ import {
 } from "../utils/traceScoreSql";
 import { scoreHealthy, thresholdForConfig } from "../utils/scoreThreshold";
 
-const RECENT_TARGET_US = 24 * 3600 * 1_000_000;
+const RECENT_TARGET_US = 4 * 86_400 * 1_000_000;
 
 export interface TraceScoreChip {
   key: string;
