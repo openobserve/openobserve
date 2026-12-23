@@ -1729,6 +1729,45 @@ export default defineComponent({
         errorDetail.value = { message: "", code: "" };
       }
     };
+    // Types whose converters read only step and histogram_interval from the run metadata.
+    const inputSignedTypes = new Set([
+      "area",
+      "area-stacked",
+      "bar",
+      "h-bar",
+      "stacked",
+      "h-stacked",
+      "line",
+      "scatter",
+      "heatmap",
+    ]);
+    // Formatters capture these, so the renderer redraws the same points unless they match. Loading is left
+    // out: it changes only the filled points and the axis bounds, which the renderer compares itself.
+    const conversionInputs = (): string | undefined => {
+      const schema = filteredPanelSchema.value;
+      if (!inputSignedTypes.has(schema?.type)) return undefined;
+      try {
+        return JSON.stringify([
+          schema,
+          filteredMetadata.value,
+          filteredResultMetaData.value?.map?.((query: any) => [
+            query?.[0]?.step,
+            query?.[0]?.histogram_interval,
+          ]),
+          chartPanelStyle.value,
+          panelAnnotations.value,
+          filteredSparklineData.value,
+          store.state.theme,
+          store.state.timezone,
+          store.state.zoConfig?.timestamp_column,
+          props.autoTooltipTimeFormat,
+          chartPanelRef.value?.clientWidth,
+          chartPanelRef.value?.clientHeight,
+        ]);
+      } catch {
+        return undefined;
+      }
+    };
     const convertPanelDataCommon = async (applyOverlay = false) => {
       // Converting the empty pre-load buffer would publish an empty result to the header and curated tiles.
       if (isAwaitingFirstLoad.value) return;
@@ -1748,6 +1787,7 @@ export default defineComponent({
         const generation = ++conversionGeneration;
         // A stream error set while awaiting is newer than this conversion's data.
         const superseded = () => generation !== conversionGeneration || errorBlocksConversion();
+        const inputs = conversionInputs();
         try {
           const result = await convertPanelData(
             filteredPanelSchema.value,
@@ -1766,6 +1806,8 @@ export default defineComponent({
           );
           // Superseded while awaiting: its data is older than what is coming.
           if (superseded()) return;
+          // Inputs changed while the conversion awaited may be half applied, so the result goes unsigned.
+          result.inputs = inputs === conversionInputs() ? inputs : undefined;
 
           // Apply overlay BEFORE assigning to panelData.value.
           // This ensures a single watcher trigger with the overlaid options,
