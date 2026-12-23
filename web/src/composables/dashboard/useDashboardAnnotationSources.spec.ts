@@ -17,13 +17,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, provide, ref, type Ref } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
 import type { AnnotationSource } from "@/ts/interfaces/dashboard";
-import { ANNOTATION_SOURCE_ROW_LIMIT } from "@/utils/dashboard/annotationSources";
+import type { StreamedSearch } from "@/test/unit/helpers/streamSearch";
+import {
+  ANNOTATION_SOURCE_ROW_LIMIT,
+  type AnnotationSchemaField,
+} from "@/utils/dashboard/annotationSources";
 
-vi.mock("@/services/search", () => ({
-  default: { search: vi.fn() },
-}));
+const streams = vi.hoisted(() => ({ search: vi.fn(), cancel: vi.fn() }));
+vi.mock("@/composables/useStreamingSearch", async () => {
+  const { streamSearchMock } = await import("@/test/unit/helpers/streamSearch");
+  return { default: () => streamSearchMock(streams.search, streams.cancel) };
+});
 
-import searchService from "@/services/search";
 import {
   DASHBOARD_ANNOTATION_SOURCES_KEY,
   useDashboardAnnotationSources,
@@ -33,7 +38,7 @@ import {
   type DashboardAnnotationSources,
 } from "./useDashboardAnnotationSources";
 
-const search = vi.mocked(searchService.search);
+const { search, cancel } = streams;
 
 const store = {
   state: {
@@ -120,15 +125,23 @@ interface HarnessOptions {
   }>;
   timeRange: Ref<AnnotationTimeRange>;
   variables: Ref<AnnotationQueryVariable[]>;
-  schemaFields?: (_stream: string, _streamType: string) => Promise<string[]>;
+  schemaFields?: (_stream: string, _streamType: string) => Promise<AnnotationSchemaField[]>;
+  panels?: Ref<typeof PANELS>;
 }
 
-const mountDashboard = ({ dashboard, timeRange, variables, schemaFields }: HarnessOptions) => {
+const mountDashboard = ({
+  dashboard,
+  timeRange,
+  variables,
+  schemaFields,
+  panels = ref(PANELS),
+}: HarnessOptions) => {
   let api: DashboardAnnotationSources | null = null;
   const Dashboard = defineComponent({
     setup() {
       api = useDashboardAnnotationSources({
         dashboardData: () => dashboard.value,
+        panels: () => panels.value,
         timeRange: () => timeRange.value,
         variables: () => variables.value,
         store,
@@ -138,7 +151,7 @@ const mountDashboard = ({ dashboard, timeRange, variables, schemaFields }: Harne
       return () =>
         h(
           "div",
-          PANELS.map((panel) =>
+          panels.value.map((panel) =>
             h(PanelProbe, { key: panel.id, panelId: panel.id, panelType: panel.type }),
           ),
         );
@@ -163,9 +176,8 @@ describe("useDashboardAnnotationSources", () => {
 
   beforeEach(() => {
     search.mockReset();
-    search.mockImplementation(async (args: { query: { query: { sql: string } } }) => ({
-      data: { hits: hitsFor(args.query.query.sql) },
-    }));
+    cancel.mockReset();
+    search.mockImplementation(async ({ sql }: StreamedSearch) => hitsFor(sql));
     dashboard = ref({
       dashboardId: "d1",
       annotationSources: [deploys, incidents],
@@ -189,19 +201,21 @@ describe("useDashboardAnnotationSources", () => {
     mountDashboard({ dashboard, timeRange, variables });
     await flushPromises();
 
-    const builderCall = search.mock.calls.find(([args]) =>
-      args.query.query.sql.includes("k8s_events"),
+    const builderCall = search.mock.calls.find(([request]) =>
+      request.sql.includes("k8s_events"),
     )?.[0];
     expect(builderCall).toMatchObject({
-      org_identifier: "org1",
-      page_type: "logs",
-      dashboard_id: "d1",
-      query: { query: { start_time: START, end_time: END, from: 0, size: 500 } },
+      org: "org1",
+      streamType: "logs",
+      searchType: "dashboards",
+      meta: { dashboard_id: "d1" },
+      startTime: START,
+      endTime: END,
+      size: ANNOTATION_SOURCE_ROW_LIMIT,
     });
-    expect(builderCall?.query.query.sql).toBe(
+    expect(builderCall?.sql).toBe(
       `SELECT _timestamp, service\nFROM k8s_events\nWHERE env = 'prod'\nORDER BY _timestamp DESC`,
     );
-    expect(search.mock.calls[0][1]).toBe("dashboards");
   });
 
   it("hands each panel only the markers aimed at it", async () => {
@@ -240,14 +254,16 @@ describe("useDashboardAnnotationSources", () => {
       { name: "other", value: "x", type: "custom", isVariablePartialLoaded: true },
     ];
     await flushPromises();
-    expect(search).toHaveBeenCalledTimes(6);
+    // Only Deploys reads $env.
+    expect(search).toHaveBeenCalledTimes(5);
+    expect(search.mock.calls[4][0].sql).toContain("env = 'staging'");
 
     variables.value = [
       { name: "env", value: "staging", type: "custom", isVariablePartialLoaded: true },
       { name: "other", value: "y", type: "custom", isVariablePartialLoaded: true },
     ];
     await flushPromises();
-    expect(search).toHaveBeenCalledTimes(6);
+    expect(search).toHaveBeenCalledTimes(5);
   });
 
   it("does not select a template field the schema lacks, and still draws its markers", async () => {
@@ -255,12 +271,16 @@ describe("useDashboardAnnotationSources", () => {
       ...dashboard.value,
       annotationSources: [{ ...deploys, title: "Deploy {ver}" }],
     };
-    const schemaFields = vi.fn(async () => ["_timestamp", "service", "env"]);
+    const schemaFields = vi.fn(async () => [
+      { name: "_timestamp" },
+      { name: "service" },
+      { name: "env" },
+    ]);
     const { wrapper } = mountDashboard({ dashboard, timeRange, variables, schemaFields });
     await flushPromises();
 
     expect(schemaFields).toHaveBeenCalledWith("k8s_events", "logs");
-    expect(search.mock.calls[0][0].query.query.sql).toBe(
+    expect(search.mock.calls[0][0].sql).toBe(
       `SELECT _timestamp\nFROM k8s_events\nWHERE env = 'prod'\nORDER BY _timestamp DESC`,
     );
 
@@ -279,8 +299,8 @@ describe("useDashboardAnnotationSources", () => {
     search.mockImplementation(
       () =>
         new Promise((resolve) => {
-          release = () => resolve({ data: { hits: [] } });
-        }) as never,
+          release = () => resolve([]);
+        }),
     );
     dashboard.value = { ...dashboard.value, annotationSources: [deploys] };
     const { api } = mountDashboard({ dashboard, timeRange, variables });
@@ -305,7 +325,8 @@ describe("useDashboardAnnotationSources", () => {
       { name: "env", value: "prod", type: "query_values", isVariablePartialLoaded: true },
     ];
     await flushPromises();
-    expect(search).toHaveBeenCalledTimes(3);
+    // `incidents` reads no variable, so its own query is not sent again.
+    expect(search).toHaveBeenCalledTimes(2);
     expect(api().loading.value).toBe(false);
   });
 
@@ -328,9 +349,9 @@ describe("useDashboardAnnotationSources", () => {
   });
 
   it("marks a failed source on its panels and still draws the others", async () => {
-    search.mockImplementation(async (args: { query: { query: { sql: string } } }) => {
-      if (args.query.query.sql.includes("incidents")) throw new Error("boom");
-      return { data: { hits: hitsFor(args.query.query.sql) } };
+    search.mockImplementation(async ({ sql }: StreamedSearch) => {
+      if (sql.includes("incidents")) throw new Error("boom");
+      return hitsFor(sql);
     });
     const { wrapper, api } = mountDashboard({ dashboard, timeRange, variables });
     await flushPromises();
@@ -347,10 +368,8 @@ describe("useDashboardAnnotationSources", () => {
       _timestamp: START + index,
       service: `svc-${index}`,
     }));
-    search.mockImplementation(async (args: { query: { query: { sql: string } } }) =>
-      args.query.query.sql.includes("incidents")
-        ? { data: { hits: hitsFor(args.query.query.sql) } }
-        : { data: { hits: cappedHits } },
+    search.mockImplementation(async ({ sql }: StreamedSearch) =>
+      sql.includes("incidents") ? hitsFor(sql) : cappedHits,
     );
     const { wrapper } = mountDashboard({ dashboard, timeRange, variables });
     await flushPromises();
@@ -384,27 +403,186 @@ describe("useDashboardAnnotationSources", () => {
     expect(calls).toBe(2);
 
     // The newer (second) run resolves first; the stale (first) run resolves after.
-    resolveSecond({ data: { hits: [{ _timestamp: START + 1, service: "current" }] } });
+    resolveSecond([{ _timestamp: START + 1, service: "current" }]);
     await flushPromises();
-    resolveFirst({ data: { hits: [{ _timestamp: START + 1, service: "stale" }] } });
+    resolveFirst([{ _timestamp: START + 1, service: "stale" }]);
     await flushPromises();
 
     expect(wrapper.find('[data-test="probe-p1"]').attributes("data-markers")).toBe("current");
   });
 
   it("aborts the in-flight request when the composable unmounts", async () => {
-    let capturedSignal: AbortSignal | undefined;
-    search.mockImplementation((args: { signal?: AbortSignal }) => {
-      capturedSignal = args.signal;
-      return new Promise(() => undefined);
-    });
+    search.mockImplementation(() => new Promise(() => undefined));
     const { wrapper } = mountDashboard({ dashboard, timeRange, variables });
     await flushPromises();
 
-    expect(capturedSignal?.aborted).toBe(false);
+    expect(cancel).not.toHaveBeenCalled();
     wrapper.unmount();
 
-    expect(capturedSignal?.aborted).toBe(true);
+    expect(cancel.mock.calls.map(([request]) => request.trace_id)).toEqual(
+      search.mock.calls.map(([request]) => request.traceId),
+    );
+  });
+
+  it("runs no query for a source whose target panels were all deleted", async () => {
+    dashboard.value = { ...dashboard.value, annotationSources: [{ ...deploys, panels: [] }] };
+    const { api } = mountDashboard({ dashboard, timeRange, variables });
+    await flushPromises();
+
+    expect(search).not.toHaveBeenCalled();
+    expect(api().loading.value).toBe(false);
+  });
+
+  it("runs a source only once a tab with one of its panels opens, and keeps its result after", async () => {
+    const overview = PANELS.filter((panel) => panel.id !== "p2");
+    const payments = PANELS.filter((panel) => panel.id === "p2");
+    const panels = ref(overview);
+    dashboard.value = { ...dashboard.value, annotationSources: [incidents] };
+    const { wrapper } = mountDashboard({ dashboard, timeRange, variables, panels });
+    await flushPromises();
+    expect(search).not.toHaveBeenCalled();
+
+    panels.value = payments;
+    await flushPromises();
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('[data-test="probe-p2"]').attributes("data-markers")).toBe("db outage");
+
+    panels.value = overview;
+    await flushPromises();
+    panels.value = payments;
+    await flushPromises();
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('[data-test="probe-p2"]').attributes("data-markers")).toBe("db outage");
+  });
+
+  it("retries a failed source when its tab is opened again", async () => {
+    const overview = PANELS.filter((panel) => panel.id !== "p2");
+    const panels = ref(PANELS);
+    dashboard.value = { ...dashboard.value, annotationSources: [incidents] };
+    search.mockRejectedValueOnce(new Error("timed out"));
+    const { wrapper } = mountDashboard({ dashboard, timeRange, variables, panels });
+    await flushPromises();
+    expect(wrapper.find('[data-test="probe-p2"]').attributes("data-failed")).toBe("Incidents");
+
+    panels.value = overview;
+    await flushPromises();
+    panels.value = PANELS;
+    await flushPromises();
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(wrapper.find('[data-test="probe-p2"]').attributes("data-failed")).toBe("");
+    expect(wrapper.find('[data-test="probe-p2"]').attributes("data-markers")).toBe("db outage");
+  });
+
+  it("re-runs a kept source when the window moved while its tab was closed", async () => {
+    const overview = PANELS.filter((panel) => panel.id !== "p2");
+    const panels = ref(PANELS);
+    dashboard.value = { ...dashboard.value, annotationSources: [incidents] };
+    mountDashboard({ dashboard, timeRange, variables, panels });
+    await flushPromises();
+    expect(search).toHaveBeenCalledTimes(1);
+
+    panels.value = overview;
+    timeRange.value = { start_time: new Date(START + 1), end_time: new Date(END + 1) };
+    await flushPromises();
+    expect(search).toHaveBeenCalledTimes(1);
+
+    panels.value = PANELS;
+    await flushPromises();
+    expect(search).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops markers of another window at once when their tab is reopened, but keeps them on a visible reload", async () => {
+    const overview = PANELS.filter((panel) => panel.id !== "p2");
+    const panels = ref(PANELS);
+    dashboard.value = { ...dashboard.value, annotationSources: [incidents] };
+    const { wrapper } = mountDashboard({ dashboard, timeRange, variables, panels });
+    await flushPromises();
+    const drawn = () => wrapper.find('[data-test="probe-p2"]').attributes("data-markers");
+    expect(drawn()).toBe("db outage");
+
+    search.mockReturnValue(new Promise(() => undefined));
+    timeRange.value = { start_time: new Date(START + 1), end_time: new Date(END + 1) };
+    await flushPromises();
+    expect(drawn()).toBe("db outage");
+
+    panels.value = overview;
+    await flushPromises();
+    panels.value = PANELS;
+    await flushPromises();
+    expect(drawn()).toBe("");
+  });
+
+  it("lets a query both tabs need go on over a tab switch, and stops one the new tab does not", async () => {
+    const answers = new Map<string, (_rows: object[]) => void>();
+    search.mockImplementation(
+      ({ sql }: StreamedSearch) =>
+        new Promise((resolve) =>
+          answers.set(sql.includes("incidents") ? "incidents" : "deploys", resolve),
+        ),
+    );
+    const panels = ref(PANELS);
+    const { api, wrapper } = mountDashboard({ dashboard, timeRange, variables, panels });
+    await flushPromises();
+    expect(search).toHaveBeenCalledTimes(2);
+
+    panels.value = PANELS.filter((panel) => panel.id !== "p2");
+    await flushPromises();
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(api().loading.value).toBe(true);
+
+    answers.get("deploys")!([{ _timestamp: START, service: "checkout" }]);
+    await flushPromises();
+    expect(api().loading.value).toBe(false);
+    expect(wrapper.find('[data-test="probe-p1"]').attributes("data-markers")).toBe("checkout");
+  });
+
+  it("reports a source failed when its stream is cut short, instead of drawing a part of it", async () => {
+    search.mockResolvedValue({ cutShort: [{ _timestamp: START, title: "db outage" }] });
+    dashboard.value = { ...dashboard.value, annotationSources: [incidents] };
+    const { wrapper } = mountDashboard({ dashboard, timeRange, variables });
+    await flushPromises();
+    const probe = wrapper.find('[data-test="probe-p2"]');
+    expect(probe.attributes("data-failed")).toBe("Incidents");
+    expect(probe.attributes("data-markers")).toBe("");
+  });
+
+  it("types the filters of a `$variable` stream by the stream it stands for", async () => {
+    const latency = {
+      filterType: "condition" as const,
+      column: "latency",
+      operator: ">",
+      value: "140.5",
+      logicalOperator: "AND" as const,
+    };
+    dashboard.value = {
+      ...dashboard.value,
+      annotationSources: [
+        { ...deploys, stream: "$env", filters: { ...deploys.filters, conditions: [latency] } },
+      ],
+    };
+    const schemaFields = vi.fn(async () => [
+      { name: "service", type: "Utf8" },
+      { name: "latency", type: "Int64" },
+    ]);
+    mountDashboard({ dashboard, timeRange, variables, schemaFields });
+    await flushPromises();
+    expect(schemaFields).toHaveBeenCalledWith("prod", "logs");
+    expect(search.mock.calls[0][0].sql).toContain("latency > 140.5");
+  });
+
+  it("draws every row of a custom query whose own LIMIT is above the row cap", async () => {
+    const hits = Array.from({ length: ANNOTATION_SOURCE_ROW_LIMIT + 50 }, (_, index) => ({
+      _timestamp: START + index,
+      title: `event-${index}`,
+    }));
+    search.mockResolvedValue(hits);
+    dashboard.value = { ...dashboard.value, annotationSources: [incidents] };
+    const { api, wrapper } = mountDashboard({ dashboard, timeRange, variables });
+    await flushPromises();
+
+    expect(api().markersForPanel("p2", "area")).toHaveLength(hits.length);
+    expect(wrapper.find('[data-test="probe-p2"]').attributes("data-truncated")).toBe("");
   });
 
   it("gives a panel outside any dashboard no markers", () => {

@@ -666,20 +666,6 @@ export default defineComponent({
     // Provide to child components (VariablesValueSelector, etc.)
     provide("variablesManager", variablesManager);
 
-    const { getStream } = useStreams(t);
-    const annotationSources = useDashboardAnnotationSources({
-      dashboardData: () => props.dashboardData,
-      timeRange: () => props.currentTimeObj?.__global,
-      variables: () => variablesManager.committedVariablesData.global,
-      store,
-      folderId: () => props.folderId,
-      schemaFields: async (stream: string, streamType: string) =>
-        ((await getStream(stream, streamType, true))?.schema ?? []).map(
-          (field: { name: string }) => field.name,
-        ),
-    });
-    provide(DASHBOARD_ANNOTATION_SOURCES_KEY, annotationSources);
-
     const dashboardAutoRun = inject<Ref<boolean>>("dashboardAutoRun", ref(false));
     watch(dashboardAutoRun, (on) => variablesManager.setLiveMode(on === true), {
       immediate: true,
@@ -780,6 +766,19 @@ export default defineComponent({
             [])
         : [];
     });
+
+    const { getStream } = useStreams(t);
+    const annotationSources = useDashboardAnnotationSources({
+      dashboardData: () => props.dashboardData,
+      panels: () => panels.value,
+      timeRange: () => props.currentTimeObj?.__global,
+      variables: () => variablesManager.committedVariablesData.global,
+      store,
+      folderId: () => props.folderId,
+      schemaFields: async (stream: string, streamType: string) =>
+        (await getStream(stream, streamType, true))?.schema ?? [],
+    });
+    provide(DASHBOARD_ANNOTATION_SOURCES_KEY, annotationSources);
 
     // Print/forceLoad: mount remaining panels a batch per tick. Print capture
     // waits on the all-panels-loaded flag, so this never truncates a report.
