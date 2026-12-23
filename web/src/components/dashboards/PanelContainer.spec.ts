@@ -3213,13 +3213,13 @@ describe("PanelContainer", () => {
       },
     });
 
-    it("shows a focusable indicator naming a source showing only its latest 500 markers", async () => {
+    it("shows a focusable indicator naming a source that reached the 500-marker limit", async () => {
       wrapper = createWrapper({}, rendererWithTruncation(["Incidents"]));
       await flushPromises();
       const indicator = wrapper.find('[data-test="dashboard-panel-annotation-source-truncated"]');
       expect(indicator.exists()).toBe(true);
       expect(indicator.attributes("aria-label")).toBe(
-        "Annotation source Incidents is showing only the latest 500 markers in this range.",
+        "Annotation source Incidents reached the limit of 500 markers, so some in this range may be missing.",
       );
       expect(indicator.element.tagName).toBe("BUTTON");
       expect(indicator.attributes("aria-hidden")).toBeUndefined();
