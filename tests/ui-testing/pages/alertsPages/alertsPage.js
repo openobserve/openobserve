@@ -2133,7 +2133,9 @@ export class AlertsPage {
      */
     async waitForAlertListPageReady() {
         await this.page.locator(this.locators.alertListPage).waitFor({ state: 'visible', timeout: 30000 });
-        await this.page.waitForTimeout(2000);
+        // The first list load resets the search box when it lands, so typing before it settles is lost.
+        await expect(this.page.locator(`${this.locators.alertListTable} [data-test="o2-table"]`))
+            .toHaveAttribute('data-test-loading', 'false', { timeout: 30000 });
         await showAllAlertStates(this.page);
     }
 
