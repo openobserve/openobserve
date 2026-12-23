@@ -986,6 +986,41 @@ describe("TraceDetails", () => {
       }
     });
 
+    it("holds the lanes' answer while another tab hides them, and drops it with the view", async () => {
+      const previous = config.isEnterprise;
+      config.isEnterprise = "true";
+      const lanes = async () => {
+        await vi.waitFor(() =>
+          expect(wrapper.findComponent({ name: "TraceLanes" }).exists()).toBe(true),
+        );
+        return wrapper.findComponent({ name: "TraceLanes" });
+      };
+      try {
+        await mountSpans(supportBot);
+        const answer = { inputs: [], settings: [], lanes: [] };
+        (await lanes()).vm.$emit("update:kept", answer);
+        wrapper.vm.activeTab = "spans";
+        await flushPromises();
+        expect(wrapper.findComponent({ name: "TraceLanes" }).exists()).toBe(false);
+        const given = vi.spyOn(answer, "inputs", "get");
+        wrapper.vm.activeTab = "waterfall";
+        await flushPromises();
+        await lanes();
+        expect(given).toHaveBeenCalled();
+
+        await mountSpans(supportBot);
+        given.mockClear();
+        wrapper.vm.activeTab = "spans";
+        await flushPromises();
+        wrapper.vm.activeTab = "waterfall";
+        await flushPromises();
+        await lanes();
+        expect(given).not.toHaveBeenCalled();
+      } finally {
+        config.isEnterprise = previous;
+      }
+    });
+
     it("keeps the lanes off and names nothing for a plain trace", async () => {
       const previous = config.isEnterprise;
       config.isEnterprise = "true";

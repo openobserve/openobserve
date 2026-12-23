@@ -128,7 +128,11 @@ import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import searchService from "@/services/search";
 import { isCancelledRequest } from "@/utils/isCancelledRequest";
 import type { StreamInfo } from "@/services/service_streams";
-import { useServiceCorrelation } from "@/composables/useServiceCorrelation";
+import {
+  isLookupCurrent,
+  useServiceCorrelation,
+  type LookupSettings,
+} from "@/composables/useServiceCorrelation";
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import {
@@ -144,6 +148,8 @@ import {
 } from "@/utils/logs/statusParser";
 import { escapeLabel, queryText } from "@/views/Infrastructure/kubernetes2/kubernetesQueries";
 import { parseVector } from "@/views/Infrastructure/kubernetes2/kubernetesModel";
+import { searchFailed } from "@/utils/searchComplete";
+import { useLocalUserInfo } from "@/utils/storage";
 import { formatLargeNumber } from "@/utils/zincutils";
 import { spanTimeBounds } from "./threadView.utils";
 import {
@@ -166,6 +172,13 @@ type Lane =
   | { kind: "pod"; key: string; label: I18nText; pod: string; state: PodState; atUs: number | null }
   | { kind: "metric"; key: string; label: I18nText; points: [number, number][]; max: number };
 
+interface KeptLanes {
+  /** Every value the reads depend on; the lookups also depend on `settings`. */
+  inputs: unknown[];
+  settings: LookupSettings[];
+  lanes: Lane[];
+}
+
 const props = defineProps<{
   /** Spans whose services and pods the lanes cover; their bounds are the data window. */
   spans: any[];
@@ -178,6 +191,9 @@ const emit = defineEmits<{
   (e: "open-logs", payload: { spanId: string; timestampUs: number }): void;
   (e: "pod-state", payload: { pod: string; state: PodState }): void;
 }>();
+
+/** The last complete answer. A host that passes it keeps the lanes while they are off screen. */
+const kept = defineModel<KeptLanes | null>("kept", { default: null });
 
 const MAX_SERVICES = 3;
 const MAX_PODS = 2;
@@ -229,7 +245,11 @@ const filterPairs = (stream: StreamInfo) =>
     ([field, value]) => value && value !== SELECT_ALL_VALUE && !field.startsWith("_"),
   );
 
-const correlate = (span: Record<string, unknown>, onFail: (error: unknown) => void) =>
+const correlate = (
+  span: Record<string, unknown>,
+  onSettings: (settings: LookupSettings) => void,
+  onFail: (error: unknown) => void,
+) =>
   findRelatedTelemetry(
     { timestamp: Number(span.start_time), fields: { ...span }, streamName: props.streamName },
     "traces",
@@ -239,7 +259,7 @@ const correlate = (span: Record<string, unknown>, onFail: (error: unknown) => vo
       Math.floor(Number(span.start_time) / 1000),
       Math.floor(Number(span.end_time) / 1000),
     ),
-    { orByName: true },
+    { orByName: true, onSettings },
   )
     .then((result) => result?.correlationData ?? null)
     .catch((error) => {
@@ -255,6 +275,7 @@ async function loadLogs(
   to: number,
   signal: AbortSignal,
   onFail: (error: unknown) => void,
+  onIncomplete: () => void,
 ) {
   const ts = store.state.zoConfig.timestamp_column || "_timestamp";
   const seen = new Set<string>();
@@ -287,8 +308,9 @@ async function loadLogs(
             },
             page_type: "logs",
           })
-          .then((res) =>
-            (res?.data?.hits ?? []).map((hit: any): LogTick => {
+          .then((res) => {
+            if (searchFailed(res?.data) || !Array.isArray(res?.data?.hits)) onIncomplete();
+            return (res?.data?.hits ?? []).map((hit: any): LogTick => {
               const severity = resolveLogSeverity(hit);
               const line = SEVERITY_MESSAGE_FIELDS.map((f) => hit[f]).find(Boolean) ?? "";
               return {
@@ -297,8 +319,8 @@ async function loadLogs(
                 text: `${service.service} ${line}`,
                 spanId: String(service.span.span_id),
               };
-            }),
-          )
+            });
+          })
           .catch((error) => {
             onFail(error);
             return [] as LogTick[];
@@ -326,6 +348,7 @@ async function loadMetric(
   to: number,
   signal: AbortSignal,
   onFail: (error: unknown) => void,
+  onIncomplete: () => void,
 ) {
   const metrics = data?.related_streams.metrics ?? [];
   const type = service.span.db_system || service.span.db_system_name ? "db" : "service";
@@ -345,6 +368,7 @@ async function loadMetric(
       end_time: to,
       step: `${Math.max(1, Math.ceil((to - from) / 30_000_000))}s`,
     });
+    if (res?.data?.warnings?.length) onIncomplete();
     const points = (res?.data?.data?.result?.[0]?.values ?? [])
       .map(([sec, value]: [number, string]) => [Number(sec) * 1_000_000, Number(value)])
       .filter(([, value]: number[]) => Number.isFinite(value)) as [number, number][];
@@ -369,6 +393,7 @@ async function loadPod(
   to: number,
   signal: AbortSignal,
   onFail: (error: unknown) => void,
+  onIncomplete: () => void,
 ) {
   const matchers = {
     ksm: `pod="${escapeLabel(pod)}"`,
@@ -391,6 +416,7 @@ async function loadPod(
         end_time: to + POD_PAD_US,
       }),
     ]);
+    if ([restarts, reasons].some((res) => res?.data?.warnings?.length)) onIncomplete();
     const series = restarts?.data?.data?.result ?? [];
     if (!series.length) return null;
     const atUs = firstRestartUs(series, from, to + POD_PAD_US);
@@ -410,6 +436,25 @@ async function loadPod(
   }
 }
 
+/** The stored login data, which goes when the user signs out in any tab; null too when storage is blocked. */
+function readLogin(): string | null {
+  try {
+    return useLocalUserInfo() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The kept lanes, unless a value they were read with or a setting of their lookups has changed. */
+function takeKept(inputs: unknown[]) {
+  const answer = kept.value;
+  const isSame =
+    answer?.inputs.length === inputs.length &&
+    answer.inputs.every((value, i) => value === inputs[i]) &&
+    answer.settings.every(isLookupCurrent);
+  return isSame ? answer.lanes : null;
+}
+
 let generation = 0;
 let controller: AbortController | undefined;
 onUnmounted(() => {
@@ -426,10 +471,14 @@ async function load() {
   if (!access.value.allowed || !bounds || !props.streamName) return;
   status.value = "loading";
   let failed = false;
+  let incomplete = false;
   controller = new AbortController();
   const { signal } = controller;
   const onFail = (error: unknown) => {
     if (!signal.aborted && !isCancelledRequest(error)) failed = true;
+  };
+  const onIncomplete = () => {
+    incomplete = true;
   };
   const from = Math.floor(bounds.startNs / 1000);
   const to = Math.ceil(bounds.endNs / 1000);
@@ -439,23 +488,43 @@ async function load() {
     .filter(Boolean)
     .slice(0, MAX_PODS);
 
-  const [correlated, podLanes] = await Promise.all([
-    Promise.all(
+  const login = readLogin();
+  const inputs: unknown[] = [login, org(), props.streamName, from, to, pods.length];
+  inputs.push(...pods);
+  for (const { service, span } of services) inputs.push(service, ...Object.entries(span).flat());
+  let loaded = takeKept(inputs);
+  if (!loaded) {
+    kept.value = null;
+    // Until the window has passed, more of its data can arrive.
+    const isPast = Date.now() * 1000 >= to + POD_PAD_US;
+    const settings: LookupSettings[] = [];
+    const correlated = Promise.all(
       services.map((service) =>
-        correlate(service.span, onFail).then((data) => ({ service, data })),
+        correlate(service.span, (used) => settings.push(used), onFail).then((data) => ({
+          service,
+          data,
+        })),
       ),
-    ),
-    Promise.all(pods.map((pod) => loadPod(pod, from, to, signal, onFail))),
-  ]);
-  if (current !== generation) return;
-  const [logLane, metricLanes] = await Promise.all([
-    loadLogs(correlated, from, to + 1, signal, onFail),
-    Promise.all(correlated.map((c) => loadMetric(c, from, to, signal, onFail))),
-  ]);
-  if (current !== generation) return;
-  lanes.value = [logLane, ...podLanes, ...metricLanes].filter((lane): lane is Lane => !!lane);
-  status.value = lanes.value.length ? "ready" : failed ? "failed" : "empty";
-  for (const lane of podLanes) if (lane) emit("pod-state", { pod: lane.pod, state: lane.state });
+    ).then((found) => (signal.aborted ? [] : found));
+    const [all, logLane, podLanes, metricLanes] = await Promise.all([
+      correlated,
+      correlated.then((found) => loadLogs(found, from, to + 1, signal, onFail, onIncomplete)),
+      Promise.all(pods.map((pod) => loadPod(pod, from, to, signal, onFail, onIncomplete))),
+      correlated.then((found) =>
+        Promise.all(found.map((c) => loadMetric(c, from, to, signal, onFail, onIncomplete))),
+      ),
+    ]);
+    if (current !== generation) return;
+    loaded = [logLane, ...podLanes, ...metricLanes].filter((lane): lane is Lane => !!lane);
+    // A failed lookup looks like one without a match, and discovery can find a service later.
+    const isMatched = all.every(({ data }) => data);
+    const isComplete = isMatched && !failed && !incomplete && settings.every(isLookupCurrent);
+    if (login && isPast && isComplete) kept.value = { inputs, settings, lanes: loaded };
+  }
+  lanes.value = loaded;
+  status.value = loaded.length ? "ready" : failed ? "failed" : "empty";
+  for (const lane of loaded)
+    if (lane.kind === "pod") emit("pod-state", { pod: lane.pod, state: lane.state });
 }
 
 // Load More appends spans; the first span id and count say the set changed.

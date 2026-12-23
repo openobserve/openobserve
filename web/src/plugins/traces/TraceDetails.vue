@@ -929,6 +929,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <!-- Same axis as the bars, so hidden with them while a span is open. -->
                 <TraceLanes
                   v-if="showLanes && !(isSidebarOpen && (selectedSpanId || showTraceDetails))"
+                  v-model:kept="keptLanes"
                   class="[scrollbar-gutter:stable] overflow-y-hidden"
                   :spans="effectiveSpanList"
                   :stream-name="currentTraceStreamName"
@@ -2235,6 +2236,8 @@ export default defineComponent({
     // The lanes follow the trace kind until the user flips the switch.
     const lanesOverride = ref<boolean | null>(null);
     const showLanes = computed(() => lanesOverride.value ?? hasLLMSpans.value);
+    // The lanes leave the page with their tab and while a span is open.
+    const keptLanes = shallowRef<InstanceType<typeof TraceLanes>["kept"]>(null);
 
     const hasPreviewableSpans = computed(() => {
       const spans = effectiveSpanList.value;
@@ -4218,6 +4221,7 @@ export default defineComponent({
       timeHeadlines,
       lanesOverride,
       showLanes,
+      keptLanes,
       logsAtUs,
       openLogsAt,
       traceGraphView,

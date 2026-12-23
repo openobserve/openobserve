@@ -40,6 +40,7 @@ vi.mock("@/composables/useEnterpriseUpgradeDialog", () => ({
 }));
 vi.mock("@/composables/useServiceCorrelation", () => ({
   useServiceCorrelation: () => ({ findRelatedTelemetry }),
+  isLookupCurrent: () => true,
 }));
 vi.mock("@/services/search", () => ({
   default: {
@@ -124,6 +125,43 @@ describe("TraceLanes", () => {
     expect(next.aborted).toBe(true);
   });
 
+  it("reads logs and metrics without waiting for the pod", async () => {
+    findRelatedTelemetry.mockResolvedValue({
+      correlationData: {
+        related_streams: {
+          logs: [{ stream_name: "app_logs", filters: { service: "api" } }],
+          metrics: [{ stream_name: "k8s_pod_cpu_usage", filters: { service: "api" } }],
+        },
+      },
+    });
+    search.mockResolvedValue({ data: { hits: [] } });
+    metricsQueryRange.mockReturnValue(new Promise(() => {}));
+    metricsQuery.mockReturnValue(new Promise(() => {}));
+    mountLanes(spans({ k8s_pod_name: "api-0" }));
+    await flushPromises();
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(metricsQueryRange.mock.calls.map(([arg]) => arg.query)).toContain(
+      'max(k8s_pod_cpu_usage{service="api"})',
+    );
+  });
+
+  it("reads nothing more when it leaves during the lookup", async () => {
+    let answer = (_: unknown) => {};
+    findRelatedTelemetry.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const wrapper = mountLanes();
+    wrapper.unmount();
+    answer({
+      correlationData: {
+        related_streams: {
+          logs: [{ stream_name: "app_logs", filters: { service: "api" } }],
+          metrics: [],
+        },
+      },
+    });
+    await flushPromises();
+    expect(search).not.toHaveBeenCalled();
+  });
+
   it("says so in one row when nothing correlates", async () => {
     findRelatedTelemetry.mockResolvedValue(null);
     const wrapper = mountLanes();
@@ -172,7 +210,7 @@ describe("TraceLanes", () => {
         start: Math.floor((START_S * S) / 1000) - 300_000_000,
         end: Math.floor((END_S * S) / 1000) + 300_000_000,
       },
-      { orByName: true },
+      { orByName: true, onSettings: expect.any(Function) },
     ]);
   });
 

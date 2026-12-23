@@ -27,8 +27,10 @@ import type {
   ServiceMetadata,
   FieldAlias,
   CorrelationRequest,
+  ServiceIdentityConfig,
   StreamInfo,
 } from "@/services/service_streams";
+import { serviceStreamKeys } from "@/services/service_streams.querykeys";
 import type {
   TelemetryContext,
   TelemetryType,
@@ -96,6 +98,38 @@ export interface RelatedTelemetryOptions {
   orByName?: boolean;
   /** Cancels the request; the call then rejects instead of reporting a failure. */
   signal?: AbortSignal;
+  /** Gets the settings this lookup uses, for `isLookupCurrent`. */
+  onSettings?: (settings: LookupSettings) => void;
+}
+
+/** The settings a lookup used, each under its cache key, and when the first of them is due again. */
+export interface LookupSettings {
+  used: [queryKey: readonly unknown[], data: FieldAlias[] | ServiceIdentityConfig][];
+  expiresAt: number;
+}
+
+function lookupSettings(
+  org: string,
+  groups: FieldAlias[],
+  identity: ServiceIdentityConfig,
+): LookupSettings {
+  const used: LookupSettings["used"] = [
+    [serviceStreamKeys.semanticGroups(org), groups],
+    [serviceStreamKeys.identityConfig(org), identity],
+  ];
+  const loadedAt = used.map(([key]) => queryClient.getQueryState(key)?.dataUpdatedAt ?? 0);
+  return { used, expiresAt: Math.min(...loadedAt) + SEMANTIC_GROUPS_CACHE_TTL_MS };
+}
+
+/** Whether the settings are not due and still the cached ones; a fallback for failed settings never is. */
+export function isLookupCurrent({ used, expiresAt }: LookupSettings): boolean {
+  return (
+    Date.now() < expiresAt &&
+    used.every(([key, data]) => {
+      const state = queryClient.getQueryState(key);
+      return state?.data === data && !state?.isInvalidated;
+    })
+  );
 }
 
 /**
@@ -148,6 +182,7 @@ export function useServiceCorrelation() {
       place,
       orByName = false,
       signal,
+      onSettings,
     }: RelatedTelemetryOptions = {},
   ): Promise<CorrelationResult | null> {
     error.value = null;
@@ -167,6 +202,7 @@ export function useServiceCorrelation() {
         loadSemanticGroups(),
         loadIdentityConfig(orgIdentifier.value),
       ]);
+      onSettings?.(lookupSettings(orgIdentifier.value, semanticGroups, identityConfig));
 
       if (semanticGroups.length === 0) {
         error.value = gt("traces.noSemanticGroupsAvailable");
