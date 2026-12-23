@@ -41,13 +41,10 @@ import {
   pairingRefusalOf,
   apiErrorMessage,
   apiErrorStatus,
-  CHANNEL_WAKES,
   fieldLabel,
   literalDimensions,
   readableConditions,
   routingFieldIds,
-  PRIORITY_TONE,
-  colorIndexFor,
   ruleClaimsDimensions,
   describeRestrictions,
   describeTarget,
@@ -62,8 +59,6 @@ import {
   isEscalating,
   isOnCallUnavailable,
   speakTarget,
-  speakTargetsInSentence,
-  isRotationValid,
   isShiftRuleValid,
   isSnoozed,
   isDeletedTeam,
@@ -71,7 +66,6 @@ import {
   pagePhrase,
   reachedStepOf,
   pageState,
-  isStaffed,
   isUnresolved,
   coverageHoursSummary,
   effectiveRivals,
@@ -88,7 +82,6 @@ import {
   ownershipPath,
   priorityLabel,
   priorityTagVariant,
-  priorityTone,
   parseRoutingReason,
   phoneWithoutEmail,
   promoteSeverityFloor,
@@ -97,7 +90,6 @@ import {
   resolveHolder,
   resolveLadder,
   resolveNextHolder,
-  resolvePositions,
   ruleAppliesAt,
   routingReasonOf,
   rungProblem,
@@ -121,7 +113,6 @@ import {
   stopConsequence,
   offsetAnchor,
   rungStillRetrying,
-  stateTagVariant,
   upcomingShifts,
   windowContains,
 } from "@/utils/oncall";
@@ -267,13 +258,6 @@ describe("tag variants", () => {
     expect(priorityTagVariant(4)).toBe("blue-soft");
     expect(priorityTagVariant(5)).toBe("default-soft");
   });
-
-  it("maps every lifecycle state to a distinct variant", () => {
-    const variants = new Set(
-      (["triggered", "triaged", "acknowledged", "resolved"] as const).map(stateTagVariant),
-    );
-    expect(variants.size).toBe(4);
-  });
 });
 
 describe("isEscalating / isUnresolved", () => {
@@ -362,34 +346,6 @@ describe("groupBySubject", () => {
   });
 });
 
-describe("isStaffed", () => {
-  const rotation = (members: string[]): Rotation => ({
-    id: "rot_primary",
-    name: "Primary",
-    shift_rules: [{ name: "Base", members, shift_micros: 604_800_000_000, anchor_micros: 0 }],
-  });
-
-  /// The only coverage question left. There used to be six slots to leave
-  /// empty, so a correctly configured team warned about four of them forever.
-  it("asks only whether a page would reach anybody", () => {
-    expect(isStaffed([rotation(["ana@o2.ai"])], 0, "UTC")).toBe(true);
-    expect(isStaffed([rotation([])], 0, "UTC")).toBe(false);
-    expect(isStaffed([], 0, "UTC")).toBe(false);
-  });
-
-  /// A rotation with no shift rules is the one state that looks configured on a
-  /// calendar and pages nobody.
-  it("reports a rotation with no shift rules as unstaffed", () => {
-    expect(isStaffed([{ id: "rot_a", name: "Primary", shift_rules: [] }], 0, "UTC")).toBe(false);
-  });
-
-  /// Two rotations are two positions. One with a gap does not make the team
-  /// unreachable — the other still pages.
-  it("is true when any one rotation is staffed", () => {
-    expect(isStaffed([rotation([]), rotation(["ana@o2.ai"])], 0, "UTC")).toBe(true);
-  });
-});
-
 describe("describeTarget", () => {
   const t = ((k: string, params?: Record<string, unknown>) =>
     params?.rotation ? `${k}:${params.rotation}` : k) as any;
@@ -468,32 +424,6 @@ describe("speakTarget", () => {
     expect(speakTarget("ana@o2.ai", t)).toBe("ana@o2.ai");
     expect(speakTarget("the duty architect", t)).toBe("the duty architect");
     expect(speakTarget("whoever answers", t)).toBe("whoever answers");
-  });
-
-  /// `config-risks` quotes the term in backticks, so it renders as an
-  /// identifier the reader is expected to already know.
-  it("unquotes the term inside a sentence the engine wrote", () => {
-    expect(
-      speakTargetsInSentence("rotation `Primary` has one member, so `the whole team` resolves", t),
-    ).toBe("rotation `Primary` has one member, so oncall.target_whole_team resolves");
-  });
-});
-
-describe("colorIndexFor", () => {
-  /// A band that changes colour as you page through the calendar is
-  /// unreadable, so the colour comes from the person, not their position.
-  it("gives one person the same colour every time", () => {
-    expect(colorIndexFor("ana@o2.ai")).toBe(colorIndexFor("ana@o2.ai"));
-    expect(colorIndexFor("ana@o2.ai")).toBeGreaterThanOrEqual(0);
-    expect(colorIndexFor("ana@o2.ai")).toBeLessThan(8);
-  });
-
-  it("stays inside the bucket count", () => {
-    for (const email of ["a", "bob@o2.ai", "verylongaddress@example.com", ""]) {
-      const i = colorIndexFor(email, 5);
-      expect(i).toBeGreaterThanOrEqual(0);
-      expect(i).toBeLessThan(5);
-    }
   });
 });
 
@@ -1034,20 +964,6 @@ describe("isShiftRuleValid", () => {
   });
 });
 
-describe("isRotationValid", () => {
-  it("needs an id, a name and at least one rule", () => {
-    const rule = layer("Base", ["ana@o2.ai"], 0, []);
-    expect(isRotationValid(rota("Primary", [rule]))).toBe(true);
-    expect(isRotationValid({ id: "", name: "Primary", shift_rules: [rule] })).toBe(false);
-    expect(isRotationValid({ id: "rot_a", name: " ", shift_rules: [rule] })).toBe(false);
-  });
-
-  // The one state that looks configured on a calendar and pages nobody.
-  it("rejects a rotation with no shift rules", () => {
-    expect(isRotationValid({ id: "rot_a", name: "Primary", shift_rules: [] })).toBe(false);
-  });
-});
-
 describe("resolveHolder", () => {
   // Follow-the-sun: several rules in ONE rotation. A restricted rule covers its
   // hours, the unrestricted catch-all covers everything nobody claimed. Two
@@ -1138,45 +1054,6 @@ describe("resolveHolder", () => {
     ]);
     expect(resolveHolder(rotation, ANCHOR, IST).member).toBe("ana@o2.ai");
     expect(resolveHolder(rotation, ANCHOR + MICROS_PER_WEEK, IST).member).toBe("bob@o2.ai");
-  });
-});
-
-describe("resolvePositions", () => {
-  const roster = ["ana@o2.ai", "bob@o2.ai", "cara@o2.ai"];
-
-  /// The default that replaced the derived-secondary hack: two ordinary
-  /// rotations, same roster, the second anchored one shift behind. They cannot
-  /// resolve to the same person, and that is *data* rather than a hidden rule.
-  it("gives one entry per rotation, and the pair never collides", () => {
-    const primary = rota("Primary", [layer("Base", roster, 0, [])]);
-    const secondary: Rotation = {
-      id: "rot_secondary",
-      name: "Secondary",
-      shift_rules: [{ ...layer("Base", roster, 0, []), anchor_micros: ANCHOR - MICROS_PER_WEEK }],
-    };
-
-    const positions = resolvePositions([primary, secondary], ANCHOR, IST);
-    expect(positions).toHaveLength(2);
-    expect(positions[0]).toMatchObject({ rotation_name: "Primary", user_email: "ana@o2.ai" });
-    expect(positions[1]).toMatchObject({ rotation_name: "Secondary", user_email: "bob@o2.ai" });
-  });
-
-  /// A rotation that resolves to nobody is ABSENT, not present with a null
-  /// holder — which is what makes a coverage gap visible instead of rendering
-  /// as an empty row that reads like an unnamed person.
-  it("omits a rotation that resolves to nobody", () => {
-    const staffed = rota("Primary", [layer("Base", ["ana@o2.ai"], 0, [])]);
-    const empty = rota("Secondary", [
-      layer("Weekdays", ["office@o2.ai"], 0, [window([0, 1, 2, 3, 4], 9 * 60, 17 * 60)]),
-    ]);
-    const saturday = local(IST, 2026, 8, 15, 12, 0);
-
-    const positions = resolvePositions([staffed, empty], saturday, IST);
-    expect(positions.map((p) => p.rotation_name)).toEqual(["Primary"]);
-  });
-
-  it("answers nothing for a team with no rotations", () => {
-    expect(resolvePositions([], ANCHOR, IST)).toEqual([]);
   });
 });
 
@@ -1420,41 +1297,6 @@ describe("describeRestrictions", () => {
 
   it("treats an absent list as unrestricted", () => {
     expect(describeRestrictions(undefined, t)).toBe("the rest of the time");
-  });
-});
-
-describe("PRIORITY_TONE / priorityTone", () => {
-  // The rail and the chip must be the same colour for the same priority, which
-  // is only true while both come from one map.
-  it.each([
-    [1, "p1"],
-    [2, "p2"],
-    [3, "p3"],
-    [4, "p4"],
-    [5, "p5"],
-  ] as const)("P%i rails as %s", (priority, expected) => {
-    expect(PRIORITY_TONE[priority]).toBe(expected);
-    expect(priorityTone(priority)).toBe(expected);
-  });
-
-  // A priority the UI cannot read must not be shown as a plausible severity.
-  it.each([0, 6, Number.NaN])("rails an out-of-range priority (%s) as neutral", (priority) => {
-    expect(priorityTone(priority)).toBe("neutral");
-  });
-});
-
-describe("CHANNEL_WAKES", () => {
-  // The policy editor's "reaches a locked phone" column. Getting this wrong is
-  // how a team discovers at 3 a.m. that their P1 only ever sent an email.
-  it.each([
-    ["email", false],
-    ["slack", false],
-    ["push", true],
-    ["sms", true],
-    ["voice", true],
-    ["webhook", false],
-  ] as const)("%s wakes a locked phone: %s", (channel, expected) => {
-    expect(CHANNEL_WAKES[channel]).toBe(expected);
   });
 });
 

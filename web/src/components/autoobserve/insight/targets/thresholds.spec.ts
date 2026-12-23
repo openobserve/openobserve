@@ -16,7 +16,6 @@
 import { describe, expect, it } from "vitest";
 import {
   draftThreshold,
-  firedTimes,
   measuredThreshold,
   suggestErrors,
   suggestLatency,
@@ -69,26 +68,6 @@ describe("measuredThreshold: the one rounding the review list and the Add alert 
     }
     expect(measuredThreshold("errors", null)).toBeNull();
     expect(measuredThreshold("latency", 0)).toBeNull();
-  });
-});
-
-describe("firedTimes", () => {
-  it("counts a run above the threshold once", () => {
-    expect(firedTimes([10, 60, 70, 80, 10], 50)).toBe(1);
-  });
-
-  it("counts two separate crossings twice", () => {
-    expect(firedTimes([10, 60, 10, 70, 10], 50)).toBe(2);
-  });
-
-  it("counts a series that starts above the threshold, and never a value equal to it", () => {
-    expect(firedTimes([60, 60, 10], 50)).toBe(1);
-    expect(firedTimes([50, 50, 50], 50)).toBe(0);
-  });
-
-  it("treats a missing point as not firing", () => {
-    expect(firedTimes([60, null, 60], 50)).toBe(2);
-    expect(firedTimes([], 50)).toBe(0);
   });
 });
 

@@ -135,7 +135,6 @@ export function deployMarkers(
       };
     });
 }
-export type ChartDeployMarker = ReturnType<typeof deployMarkers>[number];
 /** The build a deploy brought in, named against the build it replaced. */
 export function deployBuildLabel(marker: DeployMarker, t: TranslateFn) {
   return buildLabel(marker, previousBuild(marker), t);

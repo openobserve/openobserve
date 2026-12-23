@@ -131,17 +131,6 @@ export interface DbTotalsRow {
   fp_version?: number;
 }
 
-/** An `error_class`-grain row: per-status-code error counts. */
-export interface ErrorClassRow {
-  fingerprint: string;
-  db_system: string;
-  db_instance: string;
-  env?: string;
-  /** Driver/engine status code, or the literal `unknown`. */
-  status_code: string;
-  errors?: number;
-}
-
 /**
  * One point of a per-fingerprint series. A point with `below_top_n` and no
  * metrics means "ranked below top-N in this window" — NEVER zero. Rendering it

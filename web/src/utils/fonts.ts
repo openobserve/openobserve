@@ -107,9 +107,3 @@ export const withChartFont = <T extends Record<string, any>>(options: T): T => {
     textStyle: { fontFamily: getFontSans(), ...(options.textStyle ?? {}) },
   };
 };
-
-/** Test-only: drop the cached values so a fresh token read happens. */
-export const __resetFontCache = (): void => {
-  sansCache = undefined;
-  monoCache = undefined;
-};

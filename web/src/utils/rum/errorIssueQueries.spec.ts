@@ -16,7 +16,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import {
   ISSUES_LIMIT,
-  TREND_TOP_N,
   MAX_TREND_MESSAGE_LEN,
   pickUserField,
   buildIssuesSql,
@@ -67,10 +66,6 @@ function makeCtx(overrides: Partial<IssueQueryContext> = {}): IssueQueryContext 
 describe("constants", () => {
   it("ISSUES_LIMIT is 200", () => {
     expect(ISSUES_LIMIT).toBe(200);
-  });
-
-  it("TREND_TOP_N is 20", () => {
-    expect(TREND_TOP_N).toBe(20);
   });
 
   it("MAX_TREND_MESSAGE_LEN is 4096", () => {

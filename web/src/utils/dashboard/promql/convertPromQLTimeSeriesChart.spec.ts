@@ -32,7 +32,6 @@ vi.mock("./shared/axisBuilder", () => ({
 
 vi.mock("./shared/gridBuilder", () => ({
   buildDynamicGrid: vi.fn(() => ({ left: "10%", right: "10%" })),
-  buildLegendConfig: vi.fn(() => ({ show: true })),
 }));
 
 vi.mock("../colorPalette", () => ({

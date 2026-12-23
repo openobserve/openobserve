@@ -72,18 +72,6 @@ export const getAllSpanColors = (_theme: "light" | "dark" = "light"): string[] =
 };
 
 /**
- * Trace UI color utilities
- */
-export const traceUIColors = {
-  surface: "var(--color-trace-surface)",
-  border: "var(--color-trace-border)",
-  textPrimary: "var(--color-trace-text-primary)",
-  textSecondary: "var(--color-trace-text-secondary)",
-  hover: "var(--color-trace-hover)",
-  selected: "var(--color-trace-selected)",
-};
-
-/**
  * Threshold on WCAG relative luminance for flipping text from white to black.
  *
  * 0.179 is the point where a background contrasts equally against both, so it
@@ -141,14 +129,4 @@ export const getContrastTextColor = (backgroundColor: string): "white" | "black"
   const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
   return luminance > CONTRAST_LUMINANCE_THRESHOLD ? "black" : "white";
-};
-
-/**
- * Status colors (error, success, warning)
- */
-export const statusColors = {
-  error: "var(--color-status-error-text)",
-  success: "var(--color-status-success-text)",
-  warning: "var(--color-status-warning-text)",
-  info: "var(--color-status-info-text)",
 };

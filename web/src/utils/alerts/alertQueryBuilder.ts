@@ -39,41 +39,6 @@ export interface AlertFormData {
   query_condition: QueryCondition;
 }
 
-export const getFormattedCondition = (column: string, operator: string, value: number | string) => {
-  let condition = "";
-  switch (operator) {
-    case "=":
-    case "<>":
-    case "<":
-    case ">":
-    case "<=":
-    case ">=":
-      condition = column + ` ${operator} ${value}`;
-      break;
-    //this is done because when we get from BE the response includes the operator in lowercase
-    //so we need to handle it separately
-    case "contains":
-      condition = column + ` LIKE '%${value}%'`;
-      break;
-    //this is done because when we get from BE the response includes the operator in lowercase and converted NotContains to not_contains
-    //so we need to handle it separately
-    case "not_contains":
-      condition = column + ` NOT LIKE '%${value}%'`;
-      break;
-    case "Contains":
-      condition = column + ` LIKE '%${value}%'`;
-      break;
-    //this is done because in the FE we are not converting the operator to lowercase
-    case "NotContains":
-      condition = column + ` NOT LIKE '%${value}%'`;
-      break;
-    default:
-      condition = column + ` ${operator} ${value}`;
-      break;
-  }
-  return condition;
-};
-
 export const generateWhereClause = (group: any, streamFieldsMap: StreamFieldsMap) => {
   // V2 FORMAT: Uses filterType, logicalOperator, and conditions array
   // Uses shared buildConditionsString utility for consistency with UI preview

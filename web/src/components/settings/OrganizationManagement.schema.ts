@@ -39,8 +39,6 @@ export const makeExtendTrialSchema = (t: TranslateFn) =>
 
 export type ExtendTrialForm = z.infer<ReturnType<typeof makeExtendTrialSchema>>;
 
-export const extendTrialDefaults = (): ExtendTrialForm => ({ extendedTrial: 1 });
-
 // ── AI credit allowance dialog ───────────────────────────────────────────────
 export const makeAiCreditsSchema = (t: TranslateFn) =>
   z.object({

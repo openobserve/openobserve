@@ -27,5 +27,3 @@ export const makeOnCallAwaySchema = (t: TranslateFn, now: () => number = () => D
       message: t("oncall.coverWindowPast"),
       path: ["window"],
     });
-
-export type OnCallAwayValue = z.infer<ReturnType<typeof makeOnCallAwaySchema>>;

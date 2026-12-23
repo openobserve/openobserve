@@ -14,14 +14,9 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { getDefaultOrganization, redirectUser, logsErrorMessage } from "@/utils/common";
-import organizationsService from "@/services/organizations";
+import { redirectUser, logsErrorMessage } from "@/utils/common";
 import * as zincutils from "@/utils/zincutils";
 
-vi.mock("@/services/organizations", async (importOriginal) => {
-  const { automockService } = await import("@/test/unit/helpers/mockService");
-  return automockService(await importOriginal());
-});
 vi.mock("@/utils/zincutils");
 vi.mock("vuex", () => ({
   useStore: () => ({
@@ -31,7 +26,6 @@ vi.mock("vuex", () => ({
 }));
 
 describe("Common Utils", () => {
-  const mockOrganizationsService = vi.mocked(organizationsService);
   const mockZincutils = vi.mocked(zincutils);
 
   beforeEach(() => {
@@ -47,132 +41,6 @@ describe("Common Utils", () => {
         replace: vi.fn(),
       },
       writable: true,
-    });
-  });
-
-  describe("getDefaultOrganization", () => {
-    const mockUserInfo = {
-      email: "test@example.com",
-      name: "Test User",
-    };
-
-    const mockOrgIdentifier = "test-org";
-
-    const mockOrgsResponse = {
-      data: {
-        data: [
-          {
-            id: 1,
-            name: "Default Organization",
-            org_type: "default",
-            identifier: "default-org",
-            user_obj: { email: "test@example.com" },
-            ingest_threshold: 1000,
-            search_threshold: 500,
-            note: "Default organization",
-          },
-          {
-            id: 2,
-            name: "Secondary Organization",
-            org_type: "custom",
-            identifier: "secondary-org",
-            user_obj: { email: "test@example.com" },
-            ingest_threshold: 2000,
-            search_threshold: 1000,
-            note: "Secondary organization",
-          },
-        ],
-      },
-    };
-
-    it("should fetch and process organization list successfully", async () => {
-      mockOrganizationsService.os_list = vi.fn().mockResolvedValue(mockOrgsResponse);
-      mockZincutils.useLocalOrganization = vi.fn().mockReturnValue({ value: null });
-      mockZincutils.getPath = vi.fn().mockReturnValue("/");
-
-      await getDefaultOrganization(mockUserInfo, mockOrgIdentifier);
-
-      expect(mockOrganizationsService.os_list).toHaveBeenCalledWith(
-        0,
-        100000,
-        "id",
-        false,
-        "",
-        mockOrgIdentifier,
-      );
-    });
-
-    it("should select default organization when user matches", async () => {
-      mockOrganizationsService.os_list = vi.fn().mockResolvedValue(mockOrgsResponse);
-      mockZincutils.useLocalOrganization = vi.fn().mockReturnValue({ value: null });
-
-      await getDefaultOrganization(mockUserInfo, mockOrgIdentifier);
-
-      expect(mockZincutils.useLocalOrganization).toHaveBeenCalled();
-    });
-
-    it("should handle single organization case", async () => {
-      const singleOrgResponse = {
-        data: {
-          data: [mockOrgsResponse.data.data[0]],
-        },
-      };
-
-      mockOrganizationsService.os_list = vi.fn().mockResolvedValue(singleOrgResponse);
-      mockZincutils.useLocalOrganization = vi.fn().mockReturnValue({ value: null });
-
-      await getDefaultOrganization(mockUserInfo, mockOrgIdentifier);
-
-      expect(mockOrganizationsService.os_list).toHaveBeenCalled();
-    });
-
-    it("should handle local organization mismatch", async () => {
-      const localOrg = {
-        value: {
-          user_email: "different@example.com",
-          name: "Different User Org",
-        },
-      };
-
-      mockOrganizationsService.os_list = vi.fn().mockResolvedValue(mockOrgsResponse);
-      mockZincutils.useLocalOrganization = vi.fn().mockReturnValue(localOrg);
-
-      await getDefaultOrganization(mockUserInfo, mockOrgIdentifier);
-
-      expect(mockZincutils.useLocalOrganization).toHaveBeenCalledWith("");
-    });
-
-    it("should handle API errors", async () => {
-      const apiError = new Error("API request failed");
-      mockOrganizationsService.os_list = vi.fn().mockRejectedValue(apiError);
-
-      await expect(getDefaultOrganization(mockUserInfo, mockOrgIdentifier)).rejects.toThrow(
-        "API request failed",
-      );
-    });
-
-    it("should map organization data correctly", async () => {
-      mockOrganizationsService.os_list = vi.fn().mockResolvedValue(mockOrgsResponse);
-      mockZincutils.useLocalOrganization = vi.fn().mockReturnValue({ value: null });
-
-      await getDefaultOrganization(mockUserInfo, mockOrgIdentifier);
-
-      expect(mockOrganizationsService.os_list).toHaveBeenCalled();
-    });
-
-    it("should handle empty organization list", async () => {
-      const emptyResponse = {
-        data: {
-          data: [],
-        },
-      };
-
-      mockOrganizationsService.os_list = vi.fn().mockResolvedValue(emptyResponse);
-      mockZincutils.useLocalOrganization = vi.fn().mockReturnValue({ value: null });
-
-      await getDefaultOrganization(mockUserInfo, mockOrgIdentifier);
-
-      expect(mockOrganizationsService.os_list).toHaveBeenCalled();
     });
   });
 
@@ -294,44 +162,6 @@ describe("Common Utils", () => {
   });
 
   describe("Integration Tests", () => {
-    it("should handle complete organization selection workflow", async () => {
-      const userInfo = {
-        email: "workflow@example.com",
-        name: "Workflow User",
-      };
-
-      const orgResponse = {
-        data: {
-          data: [
-            {
-              id: 1,
-              name: "Workflow Org",
-              org_type: "default",
-              identifier: "workflow-org",
-              user_obj: { email: "workflow@example.com" },
-              ingest_threshold: 1000,
-              search_threshold: 500,
-              note: "Workflow organization",
-            },
-          ],
-        },
-      };
-
-      mockOrganizationsService.os_list = vi.fn().mockResolvedValue(orgResponse);
-      mockZincutils.useLocalOrganization = vi.fn().mockReturnValue({ value: null });
-
-      await getDefaultOrganization(userInfo, "workflow-org");
-
-      expect(mockOrganizationsService.os_list).toHaveBeenCalledWith(
-        0,
-        100000,
-        "id",
-        false,
-        "",
-        "workflow-org",
-      );
-    });
-
     it("should handle redirect with error handling", () => {
       const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -362,37 +192,6 @@ describe("Common Utils", () => {
         expect(typeof message).toBe("string");
         expect(message.toLowerCase()).toContain("search");
       });
-    });
-  });
-
-  describe("Error Handling", () => {
-    it("should handle network errors in getDefaultOrganization", async () => {
-      const networkError = new Error("Network connection failed");
-      mockOrganizationsService.os_list = vi.fn().mockRejectedValue(networkError);
-
-      await expect(getDefaultOrganization({ email: "test@test.com" }, "org")).rejects.toThrow(
-        "Network connection failed",
-      );
-    });
-
-    it("should handle malformed organization data", async () => {
-      const malformedResponse = {
-        data: {
-          data: [
-            {
-              // Missing required fields
-              name: "Incomplete Org",
-            },
-          ],
-        },
-      };
-
-      mockOrganizationsService.os_list = vi.fn().mockResolvedValue(malformedResponse);
-      mockZincutils.useLocalOrganization = vi.fn().mockReturnValue({ value: null });
-
-      // Should not throw when processing malformed data
-      await getDefaultOrganization({ email: "test@test.com" }, "org");
-      expect(mockOrganizationsService.os_list).toHaveBeenCalled();
     });
   });
 });

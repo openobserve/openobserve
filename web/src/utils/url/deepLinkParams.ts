@@ -77,18 +77,6 @@ export const parseQueryIndices = (
   return Array.from(indices).sort((a, b) => a - b);
 };
 
-export const hasAnyDeepLinkParam = (
-  query: Record<string, any>,
-  registry: ParamDescriptor[],
-): boolean =>
-  registry.some((d) =>
-    keysOf(d).some((key) => {
-      if (query[key] != null) return true;
-      if (d.scope === "panel") return false;
-      return Object.keys(query).some((k) => k.startsWith(`${key}.`));
-    }),
-  );
-
 export const buildUrlFromRegistry = (url: URL, registry: ParamDescriptor[], intent: any): URL => {
   const p = url.searchParams;
 

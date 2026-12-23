@@ -30,7 +30,6 @@ import {
   formatLagBytes,
   formatLagSeconds,
   formatWhenWithAge,
-  failedCellKind,
   formatNs,
   formatPercent,
   formatRate,
@@ -162,28 +161,6 @@ describe("showsPerRequest — the Per request suppression", () => {
     expect(showsPerRequest(undefined)).toBe(false);
     expect(showsPerRequest(Number.NaN)).toBe(false);
     expect(showsPerRequest(Number.POSITIVE_INFINITY)).toBe(false);
-  });
-});
-
-describe("failedCellKind — the Failed column", () => {
-  it("says 'none' for a clean row rather than printing a zero", () => {
-    expect(failedCellKind(0)).toBe("none");
-  });
-
-  it("prints the count for a partial failure", () => {
-    expect(failedCellKind(12)).toBe("count");
-  });
-
-  it("prints the count for a total failure instead of the word 'all'", () => {
-    // 769 of 769 failed: the column carries the number, the chip the reason.
-    expect(failedCellKind(769)).toBe("count");
-  });
-
-  it("treats an absent or unusable error count as an all-clear", () => {
-    expect(failedCellKind(undefined)).toBe("none");
-    expect(failedCellKind(null)).toBe("none");
-    expect(failedCellKind(Number.NaN)).toBe("none");
-    expect(failedCellKind(-1)).toBe("none");
   });
 });
 

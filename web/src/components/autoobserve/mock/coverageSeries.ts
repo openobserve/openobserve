@@ -57,26 +57,6 @@ export const STEPS: Record<ChartRange, { count: number; stepMs: number }> = {
 
 export const CHART_SIGNALS: Signal[] = ["requests", "errors", "latency", "saturation"];
 
-// One accent per metric, so the four charts and their tiles read apart at a glance.
-export const ACCENT: Record<Signal, `--${string}`> = {
-  requests: "--color-chart-series-1",
-  errors: "--color-chart-series-5",
-  latency: "--color-chart-series-9",
-  saturation: "--color-chart-series-5",
-  logPatterns: "--color-chart-series-7",
-  dependencies: "--color-chart-series-9",
-};
-
-// Where a rise is bad; requests are reported without a verdict.
-export const RISE_IS_BAD: Record<Signal, boolean | null> = {
-  requests: null,
-  errors: true,
-  latency: true,
-  saturation: true,
-  logPatterns: true,
-  dependencies: true,
-};
-
 export const DEMO_END = new Date(`${DAY_DATE.today}T${DEMO_NOW}:00`).getTime();
 
 export const seed = (text: string) =>
@@ -350,14 +330,3 @@ export const seriesFor = (
 };
 
 const round = (v: number) => (v >= 100 ? Math.round(v) : Number(v.toPrecision(3)));
-
-export const formatValue = ({ unit, max, rate }: MetricDef, value: number) => {
-  const n = (digits: number) => value.toLocaleString(undefined, { maximumFractionDigits: digits });
-  if (unit === "percent") return `${n(value < 1 ? 2 : 1)}%`;
-  if (unit === "ms") return value >= 1000 ? `${(value / 1000).toFixed(1)} s` : `${n(1)} ms`;
-  if (unit === "seconds") return `${n(1)} s`;
-  if (unit === "perSec") return `${n(value < 10 ? 1 : 0)} ${rate ?? "/s"}`;
-  // A quiet service's errors or an alert's threshold sit well under 1/min, which one decimal would show as 0.
-  if (unit === "perMin") return `${n(value > 0 && value < 0.1 ? 3 : value < 1 ? 2 : 1)}/min`;
-  return max ? `${n(0)} / ${max}` : n(0);
-};
