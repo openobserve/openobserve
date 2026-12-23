@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { onBeforeUnmount, ref, shallowRef } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef } from "vue";
 import type { CachedAnswer, SelectionCache } from "../llmInsightsCache";
 import { useInsightsLoad, type InsightsView } from "./useInsightsLoad";
 import { useLLMStreamQuery } from "./useLLMStreamQuery";
@@ -31,16 +31,18 @@ export interface ShownAnswer<V extends InsightsView, A> {
 export function useShownAnswer<V extends InsightsView, A>(cache: SelectionCache<CachedAnswer<A>>) {
   const page = useInsightsLoad();
   const { executeQuery, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
-  // null: nothing is known yet, which a panel must not report as "none".
-  const shown = shallowRef<ShownAnswer<V, A> | null>(null);
-  const loading = ref(false);
+  const last = shallowRef<ShownAnswer<V, A> | null>(null);
+  // null: nothing is known of what the page names, which a panel must not report as "none".
+  const shown = computed(() => (page.fits(last.value?.view) ? last.value : null));
+  const asking = ref(false);
+  const loading = computed(() => asking.value || (page.isLoading() && !shown.value));
   let seq = 0;
   let lastRefreshKey: number | undefined;
 
   function stop() {
     seq++;
     cancelAll();
-    loading.value = false;
+    asking.value = false;
   }
 
   /** Shows the answer for `view`; `ask` runs only when it is not cached or the page was refreshed. */
@@ -55,14 +57,14 @@ export function useShownAnswer<V extends InsightsView, A>(cache: SelectionCache<
     const cached = forced ? undefined : cache.get(cacheKey);
     if (cached) {
       const { answer, startTime, endTime } = cached;
-      shown.value = { view: { ...view, startTime, endTime }, answer, partialReasons: null };
+      last.value = { view: { ...view, startTime, endTime }, answer, partialReasons: null };
       return;
     }
     const mine = seq;
     const signal = page.signal();
     const isLate = () => signal.aborted || mine !== seq;
     const generation = cache.getGeneration();
-    loading.value = true;
+    asking.value = true;
     let answer: A | null = null;
     let partialReasons: string[] | null = null;
     let asked = false;
@@ -82,15 +84,12 @@ export function useShownAnswer<V extends InsightsView, A>(cache: SelectionCache<
     if (asked && answer !== null && !partialReasons) {
       cache.set(cacheKey, { answer, startTime: view.startTime, endTime: view.endTime }, generation);
     }
-    shown.value = { view, answer, partialReasons };
-    loading.value = false;
+    last.value = { view, answer, partialReasons };
+    asking.value = false;
   }
 
-  page.onEnd(() => {
-    stop();
-    if (shown.value?.view.key !== page.viewKey()) shown.value = null;
-  });
+  page.onEnd(stop);
   onBeforeUnmount(stop);
 
-  return { shown, loading, load };
+  return { shown, loading, load, viewKey: page.viewKey };
 }

@@ -119,7 +119,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :applied="searchQuery"
           :start-time="startTime"
           :end-time="endTime"
-          :error="searchError || (hasActiveFilters && error && !kpiPending ? error : undefined)"
+          :error="searchError || (hasActiveFilters && kpiError ? kpiError : undefined)"
           :rejected="rejectedSearch"
           @apply="applySearch"
         />
@@ -238,13 +238,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <!-- A failed request, even a filter on first load, is a different signal from "no data yet". -->
       <OEmptyState
-        v-else-if="error && !kpiPending && (hasLoadedOnce || hasActiveFilters)"
+        v-else-if="kpiError && (hasLoadedOnce || hasActiveFilters)"
         size="hero"
         illustration="broken-panel"
         variant="error"
         data-test="llm-insights-empty-error"
         :title="t('traces.lLMInsightsDashboard.failedToLoad')"
-        :description="raw(error || '')"
+        :description="raw(kpiError || '')"
         :actions="[{ id: 'retry', icon: 'refresh', titleKey: 'traces.lLMInsightsDashboard.retry' }]"
         @action="loadInsights()"
       />
@@ -395,14 +395,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="mt-2.5"
           @open-compare="(p) => enterCompareMode({ a: p.prev.version!, b: p.next.version! })"
         />
-        <!-- KPI strip: keep a skeleton until the first KPI result lands so the
-           cards never flash zeros. The panels below render regardless, so
+        <!-- KPI strip: keep a skeleton until a KPI result of what the page names lands,
+           so the cards never flash zeros or another view. The panels below render regardless, so
            their queries fire in parallel with the KPI fetch. -->
-        <LLMInsightsSkeleton
-          v-if="kpiLoading || kpiPending || !hasLoadedOnce"
-          kpi-only
-          class="mb-2.5"
-        />
+        <LLMInsightsSkeleton v-if="kpiLoading || kpiPending || !kpiFits" kpi-only class="mb-2.5" />
         <!-- KPI Cards Row -->
         <template v-else>
           <div v-if="kpiPartialReasons" class="mt-2.5 flex justify-end">
@@ -732,11 +728,14 @@ const localRefreshGen = ref(0);
 let lastPageRefreshKey = props.refreshKey ?? 0;
 const effectiveRefreshKey = computed(() => (props.refreshKey ?? 0) + localRefreshGen.value);
 let disposed = false;
-const pageLoad = provideInsightsLoad(() => [
-  store.state.selectedOrganization?.identifier ?? "",
-  effectiveStream.value,
-  scopeClause.value,
-]);
+const pageLoad = provideInsightsLoad(
+  () => [
+    store.state.selectedOrganization?.identifier ?? "",
+    effectiveStream.value,
+    scopeClause.value,
+  ],
+  () => loadInFlight.value,
+);
 
 const {
   kpi,
@@ -754,6 +753,11 @@ const {
   availableStreams,
   streamsLoaded,
 } = useLLMInsights();
+const cancelView = useAiCancelViewState();
+const kpiFits = computed(() => pageLoad.fits(kpiView.value));
+// The body and its stamp stand on the KPIs; each panel under them checks what it holds itself.
+cancelView?.keepWhile(() => kpiFits.value);
+const kpiError = computed(() => (kpiFits.value && !kpiPending.value ? error.value : null));
 
 // AI data health also feeds the Total Cost tile's unpriced note.
 const {
@@ -768,7 +772,7 @@ const {
   fetchSamples,
   reset: resetDataHealth,
   cancel: cancelDataHealth,
-} = useLLMDataHealth();
+} = useLLMDataHealth(pageLoad.fits);
 const unpriced = computed(() => unpricedSummary(dataHealth.value));
 // The server lists the top 20 unpriced models; the tile and chart notes say so when there are more.
 const unpricedModelNames = computed(() => {
@@ -1256,7 +1260,6 @@ function setFilter(dim: FilterDim, value: string) {
 // cheap) first; the wide-window `listVersionsForCompare` call is what actually
 // feeds the compare bar once entered (enumeration covers the retention window
 // and the page date-picker window, whichever reaches further back).
-const cancelView = useAiCancelViewState();
 const compareMode = ref(false);
 const compareVersionList = ref<GenAiAgentListItem[]>([]);
 // The pair to open on (Release watch's card); null lets the view pick latest vs previous.
@@ -1350,7 +1353,7 @@ const pageWindow = () => ({
 function leaveCompareMode() {
   exitCompareMode();
   if (cancelView?.cancelled.value || loadInFlight.value) return;
-  if (kpiView.value && kpiView.value.key !== pageLoad.viewKey()) void loadInsights();
+  if (kpiView.value && !kpiFits.value) void loadInsights();
 }
 
 async function onCompareRun(payload: {
@@ -1715,8 +1718,7 @@ const hasData = computed(() => kpi.value.requestCount > 0);
 // chosen stream lacks LLM instrumentation. Detect that specific case so we
 // can show a friendly empty state instead of the generic error fallback.
 const streamHasNoLLMFields = computed(() => {
-  if (!error.value || kpiPending.value) return false;
-  const msg = String(error.value);
+  const msg = kpiError.value ?? "";
   return /No field named\s+gen_ai_/i.test(msg);
 });
 
@@ -1741,6 +1743,7 @@ const isEmpty = computed<boolean>(
         !hasEligibleStream.value) ||
       (largeStreamBytes.value === null &&
         hasLoadedOnce.value &&
+        kpiFits.value &&
         !hasData.value &&
         // A partial zero does not prove the window is empty.
         !kpiPartialReasons.value &&
@@ -1982,6 +1985,15 @@ function endWithoutQueries() {
   resetDataHealth();
 }
 
+/** Stops the totals and the health check of the load before; what was shown stays. */
+function endNumbers() {
+  // cancelAll ends `kpiLoading`, which its watcher stamps as a run; an ended load is not one.
+  const stamped = lastRunAt.value;
+  cancelAll();
+  lastRunAt.value = stamped;
+  cancelDataHealth();
+}
+
 // Single fetch entry point. Always pulls from the current props (which the
 // parent keeps in sync via `recomputeInsightsTimeRange`). Stream selector
 // changes, refresh button, and onMounted all funnel through here. `force`
@@ -1997,6 +2009,8 @@ async function loadInsights(
   const load = pageLoad.signal();
   const isLate = () => load.aborted || mine !== loadSeq;
   loadInFlight.value = true;
+  // Before the waits below: an answer for the view left behind would replace what still fits.
+  endNumbers();
   try {
     const force = opts?.force ?? false;
     const start = startTime ?? props.startTime;
@@ -2226,11 +2240,7 @@ pageLoad.onEnd(() => {
   loadInFlight.value = false;
   switching.value = false;
   kpiPending.value = false;
-  // cancelAll ends `kpiLoading`, which the watcher above stamps as a run; an ended load is not one.
-  const stamped = lastRunAt.value;
-  cancelAll();
-  lastRunAt.value = stamped;
-  cancelDataHealth(pageLoad.viewKey());
+  endNumbers();
   versionCompare.cancel();
   // A stopped filter check never settles, so its overlay ends here.
   checkingFilter.value = false;

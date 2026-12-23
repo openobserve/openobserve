@@ -113,6 +113,33 @@ describe("ReleaseWatchCard", () => {
     expect(mockExecuteQuery).toHaveBeenCalled();
   });
 
+  it("keeps its numbers while a refresh runs, but not those a mute kept from being refreshed", async () => {
+    const row = { traces: 40, sessions: 40 };
+    mockExecuteQuery.mockImplementation(async () => [row]);
+    const v2 = variant("2", 1_700_100_000_000_000);
+    const wrapper = mount(ReleaseWatchCard, {
+      props: { variants: [variant("1", 1_700_000_000_000_000), v2], stream: "s1", refreshKey: 0 },
+    });
+    await flushPromises();
+    const card = () => wrapper.find('[data-test="release-watch-card"]').exists();
+    expect(card()).toBe(true);
+
+    mockExecuteQuery.mockImplementation(() => new Promise<unknown[]>(() => {}));
+    // A refresh empties the page's caches.
+    clearInsightsCaches();
+    await wrapper.setProps({ refreshKey: 1 });
+    await flushPromises();
+    expect(card()).toBe(true);
+
+    await wrapper.find('[data-test="release-watch-mute"]').trigger("click");
+    await wrapper.setProps({ refreshKey: 2 });
+    mockExecuteQuery.mockClear();
+    await wrapper.find('[data-test="release-watch-unmute"]').trigger("click");
+    await flushPromises();
+    expect(mockExecuteQuery).toHaveBeenCalled();
+    expect(card()).toBe(false);
+  });
+
   it("does not cache failed comparisons and does not query if unmounted during getStream", async () => {
     const v1 = variant("1", 1_700_000_000_000_000);
     const v2 = variant("2", 1_700_100_000_000_000);

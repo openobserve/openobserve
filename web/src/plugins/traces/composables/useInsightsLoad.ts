@@ -39,6 +39,10 @@ export interface InsightsLoad {
   signal: () => AbortSignal;
   /** `InsightsView.key` of what the page stands on now. */
   viewKey: () => string;
+  /** Whether a result asked for `view` may show: only while the page names that view. Nothing else decides. */
+  fits: (view: Pick<InsightsView, "key"> | null | undefined) => boolean;
+  /** The page loads, so a panel with nothing that fits is waiting for it. */
+  isLoading: () => boolean;
   /** Runs when the load ends, to stop requests and settle what is shown. */
   onEnd: (handler: () => void) => void;
 }
@@ -46,7 +50,7 @@ export interface InsightsLoad {
 const INSIGHTS_LOAD: InjectionKey<InsightsLoad> = Symbol("insightsLoad");
 
 /** The page's one load token: `end` (Cancel, another organization, leaving) drops every answer still on its way. */
-export function provideInsightsLoad(selection: () => unknown) {
+export function provideInsightsLoad(selection: () => unknown, isLoading: () => boolean) {
   const page = useAiCancelViewState();
   useAiViewKey(selection);
   const handlers = new Set<() => void>();
@@ -59,10 +63,12 @@ export function provideInsightsLoad(selection: () => unknown) {
     handlers.forEach((handler) => handler());
   }
 
+  const viewKey = () => page?.viewKey() ?? JSON.stringify(selection());
   const load: InsightsLoad = {
     signal: () => controller.signal,
-    // The Cancel gate's key, so a panel keeps its result exactly when the page keeps its data.
-    viewKey: () => page?.viewKey() ?? JSON.stringify(selection()),
+    viewKey,
+    fits: (view) => view?.key === viewKey(),
+    isLoading,
     onEnd: (handler) => {
       handlers.add(handler);
       onBeforeUnmount(() => handlers.delete(handler));
@@ -80,7 +86,13 @@ export function provideInsightsLoad(selection: () => unknown) {
 export function useInsightsLoad(): InsightsLoad {
   return inject(
     INSIGHTS_LOAD,
-    () => ({ signal: () => new AbortController().signal, viewKey: () => "", onEnd: () => {} }),
+    () => ({
+      signal: () => new AbortController().signal,
+      viewKey: () => "",
+      fits: (view) => !!view,
+      isLoading: () => false,
+      onEnd: () => {},
+    }),
     true,
   );
 }

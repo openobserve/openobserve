@@ -134,6 +134,7 @@ import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import useStreams from "@/composables/useStreams";
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
+import { useInsightsLoad } from "@/plugins/traces/composables/useInsightsLoad";
 import LLMPartialChip from "@/plugins/traces/LLMPartialChip.vue";
 import {
   DEFAULT_QUERY_ROWS,
@@ -172,10 +173,9 @@ const { t } = useI18nTyped();
 const store = useStore();
 const { getStream } = useStreams(t);
 const { executeQuery, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
-onUnmounted(() => {
-  seq++;
-  cancelAll();
-});
+const page = useInsightsLoad();
+page.onEnd(stop);
+onUnmounted(stop);
 const timezone = computed(() => store.state.timezone || "UTC");
 
 const pair = computed(() => watchPair(props.variants));
@@ -187,6 +187,7 @@ const introduced = ref<Array<{ cls: string; traces: number }>>([]);
 const partialReasons = ref<string[] | null>(null);
 const muted = ref(false);
 let seq = 0;
+let shownPair = "";
 let lastRefreshKey = props.refreshKey;
 
 const muteKey = () =>
@@ -217,8 +218,7 @@ function format(id: WatchMetric["id"], v: number | null) {
 
 function mute() {
   muted.value = true;
-  seq++;
-  cancelAll();
+  stop();
   try {
     localStorage.setItem(muteKey(), "1");
   } catch {
@@ -236,6 +236,12 @@ function unmute() {
   if (measures.value === null) void load();
 }
 
+/** Drops the running comparison; the last one stays. */
+function stop() {
+  seq++;
+  cancelAll();
+}
+
 // Each version's first WATCH_WINDOW_US, capped at now.
 const windowOf = (v: GenAiAgentListItem) => {
   const start = v.first_seen ?? 0;
@@ -248,14 +254,21 @@ async function load() {
   const forced = props.refreshKey !== lastRefreshKey;
   lastRefreshKey = props.refreshKey;
   const p = pair.value;
-  measures.value = null;
+  const asked = pairKey();
+  // The same pair keeps its numbers until the new ones land.
+  if (asked !== shownPair) measures.value = null;
+  shownPair = asked;
   if (!p || !props.stream) return;
   try {
     muted.value = localStorage.getItem(muteKey()) === "1";
   } catch {
     muted.value = false;
   }
-  if (muted.value) return;
+  if (muted.value) {
+    // Unmuting asks for what was not asked for meanwhile.
+    measures.value = null;
+    return;
+  }
   const wp = windowOf(p.prev);
   const wn = windowOf(p.next);
   const qp = quantizeRange(wp.start, wp.end);
@@ -359,31 +372,28 @@ async function load() {
   partialReasons.value = incomplete ? [...reasons] : null;
 }
 
+function pairKey() {
+  const p = pair.value;
+  return JSON.stringify([
+    p?.next.name,
+    p?.next.env,
+    p?.next.version,
+    p?.next.first_seen,
+    !!p?.next.tracks_subagents,
+    p?.next.has_owner_column !== false,
+    p?.next.has_env_column !== false,
+    p?.prev.name,
+    p?.prev.env,
+    p?.prev.version,
+    p?.prev.first_seen,
+    !!p?.prev.tracks_subagents,
+    p?.prev.has_owner_column !== false,
+    p?.prev.has_env_column !== false,
+    props.stream,
+    store.state.selectedOrganization?.identifier,
+  ]);
+}
+
 // Keyed by both variants' identity and first_seen so a rollout update or env switch reloads cleanly.
-watch(
-  () => {
-    const p = pair.value;
-    return JSON.stringify([
-      p?.next.name,
-      p?.next.env,
-      p?.next.version,
-      p?.next.first_seen,
-      !!p?.next.tracks_subagents,
-      p?.next.has_owner_column !== false,
-      p?.next.has_env_column !== false,
-      p?.prev.name,
-      p?.prev.env,
-      p?.prev.version,
-      p?.prev.first_seen,
-      !!p?.prev.tracks_subagents,
-      p?.prev.has_owner_column !== false,
-      p?.prev.has_env_column !== false,
-      props.stream,
-      props.refreshKey,
-      store.state.selectedOrganization?.identifier,
-    ]);
-  },
-  load,
-  { immediate: true },
-);
+watch([pairKey, () => props.refreshKey], load, { immediate: true });
 </script>

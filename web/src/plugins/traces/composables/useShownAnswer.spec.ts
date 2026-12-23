@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { defineComponent } from "vue";
+import { defineComponent, reactive } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
 
 const executeQuery = vi.fn();
@@ -41,7 +41,7 @@ const viewOf = (over: Partial<InsightsView> = {}): InsightsView => ({
 
 /** A panel inside a page that stands on `standsOn`. */
 function mountPanel() {
-  const page = { standsOn: "a" };
+  const page = reactive({ standsOn: "a", isLoading: false });
   let end = () => {};
   let panel!: ReturnType<typeof useShownAnswer<InsightsView, string[]>>;
   const Panel = defineComponent({
@@ -53,7 +53,10 @@ function mountPanel() {
   const Page = defineComponent({
     components: { Panel },
     setup() {
-      ({ end } = provideInsightsLoad(() => page.standsOn));
+      ({ end } = provideInsightsLoad(
+        () => page.standsOn,
+        () => page.isLoading,
+      ));
     },
     template: "<Panel />",
   });
@@ -62,7 +65,7 @@ function mountPanel() {
     page.standsOn = view.key;
     return panel.load({ ...view, key: JSON.stringify(view.key) }, view.cacheKey, (run) => run("Q"));
   };
-  return { wrapper, panel, load, end: () => end() };
+  return { wrapper, page, panel, load, end: () => end() };
 }
 
 beforeEach(() => {
@@ -124,6 +127,18 @@ describe("useShownAnswer", () => {
     await flushPromises();
     expect(panel.shown.value?.answer).toEqual(kept);
     expect(cache.has(asked)).toBe(asked === "a");
+  });
+
+  it("shows an answer only while the page names its view, and waits while the page loads another", async () => {
+    const { page, panel, load } = mountPanel();
+    executeQuery.mockResolvedValueOnce(["a"]);
+    await load(viewOf());
+    Object.assign(page, { standsOn: "b", isLoading: true });
+    expect([panel.shown.value, panel.loading.value]).toEqual([null, true]);
+    page.isLoading = false;
+    expect([panel.shown.value, panel.loading.value]).toEqual([null, false]);
+    page.standsOn = "a";
+    expect(panel.shown.value?.answer).toEqual(["a"]);
   });
 
   it("starts no query for a load that ended while it was still getting ready", async () => {

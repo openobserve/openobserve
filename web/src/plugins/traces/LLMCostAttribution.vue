@@ -72,6 +72,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :columns="columns"
         row-key="key"
         :loading="loading"
+        :loading-reset-key="viewKey()"
         :show-global-filter="false"
         :fill-height="false"
         pagination="none"
@@ -181,7 +182,7 @@ const org = () => store.state.selectedOrganization?.identifier ?? "";
 const { getStream } = useStreams(t);
 
 type AttributionView = InsightsView & { dim: FilterDim };
-const { shown, loading, load } = useShownAnswer<AttributionView, AttributionAnswer>(
+const { shown, loading, load, viewKey } = useShownAnswer<AttributionView, AttributionAnswer>(
   costAttributionCache,
 );
 

@@ -20,6 +20,7 @@ vi.mock("@/services/gen-ai-data-health.service", () => ({
   getDataHealth: (...args: unknown[]) => getDataHealth(...args),
 }));
 
+import { ref } from "vue";
 import { useLLMDataHealth } from "./useLLMDataHealth";
 import { clearInsightsCaches } from "../llmInsightsCache";
 import { purgeAllQueries } from "@/composables/query/queryClient";
@@ -163,17 +164,26 @@ describe("useLLMDataHealth — scope changes", () => {
     expect([h.error.value, h.unsupported.value]).toEqual([true, true]);
   });
 
-  it("a cancelled load does not put the check of another view back", async () => {
-    const h = useLLMDataHealth();
+  it("a check shows only while the page names the view it was asked for", async () => {
+    const named = ref("view a");
+    const h = useLLMDataHealth((view) => view.key === named.value);
     getDataHealth.mockResolvedValueOnce(response());
     await h.fetchHealth("org", params, "view a");
+    expect(h.health.value).not.toBeNull();
+
+    named.value = "view b";
+    expect(h.health.value).toBeNull();
     getDataHealth.mockReturnValue(new Promise(() => {}));
     void h.fetchHealth("org", { ...params, agent: "b" }, "view b");
     void h.fetchHealth("org", { ...params, agent: "b", refresh: true }, "view b");
-    h.cancel("view b");
+    h.cancel();
     expect(h.health.value).toBeNull();
     expect(h.checkedWindow.value).toBeNull();
     expect(h.loading.value).toBe(false);
+
+    // Back on the view of the check, before anything was asked for it again.
+    named.value = "view a";
+    expect(h.health.value?.checked_at).toBe(1);
   });
 
   it("a page filter asks for no new check, and a Cancel under it keeps the one shown", async () => {
@@ -185,7 +195,7 @@ describe("useLLMDataHealth — scope changes", () => {
 
     getDataHealth.mockReturnValueOnce(new Promise(() => {}));
     void h.fetchHealth("org", { ...params, end_time: 600_000, refresh: true }, "filtered");
-    h.cancel("filtered");
+    h.cancel();
     expect(h.health.value?.checked_at).toBe(1);
     expect(h.checkedWindow.value).toEqual({ start: 1, end: 2 });
   });

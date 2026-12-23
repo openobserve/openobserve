@@ -21,7 +21,7 @@ import AiCancelView from "@/enterprise/components/AIObservability/AiCancelView.v
 import AiCancelGate from "@/enterprise/components/AIObservability/AiCancelGate.vue";
 import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefreshControls.vue";
 import EmptyStateActionCard from "@/lib/core/EmptyState/EmptyStateActionCard.vue";
-import { useAiViewKey } from "./useAiCancelView";
+import { useAiCancelViewState, useAiViewKey } from "./useAiCancelView";
 
 // A panel inside the page with its own view input (a filter) and its own reads.
 const Panel = defineComponent({
@@ -67,6 +67,15 @@ async function mountLoaded() {
   await nextTick();
   return { wrapper, vm };
 }
+
+/** Makes the page's results carry their own view: the main one is of the range `held`. */
+const Results = defineComponent({
+  props: { held: { type: String, required: true }, range: { type: String, required: true } },
+  setup(props) {
+    useAiCancelViewState()!.keepWhile(() => props.held === props.range);
+    return () => null;
+  },
+});
 
 /** Starts a load, then presses Cancel; the cancelled load's stamp still lands, like a settling read. */
 async function cancelLoad(wrapper: ReturnType<typeof mount>, vm: PageVm) {
@@ -143,6 +152,27 @@ describe("useAiCancelView: the AI pages' Cancel rule", () => {
     const card = wrapper.findComponent(EmptyStateActionCard);
     expect(card.exists()).toBe(true);
     expect(card.attributes("data-test")).toBe("o2-empty-state-action-refresh");
+  });
+
+  it("asks the page's own rule when its results carry their view, not which load finished last", async () => {
+    const wrapper = mount({
+      components: { AiCancelView, AiCancelGate, AiRefreshControls, Results },
+      data: () => ({ loading: true, range: "1h", held: "1h", lastRunAt: 1_000 }),
+      template: `<AiCancelView :is-loading="loading" :view-key="range">
+        <AiRefreshControls data-test="page" :is-loading="loading" :last-run-at="lastRunAt" />
+        <AiCancelGate data-test="page-cancelled"><div data-test="page-data" /></AiCancelGate>
+        <Results :held="held" :range="range" />
+      </AiCancelView>`,
+    });
+    const isCancelled = () => wrapper.find('[data-test="page-cancelled"]').exists();
+
+    // No load ever finished, but the result of this range is there.
+    await cancelLoad(wrapper, wrapper.vm as unknown as PageVm);
+    expect(isCancelled()).toBe(false);
+
+    await wrapper.setData({ range: "15m" });
+    expect(isCancelled()).toBe(true);
+    expect(stamp(wrapper)).toBe(stamp(mount(Page)));
   });
 
   it("treats a cancelled first load as a view that never loaded", async () => {

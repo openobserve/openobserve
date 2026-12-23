@@ -26,13 +26,15 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 interface Asked {
   n: number;
   agent: string;
-  filter: boolean;
+  /** The user the page filter names; "" without one. */
+  filter: string;
   start: number;
   end: number;
   round: number;
 }
 const KINDS = {
   filterCheck: /LIMIT 1$/,
+  watch: /AS (msg|sessions)/,
   strip: /as request_count/,
   counts: /^SELECT approx_distinct\(trace_id\) as trace_count/,
   usage: /as total_tokens/,
@@ -63,7 +65,7 @@ const net = vi.hoisted(() => ({
   seen: 0,
 }));
 
-function viewOf(agent: string, filter: boolean, start: number, end: number): Asked {
+function viewOf(agent: string, filter: string, start: number, end: number): Asked {
   const same = net.asked.find(
     (a: Asked) =>
       a.agent === agent && a.filter === filter && a.start === start && a.round === net.round,
@@ -82,9 +84,13 @@ function deliver(kind: string, asked: Asked, answer: () => void, fail: () => voi
     if (!failed) (net.landed[kind] ??= []).push(asked);
     (failed ? fail : answer)();
   };
-  if (net.hold.has(kind) || net.hold.has("everything")) net.held.push(land);
+  // The check of a filter comes before the change it makes.
+  const isHeld = net.hold.has(kind) || (net.hold.has("everything") && kind !== "filterCheck");
+  if (isHeld) net.held.push(land);
   else queueMicrotask(land);
 }
+const NOBODY = { n: 0, agent: "", filter: "", start: 0, end: 0 };
+const filterOf = (sql: string) => /user_id = '(\w)'/.exec(sql)?.[1] ?? "";
 const STATS = { storage_size: 1, doc_time_min: 1, doc_time_max: Date.UTC(2027, 0) * 1000 };
 // Every other view answers cut short.
 const isPartial = (asked: Asked) => asked.n % 2 === 0;
@@ -96,10 +102,11 @@ vi.mock("@/composables/useStreamingSearch", () => ({
       const [first] = Array.isArray(query.sql) ? query.sql : [query.sql];
       const sql: string = first.sql ?? first;
       const version = /gen_ai_agent_version = '(\w+)'/.exec(sql)?.[1];
-      const arm = version && (/ORDER BY rand/.test(sql) ? "samples" : "arms");
+      const arm =
+        version && !KINDS.watch.test(sql) && (/ORDER BY rand/.test(sql) ? "samples" : "arms");
       const kind = arm || Object.entries(KINDS).find(([, pattern]) => pattern.test(sql))![0];
       const agent = (/gen_ai_agent_name = '(\w+)'/.exec(sql)?.[1] ?? "") + (version ?? "");
-      const asked = viewOf(agent, /user_id/.test(sql), query.start_time, query.end_time);
+      const asked = viewOf(agent, filterOf(sql), query.start_time, query.end_time);
       const { n } = asked;
       const dim = /tenant_id/.test(sql) ? "tenant" : "model";
       if (kind === "attribution") net.dims.push(dim);
@@ -120,6 +127,7 @@ vi.mock("@/composables/useStreamingSearch", () => ({
             cost: 1,
             traces: 1,
             total_cost: 1,
+            sessions: n,
           },
         };
         const results = { hits: [hit], ...(isPartial(asked) ? { is_partial: true } : {}) };
@@ -132,8 +140,10 @@ vi.mock("@/composables/useStreamingSearch", () => ({
     cancelStreamQueryBasedOnRequestId: () => {},
   }),
 }));
-vi.mock("@/composables/dashboard/usePanelCache", () => ({
-  usePanelCache: () => ({ getPanelCache: async () => null, savePanelCache: async () => {} }),
+vi.mock("@/composables/query/persisters", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/composables/query/persisters")>()),
+  // The charts' cache stays on; only its copy on disk is off.
+  idbPersister: {},
 }));
 vi.mock("@/composables/dashboard/useAnnotations", () => ({
   useAnnotations: () => ({ refreshAnnotations: async () => [] }),
@@ -151,7 +161,7 @@ vi.mock("@/services/http", () => ({
     put: async () => ({ data: {} }),
     post: (_url: string, { a }: { a: Record<string, any> }) =>
       new Promise((resolve, reject) => {
-        const asked = viewOf(`${a.agent_name}${a.version}`, false, a.start_time, a.end_time);
+        const asked = viewOf(`${a.agent_name}${a.version}`, "", a.start_time, a.end_time);
         const metric = { a: asked.n, b: 1, delta: 0, ci_low: 0, ci_high: 0 };
         const land = () => {
           const sketch = { ...metric, insufficient: !net.sketches };
@@ -171,10 +181,10 @@ vi.mock("@/services/http", () => ({
       const { round, seen } = net;
       return new Promise((resolve, reject) => {
         const asked = isHealth
-          ? viewOf(params!.agent, false, start, end)
-          : { n: 0, agent: "", filter: false, start, end, round };
+          ? viewOf(params!.agent, "", start, end)
+          : { n: 0, agent: "", filter: "", start, end, round };
         const land = () => {
-          const agents = ["alpha", "beta"].flatMap((name) =>
+          const agents = ["alpha", "beta", "gamma"].flatMap((name) =>
             [1, 2, 3].map((version) => ({
               ...{ name, version: String(version), env: "prod", source_stream: "default" },
               source_stream_type: "traces",
@@ -193,9 +203,12 @@ vi.mock("@/services/http", () => ({
 vi.mock("@/composables/useStreams", () => ({
   default: () => ({
     getStreams: async () => ({ list: [{ name: "default", stats: STATS }] }),
-    getStream: async () => ({
-      schema: ["gen_ai_response_model", "tenant_id", "trace_id"].map((name) => ({ name })),
-    }),
+    getStream: () =>
+      new Promise((resolve) => {
+        const fields = ["gen_ai_response_model", "tenant_id", "trace_id", "status_message"];
+        const land = () => resolve({ schema: fields.map((name) => ({ name })) });
+        deliver("schema", { ...NOBODY, round: net.round }, land, land);
+      }),
   }),
 }));
 vi.mock("vue-i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }));
@@ -226,13 +239,14 @@ import LLMCostAttribution from "@/plugins/traces/LLMCostAttribution.vue";
 import LLMFailingToolsTable from "@/plugins/traces/LLMFailingToolsTable.vue";
 import LLMInsightsDashboard from "@/plugins/traces/LLMInsightsDashboard.vue";
 import LLMTopErrorsTable from "@/plugins/traces/LLMTopErrorsTable.vue";
+import ReleaseWatchCard from "@/enterprise/components/AIObservability/ReleaseWatchCard.vue";
 import LLMInsightsPage from "./LLMInsightsPage.vue";
 
 /** The panel renderer without its chart: it loads through the real loader. */
 const PanelSchemaRenderer = defineComponent({
   name: "PanelSchemaRenderer",
   props: ["panelSchema", "selectedTimeObj", "variablesData", "dashboardId", "folderId"],
-  emits: ["chart-click", "last-triggered-at-update"],
+  emits: ["chart-click", "last-triggered-at-update", "metadata-update"],
   setup(props, { emit, expose }) {
     const el = ref(null);
     const args = [
@@ -248,7 +262,8 @@ const PanelSchemaRenderer = defineComponent({
       ...Array.from({ length: 5 }, () => ref(null)),
       ...[ref(false), ref("Insights"), ref("Folder"), ref(false), ref(null), ref(false)],
     ] as unknown as Parameters<typeof usePanelDataLoader>;
-    const { data, lastTriggeredAt } = usePanelDataLoader(...args);
+    const { data, metadata, lastTriggeredAt } = usePanelDataLoader(...args);
+    watch(metadata, (of) => emit("metadata-update", of), { deep: true });
     watch(lastTriggeredAt, (at) => emit("last-triggered-at-update", at));
     expose({ data });
     return () => h("div", { ref: el });
@@ -259,11 +274,14 @@ const NOW = Date.UTC(2026, 9, 12, 10);
 const HOUR = 3_600_000_000;
 const lastSeen = (version: number, minutes: number) =>
   NOW * 1000 - (11 - 2 * version) * HOUR + minutes * 60_000_000;
-// Another hour, picked by its bounds: as long as the relative one the page opens on.
-const PICKED = { startTime: NOW * 1000 - 5 * HOUR, endTime: NOW * 1000 - 4 * HOUR };
-const FILTER = "user_id = 'u'";
+// Hours picked by their bounds, as long as the relative one the page opens on.
+const HOURS = [5, 7].map((ago) => ({
+  startTime: NOW * 1000 - ago * HOUR,
+  endTime: NOW * 1000 - (ago - 1) * HOUR,
+}));
 let page: VueWrapper;
-let picked = { agent: "alpha", filter: false, absolute: false };
+// What the page names. `hour` is an index in HOURS, or null for the relative one.
+let picked = { agent: "alpha", filter: "", hour: null as number | null };
 
 const settle = async () => {
   for (let step = 0; step < 40; step++) {
@@ -287,26 +305,32 @@ async function refresh() {
   vi.setSystemTime(Date.now() + 120_000);
   await press();
 }
+async function pickAgent(name: string) {
+  picked.agent = name;
+  (page.findComponent(LLMInsightsDashboard).vm as any).selectedAgentName = name;
+  await settle();
+}
+async function pickHour(hour: number | null) {
+  picked.hour = hour;
+  page.findComponent({ name: "DateTime" }).vm.$emit("on:date-change", {
+    userChangedValue: true,
+    ...(hour === null
+      ? { valueType: "relative", relativeTimePeriod: "1h" }
+      : { valueType: "absolute", ...HOURS[hour] }),
+  });
+  await settle();
+}
+async function applyFilter(user: string) {
+  picked.filter = user;
+  const bar = page.findComponent({ name: "LLMInsightsSearchBar" });
+  bar.vm.$emit("apply", user && `user_id = '${user}'`);
+  await settle();
+}
 const CHANGES = {
   "a plain refresh": refresh,
-  "another agent": async () => {
-    picked.agent = "beta";
-    (page.findComponent(LLMInsightsDashboard).vm as any).selectedAgentName = "beta";
-    await settle();
-  },
-  "another hour": async () => {
-    picked.absolute = true;
-    page.findComponent({ name: "DateTime" }).vm.$emit("on:date-change", {
-      ...{ valueType: "absolute", userChangedValue: true },
-      ...PICKED,
-    });
-    await settle();
-  },
-  "a filter": async () => {
-    picked.filter = true;
-    page.findComponent({ name: "LLMInsightsSearchBar" }).vm.$emit("apply", FILTER);
-    await settle();
-  },
+  "another agent": () => pickAgent("beta"),
+  "another hour": () => pickHour(0),
+  "a filter": () => applyFilter("u"),
 };
 type Change = keyof typeof CHANGES;
 
@@ -315,7 +339,7 @@ const isPicked = (asked?: Asked) =>
   !!asked &&
   asked.agent === picked.agent &&
   asked.filter === picked.filter &&
-  (asked.start === PICKED.startTime) === picked.absolute;
+  HOURS.findIndex((hour) => hour.startTime === asked.start) === (picked.hour ?? -1);
 
 const drawer = () => page.findComponent({ name: "LLMTraceListDrawer" });
 const inTable = (component: unknown, column: string) => () => {
@@ -347,6 +371,7 @@ const REGIONS: Record<string, () => { n: number; open: () => unknown } | undefin
     const chart = page
       .findAllComponents(PanelSchemaRenderer)
       .find((c) => c.props("panelSchema").id === "llm-traces-over-time");
+    if (chart?.classes("invisible")) return undefined;
     const first = (chart?.vm as any)?.data?.[0]?.[0];
     return first && { n: first.trace_count, open: () => chart!.vm.$emit("chart-click", {}) };
   },
@@ -365,9 +390,10 @@ function expected(region: string): Asked | undefined {
   }
   // The strip shows a view once every query behind its totals has answered.
   const totals = ["counts", "usage", "agentUsage"];
-  return landed.findLast((asked) =>
+  const last = landed.findLast((asked) =>
     totals.every((kind) => !net.sent[kind]?.includes(asked) || net.landed[kind]?.includes(asked)),
   );
+  return isPicked(last) ? last : undefined;
 }
 
 async function checkRegion(region: string, asked: Asked | undefined) {
@@ -383,7 +409,7 @@ async function checkRegion(region: string, asked: Asked | undefined) {
     ...[asked.start, asked.end],
   ]);
   expect(scope).toContain(`gen_ai_agent_name = '${asked.agent}'`);
-  expect(scope.includes("user_id")).toBe(asked.filter);
+  expect(filterOf(scope)).toBe(asked.filter);
 }
 
 async function checkPage(want: Record<string, Asked | undefined>) {
@@ -392,7 +418,47 @@ async function checkPage(want: Record<string, Asked | undefined>) {
   const warned = Object.entries(want).filter(
     ([region, a]) => region !== "chart" && a && isPartial(a),
   );
-  expect(page.findAll('[data-test="llm-partial-chip"]')).toHaveLength(warned.length);
+  const chips = page
+    .findAll('[data-test="llm-partial-chip"]')
+    .filter((chip) => !chip.element.closest('[data-test="release-watch-card"]'));
+  expect(chips).toHaveLength(warned.length);
+}
+
+/** The answer behind the number a region shows. */
+const answerOf = (region: string, n?: number) =>
+  n === undefined ? undefined : net.landed[region]?.find((asked) => asked.n === Math.abs(n));
+/** What the Release watch card compares: a request of its own per version, over the first day of each. */
+const watched = () => {
+  const card = page.findComponent(ReleaseWatchCard);
+  return card.exists()
+    ? answerOf("watch", (card.vm as any).measures?.next?.sessions as number)
+    : undefined;
+};
+/** At any time, loading or not: whatever a region shows was asked for what the page names now. */
+function checkFits() {
+  for (const [region, read] of Object.entries(REGIONS)) {
+    const n = read()?.n;
+    if (n === undefined) continue;
+    const asked = region === "strip" ? net.asked.find((a) => a.n === n) : answerOf(region, n);
+    expect([region, asked, isPicked(asked)]).toEqual([region, asked, true]);
+  }
+  // The table keeps the rows of its last load on screen while the next one runs.
+  for (const [region, table] of Object.entries(TABLES)) {
+    const panel = page.findComponent(table);
+    const row = panel.exists() && panel.find('[data-test="o2-table-row-0"] td');
+    if (!row || !row.exists()) continue;
+    const asked = answerOf(region, Number(row.text()));
+    expect(["painted", region, asked, isPicked(asked)]).toEqual(["painted", region, asked, true]);
+  }
+  const { health } = page.findComponent({ name: "LLMDataHealthStrip" }).exists()
+    ? page.findComponent({ name: "LLMDataHealthStrip" }).props()
+    : { health: undefined };
+  if (health) {
+    const asked = answerOf("health", health.checked_at)!;
+    expect(["health", isPicked({ ...asked, filter: picked.filter })]).toEqual(["health", true]);
+  }
+  const card = watched();
+  if (card) expect(card.agent).toMatch(new RegExp(`^${picked.agent}`));
 }
 
 const REGION_NAMES = Object.keys(REGIONS);
@@ -412,7 +478,9 @@ async function checkNewest() {
   const newest = net.asked.findLast((a) => a.agent === picked.agent && a.filter === picked.filter)!;
   expect(newest.round).toBe(net.round);
   expect(isLoading()).toBe(false);
-  await checkPage(everyRegion(() => newest));
+  // A chart that mounts again reads its cache: over a fixed hour that may be an answer from before the refresh.
+  const cached = net.landed.chart?.findLast((a) => isPicked(a) && a.start === newest.start);
+  await checkPage(everyRegion((region) => (region === "chart" ? cached : newest)));
 }
 
 /** The health check is asked per agent and window; a page filter does not narrow it. */
@@ -429,12 +497,24 @@ async function checkHealth(asked: Asked | undefined) {
   });
 }
 
-const BLOCKS_PAGE = ["strip", "counts", "usage", "agentUsage", "p95", "agents"];
-const REQUESTS = [...BLOCKS_PAGE, "health", "versions", ...REGION_NAMES.slice(1)];
+const BLOCKS_PAGE = ["strip", "counts", "usage", "agentUsage", "p95", "agents", "schema"];
+const REQUESTS = [...BLOCKS_PAGE, "health", "versions", "watch", ...REGION_NAMES.slice(1)];
 // `held`: the request is still out from the change when the page is refreshed. `landed`: only the refresh waits.
 const CASES = REQUESTS.flatMap((request) =>
   Object.keys(CHANGES).flatMap((change) =>
     ["held", "landed"].map((order) => [change as Change, request, order] as const),
+  ),
+);
+
+// From the first view (A) to a second (B), and before all of B has answered to a third, or back to A.
+const TRIPS = {
+  agent: { B: () => pickAgent("beta"), A: () => pickAgent("alpha"), C: () => pickAgent("gamma") },
+  hour: { B: () => pickHour(0), A: () => pickHour(null), C: () => pickHour(1) },
+  filter: { B: () => applyFilter("u"), A: () => applyFilter(""), C: () => applyFilter("w") },
+};
+const TRIP_CASES = REQUESTS.flatMap((request) =>
+  Object.keys(TRIPS).flatMap((kind) =>
+    (["A", "C"] as const).map((last) => [kind as keyof typeof TRIPS, last, request] as const),
   ),
 );
 
@@ -522,7 +602,7 @@ describe("LLMInsightsPage — Cancel", () => {
     queryClient.clear();
     clearInsightsCaches();
     useAiDateRange().state.value = { ...DEFAULT_AI_DATE_STATE, relativeTimePeriod: "1h" };
-    picked = { agent: "alpha", filter: false, absolute: false };
+    picked = { agent: "alpha", filter: "", hour: null };
     Object.assign(net, { asked: [], requests: [], round: 0, held: [], sent: {}, landed: {} });
     Object.assign(net, { fail: "", dims: [], sketches: true, seen: 0 });
     state.zoConfig = {};
@@ -537,13 +617,11 @@ describe("LLMInsightsPage — Cancel", () => {
         stubs: {
           PanelSchemaRenderer,
           OPageLayout: { template: "<div><slot name='actions' /><slot /></div>" },
-          OTable: stub("OTable", ["data", "emptyMessage"]),
           DateTime: stub("DateTime"),
           LLMInsightsSearchBar: stub("LLMInsightsSearchBar"),
           LLMTraceListDrawer: stub("LLMTraceListDrawer", ["stream", "scope", "selection"]),
           LLMDataHealthStrip: stub("LLMDataHealthStrip", ["health", "checkedWindow"]),
           AiTraceDrawer: stub("AiTraceDrawer", ["trace"]),
-          ReleaseWatchCard: stub("ReleaseWatchCard", ["variants"]),
           VersionCompareBar: stub("VersionCompareBar", ["a", "b"]),
           VersionWindowCard: true,
           VersionCompareBanner: true,
@@ -562,6 +640,8 @@ describe("LLMInsightsPage — Cancel", () => {
   });
   afterEach(() => {
     page.unmount();
+    // Recorded calls (matchMedia listeners) would keep every page of the run in memory.
+    vi.clearAllMocks();
     vi.useRealTimers();
     config.isEnterprise = edition;
   });
@@ -577,11 +657,8 @@ describe("LLMInsightsPage — Cancel", () => {
       if (order === "held") net.hold.add(request);
       await CHANGES[change]();
       if (order === "landed") expect(isLoading()).toBe(false);
-      let standing = JSON.stringify(picked);
-      if (isLoading()) {
-        // The change itself never finished, so nothing on the page belongs to it.
-        if (change !== "a plain refresh") standing = "";
-      } else {
+      checkFits();
+      if (!isLoading()) {
         // Something must keep the page loading, or there is nothing to cancel.
         for (const kind of order === "held" ? ["everything"] : [request, "strip"])
           net.hold.add(kind);
@@ -593,6 +670,7 @@ describe("LLMInsightsPage — Cancel", () => {
         isPicked({ ...a, filter: picked.filter }),
       );
       const wantVersions = net.landed.versions.at(-1);
+      const wantWatch = watched();
 
       await press();
       const sent = [...net.requests];
@@ -601,7 +679,9 @@ describe("LLMInsightsPage — Cancel", () => {
       expect(isLoading()).toBe(false);
 
       const cancelled = page.find('[data-test="llm-insights-cancelled"]').exists();
-      expect(cancelled).toBe(standing === "");
+      // Without totals for what the page names there is nothing to stand on.
+      expect(cancelled).toBe(!want.strip);
+      checkFits();
       // Charts are not stopped by Cancel: each shows its own latest answer.
       want.chart = expected("chart");
       await checkPage(cancelled ? {} : want);
@@ -616,7 +696,8 @@ describe("LLMInsightsPage — Cancel", () => {
           );
         }
         await checkHealth(wantHealth);
-        const { variants } = page.findComponent({ name: "ReleaseWatchCard" }).props();
+        expect(watched()).toBe(wantWatch);
+        const { variants } = page.findComponent(ReleaseWatchCard).props();
         // Every refresh so far listed them as seen a minute longer.
         expect(variants[0].last_seen).toBe(lastSeen(1, wantVersions.round));
       }
@@ -628,6 +709,69 @@ describe("LLMInsightsPage — Cancel", () => {
       await checkNewest();
     },
   );
+
+  it.each(TRIP_CASES)(
+    "from one %s to a second and on to %s, Cancel shows nothing of another view (%s held)",
+    async (kind, last, request) => {
+      net.hold.add(request);
+      await TRIPS[kind].B();
+      checkFits();
+      net.hold.add("everything");
+      await TRIPS[kind][last]();
+      checkFits();
+      const want = everyRegion(expected);
+
+      // A view that is all in the caches loads nothing.
+      const isCancelled = isLoading();
+      if (isCancelled) await press();
+      checkFits();
+      const sent = [...net.requests];
+      await release();
+      if (isCancelled) expect(net.requests).toEqual(sent);
+      expect(isLoading()).toBe(false);
+      checkFits();
+      const shown = everyRegion((region) => {
+        const n = REGIONS[region]()?.n;
+        return region === "strip" ? net.asked.find((a) => a.n === n) : answerOf(region, n);
+      });
+      await checkPage(shown);
+      const cancelled = page.find('[data-test="llm-insights-cancelled"]').exists();
+      expect(cancelled).toBe(!shown.strip);
+      // What still fits stays.
+      for (const region of cancelled ? ["strip"] : REGION_NAMES)
+        if (want[region]) expect([region, shown[region]]).toEqual([region, want[region]]);
+
+      await refresh();
+      await checkNewest();
+    },
+  );
+
+  it("back on a view before the second one answered, Cancel keeps the first one's totals and health check", async () => {
+    const first = net.landed.strip.at(-1);
+    net.hold.add("strip").add("health");
+    await pickHour(0);
+    const late = net.held.splice(0);
+    expect(late).toHaveLength(2);
+    // The way back waits for its agents, so it has not asked for its own totals yet.
+    net.hold.add("agents");
+    await pickHour(null);
+    late.forEach((answer) => answer());
+    await settle();
+    expect(isLoading()).toBe(true);
+
+    await press();
+    const sent = [...net.requests];
+    // A second Cancel starts nothing; the button reads Refresh by now.
+    (page.findComponent(LLMInsightsDashboard).vm as any).cancel();
+    await release();
+    expect(net.requests).toEqual(sent);
+    await checkRegion("strip", first);
+    await checkHealth(first);
+    checkFits();
+
+    await refresh();
+    await checkNewest();
+  });
 
   it.each(TOGGLES)(
     "shows the cost panel's newest request after %s, with the oldest answer %s",
@@ -674,7 +818,7 @@ describe("LLMInsightsPage — Cancel", () => {
           REGION_NAMES.map(() => undefined),
         );
       } else {
-        const newest = net.asked.at(-1);
+        const newest = net.asked.findLast(isPicked);
         await checkPage(everyRegion((region) => (region === kind ? undefined : newest)));
       }
       net.fail = "";
@@ -790,16 +934,13 @@ describe("LLMInsightsPage — Cancel", () => {
     const [first] = net.asked;
     await CHANGES["another agent"]();
     vi.setSystemTime(NOW + 25_000);
-    picked.agent = "alpha";
     page.findComponent({ name: "DateTime" }).vm.$emit("on:date-change", {
       ...{ valueType: "relative", relativeTimePeriod: "1h", userChangedValue: false },
     });
-    (page.findComponent(LLMInsightsDashboard).vm as any).selectedAgentName = "alpha";
-    await settle();
+    await pickAgent("alpha");
     const { startTime } = page.findComponent(LLMInsightsDashboard).props();
     expect(startTime).toBeGreaterThan(first.start);
-    // Charts have their own cache, off here, so they ask again.
-    await checkPage(everyRegion((region) => (region === "chart" ? net.asked.at(-1) : first)));
+    await checkPage(everyRegion(() => first));
     await checkHealth(first);
   });
 });

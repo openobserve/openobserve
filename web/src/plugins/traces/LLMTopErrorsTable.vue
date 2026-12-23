@@ -35,6 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :columns="columns"
       row-key="message"
       :loading="loading"
+      :loading-reset-key="viewKey()"
       :show-global-filter="false"
       :fill-height="false"
       :default-columns="false"
@@ -109,7 +110,7 @@ const emit = defineEmits<{
 const { t } = useI18nTyped();
 const store = useStore();
 const timezone = computed(() => store.state.timezone || "UTC");
-const { shown, loading, load } = useShownAnswer<InsightsView, any[]>(panelTableCache);
+const { shown, loading, load, viewKey } = useShownAnswer<InsightsView, any[]>(panelTableCache);
 
 const rows = computed(() => shown.value?.answer ?? []);
 const partialReasons = computed(() => shown.value?.partialReasons ?? null);

@@ -68,12 +68,15 @@ function samplesOf(res: DataHealthResponse): DataHealthSamples {
   return Object.fromEntries(res.checks.map((c) => [c.id, c.samples ?? []]));
 }
 
-/** Samples cost a query per failing check, so they load on demand unless a load sets `include_samples`. */
-export function useLLMDataHealth() {
+/**
+ * Samples cost a query per failing check, so they load on demand unless a load sets `include_samples`.
+ * `fits` says whether a check asked for a view of the page may show on it now.
+ */
+export function useLLMDataHealth(fits: (view: { key: string }) => boolean = () => true) {
   interface ShownHealth {
     /** `scopeKey` of the request it answers. */
     key: string;
-    /** The page's view it was asked for; Cancel keeps it only for that one. */
+    /** The page's view it was asked for. */
     viewKey: string;
     orgId: string;
     params: DataHealthParams;
@@ -86,7 +89,10 @@ export function useLLMDataHealth() {
   const last = shallowRef<ShownHealth | null>(null);
   const wantedKey = ref("");
   let wantedView = "";
-  const shown = computed(() => (last.value?.key === wantedKey.value ? last.value : null));
+  const shown = computed(() => {
+    const held = last.value;
+    return held && held.key === wantedKey.value && fits({ key: held.viewKey }) ? held : null;
+  });
   const loading = ref(false);
   const lastSamples = ref<DataHealthSamples | null>(null);
   const samplesRunning = ref(false);
@@ -131,9 +137,12 @@ export function useLLMDataHealth() {
     const ck = cacheKey(orgId, params);
     wantedView = viewKey;
     // A page filter does not narrow the check, so the one shown or running answers the new view too.
-    if (!refresh && !withSamples && key === wantedKey.value && (loading.value || health.value)) {
-      if (!loading.value) last.value = { ...last.value!, viewKey };
-      return;
+    if (!refresh && !withSamples && key === wantedKey.value) {
+      if (loading.value) return;
+      if (last.value?.data) {
+        last.value = { ...last.value, viewKey };
+        return;
+      }
     }
     const cached = !refresh && !withSamples ? dataHealthCache.get(ck) : undefined;
     if (cached !== undefined) {
@@ -186,11 +195,10 @@ export function useLLMDataHealth() {
     }
   }
 
-  /** Stops the running check; the last one stays when it was asked for the view the page stands on. */
-  function cancel(viewKey = "") {
+  /** Stops the running check; the last one is the one wanted again. */
+  function cancel() {
     stopSamples();
-    if (!loading.value) return;
-    show(last.value?.viewKey === viewKey ? last.value : null, lastSamples.value);
+    if (loading.value) show(last.value, lastSamples.value);
   }
 
   /** Sample trace ids for the shown check; a no-op once loaded or loading. */

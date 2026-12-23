@@ -28,9 +28,13 @@
 // ---------------------------------------------------------------------------
 
 // Like the real composable: resolves to this call's snapshot (the KPI cache stores it).
-const mockFetchAll = vi.fn(async () => ({ kpi: {}, sparklines: {} }));
+const fetchKpis = async (...args: unknown[]) => {
+  landKpis((args[6] as { view: InsightsView }).view);
+  return { kpi: {}, sparklines: {} };
+};
+const mockFetchAll = vi.fn(fetchKpis);
 const mockCancelAll = vi.fn();
-const mockRestore = vi.fn();
+const mockRestore = vi.fn((snap: { view: InsightsView }) => landKpis(snap.view));
 const mockGetStreams = vi.fn().mockResolvedValue({
   list: [
     { name: "default", settings: { is_llm_stream: true } },
@@ -74,6 +78,10 @@ const mockP95Unavailable = ref(false);
 const mockError = ref<string | null>(null);
 const mockHasLoadedOnce = ref(false);
 const mockKpiView = ref<InsightsView | null>(null);
+/** The KPIs of `asked` land; a window a test gave them stays. */
+function landKpis(asked: InsightsView) {
+  mockKpiView.value = { ...asked, ...mockKpiView.value, key: asked.key };
+}
 const mockAvailableStreams = ref<string[]>([]);
 const mockStreamsLoaded = ref(false);
 const mockHealth = ref<DataHealthResponse | null>(null);
@@ -754,7 +762,8 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
   async function mountMidLoad(summaryOut: boolean) {
     // A cancelled load resolves to null, which the default mock's return type leaves out.
     const kpiFetch = Promise.withResolvers<null>();
-    mockFetchAll.mockImplementationOnce(() => {
+    mockFetchAll.mockImplementationOnce((...args) => {
+      if (!summaryOut) landKpis((args[6] as { view: InsightsView }).view);
       mockLoading.value = summaryOut;
       mockP95Loading.value = true;
       return kpiFetch.promise as never;
@@ -795,7 +804,7 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
     expect(wrapper.find('[data-test="llm-top-errors"]').exists()).toBe(true);
   });
 
-  it("shows the cancelled state when only P95 was still out, stopping the panels' queries so none fills in", async () => {
+  it("keeps the KPIs that landed when only P95 was still out, and stops the panels' queries so none fills in", async () => {
     mockKpi.value = { ...mockKpi.value, requestCount: 10, traceCount: 5 };
     mockHasLoadedOnce.value = true;
     const toolsQuery = Promise.withResolvers<unknown[]>();
@@ -807,12 +816,13 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
     await cancel();
 
     expect(mockPanelCancelAll).toHaveBeenCalled();
-    expect(wrapper.find('[data-test="llm-insights-cancelled"]').exists()).toBe(true);
     toolsQuery.resolve([{ tool: "search", calls: 4, failures: 2 }]);
     await flushPromises();
-    expect(wrapper.find('[data-test="llm-insights-cancelled"]').exists()).toBe(true);
-    expect(wrapper.find('[data-test="llm-failing-tools"]').exists()).toBe(false);
-    expect(wrapper.find('[data-test="llm-insights-kpi-value"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="llm-insights-cancelled"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="llm-insights-kpi-value"]').exists()).toBe(true);
+    const tools = wrapper.find('[data-test="llm-failing-tools"]').text();
+    expect(tools).toContain("emptyState.searchCancelled.title");
+    expect(tools).not.toContain("search ");
   });
 
   it("shows the cancelled state, not the previous window's totals, on leaving a compare whose main load was cancelled", async () => {
@@ -1437,7 +1447,7 @@ describe("LLMInsightsDashboard — forced refresh", () => {
   });
   afterEach(() => {
     config.isEnterprise = edition;
-    mockFetchAll.mockImplementation(async () => ({ kpi: {}, sparklines: {} }));
+    mockFetchAll.mockImplementation(fetchKpis);
   });
 
   it("keeps the picked agent when a second refresh supersedes one still loading the agents", async () => {

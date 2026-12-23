@@ -50,9 +50,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         searchType="dashboards"
         :allowAnnotationsAPI="false"
         :allowDrilldown="false"
-        :class="panel.drill ? 'cursor-pointer' : ''"
         @chart-click="onChartClick"
-        @last-triggered-at-update="shownView = view"
+        :class="[
+          panel.drill ? 'cursor-pointer' : '',
+          { invisible: shownView && !page.fits(shownView) },
+        ]"
+        @last-triggered-at-update="askedView = view"
+        @metadata-update="onRead"
         :width="6"
         :height="6"
       />
@@ -71,7 +75,7 @@ import { buildLLMPanelSchema } from "./llmPanelSchema";
 import { getUTCTimestampFromZonedTimestamp } from "@/utils/dashboard/dateTimeUtils";
 import CreateAlertAction from "@/components/alerts/CreateAlertAction.vue";
 import { buildAiPrefill } from "@/utils/alerts/prefill/fromAi";
-import type { InsightsView } from "./composables/useInsightsLoad";
+import { useInsightsLoad, type InsightsView } from "./composables/useInsightsLoad";
 import type { LLMPanelDrill } from "./llmInsightsDrill";
 
 interface Props {
@@ -97,14 +101,22 @@ const buildAlert = () =>
   buildAiPrefill({ kind: props.panel.alert!, stream: props.view.stream, agent: props.alertAgent });
 const store = useStore();
 
-// The view of the chart on screen: the renderer says when a load, restored or queried, takes its place.
-const shownView = shallowRef(props.view);
+const page = useInsightsLoad();
+let askedView = props.view;
+// The view of the chart on screen.
+const shownView = shallowRef<InsightsView | null>(null);
+
+/** The renderer replaces its chart, and names the range of the new one: a cached chart keeps its own. */
+function onRead(chart: { queries?: { startTime: number; endTime: number }[] } | null) {
+  const { startTime, endTime } = chart?.queries?.[0] ?? askedView;
+  shownView.value = { ...askedView, startTime, endTime };
+}
 
 // Chart times are shifted into the viewer's timezone.
 function onChartClick(params: any) {
-  if (!props.panel.drill || !params) return;
   const { panel } = props;
   const view = shownView.value;
+  if (!panel.drill || !params || !view) return;
   if (panel.type === "horizontal-bar") {
     emit("drill", { panel, series: String(params.name ?? ""), atMicros: null, view });
     return;
