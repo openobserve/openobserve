@@ -22,6 +22,8 @@ pub mod detections;
 #[cfg(feature = "enterprise")]
 pub mod intel;
 #[cfg(feature = "enterprise")]
+pub mod intel_lists;
+#[cfg(feature = "enterprise")]
 pub mod investigate;
 #[cfg(feature = "enterprise")]
 pub mod sigma;

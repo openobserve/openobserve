@@ -1124,6 +1124,10 @@
       "notifyFailingHint": "Diese Regel wurde ausgelöst, aber ihre letzte Benachrichtigung konnte nicht zugestellt werden. Prüfen Sie die Ziele im Verlauf.",
       "correlationWindow": "Durch die Zeitspanne der Korrelation festgelegt",
       "createForbidden": "Zum Erstellen einer Erkennung ist die Security-Berechtigung erforderlich",
+      "columnsForbidden": "Zum Hinzufügen der Spalten, die diese Regel liest, ist die Security-Autorenberechtigung für eine lesbare Security-Quelle erforderlich",
+      "columnsFailed": "Die Spalten, die diese Regel liest, konnten nicht hinzugefügt werden",
+      "columnsRefused": "Die Spalten, die diese Regel liest, konnten nicht hinzugefügt werden: {reason}",
+      "unseenNotSource": "{stream} ist keine Security-Quelle, daher können die Spalten, die diese Regel liest ({fields}), nicht hinzugefügt werden. Nehmen Sie den Stream zuerst in die Security-Quellen auf.",
       "preview": {
         "run": "Vorschau im Verlauf",
         "hint": "Führt die Regel wie der Scheduler über den gewählten Bereich aus und gibt an, was ausgelöst worden wäre.",
@@ -1771,12 +1775,10 @@
       "remove": {
         "action": "Entfernen",
         "title": "Indikator entfernen",
-        "message": "{indicator} aus {table} entfernen? Die Liste wird gelesen und ohne den Eintrag zurückgeschrieben, wobei alle anderen Zeilen unverändert bleiben. Dies ist nicht atomar: Indikatoren, die währenddessen von anderen zu {table} hinzugefügt werden, gingen verloren.",
+        "message": "{indicator} aus {table} entfernen? Der Server entfernt jede Zeile, die ihn enthält, und behält alle anderen Zeilen und Spalten. Bearbeitungen an {table} laufen einzeln nacheinander ab, und eine fehlgeschlagene Entfernung stellt die Liste wieder her.",
         "confirm": "Entfernen",
         "done": "{indicator} entfernt | {n} Zeilen mit {indicator} entfernt",
         "failed": "Der Indikator konnte nicht entfernt werden",
-        "tooLarge": "{table} hat {n} Zeilen – mehr, als diese Seite lesen kann, daher kann die Tabelle nicht sicher neu geschrieben werden. Bearbeiten Sie sie auf der Seite „Enrichment-Tabellen“.",
-        "unverified": "{table} konnte nicht vollständig gelesen werden, daher kann es nicht sicher neu geschrieben werden. Versuchen Sie es erneut oder bearbeiten Sie es auf der Seite Enrichment Tables.",
         "feedHint": "Diese Liste wird aus einem Feed aktualisiert; entfernen Sie den Indikator im Feed.",
         "feedUnknown": "Es konnte nicht geprüft werden, ob diese Liste über eine URL gespeist wird. Laden Sie die Seite neu, um Indikatoren zu entfernen.",
         "notFound": "{indicator} ist nicht mehr in {table} enthalten; möglicherweise wurde der Eintrag bereits entfernt."
@@ -1829,7 +1831,6 @@
         "allPresent": "Jeder Indikator ist bereits in {table}.",
         "addedSkippedDupes": "{n} Indikator zu {table} hinzugefügt; {dupes} bereits vorhanden | {n} Indikatoren zu {table} hinzugefügt; {dupes} bereits vorhanden",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} hat keine Spalte „indicator“, „ioc“ oder „value“, daher können keine Indikatoren hinzugefügt werden. Wählen Sie eine andere Liste.",
         "replaceTitle": "Liste ersetzen",
         "replaceMessage": "Beim Import mit deaktiviertem Anhängen wird {table} vollständig ersetzt: Alle vorhandenen Zeilen, ihre Spalten und Einstellungen werden entfernt, und nur die Indikatoren dieser Datei bleiben erhalten.",
         "replaceConfirm": "Ersetzen",

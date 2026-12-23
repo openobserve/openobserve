@@ -43,13 +43,313 @@ use crate::enrichment::storage::Values;
 pub mod cache;
 pub mod geoip;
 pub mod runtime;
+pub mod snapshot;
 mod upload;
 pub mod url_processor;
+pub mod write_lock;
 
 // Re-export the initialization function for easy access
 pub use url_processor::init_url_processor;
 
+/// Saves a table's rows; a threat-intel list is written under its table write lock.
 pub async fn save_enrichment_data(
+    org_id: &str,
+    table_name: &str,
+    payload: Vec<json::Map<String, json::Value>>,
+    append_data: bool,
+) -> Result<HttpResponse, Error> {
+    let stream_name = format_stream_name(table_name.trim().to_string());
+    let lock = match write_lock::TableWriteLock::acquire_if_guarded(org_id, &stream_name).await {
+        Ok(lock) => lock,
+        Err(e) => {
+            return Ok(MetaHttpResponse::service_unavailable(format!(
+                "enrichment table [{stream_name}] is being written, try again: {e}"
+            )));
+        }
+    };
+    let res = save_unlocked(org_id, table_name, payload, append_data).await;
+    if let Some(lock) = lock {
+        lock.release().await;
+    }
+    res
+}
+
+/// [`save_enrichment_data`] for a caller already holding the table's write lock.
+pub async fn save_enrichment_data_under(
+    lock: &write_lock::TableWriteLock,
+    org_id: &str,
+    table_name: &str,
+    payload: Vec<json::Map<String, json::Value>>,
+    append_data: bool,
+) -> Result<HttpResponse, Error> {
+    // A lock lost to another writer means this write was planned from a read that may be stale.
+    if !lock.is_held().await {
+        return Ok(MetaHttpResponse::service_unavailable(format!(
+            "enrichment table [{table_name}] write lock was lost; nothing was written"
+        )));
+    }
+    save_unlocked(org_id, table_name, payload, append_data).await
+}
+
+pub async fn delete_enrichment_table(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    time_range: (i64, i64),
+) {
+    log::info!("deleting enrichment table  {stream_name}");
+    // delete stream schema
+    if let Err(e) = db::schema::delete(org_id, stream_name, Some(stream_type)).await {
+        log::error!("Error deleting stream schema: {e}");
+    }
+
+    if let Err(e) = crate::enrichment::storage::local::delete(org_id, stream_name).await {
+        log::error!("Error deleting enrichment table from local cache: {e}");
+    }
+    if let Err(e) = crate::enrichment::storage::database::delete(org_id, stream_name).await {
+        log::error!("Error deleting enrichment table from database: {e}");
+    }
+
+    if let Err(e) = delete_from_file_list(org_id, stream_type, stream_name, time_range).await {
+        log::error!("Error deleting enrichment table from file list: {e}");
+    }
+
+    // delete stream schema cache
+    let key = format!("{org_id}/{stream_type}/{stream_name}");
+    let mut w = STREAM_SCHEMAS.write().await;
+    w.remove(&key);
+    drop(w);
+    let mut w = STREAM_SCHEMAS_LATEST.write().await;
+    infra::schema::remove_latest(&mut w, &key);
+    drop(w);
+
+    // delete stream settings cache
+    infra::schema::remove_stream_settings(&key).await;
+
+    // delete record_id generator if present
+    {
+        STREAM_RECORD_ID_GENERATOR.remove(&key);
+    }
+
+    // delete stream key
+    if let Err(e) = db::enrichment_table::delete(org_id, stream_name).await {
+        log::error!("Error deleting enrichment table: {e}");
+    }
+
+    // delete stream stats cache
+    stats::remove_stream_stats(org_id, stream_name, stream_type);
+    log::info!("deleted enrichment table  {stream_name}");
+}
+
+pub async fn extract_multipart(
+    mut payload: Multipart,
+    append_data: bool,
+) -> Result<Vec<json::Map<String, json::Value>>, Error> {
+    let mut records = Vec::new();
+    let mut headers_set = HashSet::new();
+
+    while let Ok(Some(mut field)) = payload.next_field().await {
+        if field.file_name().is_none() {
+            continue;
+        }
+
+        let mut data = Bytes::new();
+        while let Some(chunk) = field.chunk().await.transpose() {
+            let chunk = chunk.unwrap();
+            // Reconstruct entire data bytes here to prevent fragmentation of values.
+            data = Bytes::from([data.as_ref(), chunk.as_ref()].concat());
+        }
+
+        let mut rdr = csv::Reader::from_reader(data.as_ref());
+        let headers: csv::StringRecord = rdr
+            .headers()?
+            .iter()
+            .map(|x| {
+                let mut x = x.trim().to_string();
+                format_key(&mut x);
+                headers_set.insert(x.clone());
+                x
+            })
+            .collect::<Vec<_>>()
+            .into();
+
+        for result in rdr.records() {
+            // The iterator yields Result<StringRecord, Error>, so we check the
+            // error here.
+            let record = result?;
+            // Transform the record to a JSON value
+            let mut json_record = json::Map::new();
+
+            for (header, field) in headers.iter().zip(record.iter()) {
+                json_record.insert(header.into(), json::Value::String(field.into()));
+            }
+
+            if !json_record.is_empty() {
+                records.push(json_record);
+            }
+        }
+    }
+
+    if records.is_empty() && !headers_set.is_empty() && !append_data {
+        // If the records are empty, that means user has uploaded only headers, not the data
+        // So, we can assume that the user wants to upload an enrichment table with no row data.
+        // The headers are the columns of the enrichment table. Lets push a json
+        // with the headers as the keys and empty strings as the values.
+
+        // This way we will still have the headers in the enrichment table.
+        // And the enrichment table will not be deleted.
+        let mut json_record = json::Map::new();
+        for header in headers_set {
+            json_record.insert(header, json::Value::String("".to_string()));
+        }
+        records.push(json_record);
+    }
+
+    Ok(records)
+}
+
+pub async fn cleanup_enrichment_table_resources(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+) {
+    log::info!("cleaning up enrichment table  resources {stream_name}");
+    // A deletion proceeds even when the lock cannot be had; a pending rewrite then sees no table.
+    let lock = write_lock::TableWriteLock::acquire_if_guarded(org_id, stream_name)
+        .await
+        .inspect_err(|e| log::error!("[ENRICHMENT_TABLE] write lock for {stream_name}: {e}"))
+        .ok()
+        .flatten();
+
+    if let Err(e) = crate::enrichment::storage::local::delete(org_id, stream_name).await {
+        log::error!("Error deleting enrichment table from local cache: {e}");
+    }
+    if let Err(e) = crate::enrichment::storage::database::delete(org_id, stream_name).await {
+        log::error!("Error deleting enrichment table from database: {e}");
+    }
+
+    // delete stream key
+    if let Err(e) = db::enrichment_table::delete(org_id, stream_name).await {
+        log::error!("Error deleting enrichment table: {e}");
+    }
+
+    // delete URL job record if it exists
+    if let Err(e) = db::enrichment_table::delete_url_job(org_id, stream_name).await {
+        log::error!("Error deleting enrichment table URL job: {e}");
+    }
+
+    // delete stream stats cache
+    stats::remove_stream_stats(org_id, stream_name, stream_type);
+    if let Some(lock) = lock {
+        lock.release().await;
+    }
+    log::info!("deleted enrichment table  {stream_name}");
+}
+
+pub async fn delete_from_file_list(
+    org_id: &str,
+    stream_type: StreamType,
+    stream_name: &str,
+    time_range: (i64, i64),
+) -> Result<(), anyhow::Error> {
+    compaction::retention::delete_from_file_list(org_id, stream_type, stream_name, time_range)
+        .await
+        .map_err(|e| {
+            log::error!("[ENRICHMENT_TABLE] delete_from_file_list failed: {e}");
+            e
+        })?;
+
+    #[cfg(feature = "enterprise")]
+    {
+        use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
+        let cfg = get_o2_config();
+        if cfg.super_cluster.enabled {
+            let time_range = config::meta::stream::TimeRange::new(time_range.0, time_range.1);
+            let time_range_str = serde_json::to_string(&time_range).unwrap();
+            let file_list_key =
+                format!("/enrichment_file_list_delete/{org_id}/{stream_type}/{stream_name}");
+
+            // broadcast the event to other region compactor nodes
+            if let Err(e) = o2_enterprise::enterprise::super_cluster::queue::put(
+                &file_list_key,
+                time_range_str.into(),
+                false,
+                None,
+            )
+            .await
+            {
+                log::error!(
+                    "[ENRICHMENT_TABLE] Error broadcasting enrichment table {org_id}/{stream_name} file list delete event: {e}"
+                );
+            }
+            // let _ = o2_enterprise::enterprise::super_cluster::queue::file_list_delete(
+            //     file_list_key,
+            //     time_range,
+            // )
+            // .await;
+        }
+    }
+    Ok(())
+}
+
+/// Redacts an enrichment payload in place, so sensitive values cannot reach a search-result join.
+pub(crate) async fn apply_redaction(
+    _org_id: &str,
+    _stream_name: &str,
+    _payload: &mut [json::Map<String, json::Value>],
+) {
+    #[cfg(feature = "enterprise")]
+    {
+        if config::meta::self_reporting::redaction::is_self_reporting_stream(
+            _org_id,
+            _stream_name,
+            config::meta::stream::StreamType::EnrichmentTables,
+        ) {
+            return;
+        }
+        // Enrichment rows genuinely carry no timestamp; a real zero would claim a 1970 window.
+        let mut rows: Vec<(i64, json::Map<String, json::Value>)> = _payload
+            .iter_mut()
+            .map(|record| (0_i64, std::mem::take(record)))
+            .collect();
+        match o2_enterprise::enterprise::re_patterns::get_pattern_manager().await {
+            Ok(pattern_manager) => {
+                if let Err(e) = pattern_manager.process_at_ingestion(
+                    _org_id,
+                    StreamType::EnrichmentTables,
+                    _stream_name,
+                    &mut rows,
+                ) {
+                    log::error!(
+                        "[ENRICHMENT_TABLE] error applying SDR patterns for table {_stream_name}: {e}"
+                    );
+                }
+            }
+            Err(e) => {
+                log::error!(
+                    "[ENRICHMENT_TABLE] failed to get pattern manager for SDR redaction: {e}"
+                );
+                let scope = config::meta::self_reporting::redaction::EvidenceScope::new(
+                    _org_id,
+                    _stream_name,
+                    StreamType::EnrichmentTables,
+                );
+                usage_reporting::redaction_evidence::publish_scan_unavailable(
+                    &scope,
+                    config::meta::self_reporting::redaction::FailPosture::Open,
+                    rows.len() as u64,
+                    config::meta::self_reporting::redaction::DataWindow::default(),
+                )
+                .await;
+            }
+        }
+        for (record, (_, redacted)) in _payload.iter_mut().zip(rows) {
+            *record = redacted;
+        }
+    }
+}
+
+async fn save_unlocked(
     org_id: &str,
     table_name: &str,
     mut payload: Vec<json::Map<String, json::Value>>,
@@ -185,7 +485,7 @@ pub async fn save_enrichment_data(
         ));
     }
 
-    let _ = upload::check_upload_schema(
+    let check = upload::check_upload_schema(
         upload,
         org_id,
         &stream_name,
@@ -194,6 +494,10 @@ pub async fn save_enrichment_data(
         timestamp,
     )
     .await;
+    let schema = match checked_schema(check.map(drop), &stream_schema_map, &stream_name) {
+        Ok(schema) => schema,
+        Err(res) => return Ok(res),
+    };
 
     if records.is_empty() {
         return Ok(MetaHttpResponse::json(MetaHttpResponse::message(
@@ -201,15 +505,6 @@ pub async fn save_enrichment_data(
             "Saved enrichment table",
         )));
     }
-
-    let schema = stream_schema_map
-        .get(&stream_name)
-        .unwrap()
-        .schema()
-        .as_ref()
-        .clone()
-        .with_metadata(HashMap::new());
-    let schema = Arc::new(schema);
 
     // If data size is less than the merge threshold, we can store it in the database
     let merge_threshold_mb = crate::enrichment::storage::remote::get_merge_threshold_mb()
@@ -236,6 +531,9 @@ pub async fn save_enrichment_data(
                 .await
         {
             log::error!("Error writing enrichment table to S3: {e}");
+            return Ok(MetaHttpResponse::internal_error(format!(
+                "Error writing enrichment table to storage: {e}"
+            )));
         }
     }
 
@@ -284,253 +582,31 @@ pub async fn save_enrichment_data(
     )))
 }
 
-pub async fn delete_enrichment_table(
-    org_id: &str,
+/// The schema an upload writes with; a replace has already deleted the table by then, so a failed
+/// check or a missing schema is an error response for the caller to recover from, never a panic.
+fn checked_schema(
+    check: anyhow::Result<()>,
+    schemas: &HashMap<String, SchemaCache>,
     stream_name: &str,
-    stream_type: StreamType,
-    time_range: (i64, i64),
-) {
-    log::info!("deleting enrichment table  {stream_name}");
-    // delete stream schema
-    if let Err(e) = db::schema::delete(org_id, stream_name, Some(stream_type)).await {
-        log::error!("Error deleting stream schema: {e}");
+) -> Result<Arc<Schema>, HttpResponse> {
+    if let Err(e) = check {
+        log::error!("Schema check for enrichment table {stream_name} failed: {e}");
+        return Err(MetaHttpResponse::internal_error(format!(
+            "Schema check for enrichment table {stream_name} failed: {e}"
+        )));
     }
-
-    if let Err(e) = crate::enrichment::storage::local::delete(org_id, stream_name).await {
-        log::error!("Error deleting enrichment table from local cache: {e}");
-    }
-    if let Err(e) = crate::enrichment::storage::database::delete(org_id, stream_name).await {
-        log::error!("Error deleting enrichment table from database: {e}");
-    }
-
-    if let Err(e) = delete_from_file_list(org_id, stream_type, stream_name, time_range).await {
-        log::error!("Error deleting enrichment table from file list: {e}");
-    }
-
-    // delete stream schema cache
-    let key = format!("{org_id}/{stream_type}/{stream_name}");
-    let mut w = STREAM_SCHEMAS.write().await;
-    w.remove(&key);
-    drop(w);
-    let mut w = STREAM_SCHEMAS_LATEST.write().await;
-    infra::schema::remove_latest(&mut w, &key);
-    drop(w);
-
-    // delete stream settings cache
-    infra::schema::remove_stream_settings(&key).await;
-
-    // delete record_id generator if present
-    {
-        STREAM_RECORD_ID_GENERATOR.remove(&key);
-    }
-
-    // delete stream key
-    if let Err(e) = db::enrichment_table::delete(org_id, stream_name).await {
-        log::error!("Error deleting enrichment table: {e}");
-    }
-
-    // delete stream stats cache
-    stats::remove_stream_stats(org_id, stream_name, stream_type);
-    log::info!("deleted enrichment table  {stream_name}");
-}
-
-pub async fn extract_multipart(
-    mut payload: Multipart,
-    append_data: bool,
-) -> Result<Vec<json::Map<String, json::Value>>, Error> {
-    let mut records = Vec::new();
-    let mut headers_set = HashSet::new();
-
-    while let Ok(Some(mut field)) = payload.next_field().await {
-        if field.file_name().is_none() {
-            continue;
-        }
-
-        let mut data = Bytes::new();
-        while let Some(chunk) = field.chunk().await.transpose() {
-            let chunk = chunk.unwrap();
-            // Reconstruct entire data bytes here to prevent fragmentation of values.
-            data = Bytes::from([data.as_ref(), chunk.as_ref()].concat());
-        }
-
-        let mut rdr = csv::Reader::from_reader(data.as_ref());
-        let headers: csv::StringRecord = rdr
-            .headers()?
-            .iter()
-            .map(|x| {
-                let mut x = x.trim().to_string();
-                format_key(&mut x);
-                headers_set.insert(x.clone());
-                x
-            })
-            .collect::<Vec<_>>()
-            .into();
-
-        for result in rdr.records() {
-            // The iterator yields Result<StringRecord, Error>, so we check the
-            // error here.
-            let record = result?;
-            // Transform the record to a JSON value
-            let mut json_record = json::Map::new();
-
-            for (header, field) in headers.iter().zip(record.iter()) {
-                json_record.insert(header.into(), json::Value::String(field.into()));
-            }
-
-            if !json_record.is_empty() {
-                records.push(json_record);
-            }
-        }
-    }
-
-    if records.is_empty() && !headers_set.is_empty() && !append_data {
-        // If the records are empty, that means user has uploaded only headers, not the data
-        // So, we can assume that the user wants to upload an enrichment table with no row data.
-        // The headers are the columns of the enrichment table. Lets push a json
-        // with the headers as the keys and empty strings as the values.
-
-        // This way we will still have the headers in the enrichment table.
-        // And the enrichment table will not be deleted.
-        let mut json_record = json::Map::new();
-        for header in headers_set {
-            json_record.insert(header, json::Value::String("".to_string()));
-        }
-        records.push(json_record);
-    }
-
-    Ok(records)
-}
-
-pub async fn cleanup_enrichment_table_resources(
-    org_id: &str,
-    stream_name: &str,
-    stream_type: StreamType,
-) {
-    log::info!("cleaning up enrichment table  resources {stream_name}");
-
-    if let Err(e) = crate::enrichment::storage::local::delete(org_id, stream_name).await {
-        log::error!("Error deleting enrichment table from local cache: {e}");
-    }
-    if let Err(e) = crate::enrichment::storage::database::delete(org_id, stream_name).await {
-        log::error!("Error deleting enrichment table from database: {e}");
-    }
-
-    // delete stream key
-    if let Err(e) = db::enrichment_table::delete(org_id, stream_name).await {
-        log::error!("Error deleting enrichment table: {e}");
-    }
-
-    // delete URL job record if it exists
-    if let Err(e) = db::enrichment_table::delete_url_job(org_id, stream_name).await {
-        log::error!("Error deleting enrichment table URL job: {e}");
-    }
-
-    // delete stream stats cache
-    stats::remove_stream_stats(org_id, stream_name, stream_type);
-    log::info!("deleted enrichment table  {stream_name}");
-}
-
-pub async fn delete_from_file_list(
-    org_id: &str,
-    stream_type: StreamType,
-    stream_name: &str,
-    time_range: (i64, i64),
-) -> Result<(), anyhow::Error> {
-    compaction::retention::delete_from_file_list(org_id, stream_type, stream_name, time_range)
-        .await
-        .map_err(|e| {
-            log::error!("[ENRICHMENT_TABLE] delete_from_file_list failed: {e}");
-            e
-        })?;
-
-    #[cfg(feature = "enterprise")]
-    {
-        use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
-        let cfg = get_o2_config();
-        if cfg.super_cluster.enabled {
-            let time_range = config::meta::stream::TimeRange::new(time_range.0, time_range.1);
-            let time_range_str = serde_json::to_string(&time_range).unwrap();
-            let file_list_key =
-                format!("/enrichment_file_list_delete/{org_id}/{stream_type}/{stream_name}");
-
-            // broadcast the event to other region compactor nodes
-            if let Err(e) = o2_enterprise::enterprise::super_cluster::queue::put(
-                &file_list_key,
-                time_range_str.into(),
-                false,
-                None,
-            )
-            .await
-            {
-                log::error!(
-                    "[ENRICHMENT_TABLE] Error broadcasting enrichment table {org_id}/{stream_name} file list delete event: {e}"
-                );
-            }
-            // let _ = o2_enterprise::enterprise::super_cluster::queue::file_list_delete(
-            //     file_list_key,
-            //     time_range,
-            // )
-            // .await;
-        }
-    }
-    Ok(())
-}
-
-/// Redacts an enrichment payload in place, so sensitive values cannot reach a search-result join.
-pub(crate) async fn apply_redaction(
-    _org_id: &str,
-    _stream_name: &str,
-    _payload: &mut [json::Map<String, json::Value>],
-) {
-    #[cfg(feature = "enterprise")]
-    {
-        if config::meta::self_reporting::redaction::is_self_reporting_stream(
-            _org_id,
-            _stream_name,
-            config::meta::stream::StreamType::EnrichmentTables,
-        ) {
-            return;
-        }
-        // Enrichment rows genuinely carry no timestamp; a real zero would claim a 1970 window.
-        let mut rows: Vec<(i64, json::Map<String, json::Value>)> = _payload
-            .iter_mut()
-            .map(|record| (0_i64, std::mem::take(record)))
-            .collect();
-        match o2_enterprise::enterprise::re_patterns::get_pattern_manager().await {
-            Ok(pattern_manager) => {
-                if let Err(e) = pattern_manager.process_at_ingestion(
-                    _org_id,
-                    StreamType::EnrichmentTables,
-                    _stream_name,
-                    &mut rows,
-                ) {
-                    log::error!(
-                        "[ENRICHMENT_TABLE] error applying SDR patterns for table {_stream_name}: {e}"
-                    );
-                }
-            }
-            Err(e) => {
-                log::error!(
-                    "[ENRICHMENT_TABLE] failed to get pattern manager for SDR redaction: {e}"
-                );
-                let scope = config::meta::self_reporting::redaction::EvidenceScope::new(
-                    _org_id,
-                    _stream_name,
-                    StreamType::EnrichmentTables,
-                );
-                usage_reporting::redaction_evidence::publish_scan_unavailable(
-                    &scope,
-                    config::meta::self_reporting::redaction::FailPosture::Open,
-                    rows.len() as u64,
-                    config::meta::self_reporting::redaction::DataWindow::default(),
-                )
-                .await;
-            }
-        }
-        for (record, (_, redacted)) in _payload.iter_mut().zip(rows) {
-            *record = redacted;
-        }
-    }
+    let Some(schema) = schemas.get(stream_name) else {
+        return Err(MetaHttpResponse::internal_error(format!(
+            "enrichment table [{stream_name}] has no schema after its schema check"
+        )));
+    };
+    Ok(Arc::new(
+        schema
+            .schema()
+            .as_ref()
+            .clone()
+            .with_metadata(HashMap::new()),
+    ))
 }
 
 #[cfg(test)]
@@ -539,6 +615,50 @@ mod tests {
     use futures_util::stream;
 
     use super::*;
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_an_upload_to_an_intel_list_waits_for_its_write_lock() {
+        let name = format!("ioc_locked_{}", config::ider::generate_trace_id());
+        let held = write_lock::TableWriteLock::acquire("org1", &name)
+            .await
+            .unwrap();
+        let upload = {
+            let name = name.clone();
+            tokio::spawn(async move {
+                let row = json::Map::from_iter([(
+                    "indicator".to_string(),
+                    json::Value::String("1.2.3.4".into()),
+                )]);
+                save_enrichment_data("org1", &name, vec![row], false).await
+            })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(
+            !upload.is_finished(),
+            "the upload ran while another writer held the list"
+        );
+        held.release().await;
+        upload.await.unwrap().unwrap();
+    }
+
+    #[test]
+    fn test_a_failed_or_empty_schema_check_is_an_error_not_a_panic() {
+        let failed = checked_schema(
+            Err(anyhow::anyhow!("meta store down")),
+            &HashMap::new(),
+            "t",
+        );
+        assert_eq!(
+            failed.unwrap_err().status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+        let missing = checked_schema(Ok(()), &HashMap::new(), "t");
+        assert_eq!(
+            missing.unwrap_err().status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
 
     #[tokio::test]
     async fn test_save_enrichment_data_rejects_a_table_key_too_long() {

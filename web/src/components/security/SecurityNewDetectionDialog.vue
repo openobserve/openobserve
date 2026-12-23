@@ -38,13 +38,21 @@ import {
 } from "@/composables/security/useDetectionPreview";
 import alertsService from "@/services/alerts";
 import analytics from "@/services/product_analytics";
-import { detectionFolderId, detectionSaveFailure } from "@/utils/security/detectionFolder";
+import {
+  detectionFailureMessage,
+  detectionFolderId,
+  type DetectionSaveStep,
+} from "@/utils/security/detectionFolder";
 import { invalidateSiemDetections } from "@/composables/security/useSiemDetections";
 import { useSecurityAccess } from "@/composables/security/useSecurityAccess";
 import destinationService from "@/services/alert_destination";
 import streamService from "@/services/stream";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import { sourceMatchQuery, sourceTypesQuery } from "@/services/securitySources.queries";
+import {
+  securitySourcesQuery,
+  sourceMatchQuery,
+  sourceTypesQuery,
+} from "@/services/securitySources.queries";
 import { useQuery } from "@tanstack/vue-query";
 import { blockedReason, caveat } from "@/utils/security/compileText";
 import securitySigma, {
@@ -282,13 +290,22 @@ const logsourceMismatch = computed(() => {
 const unseenFields = computed(() =>
   draftCompiled.value?.runnable ? (draftCompiled.value.unseenFields ?? []) : [],
 );
-const unseenText = computed(() =>
-  unseenFields.value.length
-    ? t("siem.detections.unseenFields", {
-        fields: unseenFields.value.map((f) => f.name).join(", "),
-      })
-    : "",
-);
+const sourcesQuery = useQuery(() => ({
+  ...securitySourcesQuery(props.orgId),
+  enabled: shown.value && !!props.orgId,
+}));
+/** The server adds columns only to a Security source, so saving here would be refused. */
+const columnsRefused = computed(() => {
+  const sources = sourcesQuery.data.value?.sources;
+  return !!sources && unseenFields.value.length > 0 && !sources.includes(pickedStream.value);
+});
+const unseenText = computed(() => {
+  if (!unseenFields.value.length) return "";
+  const fields = unseenFields.value.map((f) => f.name).join(", ");
+  return columnsRefused.value
+    ? t("siem.detections.unseenNotSource", { fields, stream: pickedStream.value })
+    : t("siem.detections.unseenFields", { fields });
+});
 
 /** Set when an OCSF stream runs the rule through the OCSF bridge. */
 const ocsfBridge = computed(() =>
@@ -485,10 +502,8 @@ watch(
 );
 
 // A 403 carries the reason, such as a missing Security permission, so it is shown as sent.
-function createErrorMessage(e: unknown) {
-  const { reason, forbidden } = detectionSaveFailure(e);
-  if (reason) return raw(reason);
-  return forbidden ? t("siem.detections.createForbidden") : t("siem.detections.createFailed");
+function createErrorMessage(e: unknown, step: DetectionSaveStep) {
+  return detectionFailureMessage(t, e, step);
 }
 
 const preview = useDetectionPreview();
@@ -605,27 +620,40 @@ async function save(value: NewDetectionForm) {
     silence: toMinutes(value.silence),
     backfillMinutes: value.backfill ? toMinutes(value.backfillHours) * 60 : 0,
   });
-  if (!payload || !canAuthor.value) return;
+  if (!payload || !canAuthor.value || columnsRefused.value) return;
   queryFailure.value = "";
   saveFailure.value = "";
   if (props.edit) {
     await saveEdit(props.edit, value);
     return;
   }
+  const org = props.orgId;
+  const stream = pickedStream.value;
+  const unseen = unseenFields.value;
+  // An org or stream switched mid-save must not receive this draft.
+  const current = () => props.orgId === org && pickedStream.value === stream;
+  let step: DetectionSaveStep = "create";
+  let columnsAdded = false;
   try {
-    if (unseenFields.value.length) {
-      await securitySigma.addColumns(props.orgId, pickedStream.value, unseenFields.value);
+    if (unseen.length) {
+      step = "columns";
+      await securitySigma.addColumns(org, stream, unseen);
+      columnsAdded = true;
+      step = "create";
+      if (!current()) return;
     }
     // The alerts API stores SQL unchecked, and a query that cannot plan errors on every run.
-    const failure = await preview.validate(props.orgId, payload.query_condition.sql);
+    const failure = await preview.validate(org, payload.query_condition.sql);
+    if (!current()) return;
     if (failure) {
       queryFailure.value = failure;
       toast({ variant: "error", message: t("siem.detections.queryFailed", { reason: failure }) });
       return;
     }
-    const folderId = await detectionFolderId(props.orgId);
+    const folderId = await detectionFolderId(org);
+    if (!current()) return;
     // The dialog shows the server's 403 reason itself, so the access boundary stays quiet.
-    await alertsService.create_by_alert_id(props.orgId, payload, folderId, {
+    await alertsService.create_by_alert_id(org, payload, folderId, {
       skipAccessToast: true,
     });
     analytics.track("security_detection_created", {
@@ -634,44 +662,62 @@ async function save(value: NewDetectionForm) {
       mitre_techniques: draftRule.value?.techniques.length ?? 0,
       from_preset: !!props.preset?.sigmaId,
     });
-    invalidateSiemDetections(props.orgId);
+    invalidateSiemDetections(org);
     toast({ variant: "success", message: t("siem.detections.created", { name: payload.name }) });
     emit("created", payload.name);
     emit("update:open", false);
   } catch (e: any) {
-    const message = createErrorMessage(e);
+    if (!current()) return;
+    const message = createErrorMessage(e, step);
     saveFailure.value = message;
     toast({ variant: "error", message });
+  } finally {
+    // The new columns are real now, so a retry must compile against them, not the old schema.
+    if (columnsAdded && current()) void loadStreamFields(stream);
   }
 }
 
 /** The server recompiles the edited rule, so the stored Sigma and the SQL it runs change together. */
 async function saveEdit(target: DetectionEditTarget, value: NewDetectionForm) {
+  const org = props.orgId;
+  const stream = pickedStream.value;
+  const unseen = unseenFields.value;
+  const body = {
+    rule_yaml: customYaml.value,
+    stream,
+    source_type: draftSource.value?.id,
+    period: toMinutes(value.period),
+    frequency: toMinutes(value.frequency),
+    silence: toMinutes(value.silence),
+    destinations: pickedDestinations.value,
+  };
+  const current = () => props.orgId === org && pickedStream.value === stream;
+  let step: DetectionSaveStep = "create";
+  let columnsAdded = false;
   try {
-    if (unseenFields.value.length) {
-      await securitySigma.addColumns(props.orgId, pickedStream.value, unseenFields.value);
+    if (unseen.length) {
+      step = "columns";
+      await securitySigma.addColumns(org, stream, unseen);
+      columnsAdded = true;
+      step = "create";
+      if (!current()) return;
     }
-    const res = await securitySigma.updateDetection(props.orgId, target.alertId, {
-      rule_yaml: customYaml.value,
-      stream: pickedStream.value,
-      source_type: draftSource.value?.id,
-      period: toMinutes(value.period),
-      frequency: toMinutes(value.frequency),
-      silence: toMinutes(value.silence),
-      destinations: pickedDestinations.value,
-    });
+    const res = await securitySigma.updateDetection(org, target.alertId, body);
     analytics.track("security_detection_edited", {
-      source_type: draftSource.value?.id ?? "unknown",
-      stream_changed: pickedStream.value !== target.stream,
+      source_type: body.source_type ?? "unknown",
+      stream_changed: stream !== target.stream,
     });
-    invalidateSiemDetections(props.orgId);
+    invalidateSiemDetections(org);
     toast({ variant: "success", message: t("siem.detections.edit.saved", { name: target.name }) });
     emit("updated", res.data?.name ?? target.name);
     emit("update:open", false);
   } catch (e: any) {
-    const message = createErrorMessage(e);
+    if (!current()) return;
+    const message = createErrorMessage(e, step);
     saveFailure.value = message;
     toast({ variant: "error", message });
+  } finally {
+    if (columnsAdded && current()) void loadStreamFields(stream);
   }
 }
 
@@ -694,7 +740,7 @@ const destinationOptions = computed(() =>
     :primary-button-label="editing ? t('siem.detections.edit.save') : t('siem.detections.create')"
     :secondary-button-label="t('siem.detections.cancel')"
     :form-id="FORM_ID"
-    :primary-button-disabled="!draftReady || !canAuthor"
+    :primary-button-disabled="!draftReady || !canAuthor || columnsRefused"
     data-test="security-detections-new-dialog"
     @update:open="(v: boolean) => emit('update:open', v)"
     @click:secondary="emit('update:open', false)"
@@ -923,8 +969,8 @@ const destinationOptions = computed(() =>
       </OBanner>
       <OBanner
         v-if="unseenText"
-        variant="info"
-        icon="info-outline"
+        :variant="columnsRefused ? 'warning' : 'info'"
+        :icon="columnsRefused ? 'warning-amber' : 'info-outline'"
         dense
         data-test="security-detections-new-unseen-fields"
       >
