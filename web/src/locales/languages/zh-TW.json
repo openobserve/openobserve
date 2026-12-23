@@ -5558,7 +5558,6 @@
     "addPattern": "新增模式",
     "sdrNonStringFieldWarning": "搜尋時模式僅適用於字串欄位，因此此模式不會生效。請改用擷取時模式。",
     "sdrPartitionKeyWarning": "分割區索引鍵會在檔案路徑中攜帶原始值，因此其搜尋時模式不會生效。請移除該模式或分割區索引鍵。",
-    "sdrUnsupportedStreamWarning": "模式僅對日誌串流和追蹤串流有效。請移除該模式，並在傳送前刪除敏感欄位或對其進行雜湊處理。",
     "editStream": "編輯串流",
     "createNewStream": "建立新串流",
     "errorWhileDeletingStreams": "刪除串流時發生錯誤。",

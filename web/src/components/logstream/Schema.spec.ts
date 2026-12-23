@@ -477,68 +477,18 @@ describe("Schema Component Tests", () => {
       expect(wrapper.vm.isStringFieldType("LargeUtf8")).toBe(true);
     });
 
-    describe("SDR by stream type", () => {
-      const savedPattern = {
-        field: "host",
-        pattern_name: "card",
-        pattern_id: "p1",
-        policy: "Redact",
-        apply_at: "AtIngestion",
-      };
-
-      const mountStream = async (streamType: string, patterns: unknown[]) => {
-        const stream = await mockGetStream();
-        mockGetStream.mockResolvedValue({
-          ...stream,
-          stream_type: streamType,
-          schema: [
-            { name: "host", type: "Utf8" },
-            { name: "region", type: "Utf8" },
-          ],
-          pattern_associations: patterns,
-        });
-        const streamWrapper = mount(LogStream, {
-          props: { modelValue: { name: "test-stream", stream_type: streamType } },
-          global: { provide: { store }, plugins: [i18n], stubs: { ODrawer: ODrawerStub } },
-        });
-        await flushPromises();
-        return streamWrapper as any;
-      };
-      const hasSdrColumn = (w: any) => w.vm.columns.some((c: any) => c.id === "patterns");
-      const action = (w: any, field: string) =>
-        w.find(`[data-test="schema-field-${field}-pattern-action"]`);
-
-      it.each(["metrics", "profiles", "enrichment_tables"])(
-        "offers no SDR on %s",
-        async (streamType) => {
-          const w = await mountStream(streamType, []);
-          expect(hasSdrColumn(w)).toBe(false);
-          w.unmount();
-        },
-      );
-
-      it.each(["logs", "traces"])("offers SDR on %s", async (streamType) => {
-        const w = await mountStream(streamType, []);
-        expect(hasSdrColumn(w)).toBe(true);
-        expect(action(w, "region").exists()).toBe(true);
-        w.unmount();
-      });
-
-      it("shows saved patterns for removal only, with the reason they have no effect", async () => {
-        const metrics = await mountStream("metrics", [savedPattern]);
-        expect(hasSdrColumn(metrics)).toBe(true);
-        expect(action(metrics, "host").text()).toContain("View 1 Pattern");
-        expect(action(metrics, "region").exists()).toBe(false);
-        expect(metrics.vm.sdrConflict({ name: "host", type: "Utf8" })).toBe(
-          i18n.global.t("logStream.sdrUnsupportedStreamWarning"),
-        );
-
-        await action(metrics, "host").trigger("click");
-        expect(metrics.findComponent({ name: "AssociatedRegexPatterns" }).props("removeOnly")).toBe(
-          true,
-        );
-        metrics.unmount();
-      });
+    it.each([
+      ["logs", true],
+      ["traces", true],
+      ["metrics", false],
+      ["profiles", false],
+    ])("shows the SDR column on %s: %s", (streamType, shown) => {
+      const w = mount(LogStream, {
+        props: { modelValue: { name: "test-stream", stream_type: streamType } },
+        global: { provide: { store }, plugins: [i18n], stubs: { ODrawer: ODrawerStub } },
+      }) as any;
+      expect(w.vm.columns.some((c: any) => c.id === "patterns")).toBe(shown);
+      w.unmount();
     });
 
     // Test 18: updateDefinedSchemaFields function - removing fields

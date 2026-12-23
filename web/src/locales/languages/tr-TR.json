@@ -5558,7 +5558,6 @@
     "addPattern": "Desen ekle",
     "sdrNonStringFieldWarning": "Arama zamanı desenleri yalnızca metin alanlarına uygulanır, bu nedenle bu desen uygulanmaz. Bunun yerine alım zamanı deseni kullanın.",
     "sdrPartitionKeyWarning": "Bölüm anahtarı ham değerini dosya yolunda taşır, bu nedenle arama zamanı deseni uygulanmaz. Deseni veya bölüm anahtarını kaldırın.",
-    "sdrUnsupportedStreamWarning": "Desenler yalnızca günlük ve iz akışlarında çalışır. Bu deseni kaldırın ve hassas alanları göndermeden önce çıkarın veya hash'leyin.",
     "editStream": "Akışı düzenle",
     "createNewStream": "Yeni akış oluştur",
     "errorWhileDeletingStreams": "Akışlar silinirken hata oluştu.",

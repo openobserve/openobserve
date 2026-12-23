@@ -437,8 +437,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           <template
                             v-if="
                               !(row.name == store.state.zoConfig.timestamp_column) &&
-                              ((sdrSupported && isStringFieldType(row.type)) ||
-                                patternAssociations[row.name]?.length)
+                              (isStringFieldType(row.type) || patternAssociations[row.name]?.length)
                             "
                           >
                             <span
@@ -835,7 +834,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       ref="assocPatternsRef"
       :data="patternAssociationDialog.data"
       :fieldName="patternAssociationDialog.fieldName"
-      :remove-only="!sdrSupported"
       @closeDialog="patternAssociationDialog.show = false"
       @addPattern="handleAddPattern"
       @removePattern="handleRemovePattern"
@@ -1044,11 +1042,7 @@ export default defineComponent({
     const sdrAccess = computed(() =>
       checkFeatureAccess("regexPatterns", buildFeatureGateContext(store.state.zoConfig)),
     );
-    // The server refuses patterns on every other stream type.
-    const sdrSupported = computed(
-      () => modelValue.stream_type === "logs" || modelValue.stream_type === "traces",
-    );
-    const hasSavedPatterns = ref(false);
+    const sdrSupported = modelValue.stream_type === "logs" || modelValue.stream_type === "traces";
     const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
     // Timezone used for the stream-stats time range: the user's selected
     // timezone, falling back to the browser's zone (never a hardcoded "UTC").
@@ -1517,7 +1511,6 @@ export default defineComponent({
           },
         );
       }
-      hasSavedPatterns.value = streamResponse.pattern_associations?.length > 0;
       if (streamResponse.pattern_associations) {
         patternAssociations.value = groupPatternAssociationsByField(
           streamResponse.pattern_associations,
@@ -2019,7 +2012,7 @@ export default defineComponent({
       return filtered;
     };
 
-    const columns = computed<OTableColumnDef<any>[]>(() => [
+    const columns: OTableColumnDef<any>[] = [
       {
         id: "name",
         header: t("logStream.propertyName"),
@@ -2052,7 +2045,7 @@ export default defineComponent({
         size: 220,
         meta: { align: "left" },
       },
-      ...(sdrAccess.value.visible && (sdrSupported.value || hasSavedPatterns.value)
+      ...(sdrAccess.value.visible && sdrSupported
         ? [
             {
               id: "patterns",
@@ -2067,7 +2060,7 @@ export default defineComponent({
             },
           ]
         : []),
-    ]);
+    ];
 
     const redBtnColumns: OTableColumnDef<any>[] = [
       {
@@ -2487,9 +2480,7 @@ export default defineComponent({
 
     // The scan only redacts strings, and a partition key holds its raw value in the file path.
     const sdrConflict = (row: SchemaField) => {
-      const patterns = patternAssociations.value[row.name] ?? [];
-      if (!sdrSupported.value && patterns.length) return t("logStream.sdrUnsupportedStreamWarning");
-      const rewritesAtSearch = patterns.some(
+      const rewritesAtSearch = (patternAssociations.value[row.name] ?? []).some(
         (p: PatternAssociation) =>
           (p.apply_at === "AtSearch" || p.apply_at === "Both") && p.policy !== "Detect",
       );
@@ -2756,7 +2747,6 @@ export default defineComponent({
       patternAssociations,
       sdrAccess,
       patternAssociationDialog,
-      sdrSupported,
       assocPatternsRef,
       openPatternAssociationDialog,
       isStringFieldType,

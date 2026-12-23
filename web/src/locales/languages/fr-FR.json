@@ -5558,7 +5558,6 @@
     "addPattern": "Ajouter un motif",
     "sdrNonStringFieldWarning": "Les motifs appliqués à la recherche ne concernent que les champs texte, celui-ci n'est donc pas appliqué. Utilisez plutôt un motif appliqué à l'ingestion.",
     "sdrPartitionKeyWarning": "Une clé de partition porte sa valeur brute dans le chemin du fichier, son motif appliqué à la recherche n'est donc pas appliqué. Retirez le motif ou la clé de partition.",
-    "sdrUnsupportedStreamWarning": "Les motifs ne fonctionnent que sur les flux de logs et de traces. Retirez celui-ci et supprimez ou hachez les champs sensibles avant de les envoyer.",
     "editStream": "Modifier le flux",
     "createNewStream": "Créer un nouveau flux",
     "errorWhileDeletingStreams": "Erreur lors de la suppression des flux.",
