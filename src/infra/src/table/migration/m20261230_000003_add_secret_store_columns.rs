@@ -257,6 +257,18 @@ mod tests {
         for col in ["lease_token_sha256", "lease_issuer", "env_incarnation"] {
             assert_eq!(job.try_get::<Option<String>>("", col).unwrap(), None);
         }
+        let agent = one(
+            &db,
+            "SELECT last_tokenless_credential_resolve_at FROM synthetics_agents",
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            agent
+                .try_get::<Option<i64>>("", "last_tokenless_credential_resolve_at")
+                .unwrap(),
+            None
+        );
         assert!(
             one(&db, "SELECT * FROM synthetics_env_retired")
                 .await
@@ -264,12 +276,12 @@ mod tests {
         );
 
         Migration.down(&manager).await.unwrap();
-        assert!(
-            !manager
-                .has_column("synthetics_probe_tokens", "token_sha256")
-                .await
-                .unwrap()
-        );
+        for (table, column, _) in added_columns() {
+            assert!(
+                !manager.has_column(table, column).await.unwrap(),
+                "{column}"
+            );
+        }
         assert!(!manager.has_table("synthetics_env_retired").await.unwrap());
         assert!(
             !manager
@@ -283,17 +295,27 @@ mod tests {
         assert_eq!(still.try_get::<String>("", "token").unwrap(), "o2syn_x");
 
         Migration.up(&manager).await.unwrap();
-        assert!(
-            manager
-                .has_column("synthetics_agents", "last_tokenless_credential_resolve_at")
-                .await
-                .unwrap()
-        );
+        for (table, column, _) in added_columns() {
+            assert!(manager.has_column(table, column).await.unwrap(), "{column}");
+        }
+        assert!(manager.has_table("synthetics_env_retired").await.unwrap());
         assert!(
             manager
                 .has_index("synthetics_probe_tokens", TOKEN_SHA256_INDEX)
                 .await
                 .unwrap()
+        );
+        let token = one(
+            &db,
+            "SELECT token, token_sha256, token_ref FROM synthetics_probe_tokens",
+        )
+        .await
+        .unwrap();
+        assert_eq!(token.try_get::<String>("", "token").unwrap(), "o2syn_x");
+        assert_eq!(token.try_get::<String>("", "token_sha256").unwrap(), "");
+        assert_eq!(
+            token.try_get::<Option<String>>("", "token_ref").unwrap(),
+            None
         );
     }
 

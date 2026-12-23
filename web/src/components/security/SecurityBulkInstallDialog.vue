@@ -28,13 +28,15 @@ import streamService from "@/services/stream";
 import securitySigma from "@/services/securitySigma";
 import type { CatalogRule } from "@/services/securitySigma";
 import { normalizeCompileResponse } from "@/services/securitySigma.queries";
+import { fetchSecuritySources } from "@/services/securitySources.queries";
 import { useDetectionPreview } from "@/composables/security/useDetectionPreview";
 import { invalidateSiemDetections } from "@/composables/security/useSiemDetections";
 import { useSecurityAccess } from "@/composables/security/useSecurityAccess";
 import {
   DETECTIONS_FOLDER_NAME,
+  detectionFailureMessage,
   detectionFolderId,
-  detectionSaveFailure,
+  type DetectionSaveStep,
 } from "@/utils/security/detectionFolder";
 import {
   targetKey,
@@ -227,10 +229,8 @@ watch(
 
 const preview = useDetectionPreview();
 
-function failureReason(e: unknown): I18nText {
-  const { reason, forbidden } = detectionSaveFailure(e);
-  if (reason) return raw(reason);
-  return forbidden ? t("siem.detections.createForbidden") : t("siem.detections.createFailed");
+function failureReason(e: unknown, step: DetectionSaveStep = "create"): I18nText {
+  return detectionFailureMessage(t, e, step);
 }
 
 const backfillChosen = form.useStore((s: { values: BulkInstallForm }) => !!s.values.backfill);
@@ -269,10 +269,10 @@ async function install(value: BulkInstallForm) {
   });
 }
 
-const deps = (): BulkDeps => ({
+// Bound to the org the run started in, so switching orgs mid-run never writes into the new one.
+const deps = (org: string): BulkDeps => ({
   loadSchema: async (name) => {
-    const schema: any[] =
-      (await streamService.schema(props.orgId, name, "logs")).data?.schema ?? [];
+    const schema: any[] = (await streamService.schema(org, name, "logs")).data?.schema ?? [];
     return {
       fields: schema.map((f) => String(f.name)),
       fieldTypes: Object.fromEntries(
@@ -280,27 +280,35 @@ const deps = (): BulkDeps => ({
       ),
     };
   },
-  compile: async (body) =>
-    normalizeCompileResponse((await securitySigma.compile(props.orgId, body)).data),
-  validate: (sql) => preview.validate(props.orgId, sql),
+  compile: async (body) => normalizeCompileResponse((await securitySigma.compile(org, body)).data),
+  validate: (sql) => preview.validate(org, sql),
   addColumns: async (stream, fields) => {
-    await securitySigma.addColumns(props.orgId, stream, fields);
+    await securitySigma.addColumns(org, stream, fields);
   },
   create: async (payload, folder) => {
-    await alertsService.create_by_alert_id(props.orgId, payload, folder, {
+    await alertsService.create_by_alert_id(org, payload, folder, {
       skipAccessToast: true,
     });
+  },
+  isSource: async (stream) => {
+    try {
+      return (await fetchSecuritySources(org)).sources.includes(stream);
+    } catch {
+      // An unknown answer leaves the decision to the server, which refuses with its own reason.
+      return true;
+    }
   },
   takenNames: new Set(props.existingNames),
   failureReason,
   messages: {
     duplicate: (name) => t("siem.content.bulk.duplicate", { name }),
     correlationBlocked: t("siem.content.bulk.correlationBlocked"),
+    notSource: (stream, fields) => t("siem.detections.unseenNotSource", { stream, fields }),
   },
 });
 
 async function run(batch: BulkTarget[], settings: BulkSettings) {
-  const done = await queue.start(scope.value, batch, settings, deps());
+  const done = await queue.start(scope.value, batch, settings, deps(props.orgId));
   invalidateSiemDetections(props.orgId);
   emit("done", done.filter((r) => r.status === "installed").length);
 }

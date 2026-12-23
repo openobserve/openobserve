@@ -63,9 +63,9 @@ describe("secretStore helpers", () => {
 
   it("labels the source by backend, or generically when backends are unreadable", () => {
     const pointer = secretItem({ source: "pointer", backend_id: "b1" });
-    expect(sourceLabel(t, secretItem(), null)).toBe("Local");
+    expect(sourceLabel(t, secretItem(), null)).toBe("OpenObserve");
     expect(sourceLabel(t, pointer, [backendItem()])).toBe("AWS · prod_aws");
-    expect(sourceLabel(t, pointer, null)).toBe(t("secrets.sourceCloud"));
+    expect(sourceLabel(t, pointer, null)).toBe("External vault");
   });
 
   it("counts named and other users", () => {

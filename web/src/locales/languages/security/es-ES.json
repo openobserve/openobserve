@@ -1124,6 +1124,10 @@
       "notifyFailingHint": "Esta regla se activó, pero no se pudo entregar su última notificación. Revisa sus destinos en Historial.",
       "correlationWindow": "Lo define el intervalo de tiempo de la correlación",
       "createForbidden": "Crear una detección requiere el permiso de Seguridad",
+      "columnsForbidden": "Añadir las columnas que lee esta regla requiere el permiso de autor de Seguridad, en una fuente de Seguridad que puedas leer",
+      "columnsFailed": "No se pudieron añadir las columnas que lee esta regla",
+      "columnsRefused": "No se pudieron añadir las columnas que lee esta regla: {reason}",
+      "unseenNotSource": "{stream} no es una fuente de Seguridad, así que no se pueden añadir las columnas que lee esta regla ({fields}). Incluye primero el stream en las fuentes de Seguridad.",
       "preview": {
         "run": "Vista previa sobre el historial",
         "hint": "Ejecuta la regla sobre el rango elegido igual que lo hace el programador e indica qué se habría disparado",
@@ -1771,12 +1775,10 @@
       "remove": {
         "action": "Quitar",
         "title": "Quitar indicador",
-        "message": "¿Quitar {indicator} de {table}? La lista se lee y se vuelve a escribir sin él, manteniendo el resto de las filas tal como están almacenadas. Esto no es atómico: los indicadores que cualquier otra persona añada a {table} mientras se ejecuta se perderán.",
+        "message": "¿Quitar {indicator} de {table}? El servidor elimina todas las filas que lo contienen y conserva todas las demás filas y columnas. Las ediciones de {table} se ejecutan de una en una, y si la eliminación falla, se restaura la lista.",
         "confirm": "Quitar",
         "done": "Se quitó {indicator} | Se quitaron {n} filas que contenían {indicator}",
         "failed": "No se pudo quitar el indicador",
-        "tooLarge": "{table} tiene {n} filas, más de las que esta página puede leer, por lo que no se puede reescribir de forma segura. Edítala en la página Tablas de enriquecimiento.",
-        "unverified": "No se pudo leer {table} por completo, así que no se puede reescribir de forma segura. Inténtalo de nuevo o edítala en la página de Tablas de enriquecimiento.",
         "feedHint": "Esta lista se actualiza desde un feed; quita el indicador en el feed.",
         "feedUnknown": "No se pudo comprobar si esta lista se carga desde una URL. Recarga la página para quitar los indicadores.",
         "notFound": "{indicator} ya no está en {table}; es posible que ya se haya quitado."
@@ -1829,7 +1831,6 @@
         "allPresent": "Todos los indicadores ya están en {table}",
         "addedSkippedDupes": "Se añadió {n} indicador a {table}; {dupes} ya estaba presente | Se añadieron {n} indicadores a {table}; {dupes} ya estaban presentes",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} no tiene ninguna columna indicator, ioc ni value, así que no se pueden añadir indicadores. Elige otra lista.",
         "replaceTitle": "Reemplazar la lista",
         "replaceMessage": "Importar con la opción de añadir desactivada reemplaza {table} por completo: se eliminan todas las filas existentes, sus columnas y su configuración, y solo quedan los indicadores de este archivo.",
         "replaceConfirm": "Reemplazar",

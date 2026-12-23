@@ -430,7 +430,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, reactive, ref, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
-import { keepPreviousData, useMutation, useQuery } from "@tanstack/vue-query";
+import { keepPreviousData, useQuery } from "@tanstack/vue-query";
 import { watchDebounced } from "@vueuse/core";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OText from "@/lib/core/Typography/OText.vue";
@@ -443,7 +443,6 @@ import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
-import { toast } from "@/lib/feedback/Toast/useToast";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OTable from "@/lib/core/Table/OTable.vue";
@@ -452,21 +451,13 @@ import { formatBytes, formatCount, formatOrgTime } from "@/utils/formatters";
 import {
   serverMessage,
   type CountQuery,
-  type DraftToken,
-  type FleetChoice,
   type PreviewBody,
   type RulePreview,
   type RulePath,
   type RuleTarget,
 } from "@/services/telemetry_advisor";
-import {
-  advisorFieldsQuery,
-  advisorRulePreviewQuery,
-  applyRuleMutation,
-  trackRuleMutation,
-} from "@/services/telemetry_advisor.queries";
+import { advisorFieldsQuery, advisorRulePreviewQuery } from "@/services/telemetry_advisor.queries";
 import { useAdvisorSearch } from "@/composables/telemetryAdvisor/useAdvisorLiveSearch";
-import analytics from "@/services/product_analytics";
 import AdvisorConditionEditor from "./AdvisorConditionEditor.vue";
 import AdvisorFleetPicker from "./AdvisorFleetPicker.vue";
 import AdvisorRuleRows from "./AdvisorRuleRows.vue";
@@ -486,6 +477,7 @@ import {
 } from "./advisorRule";
 import { formatShare } from "./advisorFormat";
 import { advisorLocation } from "./advisorRoute";
+import { useRuleSave, type FleetReady } from "./useRuleSave";
 
 /** Product names, the same in every language. */
 const SENDERS = {
@@ -499,7 +491,7 @@ const PREVIEW_DAYS = 7;
 const { t } = useI18nTyped();
 const router = useRouter();
 const orgId = useOrgId();
-const track = useMutation(() => trackRuleMutation(orgId.value));
+const { save, saving } = useRuleSave();
 const count = useAdvisorSearch(() => orgId.value);
 
 const body = ref<PreviewBody | null>(null);
@@ -507,10 +499,8 @@ const terms = ref<EditableTerm[]>([]);
 const path = ref<RulePath>("collector_manual");
 const pathDefaulted = ref(false);
 const sender = ref<SenderName>("otel_collector");
-const fleetReady = ref<{ choice: FleetChoice; token: DraftToken } | null>(null);
+const fleetReady = ref<FleetReady | null>(null);
 const fleetPending = ref(false);
-const apply = useMutation(() => applyRuleMutation(orgId.value));
-const saving = computed(() => track.isPending.value || apply.isPending.value);
 const editedKeys = reactive<Record<string, string>>({});
 /** The edited sender names the snippet was last fetched with. */
 const sentKeys = ref<Record<string, string>>({});
@@ -901,42 +891,13 @@ const openApplied = () => {
 async function trackRule() {
   const value = preview.value;
   if (!value || !canTrack.value) return;
-  try {
-    const keys = sentKeys.value;
-    const ready = fleetReady.value;
-    const wrote = writes.value;
-    const chosen = path.value;
-    if (wrote === "fleet" && ready) {
-      await apply.mutateAsync({
-        id: value.rule_id,
-        target: value.target,
-        keys,
-        path: "fleet",
-        fleet: ready.choice,
-        expected: ready.token,
-      });
-    } else if (wrote === "pipeline") {
-      await apply.mutateAsync({ id: value.rule_id, target: value.target, keys, path: "pipeline" });
-    } else {
-      await track.mutateAsync({ id: value.rule_id, target: value.target, path: chosen });
-    }
-    analytics.track("telemetry_advisor_rule_tracked", {
-      kind: value.target.kind,
-      path: wrote === "manual" ? chosen : wrote,
-    });
-    const message =
-      wrote === "fleet"
-        ? t("telemetryAdvisor.rule.draftSaved")
-        : wrote === "pipeline"
-          ? t("telemetryAdvisor.rule.pipelineSaved")
-          : t("telemetryAdvisor.rule.tracked");
-    toast({ message, variant: "success" });
-    dropRequest.open = false;
-  } catch (error) {
-    toast({
-      message: t("telemetryAdvisor.rule.trackFailed", { message: raw(serverMessage(error) ?? "") }),
-      variant: "error",
-    });
-  }
+  const saved = await save({
+    id: value.rule_id,
+    target: value.target,
+    keys: sentKeys.value,
+    path: writes.value === "manual" ? path.value : writes.value,
+    fleet: fleetReady.value,
+  });
+  if (saved) dropRequest.open = false;
 }
 </script>

@@ -1306,7 +1306,9 @@
       "keepInBrowser": "Keep in this browser",
       "leaveMessageInBrowser": "儲存{entity}、將您的變更保留在此瀏覽器中，或捨棄變更。",
       "retentionInBrowser": "變更會保留在此瀏覽器中 {days} 天，或直到您登出為止。每種類型僅保留最新的 {max} 個。",
-      "dotUndated": "Unsaved draft"
+      "dotUndated": "Unsaved draft",
+      "changedOnServerRefused": "這個{entity}在您的草稿儲存後已被變更，因此儲存草稿將會被拒絕。選擇「重新開始」以編輯最新版本。",
+      "changedOnServerRefusedInBrowser": "這個{entity}在您的變更保留在此瀏覽器後已被變更，因此儲存將會被拒絕。選擇「重新開始」以編輯最新版本。"
     },
     "justNow": "剛剛"
   },
@@ -9339,7 +9341,7 @@
     "scatterSizeMax": "最大點大小",
     "yAxisHardMin": "Y 軸硬最小值",
     "yAxisHardMax": "Y 軸硬最大值",
-    "yAxisHardRangeTooltip": "座標軸恰好止於該值；超出的值會被截斷。優先於軟最小值和最大值。",
+    "yAxisHardRangeTooltip": "軸線會精確停在此值；超出此值的部分會被截斷。此設定會覆寫軟性最小值與最大值。右側 Y 軸上的序列會維持各自的範圍。",
     "yAxisScale": "Y 軸刻度",
     "yAxisScaleLinear": "線性",
     "yAxisScaleLog": "對數",
@@ -9523,6 +9525,8 @@
     "seriesFormattingLegendSeries": "圖例中的系列",
     "seriesFormattingAllAdded": "已新增所有系列",
     "seriesFormattingNoSeries": "尚無系列。請先執行查詢。",
+    "seriesFormattingQueryNoSeries": "此查詢未傳回任何序列。",
+    "seriesFormattingRuleHasError": "此規則有錯誤，儲存前請先修正",
     "seriesFormattingNoMatchingSeries": "沒有相符的系列",
     "seriesFormattingBadgeName": "名稱",
     "seriesFormattingBadgeRegex": "正規",
@@ -9562,7 +9566,9 @@
     "seriesStyleLineDashed": "虛線",
     "seriesStyleLineDotted": "點線",
     "seriesStyleLineWidth": "寬度",
+    "seriesStyleLineWidthRange": "寬度必須介於 0 與 {max} 之間",
     "seriesStyleFillOpacity": "填滿不透明度 (%)",
+    "seriesStyleFillOpacityRange": "填滿不透明度必須介於 0 與 100 之間",
     "seriesStyleShowPoints": "資料點",
     "seriesStylePointsDefault": "資料點：面板預設",
     "seriesStylePointsShow": "顯示資料點",
@@ -14178,8 +14184,17 @@
             "managed_db": "受管資料庫",
             "pod": "Pod",
             "workload": "工作負載",
-            "k8s_node": "Kubernetes 節點"
+            "k8s_node": "Kubernetes 節點",
+            "net_device": "網路設備"
           },
+          "reason": {
+            "seenDownBy": "被 {count} 個鄰居偵測為離線 | 被 {count} 個鄰居偵測為離線",
+            "isolated": "已隔離"
+          },
+          "cableDown": "{cables} 條連線中有 {down} 條中斷 | {cables} 條連線中有 {down} 條中斷",
+          "chassisId": "機箱 ID：{value}",
+          "address": "位址：{value}",
+          "moreNetwork": "另有 {count} 個不健康的鄰居或連接主機未顯示 | 另有 {count} 個不健康的鄰居或連接主機未顯示",
           "cluster": "叢集：{value}",
           "namespace": "命名空間：{value}",
           "controller": "控制器：{kind}",
@@ -14219,7 +14234,9 @@
           "related": "可能相關"
         },
         "evidence": {
-          "errors": "從 {client} 到 {server} 的呼叫自 {time} 起持續失敗。"
+          "errors": "從 {client} 到 {server} 的呼叫自 {time} 起持續失敗。",
+          "ports_down": "{client} 與 {server} 之間的連線自 {time} 起中斷。",
+          "cut_off": "{server} 自 {time} 起與網路中斷連線。"
         },
         "viewOnMap": "在事件地圖上檢視",
         "serviceMapTab": "服務地圖",
@@ -16590,7 +16607,7 @@
     "countOncallPolicy": "{count} 個升級政策 | {count} 個升級政策",
     "countOncallTeamChannel": "{count} 個團隊頻道 | {count} 個團隊頻道",
     "countAnomalyDetection": "{count} 個異常偵測器 | {count} 個異常偵測器",
-    "countIncidentIntegration": "{count} 個事件整合 | {count} 個事件整合",
+    "countIncidentIntegration": "{count} 個警示來源 | {count} 個警示來源",
     "sectionOtherConsumers": "也用於",
     "countDowntime": "{count} 個停機 | {count} 個停機"
   },
@@ -17364,6 +17381,7 @@
     "destinationsLoadError": "載入目標時發生錯誤"
   },
   "alert_destinations": {
+    "chooseTypeRequired": "選擇目標類型",
     "chooseTypeTitle": "選擇類型",
     "selectDestinationType": "選擇目標類型",
     "connectionStepTitle": "連線",
@@ -17810,6 +17828,7 @@
       "noMatchHint": "請嘗試移除標籤篩選器、清除前綴/後綴選項，或從「有資料」切換為「全部」。",
       "noMatchHintFavorites": "嘗試移除標籤篩選器，或從「有資料」切換至「全部」。",
       "noMatchYet": "尚未找到含有資料的指標",
+      "scanning": "正在檢查指標是否有資料…",
       "noMatchYetHint": "目前檢查的指標未傳回資料。顯示更多以繼續尋找。",
       "clearAllFilters": "清除所有篩選器",
       "emptyActions": {
@@ -19557,7 +19576,8 @@
         "managed_db": "受管資料庫",
         "pod": "Pod",
         "workload": "工作負載",
-        "k8s_node": "Kubernetes 節點"
+        "k8s_node": "Kubernetes 節點",
+        "net_device": "網路設備"
       },
       "loading": "正在載入服務圖表...",
       "retry": "重試",
@@ -25440,7 +25460,8 @@
           "ne": "不等於",
           "not_contains": "不包含"
         },
-        "title": "HTTP 請求"
+        "title": "HTTP 請求",
+        "followRedirectsRefHint": "僅在不跟隨重新導向時才會傳送密鑰。關閉此項即可使用密鑰。"
       },
       "port": "埠口",
       "ssh": {
@@ -28527,31 +28548,71 @@
     "hosts": {
       "emptyHeadline": "目前沒有對你可見的主機遙測資料",
       "emptyRbacHint": "如果你的團隊已收集主機指標，你可能沒有 system_* 指標串流的存取權 — 請洽詢你的管理員。",
-      "fleetCount": "{total} 台主機，{active} 台作用中 | {total} 台主機，{active} 台作用中",
       "livenessBanner": "無法判斷目前有哪些主機正在回報 — 狀態顯示為未知。",
       "lastSeenBanner": "目前無法取得非作用中主機與最後出現時間。",
       "retry": "重試",
       "pageError": "無法載入主機清單。",
-      "rangeNote": "時間範圍會決定列出哪些主機 — 擴大範圍即可看到較舊的主機。CPU、記憶體、磁碟與負載皆為該範圍結束時的最新取樣，而非該範圍的平均值或尖峰值。",
       "statusActive": "作用中",
       "statusInactive": "非作用中",
       "statusUnknown": "未知",
-      "statusFacet": "狀態",
-      "osFacet": "作業系統",
-      "filterPlaceholder": "依主機名稱篩選...",
       "refresh": "重新整理",
       "columnHost": "主機",
       "columnOs": "作業系統",
       "columnStatus": "狀態",
-      "columnCpu": "CPU %（目前）",
-      "columnMemory": "記憶體（目前）",
-      "columnDisk": "磁碟 %（目前）",
-      "columnLoad": "15 分鐘負載（目前）",
-      "columnCores": "核心數",
       "columnLastSeen": "上次出現",
       "memoryAbsolute": "{used} / {total}",
-      "loadPerCore": "({value}/核心)",
+      "perCore": "{value}/核心",
       "windowsLivenessNote": "只有當代理程式回報負載指標（system_cpu_load_average_15m）時，Windows 主機才會出現在此清單中 — 如果你的 Windows 代理程式正在執行卻未顯示在這裡，請在收集器設定中啟用負載抓取器，或更新代理程式。",
+      "fleetSize": "{count} 台主機 | {count} 台主機",
+      "aboutList": "關於此清單",
+      "rangeInfo": "時間範圍決定列出哪些主機。數值為範圍結束時的最新樣本。活躍表示主機在範圍最後 10 分鐘內曾傳送資料。",
+      "cappedBanner": "此時間範圍已達到 10,000 列的上限，因此部分主機可能未列出。請選擇較短的範圍以查看全部主機。",
+      "partialBanner": "伺服器僅讀取了此時間範圍的一部分，因此部分非活躍主機可能未列出。請嘗試較短的範圍。",
+      "searchPlaceholder": "搜尋節點或 Pod 名稱",
+      "statusAll": "全部",
+      "kind": "類型",
+      "anyKind": "任何類型",
+      "anyOs": "任何作業系統",
+      "clearFilters": "清除篩選條件",
+      "filters": "篩選條件",
+      "matches": "{count} 台主機符合 | {count} 台主機符合",
+      "kindKubernetes": "Kubernetes 節點",
+      "kindOther": "其他主機",
+      "noMatchTitle": "沒有符合的主機",
+      "noMatchDescription": "請嘗試其他搜尋，或清除篩選條件以查看所有主機。",
+      "noHostsTitle": "此時間範圍內沒有主機",
+      "noHostsDescription": "選擇更長的時間範圍以查看較舊的主機。",
+      "columnCpuUsage": "CPU",
+      "columnMemoryUsage": "記憶體",
+      "columnDiskUsage": "磁碟",
+      "columnLoadTrend": "負載趨勢",
+      "statusSince": "{status} · {age} 前",
+      "inactiveTip": "最後出現於 {date}。此主機可能已停機或移除。",
+      "lastSeenAtTip": "最後出現於 {date}",
+      "coresInUse": "{used} / {total} 核心 | {used} / {total} 核心",
+      "diskMount": "{device} 上的 {mount}",
+      "betweenSamples": "最近 5 分鐘內沒有樣本。主機在靜默 10 分鐘後才不再計為活躍。",
+      "trendTitle": "每核心負載，最近 15 分鐘",
+      "trendTitleRaw": "1 分鐘負載，最近 15 分鐘",
+      "trendPeak": "峰值 {peak} 於 {time} · 目前 {latest}",
+      "trendWindow": "每分鐘一根長條，{from} – {to}",
+      "trendScale": "1.0 表示工作量等於主機的核心數。1.0 起顯示為橘色。",
+      "trendCut": "長條在 2.0 處截斷。",
+      "trendSort": "此欄依 15 分鐘負載排序，因此長條載入時資料列位置不會變動。",
+      "trendSortPerCore": "此欄依每核心 15 分鐘負載排序，因此長條載入時資料列位置不會變動。",
+      "trendUnavailable": "趨勢無法使用。數字為 15 分鐘負載。",
+      "loadUnavailable": "無法載入 15 分鐘負載。請重新整理頁面再試。",
+      "collectorPod": "收集器 Pod",
+      "cluster": "叢集",
+      "lastSeenAt": "{age} 前（{date}）",
+      "newerPodNote": "這些圖表顯示連結中的收集器 Pod。較新的 Pod {pod} 在其後回報了此主機的資料。",
+      "missingPodNote": "連結中的收集器 Pod {pod} 在此時間範圍內沒有資料。這些圖表顯示此主機最新的 Pod。",
+      "sharedPodNote": "同名的收集器 Pod 也曾經在另一台機器上執行，因此這些圖表可能包含該機器的資料。",
+      "hostUnlistedNote": "此主機不在這個時間範圍的清單中。若圖表為空，請在此選擇更長的範圍。",
+      "hostUncheckedNote": "無法檢查此主機是否在清單中，因此其狀態未知。請重新整理頁面再試。",
+      "podUncheckedNote": "無法檢查連結中的收集器 Pod 在此時間範圍內是否有資料，因此其狀態未知。",
+      "podStartNote": "此收集器 Pod 在此範圍內的第一個樣本時間為 {time}。圖表從該處開始。較早的資料屬於前一個 Pod。",
+      "hostNotFound": "此主機在此時間範圍內，或在其結束前的 24 小時內，未傳送任何資料。請關閉此面板，並選擇包含該主機的時間範圍。",
       "viewTable": "表格",
       "viewDependencies": "相依性",
       "depsCaption": "約略每秒位元組數，取樣時間範圍結束前 {window} 的平均值",
@@ -34201,6 +34262,8 @@
       "saveFailed": "無法儲存此目標。",
       "switched": "{name} 現在會透過 {product} 應用程式張貼",
       "switchedBack": "{name} 已改回透過其 Webhook 張貼",
+      "switchBackTitle": "要切換回 Webhook 嗎？",
+      "switchBackMessage": "{name} 將切換回已儲存的 Webhook。其訊息將失去「確認」、「靜音」與「調查」按鈕。",
       "switchFailed": "無法切換 {name}：{reason}",
       "switchedAll": "已切換 {count} 個目標 | 已切換 {count} 個目標",
       "switchThisDetail": "將其切換到 {product} 應用程式，以使用「確認」、「靜音」與「調查」按鈕。其名稱、範本與警示維持不變；切換回來會還原 Webhook。"
@@ -41737,10 +41800,8 @@
       "fieldsNamed": "其命名的欄位",
       "advice": "建議",
       "effect": "效果",
-      "values": "值",
-      "valuesHelp": "取樣列中的相異值",
       "valueOf": "{field} 的值",
-      "rows24h": "列數（24 小時）",
+      "rows7d": "列數（7 天）",
       "service": "服務",
       "spans24h": "Span 數（24 小時）",
       "errors": "錯誤",
@@ -41781,7 +41842,7 @@
       "patternCoverage": "最近 {days} 天中，文字模式統計涵蓋了 {covered} 天",
       "queries": "查詢：最近 {days} 天",
       "sizes": "{queries} · 大小：取樣自最近 7 天的 {files} 個檔案，{time}",
-      "values": "資料列：最近 24 小時，開啟欄位時查詢",
+      "values": "來自過去 7 天的值",
       "spans": "Span：最近 24 小時，開啟此分頁時查詢"
     },
     "fields": {
@@ -41811,11 +41872,9 @@
       "patternsReason": "日誌模式從列樣本中挖掘，此資料流還沒有樣本。"
     },
     "values": {
-      "about": "關於這些欄位",
-      "fieldsLine": "取樣中不同值最多 50 個的欄位",
-      "noFields": "取樣中沒有不同值較少的欄位",
+      "noFields": "樣本中沒有值較少的欄位",
       "pick": "選擇欄位",
-      "noRows": "最近 24 小時沒有資料列",
+      "noRows": "過去 7 天沒有資料列",
       "other": "其他值",
       "empty": "(空)",
       "viewRecords": "在日誌中查看符合的記錄"
@@ -41906,7 +41965,7 @@
       "frequency": "執行頻率",
       "frequencyHelp": "分析重新整理的頻率。",
       "window": "分析時間範圍",
-      "windowHelp": "查詢與用量回溯計算的時間範圍；未使用表示此期間內沒有任何使用。大小與敏感發現來自最近 7 天的樣本，值分布則顯示最近 24 小時。",
+      "windowHelp": "查詢與用量計算的回溯範圍；未使用表示此期間內沒有任何使用。大小與敏感發現來自過去 7 天的樣本，而值分布顯示過去 7 天。",
       "hours": "{count} 小時 | {count} 小時",
       "days": "{count} 天 | {count} 天",
       "save": "儲存",
@@ -41952,7 +42011,8 @@
       "title": {
         "rows": "捨棄列",
         "field": "捨棄欄位",
-        "stream": "捨棄指標"
+        "stream": "捨棄指標",
+        "aggregation": "合併標籤"
       },
       "condition": "條件",
       "runAgain": "重新預覽",
@@ -42072,7 +42132,8 @@
       "kind": {
         "rows": "列",
         "field": "欄位",
-        "stream": "指標"
+        "stream": "指標",
+        "aggregation": "合併的標籤"
       },
       "wholeStream": "整個串流",
       "path": {
@@ -42113,7 +42174,12 @@
       "streamDeleted": "串流已刪除",
       "emptyStart": "先在總覽中對某條建議選擇「捨棄」。您套用的每條規則隨後會顯示在這裡。",
       "goToOverview": "前往總覽",
-      "search": "搜尋規則"
+      "search": "搜尋規則",
+      "merge": {
+        "turnOff": "顧問會從 Fleet 設定中移除此規則並發布新版本。在 Fleet 中推出該版本後，新資料會重新保留這些標籤。如果規則只在您的草稿中，則只會變更草稿。已移除的標籤無法復原。",
+        "stop": "這不會復原合併，標籤仍會被移除。若要復原，請從 Collector 的設定中移除該區塊。",
+        "versionPublished": "已發布不含該規則的版本 {version}。請在 Fleet 中推出該版本以重新保留標籤。"
+      }
     },
     "effect": {
       "titleRows": "已捨棄：{rule}",
@@ -42123,12 +42189,14 @@
       "chart": {
         "rows": "每天符合條件的列數",
         "field": "每天存在 {field} 的列數",
-        "stream": "每天接收的列數"
+        "stream": "每天接收的列數",
+        "aggregation": "每天接收的列數"
       },
       "dayValue": {
         "rows": "{count} 列符合 | {count} 列符合",
         "field": "{count} 列包含該欄位 | {count} 列包含該欄位",
-        "stream": "{count} 列 | {count} 列"
+        "stream": "{count} 列 | {count} 列",
+        "aggregation": "{count} 列 | {count} 列"
       },
       "markRegistered": "虛線標示規則註冊的時間：{time}。",
       "markRollout": "虛線標示推出開始的時間：{time}。",
@@ -42142,11 +42210,16 @@
         "nothingSaved": "尚未節省",
         "savedFrom": "根據前一週的資料，按串流的平均大小估算。",
         "savedLater": "規則生效後顯示。",
+        "savedNone": "沒有節省任何資料",
+        "savedNoneWhy": "送達的資料列數不比前一週少。",
+        "savedUnknown": "尚未測量",
+        "savedUnknownWhy": "尚未有顧問執行測量過這批資料的大小。",
         "others": "其他資料",
         "notApplicable": "不適用",
         "othersNote": {
           "field": "欄位規則不會改變列數。",
-          "stream": "整個指標是刻意移除的。"
+          "stream": "整個指標是刻意移除的。",
+          "aggregation": "只合併此指標的序列。"
         },
         "othersLater": "規則生效後檢查",
         "othersFell": "其他列數下降",
@@ -42181,7 +42254,8 @@
       "quantity": {
         "rows": "每天符合的列數：之前 {before}，之後 {after}",
         "field": "每天包含該欄位的列數：之前 {before}，之後 {after}",
-        "stream": "每天的列數：之前 {before}，之後 {after}"
+        "stream": "每天的列數：之前 {before}，之後 {after}",
+        "aggregation": "每天的列數：之前 {before}，之後 {after}"
       },
       "others": "每天其他列數：之前 {before}，之後 {after}",
       "collateral": "不符合規則的列數下降了一半以上。請檢查變更是否只捨棄了應捨棄的內容。",
@@ -42195,6 +42269,7 @@
       "fleet": {
         "draft_in_fleet": "Fleet 中的草稿",
         "draft_discarded": "草稿已捨棄",
+        "incomplete": "不完整",
         "published_not_rolled_out": "已發佈，未推出",
         "rolling_out": "推出中",
         "rolled_out": "已推出",
@@ -42202,17 +42277,50 @@
         "explain": {
           "draft_in_fleet": "變更在該組態的草稿中。請在 Fleet 中發佈。",
           "draft_discarded": "草稿和後續版本中都沒有此變更；它已被捨棄或移除。",
+          "incomplete": "該設定只包含此變更的一部分，因此該指標可能遺失或被重複儲存。請先關閉此規則，然後重新合併標籤。",
           "published_not_rolled_out": "版本 {version} 包含此變更；尚無機群執行它。",
           "rolling_out": "版本 {version} 自 {time} 起推出中。",
           "rolled_out": "版本 {version} 自 {time} 起在機群上執行。"
         }
       },
       "tooEarlyRollout": "推出開始不到一小時，請稍後再開啟。",
-      "periodRollout": "之前：推出開始的 {registered} 之前 7 天。之後：從 {since} 起。"
+      "periodRollout": "之前：推出開始的 {registered} 之前 7 天。之後：從 {since} 起。",
+      "titleAggregation": "已合併標籤：{labels}",
+      "explainMerge": {
+        "in_effect": "已合併的標籤不再到達。",
+        "not_in_effect": "已合併的標籤仍在到達。請檢查變更是否已到達 Collector，以及每個傳送端是否都經過它。"
+      },
+      "drops": {
+        "title": "Collector 丟棄的資料點",
+        "card": "丟棄的資料點",
+        "counted": "{dropped} / {total}",
+        "since": "由 Collector 自 {time} 起計數。",
+        "notMeasured": "未測量",
+        "notMeasuredNote": "這不等於沒有丟棄。",
+        "none": "Collector 回報沒有丟棄的資料點。",
+        "lost": "Collector 遺失了計數。合併序列中被丟棄的資料點代表該序列的整個時間視窗，且其中計入了每個傳送端。",
+        "reason": {
+          "late": "有 {count} 個太晚到達：其序列較新的時間視窗已寫入。 | 有 {count} 個太晚到達：其序列較新的時間視窗已寫入。",
+          "olderStart": "有 {count} 個的開始時間早於合併計數器：傳送端先前的讀數比計數器的第一個時間視窗更舊。 | 有 {count} 個的開始時間早於合併計數器：傳送端先前的讀數比計數器的第一個時間視窗更舊。",
+          "other": "{count} 個，錯誤為 {error}。"
+        },
+        "scope": "計數涵蓋 Collector 的每個 deltatocumulative 處理器：此標籤合併，以及您自行新增的任何處理器。計數不指出是哪一個丟棄了資料點。 | 計數涵蓋 Collector 的每個 deltatocumulative 處理器：{count} 個標籤合併，以及您自行新增的任何處理器。計數不指出是哪一個丟棄了資料點。",
+        "restarts": "Collector 曾於 {time} 重新啟動或載入新設定一次。合併計數器再次從 0 開始，rate 和 increase 會將其視為計數器重設。 | Collector 已重新啟動或載入新設定 {count} 次，最後一次在 {time}。每次合併計數器都再次從 0 開始，rate 和 increase 會將其視為計數器重設。",
+        "seen": "上次回報：{time}。",
+        "noPoints": "執行此合併的 Collector 會向此組織回報，但尚未計數任何合併後的資料點。",
+        "collectors": "有 {count} 個 Collector 同時執行此合併。每個 Collector 都會將總計中各自的部分寫入同一序列，因此合併計數器是錯的。請讓所有傳送端都經由同一個 Collector 路由。",
+        "cutShort": "計數被中斷，因此無法得知丟棄的資料點。請稍後再開啟。",
+        "failed": "計數失敗：{error}",
+        "notReadable": "您需要 {streams} 的讀取權限，才能查看 Collector 丟棄了什麼。",
+        "notSent": {
+          "fleet": "自變更以來，沒有任何執行此合併的 Collector 向此組織回報其自身的指標。Fleet 中的 Collector 每分鐘回報一次。",
+          "collector_manual": "沒有任何執行此合併的 Collector 向此組織回報其自身的指標，因此無法查看丟棄的資料點。請將以下內容新增至 Collector 的設定："
+        }
+      }
     },
     "fleet": {
       "title": "Fleet",
-      "none": "沒有任何 Fleet 組態將這些資料傳送到 OpenObserve。",
+      "none": "沒有機群設定會將此資料傳送至 OpenObserve，因此請手動進行變更。",
       "pick": "選擇組態和管線",
       "option": "{config}：{pipeline}",
       "blocked": "{config}：{reason}",
@@ -42253,7 +42361,6 @@
     "merge": {
       "open": "分析合併",
       "title": "合併標籤",
-      "subTitle": "合併 {count} 個標籤的預覽，不會做任何變更。 | 合併 {count} 個標籤的預覽，不會做任何變更。",
       "saves": "合併能節省什麼",
       "period": "最近 {minutes} 分鐘內的活躍序列（近似值）：{range}。 | 最近 {minutes} 分鐘內的活躍序列（近似值）：{range}。",
       "notCounted": "未統計。",
@@ -42268,12 +42375,13 @@
       "state": "合併後",
       "merged": "已合併",
       "stays": "保留",
-      "changes": "將發生的變化（最近 {days} 天） | 將發生的變化（最近 {days} 天）",
+      "whatChanges": "會有哪些變更",
+      "changesPeriod": "依據過去一天的搜尋。 | 依據過去 {days} 天的搜尋。",
       "changesBoth": "{objects}和{searches}的結果會改變。",
       "changesOne": "{what}的結果會改變。",
       "savedObjects": "{count} 個已儲存物件 | {count} 個已儲存物件",
-      "changesNone": "已檢查的搜尋和已儲存物件都沒有讀取被合併的標籤。",
-      "noSearches": "沒有搜尋讀取過此指標。",
+      "changesLoses": "合併後，您無法再依 {labels} 篩選或分組新資料。已儲存的資料不會改變。",
+      "changesNone": "沒有任何已檢查的搜尋或已儲存的物件依賴 {labels}。",
       "searchesNaming": "{count} 個搜尋依 {labels} 進行篩選、分組或關聯。 | {count} 個搜尋依 {labels} 進行篩選、分組或關聯。",
       "searchesAllLabels": "{count} 個搜尋依賴所有標籤：它們依儲存原樣顯示每條序列、比較序列，或使用 {functions} 等函式而非 {sum} 來組合序列。 | {count} 個搜尋依賴所有標籤：它們依儲存原樣顯示每條序列、比較序列，或使用 {functions} 等函式而非 {sum} 來組合序列。",
       "searchesUnchanged": "{count} 個搜尋只依保留的標籤對序列加總，結果不會改變。 | {count} 個搜尋只依保留的標籤對序列加總，結果不會改變。",
@@ -42281,22 +42389,34 @@
       "namesLabels": "使用 {labels}",
       "keepsAllLabels": "依賴所有標籤",
       "hiddenObjects": "還有 {count} 個已儲存物件會變化；您沒有開啟它的權限。 | 還有 {count} 個已儲存物件會變化；您沒有開啟它們的權限。",
-      "unaffectedObjects": "其他已檢查的已儲存物件均未讀取此指標。 | 另有 {count} 個已儲存物件讀取此指標，且結果維持不變。 | 另有 {count} 個已儲存物件讀取此指標，且結果維持不變。",
+      "unaffectedObjects": "{count} 個其他已儲存物件會讀取此指標並保留其結果。 | {count} 個其他已儲存物件會讀取此指標並保留其結果。",
       "gaps": "此分析未能看到的內容",
       "gap": {
         "noRecentData": "未統計序列：最近 {minutes} 分鐘內該指標沒有樣本。 | 未統計序列：最近 {minutes} 分鐘內該指標沒有樣本。",
         "estimateStopped": "序列統計已停止：{reason}",
-        "historyDays": "已依標籤讀取 {expected} 天中 {days} 天的查詢歷程。",
+        "historyDays": "僅檢查了過去 {expected} 天中 {days} 天的搜尋。",
         "unparsedSearches": "此指標有 {count} 次搜尋無法解析。 | 此指標有 {count} 次搜尋無法解析。",
         "searchesNotRead": "超出每日讀取上限的 {count} 次搜尋未被讀取。 | 超出每日讀取上限的 {count} 次搜尋未被讀取。",
         "objectsUnknown": "有 {count} 個已儲存物件在無法讀取標籤的查詢中讀取此指標。 | 有 {count} 個已儲存物件在無法讀取標籤的查詢中讀取此指標。",
         "objectsNotScanned": "尚無已完成的執行掃描過已儲存物件。",
         "runErrors": "上次執行以錯誤結束，因此可能缺少部分資訊：{error}",
         "objectsNotChecked": "不會檢查以下類型的已儲存物件：{kinds}。",
-        "labelLookups": "透過 Prometheus API 進行的標籤與序列查詢不會被記錄。",
-        "attributeMapping": "尚未確認每個標籤來自哪個收集器屬性。",
-        "notACounter": "僅聚合累積計數器；此指標是 {type}。"
-      }
+        "labelLookups": "透過 Prometheus API 進行的標籤與序列查詢不會被記錄。"
+      },
+      "config": "設定合併",
+      "configDoes": "收集器會移除 {labels}。它會將變得相同的序列加總，並每 {seconds} 秒為它們傳送一個總計。指標會保留其名稱，其他指標不會改變。",
+      "about": "關於此設定",
+      "aboutRange": "在 rate 與 increase 中使用至少 {seconds} 秒的範圍。",
+      "aboutReset": "當您套用此設定時以及收集器重新啟動時，合併後的計數器會從 0 開始。rate 與 increase 會處理這種情況。",
+      "aboutBaseline": "傳送者在第一個資料點之前已計入的內容不會納入。",
+      "aboutSpelling": "此 YAML 會比對以點或底線書寫的名稱，例如 {example}。如果傳送者以其他方式拼寫，請編輯這些樣式。",
+      "aboutLaterLabels": "在收集器之後新增的標籤（例如在管線中）不會被移除。",
+      "yaml": "收集器 YAML",
+      "configExisting": "已有規則合併此指標的 {labels}。若要合併其他標籤，請先將該規則從「已套用」清單中移除。",
+      "stepCopy": "將 YAML 複製到您的收集器設定中。將每個 {placeholder} 替換為您在該處使用的名稱。",
+      "stepRestart": "重新啟動收集器。",
+      "stepConfirm": "按一下「{button}」。接著「已套用」分頁會顯示合併是否有效以及節省了什麼。",
+      "checking": "正在準備設定…"
     },
     "subtitle": "找出未使用、過大和敏感的遙測資料，並採取行動",
     "lastRun": "上次執行：{date}，{time}"
@@ -42313,35 +42433,34 @@
     "storeDisabledDesc": "您的授權不包含密鑰儲存區，或此叢集無法執行它。請聯絡您的管理員。",
     "emptyTitle": "尚無密鑰",
     "emptyDesc": "儲存一次值，之後以名稱參照。值為唯寫：任何人都無法讀回。",
-    "emptyActionDesc": "儲存一個值，或指向雲端密鑰管理員",
+    "emptyActionDesc": "將值儲存在 OpenObserve，或從外部 vault 連結一個值",
     "search": "搜尋密鑰",
     "colName": "名稱",
     "colDescription": "描述",
-    "colSource": "來源",
+    "colSource": "儲存於",
     "colUsedBy": "使用於",
     "colUpdated": "更新時間",
-    "sourceLocal": "本機",
-    "sourceCloud": "雲端密鑰",
+    "sourceExternal": "外部金庫",
     "sourceCell": "{provider} · {backend}",
     "updatedBy": "{time}，由 {user}",
     "saved": "密鑰 {name} 已儲存",
     "drawer": {
       "addTitle": "新增密鑰",
       "editTitle": "編輯密鑰",
+      "viewTitle": "密鑰",
       "name": "名稱",
       "nameHelp": "字母、數字與 _，以字母或 _ 開頭。之後無法變更。",
       "namePlaceholder": "例如 {example}",
       "readOnlyHelp": "無法變更。",
       "description": "描述",
       "descriptionPlaceholder": "此值的用途",
-      "source": "來源",
-      "sourceLocal": "本機值",
-      "sourceCloud": "雲端密鑰",
+      "source": "儲存於",
+      "sourceExternal": "外部金庫",
       "sourceHelp": "之後無法變更。",
-      "sourceCloudHelp": "使用時從外部金庫讀取。之後無法變更。",
-      "sourceNoManageHelp": "雲端密鑰需要外部金庫管理權限。之後無法變更。",
+      "sourceExternalHelp": "每次使用時從外部金庫讀取。之後無法變更。",
+      "sourceNoManageHelp": "外部 vault 的密鑰需要外部 vault 管理權限。之後無法變更。",
       "value": "值",
-      "valueHelp": "唯寫。非常短的值在回覆中不會被遮罩。",
+      "valueHelp": "唯寫。短於 4 位元組的值不會在回應或日誌中遮蔽。",
       "valuePlaceholder": "輸入值",
       "showValue": "顯示值",
       "hideValue": "隱藏值",
@@ -42363,7 +42482,8 @@
       "versionHelpAzure": "版本 ID。",
       "jsonKey": "JSON 鍵",
       "jsonKeyHelp": "若為 JSON 密鑰：一個頂層欄位。",
-      "pointerReadonly": "變更此密鑰的讀取來源需要外部 vault 管理權限。"
+      "pointerReadonly": "變更此密鑰的讀取來源需要外部 vault 管理權限。",
+      "shortValueWarning": "{name} 短於 4 位元組，因此不會在回應或記錄中被遮蔽。"
     },
     "errors": {
       "nameInvalid": "使用字母、數字與 _，且以字母或 _ 開頭。",
@@ -42387,7 +42507,7 @@
     },
     "backends": {
       "emptyTitle": "尚無外部保存庫",
-      "emptyDesc": "外部保存庫是 OpenObserve 讀取密鑰的單一雲端帳戶。它只會讀取，絕不寫入。",
+      "emptyDesc": "外部 vault 是一個密鑰管理帳號，OpenObserve 會從中讀取密鑰。它只會讀取，絕不會寫入該處。",
       "emptyActionDesc": "{first}、{second} 或 {third}",
       "search": "搜尋外部保存庫",
       "forbiddenDesc": "管理外部保存庫需要專屬權限。若您認為應有存取權，請聯絡您的管理員。",
@@ -42503,7 +42623,13 @@
         "insecureTransport": "密鑰僅透過 https 傳送。",
         "refTypo": "請將參照寫成 {example}，不含空格。",
         "storeDisabled": "此處無法使用密鑰。",
-        "fieldRefused": "此欄位無法存放密鑰。"
+        "fieldRefused": "此欄位無法存放密鑰。",
+        "followsRedirects": "只有不跟隨重新導向的檢查才會傳送密鑰。請關閉「跟隨重新導向」。",
+        "nameAmbiguous": "有兩個密鑰符合此參照，因為它們的名稱只有大小寫不同。請重新命名其中一個。",
+        "authzUnavailable": "無法檢查權限。請幾分鐘後再試。",
+        "fetchUnavailable": "無法連線外部金庫。請幾分鐘後再試。",
+        "fetchFailed": "無法從外部金庫讀取所參照的密鑰。",
+        "slackRefNotAllowed": "只有用戶端密鑰可以來自密鑰儲存庫。"
       }
     },
     "platform": {

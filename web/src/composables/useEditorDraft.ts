@@ -130,7 +130,8 @@ export interface EditorDraftDialogState {
   readonly restoreTitle: I18nText;
   restoreOpen: boolean;
   restoreSavedAt: number;
-  changedOnServer: boolean;
+  /** "refused" when the draft carries a revision, so its save is refused instead of replacing. */
+  changedOnServer: boolean | "refused";
   credentialsNotSaved: boolean;
   /** The changed secret fields that were not kept, when the editor names them. */
   notKeptFields: I18nText[];
@@ -312,7 +313,7 @@ export const useEditorDraft = <T>(options: UseEditorDraftOptions<T>): EditorDraf
     }),
     restoreOpen: false,
     restoreSavedAt: 0,
-    changedOnServer: false,
+    changedOnServer: false as boolean | "refused",
     credentialsNotSaved: false,
     notKeptFields: [] as I18nText[],
     restoreNote: null as I18nText | null,
@@ -548,7 +549,7 @@ export const useEditorDraft = <T>(options: UseEditorDraftOptions<T>): EditorDraf
     return { current, restored, notKeptPaths: changed };
   };
 
-  const askRestore = (draft: EditorDraft<T>, changedOnServer: boolean) =>
+  const askRestore = (draft: EditorDraft<T>, changedOnServer: boolean | "refused") =>
     new Promise<EditorDraftRestoreChoice>((resolve) => {
       restoreResolver = resolve;
       state.restoreSavedAt = draft.savedAt;
@@ -590,8 +591,16 @@ export const useEditorDraft = <T>(options: UseEditorDraftOptions<T>): EditorDraf
       });
       return;
     }
-    const changedOnServer = !!draft.baseHash && !isNil(base) && baseHashOf(base) !== draft.baseHash;
-    const choice = await askRestore(draft, changedOnServer);
+    const serverRevision = options.revision?.();
+    // The base hash is taken after redaction, so a rotated redacted value only shows in the revision.
+    const changedOnServer =
+      draft.revision && serverRevision
+        ? draft.revision !== serverRevision
+        : !!draft.baseHash && !isNil(base) && baseHashOf(base) !== draft.baseHash;
+    const choice = await askRestore(
+      draft,
+      changedOnServer && draft.revision ? "refused" : changedOnServer,
+    );
     // The scope now belongs to the item a newer start opened, so this answer must not touch it.
     if (isStale(generation)) return;
     if (choice === "fresh") deleteEditorDraft(scope());
@@ -643,6 +652,8 @@ export const useEditorDraft = <T>(options: UseEditorDraftOptions<T>): EditorDraf
   };
 
   const markSaved = () => {
+    // A save settling after the editor closed must not delete a draft the user kept on leaving.
+    if (disposed) return;
     notKept.value = { paths: [], labels: {} };
     discardSessionDraft();
     captureEntity();

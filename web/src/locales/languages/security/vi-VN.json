@@ -1124,6 +1124,10 @@
       "notifyFailingHint": "Quy tắc này đã kích hoạt nhưng thông báo gần nhất không gửi được. Hãy kiểm tra các đích nhận trong Lịch sử.",
       "correlationWindow": "Được xác định bởi khoảng thời gian của tương quan",
       "createForbidden": "Tạo phát hiện cần quyền Bảo mật",
+      "columnsForbidden": "Thêm các cột mà quy tắc này đọc cần quyền tác giả Bảo mật, trên một nguồn Bảo mật mà bạn có thể đọc",
+      "columnsFailed": "Không thể thêm các cột mà quy tắc này đọc",
+      "columnsRefused": "Không thể thêm các cột mà quy tắc này đọc: {reason}",
+      "unseenNotSource": "{stream} không phải là nguồn Bảo mật, nên không thể thêm các cột mà quy tắc này đọc ({fields}). Hãy đưa luồng vào nguồn Bảo mật trước.",
       "preview": {
         "run": "Xem trước trên lịch sử",
         "hint": "Chạy quy tắc trên khoảng đã chọn theo cách bộ lập lịch thực hiện và cho biết những gì sẽ được kích hoạt",
@@ -1771,12 +1775,10 @@
       "remove": {
         "action": "Xóa",
         "title": "Xóa chỉ báo",
-        "message": "Xóa {indicator} khỏi {table}? Danh sách được đọc và ghi lại mà không có nó, giữ nguyên mọi hàng khác như đã lưu. Thao tác này không nguyên tử: các chỉ báo do người khác thêm vào {table} trong khi thao tác này chạy sẽ bị mất.",
+        "message": "Xóa {indicator} khỏi {table}? Máy chủ sẽ xóa mọi hàng chứa nó và giữ lại mọi hàng và cột khác. Các chỉnh sửa đối với {table} được thực hiện lần lượt từng cái một, và nếu xóa thất bại, danh sách sẽ được khôi phục lại.",
         "confirm": "Xóa",
         "done": "Đã xóa {indicator} | Đã xóa {n} hàng chứa {indicator}",
         "failed": "Không thể xóa chỉ báo",
-        "tooLarge": "{table} có {n} hàng, nhiều hơn mức trang này có thể đọc, nên không thể ghi lại một cách an toàn. Hãy chỉnh sửa trên trang Enrichment Tables.",
-        "unverified": "{table} không thể được đọc hoàn toàn, vì vậy không thể ghi lại an toàn. Hãy thử lại hoặc chỉnh sửa nó trên trang Bảng làm giàu.",
         "feedHint": "Danh sách này được làm mới từ feed; hãy xóa chỉ báo tại feed.",
         "feedUnknown": "Không thể kiểm tra xem danh sách này có được nạp từ URL hay không. Hãy tải lại trang để xóa các chỉ báo.",
         "notFound": "{indicator} không còn trong {table}; có thể nó đã bị xóa trước đó."
@@ -1829,7 +1831,6 @@
         "allPresent": "Mọi chỉ báo đều đã có trong {table}",
         "addedSkippedDupes": "Đã thêm {n} chỉ báo vào {table}; {dupes} đã có sẵn | Đã thêm {n} chỉ báo vào {table}; {dupes} đã có sẵn",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} không có cột indicator, ioc hoặc value, nên không thể thêm chỉ báo vào đó. Hãy chọn danh sách khác.",
         "replaceTitle": "Thay thế danh sách",
         "replaceMessage": "Nhập với chế độ nối thêm đã tắt sẽ thay thế toàn bộ {table}: mọi hàng hiện có, các cột và cài đặt của nó đều bị xóa và chỉ còn các chỉ báo của tệp này.",
         "replaceConfirm": "Thay thế",

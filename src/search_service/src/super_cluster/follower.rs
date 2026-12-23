@@ -38,6 +38,7 @@ use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use crate::{
     QueryTracker,
+    admission::Admission,
     cluster::flight::{get_online_querier_nodes, partition_file_list},
     datafusion::{
         distributed::{
@@ -53,7 +54,6 @@ use crate::{
         request::{FlightSearchRequest, PartitionRequest},
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    work_group::DeferredLock,
 };
 
 /// in cluster search function only single stream take part in
@@ -67,12 +67,7 @@ use crate::{
 pub async fn search(
     query_tracker: &QueryTracker,
     flight_request: &FlightSearchRequest,
-) -> Result<(
-    SessionContext,
-    Arc<dyn ExecutionPlan>,
-    DeferredLock,
-    ScanStats,
-)> {
+) -> Result<(SessionContext, Arc<dyn ExecutionPlan>, Admission, ScanStats)> {
     let start = Instant::now();
 
     let cfg = config::get_config();
@@ -199,25 +194,10 @@ pub async fn search(
         )
     );
 
-    // check work group
-    let _lock = crate::work_group::acquire_work_group_lock(
-        query_tracker,
-        &req,
-        start + Duration::from_secs(req.timeout as u64),
-        "super_cluster_follower",
-        &nodes,
-        &file_id_list_vec,
-    )
-    .await?;
-
-    let took_wait = _lock.took_wait;
-    let work_group_str = _lock.work_group_str.clone();
-
-    // add work_group
-    req.add_work_group(Some(work_group_str.clone()));
-    log::info!(
-        "[trace_id {trace_id}] flight->follower_leader: add work_group: {work_group_str}, took: {took_wait} ms"
-    );
+    // wait in the work group queue
+    let deadline = start + Duration::from_secs(req.timeout as u64);
+    let admission =
+        Admission::follower(query_tracker, &mut req, deadline, &nodes, &file_id_list_vec).await?;
 
     // partition file list
     let partition_file_lists = partition_file_list(file_id_list, &nodes, role_group).await?;
@@ -279,11 +259,11 @@ pub async fn search(
     // we only want to get the scan stats from the remote scan exec
     let scan_stats = ScanStats {
         file_list_took: file_id_list_took as i64,
-        wait_in_queue: took_wait as i64,
+        wait_in_queue: admission.waited as i64,
         ..Default::default()
     };
 
-    Ok((ctx, physical_plan, _lock, scan_stats))
+    Ok((ctx, physical_plan, admission, scan_stats))
 }
 
 fn add_region_remote_scan_partial_reduce(

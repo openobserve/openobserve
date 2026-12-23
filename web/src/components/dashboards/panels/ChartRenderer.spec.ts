@@ -12,13 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { describe, expect, it, beforeEach, vi, afterEach } from "vitest";
+import { onTestFinished, describe, expect, it, beforeEach, vi, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
-import { KeepAlive, defineComponent, h, ref } from "vue";
+import { KeepAlive, defineComponent, h, reactive, ref } from "vue";
 import ChartRenderer from "./ChartRenderer.vue";
 import i18n from "@/locales";
 import { raw } from "@/types/i18n";
 import store from "@/test/unit/helpers/store";
+import { chartColor } from "@/utils/chartTheme";
 import { use as echartsUse, init as echartsInit } from "echarts/core";
 import {
   fakeCanvasPainter,
@@ -300,6 +301,68 @@ describe("ChartRenderer", () => {
       expect(wrapper.emitted("painted")).toHaveLength(1);
       rendered();
       expect(wrapper.emitted("painted")).toHaveLength(1);
+    });
+  });
+
+  describe("new options that repeat the drawn points", () => {
+    const time = new Date(1609459200000);
+    const shade = [{ type: "rect", shape: { width: 40 } }];
+    // A refresh overlay keeps the old points' times as ISO strings where new points have Dates.
+    const panel = ({
+      at = time.toISOString() as Date | string,
+      graphic = undefined as unknown[] | undefined,
+      unit = "bytes",
+    } = {}) => ({
+      ...mockChartData,
+      inputs: JSON.stringify({ unit }),
+      options: {
+        ...mockChartData.options,
+        yAxis: { axisLabel: { formatter: (value: number) => `${value} ${unit}` } },
+        series: [{ name: "Series 1", type: "line", data: [[at, 10]] }],
+        ...(graphic && { graphic }),
+      },
+    });
+    const draw = async (data: any) => {
+      await wrapper.setProps({ data });
+      await flushPromises();
+    };
+    const chart = () => vi.mocked(echartsInit).mock.results.at(-1)?.value as any;
+
+    it.each([
+      ["merge only a moved graphic", { graphic: shade }, "graphic"],
+      ["draw nothing when nothing changed", {}, "none"],
+      ["draw a changed unit in full", { unit: "KB" }, "full"],
+      ["draw changed points in full", { at: new Date(1609462800000) }, "full"],
+    ])("%s", async (_name, change, expected) => {
+      await draw(panel({ at: time }));
+      chart().setOption.mockClear();
+      await draw(panel(change));
+      const calls = chart().setOption.mock.calls;
+      if (expected === "graphic") {
+        expect(calls).toEqual([
+          [{ graphic: shade }, { lazyUpdate: true, replaceMerge: ["graphic"] }],
+        ]);
+      } else if (expected === "none") {
+        expect(calls).toEqual([]);
+      } else {
+        expect(calls).toHaveLength(1);
+        expect(calls[0][1]).toMatchObject({ notMerge: true });
+      }
+    });
+
+    it("keeps a merged graphic through a restore", async () => {
+      await draw(panel({ at: time }));
+      await draw(panel({ graphic: shade }));
+      // A restore rebuilds from the last full option, which had no graphic.
+      mockHoveredSeriesState.value.panelId = "panel-1";
+      await flushPromises();
+      mockHoveredSeriesState.value.panelId = -1;
+      await flushPromises();
+      expect(chart().dispatchAction).toHaveBeenCalledWith({ type: "restore" });
+      expect(chart().setOption).toHaveBeenLastCalledWith(
+        { graphic: shade },
+        { replaceMerge: ["graphic"] },
+      );
     });
   });
 
@@ -853,6 +916,173 @@ describe("ChartRenderer", () => {
       unmountWrapper.unmount();
 
       expect(global.removeEventListener).toHaveBeenCalledWith("resize", expect.any(Function));
+    });
+
+    const mountInGrid = async (panelIds: string[]) => {
+      const observers: { callback: (entries: any[]) => void; margin?: string; box?: Element }[] =
+        [];
+      global.IntersectionObserver = vi.fn(function (callback: any, options: any) {
+        const observer: (typeof observers)[number] = { callback, margin: options?.rootMargin };
+        observers.push(observer);
+        return { observe: (box: Element) => (observer.box = box), disconnect: vi.fn() };
+      }) as any;
+      const frames: (() => void)[] = [];
+      vi.spyOn(window, "requestAnimationFrame").mockImplementation((frame) =>
+        frames.push(() => frame(0)),
+      );
+      const tooltip = { textStyle: { color: "old" }, backgroundColor: "old", borderColor: "old" };
+      // Reactive like a panel's options, so a change to them reaches the deep options watcher.
+      const data = reactive({ ...mockChartData, options: { ...mockChartData.options, tooltip } });
+      const gridChart = mount(
+        defineComponent({
+          setup: () => () =>
+            h(
+              "div",
+              panelIds.map((id) =>
+                h("div", { class: "grid-stack-item", "gs-id": id }, [
+                  h(ChartRenderer, { data, renderType: "canvas" }),
+                ]),
+              ),
+            ),
+        }),
+        {
+          attachTo: document.body,
+          global: {
+            plugins: [i18n],
+            provide: { store, hoveredSeriesState: mockHoveredSeriesState },
+          },
+        },
+      );
+      await flushPromises();
+      const boxes = gridChart.findAll('[data-test="chart-renderer"]').map((box) => box.element);
+      const scroll = (margin: string, isIntersecting: boolean, box = boxes[0]) =>
+        observers
+          .find((observer) => observer.margin === margin && observer.box === box)!
+          .callback([{ isIntersecting }]);
+      const chart = vi.mocked(echartsInit).mock.results.at(-1)?.value as any;
+      chart.getModel = () => undefined;
+      onTestFinished(() => {
+        gridChart.unmount();
+        delete chart.getModel;
+      });
+      return { gridChart, chart, boxes, frames, scroll };
+    };
+
+    it("releases a far grid chart and re-creates it a frame after it nears, with its legend, zoom and theme", async () => {
+      const { gridChart, chart, frames, scroll } = await mountInGrid(["p1"]);
+      chart.getModel = () => ({
+        getSeriesByIndex: () => ({ subType: "line" }),
+        getComponent: () => undefined,
+        eachComponent: (type: string, visit: (component: any, index: number) => void) => {
+          if (type === "legend") visit({ option: { selected: { a: false } } }, 0);
+          if (type === "dataZoom") visit({ subType: "inside", getPercentRange: () => [20, 60] }, 0);
+        },
+      });
+      // The suite's own non-grid chart also re-inits on the theme change.
+      const gridInits = () =>
+        vi.mocked(echartsInit).mock.calls.filter(([el]) => gridChart.element.contains(el as Node))
+          .length;
+      const inits = gridInits();
+
+      scroll("200% 0% 200% 0%", false);
+      expect(chart.dispose).toHaveBeenCalledTimes(1);
+      chart.setOption.mockClear();
+      store.state.theme = "dark";
+      await flushPromises();
+      scroll("100% 0% 100% 0%", true);
+      expect(gridInits()).toBe(inits);
+      frames.shift()!();
+
+      expect(gridInits()).toBe(inits + 1);
+      const drawnTooltip = () =>
+        chart.setOption.mock.calls.find(([option]: any[]) => option?.series)?.[0].tooltip;
+      const themed = {
+        textStyle: { color: chartColor("--color-tooltip-text") },
+        backgroundColor: chartColor("--color-tooltip-bg"),
+        borderColor: chartColor("--color-tooltip-border"),
+      };
+      expect(drawnTooltip()).toMatchObject(themed);
+      expect(chart.setOption).toHaveBeenCalledWith(
+        { legend: [{ selected: { a: false } }] },
+        { lazyUpdate: true },
+      );
+      expect(chart.dispatchAction).toHaveBeenCalledWith(
+        { type: "dataZoom", dataZoomIndex: 0, start: 20, end: 60 },
+        { silent: true },
+      );
+
+      // A later release and re-creation, with no theme change in between, keeps the new colours.
+      scroll("200% 0% 200% 0%", false);
+      chart.setOption.mockClear();
+      scroll("100% 0% 100% 0%", true);
+      frames.shift()!();
+      expect(drawnTooltip()).toMatchObject(themed);
+    });
+
+    it("re-creates the released chart nearest the viewport first", async () => {
+      const { boxes, frames, scroll } = await mountInGrid(["below", "far", "shown"]);
+      const tops = [window.innerHeight + 50, -900, 100];
+      boxes.forEach((box, index) => {
+        scroll("200% 0% 200% 0%", false, box);
+        vi.spyOn(box, "getBoundingClientRect").mockReturnValue({
+          top: tops[index],
+          bottom: tops[index] + 200,
+        } as DOMRect);
+      });
+      vi.mocked(echartsInit).mockClear();
+      boxes.forEach((box) => scroll("100% 0% 100% 0%", true, box));
+      while (frames.length) frames.shift()!();
+
+      expect(vi.mocked(echartsInit).mock.calls.map(([box]) => boxes.indexOf(box as any))).toEqual([
+        2, 0, 1,
+      ]);
+    });
+
+    it("draws a released chart to its last frame for the browser's print, then releases it again", async () => {
+      const { gridChart, chart, boxes, scroll } = await mountInGrid(["shown", "far"]);
+      const zr = chart.getZr();
+      onTestFinished(() => {
+        vi.mocked(echartsInit).mockReset().mockReturnValue(chart);
+        delete zr.animation;
+        delete zr.storage;
+      });
+      const runningElement = { stopAnimation: vi.fn() };
+      let frame = 0;
+      zr.animation = {
+        update: vi.fn(() => {
+          if (++frame < 3) return;
+          chart.on.mock.calls.findLast(([event]: any[]) => event === "finished")[1]();
+        }),
+      };
+      zr.storage = { traverse: (visit: (element: any) => void) => visit(runningElement) };
+      vi.mocked(echartsInit).mockImplementation((box) => {
+        box!.appendChild(document.createElement("canvas"));
+        return chart;
+      });
+      const print = (event: string) =>
+        vi
+          .mocked(global.addEventListener)
+          .mock.calls.filter(([type]) => type === event)
+          .forEach(([, listener]) => (listener as () => void)());
+      const rendering = (box: Element) => box.querySelector("canvas")?.style.imageRendering;
+
+      scroll("200% 0% 200% 0%", false, boxes[1]);
+      vi.mocked(echartsInit).mockClear();
+      print("beforeprint");
+
+      expect(vi.mocked(echartsInit).mock.calls.map(([box]) => box)).toEqual([boxes[1]]);
+      expect(zr.animation.update).toHaveBeenCalledTimes(3);
+      expect(runningElement.stopAnimation).toHaveBeenCalledWith(undefined, true);
+      expect(rendering(boxes[1])).toBe("pixelated");
+
+      chart.dispose.mockClear();
+      print("afterprint");
+      expect(chart.dispose).toHaveBeenCalledTimes(1);
+      expect(rendering(boxes[1])).toBe("");
+
+      gridChart.unmount();
+      expect(global.removeEventListener).toHaveBeenCalledWith("beforeprint", expect.any(Function));
+      expect(global.removeEventListener).toHaveBeenCalledWith("afterprint", expect.any(Function));
     });
   });
 
@@ -1624,16 +1854,122 @@ describe("ChartRenderer", () => {
       });
     });
 
+    const mountWithSeries = async (series: any[]) => {
+      const echarts = await import("echarts/core");
+      wrapper.unmount();
+      vi.clearAllMocks();
+      wrapper = mount(ChartRenderer, {
+        props: {
+          data: { ...mockChartData, options: { ...mockChartData.options, series } },
+          renderType: "canvas",
+          height: "100%",
+        },
+        global: {
+          plugins: [i18n],
+          provide: { store, hoveredSeriesState: mockHoveredSeriesState },
+        },
+      });
+      await flushPromises();
+      const chart = (echarts.init as any).mock.results.at(-1).value;
+      const onLegend = chart.on.mock.calls.find(
+        ([event]: any[]) => event === "legendselectchanged",
+      )[1];
+      chart.getOption.mockReturnValue({ legend: [{}] });
+      const click = (name: string, selected: Record<string, boolean>) => {
+        onLegend({ name, selected });
+        return chart.setOption.mock.calls.findLast(([option]: any[]) => option?.legend);
+      };
+      return click;
+    };
+
+    it("hides a series left out of the legend while another is isolated, and shows it with all", async () => {
+      const click = await mountWithSeries([
+        { name: "api", type: "line", data: [] },
+        { name: "web", type: "line", data: [] },
+        { name: "db", type: "line", data: [], _hiddenFromLegend: true },
+      ]);
+
+      expect(click("api", { api: false, web: true })[0].legend[0].selected).toEqual({
+        api: true,
+        web: false,
+        db: false,
+      });
+      expect(click("api", { api: false, web: false })[0].legend[0].selected).toEqual({
+        api: true,
+        web: true,
+        db: true,
+      });
+    });
+
+    it("a series hidden from the chart and the legend stays hidden when all are shown", async () => {
+      const click = await mountWithSeries([
+        { name: "api", type: "line", data: [] },
+        { name: "db", type: "line", data: [], _hiddenFromLegend: true, _hiddenFromChart: true },
+      ]);
+
+      expect(click("api", { api: false })[0].legend[0].selected).toEqual({ api: true, db: false });
+    });
+
+    it("hides a series hidden from the chart again once its isolation is undone", async () => {
+      const click = await mountWithSeries([
+        { name: "api", type: "line", data: [] },
+        { name: "web", type: "line", data: [], _hiddenFromChart: true },
+      ]);
+
+      expect(click("web", { api: true, web: true })[0].legend[0].selected).toEqual({
+        api: false,
+        web: true,
+      });
+      expect(click("web", { api: false, web: false })[0].legend[0].selected).toEqual({
+        api: true,
+        web: false,
+      });
+    });
+
+    it("applies the selection at once when a series is hidden from the chart, lazily otherwise", async () => {
+      const hidden = await mountWithSeries([
+        { name: "api", type: "line", data: [] },
+        { name: "web", type: "line", data: [], _hiddenFromChart: true },
+      ]);
+      const [option, settings] = hidden("web", { api: true, web: true });
+      expect(option.legend[0].selected).toEqual({ api: false, web: true });
+      expect(settings).toEqual({ lazyUpdate: false });
+
+      const plain = await mountWithSeries([
+        { name: "api", type: "line", data: [] },
+        { name: "web", type: "line", data: [] },
+      ]);
+      expect(plain("api", { api: false, web: true })[1]).toEqual({ lazyUpdate: true });
+    });
+
     it("keeps the legend selection when the pointer leaves the panel", async () => {
       const echarts = await import("echarts/core");
       const chart = (echarts.init as any).mock.results.at(-1).value;
       const selected = { "Series 1": true, "Series 2": false };
-      chart.getOption.mockReturnValue({ legend: [{ selected }] });
-      chart.setOption.mockClear();
-      chart.dispatchAction.mockClear();
+      const leave = async (hovered: string, restored: Record<string, boolean>) => {
+        chart.getOption
+          .mockReturnValueOnce({ legend: [{ selected }] })
+          .mockReturnValue({ legend: [{ selected: restored }] });
+        chart.setOption.mockClear();
+        chart.dispatchAction.mockClear();
+        mockHoveredSeriesState.value.panelId = hovered;
+        await flushPromises();
+        mockHoveredSeriesState.value.panelId = -1;
+        await flushPromises();
+      };
+      const legendSets = () =>
+        chart.setOption.mock.calls.filter(([option]: any[]) => option?.legend);
 
-      mockHoveredSeriesState.value.panelId = -1;
-      await flushPromises();
+      // A panel the hover sync never drew on has nothing to restore.
+      await leave("another-panel", {});
+      expect(chart.dispatchAction).not.toHaveBeenCalledWith({ type: "restore" });
+
+      // A restore that leaves the selection as it was needs no second legend draw.
+      await leave("panel-1", { ...selected });
+      expect(chart.dispatchAction).toHaveBeenCalledWith({ type: "restore" });
+      expect(legendSets()).toHaveLength(0);
+
+      await leave("panel-1", {});
 
       const restore = chart.dispatchAction.mock.calls.findIndex(
         ([action]: any[]) => action?.type === "restore",
@@ -2116,18 +2452,10 @@ describe("ChartRenderer motion", () => {
     wrapper.unmount();
   });
 
-  it("zeroes a tree's own entrance and keeps a 1 ms update, as on the service graph", async () => {
-    const { convertServiceGraphToTree } = await import("@/utils/traces/convertTraceData");
-    const { options } = convertServiceGraphToTree(
-      {
-        nodes: [
-          { id: "a", label: "a", requests: 1, errors: 0, errorRate: 0 },
-          { id: "b", label: "b", requests: 1, errors: 0, errorRate: 0 },
-        ],
-        edges: [{ from: "a", to: "b", total_requests: 1, failed_requests: 0 }],
-      } as any,
-      "horizontal",
-    );
+  it("zeroes a tree's own entrance and keeps a 1 ms update", async () => {
+    const options = {
+      series: [{ type: "tree", data: [{ name: "a", children: [{ name: "b" }] }] }],
+    };
     const wrapper = mountKept(ref({ chartType: "tree", options, extras: {} }), ref(true));
     await flushPromises();
     const drawnOptions = await drawn();
@@ -2166,7 +2494,7 @@ describe("ChartRenderer node graph drag", () => {
     vi.clearAllMocks();
   });
 
-  it("skips a same-size redraw for a node graph, and only for a node graph", async () => {
+  it("skips a same-size redraw for any chart, and redraws one whose box changed size", async () => {
     const line = {
       chartType: "line",
       options: { series: [{ type: "line", data: [[1609459200000, 1]] }] },
@@ -2174,7 +2502,7 @@ describe("ChartRenderer node graph drag", () => {
     };
     for (const [first, resizes] of [
       [graph("force", vi.fn()), false],
-      [line, true],
+      [line, false],
     ] as const) {
       const data = ref<any>(first);
       const wrapper = mount(

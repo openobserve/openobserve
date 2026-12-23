@@ -22,6 +22,7 @@ import {
   refBlock,
   refErrorText,
   refusedFieldHelp,
+  refusedMessageText,
   refusedFieldText,
   rowBlock,
   secretRef,
@@ -133,6 +134,14 @@ describe("text helpers", () => {
       expect(holdsOnlyRefs(text), text).toBe(false);
   });
 
+  it("trims only what Rust's trim trims: U+0085 yes, U+FEFF no", () => {
+    expect(holdsOnlyRefs("\u0085{{secrets.KEY}}\u0085")).toBe(true);
+    expect(holdsOnlyRefs("Bearer\u3000{{secrets.KEY}}")).toBe(true);
+    expect(holdsOnlyRefs("\ufeff{{secrets.KEY}}")).toBe(false);
+    expect(holdsOnlyRefs("{{secrets.KEY}}\ufeff")).toBe(false);
+    expect(holdsOnlyRefs("Bearer\ufeff{{secrets.KEY}}")).toBe(false);
+  });
+
   it("inserts at the selection and moves the caret after the ref", () => {
     expect(insertAt("https://ops:@h/", { start: 12, end: 12 }, "{{secrets.p}}")).toEqual({
       value: "https://ops:{{secrets.p}}@h/",
@@ -147,7 +156,30 @@ describe("text helpers", () => {
   it("maps server secret codes to field copy and leaves others alone", () => {
     expect(refErrorText(t, "use_denied")).toContain("permission");
     expect(refErrorText(t, "ref_typo")).toContain("{{secrets.NAME}}");
+    expect(refErrorText(t, "ref_follows_redirects")).toContain("Follow redirects");
     expect(refErrorText(t, "something_else")).toBeNull();
+  });
+
+  it.each([
+    ["secret_name_ambiguous", "differ only in case"],
+    ["authz_unavailable", "Permissions couldn't be checked"],
+    ["fetch_failed:unavailable", "couldn't be reached"],
+    ["fetch_failed:throttled", "couldn't be reached"],
+    ["fetch_failed:denied", "couldn't be read"],
+    ["fetch_failed:missing", "couldn't be read"],
+    ["fetch_failed:invalid", "couldn't be read"],
+  ])("gives the ref refusal %s its own copy, never the raw code", (code, copy) => {
+    expect(refErrorText(t, code)).toContain(copy);
+    expect(refusedMessageText(t, `Secret ref refused: ${code}`)).toContain(copy);
+  });
+
+  it("maps a Slack settings refusal message to field copy, leaving other messages alone", () => {
+    expect(refusedMessageText(t, "Secret ref refused: ref_not_allowed")).toBe(
+      "Only the client secret can come from the secret store.",
+    );
+    expect(refusedMessageText(t, "Secret ref refused: use_denied")).toContain("permission");
+    expect(refusedMessageText(t, "Slack said no")).toBeNull();
+    expect(refusedMessageText(t, null)).toBeNull();
   });
 });
 

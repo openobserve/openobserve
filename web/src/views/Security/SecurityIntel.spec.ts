@@ -485,6 +485,42 @@ describe("SecurityIntel load lifecycle", () => {
   });
 });
 
+describe("SecurityIntel removal across an org switch", () => {
+  const startRemoval = async () => {
+    let answer!: (ok: boolean) => void;
+    confirmMock.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const w = await mountView();
+    await rowOf(w, "security-intel-matches-table", ATTACKER_IP)!.trigger("click");
+    await flushPromises();
+    await w.find('[data-test="security-intel-drawer-remove"]').trigger("click");
+    await flushPromises();
+    expect(confirmMock).toHaveBeenCalled();
+    return { w, answer };
+  };
+
+  it("removes nothing when the org changes before the removal is confirmed", async () => {
+    const home = store.state.selectedOrganization;
+    try {
+      const { answer } = await startRemoval();
+      store.state.selectedOrganization = { ...home, identifier: "other_org" };
+      answer(true);
+      await settle();
+      expect(threatIntel.removeIndicator).not.toHaveBeenCalled();
+    } finally {
+      store.state.selectedOrganization = home;
+    }
+  });
+
+  it("removes nothing when the page closes before the removal is confirmed", async () => {
+    const { w, answer } = await startRemoval();
+    w.unmount();
+    wrapper = null;
+    answer(true);
+    await flushPromises();
+    expect(threatIntel.removeIndicator).not.toHaveBeenCalled();
+  });
+});
+
 describe("SecurityIntel authoring access", () => {
   const sel = (id: string) => `[data-test="${id}"]`;
   const openAttacker = async (w: VueWrapper) => {

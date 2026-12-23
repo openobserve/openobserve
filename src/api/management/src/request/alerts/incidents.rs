@@ -357,7 +357,7 @@ async fn linked_incidents(
     let readable = api::viewer_trace_streams(org_id, user_id)
         .await
         .map_err(outage)?;
-    match detail_links(org_id, incident_id, readable.as_deref()).await {
+    match detail_links((org_id, user_id), incident_id, readable.as_deref()).await {
         Ok(links) => Ok(Some(links)),
         Err(e) => {
             log::warn!("[INCIDENTS] links of {incident_id} unreadable: {e}");

@@ -1,10 +1,9 @@
 import { toZonedTime } from "date-fns-tz";
-import { computeTreeLayout } from "./computeTreeLayout";
 import { resolveModelVendorLogo } from "./modelVendorLogo";
 import { classifyEntity } from "./serviceClassification";
 import { cssToken } from "@/utils/theme";
 import { serviceHealthFromErrorRate, type ServiceHealthStatus } from "./serviceHealth";
-import { gt, raw, type I18nText } from "@/types/i18n";
+import { gt, raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import { escapeHtml } from "@/utils/html";
 import { dataZoomBrushStyle } from "@/utils/chartTheme";
 import {
@@ -15,6 +14,13 @@ import {
 } from "@/utils/incidents/incidentMap";
 import type { DrawnEntity } from "./serviceGraphTopology";
 import { FOLD_TIERS, type FoldTier, type FoldTooltip } from "@/utils/incidents/incidentFold";
+import {
+  TREE_EDGE_SERIES_ID,
+  TREE_LOOP_REACH,
+  treeEdgeDatum,
+  treeEdgeRenderer,
+  type TreeEdgeDatum,
+} from "./treeEdgeSeries";
 
 /** Node marks of the incident overlay, baked into the symbol. */
 export interface NodeSymbolMarks {
@@ -26,6 +32,21 @@ export interface NodeSymbolMarks {
 export interface NetworkOverlay {
   badges?: Map<string, NodeBadge>;
   incidentLinks?: DrawnIncidentLink[];
+}
+
+/** Tree View: the layered graph with request counts, its ranks across or down the canvas. */
+export interface TreeLayout {
+  orientation: "horizontal" | "vertical";
+  /** How far up from the canvas bottom the overlays laid over it reach; nodes and labels stay above. */
+  bottomInset?: number;
+  /** The zoom controls' top-left corner; they reach the canvas' right and bottom edges. */
+  zoomControls?: { left: number; top: number };
+}
+
+/** A Tree View label's width, and how far it sits off its node's centre. */
+interface LabelBox {
+  width: number;
+  offset: number;
 }
 
 /** The tree view's comfortable node size; the graph view draws its nodes at it too. */
@@ -263,427 +284,6 @@ export const convertTraceServiceMapData = (
   return { options };
 };
 
-// Widest leaf label the tree makes room for, and the floating zoom controls' column.
-const TREE_LEAF_LABEL_MAX_PX = 280;
-const TREE_ZOOM_GUTTER_PX = 52;
-// Room under the last row for the canvas legend pinned to the bottom-left corner.
-const TREE_LEGEND_GUTTER_PX = 48;
-
-/**
- * Convert service graph data (nodes/edges) to ECharts tree format
- * @param graphData - Object containing nodes and edges arrays
- * @param layoutType - Layout orientation: 'horizontal' | 'vertical'
- * @param isDarkMode - Whether dark mode is active
- * @returns ECharts tree options
- */
-export const convertServiceGraphToTree = (
-  graphData: { nodes: any[]; edges: any[] },
-  layoutType: string = "horizontal",
-  isDarkMode: boolean = true,
-  canvasHeight: number = 700,
-  // When true (Agent Graph page only), agents get the accent treatment:
-  // indigo disc tint + glyph, larger symbol, and the radar-ping halo. On the
-  // regular Service Graph tab this is false and agents render like any node.
-  agentHighlight: boolean = false,
-  canvasWidth: number = 1200,
-) => {
-  // Build adjacency map for edges
-  const edgesMap = new Map<string, any[]>();
-  graphData.edges.forEach((edge: any) => {
-    if (!edgesMap.has(edge.from)) {
-      edgesMap.set(edge.from, []);
-    }
-    edgesMap.get(edge.from)!.push(edge);
-  });
-
-  // Build reverse adjacency map (incoming edges)
-  const incomingEdgesMap = new Map<string, any[]>();
-  graphData.edges.forEach((edge: any) => {
-    if (!incomingEdgesMap.has(edge.to)) {
-      incomingEdgesMap.set(edge.to, []);
-    }
-    incomingEdgesMap.get(edge.to)!.push(edge);
-  });
-
-  // Find all root nodes (nodes with no *real* incoming edge). The synthetic
-  // entry edge {from: null → entry service} must be excluded — otherwise the
-  // entry node looks parented, rootNodes comes back empty, buildTree never
-  // starts from it, and the whole hierarchy is built via the arbitrary-order
-  // fallback below, mis-placing children (e.g. an agent's model drawn under the
-  // wrong parent). Mirrors the same guard in computeTreeLayout.
-  const nodesWithIncoming = new Set(
-    graphData.edges.filter((e: any) => e.from != null).map((e: any) => e.to),
-  );
-  const rootNodes = graphData.nodes.filter((n: any) => !nodesWithIncoming.has(n.id));
-
-  // Adaptive layout: compute explicit x/y per node so we can use ECharts
-  // `layout: 'none'`. Columns are sized by label width (no horizontal bleed) and
-  // rows by node count at a minimum height (no vertical crowding), so labels stay
-  // attached to their nodes and never overlap regardless of density.
-  const layoutPos = computeTreeLayout(
-    { nodes: graphData.nodes, edges: graphData.edges },
-    layoutType,
-  );
-
-  // ── Auto-shrink to fit ────────────────────────────────────────────────────
-  // ECharts `layout:'none'` fits the whole coordinate bounding box into the
-  // panel, so a tall tree (many leaf rows) gets compressed until labels collide.
-  // We can't stop the compression, so we scale the label font + node symbol
-  // DOWN to match it: the compressed vertical pitch is (panel height ÷ rows),
-  // and a label needs a bit less than that pitch to clear its neighbour.
-  // Number of leaf ROWS drives the height — count nodes with no children in the
-  // spanning tree (parents stack between their kids, so they don't add rows).
-  const parentIds = new Set(graphData.edges.map((e: any) => e.from).filter((f: any) => f != null));
-  const leafRows = Math.max(1, graphData.nodes.filter((n: any) => !parentIds.has(n.id)).length);
-  // Usable vertical pixels: panel minus the top/bottom series insets (~4% each).
-  const usableH = Math.max(120, canvasHeight * 0.92);
-  // Pixels each leaf row gets after ECharts compresses the tree to fit the panel.
-  const pitch = usableH / leafRows;
-  // A row's visual height is the LARGER of its node symbol and its TWO-LINE label
-  // (a bold name line + a smaller "N req" line). Both must fit inside the pitch
-  // (with a breathing gap) or rows collide. The two-line label is the real
-  // driver here — budgeting only a single line lets the "req" line overlap the
-  // next node, so size everything against the pitch as a whole.
-  const ROW_GAP = 6; // min clear space between adjacent rows
-  const avail = Math.max(10, pitch - ROW_GAP);
-  // Two-line label total height ≈ nameFont*1.35 + reqFont*1.35, with req ≈ 0.83×
-  // name. So total ≈ nameFont * 1.35 * 1.83 ≈ nameFont * 2.47. Invert to get the
-  // name font that fits `avail`, capped at the comfortable 12px, floored at 7px.
-  const labelFontSize = Math.max(7, Math.min(TREE_LABEL_FONT_SIZE, Math.floor(avail / 2.47)));
-  const reqFontSize = Math.max(6, Math.round(labelFontSize * 0.83));
-  const nameLineHeight = Math.round(labelFontSize * 1.35);
-  const reqLineHeight = Math.round(reqFontSize * 1.35);
-  // When even the shrunk two-line label can't fit the pitch (extreme density),
-  // drop the secondary "N req" line and keep just the name — a single line still
-  // fits, so the essential label stays readable instead of overlapping. The
-  // dropped metric is still available on hover / in the side panel.
-  const showReqLine = nameLineHeight + reqLineHeight <= avail;
-  // Node symbol fits the pitch too (a 30px dot overlaps a 24px pitch regardless
-  // of font). Comfortable 30px, shrunk toward 8px as rows tighten.
-  const nodeSymbolSize = Math.max(8, Math.min(TREE_NODE_SYMBOL_SIZE, Math.round(avail)));
-  // Tighten the label offset from the node as things shrink.
-  const labelDistance = Math.max(3, Math.round(labelFontSize / 2));
-  // Leaf labels run right of the last column: reserve the longest one and the zoom controls, not a flat 20%.
-  const longestLeafLabel = graphData.nodes.reduce(
-    (max: number, n: { id: string; label?: string }) =>
-      parentIds.has(n.id) ? max : Math.max(max, String(n.label || n.id).length),
-    0,
-  );
-  const leafLabelRoom =
-    Math.min(TREE_LEAF_LABEL_MAX_PX, Math.ceil(longestLeafLabel * labelFontSize * 0.6)) +
-    labelDistance +
-    Math.ceil(nodeSymbolSize / 2) +
-    TREE_ZOOM_GUTTER_PX;
-
-  // Track all visited nodes across all trees to find orphaned components
-  const globalVisited = new Set<string>();
-  // First node wins on duplicate ids, matching the Array.find it replaces.
-  const nodeById = new Map<string, any>();
-  graphData.nodes.forEach((n: any) => {
-    if (!nodeById.has(n.id)) nodeById.set(n.id, n);
-  });
-  const borderColorFor = borderColorResolver(isDarkMode);
-  const noTierRing = cssToken("--color-border-strong", "#9ca3af");
-
-  // Helper to build tree recursively
-  // incomingEdge: the edge that led to this node (for direction-aware metrics)
-  const buildTree = (nodeId: string, incomingEdge: any = null): any => {
-    // The service graph is a DAG, not a tree: a node shared by multiple parents
-    // (e.g. `cart` called from many services) would otherwise be re-expanded
-    // under each parent, exploding the tree. Render each node exactly once at
-    // its first-encountered position (DAG → spanning tree). This also breaks cycles.
-    if (globalVisited.has(nodeId)) return null;
-    globalVisited.add(nodeId);
-
-    const node = nodeById.get(nodeId);
-    if (!node) return null;
-
-    const outgoingEdges = edgesMap.get(nodeId) || [];
-    const children = outgoingEdges
-      .map((edge: any) => buildTree(edge.to, edge))
-      .filter((child: any) => child !== null);
-
-    // The node's own request count, as the graph view shows it; edge traffic stays on the edges.
-    let totalRequests: number;
-
-    if (typeof node.requests === "number") {
-      totalRequests = node.requests;
-    } else if (incomingEdge) {
-      totalRequests = incomingEdge.total_requests ?? 0;
-    } else {
-      totalRequests = outgoingEdges.reduce(
-        (sum: number, edge: any) => sum + (edge.total_requests ?? 0),
-        0,
-      );
-    }
-
-    // Node border: colored by this node's error rate relative to baseline
-    const nodeErrorRate =
-      node.error_rate ?? (node.requests > 0 ? (node.errors / node.requests) * 100 : 0);
-    const borderColor = node.no_traffic
-      ? noTierRing
-      : borderColorFor(serviceHealthFromErrorRate(nodeErrorRate));
-
-    // Tree edges are always neutral gray — color belongs on node borders only
-    const edgeColor = isDarkMode ? "#4a5568" : "#b0b7c3";
-
-    // Agent accent treatment (tint/size/ping) applies only when the Agent
-    // Graph page asks for it. Elsewhere an un-highlighted agent must render as a
-    // plain node, so we DOWNGRADE its kind to null before the icon builder —
-    // passing the raw "agent" type would re-trigger the accent regardless.
-    const isAgentNode = node.service_type === "agent" && agentHighlight;
-    const iconServiceType =
-      node.service_type === "agent" && !agentHighlight ? null : node.service_type;
-
-    // Reuse the same SVG icon as graph view (circle + service-type icon)
-    const iconDataUrl = getServiceIconSvg(node.id, isDarkMode, borderColor, iconServiceType);
-
-    return {
-      name: node.label || node.id,
-      value: totalRequests,
-      symbol: iconDataUrl,
-      // Highlighted agents are the subject of the Agent Graph — render them
-      // ~30% larger so they read as the primary entities. Their symbol uses a
-      // padded 104-wide viewBox (vs 56) to give the radar-ping halo room to
-      // expand, so the disc occupies a smaller fraction of the box; the 104/56
-      // factor cancels that out and the ×1.3 on top is the visual emphasis.
-      symbolSize: isAgentNode ? Math.round(nodeSymbolSize * 1.3 * (104 / 56)) : nodeSymbolSize,
-      lineStyle: {
-        color: edgeColor,
-        width: 2,
-      },
-      itemStyle: {
-        color: isDarkMode ? "#1a1f2e" : "#ffffff",
-        borderColor: borderColor,
-        borderWidth: 4,
-        // Neutral drop shadow for every node. Agents no longer carry a static
-        // indigo glow — their emphasis is the animated radar-ping halo baked
-        // into the symbol (highlighted mode only).
-        shadowBlur: 10,
-        shadowColor: isDarkMode ? "rgba(0, 0, 0, 0.3)" : "rgba(0, 0, 0, 0.1)",
-        shadowOffsetX: 0,
-        shadowOffsetY: 0,
-      },
-      emphasis: {
-        scale: true,
-        scaleSize: 1.15,
-        itemStyle: {
-          shadowBlur: 20,
-          shadowColor: isDarkMode ? "rgba(0, 0, 0, 0.5)" : "rgba(0, 0, 0, 0.3)",
-        },
-        label: {
-          show: true,
-          fontSize: 12,
-          fontWeight: "bold",
-        },
-      },
-      select: {
-        // Persistent selection styling - matches graph view
-        itemStyle: {
-          borderColor: borderColor,
-          borderWidth: 5,
-          shadowBlur: 45,
-          shadowColor: "rgba(59, 130, 246, 0.9)", // Prominent blue glow for selected
-          shadowOffsetX: 0,
-          shadowOffsetY: 0,
-        },
-        label: {
-          show: true,
-          fontSize: 12,
-          fontWeight: "bold",
-        },
-      },
-      label: {
-        show: true,
-        position: layoutType === "vertical" ? "bottom" : "right",
-        distance: labelDistance,
-        formatter: (params: any) => {
-          // Drop the "N req" line at extreme density (see showReqLine) so the
-          // name line alone stays readable rather than the two lines colliding.
-          // `{name|…}`/`{requests|…}` are ECharts rich-text tags, not i18n
-          // placeholders, so they stay in code and only the label is translated.
-          return showReqLine
-            ? `{name|${params.name}}\n{requests|${gt("traces.graphTooltip.requestCount", {
-                count: formatNumber(totalRequests),
-              })}}`
-            : `{name|${params.name}}`;
-        },
-        rich: {
-          // Both lines auto-shrink with the row pitch so the two-line label
-          // never overruns into the next node (see the sizing block above).
-          name: {
-            fontSize: labelFontSize,
-            fontWeight: "600",
-            color: isDarkMode ? "#e4e7eb" : "#1f2937",
-            lineHeight: nameLineHeight,
-          },
-          requests: {
-            fontSize: reqFontSize,
-            fontWeight: "normal",
-            color: isDarkMode ? "#9ca3af" : "#6b7280",
-            lineHeight: reqLineHeight,
-          },
-        },
-      },
-      children: children.length > 0 ? children : undefined,
-      // Explicit position from the adaptive layout (used with layout:'none').
-      x: layoutPos.get(node.id)?.x,
-      y: layoutPos.get(node.id)?.y,
-      // Carry identity so click handlers can detect collapsed boundary nodes
-      // (name is the display label, not the id).
-      id: node.id,
-      is_group: node.is_group,
-      service_type: node.service_type,
-    };
-  };
-
-  // Start with root nodes
-  let treeData = rootNodes.map((node: any) => buildTree(node.id)).filter((n: any) => n !== null);
-
-  // Find unvisited nodes (disconnected components or cycles)
-  const unvisitedNodes = graphData.nodes.filter((n: any) => !globalVisited.has(n.id));
-
-  // Add unvisited nodes as separate root trees
-  if (unvisitedNodes.length > 0) {
-    const additionalTrees = unvisitedNodes
-      .map((node: any) => buildTree(node.id))
-      .filter((n: any) => n !== null);
-    treeData = [...treeData, ...additionalTrees];
-  }
-
-  // If still no tree data, create a flat structure
-  if (treeData.length === 0 && graphData.nodes.length > 0) {
-    return {
-      backgroundColor: "transparent", // Make chart background transparent to match graph view
-      tooltip: { show: true, trigger: "item", hideDelay: 0, enterable: false },
-      series: [
-        {
-          type: "tree",
-          data: graphData.nodes.map((node: any) => ({
-            name: node.label || node.id,
-            value: 0,
-            symbolSize: Math.max(40, Math.min(80, Math.log10((node.requests || 0) + 1) * 20)),
-            itemStyle: {
-              color: isDarkMode ? "#1a1f2e" : "#ffffff",
-              borderColor: "#9E9E9E",
-              borderWidth: 4,
-              shadowBlur: 10,
-              shadowColor: isDarkMode ? "rgba(0, 0, 0, 0.3)" : "rgba(0, 0, 0, 0.1)",
-            },
-          })),
-          layout: "orthogonal",
-          orient: layoutType === "vertical" ? "TB" : "LR",
-          initialTreeDepth: -1,
-          symbolSize: 50,
-          roam: true, // Pan + bounded wheel-zoom
-          scaleLimit: { min: 0.4, max: 4 },
-          selectedMode: "single", // Enable single node selection
-          label: {
-            position: "inside",
-            fontSize: 11,
-          },
-        },
-      ],
-    };
-  }
-
-  // ECharts tree needs a single root - create virtual root if multiple trees.
-  // ECharts still draws an edge from it to each root, so hide those (blur state too).
-  const finalTreeData =
-    treeData.length > 1
-      ? [
-          {
-            name: "Services",
-            symbolSize: 1,
-            itemStyle: { opacity: 0 },
-            label: { show: false },
-            children: treeData.map((root: any) => ({
-              ...root,
-              lineStyle: { ...root.lineStyle, opacity: 0 },
-              blur: { ...root.blur, lineStyle: { opacity: 0 } },
-            })),
-          },
-        ]
-      : treeData;
-
-  // The hidden root still takes a whole level of width; starting it off-canvas puts the real roots at the edge and widens every level gap.
-  type LevelNode = { children?: LevelNode[] };
-  const treeLevels = (nodes: LevelNode[]): number =>
-    nodes.length ? 1 + Math.max(...nodes.map((n) => treeLevels(n.children ?? []))) : 0;
-  const realLevels = treeLevels(treeData);
-  // The roots' own symbols (an agent's is the larger, ringed one) must clear the edge.
-  const rootSymbol = agentHighlight
-    ? Math.round(nodeSymbolSize * 1.3 * (104 / 56))
-    : nodeSymbolSize;
-  const firstLevelX = canvasWidth * 0.03 + rootSymbol / 2;
-  const leftInset =
-    layoutType !== "vertical" && treeData.length > 1 && realLevels > 1
-      ? Math.round(firstLevelX - (canvasWidth - leafLabelRoom - firstLevelX) / (realLevels - 1))
-      : "3%";
-
-  const options = {
-    backgroundColor: "transparent", // Make chart background transparent to match graph view
-    tooltip: {
-      show: false, // Disabled — custom edge tooltips in ServiceGraph.vue handle this
-    },
-    series: [
-      {
-        type: "tree",
-        data: finalTreeData,
-        // Adaptive layout: we compute explicit x/y per node (see
-        // computeTreeLayout) so labels never overlap. layout:'none' makes ECharts
-        // honor those positions; orthogonal would recompute and ignore them.
-        layout: "none",
-        orient: layoutType === "vertical" ? "TB" : "LR",
-        left: layoutType === "vertical" ? "2%" : leftInset,
-        right: layoutType === "vertical" ? "2%" : leafLabelRoom,
-        top: layoutType === "vertical" ? "8%" : "2%",
-        bottom: layoutType === "vertical" ? "8%" : TREE_LEGEND_GUTTER_PX,
-        initialTreeDepth: -1,
-        // Auto-shrunk to the fit-to-view compression so labels never overlap,
-        // however many leaf rows there are (see the sizing block above).
-        symbolSize: nodeSymbolSize,
-        // Pan + wheel-zoom, but bounded: scaleLimit keeps the wheel from zooming
-        // to extremes (the "erratic" feel), and wheel zoom centers on the cursor
-        // so you can focus an area. The +/- buttons drive the same zoom.
-        roam: true,
-        // Nodes + labels track zoom 1:1 (tree default 0.4 barely grew them);
-        // matches the graph view so both feel the same when focusing in.
-        nodeScaleRatio: 1,
-        scaleLimit: { min: 0.4, max: 4 },
-        selectedMode: "single",
-        label: {
-          position: layoutType === "vertical" ? "bottom" : "right",
-          distance: labelDistance,
-          fontSize: labelFontSize,
-          rotate: 0,
-        },
-        leaves: {
-          label: {
-            position: layoutType === "vertical" ? "bottom" : "right",
-            distance: labelDistance,
-            fontSize: labelFontSize,
-            rotate: 0,
-          },
-        },
-        emphasis: {
-          focus: "relative", // dims nodes not connected to the hovered node
-        },
-        blur: {
-          itemStyle: { opacity: 0.15 },
-          label: { opacity: 0.15 },
-          lineStyle: { opacity: 0.08 },
-        },
-        expandAndCollapse: false,
-        animationDuration: 550,
-        animationDurationUpdate: 750,
-      },
-    ],
-  };
-
-  return { options, positions: null };
-};
-
 interface ForceSim {
   n: number;
   ne: number;
@@ -705,6 +305,15 @@ interface ForceSim {
 }
 
 const MAX_FORCE_GRID_CELLS = 1 << 20;
+// Enough sweeps to clear what a settled layout leaves; a sweep only compares boxes that meet on x.
+const OVERLAP_PASSES = 200;
+// A crowd too dense for its canvas pushes back as much overlap as it clears; this many sweeps with no
+// new low means the rest will not clear either.
+const OVERLAP_PATIENCE = 10;
+// A label's average glyph width in ems, the estimate convertHostmapData uses.
+const LABEL_CHAR_WIDTH = 0.6;
+// Clear space kept between two node-plus-label boxes.
+const FORCE_BOX_GAP = 6;
 
 // The force one edge pushes onto one node; maths and order match the original per-node loop.
 const repelNodeFromEdge = (sim: ForceSim, s: number, e: number): void => {
@@ -803,23 +412,114 @@ const edgeRepulsionByGrid = (sim: ForceSim): boolean => {
   return true;
 };
 
+/** Force mode puts a label below its node near the right or bottom edge, where one beside it would clip. */
+export const forceLabelBelow = (x: number, y: number, width: number, height: number): boolean =>
+  y >= height * 0.7 || x >= width * 0.72;
+
+/** How far each node's node-plus-label box reaches left, right, up and down from its centre. */
+interface BoxReach {
+  l: Float64Array;
+  r: Float64Array;
+  t: Float64Array;
+  b: Float64Array;
+}
+
+const newBoxReach = (m: number): BoxReach => ({
+  l: new Float64Array(m),
+  r: new Float64Array(m),
+  t: new Float64Array(m),
+  b: new Float64Array(m),
+});
+
+const setBoxReach = (
+  reach: BoxReach,
+  s: number,
+  size: number,
+  textWidth: number,
+  below: boolean,
+): void => {
+  const half = size / 2;
+  if (below) {
+    const side = Math.max(half, textWidth / 2);
+    reach.l[s] = side;
+    reach.r[s] = side;
+    reach.t[s] = half;
+    reach.b[s] = half + NETWORK_LABEL_DISTANCE + NETWORK_LABEL_LINE;
+  } else {
+    const side = Math.max(half, NETWORK_LABEL_LINE / 2);
+    reach.l[s] = half;
+    reach.r[s] = half + NETWORK_LABEL_DISTANCE + textWidth;
+    reach.t[s] = side;
+    reach.b[s] = side;
+  }
+};
+
 /**
- * Fruchterman-Reingold force-directed layout.
- *
- * Produces the organic, well-spread graph layout used by service-graph views.
- * No external dependencies — runs as a pure-JS physics simulation.
- *
- * Algorithm:
- *  1. Initialise nodes in a circle (avoids singularities).
- *  2. Iterate: repel all node pairs, attract connected pairs.
- *  3. Clamp each step by a temperature that cools each iteration.
- *  4. Normalise final bounding box → canvas with padding.
+ * Nudges each pair of node-plus-label boxes closer than FORCE_BOX_GAP apart along its axis of
+ * least overlap, by just that overlap, keeping each box in `box`; a layout with none is left untouched.
  */
+const separateBoxes = (
+  x: Float64Array,
+  y: Float64Array,
+  reach: BoxReach,
+  box: { left: number; top: number; right: number; bottom: number },
+  relabel: (s: number) => void,
+): void => {
+  const { l, r, t, b } = reach;
+  const order = Array.from({ length: x.length }, (_, s) => s);
+  let least = Infinity;
+  let stale = 0;
+  for (let pass = 0; pass < OVERLAP_PASSES && stale < OVERLAP_PATIENCE; pass++) {
+    order.forEach(relabel);
+    // A sweep by left edge; a pass that moves nothing kept the order exact, so its early breaks were safe.
+    order.sort((i, j) => x[i] - l[i] - (x[j] - l[j]) || i - j);
+    let moved = false;
+    let overlap = 0;
+    for (let a = 0; a < order.length; a++) {
+      const i = order[a];
+      for (let c = a + 1; c < order.length; c++) {
+        const j = order[c];
+        if (x[j] - l[j] >= x[i] + r[i] + FORCE_BOX_GAP) break;
+        const ox = Math.min(x[i] + r[i], x[j] + r[j]) - Math.max(x[i] - l[i], x[j] - l[j]);
+        const oy = Math.min(y[i] + b[i], y[j] + b[j]) - Math.max(y[i] - t[i], y[j] - t[j]);
+        // Sub-pixel slack, so float rounding after a nudge does not count as a fresh overlap.
+        if (ox + FORCE_BOX_GAP <= 0.01 || oy + FORCE_BOX_GAP <= 0.01) continue;
+        overlap += Math.min(ox, oy) + FORCE_BOX_GAP;
+        // Nodes on one point have no offset to follow, so their indices pick the axis and side.
+        const stacked = x[i] === x[j] && y[i] === y[j];
+        const side = (d: number) => (d !== 0 ? Math.sign(d) : (i + j) % 4 < 2 ? 1 : -1);
+        if (stacked ? (i + j) % 2 === 0 : ox <= oy) {
+          const d = x[j] + (r[j] - l[j]) / 2 - x[i] - (r[i] - l[i]) / 2;
+          const push = (side(d) * (ox + FORCE_BOX_GAP)) / 2;
+          x[i] -= push;
+          x[j] += push;
+        } else {
+          const d = y[j] + (b[j] - t[j]) / 2 - y[i] - (b[i] - t[i]) / 2;
+          const push = (side(d) * (oy + FORCE_BOX_GAP)) / 2;
+          y[i] -= push;
+          y[j] += push;
+        }
+        moved = true;
+      }
+    }
+    if (!moved) return;
+    for (const s of order) {
+      x[s] = Math.max(box.left + l[s], Math.min(box.right - r[s], x[s]));
+      y[s] = Math.max(box.top + t[s], Math.min(box.bottom - b[s], y[s]));
+    }
+    stale = overlap < least ? 0 : stale + 1;
+    least = Math.min(least, overlap);
+  }
+};
+
+/** Fruchterman-Reingold layout from a circle, cooled and fitted to the padded canvas; unless
+ * `separate` is false, node-plus-label boxes that still overlap are then nudged apart. */
 export const computeForceLayout = (
   nodes: any[],
   edges: any[],
   width: number,
   height: number,
+  separate = true,
 ): Map<string, { x: number; y: number }> => {
   const PAD_LEFT = 110;
   const PAD_RIGHT = 220; // extra right padding for label text overflow
@@ -850,6 +550,14 @@ export const computeForceLayout = (
     nodeSlot[i] = s;
   }
   const m = slotIds.length;
+  const slotSize = new Float64Array(m);
+  const slotText = new Float64Array(m);
+  for (let i = 0; i < n; i++) {
+    const s = nodeSlot[i];
+    const name = String(nodes[i].name ?? nodes[i].label ?? nodes[i].id ?? "");
+    slotSize[s] = Math.max(slotSize[s], nodes[i].symbolSize ?? TREE_NODE_SYMBOL_SIZE);
+    slotText[s] = Math.max(slotText[s], name.length * TREE_LABEL_FONT_SIZE * LABEL_CHAR_WIDTH);
+  }
 
   // ── 1. Initialise on a circle to avoid singularities ─────────────────────
   const px = new Float64Array(m);
@@ -986,13 +694,20 @@ export const computeForceLayout = (
   const offsetX = PAD_LEFT + (W - rangeX * scale) / 2;
   const offsetY = PAD_TOP + (H - rangeY * scale) / 2;
 
-  const result = new Map<string, { x: number; y: number }>();
   for (let s = 0; s < m; s++) {
-    result.set(slotIds[s], {
-      x: offsetX + (px[s] - minX) * scale,
-      y: offsetY + (py[s] - minY) * scale,
-    });
+    px[s] = offsetX + (px[s] - minX) * scale;
+    py[s] = offsetY + (py[s] - minY) * scale;
   }
+  // A canvas smaller than its padding has no box to keep nodes in.
+  if (separate && W > 0 && H > 0) {
+    const reach = newBoxReach(m);
+    // Labels flip below their nodes near the right and bottom edges, so each sweep re-reads them.
+    const relabel = (s: number) =>
+      setBoxReach(reach, s, slotSize[s], slotText[s], forceLabelBelow(px[s], py[s], width, height));
+    separateBoxes(px, py, reach, { left: 0, top: 0, right: width, bottom: height }, relabel);
+  }
+  const result = new Map<string, { x: number; y: number }>();
+  for (let s = 0; s < m; s++) result.set(slotIds[s], { x: px[s], y: py[s] });
   return result;
 };
 
@@ -1015,7 +730,10 @@ export const computeForceLayoutMemo = (
   edges.forEach((e: any) => {
     if (known.has(e.from) && known.has(e.to)) pairs.push(e.from, e.to);
   });
-  const key = JSON.stringify([ids, pairs, String(width), String(height)]);
+  // Node sizes and names set the box spacing, so a badge or a renamed node must not reuse old positions.
+  const sizes = nodes.map((node: any) => node.symbolSize);
+  const names = nodes.map((node: any) => node.name ?? node.label);
+  const key = JSON.stringify([ids, sizes, names, pairs, String(width), String(height)]);
   const hit = forceLayoutCache.findIndex((entry) => entry.key === key);
   let positions: Map<string, { x: number; y: number }>;
   if (hit >= 0) {
@@ -1067,6 +785,10 @@ const KIND_ICON_SVG: Record<string, string> = {
   k8s_node:
     `<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/>` +
     `<path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/>`,
+  net_device:
+    `<rect x="2" y="7" width="20" height="10" rx="2"/>` +
+    `<line x1="6" y1="12" x2="6.01" y2="12"/><line x1="10" y1="12" x2="10.01" y2="12"/>` +
+    `<line x1="14" y1="12" x2="14.01" y2="12"/><line x1="18" y1="12" x2="18.01" y2="12"/>`,
   queue:
     `<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>` +
     `<line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>` +
@@ -1651,28 +1373,46 @@ export const restingEdgeOpacity = (
 const NETWORK_LABEL_DISTANCE = 6;
 const NETWORK_LABEL_LINE = Math.round(TREE_LABEL_FONT_SIZE * 1.35);
 const NETWORK_ROW_GAP = 6;
+// Tree View's "N req" line under the name, a size smaller.
+const REQUEST_LINE_SCALE = 0.83;
+const NETWORK_REQUEST_LINE = Math.round(TREE_LABEL_FONT_SIZE * REQUEST_LINE_SCALE * 1.35);
 // Clear space between a layered label and the next column; a label beside its node keeps a few letters.
 const LABEL_COLUMN_GAP = 8;
 const MIN_LABEL_WIDTH = 24;
+// A side label's two lines, and the most of the rank axis the labels on one side may take.
+const SIDE_LABEL_LINES = NETWORK_LABEL_LINE + NETWORK_REQUEST_LINE;
+const SIDE_LABEL_SHARE = 0.2;
+// A bold glyph runs wider than the 0.6 em layout estimate, so a cut name budgets more per character.
+const CUT_CHAR_WIDTH = 0.65;
 // The tree view's floors: below them a node or its name stops reading at all.
 const MIN_NETWORK_NODE_SYMBOL_SIZE = 8;
 const MIN_NETWORK_LABEL_FONT_SIZE = 7;
 /** A highlighted agent's disc against its neighbours'. */
 const AGENT_DISC_SCALE = 1.3;
 
+// Leaves and spines share a kind, so `columnKindOf` splits them for the two columns after the hosts.
 const ENTITY_COLUMNS: readonly (readonly string[])[] = [
   ["workload"],
   ["pod"],
   ["k8s_node", "host", "managed_db"],
+  ["net_edge"],
+  ["net_core"],
 ];
 
-function entityColumnRanks(entities: { id: string; service_type?: string }[]): Map<string, number> {
-  const column = (kind?: string) => {
-    const at = ENTITY_COLUMNS.findIndex((kinds) => kinds.includes(kind ?? ""));
-    return at < 0 ? ENTITY_COLUMNS.length - 1 : at;
+const columnKindOf = (e: { service_type?: string; entity?: { edge?: boolean } }) =>
+  e.service_type === "net_device" ? (e.entity?.edge ? "net_edge" : "net_core") : e.service_type;
+
+const HOST_COLUMN = ENTITY_COLUMNS.findIndex((kinds) => kinds.includes("host"));
+
+function entityColumnRanks(
+  entities: { id: string; service_type?: string; entity?: { edge?: boolean } }[],
+): Map<string, number> {
+  const column = (e: (typeof entities)[number]) => {
+    const at = ENTITY_COLUMNS.findIndex((kinds) => kinds.includes(columnKindOf(e) ?? ""));
+    return at < 0 ? HOST_COLUMN : at;
   };
-  const used = [...new Set(entities.map((e) => column(e.service_type)))].sort((a, b) => a - b);
-  return new Map(entities.map((e) => [e.id, used.indexOf(column(e.service_type)) + 1]));
+  const used = [...new Set(entities.map(column))].sort((a, b) => a - b);
+  return new Map(entities.map((e) => [e.id, used.indexOf(column(e)) + 1]));
 }
 
 /**
@@ -1686,17 +1426,21 @@ export const convertServiceGraphToNetwork = (
   selectedNodeId?: string,
   canvasWidth: number = 1200,
   canvasHeight: number = 700,
-  // Agent accent treatment (tint/size/ping) — Agent Graph page only. See
-  // convertServiceGraphToTree for the rationale.
+  // Agent accent treatment (tint/size/ping) — Agent Graph page only.
   agentHighlight: boolean = false,
   overlay: NetworkOverlay = {},
   // Wider than the canvas when the layout takes only the chart's left part, beside a side panel.
   chartWidth: number = canvasWidth,
+  tree?: TreeLayout,
 ) => {
-  // Graph view supports 'force' (organic) and 'layered' (directed left→right,
-  // dependencies pinned as terminal leaves). Tree layouts ('horizontal',
-  // 'vertical') use convertServiceGraphToTree instead.
+  // 'force' is organic; 'layered' is directed, dependencies pinned as terminal leaves.
   const normalizedLayoutType = layoutType === "layered" ? "layered" : "force";
+  const vertical = tree?.orientation === "vertical";
+  // A canvas shorter than twice its overlays still lays its tree out in the upper half.
+  const layoutHeight = canvasHeight - Math.min(tree?.bottomInset ?? 0, canvasHeight / 2);
+  // Ranks run along the first span and a rank's nodes spread across the second.
+  const rankSpan = vertical ? layoutHeight : canvasWidth;
+  const rowSpan = vertical ? canvasWidth : layoutHeight;
 
   if (layoutType !== "force" && layoutType !== "layered") {
     console.warn(
@@ -1748,11 +1492,14 @@ export const convertServiceGraphToNetwork = (
   if (normalizedLayoutType === "layered") {
     const preds = new Map<string, string[]>();
     validNodes.forEach((n: any) => preds.set(n.id, []));
+    // Tree View ranks from its entries: a call back up a chain would otherwise rank its caller first.
+    const back = tree ? backEdgeKeys(validNodes, graphData.edges) : new Set<string>();
     graphData.edges.forEach((e: any) => {
       // Skip the entry edge (from == null): it is not a real predecessor, and
       // counting it would push the true root (the app) to rank 1+, cascading a
       // wrong depth onto the whole chain.
-      if (e.from != null && preds.has(e.to)) preds.get(e.to)!.push(e.from);
+      if (e.from != null && e.from !== e.to && preds.has(e.to) && !back.has(`${e.from}|||${e.to}`))
+        preds.get(e.to)!.push(e.from);
     });
     const visit = (id: string, seen: Set<string>): number => {
       if (rank.has(id)) return rank.get(id)!;
@@ -1780,8 +1527,10 @@ export const convertServiceGraphToNetwork = (
     });
     const maxRank = Math.max(0, ...Array.from(rank.values()));
     layeredMaxRank = Math.max(1, maxRank);
+    // Tree View keeps a leaf beside its caller: pinned, a shallow caller's leaves crowd the last rank
+    // and its edges cross the canvas. Pinning only moves leaves into maxRank, so the max stays put.
     validNodes.forEach((n: any) => {
-      if (n.service_type && !entityIds.has(n.id) && !hasOutgoing.has(n.id)) {
+      if (!tree && n.service_type && !entityIds.has(n.id) && !hasOutgoing.has(n.id)) {
         rank.set(n.id, maxRank); // terminal (leaf) inferred dependency
       }
     });
@@ -1796,13 +1545,20 @@ export const convertServiceGraphToNetwork = (
   // stack. rankMembers[rank] = ordered node ids; ySlot maps id → index.
   const ySlot = new Map<string, number>();
   const rankSize = new Map<number, number>();
+  // A horizontal tree labels every node on its right, its rows set apart by the tidy tree's slots.
+  const sideTree = normalizedLayoutType === "layered" && !!tree && !vertical;
+  let lastRank = 0;
+  if (sideTree)
+    validNodes.forEach((n: any) => (lastRank = Math.max(lastRank, rank.get(n.id) ?? 0)));
+  // Tree View spaces every rank by one slot pitch: its leaves take a slot each, parents sit between.
+  let treeSlots = 0;
+  const rowSymbol = new Map<number, number>();
+  const labelRoom = NETWORK_LABEL_DISTANCE + NETWORK_LABEL_LINE + (tree ? NETWORK_REQUEST_LINE : 0);
   // The layered graph is drawn 1:1, so a column's row gap is its pixel pitch; when the tallest
   // packs rows tighter than a node, its label and a gap, nodes and labels shrink to fit.
   let rowFit = 1;
   let tightRow = { pitch: Infinity, symbol: 1 };
   if (normalizedLayoutType === "layered") {
-    const counter = new Map<number, number>();
-    const rowSymbol = new Map<number, number>();
     validNodes.forEach((n: any) => {
       const r = rank.get(n.id) ?? 0;
       rankSize.set(r, (rankSize.get(r) ?? 0) + 1);
@@ -1810,22 +1566,37 @@ export const convertServiceGraphToNetwork = (
       const size = networkSymbolSize(!!overlay.badges?.has(n.id), agent, 1);
       rowSymbol.set(r, Math.max(rowSymbol.get(r) ?? 0, size));
     });
-    validNodes.forEach((n: any) => {
-      const r = rank.get(n.id) ?? 0;
-      const idx = counter.get(r) ?? 0;
-      ySlot.set(n.id, idx);
-      counter.set(r, idx + 1);
-    });
-    rankSize.forEach((count, r) => {
-      if (count < 2) return;
-      const need =
-        (rowSymbol.get(r) ?? 0) + NETWORK_LABEL_DISTANCE + NETWORK_LABEL_LINE + NETWORK_ROW_GAP;
-      const pitch = canvasHeight / (count + 1);
-      if (pitch / need < rowFit) {
-        rowFit = pitch / need;
-        tightRow = { pitch, symbol: rowSymbol.get(r) ?? 1 };
-      }
-    });
+    if (tree) {
+      const tidy = tidyTreeSlots(validNodes, graphData.edges, rank);
+      tidy.slot.forEach((slot, id) => ySlot.set(id, slot));
+      treeSlots = tidy.count;
+      const symbol = Math.max(1, ...rowSymbol.values());
+      // A side label sits level with its node; a label below it takes room in its rank's band instead.
+      const rowNeed = (vertical ? symbol : Math.max(symbol, SIDE_LABEL_LINES)) + NETWORK_ROW_GAP;
+      // The outer nodes keep room for their self loops, on both sides of each axis.
+      const pad = 2 * TREE_LOOP_REACH;
+      const bandFit =
+        (rankSpan - pad) / (layeredMaxRank + 1) / (symbol + labelRoom + NETWORK_ROW_GAP);
+      const slotFit = (rowSpan - pad) / Math.max(1, treeSlots) / rowNeed;
+      rowFit = Math.min(1, slotFit, vertical ? bandFit : 1);
+    } else {
+      const members = new Map<number, string[]>();
+      validNodes.forEach((n: any) => {
+        const r = rank.get(n.id) ?? 0;
+        if (!members.has(r)) members.set(r, []);
+        members.get(r)!.push(n.id);
+      });
+      members.forEach((ids) => ids.forEach((id, slot) => ySlot.set(id, slot)));
+      rankSize.forEach((count, r) => {
+        if (count < 2) return;
+        const need = (rowSymbol.get(r) ?? 0) + labelRoom + NETWORK_ROW_GAP;
+        const pitch = rowSpan / (count + 1);
+        if (pitch / need < rowFit) {
+          rowFit = pitch / need;
+          tightRow = { pitch, symbol: rowSymbol.get(r) ?? 1 };
+        }
+      });
+    }
   }
 
   const labelFontSize = Math.max(
@@ -1835,9 +1606,67 @@ export const convertServiceGraphToNetwork = (
   // A fitted label keeps its size on hover, where the larger font would reach the next row.
   const emphasisFontSize = rowFit < 1 ? labelFontSize : 13;
   const labelDistance = Math.max(3, Math.floor(NETWORK_LABEL_DISTANCE * rowFit));
+  // Tree View's floor leaves room for the count line under every name.
+  const showRequests = !!tree;
+  const requestFontSize = Math.max(6, Math.round(labelFontSize * REQUEST_LINE_SCALE));
+  const labelLines = Math.ceil(labelFontSize * 1.35) + (showRequests ? requestFontSize * 1.35 : 0);
   // The label's floors can outgrow its share of a tight row, so the node takes what they leave.
-  const labelBelow = labelDistance + Math.ceil(labelFontSize * 1.35) + NETWORK_ROW_GAP * rowFit;
-  const symbolFit = Math.min(rowFit, (tightRow.pitch - labelBelow) / tightRow.symbol);
+  const labelBelow = labelDistance + labelLines + NETWORK_ROW_GAP * rowFit;
+  const symbolFit = tree
+    ? rowFit
+    : Math.min(rowFit, (tightRow.pitch - labelBelow) / tightRow.symbol);
+  // Tree View always fits the canvas, as its outer nodes and labels stay on it at the size floors too.
+  const treeSymbol = Math.max(
+    1,
+    ...(tree ? validNodes : []).map((n: any) =>
+      networkSymbolSize(
+        !!overlay.badges?.has(n.id),
+        n.service_type === "agent" && agentHighlight,
+        symbolFit,
+      ),
+    ),
+  );
+  const rowHalf = (vertical ? treeSymbol : Math.max(treeSymbol, labelLines)) / 2;
+  // A self loop reaches past its disc, so the outer rows keep it on the canvas.
+  const looped = treeSymbol / 2 + TREE_LOOP_REACH;
+  const rowEdge = Math.max(rowHalf, looped);
+  const acrossSlots = fittedSlots(rowSpan, treeSlots, rowEdge, rowEdge, 0, treeSymbol);
+  // A vertical rank centres its node and the label below it in its band.
+  const bands = fittedSlots(
+    rankSpan,
+    layeredMaxRank + 1,
+    looped,
+    treeSymbol / 2 + labelBelow,
+    labelBelow / 2,
+    treeSymbol,
+  );
+  // A side label runs to the canvas edge, or to the zoom controls where its row reaches down to them.
+  const zoom = tree?.zoomControls;
+  const labelEnd = (y: number) =>
+    (zoom && y + rowHalf > zoom.top ? Math.min(rankSpan, zoom.left) : rankSpan) - LABEL_COLUMN_GAP;
+  const labelLineWidth = (name: string, requests: number) => {
+    const count = gt("traces.graphTooltip.requestCount", { count: formatNumber(requests) });
+    const widest = Math.max(
+      name.length * labelFontSize,
+      showRequests ? String(count).length * requestFontSize : 0,
+    );
+    return widest * LABEL_CHAR_WIDTH;
+  };
+  const treeColumns = sideTree
+    ? treeRankColumns({
+        validNodes,
+        rank,
+        lastRank,
+        rowSymbol,
+        rankSpan,
+        symbolFit,
+        labelDistance,
+        first: looped,
+        endOf: (n: any) => labelEnd(acrossSlots.at(ySlot.get(n.id) ?? 0)),
+        lineWidth: (n: any) =>
+          labelLineWidth(String(n.label || n.id), nodeMetrics.get(n.id)?.requests ?? 0),
+      })
+    : null;
 
   const borderColorFor = borderColorResolver(isDarkMode);
   const noTierRing = cssToken("--color-border-strong", "#9ca3af");
@@ -1939,15 +1768,17 @@ export const convertServiceGraphToNetwork = (
       nodeData.x = cachedPos.x;
       nodeData.y = cachedPos.y;
       nodeData.fixed = true;
-    } else if (normalizedLayoutType === "layered") {
-      // Layered: x from rank column (left→right); dependencies pinned right.
-      // y spreads same-rank nodes evenly down the column.
+    } else if (normalizedLayoutType === "layered" && tree) {
       const r = rank.get(node.id) ?? 0;
-      const colGap = canvasWidth / (layeredMaxRank + 1);
-      nodeData.x = colGap * (r + 0.5);
-      const count = rankSize.get(r) ?? 1;
-      const rowGap = canvasHeight / (count + 1);
-      nodeData.y = rowGap * ((ySlot.get(node.id) ?? 0) + 1);
+      const along = treeColumns ? treeColumns.along(r) : bands.at(r);
+      const across = acrossSlots.at(ySlot.get(node.id) ?? 0);
+      nodeData.x = vertical ? across : along;
+      nodeData.y = vertical ? along : across;
+      nodeData.fixed = true;
+    } else if (normalizedLayoutType === "layered") {
+      const r = rank.get(node.id) ?? 0;
+      nodeData.x = (rankSpan / (layeredMaxRank + 1)) * (r + 0.5);
+      nodeData.y = (rowSpan / ((rankSize.get(r) ?? 1) + 1)) * ((ySlot.get(node.id) ?? 0) + 1);
       nodeData.fixed = true;
     } else {
       nodeData.fixed = false;
@@ -2002,53 +1833,53 @@ export const convertServiceGraphToNetwork = (
     }
   });
 
-  // Detect bidirectional edges and assign curvature direction
-  // For bidirectional edges, one edge curves left, the other curves right
-  const edgeCurvature = new Map<string, number>();
-  const processedPairs = new Set<string>();
-
-  edgeMap.forEach((edge, key) => {
-    const reverseKey = `${edge.to}|||${edge.from}`;
-    const pairKey = [edge.from, edge.to].sort().join("|||");
-
-    if (edgeMap.has(reverseKey) && !processedPairs.has(pairKey)) {
-      // This is a bidirectional edge
-      processedPairs.add(pairKey);
-
-      // Assign curvature to both directions
-      // Positive curvature for one direction, negative for the other
-      edgeCurvature.set(key, 0.2);
-      edgeCurvature.set(reverseKey, -0.2);
-    } else if (!edgeCurvature.has(key)) {
-      // Not bidirectional, no curvature needed
-      edgeCurvature.set(key, 0);
-    }
-  });
-
-  const edges = Array.from(edgeMap.entries()).map(([edgeKey, edge]: [string, any]) => {
-    // Get the assigned curvature for this edge
-    const curveness = edgeCurvature.get(edgeKey) || 0;
-
-    const edgeColor = isDarkMode ? "#4a5568" : "#b0b7c3";
+  const placed = new Map<string, any>(tree ? nodes.map((n: any) => [n.id, n]) : []);
+  const edgeColor = isDarkMode ? "#4a5568" : "#b0b7c3";
+  const treeEdges: TreeEdgeDatum[] = [];
+  const treeFrame = tree && {
+    vertical,
+    canvas: [canvasWidth, layoutHeight] as const,
+    pitch: acrossSlots.pitch,
+  };
+  const edges = Array.from(edgeMap.values()).map((edge: any) => {
+    // ECharts bows a link to one side of its own direction, so one sign parts a two-way pair.
+    const curveness = edgeMap.has(`${edge.to}|||${edge.from}`) ? 0.2 : 0;
 
     const flow = edge.edge_kind === "flow";
+    const cabled = edge.edge_kind === "cabled";
     const still = flow ? { cap: STILL_EDGE_CAP } : {};
+    const color = cabled && edge.down > 0 ? borderColorFor("critical") : edgeColor;
+    // A cable inside one column would run straight through the devices between its ends.
+    const sameColumn = cabled && rank.has(edge.from) && rank.get(edge.from) === rank.get(edge.to);
+    // A straight line across a skipped rank runs through that rank's nodes, reading as their call.
     const skips =
-      !!edge.edge_kind && Math.abs((rank.get(edge.to) ?? 0) - (rank.get(edge.from) ?? 0)) > 1;
+      !!edge.edge_kind &&
+      (sameColumn || Math.abs((rank.get(edge.to) ?? 0) - (rank.get(edge.from) ?? 0)) > 1);
+    const width = edge.edge_kind ? INFRA_EDGE_WIDTH : NETWORK_EDGE_WIDTH;
+    const opacity = restingEdgeOpacity(overlay.badges, edge.from, edge.to);
+    if (treeFrame) {
+      // The curves are Tree View's only structure, so they rest at full strength unless an incident quietens them.
+      const resting = opacity === QUIET_EDGE_OPACITY ? opacity : 1;
+      const look = { width, opacity: resting, flow, call: !edge.edge_kind };
+      const [from, to] = [placed.get(edge.from), placed.get(edge.to)];
+      treeEdges.push(treeEdgeDatum(edge, from, to, treeFrame, look));
+      return null;
+    }
     return {
       source: edge.from,
       target: edge.to,
       value: edge.total_requests || 0,
       // Edge tooltips are handled by the mini chart overlay — disable ECharts native tooltip
       tooltip: { show: false },
-      symbol: flow ? ["none", "none"] : ["none", "arrow"],
+      ...(cabled ? { cables: edge.cables, down: edge.down } : {}),
+      symbol: flow || cabled ? ["none", "none"] : ["none", "arrow"],
       symbolSize: [0, edge.edge_kind ? INFRA_ARROW_SIZE : 10],
       lineStyle: {
-        width: edge.edge_kind ? INFRA_EDGE_WIDTH : NETWORK_EDGE_WIDTH,
-        color: edgeColor,
+        width,
+        color,
         curveness: flow || skips ? INFRA_CURVENESS : curveness,
         type: flow ? "dashed" : "solid",
-        opacity: restingEdgeOpacity(overlay.badges, edge.from, edge.to),
+        opacity,
         ...still,
       },
       label: {
@@ -2057,15 +1888,18 @@ export const convertServiceGraphToNetwork = (
       emphasis: {
         lineStyle: {
           type: flow ? "dashed" : "solid",
-          width: edge.edge_kind ? INFRA_EDGE_WIDTH : NETWORK_EDGE_WIDTH,
+          width,
           opacity: 1,
-          color: edgeColor,
+          color,
           ...still,
         },
       },
     };
   });
-  const links = [...edges, ...incidentLinkOptions(overlay.incidentLinks ?? [], validNodeIds)];
+  const links = [
+    ...edges.filter((link) => link !== null),
+    ...incidentLinkOptions(overlay.incidentLinks ?? [], validNodeIds),
+  ];
 
   // Determine if we should use force layout or fixed positions
   const hasPositions = cachedPositions && cachedPositions.size > 0;
@@ -2087,8 +1921,6 @@ export const convertServiceGraphToNetwork = (
 
   // Set per-node label position based on x/y to avoid canvas edge clipping.
   // Must include all styling props since per-node label does not fully inherit series-level label.
-  const bottomThreshold = canvasHeight * 0.7;
-  const rightThreshold = canvasWidth * 0.72;
   const columnWidth = canvasWidth / (layeredMaxRank + 1);
   const columnSymbol = new Map<number, number>();
   nodes.forEach((node: any) => {
@@ -2104,21 +1936,39 @@ export const convertServiceGraphToNetwork = (
     textBorderColor: isDarkMode ? "rgba(0,0,0,0.85)" : "rgba(255,255,255,0.95)",
     textBorderWidth: 3,
   };
+  const requestLineStyle = {
+    requests: {
+      fontSize: requestFontSize,
+      fontWeight: "normal",
+      color: cssToken("--color-text-secondary", isDarkMode ? "#9ca3af" : "#6b7280"),
+    },
+  };
+  // Curves cross Tree View's labels, so a halo in the canvas colour keeps the text whole.
+  const treeHalo = tree && cssToken("--color-surface-subtle", baseLabelStyle.textBorderColor);
+  const treeLabelBoxes =
+    normalizedLayoutType !== "layered" || !tree
+      ? null
+      : vertical
+        ? belowLabelBoxes(nodes, (n) => labelLineWidth(n.name, n.value), rowSpan)
+        : sideLabelBoxes(nodes, labelLines, labelDistance, (n) => labelEnd(n.y));
   nodes.forEach((node: any) => {
     const x = node.x ?? 0;
     const y = node.y ?? 0;
-    let position: string;
-    if (y >= bottomThreshold) {
-      // Bottom nodes: right side has leftover canvas space; bottom-right corner → right avoids bottom clip
-      position = "bottom";
-    } else if (x >= rightThreshold) {
-      // Right-edge nodes: label goes below the node so it doesn't extend past the canvas right edge
-      position = "bottom";
-    } else {
-      position = "right";
-    }
+    const position = forceLabelBelow(x, y, canvasWidth, canvasHeight) ? "bottom" : "right";
     node.label = { ...baseLabelStyle, position };
-    if (normalizedLayoutType === "layered") {
+    if (showRequests) {
+      node.label.rich = requestLineStyle;
+      // Read on every render, so the count line is translated once here.
+      node.countLine = gt("traces.graphTooltip.requestCount", { count: formatNumber(node.value) });
+    }
+    if (normalizedLayoutType === "layered" && tree) {
+      const box = treeLabelBoxes?.get(node.id) ?? { width: MIN_LABEL_WIDTH, offset: 0 };
+      node.label.position = vertical ? "bottom" : "right";
+      node.label.overflow = "truncate";
+      node.label.width = box.width;
+      if (box.offset) node.label.offset = [box.offset, 0];
+      node.label.textBorderColor = treeHalo;
+    } else if (normalizedLayoutType === "layered") {
       // A narrow canvas, such as a focus view beside its panel, runs long names into the next column:
       // a label beside its node stops short of that column's largest disc, or moves below its node.
       const next = (columnSymbol.get((rank.get(node.id) ?? 0) + 1) ?? 0) / 2;
@@ -2129,9 +1979,26 @@ export const convertServiceGraphToNetwork = (
       node.label.overflow = "truncate";
     }
   });
+  if (normalizedLayoutType === "layered" && tree)
+    cutTreeLabels(nodes, (n) => rank.get(n.id) ?? 0, labelFontSize);
 
   // Use "none" layout when we have fixed positions (D3-force computed or cached)
   const layoutMode = "none";
+  // Typed loose, so readers of the graph series' fields need not narrow past this one.
+  const treeCurveSeries: any[] = tree
+    ? [
+        {
+          id: TREE_EDGE_SERIES_ID,
+          type: "custom",
+          coordinateSystem: "none",
+          // Under the graph series, so nodes and labels cover the curves' ends.
+          z: 1,
+          tooltip: { show: false },
+          renderItem: treeEdgeRenderer(edgeColor),
+          data: treeEdges,
+        },
+      ]
+    : [];
 
   const options = {
     backgroundColor: "transparent", // Make chart background transparent
@@ -2165,7 +2032,8 @@ export const convertServiceGraphToNetwork = (
         // bigger", the expected map-like behaviour; bounded by scaleLimit.
         nodeScaleRatio: 1,
         draggable: false,
-        focusNodeAdjacency: true,
+        // Tree View fades what is off a hovered node's whole path itself, so ECharts' adjacency stays off.
+        focusNodeAdjacency: !tree,
         selectedMode: "single", // Enable single node selection
         scaleLimit: {
           min: 0.4,
@@ -2175,10 +2043,14 @@ export const convertServiceGraphToNetwork = (
         animationEasingUpdate: "cubicOut",
         label: {
           show: true,
-          formatter: (params: any) => params.data.name,
+          // `{requests|…}` is an ECharts rich-text tag, not an i18n placeholder.
+          formatter: (params: any) =>
+            showRequests
+              ? `${params.data.labelText ?? params.data.name}\n{requests|${params.data.countLine}}`
+              : params.data.name,
         },
         emphasis: {
-          focus: "adjacency",
+          focus: tree ? "none" : "adjacency",
           scale: true,
           scaleSize: 1.15,
           label: {
@@ -2198,11 +2070,83 @@ export const convertServiceGraphToNetwork = (
         edgeSymbol: ["none", "arrow"],
         edgeSymbolSize: [0, 15],
       },
+      ...treeCurveSeries,
     ],
   };
 
   return { options };
 };
+
+/** The calls a depth-first walk from the entries finds pointing back up its own path, self calls
+ * included; a cycle no entry reaches is walked from its first node in input order. */
+function backEdgeKeys(
+  nodes: readonly { id: string }[],
+  edges: readonly { from: string | null; to: string }[],
+): Set<string> {
+  const ids = new Set(nodes.map((n) => n.id));
+  const callees = new Map<string, string[]>();
+  const called = new Set<string>();
+  for (const { from, to } of edges) {
+    if (from == null || !ids.has(from) || !ids.has(to)) continue;
+    const list = callees.get(from);
+    if (list) list.push(to);
+    else callees.set(from, [to]);
+    if (from !== to) called.add(to);
+  }
+  const open = new Set<string>();
+  const done = new Set<string>();
+  const back = new Set<string>();
+  const walk = (id: string) => {
+    open.add(id);
+    for (const to of callees.get(id) ?? []) {
+      if (open.has(to)) back.add(`${id}|||${to}`);
+      else if (!done.has(to)) walk(to);
+    }
+    open.delete(id);
+    done.add(id);
+  };
+  const order = [...nodes.filter((n) => !called.has(n.id)), ...nodes];
+  order.forEach((n) => done.has(n.id) || walk(n.id));
+  return back;
+}
+
+/** Tree View's rows: each node hangs under its caller a rank before it (most requests, then name),
+ * and a tidy tree gives each leaf the next slot and centres each parent on its children. */
+function tidyTreeSlots(
+  nodes: readonly { id: string }[],
+  edges: readonly { from: string | null; to: string; total_requests?: number }[],
+  rank: ReadonlyMap<string, number>,
+): { slot: Map<string, number>; count: number } {
+  const rankOf = (id: string) => rank.get(id) ?? 0;
+  const parent = new Map<string, { id: string; requests: number }>();
+  for (const { from, to, total_requests } of edges) {
+    // A parent a rank before its child keeps the forest acyclic; a cycle's lowest node is its root.
+    if (from == null || !rank.has(from) || !rank.has(to) || rankOf(from) >= rankOf(to)) continue;
+    const held = parent.get(to);
+    const requests = total_requests ?? 0;
+    const better =
+      !held ||
+      rankOf(from) > rankOf(held.id) ||
+      (rankOf(from) === rankOf(held.id) &&
+        (requests > held.requests || (requests === held.requests && from < held.id)));
+    if (better) parent.set(to, { id: from, requests });
+  }
+  const children = new Map<string, string[]>();
+  for (const { from, to } of edges) {
+    if (from != null && parent.get(to)?.id === from && !children.get(from)?.includes(to))
+      children.set(from, [...(children.get(from) ?? []), to]);
+  }
+  const slot = new Map<string, number>();
+  let count = 0;
+  const place = (id: string): number => {
+    const kids = (children.get(id) ?? []).map(place);
+    const at = kids.length ? (Math.min(...kids) + Math.max(...kids)) / 2 : count++;
+    slot.set(id, at);
+    return at;
+  };
+  nodes.filter((n) => rank.has(n.id) && !parent.has(n.id)).forEach((n) => place(n.id));
+  return { slot, count };
+}
 
 const entityRing = (
   state: InfraState | undefined,
@@ -2243,7 +2187,41 @@ const kubernetesPlaceLines = (entity: DrawnEntity): string[] =>
     entity.controller
       ? gt("alerts.incidents.map.infra.controller", { kind: controllerLabel(entity.controller) })
       : null,
-    entity.more ? gt("alerts.incidents.map.infra.more", { count: entity.more }, entity.more) : null,
+    entity.more
+      ? gt(
+          `alerts.incidents.map.infra.${entity.kind === "host" || entity.kind === "net_device" ? "moreNetwork" : "more"}`,
+          { count: entity.more },
+          entity.more,
+        )
+      : null,
+  ].flatMap((line) => (line ? [escapeHtml(line)] : []));
+
+/** "2 of 4 links down": the cable's ports that were down at some step, of all its ports. */
+export const cableLinksText = (t: TranslateFn, cables: number, down: number): I18nText =>
+  t("alerts.incidents.map.infra.cableDown", { down, cables }, cables);
+
+// A device's reasons are machine strings; one this build does not know shows as sent.
+const networkReasonText = (reason: string): I18nText => {
+  const [name, value = ""] = reason.split(":");
+  const [a, b] = value.split("/").map(Number);
+  if (name === "seen_down_by" && Number.isInteger(a)) {
+    return gt("alerts.incidents.map.infra.reason.seenDownBy", { count: a }, a);
+  }
+  if (name === "isolated" && !value) return gt("alerts.incidents.map.infra.reason.isolated");
+  if (name === "cables_down" && Number.isInteger(a) && Number.isInteger(b)) {
+    return cableLinksText(gt, b, a);
+  }
+  return raw(reason);
+};
+
+const networkLines = (entity: DrawnEntity): string[] =>
+  [
+    entity.chassis_id
+      ? gt("alerts.incidents.map.infra.chassisId", { value: raw(entity.chassis_id) })
+      : null,
+    entity.address
+      ? gt("alerts.incidents.map.infra.address", { value: raw(entity.address) })
+      : null,
   ].flatMap((line) => (line ? [escapeHtml(line)] : []));
 
 const entityTooltipHtml = (entity: DrawnEntity, badgeNote: string): string => {
@@ -2260,12 +2238,14 @@ const entityTooltipHtml = (entity: DrawnEntity, badgeNote: string): string => {
       ),
     );
   }
+  if (entity.kind === "net_device") lines.push(...networkLines(entity));
   lines.push(...kubernetesPlaceLines(entity));
   if (entity.state) {
     lines.push(escapeHtml(gt(`alerts.incidents.map.infra.state.${entity.state}`)));
   }
   if (entity.suspect) lines.push(escapeHtml(gt("alerts.incidents.map.infra.suspect")));
-  lines.push(...entity.reasons.map((reason) => escapeHtml(reason)));
+  const reasonText = entity.kind === "net_device" ? networkReasonText : raw;
+  lines.push(...entity.reasons.map((reason) => escapeHtml(reasonText(reason))));
   if (entity.named.length) {
     lines.push(escapeHtml(gt("alerts.incidents.map.infra.namedBy")));
     lines.push(...entity.named.map((i) => `• ${escapeHtml(incidentTitle(gt, i))}`));
@@ -2279,6 +2259,198 @@ const networkSymbolSize = (badged: boolean, agent: boolean, fit: number): number
   if (agent) return Math.round(disc(TREE_NODE_SYMBOL_SIZE * AGENT_DISC_SCALE) * (104 / 56));
   if (badged) return Math.round(disc(BADGED_NODE_SYMBOL_SIZE) * BADGE_SYMBOL_SCALE);
   return disc(TREE_NODE_SYMBOL_SIZE);
+};
+
+/** A horizontal tree's rank positions: gaps share the canvas by the labels to their left, as the
+ * last rank's labels keep room after it, each up to its own end. */
+const treeRankColumns = (tree: {
+  validNodes: any[];
+  rank: ReadonlyMap<string, number>;
+  lastRank: number;
+  rowSymbol: ReadonlyMap<number, number>;
+  rankSpan: number;
+  symbolFit: number;
+  labelDistance: number;
+  /** How far in the first rank's centre sits at least. */
+  first: number;
+  /** Where a node's label must stop on the rank axis. */
+  endOf: (node: any) => number;
+  lineWidth: (node: any) => number;
+}) => {
+  const { rank, lastRank, labelDistance } = tree;
+  const inRank = (r: number) => tree.validNodes.filter((n: any) => (rank.get(n.id) ?? 0) === r);
+  const lastNodes = inRank(lastRank);
+  const cap = tree.rankSpan * SIDE_LABEL_SHARE;
+  const width = (n: any) => Math.min(cap, tree.lineWidth(n));
+  const widest = (r: number) => Math.max(0, ...inRank(r).map(width));
+  const half = (r: number) =>
+    Math.max(MIN_NETWORK_NODE_SYMBOL_SIZE, (tree.rowSymbol.get(r) ?? 0) * tree.symbolFit) / 2;
+  const end = Math.min(...lastNodes.map((n: any) => tree.endOf(n) - width(n))) - labelDistance;
+  const { first } = tree;
+  if (lastRank === 0) {
+    // One rank labels to the right only, its node and label centred together.
+    return { along: () => Math.max(first, end / 2) };
+  }
+  const beside = (r: number) => half(r) + labelDistance + LABEL_COLUMN_GAP + half(r + 1);
+  const needs = Array.from({ length: lastRank }, (_, r) => beside(r) + widest(r));
+  const total = needs.reduce((sum, need) => sum + need, 0);
+  const fixed = needs.reduce((sum, _need, r) => sum + beside(r), 0);
+  // Too small a canvas still spaces the ranks by their nodes, so a forward call keeps its direction.
+  const room = Math.max(fixed, end - half(lastRank) - first);
+  // Too little room narrows the labels' share of each gap first, the space around the nodes last.
+  const gaps =
+    room >= total
+      ? needs.map((need) => (need * room) / total)
+      : needs.map((need, r) => beside(r) + ((need - beside(r)) * (room - fixed)) / (total - fixed));
+  const starts = gaps.reduce((at, gap) => [...at, at[at.length - 1] + gap], [first]);
+  return { along: (r: number) => starts[Math.min(r, lastRank)] };
+};
+
+/** Evenly spaced points along `span`, a point's own extent (`lead` before, `trail` after) kept on it,
+ * at least `minStep` apart; `shift` moves the points off their slots' centres. */
+const fittedSlots = (
+  span: number,
+  count: number,
+  lead: number,
+  trail: number,
+  shift: number,
+  minStep: number,
+) => {
+  const pitch = span / Math.max(1, count);
+  const first = Math.max(pitch / 2 - shift, lead);
+  const last = Math.min(span - pitch / 2 - shift, span - trail);
+  const step = count > 1 ? Math.max(minStep, (last - first) / (count - 1)) : pitch;
+  return { at: (slot: number) => first + step * slot, pitch: step };
+};
+
+/** A vertical tree's labels: each, centred under its node, takes the free room to its neighbours'
+ * labels on its rank; one at a canvas edge shifts inward rather than lose what the edge would cut. */
+const belowLabelBoxes = (
+  nodes: readonly { id: string; x: number; y: number }[],
+  natural: (node: any) => number,
+  span: number,
+): Map<string, LabelBox> => {
+  const rows = new Map<number, { id: string; x: number; w: number }[]>();
+  nodes.forEach((n) => {
+    const row = rows.get(n.y) ?? [];
+    row.push({ id: n.id, x: n.x, w: natural(n) });
+    rows.set(n.y, row);
+  });
+  const boxes = new Map<string, LabelBox>();
+  rows.forEach((row) => {
+    row.sort((a, b) => a.x - b.x);
+    const end = row.length - 1;
+    // How far a label reaches toward each neighbour: half its width, plus what an edge pushes it over.
+    const reach = row.map((n, i) => ({
+      left: n.w / 2 + (i === end ? Math.max(0, n.w / 2 - (span - n.x)) : 0),
+      right: n.w / 2 + (i === 0 ? Math.max(0, n.w / 2 - n.x) : 0),
+    }));
+    // Room on one side: an even share of the gap, or all of it the neighbour's reach leaves.
+    const share = (gap: number, other: number) =>
+      Math.max((gap - LABEL_COLUMN_GAP) / 2, gap - LABEL_COLUMN_GAP - other);
+    row.forEach((n, i) => {
+      const left = i > 0 ? share(n.x - row[i - 1].x, reach[i - 1].right) : n.x;
+      const right = i < end ? share(row[i + 1].x - n.x, reach[i + 1].left) : span - n.x;
+      const shifts = (i === 0 && left < right) || (i === end && right < left);
+      const room = shifts ? left + right : 2 * Math.min(left, right);
+      const width = Math.max(MIN_LABEL_WIDTH, Math.min(n.w, room));
+      const centre = shifts
+        ? Math.min(Math.max(n.x, n.x - left + width / 2), n.x + right - width / 2)
+        : n.x;
+      boxes.set(n.id, { width, offset: centre - n.x });
+    });
+  });
+  return boxes;
+};
+
+/** A horizontal tree's labels: each runs right up to the nearest node its lines would cross, or to its `end`. */
+const sideLabelBoxes = (
+  nodes: readonly { id: string; x: number; y: number; symbolSize: number }[],
+  lines: number,
+  distance: number,
+  end: (node: { y: number }) => number,
+): Map<string, LabelBox> => {
+  const rise = (n: { symbolSize: number }) => Math.max(n.symbolSize, lines) / 2;
+  return new Map(
+    nodes.map((n) => {
+      const stop = Math.min(
+        end(n),
+        ...nodes
+          .filter((o) => o.x > n.x && Math.abs(o.y - n.y) < rise(n) + rise(o))
+          .map((o) => o.x - o.symbolSize / 2 - LABEL_COLUMN_GAP),
+      );
+      return [n.id, { width: Math.max(1, stop - n.x - n.symbolSize / 2 - distance), offset: 0 }];
+    }),
+  );
+};
+
+/** Sets each tree label's text: cut at its end, or, where end cuts on one rank read alike, at a point
+ * that keeps the part setting it apart from those siblings. */
+const cutTreeLabels = (nodes: any[], rankOf: (node: any) => number, fontSize: number) => {
+  const cuts = nodes.map((n) => endEllipsis(n.name, n.label.width, fontSize));
+  const alike = new Map<string, any[]>();
+  nodes.forEach((n, i) => {
+    n.labelText = cuts[i];
+    if (cuts[i] === n.name) return;
+    const key = `${rankOf(n)}|||${cuts[i]}`;
+    const group = alike.get(key);
+    if (group) group.push(n);
+    else alike.set(key, [n]);
+  });
+  alike.forEach((group) => {
+    if (group.length < 2) return;
+    const taken = new Set<string>();
+    group.forEach((n) => {
+      const others: string[] = group.filter((o) => o.name !== n.name).map((o) => o.name);
+      const shared = Math.max(0, ...others.map((o) => sharedHead(n.name, o)));
+      const forms = cutForms(n.name, cutChars(n.label.width, fontSize), shared);
+      // A form no sibling could also be cut to tells them apart; else any form no sibling shows.
+      const text =
+        forms.find((f) => !others.some((o) => readsAs(o, f))) ??
+        forms.find((f) => !taken.has(f)) ??
+        n.labelText;
+      taken.add(text);
+      n.labelText = text;
+    });
+  });
+};
+
+const cutChars = (width: number, fontSize: number) =>
+  Math.floor(width / (fontSize * CUT_CHAR_WIDTH));
+
+const endEllipsis = (name: string, width: number, fontSize: number): string =>
+  name.length * fontSize * LABEL_CHAR_WIDTH <= width
+    ? name
+    : `${name.slice(0, Math.max(1, cutChars(width, fontSize) - 1))}…`;
+
+/** A name cut to `fit` characters: its start and end kept at the balanced split, then a window from
+ * inside it nearest the first `shared` characters' end, then the other splits. */
+const cutForms = (name: string, fit: number, shared: number): string[] => {
+  const keep = Math.max(2, fit - 1);
+  const even = Math.floor(keep / 2);
+  const split = (tail: number) => `${name.slice(0, keep - tail)}…${name.slice(name.length - tail)}`;
+  const span = Math.max(1, fit - 2);
+  const starts = Array.from({ length: Math.max(0, name.length - span - 1) }, (_, k) => k + 1);
+  // One character before the first difference gives it context.
+  const anchor = shared - 1;
+  const windows = starts
+    .sort((a, b) => Math.abs(a - anchor) - Math.abs(b - anchor) || a - b)
+    .map((start) => `…${name.slice(start, start + span)}…`);
+  const tails = Array.from({ length: keep - 1 }, (_, k) => k + 1).filter((tail) => tail !== even);
+  return [...(even >= 1 ? [split(even)] : []), ...windows, ...tails.map(split)];
+};
+
+const sharedHead = (a: string, b: string): number => {
+  let k = 0;
+  while (k < a.length && a[k] === b[k]) k++;
+  return k;
+};
+
+/** Whether `name` could be drawn as the cut `form`. */
+const readsAs = (name: string, form: string): boolean => {
+  const [head, middle, tail] = form.split("…");
+  if (tail !== undefined) return name.slice(1, -1).includes(middle);
+  return name.startsWith(head) && name.endsWith(middle) && name.length > form.length - 1;
 };
 
 // ECharts fits the nodes into 80% of the chart; a box on the layout's own extent draws it 1:1 where

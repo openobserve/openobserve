@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import analytics from "@/services/product_analytics";
 import jsTransformService from "@/services/jstransform";
 import { runSql } from "@/composables/security/useSecurityStreamPlans";
-import { classifyValues } from "@/services/securityIntel";
+import securityIntel, { classifyValues } from "@/services/securityIntel";
 import streamService from "@/services/stream";
 import threatIntel, {
   INTEL_READ_LIMIT,
@@ -25,12 +25,17 @@ vi.mock("@/services/stream", () => ({ default: { nameList: vi.fn() } }));
 vi.mock("@/composables/security/useSecurityStreamPlans", () => ({ runSql: vi.fn() }));
 // The server classifies intel values; every non-blank one here is an IP.
 vi.mock("@/services/securityIntel", () => ({
+  default: { addIndicators: vi.fn(), removeIndicators: vi.fn() },
   classifyValues: vi.fn(async (_org: string, values: string[]) =>
     values.map((indicator) => (indicator ? { indicator, type: "ip" } : null)),
   ),
 }));
 
 const js = jsTransformService as unknown as Record<string, ReturnType<typeof vi.fn>>;
+const lists = securityIntel as unknown as Record<string, ReturnType<typeof vi.fn>>;
+const written = (removed: number, added = 0) => ({
+  data: { added, removed, duplicates: 0, held: 1, max_indicators: 5000 },
+});
 
 const INDICATOR = {
   indicator: "1.2.3.4",
@@ -48,18 +53,19 @@ beforeEach(() => {
 });
 
 describe("threatIntel analytics", () => {
-  it("tracks an upload once it succeeds", async () => {
+  it("tracks a replace once it succeeds", async () => {
     js.create_enrichment_table.mockResolvedValue({ data: {} });
-    await threatIntel.upload("org1", "ioc_list", [INDICATOR, INDICATOR], false);
+    await threatIntel.replaceList("org1", "ioc_list", [INDICATOR, INDICATOR]);
+    expect(js.create_enrichment_table.mock.calls[0][3]).toBe(false);
     expect(analytics.track).toHaveBeenCalledWith("security_intel_indicators_uploaded", {
       count: 2,
       append: false,
     });
   });
 
-  it("does not track a failed upload", async () => {
+  it("does not track a failed replace", async () => {
     js.create_enrichment_table.mockRejectedValue(new Error("boom"));
-    await expect(threatIntel.upload("org1", "ioc_list", [INDICATOR], true)).rejects.toThrow();
+    await expect(threatIntel.replaceList("org1", "ioc_list", [INDICATOR])).rejects.toThrow();
     expect(analytics.track).not.toHaveBeenCalled();
   });
 
@@ -71,12 +77,8 @@ describe("threatIntel analytics", () => {
     });
   });
 
-  it("tracks a removal with the number of rows removed", async () => {
-    const row = { indicator: "1.2.3.4", type: "ip" };
-    vi.mocked(runSql)
-      .mockResolvedValueOnce({ hits: [row, row, { indicator: "5.6.7.8", type: "ip" }] } as never)
-      .mockResolvedValueOnce({ hits: [{ zo_n: 3 }] } as never);
-    js.create_enrichment_table.mockResolvedValue({ data: {} });
+  it("tracks a removal with the number of rows the server removed", async () => {
+    lists.removeIndicators.mockResolvedValue(written(2));
     await threatIntel.removeIndicator("org1", {
       type: "ip",
       indicator: "1.2.3.4",
@@ -172,7 +174,7 @@ describe("threatIntel.readTable", () => {
   });
 });
 
-describe("threatIntel.removeIndicator write safety", () => {
+describe("threatIntel.readTable completeness", () => {
   const row = { indicator: "1.2.3.4", type: "ip" };
   const other = { indicator: "5.6.7.8", type: "ip" };
   const answer = (rows: object, count: object) =>
@@ -180,8 +182,6 @@ describe("threatIntel.removeIndicator write safety", () => {
       .mocked(runSql)
       .mockResolvedValueOnce(rows as never)
       .mockResolvedValueOnce(count as never);
-  const remove = () =>
-    threatIntel.removeIndicator("org1", { type: "ip", indicator: "1.2.3.4", table: "ioc_list" });
 
   it("reports the true count when the table holds more rows than were read", async () => {
     answer({ hits: [row, other] }, { hits: [{ zo_n: 10_001 }] });
@@ -208,66 +208,67 @@ describe("threatIntel.removeIndicator write safety", () => {
     expect(read.complete).toBe(false);
   });
 
-  it("calls a list too large only when the read stopped at the row limit", async () => {
+  it("calls a list truncated only when the read stopped at the row limit", async () => {
     const full = Array.from({ length: INTEL_READ_LIMIT }, (_, n) => ({
       indicator: `10.0.${Math.floor(n / 256)}.${n % 256}`,
       type: "ip",
     }));
     answer({ hits: full }, { hits: [{ zo_n: INTEL_READ_LIMIT + 1 }] });
-    const err = await remove().catch((e) => e);
-    expect(err).toBeInstanceOf(RemoveRefused);
-    expect(err.reason).toBe("partial");
-    expect(err.rowCount).toBe(INTEL_READ_LIMIT + 1);
+    const read = await threatIntel.readTable("org1", "ioc_list");
+    expect(read.truncated).toBe(true);
+    expect(read.rowCount).toBe(INTEL_READ_LIMIT + 1);
   });
 
   it.each([
-    [
-      "the count exceeds the rows read",
-      { hits: [row, other] },
-      { hits: [{ zo_n: 3 }] },
-      "unverified",
-    ],
-    [
-      "a partial row read is short of the count",
-      { hits: [row], partial: true },
-      { hits: [{ zo_n: 2 }] },
-      "unverified",
-    ],
-    ["the count is a boolean", { hits: [row] }, { hits: [{ zo_n: true }] }, "unverified"],
-    ["the count is a string", { hits: [row, other] }, { hits: [{ zo_n: "2" }] }, "unverified"],
-    [
-      "a query function reported an error",
-      { hits: [row, other], functionError: "vrl failed" },
-      { hits: [{ zo_n: 2 }] },
-      "unverified",
-    ],
-    ["the count never arrived", { hits: [row, other] }, { hits: [] }, "unverified"],
-    ["the count is not a number", { hits: [row, other] }, { hits: [{ zo_n: "x" }] }, "unverified"],
-    [
-      "the row read was partial",
-      { hits: [row, other], partial: true },
-      { hits: [{ zo_n: 2 }] },
-      "unverified",
-    ],
-    [
-      "the count was partial",
-      { hits: [row, other] },
-      { hits: [{ zo_n: 2 }], partial: true },
-      "unverified",
-    ],
-  ])("refuses to rewrite the list when %s", async (_case, rows, count, reason) => {
+    ["the count exceeds the rows read", { hits: [row, other] }, { hits: [{ zo_n: 3 }] }],
+    ["the count is a boolean", { hits: [row] }, { hits: [{ zo_n: true }] }],
+    ["the count is a string", { hits: [row, other] }, { hits: [{ zo_n: "2" }] }],
+    ["the count never arrived", { hits: [row, other] }, { hits: [] }],
+    ["the row read was partial", { hits: [row, other], partial: true }, { hits: [{ zo_n: 2 }] }],
+    ["the count was partial", { hits: [row, other] }, { hits: [{ zo_n: 2 }], partial: true }],
+  ])("marks the list incomplete when %s", async (_case, rows, count) => {
     answer(rows, count);
-    const err = await remove().catch((e) => e);
-    expect(err).toBeInstanceOf(RemoveRefused);
-    expect(err.reason).toBe(reason);
+    expect((await threatIntel.readTable("org1", "ioc_list")).complete).toBe(false);
+  });
+});
+
+describe("threatIntel list writes", () => {
+  const target = { type: "ip" as const, indicator: "1.2.3.4", table: "ioc_list" };
+
+  it("removes through the server and never reads or re-uploads the list", async () => {
+    lists.removeIndicators.mockResolvedValue(written(1));
+    await expect(threatIntel.removeIndicator("org1", target)).resolves.toEqual({ removed: 1 });
+    expect(lists.removeIndicators).toHaveBeenCalledWith("org1", "ioc_list", [target]);
+    expect(runSql).not.toHaveBeenCalled();
+    expect(classifyValues).not.toHaveBeenCalled();
     expect(js.create_enrichment_table).not.toHaveBeenCalled();
   });
 
-  it("rewrites the list once every row is read and counted", async () => {
-    answer({ hits: [row, other] }, { hits: [{ zo_n: 2 }] });
-    js.create_enrichment_table.mockResolvedValue({ data: {} });
-    await expect(remove()).resolves.toEqual({ removed: 1 });
-    expect(js.create_enrichment_table).toHaveBeenCalledTimes(1);
+  it("reports an indicator the server did not find as not found", async () => {
+    lists.removeIndicators.mockRejectedValue({ response: { status: 404, data: {} } });
+    const err = await threatIntel.removeIndicator("org1", target).catch((e) => e);
+    expect(err).toBeInstanceOf(RemoveRefused);
+    expect(err.reason).toBe("notFound");
+  });
+
+  it("passes any other server refusal through", async () => {
+    const refusal = { response: { status: 409, data: { message: "fed from a URL" } } };
+    lists.removeIndicators.mockRejectedValue(refusal);
+    await expect(threatIntel.removeIndicator("org1", target)).rejects.toBe(refusal);
+    expect(analytics.track).not.toHaveBeenCalled();
+  });
+
+  it("adds through the server, which appends and reports what it added", async () => {
+    lists.addIndicators.mockResolvedValue(written(0, 1));
+    await expect(threatIntel.addIndicators("org1", "ioc_list", [INDICATOR])).resolves.toMatchObject(
+      { added: 1 },
+    );
+    expect(lists.addIndicators).toHaveBeenCalledWith("org1", "ioc_list", [INDICATOR]);
+    expect(js.create_enrichment_table).not.toHaveBeenCalled();
+    expect(analytics.track).toHaveBeenCalledWith("security_intel_indicators_uploaded", {
+      count: 1,
+      append: true,
+    });
   });
 });
 
