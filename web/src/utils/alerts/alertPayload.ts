@@ -235,6 +235,9 @@ export const getAlertPayload = (formData: PayloadFormData, context: PayloadConte
     if (tc.frequency_type === "cron" && !isServerCron(tc.cron)) tc.frequency_type = "minutes";
   }
 
+  // Real-time alerts never open incidents; drop a value left from a scheduled pick.
+  if (payload.is_real_time) payload.creates_incident = false;
+
   // A `type="number"` input hands back a STRING, and the API takes an i64 — an
   // uncoerced "60" is rejected by serde before any validation runs, so the user
   // sees a deserialization error instead of the field's own rule.

@@ -956,7 +956,14 @@ export function useAlertForm(
   );
   const reachGap = computed(() => incidentReachGap(store.state.zoConfig));
   const destinationRequired = computed(
-    () => autoObserveDraft.value && !(formData.value?.creates_incident && reachGap.value === null),
+    () =>
+      autoObserveDraft.value &&
+      !(
+        formData.value?.creates_incident &&
+        // A real-time alert opens no incident, whatever a hidden creates_incident still holds.
+        String(formData.value?.is_real_time) !== "true" &&
+        reachGap.value === null
+      ),
   );
   const silentAutoObserveDraft = computed(
     () =>

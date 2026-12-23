@@ -5953,6 +5953,7 @@ name = "infra"
 version = "0.1.0"
 dependencies = [
  "aes-siv",
+ "aho-corasick",
  "anyhow",
  "arc-swap",
  "arrow",
@@ -5962,6 +5963,7 @@ dependencies = [
  "aws-config",
  "aws-credential-types",
  "aws-sdk-sts",
+ "aws-smithy-http-client",
  "aws-smithy-types",
  "base64 0.22.1",
  "bytes",

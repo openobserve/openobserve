@@ -19,13 +19,17 @@ import { describe, it, expect } from "vitest";
 import * as hostsQueries from "./hostsQueries";
 import {
   HOSTS_LIVENESS_QUERY,
+  HOSTS_OPTIONAL_COLUMNS,
   hostsLastSeenSql,
+  hostSeenSql,
   HOSTS_CPU_QUERY,
   HOSTS_MEMORY_UTILIZATION_QUERY,
   HOSTS_MEMORY_USAGE_QUERY,
   HOSTS_MEMORY_STATES,
-  HOSTS_DISK_QUERY,
+  HOSTS_DISK_USED_QUERY,
+  HOSTS_DISK_TOTAL_QUERY,
   HOSTS_LOAD_QUERY,
+  HOSTS_LOAD_TREND_QUERY,
   HOSTS_CORES_QUERY,
   HOSTS_PRODUCER_GUARD,
   HOSTS_PRODUCER_GUARD_SQL,
@@ -40,8 +44,10 @@ const PROMQL_CONSTANTS = [
   HOSTS_CPU_QUERY,
   HOSTS_MEMORY_UTILIZATION_QUERY,
   HOSTS_MEMORY_USAGE_QUERY,
-  HOSTS_DISK_QUERY,
+  HOSTS_DISK_USED_QUERY,
+  HOSTS_DISK_TOTAL_QUERY,
   HOSTS_LOAD_QUERY,
+  HOSTS_LOAD_TREND_QUERY,
   HOSTS_CORES_QUERY,
 ];
 
@@ -49,26 +55,48 @@ const PROMQL_CONSTANTS = [
 const AGGREGATED_CONSTANTS = [
   HOSTS_LIVENESS_QUERY,
   HOSTS_CPU_QUERY,
-  HOSTS_DISK_QUERY,
+  HOSTS_DISK_USED_QUERY,
+  HOSTS_DISK_TOTAL_QUERY,
   HOSTS_LOAD_QUERY,
+  HOSTS_LOAD_TREND_QUERY,
   HOSTS_CORES_QUERY,
 ];
 
-const HOSTS_LAST_SEEN_SQL = hostsLastSeenSql(true);
+const HOSTS_LAST_SEEN_SQL = hostsLastSeenSql(
+  new Set(["host_name", "instrumentation_library_name", ...HOSTS_OPTIONAL_COLUMNS]),
+);
 
 describe("hostsQueries — liveness & last-seen ride the 1-series-per-host load stream", () => {
-  it("liveness counts last_over_time over system_cpu_load_average_15m, by host and os_type", () => {
+  it("liveness counts last_over_time over system_cpu_load_average_15m, by pod and machine", () => {
     expect(HOSTS_LIVENESS_QUERY).toBe(
-      "count by (host_name, os_type, k8s_node_name) (last_over_time(system_cpu_load_average_15m{" +
+      "count by (host_name, os_type, k8s_node_name, k8s_node_uid, k8s_cluster, k8s_cluster_name) (last_over_time(system_cpu_load_average_15m{" +
         GUARD +
         "}[10m]))",
     );
   });
 
-  it("last-seen groups by node only where the stream has the column", () => {
-    expect(HOSTS_LAST_SEEN_SQL).toContain("GROUP BY host_name, k8s_node_name");
-    expect(hostsLastSeenSql(false)).not.toContain("k8s_node_name");
-    expect(hostsLastSeenSql(false)).toContain("GROUP BY host_name");
+  it("last-seen names an optional column only where the stream has it", () => {
+    expect(HOSTS_LAST_SEEN_SQL).toContain(
+      "GROUP BY host_name, k8s_node_name, k8s_node_uid, k8s_cluster, k8s_cluster_name, os_type",
+    );
+    expect(hostsLastSeenSql(new Set(["host_name", "os_type"]))).toMatch(
+      /^SELECT host_name, os_type, min.* GROUP BY host_name, os_type$/,
+    );
+    expect(hostsLastSeenSql(new Set())).toMatch(/^SELECT host_name, min.* GROUP BY host_name$/);
+  });
+
+  it("the machine lookup escapes the pod name it was given", () => {
+    const sql = hostSeenSql("a' OR '1'='1", new Set(["k8s_node_uid"]));
+    expect(sql).toContain("host_name = 'a'' OR ''1''=''1'");
+    expect(sql).toMatch(/GROUP BY host_name, k8s_node_uid$/);
+  });
+
+  it("the machine lookup finds a pod that never reported a machine id", () => {
+    expect(hostSeenSql("vm-1", new Set(["k8s_node_uid"]))).not.toContain(
+      "k8s_node_uid IS NOT NULL",
+    );
+    // Grouped even without the column: an ungrouped max answers one empty row for no data.
+    expect(hostSeenSql("vm-1", new Set())).toMatch(/^SELECT host_name, max.* GROUP BY host_name$/);
   });
 
   it("last-seen is SQL max(_timestamp) grouped by host over the same load stream", () => {
@@ -77,15 +105,8 @@ describe("hostsQueries — liveness & last-seen ride the 1-series-per-host load 
     expect(HOSTS_LAST_SEEN_SQL).toContain("GROUP BY host_name");
   });
 
-  /**
-   * A min(_timestamp) here is bounded by the caller's window, so it yields that
-   * window's floor rather than the host's first sample — a first-seen claim this
-   * query cannot make, and one that contradicted the drawer's own panels.
-   */
-  it("claims no first-seen, which this window-bounded scan cannot know", () => {
-    expect(HOSTS_LAST_SEEN_SQL).not.toContain("min(_timestamp)");
-    expect(HOSTS_LAST_SEEN_SQL).not.toContain("first_seen");
-    // One statement, one GROUP BY: a second SELECT here would be a second round trip.
+  it("reads the first and last sample in one statement", () => {
+    expect(HOSTS_LAST_SEEN_SQL).toContain("min(_timestamp) AS first_seen");
     expect(HOSTS_LAST_SEEN_SQL.match(/SELECT/gi)).toHaveLength(1);
   });
 
@@ -158,30 +179,27 @@ describe("hostsQueries — utilization shapes", () => {
     expect(HOSTS_LAST_SEEN_SQL.split("GROUP BY")[1]).toContain("k8s_node_name");
   });
 
-  it("disk excludes firmware mountpoints so max reports a real filesystem", () => {
-    // A ~10MB /boot/efi at 13.70% beat every real root volume on 82 of 116 hosts.
-    const mountpointMatchers = [...HOSTS_DISK_QUERY.matchAll(/mountpoint!~"([^"]*)"/g)].map(
-      (m) => m[1],
-    );
-    expect(mountpointMatchers).toEqual(["/boot.*|/efi.*", "/boot.*|/efi.*"]);
-    // Both halves of the ratio must filter identically, or the divisor keeps the partition.
-    expect(HOSTS_DISK_QUERY.split("/ sum by")).toHaveLength(2);
-    for (const half of HOSTS_DISK_QUERY.split("/ sum by")) {
-      expect(half, half).toContain('mountpoint!~"/boot.*|/efi.*"');
-    }
-    // A real data mount at 76.34% is not a bug and must still be reported.
-    expect(HOSTS_DISK_QUERY).not.toContain('mountpoint="/"');
+  const FILTERS =
+    'device!~"/dev/loop.*|tmpfs|nsfs|squashfs|overlay",mountpoint!~"/boot.*|/efi.*",' + GUARD;
+  const USED =
+    'sum by (host_name, device, mountpoint)(system_filesystem_usage{state="used",' + FILTERS + "})";
+  const TOTAL = "sum by (host_name, device, mountpoint)(system_filesystem_usage{" + FILTERS + "})";
+
+  it("disk asks for the used and total bytes of each mount, one aggregation per query", () => {
+    expect(HOSTS_DISK_USED_QUERY).toBe(USED);
+    expect(HOSTS_DISK_TOTAL_QUERY).toBe(TOTAL);
   });
 
-  it("disk takes the worst mountpoint with the single no-space device exclusion", () => {
-    expect(HOSTS_DISK_QUERY).toContain("max by (host_name)");
-    expect(HOSTS_DISK_QUERY).toContain("system_filesystem_usage");
-    expect(HOSTS_DISK_QUERY).toContain('device!~"/dev/loop.*|tmpfs|nsfs|squashfs|overlay"');
-    // The shipped `"tmpfs | nsfs"` bug: whitespace inside a matcher matches nothing.
-    const matcherValues = [...HOSTS_DISK_QUERY.matchAll(/(?:=~|!~)\s*"((?:[^"\\]|\\.)*)"/g)].map(
-      (m) => m[1],
+  it("no disk matcher holds a space, which would match nothing", () => {
+    const matchers = [...HOSTS_DISK_USED_QUERY.matchAll(/!~"([^"]*)"/g)].map((m) => m[1]);
+    expect(matchers.length).toBeGreaterThan(0);
+    for (const v of matchers) expect(v).not.toMatch(/\s/);
+  });
+
+  it("the trend reads Load 1m over 90s, so a gap stays a gap", () => {
+    expect(HOSTS_LOAD_TREND_QUERY).toBe(
+      "avg by (host_name)(last_over_time(system_cpu_load_average_1m{" + GUARD + "}[90s]))",
     );
-    for (const v of matcherValues) expect(v).not.toMatch(/\s/);
   });
 
   it("load is the 15m average by host, kept RAW", () => {
@@ -224,6 +242,26 @@ describe("hostsQueries — utilization shapes", () => {
         "'%instrumentation.system_metrics%')",
     );
     expect(HOSTS_LAST_SEEN_SQL).toContain(HOSTS_PRODUCER_GUARD_SQL);
+  });
+
+  it("the SQL guard names its label only where the stream has it", () => {
+    const bare = new Set(["host_name", "value", "_timestamp"]);
+    expect(hostsLastSeenSql(bare)).toBe(
+      'SELECT host_name, min(_timestamp) AS first_seen, max(_timestamp) AS last_seen FROM "system_cpu_load_average_15m" GROUP BY host_name',
+    );
+    expect(hostSeenSql("vm-1", bare)).toBe(
+      "SELECT host_name, max(_timestamp) AS last_seen FROM \"system_cpu_load_average_15m\" WHERE host_name = 'vm-1' GROUP BY host_name",
+    );
+    const labelled = new Set([...bare, "instrumentation_library_name"]);
+    expect(hostsLastSeenSql(labelled)).toContain(`WHERE ${HOSTS_PRODUCER_GUARD_SQL} GROUP BY`);
+    expect(hostSeenSql("vm-1", labelled)).toContain(
+      `WHERE host_name = 'vm-1' AND ${HOSTS_PRODUCER_GUARD_SQL} GROUP BY`,
+    );
+    // Only filtered on: selected or grouped, it would split a pod's samples by library.
+    for (const sql of [hostsLastSeenSql(labelled), hostSeenSql("vm-1", labelled)]) {
+      expect(sql).toMatch(/^SELECT host_name, m/);
+      expect(sql).toMatch(/GROUP BY host_name$/);
+    }
   });
 
   it("the guard excludes by negative match, so a series missing the label still counts", () => {
