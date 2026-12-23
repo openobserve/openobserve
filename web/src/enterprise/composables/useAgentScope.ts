@@ -740,6 +740,8 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
     const promise = (async () => {
       try {
         if (force && previous) await previous;
+        // A Cancel or a newer load came during the wait.
+        if (superseded()) return;
         const options = genAiAgentsQuery(org, startTime, endTime);
         if (force) {
           await queryClient.invalidateQueries({
@@ -747,6 +749,7 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
             exact: true,
             refetchType: "none",
           });
+          if (superseded()) return;
         }
         const res = await queryClient.fetchQuery(options);
         if (superseded()) return;

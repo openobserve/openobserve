@@ -364,6 +364,30 @@ describe("useAgentScope — Shape 1 (allAgents:true, Sessions/LLM)", () => {
     expect(listAgents).toHaveBeenCalledTimes(2);
   });
 
+  it("a forced load dropped while it waits for the request before it asks for nothing", async () => {
+    const scope = useAgentScope({
+      filterMode: ref("agent"),
+      activeStream: ref(""),
+      orgId: () => "dropped-forced-load",
+      getWindow: () => ({ start: 60_000_000, end: 120_000_000 }),
+      allAgents: true,
+      t,
+    });
+    const running = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+    listAgents.mockReturnValueOnce(running.promise);
+    const loads = [scope.loadAgents(), scope.loadAgents(undefined, undefined, true)];
+    await vi.waitFor(() => expect(listAgents).toHaveBeenCalledTimes(1));
+    scope.dropAgentsLoad();
+    running.resolve({ agents: [agentA] });
+    await Promise.all(loads);
+    expect(listAgents).toHaveBeenCalledTimes(1);
+    expect(scope.agents.value).toEqual([]);
+
+    listAgents.mockResolvedValueOnce({ agents: [agentB] });
+    await scope.loadAgents(undefined, undefined, true);
+    expect(scope.agents.value).toEqual([agentB]);
+  });
+
   it("the starter and joiners of a load wait for a forced refresh started after them", async () => {
     const scope = useAgentScope({
       filterMode: ref("agent"),

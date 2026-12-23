@@ -70,6 +70,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @last-triggered-at-update="askedView = view"
         @metadata-update="onRead"
         @loading-state-change="onLoading"
+        @is-partial-data-update="(isPartial: boolean) => (isCutShort = isPartial)"
         @load-ended-without-fetch="(isShown: boolean) => isShown && (answer = 'landed')"
         :width="6"
         :height="6"
@@ -130,6 +131,8 @@ function onRead(chart: { queries?: { startTime: number; endTime: number }[] } | 
 }
 
 let answer: "asked" | "reading" | "landed" = "asked";
+// The rows are not all of the answer: the run still reads, or its stream ended early.
+let isCutShort = false;
 /** Only a run that started since `view` was asked for can answer it, not the end of the one before. */
 function onLoading(isLoading: boolean) {
   if (isLoading) answer = "reading";
@@ -147,8 +150,9 @@ watch(
   },
 );
 page.onEnd(() => {
-  if (answer === "landed") return;
+  if (answer === "landed" && !isCutShort) return;
   isStopped.value = true;
+  isCutShort = false;
 });
 
 // Chart times are shifted into the viewer's timezone.

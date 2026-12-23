@@ -1233,7 +1233,8 @@ async function checkFailedFilter() {
   checkingFilter.value = true;
   try {
     const problem = await filterProblem(effectiveStream.value, query);
-    if (load.aborted || !problem || mine !== searchSeq || query !== searchQuery.value) return;
+    if (load.aborted || overlay !== overlaySeq || !problem) return;
+    if (mine !== searchSeq || query !== searchQuery.value) return;
     searchQuery.value = "";
     searchError.value = problem;
     rejectedSearch.value = query;
@@ -1991,6 +1992,9 @@ async function loadInsights(
   const load = pageLoad.signal();
   const isLate = () => load.aborted || mine !== loadSeq;
   loadInFlight.value = true;
+  // The load before may be the failed one that a check still runs for; this one has its own answer to the filter.
+  overlaySeq++;
+  checkingFilter.value = false;
   // Before the waits below: an answer for the view left behind would replace what still fits.
   endNumbers();
   try {

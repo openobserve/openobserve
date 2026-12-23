@@ -57,14 +57,13 @@ vi.mock("@/composables/useStreamingSearch", () => ({
       const statements: string[] = Array.isArray(query.sql) ? query.sql : [query.sql];
       net.sql.push(...statements.map((s: any) => (typeof s === "string" ? s : s.sql)));
       const cutShort = statements.some((s: any) => net.partial?.test(s?.sql ?? s));
-      const answer = (
-        hits: unknown[] = net.hits,
-        results: Record<string, unknown> = cutShort ? { is_partial: true } : {},
-      ) => {
+      const answer = (hits: unknown[] = net.hits, results: Record<string, unknown> = {}) => {
         handlers.data(payload, {
           type: "search_response_hits",
           content: { results: { hits, ...results } },
         });
+        // A stream cut before its last event reports no end, only that it is over.
+        if (cutShort) return handlers.complete(payload, { type: "end", partial: true });
         handlers.data(payload, { type: "end" });
         handlers.complete(payload, { type: "end" });
       };

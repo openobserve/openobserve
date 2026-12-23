@@ -55,6 +55,8 @@ const net = vi.hoisted(() => ({
   /** What each kind asked for, and got, in order. */
   sent: {} as Record<string, any[]>,
   landed: {} as Record<string, any[]>,
+  /** The kind whose streams end before all of their rows came. */
+  cut: "",
   /** Streams the page stopped. The charts rely on the transport to end theirs; every other part drops it itself. */
   stopped: new Set<string>(),
   /** The cost panel's dimension in each of its requests. */
@@ -130,6 +132,7 @@ vi.mock("@/composables/useStreamingSearch", () => ({
         };
         const results = { hits: [hit], ...(isPartial(asked) ? { is_partial: true } : {}) };
         handlers.data(payload, { type: "search_response_hits", content: { results } });
+        if (net.cut === kind) return handlers.complete(payload, { type: "end", partial: true });
         handlers.data(payload, { type: "end" });
         handlers.complete(payload, { type: "end" });
       };
@@ -654,7 +657,7 @@ describe("LLMInsightsPage — Cancel", () => {
     useAiDateRange().state.value = { ...DEFAULT_AI_DATE_STATE, relativeTimePeriod: "1h" };
     picked = { agent: "alpha", filter: "", hour: null };
     Object.assign(net, { asked: [], requests: [], round: 0, held: [], sent: {}, landed: {} });
-    Object.assign(net, { fail: "", dims: [] });
+    Object.assign(net, { fail: "", cut: "", dims: [] });
     net.stopped.clear();
     state.zoConfig = {};
     net.hold.clear();
@@ -1039,6 +1042,21 @@ describe("LLMInsightsPage — Cancel", () => {
     expect(net.sent.chart.at(-1).round).toBe(net.round);
     await checkRegion("chart", net.sent.chart.at(-1));
     expect(page.findAll('[data-test="llm-panel-cancelled"]')).toHaveLength(0);
+  });
+
+  it("does not keep a chart whose stream was cut short when Cancel ends its load", async () => {
+    net.cut = "chart";
+    net.hold.add("strip");
+    await refresh();
+    expect(REGIONS.chart()).toBeDefined();
+    await press();
+    expect(REGIONS.chart()).toBeUndefined();
+    expect(page.findAll('[data-test="llm-panel-cancelled"]').length).toBeGreaterThan(0);
+
+    net.cut = "";
+    await release();
+    await refresh();
+    await checkNewest();
   });
 
   it("asks for the charts of another agent again after a refresh, as for its totals", async () => {

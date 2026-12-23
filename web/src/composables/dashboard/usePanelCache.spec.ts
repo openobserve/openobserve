@@ -1,6 +1,11 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { markRaw, reactive } from "vue";
-import { dropFolderPanelCache, dropPanelCache, usePanelCache } from "./usePanelCache";
+import {
+  dropDashboardPanelCache,
+  dropFolderPanelCache,
+  dropPanelCache,
+  usePanelCache,
+} from "./usePanelCache";
 import { queryClient, purgeOrgQueries } from "@/composables/query/queryClient";
 import { idbPersister } from "@/composables/query/persisters";
 // Import the module to ensure window functions are defined
@@ -579,6 +584,7 @@ describe("usePanelCache", () => {
 
     it.each([
       ["its folder", () => dropFolderPanelCache("org1", "folder1")],
+      ["its dashboard", () => dropDashboardPanelCache("org1", "folder1", "d1")],
       ["the panel", () => dropPanelCache("org1", "folder1", "d1", "panel1")],
     ])(
       "a read from disk under way does not put back what a drop of %s removed",
@@ -597,5 +603,20 @@ describe("usePanelCache", () => {
         read.mockRestore();
       },
     );
+
+    it("a read from disk under way keeps its entry when only others are dropped", async () => {
+      let land: (entry: unknown) => void = () => {};
+      const read = vi
+        .spyOn(idbPersister, "retrieveQuery")
+        .mockReturnValueOnce(new Promise((resolve) => (land = resolve)) as any);
+      const reading = usePanelCache("folder1", "d1", "panel1", "org1").getPanelCache();
+      await dropPanelCache("org1", "folder1", "d1", "panel2");
+      await dropDashboardPanelCache("org1", "folder1", "d2");
+      await dropFolderPanelCache("org1", "folder2");
+      await dropFolderPanelCache("org2", "folder1");
+      land({ key: {}, value: { data: ["kept"] }, cacheTimeRange: {}, timestamp: 1 });
+      expect((await reading)?.value).toEqual({ data: ["kept"] });
+      read.mockRestore();
+    });
   });
 });

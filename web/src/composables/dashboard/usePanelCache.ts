@@ -195,8 +195,10 @@ window._o2_getDashboardCache = async (): Promise<any> => {
   }
 };
 
-// Counts the drops, so a read from disk that was under way does not put a dropped entry back.
-let drops = 0;
+// Counts the drops of each key, so a read from disk that was under way does not put a dropped entry back.
+const drops = new Map<string, number>();
+const dropsOf = (key: readonly unknown[]) => drops.get(hashKey(key)) ?? 0;
+const countDrop = (key: readonly unknown[]) => drops.set(hashKey(key), dropsOf(key) + 1);
 
 /**
  * Use Panel Cache Data on a per dashboard basis in combination with folderid, dashboard id and panel id
@@ -226,6 +228,11 @@ export const usePanelCache = (
   const queryKey = panelKeys.result(org, folderId, dashboardId, panelId);
 
   const persistKey = hashKey(queryKey);
+  // An entry goes with its folder, its dashboard or alone.
+  const dropsOfEntry = () =>
+    dropsOf(panelKeys.folder(org, folderId)) +
+    dropsOf(panelKeys.dashboard(org, folderId, dashboardId)) +
+    dropsOf(queryKey);
   // IndexedDB clones the whole result on write, so it gets its own task, which writes the entry the panel
   // holds when it runs: an older save never overwrites a newer one.
   const persistSoon = () => {
@@ -276,10 +283,10 @@ export const usePanelCache = (
         // Two things this call does not do what its name suggests: it keys
         // storage by the query HASH rather than the key array, and it returns
         // the stored `state.data` already unwrapped — not the PersistedQuery.
-        const dropsBefore = drops;
+        const dropsBefore = dropsOfEntry();
         entry = (await idbPersister.retrieveQuery?.(hashKey(queryKey))) as
           PanelCacheEntry | undefined;
-        if (drops !== dropsBefore) return null;
+        if (dropsOfEntry() !== dropsBefore) return null;
         if (entry) {
           // Hydrate, so the next remount is a memory hit and the org purge can
           // see this entry without reading IndexedDB.
@@ -309,7 +316,7 @@ export const usePanelCache = (
 };
 
 const dropEntriesUnder = async (keyPrefix: readonly unknown[]): Promise<void> => {
-  drops++;
+  countDrop(keyPrefix);
   try {
     queryClient.removeQueries({ queryKey: keyPrefix });
     await cacheRemoveByPrefix(`${IDB_PREFIX}-${hashKey(keyPrefix).replace(/\]$/, ",")}`);
@@ -345,9 +352,9 @@ export const dropPanelCache = async (
   dashboardId: string,
   panelId: string,
 ): Promise<void> => {
-  drops++;
+  const queryKey = panelKeys.result(org, folderId, dashboardId, panelId);
+  countDrop(queryKey);
   try {
-    const queryKey = panelKeys.result(org, folderId, dashboardId, panelId);
     queryClient.removeQueries({ queryKey, exact: true });
     // The persister keys storage by the query HASH, not the key array.
     await cacheRemove(`${IDB_PREFIX}-${hashKey(queryKey)}`);

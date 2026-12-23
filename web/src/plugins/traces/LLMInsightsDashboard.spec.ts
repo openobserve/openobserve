@@ -1709,6 +1709,43 @@ describe("LLMInsightsDashboard — search filter", () => {
     expect(state.checkingFilter).toBe(false);
   });
 
+  it("a new load ends the check of a failed one, which then takes no filter off the page", async () => {
+    mockRouteQuery.q = "gen_ai.x = 1";
+    const wrapper = mountDashboard();
+    await flushPromises();
+    const check = Promise.withResolvers<unknown[]>();
+    await failLoad(wrapper, () => check.promise);
+    const state = checkState(wrapper);
+    expect(state.checkingFilter).toBe(true);
+
+    mockError.value = null;
+    void (wrapper.vm as unknown as { refresh: () => Promise<void> }).refresh();
+    await flushPromises();
+    expect(state.checkingFilter).toBe(false);
+    mockFetchAll.mockClear();
+    check.reject(refusal);
+    await flushPromises();
+    expect(state.searchQuery).toBe("gen_ai.x = 1");
+    expect(state.rejectedSearch).toBe("");
+    expect(mockFetchAll).not.toHaveBeenCalled();
+  });
+
+  it("still applies the filter the user picked when the page is refreshed during its check", async () => {
+    const wrapper = mountDashboard();
+    await flushPromises();
+    const check = Promise.withResolvers<unknown[]>();
+    mockPanelQuery.mockImplementationOnce(() => check.promise);
+    const state = searchState(wrapper);
+    const applied = state.applySearch("model = 'm'");
+    await (wrapper.vm as unknown as { refresh: () => Promise<void> }).refresh();
+    mockFetchAll.mockClear();
+    check.resolve([]);
+    await applied;
+    await flushPromises();
+    expect(state.searchQuery).toBe("model = 'm'");
+    expect(mockFetchAll).toHaveBeenCalledTimes(1);
+  });
+
   it("stops a running filter check when the page goes away", async () => {
     const wrapper = mountDashboard();
     await flushPromises();
