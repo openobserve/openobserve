@@ -588,4 +588,46 @@ describe("useLLMStreamQuery — executeQuery: streaming aggregates", () => {
       run([meta(), hits([{ v: "a" }]), meta(), hits([{ v: "b" }]), hits([{ v: "c" }])]),
     ).resolves.toEqual([{ v: "a" }, { v: "b" }, { v: "c" }]);
   });
+
+  it("aborts only the signalled query's traceId without cancelling a concurrent lookup", async () => {
+    const { generateTraceContext } = await import("@/utils/zincutils");
+    vi.mocked(generateTraceContext)
+      .mockReturnValueOnce({
+        traceId: "trace-old",
+        traceparent: "00-trace-old-01",
+        spanId: "span-old",
+      })
+      .mockReturnValueOnce({
+        traceId: "trace-new",
+        traceparent: "00-trace-new-01",
+        spanId: "span-new",
+      });
+    mockConfig.isEnterprise = "true";
+    mockDeleteRunningQueries.mockResolvedValue({});
+
+    const callbacks: Array<{ data: any; complete: any }> = [];
+    mockFetchQueryDataWithHttpStream.mockImplementation((_req: any, cbs: any) => {
+      callbacks.push(cbs);
+    });
+
+    const { executeQuery } = useLLMStreamQuery({ cancelOnServer: true });
+    const c1 = new AbortController();
+    const c2 = new AbortController();
+    const p1 = executeQuery("SELECT 1", 100, 200, "traces", { signal: c1.signal });
+    const p2 = executeQuery("SELECT 2", 100, 200, "traces", { signal: c2.signal });
+
+    c1.abort();
+    await expect(p1).rejects.toMatchObject({ name: "AbortError" });
+    expect(mockCancelStreamQuery).toHaveBeenCalledTimes(1);
+    expect(mockCancelStreamQuery).toHaveBeenCalledWith({
+      trace_id: "trace-old",
+      org_id: "test-org",
+    });
+    expect(mockDeleteRunningQueries).toHaveBeenCalledWith("test-org", ["trace-old"]);
+
+    // Second query on the same instance stays alive and resolves normally.
+    callbacks[1].data({}, hits([{ trace_id: "t2" }]));
+    callbacks[1].complete();
+    await expect(p2).resolves.toEqual([{ trace_id: "t2" }]);
+  });
 });

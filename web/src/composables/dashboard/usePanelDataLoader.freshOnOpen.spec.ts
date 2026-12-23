@@ -800,6 +800,20 @@ describe("usePanelDataLoader: fresh on open", () => {
       expect(cacheTimeRange.end_time).toBe(NOW);
     });
 
+    it("and a restore that is cancelled while it reads the cache puts nothing on the panel", async () => {
+      await seedCache(10);
+      const entry = fakes.cache.get("panel-1");
+      let land: (cached: unknown) => void = () => {};
+      vi.spyOn(fakes.cache, "get").mockReturnValueOnce(new Promise((resolve) => (land = resolve)));
+      const { loader } = mountPanel({ visit: createVisit(AUTO_RUN_OFF) });
+      await settle();
+      window.dispatchEvent(new Event("cancelQuery"));
+      land(entry);
+      await settle();
+      expect(loader.data.value).toEqual([]);
+      expect(fakes.streams).toHaveLength(0);
+    });
+
     it("when the executor drops an aborted run before it streams", async () => {
       const visit = createVisit(AUTO_RUN_OFF);
       await seedCache(10, { visit, variables: AD_HOC_FILTER });

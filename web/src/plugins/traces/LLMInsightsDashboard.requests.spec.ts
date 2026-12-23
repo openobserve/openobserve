@@ -19,7 +19,7 @@
 // the KPI queries, the panel loader, the tables and the caches; only the chart itself is left out.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h, reactive, ref, toRef } from "vue";
+import { defineComponent, h, nextTick, reactive, ref, toRef, watch } from "vue";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 
 const net = vi.hoisted(() => ({
@@ -172,9 +172,10 @@ import LLMInsightsDashboard from "./LLMInsightsDashboard.vue";
 /** The panel renderer without its chart: it loads through the real loader. */
 const PanelSchemaRenderer = defineComponent({
   props: ["panelSchema", "selectedTimeObj", "variablesData", "dashboardId", "folderId"],
-  setup(props) {
+  emits: ["loading-state-change"],
+  setup(props, { emit }) {
     const el = ref(null);
-    usePanelDataLoader(
+    const { loading } = usePanelDataLoader(
       toRef(props, "panelSchema"),
       toRef(props, "selectedTimeObj"),
       ref({ isVariablesLoading: false, values: [] }),
@@ -195,6 +196,7 @@ const PanelSchemaRenderer = defineComponent({
       ref(null), // regionClusterParams
       ref(false), // allowAnnotationsAPI
     );
+    watch(loading, (isLoading) => emit("loading-state-change", isLoading));
     return () => h("div", { ref: el });
   },
 });
@@ -265,6 +267,9 @@ describe("LLMInsightsDashboard — requests to the server", () => {
     net.hold = null;
     net.held = [];
     net.hits = [{ ts: "2026-10-12T09:50:00", request_count: 1, trace_count: 37 }];
+    net.sql.length = 0;
+    net.hold = null;
+    net.held = [];
     global.IntersectionObserver = vi.fn(function (this: any, callback: any) {
       this.observe = () => callback([{ isIntersecting: true }]);
       this.disconnect = vi.fn();
@@ -300,20 +305,20 @@ describe("LLMInsightsDashboard — requests to the server", () => {
       search: await requestsOf(() => (page.vm as any).applySearch("span_status = 'ERROR'")),
     };
     expect(counts).toEqual({
-      firstLoad: { searches: 12, agents: 1, versions: 1, health: 1 },
+      firstLoad: { searches: 10, agents: 1, versions: 1, health: 1 },
       // One versions request answers every agent.
-      switchAgent: { searches: 12, agents: 0, versions: 0, health: 1 },
+      switchAgent: { searches: 10, agents: 0, versions: 0, health: 1 },
       returnToFirst: { searches: 0, agents: 0, versions: 0, health: 0 },
-      refresh: { searches: 12, agents: 1, versions: 1, health: 1 },
-      refreshRelative: { searches: 12, agents: 1, versions: 1, health: 1 },
-      // One more search checks the filter's syntax first.
-      search: { searches: 13, agents: 0, versions: 0, health: 0 },
+      refresh: { searches: 10, agents: 1, versions: 1, health: 1 },
+      refreshRelative: { searches: 10, agents: 1, versions: 1, health: 1 },
+      // Two more: one checks the filter's syntax, one resolves its trace ids for every query below.
+      search: { searches: 12, agents: 0, versions: 0, health: 0 },
     });
   });
 
   it("shows partial KPI numbers with a warning, and asks again on return until they are whole", async () => {
     const chip = () => page.find('[data-test="llm-partial-chip"]').exists();
-    for (const cutShort of [/as request_count/, /^SELECT COALESCE\(approx_percentile_cont/]) {
+    for (const cutShort of [/as request_count/, /^SELECT approx_distinct/]) {
       net.partial = cutShort;
       open();
       await settle();
@@ -395,5 +400,135 @@ describe("LLMInsightsDashboard — requests to the server", () => {
     pick("alpha")();
     await settle();
     expect(versionsShown()).toEqual(["alpha@2"]);
+  });
+
+  describe("cost and token queries, whose SQL depends on agent-only usage", () => {
+    const AGENT_USAGE = /agent_tokens/;
+    /** The three panels' queries since `from`: the cost trend, the token trend and the cost attribution. */
+    const usageQueries = (from = 0) =>
+      net.sql
+        .slice(from)
+        .filter((sql) => /as model,.* as cost|as output_tokens|AS unpriced/s.test(sql));
+    const pending = () => page.findAll('[data-test="llm-panel-pending"]').length;
+    const agentRow = [{ ts: "2026-10-12T09:50:00", agent_tokens: 10, agent_cost: 1 }];
+
+    it.each([
+      { name: "none", hits: [], results: {}, union: false },
+      { name: "some", hits: agentRow, results: {}, union: true },
+      // The rows that were cut off may have had some.
+      { name: "a partial answer", hits: [], results: { is_partial: true }, union: true },
+    ])("asks each once, after the page knows: $name", async ({ hits, results, union }) => {
+      net.hold = AGENT_USAGE;
+      open();
+      await settle();
+      expect(usageQueries()).toEqual([]);
+      expect(pending()).toBe(2);
+
+      net.held[0](hits, results);
+      await settle();
+      expect(usageQueries()).toHaveLength(3);
+      expect(usageQueries().map((sql) => sql.includes("UNION ALL"))).toEqual(Array(3).fill(union));
+      expect(pending()).toBe(0);
+    });
+
+    it("asks nothing for the previous agent when its panels come back before the page knows", async () => {
+      // Partial answers are not cached, so a panel that asked again for the old agent would be seen.
+      net.partial = /as model,.* as cost|as output_tokens|AS unpriced/s;
+      open();
+      await settle();
+      expect(usageQueries()).toHaveLength(3);
+
+      const from = net.sql.length;
+      net.hold = AGENT_USAGE;
+      pick("beta")();
+      await settle();
+      expect(usageQueries(from)).toEqual([]);
+      net.held[0]([]);
+      await settle();
+      expect(usageQueries(from)).toHaveLength(3);
+      expect(usageQueries(from).every((sql) => sql.includes("'beta'"))).toBe(true);
+    });
+
+    it("decides again for every load, and an older load's late answer decides nothing", async () => {
+      net.hold = AGENT_USAGE;
+      open();
+      await settle();
+      net.held[0](agentRow);
+      await settle();
+      const first = net.sql.length;
+
+      pick("beta")();
+      await settle();
+      const later = {
+        startTime: WINDOW.startTime + 60_000_000,
+        endTime: WINDOW.endTime + 60_000_000,
+      };
+      void (page.vm as any).refresh(later.startTime, later.endTime, false);
+      await settle();
+      expect(net.held).toHaveLength(3);
+      net.held[1](agentRow);
+      await settle();
+      expect(usageQueries(first)).toEqual([]);
+      expect(pending()).toBe(2);
+
+      net.held[2]([]);
+      await settle();
+      expect(usageQueries(first)).toHaveLength(3);
+      expect(usageQueries(first).some((sql) => sql.includes("UNION ALL"))).toBe(false);
+    });
+
+    it("Cancel stops the three panels before they ask, and the next refresh asks each once", async () => {
+      open();
+      await settle();
+      const shown = () => ({
+        pending: pending(),
+        cancelled: page.findAll('[data-test="llm-panel-cancelled"]').length,
+        costTrend: page
+          .findAllComponents(PanelSchemaRenderer)
+          .some((panel) => /cost-trend/.test(panel.props("panelSchema").id)),
+        attribution: page.findComponent({ name: "LLMCostAttribution" }).html(),
+      });
+      expect(shown()).toMatchObject({ pending: 0, cancelled: 0, costTrend: true });
+      const stopped = {
+        ...{ pending: 0, cancelled: 2, costTrend: false },
+        attribution: expect.stringContaining("emptyState.searchCancelled.title"),
+      };
+
+      const minutesLater = (minutes: number) =>
+        [WINDOW.startTime, WINDOW.endTime].map((time) => time + minutes * 60_000_000);
+      const from = net.sql.length;
+      net.hold = AGENT_USAGE;
+      void (page.vm as any).refresh(...minutesLater(1));
+      await settle();
+      expect(pending()).toBe(2);
+      (page.vm as any).cancel();
+      await settle();
+      expect(shown()).toEqual(stopped);
+      net.held[0](agentRow);
+      await settle();
+      expect(shown()).toEqual(stopped);
+      expect(usageQueries(from)).toEqual([]);
+
+      void (page.vm as any).refresh(...minutesLater(2));
+      await settle();
+      expect(pending()).toBe(2);
+      net.held[1]([]);
+      await settle();
+      expect(pending()).toBe(0);
+      expect(usageQueries(from)).toHaveLength(3);
+    });
+  });
+
+  it("a refresh during a switch asks every panel again, cached or not", async () => {
+    open();
+    await settle();
+    pick("beta")();
+    await settle();
+    const { searches } = await requestsOf(async () => {
+      pick("alpha")();
+      await nextTick();
+      void (page.vm as any).refresh();
+    });
+    expect(searches).toBe(10);
   });
 });

@@ -49,6 +49,8 @@ export type LLMValueFormat = "cost" | "latency-ms" | "count";
 export interface LLMPanelQuery {
   /** SQL with {{stream}}, {{startTime}}, {{endTime}}, {{interval}} placeholders */
   sql: string;
+  /** Optional fallback SQL adding agent-span-only usage when the window has any. */
+  agentOnlySql?: string;
   /** Hit field used for the time axis (bucket timestamp). */
   timeField?: string;
   /** Hit field used to break out series or as a category axis (e.g. "model"). */
@@ -167,13 +169,15 @@ export function agentOnlyTracesSql(
   havingColumns: string[],
   stream = "{{stream}}",
   scope = "{{scope}}",
+  /** Also returns the one group of spans that have no trace id. */
+  withUntraced = false,
 ): string {
   const projected = columns.map(([col, alias]) => `${agentFallbackUsage(col)} as ${alias}`);
   const usageColumns = [...new Set([...columns.map(([col]) => col), ...havingColumns])];
   return `
     SELECT trace_id, MIN(_timestamp) as first_ts, ${projected.join(", ")}
     FROM ${stream}
-    WHERE trace_id IS NOT NULL AND ${usageSpanFilter(usageColumns)}${scope}
+    WHERE ${withUntraced ? "" : "trace_id IS NOT NULL AND "}${usageSpanFilter(usageColumns)}${scope}
     GROUP BY trace_id
     HAVING ${havingColumns.map((col) => `${agentFallbackUsage(col)} > 0`).join(" OR ")}`;
 }
@@ -309,8 +313,18 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
     drill: { seriesSql: MODEL_SERIES_SQL },
     alert: "cost",
     query: {
-      // Agent-only cost is the unattributed series so the bars add up to the Total Cost tile.
+      // Flat single-pass SQL for normal streams; agentOnlySql adds the unattributed branch only when needed.
       sql: `
+        SELECT
+          histogram(_timestamp, '{{interval}}') as ts,
+          ${MODEL_FIELD} as model,
+          COALESCE(${llmCallUsageSum(COST_FIELD)}, 0) as cost
+        FROM {{stream}}
+        WHERE ${modelScopedFilter}{{scope}}
+        GROUP BY ts, ${MODEL_FIELD}
+        ORDER BY ts
+      `,
+      agentOnlySql: `
         SELECT ts, model, SUM(cost) as cost
         FROM (
           SELECT
@@ -343,8 +357,18 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
     // A click lists the bucket's LLM traces; input and output are measures, not a filter.
     drill: { llmSpans: true },
     query: {
-      // Includes agent-span-only tokens, as the Total Tokens tile does.
+      // Flat single-pass SQL for normal streams; agentOnlySql adds agent-only traces only when needed.
       sql: `
+        SELECT
+          histogram(_timestamp, '{{interval}}') as ts,
+          COALESCE(${llmCallUsageSum(INPUT_TOKENS_FIELD)}, 0) as input_tokens,
+          COALESCE(${llmCallUsageSum(OUTPUT_TOKENS_FIELD)}, 0) as output_tokens
+        FROM {{stream}}
+        WHERE ${LLM_SPAN_FILTER}{{scope}}
+        GROUP BY ts
+        ORDER BY ts
+      `,
+      agentOnlySql: `
         SELECT ts, SUM(input_tokens) as input_tokens, SUM(output_tokens) as output_tokens
         FROM (
           SELECT

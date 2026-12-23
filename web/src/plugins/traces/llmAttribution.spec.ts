@@ -120,40 +120,46 @@ describe("cost attribution", () => {
     }
   });
 
-  // Agent-only usage has no model, so it lands in the unattributed '' row instead of vanishing.
-  it("attributes cost per model and trace, agent-only usage unattributed", () => {
-    const sql = costByModelSql("s", "gen_ai_agent_name = 'a'", {});
-    const [models, agentOnly] = sql.split(" UNION ALL ");
-    expect(agentOnly).toBeDefined();
-    expect(models).toContain("SELECT trace_id, gen_ai_response_model AS v");
-    expect(models).toContain(`COALESCE(${llmCallUsageSum("gen_ai_usage_cost")}, 0) AS cost`);
-    expect(models).toContain(
-      "WHERE gen_ai_response_model IS NOT NULL AND (gen_ai_agent_name = 'a') " +
-        "GROUP BY trace_id, gen_ai_response_model",
+  // Flat single-pass GROUP BY model by default; appends agent-only UNION ALL only when includeAgentOnly is set.
+  it("uses flat single-pass GROUP BY model by default and keeps UNION ALL when includeAgentOnly is true", () => {
+    const flat = costByModelSql("s", "gen_ai_agent_name = 'a'", {});
+    expect(flat).not.toContain("UNION ALL");
+    expect(flat).not.toContain("GROUP BY trace_id");
+    expect(flat).not.toContain("OVER (PARTITION BY");
+    expect(flat.match(/FROM "s"/g)).toHaveLength(1);
+    expect(flat).toContain("SELECT gen_ai_response_model AS v");
+    expect(flat).toContain(`COALESCE(${llmCallUsageSum("gen_ai_usage_cost")}, 0) AS cost`);
+    expect(flat).toContain(
+      "WHERE gen_ai_response_model IS NOT NULL AND (gen_ai_agent_name = 'a') GROUP BY gen_ai_response_model",
     );
+    expect(flat).not.toContain("invoke_agent");
+    expect(flat).toContain("COUNT(DISTINCT trace_id) AS traces");
+
+    const full = costByModelSql("s", "gen_ai_agent_name = 'a'", { includeAgentOnly: true });
+    const [models, agentOnly] = full.split(" UNION ALL ");
+    expect(agentOnly).toBeDefined();
+    expect(models).toContain("GROUP BY trace_id, gen_ai_response_model");
     expect(agentOnly).toContain("SELECT trace_id, '' AS v");
-    expect(agentOnly).toContain(`COALESCE(${llmCallUsageSum("gen_ai_usage_cost")}, 0) = 0`);
     expect(agentOnly).toContain("gen_ai_operation_name = 'invoke_agent' THEN gen_ai_usage_cost");
-    // Only spans with usage can add to the fallback, so the per-trace group reads no others.
     expect(agentOnly).toContain(
       `FROM "s" WHERE ${USAGE_SPANS} AND (gen_ai_agent_name = 'a') GROUP BY trace_id HAVING`,
     );
-    expect(costByModelSql("s", "", {})).toContain(`WHERE ${USAGE_SPANS} GROUP BY trace_id HAVING`);
-    // The per-model LLM-call arm reads no agent span.
-    expect(models).not.toContain("invoke_agent");
-    expect(sql).toContain("COUNT(DISTINCT trace_id) AS traces");
   });
 
   // The search layer ignores ORDER BY on an expression, so the '' row sorts first via a projected alias.
   it("fetches the top values plus unattributed in one query, each row carrying the whole-window totals", () => {
-    for (const sql of [costByDimensionSql("s", "user_id", "", {}), costByModelSql("s", "", {})]) {
+    for (const sql of [
+      costByDimensionSql("s", "user_id", "", {}),
+      costByModelSql("s", "", {}),
+      costByModelSql("s", "", { includeAgentOnly: true }),
+    ]) {
       expect(sql.slice(0, sql.indexOf(" FROM ("))).toBe(
         "SELECT v, cost, tokens, traces, unpriced, CASE WHEN v = '' THEN 0 ELSE 1 END AS unattributed_last, " +
           "SUM(cost) OVER () AS total_cost, SUM(tokens) OVER () AS total_tokens, " +
           "SUM(traces) OVER () AS total_traces, SUM(unpriced) OVER () AS total_unpriced, " +
           "SUM(CASE WHEN v != '' THEN 1 ELSE 0 END) OVER () AS n_values",
       );
-      expect(sql).toMatch(/GROUP BY v\) ORDER BY unattributed_last, cost DESC LIMIT 51$/);
+      expect(sql).toMatch(/ORDER BY unattributed_last, cost DESC LIMIT 51$/);
     }
   });
 

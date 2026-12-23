@@ -582,6 +582,19 @@ describe("usePanelCache", () => {
       expect((await other.getPanelCache())?.value).toEqual({ data: ["other"] });
     });
 
+    it("saves no answer of a run that began before its folder was dropped", async () => {
+      const [before, other] = ["folder1", "folder2"].map((folder) =>
+        usePanelCache(folder, "d1", "panel1", "org1"),
+      );
+      await dropFolderPanelCache("org1", "folder1");
+      await before.savePanelCache({}, { data: ["old"] }, {});
+      expect(await before.getPanelCache()).toBeNull();
+      await other.savePanelCache({}, { data: ["other"] }, {});
+      expect((await other.getPanelCache())?.value).toEqual({ data: ["other"] });
+      const after = await save("d1");
+      expect((await after.getPanelCache())?.value).toEqual({ data: ["d1"] });
+    });
+
     it.each([
       ["its folder", () => dropFolderPanelCache("org1", "folder1")],
       ["its dashboard", () => dropDashboardPanelCache("org1", "folder1", "d1")],

@@ -1743,6 +1743,47 @@ describe("PanelSchemaRenderer", () => {
         expect(wrapper.find('[data-test="no-data"]').exists()).toBe(true);
       });
 
+      it.each([
+        ["shows No Data for a restored answer without rows", 1, true],
+        ["keeps the chart while a new run only empties its rows", 0, false],
+      ])("after a chart: %s", async (_, restores, isEmpty) => {
+        const rows = [{ resultType: "matrix", result: [{ metric: {}, values: [[1, "4"]] }] }];
+        const data = ref<any[]>([]);
+        const restoreCount = ref(0);
+        const convert = vi.mocked(convertPanelData);
+        const original = convert.getMockImplementation()!;
+        onTestFinished(() => void convert.mockImplementation(original));
+        convert.mockImplementation(
+          async () =>
+            ({
+              options: { series: [{ data: [4] }] },
+              extras: {},
+              chartType: "line",
+            }) as any,
+        );
+        vi.mocked(usePanelDataLoader).mockReturnValueOnce(
+          loaderWith({ isFirstLoadSettled: ref(true), data, restoreCount }) as any,
+        );
+        wrapper = createWrapper({
+          panelSchema: {
+            ...defaultProps.panelSchema,
+            queryType: "promql",
+            queries: [{ query: "up", fields: {}, config: {} }],
+          },
+        });
+        data.value = rows;
+        await flushPromises();
+        const { length: conversions } = convert.mock.calls;
+        const { length: updates } = wrapper.emitted("series-data-update") ?? [];
+
+        data.value = [];
+        restoreCount.value += restores;
+        await flushPromises();
+
+        expect(convert.mock.calls.length > conversions).toBe(isEmpty);
+        expect((wrapper.emitted("series-data-update") ?? []).length > updates).toBe(isEmpty);
+      });
+
       it("renders the chart once the restored result settles", async () => {
         const isFirstLoadSettled = ref(false);
         const data = ref<any[]>([]);

@@ -35,14 +35,14 @@ interface Asked {
 const KINDS = {
   filterCheck: /LIMIT 1$/,
   watch: /AS (msg|sessions)/,
+  filterTraces: /^SELECT DISTINCT trace_id/,
   strip: /as request_count/,
   counts: /^SELECT approx_distinct\(trace_id\) as trace_count/,
-  usage: /as total_tokens/,
   agentUsage: /as agent_tokens/,
-  p95: /^SELECT COALESCE\(approx_percentile_cont/,
   topErrors: /status_message/,
   failingTools: /gen_ai_tool_name/,
   attribution: /AS unpriced/,
+  costTrend: /as cost FROM/,
   chart: /./,
 } as const;
 const net = vi.hoisted(() => ({
@@ -51,6 +51,10 @@ const net = vi.hoisted(() => ({
   round: 0,
   hold: new Set<string>(),
   fail: "",
+  /** The kinds whose answers have no rows. */
+  empty: [] as string[],
+  /** The kind whose first rows land at once while the end of its answer waits. */
+  split: "",
   held: [] as Array<(() => void) & { kind: string }>,
   /** What each kind asked for, and got, in order. */
   sent: {} as Record<string, any[]>,
@@ -88,7 +92,8 @@ function deliver(kind: string, asked: Asked, answer: () => void, fail: () => voi
   else queueMicrotask(land);
 }
 const NOBODY = { n: 0, agent: "", filter: "", start: 0, end: 0 };
-const filterOf = (sql: string) => /user_id = '(\w)'/.exec(sql)?.[1] ?? "";
+/** The user of the page filter: as typed, or in the id of the trace it was resolved to. */
+const filterOf = (sql: string) => /(?:user_id = '|trace_id IN \('t-)(\w)'/.exec(sql)?.[1] ?? "";
 const STATS = { storage_size: 1, doc_time_min: 1, doc_time_max: Date.UTC(2027, 0) * 1000 };
 // Every other view answers cut short.
 const isPartial = (asked: Asked) => asked.n % 2 === 0;
@@ -114,6 +119,7 @@ vi.mock("@/composables/useStreamingSearch", () => ({
           ...{ ts: "2026-10-12T09:50:00", request_count: n, trace_count: n, total_tokens: n },
           ...{ model: "m", ok: n, errored: 0, p95: n },
           ...{
+            trace_id: `t-${asked.filter}`,
             llm_tokens: n,
             p95_duration: n * 1000,
             message: String(n),
@@ -124,17 +130,22 @@ vi.mock("@/composables/useStreamingSearch", () => ({
             v: dim === "tenant" ? `-${n}` : String(n),
             n_values: 1,
             tokens: n,
-            cost: 1,
+            cost: n,
             traces: 1,
             total_cost: 1,
             sessions: n,
           },
         };
-        const results = { hits: [hit], ...(isPartial(asked) ? { is_partial: true } : {}) };
+        const hits = net.empty.includes(kind) ? [] : [hit];
+        const results = { hits, ...(isPartial(asked) ? { is_partial: true } : {}) };
         handlers.data(payload, { type: "search_response_hits", content: { results } });
-        if (net.cut === kind) return handlers.complete(payload, { type: "end", partial: true });
-        handlers.data(payload, { type: "end" });
-        handlers.complete(payload, { type: "end" });
+        const end = () => {
+          if (net.cut === kind) return handlers.complete(payload, { type: "end", partial: true });
+          handlers.data(payload, { type: "end" });
+          handlers.complete(payload, { type: "end" });
+        };
+        if (net.split === kind) net.held.push(Object.assign(end, { kind }));
+        else end();
       };
       deliver(kind, asked, land, () => handlers.error(payload, { content: { message: "failed" } }));
     },
@@ -237,7 +248,11 @@ import config from "@/aws-exports";
 import { queryClient } from "@/composables/query/queryClient";
 import PanelSchemaRenderer from "@/components/dashboards/PanelSchemaRenderer.vue";
 import { DEFAULT_AI_DATE_STATE, useAiDateRange } from "@/enterprise/composables/useAiDateRange";
-import { clearInsightsCaches } from "@/plugins/traces/llmInsightsCache";
+import {
+  clearInsightsCaches,
+  costAttributionCache,
+  panelTableCache,
+} from "@/plugins/traces/llmInsightsCache";
 import LLMCostAttribution from "@/plugins/traces/LLMCostAttribution.vue";
 import LLMFailingToolsTable from "@/plugins/traces/LLMFailingToolsTable.vue";
 import LLMInsightsDashboard from "@/plugins/traces/LLMInsightsDashboard.vue";
@@ -323,8 +338,6 @@ const inTable = (component: unknown, column: string) => () => {
   const [first] = table.exists() ? (table.props("data") as Record<string, unknown>[]) : [];
   return first && { n: Number(first[column]), open: () => table.vm.$emit("row-click", first) };
 };
-/** The panels that `PanelSchemaRenderer` draws. */
-const CHARTS = 4;
 const TABLES = {
   topErrors: LLMTopErrorsTable,
   failingTools: LLMFailingToolsTable,
@@ -357,22 +370,29 @@ const REGIONS: Record<string, () => { n: number; open: () => unknown } | undefin
   failingTools: inTable(LLMFailingToolsTable, "tool"),
   attribution: inTable(LLMCostAttribution, "value"),
   chart: inChart("traces-over-time"),
+  // Waits for the totals to say which usage it must count.
+  costTrend: inChart("cost-trend"),
 };
+const CHARTS = ["chart", "costTrend"];
+// Ask for themselves, once for each load.
+const PANELS = ["attribution", "failingTools", "topErrors"];
 
-const RESTARTED = ["topErrors", "failingTools", "chart"];
+/** The cost panel and the usage charts wait for the totals of the view the page just committed. */
+const waitsForUsage = () => {
+  const costs = page.findComponent(LLMCostAttribution);
+  return costs.exists() && !!costs.props("pending");
+};
 /** What each region should show: the answer to its last request, unless Cancel stopped that or it no longer fits. */
 function expected(region: string): Asked | undefined {
   const landed = net.landed[region] ?? [];
   if (region !== "strip") {
     const last = landed.at(-1);
     if (last !== net.sent[region]?.at(-1)) return undefined;
-    // The ranking tables and the charts start over with every window.
-    const start = page.findComponent(LLMInsightsDashboard).props("startTime");
-    if (RESTARTED.includes(region) && last?.start !== start) return undefined;
+    if (["attribution", "costTrend"].includes(region) && waitsForUsage()) return undefined;
     return isPicked(last) ? last : undefined;
   }
   // The strip shows a view once every query behind its totals has answered.
-  const totals = ["counts", "usage", "agentUsage"];
+  const totals = ["counts", "agentUsage"];
   const last = landed.findLast((asked) =>
     totals.every((kind) => !net.sent[kind]?.includes(asked) || net.landed[kind]?.includes(asked)),
   );
@@ -399,7 +419,7 @@ async function checkPage(want: Record<string, Asked | undefined>) {
   for (const region of Object.keys(REGIONS)) await checkRegion(region, want[region]);
   // A chip for each region that shows a partial answer, and no other.
   const warned = Object.entries(want).filter(
-    ([region, a]) => region !== "chart" && a && isPartial(a),
+    ([region, a]) => !CHARTS.includes(region) && a && isPartial(a),
   );
   const chips = page
     .findAll('[data-test="llm-partial-chip"]')
@@ -484,7 +504,7 @@ async function checkHealth(asked: Asked | undefined) {
   });
 }
 
-const BLOCKS_PAGE = ["strip", "counts", "usage", "agentUsage", "p95", "agents", "schema"];
+const BLOCKS_PAGE = ["strip", "counts", "agentUsage", "filterTraces", "agents", "schema"];
 const REQUESTS = [...BLOCKS_PAGE, "health", "versions", "watch", ...REGION_NAMES.slice(1)];
 // `held`: the request is still out from the change when the page is refreshed. `landed`: only the refresh waits.
 const CASES = REQUESTS.flatMap((request) =>
@@ -549,6 +569,7 @@ const WALK = {
   ...{ "no filter": TRIPS.filter.A, "first agent": TRIPS.agent.A, "first hour": TRIPS.hour.A },
   ...{ refresh: () => (isLoading() ? undefined : refresh()), toggle: STEPS.toggle },
   cancel: () => (isLoading() ? press() : undefined),
+  ...{ empty: () => void (net.empty = REGION_NAMES.slice(1)), full: () => void (net.empty = []) },
   ...{ fail: () => void (net.fail = "strip"), heal: () => void (net.fail = "") },
   // The whole stream, which is too large to ask for.
   oversized: async () => {
@@ -601,6 +622,10 @@ const WALKS = [
   "hold, refresh, toggle, land costs, cancel, land",
   "toggle, hold, filter, toggle, no filter, land",
   "compare, hold, leave, refresh, cancel, compare, land, leave",
+  "empty, filter, full, no filter, filter, no filter",
+  "empty, agent, full, first agent, agent, first agent",
+  "empty, hour, full, first hour, hour, hold, first hour, cancel, land",
+  "empty, filter, full, no filter, hold, agent, first agent, filter, cancel, land",
 ];
 
 /** The regions with nothing to show say why: only a page that loads may show a placeholder. */
@@ -657,7 +682,7 @@ describe("LLMInsightsPage — Cancel", () => {
     useAiDateRange().state.value = { ...DEFAULT_AI_DATE_STATE, relativeTimePeriod: "1h" };
     picked = { agent: "alpha", filter: "", hour: null };
     Object.assign(net, { asked: [], requests: [], round: 0, held: [], sent: {}, landed: {} });
-    Object.assign(net, { fail: "", cut: "", dims: [] });
+    Object.assign(net, { fail: "", split: "", cut: "", empty: [], dims: [] });
     net.stopped.clear();
     state.zoConfig = {};
     net.hold.clear();
@@ -696,6 +721,7 @@ describe("LLMInsightsPage — Cancel", () => {
       }
       expect(isLoading()).toBe(true);
       const want = everyRegion(expected);
+      const isTokenTrendStopped = !want.chart || waitsForUsage();
       const health = net.landed.health.findLast((a) => isPicked({ ...a, filter: picked.filter }));
       // It is part of the cost tile, so it stays only with totals of the same window.
       const wantHealth = health?.end === want.strip?.end ? health : undefined;
@@ -723,9 +749,11 @@ describe("LLMInsightsPage — Cancel", () => {
             },
           );
         }
-        // The charts are asked together, so either all of them landed or none.
-        const stopped = page.findAll('[data-test="llm-panel-cancelled"]');
-        expect(stopped).toHaveLength(want.chart ? 0 : CHARTS);
+        // Traces and latency are asked together; cost and tokens once the totals say which usage to count.
+        const stopped = [!want.chart, !want.chart, !want.costTrend, isTokenTrendStopped];
+        expect(page.findAll('[data-test="llm-panel-cancelled"]')).toHaveLength(
+          stopped.filter(Boolean).length,
+        );
         await checkHealth(wantHealth);
         expect(watched()).toBe(wantWatch);
         const { variants } = page.findComponent(ReleaseWatchCard).props();
@@ -736,8 +764,11 @@ describe("LLMInsightsPage — Cancel", () => {
       // The agent list is no result of a view: the picker keeps it.
       expect(pickerAgents()).not.toHaveLength(0);
 
+      const before = net.requests.length;
       await refresh();
       await checkNewest();
+      const asked = net.requests.slice(before).filter((kind) => PANELS.includes(kind));
+      expect(asked.sort()).toEqual(PANELS);
     },
   );
 
@@ -808,17 +839,16 @@ describe("LLMInsightsPage — Cancel", () => {
     "shows the cost panel's newest request after %s, with the oldest answer %s",
     async (steps, order) => {
       let dim = "model";
-      let newest: Asked | undefined;
       net.hold.add("everything");
       for (const step of steps.split(", ") as (keyof typeof STEPS)[]) {
         await STEPS[step]();
         if (step === "toggle") dim = dim === "model" ? "tenant" : "model";
-        newest = step === "cancel" ? undefined : net.sent.attribution.at(-1);
       }
-      // A request of its own asks for what the page names, whatever load came before it.
-      const { startTime } = page.findComponent(LLMInsightsDashboard).props();
-      if (newest) expect([newest.start, net.dims.at(-1)]).toEqual([startTime, dim]);
       await release(order === "last");
+      // The panel asks once the totals say which usage to count, so its last request may come now.
+      const newest = steps.endsWith("cancel") ? undefined : net.sent.attribution.at(-1);
+      // A request of its own asks for what the page names, whatever load came before it.
+      if (newest) expect([isPicked(newest), net.dims.at(-1)]).toEqual([true, dim]);
 
       expect(isLoading()).toBe(false);
       expect(dimension()).toBe(dim);
@@ -838,13 +868,13 @@ describe("LLMInsightsPage — Cancel", () => {
     },
   );
 
-  it.each(Object.keys(KINDS).filter((kind) => kind !== "filterCheck"))(
+  it.each(Object.keys(KINDS).filter((kind) => !kind.startsWith("filter")))(
     "leaves nothing pending when the %s query fails, and recovers on the next refresh",
     async (kind) => {
       net.fail = kind;
       await refresh();
       expect(isLoading()).toBe(false);
-      if (["strip", "counts", "usage", "agentUsage"].includes(kind)) {
+      if (["strip", "counts", "agentUsage"].includes(kind)) {
         // The page says so instead of its panels.
         expect(page.find('[data-test="llm-insights-empty-error"]').exists()).toBe(true);
         expect(Object.values(REGIONS).map((region) => region())).toEqual(
@@ -893,6 +923,60 @@ describe("LLMInsightsPage — Cancel", () => {
     await checkNewest();
   });
 
+  it.each([
+    ["filter, toggle", "filterTraces"],
+    ["filter, toggle, cancel", "filterTraces"],
+    ["filter, toggle, cancel, toggle", "filterTraces"],
+    ["filter, toggle, refresh", "filterTraces"],
+    ["agent, toggle", "agents"],
+    ["agent, toggle", "agentUsage"],
+    ["hour, toggle", "agents"],
+    ["hour, toggle, cancel, toggle", "agents"],
+  ])(
+    "asks and shows no cost of another view while a change waits: %s (%s held)",
+    async (steps, request) => {
+      net.hold.add(request);
+      const changes = { filter: "a filter", agent: "another agent", hour: "another hour" } as const;
+      for (const step of steps.split(", ") as (keyof typeof changes | keyof typeof STEPS)[]) {
+        const before = (net.sent.attribution ?? []).length;
+        if (step === "refresh" && isLoading()) await press();
+        if (step === "toggle" && !page.findComponent(LLMCostAttribution).exists()) continue;
+        await (
+          step in changes ? CHANGES[changes[step as keyof typeof changes]] : STEPS[step as "toggle"]
+        )();
+        checkFits();
+        for (const asked of (net.sent.attribution ?? []).slice(before))
+          expect(isPicked(asked)).toBe(true);
+      }
+      await release();
+      checkFits();
+      if (!isLoading() && page.find('[data-test="llm-insights-cancelled"]').exists())
+        await refresh();
+      checkFits();
+      const shown = REGIONS.attribution()!;
+      expect(shown.n < 0).toBe(dimension() === "tenant");
+      expect(isPicked(answerOf("attribution", shown.n))).toBe(true);
+    },
+  );
+
+  it("asks again for the view it returns to when a Cancel in between stopped its panels", async () => {
+    await applyFilter("u");
+    // Without the second filter's totals the page goes on standing on the first one's.
+    ["topErrors", "strip"].forEach((kind) => net.hold.add(kind));
+    await applyFilter("w");
+    clearInsightsCaches();
+    queryClient.clear();
+    net.hold.add("everything");
+    await applyFilter("u");
+    await press();
+    await release();
+    // Its search for the second filter was stopped, and the way back had not asked yet.
+    expect(REGIONS.topErrors()).toBeUndefined();
+    await applyFilter("w");
+    checkFits();
+    expect(REGIONS.topErrors()).toBeDefined();
+  });
+
   it.each(WALKS)(
     "shows only what the page names, and says why when that is nothing: %s",
     async (steps) => {
@@ -936,6 +1020,116 @@ describe("LLMInsightsPage — Cancel", () => {
     expect(compareResult()).not.toBeNull();
     await leaveCompare();
     await checkNewest();
+  });
+
+  it.each(["agent", "filter", "hour"] as const)(
+    "asks nothing for the panels a second Cancel brings back on the way back from another %s",
+    async (kind) => {
+      net.hold.add("everything");
+      await TRIPS[kind].B();
+      await press();
+      net.held = [];
+      // The panels are gone, so they mount again; nothing of the first view is left in their caches.
+      clearInsightsCaches();
+      queryClient.clear();
+      await TRIPS[kind].A();
+      expect(isLoading()).toBe(true);
+      const sent = [...net.requests];
+      await press();
+      expect(net.requests).toEqual(sent);
+      checkFits();
+      checkSettled();
+      await release();
+      expect(net.requests).toEqual(sent);
+      expect(REGIONS.strip()).toBeDefined();
+      checkFits();
+      checkSettled();
+
+      await refresh();
+      await checkNewest();
+    },
+  );
+
+  it.each(["agent", "filter", "hour"] as const)(
+    "loads the dimension picked after Cancel on the way back from another %s",
+    async (kind) => {
+      ["strip", "attribution"].forEach((request) => net.hold.add(request));
+      await TRIPS[kind].B();
+      // The way back waits for its agents again, so the page still stands on the second view.
+      net.hold.add("everything");
+      queryClient.clear();
+      await TRIPS[kind].A();
+      await press();
+      const { length } = net.dims;
+      await toggle();
+      expect(net.dims.slice(length)).toEqual(["tenant"]);
+      await release();
+      checkFits();
+      expect(REGIONS.attribution()!.n).toBeLessThan(0);
+    },
+  );
+
+  it("shows a cached answer without rows as such after a chart that had some", async () => {
+    const chart = page
+      .findAllComponents(PanelSchemaRenderer)
+      .find((c) => c.props("panelSchema").id === "llm-traces-over-time")!;
+    net.empty = ["chart"];
+    await applyFilter("u");
+    net.empty = [];
+    await applyFilter("");
+    expect(REGIONS.chart()).toBeDefined();
+    const { length } = net.sent.chart;
+    await applyFilter("u");
+    expect(net.sent.chart).toHaveLength(length);
+    checkSettled();
+    expect(chart.classes("invisible")).toBe(false);
+    expect(REGIONS.chart()).toBeUndefined();
+    expect(chart.find('[data-test="no-data"]').exists()).toBe(true);
+  });
+
+  it.each(["land", "back, land"])(
+    "draws no first rows of a view over the chart of another: filter, %s",
+    async (then) => {
+      const chart = page
+        .findAllComponents(PanelSchemaRenderer)
+        .find((c) => c.props("panelSchema").id === "llm-traces-over-time")!;
+      const drawnBefore = chart.findComponent({ name: "ChartRenderer" }).props("data");
+      net.split = "chart";
+      await applyFilter("u");
+      // The rows of the second view are in the renderer, laid over the first view's chart.
+      expect(chart.findComponent({ name: "ChartRenderer" }).props("data")).not.toBe(drawnBefore);
+      expect(REGIONS.chart()).toBeUndefined();
+      net.split = "";
+      if (then.startsWith("back")) await applyFilter("");
+      checkFits();
+      await release();
+      checkFits();
+      expect(REGIONS.chart()).toBeDefined();
+      checkSettled();
+    },
+  );
+
+  it("shows no chart of another view when a failed one is asked again", async () => {
+    net.fail = "chart";
+    await applyFilter("u");
+    expect(REGIONS.chart()).toBeUndefined();
+    net.fail = "";
+    net.hold.add("chart");
+    await refresh();
+    checkFits();
+    expect(REGIONS.chart()).toBeUndefined();
+    await release();
+    await checkNewest();
+  });
+
+  it("draws a chart again for another filter that matches the same traces", async () => {
+    await pickHour(0);
+    await applyFilter("u");
+    const bar = page.findComponent({ name: "LLMInsightsSearchBar" });
+    bar.vm.$emit("apply", "(user_id = 'u')");
+    await settle();
+    expect(REGIONS.chart()).toBeDefined();
+    checkSettled();
   });
 
   it("ends what is running when the next load has nothing to ask", async () => {
@@ -985,6 +1179,7 @@ describe("LLMInsightsPage — Cancel", () => {
       this.observe = () => callback([{ isIntersecting: false }]);
       this.disconnect = vi.fn();
     }) as any;
+    await reopen();
     net.hold.add("strip");
     await refresh();
     const sent = [...net.requests];
@@ -992,7 +1187,7 @@ describe("LLMInsightsPage — Cancel", () => {
     seen.forEach((show) => show(true));
     await settle();
     expect(net.requests).toEqual(sent);
-    expect(page.findAll('[data-test="llm-panel-cancelled"]')).toHaveLength(CHARTS);
+    expect(page.findAll('[data-test="llm-panel-cancelled"]')).toHaveLength(4);
 
     net.hold.clear();
     net.held = [];
@@ -1001,32 +1196,6 @@ describe("LLMInsightsPage — Cancel", () => {
     await settle();
     await checkNewest();
   });
-
-  it.each(["agent", "filter", "hour"] as const)(
-    "asks nothing for the panels a second Cancel brings back on the way back from another %s",
-    async (kind) => {
-      net.hold.add("everything");
-      await TRIPS[kind].B();
-      await press();
-      net.held = [];
-      // The panels are gone, so they mount again; nothing of the first view is left in their caches.
-      clearInsightsCaches();
-      queryClient.clear();
-      await TRIPS[kind].A();
-      expect(isLoading()).toBe(true);
-      const sent = [...net.requests];
-      await press();
-      expect(net.requests).toEqual(sent);
-      checkFits();
-      await release();
-      expect(net.requests).toEqual(sent);
-      expect(REGIONS.strip()).toBeDefined();
-      checkFits();
-
-      await refresh();
-      await checkNewest();
-    },
-  );
 
   it("keeps a chart that landed after its refresh replaced one still running", async () => {
     await pickHour(0);
@@ -1044,11 +1213,43 @@ describe("LLMInsightsPage — Cancel", () => {
     expect(page.findAll('[data-test="llm-panel-cancelled"]')).toHaveLength(0);
   });
 
+  it.each([
+    ["cut short", "chart", false],
+    ["whole", "", true],
+  ])(
+    "while a refresh waits, a click on a chart that is %s opens its traces only if it is whole",
+    async (_, cut, isOpened) => {
+      await pickHour(0);
+      net.cut = cut;
+      await refresh();
+      net.cut = "";
+      net.hold.add("chart");
+      await refresh();
+      expect(isLoading()).toBe(false);
+      expect(net.sent.chart.at(-1).round).toBe(net.round);
+      const isListOpen = async () => {
+        await REGIONS.chart()!.open();
+        return !!drawer().props("selection");
+      };
+      expect(await isListOpen()).toBe(isOpened);
+      // Another timezone draws the same rows again.
+      state.timezone = "Asia/Kolkata";
+      await settle();
+      state.timezone = "UTC";
+      await settle();
+      expect(await isListOpen()).toBe(isOpened);
+      await release();
+      expect(await isListOpen()).toBe(true);
+    },
+  );
+
   it("does not keep a chart whose stream was cut short when Cancel ends its load", async () => {
     net.cut = "chart";
     net.hold.add("strip");
     await refresh();
-    expect(REGIONS.chart()).toBeDefined();
+    // Its rows are not all there, so a click opens no list of their traces.
+    await REGIONS.chart()!.open();
+    expect(drawer().props("selection")).toBeFalsy();
     await press();
     expect(REGIONS.chart()).toBeUndefined();
     expect(page.findAll('[data-test="llm-panel-cancelled"]').length).toBeGreaterThan(0);
@@ -1057,6 +1258,54 @@ describe("LLMInsightsPage — Cancel", () => {
     await release();
     await refresh();
     await checkNewest();
+  });
+
+  it.each(["cancel, another agent, back", "another agent, back"])(
+    "restores no chart that landed for the load before while a refresh waits for its agents: %s",
+    async (then) => {
+      await pickHour(0);
+      net.hold.add("chart");
+      await refresh();
+      expect(isLoading()).toBe(false);
+      net.hold.add("agents");
+      await refresh();
+      const isChart = ({ kind }: { kind: string }) => kind === "chart";
+      const before = net.held.filter(isChart);
+      net.held = net.held.filter((answer) => !isChart(answer));
+      before.forEach((answer) => answer());
+      await settle();
+      if (then.startsWith("cancel")) await press();
+      else {
+        // The refresh asks for its own charts, which another agent replaces before they answer.
+        net.hold.delete("agents");
+        net.held.splice(0).forEach((answer) => answer());
+        await settle();
+        expect(net.sent.chart.at(-1).round).toBe(net.round);
+      }
+      await pickAgent("beta");
+      await release();
+      await pickAgent("alpha");
+      await checkNewest();
+      expect(net.landed.chart.at(-1)).toMatchObject({ agent: "alpha", round: net.round });
+    },
+  );
+
+  it("restores no chart of an agent that is picked again after a Cancel and refreshed before it loads", async () => {
+    await pickHour(0);
+    net.hold.add("strip").add("counts").add("agentUsage");
+    await pickAgent("beta");
+    await press();
+    net.held = [];
+    net.hold.clear();
+    net.hold.add("agents");
+    queryClient.removeQueries({ predicate: ({ queryKey }) => !queryKey.includes("panels") });
+    await pickAgent("alpha");
+    net.round++;
+    (page.findComponent(LLMInsightsDashboard).vm as any).refresh();
+    await settle();
+    await release();
+    await checkNewest();
+    expect(net.landed.costTrend.at(-1)).toMatchObject({ agent: "alpha", round: net.round });
   });
 
   it("asks for the charts of another agent again after a refresh, as for its totals", async () => {
@@ -1096,6 +1345,28 @@ describe("LLMInsightsPage — Cancel", () => {
     await refresh();
     expect(net.landed.chart.at(-1).round).toBe(net.round);
     await checkRegion("chart", net.landed.chart.at(-1));
+  });
+
+  it("asks every panel for the window of the cached totals that chose its SQL", async () => {
+    const [first] = net.asked;
+    await CHANGES["another agent"]();
+    vi.setSystemTime(NOW + 25_000);
+    page.findComponent({ name: "DateTime" }).vm.$emit("on:date-change", {
+      ...{ valueType: "relative", relativeTimePeriod: "1h", userChangedValue: false },
+    });
+    // The totals stay cached; the other panels ask again.
+    [costAttributionCache, panelTableCache, queryClient].forEach((cache) => cache.clear());
+    const kinds = [...PANELS, ...CHARTS];
+    kinds.forEach((kind) => (net.sent[kind] = []));
+    const { length } = net.sent.strip;
+    await pickAgent("alpha");
+    expect(net.sent.strip).toHaveLength(length);
+    for (const kind of kinds)
+      expect([kind, net.sent[kind][0]?.start, net.sent[kind][0]?.end]).toEqual([
+        ...[kind, first.start, first.end],
+      ]);
+    await checkPage(everyRegion(() => first));
+    await checkHealth(first);
   });
 
   it("keeps the window of a cached answer for its drill", async () => {

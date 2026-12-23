@@ -24,10 +24,14 @@ import {
   type LLMPanelDef,
 } from "./config/llmInsightsPanels";
 import { ATTRIBUTION_COLUMNS, traceUsageSum } from "./llmAttribution";
-import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
+import { sqlIn, sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
 import { timestampToTimezoneDate } from "@/utils/timezone";
 import { LLM_EVENT_TIME_FORMAT } from "@/utils/llmUtils";
+import { searchTraceIdsCache, type ResolvedSearchTraceIds } from "./llmInsightsCache";
+import { isCancelledRequest } from "./composables/useLLMStreamQuery";
+
+export type { ResolvedSearchTraceIds };
 
 /** A clicked chart point: the series value and, on a time axis, the bucket start (µs). */
 export interface LLMPanelDrill {
@@ -55,9 +59,84 @@ export function addSearchClause(search: string, clause: string): string {
   return /\bor\b/i.test(q) ? `(${q}) and ${clause}` : `${q} and ${clause}`;
 }
 
+/** Above this the subquery is used: a longer list costs the server more in every query than finding the traces. */
+export const MAX_INLINE_TRACE_IDS = 50;
+
 export function searchFilterSql(stream: string, search: string): string {
   const q = search.trim();
   return q ? `trace_id IN (SELECT trace_id FROM ${quoteStream(stream)} WHERE (${q}))` : "";
+}
+
+/** Single-pass distinct trace_id lookup (limit + 1 detects truncation for safe subquery fallback). */
+export function searchTraceIdsSql(
+  stream: string,
+  search: string,
+  limit = MAX_INLINE_TRACE_IDS,
+): string {
+  const q = search.trim();
+  if (!q) return "";
+  return `SELECT DISTINCT trace_id FROM ${quoteStream(stream)} WHERE trace_id IS NOT NULL AND (${q}) LIMIT ${limit + 1}`;
+}
+
+/** Inline trace_id IN list when resolved under cap; falls back to searchFilterSql otherwise. */
+export function resolvedSearchFilterSql(
+  stream: string,
+  search: string,
+  resolved?: ResolvedSearchTraceIds | null,
+): string {
+  const q = search.trim();
+  if (!q) return "";
+  if (!resolved || resolved.traceIds === null || resolved.traceIds.length > MAX_INLINE_TRACE_IDS) {
+    return searchFilterSql(stream, q);
+  }
+  return sqlIn("trace_id", resolved.traceIds);
+}
+
+/** Exact-window cache key so moving start/end within a minute never reuses another window's IDs. */
+export function searchTraceIdsCacheKey(
+  org: string,
+  stream: string,
+  startTime: number,
+  endTime: number,
+  search: string,
+): string {
+  return `${org}::${stream}::${search.trim()}::${startTime}-${endTime}`;
+}
+
+export interface ResolveSearchTraceIdsParams {
+  org: string;
+  stream: string;
+  startTime: number;
+  endTime: number;
+  search: string;
+  force?: boolean;
+  /** Aborts the lookup; `run` must reject then. */
+  signal?: AbortSignal;
+  run: (sql: string) => Promise<Array<{ trace_id?: unknown }>>;
+}
+
+/** The ids of the matching traces, asked once per stream, window and filter; null past the cap or on an error. */
+export async function resolveSearchTraceIds(
+  params: ResolveSearchTraceIdsParams,
+): Promise<ResolvedSearchTraceIds> {
+  const { org, stream, startTime, endTime, force, signal, run } = params;
+  const q = params.search.trim();
+  if (!q || !stream) return { traceIds: [] };
+  const key = searchTraceIdsCacheKey(org, stream, startTime, endTime, q);
+  const cached = force ? undefined : searchTraceIdsCache.get(key);
+  if (cached) return cached;
+  const generation = searchTraceIdsCache.getGeneration();
+  let hits: Array<{ trace_id?: unknown }>;
+  try {
+    hits = await run(searchTraceIdsSql(stream, q, MAX_INLINE_TRACE_IDS));
+  } catch (err) {
+    if (signal?.aborted || isCancelledRequest(err)) throw err;
+    return { traceIds: null };
+  }
+  const ids = new Set(hits.map((hit) => hit.trace_id).filter((id) => typeof id === "string" && id));
+  const resolved = { traceIds: hits.length > MAX_INLINE_TRACE_IDS ? null : ([...ids] as string[]) };
+  if (!signal?.aborted) searchTraceIdsCache.set(key, resolved, generation);
+  return resolved;
 }
 
 /** What a click selected: a series value, errored traces, or both, in a time range (µs). */

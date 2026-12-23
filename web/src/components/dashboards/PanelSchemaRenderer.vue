@@ -1083,6 +1083,7 @@ export default defineComponent({
       isPartialData,
       panelDiagnostics,
       isFirstLoadSettled,
+      restoreCount,
       reloadAnnotations,
       fetchExportRows,
     } = usePanelDataLoader(
@@ -1727,6 +1728,7 @@ export default defineComponent({
     });
     // Conversions can resolve out of order; only the most recently started may land.
     let conversionGeneration = 0;
+    let lastRestoreCount = restoreCount?.value;
     let customChartRunSkipped = false;
     const customChartRun = computed<CustomChartRun | null>(() =>
       panelData.value?.chartType === "custom_chart" ? (panelData.value.run ?? null) : null,
@@ -2138,6 +2140,8 @@ export default defineComponent({
 
         // Check if this is the first chunk with actual data
         const hasData = bufferHasRows(filteredData.value);
+        const isRestored = restoreCount?.value !== lastRestoreCount;
+        lastRestoreCount = restoreCount?.value;
         // An emptied buffer is a new run: no conversion started before it may land.
         if (!data.value?.length) conversionGeneration++;
 
@@ -2158,8 +2162,8 @@ export default defineComponent({
           // we'd assign an empty result to panelData.value, destroying the
           // previous chart before the streaming first-chunk can snapshot it
           // for the overlay. True zero-result completions are handled by the
-          // watch(loading, ...) handler below.
-          if (!hasData && panelData.value?.options?.series?.length > 0) {
+          // watch(loading, ...) handler below. A restored answer never loads, so it is converted here.
+          if (!hasData && !isRestored && panelData.value?.options?.series?.length > 0) {
             return;
           }
 

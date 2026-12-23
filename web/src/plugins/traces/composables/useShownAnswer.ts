@@ -29,24 +29,33 @@ export interface ShownAnswer<V extends InsightsView, A> {
 
 /**
  * The answer of a panel that asks on its own: cached, superseded by the next load, settled by the page's Cancel.
- * `isNamed`: whether a view is also the one the panel's own controls name.
+ * `isNamed`: whether a view is also the one the panel's own controls name. `isPending`: the panel waits for
+ * the page to decide its next view, so it has not asked yet.
  */
 export function useShownAnswer<V extends InsightsView, A>(
   cache: SelectionCache<CachedAnswer<A>>,
   isNamed: (view: V) => boolean = () => true,
+  isPending: () => boolean = () => false,
 ) {
   const page = useInsightsLoad();
   const { executeQuery, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
   const last = shallowRef<ShownAnswer<V, A> | null>(null);
+  // A Cancel stopped the load that was to replace `last`.
+  const isStopped = ref(false);
+  const held = computed(() => (page.fits(last.value?.view) ? last.value : null));
   // null: nothing is known of what the page names, which a panel must not report as "none".
   const shown = computed(() =>
-    last.value && page.fits(last.value.view) && isNamed(last.value.view) ? last.value : null,
+    held.value && !isStopped.value && isNamed(held.value.view) ? held.value : null,
   );
   const asking = ref(false);
   const loading = computed(() => asking.value || (page.isLoading() && !shown.value));
   let seq = 0;
   let lastRefreshKey: number | undefined;
 
+  function show(next: ShownAnswer<V, A>) {
+    last.value = next;
+    isStopped.value = false;
+  }
   function stop() {
     seq++;
     cancelAll();
@@ -54,8 +63,9 @@ export function useShownAnswer<V extends InsightsView, A>(
   }
 
   /**
-   * Shows the answer for `view`; `ask` runs only when it is not cached or the page was refreshed. A panel that
-   * mounts after a Cancel asks nothing, as the header could not stop it, unless the user picks on it (`isPicked`).
+   * Shows the answer for `view`; `ask` runs only when it is not cached or the page was refreshed. A view the
+   * page no longer names asks nothing: the load under way brings the one it does. Nor does a panel that mounts
+   * after a Cancel, whose query the header could not cancel; `isPicked`: the user asks for it on the panel.
    */
   async function load(
     view: V,
@@ -63,13 +73,14 @@ export function useShownAnswer<V extends InsightsView, A>(
     ask: (run: (sql: string) => Promise<any[]>) => Promise<A>,
     isPicked = false,
   ) {
+    if (!page.fits(view)) return;
     const forced = lastRefreshKey !== undefined && view.refreshKey !== lastRefreshKey;
     lastRefreshKey = view.refreshKey;
     stop();
     const cached = forced ? undefined : cache.get(cacheKey);
     if (cached) {
       const { answer, startTime, endTime } = cached;
-      last.value = { view: { ...view, startTime, endTime }, answer, partialReasons: null };
+      show({ view: { ...view, startTime, endTime }, answer, partialReasons: null });
       return;
     }
     if (page.isStopped() && !isPicked) return;
@@ -97,16 +108,16 @@ export function useShownAnswer<V extends InsightsView, A>(
     if (asked && answer !== null && !partialReasons) {
       cache.set(cacheKey, { answer, startTime: view.startTime, endTime: view.endTime }, generation);
     }
-    last.value = { view, answer, partialReasons };
+    show({ view, answer, partialReasons });
     asking.value = false;
   }
 
   // The answer before stays only where nothing newer was asked for: beside parts that did load it would pass for new.
   page.onEnd(() => {
-    if (asking.value) last.value = null;
+    if (asking.value || isPending()) isStopped.value = true;
     stop();
   });
   onBeforeUnmount(stop);
 
-  return { shown, loading, load, viewKey: page.viewKey };
+  return { shown, held, loading, load, viewKey: page.viewKey };
 }
